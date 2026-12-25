@@ -156,15 +156,15 @@ func TestCancelOperation(t *testing.T) {
 		t.Errorf("the template.save operation %+v", end)
 	}
 
-	// A start of a sandbox cannot be cancelled.
-	te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app"), Name: "app"})
-	start, err := te.m.Start(bg, "app")
+	// A start cannot be cancelled. TestCancelCreate cancels a create.
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app")})
+	start, err := te.m.Start(bg, sb.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The start can end first: then the error tells that.
 	e := wantCode(t, cancelErr(te, start.ID), CodeConflict)
-	if !strings.Contains(e.Message, "has ended") && (!strings.Contains(e.Hint, "secret.login") || !strings.Contains(e.Hint, "template.save")) {
+	if !strings.Contains(e.Message, "has ended") && (!strings.Contains(e.Hint, "secret.login") || !strings.Contains(e.Hint, "template.save") || !strings.Contains(e.Hint, "sandbox.create")) {
 		t.Errorf("hint %q", e.Hint)
 	}
 	if end := waitEnd(t, te, start.ID); end.State != OpSucceeded {

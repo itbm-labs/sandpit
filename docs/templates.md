@@ -270,9 +270,7 @@ template, and the create operation shows the progress. A second command for
 the same sandbox waits, and shows the same progress.
 
 To stop the download, press Ctrl-C. The command cancels the create, and the
-daemon removes the new sandbox. When the sandbox is complete and starts, the
-daemon does not cancel it. The command then tells you how to remove the
-sandbox.
+daemon removes the new sandbox.
 
 `sandpit template build --official NAME` makes the template at any time,
 for example before you go offline:
@@ -623,7 +621,9 @@ the pinned version.
 | Select another version of an agent | `sandpit agent update claude` (see [Agent versions](#agent-versions)) |
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
+| Remove all templates that no sandbox uses | `sandpit template prune --all` |
 | Show the disk use | `sandpit df` |
+| Show the disk use of each template | `sandpit df --verbose` |
 
 ### Shared layers
 
@@ -656,6 +656,10 @@ share the prepared base image with them.
 
 An earlier version of Sandpit cannot use the shared files. If you install an
 earlier version again, pull the templates again.
+
+A pull that stops, for example because you press Ctrl+C, keeps the layers that
+it has. A new pull of the same template goes on from there. The daemon removes
+these files after one hour. `sandpit template prune` removes them at once.
 
 When you pull a tag again and it points to a new image, the old template
 loses the tag. The daemon removes it at once if no sandbox uses it. Else it
@@ -801,6 +805,9 @@ the agent and use `sandpit template save`. The new template keeps the agent.
 See [Save a sandbox as a template](#save-a-sandbox-as-a-template). To change
 the Dockerfile of an official agent template, see
 [Customise an agent template](#customise-an-agent-template).
+
+For a complete example, see
+[examples/custom-template](../examples/custom-template/README.md).
 
 ### Rules for a custom template
 
@@ -987,7 +994,8 @@ again.
 - A save has a time limit of 3 hours, with the stop and the start of the
   sandbox. On a microVM backend, the export VM has a limit of 2 hours.
 - The new layer can have at most 2,000,000 entries. Its size can be at most
-  the disk limit of the sandbox, or 64 GiB when that is smaller.
+  the disk limit of the sandbox, or 64 GiB when that is smaller. On the
+  gVisor backend, you can also save a sandbox above its disk limit.
 - The templates folder must have free disk space for the disk use of the
   sandbox, plus 1 GiB.
 - The save stops when the upper layer has an overlay redirect or metacopy

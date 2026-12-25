@@ -343,21 +343,21 @@ func (h *hookTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // TestApplyCreateInterrupted checks that Ctrl-C during the wait for a
-// create removes the new sandbox after the create ends, so that the next
-// Apply creates it again and runs the setup.
-//
-// A new daemon cancels the create. An older one completes it first.
+// create cancels the create, so that the daemon removes the new sandbox. A
+// daemon that cannot cancel it completes the create first, and Apply then
+// removes the sandbox. So the next Apply creates it again and runs the
+// setup.
 func TestApplyCreateInterrupted(t *testing.T) {
-	t.Run("new", func(t *testing.T) { testCreateInterrupted(t, false) })
-	t.Run("old", func(t *testing.T) { testCreateInterrupted(t, true) })
+	t.Run("cancel", func(t *testing.T) { testApplyCreateInterrupted(t, false) })
+	t.Run("old daemon", func(t *testing.T) { testApplyCreateInterrupted(t, true) })
 }
 
-func testCreateInterrupted(t *testing.T, old bool) {
+func testApplyCreateInterrupted(t *testing.T, oldDaemon bool) {
 	e := newTestEnv(t)
 	rec := e.recorder(t)
 	e.srv.Lock()
 	e.srv.OpPolls = 3
-	e.srv.NoCancelCreate = old
+	e.srv.NoCreateCancel = oldDaemon
 	e.srv.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -392,7 +392,7 @@ func testCreateInterrupted(t *testing.T, old bool) {
 	if n != 0 {
 		t.Fatalf("%d sandboxes stay; output %q", n, out.text())
 	}
-	if text := out.text(); !strings.Contains(text, "Waiting for the end of the create") || strings.Contains(text, "Removing the new sandbox") != old {
+	if text := out.text(); !strings.Contains(text, "Waiting for the end of the create") || strings.Contains(text, "Removing the new sandbox") != oldDaemon {
 		t.Fatalf("output %q", text)
 	}
 	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})

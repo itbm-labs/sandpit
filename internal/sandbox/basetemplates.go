@@ -162,7 +162,7 @@ func (m *manager) baseFallback(tp *officialtemplates.Template, base string, refr
 		return f, true
 	}
 	var le *agentlayer.Error
-	if f.stored == nil || errors.As(err, &le) || isDiskFull(err) {
+	if f.stored == nil || errors.As(err, &le) || isDiskFullText(err) {
 		return fallback{}, false
 	}
 	f.warn = fmt.Sprintf("the registry did not give the image %s, so Sandpit uses the template %s, which this computer has; the error: %s", base, f.ref, cleanText(err.Error(), maxErrText))

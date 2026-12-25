@@ -27,9 +27,10 @@ const (
 )
 
 // ShellCommand returns the command of the shell agent. A template with no
-// Bash, for example Alpine, gets sh.
+// Bash, for example Alpine, gets sh. The shell gets the agent arguments,
+// for example -c and a command line. The last item is $0 of the script.
 func ShellCommand() []string {
-	return []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l"}
+	return []string{"/bin/sh", "-c", `command -v bash >/dev/null 2>&1 && exec bash -l "$@"; exec sh -l "$@"`, "sh"}
 }
 
 // defaultBase is the base image of the templates in the table of the
@@ -106,7 +107,6 @@ var builtins = []Agent{
 		// Amazon Bedrock: the user sets CLAUDE_CODE_USE_BEDROCK=1 and
 		// AWS_REGION with --env.
 		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
-		Phase: 1,
 		OAuth: &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:   claudeMCP,
 		// The session history, the task lists, the shell snapshots, the
@@ -131,7 +131,6 @@ var builtins = []Agent{
 		// and the API host of the openai OAuth provider (a ChatGPT
 		// login).
 		Rules: []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"},
-		Phase: 1,
 		OAuth: &OAuth{Service: "openai", Files: codexFiles},
 		MCP:   codexMCP,
 		// The sessions, the logs, the prompt history and the credential
@@ -153,7 +152,6 @@ var builtins = []Agent{
 			"generativelanguage.googleapis.com:443", "accounts.google.com:443",
 			"oauth2.googleapis.com:443", "cloudcode-pa.googleapis.com:443",
 		},
-		Phase: 1,
 		OAuth: &OAuth{Service: "google", Files: geminiFiles},
 		MCP:   geminiMCP,
 		// The chat history, the OAuth credential file and the Google
@@ -168,7 +166,6 @@ var builtins = []Agent{
 		Command:     ShellCommand(),
 		Services:    []string{"github"},
 		Rules:       []string{},
-		Phase:       1,
 		available:   true,
 	},
 	{
@@ -194,7 +191,6 @@ var builtins = []Agent{
 			"COPILOT_AUTO_UPDATE":        "false",
 			"COPILOT_TELEMETRY_DISABLED": "true",
 		},
-		Phase:     2,
 		MCP:       copilotMCP,
 		available: true,
 	},
@@ -218,7 +214,6 @@ var builtins = []Agent{
 			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
 		},
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
-		Phase:     2,
 		MCP:       opencodeMCP,
 		available: true,
 	},
@@ -239,7 +234,6 @@ var builtins = []Agent{
 		// The root-owned default settings of the template turn off the
 		// auto-updater and the telemetry.
 		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
-		Phase:     2,
 		MCP:       kiroMCP,
 		available: true,
 	},
@@ -274,7 +268,6 @@ var builtins = []Agent{
 			"DOCKER_AGENT_HIDE_TELEMETRY_BANNER": "1",
 			"DOCKER_AGENT_NO_TOUR":               "1",
 		},
-		Phase: 4,
 		// Docker Agent has no MCP adapter (MCP is nil). The agent file
 		// of the template reads the MCP variables of the sandbox. See
 		// mcp.go.

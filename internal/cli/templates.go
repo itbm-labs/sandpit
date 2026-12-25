@@ -45,7 +45,7 @@ The official agent templates are not published. The daemon makes each one
 from the base template and the packages of the vendor, the first time that a
 sandbox needs it, or with template build --official NAME. To use another
 version of an agent, see sandpit agent update.`
-	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templateBuildCmd(), a.templateSaveCmd())
+	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templatePruneCmd(), a.templateBuildCmd(), a.templateSaveCmd())
 	return cmd
 }
 
@@ -493,10 +493,11 @@ func (a *app) printPulled(op *api.Operation, ref string) error {
 
 func (a *app) templateRmCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:     "rm REF|ID...",
-		Aliases: []string{"remove"},
-		Short:   "Remove templates that no sandbox uses",
-		Args:    minArgs(1, "one or more template references or IDs"),
+		Use:               "rm REF|ID...",
+		Aliases:           []string{"remove"},
+		Short:             "Remove templates that no sandbox uses",
+		Args:              minArgs(1, "one or more template references or IDs"),
+		ValidArgsFunction: a.completeTemplates,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {

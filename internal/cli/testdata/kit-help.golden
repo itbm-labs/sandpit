@@ -185,9 +185,6 @@ their arguments, the kit phase, the capability requests that the daemon
 selected and skipped, and the permissions of the sandbox. A skipped request
 shows the reason. The argument values never show.
 
-Flags:
-      --json   print the kit state as JSON (the same as --format json)
-
 == sandpit kit volumes ==
 Use: volumes
 Aliases: volume

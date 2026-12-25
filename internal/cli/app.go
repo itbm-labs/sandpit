@@ -92,6 +92,7 @@ type app struct {
 
 	host    string
 	format  string
+	json    bool
 	quiet   bool
 	noInput bool
 
@@ -102,6 +103,9 @@ type app struct {
 	hosts *hostcreds.Store
 	// tgt is the daemon of c.
 	tgt target
+	// ctx is the context of a command that uses the daemon (needsDaemon),
+	// else nil. With it, client prepares the local daemon (readyLocal).
+	ctx context.Context
 }
 
 func newApp(d Deps) *app {
@@ -178,12 +182,20 @@ the credentials on the host.`,
 		Args:          cobra.ArbitraryArgs,
 		RunE:          groupRun,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if a.json {
+				if err := useJSON(cmd); err != nil {
+					return err
+				}
+			}
 			switch a.format {
 			case "", "table", "text":
 				a.format = "table"
 			case "json":
 			default:
 				return usagef(cmd, "unknown format %q: use table or json", a.format)
+			}
+			if needsDaemon(cmd) {
+				a.ctx = cmd.Context()
 			}
 			return nil
 		},
@@ -197,6 +209,7 @@ the credentials on the host.`,
 	pf := root.PersistentFlags()
 	pf.StringVar(&a.host, "host", "", "daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST)")
 	pf.StringVar(&a.format, "format", "table", "output format: table or json")
+	pf.BoolVar(&a.json, "json", false, "print JSON (the same as --format json)")
 	pf.BoolVarP(&a.quiet, "quiet", "q", false, "print only names or IDs (list commands)")
 	pf.BoolVar(&a.noInput, "no-input", false, "never ask a question; stop and print the command to run")
 
@@ -215,23 +228,34 @@ the credentials on the host.`,
 			root.AddCommand(c)
 		}
 	}
-	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.startCmd(), a.stopCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
+	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.logsCmd(), a.statsCmd(), a.startCmd(), a.stopCmd(), a.restartCmd(), a.updateCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
 	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd())
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
 	add("tpl", a.agentCmd(), a.templateCmd(), a.kitCmd())
 	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
-	add("sys", a.daemonCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
+	add("sys", a.daemonCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
+	a.completeFlags(root)
 	root.SetCompletionCommandGroupID("sys")
 	root.SetHelpCommandGroupID("sys")
 	return root
+}
+
+// useJSON does the work of --json: it sets --format json. Some commands have
+// their own --format flag with more values; it sets that one.
+func useJSON(cmd *cobra.Command) error {
+	f := cmd.Flags().Lookup("format")
+	if f.Changed && f.Value.String() != "json" {
+		return usagef(cmd, "--json and --format %s do not work together: use one of them", f.Value)
+	}
+	return f.Value.Set("json")
 }
 
 // groupRun is the RunE of a command that only holds subcommands. With no
 // arguments it shows the help; an unknown subcommand is a usage error.
 func groupRun(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
-		return &usageError{msg: fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath()), cmd: cmd.CommandPath()}
+		return &usageError{msg: fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath()), cmd: cmd.CommandPath(), hint: didYouMean(cmd, args[0])}
 	}
 	return cmd.Help()
 }
@@ -241,7 +265,8 @@ func groupCmd(use, short string) *cobra.Command {
 }
 
 // client returns the API client. It reads --host, then SANDPIT_HOST, then
-// the current host of "sandpit host use" (see target).
+// the current host of "sandpit host use" (see target). For the local
+// daemon, it starts a daemon that does not run (see readyLocal).
 func (a *app) client() (*client.Client, error) {
 	if a.c != nil {
 		return a.c, nil
@@ -263,6 +288,11 @@ func (a *app) client() (*client.Client, error) {
 		}
 		return nil, &sandpitError{msg: err.Error(), hint: remoteHostHint(t.host)}
 	}
+	if a.ctx != nil {
+		if err := a.readyLocal(a.ctx, c); err != nil {
+			return nil, err
+		}
+	}
 	a.c, a.tgt = c, t
 	return c, nil
 }
@@ -283,6 +313,17 @@ func (a *app) signalContext(parent context.Context) (context.Context, context.Ca
 		a.d.StopNotify(ch)
 		cancel()
 	}
+}
+
+// followErr returns the error of a command that follows a stream until
+// Ctrl-C. With follow, Ctrl-C is the usual end of the command and not a
+// failure, also while the command still connects or reads the history. ctx
+// is the context from signalContext.
+func followErr(ctx context.Context, follow bool, err error) error {
+	if follow && ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 // warnf prints a warning to stderr.

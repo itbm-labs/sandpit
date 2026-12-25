@@ -1,0 +1,17 @@
+name: Ask for a private report
+description: Only for a security or conduct report, when the private report form of GitHub does not open.
+title: "Request for a private report"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        First try the [private report form](https://github.com/itbm-labs/sandpit/security/advisories/new). Only the maintainers can see that report.
+
+        **This issue is public.** Do not write what the problem is, where it is, or who it is about. Do not change the title. A maintainer opens a private advisory with you, and you write your report there.
+  - type: checkboxes
+    id: request
+    attributes:
+      label: Request
+      options:
+        - label: I have a report about the security of Sandpit or about the Code of Conduct. Please open a private advisory with me.
+          required: true

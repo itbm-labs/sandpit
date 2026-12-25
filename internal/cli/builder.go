@@ -12,7 +12,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -281,7 +280,7 @@ func (a *app) copyOutFile(ctx context.Context, c *client.Client, sandbox, guestP
 	}
 	err = client.ExtractTar(io.MultiReader(&head, rc), dir, client.ExtractOptions{Rename: base})
 	switch {
-	case diskspace.IsFull(runtime.GOOS, err):
+	case diskspace.IsFull(err):
 		return "", archiveSpaceError(dir, "the disk is full")
 	case err != nil:
 		return "", fmt.Errorf("copy the image out: %w", err)

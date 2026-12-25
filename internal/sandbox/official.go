@@ -153,7 +153,7 @@ func officialError(tp officialtemplates.Template, base string, err error) error 
 		return err
 	}
 	retry := "sandpit template build --official " + tp.Name
-	if isDiskFull(err) {
+	if isDiskFullText(err) {
 		return diskFullError("to make the official template "+tp.Name, err)
 	}
 	var le *agentlayer.Error

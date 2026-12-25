@@ -82,7 +82,7 @@ func TestPluginCalls(t *testing.T) {
 	yes := true
 	started := time.Unix(1700000000, 123456789)
 	d.set(func(f *fakeDriver) {
-		f.status = Status{State: StateRunning, HelperPID: 42, GuestPID: 43, StartedAt: started, Message: "ok‮", LimitsApplied: &yes}
+		f.status = Status{State: StateRunning, HelperPID: 42, GuestPID: 43, StartedAt: started, Message: "ok\u202e", LimitsApplied: &yes}
 	})
 	st, err := c.Status(ctx, testID)
 	if err != nil {
@@ -361,7 +361,7 @@ func TestCleanText(t *testing.T) {
 		{"plain", "plain"},
 		{"a\x00b\tc\nd\re\x7f", "a b c d e"},
 		{" x ", "x"},
-		{"left‮right⁦", "left right"},
+		{"left\u202eright\u2066", "left right"},
 		{"bad\xffutf8", "bad utf8"},
 		{"  trim  ", "trim"},
 	} {

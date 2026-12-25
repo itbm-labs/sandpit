@@ -24,15 +24,16 @@ import (
 // each change of state sends an operation event, and Close cancels it.
 //
 // CancelOperation cancels an operation that has not ended, when its kind
-// is in cancelKinds: all host kinds except OpRecreate, and OpAgentUpdate,
-// OpTemplatePull and OpCreate. It cancels a create only until the sandbox is
-// complete (keepCreate): a download can take minutes, and the start after it
-// some seconds. The context of the operation then ends with the cause
-// errOpCancelled. When the work returns an error, the operation ends in the
-// state failed, with the code CodeConflict and the message "the operation
-// was cancelled". When the work completes in spite of the cancel, for
-// example a login that saves its record at that moment, the operation
-// succeeds.
+// is in cancelKinds: all host kinds except OpRecreate, and OpCreate,
+// OpAgentUpdate and OpTemplatePull. The context of the operation then ends
+// with the cause errOpCancelled. When the work returns an error, the
+// operation ends in the state failed, with the code CodeConflict and the
+// message "the operation was cancelled". When the work completes in spite of
+// the cancel, for example a login that saves its record at that moment, the
+// operation succeeds.
+//
+// A cancelled create removes the new sandbox (runCreate). When the create
+// found a sandbox that exists, the cancel stops only the start (runReuse).
 //
 // After an OAuth login on the host, PushOAuthFiles sends the new agent
 // files to the sandboxes that use the login.
@@ -40,6 +41,12 @@ import (
 // errOpCancelled is the cause of the context of a cancelled operation. Its
 // text is the error message of the operation.
 var errOpCancelled = errors.New("the operation was cancelled")
+
+// opCancelled tells if CancelOperation cancelled the operation with the
+// context ctx.
+func opCancelled(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errOpCancelled)
+}
 
 // cancelledError returns the error of a cancelled operation.
 func cancelledError() *Error {
@@ -61,6 +68,7 @@ var hostKinds = map[string]bool{
 // cancels. A recreate cannot be cancelled: it removes the old sandbox
 // before it makes the new one.
 var cancelKinds = map[string]bool{
+	OpCreate:         true,
 	OpSecretLogin:    true,
 	OpTemplateSave:   true,
 	OpSandboxImport:  true,
@@ -69,14 +77,13 @@ var cancelKinds = map[string]bool{
 	OpMCPLogin:       true,
 	OpAgentUpdate:    true,
 	OpTemplatePull:   true,
-	OpCreate:         true,
 }
 
 // cancelHint is the hint of the error for an operation that cannot be
 // cancelled.
-const cancelHint = "Only an OAuth login (secret.login or mcp.login), a template pull or save (template.pull or template.save), " +
-	"an import (sandbox.import or template.import), a kit pull (kit.pull), an agent update (agent.update) or a create " +
-	"that did not make the sandbox yet (sandbox.create) can be cancelled."
+const cancelHint = "Only a create (" + OpCreate + "), an OAuth login (secret.login or mcp.login), a template pull or save " +
+	"(template.pull or template.save), an import (sandbox.import or template.import), a kit pull (kit.pull) or an agent " +
+	"update (agent.update) can be cancelled."
 
 // loginKinds are the kinds of the operations that SetOperationLogin
 // accepts.
@@ -107,15 +114,14 @@ func (m *Manager) RunHostOp(kind, target string, fn func(ctx context.Context, op
 
 // CancelOperation cancels an operation that has not ended, and returns its
 // state. The operation ends soon after: see RunHostOp. Only an operation
-// of a kind of cancelKinds can be cancelled: OpSecretLogin, OpMCPLogin,
-// OpTemplateSave, OpTemplatePull, OpSandboxImport, OpTemplateImport,
-// OpKitPull, OpAgentUpdate or OpCreate. A cancelled template save stops the
-// export, and the template store removes the part of the layer that it wrote.
-// A cancelled create removes the new sandbox.
+// of a kind of cancelKinds can be cancelled: OpCreate, OpSecretLogin,
+// OpMCPLogin, OpTemplatePull, OpTemplateSave, OpSandboxImport,
+// OpTemplateImport, OpKitPull or OpAgentUpdate. A cancelled create removes
+// the new sandbox. A cancelled template save stops the export, and the
+// template store removes the part of the layer that it wrote.
 //
 // The error codes: CodeNotFound for an unknown operation; CodeConflict for
-// an operation that has ended, for a create that made the sandbox already,
-// and for an operation of another kind.
+// an operation that has ended, and for an operation of another kind.
 func (m *Manager) CancelOperation(id string) (*Operation, error) {
 	return m.impl.cancelOperation(id)
 }
@@ -176,10 +182,6 @@ func (m *manager) cancelOperation(id string) (*Operation, error) {
 		return nil, newError(CodeConflict, "", "operation %s has ended, so it cannot be cancelled", op.ID)
 	}
 	cancel := m.opCancels[id]
-	if op.Kind == OpCreate && cancel == nil {
-		return nil, newError(CodeConflict, "To stop the sandbox and remove it, run: sandpit rm -f "+op.Target,
-			"the sandbox of operation %s is complete and starts now, so the create cannot be cancelled", op.ID)
-	}
 	if !cancelKinds[op.Kind] || cancel == nil {
 		return nil, newError(CodeConflict, cancelHint, "an operation of the kind %s cannot be cancelled", op.Kind)
 	}

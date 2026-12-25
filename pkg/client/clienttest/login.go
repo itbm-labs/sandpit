@@ -261,6 +261,7 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 // cancelKinds are the kinds of the operations that CancelOperation
 // cancels, as in the daemon.
 var cancelKinds = map[api.OperationKind]bool{
+	api.OperationKindSandboxCreate:  true,
 	api.OperationKindSecretLogin:    true,
 	api.OperationKindTemplateSave:   true,
 	api.OperationKindSandboxImport:  true,
@@ -269,16 +270,13 @@ var cancelKinds = map[api.OperationKind]bool{
 	api.OperationKindMcpLogin:       true,
 	api.OperationKindAgentUpdate:    true,
 	api.OperationKindTemplatePull:   true,
-	api.OperationKindSandboxCreate:  true,
 }
 
 // CancelOperation implements api.ServerInterface. As in the daemon, only
 // an operation of a kind of cancelKinds that has not ended can be
-// cancelled: an OAuth login, a template pull or save (templatesave.go), an
-// import, a kit pull, an agent update or a create. The cancel of a create
-// removes the sandbox. A create whose sandbox is not in the state creating
-// any more cannot be cancelled. With NoCancelCreate, the fake is an older
-// daemon.
+// cancelled: a create, an OAuth login, a template pull or save
+// (templatesave.go), an import, a kit pull or an agent update. The cancel of
+// a create removes its sandbox.
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -290,15 +288,11 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	case op.FinishedAt != nil || (op.State != api.OperationStatePending && op.State != api.OperationStateRunning):
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("operation %s has ended, so it cannot be cancelled", id), "")
 		return
-	case op.Kind == api.OperationKindSandboxCreate && !s.NoCancelCreate && s.find(*op.Target) != nil && s.find(*op.Target).State != api.SandboxStateCreating:
-		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("the sandbox of operation %s is complete and starts now, so the create cannot be cancelled", id),
-			"To stop the sandbox and remove it, run: sandpit rm -f "+*op.Target)
-		return
-	case !cancelKinds[op.Kind] || s.NoCancelCreate && op.Kind == api.OperationKindSandboxCreate:
+	case !cancelKinds[op.Kind], op.Kind == api.OperationKindSandboxCreate && s.NoCreateCancel:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
-			"Only an OAuth login (secret.login or mcp.login), a template pull or save (template.pull or template.save), "+
-				"an import (sandbox.import or template.import), a kit pull (kit.pull), an agent update (agent.update) or a create "+
-				"that did not make the sandbox yet (sandbox.create) can be cancelled.")
+			"Only a create (sandbox.create), an OAuth login (secret.login or mcp.login), a template pull or save "+
+				"(template.pull or template.save), an import (sandbox.import or template.import), a kit pull (kit.pull) or an agent "+
+				"update (agent.update) can be cancelled.")
 		return
 	}
 	answer := *op

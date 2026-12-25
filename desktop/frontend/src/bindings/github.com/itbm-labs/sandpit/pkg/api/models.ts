@@ -279,7 +279,7 @@ export interface CustomSecretSpec {
  */
 export interface DaemonSettings {
     /**
-     * Agents The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference, or to the short name of a base template.
+     * Agents The template of each agent that the settings change (`agents`): agent name to template reference.
      */
     "agents"?: { [_ in string]?: string } | null;
 
@@ -326,12 +326,31 @@ export interface DaemonSettingsUpdate {
  */
 export interface DiskUsage {
     /**
+     * LeftoverBytes The files in the template store that no template uses, for example
+     * from a pull that stopped. `templates_bytes` includes them.
+     * `POST /v1/templates/prune` removes them. Not set while a pull
+     * runs, because the files can be of that pull.
+     */
+    "leftover_bytes"?: number | null;
+
+    /**
      * MirrorBytes The size of the cache of the registry mirror. `total_bytes` includes it.
      */
     "mirror_bytes"?: number | null;
     "sandboxes": SandboxUsage[] | null;
+
+    /**
+     * Templates The templates, as in `GET /v1/templates`. `templates_bytes` also
+     * includes the downloaded layers and the kits.
+     */
+    "templates"?: Template[] | null;
     "templates_bytes": number;
     "total_bytes": number;
+
+    /**
+     * Volumes The volumes of kits. `total_bytes` includes them.
+     */
+    "volumes"?: VolumeUsage[] | null;
 }
 
 /**
@@ -929,6 +948,34 @@ export interface KitWidening {
 }
 
 /**
+ * MemoryKill The processes in a running sandbox that the kernel of the host
+ * stopped because of the memory, since the sandbox started. The sandbox
+ * continues to run. Only the gVisor backend can tell it. Not set when
+ * there is no such process. When the kernel stops the sandbox itself,
+ * see `stop_reason`.
+ */
+export interface MemoryKill {
+    /**
+     * At The time of the last one.
+     */
+    "at": string;
+
+    /**
+     * Count The number of processes.
+     */
+    "count": number;
+
+    /**
+     * Reason Why the kernel stopped the processes. A later version can have
+     * more reasons.
+     * 
+     * - `memory-limit`: the sandbox needed more than its memory limit.
+     * - `host-memory`: the host had no free memory.
+     */
+    "reason": string;
+}
+
+/**
  * MirrorInfo The pull-through registry mirror of the daemon.
  */
 export interface MirrorInfo {
@@ -1067,21 +1114,12 @@ export interface Operation {
     "state": OperationState;
 
     /**
-     * Target Sandbox ID, template reference or kit reference. For a
-     * `template.pull` of an agent, it can be the name of the agent. For
+     * Target Sandbox ID, template reference or kit reference. For
      * `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-     * the MCP server as `<scope>/<name>`. For `agent.update`, the
-     * name of the agent.
+     * the MCP server as `<scope>/<name>`.
      */
     "target"?: string | null;
     "template"?: Template | null;
-
-    /**
-     * Warnings What is special in the result, for example the reason for
-     * another base image. The warnings of a new sandbox are in
-     * `sandbox.warnings`.
-     */
-    "warnings"?: string[] | null;
 }
 
 /**
@@ -1096,13 +1134,13 @@ export enum OperationKind {
     /**
      * Defines values for OperationKind.
      */
-    OperationKindAgentUpdate = "agent.update",
     OperationKindKitPull = "kit.pull",
     OperationKindMcpLogin = "mcp.login",
     OperationKindSandboxCreate = "sandbox.create",
     OperationKindSandboxImport = "sandbox.import",
     OperationKindSandboxRecreate = "sandbox.recreate",
     OperationKindSandboxRemove = "sandbox.remove",
+    OperationKindSandboxRestart = "sandbox.restart",
     OperationKindSandboxStart = "sandbox.start",
     OperationKindSandboxStop = "sandbox.stop",
     OperationKindSecretLogin = "secret.login",
@@ -1708,6 +1746,25 @@ export interface Resources {
 }
 
 /**
+ * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+ * example after a restart of the computer. `no`: the sandbox stays
+ * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+ * before and nobody stopped it.
+ */
+export enum RestartPolicy {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for RestartPolicy.
+     */
+    RestartNo = "no",
+    RestartUnlessStopped = "unless-stopped",
+};
+
+/**
  * ReviewApply defines model for ReviewApply.
  */
 export interface ReviewApply {
@@ -2169,6 +2226,11 @@ export interface SSHSignRequest {
 export interface Sandbox {
     "agent": string;
     "agent_session"?: AgentSession | null;
+
+    /**
+     * AutoRemove The daemon removes the sandbox when it stops.
+     */
+    "auto_remove"?: boolean | null;
     "backend": string;
 
     /**
@@ -2182,6 +2244,14 @@ export interface Sandbox {
      */
     "cpu_usage_ns"?: number | null;
     "created_at": string;
+
+    /**
+     * DiskStopBytes Set only for a running sandbox that started above its disk limit.
+     * The daemon stops the sandbox when the disk uses more than this
+     * number of bytes. Delete files in the sandbox, or copy your work
+     * out of it.
+     */
+    "disk_stop_bytes"?: number | null;
     "disk_usage_bytes"?: number | null;
 
     /**
@@ -2195,6 +2265,11 @@ export interface Sandbox {
      */
     "helper"?: SandboxHelper | null;
     "id": string;
+
+    /**
+     * IdleTimeoutSeconds The daemon stops the sandbox when nobody uses it for this time. Not set when the idle timeout is off.
+     */
+    "idle_timeout_seconds"?: number | null;
 
     /**
      * Kit The kits of a sandbox. Set only for a sandbox with kits.
@@ -2211,6 +2286,13 @@ export interface Sandbox {
     "labels"?: { [_ in string]?: string } | null;
 
     /**
+     * LastUsedAt The last time that somebody or the agent used the sandbox. The
+     * daemon measures it about each 30 seconds. Not set for a sandbox
+     * that never ran.
+     */
+    "last_used_at"?: string | null;
+
+    /**
      * Limited Features that work only partly in this sandbox:
      * 
      * - `docker`: the Docker Engine runs with extra settings of the
@@ -2222,6 +2304,15 @@ export interface Sandbox {
      *   the guest.
      */
     "limited"?: string[] | null;
+
+    /**
+     * MemoryKill The processes in a running sandbox that the kernel of the host
+     * stopped because of the memory, since the sandbox started. The sandbox
+     * continues to run. Only the gVisor backend can tell it. Not set when
+     * there is no such process. When the kernel stops the sandbox itself,
+     * see `stop_reason`.
+     */
+    "memory_kill"?: MemoryKill | null;
 
     /**
      * MemoryUsageBytes The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
@@ -2261,18 +2352,37 @@ export interface Sandbox {
     "name": string;
 
     /**
-     * Operation The ID of the operation that works on the sandbox now, for
-     * example the create of another client. Only `GET
-     * /v1/sandboxes/{id}` gives it, and only in the states `creating`,
-     * `starting`, `stopping` and `removing`.
+     * NetworkReceivedBytes The bytes that the sandbox received from the network since the
+     * daemon connected to this run. Not set for a sandbox that does not
+     * run.
      */
-    "operation"?: string | null;
+    "network_received_bytes"?: number | null;
+
+    /**
+     * NetworkSentBytes The bytes that the sandbox sent, as `network_received_bytes`.
+     */
+    "network_sent_bytes"?: number | null;
+
+    /**
+     * Pending Settings of an update that wait for the next start of the sandbox. A
+     * field that is not set does not change. `resources` has only the limits
+     * that change. `mounts` and `shadows` have the full new lists.
+     */
+    "pending"?: SandboxPending | null;
 
     /**
      * Ports The published ports of the sandbox, with their live state.
      */
     "ports"?: Port[] | null;
     "resources": Resources;
+
+    /**
+     * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+     * example after a restart of the computer. `no`: the sandbox stays
+     * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+     * before and nobody stopped it.
+     */
+    "restart_policy"?: RestartPolicy | null;
 
     /**
      * Review The state of a sandbox in review mode. Set only in `review` mode.
@@ -2293,6 +2403,22 @@ export interface Sandbox {
     "ssh_agent"?: SSHAgentConfig | null;
     "started_at": string | null;
     "state": SandboxState;
+
+    /**
+     * StopReason Why the sandbox stopped, when no user stopped it. It is also
+     * there while the daemon stops the sandbox. `error` has the text
+     * for the user. A later version can have more reasons.
+     * 
+     * - `disk-limit`: the disk used more than its limit, and the
+     *   daemon stopped the sandbox.
+     * - `memory-limit`: the sandbox needed more than its memory limit,
+     *   and the kernel of the host stopped it.
+     * - `host-memory`: the host had no free memory, and its kernel
+     *   stopped the sandbox.
+     * - `idle-timeout`: nobody used the sandbox for its idle timeout,
+     *   and the daemon stopped it.
+     */
+    "stop_reason"?: string | null;
     "template": TemplateRef;
     "warnings"?: string[] | null;
 
@@ -2318,6 +2444,15 @@ export interface SandboxCreate {
     "agent_args"?: string[] | null;
 
     /**
+     * AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
+     * the idle timeout, and when the agent ends. It stays when it stopped
+     * because of an error, and when it has changes of review mode that
+     * are not applied. It does not work with the restart policy
+     * `unless-stopped`.
+     */
+    "auto_remove"?: boolean | null;
+
+    /**
      * Backend Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
      * `microvm`. The default comes from the settings. `auto` selects
      * the microVM backend of the host when it is available, and
@@ -2331,6 +2466,12 @@ export interface SandboxCreate {
      */
     "display"?: DisplaySize | null;
     "env"?: { [_ in string]?: string } | null;
+
+    /**
+     * IdleTimeoutSeconds Stop the sandbox when nobody uses it for this time. 0, the
+     * default, turns it off. The smallest time is 60 seconds.
+     */
+    "idle_timeout_seconds"?: number | null;
 
     /**
      * KitOptions Host values for some kit capabilities. Each host path needs the
@@ -2403,6 +2544,14 @@ export interface SandboxCreate {
     "resources"?: Resources | null;
 
     /**
+     * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+     * example after a restart of the computer. `no`: the sandbox stays
+     * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+     * before and nobody stopped it.
+     */
+    "restart_policy"?: RestartPolicy | null;
+
+    /**
      * Shadows Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
      */
     "shadows"?: string[] | null;
@@ -2416,13 +2565,7 @@ export interface SandboxCreate {
     "start"?: boolean | null;
 
     /**
-     * Template Template image reference. The default comes from the agent. The
-     * short names `slim`, `docker` and `full` are the base templates
-     * of Sandpit, when the daemon has the function `base-templates`.
-     * A short name selects the base image of the official template of
-     * the agent. For the agent `shell`, it selects the template. When
-     * the request finds a sandbox that exists and whose base template
-     * has less than the short name asks for, the error is `conflict`.
+     * Template Template image reference. The default comes from the agent.
      */
     "template"?: string | null;
 
@@ -2559,6 +2702,21 @@ export interface SandboxKitSummary {
 }
 
 /**
+ * SandboxPending Settings of an update that wait for the next start of the sandbox. A
+ * field that is not set does not change. `resources` has only the limits
+ * that change. `mounts` and `shadows` have the full new lists.
+ */
+export interface SandboxPending {
+    /**
+     * Env The names of the environment variables that change. The values never show.
+     */
+    "env"?: string[] | null;
+    "mounts"?: Mount[] | null;
+    "resources"?: Resources | null;
+    "shadows"?: string[] | null;
+}
+
+/**
  * SandboxState defines model for SandboxState.
  */
 export enum SandboxState {
@@ -2585,7 +2743,14 @@ export enum SandboxState {
 export interface SandboxUsage {
     "bytes": number;
     "id": string;
+    "last_used_at"?: string | null;
+
+    /**
+     * LimitBytes The disk limit of the sandbox.
+     */
+    "limit_bytes"?: number | null;
     "name": string;
+    "state"?: SandboxState | null;
 }
 
 /**
@@ -2809,11 +2974,6 @@ export interface Service {
      */
     "login_methods"?: SecretLoginMethod[] | null;
     "name": string;
-
-    /**
-     * Phase The phase of the Sandpit plan that added the service.
-     */
-    "phase": number;
 }
 
 /**
@@ -2839,18 +2999,6 @@ export interface SystemInfo {
      */
     "daemon_id"?: string | null;
     "default_backend": string;
-
-    /**
-     * Features The names of the functions that a client can look for before it
-     * uses them. A daemon that does not have a function leaves its
-     * name out, and an old daemon does not send the field.
-     * `official-templates`: the daemon makes the official agent
-     * templates. `agent-versions`: the daemon has the operations
-     * `listAgents` and `updateAgent`. `base-templates`: the daemon
-     * knows the short names `slim`, `docker` and `full` of the base
-     * templates.
-     */
-    "features"?: string[] | null;
 
     /**
      * KitCapabilities The capability types of kits that this daemon supports, for example `network-policy@2`.
@@ -2926,49 +3074,15 @@ export interface Template {
     "agent"?: string | null;
 
     /**
-     * AgentVersion The version of the agent. Not set when the template does not tell it.
-     */
-    "agent_version"?: string | null;
-
-    /**
-     * BaseDiskBytes The disk space of the disks that the microVM sandboxes of the
-     * template start from, also of the disk that other templates share.
-     * Not set when the template has no base disk.
+     * BaseDiskBytes The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
      */
     "base_disk_bytes"?: number | null;
     "digest": string;
-
-    /**
-     * DiskBytes All the disk space that the template uses: the downloaded layers,
-     * the unpacked root file system and the base disk. It includes
-     * `shared_bytes`. A removal of the template frees `disk_bytes`
-     * minus `shared_bytes`.
-     */
-    "disk_bytes"?: number | null;
     "id": string;
     "in_use": boolean;
     "labels"?: { [_ in string]?: string } | null;
     "pulled_at": string;
     "ref": string;
-
-    /**
-     * SharedBytes The part of `disk_bytes` that other templates or kits also use.
-     */
-    "shared_bytes"?: number | null;
-
-    /**
-     * Shares The parts of `shared_bytes`. Not set when the template shares
-     * nothing. For the disk space of several templates, add
-     * `disk_bytes` minus `shared_bytes` of each one, and add the share
-     * of each `id` one time.
-     */
-    "shares"?: TemplateShare[] | null;
-
-    /**
-     * SizeBytes The size of the unpacked root file system, also of the parts that
-     * other templates share. It is 0 when the template has only a base
-     * disk.
-     */
     "size_bytes": number;
     "workdir"?: string | null;
 }
@@ -2977,12 +3091,6 @@ export interface Template {
  * TemplateRef defines model for TemplateRef.
  */
 export interface TemplateRef {
-    /**
-     * Base The base template that the template starts from: `slim`,
-     * `docker` or `full`. Each one has all that the ones before it
-     * have. Not set when the template does not tell it.
-     */
-    "base"?: string | null;
     "digest"?: string | null;
     "ref": string;
 }
@@ -3015,18 +3123,6 @@ export interface TemplateSave {
      * Stop Stop a running sandbox first, and start it again after the save.
      */
     "stop"?: boolean | null;
-}
-
-/**
- * TemplateShare Disk space that several templates use together.
- */
-export interface TemplateShare {
-    "bytes": number;
-
-    /**
-     * Id The same for all templates that use this space. It is valid only in one answer.
-     */
-    "id": string;
 }
 
 /**
@@ -3135,6 +3231,15 @@ export enum VolumeStorage {
     VolumeStorageBlock = "block",
     VolumeStorageTmpfs = "tmpfs",
 };
+
+/**
+ * VolumeUsage defines model for VolumeUsage.
+ */
+export interface VolumeUsage {
+    "bytes": number;
+    "name": string;
+    "sandbox": string;
+}
 
 /**
  * WorkspaceMode `direct`, `mountless`, `clone` and `review` are available.

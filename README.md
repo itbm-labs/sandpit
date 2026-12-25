@@ -9,13 +9,15 @@ Sandpit is open source (Apache 2.0). It is an alternative to Docker
 Sandboxes, with the same command style. It needs no account and no sign-in,
 and it sends no telemetry.
 
+> **There is no release yet.** To use Sandpit today, build it from source.
+> See [Install](#install).
+
 You control Sandpit with the `sandpit` CLI, the terminal dashboard
 (`sandpit tui`), the REST API, the SDKs or the desktop app. The daemon can
 also run on another computer, and you connect to it over SSH or TLS. The
 desktop app shows your sandboxes, a terminal for each sandbox, the network
-decisions, the changes of review mode and the approvals. The releases do
-not contain the desktop app yet. See [docs/desktop.md](docs/desktop.md)
-and [Status](#status).
+decisions, the changes of review mode and the approvals. See
+[docs/desktop.md](docs/desktop.md) and [Status](#status).
 
 ![The Sandboxes screen of the Sandpit desktop app](docs/images/desktop/sandboxes.png)
 
@@ -60,7 +62,8 @@ limits.
 
 ## Status
 
-The current release is for Linux on x86-64 and Arm64. It has:
+Sandpit runs on Linux on x86-64 and Arm64. There is no release yet: the
+first one is the next item of the [roadmap](ROADMAP.md). It will have:
 
 - the libkrun microVM backend for hosts with KVM, and the gVisor backend
   for all Linux hosts,
@@ -108,7 +111,7 @@ The current release is for Linux on x86-64 and Arm64. It has:
 - the `sandpit` CLI, the REST API over a Unix socket, SSH or TLS, an
   OpenAPI file and a Go SDK.
 
-The code also has these parts, but the releases do not contain them yet:
+The code also has these parts, but the first release will not contain them:
 
 - the vz backend for macOS on Apple silicon. See
   [macOS](docs/install.md#macos).
@@ -123,7 +126,7 @@ The status of the microVM backends and of the newest features:
 
 | Feature | Status |
 | --- | --- |
-| MicroVMs: libkrun on Linux | Done. The Linux packages contain the libkrun files. The backend `auto` selects libkrun when the host has KVM. Only CI boots a microVM in the tests, because a boot needs `/dev/kvm`: see the jobs `kvm-smoke` and `e2e-libkrun`. These jobs run on x86-64 only. For Linux on Arm64, CI only builds the programs and the guest files, and boots no libkrun microVM. See [Prepare the host for the libkrun backend](docs/install.md#prepare-the-host-for-the-libkrun-backend). |
+| MicroVMs: libkrun on Linux | Done. The Linux packages of a release contain the libkrun files. For a build from source, you build them yourself. The backend `auto` selects libkrun when the host has KVM. Only CI boots a microVM in the tests, because a boot needs `/dev/kvm`: see the jobs `kvm-smoke` and `e2e-libkrun`. These jobs run on x86-64 only. For Linux on Arm64, CI only builds the programs and the guest files, and boots no libkrun microVM. See [Prepare the host for the libkrun backend](docs/install.md#prepare-the-host-for-the-libkrun-backend). |
 | MicroVMs: Virtualization.framework on macOS | In the code, not in the releases. The `macos` CI job builds the vz backend and runs its unit tests. Only a self-hosted Mac with Apple silicon can boot it (`e2e-vz.yml`). The releases get macOS files after `e2e-vz.yml` passes once. See [macOS](docs/install.md#macos). |
 | MicroVMs: OpenVMM on Windows | In the code, not in the releases. The `windows` CI job builds the Windows programs on x64 and Arm64 and runs their unit tests. The GitHub runners have no Windows Hypervisor Platform, so only a self-hosted Windows host can boot a microVM (`e2e-openvmm.yml`). The releases get Windows files after these tests pass on a Windows host with the Windows Hypervisor Platform. See [Windows](docs/install.md#windows). |
 | Review mode | Done. `sandpit diff` and `sandpit apply` work on a running sandbox of each backend, and on a stopped gVisor sandbox. Start a stopped microVM sandbox first. See [Review mode](docs/workspaces.md#review-mode). |
@@ -143,44 +146,16 @@ The benchmarks of the backends are in
 ## Install
 
 You need Linux on x86-64 or Arm64. For the libkrun backend, the host also
-needs `/dev/kvm`. The releases have no files for macOS or Windows yet, and
-no desktop app. See [docs/install.md](docs/install.md) for the full
+needs `/dev/kvm`. See [docs/install.md](docs/install.md) for the full
 requirements.
 
-### From a package
-
-1. Download the `.deb` or `.rpm` package for your architecture from the
-   [releases page](https://github.com/itbm-labs/sandpit/releases).
-2. Install the package:
-
-   ```console
-   $ sudo apt install ./sandpit_*_amd64.deb      # Debian and Ubuntu
-   $ sudo dnf install ./sandpit-*.x86_64.rpm     # Fedora
-   ```
-
-3. Start the daemon as your own user:
-
-   ```console
-   $ systemctl --user enable --now sandpitd
-   ```
-
-4. Check the host:
-
-   ```console
-   $ sandpit doctor
-   ```
-
-The packages contain gVisor `runsc` and the files of the libkrun backend:
-libkrun, the guest kernel and `mke2fs`.
-
-### From source
+There is no release yet, so there is no package to download. Build Sandpit
+from source:
 
 1. Install Go (see `go.mod` for the version), GNU make, Git and a C
    compiler, for example the `build-essential` package on Debian and
    Ubuntu.
-2. Install gVisor `runsc` and the `uidmap` package. See
-   [docs/install.md](docs/install.md).
-3. Build and install Sandpit:
+2. Build and install Sandpit:
 
    ```console
    $ git clone https://github.com/itbm-labs/sandpit.git
@@ -189,14 +164,27 @@ libkrun, the guest kernel and `mke2fs`.
    $ sudo make install
    ```
 
-4. Start the daemon:
+3. Install the `uidmap` package and gVisor `runsc`. See
+   [Install gVisor runsc](docs/install.md#install-gvisor-runsc).
+4. On Ubuntu 23.10 and later, install the AppArmor profile, and change its
+   path of `sandpitd` to `/usr/local/bin/sandpitd`. Without the profile,
+   Ubuntu does not let the daemon start a sandbox. See
+   [AppArmor on Ubuntu](docs/install.md#apparmor-on-ubuntu).
+5. Start the daemon:
 
    ```console
    $ systemctl --user daemon-reload
    $ systemctl --user enable --now sandpitd
    ```
 
-5. Optional: build the desktop app. It needs Node.js and npm, and the
+6. Check the host. `sandpit doctor` gives a hint for each problem, for
+   example when your user has no subordinate IDs:
+
+   ```console
+   $ sandpit doctor
+   ```
+
+7. Optional: build the desktop app. It needs Node.js and npm, and the
    development files of GTK 4 and WebKitGTK 6.0. The app is
    `bin/sandpit-desktop`:
 
@@ -204,6 +192,14 @@ libkrun, the guest kernel and `mke2fs`.
    $ make desktop-frontend
    $ make desktop
    ```
+
+A source build has no files of the libkrun backend, so it uses gVisor. To
+use microVMs, build the guest files too. See
+[Install from source](docs/install.md#install-from-source).
+
+The first release will have `.deb` and `.rpm` packages and tarballs, with
+gVisor `runsc` and the files of the libkrun backend in the packages. See
+[Install from a package](docs/install.md#install-from-a-package).
 
 ## A first session
 

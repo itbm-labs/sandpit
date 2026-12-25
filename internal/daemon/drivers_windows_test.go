@@ -129,8 +129,8 @@ func TestDenyRestricted(t *testing.T) {
 		t.Errorf("the thread access list %s does not deny RESTRICTED first (%v)", sd, err)
 	}
 
-	tok, err := windows.OpenCurrentProcessToken()
-	if err != nil {
+	var tok windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &tok); err != nil {
 		t.Fatal(err)
 	}
 	defer tok.Close()

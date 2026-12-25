@@ -33,7 +33,7 @@ func TestBaseTemplateOldDaemon(t *testing.T) {
 			h.srv.Unlock()
 			h.mustRun(1, args...)
 			if !strings.Contains(h.errs(), "Error: the daemon has version 0.0.9, which does not know the base template docker of this CLI (version ") ||
-				!strings.Contains(h.errs(), "sandpit daemon stop, then sandpit daemon start") {
+				!strings.Contains(h.errs(), "sandpit daemon restart") {
 				t.Errorf("stderr = %q", h.errs())
 			}
 			if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")) + len(h.srv.RequestsTo("POST", "/v1/templates/pull")); n != 0 {
@@ -46,14 +46,14 @@ func TestBaseTemplateOldDaemon(t *testing.T) {
 // run with a base template and a sandbox that exists: a warning only when
 // the sandbox lacks something.
 func TestRunBaseTemplateReuse(t *testing.T) {
-	const noEffect = "the create flags and the agent arguments have no effect"
+	const noEffect = "these options have no effect"
 	for _, tc := range []struct {
 		have, flag, want, not string
 	}{
 		{"docker", "docker", "", noEffect},
 		{"full", "docker", "", noEffect},
-		{"slim", "docker", "Warning: sandbox claude-proj exists with the base template slim, so --template docker has no effect. To add Docker to it, run: sandpit exec -u root claude-proj -- sandpit-add-docker\n", noEffect},
-		{"slim", "full", "so --template full has no effect. Remove it first to change the template: sandpit rm -f claude-proj\n", noEffect},
+		{"slim", "docker", "Warning: sandbox claude-proj exists, so these options have no effect: --template docker (it has the base template slim). To add Docker to the sandbox, run: sandpit exec -u root claude-proj -- sandpit-add-docker\n", "sandpit rm"},
+		{"slim", "full", "--template full (it has the base template slim). Only a new sandbox can have these options: give it another --name, or remove this sandbox first with: sandpit rm claude-proj\n", "sandpit-add-docker"},
 		{"", "docker", noEffect, "sandpit-add-docker"},
 		{"slim", "ghcr.io/me/claude:1", noEffect, "sandpit-add-docker"},
 	} {

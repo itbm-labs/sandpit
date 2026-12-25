@@ -224,7 +224,7 @@ type fakePrincipal struct {
 // generated router registers them.
 var fakeScopes = sync.OnceValue(func() map[string]tokens.Scope {
 	out := map[string]tokens.Scope{}
-	doc, err := api.GetSwagger()
+	doc, err := api.GetSpec()
 	if err != nil || doc.Paths == nil {
 		return out
 	}

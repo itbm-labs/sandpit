@@ -40,7 +40,7 @@ var (
 	openaiPlaceholderRE  = regexp.MustCompile(`^sk-sandpit-[A-Za-z0-9]{32}$`)
 )
 
-// The hosts of the phase 2 agents that FakeNet serves (see fakeNames).
+// The hosts of copilot, kiro and opencode that FakeNet serves (see fakeNames).
 const (
 	copilotAPIHost = "api.individual.githubcopilot.com"
 	kiroAPIHost    = "q.us-east-1.amazonaws.com"
@@ -74,8 +74,8 @@ type agentWant struct {
 	open string
 }
 
-// testAgents are the agents of TestAgents: the agents that phase 2 adds,
-// and Docker Agent.
+// testAgents are the agents of TestAgents: GitHub Copilot CLI, OpenCode,
+// Kiro CLI and Docker Agent.
 var testAgents = []agentWant{
 	{
 		agent:      "copilot",
@@ -252,8 +252,8 @@ func (n *valueNames) values() []string {
 	return out
 }
 
-// TestAgents checks the adapters of the phase 2 agents (copilot, opencode
-// and kiro) and of Docker Agent (docker-agent) on the test template,
+// TestAgents checks the adapters of copilot, opencode, kiro and
+// docker-agent on the test template,
 // against FakeNet: the placeholders and the environment of each agent, the
 // template rules and policy check with the deny-all preset, the selection
 // of one owner for api.github.com (copilot and github), the injection for

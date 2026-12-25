@@ -4,8 +4,8 @@ package diskspace
 
 import "golang.org/x/sys/unix"
 
-// Free returns the free disk space for a normal user in the file system
-// of dir.
+// Free returns the free disk space for a normal user in the file
+// system of dir.
 func Free(dir string) (int64, error) {
 	var st unix.Statfs_t
 	if err := unix.Statfs(dir, &st); err != nil {

@@ -66,7 +66,7 @@ func TestKrunRoundTrip(t *testing.T) {
 			t.Errorf("vmm.json has no %s:\n%s", want, data)
 		}
 	}
-	// A gVisor file of phase 1 has no kind and no vm section.
+	// An old gVisor file has no kind and no vm section.
 	g := sample(dir)
 	if err := g.Write(p); err != nil {
 		t.Fatal(err)

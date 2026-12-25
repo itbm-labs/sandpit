@@ -59,7 +59,7 @@ func FuzzFromAudit(f *testing.F) {
 		f.Add(r.Sandbox, r.Host, r.IP, r.Port, string(r.PathType), r.Decision, r.RuleID, r.Reason, r.Kind,
 			r.BytesSent, r.BytesReceived, r.DurationMS, r.Method, r.Path, r.Status, r.MCPServer, r.MCPTool, r.MCPMethod)
 	}
-	f.Add("", "\xff\x00", "::ffff:1.2.3.4%eth0", uint16(65535), "dns", "allow", "org:x", "‮", "credential-misuse",
+	f.Add("", "\xff\x00", "::ffff:1.2.3.4%eth0", uint16(65535), "dns", "allow", "org:x", "\u202e", "credential-misuse",
 		int64(-1), int64(1<<62), int64(-5), "get", "/a?b#c", 99999, "", "", "")
 	f.Fuzz(func(t *testing.T, sandbox, host, ip string, port uint16, pathType, decision, ruleID, reason, kind string,
 		sent, received, duration int64, method, path string, status int, server, tool, mcpMethod string) {
@@ -85,7 +85,7 @@ func FuzzFromEvent(f *testing.F) {
 		}
 		f.Add(e.Type, e.Sandbox, int64(testSeq), b)
 	}
-	f.Add(events.TypeAlert, "s", int64(1), []byte(`{"kind":"x","details":{"\u0000":"‮"}}`))
+	f.Add(events.TypeAlert, "s", int64(1), []byte(`{"kind":"x","details":{"\u0000":"`+"\u202e"+`"}}`))
 	f.Add(events.TypeOperation, "", int64(0), []byte(`{"error":{"message":12},"progress":1e400}`))
 	f.Add(events.TypeToken, "", int64(-1), []byte(`[]`))
 	f.Fuzz(func(t *testing.T, typ, sandbox string, seq int64, data []byte) {

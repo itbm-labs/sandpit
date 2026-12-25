@@ -3,20 +3,10 @@ package config
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
-
-func writeSettings(t *testing.T, text string) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "settings.yaml")
-	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
 
 // The value of an agent is a template reference, as in older versions, or a
 // map.

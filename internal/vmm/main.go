@@ -3,7 +3,6 @@ package vmm
 import (
 	"fmt"
 	"os"
-	"runtime"
 
 	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/vmm/openvmm"
@@ -115,7 +114,7 @@ func main(args []string) int {
 // a disk with no free space, else 1.
 func fail(err error) int {
 	fmt.Fprintln(os.Stderr, "sandpit-vmm:", err)
-	if diskspace.IsFull(runtime.GOOS, err) {
+	if diskspace.IsFull(err) {
 		return vmmconf.ExitDiskFull
 	}
 	return 1

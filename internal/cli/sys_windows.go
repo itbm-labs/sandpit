@@ -115,6 +115,10 @@ func processAlive(pid int) bool { return winsec.ProcessAlive(pid) }
 // helpers are not in the job of the daemon.
 func terminate(pid int) error { return winsec.TerminateProgram(pid, "sandpitd") }
 
+// kill ends a process that does not act on terminate. On Windows,
+// terminate already ends the process.
+func kill(pid int) error { return terminate(pid) }
+
 // openShared opens a log file for reading. Another program can rename or
 // remove the file while it is open (winsec.OpenShared).
 func openShared(name string) (*os.File, error) { return winsec.OpenShared(name) }

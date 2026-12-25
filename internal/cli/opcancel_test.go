@@ -69,7 +69,7 @@ func TestCreateCancel(t *testing.T) {
 			if code != 1 || cancels(h, id) != 1 || h.sandboxCount() != 0 {
 				t.Errorf("exit %d, %d cancels, %d sandboxes", code, cancels(h, id), h.sandboxCount())
 			}
-			hasTexts(t, "stderr", h.errs(), "Cancelling the create...\n", "Error: the create was cancelled\n", "Hint: Sandpit removed the new sandbox.\n")
+			hasTexts(t, "stderr", h.errs(), "Cancelling the create of sandbox box.", "Error: the create was cancelled, and sandbox box was removed\n")
 		})
 	}
 }
@@ -90,49 +90,11 @@ func TestCreateKitApprovalCancel(t *testing.T) {
 	if code := <-done; code != 1 || h.sandboxCount() != 0 {
 		t.Errorf("exit %d, %d sandboxes", code, h.sandboxCount())
 	}
-	hasTexts(t, "stderr", h.errs(), "Error: the create was cancelled\n")
+	hasTexts(t, "stderr", h.errs(), "Error: the create was cancelled, and sandbox box was removed\n")
 	h.srv.Lock()
 	defer h.srv.Unlock()
 	if len(h.srv.Answers) != 0 {
 		t.Errorf("answers %+v", h.srv.Answers)
-	}
-}
-
-// The daemon does not cancel a create whose sandbox starts, and an older
-// daemon cancels no create. The CLI tells that the daemon continues, and
-// how to remove the sandbox.
-func TestCreateCancelRefused(t *testing.T) {
-	const hint = "Hint: The daemon continues to make sandbox box. To stop the sandbox and remove it, run: sandpit rm -f box\n"
-	for name, tc := range map[string]struct {
-		old  bool
-		want string
-	}{
-		"starts": {want: "is complete and starts now, so the create cannot be cancelled\n"},
-		"old":    {old: true, want: "an operation of the kind sandbox.create cannot be cancelled\n"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHarness(t)
-			h.srv.NoCancelCreate = tc.old
-			h.srv.OpPolls = 1 << 30
-			done := make(chan int, 1)
-			go func() { done <- h.run("create", "claude", "--name", "box") }()
-			h.runningOp(api.OperationKindSandboxCreate)
-			if !tc.old {
-				h.srv.Lock()
-				for _, sb := range h.srv.Sandboxes {
-					sb.State = api.SandboxStateStarting
-				}
-				h.srv.Unlock()
-			}
-			waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
-			if code := <-done; code != 1 || h.sandboxCount() != 1 {
-				t.Errorf("exit %d, %d sandboxes", code, h.sandboxCount())
-			}
-			hasTexts(t, "stderr", h.errs(), "Error: cannot cancel the create: ", tc.want, hint)
-			if strings.Contains(h.errs(), "was cancelled") {
-				t.Errorf("stderr = %q", h.errs())
-			}
-		})
 	}
 }
 
@@ -234,7 +196,7 @@ func TestCreateOldDaemon(t *testing.T) {
 		if code := h.run(args...); code == 0 {
 			t.Errorf("%q: exit 0", args)
 		}
-		hasTexts(t, "stderr", h.errs(), "the daemon has version 0.0.9, which cannot make the official templates of this CLI", "sandpit daemon stop, then sandpit daemon start")
+		hasTexts(t, "stderr", h.errs(), "the daemon has version 0.0.9, which cannot make the official templates of this CLI", "sandpit daemon restart")
 		if strings.Contains(h.errs(), "Build it once") {
 			t.Errorf("%q: stderr %q", args, h.errs())
 		}

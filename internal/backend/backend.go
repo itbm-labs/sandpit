@@ -16,6 +16,8 @@
 //     file system in several folders (Image.RootfsDirs).
 //   - DeviceDiskLimit: the size of the disk device is the disk limit. The
 //     guest gets ENOSPC at the limit, and the sandbox continues to run.
+//   - DiskGrower: a driver with a disk device can make the disk of a
+//     sandbox larger.
 //   - ChangeExporter: the driver writes the changes of a stopped sandbox
 //     to its root file system as one OCI layer.
 //   - ReviewReader: the driver reads the upper layer of the review
@@ -24,8 +26,8 @@
 //     one file, so that a move to another host can copy the disk image.
 //
 // The microVM driver (package backend/microvm, the backends libkrun, vz
-// and openvmm) implements DiskImager, DiskStacker, DeviceDiskLimit and
-// ChangeExporter (with an export VM). It also implements
+// and openvmm) implements DiskImager, DiskStacker, DeviceDiskLimit,
+// DiskGrower and ChangeExporter (with an export VM). It also implements
 // templates.DiskBuilder and templates.LayersDiskBuilder: it makes the disks
 // of the templates. The gVisor driver implements RootfsStacker,
 // ChangeExporter and ReviewReader.
@@ -58,6 +60,9 @@ type Mount struct {
 
 // Shadow puts a sandbox-local folder over a guest path.
 type Shadow struct {
+	// Index is the number of the folder of the sandbox: HostDir ends with
+	// it. A folder keeps its number for the life of the sandbox.
+	Index int `json:"index"`
 	// GuestPath is the absolute guest path, for example
 	// /home/me/src/app/node_modules.
 	GuestPath string `json:"guest_path"`
@@ -156,6 +161,14 @@ const (
 // still applies.
 const FeatureResourceLimits = "resource-limits"
 
+// Reasons of the end of a sandbox (Status.StopReason).
+const (
+	// StopReasonMemoryLimit: the sandbox needed more than its memory limit.
+	StopReasonMemoryLimit = "memory-limit"
+	// StopReasonHostMemory: the host had no free memory.
+	StopReasonHostMemory = "host-memory"
+)
+
 // Status is the run status of a sandbox.
 type Status struct {
 	State     State     `json:"state"`
@@ -163,6 +176,9 @@ type Status struct {
 	GuestPID  int       `json:"guest_pid,omitempty"`
 	StartedAt time.Time `json:"started_at,omitzero"`
 	Message   string    `json:"message,omitempty"`
+	// StopReason tells why a stopped sandbox ended when nobody stopped
+	// it. It is empty when the backend does not know.
+	StopReason string `json:"stop_reason,omitempty"`
 	// LimitsApplied tells if the CPU, memory and process limits apply to
 	// this run of a running sandbox. It is nil when the backend does not
 	// know, for example for a sandbox that an earlier daemon started.
@@ -183,7 +199,8 @@ type Driver interface {
 	// stops.
 	Start(ctx context.Context, spec *Spec) error
 	// Stop asks the guest to stop, waits up to timeout, then kills the guest
-	// and the helper.
+	// and the helper. With a timeout of 0 or less, the processes in the
+	// guest get no time to stop: the guest kills them at once.
 	Stop(ctx context.Context, id string, timeout time.Duration) error
 	// Remove deletes the disk of a stopped sandbox.
 	Remove(ctx context.Context, id string) error
@@ -303,6 +320,16 @@ type DeviceDiskLimit interface {
 	// DeviceDiskLimit tells that the disk limit is the size of the disk
 	// device. A DeviceDiskLimit driver returns true.
 	DeviceDiskLimit() bool
+}
+
+// DiskGrower is an optional interface of a DeviceDiskLimit driver. Prepare
+// of a driver that implements it makes the disk of a stopped sandbox larger
+// when Resources.DiskBytes is more than its size, and the guest makes the
+// file system larger at the start. No driver makes a disk smaller.
+type DiskGrower interface {
+	// GrowsDisk tells that the driver makes a disk larger. A DiskGrower
+	// driver returns true.
+	GrowsDisk() bool
 }
 
 // DiskMover is an optional interface of a Driver. A driver that implements

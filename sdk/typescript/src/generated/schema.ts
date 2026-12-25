@@ -53,7 +53,22 @@ export interface paths {
         delete: operations["deleteSandbox"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change the settings of a sandbox.
+         * @description Changes the settings that are in the body. The other settings stay.
+         *
+         *     `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+         *     once. The other settings apply at the next start: a stopped sandbox
+         *     has them at once, and a sandbox that runs shows them in `pending`
+         *     until it stops or starts again. On a backend that measures the disk
+         *     (`gvisor`), a new disk limit also applies at once.
+         *
+         *     The disk limit of a microVM sandbox can only grow. A mount or a
+         *     shadow folder of a sandbox with kits cannot change. With a `run`
+         *     token, the sources of `add_mounts` must be in the roots of the
+         *     token.
+         */
+        patch: operations["updateSandbox"];
         trace?: never;
     };
     "/v1/sandboxes/{id}/start": {
@@ -88,8 +103,75 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop a sandbox. The disk stays. */
+        /**
+         * Stop a sandbox. The disk stays.
+         * @description Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+         *     operation also removes it, and then has no `sandbox` at its end. When
+         *     the daemon keeps such a sandbox, a warning of the `sandbox` of the
+         *     operation tells why. A sandbox that does not run stays.
+         */
         post: operations["stopSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a sandbox and start it again.
+         * @description Stops the sandbox if it runs, and starts it. The disk stays. The new
+         *     run has the settings that wait in `pending`. A sandbox with
+         *     `auto_remove` stays too.
+         */
+        post: operations["restartSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the logs of a sandbox.
+         * @description Gives the output of the agent session and the log of the helper
+         *     process of the sandbox, sorted by time. Each line of the answer is one
+         *     `SandboxLogEntry`. The daemon keeps the logs after the sandbox stops,
+         *     and removes them with the sandbox. It keeps only the last output, up
+         *     to 12 MiB for the agent and 3 MiB for the helper.
+         *
+         *     The agent output has the text of the terminal, with no control
+         *     characters and no terminal commands. A line that the agent writes again
+         *     and again, for example a progress bar, is there one time. The last
+         *     entries are the lines that are on the terminal now.
+         *
+         *     The agent output is untrusted data of the sandbox. It can have what the
+         *     user typed and what the agent showed, so the route needs the scope
+         *     `run`.
+         */
+        get: operations["getSandboxLogs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -384,19 +466,17 @@ export interface paths {
         /**
          * Cancel a long operation.
          * @description Cancels an operation that has not ended. These kinds can be
-         *     cancelled: `secret.login`, `template.pull`, `template.save`,
-         *     `template.import`, `sandbox.import`, `kit.pull`, `mcp.login`,
-         *     `agent.update` and `sandbox.create`. The operation then ends in the
-         *     state `failed`, with the error code `conflict` and the message "the
-         *     operation was cancelled". An operation of another kind, or an
-         *     operation that has ended, gives `conflict`.
+         *     cancelled: `sandbox.create`, `secret.login`, `template.save`,
+         *     `template.import`, `sandbox.import`, `kit.pull` and `mcp.login`. The
+         *     operation then ends in the state `failed`, with the error code
+         *     `conflict` and the message "the operation was cancelled". An
+         *     operation of another kind, or an operation that has ended, gives
+         *     `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
+         *     a token needs the scope `admin`.
          *
-         *     The cancel of a `sandbox.create` removes the new sandbox. It works
-         *     while the daemon downloads or makes the template. When the sandbox
-         *     is complete and starts, it gives `conflict`.
-         *
-         *     To cancel a `secret.login`, an `mcp.login` or an
-         *     `agent.update` operation, a token needs the scope `admin`.
+         *     The cancel of a `sandbox.create` removes the new sandbox. When the
+         *     create found a sandbox that exists, the sandbox stays, and only its
+         *     start stops.
          */
         delete: operations["cancelOperation"];
         options?: never;
@@ -694,23 +774,6 @@ export interface paths {
          * @description Pulls a template image. With a token that has the scope `run`, only
          *     a registry reference is accepted. An `oci-layout:` or
          *     `docker-archive:` path on the daemon host needs the scope `admin`.
-         *
-         *     The name of an official agent template
-         *     (`sandpit.invalid/NAME:HASH`) is not in a registry. The daemon
-         *     makes this template: it downloads the base image and the files of
-         *     the agent from the vendor. Each pull of the name looks for a new
-         *     base image. A create that needs the template makes it too. The
-         *     daemon makes only the names of its own version, on the base image
-         *     in its settings and on the base templates.
-         *
-         *     The short names `slim`, `docker` and `full` are the base templates
-         *     of Sandpit, when the daemon has the function `base-templates`.
-         *
-         *     With `agent`, the daemon makes the official template of that agent
-         *     again, on the newest base image. The template has the version of the
-         *     agent that the settings select, so a new sandbox uses it. When the
-         *     settings select another version than the pinned one, the daemon can
-         *     ask the vendor of the agent for it first.
          */
         post: operations["pullTemplate"];
         delete?: never;
@@ -749,6 +812,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/templates/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove templates and files that no sandbox uses.
+         * @description Removes the templates that have no reference any more and the files
+         *     that a pull left when it stopped. With `all`, it also removes each
+         *     template that no sandbox uses. Kits stay. While a pull or a create
+         *     runs, the answer is `409 conflict`.
+         */
+        post: operations["pruneTemplates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/templates/{id}": {
         parameters: {
             query?: never;
@@ -764,71 +850,6 @@ export interface paths {
         post?: never;
         /** Remove a template that no sandbox uses. */
         delete: operations["deleteTemplate"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List the agents and their versions.
-         * @description Lists the agents of this Sandpit version, with the version of the
-         *     agent and the template that a new sandbox gets. The setting
-         *     `agents.<name>.version` selects the version.
-         *
-         *     With `check`, the daemon first asks the vendor of each agent for the
-         *     newest version, for example the npm registry. This can take up to
-         *     one minute. An error of one vendor is in `check_error` of its
-         *     agent. Without `check`, the daemon sends no request, and
-         *     `latest_version` is the answer of the last check. For `check`, a
-         *     token needs the scope `run`.
-         */
-        get: operations["listAgents"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/agents/{name}/update": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The name of the agent, for example `claude`. */
-                name: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Give new sandboxes another version of an agent.
-         * @description Makes the template with another version of the agent, and then
-         *     writes the setting `agents.<name>.version`. The daemon gets the
-         *     version and the checksums of its files from the vendor of the
-         *     agent, and records them: a later use of the version checks the
-         *     same checksums. A failed update does not change the setting.
-         *
-         *     The sandboxes that exist keep their template, and so their version
-         *     of the agent.
-         *
-         *     The operation has the kind `agent.update`. Its `template` field has
-         *     the template when it ends, and `template.agent_version` the version.
-         *
-         *     An agent with a template in the settings gives `conflict`, and an
-         *     agent with no version (`shell`) gives `invalid_argument`.
-         */
-        post: operations["updateAgent"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -923,8 +944,9 @@ export interface paths {
          *     `credential-helper` (a credential helper failed or did not answer
          *     in time), `driver-plugin` (a driver plug-in stopped or failed its
          *     health check), `auth-blocked` (20 failed authentications in one
-         *     minute from one source) and `credential-rate` (a credential binding
-         *     of a sandbox is over its rate limit).
+         *     minute from one source), `credential-rate` (a credential binding
+         *     of a sandbox is over its rate limit) and `auto-remove` (the daemon
+         *     did not remove a sandbox with `auto_remove` after its stop).
          *
          *     No event has a token, an authorisation code or the content of a
          *     file.
@@ -2090,15 +2112,7 @@ export interface components {
             /** @description Absolute host path of the primary workspace. Empty for a mountless sandbox. */
             workspace?: string;
             mode?: components["schemas"]["WorkspaceMode"];
-            /**
-             * @description Template image reference. The default comes from the agent. The
-             *     short names `slim`, `docker` and `full` are the base templates
-             *     of Sandpit, when the daemon has the function `base-templates`.
-             *     A short name selects the base image of the official template of
-             *     the agent. For the agent `shell`, it selects the template. When
-             *     the request finds a sandbox that exists and whose base template
-             *     has less than the short name asks for, the error is `conflict`.
-             */
+            /** @description Template image reference. The default comes from the agent. */
             template?: string;
             /**
              * @description Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
@@ -2150,6 +2164,89 @@ export interface components {
              * @default true
              */
             mcp?: boolean;
+            restart_policy?: components["schemas"]["RestartPolicy"];
+            /**
+             * Format: int64
+             * @description Stop the sandbox when nobody uses it for this time. 0, the
+             *     default, turns it off. The smallest time is 60 seconds.
+             */
+            idle_timeout_seconds?: number;
+            /**
+             * @description Remove the sandbox and its disk when it stops: after a stop, after
+             *     the idle timeout, and when the agent ends. It stays when it stopped
+             *     because of an error, and when it has changes of review mode that
+             *     are not applied. It does not work with the restart policy
+             *     `unless-stopped`.
+             * @default false
+             */
+            auto_remove?: boolean;
+        };
+        /**
+         * @description What the daemon does when it starts and the sandbox does not run, for
+         *     example after a restart of the computer. `no`: the sandbox stays
+         *     stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+         *     before and nobody stopped it.
+         * @enum {string}
+         */
+        RestartPolicy: "no" | "unless-stopped";
+        /** @description The settings to change. A field that is not set does not change. */
+        SandboxUpdate: {
+            /** @description New limits. A value of 0 does not change the limit. */
+            resources?: components["schemas"]["Resources"];
+            /** @description Environment variables to set, by name. */
+            env?: {
+                [key: string]: string;
+            };
+            /** @description Names of environment variables to remove. */
+            remove_env?: string[];
+            /** @description Mounts to add. A mount with the guest path of an extra mount replaces that mount. */
+            add_mounts?: components["schemas"]["Mount"][];
+            /** @description Guest paths of the extra mounts to remove. */
+            remove_mounts?: string[];
+            /** @description Workspace-relative paths that get a sandbox-local folder. */
+            add_shadows?: string[];
+            /**
+             * @description Shadow folders to remove, as workspace-relative or guest paths. The
+             *     guest then sees the folder of the host. The data of the shadow
+             *     folder stays, and comes back when you add the folder again.
+             */
+            remove_shadows?: string[];
+            restart_policy?: components["schemas"]["RestartPolicy"];
+            /**
+             * Format: int64
+             * @description See `SandboxCreate`. 0 turns the idle timeout off.
+             */
+            idle_timeout_seconds?: number;
+            /** @description See `SandboxCreate`. */
+            auto_remove?: boolean;
+        };
+        /**
+         * @description Settings of an update that wait for the next start of the sandbox. A
+         *     field that is not set does not change. `resources` has only the limits
+         *     that change. `mounts` and `shadows` have the full new lists.
+         */
+        SandboxPending: {
+            resources?: components["schemas"]["Resources"];
+            mounts?: components["schemas"]["Mount"][];
+            shadows?: string[];
+            /** @description The names of the environment variables that change. The values never show. */
+            env?: string[];
+        };
+        /**
+         * @description `agent`: the output of the agent session. `helper`: the log of the
+         *     helper process, which runs the sandbox on the host.
+         * @enum {string}
+         */
+        SandboxLogSource: "agent" | "helper";
+        SandboxLogEntry: {
+            /**
+             * Format: date-time
+             * @description Not set when the line has no time.
+             */
+            time?: string;
+            source: components["schemas"]["SandboxLogSource"];
+            /** @description One line of text with no control characters. */
+            message: string;
         };
         /**
          * @description SSH agent forwarding for a sandbox. The settings are fixed when the
@@ -2196,14 +2293,22 @@ export interface components {
             backend: string;
             template: components["schemas"]["TemplateRef"];
             state: components["schemas"]["SandboxState"];
-            /**
-             * @description The ID of the operation that works on the sandbox now, for
-             *     example the create of another client. Only `GET
-             *     /v1/sandboxes/{id}` gives it, and only in the states `creating`,
-             *     `starting`, `stopping` and `removing`.
-             */
-            operation?: string;
             error?: string;
+            /**
+             * @description Why the sandbox stopped, when no user stopped it. It is also
+             *     there while the daemon stops the sandbox. `error` has the text
+             *     for the user. A later version can have more reasons.
+             *
+             *     - `disk-limit`: the disk used more than its limit, and the
+             *       daemon stopped the sandbox.
+             *     - `memory-limit`: the sandbox needed more than its memory limit,
+             *       and the kernel of the host stopped it.
+             *     - `host-memory`: the host had no free memory, and its kernel
+             *       stopped the sandbox.
+             *     - `idle-timeout`: nobody used the sandbox for its idle timeout,
+             *       and the daemon stopped it.
+             */
+            stop_reason?: string;
             resources: components["schemas"]["Resources"];
             /** @description The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. */
             mounts: components["schemas"]["Mount"][];
@@ -2231,9 +2336,18 @@ export interface components {
             disk_usage_bytes?: number;
             /**
              * Format: int64
+             * @description Set only for a running sandbox that started above its disk limit.
+             *     The daemon stops the sandbox when the disk uses more than this
+             *     number of bytes. Delete files in the sandbox, or copy your work
+             *     out of it.
+             */
+            disk_stop_bytes?: number;
+            /**
+             * Format: int64
              * @description The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
              */
             memory_usage_bytes?: number;
+            memory_kill?: components["schemas"]["MemoryKill"];
             agent_session?: components["schemas"]["AgentSession"];
             /** @description Credential services with a placeholder in this sandbox. */
             services?: string[];
@@ -2262,39 +2376,53 @@ export interface components {
             review?: components["schemas"]["ReviewInfo"];
             kit?: components["schemas"]["SandboxKitSummary"];
             helper?: components["schemas"]["SandboxHelper"];
+            /**
+             * Format: int64
+             * @description The bytes that the sandbox received from the network since the
+             *     daemon connected to this run. Not set for a sandbox that does not
+             *     run.
+             */
+            readonly network_received_bytes?: number;
+            /**
+             * Format: int64
+             * @description The bytes that the sandbox sent, as `network_received_bytes`.
+             */
+            readonly network_sent_bytes?: number;
+            /**
+             * Format: date-time
+             * @description The last time that somebody or the agent used the sandbox. The
+             *     daemon measures it about each 30 seconds. Not set for a sandbox
+             *     that never ran.
+             */
+            readonly last_used_at?: string;
+            restart_policy?: components["schemas"]["RestartPolicy"];
+            /**
+             * Format: int64
+             * @description The daemon stops the sandbox when nobody uses it for this time. Not set when the idle timeout is off.
+             */
+            idle_timeout_seconds?: number;
+            /** @description The daemon removes the sandbox when it stops. */
+            auto_remove?: boolean;
+            pending?: components["schemas"]["SandboxPending"];
         };
         TemplateRef: {
             ref: string;
             digest?: string;
-            /**
-             * @description The base template that the template starts from: `slim`,
-             *     `docker` or `full`. Each one has all that the ones before it
-             *     have. Not set when the template does not tell it.
-             */
-            base?: string;
         };
         /** @enum {string} */
         OperationState: "pending" | "running" | "succeeded" | "failed";
         Operation: {
             id: string;
             /** @enum {string} */
-            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "agent.update";
+            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "sandbox.restart";
             /**
-             * @description Sandbox ID, template reference or kit reference. For a
-             *     `template.pull` of an agent, it can be the name of the agent. For
+             * @description Sandbox ID, template reference or kit reference. For
              *     `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-             *     the MCP server as `<scope>/<name>`. For `agent.update`, the
-             *     name of the agent.
+             *     the MCP server as `<scope>/<name>`.
              */
             target?: string;
             state: components["schemas"]["OperationState"];
             progress?: string;
-            /**
-             * @description What is special in the result, for example the reason for
-             *     another base image. The warnings of a new sandbox are in
-             *     `sandbox.warnings`.
-             */
-            warnings?: string[];
             error?: components["schemas"]["Error"];
             sandbox?: components["schemas"]["Sandbox"];
             template?: components["schemas"]["Template"];
@@ -2548,8 +2676,6 @@ export interface components {
             env: string[];
             hosts: string[];
             injection?: string;
-            /** @description The phase of the Sandpit plan that added the service. */
-            phase: number;
             /** @description True when this version of the daemon supports the service. False when this version cannot use the service. */
             available?: boolean;
             /** @description The OAuth login methods of the service. Empty when the service has no OAuth login. */
@@ -2655,38 +2781,11 @@ export interface components {
             id: string;
             ref: string;
             digest: string;
-            /**
-             * Format: int64
-             * @description The size of the unpacked root file system, also of the parts that
-             *     other templates share. It is 0 when the template has only a base
-             *     disk.
-             */
+            /** Format: int64 */
             size_bytes: number;
-            /**
-             * Format: int64
-             * @description All the disk space that the template uses: the downloaded layers,
-             *     the unpacked root file system and the base disk. It includes
-             *     `shared_bytes`. A removal of the template frees `disk_bytes`
-             *     minus `shared_bytes`.
-             */
-            disk_bytes?: number;
-            /**
-             * Format: int64
-             * @description The part of `disk_bytes` that other templates or kits also use.
-             */
-            shared_bytes?: number;
-            /**
-             * @description The parts of `shared_bytes`. Not set when the template shares
-             *     nothing. For the disk space of several templates, add
-             *     `disk_bytes` minus `shared_bytes` of each one, and add the share
-             *     of each `id` one time.
-             */
-            shares?: components["schemas"]["TemplateShare"][];
             /** Format: date-time */
             pulled_at: string;
             agent?: string;
-            /** @description The version of the agent. Not set when the template does not tell it. */
-            agent_version?: string;
             workdir?: string;
             labels?: {
                 [key: string]: string;
@@ -2694,97 +2793,38 @@ export interface components {
             in_use: boolean;
             /**
              * Format: int64
-             * @description The disk space of the disks that the microVM sandboxes of the
-             *     template start from, also of the disk that other templates share.
-             *     Not set when the template has no base disk.
+             * @description The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
              */
             base_disk_bytes?: number;
         };
-        /** @description Disk space that several templates use together. */
-        TemplateShare: {
-            /** @description The same for all templates that use this space. It is valid only in one answer. */
-            id: string;
-            /** Format: int64 */
-            bytes: number;
+        TemplatePrune: {
+            /**
+             * @description Remove each template that no sandbox uses, also when it has a reference.
+             * @default false
+             */
+            all?: boolean;
+            /**
+             * @description Tell what the daemon would remove, and remove nothing.
+             * @default false
+             */
+            dry_run?: boolean;
         };
-        /** @description An agent, and the version that a new sandbox gets. */
-        AgentInfo: {
-            name: string;
-            description: string;
+        TemplatePruneResult: {
+            templates: components["schemas"]["Template"][];
             /**
-             * @description The setting `agents.<name>.version`: `pinned`, `latest` or a
-             *     version number. Not set for an agent with no version, and when
-             *     `custom_template` is true.
+             * Format: int64
+             * @description The part of `freed_bytes` that no template used, for example the files of a pull that stopped.
              */
-            version_setting?: string;
+            leftover_bytes: number;
             /**
-             * @description The version of the agent in a new sandbox. Not set when the
-             *     daemon does not know it, for example with the setting `latest`
-             *     before the first check.
+             * Format: int64
+             * @description The disk space that the prune frees.
              */
-            version?: string;
-            /**
-             * @description The version that the Sandpit project tested. Not set for an
-             *     agent with no version.
-             */
-            pinned_version?: string;
-            /**
-             * @description The newest version that the vendor offered at the time
-             *     `checked_at`. Not set before the first check.
-             */
-            latest_version?: string;
-            /** Format: date-time */
-            checked_at?: string;
-            /** @description The error of the check of this request. */
-            check_error?: string;
-            /**
-             * @description The reference of the template of a new sandbox. Not set when
-             *     the daemon must ask the vendor first.
-             */
-            template?: string;
-            /** @description True when the settings have a template reference for the agent (`agents.<name>.template`). A short name of a base template is not a reference. */
-            custom_template: boolean;
-            /**
-             * @description True when the template is on the host. If not, the next create
-             *     makes it or pulls it.
-             */
-            template_ready: boolean;
-            /** @description The ID of the template. Set only when `template_ready` is true. */
-            template_id?: string;
-            /**
-             * @description The base templates (`slim`, `docker`, `full`) on which the host
-             *     has the template with this version of the agent. A sandbox that
-             *     selects one of them needs no download. When the registry has
-             *     only `full`, a new sandbox uses the template on `full`, and
-             *     `template_ready` stays false. Not set for a custom template.
-             */
-            template_bases?: string[];
-        };
-        AgentUpdate: {
-            /**
-             * @description `pinned`, `latest` or a version number, for example `1.2.3`: the
-             *     new value of the setting `agents.<name>.version`. Without this
-             *     field, the agent gets the newest version, and never an older
-             *     one. The setting `latest` then stays, and another setting
-             *     changes to the number of the new version.
-             */
-            version?: string;
+            freed_bytes: number;
         };
         TemplatePull: {
-            /**
-             * @description An image reference, `oci-layout:/path[:tag]`,
-             *     `docker-archive:/path.tar`, or `slim`, `docker` or `full`. With
-             *     `agent`, the base image of the template: `slim`, `docker`,
-             *     `full` or the base image of the settings. An empty text selects
-             *     the base image of a new sandbox.
-             */
+            /** @description An image reference, `oci-layout:/path[:tag]` or `docker-archive:/path.tar`. */
             ref: string;
-            /**
-             * @description The name of an agent, for example `claude`. The daemon then
-             *     makes the official template of the agent. A daemon with no
-             *     function `official-templates` refuses this field.
-             */
-            agent?: string;
         };
         Event: {
             /** Format: int64 */
@@ -2843,17 +2883,6 @@ export interface components {
             kit_spec_version?: string;
             mcp?: components["schemas"]["SystemMcpInfo"];
             org_policy?: components["schemas"]["SystemOrgPolicyInfo"];
-            /**
-             * @description The names of the functions that a client can look for before it
-             *     uses them. A daemon that does not have a function leaves its
-             *     name out, and an old daemon does not send the field.
-             *     `official-templates`: the daemon makes the official agent
-             *     templates. `agent-versions`: the daemon has the operations
-             *     `listAgents` and `updateAgent`. `base-templates`: the daemon
-             *     knows the short names `slim`, `docker` and `full` of the base
-             *     templates.
-             */
-            features?: string[];
         };
         /** @description A public key in the SSH agent of the host. No field holds private data. */
         SSHKey: {
@@ -2885,6 +2914,20 @@ export interface components {
             name: string;
             /** Format: int64 */
             bytes: number;
+            state?: components["schemas"]["SandboxState"];
+            /** Format: date-time */
+            last_used_at?: string;
+            /**
+             * Format: int64
+             * @description The disk limit of the sandbox.
+             */
+            limit_bytes?: number;
+        };
+        VolumeUsage: {
+            name: string;
+            sandbox: string;
+            /** Format: int64 */
+            bytes: number;
         };
         DiskUsage: {
             /** Format: int64 */
@@ -2895,6 +2938,21 @@ export interface components {
              * @description The size of the cache of the registry mirror. `total_bytes` includes it.
              */
             mirror_bytes?: number;
+            /**
+             * @description The templates, as in `GET /v1/templates`. `templates_bytes` also
+             *     includes the downloaded layers and the kits.
+             */
+            templates?: components["schemas"]["Template"][];
+            /**
+             * Format: int64
+             * @description The files in the template store that no template uses, for example
+             *     from a pull that stopped. `templates_bytes` includes them.
+             *     `POST /v1/templates/prune` removes them. Not set while a pull
+             *     runs, because the files can be of that pull.
+             */
+            leftover_bytes?: number;
+            /** @description The volumes of kits. `total_bytes` includes them. */
+            volumes?: components["schemas"]["VolumeUsage"][];
             /** Format: int64 */
             total_bytes: number;
         };
@@ -3039,6 +3097,33 @@ export interface components {
             refused: number;
             conflicts: number;
         };
+        /**
+         * @description The processes in a running sandbox that the kernel of the host
+         *     stopped because of the memory, since the sandbox started. The sandbox
+         *     continues to run. Only the gVisor backend can tell it. Not set when
+         *     there is no such process. When the kernel stops the sandbox itself,
+         *     see `stop_reason`.
+         */
+        MemoryKill: {
+            /**
+             * @description Why the kernel stopped the processes. A later version can have
+             *     more reasons.
+             *
+             *     - `memory-limit`: the sandbox needed more than its memory limit.
+             *     - `host-memory`: the host had no free memory.
+             */
+            reason: string;
+            /**
+             * Format: int64
+             * @description The number of processes.
+             */
+            count: number;
+            /**
+             * Format: date-time
+             * @description The time of the last one.
+             */
+            at: string;
+        };
         /** @description The state of a sandbox in review mode. Set only in `review` mode. */
         ReviewInfo: {
             /** @description The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. */
@@ -3177,7 +3262,7 @@ export interface components {
             file: string;
             /** @description The reference of the base image of templates (`templates.base_image`, or the default). */
             readonly templates_base_image?: string;
-            /** @description The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference, or to the short name of a base template. */
+            /** @description The template of each agent that the settings change (`agents`): agent name to template reference. */
             readonly agents?: {
                 [key: string]: string;
             };
@@ -3666,6 +3751,11 @@ export interface components {
             created_at: string;
             /** @description The virtual display of the sandbox. The target daemon refuses the move when its organisation policy does not allow a display. */
             display?: components["schemas"]["DisplaySize"];
+            /** @description The guest paths of the folders of the shadow folders on the disk image, by the number of the folder. Not set means the order of `shadows`. */
+            shadow_dirs?: string[];
+            restart_policy?: components["schemas"]["RestartPolicy"];
+            /** Format: int64 */
+            idle_timeout_seconds?: number;
         };
         BundleDisk: {
             /** @description The disk forms in the bundle: `rootfs-layer` or `disk-image`. */
@@ -4259,6 +4349,34 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    updateSandbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SandboxUpdate"];
+            };
+        };
+        responses: {
+            /** @description The sandbox with the new settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     startSandbox: {
         parameters: {
             query?: never;
@@ -4319,6 +4437,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Operation"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restartSandbox: {
+        parameters: {
+            query?: {
+                /** @description Seconds to wait before the daemon kills the guest, as for a stop. A value above 86400 (24 hours) counts as 86400. */
+                timeout?: number;
+            };
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The operation that restarts the sandbox. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSandboxLogs: {
+        parameters: {
+            query?: {
+                /** @description Give only the entries of this source. */
+                source?: components["schemas"]["SandboxLogSource"];
+                /** @description Give only the last entries, this number of each source. The default is all entries. */
+                tail?: number;
+                /**
+                 * @description Keep the connection open and send new entries as they come. The
+                 *     answer ends when the sandbox stops. An entry for the text that a
+                 *     full-screen program shows comes when the text scrolls off the
+                 *     screen, or when the program ends.
+                 */
+                follow?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The log entries, one `SandboxLogEntry` as a JSON object on each line. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
                 };
             };
             default: components["responses"]["Error"];
@@ -5255,6 +5443,31 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    pruneTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatePrune"];
+            };
+        };
+        responses: {
+            /** @description What the daemon removed, or removes without `dry_run`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplatePruneResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     deleteTemplate: {
         parameters: {
             query?: never;
@@ -5273,65 +5486,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    listAgents: {
-        parameters: {
-            query?: {
-                /** @description Ask the vendors for the newest versions now. */
-                check?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The agents. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AgentInfo"][];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    updateAgent: {
-        parameters: {
-            query?: never;
-            header?: {
-                /**
-                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
-                 *     repeated key returns the first response again (the API description
-                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
-                 */
-                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-            };
-            path: {
-                /** @description The name of the agent, for example `claude`. */
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AgentUpdate"];
-            };
-        };
-        responses: {
-            /** @description The operation that updates the agent. */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Operation"];
-                };
             };
             default: components["responses"]["Error"];
         };

@@ -93,33 +93,6 @@ func TestCancelCreateShared(t *testing.T) {
 	}
 }
 
-// A create that made its sandbox runs to its end. The error tells how to
-// remove the sandbox.
-func TestCancelCreateStarted(t *testing.T) {
-	te := newTestEnv(t)
-	gate := make(chan struct{})
-	te.drv.mu.Lock()
-	te.drv.startGate = gate
-	te.drv.mu.Unlock()
-	op, err := te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app"), Name: "box", Start: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for end := time.Now().Add(20 * time.Second); te.get("box").State != StateStarting; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("the sandbox does not start")
-		}
-	}
-	e := wantCode(t, cancelErr(te, op.ID), CodeConflict)
-	if !strings.Contains(e.Message, "complete") || !strings.Contains(e.Hint, "sandpit rm -f ") {
-		t.Errorf("error %q, hint %q", e.Message, e.Hint)
-	}
-	close(gate)
-	if end := waitEnd(t, te, op.ID); end.State != OpSucceeded || end.Sandbox.State != StateRunning {
-		t.Errorf("operation %+v, error %+v", end, end.Err)
-	}
-}
-
 // A cancel of a template pull stops the download.
 func TestCancelTemplatePull(t *testing.T) {
 	oe := newOfficialEnv(t)

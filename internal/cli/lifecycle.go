@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,14 +16,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
-	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // createFlags are the flags of run and create.
@@ -31,7 +31,7 @@ type createFlags struct {
 	mode     string
 	template string
 	backend  string
-	cpus     int
+	cpus     cpuCount
 	memory   string
 	disk     string
 	worktree string
@@ -49,12 +49,14 @@ type createFlags struct {
 	// display is the screen size of --display, WIDTHxHEIGHT, or "" for no
 	// display (SandboxCreate.display).
 	display string
+	// The restart policy, the idle timeout and the automatic removal.
+	life lifecycleFlags
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -63,7 +65,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
 	fs.StringVar(&f.template, "template", "", "base template slim, docker or full (see sandpit template), or a template image (default from the agent and the settings)")
 	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings)")
-	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
+	fs.Var(&f.cpus, "cpus", "number of CPUs (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
 	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
@@ -75,6 +77,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.display, "display", "", fmt.Sprintf("give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from %s to %s; --display alone gives %s (see sandpit display)",
 		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
+	f.life.register(fs)
 	f.kit.register(fs, false)
 }
 
@@ -408,46 +411,22 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		sh := append([]string(nil), f.shadows...)
 		req.Shadows = &sh
 	}
-	if len(f.env) > 0 {
-		env := map[string]string{}
-		for _, kv := range f.env {
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok || k == "" {
-				return req, usagef(cmd, "bad --env %q: use K=V", kv)
-			}
-			env[k] = v
-		}
-		req.Env = &env
+	env, err := envFlags(cmd, f.env)
+	if err != nil {
+		return req, err
 	}
+	req.Env = env
 	if len(agentArgs) > 0 {
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
 	}
 	// Check the resource flags before the kits: a kit folder can need a
 	// build, and a usage error must come before it.
-	var res api.Resources
-	set := false
-	if f.cpus < 0 {
-		return req, usagef(cmd, "--cpus must not be negative")
+	if req.Resources, err = resourceFlags(cmd, f.cpus, f.memory, f.disk); err != nil {
+		return req, err
 	}
-	if f.cpus > 0 {
-		res.Cpus, set = &f.cpus, true
-	}
-	for _, sz := range []struct {
-		flag, val string
-		dst       **int64
-	}{{"memory", f.memory, &res.MemoryBytes}, {"disk", f.disk, &res.DiskBytes}} {
-		if sz.val == "" {
-			continue
-		}
-		n, err := config.ParseByteSize(sz.val)
-		if err != nil || n <= 0 {
-			return req, usagef(cmd, "bad --%s %q: use a size such as 4GiB", sz.flag, sz.val)
-		}
-		*sz.dst, set = &n, true
-	}
-	if set {
-		req.Resources = &res
+	if req.RestartPolicy, req.IdleTimeoutSeconds, req.AutoRemove, err = f.life.values(cmd); err != nil {
+		return req, err
 	}
 	if remote {
 		if err := checkRemoteCreatePaths(cmd, f); err != nil {
@@ -645,10 +624,8 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 
 // createSandbox makes a sandbox, waits for it and shows its warnings. When
 // its kits need a kit approval, the wait shows the new permissions and asks
-// (see waitKitOp). Ctrl-C cancels the create on the daemon.
+// (see waitKitOp). Ctrl-C cancels the create (see runCreateOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
-	ctx, cancel := a.signalContext(ctx)
-	defer cancel()
 	if err := a.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
 		return nil, err
 	}
@@ -662,21 +639,23 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	} else {
 		a.infof("%s for the agent %s...", what, req.Agent)
 	}
-	sctx, scancel := startContext(ctx)
-	op, err := c.CreateSandbox(sctx, req)
-	scancel()
-	if err != nil {
-		return nil, a.officialError(ctx, c, err)
+	if val(req.AutoRemove) && req.Mode != nil && *req.Mode == api.Clone {
+		a.warnf("with --rm, the commits that you did not fetch are lost when the sandbox stops. Fetch them before that.")
 	}
-	id, target := op.Id, str(op.Target)
-	if hasKits {
-		op, err = a.waitKitOp(ctx, c, id, "create", str(req.Name))
-	} else {
-		op, err = a.waitOp(ctx, c, id, "create")
-	}
-	if ctx.Err() != nil && !ended(op) {
-		return nil, a.cancelCreate(ctx, c, id, target)
-	}
+	return a.sendCreate(ctx, c, req)
+}
+
+// useSandbox is createSandbox for a sandbox sb that exists: the daemon
+// starts it when req asks for it.
+func (a *app) useSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate, sb *api.Sandbox) (*api.Sandbox, error) {
+	a.infof("Sandbox %s exists already, so create uses it.", clean(sb.Name))
+	return a.sendCreate(ctx, c, req)
+}
+
+// sendCreate sends the create request, waits for the sandbox and shows its
+// warnings.
+func (a *app) sendCreate(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	op, err := a.runCreateOp(ctx, c, req)
 	if err != nil {
 		return nil, a.officialError(ctx, c, err)
 	}
@@ -694,29 +673,6 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 		a.cloneNotes(sb)
 	}
 	return sb, nil
-}
-
-// cancelCreate cancels the create opID of the sandbox with the ID target.
-// The daemon can cancel a create until the sandbox is complete. Then the
-// sandbox starts, and an older daemon continues each create: the error tells
-// how to remove the sandbox. It always returns an error.
-func (a *app) cancelCreate(ctx context.Context, c *client.Client, opID, target string) error {
-	name := target
-	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opCancelWait)
-	defer cancel()
-	if sb, err := c.GetSandbox(gctx, target); err == nil {
-		name = sb.Name
-	}
-	remove := "To stop the sandbox and remove it, run: sandpit rm -f " + clean(name)
-	_, err := a.cancelOp(ctx, c, opID, cancelTexts{
-		what:   "create",
-		done:   "Sandpit removed the new sandbox.",
-		goesOn: "The daemon continues to make sandbox " + clean(name) + ". " + remove,
-	})
-	if err == nil {
-		return &cmdError{msg: "sandbox " + clean(name) + " was complete before the cancel", hint: remove}
-	}
-	return err
 }
 
 // cloneNotes tells how to fetch the work of a new sandbox in clone mode,
@@ -757,6 +713,9 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		a.warnFailedPorts(sb)
 		return sb, nil
 	case api.SandboxStateStopped, api.SandboxStateError:
+		if why := stoppedBecause(sb); why != "" {
+			a.infof("Sandbox %s stopped before, because %s.", clean(sb.Name), why)
+		}
 		a.infof("Starting sandbox %s...", clean(sb.Name))
 		op, err := c.StartSandbox(ctx, sb.Name)
 		if err != nil {
@@ -771,6 +730,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 			return nil, err
 		}
 		a.warnFailedPorts(sb)
+		a.warnDiskStop(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
 		msg := fmt.Sprintf("sandbox %s is %s", sb.Name, sb.State)
@@ -780,6 +740,43 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		return nil, &sandpitError{msg: msg, hint: "sandpit inspect " + sb.Name}
 	}
 	return sb, nil
+}
+
+// warnDiskStop warns about a sandbox that started above its disk limit: it
+// can write only a little more. sb can be nil.
+func (a *app) warnDiskStop(sb *api.Sandbox) {
+	if sb == nil || sb.DiskStopBytes == nil {
+		return
+	}
+	limit := "its limit"
+	if n := sb.Resources.DiskBytes; n != nil {
+		limit += " of " + termtext.Size(*n)
+	}
+	a.warnf("the disk of sandbox %s uses more than %s. The daemon stops the sandbox when the disk uses more than %s. Delete files in the sandbox, or copy your work out with: sandpit cp %s:PATH .",
+		clean(sb.Name), limit, termtext.Size(*sb.DiskStopBytes), clean(sb.Name))
+}
+
+// stoppedBecause tells why a sandbox stopped with no request of a user, or
+// "". A user who starts the sandbox again must know it: the same can occur
+// again.
+func stoppedBecause(sb *api.Sandbox) string {
+	limit := func(n *int64) string {
+		if n == nil || *n <= 0 {
+			return ""
+		}
+		return " of " + termtext.Size(*n)
+	}
+	switch str(sb.StopReason) {
+	case "memory-limit":
+		return "it needed more than its memory limit" + limit(sb.Resources.MemoryBytes)
+	case "disk-limit":
+		return "its disk used more than its limit" + limit(sb.Resources.DiskBytes)
+	case "host-memory":
+		return "the host had no free memory"
+	case "idle-timeout":
+		return "nobody used it for its idle timeout of " + idleText(val(sb.IdleTimeoutSeconds))
+	}
+	return ""
 }
 
 // startAgent starts the agent of a running sandbox when it does not run,
@@ -802,27 +799,59 @@ func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox)
 	return sb, nil
 }
 
-// attachAgent attaches to the agent session of a running sandbox.
-func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) error {
+// attachAgent attaches to the agent session of a running sandbox. ended tells
+// that the agent ended. It is false when the user detached.
+func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) (ended bool, err error) {
 	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
 	if cols, rows, err := a.term.Size(); err == nil {
 		req.Cols, req.Rows = &cols, &rows
 	}
 	x, err := c.CreateExec(ctx, sb.Name, req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	isTerm := a.term.StdinIsTerminal()
 	if isTerm {
 		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
 	}
-	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
+	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm, ended: &ended})
 	var ex *exitError
 	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
 		// The attach ended: the agent exited, or the user detached.
 		a.reviewHint(ctx, c, sb.Name)
 	}
-	return err
+	return ended, err
+}
+
+// removeEnded stops a sandbox with an automatic removal after its agent
+// ended. The daemon then removes the sandbox. The exit code of the command
+// stays that of the agent, so an error is a warning.
+func (a *app) removeEnded(ctx context.Context, c *client.Client, name string) {
+	a.infof("The agent ended. Removing sandbox %s...", clean(name))
+	op, err := c.StopSandbox(ctx, name, nil)
+	if err == nil {
+		op, err = a.waitOp(ctx, c, op.Id, "stop "+name)
+	}
+	switch {
+	case client.IsNotFound(err):
+		// The daemon removed it.
+	case err != nil:
+		_, msg, _ := classify(err)
+		a.warnf("cannot remove sandbox %s: %s. To remove it, run: sandpit rm -f %s", clean(name), clean(msg), clean(name))
+	default:
+		a.keptWarnings(op.Sandbox)
+	}
+}
+
+// keptWarnings shows why the daemon kept a sandbox with an automatic removal
+// after a stop. sb is nil when the daemon removed the sandbox.
+func (a *app) keptWarnings(sb *api.Sandbox) {
+	if sb == nil || !val(sb.AutoRemove) {
+		return
+	}
+	for _, w := range strs(sb.Warnings) {
+		a.warnf("%s", oneLine(w))
+	}
 }
 
 func (a *app) printSandbox(sb *api.Sandbox, verb string) error {
@@ -868,11 +897,12 @@ sandbox of the folder that has these kits.
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
-To cancel the create of a new sandbox, press Ctrl-C. The daemon then removes
-the sandbox.
-
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
-terminal closes. Run returns the exit code of the agent.`,
+terminal closes. When the daemon restarts, run connects to the agent again.
+Run returns the exit code of the agent.
+
+Press Ctrl-C during the create to cancel it. The daemon then removes the new
+sandbox.`,
 		Example: `  sandpit run claude
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
@@ -881,6 +911,7 @@ terminal closes. Run returns the exit code of the agent.`,
   sandpit run claude --worktree feature-x -- --model opus
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
+		ValidArgsFunction: a.completeCreate,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			agent, paths := "", pre
@@ -916,26 +947,7 @@ terminal closes. Run returns the exit code of the agent.`,
 					return err
 				}
 			} else {
-				changed := len(agentArgs) > 0
-				_, short := officialtemplates.LookupBase(f.template)
-				for _, n := range specFlags {
-					// A base template that the sandbox has is no change, and
-					// another one has its own warning.
-					if n != "template" || !short || sb.Template.Base == nil {
-						changed = changed || flagChanged(cmd.Flags(), n)
-					}
-				}
-				if lacksBase(sb, f.template) {
-					a.warnf("%s", lacksBaseText(sb, f.template))
-				}
-				// The same kits with no arguments are no change.
-				kitsChanged := req.Kits != nil && (!sameKits(sb, *req.Kits) || kitArgsGiven(*req.Kits))
-				switch {
-				case sb.Kit != nil && (changed || kitsChanged):
-					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. To change its kits, run: sandpit recreate %s --kit REF", clean(sb.Name), clean(sb.Name))
-				case changed || kitsChanged:
-					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
-				}
+				a.warnOtherOptions(sb, a.otherOptions(cmd, &f, &req, sb, len(paths) > 0))
 			}
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
@@ -946,7 +958,13 @@ terminal closes. Run returns the exit code of the agent.`,
 				}
 				return a.printSandbox(sb, "runs")
 			}
-			return a.attachAgent(ctx, c, sb)
+			ended, err := a.attachAgent(ctx, c, sb)
+			if ended && val(sb.AutoRemove) {
+				// The daemon also stops the sandbox some time after the
+				// agent ended. With run, the user waits for it.
+				a.removeEnded(ctx, c, sb.Name)
+			}
+			return err
 		},
 	}
 	f.register(cmd.Flags())
@@ -960,8 +978,10 @@ func (a *app) createCmd() *cobra.Command {
 		Use:   "create AGENT [PATH...] [-- AGENT_ARGS...]",
 		Short: "Create a sandbox and do not attach",
 		Long: `Create makes a sandbox for a folder (default: the current folder) and an
-agent, and starts it. If the sandbox exists, create returns it. To cancel the
-create, press Ctrl-C. The daemon then removes the new sandbox.
+agent, and starts it. If a sandbox exists for the folder, the agent and the
+mode, or with --name, create uses it. When that sandbox does not have the
+options of the command, create stops and tells which options are not the
+same. Change the sandbox with sandpit update.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
@@ -983,12 +1003,16 @@ approval. In a terminal, create shows the new permissions and asks. With
 --no-input, create denies the approval and stops. To make a sandbox with no
 question, store a grant first (sandpit kit grant). Use --reject-capability
 to turn off an optional capability. The kits are fixed when create makes
-the sandbox. To change them, use sandpit recreate.`,
+the sandbox. To change them, use sandpit recreate.
+
+Press Ctrl-C to cancel the create. The daemon then removes the new sandbox.
+A sandbox that existed before stays.`,
 		Example: `  sandpit create claude
   sandpit create codex ~/src/api --mode clone
   sandpit create claude --mode review --shadow node_modules
   sandpit create shell --kit ghcr.io/acme/agent-kit:1,region=eu --kit ghcr.io/acme/tools-kit:2
   sandpit create shell --kit ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1`,
+		ValidArgsFunction: a.completeCreate,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			if len(pre) == 0 || looksLikePath(pre[0]) {
@@ -1002,7 +1026,18 @@ the sandbox. To change them, use sandpit recreate.`,
 			if err != nil {
 				return err
 			}
-			sb, err := a.createSandbox(cmd.Context(), c, req)
+			sb, err := a.existingSandbox(cmd.Context(), c, req)
+			if err != nil {
+				return err
+			}
+			if sb != nil {
+				if err := a.checkOtherOptions(sb, a.otherOptions(cmd, &f, &req, sb, true)); err != nil {
+					return err
+				}
+				sb, err = a.useSandbox(cmd.Context(), c, req, sb)
+			} else {
+				sb, err = a.createSandbox(cmd.Context(), c, req)
+			}
 			if err != nil {
 				return err
 			}
@@ -1016,11 +1051,15 @@ the sandbox. To change them, use sandpit recreate.`,
 
 func (a *app) attachCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:               "attach NAME",
-		Short:             "Attach to the agent session of a sandbox",
-		Long:              "Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the terminal closes.",
+		Use:   "attach NAME",
+		Short: "Attach to the agent session of a sandbox",
+		Long: `Attach connects the terminal to the agent session of a sandbox. It starts
+the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps
+running, also when the terminal closes.
+
+When the daemon restarts, attach connects again for up to 30 seconds.`,
 		Args:              exactArgs(1, "one sandbox NAME"),
-		ValidArgsFunction: a.completeSandboxes,
+		ValidArgsFunction: a.completeFirstSandbox,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -1034,7 +1073,8 @@ func (a *app) attachCmd() *cobra.Command {
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
 			}
-			return a.attachAgent(ctx, c, sb)
+			_, err = a.attachAgent(ctx, c, sb)
+			return err
 		},
 	}
 }
@@ -1043,11 +1083,16 @@ func (a *app) lsCmd() *cobra.Command {
 	var all bool
 	cmd := &cobra.Command{
 		Use:     "ls",
-		Aliases: []string{"list"},
+		Aliases: []string{"list", "ps"},
 		Short:   "List sandboxes",
 		Long: `List shows the sandboxes that are not stopped. Use -a to show all
 sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper").`,
+servers (AGENT "MCP helper"). When stopped sandboxes are not in the list, a
+line on stderr tells how many.
+
+PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
+the state of each port. LAST USED is the last time that somebody, or the
+agent, used the sandbox.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1063,9 +1108,12 @@ servers (AGENT "MCP helper").`,
 				return err
 			}
 			out := []api.Sandbox{}
+			hidden := 0
 			for _, sb := range list {
 				if all || sb.State != api.SandboxStateStopped {
 					out = append(out, sb)
+				} else {
+					hidden++
 				}
 			}
 			sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -1078,19 +1126,50 @@ servers (AGENT "MCP helper").`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "CREATED")
+			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "PORTS", "LAST USED", "CREATED")
 			for _, sb := range out {
 				agent := sb.Agent
 				if sb.Helper != nil {
 					agent = "MCP helper"
 				}
-				t.row(sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
+				t.row(sb.Name, agent, stateText(&sb), string(sb.Mode), str(sb.Workspace), sb.Backend, portList(&sb), lastUsed(&sb), ago(sb.CreatedAt))
 			}
-			return t.flush()
+			if err := t.flush(); err != nil {
+				return err
+			}
+			switch {
+			case hidden > 0:
+				verb := "is"
+				if hidden > 1 {
+					verb = "are"
+				}
+				a.infof("%s %s not in this list. To show all sandboxes, run: sandpit ls -a", plural(hidden, "stopped sandbox"), verb)
+			case len(list) == 0 && a.term.StdoutIsTerminal():
+				a.infof("There are no sandboxes. To make one, go to a project folder and run: sandpit run claude")
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers")
 	return cmd
+}
+
+// lastUsed returns the time since the last use of a sandbox, or "" when it
+// never ran.
+func lastUsed(sb *api.Sandbox) string {
+	if sb.LastUsedAt == nil {
+		return ""
+	}
+	return ago(*sb.LastUsedAt)
+}
+
+// stateText returns the state of a sandbox. When a sandbox stopped with no
+// request of a user, the text has the reason: "stopped (memory limit)".
+func stateText(sb *api.Sandbox) string {
+	if r := str(sb.StopReason); r != "" && sb.State == api.SandboxStateStopped {
+		return string(sb.State) + " (" + strings.ReplaceAll(r, "-", " ") + ")"
+	}
+	return string(sb.State)
 }
 
 func (a *app) inspectCmd() *cobra.Command {
@@ -1148,7 +1227,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	t.row("Name:", sb.Name)
 	t.row("ID:", sb.Id)
 	t.row("Agent:", sb.Agent)
-	t.row("State:", string(sb.State))
+	t.row("State:", stateText(sb))
 	if e := str(sb.Error); e != "" {
 		t.row("Error:", oneLine(e))
 	}
@@ -1180,22 +1259,29 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 			t.row("Kit phase:", kitCell(string(*k.Phase)))
 		}
 	}
-	res := []string{}
-	if sb.Resources.Cpus != nil {
-		res = append(res, fmt.Sprintf("%d CPUs", *sb.Resources.Cpus))
-	}
-	if sb.Resources.MemoryBytes != nil {
-		res = append(res, humanSize(*sb.Resources.MemoryBytes)+" memory")
-	}
-	if sb.Resources.DiskBytes != nil {
-		res = append(res, humanSize(*sb.Resources.DiskBytes)+" disk")
-	}
-	t.row("Resources:", strings.Join(res, ", "))
+	t.row("Resources:", resourcesText(sb.Resources))
 	if sb.DiskUsageBytes != nil {
-		t.row("Disk usage:", humanSize(*sb.DiskUsageBytes))
+		usage := humanSize(*sb.DiskUsageBytes)
+		if n := sb.DiskStopBytes; n != nil {
+			usage += " (above the limit; the daemon stops the sandbox above " + termtext.Size(*n) + ")"
+		}
+		t.row("Disk usage:", usage)
 	}
 	if sb.MemoryUsageBytes != nil {
 		t.row("Memory:", humanSize(*sb.MemoryUsageBytes)+" in use")
+	}
+	if k := sb.MemoryKill; k != nil {
+		what, why := "1 process", "the memory limit"
+		if k.Count != 1 {
+			what = fmt.Sprintf("%d processes", k.Count)
+		}
+		if k.Reason == "host-memory" {
+			why = "the memory of the host"
+		}
+		t.row("Memory stops:", fmt.Sprintf("the kernel of the host stopped %s because of %s, the last one %s", what, why, ago(k.At)))
+	}
+	if in, out := sb.NetworkReceivedBytes, sb.NetworkSentBytes; in != nil && out != nil {
+		t.row("Network:", humanSize(*in)+" received, "+humanSize(*out)+" sent")
 	}
 	for _, m := range sb.Mounts {
 		mode := "rw"
@@ -1213,6 +1299,18 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	for _, s := range strs(sb.Shadows) {
 		t.row("Shadow:", s)
 	}
+	if p := pendingText(sb); p != "" {
+		t.row("After a restart:", p+" (run: sandpit restart "+sb.Name+")")
+	}
+	if p := restartPolicy(sb); p != api.RestartNo {
+		t.row("Restart policy:", string(p))
+	}
+	if n := val(sb.IdleTimeoutSeconds); n > 0 {
+		t.row("Idle timeout:", idleText(n))
+	}
+	if val(sb.AutoRemove) {
+		t.row("Automatic removal:", "on: the daemon removes the sandbox when it stops")
+	}
 	portRows(t, sb)
 	if sb.SshAgent != nil {
 		t.row("SSH agent:", sshAgentText(sb.SshAgent))
@@ -1229,6 +1327,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	t.row("Created:", sb.CreatedAt.Local().Format("2006-01-02 15:04:05"))
 	if sb.StartedAt != nil {
 		t.row("Started:", sb.StartedAt.Local().Format("2006-01-02 15:04:05"))
+	}
+	if sb.LastUsedAt != nil {
+		t.row("Last used:", lastUsed(sb))
 	}
 	if s := sb.AgentSession; s != nil {
 		state := "stopped"
@@ -1252,10 +1353,11 @@ func (a *app) each(names []string, fn func(name string) error) error {
 	for _, n := range names {
 		if err := fn(n); err != nil {
 			code, msg, hint := classify(err)
-			fmt.Fprintf(a.errOut, "Error: %s: %s\n", clean(n), clean(msg))
+			text := fmt.Sprintf("Error: %s: %s\n", clean(n), clean(msg))
 			if hint != "" {
-				fmt.Fprintf(a.errOut, "Hint: %s\n", clean(hint))
+				text += fmt.Sprintf("Hint: %s\n", clean(hint))
 			}
+			fmt.Fprint(a.errOut, text)
 			worst = max(worst, code)
 		}
 	}
@@ -1266,98 +1368,112 @@ func (a *app) each(names []string, fn func(name string) error) error {
 }
 
 func (a *app) startCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "start NAME...",
+	var all allFlag
+	cmd := &cobra.Command{
+		Use:   "start NAME... | --all",
 		Short: "Start stopped sandboxes and do not attach",
-		Long: `Start starts stopped sandboxes. The agent session starts too. Use
-sandpit attach NAME to connect to it.`,
-		Args:              minArgs(1, "one or more sandbox NAMEs"),
-		ValidArgsFunction: a.completeSandboxes,
+		Long: `Start starts stopped sandboxes, up to 8 at the same time. The agent session
+starts too. Use sandpit attach NAME to connect to it.`,
+		Args:              all.args,
+		ValidArgsFunction: a.completeStates(api.SandboxStateStopped, api.SandboxStateError),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {
 				return err
 			}
-			ops := []api.Operation{}
-			err = a.each(args, func(name string) error {
+			args, err = all.names(cmd.Context(), c, args, api.SandboxStateStopped, api.SandboxStateError)
+			if err != nil {
+				return err
+			}
+			if len(args) == 0 {
+				return a.noneLeft("No stopped sandboxes.")
+			}
+			a.working("Starting", args)
+			return a.eachOperation(args, func(name string) (*api.Operation, error) {
 				op, err := c.StartSandbox(cmd.Context(), name)
 				if err != nil {
-					return err
+					return nil, err
 				}
-				if op, err = a.waitOp(cmd.Context(), c, op.Id, "start "+name); err != nil {
-					return err
-				}
-				ops = append(ops, *op)
-				if !a.jsonOut() {
-					fmt.Fprintln(a.out, clean(name))
-				}
+				return a.waitOp(cmd.Context(), c, op.Id, "start "+name)
+			}, func(_ string, op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
-				return nil
+				a.warnDiskStop(op.Sandbox)
 			})
-			if a.jsonOut() {
-				if perr := a.printJSON(ops); perr != nil {
-					return perr
-				}
-			}
-			return err
 		},
 	}
+	all.register(cmd, "start all stopped sandboxes")
+	return cmd
 }
 
 func (a *app) stopCmd() *cobra.Command {
-	var timeout int
+	var (
+		timeout int
+		all     allFlag
+	)
 	cmd := &cobra.Command{
-		Use:               "stop NAME...",
-		Short:             "Stop sandboxes (the disk stays)",
-		Args:              minArgs(1, "one or more sandbox NAMEs"),
-		ValidArgsFunction: a.completeSandboxes,
+		Use:   "stop NAME... | --all",
+		Short: "Stop sandboxes (the disk stays)",
+		Long: `Stop ends all programs in the sandboxes, and then the sandboxes. The disks
+stay. Each program gets SIGTERM and the time of --timeout to end. A program
+with a terminal, such as a shell, also gets SIGHUP. With --timeout 0, the
+programs get no time.
+
+Stop also removes a running sandbox that has --rm (see sandpit create) and
+its disk. When the sandbox has changes of review mode that are not applied,
+it stays, and stop tells why. A sandbox that does not run also stays.
+
+Stop works on up to 8 sandboxes at the same time.`,
+		Args:              all.args,
+		ValidArgsFunction: a.completeStates(api.SandboxStateRunning, api.SandboxStateStarting),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {
 				return err
 			}
-			var t *int
-			if flagChanged(cmd.Flags(), "timeout") {
-				if timeout < 0 {
-					return usagef(cmd, "--timeout must not be negative")
-				}
-				t = &timeout
+			t, err := stopTimeout(cmd, timeout)
+			if err != nil {
+				return err
 			}
-			ops := []api.Operation{}
-			err = a.each(args, func(name string) error {
+			args, err = all.names(cmd.Context(), c, args, api.SandboxStateRunning, api.SandboxStateStarting)
+			if err != nil {
+				return err
+			}
+			if len(args) == 0 {
+				return a.noneLeft("No running sandboxes.")
+			}
+			a.working("Stopping", args)
+			return a.eachOperation(args, func(name string) (*api.Operation, error) {
 				op, err := c.StopSandbox(cmd.Context(), name, t)
 				if err != nil {
-					return err
+					return nil, err
 				}
-				if op, err = a.waitOp(cmd.Context(), c, op.Id, "stop "+name); err != nil {
-					return err
+				return a.waitOp(cmd.Context(), c, op.Id, "stop "+name)
+			}, func(name string, op *api.Operation) {
+				if op.Sandbox == nil {
+					a.infof("Removed sandbox %s and its disk, because it has --rm.", clean(name))
+					return
 				}
-				ops = append(ops, *op)
-				if !a.jsonOut() {
-					fmt.Fprintln(a.out, clean(name))
-				}
-				return nil
+				a.keptWarnings(op.Sandbox)
 			})
-			if a.jsonOut() {
-				if perr := a.printJSON(ops); perr != nil {
-					return perr
-				}
-			}
-			return err
 		},
 	}
-	cmd.Flags().IntVarP(&timeout, "timeout", "t", 10, "seconds to wait before the daemon kills the guest (all processes get SIGTERM first; at most 86400)")
+	registerStopTimeout(cmd, &timeout)
+	all.register(cmd, "stop all running sandboxes")
 	return cmd
 }
 
 func (a *app) rmCmd() *cobra.Command {
-	var force bool
+	var (
+		force bool
+		all   allFlag
+	)
 	cmd := &cobra.Command{
-		Use:     "rm NAME...",
+		Use:     "rm NAME... | --all",
 		Aliases: []string{"remove"},
 		Short:   "Remove sandboxes and their disks",
 		Long: `Rm removes sandboxes, their disks, their sandbox rules and their sandbox
-secrets. A running sandbox needs --force.
+secrets. A running sandbox needs --force: its programs get SIGTERM and 1
+second to end.
 
 For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
 the host repository, but only when its URL is still sandpit::NAME. Commits
@@ -1366,40 +1482,63 @@ git fetch sandpit-NAME
 
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
-from the last check of the changes: a diff, an apply or a stop.`,
-		Args:              minArgs(1, "one or more sandbox NAMEs"),
+from the last check of the changes: a diff, an apply or a stop.
+
+With --all, rm removes all the sandboxes, also those that run. It asks one
+question first. The question gives the names and what you lose. With
+--all --force, it does not ask.`,
+		Args:              all.args,
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {
 				return err
 			}
-			ops := []api.Operation{}
-			err = a.each(args, func(name string) error {
-				if !force {
-					if err := a.confirmPending(cmd.Context(), c, name); err != nil {
-						return err
-					}
-				}
-				op, err := a.removeSandbox(cmd.Context(), c, name, force)
+			if all {
+				list, err := c.ListSandboxes(cmd.Context(), nil)
 				if err != nil {
 					return err
 				}
-				ops = append(ops, *op)
-				if !a.jsonOut() {
-					fmt.Fprintln(a.out, clean(name))
+				list = slices.DeleteFunc(list, func(sb api.Sandbox) bool {
+					return sb.Helper != nil || sb.State == api.SandboxStateRemoving
+				})
+				if len(list) == 0 {
+					return a.noneLeft("There are no sandboxes to remove.")
 				}
-				return nil
-			})
-			if a.jsonOut() {
-				if perr := a.printJSON(ops); perr != nil {
-					return perr
+				if !force {
+					if err := a.confirm(removeQuestion("all "+plural(len(list), "sandbox"), list), "sandpit rm --all -f"); err != nil {
+						return err
+					}
 				}
+				// The answer yes is also for the sandboxes that run.
+				force = true
+				args = sandboxNames(list)
 			}
-			return err
+			// The questions come first, and one at a time.
+			refused := map[string]error{}
+			var agreed []string
+			for _, name := range uniqueNames(args) {
+				if !force {
+					if err := a.confirmPending(cmd.Context(), c, name); err != nil {
+						refused[name] = err
+						continue
+					}
+				}
+				agreed = append(agreed, name)
+			}
+			if len(agreed) > 0 {
+				a.working("Removing", agreed)
+			}
+			return a.eachOperation(args, func(name string) (*api.Operation, error) {
+				if err := refused[name]; err != nil {
+					return nil, err
+				}
+				return a.removeSandbox(cmd.Context(), c, name, force)
+			}, nil)
 		},
 	}
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about changes that are not applied")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask a question")
+	all.register(cmd, "remove all sandboxes, also those that run (asks one question)")
 	return cmd
 }
 
@@ -1465,104 +1604,4 @@ func (a *app) removeSandbox(ctx context.Context, c *client.Client, name string, 
 		}
 	}
 	return op, nil
-}
-
-func (a *app) pruneCmd() *cobra.Command {
-	var force bool
-	cmd := &cobra.Command{
-		Use:   "prune",
-		Short: "Remove all stopped sandboxes",
-		Long: `Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.`,
-		Args: noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			list, err := c.ListSandboxes(cmd.Context(), nil)
-			if err != nil {
-				return err
-			}
-			var names []string
-			pending := map[string]int{}
-			for _, sb := range list {
-				if sb.State == api.SandboxStateStopped {
-					names = append(names, sb.Name)
-					if sb.Review != nil && sb.Review.Pending > 0 {
-						pending[sb.Name] = sb.Review.Pending
-					}
-				}
-			}
-			sort.Strings(names)
-			if len(names) == 0 {
-				if a.jsonOut() {
-					return a.printJSON([]api.Operation{})
-				}
-				a.infof("No stopped sandboxes.")
-				return nil
-			}
-			if !force {
-				noun := "sandboxes"
-				if len(names) == 1 {
-					noun = "sandbox"
-				}
-				q := fmt.Sprintf("Remove %d stopped %s and their disks (%s)?", len(names), noun, clean(strings.Join(names, ", ")))
-				if len(pending) > 0 {
-					total, counts := 0, []string{}
-					for _, n := range names {
-						if p := pending[n]; p > 0 {
-							total += p
-							counts = append(counts, fmt.Sprintf("%s: %d", n, p))
-						}
-					}
-					q = fmt.Sprintf("Remove %d stopped %s and their disks (%s), and lose %s of review mode that you did not apply (%s)?",
-						len(names), noun, clean(strings.Join(names, ", ")), plural(total, "change"), clean(strings.Join(counts, ", ")))
-				}
-				if err := a.confirm(q, "sandpit prune -f"); err != nil {
-					return err
-				}
-			}
-			ops := []api.Operation{}
-			err = a.each(names, func(name string) error {
-				op, err := a.removeSandbox(cmd.Context(), c, name, false)
-				if err != nil {
-					return err
-				}
-				ops = append(ops, *op)
-				if !a.jsonOut() {
-					fmt.Fprintln(a.out, clean(name))
-				}
-				return nil
-			})
-			if a.jsonOut() {
-				if perr := a.printJSON(ops); perr != nil {
-					return perr
-				}
-			}
-			return err
-		},
-	}
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
-	return cmd
-}
-
-// completeSandboxes completes sandbox names.
-func (a *app) completeSandboxes(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
-	c, err := a.client()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
-	defer cancel()
-	list, err := c.ListSandboxes(ctx, nil)
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-	var names []string
-	for _, sb := range list {
-		names = append(names, sb.Name)
-	}
-	return names, cobra.ShellCompDirectiveNoFileComp
 }

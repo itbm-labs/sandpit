@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -60,7 +59,7 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 			o.Sandbox = publicSandbox(sb)
 			o.Template = cloneTemplate(tpl)
 			switch {
-			case err != nil && errors.Is(context.Cause(ctx), errOpCancelled):
+			case err != nil && opCancelled(ctx):
 				o.State = OpFailed
 				o.Err = cancelledError()
 				m.log.Info("operation cancelled", "op", o.ID, "kind", o.Kind, "target", o.Target)
@@ -103,22 +102,6 @@ func (m *manager) warnOp(opID, text string) {
 	if text != "" {
 		m.setOp(opID, "", func(o *Operation) { o.Warnings = append(o.Warnings, cleanText(text, maxErrText)) })
 	}
-}
-
-// keepCreate ends the time in which CancelOperation can cancel the create
-// operation opID with the context ctx. The sandbox is complete then, and a
-// start that stops half-way would give a sandbox in the state error. It
-// returns an error when a cancel came before.
-func (m *manager) keepCreate(ctx context.Context, opID string) error {
-	m.opMu.Lock()
-	defer m.opMu.Unlock()
-	if errors.Is(context.Cause(ctx), errOpCancelled) {
-		return cancelledError()
-	}
-	if op := m.ops[opID]; op != nil && op.Kind == OpCreate {
-		delete(m.opCancels, opID)
-	}
-	return nil
 }
 
 func (m *manager) sandboxOperation(id string) string {

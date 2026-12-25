@@ -276,7 +276,7 @@ func TestAgentOldDaemon(t *testing.T) {
 		remote bool
 		hint   string
 	}{
-		"local":  {hint: "sandpit daemon stop, then sandpit daemon start"},
+		"local":  {hint: "sandpit daemon restart"},
 		"remote": {remote: true, hint: "Install the Sandpit version of this CLI on the server"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -171,7 +171,7 @@ func (a *app) listAgents(ctx context.Context, c *client.Client, check bool) ([]a
 	// An older daemon does not have this endpoint.
 	e := &cmdError{
 		msg:  "the daemon does not know the versions of the agents, because it is older than this CLI",
-		hint: "Start the daemon again, so that it has the version of the CLI: sandpit daemon stop, then sandpit daemon start",
+		hint: "Restart the daemon, so that it runs the installed version: sandpit daemon restart",
 	}
 	if c.Remote() {
 		e.hint = "Install the Sandpit version of this CLI on the server, and start its daemon again."

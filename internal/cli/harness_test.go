@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
@@ -103,7 +104,7 @@ func newHarness(t *testing.T) *harness {
 		stdin:  strings.NewReader(""),
 		stdout: &lockedBuffer{},
 		stderr: &lockedBuffer{},
-		env:    map[string]string{"SANDPIT_HOST": srv.Host(), "HOME": base},
+		env:    map[string]string{"SANDPIT_HOST": srv.Host(), "HOME": base, envAutostart: "off"},
 		term:   &fakeTerm{},
 		wd:     base,
 		paths: paths.Paths{
@@ -228,4 +229,14 @@ func (h *harness) workspace(name string) string {
 		h.t.Fatal(err)
 	}
 	return r
+}
+
+// jsonSandboxes returns the sandboxes of the last output, a JSON list.
+func (h *harness) jsonSandboxes() []api.Sandbox {
+	h.t.Helper()
+	var list []api.Sandbox
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil {
+		h.t.Fatalf("no JSON list of sandboxes: %v: %q", err, h.out())
+	}
+	return list
 }

@@ -58,7 +58,7 @@ func (a *app) officialError(ctx context.Context, c *client.Client, err error) er
 func oldDaemonError(c *client.Client, v, what string) error {
 	e := &cmdError{
 		msg:  fmt.Sprintf("the daemon has version %s, which %s (version %s)", clean(v), what, version.Version),
-		hint: "Start the daemon again, so that it has the version of the CLI: sandpit daemon stop, then sandpit daemon start",
+		hint: "Restart the daemon, so that it runs the installed version: sandpit daemon restart",
 	}
 	if c.Remote() {
 		e.hint = "Install the Sandpit version of this CLI on the server, and start its daemon again."
@@ -78,22 +78,4 @@ func builderTemplate(cmd *cobra.Command, base, setting string) (string, error) {
 		return "", usagef(cmd, "the base template %s has no Docker, so a builder sandbox cannot use it: use --base %s", b.Name, officialtemplates.BaseDocker)
 	}
 	return ref, nil
-}
-
-// lacksBase tells if the sandbox sb starts from a base template that has
-// less than the base template with the short name template.
-func lacksBase(sb *api.Sandbox, template string) bool {
-	b, ok := officialtemplates.LookupBase(template)
-	return ok && !officialtemplates.BaseCovers(str(sb.Template.Base), b.Name)
-}
-
-// lacksBaseText is the warning of sandpit run for a sandbox that exists and
-// that lacks a part of the base template template.
-func lacksBaseText(sb *api.Sandbox, template string) string {
-	name := clean(sb.Name)
-	s := fmt.Sprintf("sandbox %s exists with the base template %s, so --template %s has no effect.", name, clean(str(sb.Template.Base)), strings.TrimSpace(template))
-	if strings.TrimSpace(template) == officialtemplates.BaseDocker {
-		return s + " To add Docker to it, run: sandpit exec -u root " + name + " -- sandpit-add-docker"
-	}
-	return s + " Remove it first to change the template: sandpit rm -f " + name
 }

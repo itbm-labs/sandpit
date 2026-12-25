@@ -129,7 +129,7 @@ func TestAccountFromIDToken(t *testing.T) {
 		t.Fatalf("AccountFromIDToken with a profile = %+v", got)
 	}
 	// Control characters are cleaned.
-	id = makeJWT(t, map[string]any{"email": "a‮b\x07c"})
+	id = makeJWT(t, map[string]any{"email": "a\u202eb\x07c"})
 	if got := AccountFromIDToken(id); got.Email != "a b c" {
 		t.Fatalf("AccountFromIDToken with control characters = %q", got.Email)
 	}
