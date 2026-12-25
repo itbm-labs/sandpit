@@ -118,7 +118,8 @@ func TestAnswerScopes(t *testing.T) {
 			if !p.ExpiresAt.After(p.CreatedAt) {
 				t.Errorf("expires %v, created %v", p.ExpiresAt, p.CreatedAt)
 			}
-			if !strings.Contains(p.Warning, "api.stripe.com on port 443") {
+			// A plain host and port are not unusual.
+			if p.Warning != "" {
 				t.Errorf("warning %q", p.Warning)
 			}
 
@@ -522,6 +523,25 @@ func TestKindValues(t *testing.T) {
 	} {
 		if c.got != c.want {
 			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}
+
+// Only an unusual request has a warning, so that a warning has a meaning.
+func TestNetworkWarning(t *testing.T) {
+	for _, tt := range []struct {
+		p    Pending
+		want string
+	}{
+		{Pending{Host: "api.example.com", Port: 443}, ""},
+		{Pending{Host: "db.example.com", Port: 5432}, ""},
+		{Pending{Host: "notxn--a.example.com", Port: 443}, ""},
+		{Pending{Host: "XN--80ak6aa92e.example", Port: 443}, warnPunycode},
+		{Pending{Host: "www.xn--80ak6aa92e.example", Port: 443}, warnPunycode},
+		{Pending{IP: "192.0.2.7", Port: 22}, warnNoHost + " An answer allows only 192.0.2.7 on port 22."},
+	} {
+		if got := warning(tt.p); got != tt.want {
+			t.Errorf("warning of %s%s = %q, want %q", tt.p.Host, tt.p.IP, got, tt.want)
 		}
 	}
 }
