@@ -137,24 +137,6 @@ func waitExited(ctx context.Context, pid int, d time.Duration) bool {
 	return true
 }
 
-// daemonPID returns the process ID in the PID file of the local daemon, or
-// 0 when the file is missing or bad.
-func (a *app) daemonPID() int {
-	p, err := a.d.Paths()
-	if err != nil {
-		return 0
-	}
-	b, err := a.probes.readFile(p.PIDFile())
-	if err != nil {
-		return 0
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
-		return 0
-	}
-	return pid
-}
-
 // daemonExe is the file name of the daemon.
 func daemonExe() string {
 	if runtime.GOOS == "windows" {
@@ -251,6 +233,13 @@ SANDPIT_HOST.`,
 				a.infof("The daemon runs already.")
 				return nil
 			}
+			p, err := a.d.Paths()
+			if err != nil {
+				return err
+			}
+			if d := a.findOtherDaemon(p); d != nil {
+				return d.startError(p)
+			}
 			exited := make(chan error, 1)
 			var logPath string
 			if m, st, ok := a.daemonService(ctx, c); ok && st.Installed && serviceManaged(st.Kind) {
@@ -264,10 +253,6 @@ SANDPIT_HOST.`,
 				}
 			} else {
 				bin, err := a.daemonBinary()
-				if err != nil {
-					return err
-				}
-				p, err := a.d.Paths()
 				if err != nil {
 					return err
 				}
@@ -333,7 +318,10 @@ the service manager. Else stop asks the daemon to stop over the API (POST
 that does not answer, that does not have this call, or that does not end
 in 15 seconds, gets a signal: stop finds its process in the PID file of
 the runtime folder. Windows has no signal for this, so there stop ends the
-process (TerminateProcess), but only when its program is sandpitd.exe.`,
+process (TerminateProcess), but only when its program is sandpitd.exe.
+
+An update can change the default runtime folder. Stop then also finds the
+daemon of the earlier version, which runs with the earlier folder.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -344,10 +332,20 @@ process (TerminateProcess), but only when its program is sandpitd.exe.`,
 				return err
 			}
 			ctx := cmd.Context()
+			p, err := a.d.Paths()
+			if err != nil {
+				return err
+			}
 			// The process of the daemon that answers now. After a stop
 			// over the API, stop waits until this process ends, so that a
 			// new daemon can start at once.
-			apiPID := a.daemonPID()
+			apiPID := a.readPID(p)
+			other := a.findOtherDaemon(p)
+			if apiPID == 0 && other != nil && other.earlier {
+				// launchd can run the daemon of the version before an
+				// update.
+				apiPID = other.pid
+			}
 			triedAPI := false
 			if m, st, ok := a.daemonService(ctx, c); ok && st.Installed && st.Running {
 				// For the Windows start-up entry, Stop is the shutdown
@@ -374,50 +372,26 @@ process (TerminateProcess), but only when its program is sandpitd.exe.`,
 					return nil
 				}
 			}
-			p, err := a.d.Paths()
+			stopped, err := a.endPIDFile(p)
 			if err != nil {
 				return err
 			}
-			b, err := a.probes.readFile(p.PIDFile())
-			if errors.Is(err, os.ErrNotExist) {
-				a.infof("The daemon does not run.")
+			if !stopped && other != nil && other.earlier {
+				a.infof("Stopping the sandpitd of an earlier version (PID %d), with the runtime folder %s...", other.pid, clean(other.run))
+				if err := a.stopOther(ctx, other); err != nil {
+					return err
+				}
+				stopped = true
+			}
+			if stopped {
+				a.infof("The daemon is stopped.")
 				return nil
 			}
-			if err != nil {
-				return &sandpitError{msg: err.Error()}
+			a.infof("The daemon does not run.")
+			if other != nil {
+				a.warnf("another sandpitd (PID %d) uses the data folder %s, with the runtime folder %s. To stop it: %s",
+					other.pid, p.DataDir, clean(other.run), other.stopCommand())
 			}
-			pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-			if err != nil || pid <= 1 {
-				return &sandpitError{msg: fmt.Sprintf("bad PID file %s", p.PIDFile())}
-			}
-			if !processAlive(pid) {
-				a.infof("The daemon does not run.")
-				return nil
-			}
-			// A PID file can be old, and the PID can now be another
-			// process. Send the signal only to a process that is sandpitd.
-			// On Windows, terminate checks the program itself, with the
-			// handle that ends the process, because Windows soon gives the
-			// ID of an ended process to a new process.
-			if runtime.GOOS != "windows" {
-				comm, ok := a.processName(pid)
-				if !ok {
-					return &sandpitError{msg: fmt.Sprintf("cannot see if process %d of the PID file is sandpitd", pid), hint: fmt.Sprintf("Stop the daemon by hand: kill %d", pid)}
-				}
-				if !strings.HasPrefix(comm, "sandpitd") {
-					return &sandpitError{msg: fmt.Sprintf("process %d of the PID file is not sandpitd", pid), hint: "Remove the old PID file " + p.PIDFile()}
-				}
-			}
-			if err := terminate(pid); err != nil {
-				return &sandpitError{msg: fmt.Sprintf("stop process %d: %v", pid, err)}
-			}
-			for i := 0; i < 150 && processAlive(pid); i++ {
-				time.Sleep(100 * time.Millisecond)
-			}
-			if processAlive(pid) {
-				return &sandpitError{msg: fmt.Sprintf("the daemon (PID %d) did not stop within 15 seconds", pid)}
-			}
-			a.infof("The daemon is stopped.")
 			return nil
 		},
 	}

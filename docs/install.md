@@ -141,6 +141,9 @@ $ sandpit daemon stop
 $ brew uninstall local/sandpit/sandpit
 ```
 
+To remove your settings, your policy and the logs too, do step 6 of
+[Remove Sandpit](#remove-sandpit).
+
 The formula also has the Linux tarballs. On Linux, use the `.deb` or `.rpm`
 package if you can, because the formula does not install `runsc` and the
 AppArmor profile.
@@ -1085,6 +1088,12 @@ the signature. You need [cosign](https://docs.sigstore.dev/cosign/system_config/
    $ sha256sum --ignore-missing -c checksums.txt
    ```
 
+   On macOS, use this command:
+
+   ```console
+   $ shasum -a 256 --ignore-missing -c checksums.txt
+   ```
+
 Each release also has an SBOM (`.sbom.json`, SPDX format) for each archive
 and package.
 
@@ -1109,6 +1118,13 @@ release gets security fixes.
    $ systemctl --user restart sandpitd
    ```
 
+   On macOS, or when no service runs the daemon, use these commands:
+
+   ```console
+   $ sandpit daemon stop
+   $ sandpit daemon start
+   ```
+
 The sandboxes keep running during the update. The package manager
 replaces each file by rename, so a running sandbox keeps the old files. A
 sandbox that you start after the update uses the new helper, guest agent
@@ -1119,6 +1135,15 @@ For a tarball install, install the new files with `install`, as in
 
 On Windows, see [Update Sandpit on Windows](#update-sandpit-on-windows).
 For Homebrew, see [Install with Homebrew](#install-with-homebrew).
+
+An update can change the default runtime folder. On macOS, the folder moved
+from `$TMPDIR/sandpit-<uid>` to `~/.sandpit/run`, because macOS removes old
+files from the temporary folder. After such an update:
+
+- The new CLI does not find the daemon of the earlier version until you
+  restart the daemon. `sandpit daemon stop` finds it and stops it.
+- The sandboxes keep running. The new daemon finds them in the earlier
+  folder. A sandbox uses the new folder after its next start.
 
 A new Sandpit version can change the official agent templates. The first
 `sandpit run` or `sandpit create` of each agent after the update then builds
@@ -1156,6 +1181,8 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
    $ systemctl --user disable --now sandpitd
    ```
 
+   On macOS, use `sandpit daemon stop`.
+
 5. Remove the packages. The desktop app package needs the `sandpit`
    package, so remove the app first:
 
@@ -1173,6 +1200,12 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
 
    ```console
    $ rm -rf ~/.config/sandpit ~/.local/share/sandpit ~/.local/state/sandpit
+   ```
+
+   On macOS, also remove the runtime folder:
+
+   ```console
+   $ rm -rf ~/.sandpit
    ```
 
 Use `sandpit rm` and `sandpit template rm` before you remove the folders.

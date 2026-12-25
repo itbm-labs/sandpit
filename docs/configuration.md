@@ -675,7 +675,8 @@ socket in the runtime folder. For the systemd service, use a drop-in file
 (see [Settings in the daemon environment](#settings-in-the-daemon-environment)).
 
 Keep the runtime folder path short. Unix socket paths must be shorter than
-108 bytes, and the runtime folder holds the sockets of each sandbox.
+108 bytes on Linux and 104 bytes on macOS, and the runtime folder holds the
+sockets of each sandbox.
 
 ### Other variables
 

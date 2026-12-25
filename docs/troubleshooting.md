@@ -14,7 +14,7 @@ $ sandpit doctor
 | --- | --- |
 | Daemon log | `sandpit daemon logs`, or `~/.local/state/sandpit/sandpitd.log` |
 | Start errors of the daemon | `journalctl --user -u sandpitd` |
-| Helper log of a sandbox | `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log` |
+| Helper log of a sandbox | `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log`, or `~/.sandpit/run/sb/<id>/vmm.log` on macOS |
 | Policy log | `sandpit policy log`, or `~/.local/state/sandpit/audit.jsonl` |
 | Daemon log on Windows | `sandpit daemon logs`, or `%LOCALAPPDATA%\sandpit\state\sandpitd.log` |
 
@@ -77,6 +77,9 @@ The logs never contain secret values, header values or request bodies.
 
 4. If you set `SANDPIT_RUNTIME_DIR`, set the same value for the daemon and
    for the CLI.
+5. If you updated Sandpit, restart the daemon with `sandpit daemon stop` and
+   `sandpit daemon start`. The daemon of an earlier version can have another
+   runtime folder. See [Update Sandpit](install.md#update-sandpit).
 
 If Sandpit says that the runtime folder belongs to another user, is a
 symbolic link, or can be changed by other users, remove that folder or set
@@ -94,11 +97,13 @@ that only you can write to.
 If the daemon log says that another daemon owns the socket, stop the other
 daemon first. Run only one daemon for each user.
 
-If the daemon log says that another sandpitd uses the data (or config, or
-state) folder with a socket, a daemon of your user runs with another runtime
-folder, for example the systemd service of another session. Use that daemon:
-set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as the error says.
-Or stop it first. Two daemons on the same sandboxes would damage them.
+If `sandpit daemon start` or the daemon log says that another sandpitd uses
+the data (or config, or state) folder, a daemon of your user runs with
+another runtime folder, for example the systemd service of another session.
+Use that daemon: set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as
+the error says. Or stop it first with the command that
+`sandpit daemon start` shows. Two daemons on the same sandboxes would damage
+them.
 
 ## The sandboxes stop when I log out
 
@@ -213,7 +218,7 @@ The error is often "operation not permitted" when the sandbox starts.
    $ sandpit inspect NAME
    ```
 
-2. Read the helper log in `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log`.
+2. Read the helper log. See [Find the logs](#find-the-logs).
 3. Read the daemon log.
 4. On the gVisor backend, if the disk of the sandbox is above its limit,
    the sandbox cannot start. `sandpit inspect` shows the error, and the

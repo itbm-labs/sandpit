@@ -181,6 +181,12 @@ Set a variable for the socket:
 $ SOCK="$XDG_RUNTIME_DIR/sandpit/sandpitd.sock"
 ```
 
+On macOS, use this command:
+
+```console
+$ SOCK="$HOME/.sandpit/run/sandpitd.sock"
+```
+
 Check that the daemon works:
 
 ```console

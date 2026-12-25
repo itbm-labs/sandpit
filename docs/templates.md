@@ -676,10 +676,11 @@ The policy log shows these requests with the path type `mirror`. See
 | Check the mirror | `sandpit doctor` (the `mirror` line) |
 | Empty the cache, and remove all sandboxes | `sandpit reset` |
 
-To empty only the cache, send a request to the API:
+To empty only the cache, send a request to the API. Set `SOCK` to the
+socket of the daemon, as in [Use the API with curl](api.md#use-the-api-with-curl):
 
 ```console
-$ curl --unix-socket "$XDG_RUNTIME_DIR/sandpit/sandpitd.sock" -X DELETE http://sandpitd/v1/system/mirror
+$ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
 {"freed_bytes":1073741824}
 ```
 
