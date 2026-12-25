@@ -32,7 +32,7 @@ export const BaseFull = "full";
 
 /** BaseTemplates are the base templates (templates/base.go), for "New sandbox". */
 export const BaseTemplates: ReadonlyArray<{ name: string; label: string; help: string }> = [
-  { name: "slim", label: "Slim", help: "The tools that each agent needs. The smallest download." },
+  { name: "slim", label: "Slim", help: "The tools that each agent needs, with no Docker Engine. The smallest download." },
   { name: "docker", label: "Docker", help: "The tools of Slim, and Docker Engine to run containers and build images." },
   { name: BaseFull, label: "Full", help: "The tools of Docker, more languages, database servers, a browser and the programs of a display. The largest download." },
 ];
