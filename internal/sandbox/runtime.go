@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -129,34 +128,15 @@ type guardRun struct {
 	done   chan struct{}
 }
 
-// guardAlert returns the alert function of the Git guard of a sandbox.
-func (m *manager) guardAlert(name string) func(workspace.Alert) {
-	return func(a workspace.Alert) {
-		details := maps.Clone(a.Details)
-		if details == nil {
-			details = map[string]string{}
-		}
-		details["sandbox"] = name
-		kind := a.Kind
-		if kind == "" {
-			kind = events.AlertGitConfig
-		}
-		m.log.Warn("git guard alert", "sandbox", name, "kind", kind, "message", a.Message)
-		m.alert(name, kind, a.Message, details)
-		if a.Details["action"] == "failed" {
-			m.markGuardFailed(name, a.Details["git_dir"])
-		}
-	}
-}
-
 // newGuardFor makes the Git guard of a sandbox for the Git directories of
 // gs, or returns nil when there is nothing to guard. The Git directories
-// in fresh are not trusted. The guard takes its snapshot now.
-func (m *manager) newGuardFor(sb *Sandbox, gs guardSet, fresh []string) *guardRun {
+// in fresh are not trusted, and known are the config values that the guard
+// trusts (GuardConfig.Known). The guard takes its snapshot now.
+func (m *manager) newGuardFor(sb *Sandbox, gs guardSet, known map[string]map[string][]byte, fresh []string) *guardRun {
 	if gs.empty() {
 		return nil
 	}
-	g := workspace.NewGuard(gs.config(fresh, m.guardAlert(sb.Name)))
+	g := workspace.NewGuard(m.guardConfig(sb, gs, known, fresh))
 	ctx, cancel := context.WithCancel(m.ctx)
 	return &guardRun{g: g, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 }
@@ -564,6 +544,7 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
 		s.State, s.Error, s.StartedAt = StateStopped, msg, time.Time{}
 	})
 	m.consumeBaseline(rt.id, rt)
+	m.endHostFiles(e)
 	m.kitStopped(e)
 	m.runHooks(hookStop, e)
 }

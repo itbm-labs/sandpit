@@ -136,7 +136,7 @@ type dirGuard struct {
 	// guard.unwatchHooks.
 	unwatch func()
 	// keep and revert are GuardConfig.Keep and RevertConfig.
-	keep   func(TakenFile) (string, error)
+	keep   func(*TakenFile) error
 	revert bool
 }
 
@@ -154,7 +154,7 @@ type guard struct {
 	// bound.
 	incomplete bool
 	// keep, revert and known are GuardConfig.Keep, RevertConfig and Known.
-	keep   func(TakenFile) (string, error)
+	keep   func(*TakenFile) error
 	revert bool
 	known  map[string]map[string][]byte
 	mu     sync.Mutex
@@ -726,9 +726,9 @@ func (d *dirGuard) fixHooks(alert func(Alert), cur hookTree) error {
 		case action == "removed":
 			msg = fmt.Sprintf("Sandpit removed the Git hook %q, which was added to %s.%s", name, hooksDir, t.CopyText())
 		case action == "lost":
-			msg = fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.%s", name, hooksDir, changedCopyText(t))
+			msg = fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.%s", name, hooksDir, t.ChangedCopyText())
 		default:
-			msg = fmt.Sprintf("Sandpit restored the Git hook %q in %s.%s", name, hooksDir, changedCopyText(t))
+			msg = fmt.Sprintf("Sandpit restored the Git hook %q in %s.%s", name, hooksDir, t.ChangedCopyText())
 		}
 		alert(Alert{
 			Kind:    events.AlertGitHookRestored,
@@ -767,14 +767,6 @@ func (d *dirGuard) fixHooks(alert func(Alert), cur hookTree) error {
 		}
 	}
 	return d.restoreHooks(send)
-}
-
-// changedCopyText is CopyText for a hook that changed.
-func changedCopyText(t *TakenFile) string {
-	if t == nil || t.Copy == "" {
-		return ""
-	}
-	return " The changed hook is in " + t.Copy + "."
 }
 
 // restoreHooks writes each entry of the snapshot that changed or is

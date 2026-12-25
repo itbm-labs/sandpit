@@ -83,9 +83,12 @@ const (
 	AlertCredentialMisuse = "credential-misuse"
 	AlertGitHookRestored  = "git-hook-restored"
 	AlertGitConfig        = "git-config"
-	AlertHardLink         = "hard-link"
-	AlertNetworkFolder    = "network-folder"
-	AlertDiskLimit        = "disk-limit"
+	// AlertHostFile tells that a file of a workspace changed that programs
+	// of the host run commands from, for example .vscode/tasks.json.
+	AlertHostFile      = "host-file"
+	AlertHardLink      = "hard-link"
+	AlertNetworkFolder = "network-folder"
+	AlertDiskLimit     = "disk-limit"
 	// AlertOAuthNeedsLogin tells that an OAuth login expired, and that the
 	// user must log in again.
 	AlertOAuthNeedsLogin = "oauth-needs-login"

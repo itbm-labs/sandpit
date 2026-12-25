@@ -521,6 +521,9 @@ type Sandbox struct {
 	// operations: the names of the other running sandboxes that can write
 	// files in the workspace of this sandbox (sharedWith).
 	SharedWith []string `json:"-"`
+	// Guard has the open alerts of the workspace guards. Get and List fill
+	// it. Nil means that there is none.
+	Guard *GuardInfo `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
 	AgentSession *Exec `json:"-"`
 	// PortStatus is filled by Get, List and the start and stop
@@ -955,6 +958,39 @@ func (m *Manager) Lookup(key string) (*Sandbox, error) { return m.impl.lookupCop
 // f.Usage, it also fills MemoryUsage and CPUUsage of the running
 // sandboxes.
 func (m *Manager) List(ctx context.Context, f ListFilter) []*Sandbox { return m.impl.list(ctx, f) }
+
+// GuardAlerts returns the alerts of the workspace guards, the newest first.
+// key is the ID or the name of a sandbox, also of a removed one, or empty for
+// all. With closed, it also returns the alerts that the user accepted or
+// restored.
+func (m *Manager) GuardAlerts(key string, closed bool) ([]GuardAlert, error) {
+	return m.impl.listGuardAlerts(key, closed)
+}
+
+// GuardChange returns an alert with the change that it tells about.
+func (m *Manager) GuardChange(id string) (*GuardChange, error) { return m.impl.guardChange(id) }
+
+// RestoreGuardAlert writes the copy of an alert back: a Git hook or Git config
+// values that a guard removed, or the content of a file at the start of the
+// session. The Git guards then trust it. When another file is in the place, it
+// stays as the copy of a closed alert.
+func (m *Manager) RestoreGuardAlert(ctx context.Context, id string) (*GuardAlert, error) {
+	return m.impl.restoreGuardAlert(ctx, id)
+}
+
+// AcceptGuardAlert closes an alert: the user accepts the files as they are.
+func (m *Manager) AcceptGuardAlert(id string) (*GuardAlert, error) {
+	return m.impl.acceptGuardAlert(id)
+}
+
+// RemoveGuardAlert deletes an alert and its copy.
+func (m *Manager) RemoveGuardAlert(id string) error { return m.impl.removeGuardAlert(id) }
+
+// CheckGuards compares the files of the workspace that run on the host now, and
+// returns the open alerts of the sandbox that no earlier call returned.
+func (m *Manager) CheckGuards(ctx context.Context, key string) ([]GuardAlert, error) {
+	return m.impl.checkSandboxGuards(ctx, key)
+}
 
 // Operation returns an operation. Finished operations stay for 1 hour.
 func (m *Manager) Operation(id string) (*Operation, error) { return m.impl.operation(id) }

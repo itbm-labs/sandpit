@@ -117,10 +117,10 @@ type TakenFile struct {
 	SHA256  string
 	// UID is the owner of the file, or -1 when it is not known.
 	UID int
-	// Copy is the path of the copy: the result of GuardConfig.Keep, or the
-	// path in the Git directory where the guard moved the file when Keep
-	// failed (InGitDir).
-	Copy     string
+	// ID names the copy, and Copy is its path. GuardConfig.Keep sets them. A
+	// symbolic link has no path. When Keep failed, Copy is the path in the Git
+	// directory where the guard moved the file, and InGitDir is set.
+	ID, Copy string
 	InGitDir bool
 }
 
@@ -156,10 +156,10 @@ type GuardConfig struct {
 	// Alert is called for each alert.
 	Alert func(Alert)
 	// Keep stores a copy of a file or a config value before the guard removes
-	// it, and returns the path of the copy. When it fails, the guard renames
-	// the file to "sandpit-quarantine-<name>-<time>" in the Git directory,
-	// where Git does not use it. With no Keep, the guard always does this.
-	Keep func(TakenFile) (string, error)
+	// it, and sets ID and Copy of t. When it fails, the guard renames the file
+	// to "sandpit-quarantine-<name>-<time>" in the Git directory, where Git
+	// does not use it. With no Keep, the guard always does this.
+	Keep func(t *TakenFile) error
 	// RevertConfig makes the guard remove each new dangerous value from the
 	// config files, and write the trusted value again when one changed. Else
 	// the guard only sends an alert.
@@ -287,7 +287,9 @@ func (g *GitGuard) Hold(f func()) {
 func (g *GitGuard) Trust(t TakenFile) bool { return g.impl.trust(t) }
 
 // PutBack writes a hook or config values back into the Git directory
-// t.GitDir, where the guard took them. roots are as in OpenGitDir. It
-// returns an error of the type fs.ErrExist when another hook with this name
-// exists.
-func PutBack(t TakenFile, roots []string) error { return putBack(t, roots) }
+// t.GitDir, where the guard took them. roots are as in OpenGitDir. When there
+// is another hook with the name, or another value of the key, PutBack replaces
+// it: it first gives it to keep, as a guard does, and then returns it.
+func PutBack(t TakenFile, roots []string, keep func(*TakenFile) error) (*TakenFile, error) {
+	return putBack(t, roots, keep)
+}

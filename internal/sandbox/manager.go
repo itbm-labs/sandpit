@@ -21,6 +21,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/fsevents"
 	"github.com/itbm-labs/sandpit/internal/gateway"
+	"github.com/itbm-labs/sandpit/internal/guardstore"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
@@ -34,6 +35,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -134,6 +136,11 @@ type entry struct {
 	cloneLock chan struct{}
 	cloneHost cloneHostCounts
 
+	// hostMu serialises the checks of the host files (hostfiles.go), and
+	// guards hostChecked, the time of the last one.
+	hostMu      sync.Mutex
+	hostChecked time.Time
+
 	// helper is the use of a helper sandbox (mcphelper.go), or nil. It is
 	// guarded by manager.mu.
 	helper *helperUse
@@ -198,6 +205,17 @@ type manager struct {
 	// not wait for the lock file of a config file, so two changes of one
 	// repository at the same time could fail.
 	repoMu sync.Mutex
+
+	// guards keeps the alerts of the workspace guards (guard.go). guardMu
+	// serialises the restores, and baselineMu the changes of the baseline
+	// files of the Git guard (gitbaseline.go).
+	guards     *guardstore.Store
+	guardMu    sync.Mutex
+	baselineMu sync.Mutex
+	// subIDPlan has the subordinate IDs of the user (subIDs).
+	subIDOnce sync.Once
+	subIDPlan userns.Plan
+	subIDErr  error
 
 	opMu sync.Mutex
 	ops  map[string]*Operation
@@ -333,6 +351,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		}
 	}
 	m.ctx, m.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	m.openGuards()
 	if setup != nil {
 		setup(m)
 	}
@@ -360,6 +379,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	// The helper sandboxes follow their sandboxes (mcphelper.go).
 	m.goBackground(m.helperLoop)
+	m.goBackground(m.guardPruneLoop)
 	return &Manager{impl: m}, nil
 }
 
@@ -533,6 +553,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		// the host, and not only at the next start.
 		sb, _ := m.snapshot(e)
 		m.restoreAfterOutage(sb)
+		m.endHostFiles(e)
 	}
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
@@ -643,6 +664,9 @@ func (m *manager) close() error {
 		rt.stop(0)
 	}
 	m.rtWG.Wait()
+	if err := m.guards.Flush(); err != nil {
+		m.log.Warn("cannot write the alerts of the workspace guards", "err", err)
+	}
 	return nil
 }
 
@@ -888,6 +912,8 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	}
 	sb.PortStatus = m.portStatus(e)
 	sb.SharedWith = m.sharedWith(sb)
+	m.refreshHostFiles(e, sb)
+	sb.Guard = m.guardInfo(sb.ID)
 	return sb, nil
 }
 
@@ -1004,6 +1030,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		}
 		sb.PortStatus = m.portStatus(e)
 		sb.SharedWith = m.sharedWith(sb)
+		sb.Guard = m.guardInfo(sb.ID)
 		out = append(out, sb)
 	}
 	if f.Usage {

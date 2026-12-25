@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/realpath"
@@ -96,6 +97,28 @@ type baselineConfig struct {
 	Name   string `json:"name"`
 	Exists bool   `json:"exists"`
 	SHA256 string `json:"sha256,omitempty"`
+	// Known are the values of the file that can run a program
+	// (workspace.DangerousConfig), and HasKnown tells that they are there. A
+	// file of an older daemon does not have them.
+	Known    []byte `json:"known,omitempty"`
+	HasKnown bool   `json:"has_known,omitempty"`
+}
+
+// known returns the config values for GuardConfig.Known.
+func (b *guardBaseline) known() map[string]map[string][]byte {
+	out := map[string]map[string][]byte{}
+	for _, db := range b.Dirs {
+		files := map[string][]byte{}
+		for _, c := range db.Configs {
+			if c.HasKnown {
+				files[c.Name] = c.Known
+			}
+		}
+		if len(files) == len(gitConfigFiles) {
+			out[db.Path] = files
+		}
+	}
+	return out
 }
 
 func (m *manager) baselinePath(id string) string {
@@ -123,10 +146,12 @@ func (gs guardSet) empty() bool {
 	return len(gs.primary) == 0 && len(gs.found) == 0 && len(gs.roots) == 0
 }
 
-// config returns the guard configuration. The Git directories in fresh
-// are not trusted.
-func (gs guardSet) config(fresh []string, alert func(workspace.Alert)) workspace.GuardConfig {
-	cfg := workspace.GuardConfig{Roots: gs.roots, Skip: gs.skip, New: slices.Clone(fresh), Alert: alert}
+// guardConfig returns the configuration of the Git guard of a sandbox. The Git
+// directories in fresh are not trusted. known are the config values of a
+// baseline, or nil.
+func (m *manager) guardConfig(sb *Sandbox, gs guardSet, known map[string]map[string][]byte, fresh []string) workspace.GuardConfig {
+	cfg := workspace.GuardConfig{Roots: gs.roots, Skip: gs.skip, New: slices.Clone(fresh), Known: known,
+		Alert: m.guardAlert(sb), Keep: m.guardKeep(sb), RevertConfig: m.settings().GuardRevertGitConfig()}
 	for _, d := range gs.primary {
 		if !slices.Contains(fresh, d) {
 			cfg.Dirs = append(cfg.Dirs, d)
@@ -205,16 +230,17 @@ func (m *manager) guardSet(sb *Sandbox) guardSet {
 
 // startGuard makes the Git guard of a cold start and writes its baseline.
 // A baseline of an earlier session that no guard watched to its end is
-// restored first.
-func (m *manager) startGuard(sb *Sandbox) *guardRun {
+// restored first. It also writes the list of the host files (hostfiles.go).
+func (m *manager) startGuard(e *entry, sb *Sandbox) *guardRun {
 	file := m.baselinePath(sb.ID)
 	m.clearGuardWarnings(sb.Name)
 	gs := m.guardSet(sb)
+	defer m.startHostFiles(e, gs)
 	if gs.empty() {
 		_ = os.Remove(file)
 		return nil
 	}
-	alert := m.guardAlert(sb.Name)
+	alert := m.guardAlert(sb)
 	if old, err := readBaseline(file); err == nil && old.Version >= 2 {
 		m.log.Warn("the last session of a sandbox did not end with a guarded stop; restoring its Git baseline", "sandbox", sb.Name)
 		m.applyBaseline(sb, old, gs)
@@ -228,7 +254,27 @@ func (m *manager) startGuard(sb *Sandbox) *guardRun {
 		m.log.Warn("cannot write the Git guard baseline of a sandbox", "sandbox", sb.Name, "err", err)
 		_ = os.Remove(file)
 	}
-	return m.newGuardFor(sb, gs, nil)
+	return m.newGuardFor(sb, gs, b.known(), nil)
+}
+
+// guardStartFailed ends the guard of a start that failed. When the sandbox
+// surely stopped, it also removes the baselines of the start, so that the next
+// start does not undo what the user changes until then.
+func (m *manager) guardStartFailed(e *entry, guard *guardRun, stopped bool) {
+	if guard != nil {
+		guard.discard()
+	}
+	if !stopped {
+		return
+	}
+	if guard != nil {
+		select {
+		case <-guard.done:
+			m.consumeBaseline(e.sb.ID, &runtime{guard: guard})
+		case <-time.After(guardGrace):
+		}
+	}
+	m.endHostFiles(e)
 }
 
 // reconnectGuard makes the Git guard of a sandbox that runs. It first
@@ -244,28 +290,27 @@ func (m *manager) reconnectGuard(sb *Sandbox) *guardRun {
 	b, err := readBaseline(m.baselinePath(sb.ID))
 	if err != nil {
 		m.log.Warn("the Git guard has no baseline for a sandbox that runs; it takes a new snapshot", "sandbox", sb.Name, "err", err)
-		return m.newGuardFor(sb, gs, nil)
+		return m.newGuardFor(sb, gs, nil, nil)
 	}
-	restoreBaseline(b, gs.all(), gs.roots, m.guardAlert(sb.Name))
+	m.restoreBaseline(sb, b, gs)
 	var fresh []string
 	if b.Version >= 2 {
 		// A baseline of an older daemon has only Sandbox.GitDirs.
 		fresh = gs.notIn(b)
 	}
-	return m.newGuardFor(sb, gs, fresh)
+	return m.newGuardFor(sb, gs, b.known(), fresh)
 }
 
 // applyBaseline restores a baseline of a sandbox that no guard watches,
 // and checks once each Git directory that the baseline does not have as
 // new. It tells if it verified each Git directory.
 func (m *manager) applyBaseline(sb *Sandbox, b *guardBaseline, gs guardSet) bool {
-	alert := m.guardAlert(sb.Name)
-	ok := restoreBaseline(b, gs.all(), gs.roots, alert)
+	ok := m.restoreBaseline(sb, b, gs)
 	var fresh []string
 	if b.Version >= 2 {
 		fresh = gs.notIn(b)
 	}
-	return workspace.NewGuard(gs.config(fresh, alert)).CheckOnce() && ok
+	return workspace.NewGuard(m.guardConfig(sb, gs, b.known(), fresh)).CheckOnce() && ok
 }
 
 // restoreAfterOutage restores the Git baseline of a sandbox that stopped
@@ -413,9 +458,9 @@ func takeBaseline(dirs, roots []string, alert func(workspace.Alert)) *guardBasel
 			db.NoHooks = true
 		}
 		for _, name := range gitConfigFiles {
-			c := baselineConfig{Name: name}
-			if sum, _, ok := configSum(root, name); ok {
-				c.Exists, c.SHA256 = true, sum
+			c := baselineConfig{Name: name, HasKnown: true}
+			if sum, data, ok := configSum(root, name); ok {
+				c.Exists, c.SHA256, c.Known = true, sum, workspace.DangerousConfig(data)
 			}
 			db.Configs = append(db.Configs, c)
 		}
@@ -612,11 +657,15 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 // restoreBaseline restores the hooks of the baseline in each Git directory
-// of dirs, and sends an alert for each config file that changed. It opens
-// a Git directory in roots through its root. It tells if it verified each
-// hooks folder.
-func restoreBaseline(b *guardBaseline, dirs, roots []string, alert func(workspace.Alert)) bool {
+// of gs, and sends an alert for each config file that changed and that the
+// baseline has no values of. For the others, the guard that the caller makes
+// next finds the new values (guardBaseline.known). It opens a Git directory in
+// a root through its root. It tells if it verified each hooks folder.
+func (m *manager) restoreBaseline(sb *Sandbox, b *guardBaseline, gs guardSet) bool {
 	ok := true
+	alert, keep := m.guardAlert(sb), m.guardKeep(sb)
+	dirs, roots := gs.all(), gs.roots
+	known := b.known()
 	for _, db := range b.Dirs {
 		if !slices.Contains(dirs, db.Path) {
 			continue
@@ -637,10 +686,10 @@ func restoreBaseline(b *guardBaseline, dirs, roots []string, alert func(workspac
 			ok = false
 			continue
 		}
-		if !restoreHooks(root, db, alert) {
+		if !restoreHooks(root, db, alert, keep) {
 			ok = false
 		}
-		checkBaselineConfigs(root, db, alert)
+		checkBaselineConfigs(root, db, known[db.Path] != nil, alert)
 		root.Close()
 	}
 	return ok
@@ -648,13 +697,16 @@ func restoreBaseline(b *guardBaseline, dirs, roots []string, alert func(workspac
 
 func depthOf(rel string) int { return strings.Count(rel, "/") }
 
-// restoreHooks makes hooks/ the same as the baseline: it removes each entry
-// that the baseline does not have and writes again each entry that
-// changed. All writes go through root. When it cannot read the folder, or
-// cannot remove or write an entry, it removes the folder or moves it away
-// and makes it again from the baseline. It tells if the folder is
-// verified: false after a "failed" alert.
-func restoreHooks(root *os.Root, db dirBaseline, alert func(workspace.Alert)) bool {
+// keepFile is GuardConfig.Keep.
+type keepFile = func(*workspace.TakenFile) error
+
+// restoreHooks makes hooks/ the same as the baseline: it takes each entry
+// that the baseline does not have away and writes again each entry that
+// changed. keep gets a copy of what it takes away. All writes go through root.
+// When it cannot read the folder, or cannot remove or write an entry, it moves
+// the folder away and makes it again from the baseline. It tells if the folder
+// is verified: false after a "failed" alert.
+func restoreHooks(root *os.Root, db dirBaseline, alert func(workspace.Alert), keep keepFile) bool {
 	if db.NoHooks {
 		// The baseline could not record the folder: move it away.
 		moved, err := workspace.MoveHooksAside(root)
@@ -670,7 +722,7 @@ func restoreHooks(root *os.Root, db dirBaseline, alert func(workspace.Alert)) bo
 	}
 	hooksDir := filepath.Join(db.Path, hooksDirName)
 	alerts := 0
-	send := func(rel, action string) {
+	send := func(rel, action string, t *workspace.TakenFile) {
 		alerts++
 		if alerts > maxBaselineAlerts {
 			return
@@ -683,16 +735,17 @@ func restoreHooks(root *os.Root, db dirBaseline, alert func(workspace.Alert)) bo
 		case rel == hooksDirName:
 			msg = fmt.Sprintf("Sandpit restored the Git hooks folder %s, which changed while the daemon was not running.", hooksDir)
 		case action == "removed":
-			msg = fmt.Sprintf("Sandpit removed the Git hook %q, which was added to %s while the daemon was not running.", name, hooksDir)
+			msg = fmt.Sprintf("Sandpit removed the Git hook %q, which was added to %s while the daemon was not running.%s", name, hooksDir, t.CopyText())
 		case action == "lost":
-			msg = fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.", name, hooksDir)
+			msg = fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.%s", name, hooksDir, t.ChangedCopyText())
 		default:
-			msg = fmt.Sprintf("Sandpit restored the Git hook %q in %s, which changed while the daemon was not running.", name, hooksDir)
+			msg = fmt.Sprintf("Sandpit restored the Git hook %q in %s, which changed while the daemon was not running.%s", name, hooksDir, t.ChangedCopyText())
 		}
 		alert(workspace.Alert{
 			Kind:    events.AlertGitHookRestored,
 			Message: msg,
 			Details: map[string]string{"git_dir": db.Path, "file": name, "action": action},
+			Taken:   t,
 		})
 	}
 	defer func() {
@@ -705,40 +758,41 @@ func restoreHooks(root *os.Root, db dirBaseline, alert func(workspace.Alert)) bo
 		}
 	}()
 
-	cur, err := scanTree(root, false)
-	if err == nil {
-		err = fixBaselineHooks(root, db, cur, send)
-	}
-	if err == nil {
-		return true
-	}
-	// Remove the folder or move it away, and make it again.
-	moved := ""
-	if rerr := root.RemoveAll(hooksDirName); rerr != nil {
-		var merr error
-		if moved, merr = workspace.MoveHooksAside(root); merr != nil {
-			alert(workspace.HooksFailedAlert(db.Path, errors.Join(err, rerr, merr)))
-			return false
+	fix := func(cur []baselineEntry) error { return fixBaselineHooks(root, db, cur, send, keep) }
+	var err error
+	// A program of the sandbox can add a file at the same time, so an error can
+	// go away with a new scan.
+	for range 3 {
+		var cur []baselineEntry
+		if cur, err = scanTree(root, false); err != nil {
+			break
+		}
+		if err = fix(cur); err == nil {
+			return true
 		}
 	}
-	if rerr := fixBaselineHooks(root, db, nil, send); rerr != nil {
+	// Move the folder away, and make it again.
+	moved, merr := workspace.MoveHooksAside(root)
+	if merr != nil && !errors.Is(merr, fs.ErrNotExist) {
+		alert(workspace.HooksFailedAlert(db.Path, errors.Join(err, merr)))
+		return false
+	}
+	if rerr := fix(nil); rerr != nil {
 		alert(workspace.HooksFailedAlert(db.Path, errors.Join(err, rerr)))
 		return false
 	}
 	if moved != "" {
 		alert(workspace.HooksMovedAlert(db.Path, moved, err))
-	} else {
-		send(hooksDirName, "restored")
 	}
 	return true
 }
 
-// fixBaselineHooks removes the entries of cur that the baseline does not
-// have, deepest paths first, and makes each entry of the baseline that
+// fixBaselineHooks takes the entries of cur that the baseline does not
+// have away, deepest paths first, and makes each entry of the baseline that
 // changed or is missing, parents first. It returns an error when it cannot
 // remove or write an entry. A file whose content the baseline does not
 // have is reported as "lost".
-func fixBaselineHooks(root *os.Root, db dirBaseline, cur []baselineEntry, send func(rel, action string)) error {
+func fixBaselineHooks(root *os.Root, db dirBaseline, cur []baselineEntry, send func(rel, action string, t *workspace.TakenFile), keep keepFile) error {
 	base := map[string]*baselineEntry{}
 	for i := range db.Hooks {
 		base[db.Hooks[i].Path] = &db.Hooks[i]
@@ -753,12 +807,20 @@ func fixBaselineHooks(root *os.Root, db dirBaseline, cur []baselineEntry, send f
 		di, dj := depthOf(extra[i].Path), depthOf(extra[j].Path)
 		return di > dj || di == dj && extra[i].Path < extra[j].Path
 	})
+	take := func(rel string) (*workspace.TakenFile, error) {
+		t, err := workspace.TakeHook(root, db.Path, rel, keep)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("remove %s: %w", rel, err)
+		}
+		return t, nil
+	}
 	for _, c := range extra {
-		if err := root.RemoveAll(c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove %s: %w", c.Path, err)
+		t, err := take(c.Path)
+		if err != nil {
+			return err
 		}
 		if c.Kind != kindDir || c.Path == hooksDirName {
-			send(c.Path, "removed")
+			send(c.Path, "removed", t)
 		}
 	}
 	// db.Hooks has parents first.
@@ -774,22 +836,29 @@ func fixBaselineHooks(root *os.Root, db dirBaseline, cur []baselineEntry, send f
 			}
 			continue
 		}
-		if err == nil {
-			if err := root.RemoveAll(want.Path); err != nil {
+		var taken *workspace.TakenFile
+		switch {
+		case err == nil && now.Kind == kindFile && want.Kind == kindFile && now.SHA256 == want.SHA256 && now.Size == want.Size && want.Stored:
+			// Only the mode changed: the baseline is the copy.
+			if err := root.Remove(want.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("remove %s: %w", want.Path, err)
 			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		case err == nil:
+			if taken, err = take(want.Path); err != nil {
+				return err
+			}
+		case !errors.Is(err, fs.ErrNotExist):
 			return err
 		}
 		if err := makeEntry(root, want); err != nil {
 			if errors.Is(err, errNoBaselineContent) {
-				send(want.Path, "lost")
+				send(want.Path, "lost", taken)
 				continue
 			}
 			return fmt.Errorf("restore %s: %w", want.Path, err)
 		}
 		if want.Kind != kindDir || want.Path == hooksDirName {
-			send(want.Path, "restored")
+			send(want.Path, "restored", taken)
 		}
 	}
 	return nil
@@ -844,9 +913,10 @@ func makeEntry(root *os.Root, e *baselineEntry) error {
 
 // checkBaselineConfigs sends an alert for each config file that changed
 // since the baseline and has keys that can run commands or move the work
-// tree. It does not
-// change the files. The alert names the keys, never their values.
-func checkBaselineConfigs(root *os.Root, db dirBaseline, alert func(workspace.Alert)) {
+// tree. It does not change the files. The alert names the keys, never their
+// values. With known, the baseline has the values, and the guard compares them:
+// only a change into a symbolic link then alerts here.
+func checkBaselineConfigs(root *os.Root, db dirBaseline, known bool, alert func(workspace.Alert)) {
 	for _, c := range db.Configs {
 		sum, data, ok := configSum(root, c.Name)
 		if ok == c.Exists && sum == c.SHA256 {
@@ -866,7 +936,7 @@ func checkBaselineConfigs(root *os.Root, db dirBaseline, alert func(workspace.Al
 			continue
 		}
 		keys := workspace.DangerousKeys(data)
-		if len(keys) == 0 {
+		if len(keys) == 0 || known {
 			continue
 		}
 		alert(workspace.Alert{
@@ -959,6 +1029,8 @@ func (m *manager) retakeBaseline(e *entry, dir string, before, changed map[strin
 	if !running {
 		return
 	}
+	m.baselineMu.Lock()
+	defer m.baselineMu.Unlock()
 	file := m.baselinePath(id)
 	b, err := readBaseline(file)
 	if err != nil {
@@ -998,4 +1070,75 @@ func (m *manager) retakeBaseline(e *entry, dir string, before, changed map[strin
 		return
 	}
 	m.log.Debug("took the Git config sums again after a change of the daemon", "sandbox", name, "git_dir", dir)
+}
+
+// trustBaseline puts a hook or config values that the user wants back into the
+// baseline of a sandbox, so that a restore after an outage of the daemon keeps
+// them. guarded tells that the guard of the sandbox watches the Git directory.
+func (m *manager) trustBaseline(sb *Sandbox, t workspace.TakenFile, guarded bool) {
+	m.baselineMu.Lock()
+	defer m.baselineMu.Unlock()
+	file := m.baselinePath(sb.ID)
+	b, err := readBaseline(file)
+	if err != nil {
+		return
+	}
+	i := slices.IndexFunc(b.Dirs, func(db dirBaseline) bool { return db.Path == t.GitDir })
+	if i < 0 {
+		if !guarded {
+			return
+		}
+		// A Git directory that the guard found later. Without a baseline, a
+		// new guard would only keep its sample hooks.
+		db := dirBaseline{Path: t.GitDir}
+		for _, name := range gitConfigFiles {
+			db.Configs = append(db.Configs, baselineConfig{Name: name, HasKnown: true})
+		}
+		b.Dirs = append(b.Dirs, db)
+		i = len(b.Dirs) - 1
+	}
+	db := &b.Dirs[i]
+	if t.Key != "" {
+		for j := range db.Configs {
+			if c := &db.Configs[j]; c.Name == t.File && c.HasKnown {
+				c.Known = append(c.Known, t.Content...)
+			}
+		}
+	} else {
+		db.trustHook(t)
+	}
+	data, err := json.Marshal(b)
+	if err == nil {
+		err = writeFileAtomic(file, data)
+	}
+	if err != nil {
+		m.log.Warn("cannot write the Git guard baseline of a sandbox", "sandbox", sb.Name, "err", err)
+	}
+}
+
+// trustHook puts a hook and its parent folders into the baseline, parents
+// first.
+func (db *dirBaseline) trustHook(t workspace.TakenFile) {
+	e := baselineEntry{Path: t.File, Kind: kindFile, Mode: uint32(t.Mode.Perm()), Size: int64(len(t.Content)), Data: t.Content, Stored: true}
+	s := sha256.Sum256(t.Content)
+	e.SHA256 = hex.EncodeToString(s[:])
+	if t.Mode&fs.ModeSymlink != 0 {
+		// The mode of a link is not the same on each system.
+		e = baselineEntry{Path: t.File, Kind: kindSymlink, Mode: 0o777, Target: t.Target}
+		if fi, err := os.Lstat(filepath.Join(t.GitDir, filepath.FromSlash(t.File))); err == nil {
+			e.Mode = uint32(fi.Mode().Perm())
+		}
+	}
+	var parents []string
+	for d := path.Dir(t.File); d != "."; d = path.Dir(d) {
+		parents = append([]string{d}, parents...)
+	}
+	for _, d := range parents {
+		if !slices.ContainsFunc(db.Hooks, func(x baselineEntry) bool { return x.Path == d }) {
+			db.Hooks = append(db.Hooks, baselineEntry{Path: d, Kind: kindDir, Mode: 0o755})
+		}
+	}
+	db.Hooks = slices.DeleteFunc(db.Hooks, func(x baselineEntry) bool { return x.Path == t.File })
+	db.Hooks = append(db.Hooks, e)
+	db.NoHooks = false
 }

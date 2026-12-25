@@ -201,7 +201,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	m.update(e, func(s *Sandbox) { s.Mirror = withMirror })
 	// The Git guard takes its snapshot before the guest can change files,
 	// and keeps it as the baseline for a reconnect.
-	guard := m.startGuard(sb)
+	guard := m.startGuard(e, sb)
 	m.cloneStarted(e)
 	progress("starting the sandbox")
 	began := time.Now()
@@ -209,14 +209,13 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	err = drv.Start(sctx, spec)
 	cancel()
 	if err != nil {
-		if guard != nil {
-			guard.discard()
-		}
 		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		if serr := drv.Stop(cctx, sb.ID, 2*time.Second); serr != nil {
+		serr := drv.Stop(cctx, sb.ID, 2*time.Second)
+		if serr != nil {
 			m.log.Warn("cannot clean up after a failed start", "sandbox", sb.Name, "err", serr)
 		}
 		ccancel()
+		m.guardStartFailed(e, guard, serr == nil)
 		m.kitStopped(e)
 		return fail(m.startError(sb, err, ctx))
 	}
@@ -706,6 +705,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 		s.State, s.Error, s.StartedAt = StateStopped, guardFailure(s), time.Time{}
 	})
 	m.consumeBaseline(sb.ID, rt)
+	m.endHostFiles(e)
 	m.kitStopped(e)
 	m.runHooks(hookStop, e)
 	return nil
@@ -879,6 +879,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 			}
 			return nil, xerr
 		}
+		m.endHostFiles(e)
 		m.kitStopped(e)
 		m.runHooks(hookStop, e)
 	}
@@ -921,6 +922,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		}
 	}
 	m.gw.Forget(sb.ID)
+	m.guards.SandboxRemoved(sb.ID)
 	m.mu.Lock()
 	e.gone = true
 	delete(m.byID, sb.ID)

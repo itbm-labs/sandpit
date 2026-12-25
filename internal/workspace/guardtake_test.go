@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,15 +24,15 @@ type keepLog struct {
 	taken []TakenFile
 }
 
-func (k *keepLog) keep(t TakenFile) (string, error) {
+func (k *keepLog) keep(t *TakenFile) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.fail != nil {
-		return "", k.fail
+		return k.fail
 	}
-	k.taken = append(k.taken, t)
-	p := filepath.Join(k.dir, strings.ReplaceAll(t.File, "/", "_")+"-"+t.SHA256[:8])
-	return p, os.WriteFile(p, t.Content, 0o600)
+	k.taken = append(k.taken, *t)
+	t.ID, t.Copy = fmt.Sprint(len(k.taken)), filepath.Join(k.dir, strings.ReplaceAll(t.File, "/", "_")+"-"+t.SHA256[:8])
+	return os.WriteFile(t.Copy, t.Content, 0o600)
 }
 
 func (k *keepLog) last(t *testing.T) TakenFile {
@@ -277,22 +278,26 @@ func TestGitGuardPutBack(t *testing.T) {
 	cfg := filepath.Join(gd, "config")
 	g, log, k := guardWithKeep(t, GuardConfig{Dirs: []string{gd}})
 	hook := filepath.Join(gd, "hooks", "d", "pre-commit")
-	putBack := func(f TakenFile) {
+	putBack := func(f TakenFile) (old *TakenFile) {
 		t.Helper()
 		g.Hold(func() {
-			if err := PutBack(f, nil); err != nil {
+			var err error
+			if old, err = PutBack(f, nil, k.keep); err != nil {
 				t.Fatalf("PutBack: %v", err)
 			}
 			if !g.Trust(f) {
 				t.Fatal("Trust = false")
 			}
 		})
+		return old
 	}
 	os.MkdirAll(filepath.Dir(hook), 0o755)
 	os.WriteFile(hook, []byte("#!/bin/sh\nmine\n"), 0o755)
 	log.wait(t, hookAlert("d/pre-commit", "removed"))
 	waitGone(t, filepath.Join(gd, "hooks"))
-	putBack(k.last(t))
+	if old := putBack(k.last(t)); old != nil {
+		t.Errorf("PutBack replaced %+v", old)
+	}
 	writeConfigAtomic(t, cfg, mustRead(t, cfg)+"[core]\n\thooksPath = .husky/_\n\tpager = mine\n")
 	log.wait(t, configAction("core.hookspath", "removed"))
 	i := slices.IndexFunc(k.taken, func(f TakenFile) bool { return f.Key == "core.hookspath" })
@@ -318,16 +323,31 @@ func TestGitGuardPutBack(t *testing.T) {
 	if got := mustRead(t, hook); got != "#!/bin/sh\nmine\n" {
 		t.Errorf("hook = %q", got)
 	}
-	// A hook with this name exists.
-	if err := PutBack(TakenFile{GitDir: gd, File: "hooks/d/pre-commit", Mode: 0o755}, nil); !errors.Is(err, fs.ErrExist) {
-		t.Errorf("PutBack over a hook = %v", err)
+	// The user wants the changed hook. The earlier one is then a copy.
+	old := putBack(k.last(t))
+	if got := mustRead(t, hook); got != "evil" {
+		t.Errorf("hook = %q", got)
+	}
+	if old == nil || old.InGitDir || mustRead(t, old.Copy) != "#!/bin/sh\nmine\n" {
+		t.Errorf("replaced = %+v", old)
+	}
+	// Another value of a key.
+	cv := TakenFile{GitDir: gd, File: "config", Key: "core.hookspath", Content: []byte("[core]\n\thookspath = other\n")}
+	if old := putBack(cv); old == nil || !strings.Contains(mustRead(t, old.Copy), ".husky/_") {
+		t.Errorf("replaced = %+v", old)
+	}
+	if old := putBack(cv); old != nil {
+		t.Errorf("the same value replaced %+v", old)
+	}
+	if _, err := PutBack(TakenFile{GitDir: gd, File: "hooks/d", Mode: 0o755}, nil, k.keep); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("PutBack over a folder = %v", err)
 	}
 	for _, f := range []string{"hooks/../config", "config", "hooks", "hooks//x", "/hooks/x"} {
-		if err := PutBack(TakenFile{GitDir: gd, File: f, Mode: 0o755}, nil); err == nil {
+		if _, err := PutBack(TakenFile{GitDir: gd, File: f, Mode: 0o755}, nil, k.keep); err == nil {
 			t.Errorf("PutBack accepts %q", f)
 		}
 	}
-	if err := PutBack(TakenFile{GitDir: gd, File: "config", Key: "core.pager", Content: []byte("[core]\n\tfsmonitor = x\n")}, nil); err == nil {
+	if _, err := PutBack(TakenFile{GitDir: gd, File: "config", Key: "core.pager", Content: []byte("[core]\n\tfsmonitor = x\n")}, nil, k.keep); err == nil {
 		t.Error("PutBack accepts another key")
 	}
 }

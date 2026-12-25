@@ -707,6 +707,7 @@ func (m *manager) stopAfterClone(ctx context.Context, e *entry, rt *runtime) {
 	clear(e.execs)
 	m.mu.Unlock()
 	m.consumeBaseline(sb.ID, rt)
+	m.endHostFiles(e)
 }
 
 // resumeClone finishes the clone of a sandbox that runs after a restart
