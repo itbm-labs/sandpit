@@ -1044,9 +1044,9 @@ An agent has these fields, and others:
 | `definition` | The text of the agent file. The list does not have it. |
 
 The daemon does not ask the user before it adds an agent file. A client that
-gets the file from another person must show the commands, the credentials and
-the hosts, and ask, as `sandpit agent add` does. The texts of an agent file
-are untrusted, so show them only as escaped text.
+gets the file from another person must show the commands, the credentials, the
+hosts and the content of the files, and ask, as `sandpit agent add` does. The
+texts of an agent file are untrusted, so show them only as escaped text.
 
 An older daemon answers `404` to these requests.
 

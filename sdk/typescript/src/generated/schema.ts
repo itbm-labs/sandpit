@@ -1290,7 +1290,10 @@ export interface paths {
          *
          *     The file gives the agent network hosts, credential services and
          *     commands. Before a client sends a file that the user did not write,
-         *     it must show them (`AgentInfo`) and ask the user.
+         *     it must show them (`AgentInfo`) and ask the user. It must also show
+         *     the content of `files` and `workspace_trust`, and refuse an image or
+         *     a kit in a path of the daemon host (`oci-layout:`,
+         *     `docker-archive:`).
          *
          *     A file that is not valid gives `invalid_argument`. The message has
          *     the line and the column of the first errors. When an agent file with
@@ -3754,6 +3757,13 @@ export interface components {
         };
         /** @description The settings of the agent of a sandbox in a move bundle. */
         BundleAgentExtension: {
+            /**
+             * @description The SHA-256 of the values of the agent file that the sandbox was
+             *     made with. The bundle does not have the file. A target that has
+             *     no file for the agent gives the problem `agent_unknown`, and a
+             *     target with another file gives a warning.
+             */
+            file_sha256?: string;
             /** @description The model server of the agent. A server on localhost is then a server on the target host. */
             model?: components["schemas"]["ModelServer"];
             /** @description True when the agent keeps its permission prompts. */
