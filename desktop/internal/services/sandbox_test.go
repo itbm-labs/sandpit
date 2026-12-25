@@ -101,6 +101,20 @@ func TestCPUSamplesClamp(t *testing.T) {
 	if r := c.rows(sb(2)); r[0].CPUPercent != nil {
 		t.Errorf("CPU with no time = %v", *r[0].CPUPercent)
 	}
+	// Another part of the app lists the sandboxes a moment later: it gets the
+	// same value, and the next sample measures from the first of the two.
+	clk.add(time.Second)
+	if r := c.rows(sb(5e8 + 1)); r[0].CPUPercent == nil || *r[0].CPUPercent != 50 {
+		t.Errorf("CPU = %v, want 50", r[0].CPUPercent)
+	}
+	clk.add(10 * time.Millisecond)
+	if r := c.rows(sb(51e7 + 1)); r[0].CPUPercent == nil || *r[0].CPUPercent != 50 {
+		t.Errorf("CPU after a short time = %v, want 50", r[0].CPUPercent)
+	}
+	clk.add(990 * time.Millisecond)
+	if r := c.rows(sb(6e8 + 1)); r[0].CPUPercent == nil || *r[0].CPUPercent != 10 {
+		t.Errorf("CPU = %v, want 10", r[0].CPUPercent)
+	}
 	// A sandbox that is gone is forgotten.
 	c.rows(nil)
 	if len(c.last) != 0 {

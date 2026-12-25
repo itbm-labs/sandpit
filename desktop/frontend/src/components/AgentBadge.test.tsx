@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { api } from "../lib/services.ts";
-import { AgentBadge, agentText } from "./AgentBadge.tsx";
+import { AgentBadge, agentText, agentWaits } from "./AgentBadge.tsx";
 
 function sandbox(state: string, agent?: Record<string, unknown>): api.Sandbox {
   return { id: "sb-1", name: "box", state, agent_status: agent } as unknown as api.Sandbox;
@@ -15,6 +15,13 @@ describe("AgentBadge", () => {
     expect(b.className).toContain("warn");
     expect(b.title).toContain("Permission to use Bash");
     expect(b.title.includes("\u202e") || b.title.includes("\u0007")).toBe(false);
+  });
+
+  it("shows the time since the state started", () => {
+    const since = new Date(Date.now() - 3 * 60_000 - 5000).toISOString();
+    render(<AgentBadge sandbox={sandbox("running", { state: "waiting-input", guess: false, since })} since />);
+    expect(screen.getByTestId("agent-since").textContent).toBe(" 3 min");
+    expect([agentWaits(sandbox("running", { state: "waiting-input" })), agentWaits(sandbox("running", { state: "working" })), agentWaits(sandbox("stopped", { state: "waiting-input" }))]).toEqual([true, false, false]);
   });
 
   it("marks a guess", () => {

@@ -341,7 +341,7 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
         {job ? null : (
           <>
             {" "}
-            <AgentBadge sandbox={sb} />
+            <AgentBadge sandbox={sb} since />
           </>
         )}
       </td>
