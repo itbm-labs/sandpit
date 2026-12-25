@@ -20,7 +20,7 @@ macOS and the openvmm backend for Windows (see [macOS](#macos) and
 
 ## Install with one command
 
-There is no release yet, so this section applies only after the first
+There is no final release yet, so this section applies only after the first
 release. Until then, use [Install from source](#install-from-source).
 
 On Linux, one command installs Sandpit and prepares the computer. Run it as
@@ -608,7 +608,7 @@ PowerShell as an administrator, then restart Windows.
 
 ## Install from a package
 
-There is no release yet, so these steps work only after the first release.
+There is no final release yet, so these steps work only after the first release.
 Until then, use [Install from source](#install-from-source).
 
 The [installer script](#install-with-one-command) does these steps for you.
@@ -783,7 +783,7 @@ After an update, run `sandpit daemon restart`. The sandboxes keep running.
 
 ## Install from the tarball
 
-There is no release yet. Until then, use
+There is no final release yet. Until then, use
 [Install from source](#install-from-source).
 
 The [installer script](#install-with-one-command) with the option
