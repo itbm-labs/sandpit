@@ -232,6 +232,34 @@ func TestRunKeptArgs(t *testing.T) {
 	if strings.Contains(h.errs(), "keeps its own") {
 		t.Errorf("stderr %q", h.errs())
 	}
+	// The operations of the daemon do not tell the arguments.
+	h.mustRun(0, "run", "codex")
+	if !strings.Contains(h.errs(), "Starting sandbox codex-app") || !strings.Contains(h.errs(), "The agent gets the arguments that sandbox codex-app keeps: --model x.") {
+		t.Errorf("stderr %q", h.errs())
+	}
+	h.mustRun(0, "stop", "codex-app")
+	h.mustRun(0, "attach", "codex-app")
+	if !strings.Contains(h.errs(), "The agent gets the arguments that sandbox codex-app keeps: --model x.") {
+		t.Errorf("stderr %q", h.errs())
+	}
+	h.mustRun(0, "stop", "codex-app")
+	h.term.isTerm = false
+	h.mustRun(0, "run", "codex")
+	if !strings.Contains(h.errs(), "sandbox codex-app keeps: --model x.") || strings.Contains(h.errs(), "use --prompt") {
+		t.Errorf("stderr %q", h.errs())
+	}
+	// A sandbox that exists keeps its own arguments.
+	h.mustRun(0, "create", "codex", "--", "--model", "x")
+	if strings.Contains(h.errs(), "keeps its own") {
+		t.Errorf("stderr %q", h.errs())
+	}
+	h.mustRun(0, "create", "codex", "--", "--model", "y")
+	if !strings.Contains(h.errs(), "sandbox codex-app exists and keeps its own agent arguments. For the arguments of one run, use: sandpit run codex -- ARGS") {
+		t.Errorf("stderr %q", h.errs())
+	}
+	if strings.Contains(h.out(), "--model") {
+		t.Errorf("stdout %q", h.out())
+	}
 }
 
 // TestRunOldDaemon checks a daemon with no agent-run function: it refuses the

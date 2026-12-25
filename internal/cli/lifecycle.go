@@ -784,12 +784,12 @@ func (a *app) ensureRunningWith(ctx context.Context, c *client.Client, sb *api.S
 		if err != nil {
 			return nil, err
 		}
-		if op, err = a.waitOp(ctx, c, op.Id, "start"); err != nil {
+		if _, err = a.waitOp(ctx, c, op.Id, "start"); err != nil {
 			return nil, err
 		}
-		if op.Sandbox != nil {
-			sb = op.Sandbox
-		} else if sb, err = c.GetSandbox(ctx, sb.Name); err != nil {
+		// The sandbox of the operation does not tell the agent arguments
+		// (see tellRun).
+		if sb, err = c.GetSandbox(ctx, sb.Name); err != nil {
 			return nil, err
 		}
 		a.warnFailedPorts(sb)
@@ -1239,6 +1239,9 @@ sandpit attach NAME to connect to it.`,
 					fmt.Fprintln(a.out, clean(name))
 				}
 				a.warnFailedPorts(op.Sandbox)
+				if op.Sandbox != nil {
+					a.showAgentConfigWarnings(op.Sandbox)
+				}
 				return nil
 			})
 			if a.jsonOut() {

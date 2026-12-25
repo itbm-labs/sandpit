@@ -889,8 +889,7 @@ func (s *Server) ImportSandbox(w http.ResponseWriter, r *http.Request, params ap
 			sb.Kit = &api.SandboxKitSummary{Refs: kitRefNames(d.refs)}
 		}
 		created := s.addSandbox(sb)
-		c := *created
-		op.Sandbox = &c
+		op.Sandbox = opSandbox(created)
 	})
 	st.pending[plan.Name] = op.Id
 	writeJSON(w, http.StatusAccepted, op)

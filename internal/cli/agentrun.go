@@ -389,11 +389,16 @@ func (a *app) tellRun(sb *api.Sandbox, x *api.Exec, r agentRun, again string) {
 // warnKeptArgs warns when create returned a sandbox that exists and that
 // keeps other agent arguments than args.
 func (a *app) warnKeptArgs(ctx context.Context, c *client.Client, sb *api.Sandbox, args []string) {
-	if len(args) == 0 || slices.Equal(strs(sb.AgentArgs), args) {
+	if len(args) == 0 {
 		return
 	}
 	if ok, err := a.hasFeature(ctx, c, api.FeatureAgentRun); err != nil || !ok {
 		return // An old daemon does not tell the arguments.
+	}
+	// The sandbox of the create operation does not tell them either.
+	sb, err := c.GetSandbox(ctx, sb.Name)
+	if err != nil || slices.Equal(strs(sb.AgentArgs), args) {
+		return
 	}
 	a.warnf("sandbox %s exists and keeps its own agent arguments. For the arguments of one run, use: sandpit run %s -- ARGS", clean(sb.Name), clean(sb.Agent))
 }

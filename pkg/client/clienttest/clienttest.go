@@ -712,7 +712,12 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeError(w, http.StatusBadRequest, "invalid_argument", "unknown field", "")
 		return
 	}
-	created := s.addSandbox(sb)
+	// As in the daemon, a sandbox that exists for the workspace and the
+	// agent stays as it is.
+	created := s.reuse(&req, sb.Name)
+	if created == nil {
+		created = s.addSandbox(sb)
+	}
 	start := req.Start == nil || *req.Start
 	fail := s.FailCreate
 	op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
@@ -724,13 +729,31 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		}
 		if start {
 			created.State = api.SandboxStateRunning
-		} else {
+		} else if created.State == api.SandboxStateCreating {
 			created.State = api.SandboxStateStopped
 		}
-		c := *created
-		op.Sandbox = &c
+		op.Sandbox = opSandbox(created)
 	})
 	writeJSON(w, http.StatusAccepted, op)
+}
+
+// reuse returns the sandbox with the name, the workspace and the agent of a
+// create request, or nil. The caller holds s.mu.
+func (s *Server) reuse(req *api.SandboxCreate, name string) *api.Sandbox {
+	sb := s.find(name)
+	if sb == nil || sb.Agent != req.Agent || deref(sb.Workspace) != deref(req.Workspace) {
+		return nil
+	}
+	return sb
+}
+
+// opSandbox returns a copy of sb for an operation. As in the daemon, it has
+// no agent arguments, because these can hold values that the user wants to
+// keep private.
+func opSandbox(sb *api.Sandbox) *api.Sandbox {
+	c := *sb
+	c.AgentArgs = nil
+	return &c
 }
 
 // GetSandbox implements api.ServerInterface.
@@ -796,8 +819,7 @@ func (s *Server) StartSandbox(w http.ResponseWriter, _ *http.Request, id string,
 	op := s.newOp(api.OperationKindSandboxStart, sb.Id, func(op *api.Operation) {
 		sb.State = api.SandboxStateRunning
 		s.setPortStatesLocked(sb)
-		c := *sb
-		op.Sandbox = &c
+		op.Sandbox = opSandbox(sb)
 	})
 	writeJSON(w, http.StatusAccepted, op)
 }
@@ -814,8 +836,7 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 	op := s.newOp(api.OperationKindSandboxStop, sb.Id, func(op *api.Operation) {
 		sb.State = api.SandboxStateStopped
 		s.setPortStatesLocked(sb)
-		c := *sb
-		op.Sandbox = &c
+		op.Sandbox = opSandbox(sb)
 	})
 	writeJSON(w, http.StatusAccepted, op)
 }

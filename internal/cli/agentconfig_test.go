@@ -152,6 +152,12 @@ func TestAgentConfigWarnings(t *testing.T) {
 	if !strings.Contains(h.out(), w) {
 		t.Errorf("inspect: %s", h.out())
 	}
+	// A start examines the files again.
+	h.srv.AddSandbox(api.Sandbox{Name: "old", Agent: "claude", State: api.SandboxStateStopped, Warnings: &[]string{agentConfigWarning + "too many files."}})
+	h.mustRun(0, "start", "old")
+	if !strings.Contains(h.errs(), agentConfigWarning+"too many files.") {
+		t.Errorf("start: %s", h.errs())
+	}
 }
 
 func TestMountHomeFlag(t *testing.T) {
