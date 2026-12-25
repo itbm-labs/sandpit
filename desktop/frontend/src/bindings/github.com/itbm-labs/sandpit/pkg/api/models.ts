@@ -1975,8 +1975,9 @@ export interface ReviewInfo {
     "checked_at"?: string | null;
 
     /**
-     * Files The number of the changes in `pending` that are not folders. An
-     * older daemon does not send it.
+     * Files The number of the changes in `pending` without the folders that
+     * only hold other changes. A new folder with nothing in it counts.
+     * An older daemon does not send it.
      */
     "files"?: number | null;
 

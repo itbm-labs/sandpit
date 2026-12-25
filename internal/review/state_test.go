@@ -156,8 +156,9 @@ func TestObserve(t *testing.T) {
 	st.Observe(nil, at)
 }
 
-// Folders is the part of Pending that is only folders, after a check and
-// after an apply, with all changes and with a path filter.
+// Folders is the part of Pending that is only folders with other changes in
+// them, after a check and after an apply, with all changes and with a path
+// filter.
 func TestStateFolders(t *testing.T) {
 	needUnix(t)
 	at := time.Date(2026, 12, 6, 10, 42, 0, 0, time.UTC)
@@ -167,9 +168,9 @@ func TestStateFolders(t *testing.T) {
 		h := newHost(t).file("was-file", "x", 0o644)
 		st := &State{}
 		st.Observe(compare(t, h, u, CompareOptions{State: st}), at)
-		// The folders are a, a/b and empty. A folder that replaced a file
-		// is not only a folder.
-		if st.Pending != 7 || st.Folders != 3 || st.Files() != 4 {
+		// The folders are a and a/b. The empty folder is a change that the
+		// user sees. A folder that replaced a file is not only a folder.
+		if st.Pending != 7 || st.Folders != 2 || st.Files() != 5 {
 			t.Fatalf("after the check: %d changes, %d folders, %d files", st.Pending, st.Folders, st.Files())
 		}
 		o := CompareOptions{State: st}

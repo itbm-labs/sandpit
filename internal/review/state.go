@@ -24,7 +24,8 @@ type State struct {
 	// Pending is the number of changes at the last check.
 	Pending int `json:"pending"`
 	// Folders is the number of the changes in Pending that are only a
-	// folder (Change.IsFolder).
+	// folder (Change.IsFolder) and that hold another change. A folder with
+	// no change in it is a change that the user sees.
 	Folders int `json:"folders,omitempty"`
 	// CheckedAt is the time of the last check of the changes.
 	CheckedAt time.Time `json:"checked_at,omitzero"`
@@ -194,7 +195,8 @@ func (s *State) Observe(d *Diff, at time.Time) {
 	}
 }
 
-// Files gives the number of the changes in Pending that are not folders.
+// Files gives the number of the changes in Pending without the folders that
+// only hold other changes.
 func (s *State) Files() int {
 	if s == nil {
 		return 0
@@ -202,11 +204,13 @@ func (s *State) Files() int {
 	return max(0, s.Pending-max(0, s.Folders))
 }
 
-// countFolders gives the number of the changes that are only a folder.
+// countFolders gives the number of the changes that are only a folder and
+// that hold another change. The changes are sorted by path (Diff.Changes),
+// so the first change in a folder comes directly after the folder.
 func countFolders(changes []Change) int {
 	n := 0
-	for i := range changes {
-		if changes[i].IsFolder() {
+	for i := range len(changes) - 1 {
+		if changes[i].IsFolder() && strings.HasPrefix(changes[i+1].Path, changes[i].Path+"/") {
 			n++
 		}
 	}

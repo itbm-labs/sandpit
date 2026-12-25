@@ -697,12 +697,19 @@ func reviewInfo(sb *api.Sandbox) api.ReviewInfo {
 	return *sb.Review
 }
 
-// reviewFiles returns the number of the changes that are not folders.
+// reviewFiles returns the number of the changes without the folders that
+// only hold other changes.
 func reviewFiles(changes []api.ReviewChange) *int {
+	holds := make(map[string]bool)
+	for _, c := range changes {
+		for p := path.Dir(c.Path); p != "." && p != "/"; p = path.Dir(p) {
+			holds[p] = true
+		}
+	}
 	folder := func(s *api.ReviewSide) bool { return s == nil || s.Type == api.ReviewSideTypeDir }
 	n := 0
 	for _, c := range changes {
-		if (c.Old == nil && c.New == nil) || !folder(c.Old) || !folder(c.New) {
+		if !holds[c.Path] || !folder(c.Old) || !folder(c.New) {
 			n++
 		}
 	}

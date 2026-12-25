@@ -3423,8 +3423,9 @@ components:
           type: integer
           minimum: 0
           description: |
-            The number of the changes in `pending` that are not folders. An
-            older daemon does not send it.
+            The number of the changes in `pending` without the folders that
+            only hold other changes. A new folder with nothing in it counts.
+            An older daemon does not send it.
         checked_at: {type: string, format: date-time, description: The time of the last check of the changes.}
         applied_at: {type: string, format: date-time, description: The time of the last apply or discard.}
     SecretLoginMethod:

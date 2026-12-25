@@ -19,8 +19,9 @@ class ReviewInfo:
     Attributes:
         pending (int): The number of changes that are not applied, at the last check. The changes are lost when you
             remove the sandbox.
-        files (int | Unset): The number of the changes in `pending` that are not folders. An
-            older daemon does not send it.
+        files (int | Unset): The number of the changes in `pending` without the folders that
+            only hold other changes. A new folder with nothing in it counts.
+            An older daemon does not send it.
         checked_at (datetime.datetime | Unset): The time of the last check of the changes.
         applied_at (datetime.datetime | Unset): The time of the last apply or discard.
     """

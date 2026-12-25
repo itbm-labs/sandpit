@@ -2011,24 +2011,32 @@ func (a *applier) updateState() {
 	if a.st == nil {
 		return
 	}
-	n, folders := 0, 0
+	var applied []Change
+	done := make(map[string]bool)
 	for _, it := range a.items {
 		if it.status == StatusApplied && it.c != nil && !it.synth {
-			n++
-			if it.c.IsFolder() {
-				folders++
-			}
+			applied = append(applied, *it.c)
+			done[it.path] = true
 		}
 	}
-	if n == 0 {
+	if len(applied) == 0 {
 		return
 	}
 	a.st.AppliedAt = a.now
-	if !a.d.filtered {
-		a.st.Pending, a.st.Folders = len(a.d.Changes), countFolders(a.d.Changes)
+	if a.d.filtered {
+		// The other changes are not known here. The next check gives the
+		// right numbers.
+		a.st.Pending = max(0, a.st.Pending-len(applied))
+		a.st.Folders = max(0, a.st.Folders-countFolders(applied))
+		return
 	}
-	a.st.Pending = max(0, a.st.Pending-n)
-	a.st.Folders = max(0, a.st.Folders-folders)
+	left := make([]Change, 0, len(a.d.Changes))
+	for _, c := range a.d.Changes {
+		if !done[c.Path] {
+			left = append(left, c)
+		}
+	}
+	a.st.Pending, a.st.Folders = len(left), countFolders(left)
 }
 
 // dirCache opens host folders of the workspace for phase 2. It keeps the

@@ -2831,8 +2831,9 @@ export interface components {
             /** @description The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. */
             pending: number;
             /**
-             * @description The number of the changes in `pending` that are not folders. An
-             *     older daemon does not send it.
+             * @description The number of the changes in `pending` without the folders that
+             *     only hold other changes. A new folder with nothing in it counts.
+             *     An older daemon does not send it.
              */
             files?: number;
             /**
