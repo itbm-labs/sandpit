@@ -131,6 +131,7 @@ Network and credentials:
 - SSH agent forwarding with an approval for each signature.
 - Credential helpers for 1Password, HashiCorp Vault, AWS, Google Cloud and
   Azure. The helper `exec` gets a secret from a command of your settings.
+  `sandpit secret helpers ls` tells why the daemon does not run a helper.
 - `sandpit policy allow github-repo`, which limits a sandbox to one repository
   on GitHub, and `network.github_repos` in `sandpit.yaml`.
 - For company networks: SOCKS5 proxies, the proxy settings of macOS, hosts

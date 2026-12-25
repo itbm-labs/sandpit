@@ -5089,6 +5089,13 @@ export interface SecretHelper {
     "path": string;
 
     /**
+     * Problem Why the daemon does not run the program, for example because
+     * other users can write to it. A helper with no problem has no
+     * value. The text can have paths of the host.
+     */
+    "problem"?: string | null;
+
+    /**
      * Version The output of the verb `version`.
      */
     "version"?: string | null;

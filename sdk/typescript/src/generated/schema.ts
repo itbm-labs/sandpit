@@ -7591,6 +7591,12 @@ export interface components {
             path: string;
             /** @description The output of the verb `version`. */
             version?: string;
+            /**
+             * @description Why the daemon does not run the program, for example because
+             *     other users can write to it. A helper with no problem has no
+             *     value. The text can have paths of the host.
+             */
+            problem?: string;
         };
         SecretHelperList: {
             items: components["schemas"]["SecretHelper"][];

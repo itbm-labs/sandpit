@@ -685,6 +685,10 @@ host:
   gets the final environment of the agent: the image, the arguments of
   the kits and `-e`. Without `sbx@1`, `HOME` is `/home/agent`. With
   `sbx@1`, the four names above have their sandbox values.
+- When the daemon runs as root and root owns the workspace, the agent runs
+  as root with the home folder `/root`. `kit.env.HOME` is still
+  `/home/agent`, so the agent does not find the kit files there. Give the
+  workspace to another user, or use a daemon that does not run as root.
 - `sandpit kit inspect`, a stored grant and the plan of an import have no
   sandbox yet. They expand `kit.env` with the image and the arguments of
   the kits, with no value of `-e`. Without `sbx@1`, `HOME` is
