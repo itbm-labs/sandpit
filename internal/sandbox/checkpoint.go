@@ -873,7 +873,7 @@ func (m *manager) workspaceFolder(sb *Sandbox) (string, *Error) {
 	src := sb.Mounts[0].Source
 	real, err := realpath.Eval(src)
 	if err != nil {
-		return "", newError(CodeConflict, "", "the workspace %s of sandbox %s does not exist any more", src, sb.Name)
+		return "", newError(CodeConflict, folderBackHint(sb.Name)+".", "the workspace %s of sandbox %s does not exist any more", src, sb.Name)
 	}
 	if real != src {
 		return "", newError(CodeForbidden, "", "the workspace %s of sandbox %s is now a symbolic link to %s", src, sb.Name, real)

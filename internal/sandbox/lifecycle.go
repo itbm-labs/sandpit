@@ -483,6 +483,14 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 	return t, nil
 }
 
+// folderBackHint is the start of the advice for a workspace that moved or
+// went away on the host. The sandbox can have the only copy of the work of its
+// agent, so a remove is not the first advice.
+func folderBackHint(name string) string {
+	return "Put the folder back at this path, then try again. A remove of the sandbox deletes the work that is only in it. " +
+		"If you do not need this work, remove the sandbox (sandpit rm " + name + ") and make it again"
+}
+
 // checkSources checks the mount sources again before a start. The manager
 // resolved each source to a real path at create time. A guest with a
 // writable mount that holds a source can change the source into a symbolic
@@ -493,7 +501,7 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 func (m *manager) checkSources(sb *Sandbox) *Error {
 	base := baseMounts(sb)
 	for i, mt := range sb.Mounts {
-		hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the folders that you want to share."
+		hint := folderBackHint(sb.Name) + " with the folders that you want to share."
 		if i >= base && sb.Kit == nil && sb.Helper == nil {
 			// An update can remove this mount, and the sandbox keeps its disk.
 			hint = "Bring the folder back, or remove the mount: sandpit update " + sb.Name + " --rm-mount " + termtext.ShellWord(mt.Destination)
