@@ -348,6 +348,16 @@ func TestSettingsFileOfDaemon(t *testing.T) {
 	}
 	h.mustRun(125, "settings", "edit")
 	has(t, h.errs(), "works only on the computer of the daemon", "sandpit settings set KEY VALUE")
+
+	// A command for a file of this computer does not help.
+	h.srv.Lock()
+	h.srv.Info.SettingsError = ptr("open " + filepath.Join(dir, "settings.yaml") + ": permission denied")
+	h.srv.Unlock()
+	h.mustRun(0, "daemon", "status")
+	has(t, h.errs(), "Correct its owner and its mode on the computer of the daemon")
+	if strings.Contains(h.errs(), "chown") {
+		t.Errorf("stderr: %s", h.errs())
+	}
 }
 
 // The daemon of another host: the commands use the API.

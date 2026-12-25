@@ -829,6 +829,15 @@ func TestDaemonStartBinaryThatExits(t *testing.T) {
 	if code != 125 || !strings.Contains(h.errs(), "Hint: Your user has no access to the file. ") || strings.Contains(h.errs(), "settings edit") {
 		t.Errorf("settings with no access: exit %d, stderr %q", code, h.errs())
 	}
+	// The user has no access to another file, so the settings are wrong.
+	script = "#!/bin/sh\necho 'sandpitd: read network.upstream_ca_file of the settings: open /x/ca.pem: permission denied' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "sandpitd"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code = h.run("daemon", "start", "--timeout", "10s")
+	if code != 125 || !strings.Contains(h.errs(), "Hint: Correct the file with: sandpit settings edit.") || strings.Contains(h.errs(), "chown") {
+		t.Errorf("a CA file with no access: exit %d, stderr %q", code, h.errs())
+	}
 	// With a full disk, the log has no new line.
 	if err := os.WriteFile(filepath.Join(bin, "sandpitd"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)

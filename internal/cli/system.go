@@ -347,7 +347,8 @@ func (a *app) daemonStatusCmd() *cobra.Command {
 				if isAccessText(*info.SettingsError) {
 					fix = "The user of the daemon has no access to the file. Correct its owner and its mode on the computer of the daemon"
 					if a.isLocal(c) {
-						if f, err := a.localSettings(cmd.Context(), c); err == nil {
+						// With f.api, the file is in another file system.
+						if f, err := a.localSettings(cmd.Context(), c); err == nil && !f.api {
 							fix = settingsAccessHint(f.path)
 						}
 					}
