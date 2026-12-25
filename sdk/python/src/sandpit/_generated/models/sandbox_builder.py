@@ -19,11 +19,16 @@ class SandboxBuilder:
     Attributes:
         in_use (bool): True while a build uses the builder.
         cache (str | Unset): The key of the build cache. Not set for a builder with no cache.
+        cache_limit_bytes (int | Unset): The size limit of the build cache of the host
+            (`templates.build_cache_size`). At the end of a build, make the
+            cache in the builder smaller than this value: the daemon can only
+            remove a complete builder. Not set for a builder with no cache.
         used_at (datetime.datetime | Unset): The end of the last build, or the start of the first one.
     """
 
     in_use: bool
     cache: str | Unset = UNSET
+    cache_limit_bytes: int | Unset = UNSET
     used_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -31,6 +36,8 @@ class SandboxBuilder:
         in_use = self.in_use
 
         cache = self.cache
+
+        cache_limit_bytes = self.cache_limit_bytes
 
         used_at: str | Unset = UNSET
         if not isinstance(self.used_at, Unset):
@@ -45,6 +52,8 @@ class SandboxBuilder:
         )
         if cache is not UNSET:
             field_dict["cache"] = cache
+        if cache_limit_bytes is not UNSET:
+            field_dict["cache_limit_bytes"] = cache_limit_bytes
         if used_at is not UNSET:
             field_dict["used_at"] = used_at
 
@@ -57,6 +66,8 @@ class SandboxBuilder:
 
         cache = d.pop("cache", UNSET)
 
+        cache_limit_bytes = d.pop("cache_limit_bytes", UNSET)
+
         _used_at = d.pop("used_at", UNSET)
         used_at: datetime.datetime | Unset
         if isinstance(_used_at, Unset):
@@ -67,6 +78,7 @@ class SandboxBuilder:
         sandbox_builder = cls(
             in_use=in_use,
             cache=cache,
+            cache_limit_bytes=cache_limit_bytes,
             used_at=used_at,
         )
 

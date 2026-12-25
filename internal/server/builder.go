@@ -64,7 +64,8 @@ func fillSandboxBuilder(out *api.Sandbox, sb *sandbox.Sandbox) {
 	if sb == nil || sb.Builder == nil {
 		return
 	}
-	out.Builder = &api.SandboxBuilder{Cache: ptrIf(sb.Builder.Cache), InUse: sb.Builder.InUse, UsedAt: timePtr(sb.Builder.UsedAt)}
+	out.Builder = &api.SandboxBuilder{Cache: ptrIf(sb.Builder.Cache), CacheLimitBytes: ptrIf(sb.Builder.CacheLimit),
+		InUse: sb.Builder.InUse, UsedAt: timePtr(sb.Builder.UsedAt)}
 }
 
 // RenewLease implements api.ServerInterface.

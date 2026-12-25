@@ -95,7 +95,7 @@ func (s *Server) builderLocked(w http.ResponseWriter, req *api.SandboxCreate, sb
 			}))
 			return true
 		}
-		old.Builder = &api.SandboxBuilder{Cache: &cache, InUse: true, UsedAt: ptr(time.Now().UTC())}
+		old.Builder = &api.SandboxBuilder{Cache: &cache, CacheLimitBytes: ptr(int64(BuildCacheLimit)), InUse: true, UsedAt: ptr(time.Now().UTC())}
 		s.builders.leases[id] = b.LeaseId
 		writeJSON(w, http.StatusAccepted, s.newOp(api.OperationKindSandboxCreate, id, func(op *api.Operation) {
 			old.State = api.SandboxStateRunning
@@ -109,7 +109,7 @@ func (s *Server) builderLocked(w http.ResponseWriter, req *api.SandboxCreate, sb
 	sb.Name, sb.Id = "sandpit-build-"+n, "b0b0b0b0"+n[len(n)-4:]
 	sb.Builder = &api.SandboxBuilder{InUse: true, UsedAt: ptr(time.Now().UTC())}
 	if cache != "" {
-		sb.Builder.Cache = &cache
+		sb.Builder.Cache, sb.Builder.CacheLimitBytes = &cache, ptr(int64(BuildCacheLimit))
 	}
 	return false
 }
@@ -193,8 +193,12 @@ func (s *Server) ClearBuildCache(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// BuilderBytes is the size of each builder sandbox in the disk usage.
-const BuilderBytes = 5 << 30
+const (
+	// BuilderBytes is the size of each builder sandbox in the disk usage.
+	BuilderBytes = 5 << 30
+	// BuildCacheLimit is the size limit of the build cache.
+	BuildCacheLimit = 20 << 30
+)
 
 // findTemplate returns the template with the ID, the digest or the
 // reference, or writes an error. The caller holds s.mu.
@@ -247,4 +251,12 @@ func (s *Server) PushTemplate(w http.ResponseWriter, r *http.Request, _ api.Push
 		}
 		op.Template = &c
 	}))
+}
+
+// LoseLeases ends the lease of each builder, as the daemon does when a
+// client does not renew it.
+func (s *Server) LoseLeases() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.builders.leases = map[string]string{}
 }

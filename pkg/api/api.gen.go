@@ -3279,6 +3279,12 @@ type SandboxBuilder struct {
 	// Cache The key of the build cache. Not set for a builder with no cache.
 	Cache *string `json:"cache,omitempty"`
 
+	// CacheLimitBytes The size limit of the build cache of the host
+	// (`templates.build_cache_size`). At the end of a build, make the
+	// cache in the builder smaller than this value: the daemon can only
+	// remove a complete builder. Not set for a builder with no cache.
+	CacheLimitBytes *int64 `json:"cache_limit_bytes,omitempty"`
+
 	// InUse True while a build uses the builder.
 	InUse bool `json:"in_use"`
 

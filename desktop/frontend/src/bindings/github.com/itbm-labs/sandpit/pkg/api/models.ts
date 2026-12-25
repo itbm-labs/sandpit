@@ -2436,6 +2436,14 @@ export interface SandboxBuilder {
     "cache"?: string | null;
 
     /**
+     * CacheLimitBytes The size limit of the build cache of the host
+     * (`templates.build_cache_size`). At the end of a build, make the
+     * cache in the builder smaller than this value: the daemon can only
+     * remove a complete builder. Not set for a builder with no cache.
+     */
+    "cache_limit_bytes"?: number | null;
+
+    /**
      * InUse True while a build uses the builder.
      */
     "in_use": boolean;

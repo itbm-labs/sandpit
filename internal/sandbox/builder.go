@@ -59,6 +59,9 @@ type BuilderRequest struct {
 	// the template store (gateway.Sandbox.LocalImages), so that a FROM of
 	// a template that the host has needs no download.
 	LocalImages bool
+
+	// limit is the size limit of the build cache in the settings.
+	limit int64
 }
 
 // check checks the values of the request.
@@ -90,6 +93,11 @@ type BuilderInfo struct {
 	LeaseSeconds int `json:"lease_seconds,omitempty"`
 	// LocalImages is BuilderRequest.LocalImages.
 	LocalImages bool `json:"local_images,omitempty"`
+	// CacheLimit is the size limit of the build cache at the start of the
+	// build (templates.build_cache_size), in bytes. The tools in the
+	// builder must keep their cache smaller: the daemon can only remove a
+	// complete builder. Zero for a builder with no cache.
+	CacheLimit int64 `json:"cache_limit,omitempty"`
 	// UsedAt is the end of the last build, or the start of the first one.
 	UsedAt time.Time `json:"used_at,omitzero"`
 }
@@ -154,7 +162,7 @@ func (m *manager) createBuilder(ctx context.Context, req CreateRequest) (*Operat
 		return nil, xerr
 	}
 	s := m.settings()
-	if s.BuildCacheMaxBytes() <= 0 {
+	if req.Builder.limit = s.BuildCacheMaxBytes(); req.Builder.limit <= 0 {
 		req.Builder.Cache = ""
 	}
 	if req.Template == "" {
@@ -263,8 +271,12 @@ func (m *manager) takeBuilder(b *BuilderRequest, ref, be string, res backend.Res
 
 // info returns the BuilderInfo of a builder that starts to work for b.
 func (b *BuilderRequest) info() *BuilderInfo {
-	return &BuilderInfo{Cache: b.Cache, InUse: true, Lease: b.Lease, LeaseSeconds: int(b.LeaseTime / time.Second),
+	info := &BuilderInfo{Cache: b.Cache, InUse: true, Lease: b.Lease, LeaseSeconds: int(b.LeaseTime / time.Second),
 		LocalImages: b.LocalImages, UsedAt: time.Now().UTC()}
+	if b.Cache != "" {
+		info.CacheLimit = b.limit
+	}
+	return info
 }
 
 // newBuilderInfoLocked returns the BuilderInfo of a new builder with the
@@ -276,7 +288,7 @@ func (m *manager) newBuilderInfoLocked(b *BuilderRequest, ref, be string) *Build
 	for _, e := range m.byID {
 		if o := e.sb.Builder; !e.gone && o != nil && o.busy() && info.Cache != "" && o.Cache == info.Cache &&
 			e.sb.Backend == be && e.sb.Template.Ref == ref {
-			info.Cache = ""
+			info.Cache, info.CacheLimit = "", 0
 		}
 	}
 	return info
@@ -297,6 +309,7 @@ func (m *manager) runTakeBuilder(ctx context.Context, e *entry, lease string, re
 	if m.checkGone(e) != nil || !m.hasLease(e, lease) {
 		return nil, nil, lost()
 	}
+	m.progress(opID, "")("using the build cache of " + m.nameOf(e))
 	if restart {
 		if err := m.doStop(ctx, e, builderStopTimeout); err != nil {
 			m.log.Warn("cannot stop a builder sandbox", "err", err)

@@ -2333,6 +2333,14 @@ export interface components {
         SandboxBuilder: {
             /** @description The key of the build cache. Not set for a builder with no cache. */
             cache?: string;
+            /**
+             * Format: int64
+             * @description The size limit of the build cache of the host
+             *     (`templates.build_cache_size`). At the end of a build, make the
+             *     cache in the builder smaller than this value: the daemon can only
+             *     remove a complete builder. Not set for a builder with no cache.
+             */
+            cache_limit_bytes?: number;
             /** @description True while a build uses the builder. */
             in_use: boolean;
             /**
