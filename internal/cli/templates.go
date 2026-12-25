@@ -442,10 +442,11 @@ func (a *app) printPulled(op *api.Operation, ref string) error {
 
 func (a *app) templateRmCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:     "rm REF|ID...",
-		Aliases: []string{"remove"},
-		Short:   "Remove templates that no sandbox uses",
-		Args:    minArgs(1, "one or more template references or IDs"),
+		Use:               "rm REF|ID...",
+		Aliases:           []string{"remove"},
+		Short:             "Remove templates that no sandbox uses",
+		Args:              minArgs(1, "one or more template references or IDs"),
+		ValidArgsFunction: a.completeTemplates,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {

@@ -249,3 +249,13 @@ func builtOfficialTemplates(t *testing.T) []api.Template {
 	}
 	return out
 }
+
+// jsonSandboxes returns the sandboxes of the last output, a JSON list.
+func (h *harness) jsonSandboxes() []api.Sandbox {
+	h.t.Helper()
+	var list []api.Sandbox
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil {
+		h.t.Fatalf("no JSON list of sandboxes: %v: %q", err, h.out())
+	}
+	return list
+}

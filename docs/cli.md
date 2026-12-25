@@ -51,6 +51,7 @@ To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
 | --- | --- |
 | `--format STRING` | Output format: table or json. The default is `table`. |
 | `--host STRING` | Daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST). |
+| `--json` | Print JSON (the same as --format json). |
 | `--no-input` | Never ask a question; stop and print the command to run. |
 | `-q, --quiet` | Print only names or IDs (list commands). |
 
@@ -203,11 +204,15 @@ List sandboxes.
 sandpit ls [flags]
 ```
 
-Aliases: `list`.
+Aliases: `list`, `ps`.
 
 List shows the sandboxes that are not stopped. Use -a to show all
 sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper").
+servers (AGENT "MCP helper"). When stopped sandboxes are not in the list, a
+line on stderr tells how many.
+
+PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
+the state of each port.
 
 Options:
 
@@ -285,7 +290,7 @@ $ sandpit recreate my-kit-box --reject-capability ''
 Remove sandboxes and their disks.
 
 ```text
-sandpit rm NAME... [flags]
+sandpit rm NAME... | --all [flags]
 ```
 
 Aliases: `remove`.
@@ -303,11 +308,16 @@ For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop.
 
+With --all, rm removes all the sandboxes, also those that run. It asks one
+question first. The question gives the names and what you lose. With
+--all --force, it does not ask.
+
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-f, --force` | Stop a running sandbox first, and do not ask about changes that are not applied. |
+| `-a, --all` | Remove all sandboxes, also those that run (asks one question). |
+| `-f, --force` | Stop a running sandbox first, and do not ask a question. |
 
 ### sandpit run
 
@@ -401,18 +411,24 @@ $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 Start stopped sandboxes and do not attach.
 
 ```text
-sandpit start NAME...
+sandpit start NAME... | --all [flags]
 ```
 
 Start starts stopped sandboxes, up to 8 at the same time. The agent session
 starts too. Use sandpit attach NAME to connect to it.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Start all stopped sandboxes. |
 
 ### sandpit stop
 
 Stop sandboxes (the disk stays).
 
 ```text
-sandpit stop NAME... [flags]
+sandpit stop NAME... | --all [flags]
 ```
 
 Stop ends all programs in the sandboxes, and then the sandboxes. The disks
@@ -426,6 +442,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `-a, --all` | Stop all running sandboxes. |
 | `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
 
 ## Commands and files
@@ -1928,19 +1945,13 @@ Aliases: `remove`.
 Show the kits, the capabilities and the permissions of a sandbox.
 
 ```text
-sandpit kit selection NAME [flags]
+sandpit kit selection NAME
 ```
 
 Selection shows the kit state of a sandbox: its kits with the names of
 their arguments, the kit phase, the capability requests that the daemon
 selected and skipped, and the permissions of the sandbox. A skipped request
 shows the reason. The argument values never show.
-
-Options:
-
-| Option | Description |
-| --- | --- |
-| `--json` | Print the kit state as JSON (the same as --format json). |
 
 ### sandpit kit volumes
 

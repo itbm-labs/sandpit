@@ -44,7 +44,7 @@ Ctrl-C) to the command.`,
   echo data | sandpit exec -i claude-my-app -- wc -c
   sandpit exec --no-start claude-my-app -- git status`,
 		Args:              minArgs(2, "a sandbox NAME and a command"),
-		ValidArgsFunction: a.completeSandboxes,
+		ValidArgsFunction: a.completeFirstSandbox,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name, command := args[0], args[1:]
 			if len(command) > 0 && command[0] == "--" {
@@ -185,7 +185,8 @@ the folder.`,
 		Example: `  sandpit cp claude-my-app:/home/agent/workspace/out ./out
   sandpit cp ./fixtures claude-my-app:/tmp/
   sandpit cp claude-my-app:/var/log - > logs.tar`,
-		Args: exactArgs(2, "SRC and DST"),
+		Args:              exactArgs(2, "SRC and DST"),
+		ValidArgsFunction: a.completeCp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			src, dst := parseCpArg(args[0]), parseCpArg(args[1])
 			switch {
