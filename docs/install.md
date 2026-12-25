@@ -906,9 +906,9 @@ daemon makes the template of the agent on your computer, from the base
 template `docker` and the packages of the vendor. This happens once for each
 Sandpit version.
 
-- The first agent downloads the base template: 256 MB for `linux/amd64`,
-  and 1 GB on the disk when it is unpacked. Claude Code adds a download of
-  186 MB.
+- The first agent downloads the base template: 256 MB for `linux/amd64`. It
+  uses 1.3 GB on the disk. Claude Code adds a download of 186 MB, and 0.6 GB
+  on the disk.
 - The next agents download only their own packages.
 - For a smaller download, see [Base templates](templates.md#base-templates).
 - The host must be able to connect to the registry of the base template

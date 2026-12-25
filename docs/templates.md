@@ -77,12 +77,14 @@ Each base template has all that the ones before it have:
 
 | Name | Image | Use it for | Download | On the disk |
 | --- | --- | --- | --- | --- |
-| `slim` | `base:1-slim` | Work with no containers. The smallest download. | 152 MB | 0.6 GB |
-| `docker` | `base:1-docker` | Most work. Each sandbox can run its own Docker Engine. This is the default. | 256 MB | 1 GB |
-| `full` | `base:1` | Work that needs Go, PHP, Ruby, Java, Rust, a database server, a browser or a [display](display.md). | Less than 1.5 GB | 5.7 GB |
+| `slim` | `base:1-slim` | Work with no containers. The smallest download. | 152 MB | 0.8 GB |
+| `docker` | `base:1-docker` | Most work. Each sandbox can run its own Docker Engine. This is the default. | 256 MB | 1.3 GB |
+| `full` | `base:1` | Work that needs Go, PHP, Ruby, Java, Rust, a database server, a browser or a [display](display.md). | Less than 1.5 GB | Less than 6 GB |
 
-The sizes are for `linux/amd64`. The agent is not in these numbers. For
-example, Claude Code adds a download of 186 MB.
+The sizes are for `linux/amd64`. The size on the disk is the sum of the
+download, which the daemon keeps, and the unpacked files. The agent is not
+in these numbers. For example, Claude Code adds a download of 186 MB, and
+0.6 GB on the disk.
 
 With a slow connection or a small disk, use `slim`. It has no Docker Engine,
 but you can [add it later](#docker-in-a-sandbox-of-the-slim-template).
@@ -634,10 +636,10 @@ base template then needs only the time and the disk space of its own layer.
 
 ```console
 $ sandpit template ls
-ID             REFERENCE                                  AGENT    VERSION   SIZE        SHARED      PULLED        IN USE
-3f9a1c2b7d4e   sandpit.invalid/codex:3f9a1c2b7d4e         codex    0.172.0   925.0 MiB   712.0 MiB   1 hour ago    no
-a81c55e0f2d9   sandpit.invalid/claude-code:a81c55e0f2d9   claude   2.1.332   932.0 MiB   712.0 MiB   2 hours ago   yes
-total          -                                          -        -         1.1 GiB     712.0 MiB   -             -
+ID             REFERENCE                                  AGENT    VERSION   SIZE      SHARED    PULLED        IN USE
+3f9a1c2b7d4e   sandpit.invalid/codex:3f9a1c2b7d4e         codex    0.172.0   1.8 GiB   1.2 GiB   1 hour ago    no
+a81c55e0f2d9   sandpit.invalid/claude-code:a81c55e0f2d9   claude   2.1.332   1.7 GiB   1.2 GiB   2 hours ago   yes
+total          -                                          -        -         2.3 GiB   1.2 GiB   -             -
 ```
 
 - `SIZE` is all the disk space of the template: the downloaded layers, the
@@ -865,7 +867,7 @@ Saving sandbox claude-my-app as my-claude:1...
 save: stopping the sandbox
 save: exporting the changes of the sandbox
 save: starting the sandbox
-Saved my-claude:1 (template 4b1d9e0c7a2f, sha256:4b1d9e0c7a2f…, 932.4 MiB, of which other templates share 712.0 MiB).
+Saved my-claude:1 (template 4b1d9e0c7a2f, sha256:4b1d9e0c7a2f…, 1.8 GiB, of which other templates share 1.7 GiB).
 $ sandpit run claude --template my-claude:1
 ```
 

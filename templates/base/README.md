@@ -92,7 +92,10 @@ For `linux/amd64`:
 | --- | --- | --- |
 | `slim` | 152 MB | 0.6 GB |
 | `docker` | 256 MB | 1 GB |
-| `full` | Less than 1.5 GB | 5.7 GB |
+| `full` | Less than 1.5 GB | 4.3 GB |
+
+The daemon keeps the download and the unpacked files, so a base template
+uses the sum of the two sizes on the disk of the host.
 
 The biggest parts of `slim` are the Debian packages (55 MB compressed),
 Node.js (45 MB), the Debian image (23 MB), uv (15 MB) and GitHub CLI (14 MB).

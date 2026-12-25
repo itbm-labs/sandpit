@@ -323,6 +323,35 @@ func TestTemplateLsShared(t *testing.T) {
 	}
 }
 
+// TestTemplateLsDocs checks that the example of ls in docs/templates.md is
+// the output of ls. The sizes are the ones of a gVisor host with the Codex
+// and Claude Code templates on the default base template.
+func TestTemplateLsDocs(t *testing.T) {
+	h := newHarness(t)
+	tpl := func(name, id, agent, version string, disk int64, age time.Duration, use bool) api.Template {
+		base := api.TemplateShare{Id: "s1", Bytes: 1252527706}
+		return api.Template{
+			Id: id, Ref: "sandpit.invalid/" + name + ":" + id, Digest: "sha256:" + id, InUse: use,
+			Agent: &agent, AgentVersion: &version, PulledAt: time.Now().Add(-age - time.Minute),
+			DiskBytes: &disk, SharedBytes: &base.Bytes, Shares: &[]api.TemplateShare{base},
+		}
+	}
+	h.srv.Lock()
+	h.srv.Templates = []api.Template{
+		tpl("codex", "3f9a1c2b7d4e", "codex", "0.172.0", 1881563988, time.Hour, false),
+		tpl("claude-code", "a81c55e0f2d9", "claude", "2.1.332", 1849967302, 2*time.Hour, true),
+	}
+	h.srv.Unlock()
+	h.mustRun(0, "template", "ls")
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "templates.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "$ sandpit template ls\n" + h.out(); !strings.Contains(string(doc), want) {
+		t.Errorf("docs/templates.md does not have this example:\n%s", want)
+	}
+}
+
 // saveOps returns the template save operations of the fake, by ID.
 func saveOps(h *harness) []api.Operation {
 	h.srv.Lock()
