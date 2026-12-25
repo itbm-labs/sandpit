@@ -1286,9 +1286,11 @@ not push the records of the other sandboxes out, Sandpit limits these
 records of each sandbox:
 
 - Denied connections and requests.
+- Allowed connections and requests that fail before the gateway is connected
+  to a server, for example because the name does not exist.
 - DNS queries.
-- Requests to the registry mirror.
-- Refused MCP calls.
+- Requests to the registry mirror that need no connection to a registry.
+- Refused MCP calls, and calls to an MCP server that is not available.
 - Connections of the MCP gateway and of `host-port@1` that fail.
 
 There are two limits:

@@ -9,11 +9,12 @@ import (
 // make DNS records and records of denied connections and requests at a high
 // rate for almost no cost, so audit.Limiter limits them.
 //
-// Records of allowed connections and requests are not limited: each one
-// has a real upstream connection, which the stream and upstream limits
-// bound. Records of credential misuse and of closed streams do not use this
-// limit: they have their own limits (see flow.misuse and dropStream). Tests
-// change it.
+// A record of an allowed connection or request with a connection to a server
+// has no limit: the stream and upstream limits bound them. But without this
+// connection, for example because the name does not exist, the record costs the
+// guest as little as a denied one, so it has the limit (see auditFailed).
+// Records of credential misuse and of closed streams do not use this limit:
+// they have their own limits (see flow.misuse and dropStream). Tests change it.
 var auditLimits = audit.DefaultLimits()
 
 // newAuditLimiter returns the limiter of a sandbox, or nil when the gateway
@@ -27,7 +28,8 @@ func (g *gw) newAuditLimiter() *audit.Limiter {
 	})
 }
 
-// limited tells if the rate limit applies to the record.
+// limited tells if the rate limit applies to a record of a connection that
+// did not fail.
 func limited(r audit.Record) bool {
 	return r.PathType == audit.PathDNS || r.Decision != string(policy.Allow)
 }
@@ -50,4 +52,15 @@ func (g *gw) auditCounted(st *sbState, r audit.Record) {
 		return
 	}
 	st.limiter.Write(r)
+}
+
+// auditFailed writes a record of the sandbox with the rate limit, for an
+// allowed connection or request with no connection to a server. The limit does
+// not look at the method and the path of the request.
+func (g *gw) auditFailed(st *sbState, r audit.Record) {
+	if st == nil || st.limiter == nil {
+		g.audit(r)
+		return
+	}
+	st.limiter.WriteFailed(r)
 }

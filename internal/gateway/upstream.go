@@ -499,7 +499,7 @@ func (t *UpstreamTransport) dialFailed(u *upstream, err error, start time.Time) 
 // the sandbox. A server that is down must not flood the log when the
 // caller tries again and again.
 func (t *UpstreamTransport) auditFailure(r audit.Record) {
-	t.g.auditCounted(t.g.state(t.sb.ID), r)
+	t.g.auditFailed(t.g.state(t.sb.ID), r)
 }
 
 // proxy is the Proxy function of the transport. A plain HTTP request for a
@@ -656,7 +656,7 @@ func (c *upstreamConn) Close() error {
 		r := c.rec
 		c.live(&r)
 		r.DurationMS = time.Since(c.start).Milliseconds()
-		// A record of an allowed connection has no rate limit, as for
+		// The record of a connection to a server has no rate limit, as for
 		// the other paths: the upstream connection limit bounds them.
 		c.t.g.audit(r)
 	})

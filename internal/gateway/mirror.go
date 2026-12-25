@@ -69,8 +69,10 @@ type mirrorReq struct {
 	start time.Time
 
 	mu sync.Mutex
-	// hops counts the requests to registries.
-	hops int
+	// hops counts the requests to registries, and connected tells that one
+	// of them got a connection.
+	hops      int
+	connected bool
 	// allow is the first allowed hop, the registry itself. deny is the
 	// first denied hop.
 	allow, deny *mirrorHop
@@ -102,6 +104,16 @@ func (rq *mirrorReq) note(h mirrorHop) {
 	case h.dec.Action == policy.Allow && rq.allow == nil:
 		rq.allow = &h
 	}
+}
+
+// setConnected tells that a request got a connection to a registry.
+func (rq *mirrorReq) setConnected() {
+	if rq == nil {
+		return
+	}
+	rq.mu.Lock()
+	rq.connected = true
+	rq.mu.Unlock()
 }
 
 // setRemote keeps ip, the address of a connection to label and port, when
@@ -321,6 +333,7 @@ func (mc *mirrorConn) RoundTrip(req *http.Request) (*http.Response, error) {
 		mc.dropDenied(ctx, u)
 	}
 	trace := &httptrace.ClientTrace{GotConn: func(ci httptrace.GotConnInfo) {
+		rq.setConnected()
 		ip, ok := remoteIP(ci.Conn)
 		if !ok || u.isHostService() {
 			// A connection through the upstream proxy for a name has no
@@ -525,15 +538,16 @@ func isMirrorHost(urlHost string) bool {
 // auditMirror writes the audit record of one guest request to the mirror.
 // A request that went to a registry has the decision of the policy for the
 // registry, or the first deny. A request that the mirror answered with no
-// request to a registry has the rule ruleMirror, and the rate limit of the
-// sandbox applies to it, because it costs the guest almost nothing.
+// request to a registry has the rule ruleMirror. The rate limit of the sandbox
+// applies to each request with no connection to a registry, because it costs
+// the guest almost nothing.
 func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 	rq.mu.Lock()
 	var a mirror.Access
 	if rq.access != nil {
 		a = *rq.access
 	}
-	hops, allow, deny, remote := rq.hops, rq.allow, rq.deny, rq.remote
+	hops, connected, allow, deny, remote := rq.hops, rq.connected, rq.allow, rq.deny, rq.remote
 	rq.mu.Unlock()
 
 	host, port := netconf.MirrorName, uint16(netconf.MirrorPort)
@@ -595,9 +609,12 @@ func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 	rec.Status = cw.status
 	rec.BytesReceived = cw.n.Load()
 	rec.DurationMS = time.Since(rq.start).Milliseconds()
-	if hops > 0 {
+	switch {
+	case connected || deny != nil:
 		rec = f.audit(rec)
-	} else {
+	case hops > 0 && cw.status >= 400:
+		rec = f.auditFailed(rec)
+	default:
 		rec = f.auditRateLimited(rec)
 	}
 	f.log.Debug("gateway: mirror request", "host", rec.Host, "kind", a.Kind, "status", rec.Status, "cached", a.Cached, "rule", rec.RuleID)

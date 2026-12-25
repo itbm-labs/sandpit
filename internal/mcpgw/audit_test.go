@@ -299,6 +299,34 @@ func TestAuditorMisuse(t *testing.T) {
 	}
 }
 
+// TestAuditorUnavailable checks that a program that calls a server that is down
+// again and again does not flood the log, and that Flush writes the counts.
+func TestAuditorUnavailable(t *testing.T) {
+	withAuditLimits(t, audit.Limits{Repeats: 3, Window: time.Hour, Rate: 1, Burst: 100})
+	log := &recordLog{}
+	a := NewAuditor(AuditOptions{Log: log})
+	for _, sb := range []string{"one", "two"} {
+		for range 10 {
+			a.Record(Call{Sandbox: sb, Server: remoteServer("search"), Method: "tools/call", Name: "find", Allowed: true, Status: CodeUnavailable})
+		}
+	}
+	if n := len(log.all()); n != 6 {
+		t.Fatalf("%d records, want 6", n)
+	}
+	a.Flush()
+	recs := log.all()
+	if len(recs) != 8 {
+		t.Fatalf("%d records after Flush, want 8", len(recs))
+	}
+	for _, r := range recs[6:] {
+		if r.Count != 7 || r.Decision != string(policy.Allow) || r.MCPTool != "find" || r.Status != CodeUnavailable {
+			t.Errorf("summary %+v", r)
+		}
+	}
+	var none *Auditor
+	none.Flush()
+}
+
 // TestAuditorMisuseFlood checks that a flood of blocked credentials gives
 // the first reports and one summary.
 func TestAuditorMisuseFlood(t *testing.T) {

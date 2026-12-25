@@ -255,7 +255,7 @@ func (f *flow) dialFailed(pt audit.PathType, u *upstream, err error) {
 	r := f.record(pt, u.label(), u.ip, u.port, u.dec)
 	r.Reason = cleanText("The gateway allowed the connection, but the upstream dial failed: "+err.Error(), 500)
 	r.DurationMS = time.Since(f.start).Milliseconds()
-	r = f.audit(r)
+	r = f.auditFailed(r)
 	f.log.Debug("gateway: upstream dial failed", "host", r.Host, "port", u.port, "err", r.Reason)
 }
 

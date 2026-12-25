@@ -73,6 +73,8 @@ type httpProxy struct {
 	// earlyUsed tells that a request got the error of plainTarget.early.
 	// The next request dials.
 	earlyUsed atomic.Bool
+	// connected tells that a request got a connection to a server.
+	connected atomic.Bool
 }
 
 // reqInfo is the state of one proxied request. The request context
@@ -116,6 +118,8 @@ type reqInfo struct {
 	upSent   atomic.Int64
 	upRecv   atomic.Int64
 	upgraded atomic.Bool
+	// connected tells that the request got a connection to a server.
+	connected atomic.Bool
 	// oauth tells that the OAuth endpoints handled the request.
 	oauth atomic.Bool
 	// note tells what a server or a credential helper did with a
@@ -572,6 +576,8 @@ func (p *httpProxy) send(req *http.Request, ri *reqInfo, vals *credentials.Value
 	// proxyConn). It also scrubs the headers of 1xx answers, which the
 	// reverse proxy copies to the guest before the final answer comes.
 	trace := &httptrace.ClientTrace{GotConn: func(ci httptrace.GotConnInfo) {
+		ri.connected.Store(true)
+		p.connected.Store(true)
 		if ip, ok := remoteIP(ci.Conn); ok && !ri.u.isHostService() {
 			ri.mu.Lock()
 			ri.remote = ip
@@ -1264,6 +1270,10 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.misuse(rec, m)
 			return
 		}
+		if !denied && !ri.connected.Load() {
+			f.auditFailed(rec)
+			return
+		}
 		f.audit(rec)
 	}()
 	defer f.opened(rec, start, live)()
@@ -1402,7 +1412,7 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 			rec.Reason = cleanText(kitHTTPOnlyText(u.label(), u.port)+" The gateway must decrypt TLS to check each request, but the TLS handshake with the guest failed: "+err.Error()+". The guest must trust the Sandpit CA, and it must not pin the certificate of the server.", 500)
 		}
 		rec.DurationMS = time.Since(f.start).Milliseconds()
-		rec = f.audit(rec)
+		rec = f.auditFailed(rec)
 		f.log.Debug("gateway: TLS handshake with the guest failed", "host", rec.Host, "err", rec.Reason)
 		return
 	}
@@ -1420,6 +1430,11 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	remove()
 	live(&rec)
 	rec.DurationMS = time.Since(f.start).Milliseconds()
+	if !p.connected.Load() {
+		// The connection had no request, or no request got to a server.
+		f.auditFailed(rec)
+		return
+	}
 	f.audit(rec)
 }
 

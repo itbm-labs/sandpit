@@ -161,6 +161,15 @@ func (f *flow) audit(r audit.Record) audit.Record {
 	return r
 }
 
+// auditFailed is audit for an allowed connection or request with no connection
+// to a server: a program that tries a server that is down again and again must
+// not flood the log.
+func (f *flow) auditFailed(r audit.Record) audit.Record {
+	r = f.redact(r)
+	f.g.auditFailed(f.st, r)
+	return r
+}
+
 // redact replaces each placeholder and each real value of the credential
 // bindings of the sandbox in the text of a record with "[redacted]". The
 // guest chooses the host, the method and the path, and an agent that can

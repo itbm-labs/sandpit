@@ -3,6 +3,8 @@ package mcpgw
 import (
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,12 +36,13 @@ import (
 // ID.
 const ruleCredentialMisuse = "builtin:credential-misuse"
 
-// auditLimits are the limits of the records of refused requests of one
-// sandbox. A guest can make these records at a high rate for almost no cost:
-// the broker does not send a refused request to a server. So audit.Limiter
-// limits them. The records of requests that the broker sends to a server are
-// not limited: MaxConcurrentCalls bounds them. The records of credential
-// misuse have their own limit (credentials.MisuseLimiter). Tests change it.
+// auditLimits are the limits of the records of refused requests, and of
+// requests to a server that is not available, of one sandbox. A guest can make
+// these records at a high rate for almost no cost: the broker sends nothing to
+// a server. So audit.Limiter limits them. The records of the requests that a
+// server answers are not limited: MaxConcurrentCalls bounds them. The records
+// of credential misuse have their own limit (credentials.MisuseLimiter). Tests
+// change it.
 var auditLimits = audit.DefaultLimits()
 
 const (
@@ -104,14 +107,15 @@ func NewAuditor(opts AuditOptions) *Auditor {
 	return &Auditor{opts: opts, log: log, limits: map[string]*sandboxLimits{}, scrubAt: map[string]time.Time{}}
 }
 
-// Record writes the audit record of a Call. The records of refused
-// requests are rate limited for each sandbox.
+// Record writes the audit record of a Call. The records of refused requests,
+// and of requests to a server that is not available, are rate limited for each
+// sandbox.
 func (a *Auditor) Record(c Call) {
 	if a == nil || a.opts.Log == nil {
 		return
 	}
 	r := a.callRecord(c)
-	if c.Allowed {
+	if c.Allowed && c.Status != CodeUnavailable {
 		a.opts.Log.Write(r)
 		return
 	}
@@ -250,8 +254,21 @@ func (a *Auditor) Forget(sandbox string) {
 	}
 	a.mu.Unlock()
 	if l != nil {
-		l.records.Flush()
-		l.misuse.Flush()
+		l.flush()
+	}
+}
+
+// Flush writes the records, and sends the alerts, that the Auditor only counted
+// until now.
+func (a *Auditor) Flush() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	limits := slices.Collect(maps.Values(a.limits))
+	a.mu.Unlock()
+	for _, l := range limits {
+		l.flush()
 	}
 }
 
@@ -355,8 +372,8 @@ func (a *Auditor) redactText(sandbox, s string) string {
 	return a.opts.Redact(sandbox, s)
 }
 
-// writeLimited writes a record of a refused request with the rate limit
-// of its sandbox.
+// writeLimited writes a record of a request that no server got with the rate
+// limit of its sandbox.
 func (a *Auditor) writeLimited(r audit.Record) {
 	a.limiter(r.Sandbox).records.Write(r)
 }
@@ -365,8 +382,14 @@ func (a *Auditor) writeLimited(r audit.Record) {
 type sandboxLimits struct {
 	// misuse limits the reports of credential misuse.
 	misuse credentials.MisuseLimiter
-	// records limits the records of refused requests.
+	// records limits the records of the requests that no server got.
 	records *audit.Limiter
+}
+
+// flush writes the summaries of the records that the limiters counted.
+func (l *sandboxLimits) flush() {
+	l.records.Flush()
+	l.misuse.Flush()
 }
 
 // idle tells if the limiters have no state that matters, so that the Auditor
