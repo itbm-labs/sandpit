@@ -6,14 +6,17 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // waitConn waits for an open connection that matches.
@@ -200,24 +203,76 @@ func TestOpenConnsList(t *testing.T) {
 	now := time.Now()
 	f := &flow{sb: &Sandbox{Name: "box"}, st: &sbState{}, g: &gw{}, hdr: helperproto.StreamHeader{}}
 	rec := f.record(audit.PathTCP, "db.example", netipMust(ipDB), 1, policy.Decision{Action: policy.Allow})
+	list := func(now time.Time) []audit.Record { return o.list("", now, f.g.redactValues) }
 	var removes []func()
 	for i := range 2 * MaxOpenListed {
 		// The oldest connections are last.
-		removes = append(removes, o.add(rec, now.Add(-time.Duration(i)*time.Second), func(r *audit.Record) { r.Port = uint16(i) }))
+		removes = append(removes, o.add(rec, now.Add(-time.Duration(i)*time.Second), nil, func(r *audit.Record) { r.Port = uint16(i) }))
 	}
-	list := o.list(now)
-	if len(list) != MaxOpenListed || list[0].Port != 2*MaxOpenListed-1 || list[0].DurationMS != (2*MaxOpenListed-1)*1000 {
-		t.Fatalf("%d connections, the first is %+v", len(list), list[0])
+	all := list(now)
+	if len(all) != MaxOpenListed || all[0].Port != 2*MaxOpenListed-1 || all[0].DurationMS != (2*MaxOpenListed-1)*1000 {
+		t.Fatalf("%d connections, the first is %+v", len(all), all[0])
 	}
 	// The clock went back: no negative duration.
-	if list := o.list(now.Add(-24 * time.Hour)); list[0].DurationMS != 0 {
-		t.Fatalf("duration %d", list[0].DurationMS)
+	if all := list(now.Add(-24 * time.Hour)); all[0].DurationMS != 0 {
+		t.Fatalf("duration %d", all[0].DurationMS)
 	}
 	for _, remove := range removes {
 		remove()
 		remove()
 	}
-	if len(o.list(now)) != 0 || len(o.m) != 0 {
+	if len(list(now)) != 0 || len(o.m) != 0 {
 		t.Fatal("connections stay in the list")
+	}
+}
+
+// countingStore counts the reads of the secret values.
+type countingStore struct {
+	secrets.Store
+	gets atomic.Int64
+}
+
+func (s *countingStore) Get(scope, name string) ([]byte, error) {
+	s.gets.Add(1)
+	return s.Store.Get(scope, name)
+}
+
+// One list reads the values of a sandbox one time, and not one time for each
+// connection: a value can come from a credential helper with no cache.
+func TestConnectionsLoadOnce(t *testing.T) {
+	var store *countingStore
+	h := newHarness(t, serverFirstPolicy, func(h *harness, o *Options) {
+		store = &countingStore{Store: h.store}
+		o.Injector = credentials.NewInjector(store)
+	})
+	rawServer(t, h, ipDB+":3306", banner)
+	h.res.set("db.example", ipDB)
+	h.guestLookup("db.example")
+	const n = 8
+	for range n {
+		conn := h.open(ipDB + ":3306")
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		if _, err := conn.Read(make([]byte, 1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(sandbox string, want int) int64 {
+		t.Helper()
+		before := store.gets.Load()
+		if got := len(h.gw.Connections(sandbox)); got != want {
+			t.Fatalf("%d connections, want %d", got, want)
+		}
+		return store.gets.Load() - before
+	}
+	perLoad := store.gets.Load()
+	if _, err := credentials.NewInjector(store).Load(h.sb.Creds); err != nil {
+		t.Fatal(err)
+	}
+	perLoad = store.gets.Load() - perLoad
+	if got := count("", n); perLoad == 0 || got != perLoad {
+		t.Errorf("a list with %d connections read %d values, want %d", n, got, perLoad)
+	}
+	if got := count("other-box", 0); got != 0 {
+		t.Errorf("a list of another sandbox read %d values", got)
 	}
 }

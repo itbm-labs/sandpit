@@ -167,12 +167,25 @@ func (f *flow) audit(r audit.Record) audit.Record {
 // read a real value (for example in a workspace file) can put it there. No
 // record, event or log line has a secret value.
 func (f *flow) redact(r audit.Record) audit.Record {
-	inj, creds := f.g.opts.Injector, f.sb.Creds
-	if inj == nil || creds == nil || len(creds.Bindings) == 0 {
+	return redactRecord(f.g.redactValues(f.sb.Creds), r)
+}
+
+// redactValues returns the values that redactRecord removes for a sandbox
+// with the bindings creds, or nil when it has none. It can run a credential
+// helper. On a store error, the values redact all text.
+func (g *gw) redactValues(creds *credentials.Sandbox) *credentials.Values {
+	if g.opts.Injector == nil || creds == nil || len(creds.Bindings) == 0 {
+		return nil
+	}
+	vals, _ := g.opts.Injector.Load(creds)
+	return vals
+}
+
+// redactRecord removes vals from the text of r (see flow.redact).
+func redactRecord(vals *credentials.Values, r audit.Record) audit.Record {
+	if vals == nil {
 		return r
 	}
-	// On a store error, vals know no value, and they redact all text.
-	vals, _ := inj.Load(creds)
 	r.Host = vals.Redact(r.Host)
 	r.Method = vals.Redact(r.Method)
 	r.Path = vals.Redact(r.Path)

@@ -621,7 +621,9 @@ func (t *UpstreamTransport) track(c net.Conn, u *upstream, start time.Time, remo
 	}
 	r.Reason = cleanText(strings.TrimSpace(r.Reason+who), 1000)
 	uc := &upstreamConn{Conn: c, t: t, rec: r, start: start}
-	uc.remove = t.g.state(t.sb.ID).open.add(r, start, uc.live)
+	// No text of the record comes from the guest, so there is nothing to
+	// redact.
+	uc.remove = t.g.state(t.sb.ID).open.add(r, start, nil, uc.live)
 	return uc
 }
 
