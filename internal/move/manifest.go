@@ -200,6 +200,11 @@ type KitExtension struct {
 // Sandpit must not ignore: the agent would then send the prompts and the
 // code to another service, or work with no permission prompts.
 type AgentExtension struct {
+	// FileSHA256 is the digest of the agent file that the sandbox was made
+	// with, or empty for a built-in agent that no file changed. The bundle
+	// does not have the file: the user of the target host decides what an
+	// agent gets there.
+	FileSHA256 string `json:"file_sha256,omitempty"`
 	// Model is the model server of the agent, or nil for the model service
 	// of the agent.
 	Model *ModelServer `json:"model,omitempty"`
@@ -541,8 +546,11 @@ func (m *Manifest) checkText() error {
 			dict("extensions.kit", k.Args)
 		}
 	}
-	if e := m.Extensions; e != nil && e.Agent != nil && e.Agent.Model != nil {
-		str("extensions.agent", e.Agent.Model.Provider+e.Agent.Model.Name+e.Agent.Model.BaseURL)
+	if e := m.Extensions; e != nil && e.Agent != nil {
+		str("extensions.agent", e.Agent.FileSHA256)
+		if c := e.Agent.Model; c != nil {
+			str("extensions.agent", c.Provider+c.Name+c.BaseURL)
+		}
 	}
 	if bad != "" {
 		return fmt.Errorf("%w: the manifest field %s has a NUL byte", ErrFormat, bad)

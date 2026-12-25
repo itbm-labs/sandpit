@@ -289,7 +289,7 @@ func TestManifestAPICompatible(t *testing.T) {
 		SurfaceSHA256: strings.Repeat("c", 64),
 		Rejected:      []string{"port@1"},
 		Phase:         "runtime",
-	}, Agent: &AgentExtension{Model: &ModelServer{Provider: "ollama", Name: "coder:30b", BaseURL: "http://localhost:11434", ContextWindow: 65536}, Ask: true}}
+	}, Agent: &AgentExtension{Model: &ModelServer{Provider: "ollama", Name: "coder:30b", BaseURL: "http://localhost:11434", ContextWindow: 65536}, Ask: true, FileSHA256: "0123abcd"}}
 	data, err := EncodeManifest(m)
 	if err != nil {
 		t.Fatal(err)

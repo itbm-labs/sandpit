@@ -4540,6 +4540,13 @@ components:
       type: object
       description: The settings of the agent of a sandbox in a move bundle.
       properties:
+        file_sha256:
+          type: string
+          description: |
+            The SHA-256 of the values of the agent file that the sandbox was
+            made with. The bundle does not have the file. A target that has
+            no file for the agent gives the problem `agent_unknown`, and a
+            target with another file gives a warning.
         model:
           $ref: "#/components/schemas/ModelServer"
           description: The model server of the agent. A server on localhost is then a server on the target host.

@@ -655,7 +655,9 @@ changes a built-in agent. It can come from the internet.
 - The rules of an agent file have the same rank as the rules of a built-in
   agent. A deny rule of the user and the organisation policy win over them.
 - An export of a sandbox does not have the agent file. The user of the target
-  host decides what an agent gets there.
+  host decides what an agent gets there. The export has the digest of the
+  file: a target with no file for the agent refuses the import, and a target
+  with another file shows a warning.
 
 ## Model servers
 

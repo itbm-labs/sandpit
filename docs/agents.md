@@ -399,7 +399,8 @@ $ sandpit run my-agent
 ```
 
 When you [move a sandbox](remote.md#move-a-sandbox-to-another-host) to another computer,
-add the agent file there first.
+add the agent file there first. This is also necessary for a file that
+changes a built-in agent.
 
 ## Antigravity
 

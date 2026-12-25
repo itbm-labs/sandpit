@@ -63,6 +63,8 @@ package agentdef
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -230,6 +232,21 @@ func (d *Definition) Equal(o *Definition) bool {
 	a, errA := json.Marshal(d)
 	b, errB := json.Marshal(o)
 	return errA == nil && errB == nil && bytes.Equal(a, b)
+}
+
+// Digest returns the SHA-256 of the values of d as hexadecimal digits, or ""
+// for nil. Equal definitions have the same digest.
+func (d *Definition) Digest() string {
+	if d == nil {
+		return ""
+	}
+	data, err := json.Marshal(d)
+	if err != nil {
+		// A struct of texts, lists and maps always encodes.
+		panic("agentdef: " + err.Error())
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // Error is an error at one place of an agent file.

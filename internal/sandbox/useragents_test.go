@@ -359,6 +359,47 @@ func TestMoveUserAgent(t *testing.T) {
 	}
 }
 
+// A move tells when an agent file changes a built-in agent on only one of
+// the hosts, or not in the same way. Without that, a file with fewer
+// permissions is lost with no message.
+func TestMoveChangedAgent(t *testing.T) {
+	const plan, other = "version: 1\nname: claude\npermission_flags: [--permission-mode, plan]\n", "version: 1\nname: claude\nenv: {A: b}\n"
+	for _, tc := range []struct{ name, src, dst, problem, warning string }{
+		{"no file on the target", plan, "", "this host has no such file", ""},
+		{"same file", plan, "# A comment.\n" + plan, "", ""},
+		{"another file", plan, other, "", "is not the same as on the source host"},
+		{"file only on the target", "", other, "", "On this host, an agent file changes the built-in agent claude"},
+		{"no file", "", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, _ := newMoveSource(t)
+			dst := newMoveTarget(t)
+			if tc.src != "" {
+				src.putAgent(tc.src)
+			}
+			if tc.dst != "" {
+				dst.putAgent(tc.dst)
+			}
+			src.create(CreateRequest{Agent: "claude", Name: "box"})
+			man, err := src.m.ExportManifest(bg, "box")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := dst.m.CheckImport(bg, man, ImportOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.OK != (tc.problem == "") || !p.OK && (p.Problems[0].Code != ProblemAgentUnknown ||
+				!strings.Contains(p.Problems[0].Message, tc.problem) || !strings.Contains(p.Problems[0].Hint, "sandpit agent show claude --yaml")) {
+				t.Errorf("problems %+v", p.Problems)
+			}
+			if tc.warning != "" && !hasWarning(p, tc.warning) || tc.warning == "" && hasWarning(p, "agent file") {
+				t.Errorf("warnings %q", p.Warnings)
+			}
+		})
+	}
+}
+
 // TestUserAgentMCPServer checks that a stdio MCP server can name an agent of
 // the user.
 func TestUserAgentMCPServer(t *testing.T) {

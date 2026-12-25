@@ -233,15 +233,16 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	}
 
 	// The agent and the mode.
-	ag, _, agErr := m.resolveAgent(man.Sandbox.Agent)
+	ag, agDef, agErr := m.resolveAgent(man.Sandbox.Agent)
 	if agErr != nil {
 		if a := man.Sandbox.Agent; agentdef.ValidName(a) && !m.agents.Has(a) {
 			// The user of this host decides what an agent gets, so a
 			// bundle does not carry the agent file.
-			agErr.Hint = "If " + a + " is an agent of your own, add its agent file on this host first. On the source host, run: sandpit agent show " + a + " --yaml. " +
-				"On this host, run: sandpit agent add FILE"
+			agErr.Hint = "If " + a + " is an agent of your own: " + addAgentHint(a)
 		}
 		pl.problem(ProblemAgentUnknown, agErr.Hint, "%s", agErr.Message)
+	} else {
+		checkMovedFile(pl, ag.Name, agentExt, agDef)
 	}
 	mode := Mode(man.Sandbox.Mode)
 	workdir := ""
