@@ -1004,7 +1004,7 @@ The Kit Specification has two conformance suites, in the program
 ### Run the suites
 
 The suites need the setup of `make e2e` (see
-[End-to-end tests](../CONTRIBUTING.md#end-to-end-tests)). They also need
+[End-to-end tests](dev/testing.md#end-to-end-tests)). They also need
 the network: the builder sandboxes pull the kit frontend and the base
 images, and the network checks connect to `example.com`. The runtime suite
 takes hours. It also needs much free disk space, because seven test kits

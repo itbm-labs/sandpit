@@ -7,7 +7,7 @@
 # number sign. When you correct a test, remove it from this file: the job shows
 # a notice for each test of the file that did not fail. Do not add a test when
 # you can correct the code or the test (see "Unit tests on Windows and macOS" in
-# CONTRIBUTING.md).
+# docs/dev/testing.md).
 
 internal/backend/gvisor/runscpath TestFind # runsc is a Linux program: the test looks for its execute bit.
 

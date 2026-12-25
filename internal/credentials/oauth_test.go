@@ -412,6 +412,7 @@ func TestAddAnthropicBeta(t *testing.T) {
 	for range 20 {
 		h = http.Header{"anthropic-beta": {"x"}, "Anthropic-Beta": {"y, " + oauth.AnthropicBeta}}
 		addAnthropicBeta(h)
+		//lint:ignore SA1008 the test looks for the form of the name that is not canonical.
 		if len(h) != 2 || h.Get("Anthropic-Beta") != "y, "+oauth.AnthropicBeta || h["anthropic-beta"][0] != "x" {
 			t.Fatalf("a header with the value changed: %v", h)
 		}

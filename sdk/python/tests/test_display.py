@@ -9,7 +9,7 @@ import anyio
 import pytest
 
 from conftest import Fake, TestServer, json_answer, start_fake, upgrade, ws_frame
-from sandpit import (
+from sandpit_sdk import (
     MAX_DISPLAY_MESSAGE,
     AsyncClient,
     AsyncDisplayConnection,

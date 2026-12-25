@@ -2871,11 +2871,6 @@ export interface Service {
      */
     "login_methods"?: SecretLoginMethod[] | null;
     "name": string;
-
-    /**
-     * Phase The phase of the Sandpit plan that added the service.
-     */
-    "phase": number;
 }
 
 /**

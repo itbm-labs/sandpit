@@ -456,10 +456,10 @@ func TestEnsureServices(t *testing.T) {
 	}
 }
 
-// TestPhase1BindingsUnchanged checks that the services of phase 1 keep the
-// bindings of phase 1: one placeholder for all variables, no Vars, the
-// same JSON in the state file, and one secret part.
-func TestPhase1BindingsUnchanged(t *testing.T) {
+// TestOneKeyBindings checks the bindings of the services with one key: one
+// placeholder for all variables, no Vars, the same JSON in the state file
+// as before Vars existed, and one secret part.
+func TestOneKeyBindings(t *testing.T) {
 	sb := newTestSandbox(t)
 	store := newTestStore(t, map[string]string{"github": realGitHub, "google": realGoogle})
 	env := sb.Env(store)
@@ -484,10 +484,10 @@ func TestPhase1BindingsUnchanged(t *testing.T) {
 			}
 		}
 	}
-	// A binding of a state file of phase 1 has no Vars.
+	// A binding of an old state file has no Vars.
 	var old Binding
 	if err := json.Unmarshal([]byte(`{"service":"github","placeholder":"ghp_sandpitOLD"}`), &old); err != nil || old.Vars != nil || old.varPlaceholder("GH_TOKEN") != "ghp_sandpitOLD" {
-		t.Errorf("phase 1 binding %+v, err %v", old, err)
+		t.Errorf("old binding %+v, err %v", old, err)
 	}
 	vals, err := NewInjector(store).Load(sb)
 	if err != nil {

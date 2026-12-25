@@ -34,7 +34,7 @@ func TestPolicyLogOCSF(t *testing.T) {
 	t0 := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
 	r1 := api.NetworkRecord{Time: t0, Sandbox: "box", Decision: api.NetworkRecordDecisionAllow, Host: "pypi.org", Port: 443, PathType: api.PathTypeTransparent, RuleId: "preset:pypi"}
 	r2 := api.NetworkRecord{Time: t0.Add(time.Second), Sandbox: "box", Decision: api.NetworkRecordDecisionDeny, Host: "evil.example\x1b[2J", Port: 443, PathType: api.PathTypeIntercepted,
-		RuleId: "r-9", Method: ptr("POST"), Path: ptr("/upload?token=SECRET-CANARY"), Reason: ptr("a deny rule matches ‮")}
+		RuleId: "r-9", Method: ptr("POST"), Path: ptr("/upload?token=SECRET-CANARY"), Reason: ptr("a deny rule matches \u202e")}
 	h.srv.Lock()
 	h.srv.LogRecords = []api.NetworkRecord{r1, r2}
 	h.srv.Unlock()
@@ -51,7 +51,7 @@ func TestPolicyLogOCSF(t *testing.T) {
 	if recs[1]["class_uid"] != float64(4002) || recs[1]["action_id"] != float64(ocsfActionDenied) {
 		t.Errorf("second record = %v", recs[1])
 	}
-	if strings.Contains(out, "\x1b") || strings.Contains(out, "‮") {
+	if strings.Contains(out, "\x1b") || strings.Contains(out, "\u202e") {
 		t.Errorf("output has a raw control character: %q", out)
 	}
 	if strings.Contains(out, "SECRET-CANARY") {
@@ -207,7 +207,7 @@ func TestSystemEvents(t *testing.T) {
 
 func TestSystemEventsOCSF(t *testing.T) {
 	h := newHarness(t)
-	h.srv.Publish("alert", "box", map[string]any{"kind": "credential-misuse", "message": "a token went to the wrong host ‮"})
+	h.srv.Publish("alert", "box", map[string]any{"kind": "credential-misuse", "message": "a token went to the wrong host \u202e"})
 	h.srv.Publish("sandbox.state", "box", map[string]any{"name": "box", "state": "running"})
 
 	done := make(chan int, 1)
@@ -225,7 +225,7 @@ func TestSystemEventsOCSF(t *testing.T) {
 		t.Fatal("system events does not stop at SIGINT")
 	}
 	out := h.out()
-	if strings.Contains(out, "‮") {
+	if strings.Contains(out, "\u202e") {
 		t.Errorf("output has a raw bidi control: %q", out)
 	}
 	recs := ocsfLinesOf(t, out)

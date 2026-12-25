@@ -2979,7 +2979,7 @@ components:
         custom: {$ref: "#/components/schemas/CustomSecretSpec"}
     Service:
       type: object
-      required: [name, env, hosts, phase]
+      required: [name, env, hosts]
       properties:
         name: {type: string}
         env:
@@ -2989,9 +2989,6 @@ components:
           type: array
           items: {type: string}
         injection: {type: string}
-        phase:
-          type: integer
-          description: The phase of the Sandpit plan that added the service.
         available:
           type: boolean
           description: True when this version of the daemon supports the service. False when this version cannot use the service.

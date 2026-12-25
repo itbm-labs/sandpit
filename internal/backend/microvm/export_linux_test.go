@@ -197,7 +197,7 @@ func (g *fakeExportGuest) export(req guestproto.Request, st net.Conn) {
 	}
 	switch g.mode {
 	case exportModeRedirect:
-		_ = lw.End(guestproto.LayerEnd{Error: "\"etc\": this kernel renamed a template folder\x1b[2J‮", Code: guestproto.LayerCodeRedirect})
+		_ = lw.End(guestproto.LayerEnd{Error: "\"etc\": this kernel renamed a template folder\x1b[2J\u202e", Code: guestproto.LayerCodeRedirect})
 	case exportModeLimit:
 		_ = lw.End(guestproto.LayerEnd{Error: "too many entries", Code: guestproto.LayerCodeLimit})
 	case exportModeFail:
@@ -334,7 +334,7 @@ func TestExportChangesGuestFailures(t *testing.T) {
 			if tc.is != nil && !errors.Is(err, tc.is) {
 				t.Errorf("the error does not match %v: %v", tc.is, err)
 			}
-			for _, bad := range []string{"\x1b", "\x07", "‮"} {
+			for _, bad := range []string{"\x1b", "\x07", "\u202e"} {
 				if strings.Contains(err.Error(), bad) {
 					t.Errorf("the error has the guest character %q: %q", bad, err)
 				}

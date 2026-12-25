@@ -1,0 +1,25 @@
+# Text files have LF line endings on each system, also in a checkout on
+# Windows. The shell scripts, the golden files and the embedded templates
+# need this: a CR changes their meaning or their digest.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary
+
+# The digest of these files is in their name or in a test.
+internal/kits/testdata/layouts/** -text
+
+# Generated files. GitHub hides them in a diff and does not count them in
+# the language statistics. docs/dev/building.md tells how to make them.
+docs/cli.md linguist-generated=true
+docs/api-scopes.md linguist-generated=true
+pkg/api/api.gen.go linguist-generated=true
+pkg/driverplugin/internal/driverpb/** linguist-generated=true
+sdk/python/src/*/_generated/** linguist-generated=true
+sdk/typescript/src/generated/** linguist-generated=true
+desktop/frontend/src/bindings/** linguist-generated=true
+
+# Copies of files from other projects.
+internal/ocsf/testdata/ocsf-*/** linguist-vendored=true
+internal/vmm/krun/include/** linguist-vendored=true

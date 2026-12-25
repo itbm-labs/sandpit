@@ -873,7 +873,7 @@ func TestReadSSHConn(t *testing.T) {
 		}
 		return &b
 	}
-	p, err := readSSHConn(frame(guestproto.SSHAgentConn{PID: 7, Command: "git\x00push\x1b[2J" + strings.Repeat("x", 1000), User: "agent‮"}))
+	p, err := readSSHConn(frame(guestproto.SSHAgentConn{PID: 7, Command: "git\x00push\x1b[2J" + strings.Repeat("x", 1000), User: "agent\u202e"}))
 	if err != nil {
 		t.Fatal(err)
 	}

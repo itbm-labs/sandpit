@@ -45,11 +45,10 @@ type fakeMoveManager struct {
 	checks  []*move.Manifest
 	checkOs []sandbox.ImportOptions
 	// imports holds the bodies and the options of Import.
-	imports   [][]byte
-	importOs  []sandbox.ImportOptions
-	noOp      bool
-	moveErrs  map[string]error
-	importErr error
+	imports  [][]byte
+	importOs []sandbox.ImportOptions
+	noOp     bool
+	moveErrs map[string]error
 }
 
 func (h *harness) withMoveManager() *fakeMoveManager {

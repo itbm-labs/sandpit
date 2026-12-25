@@ -132,7 +132,7 @@ func TestAskBrowserChecks(t *testing.T) {
 		browserReq("box", "https://example.com:8443/", false),
 		browserReq("box", "https://example.com:/", false),
 		browserReq("box", "https://example.com/\x1b[2J", false),
-		browserReq("box", "https://example.com/‮", false),
+		browserReq("box", "https://example.com/\u202e", false),
 		browserReq("box", "https://example.com/\xff", false),
 		browserReq("box", long+"a", false),
 	}

@@ -15,6 +15,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+//lint:file-ignore SA1019 The tests cover the roots and the sampling of MCP while the go-sdk has them.
+
 // fakeMCPHost is the host of the remote MCP server of the MCP tests. A
 // FakeNet serves it with Handle. The gateway resolves each name before it
 // connects, so the host must be a name that resolves (see fakeNames).

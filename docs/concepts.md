@@ -525,8 +525,8 @@ templates and the settings. Its tray icon shows the approvals that wait.
 The sandboxes keep running when you close the app.
 
 The app opens no network port. It can start the daemon, and it can install
-a per-user service that starts the daemon at login. The releases do not
-contain the app yet. See [The desktop app](desktop.md).
+a per-user service that starts the daemon at login. There is no package of
+the app yet: build it from source. See [The desktop app](desktop.md).
 
 The program of the app is `sandpit-desktop`. It has these options:
 

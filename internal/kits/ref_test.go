@@ -23,6 +23,7 @@ func TestParseRef(t *testing.T) {
 		{"ghcr.io/a/b@" + testDigest, Ref{Kind: RefRegistry, Raw: "ghcr.io/a/b@" + testDigest, Image: "ghcr.io/a/b@" + testDigest, Repository: "ghcr.io/a/b", Digest: testDigest}},
 		{"ghcr.io/a/b:2@" + testDigest, Ref{Kind: RefRegistry, Raw: "ghcr.io/a/b:2@" + testDigest, Image: "ghcr.io/a/b@" + testDigest, Repository: "ghcr.io/a/b", Tag: "2", Digest: testDigest}},
 		{"oci-layout:" + one, Ref{Kind: RefLayout, Raw: "oci-layout:" + one, Image: "oci-layout:" + one, Dir: one}},
+		{"oci-layout:" + one + " /:v2", Ref{Kind: RefLayout, Raw: "oci-layout:" + one + " /:v2", Image: "oci-layout:" + one + " :v2", Dir: one + " ", Tag: "v2"}},
 		{"oci-layout:" + one + "/../one:v2", Ref{Kind: RefLayout, Raw: "oci-layout:" + one + "/../one:v2", Image: "oci-layout:" + one + ":v2", Dir: one, Tag: "v2"}},
 		{"./my-kit", Ref{Kind: RefDir, Raw: "./my-kit", Dir: "my-kit"}},
 		{file, Ref{Kind: RefDir, Raw: file, Dir: file}},
@@ -55,6 +56,7 @@ func TestParseRefRefused(t *testing.T) {
 		"oci-layout:/srv/kit:bad tag",
 		"oci-layout:/srv/kit:",
 		"oci-layout:/srv/a:b/.",
+		"oci-layout:/srv/kit /",
 		strings.Repeat("a", MaxRefBytes+1),
 		"acme/kit:\xff",
 	} {

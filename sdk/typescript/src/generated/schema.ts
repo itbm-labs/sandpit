@@ -2457,8 +2457,6 @@ export interface components {
             env: string[];
             hosts: string[];
             injection?: string;
-            /** @description The phase of the Sandpit plan that added the service. */
-            phase: number;
             /** @description True when this version of the daemon supports the service. False when this version cannot use the service. */
             available?: boolean;
             /** @description The OAuth login methods of the service. Empty when the service has no OAuth login. */

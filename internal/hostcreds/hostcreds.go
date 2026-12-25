@@ -210,9 +210,9 @@ func ValidName(name string) bool {
 	return true
 }
 
-// nameError is the error for a host name that is not valid. It does not
+// errName is the error for a host name that is not valid. It does not
 // quote the name, because a user can give a token by mistake.
-var nameError = fmt.Errorf("a host name has 1 to %d characters (a to z, 0 to 9, \".\", \"_\" and \"-\"), starts with a letter or a digit, and is not %q", MaxNameLength, Local)
+var errName = fmt.Errorf("a host name has 1 to %d characters (a to z, 0 to 9, \".\", \"_\" and \"-\"), starts with a letter or a digit, and is not %q", MaxNameLength, Local)
 
 // NormalURL checks a host URL and returns its normal form: the scheme and
 // the host name in lower case, and no "/" path. It accepts
@@ -346,7 +346,7 @@ func yamlErrorText(err error) string {
 // checkHost checks a host of the hosts file.
 func checkHost(h Host) error {
 	if !ValidName(h.Name) {
-		return nameError
+		return errName
 	}
 	norm, err := NormalURL(h.URL)
 	if err != nil {
@@ -506,7 +506,7 @@ func (s *Store) Current() (string, error) {
 // removes them again.
 func (s *Store) Add(h Host, c Credentials) (Host, error) {
 	if !ValidName(h.Name) {
-		return Host{}, nameError
+		return Host{}, errName
 	}
 	norm, err := NormalURL(h.URL)
 	if err != nil {

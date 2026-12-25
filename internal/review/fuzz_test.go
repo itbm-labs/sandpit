@@ -71,7 +71,7 @@ func unquotePath(q string) (string, error) {
 }
 
 func FuzzQuotePath(f *testing.F) {
-	for _, s := range []string{"", "a/b", "sp ace", "tab\t", "new\nline", `q"uote`, `back\slash`, "ü", "\x1b[31m", "‮", "\x7f", "\xff\x00"} {
+	for _, s := range []string{"", "a/b", "sp ace", "tab\t", "new\nline", `q"uote`, `back\slash`, "ü", "\x1b[31m", "\u202e", "\x7f", "\xff\x00"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

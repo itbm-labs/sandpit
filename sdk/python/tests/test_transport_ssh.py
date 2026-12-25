@@ -22,10 +22,10 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-import sandpit.client
-import sandpit.transport_ssh
+import sandpit_sdk.client
+import sandpit_sdk.transport_ssh
 from conftest import Fake, fake_path
-from sandpit import (
+from sandpit_sdk import (
     AsyncClient,
     Client,
     HostError,
@@ -36,7 +36,7 @@ from sandpit import (
     format_host,
     parse_host,
 )
-from sandpit.transport_ssh import SSHDialer
+from sandpit_sdk.transport_ssh import SSHDialer
 
 pytestmark = [
     pytest.mark.anyio,
@@ -176,8 +176,8 @@ def test_ssh_program_is_one_path(fake: Fake, ssh_bin: str, ssh_log: Path) -> Non
 
 def test_four_ssh_processes_at_most(fake: Fake, ssh_bin: str, ssh_log: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Make the wait for a free ssh process short.
-    monkeypatch.setattr(sandpit.client, "SSH_SLOT_WAIT", 0.5)
-    monkeypatch.setattr(sandpit.transport_ssh, "SSH_SLOT_WAIT", 0.5)
+    monkeypatch.setattr(sandpit_sdk.client, "SSH_SLOT_WAIT", 0.5)
+    monkeypatch.setattr(sandpit_sdk.transport_ssh, "SSH_SLOT_WAIT", 0.5)
     with Client(ssh_host(fake), ssh_command=ssh_bin) as c:
         streams = [c.events() for _ in range(4)]
         try:

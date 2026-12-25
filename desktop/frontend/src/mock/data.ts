@@ -473,9 +473,9 @@ export function demoState(now: number): MockState {
       { scope: "global", name: "internal-api", kind: "custom" as api.SecretKind, env: ["INTERNAL_TOKEN"], hosts: ["api.internal.example"], store: "keychain", updated_at: iso(now, 60 * 5) },
     ],
     services: [
-      { name: "anthropic", env: ["ANTHROPIC_API_KEY"], hosts: ["api.anthropic.com"], phase: 1, available: true, login_methods: ["browser", "manual"] as api.SecretLoginMethod[] },
-      { name: "openai", env: ["OPENAI_API_KEY"], hosts: ["api.openai.com"], phase: 1, available: true, login_methods: ["browser", "device"] as api.SecretLoginMethod[] },
-      { name: "github", env: ["GH_TOKEN", "GITHUB_TOKEN"], hosts: ["api.github.com", "github.com"], phase: 1, available: true },
+      { name: "anthropic", env: ["ANTHROPIC_API_KEY"], hosts: ["api.anthropic.com"], available: true, login_methods: ["browser", "manual"] as api.SecretLoginMethod[] },
+      { name: "openai", env: ["OPENAI_API_KEY"], hosts: ["api.openai.com"], available: true, login_methods: ["browser", "device"] as api.SecretLoginMethod[] },
+      { name: "github", env: ["GH_TOKEN", "GITHUB_TOKEN"], hosts: ["api.github.com", "github.com"], available: true },
     ],
     templates: [
       { id: "tpl-1", ref: "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest", digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB) },

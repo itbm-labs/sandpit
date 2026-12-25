@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -74,11 +73,8 @@ var (
 
 // ccCommand returns the C compiler of the Go tool chain: "go env CC".
 func ccCommand() ([]string, error) {
-	gocmd := filepath.Join(runtime.GOROOT(), "bin", "go")
-	if _, err := os.Stat(gocmd); err != nil {
-		gocmd = "go"
-	}
-	out, err := exec.Command(gocmd, "env", "CC").Output()
+	// go test puts the folder of its own go command first in PATH.
+	out, err := exec.Command("go", "env", "CC").Output()
 	if err != nil {
 		return nil, fmt.Errorf("go env CC: %w", err)
 	}

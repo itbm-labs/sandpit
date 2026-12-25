@@ -41,7 +41,7 @@ func TestAsError(t *testing.T) {
 	if asError(nil, CodeInternal) != nil {
 		t.Error("asError(nil) is not nil")
 	}
-	if got := asError(fmt.Errorf("bad\x1b[2J‮text"), CodeInternal); strings.ContainsAny(got.Message, "\x1b‮") {
+	if got := asError(fmt.Errorf("bad\x1b[2J\u202etext"), CodeInternal); strings.ContainsAny(got.Message, "\x1b\u202e") {
 		t.Errorf("asError kept control characters: %q", got.Message)
 	}
 	if got := asError(errors.New(strings.Repeat("x", 10*maxErrText)), CodeInternal); len(got.Message) > maxErrText+3 {

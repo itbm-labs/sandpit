@@ -348,7 +348,7 @@ func TestRecordDetails(t *testing.T) {
 	})
 	t.Run("control characters", func(t *testing.T) {
 		r := goldenAudit["audit_tcp_deny"]
-		r.Reason = "line\nbreak‮\x00\xff end"
+		r.Reason = "line\nbreak\u202e\x00\xff end"
 		rec := FromAudit(r, testMeta)
 		if rec.StatusDetail != "line break    end" {
 			t.Errorf("status detail %q", rec.StatusDetail)

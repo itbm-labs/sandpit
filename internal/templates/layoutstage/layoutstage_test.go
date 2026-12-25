@@ -569,8 +569,8 @@ func TestStageTarTruncatedAndCancelled(t *testing.T) {
 }
 
 func TestQuote(t *testing.T) {
-	got := quote("a\x1b[31m‮" + strings.Repeat("x", 300))
-	if strings.ContainsAny(got, "\x1b‮") || len(got) > maxShown+8 {
+	got := quote("a\x1b[31m\u202e" + strings.Repeat("x", 300))
+	if strings.ContainsAny(got, "\x1b\u202e") || len(got) > maxShown+8 {
 		t.Fatalf("quote = %q", got)
 	}
 }
