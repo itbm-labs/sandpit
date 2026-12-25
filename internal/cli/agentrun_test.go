@@ -111,6 +111,30 @@ func TestRunPromptErrors(t *testing.T) {
 	}
 }
 
+// The CLI refuses a mode that an agent file does not have before it makes a
+// sandbox.
+func TestRunModesUserAgent(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddAgentFile("version: 1\nname: plain\nimage: acme/a:1\ncommand: [plain]\n")
+	h.srv.AddAgentFile("version: 1\nname: full\nimage: acme/a:1\ncommand: [full]\nprompt: [full, -p, '{prompt}']\nresume: [--continue]\n")
+	h.srv.AddAgentFile("version: 1\nname: review\nextends: codex\n")
+	h.srv.ExecFunc = func(*clienttest.ExecIO) int { return 0 }
+	for _, tc := range []struct{ args, want string }{
+		{"run plain --prompt x", "the agent plain cannot run a prompt: its agent file has no key prompt"},
+		{"run plain --continue", "the agent plain cannot continue a conversation: its agent file has no key resume"},
+		{"run full --continue --prompt x", "the agent full cannot continue a conversation with --prompt: use --continue with no --prompt"},
+	} {
+		if code := h.run(strings.Fields(tc.args)...); code != 125 || !strings.Contains(h.errs(), tc.want) {
+			t.Errorf("%s: exit %d, %q", tc.args, code, h.errs())
+		}
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+		t.Errorf("%d creates", n)
+	}
+	h.mustRun(0, "run", "full", "--prompt", "x")
+	h.mustRun(0, "run", "review", "--continue", "--prompt", "x")
+}
+
 func TestRunContinue(t *testing.T) {
 	const newOne = "has no earlier conversation in sandbox claude-app, so it starts a new one"
 	for _, tc := range []struct {

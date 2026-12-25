@@ -69,7 +69,7 @@ func TestRunCreateBody(t *testing.T) {
 	if x.Agent == nil || !*x.Agent || x.AgentArgs == nil || !slices.Equal(*x.AgentArgs, []string{"--model", "opus"}) {
 		t.Errorf("exec body = %+v", x)
 	}
-	if h.out() != "Sandbox box runs (running).\n" {
+	if h.out() != "Sandbox box runs in the background. Attach to the agent with: sandpit attach box\n" {
 		t.Errorf("stdout = %q", h.out())
 	}
 	// The Idempotency-Key header is on the create request.

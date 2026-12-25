@@ -119,6 +119,30 @@ func checkRun(cmd *cobra.Command, r agentRun, agent string, kits bool) error {
 	return nil
 }
 
+// checkUserAgentRun is checkRun for an agent that only an agent file gives.
+// The daemon answers the same, but after the CLI made a sandbox. For an agent
+// with a base (extends), only the daemon knows the result.
+func (a *app) checkUserAgentRun(ctx context.Context, c *client.Client, cmd *cobra.Command, r agentRun, agent string, kits bool) error {
+	if _, ok := agents.Lookup(agent); ok || kits || r.prompt == nil && !r.resume {
+		return nil
+	}
+	ag := a.agentInfo(ctx, c, agent)
+	if ag == nil || ag.Source != api.AgentSourceUser || str(ag.Error) != "" || str(ag.Extends) != "" || ag.Kits != nil {
+		return nil
+	}
+	name := clean(agent)
+	const file = "its agent file has no key "
+	switch {
+	case r.prompt != nil && len(strs(ag.Prompt)) == 0:
+		return usagef(cmd, "the agent %s cannot run a prompt: %sprompt", name, file)
+	case r.resume && len(strs(ag.Resume)) == 0:
+		return usagef(cmd, "the agent %s cannot continue a conversation: %sresume", name, file)
+	case r.resume && r.prompt != nil:
+		return usagef(cmd, "the agent %s cannot continue a conversation with --prompt: use --continue with no --prompt", name)
+	}
+	return nil
+}
+
 // runAgent is sandpit run.
 func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error {
 	pre, post := splitDash(cmd, args)
@@ -181,6 +205,9 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 		if ag := a.agentInfo(ctx, c, agent); ag == nil || ag.Source != api.AgentSourceUser {
 			return err
 		}
+	}
+	if err := a.checkUserAgentRun(ctx, c, cmd, r, agent, kits); err != nil {
+		return err
 	}
 	oneRun, err := a.hasFeature(ctx, c, api.FeatureAgentRun)
 	if err != nil {
@@ -271,7 +298,11 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 		if sb, err = a.startAgent(ctx, c, sb, r, command); err != nil {
 			return err
 		}
-		return a.printSandbox(sb, "runs")
+		if a.jsonOut() || a.quiet {
+			return a.printSandbox(sb, "runs")
+		}
+		_, err := fmt.Fprintf(a.out, "Sandbox %s runs in the background. Attach to the agent with: sandpit attach %s\n", clean(sb.Name), clean(sb.Name))
+		return err
 	case oneRun && (r.prompt != nil || !a.term.StdinIsTerminal() || !a.term.StdoutIsTerminal()):
 		ended, err := a.runHeadless(ctx, c, sb, r)
 		if ended && val(sb.AutoRemove) && !a.agentRuns(ctx, c, sb.Name) {

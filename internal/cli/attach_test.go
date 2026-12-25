@@ -110,7 +110,7 @@ func TestRunDetachStartsAgent(t *testing.T) {
 	h.srv.AddSandbox(api.Sandbox{Name: "claude-app", Agent: "claude", Workspace: &ws,
 		AgentSession: &api.AgentSession{ExecId: "x.agent", Running: false, ExitCode: ptr(0)}})
 	h.mustRun(0, "run", "claude", ws, "-d")
-	if !strings.Contains(h.out(), "Sandbox claude-app runs (running).") {
+	if !strings.Contains(h.out(), "Sandbox claude-app runs in the background. Attach to the agent with: sandpit attach claude-app") {
 		t.Errorf("stdout = %q", h.out())
 	}
 	reqs := h.srv.RequestsTo("POST", "/v1/sandboxes/claude-app/exec")
