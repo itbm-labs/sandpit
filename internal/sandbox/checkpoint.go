@@ -481,6 +481,7 @@ func (m *manager) makeCheckpoint(ctx context.Context, e *entry, p checkpointPlan
 			if p.copied != nil {
 				*p.copied = snap
 			}
+			m.checkCopiedReview(ctx, sb, stage, ws.dir)
 			f.Checkpoint.Workspace = ws.copy
 			f.Checkpoint.Warnings = append(f.Checkpoint.Warnings, ws.warnings...)
 		case p.optional && p.disk && ctx.Err() == nil:

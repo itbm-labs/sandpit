@@ -354,6 +354,7 @@ func (r *restore) locked(ctx context.Context) error {
 		if saved, now, err = m.saveWorkspace(ctx, sb, safety.Checkpoint.ID, workspaceOptions{with: r.id, progress: r.progress}); err != nil {
 			return err
 		}
+		m.checkCopiedReview(ctx, sb, stage, saved.dir)
 		safety.Checkpoint.Workspace, safety.Checkpoint.Warnings = saved.copy, saved.warnings
 	}
 	if err := ctx.Err(); err != nil {
@@ -505,9 +506,10 @@ func countFiles(n int) string {
 
 // undoApplied makes the changes of review mode that an apply copied to the
 // workspace wait for an apply again, after a restore of the workspace put
-// older files back at the paths changed. dir is the folder of the checkpoint,
-// whose review state has the base records of these files. The caller holds the
-// review lock.
+// older files back at the paths changed. The files that the sandbox hides are
+// not in conflict because of their new time. dir is the folder of the
+// checkpoint, whose review state has the base records of these files. The
+// caller holds the review lock.
 func (m *manager) undoApplied(ctx context.Context, e *entry, sb *Sandbox, dir string, changed []string) {
 	mt, ok := reviewMount(sb)
 	if !ok || len(changed) == 0 {
@@ -617,7 +619,7 @@ func (m *manager) setRestored(ctx context.Context, e *entry, sb *Sandbox, staged
 	if clone {
 		// The numbers of the last check are for the clone of before.
 		c := *e.sb.Clone
-		c.Ready, c.Unchecked = j.CloneReady, j.CloneReady
+		c.Ready, c.Unchecked, c.Note = j.CloneReady, j.CloneReady, ""
 		e.sb.Clone = &c
 	}
 	m.mu.Unlock()

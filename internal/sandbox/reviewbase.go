@@ -460,6 +460,34 @@ func (m *manager) copyReview(ctx context.Context, e *entry, dst string) (*review
 	return copiedReview(st), nil
 }
 
+// checkCopiedReview notes in the review state of the checkpoint folder dir which
+// of the host entries that the sandbox hides changed since then
+// (review.State.CheckHidden). The caller made the copy of the workspace ws
+// just before.
+func (m *manager) checkCopiedReview(ctx context.Context, sb *Sandbox, dir, ws string) {
+	if sb.Mode != ModeReview {
+		return
+	}
+	err := func() error {
+		st, err := readReviewState(dir)
+		if err != nil {
+			return err
+		}
+		root, err := os.OpenRoot(ws)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		if !st.CheckHidden(ctx, root) {
+			return nil
+		}
+		return writeReviewState(dir, st)
+	}()
+	if err != nil {
+		m.log.Warn("cannot check the review state of a checkpoint", "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
+	}
+}
+
 // copiedReview returns the review state st for another run of the disk: a
 // restored checkpoint or a fork. The list of the last start belongs to the run
 // of before, and nobody counted the changes on the copy.

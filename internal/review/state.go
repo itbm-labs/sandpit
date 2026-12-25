@@ -212,23 +212,20 @@ func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
 // a checkpoint. The changes that an apply copied to these paths are then
 // changes that wait for an apply again, and the next start keeps them in the
 // upper layer. changed are relative slash paths. A folder above a changed
-// path counts too. n is the number of the changes.
+// path counts too. n is the number of the records that changed.
 //
 // was is the state that belongs to the older versions, or nil. Its base
 // records tell which host version the sandbox started from, so the changes
 // have the conflicts and the merges of before the apply. For a path with no
 // such record, the host version now is the base: the change has no conflict.
+// The same is true for the entries of changed that the sandbox hides, when
+// CheckHidden found no change of them in was.
 func (s *State) Undo(ctx context.Context, root *os.Root, changed []string, was *State) (st *State, n int, err error) {
 	st = s.Clone()
-	if st == nil || len(st.Applied) == 0 {
-		return st, 0, nil
+	if st == nil {
+		return nil, 0, nil
 	}
-	touched := map[string]bool{}
-	for _, p := range changed {
-		for ; p != "" && !touched[p]; p = parentPath(p) {
-			touched[p] = true
-		}
-	}
+	written, touched := writtenPaths(changed)
 	h := newHostFS(ctx, root)
 	a := &applier{h: h}
 	for p, r := range st.Applied {
@@ -259,7 +256,7 @@ func (s *State) Undo(ctx context.Context, root *os.Root, changed []string, was *
 			n++
 		}
 	}
-	return st, n, nil
+	return st, n + st.rehide(h, written, touched, was), nil
 }
 
 // undoBase replaces the base record of the path p after an undo. r is its new

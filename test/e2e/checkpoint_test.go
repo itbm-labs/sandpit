@@ -145,8 +145,10 @@ func TestCheckpointApply(t *testing.T) {
 	d := Shared(t)
 	ws, _ := newGitWorkspace(t)
 	guest := GuestPath(t, ws)
+	mkdir(t, filepath.Join(ws, "gone"))
+	writeFile(t, filepath.Join(ws, "gone", "x"), "x\n")
 	name := d.CreateShell(t, ws, "--mode", "review").Name
-	d.Sh(t, name, "cd "+guest+" && echo agent > a.txt && echo n > new.txt")
+	d.Sh(t, name, "cd "+guest+" && echo agent > a.txt && echo n > new.txt && rm -r gone")
 	d.MustRun(t, "checkpoint", "create", name, "work")
 	d.MustRun(t, "apply", name, "-f")
 	if got := readFile(t, filepath.Join(ws, "a.txt")); got != "agent\n" {
@@ -163,8 +165,22 @@ func TestCheckpointApply(t *testing.T) {
 	if err := mustNotExist(filepath.Join(ws, "new.txt")); err != nil {
 		t.Error(err)
 	}
-	if got := d.MustRun(t, "diff", name, "--name-only").Stdout; got != "a.txt\nnew.txt\n" {
-		t.Errorf("changes after the restore = %q", got)
+	if r := d.MustRun(t, "diff", name, "--name-only"); r.Stdout != "a.txt\ngone\ngone/x\nnew.txt\n" || strings.Contains(r.Stderr, "conflict") {
+		t.Errorf("changes after the restore: %s", r)
+	}
+
+	// The files that a fork with a folder of its own gets are not in conflict
+	// with the changes of the sandbox.
+	copied := filepath.Join(filepath.Dir(ws), filepath.Base(ws)+"-fork")
+	fork := name + "-fork"
+	t.Cleanup(func() { d.Run(t, "rm", "-f", fork) })
+	d.MustRun(t, "fork", name, fork, "--workspace", copied, "--start")
+	d.MustRun(t, "apply", fork, "-f")
+	if err := mustNotExist(filepath.Join(copied, "gone")); err != nil {
+		t.Error(err)
+	}
+	if got := readFile(t, filepath.Join(copied, "a.txt")); got != "agent\n" {
+		t.Errorf("a.txt of the fork = %q", got)
 	}
 
 	// A restore of the disk brings back the changes of the sandbox.

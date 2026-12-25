@@ -64,6 +64,10 @@ type Base struct {
 	// Hides tells that the upper entry hides the host entries under the
 	// path: a whiteout, an opaque folder, or an entry of another type.
 	Hides bool `json:"hides,omitempty"`
+	// Stale tells that the host changed an entry under the path after the
+	// sandbox hid it. Only the state that goes with a copy of the host folder
+	// has it (CheckHidden).
+	Stale bool `json:"stale,omitempty"`
 	// Made tells that the sandbox made the folder at the path: the host had
 	// no folder there. The folder then hides no host entry that the sandbox
 	// knew.
