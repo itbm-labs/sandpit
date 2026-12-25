@@ -159,7 +159,7 @@ func (a *applier) lostCheckpoints(ctx context.Context, list ...*api.Sandbox) (st
 		return "", nil
 	}
 	slices.Sort(made)
-	return " Also the checkpoints that you made (" + strings.Join(made, ", ") + ").", nil
+	return " The checkpoints that you made are lost too (" + strings.Join(made, ", ") + ").", nil
 }
 
 // UserCheckpoints returns the number of checkpoints of a sandbox that the user

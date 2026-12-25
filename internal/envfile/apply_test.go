@@ -668,7 +668,7 @@ func TestDown(t *testing.T) {
 	if _, err := Down(ctx, e.c, f, nil, DownOptions{Remove: true, Prompter: pr}); !errors.Is(err, ErrDeclined) {
 		t.Fatalf("remove declined: %v", err)
 	}
-	if len(pr.questions) != 1 || !strings.Contains(pr.questions[0], "web-dev") || !strings.HasSuffix(pr.questions[0], " are lost. Also the checkpoints that you made (web-dev: 1).") {
+	if len(pr.questions) != 1 || !strings.Contains(pr.questions[0], "web-dev") || !strings.HasSuffix(pr.questions[0], " are lost. The checkpoints that you made are lost too (web-dev: 1).") {
 		t.Fatalf("questions %q", pr.questions)
 	}
 	e.srv.Lock()

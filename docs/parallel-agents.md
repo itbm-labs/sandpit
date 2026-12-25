@@ -54,11 +54,11 @@ the four results, takes the best one, and opens a pull request.
    Repository: /home/me/src/my-app at 4f2a9c1b7e
    Check:      npm ci && npm test
 
-   #  AGENT   STATE      TIME   COMMITS  FILES  LINES    CHECK       SANDBOX      BRANCH
-   1  claude  succeeded  4m12s  1        2      +18 -3   passed      fix-login-1
-   2  codex   succeeded  3m5s   1        1      +2 -1    failed (1)  fix-login-2
-   3  claude  succeeded  6m40s  2        5      +97 -41  passed      fix-login-3
-   4  codex   running    2m50s                                       fix-login-4
+   #   AGENT    STATE       TIME    COMMITS   FILES   LINES     CHECK        SANDBOX       BRANCH
+   1   claude   succeeded   4m12s   1         2       +18 -3    passed       fix-login-1   -
+   2   codex    succeeded   3m5s    1         1       +2 -1     failed (1)   fix-login-2   -
+   3   claude   succeeded   6m40s   2         5       +97 -41   passed       fix-login-3   -
+   4   codex    running     2m50s   -         -       -         -            fix-login-4   -
    ```
 
 5. Read the output of an attempt, and the output of its check:
