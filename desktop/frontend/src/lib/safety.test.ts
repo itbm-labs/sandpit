@@ -67,7 +67,7 @@ describe("source safety", () => {
 
   it("has no inline script in index.html", () => {
     const html = readFileSync(join(root, "index.html"), "utf8");
-    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
     expect(scripts.length).toBe(1);
     for (const s of scripts) {
       expect(s[1]).toMatch(/\bsrc="/);
