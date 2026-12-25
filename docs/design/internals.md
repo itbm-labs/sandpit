@@ -4775,7 +4775,9 @@ middleware adds 401 `unauthenticated` and 403 `forbidden` with the reason
 - While a sandbox runs, the daemon is a client of the agent session, as
   `sandpit attach` is, but it sends no input. So the logs work with each guest
   agent. After a restart of the daemon, `state.json` tells which part of the
-  output that the guest agent kept is in the log already.
+  output that the guest agent kept is in the log already. The daemon waits until
+  this part is there, also when the guest stops for a long time in the middle of
+  it. Thus a slow guest does not give the same lines two times.
 - `internal/termlog` is a small terminal. A line goes to the log when it cannot
   change any more: when it scrolls off the screen, or at once for a program that
   only writes lines. When a program clears the screen and writes all its output
