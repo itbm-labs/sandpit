@@ -114,7 +114,7 @@ func TestRunDetachRestartsAgent(t *testing.T) {
 		}
 		return nil
 	})
-	if r := d.Run(t, "run", "-d", "shell", ws); r.Code != 0 || !strings.Contains(r.Stdout, "Sandbox "+n+" runs (running).") {
+	if r := d.Run(t, "run", "-d", "shell", ws); r.Code != 0 || !strings.Contains(r.Stdout, "Sandbox "+n+" runs in the background.") {
 		t.Fatalf("run -d: %s", r)
 	}
 	Poll(t, time.Minute, "the agent session runs again", func() error {

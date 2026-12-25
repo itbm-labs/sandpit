@@ -97,7 +97,7 @@ func TestRun(t *testing.T) {
 	name := UniqueName("run")
 	r := d.Run(t, "run", "-d", "shell", ws, "--template", Template(), "--name", name)
 	d.CleanupSandbox(t, name)
-	if r.Code != 0 || !strings.Contains(r.Stdout, "Sandbox "+name+" runs (running).") {
+	if r.Code != 0 || !strings.Contains(r.Stdout, "Sandbox "+name+" runs in the background.") {
 		t.Fatalf("run -d: %s", r)
 	}
 	// With no AGENT, run uses the one sandbox of the folder.
