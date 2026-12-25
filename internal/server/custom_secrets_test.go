@@ -297,6 +297,14 @@ func TestCustomSecretPolicyCheck(t *testing.T) {
 	if !checkAll("api.stripe.com") {
 		t.Error("no intercept for the host of a global custom secret in a check with no sandbox")
 	}
+	// A host with a port gets the value on this port only.
+	h.expect(http.StatusOK, "PUT", "/v1/secrets/global/registry", map[string]any{"value": "VERYSECRETVALUE", "custom": map[string]any{"host": "npm.example.com:8443"}}, nil)
+	if !checkAll("npm.example.com:8443") {
+		t.Error("no intercept for the port of a custom secret")
+	}
+	if checkAll("npm.example.com") {
+		t.Error("intercept for another port than the one of the custom secret")
+	}
 	// A custom secret of a sandbox scope does not count with no sandbox.
 	h.expect(http.StatusOK, "PUT", "/v1/secrets/claude-app/jira", map[string]any{"value": "VERYSECRETVALUE", "custom": map[string]any{"host": "jira.example.com"}}, nil)
 	if checkAll("jira.example.com") {
