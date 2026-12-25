@@ -105,9 +105,9 @@ type officialEnv struct {
 	down atomic.Int64
 }
 
-func newOfficialEnv(t *testing.T) *officialEnv {
+func newOfficialEnv(t *testing.T, opts ...envOpt) *officialEnv {
 	t.Helper()
-	oe := &officialEnv{testEnv: newTestEnv(t), layers: &fakeLayers{}, vendors: versionstest.New(t)}
+	oe := &officialEnv{testEnv: newTestEnv(t, opts...), layers: &fakeLayers{}, vendors: versionstest.New(t)}
 	oe.mi.layers = oe.layers
 	oe.openVersions()
 	oe.mi.setAgentVersion = func(agent, version string) error {

@@ -11,10 +11,14 @@
 //     it. EnsureDisk makes it with a DiskBuilder, only when a caller asks
 //     for it.
 //
+// Templates with the same lower layers share them in both artefacts, so
+// that an agent template on a base image needs only the time and the space
+// of its own layer (layers.go and diskparts.go).
+//
 // All sandboxes of a template share its artefacts read-only. GC removes the
 // templates that no sandbox uses, and PruneDangling removes the templates
 // that lost their last reference and that no sandbox uses. Both remove all
-// artefacts of a template.
+// artefacts of a template, but not the parts that another template has.
 //
 // Commit makes a new template from a template in the store and one more
 // layer, for a template save. Package savelayer checks that layer first.
@@ -122,9 +126,15 @@ type Template struct {
 	// file with mode 0444. It is empty when the store has no base disk for
 	// the template (see EnsureDisk).
 	BaseDisk string `json:"base_disk,omitempty"`
-	// BaseDiskBytes is the disk space of the base disk: the allocated
-	// blocks of the sparse file, not its length. It is zero when the
-	// template has no base disk.
+	// LayersDisk is a second disk with the format of BaseDisk, for a
+	// template that shares its base disk with other templates: BaseDisk has
+	// only the lower layers, and LayersDisk has what the other layers
+	// change. It is empty when BaseDisk has all the layers (see
+	// EnsureOneDisk).
+	LayersDisk string `json:"layers_disk,omitempty"`
+	// BaseDiskBytes is the disk space of the disks of the template: the
+	// allocated blocks of the sparse files, not their length. It is zero
+	// when the template has no base disk.
 	BaseDiskBytes int64 `json:"base_disk_bytes,omitempty"`
 	// Kit is set for a kit (PullKit) and for an image that
 	// CommitAssembled made from kits. It is nil for a template.
@@ -163,6 +173,15 @@ func (t *Template) hasRootfs(one bool) bool {
 		}
 	}
 	return true
+}
+
+// hasDisk reports whether the base disk exists, and the layers disk when the
+// template has one. With one, the base disk must have all the layers.
+func (t *Template) hasDisk(one bool) bool {
+	if t.LayersDisk != "" && (one || !isDiskFile(t.LayersDisk)) {
+		return false
+	}
+	return isDiskFile(t.BaseDisk)
 }
 
 // Unpacker unpacks layer blobs into a folder. backend.Driver satisfies it.
@@ -211,10 +230,10 @@ type Layer struct {
 // implement it with a builder VM, so that the host does not read the tar
 // streams of the layers.
 //
-// The store calls BuildDisk one time for each disk, with all layers in
-// order. dst is a sparse file in the folder of the base disks. Its length
-// is the size of the disk: 2 GiB plus 4 times the bytes of the layer
-// blobs, rounded up to a full MiB. BuildDisk writes an ext4 file system
+// The store calls BuildDisk one time for each disk, with the layers of the
+// disk in order. dst is a sparse file in the folder of the base disks. Its length
+// is the size of the disk: 2 GiB plus 4 times the bytes of all layer blobs
+// of the template, rounded up to a full MiB. BuildDisk writes an ext4 file system
 // with the files of the layers into dst. It must not change the length of
 // dst, and it must not replace the file.
 //
@@ -252,6 +271,12 @@ type PullOptions struct {
 	// concurrent pulls of one reference share one pull, the builder of
 	// the first pull makes the disk.
 	Disk DiskBuilder
+	// OneDisk makes one base disk with all the layers, as EnsureOneDisk
+	// does, for a backend that cannot start a sandbox from two disks.
+	OneDisk bool
+	// baseLayers is the number of the lowest layers that come from the
+	// base image of a derived template. Derive sets it.
+	baseLayers int
 	// Digest pins a registry reference with a tag: the pull gets the image
 	// with this digest, whatever image the tag names, and records it with
 	// the reference. It is the digest of an image, not of an index. Empty
@@ -266,10 +291,13 @@ type Store struct{ impl *store }
 //
 // The store folder has "index.json" (the templates), "layout" (an OCI image
 // layout with all blobs), "rootfs/<digest hex>" (the unpacked root file
-// systems) and "disks/<digest hex>.ext4" (the base disks). Open removes
-// unfinished files of an earlier process, and base disks that no template
-// has. It drops a template that has no root file system and no base disk,
-// but it keeps a kit, because a kit has only blobs.
+// systems in one folder), "layers/<id>" (the folders of root file systems
+// that templates share), "disks/<digest hex>.ext4" (the base disks with all
+// the layers of a template) and "disks/<id>.ext4" (the base disks that
+// templates share, and the layers disks). Open removes unfinished files of
+// an earlier process, and the folders and disks that no template has. It
+// drops a template that has no root file system and no base disk, but it
+// keeps a kit, because a kit has only blobs.
 func Open(dir string, u Unpacker) (*Store, error) { return open(dir, u) }
 
 // SetInUse sets the function that tells if a sandbox uses a digest. Pull
@@ -325,8 +353,19 @@ func (s *Store) PullWith(ctx context.Context, ref string, opts PullOptions, prog
 // a lease, as with Acquire: Remove gives ErrInUse, and GC and
 // PruneDangling keep it. EnsureDisk does not hold the template after it
 // returns.
+//
+// When b is a LayersDiskBuilder, the template can share its base disk with
+// other templates. Then it also has a layers disk (Template.LayersDisk).
 func (s *Store) EnsureDisk(ctx context.Context, key string, b DiskBuilder, progress func(string)) (*Template, error) {
-	return s.impl.ensureDisk(ctx, key, b, progress)
+	return s.impl.ensureDisk(ctx, key, b, false, progress)
+}
+
+// EnsureOneDisk does what EnsureDisk does, but the base disk has all the
+// layers of the template, and the template that it returns has no layers
+// disk. A backend that cannot start a sandbox from two disks needs it. The
+// store keeps the other disks of the template.
+func (s *Store) EnsureOneDisk(ctx context.Context, key string, b DiskBuilder, progress func(string)) (*Template, error) {
+	return s.impl.ensureDisk(ctx, key, b, true, progress)
 }
 
 // EnsureRootfs returns the template with its unpacked root file system.

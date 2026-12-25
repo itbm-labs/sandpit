@@ -1172,8 +1172,8 @@ func (s *store) commitAssembled(ctx context.Context, o AssembledOptions, progres
 	s.blobMu.RUnlock()
 	locked = false
 	s.dropDangling(dangling)
-	if err == nil && o.Artefacts.Disk != nil && !isDiskFile(t.BaseDisk) {
-		t, err = s.ensureDisk(ctx, d, o.Artefacts.Disk, emit)
+	if err == nil && o.Artefacts.Disk != nil && !t.hasDisk(o.Artefacts.OneDisk) {
+		t, err = s.ensureDisk(ctx, d, o.Artefacts.Disk, o.Artefacts.OneDisk, emit)
 	}
 	if err != nil {
 		return nil, err

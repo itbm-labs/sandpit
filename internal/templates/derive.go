@@ -411,7 +411,9 @@ func (s *store) deriveImage(ctx context.Context, ref string, src source, base *d
 	r := s.recs[digest]
 	s.mu.Unlock()
 	if r == nil {
-		if r, err = s.newRecord(ctx, h, &mf, cfg, o.Artefacts, emit); err != nil {
+		opts := o.Artefacts
+		opts.baseLayers = len(base.mf.Layers)
+		if r, err = s.newRecord(ctx, h, &mf, cfg, opts, emit); err != nil {
 			return "", nil, err
 		}
 		r.ManifestSize = int64(len(rawMf))

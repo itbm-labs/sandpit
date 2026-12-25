@@ -220,7 +220,7 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 		s.mu.Unlock()
 		emit(fmt.Sprintf("template %s is up to date", t.ID))
 		if err == nil && opts.Disk != nil {
-			t, err = s.ensureDisk(ctx, digest, opts.Disk, emit)
+			t, err = s.ensureDisk(ctx, digest, opts.Disk, opts.OneDisk, emit)
 		}
 		return t, dangling, err
 	}
@@ -296,8 +296,8 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	s.mu.Unlock()
 	// The record can name a disk file that is gone: ensureDisk then makes
 	// the disk again.
-	if err == nil && opts.Disk != nil && !isDiskFile(t.BaseDisk) {
-		t, err = s.ensureDisk(ctx, digest, opts.Disk, emit)
+	if err == nil && opts.Disk != nil && !t.hasDisk(opts.OneDisk) {
+		t, err = s.ensureDisk(ctx, digest, opts.Disk, opts.OneDisk, emit)
 	}
 	return t, dangling, err
 }
@@ -306,7 +306,8 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 // h, and returns a record of the image with no reference and no manifest
 // size. The artefacts come first, so that a record has an artefact when it
 // appears. The caller holds the digest lock and s.blobMu for reading, and
-// the blobs are in the store.
+// the blobs are in the store. It gives the record to putLocked, which ends
+// the hold of its disks.
 func (s *store) newRecord(ctx context.Context, h v1.Hash, mf *v1.Manifest, cfg *v1.ConfigFile, opts PullOptions, emit func(string)) (*record, error) {
 	r := &record{
 		Template:  Template{ID: h.Hex[:12], Digest: h.String(), Config: imageConfig(cfg)},
@@ -320,10 +321,12 @@ func (s *store) newRecord(ctx context.Context, h v1.Hash, mf *v1.Manifest, cfg *
 		}
 	}
 	if opts.NoRootfs {
-		var err error
-		if r.BaseDisk, r.BaseDiskBytes, err = s.buildDisk(ctx, h, mf.Layers, opts.Disk, emit); err != nil {
+		parts, err := s.makeDisks(ctx, h, mf.Layers, opts.baseLayers, opts.OneDisk, opts.Disk, emit)
+		if err != nil {
 			return nil, err
 		}
+		s.setDisks(r, parts)
+		r.heldDisks = parts
 	} else if err := s.makeRootfs(ctx, r, h, mf.Layers, opts.OneFolder, emit); err != nil {
 		return nil, err
 	}

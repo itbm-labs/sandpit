@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,18 +17,22 @@ import (
 
 // Base disks.
 //
-// The folder "disks" of the store holds one base disk for each image
-// digest: "<digest hex>.ext4", mode 0444. A DiskBuilder writes the disk
-// into a sparse temporary file "<digest hex>.ext4.tmp-<random>" in the same
-// folder. The store syncs the file and renames it into place, so that a
-// crash never leaves a partial disk under the final name.
+// The folder "disks" of the store holds the disks of the templates:
+// "<hex>.ext4", mode 0444. A template has one base disk with all its layers,
+// or a base disk that it shares with other templates and a layers disk above
+// it (diskparts.go). A DiskBuilder writes a disk into a sparse temporary file
+// "<hex>.ext4.tmp-<random>" in the same folder. The store syncs the file and
+// renames it into place, so that a crash never leaves a partial disk under
+// the final name. A removal first gives the file the name
+// "<hex>.ext4.trash-<random>".
 
 const (
 	// diskExt is the file name extension of a base disk.
 	diskExt = ".ext4"
-	// diskTmpInfix follows the digest hex in the name of an unfinished
-	// base disk.
-	diskTmpInfix = diskExt + tmpSuffix + "-"
+	// diskTmpInfix and diskTrashInfix follow the hex digits in the name of
+	// an unfinished disk and of a removed one.
+	diskTmpInfix   = diskExt + tmpSuffix + "-"
+	diskTrashInfix = diskExt + trashSuffix
 	// diskFreeBytes is the space of a base disk in addition to the space
 	// for the layers.
 	diskFreeBytes int64 = 2 << 30
@@ -54,26 +57,35 @@ func (o PullOptions) key() string {
 	if o.Digest != "" {
 		pin = "\x00" + o.Digest
 	}
+	disk := "disk"
+	if o.OneDisk {
+		disk = "onedisk"
+	}
 	switch {
 	case o.Disk == nil && o.OneFolder:
 		return pin + "\x00folder"
 	case o.Disk == nil:
 		return pin
 	case o.NoRootfs:
-		return pin + "\x00disk"
+		return pin + "\x00" + disk
 	case o.OneFolder:
-		return pin + "\x00folder+disk"
+		return pin + "\x00folder+" + disk
 	default:
-		return pin + "\x00rootfs+disk"
+		return pin + "\x00rootfs+" + disk
 	}
 }
 
-// ensureDisk returns the template of key with its base disk. It makes the
-// disk with b when the template has none. Concurrent calls for one digest
-// share one build (runDisk).
-func (s *store) ensureDisk(ctx context.Context, key string, b DiskBuilder, progress func(string)) (*Template, error) {
+// ensureDisk returns the template of key with its base disk, and with its
+// layers disk when it has one. With one, or when b is no LayersDiskBuilder,
+// the base disk has all the layers. ensureDisk makes the disks with b when
+// the template has none. Concurrent calls for one digest share one build
+// (runDisk).
+func (s *store) ensureDisk(ctx context.Context, key string, b DiskBuilder, one bool, progress func(string)) (*Template, error) {
 	if b == nil {
 		return nil, errors.New("templates: no disk builder")
+	}
+	if _, ok := b.(LayersDiskBuilder); !ok {
+		one = true
 	}
 	t, release, err := s.acquire(ctx, key)
 	if err != nil {
@@ -81,6 +93,10 @@ func (s *store) ensureDisk(ctx context.Context, key string, b DiskBuilder, progr
 	}
 	defer release()
 	d := t.Digest
+	ck := d
+	if one {
+		ck += "\x00one"
+	}
 
 	s.mu.Lock()
 	r := s.recs[d]
@@ -89,12 +105,12 @@ func (s *store) ensureDisk(ctx context.Context, key string, b DiskBuilder, progr
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, key)
 	}
-	if isDiskFile(r.BaseDisk) {
+	if r.hasDisk(one) {
 		t := r.clone()
 		s.mu.Unlock()
 		return t, nil
 	}
-	c := s.diskCalls[d]
+	c := s.diskCalls[ck]
 	id, joined := 0, false
 	if c != nil {
 		id, joined = c.join(progress)
@@ -103,11 +119,11 @@ func (s *store) ensureDisk(ctx context.Context, key string, b DiskBuilder, progr
 		bctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		c = &call{done: make(chan struct{}), cancel: cancel, waiters: map[int]func(string){}}
 		id, _ = c.join(progress)
-		s.diskCalls[d] = c
+		s.diskCalls[ck] = c
 		// The build holds its own lease until it ends, also when all
 		// callers leave before then.
 		s.leases[d]++
-		go s.runDisk(bctx, d, b, c)
+		go s.runDisk(bctx, ck, d, b, one, c)
 	}
 	s.mu.Unlock()
 
@@ -126,12 +142,13 @@ func (s *store) ensureDisk(ctx context.Context, key string, b DiskBuilder, progr
 	}
 }
 
-// runDisk runs one shared disk build, then ends the call and its lease.
-func (s *store) runDisk(ctx context.Context, d string, b DiskBuilder, c *call) {
-	t, err := s.diskFor(ctx, d, b, c.emit)
+// runDisk runs one shared disk build, then ends the call with the key ck and
+// its lease.
+func (s *store) runDisk(ctx context.Context, ck, d string, b DiskBuilder, one bool, c *call) {
+	t, err := s.diskFor(ctx, d, b, one, c.emit)
 	s.mu.Lock()
-	if s.diskCalls[d] == c {
-		delete(s.diskCalls, d)
+	if s.diskCalls[ck] == c {
+		delete(s.diskCalls, ck)
 	}
 	if s.leases[d]--; s.leases[d] <= 0 {
 		delete(s.leases, d)
@@ -142,10 +159,10 @@ func (s *store) runDisk(ctx context.Context, d string, b DiskBuilder, c *call) {
 	c.cancel()
 }
 
-// diskFor makes the base disk of the template with digest d from the blobs
-// of the store, unless the template has one, and records it. The caller
+// diskFor makes the disks of the template with digest d from the blobs of
+// the store, unless the template has them, and records them. The caller
 // holds a lease on the template, so that the record and its blobs stay.
-func (s *store) diskFor(ctx context.Context, d string, b DiskBuilder, emit func(string)) (*Template, error) {
+func (s *store) diskFor(ctx context.Context, d string, b DiskBuilder, one bool, emit func(string)) (*Template, error) {
 	// One build at a time for each digest: a build that all callers left
 	// can still run when a new call starts.
 	unlock, err := s.lockDigest(ctx, diskLockPrefix+d)
@@ -160,12 +177,15 @@ func (s *store) diskFor(ctx context.Context, d string, b DiskBuilder, emit func(
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, d)
 	}
-	if isDiskFile(r.BaseDisk) {
+	if r.hasDisk(one) {
 		t := r.clone()
 		s.mu.Unlock()
 		return t, nil
 	}
-	id := r.ID
+	id, base := r.ID, 0
+	if r.Derived != nil {
+		base = len(r.Layers) - 1 // Derive adds one layer
+	}
 	s.mu.Unlock()
 
 	h, err := v1.NewHash(d)
@@ -176,64 +196,62 @@ func (s *store) diskFor(ctx context.Context, d string, b DiskBuilder, emit func(
 	if err != nil {
 		return nil, fmt.Errorf("the base disk of template %s: %w", id, err)
 	}
-	disk, n, err := s.buildDisk(ctx, h, descs, b, emit)
+	parts, err := s.makeDisks(ctx, h, descs, base, one, b, emit)
 	if err != nil {
 		return nil, fmt.Errorf("template %s: %w", id, err)
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	r = s.recs[d]
+	var t *Template
 	if r == nil {
-		// The lease keeps the record, so this does not occur. GC removes
-		// the disk.
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, d)
+		// The lease keeps the record, so this does not occur.
+		err = fmt.Errorf("%w: %s", ErrNotFound, d)
+	} else {
+		if len(r.Layers) == 0 {
+			r.Layers = descDigests(descs)
+		}
+		s.setDisks(r, parts)
+		err = s.saveLocked()
+		t = r.clone()
 	}
-	r.BaseDisk, r.BaseDiskBytes = disk, n
-	if err := s.saveLocked(); err != nil {
+	trash := s.unholdLocked(parts)
+	s.mu.Unlock()
+	removeDisks(trash)
+	if err != nil {
 		return nil, err
 	}
-	return r.clone(), nil
+	return t, nil
 }
 
-// buildDisk makes the base disk of the image with digest h from the layer
-// blobs of the store. It writes a sparse temporary file in the folder of
-// the base disks, gives it to b, checks it, syncs it, sets mode 0444 and
-// renames it into place. On an error it removes the temporary file. It
-// returns the path and the disk space of the base disk.
+// buildDisk makes the disk p, unless the store got it since the plan. It
+// writes a sparse temporary file of size bytes in the folder of the disks,
+// gives it to build, checks it, syncs it, sets mode 0444 and renames it into
+// place. On an error it removes the temporary file. It sets p.Bytes to the
+// disk space of the disk. what names the disk in the texts for the user.
 //
-// The blobs must stay while buildDisk runs: the caller holds s.blobMu for
-// reading or a lease on the template. Only one buildDisk at a time may run
-// for a digest.
-func (s *store) buildDisk(ctx context.Context, h v1.Hash, descs []v1.Descriptor, b DiskBuilder, emit func(string)) (string, int64, error) {
-	layers, err := s.layerFiles(descs)
+// The caller holds the name of p (holdLocked), so that no removal and no GC
+// takes the disk or its temporary file.
+func (s *store) buildDisk(ctx context.Context, p *diskPart, size int64, emit func(string), what string, build func(dst string) error) error {
+	// One build at a time for each disk: templates with the same base image
+	// share the base disk.
+	unlock, err := s.lockDigest(ctx, diskLockPrefix+p.Name)
 	if err != nil {
-		return "", 0, fmt.Errorf("base disk: %w", err)
+		return err
 	}
-	size, err := diskSize(layers)
-	if err != nil {
-		return "", 0, err
+	defer unlock()
+	dst := filepath.Join(s.disksPath, p.Name)
+	if isDiskFile(dst) {
+		p.Bytes = fileBytes(dst)
+		return nil
 	}
+	fail := func(err error) error { return fmt.Errorf("%s: %w", strings.TrimPrefix(what, "the "), err) }
 	if err := os.MkdirAll(s.disksPath, 0o700); err != nil {
-		return "", 0, fmt.Errorf("base disk: %w", err)
+		return fail(err)
 	}
-
-	// GC keeps the temporary file of a running build. The count goes
-	// down only after the file is renamed or removed.
-	s.mu.Lock()
-	s.diskBuilds[h.Hex]++
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		if s.diskBuilds[h.Hex]--; s.diskBuilds[h.Hex] <= 0 {
-			delete(s.diskBuilds, h.Hex)
-		}
-		s.mu.Unlock()
-	}()
-
-	f, err := os.CreateTemp(s.disksPath, h.Hex+diskTmpInfix+"*")
+	f, err := os.CreateTemp(s.disksPath, p.Name+tmpSuffix+"-*")
 	if err != nil {
-		return "", 0, fmt.Errorf("base disk: %w", err)
+		return fail(err)
 	}
 	tmp := f.Name()
 	closed, renamed := false, false
@@ -248,34 +266,33 @@ func (s *store) buildDisk(ctx context.Context, h v1.Hash, descs []v1.Descriptor,
 	// Truncate sets the length and allocates no blocks: the file is
 	// sparse.
 	if err := f.Truncate(size); err != nil {
-		return "", 0, fmt.Errorf("base disk: %w", err)
+		return fail(err)
 	}
-	emit(fmt.Sprintf("building the base disk (%s, %s)", layerCount(len(layers)), formatBytes(size)))
-	if err := b.BuildDisk(ctx, layers, tmp); err != nil {
-		return "", 0, fmt.Errorf("build the base disk: %w", err)
+	emit(fmt.Sprintf("building %s (%s, %s)", what, layerCount(len(p.Layers)), formatBytes(size)))
+	if err := build(tmp); err != nil {
+		return fmt.Errorf("build %s: %w", what, err)
 	}
 	if err := checkBuiltDisk(f, tmp, size); err != nil {
-		return "", 0, err
+		return err
 	}
 	if err := f.Chmod(0o444); err != nil {
-		return "", 0, fmt.Errorf("base disk: %w", err)
+		return fail(err)
 	}
 	if err := f.Sync(); err != nil {
-		return "", 0, fmt.Errorf("base disk: %w", err)
+		return fail(err)
 	}
 	closed = true
 	if err := f.Close(); err != nil {
-		return "", 0, fmt.Errorf("base disk: %w", err)
+		return fail(err)
 	}
-	dst := s.diskPath(h.Hex)
 	if err := os.Rename(tmp, dst); err != nil {
-		return "", 0, fmt.Errorf("base disk: %w", err)
+		return fail(err)
 	}
 	renamed = true
 	syncDir(s.disksPath)
-	n := fileBytes(dst)
-	emit("built the base disk (it uses " + formatBytes(n) + ")")
-	return dst, n, nil
+	p.Bytes = fileBytes(dst)
+	emit("built " + what + " (it uses " + formatBytes(p.Bytes) + ")")
+	return nil
 }
 
 // checkBuiltDisk checks the file that a DiskBuilder wrote: the path must
@@ -469,70 +486,70 @@ func (s *store) layerFiles(descs []v1.Descriptor) ([]Layer, error) {
 	return out, nil
 }
 
-// diskPath returns the path of the base disk of a digest hex.
+// diskPath returns the path of the disk with all the layers of the image
+// with a digest hex.
 func (s *store) diskPath(digestHex string) string {
 	return filepath.Join(s.disksPath, digestHex+diskExt)
 }
 
-// artefactPaths returns the paths of the root file system and the base
-// disk of a digest. It returns empty paths for an invalid digest.
-func (s *store) artefactPaths(digest string) (rootfs, disk string) {
-	h, err := v1.NewHash(digest)
-	if err != nil || !validHash(h) {
-		return "", ""
-	}
-	return filepath.Join(s.rootfsPath, h.Hex), s.diskPath(h.Hex)
-}
-
-// removeStaleDisks removes the files in the folder of the base disks that
-// no record and no running build has: unfinished disks of an earlier
-// process, and base disks of templates that the store does not have. It
+// removeStaleDisks removes the files in the folder of the disks that no
+// record and no running build has: unfinished and removed disks of an
+// earlier process, and disks of templates that the store does not have. It
 // keeps the files that the store did not make. It returns the freed bytes.
-// No pull may run.
 func (s *store) removeStaleDisks() int64 {
 	entries, err := os.ReadDir(s.disksPath)
 	if err != nil {
 		return 0
 	}
 	s.mu.Lock()
-	have := make(map[string]bool, len(s.recs))
-	for d := range s.recs {
-		if h, err := v1.NewHash(d); err == nil {
-			have[h.Hex] = true
-		}
-	}
-	building := maps.Clone(s.diskBuilds)
-	s.mu.Unlock()
-
-	var freed int64
+	used := s.usedDisksLocked()
+	var files []string
 	for _, e := range entries {
 		n := e.Name()
-		dh, final, ok := parseDiskName(n)
-		if !ok || (final && have[dh]) || (!final && building[dh] > 0) {
-			continue
-		}
-		if size, err := removeDisk(filepath.Join(s.disksPath, n)); err == nil {
-			freed += size
+		name, kind := parseDiskName(n)
+		switch kind {
+		case diskFinal:
+			if t, _ := s.dropDiskLocked(name, used); t != "" {
+				files = append(files, t)
+			}
+		case diskTmp:
+			if s.diskHolds[name] == 0 {
+				files = append(files, filepath.Join(s.disksPath, n))
+			}
+		case diskTrash:
+			files = append(files, filepath.Join(s.disksPath, n))
 		}
 	}
-	return freed
+	s.mu.Unlock()
+	return removeDisks(files)
 }
 
-// parseDiskName parses the name of a file in the folder of the base
-// disks: "<hex>.ext4" (final) or "<hex>.ext4.tmp-<random>". ok is false
-// for a name that the store does not make.
-func parseDiskName(name string) (digestHex string, final, ok bool) {
-	dh, rest, found := strings.Cut(name, ".")
-	if !found || !(isHex(dh, 64) || isHex(dh, 128)) {
-		return "", false, false
+// diskKind is the kind of a file in the folder of the disks.
+type diskKind int
+
+const (
+	diskNone  diskKind = iota // the store does not make such a name
+	diskFinal                 // a complete disk: "<hex>.ext4"
+	diskTmp                   // an unfinished disk: "<hex>.ext4.tmp-<random>"
+	diskTrash                 // a removed disk: "<hex>.ext4.trash-<random>"
+)
+
+// parseDiskName parses the name of a file in the folder of the disks. It
+// returns the name of the complete disk and the kind of the file.
+func parseDiskName(name string) (disk string, kind diskKind) {
+	hx, rest, found := strings.Cut(name, ".")
+	if !found || !(isHex(hx, 64) || isHex(hx, 128)) {
+		return "", diskNone
 	}
 	switch rest = "." + rest; {
 	case rest == diskExt:
-		return dh, true, true
+		return name, diskFinal
 	case strings.HasPrefix(rest, diskTmpInfix) && len(rest) > len(diskTmpInfix):
-		return dh, false, true
+		return hx + diskExt, diskTmp
+	case strings.HasPrefix(rest, diskTrashInfix) && len(rest) > len(diskTrashInfix):
+		return hx + diskExt, diskTrash
 	}
-	return "", false, false
+	return "", diskNone
 }
 
 // isDiskFile tells if p names a regular file. It does not follow a

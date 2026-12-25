@@ -306,8 +306,8 @@ func (s *store) commitBlobs(ctx context.Context, o CommitOptions, ref, createdBy
 	unlock()
 	s.blobMu.RUnlock()
 	locked = false
-	if err == nil && o.Artefacts.Disk != nil && !isDiskFile(t.BaseDisk) {
-		t, err = s.ensureDisk(ctx, digest, o.Artefacts.Disk, emit)
+	if err == nil && o.Artefacts.Disk != nil && !t.hasDisk(o.Artefacts.OneDisk) {
+		t, err = s.ensureDisk(ctx, digest, o.Artefacts.Disk, o.Artefacts.OneDisk, emit)
 	}
 	return t, dangling, err
 }
@@ -324,8 +324,8 @@ func (s *store) commitArtefacts(ctx context.Context, digest string, opts PullOpt
 			return nil, err
 		}
 	}
-	if opts.Disk != nil && !isDiskFile(t.BaseDisk) {
-		if t, err = s.ensureDisk(ctx, digest, opts.Disk, emit); err != nil {
+	if opts.Disk != nil && !t.hasDisk(opts.OneDisk) {
+		if t, err = s.ensureDisk(ctx, digest, opts.Disk, opts.OneDisk, emit); err != nil {
 			return nil, err
 		}
 	}
