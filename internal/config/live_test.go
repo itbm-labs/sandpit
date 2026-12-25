@@ -35,6 +35,30 @@ func TestValidateUpstreamProxy(t *testing.T) {
 	}
 }
 
+// A reload changes upstream_proxy_resolves, which is off by default.
+func TestUpstreamProxyResolves(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.yaml")
+	if err := os.WriteFile(p, []byte("network:\n  upstream_proxy: http://proxy.example.com:3128\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Get().Network.UpstreamProxyResolves {
+		t.Fatal("the setting is on by default")
+	}
+	if err := os.WriteFile(p, []byte("network:\n  upstream_proxy: http://proxy.example.com:3128\n  upstream_proxy_resolves: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if !l.Get().Network.UpstreamProxyResolves {
+		t.Fatal("the reload did not set upstream_proxy_resolves")
+	}
+}
+
 // A reload with a bad upstream_proxy keeps the old settings, as a start
 // refuses them.
 func TestReloadKeepsOldSettingsForBadProxy(t *testing.T) {

@@ -20,6 +20,7 @@ import {
   removeBlock,
   ruleFromForm,
   ruleHosts,
+  ruleKind,
   ruleRequests,
   sourceLabel,
   splitList,
@@ -60,6 +61,15 @@ describe("presets and sources", () => {
     expect(ruleRequests(r)).toBe("GET · /x");
     expect(ruleRequests({ ...r, methods: null, paths: null })).toBe("All methods · all paths");
     expect(ruleRequests({ ...r, kind: "network" as api.RuleKind })).toBe("");
+  });
+
+  it("names the groups of a group rule before its hosts", () => {
+    const r = { kind: "group", hosts: ["a.com", "b.com"], groups: ["playwright", "cypress"] } as unknown as api.PolicyRule;
+    expect(ruleKind(r)).toBe("Group");
+    expect(ruleHosts(r)).toBe("playwright, cypress: a.com, b.com");
+    expect(ruleHosts({ ...r, hosts: [] })).toBe("playwright, cypress");
+    expect(ruleKind({ kind: "http" as api.RuleKind })).toBe("HTTP");
+    expect(ruleKind({ kind: "network" as api.RuleKind })).toBe("Network");
   });
 
   it("keeps the global rules", () => {

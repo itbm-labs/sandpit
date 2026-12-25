@@ -307,6 +307,10 @@ the call:
   `builtin:credential-misuse`.
 - The daemon sends an alert.
 
+After the first 20 such calls of a sandbox in a minute, one summary record
+and one alert count the others. See
+[Misuse blocks](credentials.md#misuse-blocks).
+
 The server never gets the placeholder or the value.
 
 ### OAuth logins
@@ -527,8 +531,8 @@ the rules of the records:
 | `builtin:credential-rate-limit` | A credential of the call is over its rate limit. The gateway did not send the call. The agent gets the MCP error `-32003`. |
 
 A record never has the arguments, the result or a header value of a call.
-The records of refused calls are limited to 50 a second for each sandbox,
-after a burst of 500.
+The records of refused calls have limits for each sandbox. See
+[Many records](network-policy.md#many-records).
 
 The OCSF export has the MCP calls too. See
 [OCSF export](network-policy.md#ocsf-export). The event sinks get an

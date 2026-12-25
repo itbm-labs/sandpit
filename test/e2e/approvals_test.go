@@ -211,7 +211,7 @@ func TestApprovals(t *testing.T) {
 	if took := time.Since(start); took < 2*time.Second {
 		t.Errorf("the request with no answer ended after %v, before the timeout of 2s", took)
 	}
-	d.waitRecord(t, sb.Name, recordMatch{Host: "example.net", Decision: "deny", RuleID: "approval:denied"})
+	d.waitRecord(t, sb.Name, recordMatch{Host: "example.net", Decision: "deny", RuleID: "approval:timeout"})
 
 	// With approvals off, the default of the preset applies again, with
 	// no question.

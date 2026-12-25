@@ -360,7 +360,7 @@ func (s *setupRun) askKey(ctx context.Context, svc string) error {
 	case problem != "":
 		return &cmdError{msg: problem}
 	}
-	if err := a.putSecret(ctx, s.c, secretScope(""), svc, string(key)); err != nil {
+	if err := a.putSecret(ctx, s.c, secretScope(""), svc, string(key), false); err != nil {
 		return err
 	}
 	s.set[svc] = true

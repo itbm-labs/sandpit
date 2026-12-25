@@ -8,7 +8,7 @@ from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.secret import Secret
 from ...models.secret_value import SecretValue
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
@@ -16,8 +16,15 @@ def _get_kwargs(
     name: str,
     *,
     body: SecretValue,
+    dry_run: bool | Unset = False,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+
+    params: dict[str, Any] = {}
+
+    params["dry_run"] = dry_run
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "put",
@@ -25,6 +32,7 @@ def _get_kwargs(
             scope=quote(str(scope), safe=""),
             name=quote(str(name), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -61,15 +69,17 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: SecretValue,
+    dry_run: bool | Unset = False,
 ) -> Response[Error | Secret]:
     """Set a secret. The daemon puts the value in the keychain.
 
      For a built-in service, send only `value`.
 
     For a custom secret, send `custom` with the value. `custom` sets the
-    one host that gets the value, and the guest variables that hold the
-    placeholder. A PUT with `custom` makes the definition or replaces it.
-    The value of a custom secret must have at least 8 bytes.
+    hosts that get the value, the places of a request where the value
+    goes, and the guest variables that hold the placeholder. A PUT with
+    `custom` makes the definition or replaces it. The value of a custom
+    secret must have at least 8 bytes.
 
     A PUT to a custom name without `custom` changes only the value of the
     definition that exists. If there is no definition, the daemon stores
@@ -81,9 +91,14 @@ def sync_detailed(
     Else the answer is `invalid_argument` with the hint
     `sandpit secret set-custom`.
 
+    The daemon checks the format of a value for a built-in service. When
+    the value does not look like a value of the service, the answer has
+    `warnings`. The daemon stores the value also with a warning.
+
     Args:
         scope (str):
         name (str):
+        dry_run (bool | Unset):  Default: False.
         body (SecretValue):
 
     Raises:
@@ -98,6 +113,7 @@ def sync_detailed(
         scope=scope,
         name=name,
         body=body,
+        dry_run=dry_run,
     )
 
     response = client.get_httpx_client().request(
@@ -113,15 +129,17 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: SecretValue,
+    dry_run: bool | Unset = False,
 ) -> Error | Secret | None:
     """Set a secret. The daemon puts the value in the keychain.
 
      For a built-in service, send only `value`.
 
     For a custom secret, send `custom` with the value. `custom` sets the
-    one host that gets the value, and the guest variables that hold the
-    placeholder. A PUT with `custom` makes the definition or replaces it.
-    The value of a custom secret must have at least 8 bytes.
+    hosts that get the value, the places of a request where the value
+    goes, and the guest variables that hold the placeholder. A PUT with
+    `custom` makes the definition or replaces it. The value of a custom
+    secret must have at least 8 bytes.
 
     A PUT to a custom name without `custom` changes only the value of the
     definition that exists. If there is no definition, the daemon stores
@@ -133,9 +151,14 @@ def sync(
     Else the answer is `invalid_argument` with the hint
     `sandpit secret set-custom`.
 
+    The daemon checks the format of a value for a built-in service. When
+    the value does not look like a value of the service, the answer has
+    `warnings`. The daemon stores the value also with a warning.
+
     Args:
         scope (str):
         name (str):
+        dry_run (bool | Unset):  Default: False.
         body (SecretValue):
 
     Raises:
@@ -151,6 +174,7 @@ def sync(
         name=name,
         client=client,
         body=body,
+        dry_run=dry_run,
     ).parsed
 
 
@@ -160,15 +184,17 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: SecretValue,
+    dry_run: bool | Unset = False,
 ) -> Response[Error | Secret]:
     """Set a secret. The daemon puts the value in the keychain.
 
      For a built-in service, send only `value`.
 
     For a custom secret, send `custom` with the value. `custom` sets the
-    one host that gets the value, and the guest variables that hold the
-    placeholder. A PUT with `custom` makes the definition or replaces it.
-    The value of a custom secret must have at least 8 bytes.
+    hosts that get the value, the places of a request where the value
+    goes, and the guest variables that hold the placeholder. A PUT with
+    `custom` makes the definition or replaces it. The value of a custom
+    secret must have at least 8 bytes.
 
     A PUT to a custom name without `custom` changes only the value of the
     definition that exists. If there is no definition, the daemon stores
@@ -180,9 +206,14 @@ async def asyncio_detailed(
     Else the answer is `invalid_argument` with the hint
     `sandpit secret set-custom`.
 
+    The daemon checks the format of a value for a built-in service. When
+    the value does not look like a value of the service, the answer has
+    `warnings`. The daemon stores the value also with a warning.
+
     Args:
         scope (str):
         name (str):
+        dry_run (bool | Unset):  Default: False.
         body (SecretValue):
 
     Raises:
@@ -197,6 +228,7 @@ async def asyncio_detailed(
         scope=scope,
         name=name,
         body=body,
+        dry_run=dry_run,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -210,15 +242,17 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: SecretValue,
+    dry_run: bool | Unset = False,
 ) -> Error | Secret | None:
     """Set a secret. The daemon puts the value in the keychain.
 
      For a built-in service, send only `value`.
 
     For a custom secret, send `custom` with the value. `custom` sets the
-    one host that gets the value, and the guest variables that hold the
-    placeholder. A PUT with `custom` makes the definition or replaces it.
-    The value of a custom secret must have at least 8 bytes.
+    hosts that get the value, the places of a request where the value
+    goes, and the guest variables that hold the placeholder. A PUT with
+    `custom` makes the definition or replaces it. The value of a custom
+    secret must have at least 8 bytes.
 
     A PUT to a custom name without `custom` changes only the value of the
     definition that exists. If there is no definition, the daemon stores
@@ -230,9 +264,14 @@ async def asyncio(
     Else the answer is `invalid_argument` with the hint
     `sandpit secret set-custom`.
 
+    The daemon checks the format of a value for a built-in service. When
+    the value does not look like a value of the service, the answer has
+    `warnings`. The daemon stores the value also with a warning.
+
     Args:
         scope (str):
         name (str):
+        dry_run (bool | Unset):  Default: False.
         body (SecretValue):
 
     Raises:
@@ -249,5 +288,6 @@ async def asyncio(
             name=name,
             client=client,
             body=body,
+            dry_run=dry_run,
         )
     ).parsed

@@ -455,7 +455,7 @@ func (t *credTransport) oauthToken(ctx context.Context) ([]byte, error) {
 }
 
 // secretValue reads the value of a secret: from the scope of the sandbox
-// first, then from the global scope.
+// first, then from the global scope or the account of the sandbox.
 func (t *credTransport) secretValue(name string) ([]byte, error) {
 	store := t.opts.Secrets
 	missing := &gatewayError{state: StateFailed,
@@ -463,11 +463,7 @@ func (t *credTransport) secretValue(name string) ([]byte, error) {
 	if store == nil {
 		return nil, missing
 	}
-	scopes := []string{secrets.ScopeGlobal}
-	if secrets.ValidName(t.sb.Name) && t.sb.Name != secrets.ScopeGlobal && t.sb.Name != secrets.ScopeSystem {
-		scopes = []string{t.sb.Name, secrets.ScopeGlobal}
-	}
-	for _, scope := range scopes {
+	for _, scope := range secrets.LookupScopes(store, t.sb.Name, name) {
 		v, err := store.Get(scope, name)
 		if errors.Is(err, secrets.ErrNotFound) {
 			continue

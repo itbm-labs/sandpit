@@ -134,6 +134,8 @@ export function recordFromEvent(ev: DaemonEvent): api.NetworkRecord | null {
     method: optStr(d.method),
     path: optStr(d.path),
     status: optInt(d.status, 0, 999),
+    count: optInt(d.count, 1, Number.MAX_SAFE_INTEGER),
+    since: optStr(d.since),
     mcp_server: optStr(d.mcp_server),
     mcp_tool: optStr(d.mcp_tool),
     mcp_method: optStr(d.mcp_method),
@@ -183,10 +185,14 @@ export function prependRecord(records: readonly api.NetworkRecord[], r: api.Netw
   return [r, ...records].slice(0, max);
 }
 
+/** ManyHosts is the host of a summary record that stands for records of more than one host. */
+export const ManyHosts = "*";
+
 /**
  * ruleTarget returns the host of the rule that a row button makes: the
  * exact host and port, or the address and port when the record has no
- * host name. It returns "" when the record has neither.
+ * host name. It returns "" when the record has neither, or when the record
+ * is a summary for more than one host.
  */
 export function ruleTarget(r: Pick<api.NetworkRecord, "host" | "ip" | "port">): string {
   const port = r.port;
@@ -194,7 +200,7 @@ export function ruleTarget(r: Pick<api.NetworkRecord, "host" | "ip" | "port">): 
     return "";
   }
   const host = r.host ? r.host : (r.ip ?? "");
-  if (host === "") {
+  if (host === "" || host === ManyHosts) {
     return "";
   }
   return host.includes(":") && !host.startsWith("[") ? `[${host}]:${port}` : `${host}:${port}`;

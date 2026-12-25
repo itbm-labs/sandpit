@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,14 +15,15 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // This file finds the API keys that the user has on this computer already,
 // and copies them into the secret store: sandpit secret import and sandpit
-// setup. It reads the variables of the built-in services, and the files and
-// tools where the agents keep a key. It never shows a value, not a part of
+// setup. It reads the variables of the built-in services, the .env files that
+// the user names, and the files and tools where the agents keep a key. It never shows a value, not a part of
 // it either.
 //
 // The CLI uses its own table of the services for the names of the
@@ -55,6 +57,56 @@ type foundSecret struct {
 	Hint string `json:"hint,omitempty"`
 	// value is the secret. It has no JSON field, so no output can have it.
 	value []byte
+	// helper tells that a credential helper gives the value of the secret in
+	// the store. Import never replaces such a secret.
+	helper bool
+}
+
+// varSource is a place with variables: the shell, or a .env file.
+type varSource struct {
+	// in is the end of foundSecret.Source: "" for the shell, or " in FILE".
+	in  string
+	get func(name string) envFileVar
+}
+
+// shellVars returns the variables of this shell.
+func (a *app) shellVars() varSource {
+	return varSource{get: func(name string) envFileVar { return envFileVar{name: name, value: a.d.Getenv(name)} }}
+}
+
+// envFileVars reads the .env files for import, in the order of the options.
+// It names the variables that no built-in service uses.
+func (a *app) envFileVars(files []string) ([]varSource, error) {
+	known := map[string]bool{awsTokenVar: true}
+	for _, s := range credentials.Services() {
+		for _, v := range s.EnvVars {
+			known[v] = true
+		}
+	}
+	var out []varSource
+	for _, p := range files {
+		file, vars, err := a.readEnvFile(p)
+		if err != nil {
+			return nil, err
+		}
+		m := map[string]envFileVar{}
+		var other []string
+		for _, v := range vars {
+			m[v.name] = v
+			if !known[v.name] {
+				other = append(other, v.name)
+			}
+		}
+		if n := len(other); n > 0 {
+			more := ""
+			if n > 5 {
+				other, more = other[:5], fmt.Sprintf(" and %d more", n-5)
+			}
+			a.infof("No built-in service uses these variables of %s: %s%s. For a key of another service, use: sandpit secret set-custom NAME --host HOST", oneLine(file), clean(strings.Join(other, ", ")), more)
+		}
+		out = append(out, varSource{in: " in " + oneLine(file), get: func(name string) envFileVar { return m[name] }})
+	}
+	return out, nil
 }
 
 // importLimit is the largest file of an agent that the CLI reads.
@@ -118,27 +170,38 @@ func newFound(s credentials.Service, source string, v string) (f foundSecret, ok
 	return f, true
 }
 
-// envSecret finds the key of s in the variables of this shell. The first
-// variable of the service that has a key wins.
-func (a *app) envSecret(s credentials.Service) (foundSecret, bool) {
+// newFoundVar is newFound for the variable v. A value of a .env file that
+// needs a shell is not valid.
+func newFoundVar(s credentials.Service, source string, v envFileVar) (foundSecret, bool) {
+	f, ok := newFound(s, source, v.value)
+	if ok && v.note != "" {
+		wipe(f.value)
+		f.Status, f.Hint, f.value = importNotValid, v.note, nil
+	}
+	return f, ok
+}
+
+// varSecret finds the key of s in the variables of src. The first variable
+// of the service that has a key wins.
+func varSecret(s credentials.Service, src varSource) (foundSecret, bool) {
 	if s.Name == awsService {
-		return a.envAWSKey(s)
+		return varAWSKey(s, src)
 	}
 	for _, v := range s.EnvVars {
-		if f, ok := newFound(s, "the variable "+v, a.d.Getenv(v)); ok {
+		if f, ok := newFoundVar(s, "the variable "+v+src.in, src.get(v)); ok {
 			return f, true
 		}
 	}
 	return foundSecret{}, false
 }
 
-// envAWSKey makes the aws secret from its two or three variables.
-func (a *app) envAWSKey(s credentials.Service) (foundSecret, bool) {
-	id, okID := newFound(s, "", a.d.Getenv(awsKeyIDVar))
-	key, okKey := newFound(s, "", a.d.Getenv(awsSecretVar))
-	token, okToken := newFound(s, "", a.d.Getenv(awsTokenVar))
+// varAWSKey makes the aws secret from its two or three variables.
+func varAWSKey(s credentials.Service, src varSource) (foundSecret, bool) {
+	id, okID := newFoundVar(s, "", src.get(awsKeyIDVar))
+	key, okKey := newFoundVar(s, "", src.get(awsSecretVar))
+	token, okToken := newFoundVar(s, "", src.get(awsTokenVar))
 	defer func() { wipe(id.value); wipe(key.value); wipe(token.value) }()
-	f := foundSecret{Service: s.Name, Source: "the variables " + awsKeyIDVar + " and " + awsSecretVar, Status: importNew}
+	f := foundSecret{Service: s.Name, Source: "the variables " + awsKeyIDVar + " and " + awsSecretVar + src.in, Status: importNew}
 	switch {
 	case !okID && !okKey:
 		return f, false
@@ -285,9 +348,10 @@ func (a *app) agentSecrets(s credentials.Service, home string, named bool) []fou
 
 // findSecrets finds the credentials of this computer for the services
 // names, or for all services when names is empty. Each service has at most
-// one key, and the key of a variable wins, and at most one account login. A
-// key of a service that has a secret in the scope has the state set.
-func (a *app) findSecrets(ctx context.Context, c *client.Client, scope string, names []string) ([]foundSecret, error) {
+// one key, and at most one account login. The key of a .env file of files
+// wins, then the key of a variable of the shell. A key of a service that has
+// a secret in the scope has the state set.
+func (a *app) findSecrets(ctx context.Context, c *client.Client, scope string, names []string, files ...varSource) ([]foundSecret, error) {
 	services, err := c.ListServices(ctx)
 	if err != nil {
 		return nil, err
@@ -302,12 +366,19 @@ func (a *app) findSecrets(ctx context.Context, c *client.Client, scope string, n
 	if err != nil {
 		return nil, err
 	}
-	set := map[string]bool{}
-	for _, s := range list {
-		if s.Scope == scope {
-			set[s.Name] = true
+	if secrets.ScopeSandbox(scope) != "" {
+		// The list has the name of the sandbox, and the user can give its ID.
+		if sb, err := c.GetSandbox(ctx, scope); err == nil {
+			scope = sb.Name
 		}
 	}
+	set, helper := map[string]bool{}, map[string]string{}
+	for _, s := range list {
+		if s.Scope == scope {
+			set[s.Name], helper[s.Name] = true, str(s.Helper)
+		}
+	}
+	sources := append(slices.Clone(files), a.shellVars())
 	home := a.homeDir()
 	out := []foundSecret{}
 	for _, s := range credentials.Services() {
@@ -316,8 +387,10 @@ func (a *app) findSecrets(ctx context.Context, c *client.Client, scope string, n
 			continue
 		}
 		var all []foundSecret
-		if f, ok := a.envSecret(s); ok {
-			all = append(all, f)
+		for _, src := range sources {
+			if f, ok := varSecret(s, src); ok {
+				all = append(all, f)
+			}
 		}
 		all = append(all, a.agentSecrets(s, home, slices.Contains(names, s.Name))...)
 		key, login := false, false
@@ -335,6 +408,9 @@ func (a *app) findSecrets(ctx context.Context, c *client.Client, scope string, n
 				key = f.Status == importNew
 				if key && set[s.Name] {
 					f.Status = importSet
+					if h := helper[s.Name]; h != "" {
+						f.helper, f.Hint = true, "the credential helper "+h+" gives the value"
+					}
 				}
 			}
 			out = append(out, f)
@@ -368,7 +444,7 @@ func (a *app) importSecret(ctx context.Context, c *client.Client, scope string, 
 	if a.jsonOut() {
 		_, err = c.PutSecret(ctx, scope, f.Service, string(f.value))
 	} else {
-		err = a.putSecret(ctx, c, scope, f.Service, string(f.value))
+		err = a.putSecret(ctx, c, scope, f.Service, string(f.value), false)
 	}
 	wipe(f.value)
 	f.value = nil
@@ -386,24 +462,33 @@ func (a *app) importSecret(ctx context.Context, c *client.Client, scope string, 
 func (a *app) secretImportCmd() *cobra.Command {
 	var (
 		all, dryRun, force bool
-		sandbox            string
+		files              []string
+		sf                 secretScopeFlags
 	)
 	cmd := &cobra.Command{
-		Use:   "import [SERVICE...] [--all] [--dry-run] [--force] [--sandbox NAME]",
+		Use:   "import [SERVICE...] [--env-file FILE]... [--all] [--dry-run] [--force] [--sandbox NAME | --account NAME]",
 		Short: "Find the API keys on this computer and copy them into the secret store",
 		Long: `Import looks for the keys of the built-in services on this computer, and
 copies the keys that you select into the secret store:
 
+  - the variables of the services in each .env file that you give with
+    --env-file,
   - the variables of the services in this shell, for example
     ANTHROPIC_API_KEY (see: sandpit services),
   - the API keys that Codex and OpenCode keep in their files,
   - the token of the GitHub CLI (gh). Import uses it for the service
     github, and for copilot when you give that name.
 
+The first key that import finds for a service counts. Import never looks for
+.env files by itself. Give only a file that you trust: an agent can change a
+.env file in its workspace, and a key of another person in it sends your
+requests to the account of that person.
+
 In a terminal, import asks for each key. With the name of a service, import
 copies the key of that service and does not ask. With --all, import copies
 each key that it finds, also the GitHub token, and does not ask. A secret
-that is set already stays, unless you agree to replace it or give --force.
+that is set already stays, unless you agree to replace it or give --force. Import
+never replaces a secret that gets its value from a credential helper.
 
 Import never shows a value or a part of it. --dry-run shows only the names
 and the places, and changes nothing.
@@ -417,7 +502,8 @@ The organisation policy can turn import off (secrets.import_env: off).`,
 		Example: `  sandpit secret import
   sandpit secret import --dry-run
   sandpit secret import anthropic openai
-  sandpit secret import --all`,
+  sandpit secret import --all
+  sandpit secret import --env-file ~/work/.env --account work --all`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all && len(args) > 0 {
 				return usagef(cmd, "give the names of services or --all, not both")
@@ -426,6 +512,10 @@ The organisation policy can turn import off (secrets.import_env: off).`,
 				if _, ok := credentials.LookupService(n); !ok {
 					return usagef(cmd, "no built-in service has the name %q; see: sandpit services", clean(n))
 				}
+			}
+			scope, err := sf.scope(cmd)
+			if err != nil {
+				return err
 			}
 			ask := !all && !dryRun && len(args) == 0
 			if ask && !a.canAsk() {
@@ -440,8 +530,11 @@ The organisation policy can turn import off (secrets.import_env: off).`,
 			if err := a.checkImportEnv(ctx, c); err != nil {
 				return err
 			}
-			scope := secretScope(sandbox)
-			list, err := a.findSecrets(ctx, c, scope, args)
+			sources, err := a.envFileVars(files)
+			if err != nil {
+				return err
+			}
+			list, err := a.findSecrets(ctx, c, scope, args, sources...)
 			if err != nil {
 				return err
 			}
@@ -453,7 +546,7 @@ The organisation policy can turn import off (secrets.import_env: off).`,
 			failed := 0
 			for i := range list {
 				f := &list[i]
-				if dryRun || f.Status != importNew && f.Status != importSet {
+				if dryRun || f.helper || f.Status != importNew && f.Status != importSet {
 					continue
 				}
 				replace := f.Status == importSet
@@ -499,8 +592,50 @@ The organisation policy can turn import off (secrets.import_env: off).`,
 	cmd.Flags().BoolVar(&all, "all", false, "import each key that import finds, and ask nothing")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show what import finds, and change nothing")
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "replace the secrets that are set already")
-	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
+	cmd.Flags().StringArrayVar(&files, "env-file", nil, "look in the .env file FILE first (repeatable)")
+	sf.add(cmd, a)
 	return cmd
+}
+
+// readEnvFile reads a .env file on this computer. It returns the absolute
+// path for the output. No message has a part of a line.
+func (a *app) readEnvFile(p string) (string, []envFileVar, error) {
+	if strings.TrimSpace(p) == "" {
+		return "", nil, &cmdError{msg: "--env-file needs the path of a file"}
+	}
+	file, err := a.absPath(p)
+	if err != nil {
+		return "", nil, err
+	}
+	fail := func(text string) (string, []envFileVar, error) {
+		return "", nil, &cmdError{msg: fmt.Sprintf("read the file %s: %s", oneLine(file), text)}
+	}
+	// Check the type before the open: the open of a FIFO waits for a writer.
+	fi, err := os.Stat(file)
+	switch {
+	case err != nil:
+		return fail(pathErrText(err))
+	case !fi.Mode().IsRegular():
+		return fail("it is not a file")
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return fail(pathErrText(err))
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxEnvFile+1))
+	defer wipe(b)
+	switch {
+	case err != nil:
+		return fail(pathErrText(err))
+	case len(b) > maxEnvFile:
+		return fail(fmt.Sprintf("it is larger than %d bytes", maxEnvFile))
+	}
+	vars, bad := parseEnvFile(b)
+	if len(bad) > 0 {
+		a.warnf("import does not understand %s of %s, and ignores it", linesText(bad), oneLine(file))
+	}
+	return file, vars, nil
 }
 
 // printImport prints the result of secret import. importSecret printed a
@@ -527,7 +662,9 @@ func (a *app) printImport(list []foundSecret, names []string, dryRun, asked bool
 	for _, f := range list {
 		switch f.Status {
 		case importSet:
-			if !asked {
+			if f.helper {
+				a.infof("%s is set already: %s.", f.Service, f.Hint)
+			} else if !asked {
 				a.infof("%s is set already. To replace it with %s: sandpit secret import %s --force", f.Service, f.Source, f.Service)
 			}
 		case importLogin:
@@ -555,6 +692,9 @@ func importState(f foundSecret) string {
 		}
 		return "can be imported"
 	case importSet:
+		if f.helper {
+			return "is set already: " + f.Hint
+		}
 		return "is set already"
 	case importNotValid:
 		return "cannot be used: " + f.Hint

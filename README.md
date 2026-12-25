@@ -42,7 +42,7 @@ decisions, the changes of review mode and the approvals. See
 - **No real credentials in the sandbox.** Your API keys stay in the host
   keychain. The agent sees only a placeholder. The gateway writes the real
   key into requests to the correct host only. This also applies to the
-  custom secrets that you make for one host.
+  custom secrets that you make for other hosts.
 - **Logins stay on the host.** Claude Code, Codex and Gemini CLI can use
   your account in place of an API key. The daemon keeps the OAuth tokens
   on the host and refreshes them there. The agent gets only placeholder
@@ -67,11 +67,12 @@ first one is the next item of the [roadmap](ROADMAP.md). It will have:
 
 - the libkrun microVM backend for hosts with KVM, and the gVisor backend
   for all Linux hosts,
-- the egress gateway with presets, host, CIDR, HTTP method and path rules,
-  DNS filtering, approvals and a policy log,
+- the egress gateway with presets, groups of hosts for common tools, host,
+  CIDR, HTTP method and path rules, DNS filtering, approvals and a policy
+  log,
 - credential injection for the built-in services (Anthropic, OpenAI, Google,
   GitHub, GitHub Copilot, Kiro, Mistral, Groq, xAI, OpenRouter, and Amazon
-  Bedrock with AWS SigV4), and custom secrets for one host,
+  Bedrock with AWS SigV4), and custom secrets for the hosts that you give,
 - OAuth logins for Claude Code (a Claude account), Codex (a ChatGPT
   account) and Gemini CLI (a Google account), on the host or in the
   sandbox,

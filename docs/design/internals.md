@@ -283,10 +283,14 @@ the runsc state in the same way.
   digits.
 - Policy rules, secrets, audit records and events use the sandbox name as the
   scope, because the user types names. API paths accept an ID or a name.
-- The secret scope is `global` or a sandbox name. A sandbox secret wins over a
-  global secret. The same rule applies to custom secret definitions and to
-  MCP server definitions. For an MCP definition, `sandbox:<name>` is
-  another form of the scope `<name>`.
+- The secret scope is `global`, a sandbox name or `account_<name>`. A
+  sandbox secret wins over a global secret. The same rule applies to custom
+  secret definitions and to MCP server definitions. A sandbox name cannot
+  have `_`, so an account scope is never the scope of a sandbox. When a
+  sandbox has an account for a service, `secrets.LookupScopes` gives the
+  sandbox scope and the account scope, and never the global scope. Only a
+  built-in service can have an account. For an MCP definition,
+  `sandbox:<name>` is another form of the scope `<name>`.
 - The name of an MCP helper sandbox is `<parent>-mcp-<server>`. A kit
   grant has an ID of 12 hex digits. An API token has an ID of 16
   lower-case base32 characters.
@@ -493,7 +497,10 @@ the runsc state in the same way.
 See `internal/gateway/netconf`. The guest has `192.168.127.2/30`, the gateway
 is `192.168.127.1` (`gateway.sandpit.internal`), and `host.sandpit.internal`
 is the virtual address `192.168.127.254`. The forward proxy is
-`gateway.sandpit.internal:3128`.
+`gateway.sandpit.internal:3128`. `netconf.HostAliases` are other names of
+`host.sandpit.internal`. The gateway, the policy engine and the credential
+bindings change an alias to that name at once (`netconf.Canonical`), so no
+other code sees one. The upstream `Host` header keeps the alias.
 
 ## Guest environment
 
@@ -518,6 +525,27 @@ The manager builds `guestproto.Config.Env`:
 `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`
 to the system bundle after it adds the Sandpit CA to that bundle. It does not
 replace a value that the Config already has.
+
+## Context of the agent
+
+- `agents.Agent.ContextFile` names the instruction file of each adapter.
+  `manager.contextFiles` makes `guestproto.Config.Context` for each start:
+  one item with the text for the file of the agent, and one item with no
+  text for the file of each other adapter. An item with no text removes the
+  section. Thus a template that a user saved from a sandbox of another
+  agent does not keep a section with an old sandbox name.
+- The daemon leaves out each file that is in the workspace or in a mount
+  of the host. The guest agent writes only when the home folder of the
+  agent user is `Config.AgentHome`, because the daemon checked the mounts
+  with that folder.
+- The boot step `writeContext` uses the functions and the markers of the
+  kit profiles, so a file never has two sections. It follows no symbolic
+  link and changes no file of another user. An error goes to the log of the
+  guest, and the sandbox starts.
+- A guest agent of an earlier version ignores the field.
+- The text has no value from the guest or from a repository. The workspace
+  path goes in the text only when it has no control character and no
+  backquote.
 
 ## Sessions with the helper and the guest
 
@@ -811,10 +839,48 @@ version.
 1. `findMisuse`: a placeholder or real value to a host outside its binding
    blocks the request.
 2. `selectOwner`: one owner when two built-in services bind the host.
-3. Header and query injection of the owners.
-4. The replacement of custom secret placeholders.
-5. `wrapRequestBody`: the misuse check of the body as a stream.
-6. SigV4 signing, last, because the signature covers the final body.
+3. `onlyInjected`: with `credentials.only_injected`, the credentials of the
+   guest go away (see [Only injected credentials](#only-injected-credentials)).
+4. Header and query injection of the owners.
+5. The replacement of custom secret placeholders.
+6. `wrapRequestBody`: the misuse check of the body as a stream.
+7. SigV4 signing, last, because the signature covers the final body.
+
+### Only injected credentials
+
+With the setting `credentials.only_injected`, a guest cannot use the account
+of an attacker at a host that can store data
+(`internal/credentials/onlyinjected.go`).
+
+`Injector.HostKeys` puts each host in one of three groups:
+
+| Group | Hosts | What the gateway does |
+| --- | --- | --- |
+| `KeysInjected` | The model APIs of the built-in services. | Removes the credentials of the guest. Blocks the request when no secret of the sandbox writes a credential. |
+| `KeysNotOwn` | The code hosts and the OAuth token hosts. | Removes the credentials of the guest. A request with no credential goes, so that public repositories work. |
+| `KeysAny` | All other hosts, and the hosts of `credentials.own_key_hosts`. | Nothing. |
+
+- Only the proxy of the gateway uses `Values.PrepareGuest`, which applies the
+  setting. The components of the daemon use `Values.Prepare`: they write
+  their own credentials.
+- `needsIntercept` decrypts each host that is not in `KeysAny`, also with no
+  secret. Else the gateway could not see the credential.
+- The injector reads the setting for each request. A change has an effect at
+  the next request.
+- A login in a sandbox gives the guest an account that you did not select, so
+  `internal/oauth` refuses it while the setting is on.
+
+### Refused credentials
+
+`Values.Answered` looks at each response to a request with an injected value.
+HTTP 401 marks the secret as refused (`rejected.go`). Some services answer
+400 or 403 for a bad key: then the mark needs a known error type or a known
+text in the error body. The mark has the SHA-256 digest of the value, never
+the value, so a new value removes the mark. The marks are in memory only.
+
+A Git read (`info/refs` for `git-upload-pack`, or `git-upload-pack`) with a
+refused token goes one more time with no token (`GitReadRetry`). A write
+never does.
 
 ### Bedrock and SigV4
 
@@ -841,17 +907,21 @@ vectors with botocore. Run it by hand, and commit the JSON files.
 
 ### Custom secrets
 
-A custom secret is a value of the user for one host. Its definition
-(`credentials.Custom`: scope, name, host, variables, prefix) is in
+A custom secret is a value of the user for one or more hosts. Its definition
+(`credentials.Custom`: scope, name, hosts, places, variables, prefix) is in
 `custom-secrets.json` with no value. The value stays in the secret store.
 One `CustomStore` serves the gateway, the sandbox manager and the API, so
 that a change has an effect at once. `EnsureCustom` gives a sandbox a
 binding for each custom secret at create and at start.
 
-For a TLS request to the host, the proxy replaces the placeholder in the
-header values (also in decoded Basic credentials), in the query and in the
-body (`InjectReplace`). It does not change the path, the header names, the
-trailers or a compressed body. A body of known length up to 1 MiB is read
+For a TLS request to a host of the secret, the proxy replaces the placeholder
+in the places of the definition (`InjectReplace`). The places are the header
+values (also in decoded Basic credentials), the query and the body. The
+default is only the header values. When the placeholder is only in another
+place, the proxy blocks the request (`PlaceError`, the rule
+`builtin:credential-place`). A definition with no `places` comes from an older
+version, and has all three places. It does not change the path, the header
+names, the trailers or a compressed body. A body of known length up to 1 MiB is read
 into memory and keeps an exact `Content-Length`; these bodies count against
 32 MiB for each sandbox. A larger body is changed as a stream.
 
@@ -1440,6 +1510,12 @@ is [Templates](../templates.md).
   same specificity, the rank of the rule decides: a sandbox rule gets 8
   more, then the sources user (4), env (3), approval (2), template (1) and
   preset (0).
+- A rule of the kind `group` keeps only the names of its groups in
+  `policy.yaml`. The engine expands them to host rules when it loads the
+  file. The hosts are in `internal/policy/groups/groups.yaml`. For a host
+  where each person can have a bucket, a group has `downloads`: the engine
+  then makes a network rule and a `GET` and `HEAD` rule for the named
+  paths.
 
 ## Daemon settings, CPU use and stop
 
@@ -2465,6 +2541,10 @@ sink has the format `sandpit` or `ocsf`.
   header value.
 - A reload applies the sinks again. A sink that did not change keeps
   running. A sink that changed starts again with an empty queue.
+- When the daemon stops, the gateway, the MCP gateway and the audit log
+  first write the summary records that are open (`audit.Limiter` and
+  `credentials.MisuseLimiter`). Then the sinks stop, so that they have the
+  same counts as the policy log.
 
 Package `ocsf` maps the policy log and the events to records of OCSF
 1.10.0. `GET /v1/policy/log/ocsf`, `GET /v1/events?format=ocsf` and the
@@ -2510,6 +2590,12 @@ credentials) gets the helper values with no change:
   each secret. The value stays in memory for the cache time, but never
   after the `expires_at` time of the helper. It never goes to disk. An
   error stays for 10 seconds.
+- An error of a helper belongs to its secret. The injector keeps it in the
+  value of the binding (`SecretError`), and the proxy answers 502 only for
+  the hosts of that binding. `HelperStore` also keeps the last state of each secret for
+  `GET /v1/secrets`.
+- A `PUT` of a link runs the helper one time, so that the user sees the error
+  at once.
 - A failed call gives a log line and the alert `credential-helper` with
   the helper, the scope, the name and the exit code. They never have the
   key, the value or the output.
@@ -2764,6 +2850,14 @@ the sandbox in them with `[redacted]` before it writes a record
 (`credentials.Values.Redact`). For each proxied request, the gateway reads
 the secrets once (`Injector.Load`): the request, the scrub of its response
 and its record use the same values.
+
+The proxy sends a response with no change (`DisableCompression`). For a host
+with a binding, it asks for the identity coding, and
+`credentials.Values.ScrubHost` checks the body. A coded body goes through a
+decoder, the scrub and an encoder. The limits are 250 decoded bytes for each
+compressed byte plus 256 MiB, and a zstd window of 8 MiB. When the gateway
+cannot check a body, it gives a `credentials.ScrubError`: a 502 before the
+header, or the end of the response after it.
 
 Published ports, SSH agent forwarding and the file event replay follow the
 same rule:

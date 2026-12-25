@@ -49,7 +49,8 @@ class Approval:
             request to `mcp.sandpit.internal:8811` itself gets no record. A
             refused one has the path type `tcp` or `forward`. `host-port` is a
             connection from a guest port to a host port of a kit
-            (`host-port@1`).
+            (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+            `icmp` is dropped ICMP echo requests (`ping`).
         process (ProcessInfo | Unset):
         ssh (SSHSignRequest | Unset): A signature request through the forwarded SSH agent. The daemon reads
             `purpose`, `user`, `namespace` and `server_host_key` from the data to

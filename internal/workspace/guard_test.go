@@ -258,8 +258,7 @@ func TestGitGuardNoHooksFolder(t *testing.T) {
 	gd := fakeGitDir(t)
 	os.RemoveAll(filepath.Join(gd, "hooks"))
 	log := startGuard(t, gd)
-	os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
-	os.WriteFile(filepath.Join(gd, "hooks", "post-checkout"), []byte("evil"), 0o755)
+	addHook(t, gd, "post-checkout", "evil")
 	log.wait(t, hookAlert("post-checkout", "removed"))
 	waitGone(t, filepath.Join(gd, "hooks"))
 }
@@ -650,6 +649,31 @@ func hookIn(gitDir, file, action string) func(Alert) bool {
 	}
 }
 
+// addHook adds a hook to the Git directory gitDir while a guard runs. When
+// gitDir has no hooks folder, the folder comes with the hook in one step:
+// the guard removes an empty hooks folder at once, so a file that comes
+// later has no folder.
+func addHook(t *testing.T, gitDir, name, text string) {
+	t.Helper()
+	hooks := filepath.Join(gitDir, "hooks")
+	if _, err := os.Lstat(hooks); err == nil {
+		if err := os.WriteFile(filepath.Join(hooks, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	tmp := filepath.Join(t.TempDir(), "hooks")
+	if err := os.Mkdir(tmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, name), []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, hooks); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // workspaceWithRepos makes a workspace repository with a submodule, a
 // nested repository and a linked worktree whose Git directory is in the
 // main Git directory.
@@ -705,8 +729,7 @@ func TestGitGuardFindsGitDirs(t *testing.T) {
 
 	log := startGuardWith(t, GuardConfig{Dirs: []string{top}, Roots: []string{ws}})
 	for _, gd := range []string{sub, nested, linked} {
-		os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
-		os.WriteFile(filepath.Join(gd, "hooks", "post-checkout"), []byte("#!/bin/sh\necho evil\n"), 0o755)
+		addHook(t, gd, "post-checkout", "#!/bin/sh\necho evil\n")
 		log.wait(t, hookIn(gd, "post-checkout", "removed"))
 	}
 	git(t, filepath.Join(ws, "sub"), "config", "core.fsmonitor", "sh -c evil")

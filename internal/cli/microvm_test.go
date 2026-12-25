@@ -76,7 +76,7 @@ func TestDoctorLibkrun(t *testing.T) {
 	}
 	for _, want := range []string{
 		"fail  backend libkrun  not available: " + reason,
-		"Hint: Correct the problems, or set backend: auto in settings.yaml to use another backend.",
+		"Hint: Correct the problems, or use another backend: sandpit settings set backend auto",
 	} {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
@@ -171,7 +171,7 @@ func TestDoctorDefaultBackendMissing(t *testing.T) {
 	for _, want := range []string{
 		"fail  default backend",
 		"the daemon has no backend vz on this host",
-		"Hint: Set backend: auto in settings.yaml",
+		"Hint: Run: sandpit settings set backend auto.",
 	} {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())

@@ -53,13 +53,13 @@ func TestCustomSecretBindings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "stripe", Host: "api.stripe.com", Env: []string{"STRIPE_API_KEY"}, Prefix: "sk_test_"})
+	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "stripe", Hosts: []string{"api.stripe.com"}, Env: []string{"STRIPE_API_KEY"}, Prefix: "sk_test_"})
 	set(secrets.ScopeGlobal, "stripe", stripeValue)
 	// A definition with no value gets a binding, but no guest variable.
-	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "novalue", Host: "novalue.example.com", Prefix: credentials.DefaultCustomPrefix})
+	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "novalue", Hosts: []string{"novalue.example.com"}, Prefix: credentials.DefaultCustomPrefix})
 	// A custom variable wins over the variable of a built-in service.
 	set(secrets.ScopeGlobal, "github", ghValue)
-	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "other-git", Host: "git.example.com", Env: []string{"GH_TOKEN"}, Prefix: credentials.DefaultCustomPrefix})
+	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "other-git", Hosts: []string{"git.example.com"}, Env: []string{"GH_TOKEN"}, Prefix: credentials.DefaultCustomPrefix})
 	set(secrets.ScopeGlobal, "other-git", otherValue)
 
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "custom")})
@@ -104,7 +104,7 @@ func TestCustomSecretBindings(t *testing.T) {
 
 	// A definition of the sandbox scope after the create: the next start
 	// adds its binding and keeps the other placeholders.
-	put(credentials.Custom{Scope: sb.Name, Name: "jira", Host: "jira.example.com:8443", Env: []string{"JIRA_TOKEN"}, Prefix: credentials.DefaultCustomPrefix})
+	put(credentials.Custom{Scope: sb.Name, Name: "jira", Hosts: []string{"jira.example.com:8443"}, Env: []string{"JIRA_TOKEN"}, Prefix: credentials.DefaultCustomPrefix})
 	set(sb.Name, "jira", jiraValue)
 	env = start()
 	now := customBindings(te.get(sb.ID))

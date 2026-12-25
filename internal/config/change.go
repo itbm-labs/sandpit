@@ -45,7 +45,7 @@ func newChange(set []KeyValues, unset []string) (*change, error) {
 		c.unset = append(c.unset, k)
 	}
 	for _, kv := range set {
-		n, err := kv.Key.parse(kv.Values)
+		n, err := kv.Key.newValue(kv.Values)
 		if err != nil {
 			return nil, &ValueError{err}
 		}
@@ -77,8 +77,9 @@ func (c *change) edit(root *yaml.Node) error {
 // ChangeFile removes the keys of unset from the settings file at path, and
 // writes the values of set, all in one step. A name of unset is a key, an
 // entry of a map or a group of keys. It keeps the comments and the other
-// keys, and it does not write a file that Load refuses: the error is then a
-// *ValueError. missing are the names of unset that the file does not have.
+// keys, and it does not write a file that Load refuses, or a value that is
+// out of its limits: the error is then a *ValueError. missing are the names
+// of unset that the file does not have.
 func ChangeFile(path string, set []KeyValues, unset []string) (missing []string, err error) {
 	c, err := newChange(set, unset)
 	if err != nil {

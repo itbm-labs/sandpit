@@ -118,7 +118,8 @@ func TestAnswerScopes(t *testing.T) {
 			if !p.ExpiresAt.After(p.CreatedAt) {
 				t.Errorf("expires %v, created %v", p.ExpiresAt, p.CreatedAt)
 			}
-			if !strings.Contains(p.Warning, "api.stripe.com on port 443") {
+			// A plain host and port are not unusual.
+			if p.Warning != "" {
 				t.Errorf("warning %q", p.Warning)
 			}
 
@@ -285,7 +286,7 @@ func TestTimeout(t *testing.T) {
 	m := newTestManager(&fakeRules{}, bus, 50*time.Millisecond)
 	start := time.Now()
 	a, id := m.Ask(context.Background(), Request{Sandbox: "box", Host: "slow.example", Port: 443})
-	if a != policy.Deny || id != policy.RuleApprovalDenied {
+	if a != policy.Deny || id != policy.RuleApprovalTimeout {
 		t.Errorf("Ask = %s %s", a, id)
 	}
 	if d := time.Since(start); d < 40*time.Millisecond {
@@ -301,6 +302,20 @@ func TestTimeout(t *testing.T) {
 	}
 	if len(m.List()) != 0 {
 		t.Error("an expired approval still waits")
+	}
+}
+
+// TestDenyReason checks that each cause of a deny has its own text.
+func TestDenyReason(t *testing.T) {
+	m := NewManager(Options{Timeout: func() time.Duration { return 45 * time.Second }, MaxPendingPerSandbox: 7})
+	for id, want := range map[string]string{
+		policy.RuleApprovalDenied:  "The user denied the connection.",
+		policy.RuleApprovalTimeout: "did not answer the approval in 45s",
+		policy.RuleApprovalLimit:   "7 approvals already wait",
+	} {
+		if got := m.DenyReason(id); !strings.Contains(got, want) {
+			t.Errorf("%s: %q", id, got)
+		}
 	}
 }
 
@@ -358,7 +373,7 @@ func TestRateLimit(t *testing.T) {
 	waitPending(t, m, 3)
 	start := time.Now()
 	a, id := m.Ask(context.Background(), Request{Sandbox: "box", Host: "d.example", Port: 443})
-	if a != policy.Deny || id != policy.RuleApprovalDenied || time.Since(start) > time.Second {
+	if a != policy.Deny || id != policy.RuleApprovalLimit || time.Since(start) > time.Second {
 		t.Errorf("fourth Ask = %s %s after %v", a, id, time.Since(start))
 	}
 	// A request that joins an approval is not limited.
@@ -508,6 +523,25 @@ func TestKindValues(t *testing.T) {
 	} {
 		if c.got != c.want {
 			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}
+
+// Only an unusual request has a warning, so that a warning has a meaning.
+func TestNetworkWarning(t *testing.T) {
+	for _, tt := range []struct {
+		p    Pending
+		want string
+	}{
+		{Pending{Host: "api.example.com", Port: 443}, ""},
+		{Pending{Host: "db.example.com", Port: 5432}, ""},
+		{Pending{Host: "notxn--a.example.com", Port: 443}, ""},
+		{Pending{Host: "XN--80ak6aa92e.example", Port: 443}, warnPunycode},
+		{Pending{Host: "www.xn--80ak6aa92e.example", Port: 443}, warnPunycode},
+		{Pending{IP: "192.0.2.7", Port: 22}, warnNoHost + " An answer allows only 192.0.2.7 on port 22."},
+	} {
+		if got := warning(tt.p); got != tt.want {
+			t.Errorf("warning of %s%s = %q, want %q", tt.p.Host, tt.p.IP, got, tt.want)
 		}
 	}
 }

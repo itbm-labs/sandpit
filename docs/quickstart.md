@@ -181,6 +181,10 @@ If the agent needs a host that the policy blocks, add a rule.
    $ sandpit policy allow network api.stripe.com --sandbox claude-my-app
    ```
 
+   To allow all hosts of a common tool, use a group, for example
+   `sandpit policy allow group playwright`. `sandpit policy groups` lists the
+   groups.
+
 2. Check the decision for a URL:
 
    ```console

@@ -35,6 +35,7 @@ import {
   sandboxServiceSecrets,
   scopeLabel,
   scopeOptions,
+  secretProblem,
   serviceState,
   summary,
 } from "./model.ts";
@@ -259,6 +260,7 @@ function SecretsTab() {
                         <SecretBadge secret={sec} />
                       </span>
                     ) : null}
+                    <ProblemBadge secret={sec} />
                   </td>
                   <td className="nowrap" title={formatTime(sec.updated_at)}>
                     {formatAge(sec.updated_at) || <span className="muted">-</span>}
@@ -318,7 +320,9 @@ function SecretsTab() {
       {perSandbox.length > 0 ? (
         <section className="secrets-section" aria-labelledby="secrets-sandbox">
           <h2 id="secrets-sandbox">Secrets of one sandbox</h2>
-          <p className="muted">These secrets take the place of the secret for all sandboxes in one sandbox.</p>
+          <p className="muted">
+            These secrets take the place of the secret for all sandboxes in one sandbox, or in the sandboxes of one account.
+          </p>
           <div className="table-wrap">
             <table className="table" data-testid="sandbox-secrets-table">
               <thead>
@@ -340,11 +344,12 @@ function SecretsTab() {
                     </td>
                     <td>
                       <span className="cell-clip">
-                        <Untrusted value={sec.scope} max={64} />
+                        <Untrusted value={scopeLabel(sec.scope)} max={64} />
                       </span>
                     </td>
                     <td>
                       <SecretBadge secret={sec} />
+                      <ProblemBadge secret={sec} />
                     </td>
                     <td className="nowrap" title={formatTime(sec.updated_at)}>
                       {formatAge(sec.updated_at) || <span className="muted">-</span>}
@@ -476,7 +481,16 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove
         </span>
       </td>
       <td data-testid="service-state">
-        {!available ? <span className="muted">Not in this version</span> : sec ? <SecretBadge secret={sec} /> : <span className="muted">Not set</span>}
+        {!available ? (
+          <span className="muted">Not in this version</span>
+        ) : sec ? (
+          <>
+            <SecretBadge secret={sec} />
+            <ProblemBadge secret={sec} />
+          </>
+        ) : (
+          <span className="muted">Not set</span>
+        )}
       </td>
       <td>
         <div className="actions">
@@ -530,6 +544,25 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove
 }
 
 /** SecretBadge shows the state of a secret that exists. */
+/**
+ * ProblemBadge shows that a secret does not work: a server refused it, or its
+ * credential helper failed. The text can have the name of a host from a sandbox.
+ */
+function ProblemBadge({ secret }: { secret: api.Secret }) {
+  const p = secretProblem(secret);
+  if (!p) {
+    return null;
+  }
+  return (
+    <span className="secrets-state" data-testid="secret-problem">
+      <span className="badge bad">{p.label}</span>
+      <span className="muted">
+        <Untrusted value={p.text} max={Limits.message} />
+      </span>
+    </span>
+  );
+}
+
 function SecretBadge({ secret }: { secret: api.Secret }) {
   const store = secret.store ? `Store: ${cleanText(secret.store, 128)}` : undefined;
   if (isHelperSecret(secret)) {

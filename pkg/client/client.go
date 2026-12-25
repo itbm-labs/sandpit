@@ -242,8 +242,8 @@ func IsUnknownCall(err error) bool {
 }
 
 // unknownField comes before the name of a field that a daemon does not have,
-// in the message of its answer.
-const unknownField = `unknown field "`
+// at the start of the message of its answer.
+const unknownField = `bad JSON body: unknown field "`
 
 // UnknownField returns the name of the field of the request that an older
 // daemon does not have, for example "auto_remove", when err is the answer of
@@ -253,7 +253,7 @@ func UnknownField(err error) string {
 	if !errors.As(err, &e) || e.Status != http.StatusBadRequest {
 		return ""
 	}
-	_, name, ok := strings.Cut(e.Message, unknownField)
+	name, ok := strings.CutPrefix(e.Message, unknownField)
 	if !ok {
 		return ""
 	}
@@ -271,6 +271,28 @@ func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 // not_implemented. The daemon sends it for a feature that this version of
 // the daemon does not have.
 func IsNotImplemented(err error) bool { return hasCode(err, CodeNotImplemented) }
+
+// IsOldDaemon tells if err is the answer of a daemon that does not know the
+// call (IsUnknownCall), a field (UnknownField) or the scope of an account,
+// because the daemon is older than this client.
+func IsOldDaemon(err error) bool {
+	if IsUnknownCall(err) || UnknownField(err) != "" {
+		return true
+	}
+	// A sandbox name has no "_", so only an older daemon takes the scope of
+	// an account for the name of a sandbox.
+	var e *Error
+	return errors.As(err, &e) && e.Code == CodeNotFound && strings.HasPrefix(e.Message, `no sandbox "account_`)
+}
+
+// IsNoGroups tells if err is the answer of a daemon that has no groups of
+// hosts to a new rule with the kind group. Such a daemon is older than this
+// client.
+func IsNoGroups(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == CodeInvalid &&
+		(UnknownField(err) == "groups" || strings.HasPrefix(e.Message, "kind must be network or http, not"))
+}
 
 // IsUnauthenticated tells if err is an API error with the code
 // unauthenticated (HTTP 401): the request needs a valid token.

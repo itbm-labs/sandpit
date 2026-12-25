@@ -69,9 +69,6 @@ const (
 	// healthTimeout is the time that the health check of another daemon
 	// gets.
 	healthTimeout = 2 * time.Second
-	// defaultApprovalTimeout is the approval timeout when the settings have
-	// none.
-	defaultApprovalTimeout = 30 * time.Second
 	// maxUpstreamCAFile is the largest upstream CA file.
 	maxUpstreamCAFile = 4 << 20
 	// defaultBackendTimeout limits a backend check that the default
@@ -191,6 +188,9 @@ type daemon struct {
 	manager  *sandbox.Manager
 	handler  http.Handler
 	mgrClose context.CancelFunc
+	// gw is the gateway. After the manager, close writes the records that the
+	// gateway only counted.
+	gw *gateway.Gateway
 	// fsrc is the host file watcher for the replay of file events in all
 	// sandboxes, or nil. close closes it after the manager.
 	fsrc fsevents.Source
@@ -245,7 +245,7 @@ func (d *daemon) requestStop() {
 // the folders, the time limit, the variables and the cache time at once.
 // The organisation policy gives the helpers that secrets can use. When
 // it is not valid or expired, it allows no helper.
-func helperStore(base secrets.Store, p paths.Paths, settings func() config.Settings, org *orgPolicy, bus *events.Bus, log *slog.Logger) (*secrets.HelperStore, error) {
+func helperStore(base secrets.Store, p paths.Paths, settings func() config.Settings, org *orgPolicy, accounts *secrets.Accounts, bus *events.Bus, log *slog.Logger) (*secrets.HelperStore, error) {
 	refs, err := secrets.LoadHelperRefs(p.SecretHelpersFile())
 	if err != nil {
 		// The error has no key. A file that is not valid stops the
@@ -259,6 +259,7 @@ func helperStore(base secrets.Store, p paths.Paths, settings func() config.Setti
 	return secrets.NewHelperStore(base, secrets.HelperOptions{
 		Refs:     refs,
 		Runner:   run,
+		Accounts: accounts,
 		Allowed:  func(helper string) bool { return org.Constraints().HelperAllowed(helper) },
 		CacheTTL: func() time.Duration { return settings().CredentialHelperCacheTTL() },
 		Bus:      bus,
@@ -281,7 +282,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	}
 	settings := d.live.Get()
 	d.started = settings
-	d.warnUnknownKeys()
+	d.logSettingsProblems(settings)
 
 	d.store, err = openSecrets(secrets.Options{FilePath: p.SecretsFile(), IndexPath: p.SecretsIndexFile()})
 	if err != nil {
@@ -350,7 +351,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// store: the gateway, the sandbox manager, the OAuth logins, the MCP
 	// gateway and the API. The CA above uses the store under it, because
 	// the system scope has no helper secrets.
-	d.store, err = helperStore(d.store, p, d.live.Get, d.org, d.bus, log.With("part", "credential-helper"))
+	//
+	// The store also knows the accounts of the sandboxes. The sandbox
+	// manager fills them.
+	accounts := secrets.NewAccounts()
+	d.store, err = helperStore(d.store, p, d.live.Get, d.org, accounts, d.bus, log.With("part", "credential-helper"))
 	if err != nil {
 		return nil, err
 	}
@@ -445,21 +450,40 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Alerts:   d.bus,
 		Logger:   log.With("part", "credentials"),
 	})
+	// The secrets that a server refused, for the alerts and for the state
+	// in the API.
+	rejections := credentials.NewRejections(credentials.RejectionOptions{
+		Bus:    d.bus,
+		Logger: log.With("part", "credentials"),
+		Helper: func(scope, name string) string {
+			hs, ok := d.store.(secrets.HelperLister)
+			if !ok {
+				return ""
+			}
+			ref, _ := hs.HelperRef(scope, name)
+			return ref.Helper
+		},
+	})
 	injector := credentials.NewInjectorOptions(credentials.InjectorOptions{
 		Store:      d.store,
 		Custom:     custom,
 		OAuth:      om.InjectorHooks(),
 		RateLimits: rateLimits,
+		Rejections: rejections,
+		Settings:   d.live.Get,
 	})
 	gw, err := newGateway(gateway.Options{
-		Policy:          d.policy,
-		Approvals:       d.appr,
-		Audit:           d.audit,
-		Bus:             d.bus,
-		Injector:        injector,
-		OAuth:           om.Proxy(),
-		CA:              authority,
-		UpstreamProxy:   proxy,
+		Policy:        d.policy,
+		Approvals:     d.appr,
+		Audit:         d.audit,
+		Bus:           d.bus,
+		Injector:      injector,
+		OAuth:         om.Proxy(),
+		CA:            authority,
+		UpstreamProxy: proxy,
+		UpstreamProxyResolves: func() bool {
+			return d.live.Get().Network.UpstreamProxyResolves
+		},
 		UpstreamRootCAs: roots,
 		PublishedPorts:  ports,
 		ReservedPort:    d.remote.reserved,
@@ -469,6 +493,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("start the gateway: %w", err)
 	}
+	d.gw = gw
 
 	// One file watcher for all sandboxes: on Linux it is one inotify
 	// instance, and the host limit of instances for each user is low.
@@ -494,6 +519,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Logger:    log.With("part", "manager"),
 		// The same store as the gateway and the API.
 		CustomSecrets: custom,
+		// The accounts for the secret store.
+		Accounts: accounts,
 		// The same registry as the gateway.
 		PortRegistry: ports,
 		// The same TLS listener check as the gateway, for the kit host
@@ -582,6 +609,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Logger:         log.With("part", "api"),
 		// The same store as the gateway and the manager.
 		CustomSecrets: custom,
+		// The same refused secrets as the gateway.
+		Rejections: rejections,
+		// The check of a secret uses the upstream proxy and the upstream CA,
+		// as the requests of the gateway do.
+		VerifyClient: oauthClient(proxy, roots),
 		// POST /v1/system/shutdown stops the daemon as SIGTERM does.
 		// Windows has no SIGTERM.
 		Shutdown: d.requestStop,
@@ -592,6 +624,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The OAuth logins on the host (secret login) and the revoke of
 		// an OAuth record at secret rm.
 		OAuth: om,
+		// GET /v1/policy/connections.
+		Connections: gw,
 		// The size of the cache of the mirror (system info, df) and
 		// DELETE /v1/system/mirror.
 		Mirror: d.mirror,
@@ -700,10 +734,7 @@ func readDaemonID(path string) (string, error) {
 
 // approvalTimeout returns the current approval timeout.
 func (d *daemon) approvalTimeout() time.Duration {
-	if t := d.live.Get().Approvals.Timeout.D(); t > 0 {
-		return t
-	}
-	return defaultApprovalTimeout
+	return d.live.Get().Approvals.Wait()
 }
 
 // close closes the parts in the reverse order. Sandboxes keep running.
@@ -719,7 +750,6 @@ func (d *daemon) close() {
 		if err := d.mcp.Close(); err != nil {
 			d.log.Warn("close the MCP gateway", "error", err)
 		}
-		d.mcp = nil
 	}
 	if d.manager != nil {
 		if err := d.manager.Close(); err != nil {
@@ -753,6 +783,23 @@ func (d *daemon) close() {
 		d.fsrc = nil
 	}
 	d.org.close()
+	// After the manager: its Close ends the connections of the sandboxes. The
+	// gateways and the audit log then write the records that they only counted,
+	// before the sinks close, so that the sinks get them too.
+	if d.mcp != nil {
+		d.mcp.FlushRecords()
+		d.mcp = nil
+	}
+	if d.gw != nil {
+		d.gw.FlushRecords()
+		d.gw = nil
+	}
+	if d.audit != nil {
+		if err := d.audit.Close(); err != nil {
+			d.log.Warn("close the audit log", "error", err)
+		}
+		d.audit = nil
+	}
 	// After the other parts: the sinks send the last events.
 	if d.sinks != nil {
 		d.sinks.close()
@@ -764,12 +811,6 @@ func (d *daemon) close() {
 			d.log.Warn("save the token file", "error", err)
 		}
 		d.tokens = nil
-	}
-	if d.audit != nil {
-		if err := d.audit.Close(); err != nil {
-			d.log.Warn("close the audit log", "error", err)
-		}
-		d.audit = nil
 	}
 }
 
@@ -1223,32 +1264,3 @@ func changedRestartKeys(a, b config.Settings) []string {
 	}
 	return out
 }
-
-// warnUnknownKeys logs the keys of settings.yaml that have no effect, and
-// returns the same warnings.
-func (d *daemon) warnUnknownKeys() []string {
-	file := d.paths.SettingsFile()
-	keys, err := config.UnknownKeys(file)
-	if err != nil {
-		// Load read the file a moment before: a user changes it now, and
-		// the next reload checks it.
-		return nil
-	}
-	var out []string
-	for i, k := range keys {
-		msg := "settings.yaml: " + k.String()
-		if i == maxUnknownKeys {
-			msg = fmt.Sprintf("settings.yaml has %d more unknown keys", len(keys)-i)
-		}
-		d.log.Warn(msg, "file", file)
-		out = append(out, msg)
-		if i == maxUnknownKeys {
-			break
-		}
-	}
-	return out
-}
-
-// maxUnknownKeys is the largest number of unknown settings keys that the
-// daemon logs one by one.
-const maxUnknownKeys = 20

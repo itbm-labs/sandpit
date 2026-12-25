@@ -369,7 +369,8 @@ func TestTwoOwnersQuery(t *testing.T) {
 		svc, query, want, wantQuery string
 	}{
 		{"twin", "alt=sse&key=@T", realTwin, "alt=sse&key=" + realTwin},
-		{"twin", "key=%40T", realGoogle, "key=%40T"},
+		// A value with no placeholder is another key, and goes.
+		{"twin", "key=%40T", realGoogle, ""},
 		{"google", "key=@G", realGoogle, "key=" + realGoogle},
 		{"none", "alt=sse", realGoogle, "alt=sse"},
 		// A placeholder in another parameter does not select.
@@ -392,7 +393,7 @@ func TestTwoOwnersQuery(t *testing.T) {
 func TestTwoOwnersWithCustom(t *testing.T) {
 	store := newTestStore(t, map[string]string{"github": realGitHub, "copilot": realCopilot, "gh-extra": "extra-REALEXTRAVALUE"})
 	cs, _ := OpenCustomStore("")
-	if _, err := cs.Put(Custom{Scope: "global", Name: "gh-extra", Host: "api.github.com", Env: []string{"GH_EXTRA"}, Prefix: "extra-"}); err != nil {
+	if _, err := cs.Put(Custom{Scope: "global", Name: "gh-extra", Hosts: []string{"api.github.com"}, Env: []string{"GH_EXTRA"}, Prefix: "extra-"}); err != nil {
 		t.Fatal(err)
 	}
 	sb, err := NewSandbox("my-sandbox", []string{"github", "copilot"})
@@ -419,7 +420,7 @@ func TestSelectOwnerKeeps(t *testing.T) {
 	store := newTestStore(t, map[string]string{"github": realGitHub, "copilot": realCopilot, "openai": realOpenAI, "c1": "c1-REALVALUE", "c2": "c2-REALVALUE"})
 	cs, _ := OpenCustomStore("")
 	for name, host := range map[string]string{"c1": "api.openai.com", "c2": "api.github.com"} {
-		if _, err := cs.Put(Custom{Scope: "global", Name: name, Host: host, Env: []string{strings.ToUpper(name)}, Prefix: name + "-"}); err != nil {
+		if _, err := cs.Put(Custom{Scope: "global", Name: name, Hosts: []string{host}, Env: []string{strings.ToUpper(name)}, Prefix: name + "-"}); err != nil {
 			t.Fatal(err)
 		}
 	}

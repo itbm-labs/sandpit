@@ -67,6 +67,14 @@ type Options struct {
 	// gateway and the sandbox manager must use the same store. With nil,
 	// the API refuses to make a custom secret.
 	CustomSecrets *credentials.CustomStore
+	// Rejections keeps the secrets that a server refused. The injector of
+	// the gateway must use the same value. Nil means that the API shows no
+	// refused secret.
+	Rejections *credentials.Rejections
+	// VerifyClient sends the request that checks a secret (POST
+	// /v1/secrets/{scope}/{name}/verify). With nil, the endpoint answers
+	// 501 not_implemented.
+	VerifyClient *http.Client
 	// Shutdown stops the daemon, as SIGTERM does. POST
 	// /v1/system/shutdown calls it after it writes the answer. It must
 	// not block. With nil, the endpoint answers 503 unavailable.
@@ -87,6 +95,10 @@ type Options struct {
 	// DELETE /v1/secrets/{scope}/{name} removes. With nil, the login
 	// endpoints answer 503 unavailable.
 	OAuth *oauth.Manager
+	// Connections gives the open connections of the sandboxes. The gateway
+	// implements it. With nil, GET /v1/policy/connections answers 503
+	// unavailable.
+	Connections ConnectionLister
 	// Mirror is the registry mirror of the daemon: GET /v1/system/info
 	// and GET /v1/system/df give the size of its cache, and DELETE
 	// /v1/system/mirror empties it. With nil, the system info has no

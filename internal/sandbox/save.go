@@ -584,8 +584,13 @@ func (m *manager) saveScanner(sb *Sandbox) *savelayer.Scanner {
 	var raw [][]byte
 	if m.sec != nil {
 		scopes := []string{secrets.ScopeGlobal}
-		if sb.Name != "" && sb.Name != secrets.ScopeGlobal && sb.Name != secrets.ScopeSystem {
+		if secrets.ScopeSandbox(sb.Name) != "" {
 			scopes = []string{sb.Name, secrets.ScopeGlobal}
+		}
+		for _, a := range sb.Accounts {
+			if s := secrets.AccountScope(a); !slices.Contains(scopes, s) {
+				scopes = append(scopes, s)
+			}
 		}
 		for _, b := range bindings {
 			what := bindingName(b)

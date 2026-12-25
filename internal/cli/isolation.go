@@ -265,8 +265,9 @@ func (it *isolation) closeHost() {
 // prepareSandboxes gives the first sandbox a secret and the rules, starts
 // the two sandboxes and publishes a port of the second one.
 func (it *isolation) prepareSandboxes(ctx context.Context) error {
+	keyHost := "isolation.example.com"
 	_, it.keyErr = it.c.PutCustomSecret(ctx, it.box.Name, "isolation", it.secret,
-		api.CustomSecretSpec{Host: "isolation.example.com", Env: &[]string{"ISOLATION_TEST_KEY"}})
+		api.CustomSecretSpec{Host: &keyHost, Env: &[]string{"ISOLATION_TEST_KEY"}})
 	for _, sb := range []*api.Sandbox{it.box, it.other} {
 		op, err := it.c.StartSandbox(ctx, sb.Name)
 		if err != nil {

@@ -253,6 +253,10 @@ func TestParseErrors(t *testing.T) {
 		{"udp port", entry("    ports: [\"80:80/udp\"]\n"), "", "bad port"},
 		{"port overlap", entry("    ports: [\"8080:80\", \"8080:81\"]\n"), ":4:24: ", "overlaps"},
 		{"bad pattern", entry("    network: {allow: [\"http://x.example/\"]}\n"), "", "bad host pattern"},
+		{"localhost", entry("    network: {allow: [a.example, \"localhost:3000\"]}\n"), ":4:34: sandboxes.web.network.allow[1]: ", "allow host.sandpit.internal:3000"},
+		{"http localhost", entry("    network: {http: [{hosts: [localhost]}]}\n"), ":4:31: sandboxes.web.network.http[0].hosts[0]: ", "host.sandpit.internal:PORT"},
+		{"unknown group", entry("    network: {groups: [rust, playwrigth]}\n"), ":4:30: sandboxes.web.network.groups[1]: ", "no group \"playwrigth\""},
+		{"group control character", entry("    network: {groups: [\"a\\u0007\"]}\n"), ":4:24: sandboxes.web.network.groups[0]: ", "control character"},
 		{"allow and deny", entry("    network: {allow: [a.example], deny: [a.example]}\n"), "", "is in allow and in deny"},
 		{"allow and deny canonical", entry("    network: {allow: [a.example], deny: [A.Example.]}\n"), ":4:42: sandboxes.web.network.deny[0]: ", "is in allow and in deny"},
 		{"http allow and deny", entry("    network:\n      http:\n        - {hosts: [a.example, b.example], paths: [/a]}\n        - {decision: deny, hosts: [b.example, a.example], paths: [/b]}\n"),
@@ -604,7 +608,7 @@ func TestCustomEnvRules(t *testing.T) {
 	}
 	names = append(names, reservedCustomEnv...)
 	for _, name := range names {
-		_, err := credentials.ValidateCustom(credentials.Custom{Scope: "global", Name: "x", Host: "a.example", Env: []string{name}})
+		_, err := credentials.ValidateCustom(credentials.Custom{Scope: "global", Name: "x", Hosts: []string{"a.example"}, Env: []string{name}})
 		if got, want := validCustomEnv(name), err == nil; got != want {
 			t.Errorf("validCustomEnv(%q) = %v; the daemon accepts it: %v (%v)", name, got, want, err)
 		}

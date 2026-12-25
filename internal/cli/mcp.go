@@ -25,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/itbm-labs/sandpit/internal/mcpserve"
+	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/tokens"
@@ -1001,8 +1002,33 @@ func (a *app) mcpAdd(cmd *cobra.Command, name string, spec api.McpServerSpec, f 
 	if old != nil && old.Source != nil && *old.Source == api.McpServerSourceEnv {
 		a.warnf("the definition came from an environment file. It now has the source user, so sandpit env down does not remove it.")
 	}
+	a.mcpNoSandbox(ctx, c, name, f.sandbox)
 	a.mcpNextSteps(srv, f.sandbox)
 	return nil
+}
+
+// mcpNoSandbox warns when no sandbox has the name of the scope: the
+// definition then applies to nothing. This is not an error, because a
+// definition can come before its sandbox.
+func (a *app) mcpNoSandbox(ctx context.Context, c *client.Client, name, sandbox string) {
+	if sandbox == "" {
+		return
+	}
+	list, err := c.ListSandboxes(ctx, nil)
+	if err != nil {
+		return
+	}
+	near := ""
+	for _, sb := range list {
+		if sb.Name == sandbox {
+			return
+		}
+		if len(sandbox) > 3 && nearest.Distance(sb.Name, sandbox) <= 2 {
+			near = " Did you mean " + clean(sb.Name) + "?"
+		}
+	}
+	a.warnf("no sandbox %s exists.%s The definition applies when you make a sandbox with this name. To remove the definition, run: sandpit mcp rm %s%s",
+		clean(sandbox), near, name, mcpScopeFlag(sandbox))
 }
 
 // mcpNextSteps tells the user what a definition needs before the gateway

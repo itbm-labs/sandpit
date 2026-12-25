@@ -49,6 +49,8 @@ type createFlags struct {
 	// display is the screen size of --display, WIDTHxHEIGHT, or "" for no
 	// display (SandboxCreate.display).
 	display string
+	// accounts are the values of --account (see accountsRequest).
+	accounts []string
 	// The restart policy, the idle timeout and the automatic removal.
 	life lifecycleFlags
 	// The kits of the sandbox (see kitFlags).
@@ -77,6 +79,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.display, "display", "", fmt.Sprintf("give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from %s to %s; --display alone gives %s (see sandpit display)",
 		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
+	fs.StringArrayVar(&f.accounts, "account", nil, "use the secrets of an account, not the global secrets: ACCOUNT for each service that the account has, or SERVICE=ACCOUNT for one service (repeatable; see sandpit secret set --account)")
 	f.life.register(fs)
 	f.kit.register(fs, false)
 }
@@ -646,6 +649,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	} else {
 		a.infof("%s for the agent %s...", what, req.Agent)
 	}
+	a.sshCreateWarnings(ctx, c, req.SshAgent)
 	if val(req.AutoRemove) && req.Mode != nil && *req.Mode == api.Clone {
 		a.warnf("with --rm, the commits that you did not fetch are lost when the sandbox stops. Fetch them before that.")
 	}
@@ -675,6 +679,7 @@ func (a *app) sendCreate(ctx context.Context, c *client.Client, req api.SandboxC
 			return nil, err
 		}
 	}
+	a.started = sb.CreatedAt
 	a.showWarnings(sb)
 	if sb.Clone != nil {
 		a.cloneNotes(sb)
@@ -735,6 +740,9 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 			sb = op.Sandbox
 		} else if sb, err = c.GetSandbox(ctx, sb.Name); err != nil {
 			return nil, err
+		}
+		if sb.StartedAt != nil {
+			a.started = *sb.StartedAt
 		}
 		a.warnFailedPorts(sb)
 		a.warnDiskStop(sb)
@@ -813,6 +821,7 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	if cols, rows, err := a.term.Size(); err == nil {
 		req.Cols, req.Rows = &cols, &rows
 	}
+	blocks := a.watchBlocks(ctx, c, sb)
 	x, err := c.CreateExec(ctx, sb.Name, req)
 	if err != nil {
 		return false, err
@@ -826,6 +835,9 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
 		// The attach ended: the agent exited, or the user detached.
 		a.reviewHint(ctx, c, sb.Name)
+	}
+	if err == nil || errors.As(err, &ex) {
+		blocks.report()
 	}
 	return ended, err
 }
@@ -901,6 +913,11 @@ With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
 
+With --account, the sandbox uses the secrets of an account, for example the
+keys for your work, and never the global secrets of these services. Make the
+account with "sandpit secret set SERVICE --account NAME". The accounts are
+fixed when run makes the sandbox.
+
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
@@ -917,6 +934,7 @@ sandbox.`,
   sandpit run claude --mode review
   sandpit run claude --worktree feature-x -- --model opus
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
+  sandpit run claude --account work
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
 		ValidArgsFunction: a.completeCreate,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -934,8 +952,14 @@ sandbox.`,
 				return err
 			}
 			ctx := cmd.Context()
+			if req.Accounts, err = a.accountsRequest(cmd, c, f.accounts); err != nil {
+				return err
+			}
 			sb, err := a.findSandbox(ctx, c, req)
 			if err != nil {
+				return err
+			}
+			if err := sameAccounts(sb, req.Accounts); err != nil {
 				return err
 			}
 			if sb == nil {
@@ -995,6 +1019,10 @@ mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
 them to the host with sandpit apply NAME. Extra mounts must be read-only.
 
+With --account, the sandbox uses the secrets of an account and never the
+global secrets of these services. Make the account with "sandpit secret set
+SERVICE --account NAME".
+
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
@@ -1031,6 +1059,9 @@ A sandbox that existed before stays.`,
 			}
 			c, err := a.client()
 			if err != nil {
+				return err
+			}
+			if req.Accounts, err = a.accountsRequest(cmd, c, f.accounts); err != nil {
 				return err
 			}
 			sb, err := a.existingSandbox(cmd.Context(), c, req)
@@ -1327,6 +1358,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	}
 	mcpRow(t, sb, m)
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))
+	if sb.Accounts != nil && len(*sb.Accounts) > 0 {
+		t.row("Accounts:", accountsText(*sb.Accounts))
+	}
 	t.row("Limited:", strings.Join(strs(sb.Limited), ", "))
 	for _, w := range strs(sb.Warnings) {
 		t.row("Warning:", oneLine(w))

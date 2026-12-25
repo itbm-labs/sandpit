@@ -74,57 +74,61 @@ var keyInfo = map[string]struct {
 	applies Applies
 	doc     string
 }{
-	"backend":                      {AppliesNew, "The backend: auto, gvisor, libkrun, vz, microvm, openvmm or a driver plug-in."},
-	"resources.cpus":               {AppliesNew, "The CPU limit. 0 means half of the host CPUs."},
-	"resources.memory":             {AppliesNew, "The memory limit. 0 means half of the host memory."},
-	"resources.disk":               {AppliesNew, "The disk limit."},
-	"approvals.enabled":            {AppliesNow, "Ask you about connections that no rule matches."},
-	"approvals.timeout":            {AppliesNow, "The time to wait for an answer. With no answer, the decision is deny."},
-	"docker":                       {AppliesNew, "Turn on Docker Engine in the sandbox."},
-	"runsc.path":                   {AppliesStart, "The runsc binary of gVisor. Empty means the binary of the package."},
-	"runsc.platform":               {AppliesStart, "The gVisor platform."},
-	"runsc.extra_flags":            {AppliesStart, "Extra flags of each runsc command."},
-	"hooks.create":                 {AppliesNow, "Programs that run when a sandbox is made."},
-	"hooks.start":                  {AppliesNow, "Programs that run when a sandbox starts."},
-	"hooks.stop":                   {AppliesNow, "Programs that run when a sandbox stops."},
-	"decision_hooks":               {AppliesRestart, "Programs or URLs that decide about connections that no rule matches."},
-	"network.upstream_ca_file":     {AppliesRestart, "A PEM file with more trusted CA certificates for upstream TLS."},
-	"network.upstream_proxy":       {AppliesNow, "The HTTP or HTTPS proxy for outbound connections. Empty means the proxy variables of the daemon."},
-	"agents":                       {AppliesNew, "The template of each agent, in place of its default template."},
-	"microvm.libkrun_path":         {AppliesStart, "The libkrun library, for development builds."},
-	"microvm.kernel_path":          {AppliesStart, "The guest kernel, for development builds."},
-	"microvm.openvmm_path":         {AppliesStart, "The openvmm.exe program on Windows."},
-	"microvm.windows_appcontainer": {AppliesStart, "Run the processes of the OpenVMM backend in an AppContainer."},
-	"ssh_agent.socket":             {AppliesNow, "The socket of the SSH agent of the host. Empty means the first good socket of a fixed list."},
-	"file_events.enabled":          {AppliesStart, "Send the file events of the host to the sandbox."},
-	"file_events.max_watches":      {AppliesStart, "The maximum number of folders to watch for each sandbox."},
-	"templates.base_image":         {AppliesNew, "The base image of the official templates."},
-	"oauth.browser_shim":           {AppliesStart, "Open the URLs of a sandbox in the browser of the host."},
-	"oauth.open_command":           {AppliesNow, "The host command that opens a URL."},
-	"mirror.enabled":               {AppliesStart, "Turn on the registry mirror for Docker Engine in the sandbox."},
-	"mirror.max_size":              {AppliesNow, "The maximum size of the cache of the registry mirror. 0 turns the cache off."},
-	"mirror.host_credentials":      {AppliesNow, "Let the registry mirror use your registry credentials on the host."},
-	"remote.ssh":                   {AppliesRestart, "Make the remote socket for clients over SSH."},
-	"remote.tls.listen":            {AppliesRestart, "The address of the TLS listener. Empty means no listener."},
-	"remote.tls.names":             {AppliesRestart, "The names of the server certificate that the daemon makes."},
-	"remote.tls.cert_file":         {AppliesRestart, "The PEM file of your own server certificate."},
-	"remote.tls.key_file":          {AppliesRestart, "The PEM file of the private key of your own server certificate."},
-	"remote.tls.client_ca_file":    {AppliesRestart, "The PEM file of your own CA for client certificates."},
-	"mcp.gateway":                  {AppliesStart, "Turn on the MCP gateway in the sandbox."},
-	"mcp.call_timeout":             {AppliesNow, "The longest time of one MCP request."},
-	"mcp.max_result":               {AppliesNow, "The largest result of one MCP request."},
-	"mcp.helper.resources.cpus":    {AppliesNow, "The CPU limit of a new MCP helper sandbox. 0 means resources.cpus."},
-	"mcp.helper.resources.memory":  {AppliesNow, "The memory limit of a new MCP helper sandbox. 0 means resources.memory."},
-	"mcp.helper.resources.disk":    {AppliesNow, "The disk limit of a new MCP helper sandbox. 0 means resources.disk."},
-	"mcp.helper.idle_timeout":      {AppliesNow, "Stop an MCP helper sandbox after this time with no request. 0 means never."},
-	"event_sinks":                  {AppliesNow, "The places that get a copy of the daemon events."},
-	"credentials.rate_limits":      {AppliesNow, "The largest number of requests with each credential, for each sandbox."},
-	"credential_helpers.dirs":      {AppliesNow, "The folders of the credential helpers. Empty means the helpers folder of the config folder."},
-	"credential_helpers.timeout":   {AppliesNow, "The longest time of one call to a credential helper."},
-	"credential_helpers.cache_ttl": {AppliesNow, "The time to keep a value from a credential helper in memory. 0 means no cache."},
-	"credential_helpers.pass_env":  {AppliesNow, "The variables of the daemon that a credential helper gets."},
-	"drivers.plugins":              {AppliesRestart, "The backend drivers in separate programs."},
-	"updates.check":                {AppliesNow, "Ask GitHub for a new version of Sandpit one time each day, and tell you in the terminal."},
+	"backend":                         {AppliesNew, "The backend: auto, gvisor, libkrun, vz, microvm, openvmm or a driver plug-in."},
+	"resources.cpus":                  {AppliesNew, "The CPU limit. 0 means half of the host CPUs."},
+	"resources.memory":                {AppliesNew, "The memory limit. 0 means half of the host memory."},
+	"resources.disk":                  {AppliesNew, "The disk limit."},
+	"approvals.enabled":               {AppliesNow, "Ask you about connections that no rule matches."},
+	"approvals.timeout":               {AppliesNow, "The time to wait for an answer. With no answer, the decision is deny."},
+	"docker":                          {AppliesNew, "Turn on Docker Engine in the sandbox."},
+	"agent_context":                   {AppliesStart, "Tell the agent about its sandbox in its instruction file."},
+	"runsc.path":                      {AppliesStart, "The runsc binary of gVisor. Empty means the binary of the package."},
+	"runsc.platform":                  {AppliesStart, "The gVisor platform."},
+	"runsc.extra_flags":               {AppliesStart, "Extra flags of each runsc command."},
+	"hooks.create":                    {AppliesNow, "Programs that run when a sandbox is made."},
+	"hooks.start":                     {AppliesNow, "Programs that run when a sandbox starts."},
+	"hooks.stop":                      {AppliesNow, "Programs that run when a sandbox stops."},
+	"decision_hooks":                  {AppliesRestart, "Programs or URLs that decide about connections that no rule matches."},
+	"network.upstream_ca_file":        {AppliesRestart, "A PEM file with more trusted CA certificates for upstream TLS."},
+	"network.upstream_proxy":          {AppliesNow, "The HTTP or HTTPS proxy for outbound connections. Empty means the proxy variables of the daemon."},
+	"network.upstream_proxy_resolves": {AppliesNow, "Let the upstream proxy resolve the names that the host cannot resolve."},
+	"agents":                          {AppliesNew, "The template of each agent, in place of its default template."},
+	"microvm.libkrun_path":            {AppliesStart, "The libkrun library, for development builds."},
+	"microvm.kernel_path":             {AppliesStart, "The guest kernel, for development builds."},
+	"microvm.openvmm_path":            {AppliesStart, "The openvmm.exe program on Windows."},
+	"microvm.windows_appcontainer":    {AppliesStart, "Run the processes of the OpenVMM backend in an AppContainer."},
+	"ssh_agent.socket":                {AppliesNow, "The socket of the SSH agent of the host. Empty means the first good socket of a fixed list."},
+	"file_events.enabled":             {AppliesStart, "Send the file events of the host to the sandbox."},
+	"file_events.max_watches":         {AppliesStart, "The maximum number of folders to watch for each sandbox."},
+	"templates.base_image":            {AppliesNew, "The base image of the official templates."},
+	"oauth.browser_shim":              {AppliesStart, "Open the URLs of a sandbox in the browser of the host."},
+	"oauth.open_command":              {AppliesNow, "The host command that opens a URL."},
+	"mirror.enabled":                  {AppliesStart, "Turn on the registry mirror for Docker Engine in the sandbox."},
+	"mirror.max_size":                 {AppliesNow, "The maximum size of the cache of the registry mirror. 0 turns the cache off."},
+	"mirror.host_credentials":         {AppliesNow, "Let the registry mirror use your registry credentials on the host."},
+	"remote.ssh":                      {AppliesRestart, "Make the remote socket for clients over SSH."},
+	"remote.tls.listen":               {AppliesRestart, "The address of the TLS listener. Empty means no listener."},
+	"remote.tls.names":                {AppliesRestart, "The names of the server certificate that the daemon makes."},
+	"remote.tls.cert_file":            {AppliesRestart, "The PEM file of your own server certificate."},
+	"remote.tls.key_file":             {AppliesRestart, "The PEM file of the private key of your own server certificate."},
+	"remote.tls.client_ca_file":       {AppliesRestart, "The PEM file of your own CA for client certificates."},
+	"mcp.gateway":                     {AppliesStart, "Turn on the MCP gateway in the sandbox."},
+	"mcp.call_timeout":                {AppliesNow, "The longest time of one MCP request."},
+	"mcp.max_result":                  {AppliesNow, "The largest result of one MCP request."},
+	"mcp.helper.resources.cpus":       {AppliesNow, "The CPU limit of a new MCP helper sandbox. 0 means resources.cpus."},
+	"mcp.helper.resources.memory":     {AppliesNow, "The memory limit of a new MCP helper sandbox. 0 means resources.memory."},
+	"mcp.helper.resources.disk":       {AppliesNow, "The disk limit of a new MCP helper sandbox. 0 means resources.disk."},
+	"mcp.helper.idle_timeout":         {AppliesNow, "Stop an MCP helper sandbox after this time with no request. 0 means never."},
+	"event_sinks":                     {AppliesNow, "The places that get a copy of the daemon events."},
+	"credentials.rate_limits":         {AppliesNow, "The largest number of requests with each credential, for each sandbox."},
+	"credentials.only_injected":       {AppliesNow, "Let sandboxes use model APIs and code hosts only with the credentials that Sandpit writes."},
+	"credentials.own_key_hosts":       {AppliesNow, "The hosts to which credentials.only_injected does not apply."},
+	"credential_helpers.dirs":         {AppliesNow, "The folders of the credential helpers. Empty means the helpers folder of the config folder."},
+	"credential_helpers.timeout":      {AppliesNow, "The longest time of one call to a credential helper."},
+	"credential_helpers.cache_ttl":    {AppliesNow, "The time to keep a value from a credential helper in memory. 0 means no cache."},
+	"credential_helpers.pass_env":     {AppliesNow, "The variables of the daemon that a credential helper gets."},
+	"drivers.plugins":                 {AppliesRestart, "The backend drivers in separate programs."},
+	"updates.check":                   {AppliesNow, "Ask GitHub for a new version of Sandpit one time each day, and tell you in the terminal."},
 }
 
 // hostOnlyKeys are the keys, or the groups of keys, with Key.HostOnly. The
@@ -288,6 +292,7 @@ func nearKeys(name string) []string {
 // that no pointer of the result is nil.
 func (s Settings) Resolved() Settings {
 	s.Docker = ptrTo(s.DockerEnabled())
+	s.AgentContext = ptrTo(s.AgentContextEnabled())
 	s.FileEvents.Enabled = ptrTo(s.FileEventsEnabled())
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
 	s.OAuth.BrowserShim = ptrTo(s.BrowserShimEnabled())
@@ -517,13 +522,43 @@ const maxValue = 64 << 10
 // or one or more texts for a TypeTexts. A list or a map can also be one
 // value in YAML or JSON. SetKey makes the file when it does not exist. It
 // keeps the comments and the other keys, and it does not write a file that
-// Load refuses. It refuses an event sink that the daemon would disable.
+// Load refuses. It refuses an event sink that the daemon would disable, and
+// a value that is out of its limits (LimitErrors).
 func SetKey(path string, k Key, values []string) error {
-	val, err := k.parse(values)
+	val, err := k.newValue(values)
 	if err != nil {
 		return err
 	}
 	return updateFile(path, func(root *yaml.Node) error { return k.setIn(root, val) })
+}
+
+// newValue makes the YAML value of k from the texts of the user, and checks
+// its limits.
+func (k Key) newValue(values []string) (*yaml.Node, error) {
+	val, err := k.parse(values)
+	if err != nil {
+		return nil, err
+	}
+	return val, checkLimits(k, val)
+}
+
+// checkLimits checks the limits of the value val of the key k, and not of
+// the other values of the file.
+func checkLimits(k Key, val *yaml.Node) error {
+	root := &yaml.Node{Kind: yaml.MappingNode}
+	m := root
+	for _, p := range k.path[:len(k.path)-1] {
+		m = mapValue(m, p)
+	}
+	*mapValue(m, k.path[len(k.path)-1]) = *val
+	s := Defaults()
+	if root.Decode(&s) != nil || s.Validate() != nil {
+		return nil // updateFile gives the error, if the file has it too.
+	}
+	if errs := s.LimitErrors(); len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
 }
 
 // setIn writes the value val of k into root, the top-level map of a
@@ -719,19 +754,25 @@ func blockStyle(n *yaml.Node) {
 }
 
 // CheckFile checks data, the text of a settings file, as Load does.
-// problems has the event sinks that the daemon would disable.
+// problems has the errors that do not stop the daemon: the event sinks that
+// it would disable, the values that are out of their limits, and the keys
+// that have no effect.
 func CheckFile(data []byte) (problems []string, err error) {
-	s := Defaults()
-	if err := decodeSettings(data, &s); err != nil {
-		return nil, err
-	}
-	if err := s.Validate(); err != nil {
+	s, err := parseFile(data)
+	if err != nil {
 		return nil, err
 	}
 	for i, err := range SinkProblems(s.EventSinks) {
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("event_sinks[%d]: %v", i, err))
 		}
+	}
+	for _, err := range s.LimitErrors() {
+		problems = append(problems, err.Error())
+	}
+	keys, _ := unknownIn(data) // parseFile gave the error of a bad file.
+	for _, k := range keys {
+		problems = append(problems, k.String())
 	}
 	return problems, nil
 }

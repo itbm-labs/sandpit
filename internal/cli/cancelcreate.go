@@ -79,6 +79,8 @@ func (a *app) startCreate(ctx context.Context, c *client.Client, req api.Sandbox
 // the create request, for a message to the user.
 func createOption(f string) string {
 	switch f {
+	case "accounts":
+		return "--account"
 	case "restart_policy":
 		return "--restart"
 	case "idle_timeout_seconds":

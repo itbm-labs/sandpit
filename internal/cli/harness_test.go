@@ -156,6 +156,7 @@ func (h *harness) deps() Deps {
 			delete(h.notif, c)
 		},
 		Paths: func() (paths.Paths, error) { return h.paths, nil },
+		// The tests never run the gh program of the computer.
 	}
 }
 

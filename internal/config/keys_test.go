@@ -144,7 +144,7 @@ func TestFindKey(t *testing.T) {
 		{"approvals", true, []string{"approvals.enabled", "approvals.timeout"}},
 		{"approval.timeout", false, []string{"approvals.timeout", "mcp.call_timeout", "mcp.helper.idle_timeout", "credential_helpers.timeout"}},
 		{"docekr", false, []string{"docker"}},
-		{"upstream-proxy", false, []string{"network.upstream_proxy"}},
+		{"upstream-proxy", false, []string{"network.upstream_proxy", "network.upstream_proxy_resolves"}},
 		{"agents.", false, nil},
 		{"", false, nil},
 		{"zzzzzzzzzzzz", false, nil},
@@ -193,6 +193,7 @@ mcp: {call_timeout: 90, helper: {idle_timeout: 0}}
 		{"mcp.helper.idle_timeout", "0s", "0s"},
 		{"credential_helpers.cache_ttl", "5m", "5m"},
 		{"docker", "true", "true"},
+		{"network.upstream_proxy_resolves", "false", "false"},
 		{"runsc.path", "", ""},
 		{"drivers.plugins", "", ""},
 	} {

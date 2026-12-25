@@ -16,7 +16,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/settings"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -396,11 +398,68 @@ credentials.rate_limits.anthropic.`,
 				}
 				values = []string{v}
 			}
-			return a.changeSettings(cmd, api.SettingsChange{Set: &[]api.SettingValue{{Key: args[0], Values: values}}})
+			f, err := a.changeSettings(cmd, api.SettingsChange{Set: &[]api.SettingValue{{Key: args[0], Values: values}}})
+			if err != nil {
+				return err
+			}
+			if w := unknownEntry(cmd.Context(), f, args[0]); w != "" {
+				a.warnf("%s", w)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&fromStdin, "value-stdin", false, "read the VALUE from stdin, or ask for it with no echo in a terminal")
 	return cmd
+}
+
+// unknownEntry returns a warning when key, an entry of a map, has a name that
+// Sandpit does not know, for example agents.claud. Such an entry has no
+// effect. It is not an error: a person can set the rate limit of a custom
+// secret first, and then make the secret.
+func unknownEntry(ctx context.Context, f *settingsFile, key string) string {
+	mean := func(key string, near []string) string {
+		if len(near) == 0 {
+			return ""
+		}
+		return clean(" Did you mean " + key + strings.Join(near, " or "+key) + "?")
+	}
+	if name, ok := strings.CutPrefix(key, "agents."); ok {
+		if _, known := agents.Lookup(name); known {
+			return ""
+		}
+		var names []string
+		for _, ag := range agents.Builtin() {
+			names = append(names, ag.Name)
+		}
+		hint := mean("agents.", nearest.Matches(name, names))
+		if hint == "" {
+			hint = " The agents are " + strings.Join(names, ", ") + "."
+		}
+		return fmt.Sprintf("No agent has the name %q, so %s has no effect.%s", name, clean(key), hint)
+	}
+	name, ok := strings.CutPrefix(key, "credentials.rate_limits.")
+	if !ok || !f.running || name == config.AnyBinding || strings.HasPrefix(name, "kit:") || strings.HasPrefix(name, "mcp:") {
+		return "" // Only the daemon knows the services and the custom secrets.
+	}
+	services, err := f.c.ListServices(ctx)
+	if err != nil {
+		return ""
+	}
+	secrets, err := f.c.ListSecrets(ctx)
+	if err != nil {
+		return ""
+	}
+	var names []string
+	for _, s := range services {
+		names = append(names, s.Name)
+	}
+	for _, s := range secrets {
+		names = append(names, s.Name)
+	}
+	if slices.Contains(names, name) {
+		return ""
+	}
+	return fmt.Sprintf("No service and no custom secret has the name %q, so %s has no effect now.%s", name, clean(key), mean("credentials.rate_limits.", nearest.Matches(name, names)))
 }
 
 // maxSettingInput is the largest VALUE that settings set reads from stdin.
@@ -452,31 +511,32 @@ group, for example approvals: then unset removes each key of the group.`,
 		},
 		ValidArgsFunction: completeSettings(-1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.changeSettings(cmd, api.SettingsChange{Unset: &args})
+			_, err := a.changeSettings(cmd, api.SettingsChange{Unset: &args})
+			return err
 		},
 	}
 }
 
 // changeSettings is the work of set and unset. It writes all changes in one
 // step, makes the daemon read the file again and prints the new values.
-func (a *app) changeSettings(cmd *cobra.Command, ch api.SettingsChange) error {
+func (a *app) changeSettings(cmd *cobra.Command, ch api.SettingsChange) (*settingsFile, error) {
 	f, err := a.settingsFile(cmd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	res, err := a.writeSettings(cmd.Context(), f, ch)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, name := range res.NotSet {
 		a.infof("The settings file does not set %s.", clean(name))
 	}
 	if len(deref(ch.Set)) == 0 && len(res.NotSet) == len(deref(ch.Unset)) {
-		return nil
+		return f, nil
 	}
 	if a.jsonOut() {
 		if err := a.printJSON(res); err != nil {
-			return err
+			return nil, err
 		}
 	} else if !a.quiet {
 		for _, x := range res.Settings {
@@ -484,7 +544,7 @@ func (a *app) changeSettings(cmd *cobra.Command, ch api.SettingsChange) error {
 		}
 	}
 	a.settingsNotes(res.Settings)
-	return a.settingsReloaded(f, res.Reload, res.Settings)
+	return f, a.settingsReloaded(f, res.Reload, res.Settings)
 }
 
 // settingsChange is a api.SettingsChangeResult with no reload when the
@@ -721,6 +781,7 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 	if err := os.WriteFile(tmp, start, 0o600); err != nil {
 		return fail(err)
 	}
+	var saved []byte
 	for {
 		if err := a.runEditor(ctx, tmp); err != nil {
 			return err
@@ -733,7 +794,7 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 			a.infof("No change.")
 			return nil
 		}
-		if _, err := config.CheckFile(data); err != nil {
+		if err := config.CheckChange(old, data); err != nil {
 			fmt.Fprintf(a.errOut, "The new text has an error: %s\n", clean(err.Error()))
 			if again, aerr := a.askAgain(); aerr != nil || !again {
 				keep = true
@@ -749,6 +810,7 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 			keep = true
 			return &sandpitError{msg: err.Error(), hint: "Your text is in " + tmp + ". Copy your changes to the file, or run the command again."}
 		}
+		saved = data
 		break
 	}
 	fmt.Fprintf(a.errOut, "Saved %s.\n", clean(f.path))
@@ -756,6 +818,11 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 	if f.running {
 		if res, err = a.reloadDaemon(ctx, f.c); err != nil {
 			return a.savedNotReloaded(f, err)
+		}
+	} else if problems, err := config.CheckFile(saved); err == nil {
+		// A daemon that runs gives these problems in the reload.
+		for _, p := range problems {
+			a.warnf("%s", oneLine(p))
 		}
 	}
 	return a.settingsReloaded(f, res, nil)

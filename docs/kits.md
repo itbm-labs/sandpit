@@ -162,7 +162,13 @@ The builder sandbox:
   (`ghcr.io/itbm-labs/sandpit/base:1`). The template must have Docker with buildx.
 - uses the network policy of the host. The policy must allow Docker Hub
   for the frontend `docker/sandbox-kit:3.0.0-m.14`, and the registries of
-  the images of the kit.
+  the images of the kit. The `balanced` preset allows Docker Hub and the
+  common registries.
+- pulls the images through the
+  [registry mirror](templates.md#registry-mirror), which uses the registry
+  logins of the host. Some images need a login, for example the Docker
+  Hardened Images of `dhi.io`. The official example kits use these images.
+  Log in on the host before you build such a kit: `docker login dhi.io`.
 - goes at the end of the build. `--keep` keeps it, so that you can look
   for errors.
 
@@ -735,7 +741,9 @@ no profile.
 - At each start, Sandpit writes its part of the profile between the lines
   `<!-- sandpit:kit-context begin -->` and
   `<!-- sandpit:kit-context end -->`. It keeps all other text, the owner
-  and the mode of the file.
+  and the mode of the file. The part starts with the
+  [facts about the sandbox](concepts.md#the-text-for-the-agent), unless the
+  setting `agent_context` is `false`.
 - Bodies that a kit gives on demand get a link in a Kits index. Inline
   bodies and mixin bodies go into `.sandpit-kits/NN-KIT.md` beside the
   first profile.
@@ -1054,9 +1062,7 @@ to validate the test kits only. The daemon of `make kit-tck-validate` has
 another home folder, so it does not see a login in `~/.docker`. Set
 `DOCKER_CONFIG` to a folder before you log in, and keep it set for
 `make kit-tck-validate`. The network policy of the builder sandbox must
-also allow `dhi.io`. The `balanced` preset does not allow it, so the
-mirror refuses the pull with `DENIED`, and the policy log shows a deny
-record for `dhi.io`.
+also allow `dhi.io`. The `balanced` preset allows it.
 
 ### The adapter
 
@@ -1181,8 +1187,8 @@ suite also accepted the body in a file of the kit that the profile links
 to. With this one change, all cases of the check passed.
 
 The example kits `claude` and `codex` did not build. The builder sandbox
-had no login for `dhi.io`, and the `balanced` preset does not allow
-`dhi.io` (see [Run the suites](#run-the-suites)).
+had no login for `dhi.io`, and the `balanced` preset of that version did not
+allow `dhi.io` (see [Run the suites](#run-the-suites)).
 
 These checks skip on Sandpit:
 
@@ -1235,7 +1241,7 @@ default is `kvm@1`.
 | `kit_credential_missing` | A required credential or registry login of the kits has no secret. Set the secret with `sandpit secret set NAME`, or log in to the registry, then start the sandbox again. |
 | `kit_invalid` | A kit descriptor or a kit setting is not valid. Read the error, and correct the kit or the kit options. |
 | `kit_too_large` | A kit or a composition is larger than a [limit](#limits). Use smaller kits. |
-| `sandpit kit build` cannot pull the frontend or an image. | The builder sandbox uses the network policy of the host. Allow Docker Hub and the registries of the images of the kit. |
+| `sandpit kit build` cannot pull the frontend or an image. | The builder sandbox uses the network policy of the host. Allow Docker Hub and the registries of the images of the kit. For an image that needs a login, for example of `dhi.io`, log in on the host with `docker login dhi.io`. |
 | `org_locked` | The organisation policy does not allow the kit or the type. Ask your administrator, or use other kits. |
 | The kit state of the sandbox is missing or not valid. | Recreate the sandbox and give its kits with their arguments again. |
 | The image of the kits of the sandbox is not on the host. | Recreate the sandbox. |

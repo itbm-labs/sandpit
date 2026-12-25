@@ -47,6 +47,8 @@ port on a loopback address only.
 | `getPolicy` | GET | `/v1/policy` | `read` |
 | `updatePolicy` | PUT | `/v1/policy` | `admin` |
 | `checkPolicy` | POST | `/v1/policy/check` | `read` |
+| `listPolicyConnections` | GET | `/v1/policy/connections` | `read` |
+| `listPolicyGroups` | GET | `/v1/policy/groups` | `read` |
 | `getPolicyLog` | GET | `/v1/policy/log` | `read` |
 | `getPolicyLogOCSF` | GET | `/v1/policy/log/ocsf` | `read` |
 | `getOrgPolicy` | GET | `/v1/policy/org` | `read` |
@@ -91,6 +93,7 @@ port on a loopback address only.
 | `putSecret` | PUT | `/v1/secrets/{scope}/{name}` | `admin` |
 | `putSecretHelper` | PUT | `/v1/secrets/{scope}/{name}/helper` | `admin` |
 | `startSecretLogin` | POST | `/v1/secrets/{scope}/{name}/login` | `admin` |
+| `verifySecret` | POST | `/v1/secrets/{scope}/{name}/verify` | `admin` |
 | `listServices` | GET | `/v1/services` | `read` |
 | `getDiskUsage` | GET | `/v1/system/df` | `read` |
 | `getHealth` | GET | `/v1/system/health` | `read` |

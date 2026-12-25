@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"runtime"
@@ -41,8 +42,13 @@ the host. The tokens stay on the host.
 A secret can also get its value from a credential helper: a program on the
 host that reads a password manager or a secret manager. The value stays in
 that manager. Set such a secret with "sandpit secret set NAME --helper
-HELPER --key KEY". List the helpers with "sandpit secret helpers ls".`
-	cmd.AddCommand(a.secretSetCmd(), a.secretSetCustomCmd(), a.secretLsCmd(), a.secretRmCmd(), a.secretLoginCmd(), a.secretImportCmd(), a.secretImportEnvCmd(), a.servicesCmd(), a.secretHelpersCmd())
+HELPER --key KEY". List the helpers with "sandpit secret helpers ls".
+
+A secret is for all sandboxes (the global scope), for one sandbox
+(--sandbox), or for an account (--account). An account has another secret
+for a service, for example a key for your work. Only the sandboxes that you
+make with --account use it.`
+	cmd.AddCommand(a.secretSetCmd(), a.secretSetCustomCmd(), a.secretLsCmd(), a.secretVerifyCmd(), a.secretRmCmd(), a.secretLoginCmd(), a.secretImportCmd(), a.secretImportEnvCmd(), a.servicesCmd(), a.secretHelpersCmd())
 	return cmd
 }
 
@@ -148,14 +154,15 @@ func secretSource(cmd *cobra.Command, fromStdin bool, fromFile string) error {
 
 func (a *app) secretSetCmd() *cobra.Command {
 	var (
-		sandbox   string
+		sf        secretScopeFlags
 		fromStdin bool
 		fromFile  string
 		oauth     bool
+		verify    bool
 		hf        helperFlags
 	)
 	cmd := &cobra.Command{
-		Use:   "set SERVICE [--sandbox NAME] [--value-stdin | --from-file FILE | --oauth | --helper HELPER --key KEY [--cache D]]",
+		Use:   "set SERVICE [--sandbox NAME | --account NAME] [--verify] [--value-stdin | --from-file FILE | --oauth | --helper HELPER --key KEY [--cache D]]",
 		Short: "Set the secret of a service",
 		Long: `Set stores the secret of a built-in service, for example anthropic, in the
 keychain. In a terminal, set asks for the value with no echo. Else it reads
@@ -167,6 +174,15 @@ server.
 
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
+
+With --account NAME, the secret is for the account NAME. Only a sandbox that
+you make with "sandpit run --account NAME" uses it. This sandbox does not
+use the global secret of the service.
+
+Set warns when the value does not look like a value of the service. With
+--verify, the daemon then asks the server of the service if it accepts the
+value. Set returns exit code 1 when the server refuses it. The secret stays
+set.
 
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
@@ -191,11 +207,14 @@ sandpit-credential-HELPER on the host when a sandbox needs the value. The
 daemon removes the value that its store has for the secret. The daemon
 keeps the value of the helper in memory for the time of --cache. The
 default is the setting credential_helpers.cache_ttl (5 minutes). The time
-is 0, or from 10s to 24h. --helper also works for a custom secret that
-exists. List the helpers with "sandpit secret helpers ls", and the keys of
-a helper with "sandpit secret helpers keys HELPER".`,
+is 0, or from 10s to 24h. Set runs the helper one time. When the helper
+fails, set shows its error and returns exit code 1, and the secret stays
+set. --helper also works for a custom secret that exists. List the helpers
+with "sandpit secret helpers ls", and the keys of a helper with "sandpit
+secret helpers keys HELPER".`,
 		Example: `  sandpit secret set anthropic
   sandpit secret set github --sandbox claude-my-app
+  sandpit secret set github --account work --verify
   sandpit secret set openai --oauth
   pass show openai | sandpit secret set openai --value-stdin
   sandpit secret set github --from-file ~/.config/tokens/github
@@ -218,6 +237,13 @@ a helper with "sandpit secret helpers keys HELPER".`,
 			if err := hf.check(cmd, fromStdin || fromFile != "" || oauth); err != nil {
 				return err
 			}
+			scope, err := sf.scope(cmd)
+			if err != nil {
+				return err
+			}
+			if verify && oauth {
+				return usagef(cmd, "--verify goes with a value, not with --oauth: the login itself shows that the service accepts it")
+			}
 			if hf.helper != "" {
 				ref, err := hf.ref(cmd)
 				if err != nil {
@@ -227,16 +253,20 @@ a helper with "sandpit secret helpers keys HELPER".`,
 				if err != nil {
 					return err
 				}
-				return a.setHelperSecret(cmd.Context(), c, secretScope(sandbox), name, ref)
+				return a.setHelperSecret(cmd.Context(), c, scope, name, ref, verify)
 			}
 			if oauth {
 				if fromStdin || fromFile != "" {
 					return usagef(cmd, "--oauth runs a login and takes no value, so do not give --value-stdin or --from-file with it")
 				}
-				return a.oauthLogin(cmd, name, loginOpts{sandbox: sandbox, timeout: defaultLoginTimeout})
+				return a.oauthLogin(cmd, name, loginOpts{scope: scope, timeout: defaultLoginTimeout})
 			}
 			c, err := a.client()
 			if err != nil {
+				return err
+			}
+			// Check the name before the question for the value.
+			if err := a.checkSecret(cmd.Context(), c, scope, name, nil); err != nil {
 				return err
 			}
 			var v []byte
@@ -255,13 +285,14 @@ a helper with "sandpit secret helpers keys HELPER".`,
 			if len(v) == 0 {
 				return &cmdError{msg: "the secret is empty"}
 			}
-			return a.putSecret(cmd.Context(), c, secretScope(sandbox), name, string(v))
+			return a.putSecret(cmd.Context(), c, scope, name, string(v), verify)
 		},
 	}
-	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
+	sf.add(cmd, a)
 	cmd.Flags().BoolVar(&fromStdin, "value-stdin", false, "read the value from stdin")
 	cmd.Flags().StringVar(&fromFile, "from-file", "", "read the value from FILE on this computer")
 	cmd.Flags().BoolVar(&oauth, "oauth", false, "run an OAuth login on the host in place of a value (see: sandpit secret login)")
+	cmd.Flags().BoolVar(&verify, "verify", false, "ask the service if it accepts the value")
 	hf.add(cmd)
 	return cmd
 }
@@ -333,39 +364,83 @@ func (a *app) readAWSKey() ([]byte, error) {
 	return awsKeyJSON(id, secret, token)
 }
 
-func (a *app) putSecret(ctx context.Context, c *client.Client, scope, name, value string) error {
+func (a *app) putSecret(ctx context.Context, c *client.Client, scope, name, value string, verify bool) error {
 	s, err := c.PutSecret(ctx, scope, name, value)
 	if err != nil {
 		return err
 	}
-	if a.jsonOut() {
-		return a.printJSON(s)
+	return a.secretDone(ctx, c, s, verify)
+}
+
+// customFlags are the options of secret set-custom that give the definition.
+type customFlags struct {
+	hosts, env, in []string
+	prefix         string
+	keepValue      bool
+}
+
+// spec returns the definition of the options.
+func (f *customFlags) spec(cmd *cobra.Command) (api.CustomSecretSpec, error) {
+	var spec api.CustomSecretSpec
+	hosts := splitList(f.hosts)
+	switch {
+	case len(hosts) == 1 && !strings.Contains(hosts[0], "*"):
+		// An older daemon knows only host.
+		spec.Host = &hosts[0]
+	case len(hosts) > 0:
+		spec.Hosts = &hosts
+	case !f.keepValue:
+		return spec, usagef(cmd, "secret set-custom needs the host that gets the value: --host HOST")
 	}
-	store := str(s.Store)
-	if store != "" {
-		store = " in the " + store + " store"
+	places, err := placesOf(cmd, f.in)
+	if err != nil {
+		return spec, err
 	}
-	_, err = fmt.Fprintf(a.out, "Secret %s is set for %s%s.\n", clean(s.Name), clean(s.Scope), clean(store))
-	if err == nil && s.Scope != "global" && s.Kind != api.SecretKindCustom {
-		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
+	if len(places) > 0 {
+		spec.Places = &places
 	}
-	return err
+	if e := splitList(f.env); len(e) > 0 {
+		spec.Env = &e
+	}
+	if cmd.Flags().Changed("prefix") {
+		spec.Prefix = &f.prefix
+	}
+	return spec, nil
+}
+
+// args returns the options as text for a command line in a hint.
+func (f *customFlags) args(cmd *cobra.Command) string {
+	var b strings.Builder
+	for _, h := range splitList(f.hosts) {
+		b.WriteString(" --host " + shellWord(h))
+	}
+	if in := splitList(f.in); len(in) > 0 {
+		b.WriteString(" --in " + strings.Join(in, ","))
+	}
+	if e := splitList(f.env); len(e) > 0 {
+		b.WriteString(" --env " + strings.Join(e, ","))
+	}
+	if cmd.Flags().Changed("prefix") {
+		fmt.Fprintf(&b, " --prefix %q", f.prefix)
+	}
+	return b.String()
 }
 
 func (a *app) secretSetCustomCmd() *cobra.Command {
 	var (
-		host, prefix, sandbox string
-		env                   []string
-		fromStdin             bool
-		fromFile              string
-		hf                    helperFlags
+		cf        customFlags
+		sandbox   string
+		fromStdin bool
+		fromFile  string
+		allow     bool
+		hf        helperFlags
 	)
 	cmd := &cobra.Command{
-		Use:   "set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin | --from-file FILE | --helper HELPER --key KEY [--cache D]]",
-		Short: "Set a custom secret for one host",
-		Long: `Set-custom stores a secret of your own for one host, for example the API key
-of a service that is not built in. In a terminal, set-custom asks for the
-value with no echo. Else it reads the value from stdin. With --from-file
+		Use:   "set-custom NAME --host HOST [--host HOST]... [--in header,query,body] [--env VAR]... [--prefix P] [--sandbox NAME] [--allow] [--value-stdin | --from-file FILE | --keep-value | --helper HELPER --key KEY [--cache D]]",
+		Short: "Set a custom secret for one or more hosts",
+		Long: `Set-custom stores a secret of your own for one or more hosts, for example the
+API key of a service that is not built in. In a terminal, set-custom asks for
+the value with no echo. Else it reads the value from stdin. With --from-file
 FILE, set-custom reads the value from a file on this computer. The command
 line never holds the value.
 
@@ -375,19 +450,31 @@ placeholder is the prefix and 32 random characters. The default prefix is
 sandpit-cs-. Give --prefix when a tool checks the start of the key.
 
 The gateway replaces the placeholder with the value only in HTTPS requests
-to HOST: in the header values, in the query and in the body. It does not
-change the URL path. The placeholder or the value in a request to another
-host is misuse, and the gateway blocks the request.
+to the hosts of --host, and only in the header values. When the service needs
+the value in the query of the URL or in the body, give the places with --in,
+for example --in header,body. An agent that can write the value into a body
+can also write it into a text that it reads again, for example a comment or a
+file on the same service. So give only the places that the service needs. The
+gateway does not change the URL path. The placeholder in another place, and
+the placeholder or the value in a request to another host, stops the request.
 
-HOST is one host name or IP address, with an optional :PORT. Wildcards are
-not valid. The value must have at least 8 bytes. The scope is global, or
-one sandbox with --sandbox. Set-custom warns when a variable is also a
-variable of a built-in service, and when the network policy does not allow
-HOST.
+HOST is a host name or an IP address, with an optional :PORT. Give --host
+again for each host, 32 at most. "*.example.com" is for the names with one
+more label, and "**.example.com" is for all names below example.com. The
+domain must belong to one owner: "*.com" and "*.github.io" are not valid. Give
+the exact names when you know them. Put a wildcard in quotes, because the
+shell also uses the character.
+
+The value must have at least 8 bytes. The scope is global, or one sandbox with
+--sandbox. Set-custom warns when a variable is also a variable of a built-in
+service, and when the network policy does not allow a host. With --allow,
+set-custom adds an allow rule for these hosts, in the same scope.
 
 A sandbox gets the placeholder at its next start. A new value or a new host
-has an effect at once. Run set-custom again to replace the definition. To
-change only the value, run "sandpit secret set NAME".
+has an effect at once. Run set-custom again to replace the definition. With
+--keep-value, set-custom asks for no value: it changes only the parts of the
+definition that you give, and keeps the value and the other parts. To change
+only the value, run "sandpit secret set NAME".
 
 With --helper, set-custom takes no value. The new custom secret gets its
 value from the credential helper HELPER, with the key KEY, as with
@@ -396,7 +483,9 @@ the helper of a custom secret that exists, run "sandpit secret set NAME
 --helper HELPER --key KEY".`,
 		Example: `  sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
   pass show jira | sandpit secret set-custom jira --host jira.example.com:8443 --value-stdin
-  sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app
+  sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app --allow
+  sandpit secret set-custom tracker --host api.example.com --host uploads.example.com
+  sandpit secret set-custom tracker --in header,body --keep-value
   sandpit secret set-custom jira --host jira.example.com --helper vault --key kv/jira`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 {
@@ -404,9 +493,6 @@ the helper of a custom secret that exists, run "sandpit secret set NAME
 			}
 			if len(args) == 0 {
 				return usagef(cmd, "secret set-custom needs a NAME, for example: sandpit secret set-custom stripe --host api.stripe.com")
-			}
-			if host == "" {
-				return usagef(cmd, "secret set-custom needs the host that gets the value: --host HOST")
 			}
 			return nil
 		},
@@ -418,38 +504,45 @@ the helper of a custom secret that exists, run "sandpit secret set NAME
 			if err := hf.check(cmd, fromStdin || fromFile != ""); err != nil {
 				return err
 			}
+			if cf.keepValue && (fromStdin || fromFile != "" || hf.helper != "") {
+				return usagef(cmd, "--keep-value keeps the value that the secret has, so do not give --value-stdin, --from-file or --helper with it")
+			}
+			spec, err := cf.spec(cmd)
+			if err != nil {
+				return err
+			}
 			var ref api.SecretHelperRef
 			if hf.helper != "" {
-				r, err := hf.ref(cmd)
-				if err != nil {
+				if ref, err = hf.ref(cmd); err != nil {
 					return err
 				}
-				ref = r
 			}
 			c, err := a.client()
 			if err != nil {
 				return err
 			}
-			spec := api.CustomSecretSpec{Host: host}
-			if e := splitList(env); len(e) > 0 {
-				spec.Env = &e
+			scope := secretScope(sandbox)
+			switch {
+			case hf.helper != "":
+				return a.setCustomHelper(cmd.Context(), c, sandbox, name, spec, ref, allow)
+			case cf.keepValue:
+				s, err := c.RedefineCustomSecret(cmd.Context(), scope, name, spec)
+				if err != nil {
+					return err
+				}
+				return a.customDone(cmd.Context(), c, s, sandbox, allow)
 			}
-			if cmd.Flags().Changed("prefix") {
-				spec.Prefix = &prefix
-			}
-			if hf.helper != "" {
-				return a.setCustomHelper(cmd.Context(), c, sandbox, name, spec, ref)
+			// Check the definition before the question for the value.
+			if err := a.checkSecret(cmd.Context(), c, scope, name, &spec); err != nil {
+				return err
 			}
 			// The hint for --no-input repeats the definition and the scope.
-			retry := fmt.Sprintf("sandpit secret set-custom %s --host %s", name, host)
-			if e := splitList(env); len(e) > 0 {
-				retry += " --env " + strings.Join(e, ",")
-			}
-			if cmd.Flags().Changed("prefix") {
-				retry += fmt.Sprintf(" --prefix %q", prefix)
-			}
+			retry := "sandpit secret set-custom " + name + cf.args(cmd)
 			if sandbox != "" {
 				retry += " --sandbox " + sandbox
+			}
+			if allow {
+				retry += " --allow"
 			}
 			retry += " --value-stdin < FILE"
 			var v []byte
@@ -465,17 +558,21 @@ the helper of a custom secret that exists, run "sandpit secret set NAME
 			if len(v) == 0 {
 				return &cmdError{msg: "the secret is empty"}
 			}
-			s, err := c.PutCustomSecret(cmd.Context(), secretScope(sandbox), name, string(v), spec)
+			s, err := c.PutCustomSecret(cmd.Context(), scope, name, string(v), spec)
 			if err != nil {
 				return err
 			}
-			return a.customDone(cmd.Context(), c, s, sandbox)
+			return a.customDone(cmd.Context(), c, s, sandbox, allow)
 		},
 	}
-	cmd.Flags().StringVar(&host, "host", "", "the one host that gets the value: HOST or HOST:PORT (required)")
-	cmd.Flags().StringArrayVar(&env, "env", nil, "a guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case)")
-	cmd.Flags().StringVar(&prefix, "prefix", "", "the start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-)")
+	cmd.Flags().StringArrayVar(&cf.hosts, "host", nil, "a host that gets the value: HOST, HOST:PORT or a wildcard such as '*.example.com'; repeat it, or give hosts with commas (required)")
+	cmd.Flags().StringArrayVar(&cf.in, "in", nil, "the places of a request that get the value: header, query and body; repeat it, or give places with commas (default: header)")
+	cmd.Flags().StringArrayVar(&cf.env, "env", nil, "a guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case)")
+	cmd.Flags().StringVar(&cf.prefix, "prefix", "", "the start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-)")
+	cmd.Flags().BoolVar(&cf.keepValue, "keep-value", false, "change the definition of a custom secret, and keep its value")
 	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
+	_ = cmd.RegisterFlagCompletionFunc("sandbox", a.completeSandboxes)
+	cmd.Flags().BoolVar(&allow, "allow", false, "allow the hosts in the network policy, in the same scope")
 	cmd.Flags().BoolVar(&fromStdin, "value-stdin", false, "read the value from stdin")
 	cmd.Flags().StringVar(&fromFile, "from-file", "", "read the value from FILE on this computer")
 	hf.add(cmd)
@@ -483,8 +580,9 @@ the helper of a custom secret that exists, run "sandpit secret set NAME
 }
 
 // customDone prints the custom secret s that set-custom made, and the
-// warnings for it.
-func (a *app) customDone(ctx context.Context, c *client.Client, s *api.Secret, sandbox string) error {
+// warnings for it. With allow, it adds a policy rule for the hosts that the
+// policy does not allow.
+func (a *app) customDone(ctx context.Context, c *client.Client, s *api.Secret, sandbox string, allow bool) error {
 	if a.jsonOut() {
 		if err := a.printJSON(s); err != nil {
 			return err
@@ -494,57 +592,148 @@ func (a *app) customDone(ctx context.Context, c *client.Client, s *api.Secret, s
 		if store != "" {
 			store = " in the " + store + " store"
 		}
-		if _, err := fmt.Fprintf(a.out, "Custom secret %s is set for %s%s: host %s, variables %s.\n",
-			clean(s.Name), clean(s.Scope), clean(store), clean(join(s.Hosts)), clean(strings.Join(strs(s.Env), ", "))); err != nil {
+		hosts := strs(s.Hosts)
+		text := "host " + strings.Join(hosts, ", ")
+		if len(hosts) != 1 {
+			text = "hosts " + strings.Join(hosts, ", ")
+		}
+		if p := placesText(s); p != "" && !headerOnly(s) {
+			text += ", places " + p
+		}
+		if _, err := fmt.Fprintf(a.out, "Custom secret %s is set for %s%s: %s, variables %s.\n",
+			clean(s.Name), clean(scopeName(s.Scope)), clean(store), clean(text), clean(strings.Join(strs(s.Env), ", "))); err != nil {
 			return err
 		}
+		a.secretWarnings(s)
 	}
-	a.customWarnings(ctx, c, s, sandbox)
+	a.customEnvWarnings(ctx, c, s)
+	if err := a.customPolicy(ctx, c, s, sandbox, allow); err != nil {
+		return err
+	}
 	a.infof("A sandbox gets the placeholder at its next start. Restart a running sandbox to use a new custom secret.")
 	return nil
 }
 
-// customWarnings warns when a guest variable of the custom secret s is
-// also a variable of a built-in service, and when the network policy does
-// not allow its host. The secret is set already, so a check that fails
-// gives no warning and no error.
-func (a *app) customWarnings(ctx context.Context, c *client.Client, s *api.Secret, sandbox string) {
-	if services, err := c.ListServices(ctx); err == nil {
-		for _, e := range strs(s.Env) {
-			for _, svc := range services {
-				if slices.Contains(svc.Env, e) {
-					a.warnf("the variable %s is also a variable of the built-in service %s. In a sandbox, %s gets the placeholder of the custom secret %s, not the placeholder of %s.",
-						clean(e), clean(svc.Name), clean(e), clean(s.Name), clean(svc.Name))
-				}
+// customEnvWarnings warns when a guest variable of the custom secret s is
+// also a variable of a built-in service. The secret is set already, so a
+// check that fails gives no warning and no error.
+func (a *app) customEnvWarnings(ctx context.Context, c *client.Client, s *api.Secret) {
+	services, err := c.ListServices(ctx)
+	if err != nil {
+		return
+	}
+	for _, e := range strs(s.Env) {
+		for _, svc := range services {
+			if slices.Contains(svc.Env, e) {
+				a.warnf("the variable %s is also a variable of the built-in service %s. In a sandbox, %s gets the placeholder of the custom secret %s, not the placeholder of %s.",
+					clean(e), clean(svc.Name), clean(e), clean(s.Name), clean(svc.Name))
 			}
 		}
 	}
-	hosts := strs(s.Hosts)
-	if len(hosts) == 0 {
-		return
-	}
-	req, err := parseDestination(hosts[0])
-	if err != nil {
-		return
-	}
+}
+
+// maxPolicyChecks limits the policy checks for one custom secret: a secret
+// can have 32 hosts, and a user can have many sandboxes.
+const maxPolicyChecks = 100
+
+// customPolicy warns when the network policy does not allow a host of the
+// custom secret s. For a global secret, it also looks at the rules of each
+// sandbox: a rule can allow the host in only some sandboxes. With allow, it
+// adds a rule in place of the warning. A check that fails gives no warning
+// and no error.
+func (a *app) customPolicy(ctx context.Context, c *client.Client, s *api.Secret, sandbox string, allow bool) error {
 	scopeFlag := ""
 	if sandbox != "" {
-		req.Sandbox = &sandbox
 		scopeFlag = " --sandbox " + sandbox
+	}
+	var denied []string
+	for _, host := range strs(s.Hosts) {
+		res := a.checkSecretHost(ctx, c, host, sandbox)
+		if res == nil || res.Decision == api.PolicyCheckResultDecisionAllow {
+			continue
+		}
+		denied = append(denied, host)
+		if allow {
+			continue
+		}
+		dest := fmt.Sprintf("%s:%d", clean(hostOnly(host)), res.Port)
+		cmd := clean("sandpit policy allow network " + shellWord(host) + scopeFlag)
+		switch boxes := a.sandboxesWith(ctx, c, host, sandbox, len(denied)); {
+		case len(boxes) > 0:
+			a.warnf("the network policy allows %s only in the sandbox %s, so only this sandbox can use the secret. To allow the host in all sandboxes, run: %s",
+				dest, clean(strings.Join(boxes, ", ")), cmd)
+		case res.Decision == api.PolicyCheckResultDecisionAsk:
+			a.warnf("the network policy allows %s only after an approval (rule %s). Allow the host with: %s", dest, clean(res.RuleId), cmd)
+		default:
+			a.warnf("the network policy does not allow %s (rule %s), so a sandbox cannot use the secret. Allow the host with: %s", dest, clean(res.RuleId), cmd)
+		}
+	}
+	if !allow || len(denied) == 0 {
+		return nil
+	}
+	req := api.PolicyRuleCreate{Decision: api.RuleDecisionAllow, Kind: api.Network, Hosts: denied}
+	if sandbox != "" {
+		req.Sandbox = &sandbox
+	}
+	r, err := c.CreatePolicyRule(ctx, req)
+	if err != nil {
+		_, msg, hint := classify(err)
+		return &cmdError{msg: fmt.Sprintf("the secret %s is set, but Sandpit did not allow its hosts: %s", clean(s.Name), msg), hint: hint}
+	}
+	a.infof("Added rule %s: %s (%s).", clean(r.Id), ruleSummary(*r), clean(ruleScope(*r)))
+	for _, w := range strs(r.Warnings) {
+		a.warnf("%s", oneLine(w))
+	}
+	return nil
+}
+
+// hostOnly returns a host of a custom secret with no port.
+func hostOnly(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		return h
+	}
+	return host
+}
+
+// checkSecretHost asks the policy about a host of a custom secret. For a
+// wildcard, it asks about one name that the wildcard has. It returns nil when
+// the check is not possible.
+func (a *app) checkSecretHost(ctx context.Context, c *client.Client, host, sandbox string) *api.PolicyCheckResult {
+	if i := strings.LastIndex(host, "*."); i >= 0 {
+		host = "any." + host[i+len("*."):]
+	}
+	req, err := parseDestination(host)
+	if err != nil {
+		return nil
+	}
+	if sandbox != "" {
+		req.Sandbox = &sandbox
 	}
 	res, err := c.CheckPolicy(ctx, req)
 	if err != nil {
-		return
+		return nil
 	}
-	dest := fmt.Sprintf("%s:%d", clean(res.Host), res.Port)
-	switch res.Decision {
-	case api.PolicyCheckResultDecisionDeny:
-		a.warnf("the network policy does not allow %s (rule %s), so a sandbox cannot use the secret. Allow the host with: sandpit policy allow network %s%s",
-			dest, clean(res.RuleId), clean(hosts[0]), clean(scopeFlag))
-	case api.PolicyCheckResultDecisionAsk:
-		a.warnf("the network policy allows %s only after an approval (rule %s). Allow the host with: sandpit policy allow network %s%s",
-			dest, clean(res.RuleId), clean(hosts[0]), clean(scopeFlag))
+	return res
+}
+
+// sandboxesWith returns the sandboxes whose policy allows a host that the
+// global policy does not allow. It returns nil for a secret of one sandbox.
+// n is the number of hosts so far, for the limit of the checks.
+func (a *app) sandboxesWith(ctx context.Context, c *client.Client, host, sandbox string, n int) []string {
+	if sandbox != "" {
+		return nil
 	}
+	list, err := c.ListSandboxes(ctx, nil)
+	if err != nil || len(list)*n > maxPolicyChecks {
+		return nil
+	}
+	var out []string
+	for _, sb := range list {
+		if res := a.checkSecretHost(ctx, c, host, sb.Name); res != nil && res.Decision == api.PolicyCheckResultDecisionAllow {
+			out = append(out, sb.Name)
+		}
+	}
+	return out
 }
 
 // Limits and defaults of an OAuth login on the host.
@@ -575,6 +764,9 @@ var errNoCode = &cmdError{
 
 // loginOpts are the options of an OAuth login on the host.
 type loginOpts struct {
+	// scope is the scope of a login of a service, and sandbox is the
+	// scope of the login of an MCP server. "" is the global scope.
+	scope     string
 	sandbox   string
 	method    string
 	noBrowser bool
@@ -583,8 +775,9 @@ type loginOpts struct {
 
 func (a *app) secretLoginCmd() *cobra.Command {
 	o := loginOpts{timeout: defaultLoginTimeout}
+	var sf secretScopeFlags
 	cmd := &cobra.Command{
-		Use:   "login SERVICE [--sandbox NAME] [--method browser|manual|device] [--no-browser] [--timeout 10m]",
+		Use:   "login SERVICE [--sandbox NAME | --account NAME] [--method browser|manual|device] [--no-browser] [--timeout 10m]",
 		Short: "Log in to a service with OAuth on the host",
 		Long: `Login runs an OAuth login of a service on the host, for example with your
 Claude or ChatGPT subscription or your Google account. The daemon keeps the
@@ -611,8 +804,9 @@ computer. With --no-browser, login shows the URL and does not open it.
 On a remote host (--host), the browser method does not work, and the
 default is the manual or the device method. The tokens stay on the server.
 
-The scope is global, or one sandbox with --sandbox. A login replaces the
-secret of the service in that scope, also an API key. Running sandboxes
+The scope is global, one sandbox with --sandbox, or an account with
+--account. A login replaces the secret of the service in that scope, also an
+API key. Running sandboxes
 that use the login get its agent files at once. Other sandboxes get them at
 their next start.
 
@@ -627,10 +821,15 @@ login is complete.`,
   sandpit secret login google --method manual`,
 		Args: exactArgs(1, "one SERVICE name"),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			scope, err := sf.scope(cmd)
+			if err != nil {
+				return err
+			}
+			o.scope = scope
 			return a.oauthLogin(cmd, args[0], o)
 		},
 	}
-	cmd.Flags().StringVar(&o.sandbox, "sandbox", "", "scope: one sandbox (default: global)")
+	sf.add(cmd, a)
 	cmd.Flags().StringVar(&o.method, "method", "", "the method: browser, manual or device (default: browser, or the method that needs no browser on this computer)")
 	cmd.Flags().BoolVar(&o.noBrowser, "no-browser", false, "show the URL, and do not open a browser")
 	cmd.Flags().DurationVar(&o.timeout, "timeout", o.timeout, "the longest time to wait for the login; 0 means the time limit of the daemon")
@@ -679,7 +878,7 @@ func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error 
 			hint: "Run the command without --no-input, write the code to stdin, or use another method (see: sandpit services).",
 		}
 	}
-	scope := secretScope(o.sandbox)
+	scope := secretScope(o.scope)
 
 	// The start is short, and Ctrl-C does not stop it: the CLI needs the
 	// ID of the operation to cancel the login on the daemon.
@@ -734,7 +933,7 @@ func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error 
 	if a.jsonOut() {
 		return a.printJSONLine(final)
 	}
-	msg := fmt.Sprintf("Secret %s is set for %s with an OAuth login", service, scope)
+	msg := fmt.Sprintf("Secret %s is set for %s with an OAuth login", service, scopeName(scope))
 	if l := final.Login; l != nil && str(l.AccountEmail) != "" {
 		msg += " (account " + str(l.AccountEmail) + ")"
 	}
@@ -1066,7 +1265,20 @@ expired token is not an error. "login needed" tells that the refresh
 failed: log in again with "sandpit secret login".
 
 For a secret that gets its value from a credential helper, the STORE
-column shows helper:HELPER. Ls does not run the helper.`,
+column shows helper:HELPER. Ls does not run the helper.
+
+The STATE column shows what the daemon knows about the value since its
+start:
+
+  - ok: the server of the service accepted the value in a check, or the
+    credential helper gave the value.
+  - refused: a server refused the value with HTTP 401 or 403.
+  - helper failed: the credential helper did not give the value.
+  - login needed: the refresh of the OAuth login failed.
+  - "-": the daemon does not know.
+
+For each secret that does not work, ls tells on stderr what to do. To check a
+secret now, use "sandpit secret verify".`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1086,8 +1298,9 @@ column shows helper:HELPER. Ls does not run the helper.`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "SCOPE", "KIND", "VARIABLES", "HOSTS", "STORE", "UPDATED", "EXPIRES")
-			for _, s := range list {
+			t := newTable(a.out, "NAME", "SCOPE", "KIND", "STATE", "VARIABLES", "HOSTS", "STORE", "UPDATED", "EXPIRES")
+			for i := range list {
+				s := &list[i]
 				updated := ""
 				if s.UpdatedAt != nil {
 					updated = ago(*s.UpdatedAt)
@@ -1096,9 +1309,13 @@ column shows helper:HELPER. Ls does not run the helper.`,
 				if s.Oauth != nil {
 					kind = "oauth"
 				}
-				t.row(s.Name, s.Scope, kind, join(s.Env), join(s.Hosts), str(s.Store), updated, oauthExpires(s.Oauth))
+				t.row(s.Name, scopeName(s.Scope), kind, secretState(s), join(s.Env), secretHosts(s), str(s.Store), updated, oauthExpires(s.Oauth))
 			}
-			return t.flush()
+			if err := t.flush(); err != nil {
+				return err
+			}
+			a.secretProblems(list)
+			return nil
 		},
 	}
 }
@@ -1135,9 +1352,9 @@ func until(t time.Time) string {
 }
 
 func (a *app) secretRmCmd() *cobra.Command {
-	var sandbox string
+	var sf secretScopeFlags
 	cmd := &cobra.Command{
-		Use:     "rm NAME... [--sandbox NAME]",
+		Use:     "rm NAME... [--sandbox NAME | --account NAME]",
 		Aliases: []string{"remove"},
 		Short:   "Remove secrets",
 		Long: `Rm removes the secrets of services and custom secrets from the store. For a
@@ -1152,12 +1369,16 @@ link to the helper. The value stays in the password manager or the secret
 manager of the helper.`,
 		Args: minArgs(1, "one or more secret names"),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			scope, err := sf.scope(cmd)
+			if err != nil {
+				return err
+			}
 			c, err := a.client()
 			if err != nil {
 				return err
 			}
 			return a.each(args, func(name string) error {
-				if err := c.DeleteSecret(cmd.Context(), secretScope(sandbox), name); err != nil {
+				if err := c.DeleteSecret(cmd.Context(), scope, name); err != nil {
 					return err
 				}
 				_, err := fmt.Fprintln(a.out, clean(name))
@@ -1165,14 +1386,17 @@ manager of the helper.`,
 			})
 		},
 	}
-	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
+	sf.add(cmd, a)
 	return cmd
 }
 
 func (a *app) secretImportEnvCmd() *cobra.Command {
-	var sandbox, service string
+	var (
+		service string
+		sf      secretScopeFlags
+	)
 	cmd := &cobra.Command{
-		Use:   "import-env VAR [--service SERVICE] [--sandbox NAME]",
+		Use:   "import-env VAR [--service SERVICE] [--sandbox NAME | --account NAME]",
 		Short: "Copy an environment variable of this shell into the secret store",
 		Long: `Import-env reads the variable VAR from the environment of this command, one
 time, and stores it as the secret of a service. The daemon never reads the
@@ -1184,6 +1408,8 @@ For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.
 AWS_SESSION_TOKEN is optional.
 
+To find and import many secrets at a time, use "sandpit secret import".
+
 The organisation policy can turn import-env off (secrets.import_env: off).`,
 		Example: `  sandpit secret import-env ANTHROPIC_API_KEY
   sandpit secret import-env MY_TOKEN --service github
@@ -1193,6 +1419,10 @@ The organisation policy can turn import-env off (secrets.import_env: off).`,
 			v := args[0]
 			if strings.ContainsAny(v, "= ") {
 				return usagef(cmd, "give the name of the variable, not its value")
+			}
+			scope, err := sf.scope(cmd)
+			if err != nil {
+				return err
 			}
 			value := a.d.Getenv(v)
 			if value == "" {
@@ -1240,11 +1470,11 @@ The organisation policy can turn import-env off (secrets.import_env: off).`,
 				defer wipe(b)
 				value = string(b)
 			}
-			return a.putSecret(cmd.Context(), c, secretScope(sandbox), svc, value)
+			return a.putSecret(cmd.Context(), c, scope, svc, value, false)
 		},
 	}
 	cmd.Flags().StringVar(&service, "service", "", "the service of the secret (default: the service that uses VAR)")
-	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
+	sf.add(cmd, a)
 	return cmd
 }
 
@@ -1261,13 +1491,14 @@ func (a *app) servicesCmd() *cobra.Command {
 		Short: "List the built-in credential services",
 		Long: `Services lists the built-in credential services of the daemon.
 
+The SET column shows the scopes that have a secret for the service: global,
+the name of a sandbox, or the name of an account. It shows "not available"
+for a service that this daemon does not support. A later version of Sandpit
+can support it.
+
 The VARIABLES column shows the guest variables that get the placeholder of
 the secret. The HOSTS column shows the hosts that get the real value. The
 INJECTION column shows how the gateway writes the value into a request.
-
-The AVAILABLE column shows "yes" for a service that you can use now. It
-shows "later" for a service that the daemon does not support. Only a later
-version of Sandpit can use that service. You cannot set a secret for it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or
@@ -1291,11 +1522,23 @@ a token.`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "VARIABLES", "HOSTS", "INJECTION", "AVAILABLE", "LOGIN")
+			// The table is also useful when the daemon cannot list the
+			// secrets, for example with a token of a small scope.
+			var set map[string][]string
+			if secs, err := c.ListSecrets(cmd.Context()); err == nil {
+				set = map[string][]string{}
+				for _, s := range secs {
+					set[s.Name] = append(set[s.Name], scopeName(s.Scope))
+				}
+			}
+			t := newTable(a.out, "NAME", "SET", "VARIABLES", "HOSTS", "INJECTION", "LOGIN")
 			for _, s := range list {
-				avail := "later"
-				if serviceAvailable(s) {
-					avail = "yes"
+				scopes := strings.Join(set[s.Name], ", ")
+				switch {
+				case !serviceAvailable(s):
+					scopes = "not available"
+				case set == nil:
+					scopes = "?"
 				}
 				var login []string
 				if s.LoginMethods != nil {
@@ -1303,7 +1546,7 @@ a token.`,
 						login = append(login, string(m))
 					}
 				}
-				t.row(s.Name, strings.Join(s.Env, ","), strings.Join(s.Hosts, ","), str(s.Injection), avail, strings.Join(login, ","))
+				t.row(s.Name, scopes, strings.Join(s.Env, ","), strings.Join(s.Hosts, ","), str(s.Injection), strings.Join(login, ","))
 			}
 			return t.flush()
 		},
@@ -1367,20 +1610,35 @@ func helperText(s *api.Secret) string {
 	return "the credential helper " + clean(str(s.Helper)) + " gives its value"
 }
 
-// setHelperSecret makes the secret name a helper secret, and prints it.
-func (a *app) setHelperSecret(ctx context.Context, c *client.Client, scope, name string, ref api.SecretHelperRef) error {
+// setHelperSecret makes the secret name a helper secret, and prints it. The
+// daemon runs the helper one time. When the helper fails, the CLI returns
+// its error. With verify, the CLI then asks the service if it accepts the
+// value.
+func (a *app) setHelperSecret(ctx context.Context, c *client.Client, scope, name string, ref api.SecretHelperRef, verify bool) error {
 	s, err := c.SetSecretHelper(ctx, scope, name, ref)
 	if err != nil {
 		return err
 	}
 	if a.jsonOut() {
-		return a.printJSON(s)
+		if err := a.printJSON(s); err != nil {
+			return err
+		}
+	} else {
+		if _, err := fmt.Fprintf(a.out, "Secret %s is set for %s: %s.\n", clean(s.Name), clean(scopeName(s.Scope)), helperText(s)); err != nil {
+			return err
+		}
+		a.newSecretNote(s)
 	}
-	_, err = fmt.Fprintf(a.out, "Secret %s is set for %s: %s.\n", clean(s.Name), clean(s.Scope), helperText(s))
-	if err == nil && s.Scope != "global" && s.Kind != api.SecretKindCustom {
-		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
+	if err := a.helperNote(s); err != nil || !verify {
+		return err
 	}
-	return err
+	res, err := c.VerifySecret(ctx, s.Scope, s.Name)
+	if err != nil {
+		_, msg, _ := classify(err)
+		a.warnf("Sandpit did not check the value: %s", oneLine(msg))
+		return nil
+	}
+	return a.verified(s.Name, res, false)
 }
 
 // setCustomHelper makes a new custom secret that gets its value from a
@@ -1389,7 +1647,7 @@ func (a *app) setHelperSecret(ctx context.Context, c *client.Client, scope, name
 // becomes a helper secret. When that fails, the CLI removes the new
 // secret. A secret that exists stays as it is, so that its value is never
 // lost.
-func (a *app) setCustomHelper(ctx context.Context, c *client.Client, sandbox, name string, spec api.CustomSecretSpec, ref api.SecretHelperRef) error {
+func (a *app) setCustomHelper(ctx context.Context, c *client.Client, sandbox, name string, spec api.CustomSecretSpec, ref api.SecretHelperRef, allow bool) error {
 	scope := secretScope(sandbox)
 	scopeName := scope
 	if sandbox != "" {
@@ -1433,13 +1691,13 @@ func (a *app) setCustomHelper(ctx context.Context, c *client.Client, sandbox, na
 		}
 		return err
 	}
-	if err := a.customDone(ctx, c, s, sandbox); err != nil {
+	if err := a.customDone(ctx, c, s, sandbox, allow); err != nil {
 		return err
 	}
 	if !a.jsonOut() {
 		a.infof("The value of %s comes from the credential helper %s.", clean(s.Name), clean(str(s.Helper)))
 	}
-	return nil
+	return a.helperNote(s)
 }
 
 func (a *app) secretHelpersCmd() *cobra.Command {

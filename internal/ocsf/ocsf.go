@@ -116,6 +116,9 @@ type Record struct {
 	TypeUID       int64  `json:"type_uid"`
 	TypeName      string `json:"type_name"`
 	Time          int64  `json:"time"`
+	Count         int    `json:"count,omitempty"`
+	StartTime     int64  `json:"start_time,omitempty"`
+	EndTime       int64  `json:"end_time,omitempty"`
 	SeverityID    int    `json:"severity_id"`
 	Severity      string `json:"severity"`
 	Message       string `json:"message,omitempty"`
@@ -403,7 +406,7 @@ var (
 	statusNames      = map[int]string{1: "Success", 2: "Failure"}
 	actionNames      = map[int]string{1: "Allowed", 2: "Denied"}
 	dispositionNames = map[int]string{1: "Allowed", 2: "Blocked", 8: "Approved", 25: "Rejected"}
-	rcodeNames       = map[int]string{0: "NoError", 3: "NXDomain"}
+	rcodeNames       = map[int]string{0: "NoError", 3: "NXDomain", 5: "Refused"}
 )
 
 // Enum values.
@@ -431,6 +434,7 @@ const (
 
 	rcodeNoError  = 0
 	rcodeNXDomain = 3
+	rcodeRefused  = 5
 
 	entityPolicy = 5
 )

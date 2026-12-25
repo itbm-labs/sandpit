@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // FromAudit maps a record of the policy log to an OCSF record:
@@ -15,10 +16,11 @@ import (
 //   - path type mcp, or kind mcp-call: 4002 HTTP Activity, with the MCP
 //     fields under unmapped.sandpit;
 //   - a record with an HTTP method: 4002 HTTP Activity;
-//   - every other record (forward, transparent, tcp, mirror, host-port):
-//     4001 Network Activity.
+//   - every other record (forward, transparent, tcp, mirror, host-port, udp,
+//     icmp): 4001 Network Activity.
 //
-// A record with a decision other than "allow" maps as a deny.
+// A record with a decision other than "allow" maps as a deny. A summary record
+// has the attributes count, start_time and end_time of an aggregate record.
 func FromAudit(r audit.Record, m Meta) Record {
 	return fromAudit(r, m, source{logName: LogPolicy})
 }
@@ -63,6 +65,13 @@ func fromAudit(r audit.Record, m Meta, src source) Record {
 		networkFields(&rec, r, m, allow)
 		rec.Unmapped = &Unmapped{Sandpit: baseExtra(r)}
 	}
+	if r.Count > 0 {
+		// A summary record is an aggregate record of OCSF.
+		rec.Count = r.Count
+		if start := r.Since.UnixMilli(); start > 0 && start <= rec.Time {
+			rec.StartTime, rec.EndTime = start, rec.Time
+		}
+	}
 	return rec.finish()
 }
 
@@ -82,7 +91,11 @@ func networkFields(rec *Record, r audit.Record, m Meta, allow bool) {
 	if r.PathType == audit.PathDNS {
 		return // A DNS query has no connection of its own.
 	}
-	rec.ConnectionInfo = &ConnectionInfo{ProtocolName: "tcp", DirectionID: directionOutbound, Direction: "Outbound"}
+	proto := "tcp"
+	if r.PathType == audit.PathUDP || r.PathType == audit.PathICMP {
+		proto = string(r.PathType)
+	}
+	rec.ConnectionInfo = &ConnectionInfo{ProtocolName: proto, DirectionID: directionOutbound, Direction: "Outbound"}
 	rec.Traffic = &Traffic{
 		Bytes:    addBytes(nonNegative(r.BytesSent), nonNegative(r.BytesReceived)),
 		BytesIn:  nonNegative(r.BytesReceived),
@@ -133,7 +146,8 @@ func baseExtra(r audit.Record) networkExtra {
 }
 
 // dnsRecord maps a DNS query. A deny gets the rcode NXDomain, because the
-// gateway answers a denied name with NXDOMAIN. An allow with an address
+// gateway answers a denied name with NXDOMAIN, or Refused for a query over
+// the rate limit. An allow with an address
 // gets NoError and the address as an answer. An allow with no address
 // gets no rcode, because the record does not tell the answer.
 func dnsRecord(r audit.Record, m Meta, src source, allow bool) Record {
@@ -149,7 +163,11 @@ func dnsRecord(r audit.Record, m Meta, src source, allow bool) Record {
 	switch ip, ok := parseIP(r.IP); {
 	case !allow:
 		if rec.Query != nil {
-			rec.setRcode(rcodeNXDomain)
+			rcode := rcodeNXDomain
+			if r.RuleID == policy.RuleDNSLimit {
+				rcode = rcodeRefused
+			}
+			rec.setRcode(rcode)
 		}
 	case ok:
 		rec.setRcode(rcodeNoError)

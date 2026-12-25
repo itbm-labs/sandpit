@@ -7,6 +7,10 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
+
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 // hostPattern is a parsed host pattern. It supports the forms that the
@@ -27,6 +31,10 @@ type hostPattern struct {
 	labels []string // lower case; nil for an IP pattern
 	ip     netip.Addr
 	port   uint16 // 0 means all ports
+	// owned makes a wildcard match only the names of the owner of its
+	// domain. A name below a public suffix in the domain can have another
+	// owner: "**.amazonaws.com" does not match "name.s3.amazonaws.com".
+	owned bool
 }
 
 func parseHostPattern(s string) (hostPattern, error) {
@@ -47,6 +55,7 @@ func parseHostPattern(s string) (hostPattern, error) {
 	if host == "" {
 		return p, fmt.Errorf("host pattern %q: empty host", s)
 	}
+	host = netconf.Canonical(host)
 	labels := strings.Split(host, ".")
 	for i, l := range labels {
 		switch {
@@ -96,6 +105,13 @@ func (p hostPattern) match(host string, port uint16) bool {
 	}
 	hl := strings.Split(host, ".")
 	pl := p.labels
+	if p.owned && strings.HasPrefix(pl[0], "*") {
+		// The name and the domain of the pattern must have the same owner.
+		suffix, _ := publicsuffix.PublicSuffix(host)
+		if strings.Count(suffix, ".")+1 >= len(pl)-1 {
+			return false
+		}
+	}
 	if pl[0] == "**" {
 		rest := pl[1:]
 		if len(rest) == 0 {
@@ -122,11 +138,12 @@ func labelsMatch(pattern, host []string) bool {
 }
 
 // normalizeHost returns host in lower case with no brackets and no
-// trailing dot.
+// trailing dot. An alias of host.sandpit.internal gives that name, as in the
+// gateway.
 func normalizeHost(host string) string {
 	host = strings.TrimPrefix(host, "[")
 	host = strings.TrimSuffix(host, "]")
-	return strings.TrimSuffix(strings.ToLower(host), ".")
+	return netconf.Canonical(strings.TrimSuffix(strings.ToLower(host), "."))
 }
 
 // splitHostPort splits "host", "host:port", "[v6]", "[v6]:port" or a bare

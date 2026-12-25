@@ -201,6 +201,40 @@ func TestSettingsSetErrors(t *testing.T) {
 	has(t, h.errs(), "Warning: settings: unknown backend. The old state stays in use.", "the daemon did not accept the settings file")
 }
 
+// A value with which no sandbox starts, or that the daemon does not use, is
+// an error. An entry with an unknown name is a warning.
+func TestSettingsSetProblems(t *testing.T) {
+	h := localHarness(t)
+	h.srv.Lock()
+	h.srv.Secrets["global/internal-api"] = api.Secret{Name: "internal-api", Kind: api.SecretKindCustom, Scope: "global"}
+	h.srv.Unlock()
+	h.writeSettingsFile("backend: gvisor\n")
+	h.mustRun(125, "settings", "set", "resources.memory", "8")
+	has(t, h.errs(), "resources.memory must be 0, or from 256MiB", "write for example 8GiB")
+	h.mustRun(125, "settings", "set", "approvals.timeout", "100h")
+	has(t, h.errs(), "approvals.timeout must be from 1s to 24h, not 100h")
+	if got := h.settingsText(); got != "backend: gvisor\n" {
+		t.Errorf("an error changed the file:\n%s", got)
+	}
+	for _, c := range []struct{ key, val, want string }{
+		{"agents.claud", "foo:1", `Warning: No agent has the name "claud", so agents.claud has no effect. Did you mean agents.claude?`},
+		{"agents.zzzzzz", "foo:1", "The agents are claude, codex,"},
+		{"agents.claude", "foo:1", ""},
+		{"credentials.rate_limits.antropic", "60/m", "has no effect now. Did you mean credentials.rate_limits.anthropic?"},
+		{"credentials.rate_limits.zzzzzz", "60/m", `No service and no custom secret has the name "zzzzzz"`},
+		{"credentials.rate_limits.internal-api", "60/m", ""},
+		{"credentials.rate_limits.anthropic", "60/m", ""},
+		{"credentials.rate_limits.*", "60/m", ""},
+		{"credentials.rate_limits.mcp:x", "60/m", ""},
+		{"credentials.rate_limits.kit:x", "60/m", ""},
+	} {
+		h.mustRun(0, "settings", "set", c.key, c.val)
+		if has(t, h.errs(), c.want); c.want == "" && strings.Contains(h.errs(), "Warning") {
+			t.Errorf("%s: %s", c.key, h.errs())
+		}
+	}
+}
+
 // TestSettingsSetStdin checks a value that must not be on the command line.
 func TestSettingsSetStdin(t *testing.T) {
 	const proxy = "http://bob:hunter2@proxy.example.com:3128"
@@ -615,4 +649,69 @@ func TestSettingsEditNewFile(t *testing.T) {
 	h.mustRun(0, "settings", "edit")
 	has(t, h.errs(), "The daemon does not run.")
 	has(t, h.settingsText(), "docker: false")
+
+	// With no daemon, the command tells about a key with a typing error.
+	if err := os.Remove(filepath.Join(h.wd, "ed it", "count")); err != nil {
+		t.Fatal(err)
+	}
+	h.fakeEditor("docker: false\nnetwork:\n  upstream_proxxy: http://127.0.0.1:1\n")
+	h.mustRun(0, "settings", "edit")
+	has(t, h.errs(), `Warning: line 3 has the unknown key "network.upstream_proxxy", which has no effect. Did you mean "network.upstream_proxy"?`)
+
+	// A value that is out of its limits is an error.
+	if err := os.Remove(filepath.Join(h.wd, "ed it", "count")); err != nil {
+		t.Fatal(err)
+	}
+	h.fakeEditor("resources:\n  memory: 5\n")
+	h.mustRun(1, "settings", "edit")
+	has(t, h.errs(), "The new text has an error: resources.memory must be 0, or from 256MiB")
+	os.RemoveAll(filepath.Dir(h.edited("name")))
+	has(t, h.settingsText(), "docker: false")
+}
+
+func TestPolicyApprovals(t *testing.T) {
+	h := newHarness(t)
+	h.srv.Lock()
+	h.srv.Policy.Approvals = api.ApprovalSettings{Enabled: false, TimeoutSeconds: 30}
+	h.srv.Policy.Default = api.Balanced
+	h.srv.Unlock()
+	h.mustRun(0, "policy", "approvals")
+	has(t, h.out(), "Approvals of connections are off.")
+	has(t, h.errs(), "sandpit policy approvals on")
+	if n := len(h.srv.RequestsTo("PUT", "/v1/policy")); n != 0 {
+		t.Errorf("the state made %d changes", n)
+	}
+	h.mustRun(0, "policy", "approvals", "on", "--timeout", "2m")
+	has(t, h.out(), "Approvals of connections are on.", "waits 2m for your answer")
+	has(t, h.errs(), "sandpit approvals --follow")
+	h.mustRun(0, "policy", "approvals", "off")
+	var u api.PolicyUpdate
+	h.body("PUT", "/v1/policy", &u)
+	if u.Default != nil || u.Approvals == nil || *u.Approvals != (api.ApprovalSettings{Enabled: false, TimeoutSeconds: 120}) {
+		t.Errorf("off sent %+v; it must keep the timeout", u.Approvals)
+	}
+	// Only the time: the state stays.
+	h.mustRun(0, "policy", "approvals", "--timeout", "1500ms", "--format", "json")
+	h.body("PUT", "/v1/policy", &u)
+	if *u.Approvals != (api.ApprovalSettings{Enabled: false, TimeoutSeconds: 2}) {
+		t.Errorf("--timeout sent %+v", u.Approvals)
+	}
+	has(t, h.out(), `"timeout_seconds": 2`)
+	h.mustRun(0, "policy", "approvals", "-q")
+	if h.out() != "off\n" {
+		t.Errorf("-q: %q", h.out())
+	}
+	// An older daemon gives a timeout of the file that it refuses in a
+	// request.
+	h.srv.Lock()
+	h.srv.Policy.Approvals = api.ApprovalSettings{Enabled: true, TimeoutSeconds: 360000}
+	h.srv.Unlock()
+	h.mustRun(0, "policy", "approvals", "off")
+	h.body("PUT", "/v1/policy", &u)
+	if *u.Approvals != (api.ApprovalSettings{Enabled: false, TimeoutSeconds: 86400}) {
+		t.Errorf("off with a timeout out of the limits sent %+v", u.Approvals)
+	}
+	for _, args := range [][]string{{"yes"}, {"on", "off"}, {"on", "--timeout", "0"}, {"on", "--timeout", "25h"}, {"on", "--timeout", "soon"}} {
+		h.mustRun(125, append([]string{"policy", "approvals"}, args...)...)
+	}
 }

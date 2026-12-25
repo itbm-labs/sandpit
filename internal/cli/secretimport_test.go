@@ -300,3 +300,53 @@ func TestSecretImportErrors(t *testing.T) {
 		t.Errorf("organisation policy: exit %d, %q", code, h.errs())
 	}
 }
+
+func TestSecretImportEnvFile(t *testing.T) {
+	h, _ := importHarness(t)
+	const openai, stripe = "sk-file-0123456789", "other-value-31337"
+	h.env["OPENAI_API_KEY"] = "sk-env-0123456789"
+	h.env["ANTHROPIC_API_KEY"] = "sk-ant-env-0123456789"
+	file := filepath.Join(h.wd, ".env")
+	if err := os.WriteFile(file, []byte("OPENAI_API_KEY='"+openai+"'\nSTRIPE_KEY="+stripe+"\nGROQ_API_KEY=$OTHER\n"+stripe+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.mustRun(0, "secret", "import", "--env-file", ".env", "--dry-run")
+	noValue(t, h, "0123456789")
+	noValue(t, h, stripe)
+	for name, want := range map[string]string{
+		"openai":    "the variable OPENAI_API_KEY in " + file,
+		"anthropic": "the variable ANTHROPIC_API_KEY ",
+		"groq":      "it uses another variable or a command",
+	} {
+		if row := tableLine(h.out(), name); !strings.Contains(row, want) {
+			t.Errorf("row %q has no %q", row, want)
+		}
+	}
+	for _, want := range []string{"No built-in service uses these variables of " + file + ": STRIPE_KEY", "does not understand line 4 of " + file} {
+		if !strings.Contains(h.errs(), want) {
+			t.Errorf("stderr has no %q: %q", want, h.errs())
+		}
+	}
+
+	// The file wins over the shell, and the account gets the secret.
+	h.mustRun(0, "secret", "import", "openai", "--env-file", ".env", "--account", "work")
+	noValue(t, h, "0123456789")
+	if got := secretValue(h, "account_work/openai"); got != openai || secretValue(h, "global/openai") != "" {
+		t.Errorf("the account has %q", got)
+	}
+	h.mustRun(125, "secret", "import", "openai", "--account", "work", "--sandbox", "box")
+	for name, want := range map[string]string{"missing.env": "missing.env", h.wd: "it is not a file"} {
+		if h.mustRun(1, "secret", "import", "--all", "--env-file", name); !strings.Contains(h.errs(), want) {
+			t.Errorf("%s: %q", name, h.errs())
+		}
+	}
+
+	// A secret of a credential helper stays, also with --force.
+	setFakeHelpers(h)
+	h.mustRun(0, "secret", "set", "anthropic", "--helper", "vault", "--key", "kv/anthropic")
+	n := h.puts()
+	h.mustRun(0, "secret", "import", "anthropic", "--force")
+	if h.puts() != n || !strings.Contains(h.errs(), "the credential helper vault gives the value") {
+		t.Errorf("%d requests, %q", h.puts()-n, h.errs())
+	}
+}

@@ -106,6 +106,9 @@ func (a *app) reloadDaemon(ctx context.Context, c *client.Client) (*api.ReloadRe
 	return res, err
 }
 
+// restartCommand is the command that restarts the daemon.
+const restartCommand = "sandpit daemon restart"
+
 // restartText tells how to restart the daemon of c. A restart keeps the
 // sandboxes.
 func (a *app) restartText(c *client.Client) string {
@@ -113,7 +116,7 @@ func (a *app) restartText(c *client.Client) string {
 	if c.Remote() {
 		where = " on the host of the daemon"
 	}
-	return fmt.Sprintf("sandpit daemon restart%s. The sandboxes keep running.", where)
+	return restartCommand + where + ". The sandboxes keep running."
 }
 
 // restartNote names the settings with a new value that applies only after a

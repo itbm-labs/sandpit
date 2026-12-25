@@ -85,6 +85,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		l := maps.Clone(sb.Labels)
 		out.Labels = &l
 	}
+	if len(sb.Accounts) > 0 {
+		out.Accounts = ptr(maps.Clone(sb.Accounts))
+	}
 	fillSandboxLifecycle(&out, sb)
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
@@ -514,6 +517,7 @@ func apiRule(r policy.Rule) api.PolicyRule {
 		Decision: api.RuleDecision(r.Action),
 		Kind:     api.RuleKind(r.Kind),
 		Hosts:    nonNil(append([]string(nil), r.Hosts...)),
+		Groups:   slicePtr(r.Groups),
 		Methods:  slicePtr(r.Methods),
 		Paths:    slicePtr(r.Paths),
 		Sandbox:  ptrIf(r.Sandbox),
@@ -591,6 +595,8 @@ func apiRecord(r audit.Record) api.NetworkRecord {
 		Method:        ptrIf(r.Method),
 		Path:          ptrIf(r.Path),
 		Status:        ptrIf(r.Status),
+		Count:         ptrIf(r.Count),
+		Since:         ptrIf(r.Since),
 	}
 	fillRecordMCP(&out, r)
 	return out

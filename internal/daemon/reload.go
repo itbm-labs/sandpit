@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/net/http/httpproxy"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/server"
 	"github.com/itbm-labs/sandpit/internal/sinks"
 )
@@ -37,7 +38,6 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 		part(server.ReloadSettings, err, "")
 	} else {
 		part(server.ReloadSettings, nil, "")
-		rep.Warnings = append(rep.Warnings, d.warnUnknownKeys()...)
 		s := d.live.Get()
 		rep.RestartKeys = changedRestartKeys(d.started, s)
 		if keys := rep.RestartKeys; len(keys) > 0 {
@@ -47,6 +47,7 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 		} else {
 			d.log.Info("settings reloaded")
 		}
+		rep.Warnings = append(rep.Warnings, d.logSettingsProblems(s)...)
 		if s.Network.UpstreamProxy == "" {
 			// With no proxy in the settings, the gateway uses the proxy of
 			// the environment. The start checked it only when the
@@ -96,6 +97,35 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 		}
 	}
 	return rep
+}
+
+// maxSettingsProblems is the largest number of problems of the settings
+// file that a start or a reload tells about.
+const maxSettingsProblems = 20
+
+// logSettingsProblems logs the problems of the settings file that do not
+// stop a start or a reload, and returns their texts: the values of s that
+// are out of their limits, and the keys that have no effect, for example
+// with a typing error.
+func (d *daemon) logSettingsProblems(s config.Settings) []string {
+	file := d.paths.SettingsFile()
+	var out []string
+	for _, err := range s.LimitErrors() {
+		out = append(out, "settings.yaml: "+err.Error())
+	}
+	// The daemon read the file a moment before, so an error means that the
+	// file changed again. The next reload gives it.
+	keys, _ := config.UnknownKeys(file)
+	for _, k := range keys {
+		out = append(out, "settings.yaml: "+k.String())
+	}
+	if n := len(out); n > maxSettingsProblems {
+		out = append(out[:maxSettingsProblems], fmt.Sprintf("settings.yaml has %d more problems", n-maxSettingsProblems))
+	}
+	for _, w := range out {
+		d.log.Warn(w, "file", file)
+	}
+	return out
 }
 
 // disabledSinks returns an error that names each sink that cannot run, or

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/itbm-labs/sandpit/internal/recordrule"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -50,6 +52,12 @@ func eventData(r api.NetworkRecord) map[string]any {
 	}
 	if r.Kind != nil {
 		d["kind"] = *r.Kind
+	}
+	if r.Count != nil {
+		d["count"] = *r.Count
+	}
+	if r.Since != nil {
+		d["since"] = r.Since.Format(time.RFC3339Nano)
 	}
 	return d
 }
@@ -341,4 +349,134 @@ func TestNarrowLog(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestRecordGroupHint checks that the details give the command for a group
+// only when a group rule opens the destination, as sandpit policy log does.
+func TestRecordGroupHint(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	h.waitReady()
+	h.press("3")
+	h.waitFor("the network tab", func(m *model) bool { return topLog(m) != nil })
+	denied := func(f func(*api.NetworkRecord)) api.NetworkRecord {
+		r := netRecord("claude-app", "cdn.playwright.dev", 443, api.NetworkRecordDecisionDeny, 0)
+		r.RuleId = "preset:default-deny"
+		f(&r)
+		return r
+	}
+	for _, c := range []struct {
+		name string
+		rec  api.NetworkRecord
+		want bool
+	}{
+		{"default", denied(func(*api.NetworkRecord) {}), true},
+		{"UDP", denied(func(r *api.NetworkRecord) { r.PathType = api.PathTypeUdp }), false},
+		{"ping", denied(func(r *api.NetworkRecord) { r.PathType, r.Port = api.PathTypeIcmp, 0 }), false},
+		{"deny rule", denied(func(r *api.NetworkRecord) { r.RuleId = "r-1" }), false},
+		{"misuse", denied(func(r *api.NetworkRecord) { r.Kind = ptr("credential-misuse") }), false},
+	} {
+		h.inspect(func(m *model) {
+			text := strings.Join(topLog(m).recordLines(c.rec, 200), "\n")
+			if got := strings.Contains(text, "To allow the group playwright, run: sandpit policy allow group playwright --sandbox claude-app"); got != c.want {
+				t.Errorf("%s: the command shows: %v, want %v:\n%s", c.name, got, c.want, text)
+			}
+		})
+	}
+}
+
+// TestNetworkSummaryRecord checks that a summary record tells in the list and
+// in the details how many records it stands for, also when it comes as an
+// event.
+func TestNetworkSummaryRecord(t *testing.T) {
+	h := newHarness(t)
+	h.addThree()
+	h.start()
+	h.waitReady()
+	h.press("3")
+	h.waitFor("the log", func(m *model) bool { l := topLog(m); return l != nil && l.loaded })
+	r := netRecord("claude-app", "*", 0, api.NetworkRecordDecisionDeny, 60)
+	r.Count, r.Since = ptr(4000), ptr(r.Time.Add(-time.Minute))
+	r.Reason = ptr("4000 more records with this rule in the last 1m0s.\x1b[2J They are for more than one destination.")
+	h.logEvent(r)
+	h.waitText("4000 more records")
+	h.press("enter")
+	h.waitText("4000 records since 2026-12-14 11:59:00")
+	allowed := netRecord("claude-app", "registry-1.docker.io", 443, api.NetworkRecordDecisionAllow, 61)
+	allowed.Count, allowed.Reason = ptr(1), ptr("1 more record like this in the last 1s.")
+	h.inspect(func(m *model) {
+		if text := recordDetails(allowed); text != *allowed.Reason {
+			t.Errorf("details %q", text)
+		}
+		if text := strings.Join(topLog(m).recordLines(allowed, 200), "\n"); !strings.Contains(text, "1 record") {
+			t.Errorf("details %q", text)
+		}
+	})
+	if f := h.frame(); strings.Contains(f, "\x1b") {
+		t.Errorf("the screen has a control character: %q", f)
+	}
+}
+
+// TestNetworkDetails checks the details of a record: Enter shows and hides
+// them, they follow the selection, and they have the full text of each
+// field with no control character.
+func TestNetworkDetails(t *testing.T) {
+	h := newHarness(t)
+	h.addThree()
+	long := netRecord("claude-app", strings.Repeat("a-long-name.", 8)+"example.com", 443, api.NetworkRecordDecisionDeny, 5)
+	long.Reason = ptr("No rule allows the host, and the balanced preset denies all other destinations. \x1b[31mred")
+	long.RuleId = "preset:default-deny"
+	long.Method, long.Path, long.Status = ptr("POST"), ptr("/upload/\u202efile"), ptr(403)
+	long.BytesSent, long.BytesReceived, long.DurationMs = ptr(int64(2048)), ptr(int64(10)), ptr(int64(1500))
+	long.Ip = ptr("203.0.113.9")
+	known := netRecord("claude-app", "cdn.playwright.dev", 443, api.NetworkRecordDecisionDeny, 6)
+	known.RuleId = "preset:default-deny"
+	h.srv.Lock()
+	h.srv.LogRecords = []api.NetworkRecord{netRecord("claude-app", "api.anthropic.com", 443, api.NetworkRecordDecisionAllow, 0), long, known}
+	h.srv.Unlock()
+	h.start()
+	h.waitReady()
+	h.press("3")
+	h.waitText("cdn.playwright.dev:443")
+	h.waitFor("the second read of the history", func(m *model) bool { l := topLog(m); return l != nil && !l.loading })
+	if strings.Contains(h.frame(), "Decision ") {
+		t.Fatal("the details show before Enter")
+	}
+	h.press("enter")
+	h.waitText("To allow the group playwright, run: sandpit policy allow group playwright --sandbox")
+	h.press("k")
+	h.waitText("sent 2.0 KiB, received 10 B")
+	f := h.frame()
+	for _, want := range []string{"preset:default-deny", "denies all other", "POST /upload/", "(status 403)", "2026-12-14 11:59:05, took 1.5s", "203.0.113.9", "enter hide details"} {
+		if !strings.Contains(f, want) {
+			t.Errorf("the details have no %q", want)
+		}
+	}
+	if strings.ContainsAny(f, "\x1b\u202e") {
+		t.Errorf("the screen has a control character: %q", f)
+	}
+	h.goldenSub("details")
+
+	// The selected row stays on the screen, also on a low screen.
+	h.inspect(func(m *model) {
+		l := topLog(m)
+		for i := range 100 {
+			l.add(netRecord("claude-app", fmt.Sprintf("h%d.example", i), 443, api.NetworkRecordDecisionAllow, 100+i))
+		}
+		l.fix()
+	})
+	h.press("G")
+	for _, height := range []int{40, 24, 12, 8} {
+		h.tm.Send(tea.WindowSizeMsg{Width: 80, Height: height})
+		h.waitFor("the size", func(m *model) bool { return m.height == height })
+		f := h.frame()
+		if !strings.Contains(f, "h99.example:443") {
+			t.Errorf("%d lines: the selected row is not on the screen:\n%s", height, f)
+		}
+		if n := strings.Count(f, "\n") + 1; n > height {
+			t.Errorf("%d lines: the screen has %d lines", height, n)
+		}
+	}
+	h.press("enter")
+	h.waitFor("the details close", func(m *model) bool { return !topLog(m).details })
 }

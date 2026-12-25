@@ -26,6 +26,7 @@ import {
   isMcpRecord,
   isOfSandbox,
   LogLimit,
+  ManyHosts,
   MaxRows,
   mcpCallText,
   newestFirst,
@@ -43,9 +44,8 @@ export interface NetworkTabProps {
 type Filter = "all" | "allow" | "deny" | "mcp";
 
 function recordKey(r: api.NetworkRecord): string {
-  return [r.time, r.host, r.ip ?? "", r.port, r.decision, r.rule_id, r.method ?? "", r.path ?? "", r.mcp_server ?? "", r.mcp_tool ?? "", r.mcp_method ?? ""].join(
-    "\u0000",
-  );
+  const mcp = [r.mcp_server ?? "", r.mcp_tool ?? "", r.mcp_method ?? ""];
+  return [r.time, r.host, r.ip ?? "", r.port, r.decision, r.rule_id, r.method ?? "", r.path ?? "", ...mcp, r.count ?? ""].join("\u0000");
 }
 
 function timeText(iso: string): string {
@@ -209,7 +209,9 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
               const canRule = target !== "" && busy === "";
               const noRule = call
                 ? "A network rule does not change an MCP call. Manage the server on the MCP servers tab of the Secrets screen."
-                : "The row has no host and no address";
+                : r.host === ManyHosts
+                  ? "The row is a summary for more than one host"
+                  : "The row has no host and no address";
               return (
                 <tr key={key} data-testid="network-row" data-decision={r.decision} data-kind={mcp ? "mcp" : undefined}>
                   <td className="nowrap">{timeText(r.time)}</td>

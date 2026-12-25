@@ -304,6 +304,18 @@ type HelperLister interface {
 	HelperRef(scope, name string) (HelperRef, bool)
 }
 
+// HelperChecker is the part of a HelperStore that gives the state of the
+// helper secrets. The server finds it with a type assertion on its secret
+// store.
+type HelperChecker interface {
+	// HelperStatus returns the result of the last call of the helper of a
+	// secret. It runs no helper.
+	HelperStatus(scope, name string) (HelperStatus, bool)
+	// CheckHelper runs the helper of a secret one time and returns the
+	// value.
+	CheckHelper(scope, name string) ([]byte, error)
+}
+
 // ErrHelperNotAllowed tells that the organisation policy does not allow
 // a credential helper.
 var ErrHelperNotAllowed = errors.New("the organisation policy does not allow this credential helper")
@@ -369,6 +381,9 @@ type HelperOptions struct {
 	Refs *HelperRefs
 	// Runner runs the helpers. It is required.
 	Runner HelperRunner
+	// Accounts are the accounts of the sandboxes (see LookupScopes). Nil
+	// means that no sandbox has one.
+	Accounts *Accounts
 	// Allowed tells if the organisation policy allows a helper. Nil
 	// allows each helper.
 	Allowed func(helper string) bool
@@ -408,6 +423,7 @@ type HelperStore struct {
 	base     Store
 	refs     *HelperRefs
 	run      HelperRunner
+	accounts *Accounts
 	allowed  func(string) bool
 	cacheTTL func() time.Duration
 	bus      *events.Bus
@@ -425,6 +441,23 @@ type HelperStore struct {
 	cache   map[key]helperCached
 	calls   map[key]*helperCall
 	alerted map[key]time.Time
+	// last is the result of the last helper call of each secret.
+	last map[key]helperResult
+}
+
+// helperResult is the result of a helper call. helper and key are those of
+// the reference.
+type helperResult struct {
+	helper, key string
+	HelperStatus
+}
+
+// HelperStatus is the result of the last call of the helper of a secret.
+type HelperStatus struct {
+	// Time is the time of the result.
+	Time time.Time
+	// Err is a *HelperError, or nil when the helper gave the value.
+	Err error
 }
 
 // helperCached is a value or an error in the cache, until the time
@@ -453,8 +486,10 @@ func sameRef(a, b HelperRef) bool {
 }
 
 var (
-	_ Store        = (*HelperStore)(nil)
-	_ HelperLister = (*HelperStore)(nil)
+	_ Store         = (*HelperStore)(nil)
+	_ HelperLister  = (*HelperStore)(nil)
+	_ HelperChecker = (*HelperStore)(nil)
+	_ AccountStore  = (*HelperStore)(nil)
 )
 
 // NewHelperStore returns a store that wraps base. It panics with no
@@ -479,6 +514,7 @@ func NewHelperStore(base Store, o HelperOptions) *HelperStore {
 		base:     base,
 		refs:     refs,
 		run:      o.Runner,
+		accounts: o.Accounts,
 		allowed:  o.Allowed,
 		cacheTTL: ttl,
 		bus:      o.Bus,
@@ -487,11 +523,17 @@ func NewHelperStore(base Store, o HelperOptions) *HelperStore {
 		cache:    map[key]helperCached{},
 		calls:    map[key]*helperCall{},
 		alerted:  map[key]time.Time{},
+		last:     map[key]helperResult{},
 	}
 }
 
 // Backend returns the backend of the wrapped store.
 func (s *HelperStore) Backend() string { return s.base.Backend() }
+
+// Account returns the account of the sandbox for a service, or "".
+func (s *HelperStore) Account(sandbox, service string) string {
+	return s.accounts.Get(sandbox, service)
+}
 
 // helperAllowed tells if the organisation policy allows a helper.
 func (s *HelperStore) helperAllowed(helper string) bool {
@@ -566,8 +608,11 @@ func (s *HelperStore) getHelper(ref HelperRef) ([]byte, error) {
 	if s.calls[k] == call {
 		delete(s.calls, k)
 	}
+	now := s.now()
+	if cur, ok := s.refs.Get(ref.Scope, ref.Name); ok && sameRef(cur, ref) {
+		s.last[k] = helperResult{helper: ref.Helper, key: ref.Key, HelperStatus: HelperStatus{Time: now, Err: call.err}}
+	}
 	if call.gen == s.gen {
-		now := s.now()
 		if call.err != nil {
 			s.cache[k] = helperCached{helper: ref.Helper, key: ref.Key, err: call.err, until: now.Add(helperErrorTTL)}
 		} else if ttl := s.valueTTL(ref, v, now); ttl > 0 {
@@ -646,11 +691,7 @@ func (s *HelperStore) report(ref HelperRef, err error) {
 			msg += " " + h
 		}
 	}
-	sandbox := ""
-	if ref.Scope != ScopeGlobal {
-		sandbox = ref.Scope
-	}
-	s.bus.Alert(sandbox, events.Alert{Kind: events.AlertCredentialHelper, Message: msg, Details: details})
+	s.bus.Alert(ScopeSandbox(ref.Scope), events.Alert{Kind: events.AlertCredentialHelper, Message: msg, Details: details})
 }
 
 // forget drops the cache entry of a secret, and stops the helper calls
@@ -663,7 +704,46 @@ func (s *HelperStore) forget(k key) {
 		delete(s.cache, k)
 	}
 	delete(s.alerted, k)
+	delete(s.last, k)
 	s.mu.Unlock()
+}
+
+// HelperStatus returns the result of the last call of the helper of a
+// secret. ok is false when the secret has no helper, or when the helper did
+// not run since the daemon started or the reference changed. A helper that
+// the organisation policy does not allow has a status with
+// ErrHelperNotAllowed. HelperStatus runs no helper.
+func (s *HelperStore) HelperStatus(scope, name string) (HelperStatus, bool) {
+	ref, ok := s.refs.Get(scope, name)
+	if !ok {
+		return HelperStatus{}, false
+	}
+	if !s.helperAllowed(ref.Helper) {
+		return HelperStatus{Time: s.now(), Err: &HelperError{Scope: scope, Name: name, Helper: ref.Helper, Err: ErrHelperNotAllowed}}, true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.last[key{scope, name}]
+	if !ok || r.helper != ref.Helper || r.key != ref.Key {
+		return HelperStatus{}, false
+	}
+	return r.HelperStatus, true
+}
+
+// CheckHelper runs the helper of a secret one time, also when the cache has
+// a value or an error, and returns the value. The caller tells the user
+// about an error, so CheckHelper sends no alert.
+func (s *HelperStore) CheckHelper(scope, name string) ([]byte, error) {
+	ref, ok := s.refs.Get(scope, name)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	k := key{scope, name}
+	s.forget(k)
+	s.mu.Lock()
+	s.alerted[k] = s.now()
+	s.mu.Unlock()
+	return s.getHelper(ref)
 }
 
 // Set writes a value to the wrapped store and removes the reference of
@@ -745,9 +825,9 @@ func (s *HelperStore) SetHelper(ref HelperRef) (Entry, error) {
 		return Entry{}, err
 	}
 	k := key{ref.Scope, ref.Name}
-	ref.UpdatedAt = s.now().UTC().Truncate(time.Millisecond)
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	ref.UpdatedAt = s.now().UTC().Truncate(time.Microsecond) // As store.changeTime.
 	if err := s.refs.Put(ref); err != nil {
 		return Entry{}, err
 	}

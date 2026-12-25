@@ -112,9 +112,32 @@ export function sortSecrets(secrets: readonly api.Secret[]): api.Secret[] {
   });
 }
 
+/** accountScope is the start of the scope of an account. The name of a sandbox has no "_". */
+const accountScope = "account_";
+
 /** scopeLabel returns the text of a scope. */
 export function scopeLabel(scope: string): string {
-  return scope === GlobalScope ? "All sandboxes" : scope;
+  if (scope === GlobalScope) {
+    return "All sandboxes";
+  }
+  return scope.startsWith(accountScope) ? `Account ${scope.slice(accountScope.length)}` : scope;
+}
+
+/** SecretProblem is a mark for a secret that does not work. */
+export interface SecretProblem {
+  label: string;
+  /** text tells what happened and what to do. It is untrusted. */
+  text: string;
+}
+
+/** secretProblem returns the mark of a secret that does not work, or undefined. */
+export function secretProblem(sec: Pick<api.Secret, "status">): SecretProblem | undefined {
+  const st = sec.status;
+  const label = st?.state === "rejected" ? "Refused by the server" : st?.state === "helper_failed" ? "Helper failed" : "";
+  if (!st || label === "") {
+    return undefined;
+  }
+  return { label, text: [st.message, st.hint].filter(Boolean).join(" ") };
 }
 
 /**

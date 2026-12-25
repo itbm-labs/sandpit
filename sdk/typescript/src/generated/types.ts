@@ -203,6 +203,9 @@ export type MirrorInfo = components["schemas"]["MirrorInfo"];
 /** The schema Mount of the API. */
 export type Mount = components["schemas"]["Mount"];
 
+/** The schema NetworkConnection of the API. */
+export type NetworkConnection = components["schemas"]["NetworkConnection"];
+
 /** The schema NetworkRecord of the API. */
 export type NetworkRecord = components["schemas"]["NetworkRecord"];
 
@@ -235,6 +238,12 @@ export type PolicyCheckRequest = components["schemas"]["PolicyCheckRequest"];
 
 /** The schema PolicyCheckResult of the API. */
 export type PolicyCheckResult = components["schemas"]["PolicyCheckResult"];
+
+/** The schema PolicyGroup of the API. */
+export type PolicyGroup = components["schemas"]["PolicyGroup"];
+
+/** The schema PolicyGroupDownload of the API. */
+export type PolicyGroupDownload = components["schemas"]["PolicyGroupDownload"];
 
 /** The schema PolicyRule of the API. */
 export type PolicyRule = components["schemas"]["PolicyRule"];
@@ -413,8 +422,17 @@ export type SecretLoginRequest = components["schemas"]["SecretLoginRequest"];
 /** The schema SecretOAuth of the API. */
 export type SecretOAuth = components["schemas"]["SecretOAuth"];
 
+/** The schema SecretPlace of the API. */
+export type SecretPlace = components["schemas"]["SecretPlace"];
+
+/** The schema SecretStatus of the API. */
+export type SecretStatus = components["schemas"]["SecretStatus"];
+
 /** The schema SecretValue of the API. */
 export type SecretValue = components["schemas"]["SecretValue"];
+
+/** The schema SecretVerification of the API. */
+export type SecretVerification = components["schemas"]["SecretVerification"];
 
 /** The schema Service of the API. */
 export type Service = components["schemas"]["Service"];

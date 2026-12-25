@@ -101,6 +101,10 @@ type app struct {
 	tgt target
 	// sysInfo is the answer of the daemon to the checks of doctor, or nil.
 	sysInfo *api.SystemInfo
+	// started is the time at which this command made or started the sandbox,
+	// on the clock of the daemon. It is zero when the sandbox ran before
+	// (see blockWatch).
+	started time.Time
 	// ctx is the context of a command that uses the daemon (needsDaemon),
 	// else nil. With it, client prepares the local daemon (readyLocal).
 	ctx context.Context

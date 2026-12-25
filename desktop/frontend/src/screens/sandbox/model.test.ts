@@ -145,6 +145,15 @@ describe("recordFromEvent", () => {
     expect(recordFromEvent(event({ data: { ip: "203.0.113.7", port: 22, decision: "deny" } }))).toMatchObject({ host: "", ip: "203.0.113.7", port: 22 });
   });
 
+  it("reads the count of a summary record", () => {
+    const data = { host: "*", port: 0, decision: "deny", reason: "4000 more records", count: 4000, since: "2026-01-02T00:00:00Z" };
+    const r = recordFromEvent(event({ data }));
+    expect(r).toMatchObject({ host: "*", count: 4000, since: "2026-01-02T00:00:00Z" });
+    expect(ruleTarget(r!)).toBe("");
+    expect(ruleTarget({ ...r!, port: 443 })).toBe("");
+    expect(recordFromEvent(event({ data: { ...data, count: "4000", since: 1 } }))).toMatchObject({ count: undefined, since: undefined });
+  });
+
   it("reads the server, the method and the tool of an MCP call", () => {
     const r = recordFromEvent(
       event({

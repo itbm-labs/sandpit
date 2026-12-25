@@ -19,6 +19,7 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
@@ -565,6 +566,21 @@ func TestKitLogin(t *testing.T) {
 			}
 			fx.checkClean(t)
 		})
+	}
+}
+
+// TestKitLoginOnlyInjected checks that credentials.only_injected refuses a
+// login of the guest at the token endpoint of a kit.
+func TestKitLoginOnlyInjected(t *testing.T) {
+	fx := newKitFixture(t, time.Nanosecond)
+	fx.px.settings = func() config.Settings {
+		return config.Settings{Credentials: config.Credentials{OnlyInjected: true}}
+	}
+	if _, _, err := fx.do(t, ContentTypeJSON, `{"grant_type":"authorization_code","code":"`+kxCode+`"}`); !isBlocked(err, 400, "access_denied") {
+		t.Errorf("login: %v", err)
+	}
+	if _, ok := fx.stored(t, kxSandbox); ok {
+		t.Error("the proxy saved the login")
 	}
 }
 

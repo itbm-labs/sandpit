@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -11,8 +13,10 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -21,20 +25,14 @@ import (
 const (
 	// maxLogLimit is the largest number of records of one log request.
 	maxLogLimit = 10000
-	// maxApprovalTimeout is the longest approval timeout.
-	maxApprovalTimeout = 24 * 60 * 60
-	// defaultApprovalTimeout is the timeout when the settings have none.
-	defaultApprovalTimeout = 30 * time.Second
+	// maxApprovalTimeout is the longest approval timeout in seconds.
+	maxApprovalTimeout = int(config.MaxApprovalTimeout / time.Second)
 )
 
 // approvalSettings returns the approval settings of the API model.
 func (s *server) approvalSettings() api.ApprovalSettings {
 	a := s.opts.Settings.Get().Approvals
-	t := a.Timeout.D()
-	if t <= 0 {
-		t = defaultApprovalTimeout
-	}
-	secs := int((t + time.Second - 1) / time.Second)
+	secs := int((a.Wait() + time.Second - 1) / time.Second)
 	return api.ApprovalSettings{Enabled: a.Enabled, TimeoutSeconds: secs}
 }
 
@@ -125,12 +123,18 @@ func (s *server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 	}
 	switch policy.Kind(body.Kind) {
 	case policy.KindNetwork, policy.KindHTTP:
+		if len(body.Hosts) == 0 {
+			s.writeError(w, r, invalid("hosts must have at least one host pattern"))
+			return
+		}
+	case policy.KindGroup:
+		if len(body.Hosts) > 0 {
+			s.writeError(w, r, invalid("a rule with the kind group has groups, not hosts").
+				withHint("Give the names of the groups in groups, and an empty hosts list."))
+			return
+		}
 	default:
-		s.writeError(w, r, invalid("kind must be network or http, not %q", body.Kind))
-		return
-	}
-	if len(body.Hosts) == 0 {
-		s.writeError(w, r, invalid("hosts must have at least one host pattern"))
+		s.writeError(w, r, invalid("kind must be network, http or group, not %q", body.Kind))
 		return
 	}
 	source := policy.SourceUser
@@ -152,18 +156,82 @@ func (s *server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		Action:  policy.Action(body.Decision),
 		Kind:    policy.Kind(body.Kind),
 		Hosts:   body.Hosts,
+		Groups:  deref(body.Groups),
 		Methods: deref(body.Methods),
 		Paths:   deref(body.Paths),
 		Sandbox: s.sandboxName(r.Context(), deref(body.Sandbox)),
 		Source:  source,
 	}
-	added, err := s.opts.Policy.AddRule(rule)
+	added, existed, err := s.opts.Policy.PutRule(rule)
 	if err != nil {
 		s.writeError(w, r, s.policyChangeError(err))
 		return
 	}
-	s.log.Info("policy rule added", "id", added.ID, "decision", string(added.Action), "kind", string(added.Kind), "sandbox", added.Sandbox, "source", string(added.Source))
-	writeJSON(w, http.StatusCreated, apiRule(added))
+	if !existed {
+		s.log.Info("policy rule added", "id", added.ID, "decision", string(added.Action), "kind", string(added.Kind), "sandbox", added.Sandbox, "source", string(added.Source))
+	}
+	out := apiRule(added)
+	out.Existed = ptrIf(existed)
+	out.Warnings = slicePtr(s.ruleWarnings(added))
+	writeJSON(w, http.StatusCreated, out)
+}
+
+// ruleWarnings returns why the new rule has no effect now, or not the effect
+// that the user expects.
+func (s *server) ruleWarnings(r policy.Rule) []string {
+	out := s.opts.Policy.RuleWarnings(r)
+	// sandpit env adds the rules of an environment file before it makes the
+	// sandbox.
+	if r.Sandbox != "" && r.Source != policy.SourceEnv && !s.sandboxExists(r.Sandbox) {
+		out = append(out, fmt.Sprintf("No sandbox has the name %s. The rule applies only when you make a sandbox with this name. To remove the rule, run: sandpit policy rm %s", r.Sandbox, r.ID))
+	}
+	return out
+}
+
+// sandboxExists tells if a sandbox has the name. It is true when the server
+// cannot tell.
+func (s *server) sandboxExists(name string) bool {
+	if s.mgr == nil {
+		return true
+	}
+	_, err := s.mgr.Lookup(name)
+	var se *sandbox.Error
+	return !errors.As(err, &se) || se.Code != sandbox.CodeNotFound
+}
+
+// ListPolicyGroups implements api.ServerInterface.
+func (s *server) ListPolicyGroups(w http.ResponseWriter, _ *http.Request) {
+	groups := policy.Groups()
+	out := make([]api.PolicyGroup, 0, len(groups))
+	for _, g := range groups {
+		x := api.PolicyGroup{Name: g.Name, Description: g.Description, Docs: g.Docs, Note: ptrIf(g.Note), Hosts: nonNil(g.Hosts)}
+		downloads := make([]api.PolicyGroupDownload, 0, len(g.Downloads))
+		for _, d := range g.Downloads {
+			downloads = append(downloads, api.PolicyGroupDownload{Host: d.Host, Paths: d.Paths})
+		}
+		x.Downloads = slicePtr(downloads)
+		out = append(out, x)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// logFilter returns the filter of the policy log for the parameters host and
+// rule, or nil.
+func logFilter(host, rule *string) (func(audit.Record) bool, error) {
+	h, id := strings.TrimSpace(deref(host)), strings.TrimSpace(deref(rule))
+	if h == "" && id == "" {
+		return nil, nil
+	}
+	dest := func(string, string, uint16) bool { return true }
+	if h != "" {
+		var err error
+		if dest, err = policy.DestMatcher(h); err != nil {
+			return nil, invalid("%v", err)
+		}
+	}
+	return func(r audit.Record) bool {
+		return (id == "" || r.RuleID == id) && dest(r.Host, r.IP, r.Port)
+	}, nil
 }
 
 func (s *server) DeletePolicyRules(w http.ResponseWriter, r *http.Request, params api.DeletePolicyRulesParams) {
@@ -324,7 +392,8 @@ func (s *server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, invalid("%q is not a valid host name or IP address", t.host))
 		return
 	}
-	intercept := s.opts.Policy.Intercept(sbName, t.host, t.port) || s.bound(r.Context(), sbName, t.host)
+	keys := s.injector.HostKeys(t.host)
+	intercept := s.opts.Policy.Intercept(sbName, t.host, t.port) || s.bound(r.Context(), sbName, t.host) || keys != credentials.KeysAny
 	if t.http && d.Action == policy.Allow && (d.HTTPRules || intercept) {
 		preq.Phase, preq.Method, preq.Path = policy.PhaseHTTP, t.method, t.path
 		d = s.opts.Policy.Decide(ctx, preq)
@@ -336,6 +405,14 @@ func (s *server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 		Host:      t.host,
 		Port:      int(t.port),
 		Intercept: intercept || d.HTTPRules,
+	}
+	if d.Action != policy.Deny {
+		switch keys {
+		case credentials.KeysInjected:
+			out.Reason += " The setting credentials.only_injected is on, so the gateway sends a request to this host only with a credential that it writes."
+		case credentials.KeysNotOwn:
+			out.Reason += " The setting credentials.only_injected is on, so the gateway blocks a request to this host with a credential that it does not write."
+		}
 	}
 	if d.Rule != nil {
 		rl := apiRule(*d.Rule)
@@ -391,6 +468,12 @@ func (s *server) GetPolicyLog(w http.ResponseWriter, r *http.Request, params api
 	if params.Since != nil {
 		q.Since = *params.Since
 	}
+	match, err := logFilter(params.Host, params.Rule)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	q.Match = match
 	if params.Limit != nil {
 		switch {
 		case *params.Limit < 0:

@@ -315,6 +315,11 @@ to change the preset and to add or remove rules. See
 
 ![The Network policy screen](images/desktop/policy.png)
 
+A rule with the kind **Group** allows the hosts of
+[groups for common tools](network-policy.md#groups-of-hosts). The app shows
+these rules and can remove them. To add one, use
+`sandpit policy allow group NAME`.
+
 #### An organisation policy
 
 Your organisation can install a signed policy on this computer. See
@@ -358,9 +363,13 @@ also reads the policy again when the daemon sends a change event.
 - **Secrets** lists the services, the custom secrets and the secrets of
   one sandbox, with their hosts. Use **Set key** to set the key of a
   service, **Add a custom secret** to give a key to one host, and
-  **Remove** to remove a secret. Use **Sign in** to log in to a service
+  **Remove** to remove a secret. For a custom secret with more than one
+  host, or for a value in the query or the body, use
+  `sandpit secret set-custom`. Use **Sign in** to log in to a service
   with OAuth, with the browser, manual or device method. The app never
-  shows a secret value. See [credentials.md](credentials.md) and
+  shows a secret value. The mark **Refused by the server** or **Helper
+  failed** shows that a secret does not work, with the cause and what to do.
+  See [credentials.md](credentials.md) and
   [OAuth logins](credentials.md#oauth-logins). Use **Use a helper** or
   **Use a credential helper** to get the value of a secret from a
   credential helper (see [Credential helpers](#credential-helpers)). The
