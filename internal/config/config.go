@@ -26,6 +26,7 @@
 //	network:
 //	  upstream_ca_file: /etc/ssl/corp-ca.pem
 //	  upstream_proxy: http://proxy.example.com:3128   # http:// or https://
+//	  upstream_proxy_resolves: false   # true: only the proxy resolves external names
 //	ssh_agent:
 //	  socket: ""              # empty: the first socket of a fixed list
 //	file_events:
@@ -691,6 +692,12 @@ type Network struct {
 	// means the system proxy from HTTPS_PROXY, HTTP_PROXY and NO_PROXY of
 	// the daemon.
 	UpstreamProxy string `yaml:"upstream_proxy,omitempty" json:"upstream_proxy,omitempty"`
+	// UpstreamProxyResolves is for networks where only the upstream proxy
+	// resolves external names. The gateway then sends a name that the host
+	// cannot resolve to the proxy, when an allow rule names the host. It
+	// cannot check the addresses of the name, so the name can lead to a
+	// private address in the network of the proxy.
+	UpstreamProxyResolves bool `yaml:"upstream_proxy_resolves,omitempty" json:"upstream_proxy_resolves,omitempty"`
 }
 
 // MicroVM configures the microVM backends: libkrun on Linux, vz on macOS

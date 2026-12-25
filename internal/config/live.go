@@ -30,7 +30,8 @@ import (
 //     helper sandboxes. The daemon reads mcp.helper.resources each time it
 //     makes a helper sandbox. The event sinks apply a change of
 //     event_sinks at the reload. The gateway reads credentials.rate_limits
-//     for each request into which it writes a credential. The daemon reads
+//     for each request into which it writes a credential, and
+//     network.upstream_proxy_resolves for each connection. The daemon reads
 //     the credential_helpers keys each time it calls a credential helper.
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and

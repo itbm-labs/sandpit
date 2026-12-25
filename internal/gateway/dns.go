@@ -313,7 +313,21 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		g.auditLimited(st, rec)
 		return done()
 	}
-	addrs, err := g.lookup(ctx, name)
+	addrs, err := g.lookupGuest(ctx, sb, name)
+	if errors.Is(err, errProxyResolves) {
+		// The guest gets an address that stands for the name. The gateway
+		// then sends the name to the upstream proxy.
+		if a := st.dns.placeholder(name, time.Now()); a.IsValid() {
+			resp.Answer = []dns.RR{aRecord(qq.Name, a)}
+			rec.IP = a.String()
+			rec.Reason = "A query: the host cannot resolve the name, but the upstream proxy may (network.upstream_proxy_resolves). The gateway gives a placeholder address."
+		} else {
+			resp.Rcode = dns.RcodeServerFailure
+			rec.Reason = "A query: the gateway has no free placeholder address."
+		}
+		g.auditLimited(st, rec)
+		return done()
+	}
 	if err != nil {
 		var de *net.DNSError
 		if errors.As(err, &de) && de.IsNotFound {
@@ -439,9 +453,11 @@ func lookupTwice[T any](ctx context.Context, lookup func(context.Context) (T, er
 // lookup resolves name to IPv4 addresses on the host.
 func (g *gw) lookup(ctx context.Context, name string) ([]netip.Addr, error) {
 	addrs, err := g.lookupHost(ctx, "ip4", name)
-	if err != nil {
-		return nil, err
-	}
+	return onlyIPv4(addrs), err
+}
+
+// onlyIPv4 returns the IPv4 addresses of a list, each one time.
+func onlyIPv4(addrs []netip.Addr) []netip.Addr {
 	out := make([]netip.Addr, 0, len(addrs))
 	for _, a := range addrs {
 		a = a.WithZone("").Unmap()
@@ -449,7 +465,7 @@ func (g *gw) lookup(ctx context.Context, name string) ([]netip.Addr, error) {
 			out = append(out, a)
 		}
 	}
-	return out, nil
+	return out
 }
 
 func containsAddr(list []netip.Addr, a netip.Addr) bool {

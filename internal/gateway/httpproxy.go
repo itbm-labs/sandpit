@@ -519,6 +519,15 @@ func (p *httpProxy) checkAddrs(ctx context.Context, ri *reqInfo) error {
 		ri.pin = pin
 		ri.mu.Unlock()
 	}
+	if len(pin.addrs) == 0 {
+		// Only the upstream proxy resolves the name (see proxyresolve.go).
+		d := ri.dec
+		d.Reason += proxyResolvesNote
+		ri.mu.Lock()
+		ri.addrDec = &d
+		ri.mu.Unlock()
+		return nil
+	}
 	d := p.f.decideAddrs(ri.preq, pin.addrs, ri.dec)
 	if d.Action != policy.Allow {
 		return &dialDenied{ruleID: d.RuleID, reason: d.Reason}

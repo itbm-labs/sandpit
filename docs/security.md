@@ -1137,6 +1137,14 @@ Risks that stay:
   proxy, and the proxy resolves the name again. A DNS answer that changes
   between the two lookups can send the connection to a private address or
   to a denied range. The rules of your proxy then apply.
+- **Names that only the upstream proxy resolves.** With
+  `network.upstream_proxy_resolves: true`, the daemon sends a name that the
+  host cannot resolve to the proxy with no check of its addresses. The name
+  can then lead to a private address or a denied range in the network of
+  the proxy. The setting is off by default. It applies only to a host that
+  an allow rule names or that you approve, and never when the organisation
+  policy denies an IP address or a CIDR range. See
+  [Networks where only the proxy resolves names](network-policy.md#networks-where-only-the-proxy-resolves-names).
 - **WebSocket messages on intercepted hosts.** The daemon removes secret
   values from HTTP responses, but not from WebSocket messages after the
   upgrade.

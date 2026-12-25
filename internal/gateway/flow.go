@@ -278,6 +278,10 @@ func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
 	if err != nil {
 		return err
 	}
+	if len(addrs) == 0 {
+		u.dec.Reason += proxyResolvesNote
+		return nil
+	}
 	u.addrs = addrs
 	host, _, _ := u.target()
 	u.dec = f.decideAddrs(policy.Request{Host: host, Port: u.port}, addrs, u.dec)

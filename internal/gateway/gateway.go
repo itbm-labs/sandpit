@@ -275,6 +275,11 @@ type Options struct {
 	// http.Transport.Proxy does. Nil means no upstream proxy. The daemon sets
 	// it from settings or from the environment of the daemon.
 	UpstreamProxy func(*url.URL) (*url.URL, error)
+	// UpstreamProxyResolves tells if the upstream proxy resolves a name that
+	// the host cannot resolve and that an allow rule names. The gateway then
+	// cannot check the addresses of the name. Nil means false: the gateway
+	// refuses the name.
+	UpstreamProxyResolves func() bool
 	// UpstreamRootCAs verify upstream TLS. Nil means the system roots.
 	UpstreamRootCAs *x509.CertPool
 	// HostServiceDial dials localhost:port on the host for

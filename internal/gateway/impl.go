@@ -109,8 +109,11 @@ type gw struct {
 	log     *slog.Logger
 	httpLog *log.Logger
 	res     Resolver
-	dialFn  func(ctx context.Context, network, addr string) (net.Conn, error)
-	hostFn  func(ctx context.Context, port uint16) (net.Conn, error)
+	// unresolved holds the names that the host cannot resolve (see
+	// lookupUnlessProxy).
+	unresolved nameCache
+	dialFn     func(ctx context.Context, network, addr string) (net.Conn, error)
+	hostFn     func(ctx context.Context, port uint16) (net.Conn, error)
 	// mcp is the handler of the MCP gateway (see SetMCP), or nil.
 	mcp     atomic.Pointer[mcpHolder]
 	mu      sync.Mutex

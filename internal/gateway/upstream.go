@@ -210,13 +210,21 @@ func (t *UpstreamTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if u.dec.Action == policy.Allow && u.byName() {
 		// The rules of the addresses that the gateway dials apply, and
 		// not only the rules of the name.
+		if t.implicit != nil {
+			id, ok := t.implicit(host, port)
+			u.approved = ok && id != "" && u.dec.RuleID == cleanText(id, 200)
+		}
 		addrs, err := t.g.checkedAddrs(ctx, t.sb, u)
 		if err != nil {
 			closeBody()
 			return nil, t.failed(u, req.Method, err, start)
 		}
 		u.addrs = addrs
-		u.dec = t.g.opts.Policy.DecideAddrs(preq, addrs, u.dec)
+		if len(addrs) > 0 {
+			u.dec = t.g.opts.Policy.DecideAddrs(preq, addrs, u.dec)
+		} else {
+			u.dec.Reason += proxyResolvesNote
+		}
 	}
 	u.dec.Reason = hidePath(u.dec.Reason, u.path)
 	if u.dec.Action != policy.Allow {

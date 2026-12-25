@@ -430,7 +430,9 @@ log then has a warning, and `sandpit inspect` shows `resource-limits` in
    `network.upstream_proxy` of `settings.yaml`.
 4. The host must resolve each name that a sandbox sends to the proxy.
    The daemon refuses a name that the host cannot resolve, because it must
-   check the addresses of the name first.
+   check the addresses of the name first. If only the proxy resolves
+   external names in your network, see
+   [Networks where only the proxy resolves names](network-policy.md#networks-where-only-the-proxy-resolves-names).
 
 ## The first run of an agent builds its template
 

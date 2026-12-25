@@ -488,6 +488,63 @@ To reach a server of the sandbox from the sandbox itself, connect to the
 guest port on `127.0.0.1`. A connection from one sandbox to a server in
 another sandbox is not possible.
 
+## Networks where only the proxy resolves names
+
+With an upstream proxy (`network.upstream_proxy`, or the proxy variables
+of the daemon), the gateway resolves each name on the host first. It
+checks the addresses, and then sends the name to the proxy. By default, it
+refuses a name that the host cannot resolve.
+
+In some company networks, only the proxy resolves external names. For such
+a network, do these steps:
+
+1. Set `upstream_proxy_resolves` in `settings.yaml`:
+
+   ```yaml
+   network:
+     upstream_proxy: http://proxy.example.com:3128
+     upstream_proxy_resolves: true
+   ```
+
+2. [Reload the settings](configuration.md#the-settings-file).
+3. Add an allow rule for each host that the sandboxes need:
+
+   ```console
+   $ sandpit policy allow network api.example.com
+   ```
+
+The gateway then sends a name that the host cannot resolve to the proxy,
+when one of these conditions is true:
+
+- A network allow rule names the host. The rule can have a wildcard, for
+  example `*.example.com`. The rules of a preset, a template, an
+  environment file and an approval count too.
+- You allowed the connection one time, in an approval.
+
+These things do not count, because an agent can then choose the name:
+
+- the `allow-all` preset and a rule for `**`
+- the rules of a kit
+- a decision hook
+
+The setting has a cost. The gateway does not know the addresses of such a
+name, so it cannot do these checks:
+
+- the block of private addresses, which stops DNS rebinding
+- the deny rules for an IP address or a CIDR range
+- the block of the [published ports](#published-ports-of-other-sandboxes)
+  of other sandboxes
+
+The rules of your proxy must do this work. The reason in the
+[policy log](#policy-log) tells you that the gateway did not check the
+addresses. The setting does not apply when your organisation policy has a
+deny rule for an IP address or a CIDR range.
+
+A name that the host can resolve gets all checks, also with this setting.
+A program in the sandbox that resolves the name gets a placeholder address
+from `198.18.0.0/15`. The gateway keeps the result that the host cannot
+resolve a name for one minute.
+
 ## Registry mirror
 
 Docker Engine in a sandbox pulls images through the registry mirror of the
