@@ -695,9 +695,9 @@ signature.
 
 ## A rootless sandbox has no resource limits
 
-`sandpit doctor` shows `resource_limits: not enforced`, and `sandpit
-inspect` shows `resource-limits` in `Limited`. With no root, runsc cannot
-apply limits. The daemon uses a systemd user scope for each sandbox. This
+The line `resource limits` of `sandpit doctor` shows "not enforced on the
+gvisor backend", and `sandpit inspect` shows `resource-limits` in `Limited`.
+With no root, runsc cannot apply limits. The daemon uses a systemd user scope for each sandbox. This
 needs:
 
 - cgroup v2. Most distributions since 2021 use it. To check, run this
@@ -1783,13 +1783,13 @@ To correct the problem:
    and the mode of `<data>/mirror/`.
 3. Restart the daemon.
 
-Other lines of `sandpit doctor`:
+Other values of the line `mirror`:
 
-| Line | Meaning |
+| Value | Meaning |
 | --- | --- |
-| `mirror: on at URL; cache X of Y` | The mirror works. |
-| `mirror: off` | `mirror.enabled` is `false`. |
-| `mirror: on at URL; no cache` | `mirror.max_size` is `0`. The mirror keeps nothing. |
+| `on at URL; cache X of Y` | The mirror works. |
+| `off` | `mirror.enabled` is `false`. |
+| `on at URL; no cache` | `mirror.max_size` is `0`. The mirror keeps nothing. |
 
 A pull that fails with `DENIED` is a policy problem, not a mirror problem.
 See [The mirror and the network policy](templates.md#the-mirror-and-the-network-policy).

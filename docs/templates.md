@@ -252,8 +252,8 @@ the SHA-256 of each browser archive.
 ### Verify the base template
 
 The release workflow of Sandpit checks the signatures of the base templates
-before it pins their digests. Sandpit does not check a signature when it
-pulls a template. To check it yourself, use
+before it pins their digests. When Sandpit pulls a base template, it checks
+the digest and not the signature. To check the signature yourself, use
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```console
