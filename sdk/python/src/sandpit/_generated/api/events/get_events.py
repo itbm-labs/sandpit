@@ -153,8 +153,11 @@ def sync_detailed(
     `credential-helper` (a credential helper failed or did not answer
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
-    minute from one source) and `credential-rate` (a credential binding
-    of a sandbox is over its rate limit).
+    minute from one source), `credential-rate` (a credential binding
+    of a sandbox is over its rate limit), `credential-rejected` (a
+    server refused a stored secret, for example with HTTP 401) and
+    `own-credential` (a sandbox used a credential that is not from the
+    gateway, and `credentials.only_injected` is on).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -278,8 +281,11 @@ def sync(
     `credential-helper` (a credential helper failed or did not answer
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
-    minute from one source) and `credential-rate` (a credential binding
-    of a sandbox is over its rate limit).
+    minute from one source), `credential-rate` (a credential binding
+    of a sandbox is over its rate limit), `credential-rejected` (a
+    server refused a stored secret, for example with HTTP 401) and
+    `own-credential` (a sandbox used a credential that is not from the
+    gateway, and `credentials.only_injected` is on).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -398,8 +404,11 @@ async def asyncio_detailed(
     `credential-helper` (a credential helper failed or did not answer
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
-    minute from one source) and `credential-rate` (a credential binding
-    of a sandbox is over its rate limit).
+    minute from one source), `credential-rate` (a credential binding
+    of a sandbox is over its rate limit), `credential-rejected` (a
+    server refused a stored secret, for example with HTTP 401) and
+    `own-credential` (a sandbox used a credential that is not from the
+    gateway, and `credentials.only_injected` is on).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -521,8 +530,11 @@ async def asyncio(
     `credential-helper` (a credential helper failed or did not answer
     in time), `driver-plugin` (a driver plug-in stopped or failed its
     health check), `auth-blocked` (20 failed authentications in one
-    minute from one source) and `credential-rate` (a credential binding
-    of a sandbox is over its rate limit).
+    minute from one source), `credential-rate` (a credential binding
+    of a sandbox is over its rate limit), `credential-rejected` (a
+    server refused a stored secret, for example with HTTP 401) and
+    `own-credential` (a sandbox used a credential that is not from the
+    gateway, and `credentials.only_injected` is on).
 
     No event has a token, an authorisation code or the content of a
     file.

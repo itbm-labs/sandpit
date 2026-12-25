@@ -7,6 +7,7 @@ helper or is a stream operation with its own tests.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import inspect
 import json
@@ -253,6 +254,12 @@ CASES = [
         "/v1/secrets/global/anthropic",
         body={"value": "v1"},
     ),
+    Case(
+        "verify_secret",
+        200,
+        lambda s: s.verify_secret("account_work", "github"),
+        "/v1/secrets/account_work/github/verify",
+    ),
     Case("delete_secret", 204, lambda s: s.delete_secret("global", "anthropic"), "/v1/secrets/global/anthropic"),
     Case(
         "start_secret_login",
@@ -454,6 +461,24 @@ def test_helper_request(case: Case, sp: Client, server: TestServer) -> None:
         assert re.fullmatch(r"[0-9a-f]{32}", key)
     else:
         assert key is None
+
+
+def test_custom_secret_with_and_without_the_value(sp: Client, server: TestServer) -> None:
+    sp.status.value = 200  # type: ignore[attr-defined]
+    before = len(server.requests)
+    # The answer of the test server is not a complete secret.
+    for call in (
+        lambda: sp.put_custom_secret("global", "x", "v1", {"hosts": ["*.example.com"], "places": ["header"]}),
+        lambda: sp.redefine_custom_secret("global", "x", {"places": ["body"]}),
+    ):
+        with contextlib.suppress(RequestError):
+            call()
+    got = server.requests[before:]
+    assert [(r.method, r.path) for r in got] == [("PUT", "/v1/secrets/global/x")] * 2
+    assert [json.loads(r.body) for r in got] == [
+        {"value": "v1", "custom": {"hosts": ["*.example.com"], "places": ["header"]}},
+        {"value": "", "keep_value": True, "custom": {"places": ["body"]}},
+    ]
 
 
 def test_tar_stream_with_its_content_type(sp: Client, server: TestServer) -> None:

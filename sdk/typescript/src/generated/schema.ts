@@ -570,7 +570,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret. */
                 name: string;
@@ -583,9 +583,10 @@ export interface paths {
          * @description For a built-in service, send only `value`.
          *
          *     For a custom secret, send `custom` with the value. `custom` sets the
-         *     one host that gets the value, and the guest variables that hold the
-         *     placeholder. A PUT with `custom` makes the definition or replaces it.
-         *     The value of a custom secret must have at least 8 bytes.
+         *     hosts that get the value, the places of a request where the value
+         *     goes, and the guest variables that hold the placeholder. A PUT with
+         *     `custom` makes the definition or replaces it. The value of a custom
+         *     secret must have at least 8 bytes.
          *
          *     A PUT to a custom name without `custom` changes only the value of the
          *     definition that exists. If there is no definition, the daemon stores
@@ -596,6 +597,10 @@ export interface paths {
          *     8 bytes. Only the kit credential with this name sends the value.
          *     Else the answer is `invalid_argument` with the hint
          *     `sandpit secret set-custom`.
+         *
+         *     The daemon checks the format of a value for a built-in service. When
+         *     the value does not look like a value of the service, the answer has
+         *     `warnings`. The daemon stores the value also with a warning.
          */
         put: operations["putSecret"];
         post?: never;
@@ -606,12 +611,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/secrets/{scope}/{name}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
+                scope: string;
+                /** @description The name of a built-in service, for example `anthropic`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the server of a service if it accepts the secret.
+         * @description The daemon sends one request with the stored value to the server of
+         *     the service. The request reads data that costs nothing, for example
+         *     the list of the models. The answer has no value and no data of the
+         *     server.
+         *
+         *     Some services have no such request: for them, the answer is
+         *     `not_implemented`. A login (`oauth`) and a custom secret also give
+         *     `not_implemented`.
+         */
+        post: operations["verifySecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/secrets/{scope}/{name}/login": {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service with an OAuth login, for example `anthropic`. */
                 name: string;
@@ -883,8 +920,11 @@ export interface paths {
          *     `credential-helper` (a credential helper failed or did not answer
          *     in time), `driver-plugin` (a driver plug-in stopped or failed its
          *     health check), `auth-blocked` (20 failed authentications in one
-         *     minute from one source) and `credential-rate` (a credential binding
-         *     of a sandbox is over its rate limit).
+         *     minute from one source), `credential-rate` (a credential binding
+         *     of a sandbox is over its rate limit), `credential-rejected` (a
+         *     server refused a stored secret, for example with HTTP 401) and
+         *     `own-credential` (a sandbox used a credential that is not from the
+         *     gateway, and `credentials.only_injected` is on).
          *
          *     No event has a token, an authorisation code or the content of a
          *     file.
@@ -1898,7 +1938,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, or the name of a custom secret. */
                 name: string;
@@ -1913,6 +1953,10 @@ export interface paths {
          *     value, and keeps the value in memory for `cache_seconds`. A later
          *     `PUT /v1/secrets/{scope}/{name}` with a value gives `conflict`.
          *     Remove the secret first.
+         *
+         *     The daemon runs the helper one time before it answers. When the
+         *     helper fails, the secret stays a helper secret, and `status` of the
+         *     answer tells the reason.
          */
         put: operations["putSecretHelper"];
         post?: never;
@@ -2126,6 +2170,17 @@ export interface components {
              * @default true
              */
             mcp?: boolean;
+            /**
+             * @description The accounts of the sandbox: the key is a credential service, and
+             *     the value is the name of an account. The sandbox then uses the
+             *     secret of the scope `account_<name>` for the service, and never
+             *     the global secret. A secret of the scope of the sandbox still
+             *     comes first. The secret must exist. The accounts are fixed at
+             *     create.
+             */
+            accounts?: {
+                [key: string]: string;
+            };
         };
         /**
          * @description SSH agent forwarding for a sandbox. The settings are fixed when the
@@ -2208,6 +2263,13 @@ export interface components {
             services?: string[];
             /** @description The published ports of the sandbox, with their live state. */
             ports?: components["schemas"]["Port"][];
+            /**
+             * @description The accounts of the sandbox: the name of the account of each
+             *     credential service that does not use the global secret.
+             */
+            accounts?: {
+                [key: string]: string;
+            };
             clone?: components["schemas"]["CloneInfo"];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description The screen size of the virtual display. Not set for a sandbox with no display. */
@@ -2548,11 +2610,19 @@ export interface components {
             path?: string;
         };
         Secret: {
+            /**
+             * @description `global`: the secret is for all sandboxes. The name of a sandbox:
+             *     the secret is only for that sandbox. `account_<name>`: the secret
+             *     is only for the sandboxes that use the account (see
+             *     `SandboxCreate.accounts`).
+             */
             scope: string;
             name: string;
             /** @enum {string} */
             kind: "service" | "custom";
             hosts?: string[];
+            /** @description The places of a request where the value of a custom secret goes. Set only for a custom secret. */
+            places?: components["schemas"]["SecretPlace"][];
             /** @description The guest variables that hold the placeholder of the secret. */
             env?: string[];
             /** Format: date-time */
@@ -2562,27 +2632,98 @@ export interface components {
             oauth?: components["schemas"]["SecretOAuth"];
             /** @description The name of the credential helper that gives the value. Set only for a helper secret. */
             helper?: string;
+            status?: components["schemas"]["SecretStatus"];
+            /** @description Problems of the new value, for example a value that looks like the key of another service. Only the answer to a change has them. */
+            warnings?: string[];
         };
         /**
+         * @description What the daemon knows about the value of a secret. It is not set when
+         *     the daemon knows nothing. The daemon keeps it in memory only.
+         */
+        SecretStatus: {
+            /**
+             * @description `ok`: the credential helper gave the value, or a server accepted
+             *     it in a check. `rejected`: a server refused the value, for example
+             *     with HTTP 401. `helper_failed`: the credential helper did not give
+             *     the value, so requests to the hosts of the secret fail.
+             * @enum {string}
+             */
+            state: "ok" | "rejected" | "helper_failed";
+            message: string;
+            /** @description What the user can do. */
+            hint?: string;
+            /** Format: date-time */
+            time?: string;
+            /** @description The host that refused the value. The name can come from a sandbox. */
+            host?: string;
+            /** @description The sandbox that sent the refused request. */
+            sandbox?: string;
+            http_status?: number;
+        };
+        SecretVerification: {
+            /**
+             * @description `accepted`: the server accepted the value. `refused`: the server
+             *     refused it. `unknown`: the server did not answer, or its answer
+             *     does not tell.
+             * @enum {string}
+             */
+            result: "accepted" | "refused" | "unknown";
+            message: string;
+            hint?: string;
+            /** @description The host that the daemon asked. */
+            host?: string;
+            http_status?: number;
+        };
+        /**
+         * @description A place of a request where the daemon replaces the placeholder of a custom secret: the values of the `header` fields, the `query` of the URL, or the `body`.
+         * @enum {string}
+         */
+        SecretPlace: "header" | "query" | "body";
+        /**
          * @description The definition of a custom secret. The daemon replaces the placeholder
-         *     with the value only in requests to `host`, in headers, in the query
-         *     and in the body. The placeholder in a request to another host is a
-         *     credential misuse, and the daemon blocks the request.
+         *     with the value only in requests to `hosts`, and only in `places`. The
+         *     placeholder in a request to another host is a credential misuse, and
+         *     the daemon blocks the request. It also blocks a request to a host of
+         *     the secret with the placeholder in another place.
+         *
+         *     Give `hosts`, or `host` for one host.
          */
         CustomSecretSpec: {
+            /** @description One host that gets the value, as an item of `hosts`. */
+            host?: string;
             /**
-             * @description The one host that gets the value, for example `api.stripe.com`.
-             *     Use a host name or an IP address, with an optional `:port`. Do
-             *     not use `*` or `**`.
+             * @description The hosts that get the value, for example `api.stripe.com`. Use a
+             *     host name or an IP address, with an optional `:port`.
+             *     `*.example.com` is for the names with one more label, for
+             *     example `api.example.com`. `**.example.com` is for all names
+             *     below `example.com`. A wildcard is not for `example.com` itself:
+             *     add that host too. The wildcard is the first label only, and the
+             *     domain after it must belong to one owner: `*.com` and
+             *     `*.github.io` are not valid.
              */
-            host: string;
+            hosts?: string[];
+            /**
+             * @description The places of a request where the daemon replaces the placeholder.
+             *     The default for a new definition is `header` only. A server can
+             *     show the query and the body to other people, for example in a log
+             *     or in a web page, so add them only when the service needs them.
+             */
+            places?: components["schemas"]["SecretPlace"][];
             /** @description The guest variables that get the placeholder, for example `STRIPE_API_KEY`. */
             env?: string[];
             /** @description The start of the placeholder, for tools that check the format of a key. The default is `sandpit-cs-`. */
             prefix?: string;
         };
         SecretValue: {
+            /** @description The value. It must not be empty, except with `dry_run` or `keep_value`. */
             value: string;
+            /**
+             * @description Change the definition of a custom secret and keep its value. Send
+             *     `custom` and an empty `value`. Each field that `custom` does not
+             *     have keeps its value too. When `custom` has a new host, the host
+             *     gets the value that the secret has.
+             */
+            keep_value?: boolean;
             custom?: components["schemas"]["CustomSecretSpec"];
         };
         Service: {
@@ -5011,10 +5152,20 @@ export interface operations {
     };
     putSecret: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Check the scope, the name and `custom`, and change nothing. The
+                 *     `value` can be empty. A client uses it before it asks the user
+                 *     for the value. With the value of a built-in service, the answer
+                 *     also has the `warnings` for the value. An older daemon ignores
+                 *     this parameter and stores the value. So send a value only after
+                 *     a `dry_run` with an empty value gave no error.
+                 */
+                dry_run?: boolean;
+            };
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret. */
                 name: string;
@@ -5044,7 +5195,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret. */
                 name: string;
@@ -5063,6 +5214,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    verifySecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
+                scope: string;
+                /** @description The name of a built-in service, for example `anthropic`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the server answered. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretVerification"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     startSecretLogin: {
         parameters: {
             query?: never;
@@ -5075,7 +5252,7 @@ export interface operations {
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service with an OAuth login, for example `anthropic`. */
                 name: string;
@@ -6604,7 +6781,7 @@ export interface operations {
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
-                /** @description `global`, or the name of a sandbox. */
+                /** @description `global`, the name of a sandbox, or `account_<name>` for an account (see `Secret.scope`). */
                 scope: string;
                 /** @description The name of a built-in service, for example `anthropic`, or the name of a custom secret. */
                 name: string;

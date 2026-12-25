@@ -73,6 +73,7 @@ const cases: Case[] = [
   { op: "listPolicyConnections", status: 200, call: (s) => s.policyConnections({ sandbox: "sb1" }), path: "/v1/policy/connections", query: "sandbox=sb1" },
   { op: "listSecrets", status: 200, call: (s) => s.listSecrets(), path: "/v1/secrets" },
   { op: "putSecret", status: 200, call: (s) => s.putSecret("global", "anthropic", "v1"), path: "/v1/secrets/global/anthropic", body: { value: "v1" } },
+  { op: "verifySecret", status: 200, call: (s) => s.verifySecret("account_work", "github"), path: "/v1/secrets/account_work/github/verify" },
   { op: "deleteSecret", status: 204, call: (s) => s.deleteSecret("global", "anthropic"), path: "/v1/secrets/global/anthropic" },
   { op: "startSecretLogin", status: 202, call: (s) => s.startSecretLogin("global", "github", {} as never), path: "/v1/secrets/global/github/login" },
   { op: "putSecretHelper", status: 200, call: (s) => s.setSecretHelper("global", "x", { helper: "h", key: "k" } as never), path: "/v1/secrets/global/x/helper" },
@@ -191,6 +192,19 @@ describe("helpers", () => {
       }
     });
   }
+
+  it("send the definition of a custom secret, with and without the value", async () => {
+    status = 200;
+    const before = srv.requests.length;
+    await sp.putCustomSecret("global", "x", "v1", { hosts: ["*.example.com"], places: ["header"] });
+    await sp.redefineCustomSecret("global", "x", { places: ["body"] });
+    const got = srv.requests.slice(before);
+    expect(got.map((r) => `${r.method} ${r.url}`)).toEqual(["PUT /v1/secrets/global/x", "PUT /v1/secrets/global/x"]);
+    expect(got.map((r) => JSON.parse(r.body) as unknown)).toEqual([
+      { value: "v1", custom: { hosts: ["*.example.com"], places: ["header"] } },
+      { value: "", keep_value: true, custom: { places: ["body"] } },
+    ]);
+  });
 
   it("send a tar stream with its content type", async () => {
     status = 202;

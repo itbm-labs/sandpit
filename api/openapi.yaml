@@ -3276,7 +3276,6 @@ components:
         value: {type: string, description: "The value. It must not be empty, except with `dry_run` or `keep_value`."}
         keep_value:
           type: boolean
-          default: false
           description: |
             Change the definition of a custom secret and keep its value. Send
             `custom` and an empty `value`. Each field that `custom` does not

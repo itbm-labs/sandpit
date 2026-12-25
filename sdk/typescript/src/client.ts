@@ -69,6 +69,7 @@ import type {
   SecretHelperKey,
   SecretHelperRef,
   SecretLoginRequest,
+  SecretVerification,
   Service,
   SSHEndpoint,
   SystemInfo,
@@ -1097,9 +1098,9 @@ export class Sandpit {
   }
 
   /**
-   * putSecret sets a secret. scope is "global" or a sandbox name. name is
-   * a built-in service, or a custom secret with a definition. The daemon
-   * keeps the value in the keychain.
+   * putSecret sets a secret. scope is "global", a sandbox name, or
+   * "account_NAME" for an account. name is a built-in service, or a custom
+   * secret with a definition. The daemon keeps the value in the keychain.
    */
   async putSecret(scope: string, name: string, value: string, o: CallOptions = {}): Promise<Secret> {
     return this.#json(
@@ -1109,8 +1110,9 @@ export class Sandpit {
   }
 
   /**
-   * putCustomSecret sets a custom secret and its definition: the one host
-   * that gets the value, and the guest variables that get the placeholder.
+   * putCustomSecret sets a custom secret and its definition: the hosts that
+   * get the value, the places of a request where it goes, and the guest
+   * variables that get the placeholder.
    */
   async putCustomSecret(
     scope: string,
@@ -1126,6 +1128,38 @@ export class Sandpit {
         body: { value, custom: spec },
         signal: o.signal,
       }),
+    );
+  }
+
+  /**
+   * redefineCustomSecret changes the definition of a custom secret and keeps
+   * its value. A part that spec does not have stays as it is. A new host
+   * gets the value that the secret has.
+   */
+  async redefineCustomSecret(
+    scope: string,
+    name: string,
+    spec: CustomSecretSpec,
+    o: CallOptions = {},
+  ): Promise<Secret> {
+    return this.#json(
+      200,
+      this.api.PUT("/v1/secrets/{scope}/{name}", {
+        params: { path: { scope, name } },
+        body: { value: "", keep_value: true, custom: spec },
+        signal: o.signal,
+      }),
+    );
+  }
+
+  /**
+   * verifySecret asks the server of a built-in service if it accepts the
+   * stored secret. The daemon sends one request that costs nothing.
+   */
+  async verifySecret(scope: string, name: string, o: CallOptions = {}): Promise<SecretVerification> {
+    return this.#json(
+      200,
+      this.api.POST("/v1/secrets/{scope}/{name}/verify", { params: { path: { scope, name } }, signal: o.signal }),
     );
   }
 

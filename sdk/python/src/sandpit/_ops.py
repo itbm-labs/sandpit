@@ -85,6 +85,7 @@ from ._generated.api.secrets import list_services as _list_services
 from ._generated.api.secrets import put_secret as _put_secret
 from ._generated.api.secrets import put_secret_helper as _put_secret_helper
 from ._generated.api.secrets import start_secret_login as _start_secret_login
+from ._generated.api.secrets import verify_secret as _verify_secret
 from ._generated.api.system import clear_mirror as _clear_mirror
 from ._generated.api.system import get_daemon_settings as _get_daemon_settings
 from ._generated.api.system import get_disk_usage as _get_disk_usage
@@ -172,6 +173,7 @@ from ._generated.models import (
     SecretHelperRef,
     SecretLoginRequest,
     SecretValue,
+    SecretVerification,
     Service,
     ShutdownResult,
     SSHEndpoint,
@@ -523,6 +525,15 @@ def put_secret(scope: str, name: str, value: str, spec: CustomSecretSpec | Mappi
     if spec is not None:
         body.custom = model(CustomSecretSpec, spec)
     return _json(_put_secret._get_kwargs(scope, name, body=body), 200, Secret.from_dict)
+
+
+def redefine_custom_secret(scope: str, name: str, spec: CustomSecretSpec | Mapping[str, Any]) -> Call[Secret]:
+    body = SecretValue(value="", keep_value=True, custom=model(CustomSecretSpec, spec))
+    return _json(_put_secret._get_kwargs(scope, name, body=body), 200, Secret.from_dict)
+
+
+def verify_secret(scope: str, name: str) -> Call[SecretVerification]:
+    return _json(_verify_secret._get_kwargs(scope, name), 200, SecretVerification.from_dict)
 
 
 def delete_secret(scope: str, name: str) -> Call[None]:

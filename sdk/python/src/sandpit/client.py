@@ -81,6 +81,7 @@ from ._generated.models import (
     SecretHelperKey,
     SecretHelperRef,
     SecretLoginRequest,
+    SecretVerification,
     Service,
     SSHEndpoint,
     SystemInfo,
@@ -1167,9 +1168,9 @@ class Client(_Common):
     def put_secret(self, scope: str, name: str, value: str) -> Secret:
         """Set a secret.
 
-        scope is "global" or a sandbox name. name is a built-in service, or
-        a custom secret with a definition. The daemon keeps the value in
-        the keychain.
+        scope is "global", a sandbox name, or "account_NAME" for an
+        account. name is a built-in service, or a custom secret with a
+        definition. The daemon keeps the value in the keychain.
         """
         return self._execute(_ops.put_secret(scope, name, value, None))
 
@@ -1178,10 +1179,26 @@ class Client(_Common):
     ) -> Secret:
         """Set a custom secret and its definition.
 
-        The definition names the one host that gets the value, and the
-        guest variables that get the placeholder.
+        The definition names the hosts that get the value, the places of a
+        request where it goes, and the guest variables that get the
+        placeholder.
         """
         return self._execute(_ops.put_secret(scope, name, value, spec))
+
+    def redefine_custom_secret(self, scope: str, name: str, spec: CustomSecretSpec | Mapping[str, Any]) -> Secret:
+        """Change the definition of a custom secret and keep its value.
+
+        A part that spec does not have stays as it is. A new host gets the
+        value that the secret has.
+        """
+        return self._execute(_ops.redefine_custom_secret(scope, name, spec))
+
+    def verify_secret(self, scope: str, name: str) -> SecretVerification:
+        """Ask the server of a built-in service if it accepts the secret.
+
+        The daemon sends one request that costs nothing.
+        """
+        return self._execute(_ops.verify_secret(scope, name))
 
     def delete_secret(self, scope: str, name: str) -> None:
         """Remove a secret."""
@@ -1923,6 +1940,14 @@ class AsyncClient(_Common):
     ) -> Secret:
         """Set a custom secret and its definition."""
         return await self._execute(_ops.put_secret(scope, name, value, spec))
+
+    async def redefine_custom_secret(self, scope: str, name: str, spec: CustomSecretSpec | Mapping[str, Any]) -> Secret:
+        """Change a custom secret and keep its value. See Client.redefine_custom_secret."""
+        return await self._execute(_ops.redefine_custom_secret(scope, name, spec))
+
+    async def verify_secret(self, scope: str, name: str) -> SecretVerification:
+        """Ask the server of a service if it accepts the secret. See Client.verify_secret."""
+        return await self._execute(_ops.verify_secret(scope, name))
 
     async def delete_secret(self, scope: str, name: str) -> None:
         """Remove a secret."""

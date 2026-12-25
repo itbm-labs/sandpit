@@ -398,8 +398,17 @@ export type SecretLoginRequest = components["schemas"]["SecretLoginRequest"];
 /** The schema SecretOAuth of the API. */
 export type SecretOAuth = components["schemas"]["SecretOAuth"];
 
+/** The schema SecretPlace of the API. */
+export type SecretPlace = components["schemas"]["SecretPlace"];
+
+/** The schema SecretStatus of the API. */
+export type SecretStatus = components["schemas"]["SecretStatus"];
+
 /** The schema SecretValue of the API. */
 export type SecretValue = components["schemas"]["SecretValue"];
+
+/** The schema SecretVerification of the API. */
+export type SecretVerification = components["schemas"]["SecretVerification"];
 
 /** The schema Service of the API. */
 export type Service = components["schemas"]["Service"];

@@ -117,6 +117,7 @@ export const operations = {
   unpublishPort: { method: "DELETE", path: "/v1/sandboxes/{id}/ports", scope: "run", idempotencyKey: false },
   updateDaemonSettings: { method: "PUT", path: "/v1/system/settings", scope: "admin", idempotencyKey: false },
   updatePolicy: { method: "PUT", path: "/v1/policy", scope: "admin", idempotencyKey: false },
+  verifySecret: { method: "POST", path: "/v1/secrets/{scope}/{name}/verify", scope: "admin", idempotencyKey: false },
 } as const satisfies Record<string, OperationInfo>;
 
 /** The operationId of an operation of the API. */

@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.kit_ref_args import KitRefArgs
     from ..models.mount import Mount
     from ..models.resources import Resources
+    from ..models.sandbox_create_accounts import SandboxCreateAccounts
     from ..models.sandbox_create_env import SandboxCreateEnv
     from ..models.sandbox_create_labels import SandboxCreateLabels
     from ..models.ssh_agent_config import SSHAgentConfig
@@ -91,6 +92,12 @@ class SandboxCreate:
             setting `mcp.gateway` is on. False turns the gateway off for
             this sandbox.
              Default: True.
+        accounts (SandboxCreateAccounts | Unset): The accounts of the sandbox: the key is a credential service, and
+            the value is the name of an account. The sandbox then uses the
+            secret of the scope `account_<name>` for the service, and never
+            the global secret. A secret of the scope of the sandbox still
+            comes first. The secret must exist. The accounts are fixed at
+            create.
     """
 
     agent: str
@@ -113,6 +120,7 @@ class SandboxCreate:
     reject_capabilities: list[str] | Unset = UNSET
     kit_options: KitOptions | Unset = UNSET
     mcp: bool | Unset = True
+    accounts: SandboxCreateAccounts | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -186,6 +194,10 @@ class SandboxCreate:
 
         mcp = self.mcp
 
+        accounts: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.accounts, Unset):
+            accounts = self.accounts.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -231,6 +243,8 @@ class SandboxCreate:
             field_dict["kit_options"] = kit_options
         if mcp is not UNSET:
             field_dict["mcp"] = mcp
+        if accounts is not UNSET:
+            field_dict["accounts"] = accounts
 
         return field_dict
 
@@ -241,6 +255,7 @@ class SandboxCreate:
         from ..models.kit_ref_args import KitRefArgs  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
+        from ..models.sandbox_create_accounts import SandboxCreateAccounts  # noqa: PLC0415
         from ..models.sandbox_create_env import SandboxCreateEnv  # noqa: PLC0415
         from ..models.sandbox_create_labels import SandboxCreateLabels  # noqa: PLC0415
         from ..models.ssh_agent_config import SSHAgentConfig  # noqa: PLC0415
@@ -335,6 +350,13 @@ class SandboxCreate:
 
         mcp = d.pop("mcp", UNSET)
 
+        _accounts = d.pop("accounts", UNSET)
+        accounts: SandboxCreateAccounts | Unset
+        if isinstance(_accounts, Unset):
+            accounts = UNSET
+        else:
+            accounts = SandboxCreateAccounts.from_dict(_accounts)
+
         sandbox_create = cls(
             agent=agent,
             name=name,
@@ -356,6 +378,7 @@ class SandboxCreate:
             reject_capabilities=reject_capabilities,
             kit_options=kit_options,
             mcp=mcp,
+            accounts=accounts,
         )
 
         sandbox_create.additional_properties = d
