@@ -485,9 +485,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	for _, w := range m.secretWarnings(man) {
 		pl.warn("%s", w)
 	}
-	rules, skipped := moveRules(man.Rules, name)
-	if skipped > 0 {
-		pl.warn("%d rules of the sandbox have a source that does not move, so they are left out.", skipped)
+	rules, warnings := moveRules(man.Rules, name)
+	for _, w := range warnings {
+		pl.warn("%s", w)
 	}
 	ports := m.movePorts(man.Sandbox.Ports, pl)
 	pl.warn("MCP servers of the sandbox scope do not move. If the sandbox had them, add them again on this host.")
@@ -593,8 +593,13 @@ func (m *manager) secretWarnings(man *move.Manifest) []string {
 
 // moveRules converts the rules of the manifest into rules of the scope
 // name. A rule of an environment file becomes a user rule. The engine
-// gives each rule its ID. skipped counts the rules with another source.
-func moveRules(in []move.Rule, name string) (out []policy.Rule, skipped int) {
+// gives each rule its ID. warnings tells about the rules that moveRules
+// leaves out: the rules with another source, the groups that this version
+// does not have, and the allow rules for localhost, which have no effect and
+// which the engine refuses.
+func moveRules(in []move.Rule, name string) (out []policy.Rule, warnings []string) {
+	skipped, loopback := 0, 0
+	var unknown []string
 	for _, r := range in {
 		src := policy.Source(r.Source)
 		switch src {
@@ -605,17 +610,50 @@ func moveRules(in []move.Rule, name string) (out []policy.Rule, skipped int) {
 			skipped++
 			continue
 		}
+		groups := slices.Clone(r.Groups)
+		hosts := slices.Clone(r.Hosts)
+		if policy.Kind(r.Kind) == policy.KindGroup {
+			hosts = nil
+			groups = slices.DeleteFunc(groups, func(g string) bool {
+				if _, ok := policy.GroupByName(g); ok {
+					return false
+				}
+				unknown = append(unknown, g)
+				return true
+			})
+			if len(groups) == 0 {
+				continue
+			}
+		} else if policy.Action(r.Decision) == policy.Allow {
+			hosts = slices.DeleteFunc(hosts, func(h string) bool { return policy.CheckLoopbackHost(h) != nil })
+			if len(hosts) == 0 {
+				loopback++
+				continue
+			}
+		}
 		out = append(out, policy.Rule{
 			Action:  policy.Action(r.Decision),
 			Kind:    policy.Kind(r.Kind),
-			Hosts:   slices.Clone(r.Hosts),
+			Hosts:   hosts,
+			Groups:  groups,
 			Methods: slices.Clone(r.Methods),
 			Paths:   slices.Clone(r.Paths),
 			Sandbox: name,
 			Source:  src,
 		})
 	}
-	return out, skipped
+	if skipped > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d rules of the sandbox have a source that does not move, so they are left out.", skipped))
+	}
+	if loopback > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d rules of the sandbox allow localhost, which is the sandbox itself. They have no effect, so they are left out.", loopback))
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		warnings = append(warnings, "This version of Sandpit does not have these groups of hosts, so the rules for them are left out: "+
+			listNames(slices.Compact(unknown))+". Update Sandpit on this host, or allow the hosts with: sandpit policy allow network HOST --sandbox "+name)
+	}
+	return out, warnings
 }
 
 // movePorts converts the ports of the manifest. A port that is not valid

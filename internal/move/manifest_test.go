@@ -69,6 +69,12 @@ func TestParseManifestRefuses(t *testing.T) {
 		{"decision", func(m *Manifest) { m.Rules[0].Decision = "maybe" }, ErrFormat},
 		{"kind", func(m *Manifest) { m.Rules[0].Kind = "dns" }, ErrFormat},
 		{"no hosts", func(m *Manifest) { m.Rules[0].Hosts = nil }, ErrFormat},
+		{"no groups", func(m *Manifest) { m.Rules[0] = Rule{Decision: "allow", Kind: "group"} }, ErrFormat},
+		{"groups and hosts", func(m *Manifest) {
+			m.Rules[0] = Rule{Decision: "allow", Kind: "group", Groups: []string{"rust"}, Hosts: []string{"a.com"}}
+		}, ErrFormat},
+		{"groups in an http rule", func(m *Manifest) { m.Rules[0].Groups = []string{"rust"} }, ErrFormat},
+		{"NUL in a group", func(m *Manifest) { m.Rules[0] = Rule{Decision: "allow", Kind: "group", Groups: []string{"a\x00"}} }, ErrFormat},
 		{"no disk forms", func(m *Manifest) { m.Disk.Formats = nil }, ErrFormat},
 		{"disk form", func(m *Manifest) { m.Disk.Formats = []string{"qcow2"} }, ErrFormat},
 		{"disk form two times", func(m *Manifest) { m.Disk.Formats = []string{DiskFormatLayer, DiskFormatLayer} }, ErrFormat},

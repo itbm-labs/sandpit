@@ -343,11 +343,17 @@ func (m *manager) scopeRules(name string) []move.Rule {
 		default:
 			continue
 		}
+		hosts := slices.Clone(r.Hosts)
+		if r.Kind == policy.KindGroup {
+			// The names move, and the target uses its hosts of the groups.
+			hosts = []string{}
+		}
 		out = append(out, move.Rule{
 			ID:       r.ID,
 			Decision: string(r.Action),
 			Kind:     string(r.Kind),
-			Hosts:    slices.Clone(r.Hosts),
+			Hosts:    hosts,
+			Groups:   slices.Clone(r.Groups),
 			Methods:  slices.Clone(r.Methods),
 			Paths:    slices.Clone(r.Paths),
 			Sandbox:  r.Sandbox,

@@ -136,14 +136,17 @@ type Port struct {
 
 // Rule is a policy rule in the scope of the sandbox.
 type Rule struct {
-	ID       string   `json:"id"`
-	Decision string   `json:"decision"`
-	Kind     string   `json:"kind"`
-	Hosts    []string `json:"hosts"`
-	Methods  []string `json:"methods,omitempty"`
-	Paths    []string `json:"paths,omitempty"`
-	Sandbox  string   `json:"sandbox,omitempty"`
-	Source   string   `json:"source"`
+	ID       string `json:"id"`
+	Decision string `json:"decision"`
+	Kind     string `json:"kind"`
+	// Hosts is empty for the kind group.
+	Hosts []string `json:"hosts"`
+	// Groups are the names of the groups of hosts, for the kind group.
+	Groups  []string `json:"groups,omitempty"`
+	Methods []string `json:"methods,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Sandbox string   `json:"sandbox,omitempty"`
+	Source  string   `json:"source"`
 }
 
 // Disk describes the disk of the sandbox.
@@ -367,6 +370,18 @@ func (m *Manifest) Validate() error {
 		if rl.Decision != "allow" && rl.Decision != "deny" {
 			return fmt.Errorf("%w: the rule number %d has the decision %s", ErrFormat, i+1, quote(rl.Decision))
 		}
+		if rl.Kind == "group" {
+			if len(rl.Groups) == 0 {
+				return fmt.Errorf("%w: the rule number %d has no groups", ErrFormat, i+1)
+			}
+			if len(rl.Hosts) > 0 {
+				return fmt.Errorf("%w: the rule number %d has groups and hosts", ErrFormat, i+1)
+			}
+			continue
+		}
+		if len(rl.Groups) > 0 {
+			return fmt.Errorf("%w: the rule number %d has groups and not the kind group", ErrFormat, i+1)
+		}
 		if rl.Kind != "network" && rl.Kind != "http" {
 			return fmt.Errorf("%w: the rule number %d has the kind %s", ErrFormat, i+1, quote(rl.Kind))
 		}
@@ -497,6 +512,7 @@ func (m *Manifest) checkText() error {
 	for _, rl := range m.Rules {
 		str("rules", rl.ID+rl.Decision+rl.Kind+rl.Sandbox+rl.Source)
 		list("rules", rl.Hosts)
+		list("rules", rl.Groups)
 		list("rules", rl.Methods)
 		list("rules", rl.Paths)
 	}
