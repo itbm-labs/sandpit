@@ -307,7 +307,16 @@ func (a *app) printLogSummary(records []api.NetworkRecord) error {
 	// one of the connection, which has the port.
 	type dest struct{ sandbox, host string }
 	connected := map[dest]bool{}
+	// The last time that a rule allowed a connection to a host and port.
+	type port struct {
+		dest
+		port int
+	}
+	allowed := map[port]time.Time{}
 	for _, g := range groups {
+		if p := (port{dest{g.Sandbox, g.Host}, g.Port}); g.Decision == string(api.NetworkRecordDecisionAllow) && g.Last.After(allowed[p]) {
+			allowed[p] = g.Last
+		}
 		if g.Decision == string(api.NetworkRecordDecisionDeny) && g.rec.PathType != api.PathTypeDns && a.allowHint(g.rec).isCommand {
 			connected[dest{g.Sandbox, g.Host}] = true
 		}
@@ -318,6 +327,13 @@ func (a *app) printLogSummary(records []api.NetworkRecord) error {
 		h := a.allowHint(g.rec)
 		if g.Decision != string(api.NetworkRecordDecisionDeny) || !h.isCommand || seen[h.text] || n == maxAllowHints ||
 			g.rec.PathType == api.PathTypeDns && connected[dest{g.Sandbox, g.Host}] {
+			continue
+		}
+		// The user allowed the host after the last denied connection. For a
+		// request that the gateway denied in an allowed connection, the
+		// command stays necessary.
+		if g.rec.RuleId != policy.RuleHTTPNarrowed && !strings.HasPrefix(g.rec.RuleId, "r-") && g.rec.PathType != api.PathTypeIntercepted &&
+			allowed[port{dest{g.Sandbox, g.Host}, g.Port}].After(g.Last) {
 			continue
 		}
 		if n == 0 {

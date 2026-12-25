@@ -208,6 +208,31 @@ func TestPolicyLogSummary(t *testing.T) {
 	}
 }
 
+// The summary gives no command for a host that a rule allows now. A denied
+// request in an allowed connection still needs its command.
+func TestPolicyLogSummaryAllowedNow(t *testing.T) {
+	h := newHarness(t)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	rec := func(at time.Time, host, rule string, allow bool) api.NetworkRecord {
+		r := deniedRecord(at, "box", host, 443)
+		r.RuleId = rule
+		if allow {
+			r.Decision = api.NetworkRecordDecisionAllow
+		}
+		return r
+	}
+	post := rec(now, "http.example", "builtin:http-not-allowed", false)
+	post.Method, post.Path, post.PathType = ptr("POST"), ptr("/x"), api.PathTypeIntercepted
+	setRecords(h,
+		rec(now, "now.example", "preset:default-deny", false), rec(now.Add(time.Second), "now.example", "r-1", true),
+		rec(now, "before.example", "r-2", true), rec(now.Add(time.Second), "before.example", "preset:default-deny", false),
+		post, rec(now.Add(time.Second), "http.example", "r-3", true))
+	h.mustRun(0, "policy", "log", "--summary")
+	if e := h.errs(); strings.Contains(e, "now.example") || !strings.Contains(e, "allow network before.example:443") || !strings.Contains(e, "allow http http.example:443 --method POST") {
+		t.Errorf("commands %q", e)
+	}
+}
+
 // The daemon writes one summary record for many records of a sandbox. The
 // summary counts all of them.
 func TestPolicyLogSummaryRecords(t *testing.T) {
