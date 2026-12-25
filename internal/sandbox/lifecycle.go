@@ -272,6 +272,7 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 		return false
 	}
 	var added []string
+	changed := false
 	m.mu.Lock()
 	if !e.gone {
 		creds := &credentials.Sandbox{Name: e.sb.Name, Bindings: []credentials.Binding{}}
@@ -279,7 +280,8 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 			creds.Bindings = slices.Clone(e.sb.Creds.Bindings)
 		}
 		before := len(creds.Bindings)
-		if creds.EnsureServices(services) {
+		ensured := creds.EnsureServices(services)
+		if changed = creds.SetKeyOnly(ag.KeyOnly) || ensured; changed {
 			for _, b := range creds.Bindings[before:] {
 				added = append(added, b.Service)
 			}
@@ -296,11 +298,14 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	}
 	name := e.sb.Name
 	m.mu.Unlock()
-	if len(added) == 0 {
+	if !changed {
 		return false
 	}
 	if err := m.save(e); err != nil {
 		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
+	}
+	if len(added) == 0 {
+		return false
 	}
 	m.log.Info("the sandbox got new credential services", "sandbox", name, "services", added)
 	return true

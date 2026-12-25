@@ -519,6 +519,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if err != nil {
 		return fail(newError(CodeInternal, "", "cannot make the credential placeholders: %s", cleanText(err.Error(), maxErrText)))
 	}
+	creds.SetKeyOnly(ag.KeyOnly)
 	// The custom secrets of the global scope. A client can also define
 	// custom secrets of the sandbox scope while the create runs. The start
 	// adds the bindings of later definitions.
@@ -535,6 +536,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if w := copilotSecretWarning(m.sec, name, services); w != "" {
 		warnings = append(warnings, w)
 	}
+	warnings = append(warnings, keyOnlyWarnings(m.sec, name, ag)...)
 	if p.mode == ModeDirect || p.mode == ModeReview {
 		progress("checking the workspace")
 		var rel []string
@@ -932,6 +934,30 @@ func availableServices(names []string) (ok, skipped []string) {
 		}
 	}
 	return ok, skipped
+}
+
+// keyOnlyWarnings are the warnings for the secrets that the agent cannot
+// use: an OAuth login of a service whose API key the agent needs (see
+// agents.Agent.KeyOnly).
+func keyOnlyWarnings(store secrets.Store, sandbox string, ag agents.Agent) []string {
+	if store == nil {
+		return nil
+	}
+	var out []string
+	for _, n := range ag.KeyOnly {
+		all, err := credentials.NewSandbox(sandbox, []string{n})
+		if err != nil {
+			continue
+		}
+		keys := &credentials.Sandbox{Name: all.Name, Bindings: slices.Clone(all.Bindings)}
+		keys.SetKeyOnly([]string{n})
+		if len(all.Services(store)) == 0 || len(keys.Services(store)) > 0 {
+			continue
+		}
+		out = append(out, fmt.Sprintf("The %s secret is an OAuth login. The %s agent cannot use this login, so the sandbox does not get it. "+
+			"Log in from the agent, or set an API key for this sandbox: sandpit secret set %s --sandbox %s", n, ag.Name, n, sandbox))
+	}
+	return out
 }
 
 // copilotSecretWarning is the warning for a sandbox with the copilot
