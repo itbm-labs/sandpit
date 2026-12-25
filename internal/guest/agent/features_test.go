@@ -40,7 +40,7 @@ var optionalOps = []optionalOp{
 
 // flagFeatures are the features of guestproto that have no operation of
 // their own. They tell the daemon that the guest agent reads a field.
-var flagFeatures = []string{guestproto.FeatureKitConfine, guestproto.FeatureAgentFiles2, guestproto.FeatureKitDockerd, guestproto.FeatureKitContext,
+var flagFeatures = []string{guestproto.FeatureKitConfine, guestproto.FeatureAgentFiles2, guestproto.FeatureAgentFiles3, guestproto.FeatureKitDockerd, guestproto.FeatureKitContext,
 	guestproto.FeatureKitGitIdentity, guestproto.FeatureKitSSHAgent, guestproto.FeatureKitOpenURL, guestproto.FeatureKitSessions, guestproto.FeatureKitClipboard, guestproto.FeatureKitDockerAuth}
 
 // The hello and health answers list the registered features, and only

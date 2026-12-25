@@ -571,7 +571,7 @@ These are the fuzz targets of the features in the table:
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
 | `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
-| `internal/guest/agent` | `FuzzConfineConfig`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFileUnder`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSetGitIdentity`, `FuzzTOMLTableGuard` |
+| `internal/guest/agent` | `FuzzConfineConfig`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSetGitIdentity`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
 | `internal/guestproto` | `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
 | `internal/hostcreds` | `FuzzParseHostsFile` |
 | `internal/hostopen` | `FuzzParseKitURL` |

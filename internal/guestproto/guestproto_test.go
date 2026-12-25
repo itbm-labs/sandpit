@@ -438,6 +438,9 @@ func TestWireValues(t *testing.T) {
 		{FeatureSSHServer, "ssh-server"},
 		{SFTPServerName, "sandpit-sftp-server"},
 		{FeatureAgentFiles2, "agent-files-2"},
+		{FeatureAgentFiles3, "agent-files-3"},
+		{AgentFileRuleDefaults, "defaults"},
+		{AgentFileRuleCreate, "create"},
 		{AgentFileFormatJSON, "json"},
 		{AgentFileFormatTOMLTable, "toml-table"},
 	} {
@@ -456,7 +459,7 @@ func TestWireValues(t *testing.T) {
 		MaxReviewGetPaths != 4096 || MaxReviewPrune != 200000 || MaxReviewHashBytes != 16<<30 {
 		t.Error("a review limit changed")
 	}
-	if MaxBrowserURL != 8<<10 || MaxAgentFiles != 8 || MaxAgentFileSize != 64<<10 || MaxAgentFilePath != 256 {
+	if MaxBrowserURL != 8<<10 || MaxAgentFiles != 8 || MaxAgentFileSize != 64<<10 || MaxAgentFileData != 4<<20 || MaxAgentFileOwned != 16 || MaxAgentFilePath != 256 {
 		t.Error("a BROWSER or agent file limit changed")
 	}
 	if FrameLayerData != 32 || FrameLayerEnd != 33 || MaxLayerData != 256<<10 || MaxLayerData+1 > MaxFrame {
