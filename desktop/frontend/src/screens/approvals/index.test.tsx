@@ -99,6 +99,41 @@ describe("Approvals view", () => {
     await waitFor(() => expect(screen.getByTestId("approvals-empty")).toBeTruthy());
   });
 
+  it("says that approvals are off, and turns them on", async () => {
+    resetMock("empty", { opDelay: 0 });
+    mockState().policy.approvals = { enabled: false, timeout_seconds: 45 };
+    renderScreen();
+    const off = await screen.findByTestId("approvals-off");
+    expect(off.textContent).toContain("Approvals are off");
+    expect(off.textContent).toContain("it does not ask you");
+    expect(screen.queryByTestId("approvals-empty")).toBeNull();
+    expect(screen.getByText("Approvals are off.")).toBeTruthy();
+    fireEvent.click(within(off).getByRole("button", { name: "Turn on approvals" }));
+    await waitFor(() => expect(screen.queryByTestId("approvals-off")).toBeNull());
+    expect(screen.getByTestId("approvals-empty")).toBeTruthy();
+    // The time to answer of the settings stays.
+    expect(mockCalls("NetworkService.SetApprovals").map((c) => c.args)).toEqual([[true, 45]]);
+  });
+
+  it("shows why the approvals do not turn on", async () => {
+    mockState().policy.approvals = { enabled: false, timeout_seconds: 60 };
+    renderScreen();
+    const off = await screen.findByTestId("approvals-off");
+    mockState().daemonUp = false;
+    fireEvent.click(within(off).getByRole("button", { name: "Turn on approvals" }));
+    await waitFor(() => expect(within(off).getByTestId("error-note").textContent).toContain("Cannot turn on the approvals"));
+    expect((within(off).getByRole("button", { name: "Turn on approvals" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("offers no button when the organisation policy turns the approvals off", async () => {
+    resetMock("org", { opDelay: 0 });
+    mockState().orgPolicy.approvals = "off" as never;
+    renderScreen();
+    const off = await screen.findByTestId("approvals-off");
+    expect(off.textContent).toContain("The organisation policy turns the approvals off.");
+    expect(within(off).queryByRole("button")).toBeNull();
+  });
+
   it("shows the probes as text", async () => {
     resetMock("xss", { opDelay: 0 });
     renderScreen();

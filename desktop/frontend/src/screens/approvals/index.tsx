@@ -4,16 +4,20 @@
 // approval window does not show. The buttons stay disabled for 750 ms
 // after the list changes, so that a click does not hit an item that has
 // just moved.
+//
+// With approvals off, no sandbox asks, and the list stays empty. The screen
+// then says so and offers to turn the approvals on (ApprovalsOff.tsx).
 
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
-import { navigate, pathFor } from "../../lib/router.ts";
+import { href, navigate, pathFor } from "../../lib/router.ts";
 import type { ScreenProps } from "../../routes.tsx";
 import { ApprovalCard, useNow } from "../approval/ApprovalCard.tsx";
 import { countApprovals, listKey } from "../approval/model.ts";
 import { useActions } from "../approval/useActions.ts";
 import { useArm } from "../approval/useArm.ts";
 import { useQueue } from "../approval/useQueue.ts";
+import { ApprovalsOff, useApprovalSettings } from "./ApprovalsOff.tsx";
 
 /** summaryOf returns the line under the title. */
 export function summaryOf(approvals: number, others: number): string {
@@ -33,11 +37,13 @@ export default function ApprovalsScreen(_props: ScreenProps) {
     networkTab: async (it) => navigate(pathFor("/sandboxes/:id/:tab", { id: it.sandbox, tab: "network" })),
   });
   const approvals = countApprovals(queue);
+  const settings = useApprovalSettings();
+  const off = settings.current !== null && !settings.current.enabled;
   return (
     <Page
       title="Approvals"
       testId="screen-approvals"
-      subtitle={loaded ? summaryOf(approvals, items.length - approvals) : "Loading the approvals…"}
+      subtitle={!loaded ? "Loading the approvals…" : off && items.length === 0 ? "Approvals are off." : summaryOf(approvals, items.length - approvals)}
       actions={
         <button type="button" className="btn" onClick={() => reload()}>
           Refresh
@@ -55,10 +61,14 @@ export default function ApprovalsScreen(_props: ScreenProps) {
       ) : null}
       {error ? <ErrorNote error={error} title="Cannot load the approvals" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={clearFailure} /> : null}
-      {loaded && items.length === 0 ? (
-        <p className="empty" data-testid="approvals-empty">
-          No approvals wait.
-        </p>
+      {off ? <ApprovalsOff settings={settings} /> : null}
+      {loaded && items.length === 0 && !off ? (
+        <div className="empty" data-testid="approvals-empty">
+          <p>No approvals wait. When a sandbox connects to a host that no rule allows, the question shows here.</p>
+          <a className="btn" href={href("/policy")}>
+            Open the network policy
+          </a>
+        </div>
       ) : null}
       <div className="approval-list" data-armed={armed ? "true" : "false"}>
         {items.map((it) => (
