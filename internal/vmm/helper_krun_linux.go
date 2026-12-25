@@ -102,6 +102,8 @@ type krunHelper struct {
 	// status is /proc/self/status, open from before the jail.
 	status *os.File
 	stack  *netstack.Stack
+	// logs are the pipes of the guest console and of the log of libkrun.
+	logs []logCopy
 
 	mu   sync.Mutex
 	sess *helperproto.Session
@@ -144,6 +146,7 @@ func runKrun(args []string) int {
 	warnNoLock(log, lock)
 	h := &krunHelper{cfg: cfg, log: log, out: out, lock: lock}
 	err = h.run()
+	h.flushLogs()
 	log.Error("helper stopped with an error", "err", err)
 	h.cleanup()
 	return 1
@@ -180,12 +183,12 @@ func (h *krunHelper) run() error {
 	if err != nil {
 		return fmt.Errorf("console pipe: %w", err)
 	}
-	go copyLines(consoleR, &lineLog{out: h.out, prefix: "console: "})
+	h.copyLog(consoleR, "console: ")
 	krunR, krunW, err := logPipe()
 	if err != nil {
 		return fmt.Errorf("libkrun log pipe: %w", err)
 	}
-	go copyLines(krunR, &lineLog{out: h.out, prefix: "libkrun: "})
+	h.copyLog(krunR, "libkrun: ")
 
 	h.ln, err = (&helper{cfg: c, log: h.log}).listen()
 	if err != nil {
@@ -599,19 +602,75 @@ func cleanLine(b []byte) string {
 	return strings.TrimRight(s.String(), " ")
 }
 
-// copyLines copies the pipe r into w until the pipe ends.
+// logCopy is a pipe that copyLines copies to the log. done is closed at the
+// end of the copy.
+type logCopy struct {
+	r    *os.File
+	done chan struct{}
+}
+
+// copyLog starts to copy the pipe r to the log, with a prefix for each line.
+func (h *krunHelper) copyLog(r *os.File, prefix string) {
+	l := logCopy{r: r, done: make(chan struct{})}
+	h.logs = append(h.logs, l)
+	go func() {
+		defer close(l.done)
+		copyLines(r, &lineLog{out: h.out, prefix: prefix})
+	}()
+}
+
+// flushLogs ends the copies after an error of libkrun, and writes all that
+// libkrun wrote before: it tells the reason of the error there. libkrun keeps
+// the write ends of the pipes open, so the copies find no end.
+func (h *krunHelper) flushLogs() {
+	for _, l := range h.logs {
+		if l.r.SetReadDeadline(time.Now()) == nil {
+			<-l.done
+		}
+	}
+}
+
+// copyLines copies the output in the pipe r to the log until r ends, or until
+// its read deadline.
 func copyLines(r *os.File, w *lineLog) {
 	defer r.Close()
+	defer w.Flush()
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := r.Read(buf)
 		if n > 0 {
 			_, _ = w.Write(buf[:n])
 		}
-		if err != nil {
-			w.Flush()
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			copyRest(r, w, buf)
 			return
 		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// copyRest copies the output that is in the pipe r now. It does not wait, and
+// it stops after more than a full pipe, because libkrun can still write.
+func copyRest(r *os.File, w *lineLog, buf []byte) {
+	if r.SetReadDeadline(time.Time{}) != nil {
+		return
+	}
+	c, err := r.SyscallConn()
+	if err != nil {
+		return
+	}
+	for range 8 {
+		n := 0
+		_ = c.Read(func(fd uintptr) bool {
+			n, _ = unix.Read(int(fd), buf)
+			return true // no wait for more output
+		})
+		if n <= 0 {
+			return
+		}
+		_, _ = w.Write(buf[:n])
 	}
 }
 
