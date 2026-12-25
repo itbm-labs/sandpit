@@ -716,7 +716,7 @@ func TestWgetTerminal(t *testing.T) {
 		h.check(out, code, 1, []string{"there is no release of Sandpit with the version 9.9.9"})
 		out, code = h.terminal(nil, "--no-setup", "--prefix", prefix)
 		h.check(out, code, 0, []string{"Sandpit 0.1.0 is installed in"})
-		if text, _ := h.runText("wget --help\nexit\n"); strings.Contains(text, "--show-progress") && !strings.Contains(out, "100%") {
+		if text, _ := h.runText("wget --help\nexit\n"); strings.Contains(text, "--show-progress") && !strings.Contains(text, "Wget2") && !strings.Contains(out, "100%") {
 			t.Errorf("no progress:\n%s", out)
 		}
 	})
@@ -1351,14 +1351,21 @@ func TestUninstallOtherDaemon(t *testing.T) {
 	if err := os.Mkdir(old, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sleep, err := os.ReadFile(mustPath(t, "sleep"))
+	// A shell that waits for a line. The sleep of AlmaLinux is a script.
+	sh, err := os.ReadFile(mustPath(t, "sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(old, "sleep"), sleep, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(old, "sandpitd"), sh, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	daemon := exec.Command(filepath.Join(old, "sleep"), "60")
+	daemon := exec.Command(filepath.Join(old, "sandpitd"), "-c", "read line")
+	daemon.Args[0] = "sh" // BusyBox is a shell only with this name
+	stdin, err := daemon.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)
 	}

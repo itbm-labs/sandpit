@@ -33,19 +33,19 @@ test("the table shows the columns of each sandbox", async ({ page }) => {
 
   const claude = row(page, "claude-sandpit");
   await expect(claude.locator("td").nth(1)).toHaveText("claude");
-  await expect(claude.locator("td").nth(2)).toHaveText("/home/dev/src/sandpit");
-  await expect(claude.locator("td").nth(3)).toHaveText("gvisor");
-  await expect(claude.locator("td").nth(4)).toContainText("Running");
+  await expect(claude.getByTestId("sandbox-folder")).toHaveText("/home/dev/src/sandpit");
+  await expect(claude.getByTestId("sandbox-backend")).toHaveText("gvisor");
+  await expect(claude.getByTestId("sandbox-state")).toContainText("Running");
   await expect(claude.getByTestId("sandbox-cpu")).toHaveText("23 %");
   await expect(claude.getByTestId("sandbox-memory")).toHaveText("1.40 GiB");
 
   const codex = row(page, "codex-webapp");
   await expect(codex).toContainText("review");
-  await expect(codex.locator("td").nth(3)).toHaveText("libkrun");
+  await expect(codex.getByTestId("sandbox-backend")).toHaveText("libkrun");
 
   const shell = row(page, "shell-scratch");
-  await expect(shell.locator("td").nth(2)).toHaveText("No folder");
-  await expect(shell.locator("td").nth(4)).toHaveText("Error");
+  await expect(shell.getByTestId("sandbox-folder")).toHaveText("No folder");
+  await expect(shell.getByTestId("sandbox-state")).toHaveText("Error");
   await expect(shell.getByTestId("sandbox-cpu")).toHaveText("-");
   await shell.getByRole("button", { name: "More actions for shell-scratch" }).click();
   await expect(page.getByRole("menuitem", { name: "Open the folder" })).toBeDisabled();
@@ -99,11 +99,11 @@ test("Stop stops a running sandbox and Start starts it again", async ({ page }) 
   await page.goto("/#/sandboxes");
   const claude = row(page, "claude-sandpit");
   await claude.getByRole("button", { name: "Stop claude-sandpit" }).click();
-  await expect(claude.locator("td").nth(4)).toHaveText("Stopped");
+  await expect(claude.getByTestId("sandbox-state")).toHaveText("Stopped");
   expect(await calls(page, "SandboxService.Stop")).toEqual([["sb-7f3a9c"]]);
   await expect(claude.getByRole("button", { name: /^Open a terminal/ })).toBeDisabled();
   await claude.getByRole("button", { name: "Start claude-sandpit" }).click();
-  await expect(claude.locator("td").nth(4)).toContainText("Running");
+  await expect(claude.getByTestId("sandbox-state")).toContainText("Running");
   expect(await calls(page, "SandboxService.Start")).toEqual([["sb-7f3a9c"]]);
 });
 
@@ -152,7 +152,7 @@ test("Open in an editor over SSH shows the host name and the notes", async ({ pa
   const note = page.getByTestId("editor-note");
   await expect(note).toContainText("VS Code opens the sandbox shell-scratch over SSH, with the host name shell-scratch.sandpit.");
   await expect(note.getByTestId("editor-note-line")).toContainText("sandpit policy allow network update.code.visualstudio.com --sandbox shell-scratch");
-  await expect(row(page, "shell-scratch").locator("td").nth(4)).toHaveText("Running");
+  await expect(row(page, "shell-scratch").getByTestId("sandbox-state")).toHaveText("Running");
   await page.screenshot({ path: "test-results/screens/sandboxes-editor.png" });
   expect(await calls(page, "SandboxService.OpenEditor")).toEqual([["sb-09aa41"]]);
   await note.getByRole("button", { name: "Close the editor message" }).click();
@@ -214,7 +214,7 @@ test("New sandbox creates a sandbox", async ({ page }) => {
   await expect(page).toHaveURL(/#\/sandboxes\/sb-[0-9]+\/terminal$/);
   await page.getByTestId("nav-sandboxes").click();
   const created = row(page, "codex-new-project");
-  await expect(created.locator("td").nth(4)).toHaveText("Running");
+  await expect(created.getByTestId("sandbox-state")).toHaveText("Running");
   await expect(created).toContainText("review");
   expect(await calls(page, "JobService.CreateSandbox")).toEqual([
     [{ agent: "codex", mode: "review", start: true, workspace: "/home/dev/src/new-project", backend: "libkrun" }, ""],
@@ -255,7 +255,7 @@ test("a sandbox.state event lists the sandboxes at once", async ({ page }) => {
     m.state().sandboxes[2].state = "running" as never;
     m.sendEvents([{ type: "sandbox.state", sandbox: "sb-c4e512", data: { state: "running" } }]);
   });
-  await expect(row(page, "gemini-docs").locator("td").nth(4)).toHaveText("Running", { timeout: 1500 });
+  await expect(row(page, "gemini-docs").getByTestId("sandbox-state")).toHaveText("Running", { timeout: 1500 });
 });
 
 test("the filter, the headers and the boxes work together", async ({ page }) => {

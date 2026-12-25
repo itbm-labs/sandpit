@@ -1316,7 +1316,7 @@ func unquoteTOMLBasic(s string) (string, bool) {
 		if i+n >= len(s) {
 			return "", false
 		}
-		v, err := strconv.ParseUint(s[i+1:i+1+n], 16, 32)
+		v, err := strconv.ParseUint(s[i+1:i+1+n], 16, 31)
 		if err != nil || !utf8.ValidRune(rune(v)) {
 			return "", false
 		}

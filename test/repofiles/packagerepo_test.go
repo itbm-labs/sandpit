@@ -357,6 +357,12 @@ func TestAptRepository(t *testing.T) {
 // sends the same redirects as GitHub.
 func TestDNFRepository(t *testing.T) {
 	needTools(t, "dnf", "createrepo_c", "rpmkeys", "rpmsign", "gpg", "gpgconf")
+	if os.Geteuid() != 0 {
+		if os.Getenv("SANDPIT_REPOSITORY_TESTS") != "" {
+			t.Fatal("dnf install needs root: run this test with sudo")
+		}
+		t.Skip("dnf install needs root")
+	}
 	keyFile := packageKey(t)
 	files := t.TempDir()
 	config := filepath.Join(files, "nfpm.yaml")

@@ -254,4 +254,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends createrepo-c dnf gpg gpg-agent rpm
       - name: Make the repositories and install from them
-        run: SANDPIT_REPOSITORY_TESTS=1 go test ./test/repofiles -v -run 'TestPackageKey|TestExtendedPackageKey|TestAptRepository|TestDNFRepository|TestCompareSignedPackage|TestAURPackage'
+        env:
+          SANDPIT_REPOSITORY_TESTS: 1
+        # dnf installs only as root.
+        run: |
+          go test ./test/repofiles -v -run 'TestPackageKey|TestExtendedPackageKey|TestAptRepository|TestCompareSignedPackage|TestAURPackage'
+          sudo -E env "PATH=$PATH" "HOME=$HOME" go test ./test/repofiles -v -run 'TestDNFRepository'

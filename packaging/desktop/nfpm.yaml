@@ -142,4 +142,6 @@ deb:
 rpm:
   summary: Desktop app of Sandpit
   group: Development/Tools
+  # The default is the name of the computer, and then two builds differ.
+  buildhost: sandpit
   compression: zstd:19

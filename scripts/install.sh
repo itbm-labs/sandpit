@@ -119,7 +119,12 @@ ask() {
 	while [ "$tries" -lt 5 ]; do
 		tries=$((tries + 1))
 		printf '%s %s ' "$1" "$keys" >&2
-		read -r answer </dev/tty || {
+		# The read command of yash goes on after Ctrl-C when there is a trap. A
+		# subshell has no traps: it stops, and then the trap of the script runs.
+		answer=$(
+			trap - INT TERM HUP
+			read -r line </dev/tty && printf '%s' "$line"
+		) || {
 			echo >&2
 			return 1
 		}
@@ -388,8 +393,12 @@ fetch() {
 # So the script follows each redirect itself.
 fetch_wget() {
 	url=$1 file=$2 show='' hops=0
-	if [ -n "$3" ] && [ -n "$terminal" ] && wget --help 2>&1 | grep -q -e '--show-progress'; then
-		show=yes
+	if [ -n "$3" ] && [ -n "$terminal" ]; then
+		# wget2 shows no progress when its messages go to a file.
+		case $(wget --help 2>&1) in
+		*Wget2*) ;;
+		*--show-progress*) show=yes ;;
+		esac
 	fi
 	while :; do
 		# wget2 leaves lock files in the folder of the temporary files, and

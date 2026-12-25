@@ -512,6 +512,8 @@ nfpms:
     rpm:
       summary: Sandboxes for coding agents
       group: Development/Tools
+      # The default is the name of the computer, and then two builds differ.
+      buildhost: sandpit
       compression: "zstd:19"
       # The private key of the packages (scripts/package-repository.sh key).
       # Without it, the package has no signature.

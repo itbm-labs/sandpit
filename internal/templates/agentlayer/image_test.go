@@ -105,6 +105,9 @@ var leftovers = map[string][]string{
 		// Gemini CLI uses @lydell/node-pty. npm keeps node-pty only when a
 		// compiler is there.
 		geminiModules + "node-pty/",
+		// The files that Python writes for the node-gyp of npm, when npm
+		// compiles node-pty.
+		"usr/local/lib/node_modules/npm/",
 	},
 	// An empty folder.
 	"opencode": {"usr/local/lib/node_modules/opencode-ai/node_modules/"},
@@ -164,6 +167,7 @@ var argLine = regexp.MustCompile(`(?m)^ARG [A-Za-z0-9_]+`)
 // agentNodes returns the files of the layers that the Dockerfile of tp adds
 // to its base image. The history of the image tells where they start: the
 // first build argument of the Dockerfile is the first line after the base.
+// The base can have the same argument, so the last such line counts.
 func agentNodes(img v1.Image, cfg *v1.ConfigFile, tp officialtemplates.Template) (map[string]node, error) {
 	fl, err := tp.Files()
 	if err != nil {
@@ -174,14 +178,13 @@ func agentNodes(img v1.Image, cfg *v1.ConfigFile, tp officialtemplates.Template)
 	if line == "" {
 		return nil, errors.New("the Dockerfile has no ARG after FROM")
 	}
-	first, n := -1, 0
+	first, n, layers := -1, 0, 0
 	for i, h := range cfg.History {
 		if arg, _, _ := strings.Cut(h.CreatedBy, "="); arg == line {
-			first = i
-			break
+			first, n = i, layers
 		}
 		if !h.EmptyLayer {
-			n++
+			layers++
 		}
 	}
 	if first < 0 {
@@ -195,12 +198,12 @@ func agentNodes(img v1.Image, cfg *v1.ConfigFile, tp officialtemplates.Template)
 			}
 		}
 	}
-	layers, err := img.Layers()
+	all, err := img.Layers()
 	if err != nil {
 		return nil, err
 	}
 	nodes := map[string]node{}
-	for _, l := range layers[n:] {
+	for _, l := range all[n:] {
 		r, err := l.Uncompressed()
 		if err != nil {
 			return nil, err

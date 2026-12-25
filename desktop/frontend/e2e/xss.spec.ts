@@ -42,6 +42,8 @@ async function expectNoInjection(page: Page): Promise<void> {
 }
 
 test("the Sandboxes screen shows the probes as text", async ({ page }) => {
+  // One probe is in the column Backend, which needs a very wide window here.
+  await page.setViewportSize({ width: 2400, height: 800 });
   await page.goto("/?mock=xss#/sandboxes");
   await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
   const table = page.getByTestId("sandboxes-table");

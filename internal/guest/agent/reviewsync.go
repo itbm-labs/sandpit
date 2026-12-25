@@ -540,7 +540,7 @@ func leaseBusy(f *os.File) (busy, ok bool) {
 func fdFlags(info string) (int, bool) {
 	for line := range strings.Lines(info) {
 		if v, ok := strings.CutPrefix(line, "flags:"); ok {
-			n, err := strconv.ParseInt(strings.TrimSpace(v), 8, 64)
+			n, err := strconv.ParseUint(strings.TrimSpace(v), 8, 31)
 			return int(n), err == nil
 		}
 	}

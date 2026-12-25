@@ -108,9 +108,10 @@ func checkBaseTemplate(t *testing.T, d *Daemon, name, ref string, tools []string
 	}
 	d.Sh(t, sb.Name, "set -e; go version; php --version; ruby --version; java -version; rustc --version; playwright --version")
 	d.Sh(t, sb.Name, "set -e; sudo -n service postgresql start; for i in $(seq 1 30); do psql -Atc 'select 1' && exit 0; sleep 1; done; exit 1")
-	// The guest agent starts Xvnc of the template before create ends.
+	// The guest agent starts Xvnc of the template, and create does not wait
+	// for it.
 	disp := d.Create(t, "shell", "--template", ref, "--name", UniqueName("base-disp"), "--mode", "mountless", "--display=800x600")
-	if out := d.Sh(t, disp.Name, "xdotool getdisplaygeometry"); strings.TrimSpace(out) != "800 600" {
+	if out := d.Sh(t, disp.Name, "for i in $(seq 1 60); do xdotool getdisplaygeometry 2>/dev/null && exit 0; sleep 0.5; done; cat /var/log/sandpit-display.log >&2; exit 1"); strings.TrimSpace(out) != "800 600" {
 		t.Errorf("the display has the size %q, want 800 600", out)
 	}
 }

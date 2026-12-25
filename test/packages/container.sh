@@ -86,6 +86,9 @@ if [ "$kind" = deb ]; then
 else
 	dnf install -y --setopt=install_weak_deps=False "$package"
 	command -v su >/dev/null 2>&1 || dnf install -y util-linux
+	# newuidmap in the container images of Fedora and Rocky Linux lost its file
+	# capabilities. An installed system has them.
+	rpm --setcaps shadow-utils
 	version=$(rpm -q --qf '%{VERSION}' sandpit)
 	changed=$(rpm --verify sandpit) || :
 fi
@@ -145,10 +148,14 @@ grep -q '^from-the-host$' /tmp/exec.out || die "the sandbox does not see the fil
 [ "$(cat /home/tester/project/out.txt)" = "$ID" ] || die "the sandbox did not write out.txt into the folder of the user"
 as_user "sandpit ls"
 
-# helper prints the process ID of the helper of the sandbox.
+# helper prints the process IDs of the helper of the sandbox. The helper starts
+# itself again from /proc/self/exe, so its name in /proc is not sandpit-vmm.
+# After an upgrade, the name of its program has a suffix.
 helper() {
 	for p in /proc/[0-9]*; do
-		[ "$(cat "$p/comm" 2>/dev/null || :)" != sandpit-vmm ] || echo "${p##*/}"
+		case "$(readlink "$p/exe" 2>/dev/null || :)" in
+		/usr/lib/sandpit/sandpit-vmm*) echo "${p##*/}" ;;
+		esac
 	done
 }
 

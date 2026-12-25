@@ -90,18 +90,20 @@ function useWidth(ref: RefObject<HTMLElement | null>): number {
 /**
  * useDrop returns the number of the less important columns that must go away
  * at a width, because the rest is still too wide, for example with a larger
- * font or long names. A new width starts again with all columns.
+ * font or long names. A new width or number of lines starts again with all
+ * columns.
  */
-function useDrop(ref: RefObject<HTMLElement | null>, width: number, rows: readonly unknown[]): number {
-  const [fit, setFit] = useState({ width, drop: 0 });
-  const drop = fit.width === width ? fit.drop : 0;
+function useDrop(ref: RefObject<HTMLElement | null>, width: number, rows: readonly unknown[], lines: number): number {
+  const key = `${width}/${lines}`;
+  const [fit, setFit] = useState({ key, drop: 0 });
+  const drop = fit.key === key ? fit.drop : 0;
   useLayoutEffect(() => {
     const el = ref.current;
     if (el && drop < maxDrop && el.scrollWidth > el.clientWidth) {
-      setFit({ width, drop: drop + 1 });
+      setFit({ key, drop: drop + 1 });
     }
     // Other rows can need more room.
-  }, [ref, width, drop, rows]);
+  }, [ref, key, drop, rows]);
   return drop;
 }
 
@@ -111,7 +113,7 @@ export function SandboxTable(props: SandboxTableProps) {
   const count = rows.filter((r) => selected.has(r.sandbox.id)).length;
   const wrap = useRef<HTMLDivElement>(null);
   const width = useWidth(wrap);
-  const columns = dropColumns(columnsFor(width), useDrop(wrap, width, rows));
+  const columns = dropColumns(columnsFor(width), useDrop(wrap, width, rows, rows.length + alone.length));
   return (
     <div className="table-wrap sandboxes" ref={wrap}>
       <table className="table" data-testid="sandboxes-table">
@@ -342,20 +344,20 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
         </span>
       </td>
       {columns.includes("folder") ? (
-        <td>
+        <td data-testid="sandbox-folder">
           <span className="cell-clip mono">
             <Untrusted value={folder} max={Limits.path} empty="No folder" />
           </span>
         </td>
       ) : null}
       {columns.includes("backend") ? (
-        <td className="nowrap">
+        <td className="nowrap" data-testid="sandbox-backend">
           <span className="cell-clip narrow">
             <Untrusted value={sb.backend} max={32} />
           </span>
         </td>
       ) : null}
-      <td className="nowrap">
+      <td className="nowrap" data-testid="sandbox-state">
         {job ? <JobState job={job} /> : isBusy ? <span className="badge info">{busy}…</span> : <StateBadge state={sb.state} detail={sb.error} />}
         {job ? null : (
           <div className="agent-line">
