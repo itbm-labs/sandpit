@@ -490,6 +490,11 @@ signatures:
   again. An image that was there before the rule needs a new pull. The same
   is true for an image that you built, saved or imported with a name that a
   rule matches.
+- The rules also count for a base image: `templates.base_image`, the image of
+  a dev container and `base_image` in a request. The daemon checks the
+  signature before it makes the agent template on the image. When a rule is
+  newer than the agent template, the next create looks for the signature
+  again.
 - When more than one rule matches an image, the image needs a signature for
   each of them. The rules of the
   [organisation policy](org-policy.md#signatures) add to your rules.
@@ -513,8 +518,8 @@ Limits:
 
 - The daemon does not accept a keyless signature (a signature with a
   certificate for an identity). It also does not look in a transparency log.
-- The rules do not apply to the official templates. Sandpit pins the base
-  templates by digest, and makes the agent templates on your computer.
+- The rules do not apply to the base templates of Sandpit, which Sandpit pins
+  by digest, and to the agent templates that the daemon makes on them.
 - The rules do not apply to a sandbox that exists, and to the template of a
   sandbox that you import.
 

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -125,4 +126,54 @@ func TestSignatureRules(t *testing.T) {
 		t.Errorf("the template is signed by %v, want two keys", got)
 	}
 	te.create(CreateRequest{Agent: "shell", Name: "second", Template: tpl, Mode: ModeMountless})
+}
+
+// TestSignatureRulesOfBase checks that a rule for a base image counts for the
+// agent templates that the daemon makes on it.
+func TestSignatureRulesOfBase(t *testing.T) {
+	oe := newOfficialEnv(t)
+	key := newSignKey(t)
+	project := strings.Replace(oe.base, "sandpit/base:1", "project/dev:2", 1)
+	pd := pushImage(t, project, testImage(t, map[string]string{"version": "project"}, "/"))
+	r, err := name.ParseReference(oe.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := remote.Image(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bd := pushImage(t, oe.base, img)
+	create := func(sandbox, image string) (*Operation, error) {
+		return oe.m.Create(bg, CreateRequest{Agent: "kiro", Name: sandbox, Mode: ModeMountless, BaseImage: image})
+	}
+
+	// The template of the first create is there before the rule.
+	oe.mustOp(create("before", ""))
+	oe.setSettings(func(s *config.Settings) {
+		s.Signatures = []signing.Rule{{Images: []string{strings.TrimSuffix(oe.base, "sandpit/base:1") + "**"}, Keys: []string{key.line}}}
+	})
+	for sandbox, image := range map[string]string{"settings": "", "project": project} {
+		e := oe.wantFailed(opOf(create(sandbox, image)), CodeForbidden, "")
+		if !strings.Contains(e.Message, "signature") {
+			t.Errorf("%s: %q", sandbox, e.Message)
+		}
+	}
+	if _, err := oe.tpl.Get(project); err == nil {
+		t.Error("the store has the base image with no signature")
+	}
+	// The next create looks for the signature again.
+	key.sign(t, bd)
+	key.sign(t, pd)
+	oe.mustOp(create("settings", ""))
+	oe.mustOp(create("project", project))
+	// The store keeps the result.
+	oe.down.Store(http.StatusServiceUnavailable)
+	oe.mustOp(create("settings-2", ""))
+	oe.mustOp(create("project-2", project))
+	oe.down.Store(0)
+	// A newer base image with no signature does not replace the signed one.
+	oe.push("new")
+	oe.wantFailed(opOf(oe.m.PullTemplate(bg, oe.cur)), CodeForbidden, "")
+	oe.mustOp(create("settings-3", ""))
 }

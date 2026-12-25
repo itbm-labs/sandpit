@@ -23,10 +23,13 @@ import (
 // that was on the host before, and for one that a tar stream, a build or a save
 // put there under the name of a signed image.
 //
-// The official templates are not in the rules: Sandpit pins their base images by
-// digest, and makes the agent templates on the host.
+// The base templates of Sandpit are not in the rules: Sandpit pins them by
+// digest. The daemon makes the official agent templates on the host. For a
+// template on another base image, the rules count for the base image: the store
+// checks it when it makes the template.
 
-// signatureNeeds returns the signatures that the image ref needs.
+// signatureNeeds returns the signatures that the image ref needs. An official
+// agent template needs none itself (checkSigned).
 func (m *manager) signatureNeeds(ref string) []signing.Need {
 	if _, _, ok := officialtemplates.ParseRef(ref); ok || basePin(ref) != "" {
 		return nil
@@ -39,14 +42,17 @@ func (m *manager) signatureNeeds(ref string) []signing.Need {
 }
 
 // checkPullSignature is the templates.SignatureCheck of the store.
-func (m *manager) checkPullSignature(ctx context.Context, ref, digest string) ([]string, error) {
+func (m *manager) checkPullSignature(ctx context.Context, ref, digest string, known []string) ([]string, error) {
 	needs := m.signatureNeeds(ref)
-	if len(needs) == 0 {
+	if signing.Met(needs, known) {
 		return nil, nil
 	}
 	r, err := name.ParseReference(ref)
 	if err != nil {
 		return nil, err
+	}
+	if r.Context().RegistryStr() == officialtemplates.Registry {
+		return nil, errUnsigned(ref) // The host made this image. No registry has it.
 	}
 	signed, err := imagesig.Check(ctx, r, digest, needs, remote.WithAuthFromKeychain(authn.DefaultKeychain), remote.WithUserAgent("sandpit"))
 	if errors.Is(err, imagesig.ErrUnsigned) {
@@ -56,11 +62,17 @@ func (m *manager) checkPullSignature(ctx context.Context, ref, digest string) ([
 	return signed, err
 }
 
-// checkSigned checks the stored image t of ref against the rules of now.
-// pullCommand is the command that pulls it again.
+// checkSigned checks the stored image t of ref against the rules of now. For an
+// official agent template, it checks the base image. pullCommand is the command
+// that pulls the image again.
 func (m *manager) checkSigned(ref string, t *templates.Template, pullCommand string) *Error {
-	needs := m.signatureNeeds(ref)
-	if signing.Met(needs, t.SignedBy) {
+	signed := t.SignedBy
+	if _, _, ok := officialtemplates.ParseRef(ref); ok {
+		if ref, signed, ok = m.tpl.DerivedBase(t.Digest); !ok {
+			return nil
+		}
+	}
+	if signing.Met(m.signatureNeeds(ref), signed) {
 		return nil
 	}
 	xerr := errUnsigned(ref)

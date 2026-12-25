@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/itbm-labs/sandpit/internal/config"
-	"github.com/itbm-labs/sandpit/internal/signing"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -53,24 +52,18 @@ func (m *manager) withBaseImage(s config.Settings, agent, image, template string
 	return s, nil
 }
 
-// checkSignedBase checks the base image base against the signature rules.
-// The template that the daemon makes on it has an official name, and these
-// names are not in the rules. So the rules count for the base image: an
-// image that needs a signature must be in the store, where a pull checked
-// it.
+// checkSignedBase checks the base image base against the signature rules when
+// the store has it, so that the create fails at once. The store checks each
+// base image again when it makes the template of the agent.
 func (m *manager) checkSignedBase(base string) *Error {
-	needs := m.signatureNeeds(base)
-	if len(needs) == 0 {
+	if m.tpl == nil {
 		return nil
 	}
-	if m.tpl != nil {
-		if t, err := m.tpl.Get(base); err == nil && signing.Met(needs, t.SignedBy) {
-			return nil
-		}
+	t, err := m.tpl.Get(base)
+	if err != nil {
+		return nil
 	}
-	xerr := errUnsigned(base)
-	xerr.Hint = "Pull the image first, so that Sandpit looks for a signature: sandpit template pull " + cleanText(base, 256)
-	return xerr
+	return m.checkSigned(base, t, "sandpit template pull")
 }
 
 // noteBase keeps the base image base, so that officialTemplate finds the

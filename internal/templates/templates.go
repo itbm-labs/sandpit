@@ -322,11 +322,16 @@ func (s *Store) SetInUse(inUse func(digest string) bool) { s.impl.setInUse(inUse
 // store keeps it. ref is the normalised reference, and digest is the image that
 // it gave: for a kit, it can be an image index. It returns the IDs of the keys
 // that signed the image. An error stops the pull.
-type SignatureCheck func(ctx context.Context, ref, digest string) (signedBy []string, err error)
+//
+// known are the IDs of the keys whose signatures of the digest an earlier check
+// found, for the base image of a derived template: when they are enough, the
+// check needs no registry. A pull gives none.
+type SignatureCheck func(ctx context.Context, ref, digest string, known []string) (signedBy []string, err error)
 
 // SetSignatureCheck sets the check of the signatures for each pull of a
-// template or a kit from a registry. Call it before the first pull. A pull with
-// PullOptions.Digest has its digest from Sandpit and needs no signature.
+// template or a kit from a registry, and for the base image of Derive. Call it
+// before the first pull. A pull with PullOptions.Digest has its digest from
+// Sandpit and needs no signature.
 func (s *Store) SetSignatureCheck(f SignatureCheck) { s.impl.checkSig = f }
 
 // NormaliseRef returns the normalised form of a template reference, for

@@ -422,7 +422,7 @@ func (s *store) doPullKit(ctx context.Context, r kits.Ref, emit func(string)) (*
 	emit("resolved " + r.Image + " to " + st.Digest.String())
 	var signed []string
 	if r.Kind == kits.RefRegistry {
-		if signed, err = s.signatures(ctx, r.Image, st.Digest.String(), emit); err != nil {
+		if signed, err = s.signatures(ctx, r.Image, st.Digest.String(), nil, emit); err != nil {
 			return nil, kitPullError(r, err)
 		}
 	}

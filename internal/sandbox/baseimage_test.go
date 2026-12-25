@@ -53,6 +53,9 @@ func TestBaseImage(t *testing.T) {
 	oe.setSettings(func(s *config.Settings) {
 		s.Signatures = []signing.Rule{{Images: []string{"**"}, Keys: []string{newSignKey(t).line}}}
 	})
-	_, err = oe.m.Create(bg, CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "unsigned", BaseImage: image})
-	wantCode(t, err, CodeForbidden)
+	unsigned := CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "unsigned", BaseImage: image}
+	oe.wantFailed(opOf(oe.m.Create(bg, unsigned)), CodeForbidden, "")
+	if _, err := oe.m.Get(bg, "unsigned"); err == nil {
+		t.Error("the refused create left a sandbox")
+	}
 }

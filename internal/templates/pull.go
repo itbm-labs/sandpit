@@ -162,7 +162,7 @@ func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit f
 	emit("resolved " + src.norm + " to " + h.String())
 	var signed []string
 	if src.kind == kindRegistry && opts.Digest == "" {
-		if signed, err = s.signatures(ctx, src.norm, h.String(), emit); err != nil {
+		if signed, err = s.signatures(ctx, src.norm, h.String(), nil, emit); err != nil {
 			return nil, fmt.Errorf("pull %s: %w", src.norm, err)
 		}
 	}

@@ -252,9 +252,13 @@ func (m *manager) personalCommit(source string) string {
 }
 
 // storedPersonal returns the reference of the personal image with the key key,
-// or "". An image on an older version of the base image does not count.
+// or "". An image on an older version of the base image does not count, and
+// also not one on a base image that the signature rules do not allow now.
 func (m *manager) storedPersonal(base, key string) string {
 	b, err := m.tpl.Get(base)
+	if err != nil && len(m.signatureNeeds(base)) > 0 || err == nil && m.checkSigned(base, b, "") != nil {
+		return ""
+	}
 	for _, t := range m.personalImages() {
 		l := t.Config.Labels
 		if l[labelPersonalKey] == key && (err != nil || l[templates.LabelBaseDigest] == b.Digest) {
