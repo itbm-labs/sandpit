@@ -39,6 +39,8 @@ var eventTypes = []string{
 	events.TypeOrgPolicy,
 	events.TypeDisplayConnected,
 	events.TypeDisplayDisconnected,
+	events.TypeAgentState,
+	events.TypeNotification,
 }
 
 // EventTypes returns the event types that FromEvent maps, in a fixed

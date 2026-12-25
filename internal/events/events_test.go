@@ -139,6 +139,8 @@ func TestNewEventData(t *testing.T) {
 		{TypeOrgPolicy, "org.policy"},
 		{TypeDisplayConnected, "display.connected"},
 		{TypeDisplayDisconnected, "display.disconnected"},
+		{TypeAgentState, "agent.state"},
+		{TypeNotification, "notification"},
 		{AlertOrgPolicy, "org-policy"},
 		{AlertEventSink, "event-sink"},
 		{AlertCredentialHelper, "credential-helper"},

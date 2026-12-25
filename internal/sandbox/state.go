@@ -253,6 +253,10 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		x := cloneExec(sb.AgentSession)
 		c.AgentSession = x
 	}
+	if sb.AgentStatus != nil {
+		st := *sb.AgentStatus
+		c.AgentStatus = &st
+	}
 	return &c
 }
 

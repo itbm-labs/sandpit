@@ -388,6 +388,9 @@ type fakeGuest struct {
 	// browser serves the OpBrowserAccept calls. The calls need
 	// guestproto.FeatureBrowser in features.
 	browser *fakeBrowser
+	// agentState serves the stream of each OpAgentState call after the
+	// answer. The calls need guestproto.FeatureAgentState in features.
+	agentState func(st net.Conn)
 	// upper is the upper layer of the review overlay. It serves the
 	// OpReviewList and OpReviewGet calls, which need
 	// guestproto.FeatureReview in features (reviewmode_test.go).
@@ -666,6 +669,16 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		g.browser.serve(st)
+	case guestproto.OpAgentState:
+		g.mu.Lock()
+		serve := g.agentState
+		g.mu.Unlock()
+		if serve == nil {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		_ = guestproto.WriteJSON(st, ok)
+		serve(st)
 	case guestproto.OpReviewList, guestproto.OpReviewGet:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeatureReview)

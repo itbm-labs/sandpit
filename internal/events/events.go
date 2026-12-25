@@ -76,6 +76,12 @@ const (
 	// display of a sandbox ends. Data: a DisplayEvent as JSON, with the
 	// byte counts.
 	TypeDisplayDisconnected = "display.disconnected"
+	// TypeAgentState is sent when the state of the agent of a sandbox
+	// changes. Data: an AgentStateEvent as JSON.
+	TypeAgentState = "agent.state"
+	// TypeNotification is sent when the user must know something about an
+	// agent, for example that it waits. Data: a NotificationEvent as JSON.
+	TypeNotification = "notification"
 )
 
 // Alert kinds.
@@ -107,6 +113,51 @@ const (
 	// over its rate limit.
 	AlertCredentialRate = "credential-rate"
 )
+
+// AgentStateEvent is the data of a TypeAgentState event.
+type AgentStateEvent struct {
+	Sandbox string `json:"sandbox"`
+	Agent   string `json:"agent"`
+	// State and Previous are states of package agentstate. Previous is
+	// empty for the first state after a start of the sandbox.
+	State    string    `json:"state"`
+	Previous string    `json:"previous,omitempty"`
+	Since    time.Time `json:"since"`
+	// Source is a source of package agentstate. Guess tells that the state
+	// can be wrong.
+	Source string `json:"source"`
+	Guess  bool   `json:"guess"`
+	// Message is a short clean text of the agent. It is guest data.
+	Message string `json:"message,omitempty"`
+}
+
+// Places that show a notification (NotificationEvent.ShownBy).
+const (
+	// ShownByApp: the desktop app shows it.
+	ShownByApp = "app"
+	// ShownByDesktop: the daemon showed it on the desktop of the user.
+	ShownByDesktop = "desktop"
+	// ShownByNone: no desktop shows it. A terminal can show it.
+	ShownByNone = "none"
+)
+
+// NotificationEvent is the data of a TypeNotification event.
+type NotificationEvent struct {
+	Sandbox string `json:"sandbox"`
+	Agent   string `json:"agent,omitempty"`
+	// Event is one of the events of the settings key notifications.events.
+	Event string `json:"event"`
+	// Title and Message are the text of the notification. Message can hold
+	// clean guest data.
+	Title   string `json:"title"`
+	Message string `json:"message,omitempty"`
+	// ShownBy tells which program shows the notification: ShownByApp,
+	// ShownByDesktop or ShownByNone.
+	ShownBy string `json:"shown_by"`
+	// Terminal tells that a terminal that is attached to the agent must
+	// show the notification.
+	Terminal bool `json:"terminal"`
+}
 
 // Review actions of the Review event.
 const (

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentstate"
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
@@ -102,6 +103,10 @@ type runtime struct {
 	hmu   sync.Mutex
 	hsess *helperproto.Session
 	stats *statsCall
+
+	// agent is what the agent does now (agentstate.go), or nil. It is
+	// guarded by manager.mu.
+	agent *agentstate.Status
 
 	sessOnce sync.Once
 	stopOnce sync.Once
@@ -214,7 +219,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb)}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
-	n := 4
+	n := 5
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -258,6 +263,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
+	rt.goRun(rt.agentStateLoop)
 	limitedDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(limitedDone)

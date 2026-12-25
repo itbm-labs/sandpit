@@ -260,6 +260,9 @@ func (s *server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 			types = append(types, t)
 		}
 	}
+	if deref(params.ShowsNotifications) && s.opts.Notifications != nil {
+		defer s.opts.Notifications.AddApp()()
+	}
 	ctx := r.Context()
 	f := events.Filter{Types: types, Sandbox: s.sandboxName(ctx, deref(params.Sandbox)), AfterSeq: after}
 	ch, unsubscribe := s.opts.Bus.Subscribe(f)
@@ -467,6 +470,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	s.fillSystemInfoKits(&info)
 	s.fillSystemInfoMCP(&info)
 	s.fillSystemInfoOrg(&info)
+	s.fillSystemInfoNotifications(&info, r)
 	writeJSON(w, http.StatusOK, info)
 }
 

@@ -487,6 +487,8 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Sudo:           true,
 			SSHAgent:       sshForwarding(sb),
 			Browser:        browser,
+			AgentState:     sb.Helper == nil,
+			AgentHooks:     sb.Helper == nil && m.settings().AgentHooksEnabled(),
 			Review:         reviewConfig(sb),
 			RegistryMirror: registryMirror,
 			Display:        displayConfig(sb),

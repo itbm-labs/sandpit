@@ -55,6 +55,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if a := sb.AgentSession; a != nil {
 		out.AgentSession = &api.AgentSession{ExecId: a.ID, Running: a.Running, ExitCode: copyInt(a.ExitCode)}
 	}
+	out.AgentStatus = apiAgentStatus(sb.AgentStatus)
 	if len(sb.PortStatus) > 0 {
 		ports := make([]api.Port, 0, len(sb.PortStatus))
 		for _, p := range sb.PortStatus {

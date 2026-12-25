@@ -217,10 +217,19 @@ func clientToGuest(ctx context.Context, ws *websocket.Conn, guest net.Conn) erro
 		if !ok {
 			continue
 		}
+		if t, ok := guest.(typedConn); ok && typ == guestproto.FrameStdin {
+			t.Typed(payload)
+		}
 		if err := guestproto.WriteTyped(guest, typ, payload); err != nil {
 			return err
 		}
 	}
+}
+
+// typedConn is a connection of the sandbox manager that wants to know when
+// the user types, for the notifications about the agent.
+type typedConn interface {
+	Typed(p []byte)
 }
 
 // checkClientFrame checks a frame from the client and returns the frame for

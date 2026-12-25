@@ -121,6 +121,12 @@ var goldenEvents = map[string]events.Event{
 		"login":   map[string]any{"authorize_url": "https://example.com/?state=" + canary}}},
 	"event_port_state": {Type: events.TypePortState, Sandbox: "claude-app", Data: map[string]any{
 		"sandbox": "claude-app", "host_ip": "127.0.0.1", "host_port": 3000, "guest_port": 3000, "protocol": "tcp", "state": "listening"}},
+	"event_agent_state": {Type: events.TypeAgentState, Sandbox: "claude-app", Data: events.AgentStateEvent{
+		Sandbox: "claude-app", Agent: "claude", State: "waiting-permission", Previous: "working",
+		Since: time.Date(2026, 3, 1, 9, 59, 58, 0, time.UTC), Source: "hook", Message: "wants to use Bash " + canary}},
+	"event_notification": {Type: events.TypeNotification, Sandbox: "claude-app", Data: events.NotificationEvent{
+		Sandbox: "claude-app", Agent: "claude", Event: "waiting-permission", Title: "claude-app waits for your permission",
+		Message: "wants to use Bash " + canary, ShownBy: events.ShownByDesktop}},
 	"event_ssh_signature": {Type: events.TypeSSHSignature, Sandbox: "claude-app", Data: map[string]any{
 		"sandbox": "claude-app", "fingerprint": "SHA256:abcdef", "comment": "me@laptop", "purpose": "ssh-auth", "decision": "allow", "scope": "sandbox"}},
 	"event_review": {Type: events.TypeReview, Sandbox: "claude-app", Data: events.Review{

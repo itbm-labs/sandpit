@@ -198,6 +198,10 @@ type manager struct {
 	// operation that runs, by operation ID (hostops.go). Guarded by opMu.
 	opCancels map[string]context.CancelCauseFunc
 
+	// present has the terminals that are attached to the agents
+	// (presence.go).
+	present presence
+
 	checkMu sync.Mutex
 	checks  map[string]*checkState
 
@@ -878,6 +882,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 		sb.MemoryUsage, sb.CPUUsage = got.mem, got.cpu
 	}
 	sb.PortStatus = m.portStatus(e)
+	sb.AgentStatus = m.runningAgentStatus(e)
 	return sb, nil
 }
 
@@ -992,6 +997,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 			sb.Services = sb.Creds.Services(m.sec)
 		}
 		sb.PortStatus = m.portStatus(e)
+		sb.AgentStatus = m.runningAgentStatus(e)
 		out = append(out, sb)
 	}
 	if f.Usage {

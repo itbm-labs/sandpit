@@ -281,6 +281,9 @@ func (m *manager) attach(ctx context.Context, execID string) (net.Conn, error) {
 		}
 		return nil, xerr
 	}
+	if gid == guestproto.AgentExecID {
+		return m.present.attach(sb.ID, st), nil
+	}
 	return st, nil
 }
 

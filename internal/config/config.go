@@ -121,6 +121,13 @@ type Settings struct {
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
 	// user can add them, never a template or a kit.
 	Hooks Hooks `yaml:"hooks" json:"hooks"`
+	// AgentHooks makes the guest agent write a hook file for each agent
+	// program that Sandpit knows. The hooks tell the daemon if the agent
+	// works, waits or finished. Nil means on. Use AgentHooksEnabled to read
+	// it.
+	AgentHooks *bool `yaml:"agent_hooks,omitempty" json:"agent_hooks,omitempty"`
+	// Notifications configures the notifications about the agents.
+	Notifications Notifications `yaml:"notifications,omitempty" json:"notifications"`
 	// DecisionHooks run when no policy rule matches, before the proxy asks
 	// the user.
 	DecisionHooks []DecisionHook `yaml:"decision_hooks" json:"decision_hooks"`
@@ -671,6 +678,10 @@ type Hooks struct {
 	Create []string `yaml:"create" json:"create"`
 	Start  []string `yaml:"start" json:"start"`
 	Stop   []string `yaml:"stop" json:"stop"`
+	// Notify runs for each notification of Notifications.Events, also
+	// when the desktop shows it. The program also gets
+	// SANDPIT_NOTIFICATION, SANDPIT_TITLE and SANDPIT_MESSAGE.
+	Notify []string `yaml:"notify,omitempty" json:"notify,omitempty"`
 }
 
 // DecisionHook is an HTTP endpoint or an executable. Set one of Exec or URL.
@@ -937,6 +948,9 @@ func (s Settings) Validate() error {
 	if s.Approvals.Timeout < 0 {
 		return errors.New("approvals.timeout must not be negative")
 	}
+	if err := s.Notifications.validate(); err != nil {
+		return err
+	}
 	if err := s.validateHooks(); err != nil {
 		return err
 	}
@@ -1001,6 +1015,7 @@ func (s Settings) validateHooks() error {
 		{"hooks.create", s.Hooks.Create},
 		{"hooks.start", s.Hooks.Start},
 		{"hooks.stop", s.Hooks.Stop},
+		{"hooks.notify", s.Hooks.Notify},
 	} {
 		for i, p := range l.list {
 			if !filepath.IsAbs(p) {
