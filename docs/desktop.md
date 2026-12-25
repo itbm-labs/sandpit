@@ -724,9 +724,12 @@ only when Sandpit counted some for the sandbox (see [Usage](#usage)).
   request…** opens the dialog of [Pull requests](#pull-requests).
 - **Stop all** stops the attempts that did not end. To stop only one, open
   **More** beside it.
-- **Run again…** opens a new task with the same folder, work, agents, check and
-  time limit. The CPUs, the memory and the option to keep the sandboxes running
-  have their default values again.
+- **Run again…** opens a new task with the same folder, work, agents, check, time
+  limit, mode, CPUs and memory. It also keeps the option that the sandboxes run
+  on after the end. A daemon of an older version does not tell the CPUs, the
+  memory and this option. Then they have their default values. The other options
+  of `sandpit task run`, for example the disk limit and the environment
+  variables, are not in the new task.
 - **Remove…** deletes the task, its results and its sandboxes. The branches
   stay.
 

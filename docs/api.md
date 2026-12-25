@@ -2406,8 +2406,11 @@ $ curl --unix-socket "$SOCK" -X POST \
 - `sandbox` is the request of a [new sandbox](#sandboxes). The daemon uses it
   for each attempt, with the agent and the name of the attempt. The mode is
   `clone` or `review`.
-- The request for a task answers at once. There is no operation and no event
-  for a task: read the task again until `active` is `false`.
+- `resources` and `keep_running` of a task are the values of the request. They
+  are not set when the request did not have them.
+- The request for a task answers at once. There is no operation for a task: read
+  the task again until `active` is `false`. When the settings permit
+  notifications, a `notification` [event](#events) also tells the end.
 - The state of an attempt is `queued`, `starting`, `running`, `saving`,
   `checking`, `succeeded`, `failed` or `stopped`. `result` has the files, the
   lines and the `work`: the base commit, the newest commit and at most 100

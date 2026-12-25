@@ -64,7 +64,8 @@ Sandboxes and workspaces:
   [Checkpoints and forks](docs/checkpoints.md).
 - `sandpit task`, which runs one prompt in more than one sandbox and compares
   the results, and `sandpit pr`, which opens a pull request with the work of a
-  sandbox. See [Parallel agents and pull requests](docs/parallel-agents.md).
+  sandbox. In the desktop app, you can run a task again with the same values. See
+  [Parallel agents and pull requests](docs/parallel-agents.md).
 - Package caches with `--cache`, which sandboxes of the same project share.
   `sandpit cache` lists and removes them. See
   [Package caches](docs/package-caches.md).
