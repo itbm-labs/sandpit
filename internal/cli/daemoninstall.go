@@ -65,6 +65,16 @@ func noService(hint, format string, args ...any) error {
 func (e *noServiceError) Error() string { return e.err.msg }
 func (e *noServiceError) Unwrap() error { return e.err }
 
+// checkMovedFolders gives a *noServiceError when a daemon of the service
+// would use other folders than this command.
+func (a *app) checkMovedFolders() error {
+	if vars := a.movedFolders(); len(vars) > 0 {
+		return noService("Remove the variables and run the command again, or start the daemon with: sandpit daemon start",
+			"the service does not get %s from this shell, so its daemon would use other folders than this command", strings.Join(vars, ", "))
+	}
+	return nil
+}
+
 // serviceManager returns the manager of the per-user service and the state
 // of the service, for install and uninstall. It gives a *noServiceError
 // when there can be no service.
@@ -88,9 +98,8 @@ func (a *app) serviceManager(ctx context.Context, c *client.Client) (service.Man
 // start", stops first: two daemons cannot use the same folders. The
 // sandboxes keep running. changed is false when the service ran before.
 func (a *app) installService(ctx context.Context, c *client.Client) (st service.Status, changed bool, err error) {
-	if vars := a.movedFolders(); len(vars) > 0 {
-		return st, false, noService("Remove the variables and run the command again, or start the daemon with: sandpit daemon start",
-			"the service does not get %s from this shell, so its daemon would use other folders than this command", strings.Join(vars, ", "))
+	if err := a.checkMovedFolders(); err != nil {
+		return st, false, err
 	}
 	m, st, err := a.serviceManager(ctx, c)
 	if err != nil {

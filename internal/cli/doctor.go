@@ -42,6 +42,9 @@ type probes struct {
 	// output runs a command and returns only its standard output. When it
 	// is nil, stdout uses run.
 	output func(name string, args ...string) (string, error)
+	// terminal runs a command with the terminal of the user (see
+	// runTerminal). When it is nil, setup uses runTerminal.
+	terminal func(ctx context.Context, argv []string, stdin io.Reader, out io.Writer) error
 	// start starts a command and does not wait.
 	start func(*exec.Cmd) error
 	uid   func() int
@@ -341,17 +344,23 @@ func (a *app) runscVersion(c check, path string) check {
 	return c
 }
 
-func (a *app) checkIDMap(name string, root bool) check {
-	c := check{Name: name}
+// findIDMap finds newuidmap or newgidmap in PATH or in its usual folders.
+func (a *app) findIDMap(name string) (string, error) {
 	path, err := a.probes.lookPath(name)
-	if err != nil {
-		for _, p := range []string{"/usr/bin/" + name, "/usr/sbin/" + name, "/bin/" + name} {
-			if _, serr := a.probes.stat(p); serr == nil {
-				path, err = p, nil
-				break
-			}
+	if err == nil {
+		return path, nil
+	}
+	for _, p := range []string{"/usr/bin/" + name, "/usr/sbin/" + name, "/bin/" + name} {
+		if _, serr := a.probes.stat(p); serr == nil {
+			return p, nil
 		}
 	}
+	return "", err
+}
+
+func (a *app) checkIDMap(name string, root bool) check {
+	c := check{Name: name}
+	path, err := a.findIDMap(name)
 	if err != nil {
 		if root {
 			c.Status, c.Message = checkInfo, "not found; not needed when the daemon runs as root"

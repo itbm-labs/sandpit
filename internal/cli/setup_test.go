@@ -1,0 +1,440 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/itbm-labs/sandpit/internal/service"
+	"github.com/itbm-labs/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
+)
+
+// setupHost is a computer for the tests of setup: a Linux server with
+// systemd, no daemon and no problem.
+type setupHost struct {
+	*harness
+	host *fakeHost
+	svc  *lingerFake
+	// daemon changes each new fake daemon.
+	daemon func(*clienttest.Server)
+	// ran are the commands that setup ran in the terminal.
+	ran []string
+	// term answers these commands.
+	term func(line string) error
+}
+
+// Start makes the fake daemon of the service.
+func (s *setupHost) Start(ctx context.Context) error {
+	if err := s.svc.installFake.Start(ctx); err != nil {
+		return err
+	}
+	srv := s.svc.srv
+	srv.Lock()
+	defer srv.Unlock()
+	srv.Info.Version = version.Version
+	srv.Templates = nil
+	srv.ExecFunc = func(x *clienttest.ExecIO) int {
+		_, _ = io.WriteString(x.Stdout, "ok\n")
+		return 0
+	}
+	if s.daemon != nil {
+		s.daemon(srv)
+	}
+	return nil
+}
+
+// setupManager is the lingerFake of a setupHost with its own Start.
+type setupManager struct {
+	*lingerFake
+	s *setupHost
+}
+
+func (m setupManager) Start(ctx context.Context) error { return m.s.Start(ctx) }
+
+func newSetupHost(t *testing.T) *setupHost {
+	t.Helper()
+	h, f := installHarness(t, service.KindSystemd)
+	s := &setupHost{harness: h, svc: f, host: newFakeHost(t)}
+	useManager(t, setupManager{f, s}, f.fakeService)
+	exe := h.probes.executable
+	s.host.files["/etc/subgid"] = "user:100000:65536\n"
+	s.host.files["/proc/sys/kernel/apparmor_restrict_unprivileged_userns"] = "0\n"
+	s.host.stats["/usr/bin/sudo"] = true
+	delete(s.host.stats, "/dev/kvm")
+	h.probes = s.host.probes(t)
+	h.probes.goos, h.probes.executable = "linux", exe
+	h.probes.stat = osStatFirst(h.probes.stat)
+	h.probes.terminal = func(_ context.Context, argv []string, _ io.Reader, _ io.Writer) error {
+		line := shellQuote(argv)
+		s.ran = append(s.ran, line)
+		if s.term != nil {
+			return s.term(line)
+		}
+		return nil
+	}
+	h.env["SHELL"] = "/bin/bash"
+	return s
+}
+
+// answers makes stdin a terminal with these answer lines.
+func (s *setupHost) answers(lines ...string) {
+	s.harness.term.isTerm = true
+	s.stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+}
+
+// has checks that stderr has the texts, in this order.
+func (s *setupHost) has(texts ...string) {
+	s.t.Helper()
+	rest := s.errs()
+	for _, x := range texts {
+		_, after, ok := strings.Cut(rest, x)
+		if !ok {
+			s.t.Fatalf("no %q (in this order) in:\n%s", x, s.errs())
+		}
+		rest = after
+	}
+}
+
+func (s *setupHost) hasNot(texts ...string) {
+	s.t.Helper()
+	for _, x := range texts {
+		if strings.Contains(s.errs(), x) {
+			s.t.Errorf("%q is in:\n%s", x, s.errs())
+		}
+	}
+}
+
+// TestSetupFirstRun answers each question of a new user.
+func TestSetupFirstRun(t *testing.T) {
+	s := newSetupHost(t)
+	s.env["ANTHROPIC_API_KEY"] = "sk-ant-test-value"
+	s.answers("", "", "2", "", "1", "n", "")
+	s.mustRun(0, "setup")
+	s.has(
+		"Start it at each login, as a systemd user service? [Y/n]",
+		"ok    service: the daemon runs as a systemd user service",
+		"ok    sandboxes: the backend gvisor works",
+		"Keep them running? [Y/n]",
+		"ok    linger:",
+		"Which hosts can the sandboxes open?",
+		"1) balanced   Allow model APIs,", "2) deny-all ", "3) allow-all",
+		"ok    preset: deny-all",
+		"Import anthropic from the variable ANTHROPIC_API_KEY? [Y/n]",
+		"ok    credentials: the secret store has anthropic",
+		"Which agent do you want to prepare?", "1) claude ", "Number [1]:",
+		"ok    agent: claude, with the secret anthropic",
+		"Prepare the template of claude now?",
+		"skip  template: the first run of claude prepares its template",
+		"Complete the sandpit commands with the Tab key in bash?",
+		"ok    completion: on in bash",
+		"Starting a test sandbox from the small image alpine:3.22...",
+		"ok    test: a sandbox started and ran a command",
+		"Ready. To start, run this command in the folder of your project:",
+	)
+	if s.out() != "sandpit run claude\n" {
+		t.Errorf("stdout: %q", s.out())
+	}
+	noValue(t, s.harness, "test-value")
+	srv := s.svc.srv
+	if !s.svc.on || srv.Policy.Default != api.DenyAll || srv.SecretValues["global/anthropic"] != "sk-ant-test-value" {
+		t.Errorf("linger %v, preset %s", s.svc.on, srv.Policy.Default)
+	}
+	if len(srv.Sandboxes) != 0 {
+		t.Error("the test sandbox is still there")
+	}
+	if b, err := os.ReadFile(filepath.Join(s.env["HOME"], ".local/share/bash-completion/completions/sandpit")); err != nil || !strings.Contains(string(b), "__start_sandpit") {
+		t.Errorf("completion: %v", err)
+	}
+	if len(s.ran) != 0 {
+		t.Errorf("ran %q", s.ran)
+	}
+}
+
+// TestSetupSecondRun checks that a second setup asks nothing about the
+// finished steps.
+func TestSetupSecondRun(t *testing.T) {
+	s := newSetupHost(t)
+	templates := s.srv.Templates
+	s.daemon = func(srv *clienttest.Server) {
+		srv.Templates = templates
+		srv.Secrets["global/openai"] = api.Secret{Scope: "global", Name: "openai", Kind: api.SecretKindService}
+	}
+	s.mustRun(0, "setup", "--yes", "--preset", "balanced")
+	s.file("config/policy.yaml", "default: balanced\n")
+	calls := len(s.svc.calls)
+	s.answers()
+	s.mustRun(0, "setup")
+	s.hasNot("?", "todo", "fail")
+	s.has("ok    service:", "ok    sandboxes:", "ok    linger:", "ok    preset: balanced", "ok    credentials: the secret store has openai",
+		"ok    agent: codex, with the secret openai", "ok    template: the template of codex is ready", "ok    completion: on in bash", "ok    test:", "Ready.")
+	if got := s.svc.calls[calls:]; !slices.Equal(got, []string{"install"}) {
+		t.Errorf("service calls %q", got)
+	}
+	if n := strings.Count(s.errs(), "\n"); n > 20 {
+		t.Errorf("the second setup prints %d lines:\n%s", n, s.errs())
+	}
+}
+
+func TestSetupScript(t *testing.T) {
+	s := newSetupHost(t)
+	s.env["ANTHROPIC_API_KEY"] = "sk-ant-test-value"
+	s.env["GH_TOKEN"] = "ghp_testvalue"
+	templates := s.srv.Templates
+	s.daemon = func(srv *clienttest.Server) { srv.Templates = templates }
+
+	// With no terminal and no flag, setup changes only the service.
+	s.mustRun(0, "setup")
+	s.has("Setup has no terminal, so it asks nothing.", "ok    service: the daemon runs as a systemd user service", "skip  linger:", "ok    preset: balanced, the default",
+		"skip  credentials: Not imported: anthropic, github. To import: sandpit secret import anthropic github", "skip  completion: off")
+	s.hasNot("[Y/n]", "[y/N]", "Number")
+	if s.svc.on || s.svc.srv.SecretValues["global/anthropic"] != "" || len(s.svc.srv.RequestsTo("PUT", "/v1/policy")) != 0 {
+		t.Error("setup changed something with no flag")
+	}
+
+	s.mustRun(0, "setup", "--no-input", "--agent", "claude", "--preset", "deny-all")
+	s.has("ok    preset: deny-all", "todo  agent: claude has no credential", "ok    template:", "Still to do:", "agent: Run: sandpit secret login anthropic", "Next, run these commands")
+	if s.out() != "sandpit secret login anthropic\nsandpit run claude\n" {
+		t.Errorf("stdout: %q", s.out())
+	}
+
+	// --yes takes the default answers. The GitHub token needs --import.
+	s.mustRun(0, "setup", "--yes")
+	s.has("ok    linger:", "ok    preset: deny-all", "Not imported: github", "ok    agent: claude, with the secret anthropic", "ok    completion: on in bash")
+	if s.svc.srv.SecretValues["global/github"] != "" {
+		t.Error("--yes imported the GitHub token")
+	}
+	s.mustRun(0, "setup", "--no-input", "--import", "--skip", "completion,test,agent", "--format", "json")
+	noValue(t, s.harness, "test")
+	var res setupResult
+	if err := json.Unmarshal([]byte(s.out()), &res); err != nil {
+		t.Fatalf("%v: %s", err, s.out())
+	}
+	var names []string
+	for _, st := range res.Steps {
+		names = append(names, st.Name+" "+st.Status)
+	}
+	if want := "service ok,sandboxes ok,linger ok,preset ok,credentials ok"; !res.Ready || strings.Join(names, ",") != want || !slices.Equal(res.Next, []string{"sandpit run shell"}) {
+		t.Errorf("json: %+v", res)
+	}
+	if s.svc.srv.SecretValues["global/github"] != "ghp_testvalue" {
+		t.Error("--import did not import the GitHub token")
+	}
+
+	for _, args := range [][]string{{"--yes", "--no-input"}, {"--agent", "shell"}, {"--agent", "nope"}, {"--preset", "x"}, {"--skip", "x"}, {"claude"}} {
+		if code := s.run(append([]string{"setup"}, args...)...); code != 125 {
+			t.Errorf("setup %q: exit %d, %q", args, code, s.errs())
+		}
+	}
+}
+
+// TestSetupHostProblems checks the commands that correct the host.
+func TestSetupHostProblems(t *testing.T) {
+	const cmd = "sudo usermod --add-subuids 165536-231071 --add-subgids 165536-231071 user"
+	works := false
+	setup := func(t *testing.T) *setupHost {
+		s := newSetupHost(t)
+		works = false
+		s.host.files["/etc/subuid"], s.host.files["/etc/subgid"] = "other:100000:65536\n", ""
+		s.daemon = func(srv *clienttest.Server) {
+			if !works {
+				srv.Info.Backends = []api.BackendInfo{{Name: "gvisor", Reason: ptr("/etc/subuid has no subordinate IDs for user")}}
+			}
+		}
+		s.term = func(string) error { works = true; return nil }
+		return s
+	}
+	t.Run("no", func(t *testing.T) {
+		s := setup(t)
+		s.answers("", "")
+		if code := s.run("setup"); code != 1 {
+			t.Errorf("exit %d", code)
+		}
+		// Enter does not run a command with sudo.
+		s.has("Your user has no range of 65536 subordinate IDs", "This command corrects it:\n  "+cmd+"\n", "Run it now? It can ask for your password. [y/N]",
+			"todo  subids:", "fail  sandboxes: this computer cannot run a sandbox yet. gvisor: not available: /etc/subuid has no", "Still to do:", "subids: Run: "+cmd, "sandpit doctor")
+		if len(s.ran) != 0 || s.out() != "sandpit setup\n" {
+			t.Errorf("ran %q, stdout %q", s.ran, s.out())
+		}
+	})
+	t.Run("yes", func(t *testing.T) {
+		s := setup(t)
+		s.answers("y", "")
+		s.mustRun(0, "setup", "--skip", "linger,preset,credentials,agent,completion,test")
+		s.has("ok    subids: corrected", "ok    sandboxes: the backend gvisor works")
+		if !slices.Equal(s.ran, []string{cmd}) {
+			t.Errorf("ran %q", s.ran)
+		}
+	})
+	t.Run("--yes", func(t *testing.T) {
+		s := setup(t)
+		if code := s.run("setup", "--yes"); code != 1 || len(s.ran) != 0 {
+			t.Errorf("exit %d, ran %q", code, s.ran)
+		}
+	})
+	t.Run("--fix", func(t *testing.T) {
+		s := setup(t)
+		s.mustRun(0, "setup", "--no-input", "--fix")
+		s.has("Running: sudo usermod", "ok    subids: corrected")
+		if want := strings.Replace(cmd, "sudo", "sudo -n", 1); !slices.Equal(s.ran, []string{want}) {
+			t.Errorf("ran %q", s.ran)
+		}
+	})
+	t.Run("the command fails", func(t *testing.T) {
+		s := setup(t)
+		s.term = func(string) error { return errors.New("exit status 1") }
+		if code := s.run("setup", "--fix"); code != 1 {
+			t.Errorf("exit %d", code)
+		}
+		s.has("fail  subids: the command failed (exit status 1): "+cmd, "subids: If usermod does not know your user")
+	})
+	t.Run("no sudo", func(t *testing.T) {
+		s := setup(t)
+		delete(s.host.stats, "/usr/bin/sudo")
+		if code := s.run("setup", "--fix"); code != 1 || len(s.ran) != 0 {
+			t.Errorf("exit %d, ran %q", code, s.ran)
+		}
+		s.has("subids: Run as root: usermod --add-subuids")
+	})
+	t.Run("a correction after the start of the daemon", func(t *testing.T) {
+		// KVM looks good before the daemon runs, but its backend does not
+		// work. gVisor then needs the subordinate IDs, and the daemon must
+		// start again.
+		s := setup(t)
+		s.host.stats["/dev/kvm"] = true
+		s.mustRun(0, "setup", "--fix")
+		s.has("ok    service:", "ok    subids: corrected", "The daemon is stopped.", "ok    sandboxes: the backend gvisor works")
+		if got := strings.Join(s.svc.calls, ","); got != "install,start,stop,start" {
+			t.Errorf("service calls %q", got)
+		}
+	})
+}
+
+func TestSetupKVM(t *testing.T) {
+	s := newSetupHost(t)
+	s.host.stats["/dev/kvm"] = true
+	s.host.files["/etc/group"] = "kvm:x:109:\n"
+	s.probes.openRW = func(string) error { return errors.New("permission denied") }
+	s.answers("", "y")
+	s.mustRun(0, "setup", "--skip", "linger,preset,credentials,agent,completion,test")
+	s.has("ok    sandboxes: the backend gvisor works", "This computer has KVM, but your user cannot use /dev/kvm.", "  sudo usermod -aG kvm user\n", "todo  kvm: corrected, but this session", "kvm: Log out and log in again.")
+	if !slices.Equal(s.ran, []string{"sudo usermod -aG kvm user"}) || s.out() != "sandpit run shell\n" {
+		t.Errorf("ran %q, stdout %q", s.ran, s.out())
+	}
+}
+
+// TestSetupNoService checks a computer where the daemon can only run in the
+// background.
+func TestSetupNoService(t *testing.T) {
+	s := newSetupHost(t)
+	s.svc.kind = service.KindProcess
+	srv, err := clienttest.StartAt(s.svc.sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	srv.Info.Version = version.Version
+	args := []string{"setup", "--no-input", "--linger", "--skip", "test,agent"}
+	s.mustRun(0, args...)
+	s.has("ok    service: the daemon runs in the background. It does not start at login: this computer has no per-user service manager", "skip  linger:")
+	s.svc.kind = service.KindSystemd
+	s.env["SANDPIT_DATA_DIR"] = "/x"
+	s.mustRun(0, args...)
+	s.has("the service does not get SANDPIT_DATA_DIR")
+	s.env["SANDPIT_DATA_DIR"] = ""
+	s.mustRun(0, append(args, "--skip", "service")...)
+	s.has("ok    service: the daemon runs in the background. To start it at each login: sandpit daemon install.", "skip  linger:")
+	s.probes.uid = func() int { return 0 }
+	s.mustRun(0, args...)
+	s.has("a service is never installed for root")
+	if len(s.svc.calls) != 0 {
+		t.Errorf("service calls %q", s.svc.calls)
+	}
+	s.env["SUDO_USER"] = "user"
+	if code := s.run(args...); code != 125 || !strings.Contains(s.errs(), "do not run setup with sudo") {
+		t.Errorf("sudo: exit %d, %q", code, s.errs())
+	}
+}
+
+// TestSetupStop checks Ctrl-C and the end of the input at a question.
+func TestSetupStop(t *testing.T) {
+	s := newSetupHost(t)
+	r, w := io.Pipe()
+	defer w.Close()
+	s.harness.term.isTerm, s.stdin = true, r
+	done := make(chan int, 1)
+	go func() { done <- s.run("setup") }()
+	waitUntil(t, "the question", func() bool { return strings.Contains(s.errs(), "[Y/n]") })
+	s.signal(os.Interrupt)
+	select {
+	case code := <-done:
+		if code != 130 || !strings.Contains(s.errs(), "Setup stopped. To go on, run: sandpit setup") || s.out() != "" {
+			t.Errorf("exit %d, %q, %q", code, s.errs(), s.out())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Ctrl-C does not stop setup")
+	}
+
+	s.stdin = strings.NewReader("y\n")
+	if code := s.run("setup"); code != 1 || !strings.Contains(s.errs(), "no answer: EOF") || strings.Contains(s.errs(), "test sandbox") {
+		t.Errorf("end of the input: exit %d, %q", code, s.errs())
+	}
+}
+
+func TestSetupFailedSteps(t *testing.T) {
+	s := newSetupHost(t)
+	s.daemon = func(srv *clienttest.Server) {
+		srv.FailCreate = &api.Error{Code: "internal", Message: "the helper does not start"}
+	}
+	if code := s.run("setup", "--no-input", "--format", "json"); code != 1 {
+		t.Errorf("exit %d", code)
+	}
+	var res setupResult
+	if err := json.Unmarshal([]byte(s.out()), &res); err != nil {
+		t.Fatalf("%v: %s", err, s.out())
+	}
+	last := res.Steps[len(res.Steps)-1]
+	if res.Ready || last.Name != "test" || last.Status != "fail" || !strings.Contains(last.Message, "the helper does not start") {
+		t.Errorf("json: %+v", res)
+	}
+
+	s = newSetupHost(t)
+	s.svc.startErr = fmt.Errorf("systemctl --user start sandpitd failed")
+	if code := s.run("setup", "--no-input"); code != 1 {
+		t.Errorf("exit %d", code)
+	}
+	s.has("fail  service: ", "systemctl --user start sandpitd failed", "After you correct the problems, run:")
+	s.hasNot("sandboxes:", "preset")
+}
+
+// TestSetupCredential checks the ways to give the agent a credential.
+func TestSetupCredential(t *testing.T) {
+	args := []string{"setup", "--skip", "linger,preset,credentials,template,completion,test", "--agent"}
+	s := newSetupHost(t)
+	s.harness.term.password = "sk-ant-typed-value"
+	s.answers("", "key")
+	s.mustRun(0, append(args, "claude")...)
+	s.has("claude needs a credential for anthropic. The sandbox never sees it.", "1) login  Log in with your account", "2) key ", "3) later ", "Key for anthropic (it does not show;", "ok    agent: claude, with the secret anthropic")
+	noValue(t, s.harness, "typed-value")
+	if s.svc.srv.SecretValues["global/anthropic"] != "sk-ant-typed-value" {
+		t.Error("the key is not set")
+	}
+
+	s.harness.term.password = "\n"
+	s.answers("2", "")
+	s.mustRun(0, append(args, "kiro")...)
+	s.has("1) key ", "2) later ", "todo  agent: kiro has no credential", "agent: Run: sandpit secret set kiro")
+	s.mustRun(0, append(args, "opencode")...)
+	s.has("ok    agent: opencode, with the secret anthropic")
+	s.mustRun(0, append(args, "none")...)
+	s.has("skip  agent: no agent is selected")
+}
