@@ -714,7 +714,7 @@ it again at any time.
 | `preset` | Asks which hosts the sandboxes can open. See [Presets](network-policy.md#presets). |
 | `credentials` | Finds the API keys of this computer, and offers to import each one. It shows the names of the keys, never their values. See [Import the keys of this computer](credentials.md#import-the-keys-of-this-computer). |
 | `agent` | Asks which agent you want to use. When the agent has no credential, you can log in with your account or type a key. |
-| `template` | Offers to prepare the template of the agent. If you say no, the first run of the agent does it. See [The first run of an agent](#the-first-run-of-an-agent). |
+| `template` | Offers to prepare the template of the agent. If you say no, the first run of the agent does it. If the network policy blocks the hosts of the build, for example with `deny-all`, setup shows the command that allows them. See [The first run of an agent](#the-first-run-of-an-agent). |
 | `completion` | Offers to complete the `sandpit` commands with the Tab key in Bash, Zsh or fish. |
 | `updates` | Asks if you want a hint when there is a new version. The default is no. See [Look for a new version each day](#look-for-a-new-version-each-day). |
 | `test` | Starts a small sandbox, runs a command in it, and removes it. |

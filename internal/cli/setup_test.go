@@ -44,6 +44,7 @@ func (s *setupHost) Start(ctx context.Context) error {
 	defer srv.Unlock()
 	srv.Info.Version = version.Version
 	srv.Templates = nil
+	srv.CheckResult = &api.PolicyCheckResult{Decision: api.PolicyCheckResultDecisionAllow}
 	srv.ExecFunc = func(x *clienttest.ExecIO) int {
 		_, _ = io.WriteString(x.Stdout, "ok\n")
 		return 0
@@ -318,6 +319,52 @@ func TestSetupHostProblems(t *testing.T) {
 			t.Errorf("service calls %q", got)
 		}
 	})
+}
+
+// TestSetupDenyAll checks that setup names the hosts that the first run needs
+// when the policy blocks them.
+func TestSetupDenyAll(t *testing.T) {
+	const allow = "sandpit policy allow network auth.docker.io:443 production.cloudflare.docker.com:443 production.cloudfront.docker.com:443 registry.npmjs.org:443"
+	s := newSetupHost(t)
+	templates := s.srv.Templates
+	s.env["ANTHROPIC_API_KEY"] = "sk-ant-test-value"
+	s.daemon = func(srv *clienttest.Server) {
+		// The fake then allows only the hosts of the rules.
+		srv.CheckResult = nil
+		srv.Rules = []api.PolicyRule{{Id: "r1", Decision: api.RuleDecisionAllow, Hosts: []string{"registry-1.docker.io"}}}
+	}
+	s.answers("", "", "deny-all", "", "claude", "n")
+	s.mustRun(0, "setup")
+	s.has("2) deny-all   Allow only the hosts that a rule allows. Each agent has rules for its model", "ok    preset: deny-all", "ok    agent: claude, with the secret anthropic",
+		"todo  template: the network policy blocks the hosts that the build of the template of claude needs: auth.docker.io:443, ",
+		"Still to do:", "  template: Run: "+allow+". The first run of claude then builds the template.", "Next, run these commands")
+	s.hasNot("Prepare the template")
+	if s.out() != allow+"\nsandpit run claude\n" {
+		t.Errorf("stdout: %q", s.out())
+	}
+	// The commands do not depend on the step of the template.
+	s.answers()
+	s.mustRun(0, "setup", "--yes", "--agent", "claude", "--skip", "template,test")
+	if s.out() != allow+"\nsandpit run claude\n" {
+		t.Errorf("--skip template: stdout %q", s.out())
+	}
+	// The daemon has the template: no host is necessary.
+	s.svc.srv.Lock()
+	s.svc.srv.Templates = templates
+	s.svc.srv.Unlock()
+	s.mustRun(0, "setup", "--yes", "--agent", "claude")
+	if s.out() != "sandpit run claude\n" {
+		t.Errorf("with a template: stdout %q", s.out())
+	}
+
+	// With only an AWS key, the agent uses Amazon Bedrock.
+	s.svc.srv.Lock()
+	delete(s.svc.srv.Secrets, "global/anthropic")
+	s.svc.srv.Secrets["global/aws"] = api.Secret{Scope: "global", Name: "aws", Kind: api.SecretKindService}
+	s.svc.srv.Unlock()
+	s.env["ANTHROPIC_API_KEY"], s.env["AWS_REGION"] = "", "eu-west-1"
+	s.mustRun(0, "setup", "--yes", "--agent", "claude")
+	s.has("todo  agent: claude has only an AWS key", "agent: Allow the Bedrock host of your region: sandpit policy allow network bedrock-runtime.eu-west-1.amazonaws.com:443")
 }
 
 // TestSetupNoRunsc checks that setup installs runsc in a source folder, and

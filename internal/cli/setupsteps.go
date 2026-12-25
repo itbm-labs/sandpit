@@ -351,6 +351,9 @@ func (s *setupRun) preset(ctx context.Context) error {
 			opts := make([]option, len(list))
 			for i, x := range list {
 				opts[i] = option{string(x), upperFirst(presetHelp(x)) + "."}
+				if x == api.DenyAll {
+					opts[i].text += " Each agent has rules for its model, and you add the rules for the other hosts."
+				}
 			}
 			i, err := s.selectOne(ctx, "Which hosts can the sandboxes open? You can change this at any time.", opts, max(0, slices.Index(list, p.Default)))
 			if err != nil {

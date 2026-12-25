@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -236,6 +237,14 @@ func (s *setupRun) selectAgent(ctx context.Context) error {
 			with = append(with, n)
 		}
 	}
+	if slices.Equal(with, []string{awsService}) {
+		host := s.bedrockHost()
+		if denied, _, err := policyHosts(ctx, s.c, "", []string{host}); err == nil && len(denied) > 0 {
+			s.say(stepTodo, stepAgent, s.agent+" has only an AWS key, and the network policy blocks Amazon Bedrock",
+				"Allow the Bedrock host of your region: "+allowCommand(denied))
+			return nil
+		}
+	}
 	s.say(stepOK, stepAgent, s.agent+", with the secret "+strings.Join(with, ", "), "")
 	return nil
 }
@@ -383,6 +392,44 @@ func (s *setupRun) templateOf(ctx context.Context, agent string) (ref string, re
 	return ref, err == nil && ready
 }
 
+// deniedBuild returns the hosts that the first run of the agent needs for the
+// build of its template and that the network policy denies, for example with
+// the preset deny-all. The hosts of the model are not a problem: each agent
+// has rules for them. It returns none when the daemon has the template, or
+// pulls it itself.
+func (s *setupRun) deniedBuild(ctx context.Context) []string {
+	ref, ready := s.templateOf(ctx, s.agent)
+	name, _, official := officialtemplates.ParseRef(ref)
+	if ready || !official {
+		return nil
+	}
+	tp, ok := officialtemplates.Lookup(name)
+	if !ok {
+		return nil
+	}
+	denied, _, err := policyHosts(ctx, s.c, "", buildHosts(tp))
+	if err != nil {
+		return nil // The build makes the same check, and tells the error.
+	}
+	return denied
+}
+
+// bedrockHost is the host of Amazon Bedrock for the region of the user. An
+// agent has no rule for it, because each region has its own host.
+func (s *setupRun) bedrockHost() string {
+	region := strings.TrimSpace(s.a.d.Getenv("AWS_REGION"))
+	if region == "" {
+		region = strings.TrimSpace(s.a.d.Getenv("AWS_DEFAULT_REGION"))
+	}
+	if !awsRegion.MatchString(region) {
+		region = "us-east-1"
+	}
+	return "bedrock-runtime." + region + ".amazonaws.com:443"
+}
+
+// awsRegion matches the name of an AWS region.
+var awsRegion = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]{1,2}$`)
+
 // prepareTemplate makes the template of the agent, which the first run
 // needs.
 func (s *setupRun) prepareTemplate(ctx context.Context) error {
@@ -391,6 +438,11 @@ func (s *setupRun) prepareTemplate(ctx context.Context) error {
 	}
 	ref, ready := s.templateOf(ctx, s.agent)
 	if !ready {
+		if denied := s.deniedBuild(ctx); len(denied) > 0 {
+			s.say(stepTodo, stepTemplate, "the network policy blocks the hosts that the build of the template of "+s.agent+" needs: "+strings.Join(denied, ", "),
+				"Run: "+allowCommand(denied)+". The first run of "+s.agent+" then builds the template. After that, you can remove the rule: sandpit policy ls, then sandpit policy rm ID")
+			return nil
+		}
 		yes, err := s.choose(ctx, "Prepare the template of "+s.agent+" now? It downloads about 1.5 GB and takes some minutes. If not, the first run does it.", true, true)
 		if err != nil {
 			return err

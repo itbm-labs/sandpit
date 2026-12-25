@@ -358,7 +358,7 @@ func (s *setupRun) finish(ctx context.Context, end error) error {
 			}
 		}
 	}
-	res.Next = s.next(res.Ready)
+	res.Next = s.next(ctx, res.Ready)
 	if a.jsonOut() {
 		if err := a.printJSON(res); err != nil {
 			return err
@@ -408,7 +408,7 @@ func (s *setupRun) printTodo() {
 }
 
 // next returns the commands to run after setup.
-func (s *setupRun) next(ready bool) []string {
+func (s *setupRun) next(ctx context.Context, ready bool) []string {
 	if !ready {
 		return []string{"sandpit setup"}
 	}
@@ -420,6 +420,12 @@ func (s *setupRun) next(ready bool) []string {
 	if ag, ok := agents.Lookup(name); ok && s.set != nil && !s.hasCredential(ag) {
 		if svc := s.credentialCommand(ag); svc != "" {
 			out = append(out, svc)
+		}
+	}
+	if s.agent != "" {
+		// Also when --skip has the template: the first run builds it.
+		if denied := s.deniedBuild(ctx); len(denied) > 0 {
+			out = append(out, allowCommand(denied))
 		}
 	}
 	return append(out, "sandpit run "+name)
