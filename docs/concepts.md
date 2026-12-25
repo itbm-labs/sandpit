@@ -190,7 +190,10 @@ in the workspace folder.
   terminal or SSH connection closes. The CLI sends no signals to a terminal
   session.
 - The session keeps the last 256 KiB of output. When you attach again, you
-  see this output first.
+  see this output first. Then a full-screen program draws its screen again.
+- At the end of an attach, the CLI sets back the modes that the session set
+  on your terminal, for example the alternate screen, the mouse and a hidden
+  cursor.
 - `sandpit attach NAME` attaches your terminal to the agent session. To
   detach, press Ctrl-P, then Ctrl-Q.
 - `sandpit exec -it NAME -- bash` opens another session in the same

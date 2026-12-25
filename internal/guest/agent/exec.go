@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/termmode"
 )
 
 const (
@@ -426,6 +427,13 @@ type session struct {
 
 	readers sync.WaitGroup
 
+	// TTY: the terminal modes at the start of the ring (redraw.go).
+	modes *termmode.Tracker
+	// TTY: the terminal size that the last client gave, and whether a
+	// redraw changes it for a short time.
+	rows, cols int
+	redrawing  bool
+
 	ptmx        *os.File    // TTY: the PTY master
 	stdin       *os.File    // no TTY: the write end of the stdin pipe, or nil
 	input       *stdinQueue // the input for the PTY or the pipe, or nil
@@ -433,7 +441,7 @@ type session struct {
 }
 
 func newSession(id string, tty bool, seq uint64, lg *logger, r *reaper) *session {
-	return &session{
+	s := &session{
 		id:     id,
 		tty:    tty,
 		seq:    seq,
@@ -444,6 +452,10 @@ func newSession(id string, tty bool, seq uint64, lg *logger, r *reaper) *session
 		exited: make(chan struct{}),
 		done:   make(chan struct{}),
 	}
+	if tty {
+		s.followModes()
+	}
+	return s
 }
 
 func (s *session) runState() (int, bool) {
@@ -503,7 +515,7 @@ func (s *session) spawn(spec execSpec) (err error) {
 		child = append(child, slave)
 		pumps = append(pumps, pumpFile{master, guestproto.FrameStdout})
 		_ = setWinsize(master, spec.rows, spec.cols)
-		s.ptmx = master
+		s.ptmx, s.rows, s.cols = master, spec.rows, spec.cols
 		fd := slave.Fd()
 		files = []uintptr{fd, fd, fd}
 		sys.Setctty = true
@@ -652,7 +664,7 @@ func (s *session) subscribe() *subscriber {
 	sub := newSubscriber()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sub.queue = s.ring.snapshot()
+	sub.queue = append(s.restoreModes(), s.ring.snapshot()...)
 	if s.finished {
 		sub.pushExit(s.code)
 	} else {
@@ -827,6 +839,12 @@ func (s *session) resize(rows, cols int) error {
 	if !s.tty {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rows, s.cols = rows, cols
+	if s.redrawing {
+		return nil // the redraw sets the size at its end
+	}
 	return setWinsize(s.ptmx, rows, cols)
 }
 
@@ -842,6 +860,7 @@ func (s *session) signal(sig syscall.Signal) error {
 // the stream or stop is closed. Then it disconnects the client.
 func (s *session) readInput(st net.Conn, sub *subscriber, stop <-chan struct{}) {
 	defer sub.close()
+	first := true // the first size of this client did not come yet
 	for {
 		typ, data, err := guestproto.ReadTyped(st)
 		if err != nil {
@@ -855,6 +874,10 @@ func (s *session) readInput(st net.Conn, sub *subscriber, stop <-chan struct{}) 
 		case guestproto.FrameResize:
 			var r guestproto.Resize
 			if json.Unmarshal(data, &r) == nil {
+				if first {
+					first = false
+					s.redraw(r.Rows, r.Cols)
+				}
 				_ = s.resize(r.Rows, r.Cols)
 			}
 		case guestproto.FrameSignal:

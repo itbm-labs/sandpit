@@ -2753,6 +2753,20 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
 - The agent session is a TTY session in the agent workdir, as the agent user.
   It keeps running when no client is attached. Output goes to a 256 KiB ring
   buffer, and a new attach gets the buffer first.
+- A program sets the modes of its terminal one time, for example the
+  alternate screen, the mouse and the keyboard protocol. The package
+  `termmode` follows these modes in the output:
+  - In the guest agent, a `termmode.Tracker` reads the output that leaves
+    the ring buffer. A new attach to a TTY session first gets the control
+    sequences that set the same modes, and then the buffer. When output left
+    the buffer and the client has the terminal size of the last client, the
+    guest agent makes the terminal one line smaller for 100 ms. The program
+    then draws its screen again.
+  - In the CLI, a tracker reads the output that goes to the terminal of the
+    user. At the end of an attach (a detach, a signal, a lost connection or
+    the exit of the program), the CLI undoes only the modes that are on. It
+    drops the output that comes after that. It writes nothing after SIGHUP,
+    because the terminal is gone.
 - An exec with `detach: false` starts at its first attach.
 - The attach bridge of the daemon writes to the WebSocket with no time
   limit: a slow client slows the guest stream down (flow control), and the
