@@ -416,9 +416,7 @@ func TestCpOutOneTopEntry(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(home, ".ssh", "authorized_keys")); err == nil {
 			t.Fatalf("cp box:/evil %s wrote .ssh/authorized_keys", dst)
 		}
-		if fi, err := os.Stat(filepath.Join(home, ".ssh")); err != nil || fi.Mode().Perm() != 0o700 {
-			t.Fatalf("cp box:/evil %s changed .ssh: %v %v", dst, fi, err)
-		}
+		hosttest.CheckMode(t, filepath.Join(home, ".ssh"), 0o700)
 		h.wd = filepath.Dir(home)
 		h.env["HOME"] = home
 	}
@@ -488,14 +486,14 @@ func TestCpOutDestinationLinks(t *testing.T) {
 		args       []string
 		want, hint string
 	}{
-		{[]string{"cp", "box:/tmp/out", "./out"}, "out is a symbolic link (to ../../.bashrc) in a folder that a sandbox can write", ""},
+		{[]string{"cp", "box:/tmp/out", "./out"}, "out is a symbolic link (to " + filepath.FromSlash("../../.bashrc") + ") in a folder that a sandbox can write", ""},
 		{[]string{"cp", "box:/tmp/out", ws + "/out"}, "is a symbolic link", ""},
 		{[]string{"cp", "box:/tmp/out", "~/app/out"}, "is a symbolic link", ""},
 		{[]string{"cp", "box:/tmp/keys/.", "./dist"}, "is a symbolic link", ""},
 		{[]string{"cp", "box:/tmp/keys", "dist/"}, "is a symbolic link", ""},
 		{[]string{"cp", "box:/tmp/keys/.", "./dist/x/.."}, "is a symbolic link", ""},
-		{[]string{"cp", "box:/tmp/out", "./dist/authorized_keys"}, "cannot open " + ws + "/dist", "Hint: A sandbox can write " + ws},
-		{[]string{"cp", "box:/tmp/keys", "./dist/a/b/"}, "cannot open " + ws + "/dist", "Hint: A sandbox can write " + ws},
+		{[]string{"cp", "box:/tmp/out", "./dist/authorized_keys"}, "cannot open " + filepath.Join(ws, "dist"), "Hint: A sandbox can write " + ws},
+		{[]string{"cp", "box:/tmp/keys", "./dist/a/b/"}, "cannot open " + filepath.Join(ws, "dist"), "Hint: A sandbox can write " + ws},
 	} {
 		if code := h.run(tc.args...); code != 125 || !strings.Contains(h.errs(), tc.want) || !strings.Contains(h.errs(), tc.hint) {
 			t.Errorf("sandpit %s: exit %d, stderr %q, want %q", strings.Join(tc.args, " "), code, h.errs(), tc.want)

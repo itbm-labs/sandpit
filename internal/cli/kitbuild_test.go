@@ -20,6 +20,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/random"
 
 	"github.com/itbm-labs/sandpit/internal/gitsource"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -182,9 +183,7 @@ func TestKitBuild(t *testing.T) {
 	if strings.Contains(string(data), "there") {
 		t.Errorf("kit-builds.json has an argument value: %s", data)
 	}
-	if fi, err := os.Stat(h.paths.KitBuildsFile()); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("kit-builds.json mode: %v, %v", fi, err)
-	}
+	hosttest.CheckMode(t, h.paths.KitBuildsFile(), 0o600)
 
 	// The same build again uses the kit of the store.
 	creates := builderSandboxes(h)
@@ -471,7 +470,7 @@ func TestKitBuildErrors(t *testing.T) {
 		{"no descriptor", []string{"./empty"}, "no kit descriptor"},
 		{"missing folder", []string{"./none"}, "cannot read the kit folder"},
 		{"digest tag", []string{"-t", "my-kit@sha256:" + strings.Repeat("a", 64), "./hello"}, "must not have a digest"},
-		{"layout tag", []string{"-t", "oci-layout:/x", "./hello"}, "registry reference"},
+		{"layout tag", []string{"-t", "oci-layout:" + hosttest.Path("/x"), "./hello"}, "registry reference"},
 		{"layout is a file", []string{"--layout", "hello/payload.txt", "./hello"}, "is not a folder"},
 		{"no folder", nil, "one kit folder DIR"},
 		{"required secret", []string{"./secret"}, "needs the build secret token"},

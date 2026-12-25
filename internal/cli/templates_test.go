@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
@@ -773,19 +775,24 @@ func TestSelectLayoutImage(t *testing.T) {
 }
 
 func TestSplitLayoutSpec(t *testing.T) {
-	dir := t.TempDir()
-	colon := filepath.Join(dir, "a:b")
-	if err := os.Mkdir(colon, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	abs := func(p string) (string, error) { return p, nil }
-	for _, tc := range []struct{ in, path, tag string }{
-		{"/x/layout", "/x/layout", ""},
-		{"/x/layout:1", "/x/layout", "1"},
+	layout := hosttest.Path("/x/layout")
+	tests := []struct{ in, path, tag string }{
+		{layout, layout, ""},
+		{layout + ":1", layout, "1"},
 		{"/x:y/layout", "/x:y/layout", ""},
-		{colon, colon, ""},
-		{colon + ":2", colon, "2"},
-	} {
+	}
+	if runtime.GOOS != "windows" { // A name on Windows has no colon.
+		colon := filepath.Join(t.TempDir(), "a:b")
+		if err := os.Mkdir(colon, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tests = append(tests, []struct{ in, path, tag string }{
+			{colon, colon, ""},
+			{colon + ":2", colon, "2"},
+		}...)
+	}
+	for _, tc := range tests {
 		if p, tag := splitLayoutSpec(tc.in, abs); p != tc.path || tag != tc.tag {
 			t.Errorf("%q: %q %q, want %q %q", tc.in, p, tag, tc.path, tc.tag)
 		}
