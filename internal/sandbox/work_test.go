@@ -216,6 +216,100 @@ func TestBranchCommitted(t *testing.T) {
 	}
 }
 
+// subjects returns the subjects of the commits, the newest one first.
+func subjects(res *BranchResult) string {
+	var s []string
+	for _, c := range res.Commits {
+		s = append(s, c.Subject)
+	}
+	return strings.Join(s, ", ")
+}
+
+// A branch of the user that has the work, or a part of it, does not change
+// where the work starts.
+func TestBranchBaseOfClone(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	// The local main branch has a commit that the remote does not have.
+	runGitT(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+	start := agentCommit(t, repo, "mine.txt", "m\n", "a commit of the user")
+	workBox(te, d, repo)
+	if got := te.get("cl").Clone.Start; got != start {
+		t.Fatalf("the clone starts from %q, want %s", got, start)
+	}
+	one := agentCommit(t, d.dir, "b.txt", "b\n", "one")
+	two := agentCommit(t, d.dir, "c.txt", "c\n", "two")
+	runGitT(t, repo, "fetch", "-q", d.dir, "main:refs/remotes/sandpit-cl/main")
+
+	for _, at := range []string{two, one} {
+		runGitT(t, repo, "branch", "-f", "mine", at)
+		runGitT(t, repo, "update-ref", "refs/remotes/origin/mine", at)
+		res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+		if res.Branch == "" || res.Base != start || res.CommitCount != 2 || subjects(res) != "two, one" {
+			t.Errorf("branch of the user at %s: %+v", at, res)
+		}
+	}
+	// The remote has the work now.
+	runGitT(t, repo, "update-ref", "refs/remotes/origin/main", two)
+	if res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch; !res.Empty() {
+		t.Errorf("merged work: %+v", res)
+	}
+}
+
+// The clone of an older daemon has no start commit.
+func TestBranchBaseOfOldClone(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	base := rev(t, repo, "HEAD")
+	runGitT(t, repo, "branch", "-m", "trunk")
+	sb := workBox(te, d, repo)
+	te.mi.mu.Lock()
+	te.mi.byID[sb.ID].sb.Clone.Start = ""
+	te.mi.mu.Unlock()
+	agentCommit(t, d.dir, "b.txt", "b\n", "one")
+	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl"})).Branch
+	if res.Base != base || subjects(res) != "one" {
+		t.Errorf("result %+v", res)
+	}
+}
+
+func TestBranchBaseOfDirect(t *testing.T) {
+	te := newTestEnv(t)
+	repo := gitRepo(t, "proj")
+	base := rev(t, repo, "HEAD")
+	runGitT(t, repo, "checkout", "-q", "-b", "fix")
+	te.create(CreateRequest{Agent: "claude", Workspace: repo, Name: "dir"})
+	agentCommit(t, repo, "b.txt", "b\n", "one")
+	runGitT(t, repo, "branch", "mine")
+	agentCommit(t, repo, "c.txt", "c\n", "two")
+	res := te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "dir"})).Branch
+	if res.Base != base || subjects(res) != "two, one" {
+		t.Errorf("result %+v", res)
+	}
+}
+
+// A branch that cannot move to the work gets one more commit. The result has
+// the commits of the branch, not the ones of the sandbox.
+func TestBranchListsJoinedCommits(t *testing.T) {
+	te, d := newWorkEnv(t)
+	repo := gitRepo(t, "repo")
+	workBox(te, d, repo)
+	writeText(t, filepath.Join(d.dir, "b.txt"), "b\n")
+	make := func(message string) *BranchResult {
+		return te.mustOp(te.m.MakeBranch(bg, BranchRequest{Sandbox: "cl", WorkRequest: WorkRequest{Message: message}})).Branch
+	}
+	first := make("first")
+	writeText(t, filepath.Join(d.dir, "b.txt"), "bb\n")
+	res := make("second")
+	if !res.Moved || res.CommitCount != 2 || subjects(res) != "second, first" || res.Commits[0].ID != res.Commit || res.Commits[1].ID != first.Commit {
+		t.Errorf("moved branch %+v", res)
+	}
+	// The same files with another message: the branch stays.
+	if again := make("third"); again.Moved || again.Commit != res.Commit || subjects(again) != "second, first" {
+		t.Errorf("same files %+v", again)
+	}
+}
+
 func TestBranchConflicts(t *testing.T) {
 	te, d := newWorkEnv(t)
 	repo := gitRepo(t, "repo")

@@ -677,6 +677,9 @@ func (r *forkRun) create(ctx, opctx context.Context) (*moveCreate, error) {
 	e.sb.ForkedFrom = &ForkSource{ID: sb.ID, Name: sb.Name, Checkpoint: r.checkpoint()}
 	if e.sb.Clone != nil {
 		e.sb.Clone.Ready = r.cloneReady
+		if sb.Clone != nil && r.cloneReady {
+			e.sb.Clone.Start = sb.Clone.Start
+		}
 	}
 	if r.review != nil {
 		e.review = r.review

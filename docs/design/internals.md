@@ -1574,11 +1574,24 @@ new objects, which reads the objects of the host repository as alternates.
 - Direct mode: the host makes one commit from the files that are not in a
   commit.
 
+`workBase` finds the commit that the work starts from. The user can make a
+branch with the work in it, so the local branches cannot tell the base. The
+base is the newest commit that the work has in common with these commits: the
+commit that the clone started from (`CloneState.Start`), and the default
+branches of the remotes.
+
+A commit does not have the files of a submodule or of another repository, and
+it has only a pointer to the content of a Git LFS file. `ObjectStore.Outside`
+finds these paths in the new commits, and `Tree.ChangedRepos` finds the changed
+submodules of a host workspace. In clone mode, the script in the guest names
+the changed submodules. `Work.Warnings` has the messages for the user, also
+when there is no other work.
+
 `Manager.MakeBranch` then checks that no object is missing
 (`CheckConnected`), adds the pack to the repository, and changes one ref with
 `git update-ref` and the old value. It refuses a branch that a work tree uses,
 and a branch that does not go forward. `branches.json` has the branches of a
-sandbox, so that the next call finds the same base.
+sandbox, so that the next call can add a commit to them.
 
 ### The task service
 

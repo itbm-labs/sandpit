@@ -549,6 +549,10 @@ type CloneState struct {
 	Path string `json:"path"`
 	// Ready tells that the clone is complete. The first start makes it.
 	Ready bool `json:"ready"`
+	// Start is the commit of HEAD of the source when the clone was complete.
+	// The work of the sandbox comes after it. It is empty for a clone of an
+	// older daemon.
+	Start string `json:"start,omitempty"`
 }
 
 // CreateRequest is the input of Create.

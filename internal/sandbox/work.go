@@ -461,11 +461,8 @@ func (r *workRun) describe(ctx context.Context) error {
 	if w.Empty() {
 		return nil
 	}
-	var err error
-	if w.CommitCount, err = r.store.CountCommits(ctx, []string{w.Commit}, []string{w.Base}); err != nil {
-		return err
-	}
-	if w.Commits, err = r.store.Log(ctx, w.Commit, []string{w.Base}, maxWorkCommits); err != nil {
+	err := w.list(ctx, r.store)
+	if err != nil {
 		return err
 	}
 	pr, pw := io.Pipe()
@@ -504,6 +501,15 @@ func (r *workRun) describe(ctx context.Context) error {
 		w.Warnings = append(w.Warnings, "A CI service can run "+namePaths(ci)+" after a push. Read the changes of these files first.")
 	}
 	return nil
+}
+
+// list fills the list of the commits.
+func (w *Work) list(ctx context.Context, store *workspace.ObjectStore) (err error) {
+	if w.CommitCount, err = store.CountCommits(ctx, []string{w.Commit}, []string{w.Base}); err != nil {
+		return err
+	}
+	w.Commits, err = store.Log(ctx, w.Commit, []string{w.Base}, maxWorkCommits)
+	return err
 }
 
 // namePaths names the first paths of a list for a message.
@@ -841,12 +847,58 @@ func (m *manager) fileWork(ctx context.Context, e *entry, sb *Sandbox, r *workRu
 	return nil
 }
 
-// workBase returns the newest commit of the work commit that the host
-// repository has without the sandbox. own is the branch of the work, or "".
-// It leaves out the branches that have the work itself: own, the branches
-// that MakeBranch made, and the remote of the clone. So a second MakeBranch
-// gives the same commits. It returns "" when there is no common commit.
+// workBase returns the commit that the work with the newest commit commit
+// starts from. own is the branch of the work, or "". It returns "" when there
+// is no common commit.
+//
+// The user can make a branch with a part of the work or with all of it, for
+// example with git fetch and git branch. So the base comes from commits that
+// this cannot change: the commit that the clone started from, and the default
+// branches of the remotes. A second MakeBranch then gives the same commits.
 func (m *manager) workBase(ctx context.Context, sb *Sandbox, r *workRun, commit, own string) (string, error) {
+	fixed := defaultBranches(r.refs, own)
+	if sb.Clone != nil && sb.Clone.Start != "" {
+		fixed = append(fixed, sb.Clone.Start)
+	}
+	// The repository can lose a commit, for example after a rebase.
+	have, err := r.store.HasCommits(ctx, fixed)
+	if err != nil {
+		return "", err
+	}
+	base, err := r.store.MergeBase(ctx, commit, slices.Sorted(maps.Keys(have)))
+	if err != nil || base != "" {
+		return base, err
+	}
+	return m.otherBase(ctx, sb, r, commit, own)
+}
+
+// defaultBranches returns the commits of the default branches: the ones of the
+// remotes, or else the local one when it is not own.
+func defaultBranches(refs []workspace.Ref, own string) []string {
+	var remote, local []string
+	for _, ref := range refs {
+		if b, ok := strings.CutPrefix(ref.Name, "refs/heads/"); ok && (b == "main" || b == "master") && b != own {
+			local = append(local, ref.Object)
+		}
+		p, ok := strings.CutPrefix(ref.Name, "refs/remotes/")
+		if !ok || strings.HasPrefix(p, cloneRemotePrefix) {
+			continue
+		}
+		if _, b, _ := strings.Cut(p, "/"); b == "main" || b == "master" || b == "HEAD" && ref.Symbolic {
+			remote = append(remote, ref.Object)
+		}
+	}
+	if len(remote) > 0 {
+		return remote
+	}
+	return local
+}
+
+// otherBase is workBase for a repository with no default branch: the newest
+// commit that another branch has. It leaves out the branches that have the
+// work itself: own, the branches that MakeBranch made, and the remote of the
+// clone.
+func (m *manager) otherBase(ctx context.Context, sb *Sandbox, r *workRun, commit, own string) (string, error) {
 	made := m.workBranches(sb.ID)
 	// The main branch of a remote is never the work.
 	main := own == "main" || own == "master"
@@ -1158,6 +1210,9 @@ func (m *manager) placeWork(ctx context.Context, sandboxID string, w Work, branc
 				return nil, errWork(ctx, "make a commit", repo, err)
 			}
 			res.Commit = next
+			if err := res.list(ctx, store); err != nil {
+				return nil, errWork(ctx, "read the commits", repo, err)
+			}
 		}
 	}
 	if res.Commit == old.Commit {
