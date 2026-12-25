@@ -367,20 +367,35 @@ again. In an agent file, `kits` does not work together with `command`,
 
 ### An agent file from the internet
 
-An agent file cannot run a command on your computer, and it cannot read your
-files. But it gives an agent hosts and credentials. A bad file can thus send
-your code to a server, or use your API key for other work.
+An agent file cannot run a command on your computer. But it gives an agent
+hosts and credentials. A bad file can thus send your code to a server, or use
+your API key for other work.
 
 `sandpit agent add` shows the commands, the credentials and the hosts of the
 file. For a file from an `https://` address or from the standard input, it
-then asks before the daemon keeps the file. Before you answer:
+also shows the content of each file in `files` and in `workspace_trust`, and
+the keys `mcp`, `state` and `model`. It then asks before the daemon keeps the
+file. Before you answer:
 
 - Check each host in `Hosts`. The agent can send data to these hosts.
 - Check that the agent needs each credential.
 - Check the install lines. They run in a sandbox, but the program that they
   install gets your code.
+- Check the content of the files. A settings file can have a command that the
+  agent runs at each start, for example a hook.
 
-`--yes` accepts the file with no question.
+`--yes` accepts the file with no question. In a script, also give the digest
+that the command showed when you checked the file. Sandpit then refuses a file
+that changed after your check:
+
+```console
+$ sandpit agent add https://example.com/my-agent.yaml --yes --digest sha256:DIGEST
+```
+
+The daemon can read an image from a path of your computer (`oci-layout:` or
+`docker-archive:`). Sandpit refuses such a path in a file from an address or
+from the standard input. If you trust the file, save it, and then add it from
+your computer.
 
 ### Where Sandpit keeps the files
 

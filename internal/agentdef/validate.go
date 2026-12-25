@@ -163,13 +163,32 @@ func (d *decoder) has(field string) bool {
 	return ok
 }
 
+// hostRefPrefixes start the template references that are a path of the host
+// of the daemon.
+var hostRefPrefixes = []string{"oci-layout:", "docker-archive:"}
+
+// HostRefs returns the references of the images and the kits of d that the
+// daemon reads from a path of its host, and not from a registry.
+func (d *Definition) HostRefs() []string {
+	refs := []string{d.Image}
+	if d.Build != nil {
+		refs = append(refs, d.Build.Base)
+	}
+	for _, k := range d.Kits {
+		refs = append(refs, k.Ref)
+	}
+	return slices.DeleteFunc(refs, func(ref string) bool {
+		return !slices.ContainsFunc(hostRefPrefixes, func(p string) bool { return strings.HasPrefix(ref, p) })
+	})
+}
+
 // ref checks a template reference. The daemon reads an OCI layout and a
 // Docker archive on its host, so their paths must be absolute.
 func (d *decoder) ref(field, s string) {
 	if !d.line(field, s, maxRef) {
 		return
 	}
-	for _, p := range []string{"oci-layout:", "docker-archive:"} {
+	for _, p := range hostRefPrefixes {
 		if rest, ok := strings.CutPrefix(s, p); ok {
 			if !path.IsAbs(rest) && !windowsPath.MatchString(rest) {
 				d.add(field, "%s needs an absolute path", p)

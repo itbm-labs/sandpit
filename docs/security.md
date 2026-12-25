@@ -630,14 +630,21 @@ Risks that stay:
 An [agent file](agents.md#your-own-agents) adds an agent of the user, or
 changes a built-in agent. It can come from the internet.
 
-- The file cannot run a command on the host, and it cannot read a file of
-  the host. Its install lines, its commands and its files work only in a
-  sandbox.
+- The file cannot run a command on the host. Its install lines, its commands
+  and its files work only in a sandbox.
+- A file can name an image or a kit in a path of the host (`oci-layout:`,
+  `docker-archive:`), and the daemon then reads this path. So
+  `sandpit agent add` refuses such a path in a file from a URL or from the
+  standard input.
 - The file gives the agent hosts and credential services. A bad file can
   thus send the workspace to its own host. `sandpit agent add` shows the
   commands, the install lines, the credentials and the hosts as escaped
-  text. It asks before the daemon keeps a file from a URL or from the
-  standard input.
+  text. For a file from a URL or from the standard input, it also shows the
+  content of the files and all other values, and it asks before the daemon
+  keeps the file.
+- With no terminal, `sandpit agent add` shows the SHA-256 of the file and
+  stops. `--yes --digest DIGEST` accepts only the file with this digest, so a
+  server cannot give another file to the second download.
 - The labels of an image in the file do not change the agent. A new image
   with the same tag thus gives the agent no more hosts or credentials.
 - The CLI downloads a file only from an `https` address, and it follows

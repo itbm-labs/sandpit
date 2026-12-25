@@ -281,7 +281,8 @@ func (a *app) agentWords(cmd *cobra.Command, want func(api.AgentInfo) bool) []st
 
 // printAgent writes the values of an agent. The text of an agent file can
 // come from the internet, so each value is on its own line and escaped. No
-// value is cut, because the user decides with this text.
+// value is cut, because the user decides with this text. The values that ag
+// does not have, such as the content of a file, are in printAgentDetails.
 func printAgent(w io.Writer, ag api.AgentInfo) error {
 	t := tabwriter.NewWriter(w, 0, 8, 2, ' ', 0)
 	row := func(key string, values ...string) {

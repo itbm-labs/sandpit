@@ -1693,7 +1693,7 @@ sandbox keeps the values that it was made with.
 Add an agent of your own.
 
 ```text
-sandpit agent add FILE|URL|KIT... [--replace] [--yes] [flags]
+sandpit agent add FILE|URL|KIT... [--replace] [--yes [--digest DIGEST]] [flags]
 ```
 
 Add gives the daemon an agent file, so that sandpit run NAME starts the
@@ -1711,6 +1711,10 @@ it keeps a file from the internet, from the standard input, or from kits.
 For kits, add also stores a grant for their permissions, so that a new
 sandbox needs no kit approval.
 
+With no terminal, add cannot ask. It shows a file from the internet with its
+digest, and stops. When the values are correct, run the command again with
+--yes and --digest. Add then refuses a file that changed after the check.
+
 The keys of an agent file are in docs/agents.md, in the section "Your own agents".
 Do not write a password or an API key in the file. Set a key with
 sandpit secret set.
@@ -1719,6 +1723,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--digest STRING` | Accept only a file with this digest, for example sha256:0123..., as add shows it. |
 | `--name STRING` | Name of the agent, for a kit (default: from the reference of the first kit). |
 | `--replace` | Replace the agent file with the same name. |
 | `-y, --yes` | Do not ask for a confirmation. |

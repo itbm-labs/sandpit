@@ -54,11 +54,13 @@
 //
 // # Trust
 //
-// A file can come from the internet. It cannot run a command on the host and
-// cannot read a file of the host. But it gives an agent hosts and credential
-// services, so a client must show them and ask the user before it sends such
-// a file to the daemon. A file must not hold a secret: Parse refuses a value
-// of a credential variable that looks like a real key.
+// A file can come from the internet. It cannot run a command on the host. But
+// it gives an agent hosts and credential services, so a client must show them
+// and ask the user before it sends such a file to the daemon. It can also name
+// an image in a path of the host, which the daemon reads: a client must refuse
+// such a reference (Definition.HostRefs) in a file that is not from the user.
+// A file must not hold a secret: Parse refuses a value of a credential
+// variable that looks like a real key.
 package agentdef
 
 import (

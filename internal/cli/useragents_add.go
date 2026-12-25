@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -46,16 +48,18 @@ type agentSourceFile struct {
 	origin string
 	// foreign tells that the user must confirm the values of the file.
 	foreign bool
-	def     *agentdef.Definition
+	// digest is "sha256:" and the SHA-256 of the file.
+	digest string
+	def    *agentdef.Definition
 }
 
 func (a *app) userAgentAddCmd() *cobra.Command {
 	var (
-		name         string
+		name, digest string
 		replace, yes bool
 	)
 	cmd := &cobra.Command{
-		Use:   "add FILE|URL|KIT... [--replace] [--yes]",
+		Use:   "add FILE|URL|KIT... [--replace] [--yes [--digest DIGEST]]",
 		Short: "Add an agent of your own",
 		Long: `Add gives the daemon an agent file, so that sandpit run NAME starts the
 agent. Give one of these sources:
@@ -72,6 +76,10 @@ it keeps a file from the internet, from the standard input, or from kits.
 For kits, add also stores a grant for their permissions, so that a new
 sandbox needs no kit approval.
 
+With no terminal, add cannot ask. It shows a file from the internet with its
+digest, and stops. When the values are correct, run the command again with
+--yes and --digest. Add then refuses a file that changed after the check.
+
 ` + agentFileDocs + `
 Do not write a password or an API key in the file. Set a key with
 sandpit secret set.`,
@@ -86,6 +94,10 @@ sandpit secret set.`,
 				return usagef(cmd, "give one FILE or URL, or only kits")
 			case !kits && name != "":
 				return usagef(cmd, "--name works only with a kit. For a file, change the key name in the file")
+			case kits && digest != "":
+				return usagef(cmd, "--digest works only with a FILE or a URL. For a kit, give the digest in the reference: NAME@sha256:...")
+			case digest != "" && !fileDigest.MatchString(digest):
+				return usagef(cmd, "bad --digest: give sha256: and 64 lower-case hexadecimal digits")
 			}
 			c, err := a.client()
 			if err != nil {
@@ -106,6 +118,10 @@ sandpit secret set.`,
 			if err != nil {
 				return err
 			}
+			if digest != "" && digest != src.digest {
+				return &cmdError{msg: "the agent file is not the file that you checked: its digest is " + src.digest,
+					hint: "Run the command again without --yes and --digest, and check the values."}
+			}
 			if err := checkReplace(have, src.def.Name, replace); err != nil {
 				return err
 			}
@@ -119,8 +135,12 @@ sandpit secret set.`,
 	fs.StringVar(&name, "name", "", "name of the agent, for a kit (default: from the reference of the first kit)")
 	fs.BoolVar(&replace, "replace", false, "replace the agent file with the same name")
 	fs.BoolVarP(&yes, "yes", "y", false, "do not ask for a confirmation")
+	fs.StringVar(&digest, "digest", "", "accept only a file with this digest, for example sha256:0123..., as add shows it")
 	return cmd
 }
+
+// fileDigest matches the digest of an agent file.
+var fileDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // isKitSource tells if the first source of agent add is a kit: an OCI layout,
 // a folder, or a registry reference. A name of a file wins over a reference.
@@ -189,8 +209,15 @@ func (a *app) readAgentSource(cmd *cobra.Command, ctx context.Context, source st
 		}
 	}
 	src.text = string(data)
+	src.digest = fmt.Sprintf("sha256:%x", sha256.Sum256(data))
 	if src.def, err = agentdef.Parse(src.name, data); err != nil {
 		return nil, agentFileErr(src.name, err)
+	}
+	if refs := src.def.HostRefs(); src.foreign && len(refs) > 0 {
+		// The daemon reads these paths, and gives the content to the
+		// sandbox of the agent.
+		return nil, &cmdError{msg: "the agent file uses an image from a path of this computer, and the file is not from this computer: " + oneLine(strings.Join(refs, ", ")),
+			hint: "If you trust the file, save it on this computer, and run: sandpit agent add FILE"}
 	}
 	return src, nil
 }
@@ -321,14 +348,15 @@ func (a *app) confirmAgent(src *agentSourceFile, have []api.AgentInfo, yes bool)
 	if !src.foreign || yes {
 		return nil
 	}
-	return a.askAgent("the agent file is not from this computer, and it needs a confirmation", "Add this agent?", src.name == "stdin")
+	return a.askAgent("the agent file is not from this computer, and it needs a confirmation", "Add this agent?", " --digest "+src.digest, src.name == "stdin")
 }
 
 // askAgent asks the user to accept what the command showed. The standard
-// input gives no answer when it is the agent file.
-func (a *app) askAgent(why, question string, stdinUsed bool) error {
+// input gives no answer when it is the agent file. options are the options
+// after --yes that accept the same values in another run.
+func (a *app) askAgent(why, question, options string, stdinUsed bool) error {
 	if stdinUsed || !a.canAsk() {
-		return &cmdError{msg: why, hint: "Check the values above, then run the command again with --yes."}
+		return &cmdError{msg: why, hint: "Check the values above, then run the command again with --yes" + options + "."}
 	}
 	return a.confirm(question, "")
 }
@@ -343,10 +371,63 @@ func printAgentFile(w io.Writer, src *agentSourceFile, info api.AgentInfo) error
 	if err := printAgent(w, info); err != nil {
 		return err
 	}
+	if src.foreign {
+		printAgentDetails(w, src.def)
+		fmt.Fprintf(w, "Digest of the file: %s\n", src.digest)
+	}
 	if len(strs(info.Services)) > 0 {
 		fmt.Fprintln(w, "A sandbox of the agent can use these credentials at the hosts of each service. The keys stay on the host.")
 	}
 	return nil
+}
+
+// printAgentDetails shows the values of an agent file that printAgent does
+// not have, for a file that the user did not write. The content of a file in
+// the home folder can hold a command, for example a hook of the agent, and a
+// variable can load a library. As in printAgent, no value is cut.
+func printAgentDetails(w io.Writer, def *agentdef.Definition) {
+	table := func(m map[string]string) {
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			fmt.Fprintf(w, "  %s=%s\n", oneLine(k), oneLine(m[k]))
+		}
+	}
+	for _, k := range def.Kits {
+		if len(k.Args) > 0 {
+			fmt.Fprintf(w, "Arguments of the kit %s:\n", oneLine(k.Ref))
+			table(k.Args)
+		}
+	}
+	if m := def.Model; m != nil {
+		fmt.Fprintf(w, "Environment with a model server (%s):\n", oneLine(m.API))
+		table(m.Env)
+	}
+	if m := def.MCP; m != nil {
+		fmt.Fprintf(w, "MCP servers: in %s, key %s, URL key %s", oneLine(m.Path), oneLine(m.Key), oneLine(m.URLKey))
+		if m.Type != "" {
+			fmt.Fprintf(w, ", type %s", oneLine(m.Type))
+		}
+		fmt.Fprintln(w)
+	}
+	if len(def.State) > 0 {
+		fmt.Fprintf(w, "Not in a saved template: %s\n", oneLine(strings.Join(def.State, ", ")))
+	}
+	files := slices.Clone(def.Files)
+	if def.WorkspaceTrust != nil {
+		files = append(files, *def.WorkspaceTrust)
+	}
+	for _, f := range files {
+		when := "written when it does not exist"
+		if f.Overwrite {
+			when = "written at each start"
+		}
+		if f.Mode != 0 {
+			when += fmt.Sprintf(", mode %04o", f.Mode)
+		}
+		fmt.Fprintf(w, "Content of %s (%s):\n", oneLine(f.Path), when)
+		for _, l := range strings.Split(strings.TrimSuffix(f.Text, "\n"), "\n") {
+			fmt.Fprintf(w, "  %s\n", oneLine(l))
+		}
+	}
 }
 
 // sendAgent sends an agent file to the daemon and tells what to do next.
@@ -446,7 +527,7 @@ func (a *app) addKitAgent(cmd *cobra.Command, ctx context.Context, c *client.Cli
 			hint: "A create with these kits fails. Use other kits."}
 	}
 	if !yes {
-		if err := a.askAgent("the kits need a confirmation", "Add this agent, and store a grant for these permissions?", false); err != nil {
+		if err := a.askAgent("the kits need a confirmation", "Add this agent, and store a grant for these permissions?", "", false); err != nil {
 			return err
 		}
 	}
