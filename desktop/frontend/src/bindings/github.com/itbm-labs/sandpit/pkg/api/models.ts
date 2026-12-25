@@ -186,6 +186,292 @@ export interface BrowserApproval {
 }
 
 /**
+ * Checkpoint A copy of the state of a sandbox. A part that the checkpoint does not have is not set.
+ */
+export interface Checkpoint {
+    "created_at": string;
+
+    /**
+     * Disk The copy of the disk of the sandbox.
+     */
+    "disk"?: CheckpointDisk | null;
+
+    /**
+     * Id The ID, for example `cp-1a2b3c4d`.
+     */
+    "id": string;
+
+    /**
+     * Name The name that the client gave. It is unique in the sandbox.
+     */
+    "name"?: string | null;
+
+    /**
+     * Reason `manual`: a client asked for the checkpoint. The daemon made the
+     * others itself: `run` before a run of the agent, `apply` before an
+     * apply in review mode, and `restore` before a restore. The daemon
+     * keeps only the newest ones of them (setting `checkpoints.keep`).
+     */
+    "reason": CheckpointReason;
+
+    /**
+     * Sandbox The name of the sandbox.
+     */
+    "sandbox": string;
+    "sandbox_id": string;
+
+    /**
+     * Warnings What the checkpoint does not have.
+     */
+    "warnings"?: string[] | null;
+
+    /**
+     * Workspace The copy of the host workspace.
+     */
+    "workspace"?: CheckpointWorkspace | null;
+}
+
+/**
+ * CheckpointChange One changed path. The path can come from the sandbox, so it is untrusted.
+ */
+export interface CheckpointChange {
+    /**
+     * Binary True for a file of the workspace that is not text.
+     */
+    "binary"?: boolean | null;
+
+    /**
+     * Dir True for a folder.
+     */
+    "dir"?: boolean | null;
+    "kind": CheckpointChangeKind;
+
+    /**
+     * LinesAdded The number of added lines of a text file of the workspace.
+     */
+    "lines_added"?: number | null;
+
+    /**
+     * LinesDeleted The number of deleted lines of a text file of the workspace.
+     */
+    "lines_deleted"?: number | null;
+
+    /**
+     * NewSize The size of the file in the second state in bytes.
+     */
+    "new_size"?: number | null;
+
+    /**
+     * OldSize The size of the file in the first state in bytes.
+     */
+    "old_size"?: number | null;
+
+    /**
+     * Path A guest path for the disk, and a path relative to the workspace for the other parts.
+     */
+    "path": string;
+}
+
+/**
+ * CheckpointChangeKind defines model for CheckpointChangeKind.
+ */
+export enum CheckpointChangeKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for CheckpointChangeKind.
+     */
+    CheckpointChangeKindAdded = "added",
+    CheckpointChangeKindDeleted = "deleted",
+    CheckpointChangeKindModified = "modified",
+};
+
+/**
+ * CheckpointChanges defines model for CheckpointChanges.
+ */
+export interface CheckpointChanges {
+    "changes": CheckpointChange[] | null;
+
+    /**
+     * Truncated True when the part has more changes than the daemon can list.
+     */
+    "truncated"?: boolean | null;
+}
+
+/**
+ * CheckpointCreate defines model for CheckpointCreate.
+ */
+export interface CheckpointCreate {
+    /**
+     * Name A name for the checkpoint: 2 to 63 letters, digits, hyphens and
+     * periods.
+     */
+    "name"?: string | null;
+
+    /**
+     * Parts The parts to copy. The default is each part that the sandbox has.
+     */
+    "parts"?: CheckpointPart[] | null;
+}
+
+/**
+ * CheckpointDiff The changes from one state of a sandbox to another one. A part that the daemon did not compare is not set.
+ */
+export interface CheckpointDiff {
+    /**
+     * Disk The changes of the file system of the sandbox.
+     */
+    "disk"?: CheckpointChanges | null;
+
+    /**
+     * From The ID of the first checkpoint.
+     */
+    "from": string;
+
+    /**
+     * Notes What the daemon did not compare.
+     */
+    "notes"?: string[] | null;
+
+    /**
+     * Patch The changes of the workspace as a patch in the format of `git diff`. Set only with `patch`.
+     */
+    "patch"?: string | null;
+
+    /**
+     * PatchTruncated True when the patch is not complete.
+     */
+    "patch_truncated"?: boolean | null;
+
+    /**
+     * Review The changes of the files that wait for a review. Set only in `review` mode.
+     */
+    "review"?: CheckpointChanges | null;
+
+    /**
+     * To The ID of the second checkpoint, or `current` for the state of now.
+     */
+    "to": string;
+
+    /**
+     * Workspace The changes of the host workspace.
+     */
+    "workspace"?: CheckpointChanges | null;
+}
+
+/**
+ * CheckpointDisk The copy of the disk of the sandbox.
+ */
+export interface CheckpointDisk {
+    /**
+     * Bytes The size of the copy on the host disk.
+     */
+    "bytes": number;
+
+    /**
+     * PausedMs The time in milliseconds for which the running sandbox could not write to its disk.
+     */
+    "paused_ms"?: number | null;
+
+    /**
+     * Shared True when the file system of the host shares the blocks of the
+     * copy with the sandbox. Such a copy uses new disk space only for
+     * what changes later.
+     */
+    "shared"?: boolean | null;
+}
+
+/**
+ * CheckpointPart `disk`: what the sandbox wrote to its own disk, for example packages,
+ * the home folder, the changes of review mode, the clone of clone mode
+ * and the Docker data. `workspace`: the files of the host workspace of
+ * a sandbox in `direct` or `review` mode.
+ */
+export enum CheckpointPart {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for CheckpointPart.
+     */
+    CheckpointPartDisk = "disk",
+    CheckpointPartWorkspace = "workspace",
+};
+
+/**
+ * CheckpointReason `manual`: a client asked for the checkpoint. The daemon made the
+ * others itself: `run` before a run of the agent, `apply` before an
+ * apply in review mode, and `restore` before a restore. The daemon
+ * keeps only the newest ones of them (setting `checkpoints.keep`).
+ */
+export enum CheckpointReason {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for CheckpointReason.
+     */
+    CheckpointReasonApply = "apply",
+    CheckpointReasonManual = "manual",
+    CheckpointReasonRestore = "restore",
+    CheckpointReasonRun = "run",
+};
+
+/**
+ * CheckpointRestore defines model for CheckpointRestore.
+ */
+export interface CheckpointRestore {
+    /**
+     * Parts The parts to restore. The default is each part of the checkpoint.
+     * In `review` mode, the default is only the disk, when the
+     * checkpoint has one: the workspace then has the files of the user.
+     */
+    "parts"?: CheckpointPart[] | null;
+}
+
+/**
+ * CheckpointWorkspace The copy of the host workspace.
+ */
+export interface CheckpointWorkspace {
+    /**
+     * Branch The branch of the user at that time.
+     */
+    "branch"?: string | null;
+
+    /**
+     * Bytes The size of the files.
+     */
+    "bytes": number;
+
+    /**
+     * Files The number of files.
+     */
+    "files": number;
+
+    /**
+     * Head The commit of the user at that time. Not set for a folder that is not in a Git repository.
+     */
+    "head"?: string | null;
+
+    /**
+     * Path The workspace folder on the host.
+     */
+    "path": string;
+
+    /**
+     * Skipped The number of paths that the copy cannot hold. The files that Git ignores do not count.
+     */
+    "skipped"?: number | null;
+}
+
+/**
  * ClientAccess How the client of this request is connected, and its scope.
  */
 export interface ClientAccess {
@@ -548,6 +834,18 @@ export enum EventSinkType {
     EventSinkTypeOtlp = "otlp",
     EventSinkTypeSyslog = "syslog",
 };
+
+/**
+ * ForkSource The sandbox from which a fork comes. It can be gone.
+ */
+export interface ForkSource {
+    /**
+     * Checkpoint The ID of the checkpoint. Not set for the state at the time of the fork.
+     */
+    "checkpoint"?: string | null;
+    "id": string;
+    "name": string;
+}
 
 /**
  * GetPolicyLogParams defines parameters for GetPolicyLog.
@@ -1052,6 +1350,12 @@ export enum NetworkRecordDecision {
  * Operation defines model for Operation.
  */
 export interface Operation {
+    /**
+     * Checkpoint The checkpoint that the operation made: the new checkpoint of a
+     * `checkpoint.create`, and the replaced state of a
+     * `checkpoint.restore`.
+     */
+    "checkpoint"?: Checkpoint | null;
     "created_at": string;
     "error"?: Error | null;
     "finished_at": string | null;
@@ -1069,7 +1373,8 @@ export interface Operation {
     /**
      * Target Sandbox ID, template reference or kit reference. For
      * `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-     * the MCP server as `<scope>/<name>`.
+     * the MCP server as `<scope>/<name>`. For `sandbox.fork`, the name
+     * of the new sandbox.
      */
     "target"?: string | null;
     "template"?: Template | null;
@@ -1087,9 +1392,12 @@ export enum OperationKind {
     /**
      * Defines values for OperationKind.
      */
+    OperationKindCheckpointCreate = "checkpoint.create",
+    OperationKindCheckpointRestore = "checkpoint.restore",
     OperationKindKitPull = "kit.pull",
     OperationKindMcpLogin = "mcp.login",
     OperationKindSandboxCreate = "sandbox.create",
+    OperationKindSandboxFork = "sandbox.fork",
     OperationKindSandboxImport = "sandbox.import",
     OperationKindSandboxRecreate = "sandbox.recreate",
     OperationKindSandboxRemove = "sandbox.remove",
@@ -1787,6 +2095,13 @@ export enum ReviewApplyItemStatus {
  */
 export interface ReviewApplyResult {
     "applied": number;
+
+    /**
+     * Checkpoint The ID of the checkpoint of the workspace that the daemon made
+     * before the apply (setting `checkpoints.before_apply`). A restore
+     * of it undoes the apply.
+     */
+    "checkpoint"?: string | null;
     "conflicts": number;
     "dry_run": boolean;
     "items": ReviewApplyItem[] | null;
@@ -2162,6 +2477,11 @@ export interface Sandbox {
     "backend": string;
 
     /**
+     * Checkpoints The number of checkpoints of the sandbox. Not set for none.
+     */
+    "checkpoints"?: number | null;
+
+    /**
      * Clone The clone of a sandbox in `clone` mode. Set only in `clone` mode.
      */
     "clone"?: CloneInfo | null;
@@ -2179,6 +2499,11 @@ export interface Sandbox {
      */
     "display"?: DisplaySize | null;
     "error"?: string | null;
+
+    /**
+     * ForkedFrom The sandbox from which a fork comes. It can be gone.
+     */
+    "forked_from"?: ForkSource | null;
 
     /**
      * Helper Set only for a helper sandbox that the daemon made to run a local MCP server.
@@ -2488,6 +2813,40 @@ export enum SandboxDisplayState {
 };
 
 /**
+ * SandboxFork defines model for SandboxFork.
+ */
+export interface SandboxFork {
+    /**
+     * Checkpoint The ID or the name of a checkpoint of this sandbox, or `latest`. The default is the state of now.
+     */
+    "checkpoint"?: string | null;
+
+    /**
+     * Name The name of the new sandbox. The default is `<name>-fork`, with a suffix when the name is taken.
+     */
+    "name"?: string | null;
+
+    /**
+     * Start Start the new sandbox.
+     */
+    "start"?: boolean | null;
+
+    /**
+     * Workspace An absolute host path for a new workspace: a folder that does not
+     * exist, or an empty folder. The daemon copies the files of the
+     * workspace to it. Only for a sandbox in `direct` or `review` mode.
+     */
+    "workspace"?: string | null;
+
+    /**
+     * Worktree Make a Git worktree with a new branch of this name on the host,
+     * copy the files of the workspace to it, and use it as the
+     * workspace. Only for a sandbox in `direct` or `review` mode.
+     */
+    "worktree"?: string | null;
+}
+
+/**
  * SandboxHelper Set only for a helper sandbox that the daemon made to run a local MCP server.
  */
 export interface SandboxHelper {
@@ -2559,7 +2918,17 @@ export enum SandboxState {
  * SandboxUsage defines model for SandboxUsage.
  */
 export interface SandboxUsage {
+    /**
+     * Bytes The size of the disk of the sandbox.
+     */
     "bytes": number;
+
+    /**
+     * CheckpointBytes The size of the checkpoints of the sandbox. `bytes` does not
+     * include it, and `total_bytes` does. On a file system that shares
+     * the blocks of copies, the real use of the disk can be smaller.
+     */
+    "checkpoint_bytes"?: number | null;
     "id": string;
     "name": string;
 }
