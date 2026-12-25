@@ -2648,6 +2648,12 @@ components:
         id: {type: string}
         name: {type: string}
         agent: {type: string}
+        agent_changed:
+          type: boolean
+          description: |
+            True when the agent file of the agent changed after this sandbox
+            was made. The sandbox keeps the earlier values. A new sandbox
+            gets the new values. Set only in the answer of `getSandbox`.
         workspace: {type: string, description: Empty for a mountless sandbox.}
         mode: {$ref: "#/components/schemas/WorkspaceMode"}
         backend: {type: string}

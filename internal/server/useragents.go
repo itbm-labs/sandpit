@@ -1,11 +1,11 @@
 package server
 
 import (
-	"maps"
 	"net/http"
 	"strings"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
+	"github.com/itbm-labs/sandpit/internal/agentdef/agentapi"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -128,7 +128,6 @@ func (s *server) RemoveAgent(w http.ResponseWriter, r *http.Request, name string
 func apiAgent(a sandbox.AgentInfo, text bool) api.AgentInfo {
 	out := api.AgentInfo{
 		Name:             a.Name,
-		Description:      a.Agent.Description,
 		Source:           api.AgentSourceBuiltin,
 		Template:         ptrIf(a.Template),
 		CustomTemplate:   a.CustomTemplate,
@@ -139,6 +138,7 @@ func apiAgent(a sandbox.AgentInfo, text bool) api.AgentInfo {
 	if a.Err != nil {
 		out.Error = ptrIf(a.Err.Message)
 	}
+	var def *agentdef.Definition
 	if a.File != nil {
 		out.Source = api.AgentSourceUser
 		out.Overrides = ptrIf(a.Builtin)
@@ -147,53 +147,10 @@ func apiAgent(a sandbox.AgentInfo, text bool) api.AgentInfo {
 			// The text of a file that is not valid can have each byte.
 			out.Definition = ptrIf(strings.ToValidUTF8(a.File.Text, "\uFFFD"))
 		}
-		if a.File.Def == nil {
+		if def = a.File.Def; def == nil {
 			return out
 		}
-		apiDefinition(&out, a.File.Def)
 	}
-	if out.Kits == nil {
-		// The workload kit gives the start command and the image.
-		out.Command = slicePtr(a.Agent.Command)
-		out.Prompt = slicePtr(a.Agent.Prompt)
-		out.PermissionFlags = slicePtr(a.Agent.PermissionFlags)
-	}
-	out.Services = slicePtr(a.Agent.Services)
-	out.Hosts = slicePtr(a.Agent.Rules)
-	if len(a.Agent.Env) > 0 {
-		out.Env = ptr(maps.Clone(a.Agent.Env))
-	}
+	agentapi.Fill(&out, a.Agent, def)
 	return out
-}
-
-// apiDefinition sets the fields of out that only an agent file has.
-func apiDefinition(out *api.AgentInfo, d *agentdef.Definition) {
-	out.Extends = ptrIf(d.Extends)
-	out.Resume = slicePtr(d.Resume)
-	var files []string
-	for _, f := range d.Files {
-		files = append(files, f.Path)
-	}
-	if d.WorkspaceTrust != nil {
-		files = append(files, d.WorkspaceTrust.Path)
-	}
-	out.Files = slicePtr(files)
-	if b := d.Build; b != nil {
-		build := &api.AgentBuild{Base: ptrIf(b.Base), Hosts: slicePtr(b.Hosts), Install: make([]api.AgentInstall, 0, len(b.Install))}
-		for _, in := range b.Install {
-			build.Install = append(build.Install, api.AgentInstall{Run: in.Run, User: api.AgentInstallUser(in.User)})
-		}
-		out.Build = build
-	}
-	if len(d.Kits) > 0 {
-		list := make([]api.KitRefArgs, 0, len(d.Kits))
-		for _, k := range d.Kits {
-			ra := api.KitRefArgs{Ref: k.Ref}
-			if len(k.Args) > 0 {
-				ra.Args = ptr(maps.Clone(k.Args))
-			}
-			list = append(list, ra)
-		}
-		out.Kits = &list
-	}
 }

@@ -2164,6 +2164,12 @@ export interface components {
             id: string;
             name: string;
             agent: string;
+            /**
+             * @description True when the agent file of the agent changed after this sandbox
+             *     was made. The sandbox keeps the earlier values. A new sandbox
+             *     gets the new values. Set only in the answer of `getSandbox`.
+             */
+            agent_changed?: boolean;
             /** @description Empty for a mountless sandbox. */
             workspace?: string;
             mode: components["schemas"]["WorkspaceMode"];

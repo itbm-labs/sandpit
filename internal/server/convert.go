@@ -41,6 +41,8 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Limited:   slicePtr(sb.Limited),
 		Warnings:  slicePtr(sb.Warnings),
 		Services:  slicePtr(sb.Services),
+
+		AgentChanged: ptrIf(sb.AgentChanged),
 	}
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du

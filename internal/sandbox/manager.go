@@ -870,6 +870,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	}
 	sb, ag := m.snapshot(e)
 	sb.DiskUsage = m.usageFor(ctx, e, true)
+	sb.AgentChanged = m.agentChanged(e)
 	if sb.Creds != nil && m.sec != nil {
 		sb.Services = sb.Creds.Services(m.sec)
 	}

@@ -11,6 +11,7 @@ import (
 	"weak"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
+	"github.com/itbm-labs/sandpit/internal/agentdef/agentapi"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -103,7 +104,7 @@ func (s *Server) noAgents(w http.ResponseWriter) bool {
 	if !s.agentFilesOf().none {
 		return false
 	}
-	http.Error(w, "404 page not found", http.StatusNotFound)
+	writeError(w, http.StatusNotFound, "not_found", "this path does not exist", "")
 	return true
 }
 
@@ -116,9 +117,10 @@ func (s *Server) agentInfo(name string) (api.AgentInfo, bool) {
 	ag, builtin := agents.Lookup(name)
 	builtin = builtin && ag.Available()
 	info := api.AgentInfo{Name: name, Source: api.AgentSourceBuiltin, TemplateReady: true, Template: ptr("ghcr.io/itbm-labs/sandpit/" + name + ":1")}
+	var def *agentdef.Definition
 	if f, ok := d.files[name]; ok {
-		def, err := agentdef.Parse(name+agentdef.Extension, []byte(f.Definition))
-		if err != nil {
+		var err error
+		if def, err = agentdef.Parse(name+agentdef.Extension, []byte(f.Definition)); err != nil {
 			return info, false
 		}
 		ag = def.Adapter(nil)
@@ -128,41 +130,18 @@ func (s *Server) agentInfo(name string) (api.AgentInfo, bool) {
 		if builtin {
 			info.Overrides = ptr(true)
 		}
-		if def.Extends != "" {
-			info.Extends = ptr(def.Extends)
-		}
-		if def.Image != "" {
+		switch {
+		case def.Image != "":
 			info.Template, info.CustomTemplate = ptr(def.Image), true
-		}
-		if def.Build != nil {
+		case def.Build != nil:
 			info.Template, info.CustomTemplate, info.TemplateReady = ptr("sandpit.invalid/agents/"+name+":fake"), true, false
-			b := &api.AgentBuild{Install: []api.AgentInstall{}}
-			for _, in := range def.Build.Install {
-				b.Install = append(b.Install, api.AgentInstall{Run: in.Run, User: api.AgentInstallUser(in.User)})
-			}
-			info.Build = b
-		}
-		if len(def.Kits) > 0 {
-			list := []api.KitRefArgs{}
-			for _, k := range def.Kits {
-				list = append(list, api.KitRefArgs{Ref: k.Ref})
-			}
-			info.Kits, info.Template, info.CustomTemplate, info.TemplateReady = &list, nil, true, false
+		case len(def.Kits) > 0:
+			info.Template, info.CustomTemplate, info.TemplateReady = nil, true, false
 		}
 	} else if !builtin {
 		return info, false
 	}
-	info.Description = ag.Description
-	info.Services, info.Hosts = ptr(ag.Services), ptr(ag.Rules)
-	if len(ag.Env) > 0 {
-		info.Env = ptr(ag.Env)
-	}
-	if info.Kits == nil {
-		info.Command, info.PermissionFlags = ptr(ag.Command), ptr(ag.PermissionFlags)
-		if len(ag.Prompt) > 0 {
-			info.Prompt = ptr(ag.Prompt)
-		}
-	}
+	agentapi.Fill(&info, ag, def)
 	return info, true
 }
 

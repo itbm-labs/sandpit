@@ -518,6 +518,9 @@ type Sandbox struct {
 	// (useragents.go), or nil for a built-in agent. It does not change
 	// after the create, and nobody changes the value that it points to.
 	Definition *agentdef.Definition `json:"definition,omitempty"`
+	// AgentChanged tells that the agent file of the agent changed after the
+	// create, so a new sandbox gets other values. Only Get sets it.
+	AgentChanged bool `json:"-"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.

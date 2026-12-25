@@ -65,6 +65,9 @@ class Sandbox:
         mounts (list[Mount]): The host folders in the sandbox. Each source is a real path, with no symbolic links. When
             the sandbox has a workspace, the first mount is the workspace.
         created_at (datetime.datetime):
+        agent_changed (bool | Unset): True when the agent file of the agent changed after this sandbox
+            was made. The sandbox keeps the earlier values. A new sandbox
+            gets the new values. Set only in the answer of `getSandbox`.
         workspace (str | Unset): Empty for a mountless sandbox.
         error (str | Unset):
         shadows (list[str] | Unset):
@@ -113,6 +116,7 @@ class Sandbox:
     resources: Resources
     mounts: list[Mount]
     created_at: datetime.datetime
+    agent_changed: bool | Unset = UNSET
     workspace: str | Unset = UNSET
     error: str | Unset = UNSET
     shadows: list[str] | Unset = UNSET
@@ -158,6 +162,8 @@ class Sandbox:
             mounts.append(mounts_item)
 
         created_at = self.created_at.isoformat()
+
+        agent_changed = self.agent_changed
 
         workspace = self.workspace
 
@@ -250,6 +256,8 @@ class Sandbox:
                 "created_at": created_at,
             }
         )
+        if agent_changed is not UNSET:
+            field_dict["agent_changed"] = agent_changed
         if workspace is not UNSET:
             field_dict["workspace"] = workspace
         if error is not UNSET:
@@ -333,6 +341,8 @@ class Sandbox:
             mounts.append(mounts_item)
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        agent_changed = d.pop("agent_changed", UNSET)
 
         workspace = d.pop("workspace", UNSET)
 
@@ -447,6 +457,7 @@ class Sandbox:
             resources=resources,
             mounts=mounts,
             created_at=created_at,
+            agent_changed=agent_changed,
             workspace=workspace,
             error=error,
             shadows=shadows,

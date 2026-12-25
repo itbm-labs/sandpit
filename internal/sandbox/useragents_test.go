@@ -106,7 +106,13 @@ func TestUserAgentSnapshot(t *testing.T) {
 	if op := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "mine", Workspace: ws})); slices.ContainsFunc(op.Sandbox.Warnings, changedWarning) {
 		t.Errorf("warnings with no change: %q", op.Sandbox.Warnings)
 	}
+	if te.get(sb.ID).AgentChanged {
+		t.Error("the agent changed with no change of the file")
+	}
 	te.putAgent(strings.Replace(te.ownAgent(), "--yes", "--other", 1))
+	if !te.get(sb.ID).AgentChanged {
+		t.Error("the change of the file does not show")
+	}
 	op := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "mine", Workspace: ws}))
 	if op.Sandbox.ID != sb.ID || !slices.ContainsFunc(op.Sandbox.Warnings, changedWarning) {
 		t.Errorf("no warning for a changed file: %q", op.Sandbox.Warnings)
@@ -116,6 +122,9 @@ func TestUserAgentSnapshot(t *testing.T) {
 	}
 	if err := te.m.RemoveAgent("mine"); err != nil {
 		t.Fatal(err)
+	}
+	if !te.get(sb.ID).AgentChanged {
+		t.Error("the removal of the file does not show")
 	}
 	te.reopen()
 	te.mustOp(te.m.Start(bg, sb.ID))
@@ -250,6 +259,15 @@ func TestListAgents(t *testing.T) {
 	if a := by["kitted"]; a.Template != "" || !a.CustomTemplate || a.Err != nil {
 		t.Errorf("kitted: %+v", a)
 	}
+
+	// Nobody can build a template of an earlier Sandpit version.
+	te.setSettings(func(s *config.Settings) {
+		s.Agents["codex"] = officialtemplates.Registry + "/codex:0123456789ab"
+	})
+	if a, err := te.m.Agent("codex"); err != nil || a.Official != "" || a.TemplateReady {
+		t.Errorf("codex with an old template: %+v, %v", a, err)
+	}
+	te.setSettings(func(s *config.Settings) { delete(s.Agents, "codex") })
 
 	// A create of an agent that extends a built-in agent needs the
 	// official template of that agent.

@@ -175,6 +175,22 @@ func definitionWarning(sb *Sandbox, def *agentdef.Definition) string {
 		"To use the new values, remove the sandbox (sandpit rm " + sb.Name + ") and start the agent again."
 }
 
+// agentChanged tells if the agent file of a sandbox is not the same as at
+// its create. A file that is not valid now is a change.
+func (m *manager) agentChanged(e *entry) bool {
+	m.mu.Lock()
+	name, def, helper := e.sb.Agent, e.sb.Definition, e.sb.Helper != nil
+	m.mu.Unlock()
+	if helper {
+		return false
+	}
+	now, err := m.agents.Get(name)
+	if errors.Is(err, agentdef.ErrNotFound) {
+		return def != nil
+	}
+	return err != nil || !def.Equal(now.Def)
+}
+
 // AgentInfo tells about an agent that a create request can name.
 type AgentInfo struct {
 	Name string
@@ -296,8 +312,8 @@ func (m *manager) describeAgent(name string, builtin bool, file *agentdef.Entry,
 	if build != nil {
 		need = build.base
 	}
-	if tmpl, _, ok := officialtemplates.ParseRef(need); ok && m.checkOfficial(need, s.BaseImage()) != nil {
-		info.Official = tmpl
+	if base := s.BaseImage(); officialtemplates.IsCurrent(need, base) && m.checkOfficial(need, base) != nil {
+		info.Official, _, _ = officialtemplates.ParseRef(need)
 	}
 	return info
 }
