@@ -294,7 +294,7 @@ each path, so the agent of the fork can start with no earlier conversation.
 | --- | --- |
 | The agent, its arguments and the environment variables | The published ports |
 | The mode, the backend, the template and the resources | The kit volumes |
-| The extra mounts and the shadow folders | The secrets that only the source has (`--sandbox`) |
+| The extra mounts, the shadow folders and the [package caches](package-caches.md) | The secrets that only the source has (`--sandbox`) |
 | The network rules of the source | The MCP servers that only the source has |
 | The kits, with their options and approvals | The checkpoints of the source |
 | The settings of the SSH agent, of the display and of the MCP gateway | The labels of an environment file |

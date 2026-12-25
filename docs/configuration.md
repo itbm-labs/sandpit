@@ -562,7 +562,7 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Folder | Default | Contents |
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
-| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `package-caches/`, `plugins/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
@@ -640,6 +640,7 @@ read the XDG variables there.
 | `<data>/daemon-id` | The ID of the daemon. It stays the same when the daemon restarts. |
 | `<data>/kit-builds.json` | The index of the local cache of `sandpit kit build`. |
 | `<data>/volumes/` | The kit volumes. A volume stays when its sandbox is removed. |
+| `<data>/package-caches/` | The package caches that sandboxes share. A cache stays when its sandboxes are removed. See [Package caches](package-caches.md). |
 | `<data>/host-mounts/` | The host mounts of kits. |
 | `<data>/plugins/` | The sockets and the logs of the driver plug-ins (`drivers.plugins`). |
 | `<state>/audit.jsonl` | The policy log, one JSON record on each line. |

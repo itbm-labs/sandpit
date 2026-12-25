@@ -148,6 +148,7 @@ Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port .
 | `resources` | `cpus` (0 to 1024), `memory` and `disk` (sizes such as `8GiB`). | The defaults of the daemon. |
 | `mounts` | Extra folders: a list of `{source, target, read_only}`. `source` is a host path. `target` is an absolute guest path. | None. |
 | `shadows` | Workspace paths that get a folder on the sandbox disk, for example `node_modules`. Not in clone mode. | None. |
+| `caches` | [Package caches](package-caches.md) that the sandbox shares with the other sandboxes of the project: `npm`, `pip`, `uv`, `go`, `cargo`, `maven` or `gradle`. Not in mountless mode. Read [the risk](package-caches.md#the-risk) first. | None. |
 | `env` | Environment variables of the agent, as a map. | None. |
 | `agent_args` | Arguments of the agent, as a list. | None. |
 | `ports` | Published ports, with the syntax of `sandpit port publish`. TCP only. See [Published ports](ports.md). | None. |
@@ -479,7 +480,7 @@ Warning: web: drift: shadows is none in the sandbox, and node_modules in the fil
 
 These fields can drift: `name` (for a sandbox found by its labels),
 `agent`, `mode`, `workspace`, `template`, `backend`, `resources.cpus`,
-`resources.memory`, `resources.disk`, `mounts`, `shadows`,
+`resources.memory`, `resources.disk`, `mounts`, `shadows`, `caches`,
 `ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm` and `display`. The
 backend `microvm` matches each microVM backend, and `auto` matches all
 backends. Extra mounts of the sandbox are not drift.

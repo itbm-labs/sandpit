@@ -514,6 +514,36 @@ Risks that stay:
   harmful code, the fork has it too. To go back, use a checkpoint from
   before.
 
+## Package caches
+
+A [package cache](package-caches.md) is a folder on the host that more than
+one sandbox can write to. It is off by default.
+
+- A sandbox can change a package or a build result in the cache, and another
+  sandbox can then run it. So a cache makes the isolation between the
+  sandboxes that share it weaker. It gives a sandbox no access to the other
+  sandbox itself, to its workspace or to the host.
+- The default scope is one project: a Git repository with its linked
+  worktrees, or one workspace folder. The daemon checks that a linked
+  worktree is real. The Git files in a workspace thus cannot select the cache
+  of another project.
+- Only the flag `--cache-scope all` or the API shares a cache between
+  projects. The sandbox then has a warning. `sandpit.yaml` cannot do it, and
+  an API token needs the scope `admin` for it.
+- A cache has no folder with tokens, settings or installed programs of a
+  package manager.
+- The daemon never runs the files of a cache. It reads their sizes and
+  deletes them, and it does not follow a symbolic link out of the folder.
+- The folders are in `<data>/package-caches/` with the mode 0700, so other
+  users of the host cannot read them.
+
+Risks that stay:
+
+- A cache keeps a bad package after you remove the sandbox that wrote it.
+  Remove the cache too: `sandpit cache rm ID`.
+- A sandbox can fill the disk of the host through a cache. The disk limit of
+  the sandbox does not include the cache.
+
 ## Registry mirror
 
 The registry mirror lets Docker Engine in a sandbox pull images through the

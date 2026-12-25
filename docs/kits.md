@@ -619,7 +619,8 @@ path.
 
 `sandpit kit volumes ls` and `sandpit kit host-mounts ls` list them.
 `sandpit kit volumes rm` and `sandpit kit host-mounts rm` remove them with
-their data.
+their data. `sandpit kit volumes prune` removes the volumes whose sandbox you
+removed. It asks first, and `--dry-run` only shows them.
 
 ### Ports (port@1, host-port@1)
 
@@ -931,6 +932,7 @@ An import refuses a bundle whose template is a kit.
 | `sandpit kit revoke ID...` | Removes kit grants. |
 | `sandpit kit volumes ls [--sandbox NAME]` | Lists the volumes of kits (`volume@1`). |
 | `sandpit kit volumes rm VOLUME... [--sandbox NAME]` | Removes volumes of kits and their data. |
+| `sandpit kit volumes prune [--dry-run]` | Removes the volumes of sandboxes that you removed. |
 | `sandpit kit host-mounts ls [--ref REF]` | Lists the host folders of kits (`host-mount@1`). |
 | `sandpit kit host-mounts rm ID...` | Removes host folders of kits and their data. |
 | `sandpit recreate NAME` | Makes a kit sandbox again from its kits. |

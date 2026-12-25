@@ -282,6 +282,8 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
+| `--cache STRING` | Share the download cache of a package manager with the other sandboxes of the project: npm, pip, uv, go, cargo, maven or gradle (repeatable; see sandpit cache). |
+| `--cache-scope STRING` | Sandboxes that share the caches of --cache: project (default) or all; with all, a sandbox of one project can change the packages of another project. |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
@@ -573,6 +575,8 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
+| `--cache STRING` | Share the download cache of a package manager with the other sandboxes of the project: npm, pip, uv, go, cargo, maven or gradle (repeatable; see sandpit cache). |
+| `--cache-scope STRING` | Sandboxes that share the caches of --cache: project (default) or all; with all, a sandbox of one project can change the packages of another project. |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -2179,6 +2183,33 @@ Options:
 | `--name STRING` | Show only the volumes with this name. |
 | `--sandbox STRING` | Show only the volumes of this sandbox. |
 
+### sandpit kit volumes prune
+
+Remove the volumes of sandboxes that you removed.
+
+```text
+sandpit kit volumes prune [flags]
+```
+
+Prune removes each volume of a kit, and its data, when no sandbox has the name
+that the volume belongs to. It asks first.
+
+A volume stays after its sandbox is removed, so that a new sandbox with the
+same name and kit gets the data again. After prune, that data is lost.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show what prune would remove, and remove nothing. |
+| `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit kit volumes prune --dry-run
+```
+
 ### sandpit kit volumes rm
 
 Remove volumes of kits and their data.
@@ -3367,6 +3398,92 @@ Options:
 
 ## System
 
+### sandpit cache
+
+Manage the package caches that sandboxes share.
+
+```text
+sandpit cache
+```
+
+A package cache keeps the packages that a package manager downloaded, so that
+another sandbox does not download them again. A sandbox gets a cache only when
+you create it with --cache:
+
+  sandpit create claude --cache npm,go
+
+By default, only the sandboxes of the same project share a cache: the same
+workspace folder, or the same Git repository with its worktrees. With
+--cache-scope all, the sandboxes of all your projects share one cache.
+
+WARNING: a sandbox can write to its caches. A bad program in one sandbox can
+change a package in the cache, and another sandbox can then run that package.
+Use a cache only for sandboxes that you trust to the same degree. Use
+--cache-scope all only when you trust each project that uses it.
+
+Only one running sandbox at a time can use a cargo, maven or gradle cache.
+
+### sandpit cache ls
+
+List the package caches.
+
+```text
+sandpit cache ls
+```
+
+Aliases: `list`.
+
+### sandpit cache prune
+
+Remove the package caches that no sandbox has.
+
+```text
+sandpit cache prune [flags]
+```
+
+Prune removes the package caches that no sandbox has. With --all, it also
+removes the caches of stopped sandboxes. It never removes a cache that a
+running sandbox uses. It asks first.
+
+The filter until=TIME selects only the caches with a last use before TIME. TIME
+is an age such as 24h or 7d, or a date such as 2026-05-01.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Also remove the caches of stopped sandboxes. |
+| `--dry-run` | Show what prune would remove, and remove nothing. |
+| `--filter STRING` | Select caches: until=TIME (repeatable). |
+| `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit cache prune --dry-run
+$ sandpit cache prune --all --filter until=30d
+```
+
+### sandpit cache rm
+
+Remove package caches and their files.
+
+```text
+sandpit cache rm ID...
+```
+
+Aliases: `remove`.
+
+Rm removes package caches and their files. Stop the sandbox first when it uses
+the cache. A sandbox that has the cache gets an empty one at its next start.
+Remove a cache when you think that a sandbox put a bad package in it.
+
+Examples:
+
+```console
+$ sandpit cache rm npm-0123456789abcdef
+```
+
 ### sandpit completion
 
 Generate the autocompletion script for the specified shell.
@@ -3588,7 +3705,7 @@ process (TerminateProcess), but only when its program is sandpitd.exe.
 
 ### sandpit df
 
-Show the disk usage of templates, sandboxes, checkpoints and the registry mirror.
+Show the disk usage of templates, sandboxes, checkpoints, package caches and the registry mirror.
 
 ```text
 sandpit df
@@ -3780,7 +3897,8 @@ sandpit reset [flags]
 
 Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.
+empties the cache of the registry mirror and removes the package caches that
+sandboxes share. Secrets and templates stay.
 
 Options:
 

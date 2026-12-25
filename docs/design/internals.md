@@ -276,6 +276,10 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/daemon-id        ID of the daemon; it stays after a restart
 <data>/volumes/  <data>/host-mounts/
                         kit volumes and host-mount folders; they stay when the sandbox goes
+<data>/package-caches/<key>/<name>/
+                        shared caches of package managers, with <name>.json
+                        next to each one; the key is a hash of the scope and
+                        the project; they stay when the sandboxes go
 <data>/plugins/         sockets of the driver plug-ins, <name>.log and <name>.log.1
 <data>/kit-builds.json  index of the kit build cache of the CLI, mode 0600
 <data>/sandboxes/<id>/

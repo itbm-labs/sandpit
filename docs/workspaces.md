@@ -754,6 +754,9 @@ packages, make a [fork](checkpoints.md#fork-a-sandbox) of a sandbox:
 $ sandpit fork claude-my-app try-sqlite --worktree try-sqlite --start
 ```
 
+To use the same package downloads in all these sandboxes, give them a
+[package cache](package-caches.md).
+
 When the work is done, remove the sandbox, then remove the worktree on the
 host:
 

@@ -268,6 +268,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Credentials](docs/credentials.md) | Built-in services, OAuth logins, custom secrets, placeholders, the secret store and SSH agent forwarding. |
 | [Workspaces](docs/workspaces.md) | Workspace modes, clone mode, review mode, mounts, Git protection, worktrees and file watchers. |
 | [Checkpoints and forks](docs/checkpoints.md) | Save the state of a sandbox, compare it, go back to it, and make more sandboxes from it. |
+| [Package caches](docs/package-caches.md) | Share the downloads of npm, pip, uv, Go, Cargo, Maven and Gradle between the sandboxes of a project, and the risk of it. |
 | [Environment files](docs/environment-files.md) | `sandpit.yaml`: the sandboxes of a project, `sandpit env up` and `sandpit env down`. |
 | [Published ports](docs/ports.md) | Make a server in a sandbox available on the host. |
 | [Display](docs/display.md) | Give a sandbox a virtual screen and see it in a VNC viewer. |

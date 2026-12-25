@@ -22,6 +22,8 @@ port on a loopback address only.
 |---|---|---|---|
 | `listApprovals` | GET | `/v1/approvals` | `read` |
 | `answerApproval` | POST | `/v1/approvals/{id}` | `admin` |
+| `listPackageCaches` | GET | `/v1/caches` | `read` |
+| `removePackageCache` | DELETE | `/v1/caches/{cache}` | `run` |
 | `getEvents` | GET | `/v1/events` | `read` |
 | `getExec` | GET | `/v1/execs/{id}` | `read` |
 | `attachExec` | GET | `/v1/execs/{id}/attach` | `run` |

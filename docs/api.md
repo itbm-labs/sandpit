@@ -1096,8 +1096,9 @@ base disk of the microVM backends. A template with no base disk has no
 
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
-the registry mirror. `checkpoint_bytes` of a sandbox is the size of its
-checkpoints. `total_bytes` includes both.
+the registry mirror. `package_cache_bytes` is the size of the package caches.
+`checkpoint_bytes` of a sandbox is the size of its checkpoints. `total_bytes`
+includes all of them.
 
 ### Save a sandbox as a template
 
@@ -1176,6 +1177,24 @@ the daemon removed. When the daemon has no mirror, the answer is
 $ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
 {"freed_bytes":1073741824}
 ```
+
+### Package caches
+
+`caches` in the body of `POST /v1/sandboxes` gives the sandbox
+[package caches](package-caches.md), for example `["npm", "go"]`.
+`cache_scope` is `project` (the default) or `all`. Both are fixed at create.
+The scope `all` needs a token with the scope `admin`.
+`caches` of a sandbox shows them. Its `skipped` has the caches that the last
+start could not give, with the reason. `warnings` has the same as text.
+
+| Task | Endpoint | Scope |
+| --- | --- | --- |
+| List the package caches | `GET /v1/caches` | `read` |
+| Remove a package cache and its files | `DELETE /v1/caches/{cache}` | `run` |
+
+`{cache}` is the `id` of the list, for example `npm-0123456789abcdef`. A cache
+that a running sandbox uses gives `409 conflict`. The daemon counts the files
+of each cache for the list, so the answer can take some seconds.
 
 ### Daemon settings
 

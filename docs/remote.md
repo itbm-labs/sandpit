@@ -269,6 +269,8 @@ A `run` token has more limits:
 - It cannot forward the SSH agent of the server.
 - It can use only registry templates and kits, not files of the server.
 - It cannot give kit options that are host paths.
+- It cannot use `--cache-scope all`. The [package caches](package-caches.md)
+  of this scope belong to the sandboxes of all projects.
 - It can publish a port on a loopback address only.
 - It can send a template from your computer only with `--tag` (see
   [Templates](#templates)).
@@ -418,6 +420,8 @@ target. `--drop-mounts` leaves them out.
 - The [checkpoints](checkpoints.md) of the sandbox. The move removes them
   with the sandbox on the source. When you made some of them, the move asks
   first. `--force` does not ask. To keep them, use `--keep`.
+- The [package caches](package-caches.md) of the sandbox. The sandbox on
+  the target has no package caches.
 - The MCP servers of the sandbox scope. Add them again on the target.
 - The host folders: the workspace of a direct or review sandbox and the
   extra mounts.
