@@ -614,6 +614,26 @@ To give the permission:
 You can also move the project to a folder that macOS does not protect, for
 example `~/Projects`.
 
+## macOS does not let a sandbox use the local network
+
+macOS 15 and later ask you for permission before a program connects to
+another computer in your local network, for example to a model server or a
+Git server. The sandboxes connect through the daemon, so the daemon needs the
+permission. Without it, the connection fails, usually with the text `no route
+to host`. The internet and the servers on your Mac work.
+
+A daemon that you started in a terminal needs no permission. For a daemon
+that starts at login, or that the desktop app started:
+
+1. Open **System Settings > Privacy & Security > Local Network**.
+2. Turn on **Sandpit** or `sandpitd`.
+3. Restart the daemon with `sandpit daemon restart`.
+
+If no name is in the list, connect to the server from a sandbox again. macOS
+adds the name at the first connection. The network policy of the sandbox must
+also allow the server. See
+[A connection is blocked in the sandbox](#a-connection-is-blocked-in-the-sandbox).
+
 ## The openvmm backend does not work on Windows
 
 On Windows, the daemon has only the openvmm backend. When it does not
