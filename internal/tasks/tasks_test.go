@@ -578,7 +578,9 @@ func TestTaskEndedInStop(t *testing.T) {
 		}
 	}
 	news := make(chan *Task, 10)
-	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Ended: func(t *Task) { news <- t }})
+	// The default limit is 1 on a computer with 3 processors or less.
+	two := func() config.Settings { return config.Settings{Tasks: config.Tasks{Parallel: 2}} }
+	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Settings: two, Ended: func(t *Task) { news <- t }})
 	if err != nil {
 		t.Fatal(err)
 	}
