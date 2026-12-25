@@ -22,7 +22,7 @@ import { href, pathFor } from "../../lib/router.ts";
 import { type api, NetworkService, SandboxService, type UsagePoint } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { ApprovalsOffer, useApprovalSettings } from "../approvals/ApprovalsOff.tsx";
-import { DefaultHostIP, exactRule, isLoopback, isOfSandbox, isRunning, PollInterval, recordFromEvent, recordRule } from "./model.ts";
+import { DefaultHostIP, isLoopback, isOfSandbox, isRunning, PollInterval, recordFromEvent, recordRule, ruleNow } from "./model.ts";
 import {
   barSpan,
   chartSpan,
@@ -200,7 +200,7 @@ function Denied({ sandbox }: { sandbox: api.Sandbox }) {
     refresh,
   );
   const hosts = deniedHosts(records ?? []);
-  const waits = hosts.some((h) => exactRule(rules.list, sandbox, h.last) === "");
+  const waits = hosts.some((h) => ruleNow(rules.list, sandbox, h.last) === "");
   const allow = async (h: DeniedHost) => {
     setBusy(h.target);
     setFailure(null);
@@ -244,7 +244,7 @@ function Denied({ sandbox }: { sandbox: api.Sandbox }) {
             </thead>
             <tbody>
               {hosts.map((h) => {
-                const rule = exactRule(rules.list, sandbox, h.last);
+                const rule = ruleNow(rules.list, sandbox, h.last);
                 const label = cleanText(h.target, 120);
                 return (
                   <tr key={h.target} data-testid="denied-row">

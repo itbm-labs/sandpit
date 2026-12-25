@@ -14,7 +14,7 @@ export interface Rules {
 const none: readonly api.PolicyRule[] = [];
 
 export function useRules(sandbox: Pick<api.Sandbox, "id">): Rules {
-  // The rules of another sandbox have no effect here: exactRule leaves them out.
+  // The rules of another sandbox have no effect here: ruleNow leaves them out.
   const r = useCall(() => NetworkService.Rules("", false), [sandbox.id]);
   return { list: r.data ?? none, reload: r.reload };
 }

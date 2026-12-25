@@ -145,6 +145,20 @@ describe("Network tab", () => {
     expect(within(address).queryByTestId("network-now")).toBeNull();
   });
 
+  // An allow rule for one host has no effect beside this rule, so a button
+  // that adds one would do nothing.
+  it("tells that the rule of Block all hosts wins", async () => {
+    mockState().rules.push({ id: "rule-all", kind: "network", source: "user", decision: "deny", hosts: ["**"], sandbox: "sb-7f3a9c" } as unknown as api.PolicyRule);
+    mockState().policy.approvals.enabled = false;
+    render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
+    await rows(4);
+    const row = screen.getAllByTestId("network-row").find((r) => r.textContent?.includes("github.com:443"))!;
+    await waitFor(() => expect(row.textContent).toContain("Denied by a rule"));
+    expect(within(row).getByTestId("network-now").textContent).toBe("Denied now");
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(screen.queryByTestId("approvals-offer")).toBeNull();
+  });
+
   it("has no rule button on a lookup of a name", async () => {
     mockState().records.unshift({
       time: new Date().toISOString(),

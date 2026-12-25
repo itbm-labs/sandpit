@@ -20,7 +20,7 @@ import {
   recordFromEvent,
   recordRule,
   RefPattern,
-  exactRule,
+  ruleNow,
   ruleProblem,
   ruleTarget,
   sandboxRules,
@@ -323,31 +323,45 @@ describe("ruleProblem", () => {
   });
 });
 
-describe("exactRule", () => {
+describe("ruleNow", () => {
   const sb = { id: "sb-1", name: "web" };
   const rec = { host: "API.example.com", ip: undefined, port: 443 };
   const rule = (decision: string, hosts: string[] | null, over: Record<string, unknown> = {}) =>
     ({ id: "r", kind: "network", source: "user", decision, hosts, ...over }) as unknown as api.PolicyRule;
 
   it("finds a rule for the exact host, with the port or for all ports", () => {
-    expect(exactRule([rule("allow", ["api.example.com:443"])], sb, rec)).toBe("allow");
-    expect(exactRule([rule("allow", ["x", "api.example.com"])], sb, rec)).toBe("allow");
-    expect(exactRule([rule("allow", ["api.example.com:80"])], sb, rec)).toBe("");
-    expect(exactRule([rule("allow", ["*.example.com"]), rule("deny", null)], sb, rec)).toBe("");
-    expect(exactRule([rule("allow", ["[2001:db8::1]:443"])], sb, { host: "", ip: "2001:db8::1", port: 443 })).toBe("allow");
-    expect(exactRule([rule("allow", [":443"])], sb, { host: "", ip: "", port: 443 })).toBe("");
+    expect(ruleNow([rule("allow", ["api.example.com:443"])], sb, rec)).toBe("allow");
+    expect(ruleNow([rule("allow", ["x", "api.example.com"])], sb, rec)).toBe("allow");
+    expect(ruleNow([rule("allow", ["api.example.com:80"])], sb, rec)).toBe("");
+    expect(ruleNow([rule("allow", ["*.example.com"]), rule("deny", null)], sb, rec)).toBe("");
+    expect(ruleNow([rule("allow", ["[2001:db8::1]:443"])], sb, { host: "", ip: "2001:db8::1", port: 443 })).toBe("allow");
+    expect(ruleNow([rule("allow", [":443"])], sb, { host: "", ip: "", port: 443 })).toBe("");
   });
 
   it("gives a deny rule the last word", () => {
-    expect(exactRule([rule("allow", ["api.example.com"]), rule("deny", ["api.example.com:443"])], sb, rec)).toBe("deny");
-    expect(exactRule([rule("deny", ["api.example.com:443"]), rule("allow", ["api.example.com"])], sb, rec)).toBe("deny");
+    expect(ruleNow([rule("allow", ["api.example.com"]), rule("deny", ["api.example.com:443"])], sb, rec)).toBe("deny");
+    expect(ruleNow([rule("deny", ["api.example.com:443"]), rule("allow", ["api.example.com"])], sb, rec)).toBe("deny");
+  });
+
+  // The choice "Block all hosts" of a new sandbox makes such a rule. An
+  // allow rule for one host then has no effect.
+  it("knows a deny rule with a pattern", () => {
+    for (const host of ["**", "**.example.com", "*.example.com:443", "10.0.0.0/8"]) {
+      expect(ruleNow([rule("allow", ["api.example.com:443"]), rule("deny", [host])], sb, { ...rec, ip: "10.1.2.3" }), host).toBe("deny");
+    }
+    for (const host of ["*.com", "**:80", "11.0.0.0/8", "example.com", "a.*"]) {
+      expect(ruleNow([rule("allow", ["api.example.com:443"]), rule("deny", [host])], sb, { ...rec, ip: "10.1.2.3" }), host).toBe("allow");
+    }
+    // The pattern "**" does not open or close a private address.
+    expect(ruleNow([rule("deny", ["**"])], sb, { host: "", ip: "10.1.2.3", port: 22 })).toBe("");
+    expect(ruleNow([rule("deny", ["**"], { sandbox: "other" })], sb, rec)).toBe("");
   });
 
   it("leaves out the rules of other sandboxes, and the rules for some requests", () => {
-    expect(exactRule([rule("allow", ["api.example.com"], { sandbox: "other" })], sb, rec)).toBe("");
-    expect(exactRule([rule("allow", ["api.example.com"], { sandbox: "web" })], sb, rec)).toBe("allow");
-    expect(exactRule([rule("allow", ["api.example.com"], { sandbox: "sb-1" })], sb, rec)).toBe("allow");
-    expect(exactRule([rule("allow", ["api.example.com"], { methods: ["GET"] })], sb, rec)).toBe("");
-    expect(exactRule([rule("allow", ["api.example.com"], { kind: "http" })], sb, rec)).toBe("");
+    expect(ruleNow([rule("allow", ["api.example.com"], { sandbox: "other" })], sb, rec)).toBe("");
+    expect(ruleNow([rule("allow", ["api.example.com"], { sandbox: "web" })], sb, rec)).toBe("allow");
+    expect(ruleNow([rule("allow", ["api.example.com"], { sandbox: "sb-1" })], sb, rec)).toBe("allow");
+    expect(ruleNow([rule("allow", ["api.example.com"], { methods: ["GET"] })], sb, rec)).toBe("");
+    expect(ruleNow([rule("allow", ["api.example.com"], { kind: "http" })], sb, rec)).toBe("");
   });
 });

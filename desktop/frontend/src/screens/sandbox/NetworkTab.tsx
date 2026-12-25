@@ -27,7 +27,6 @@ import { type api, NetworkService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { ApprovalsOffer, useApprovalSettings } from "../approvals/ApprovalsOff.tsx";
 import {
-  exactRule,
   isMcpCall,
   isMcpRecord,
   isOfSandbox,
@@ -38,6 +37,7 @@ import {
   prependRecord,
   recordFromEvent,
   recordRule,
+  ruleNow,
   ruleProblem,
   type RuleScope,
   ruleTarget,
@@ -161,7 +161,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
     rules.reload();
   };
   // With approvals on, Sandpit asks the user about these rows.
-  const unknown = shown.some((r) => r.decision === "deny" && ruleProblem(r) === "" && exactRule(rules.list, sandbox, r) === "");
+  const unknown = shown.some((r) => r.decision === "deny" && ruleProblem(r) === "" && ruleNow(rules.list, sandbox, r) === "");
 
   return (
     <div className="network-tab" data-testid="network-tab">
@@ -229,7 +229,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
               const target = call ? "" : ruleTarget(r);
               const label = cleanText(target, 120);
               const noRule = ruleProblem(r);
-              const rule = noRule ? "" : exactRule(rules.list, sandbox, r);
+              const rule = noRule ? "" : ruleNow(rules.list, sandbox, r);
               // allowed tells what Sandpit does with a new connection.
               const allowed = (rule || r.decision) === "allow";
               const text = details(r);

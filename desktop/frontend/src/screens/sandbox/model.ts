@@ -4,6 +4,7 @@
 // or a guest. The functions here never make HTML of it.
 
 import type { DaemonEvent } from "../../lib/events.ts";
+import { type HostPattern, matchesHost, parseHostPattern, type Target } from "../../lib/hostPattern.ts";
 import type { api } from "../../lib/services.ts";
 import { type SandboxTab, sandboxTabs } from "../../routes.tsx";
 
@@ -209,13 +210,27 @@ export function ruleProblem(r: Pick<api.NetworkRecord, "host" | "ip" | "port" | 
   return ruleTarget(r) === "" ? "The row has no host and no address." : "";
 }
 
+/** denyPatterns keeps the patterns of the rules of a list, so that each row does not read them again. */
+const denyPatterns = new WeakMap<api.PolicyRule, HostPattern[]>();
+
+function denies(rule: api.PolicyRule, t: Target): boolean {
+  let patterns = denyPatterns.get(rule);
+  if (!patterns) {
+    patterns = (rule.hosts ?? []).map(parseHostPattern).filter((p) => p !== null);
+    denyPatterns.set(rule, patterns);
+  }
+  return patterns.some((p) => matchesHost(p, t));
+}
+
 /**
- * exactRule returns the decision of the rules for one host and port, or ""
- * when no rule names it. It reads only the rules with the exact host, as
- * the buttons of a row make them: a pattern or a rule for some requests can
- * have more conditions. A deny rule wins, as in the daemon.
+ * ruleNow returns what the rules do now with one host and port, or "" when
+ * the app cannot tell. A deny rule wins, as in the daemon, also when its
+ * host is a pattern: "**" of the choice "Block all hosts", "*.example.com"
+ * or a range of addresses. For an allow, the rule must have the exact host,
+ * as the buttons of a row make it, because a wider allow does not open each
+ * host. A rule for some requests only gives no answer.
  */
-export function exactRule(
+export function ruleNow(
   rules: readonly api.PolicyRule[],
   sb: Pick<api.Sandbox, "id" | "name">,
   r: Pick<api.NetworkRecord, "host" | "ip" | "port">,
@@ -233,10 +248,11 @@ export function exactRule(
     if ((rule.methods ?? []).length > 0 || (rule.paths ?? []).length > 0) {
       continue;
     }
-    if ((rule.hosts ?? []).some((h) => h.toLowerCase() === target || h.toLowerCase() === host)) {
-      if (rule.decision === ("deny" as api.RuleDecision)) {
+    if (rule.decision === ("deny" as api.RuleDecision)) {
+      if (denies(rule, { host: r.host, ip: r.ip, port: r.port })) {
         return "deny";
       }
+    } else if ((rule.hosts ?? []).some((h) => h.toLowerCase() === target || h.toLowerCase() === host)) {
       found = "allow";
     }
   }

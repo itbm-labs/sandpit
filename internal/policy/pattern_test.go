@@ -1,7 +1,10 @@
 package policy
 
 import (
+	"encoding/json"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -244,6 +247,42 @@ func TestPatternMatchIP(t *testing.T) {
 	p, _ := ParsePattern("**")
 	if p.MatchIP(netip.Addr{}, 80) {
 		t.Error("MatchIP matched an invalid address")
+	}
+}
+
+// The desktop app has the same matching in TypeScript, to tell what a rule
+// does with a row of the log (desktop/frontend/src/lib/hostPattern.ts). Its
+// tests read the same file.
+func TestPatternSharedCases(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "patterns.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Pattern string `json:"pattern"`
+		Host    string `json:"host"`
+		IP      string `json:"ip"`
+		Port    uint16 `json:"port"`
+		Match   bool   `json:"match"`
+	}
+	if err := json.Unmarshal(b, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) == 0 {
+		t.Fatal("the file has no cases")
+	}
+	for _, tt := range cases {
+		p, err := ParsePattern(tt.Pattern)
+		if err != nil {
+			t.Fatalf("ParsePattern(%q): %v", tt.Pattern, err)
+		}
+		got := tt.Host != "" && p.MatchHost(tt.Host, tt.Port)
+		if tt.IP != "" {
+			got = got || p.MatchIP(netip.MustParseAddr(tt.IP), tt.Port)
+		}
+		if got != tt.Match {
+			t.Errorf("%q with %q, %q and port %d: %v, want %v", tt.Pattern, tt.Host, tt.IP, tt.Port, got, tt.Match)
+		}
 	}
 }
 
