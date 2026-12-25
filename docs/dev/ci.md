@@ -12,7 +12,7 @@ commit SHAs.
 
 | Workflow | Job | What it does |
 | --- | --- | --- |
-| `ci.yml` | Format, vet and generated code | `make fmt`, `make vet` and `make vet-windows`, then `make generate` with a check that the committed files did not change. |
+| `ci.yml` | Format, vet and generated code | `make fmt`, `make vet`, `make vet-windows` and `make staticcheck`, then `make generate` with a check that the committed files did not change. |
 | `ci.yml` | Plug-in protocol and its generated code | `make generate-proto` with a check that the files in `pkg/driverplugin` did not change. |
 | `ci.yml` | Unit tests (race) | `make test` with `SANDPIT_TEST_REQUIRE_IPV6=1`. The job installs the OpenSSH client and `uidmap`, and turns off the AppArmor restriction of user namespaces, so that the tests of the rootless mode run. |
 | `ci.yml` | Fuzz (short, 1/4 to 4/4) | `make fuzz FUZZTIME=10s`, in four parts at the same time. `FUZZSHARD` selects the part. |
@@ -53,7 +53,12 @@ commit SHAs.
 | `kits.yml` | Kit specification drift check | `scripts/kit-tck.sh drift`. It fails when a new version of the kit specification module is out. |
 | `helpers-latest.yml` | Helpers against the latest tools | Each week and on a manual run: installs the latest `op`, `vault`, `aws`, `gcloud` and `az`, and moto. Then it runs the `TestLatest` tests of `internal/credhelper/builtin`. The unit tests of each pull request use fixtures in `internal/credhelper/builtin/testdata`. |
 | `ocsf-drift.yml` | OCSF schema drift check | Each week and on a manual run: `TestOCSFSchemaDrift` in `internal/ocsf` compares the copy of the OCSF schema in `internal/ocsf/testdata` with schema.ocsf.io. |
-| `release.yml` | Guest artefacts, macOS tarball, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, update manifests, SDK packages | See [Releases](releasing.md). |
+| `security.yml` | CodeQL (`<language>`) | CodeQL on the Go code (the root module and the desktop module), the TypeScript and JavaScript code, the Python code and the workflows. The results are on the **Security** tab of the repository. |
+| `security.yml` | Known vulnerabilities (govulncheck) | `make vulncheck`. It fails when the code can call a function with a known vulnerability. |
+| `security.yml` | Dependency review | Pull requests only: it fails when the pull request adds a dependency with a known vulnerability. |
+| `security.yml` | OpenSSF Scorecard | Weekly and manual runs on `main` only: the checks of [OpenSSF Scorecard](https://scorecard.dev/). The results are on the **Security** tab. The job does not publish them. |
+| `dco.yml` | Sign-off of the commits | Pull requests only: `scripts/dco-check.sh` looks for commits with no `Signed-off-by` line of their author or committer. It skips merge commits and the commits of Dependabot. See [Sign your commits](../../CONTRIBUTING.md#sign-your-commits). |
+| `release.yml` | Guest artefacts, macOS tarball, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, build provenance, update manifests, SDK packages | See [Releases](releasing.md). |
 
 ### When the workflows run
 
@@ -61,11 +66,14 @@ commit SHAs.
 `internal/guestproto` or `internal/guest/agent` changes, for the KVM smoke
 test. `templates.yml` runs when `templates/` changes. All end-to-end jobs
 on Linux set `SANDPIT_TEST_REQUIRE_IPV6=1`. `desktop.yml` runs when
-the desktop app, or the Go code or packaging that it uses, changes. The
+the desktop app, or the Go code or packaging that it uses, changes.
+`security.yml` runs when source code, a package file, a workflow or the
+`Makefile` changes, and each week. The weekly run finds the
+vulnerabilities that become known when the code does not change. The
 jobs of `kits.yml`, `helpers-latest.yml` and `ocsf-drift.yml` need a
 repository variable (see
 [Repository variables and secrets](#repository-variables-and-secrets)).
-The weekly workflows never run for a pull request.
+The other weekly workflows never run for a pull request.
 
 ## Run some jobs by hand
 
@@ -113,6 +121,13 @@ These repository variables and secrets turn on jobs or give them keys:
 | `SANDPIT_UPDATE_KEY` | Secret | The ed25519 private release key in the PKCS#8 PEM form. Only the job `desktop-update-manifest` gets it. |
 | `SANDPIT_WINDOWS_CERT_PFX`, `SANDPIT_WINDOWS_CERT_PASSWORD` | Secrets | The Authenticode certificate (a PFX file in base64) and its password. Without them, the Windows files have no signature. |
 | `SANDPIT_WINDOWS_TIMESTAMP_URL` | Variable | Another time-stamp service for the Authenticode signature. The default is `http://timestamp.digicert.com`. |
+
+`security.yml` needs two settings of the repository, under **Settings >
+Advanced Security**:
+
+- The **dependency graph** is on. The dependency review reads it.
+- The "default" setup of **CodeQL analysis** is off. GitHub refuses the
+  results of the workflow when the default setup is on.
 
 ## The OAuth drift check
 
