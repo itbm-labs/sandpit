@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -135,13 +136,15 @@ func TestProbeDisk(t *testing.T) {
 // sysRecorder is a fake vmSys. It records each call, with the boot share
 // as "B" and the new root as "R".
 type sysRecorder struct {
-	mu       sync.Mutex
-	calls    []string
-	boot     string
-	root     string
-	mounted  map[string]bool
-	mkfsErr  error
-	mountErr map[string]error
+	mu      sync.Mutex
+	calls   []string
+	boot    string
+	root    string
+	mounted map[string]bool
+	mkfsErr error
+	// resizeErr is the error of a resize.
+	resizeErr error
+	mountErr  map[string]error
 }
 
 func (r *sysRecorder) rel(p string) string {
@@ -187,6 +190,10 @@ func (r *sysRecorder) sys() vmSys {
 		chown: func(p string, uid, gid int) error {
 			r.add("chown %s %d:%d", r.rel(p), uid, gid)
 			return nil
+		},
+		resize: func(dir string, blocks uint64) error {
+			r.add("resize %s %d", r.rel(dir), blocks)
+			return r.resizeErr
 		},
 	}
 }
@@ -481,6 +488,116 @@ func TestStage0SandboxSecondBoot(t *testing.T) {
 		if strings.HasPrefix(c, "run ") || strings.HasPrefix(c, "chown ") || strings.Contains(c, "devtmpfs B/dev") {
 			t.Errorf("unexpected call %q", c)
 		}
+	}
+}
+
+// testExt4 returns the start of an ext4 file system of blocks blocks of
+// 4 KiB: only the fields of the superblock that stage 0 reads.
+func testExt4(blocks uint64) []byte {
+	b := make([]byte, 8192)
+	b[ext4MagicOffset], b[ext4MagicOffset+1] = 0x53, 0xef
+	binary.LittleEndian.PutUint32(b[1024+0x04:], uint32(blocks))
+	binary.LittleEndian.PutUint32(b[1024+0x18:], 2)
+	binary.LittleEndian.PutUint32(b[1024+0x60:], 0x2c2)
+	binary.LittleEndian.PutUint32(b[1024+0x150:], uint32(blocks>>32))
+	return b
+}
+
+// When the disk is larger than its file system, stage 0 makes the file
+// system larger. A failure does not stop the boot.
+func TestStage0GrowDisk(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		blocks uint64
+		size   int64
+		err    error
+		want   string
+		log    string
+	}{
+		{"same size", 256, 1 << 20, nil, "", ""},
+		{"larger", 256, 3<<20 + 512, nil, "resize B/mnt/rw 768", "from 256 to 768 blocks"},
+		{"more than 32 bits", 1 << 32, 1<<44 + 8192, nil, "resize B/mnt/rw 4294967298", ""},
+		{"failure", 256, 2 << 20, unix.EPERM, "resize B/mnt/rw 512", "cannot make the file system of the disk larger: operation not permitted"},
+		{"bad superblock", 0, 2 << 20, nil, "", "the superblock is not valid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newFakeVM(t, sandboxBootConfig(), guestproto.Config{})
+			disk := filepath.Join(v.boot, "dev/vdb")
+			if err := os.WriteFile(disk, testExt4(tc.blocks), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(disk, tc.size); err != nil {
+				t.Skipf("the file system has no file of %d bytes: %v", tc.size, err)
+			}
+			v.rec.resizeErr = tc.err
+			if _, err := v.s.stage0(); err != nil {
+				t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+			}
+			var got string
+			for _, c := range v.rec.calls {
+				if strings.HasPrefix(c, "resize ") {
+					got += c
+				}
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+			if tc.log != "" && !strings.Contains(v.log.String(), tc.log) {
+				t.Errorf("no %q in the log:\n%s", tc.log, v.log.String())
+			}
+		})
+	}
+}
+
+// The real kernel makes a mounted ext4 file system larger. The test needs
+// root, a loop device and mkfs.ext4.
+func TestResizeExt4(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root")
+	}
+	dir := t.TempDir()
+	img, mnt := filepath.Join(dir, "disk"), filepath.Join(dir, "mnt")
+	if err := os.WriteFile(img, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(img, 256<<20); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("mkfs.ext4", "-q", "-F", "-m", "0", "-E", "nodiscard,assume_storage_prezeroed=1", img).CombinedOutput(); err != nil {
+		t.Skipf("mkfs.ext4: %v: %s", err, out)
+	}
+	if err := os.Truncate(img, 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(mnt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("losetup", "--show", "-f", img).CombinedOutput()
+	if err != nil {
+		t.Skipf("losetup: %v: %s", err, out)
+	}
+	dev := strings.TrimSpace(string(out))
+	defer exec.Command("losetup", "-d", dev).Run()
+	if err := unix.Mount(dev, mnt, "ext4", 0, ""); err != nil {
+		t.Skipf("mount: %v", err)
+	}
+	defer unix.Unmount(mnt, 0)
+	now, max, err := ext4Blocks(dev)
+	if err != nil || now != 65536 || max != 262144 {
+		t.Fatalf("ext4Blocks: %d, %d, %v", now, max, err)
+	}
+	if err := resizeExt4(mnt, max); err != nil {
+		if errors.Is(err, unix.EPERM) {
+			t.Skip("needs CAP_SYS_RESOURCE")
+		}
+		t.Fatal(err)
+	}
+	var st unix.Statfs_t
+	if err := unix.Statfs(mnt, &st); err != nil {
+		t.Fatal(err)
+	}
+	if n := st.Blocks * uint64(st.Bsize); n < 900<<20 {
+		t.Errorf("the file system has %d bytes after the resize", n)
 	}
 }
 

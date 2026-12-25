@@ -64,12 +64,17 @@ func TestMakeDiskSparseWindows(t *testing.T) {
 	if n >= size/2 {
 		t.Errorf("the new disk uses %d bytes; a sparse file uses almost none", n)
 	}
-	// A second makeDisk keeps the file.
-	if err := makeDisk(p, 2*size); err != nil {
-		t.Fatal(err)
+	// A second makeDisk makes the file larger, and never smaller.
+	for _, n := range []int64{2 * size, size} {
+		if err := makeDisk(p, n); err != nil {
+			t.Fatal(err)
+		}
+		if fi, _ := os.Lstat(p); fi.Size() != 2*size {
+			t.Errorf("makeDisk with %d bytes: the disk has %d bytes", n, fi.Size())
+		}
 	}
-	if fi, _ := os.Lstat(p); fi.Size() != size {
-		t.Errorf("makeDisk changed a disk that exists: %d bytes", fi.Size())
+	if n, err := diskUsage(p); err != nil || n >= size/2 {
+		t.Errorf("the larger disk uses %d bytes: %v", n, err)
 	}
 	if n, err := diskUsage(filepath.Join(t.TempDir(), "none")); n != 0 || err != nil {
 		t.Errorf("a missing disk: %d %v", n, err)

@@ -27,6 +27,12 @@ func openNoFollow(p string) (*os.File, error) {
 	return os.OpenFile(p, os.O_RDONLY|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 }
 
+// openWriteNoFollow opens the file p for writing, as openNoFollow does for
+// reading.
+func openWriteNoFollow(p string) (*os.File, error) {
+	return os.OpenFile(p, os.O_WRONLY|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+}
+
 // setSparse marks the new file f as a sparse file (FSCTL_SET_SPARSE), so
 // that the next Truncate allocates no clusters. A file system with no
 // sparse files, for example FAT, is an error: a disk image there would use

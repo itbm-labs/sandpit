@@ -12,6 +12,8 @@
 //     template (Image.BaseDisk), not from an unpacked root file system.
 //   - DeviceDiskLimit: the size of the disk device is the disk limit. The
 //     guest gets ENOSPC at the limit, and the sandbox continues to run.
+//   - DiskGrower: a driver with a disk device can make the disk of a
+//     sandbox larger.
 //   - ChangeExporter: the driver writes the changes of a stopped sandbox
 //     to its root file system as one OCI layer.
 //   - ReviewReader: the driver reads the upper layer of the review
@@ -20,10 +22,10 @@
 //     one file, so that a move to another host can copy the disk image.
 //
 // The microVM driver (package backend/microvm, the backends libkrun, vz
-// and openvmm) implements DiskImager, DeviceDiskLimit and ChangeExporter
-// (with an export VM). It also implements templates.DiskBuilder: it makes
-// the base disks of the templates. The gVisor driver implements
-// ChangeExporter and ReviewReader.
+// and openvmm) implements DiskImager, DeviceDiskLimit, DiskGrower and
+// ChangeExporter (with an export VM). It also implements
+// templates.DiskBuilder: it makes the base disks of the templates. The
+// gVisor driver implements ChangeExporter and ReviewReader.
 package backend
 
 import (
@@ -52,6 +54,9 @@ type Mount struct {
 
 // Shadow puts a sandbox-local folder over a guest path.
 type Shadow struct {
+	// Index is the number of the folder of the sandbox: HostDir ends with
+	// it. A folder keeps its number for the life of the sandbox.
+	Index int `json:"index"`
 	// GuestPath is the absolute guest path, for example
 	// /home/me/src/app/node_modules.
 	GuestPath string `json:"guest_path"`
@@ -263,6 +268,16 @@ type DeviceDiskLimit interface {
 	// DeviceDiskLimit tells that the disk limit is the size of the disk
 	// device. A DeviceDiskLimit driver returns true.
 	DeviceDiskLimit() bool
+}
+
+// DiskGrower is an optional interface of a DeviceDiskLimit driver. Prepare
+// of a driver that implements it makes the disk of a stopped sandbox larger
+// when Resources.DiskBytes is more than its size, and the guest makes the
+// file system larger at the start. No driver makes a disk smaller.
+type DiskGrower interface {
+	// GrowsDisk tells that the driver makes a disk larger. A DiskGrower
+	// driver returns true.
+	GrowsDisk() bool
 }
 
 // DiskMover is an optional interface of a Driver. A driver that implements
