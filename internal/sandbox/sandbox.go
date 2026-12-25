@@ -587,8 +587,9 @@ type CloneState struct {
 
 	// CheckedAt is the time of the last check that worked.
 	CheckedAt time.Time `json:"checked_at,omitzero"`
-	// Unchecked tells that the sandbox started after the last check that a
-	// stop made, so the clone can have more commits and changes.
+	// Unchecked tells that the clone can have more commits and changes than
+	// the numbers tell: the sandbox started after the last check of a stop, or
+	// the check did not see all commits.
 	Unchecked bool `json:"unchecked,omitempty"`
 	// UnfetchedCommits is the number of commits that are only on the
 	// sandbox disk: no ref of the host repository has them.
@@ -597,7 +598,8 @@ type CloneState struct {
 	// only in the refs refs/remotes/<Remote>/*.
 	UnmergedCommits int `json:"unmerged_commits,omitempty"`
 	// UncommittedFiles is the number of files that git status shows in the
-	// clone.
+	// clone, without the files that Sandpit copied from the host and that did
+	// not change.
 	UncommittedFiles int `json:"uncommitted_files,omitempty"`
 	// Stashes is the number of Git stash entries of the clone.
 	Stashes int `json:"stashes,omitempty"`
@@ -605,8 +607,9 @@ type CloneState struct {
 	// is its commit.
 	Branch string `json:"branch,omitempty"`
 	Head   string `json:"head,omitempty"`
-	// Branches are the branches of the clone. The list is empty when there
-	// are more than maxStoredBranches.
+	// Branches are the branches of the clone, and the branches that Sandpit
+	// makes for commits that no branch has (clonetags.go). The list is empty
+	// when there are more than maxStoredBranches.
 	Branches []CloneBranch `json:"branches,omitempty"`
 	// Note tells why the last check or the last automatic fetch did not
 	// work, or is empty.

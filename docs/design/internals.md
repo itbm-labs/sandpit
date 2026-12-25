@@ -1281,20 +1281,24 @@ clone at a stop, before a forced remove of a running sandbox, and at
 `POST /v1/sandboxes/{id}/clone/check`, which the CLI calls after an attach
 (`internal/sandbox/clonesync.go`):
 
-1. A shell script in the guest gives the branches, the HEAD, the number of
-   new commits, the number of stash entries and the entries of `git status`.
-   The manager parses this answer with limits (`probeParser`).
-2. When the host lacks a commit and `clone.auto_fetch` is on, a second script
+1. A shell script in the guest gives the branches, the HEAD, the tags, the
+   number of new commits, the number of stash entries and the entries of
+   `git status`. The manager parses this answer with limits (`probeParser`).
+2. When the clone has a tag that the host does not have, a second script gives
+   the commits that no branch, no remote and no commit of the host has
+   (`internal/sandbox/clonetags.go`). Such a tag, and a detached HEAD, get the
+   name of an extra branch: `tags/<tag>` and `detached-HEAD`.
+3. When the host lacks a commit and `clone.auto_fetch` is on, one more script
    writes a bundle into the Git folder of the clone. The script waits for a
    line on stdin, because the guest drops the output of a command that nobody
    reads. The bundle goes through a file and not through stdout, because an
    exec stream has no back pressure.
-3. The manager reads the bundle header (`workspace.ReadBundle`), and gives
+4. The manager reads the bundle header (`workspace.ReadBundle`), and gives
    the pack, at most 1 GiB, to `git unpack-objects --strict` when it is
    small, else to `git index-pack --strict --fix-thin`.
-4. The manager checks that the new commits are complete, and writes
+5. The manager checks that the new commits are complete, and writes
    `refs/remotes/sandpit-<name>/*` with `git update-ref`.
-5. The manager counts the commits that no ref of the host has
+6. The manager counts the commits that no ref of the host has
    (`unfetched_commits`) and the commits that only the refs of the remote
    have (`unmerged_commits`), and writes the numbers to `sandbox.json`.
 
@@ -1328,6 +1332,10 @@ The files that Git does not give (`internal/sandbox/includes.go` and
   repository. For a clone, the files go as a tar stream to `OpFilesPut`.
 - With no `--include-uncommitted`, a clone gets a warning with the names of the
   files that are not committed.
+- After the copy into a clone, a script in the guest keeps an index of all files
+  in `.git/sandpit-copied`, and the list of the files that differ from the commit
+  in `.git/sandpit-copied.list`. A later check compares the files with this
+  index, and does not count a file of the list that did not change.
 
 A diff of a clone (`internal/sandbox/clonediff.go`) runs one script in the
 guest. The base is the merge base of the `HEAD` of the clone and the refs of

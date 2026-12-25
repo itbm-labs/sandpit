@@ -30,6 +30,9 @@ import (
 // manager adds its pack to the object store of the host repository, and
 // makes the branches refs/remotes/sandpit-<name>/*.
 //
+// The commits that only a new tag has, or only a detached HEAD, come under the
+// name of an extra branch (clonetags.go).
+//
 // All that the guest sends is untrusted. The manager checks the format and
 // the limits of the answers, and package workspace imports the pack with a
 // private Git directory (workspace.ObjectStore).
@@ -56,10 +59,21 @@ const (
 	maxCloneTips = 1000
 	// maxCloneBranches is the largest number of branches of a clone.
 	maxCloneBranches = 2000
+	// maxCloneTags is the largest number of new tags of a clone that the
+	// manager reads.
+	maxCloneTags = 1000
 	// maxStoredBranches is the largest number of branches in CloneState.
 	maxStoredBranches = 200
-	// maxCloneField is the longest field of the answer of the probe.
+	// maxCloneField is the longest field of the answer of the probe, and
+	// maxCloneEntry is the longest tag or path that the manager reads. A
+	// path has at most 4096 bytes.
 	maxCloneField = 512 << 10
+	maxCloneEntry = 8 << 10
+	// maxCopiedEntries and maxCopiedBytes limit the names of the copied files
+	// that the manager reads. The number of files that Sandpit copies has a
+	// smaller limit.
+	maxCopiedEntries = 100000
+	maxCopiedBytes   = 32 << 20
 	// maxCloneCount is the largest number of commits or files that the
 	// manager accepts from a guest.
 	maxCloneCount = 1 << 30
@@ -72,9 +86,6 @@ const (
 	cloneBundleExecID = guestproto.QuietExecPrefix + "bundle-"
 	// cloneBundleFile is the bundle in the Git folder of the clone.
 	cloneBundleFile = "sandpit-fetch.bundle"
-	// detachedBranch is the name of the branch that the fetch makes for the
-	// commits of a detached HEAD.
-	detachedBranch = "detached-HEAD"
 )
 
 // CloneBranch is a branch of the clone of a sandbox at the last check.
@@ -232,7 +243,7 @@ func (m *manager) checkClone(ctx context.Context, e *entry, rt *runtime, last bo
 	}
 	m.updateClone(e, func(c *CloneState) {
 		c.CheckedAt = time.Now().UTC()
-		c.Unchecked = !last
+		c.Unchecked = !last || res.partial
 		c.UnfetchedCommits, c.UnmergedCommits = res.unfetched, res.unmerged
 		c.UncommittedFiles, c.Stashes = res.files, res.stashes
 		c.Branch, c.Head, c.Branches = res.branch, res.head, res.stored()
@@ -262,8 +273,14 @@ type cloneCheckResult struct {
 	unfetched int
 	unmerged  int
 	fetched   bool
-	// detached tells that nameHead added a branch.
-	detached bool
+	// detached is the name of the branch that nameHead added, or empty.
+	detached string
+	// tagRefs are the refs of the tags that addTags added as branches, and
+	// tagCommits are their commits.
+	tagRefs    []string
+	tagCommits []string
+	// partial tells that the check did not see all commits.
+	partial bool
 	// note tells why the fetch did not get all commits, or is empty.
 	note string
 }
@@ -300,11 +317,19 @@ func (r *cloneRun) check(ctx context.Context) (*cloneCheckResult, *Error) {
 	defer store.Close()
 
 	tips := cloneTips(refs, c.Remote)
-	probe, xerr := r.probe(ctx, tips)
+	probe, xerr := r.probe(ctx, tips, refs)
 	if xerr != nil {
 		return nil, xerr
 	}
 	res := &cloneCheckResult{cloneProbe: *probe}
+	if xerr := r.addTags(ctx, res, tips); xerr != nil {
+		if ctx.Err() != nil {
+			return nil, asError(ctx.Err(), CodeUnavailable)
+		}
+		// The branches are more important.
+		res.partial = true
+		res.note = "Sandpit cannot read the new tags of the clone: " + xerr.Message
+	}
 	res.nameHead()
 	missing := func() (bool, error) {
 		have, err := store.HasCommits(ctx, workspace.Objects(res.branches))
@@ -322,7 +347,7 @@ func (r *cloneRun) check(ctx context.Context) (*cloneCheckResult, *Error) {
 			if ctx.Err() != nil {
 				return nil, asError(ctx.Err(), CodeUnavailable)
 			}
-			res.note = "The automatic fetch did not work: " + cleanText(err.Error(), maxErrText)
+			res.setNote("The automatic fetch did not work: " + cleanText(err.Error(), maxErrText))
 		} else if lack, err = missing(); err != nil {
 			return nil, hostErr("read the commits", err)
 		}
@@ -335,8 +360,8 @@ func (r *cloneRun) check(ctx context.Context) (*cloneCheckResult, *Error) {
 				return nil, asError(ctx.Err(), CodeUnavailable)
 			}
 			lack = true
-			if r.fetch && res.note == "" {
-				res.note = "The automatic fetch did not get all objects: " + cleanText(err.Error(), maxErrText)
+			if r.fetch {
+				res.setNote("The automatic fetch did not get all objects: " + cleanText(err.Error(), maxErrText))
 			}
 		}
 	}
@@ -350,12 +375,12 @@ func (r *cloneRun) check(ctx context.Context) (*cloneCheckResult, *Error) {
 		failed, err := r.setBranches(ctx, store, res.branches)
 		switch {
 		case err != nil:
-			res.note = "The automatic fetch cannot write the branches: " + cleanText(err.Error(), maxErrText)
-		case len(failed) > 0:
-			res.note = fmt.Sprintf("The automatic fetch cannot write the branch %s in the host repository.", cleanText(failed[0].Name, 100))
-			if n := len(failed); n > 1 {
-				res.note = fmt.Sprintf("The automatic fetch cannot write %d branches in the host repository, for example %s.", n, cleanText(failed[0].Name, 100))
-			}
+			res.setNote("The automatic fetch cannot write the branches: " + cleanText(err.Error(), maxErrText))
+		case len(failed) == 1:
+			res.setNote(fmt.Sprintf("The automatic fetch cannot write the branch %s in the host repository.", cleanText(failed[0].Name, 100)))
+			res.fetched = true
+		case len(failed) > 1:
+			res.setNote(fmt.Sprintf("The automatic fetch cannot write %d branches in the host repository, for example %s.", len(failed), cleanText(failed[0].Name, 100)))
 			res.fetched = true
 		default:
 			res.fetched = true
@@ -367,6 +392,14 @@ func (r *cloneRun) check(ctx context.Context) (*cloneCheckResult, *Error) {
 	return res, nil
 }
 
+// setNote sets the note, unless the check has one: the first problem can be
+// the cause of the next one.
+func (r *cloneCheckResult) setNote(note string) {
+	if r.note == "" {
+		r.note = note
+	}
+}
+
 // setBranches writes the refs of the remote. The lock is that of the
 // changes of the remotes, so that two calls do not change the refs of one
 // repository at the same time.
@@ -374,34 +407,6 @@ func (r *cloneRun) setBranches(ctx context.Context, store *workspace.ObjectStore
 	r.m.repoMu.Lock()
 	defer r.m.repoMu.Unlock()
 	return store.SetRemoteBranches(ctx, r.clone.Remote, branches)
-}
-
-// nameHead adds the branch detachedBranch for the commits of a detached
-// HEAD that no branch has.
-func (r *cloneCheckResult) nameHead() {
-	if r.head == "" || r.branch != "" || slices.ContainsFunc(r.branches, func(b workspace.Ref) bool { return b.Object == r.head || b.Name == detachedBranch }) {
-		return
-	}
-	r.branches = append(r.branches, workspace.Ref{Name: detachedBranch, Object: r.head})
-	r.detached = true
-}
-
-// dropHead removes the branch of nameHead when another branch, or a ref of
-// the host, has all its commits. The host has the commits.
-func (r *cloneCheckResult) dropHead(ctx context.Context, store *workspace.ObjectStore, others []workspace.Ref) error {
-	if !r.detached {
-		return nil
-	}
-	i := slices.IndexFunc(r.branches, func(b workspace.Ref) bool { return b.Name == detachedBranch })
-	if i < 0 {
-		return nil
-	}
-	rest := slices.Delete(slices.Clone(r.branches), i, i+1)
-	n, err := store.CountCommits(ctx, []string{r.branches[i].Object}, workspace.Objects(append(slices.Clone(rest), others...)))
-	if err == nil && n == 0 {
-		r.branches = rest
-	}
-	return err
 }
 
 // cloneTips returns the commits of the host refs that the manager names to
@@ -452,21 +457,30 @@ type cloneProbe struct {
 	// branches are the branches, with short names. The names are not
 	// checked (workspace.ValidBranch).
 	branches []workspace.Ref
+	// tags are the tags, with short names, that the host does not have. The
+	// object can be a tag object. moreTags tells that the clone has more than
+	// maxCloneTags of them.
+	tags     []workspace.Ref
+	moreTags bool
 	// commits is the number of commits that the host did not have, as far
 	// as the guest knows.
 	commits int
 	stashes int
 	// files is the number of files that git status shows: changed, added,
-	// deleted and untracked files that .gitignore does not ignore.
+	// deleted and untracked files that .gitignore does not ignore. A file
+	// that Sandpit copied from the host does not count while it is the same
+	// (cloneCopiedScript).
 	files int
 }
 
 // cloneProbeScript prints the state of the clone $1. The other arguments
 // are commits that the host has. It waits for a line on stdin first, so that
 // it gives no output before the manager reads it. Each field ends with a NUL
-// byte: the commit of HEAD, the ref of HEAD, the branches (one line each),
-// the number of new commits, the number of stash entries, then the entries of
-// git status.
+// byte: the commit of HEAD, the ref of HEAD, the branches (one line each), the
+// tags (one line each), the number of new commits of HEAD and the branches, and
+// the number of stash entries. Then the entries of the files come: the files
+// that Sandpit copied from the host and an empty entry, the files that changed
+// after the copy and an empty entry, and the entries of git status.
 const cloneProbeScript = `IFS= read -r _ || exit 3
 c=$1
 shift
@@ -477,15 +491,38 @@ head=$(g rev-parse --verify --quiet 'HEAD^{commit}')
 printf '%s\0%s\0' "$head" "$(g symbolic-ref --quiet HEAD)"
 g for-each-ref --format='%(objectname) %(refname)' refs/heads || exit 4
 printf '\0'
+g for-each-ref --format='%(objectname) %(refname)' refs/tags || exit 4
+printf '\0'
 set -- --not --remotes=` + cloneOrigin + ` "$@"
 [ -z "$head" ] || set -- HEAD "$@"
 printf '%s\0' "$(g rev-list --count --ignore-missing --branches "$@")"
 printf '%s\0' "$(g rev-list --count --walk-reflogs refs/stash -- 2>/dev/null)"
+i=$c/.git/` + cloneCopiedFile + `
+if [ -s "$i.list" ] && [ -f "$i" ] && (
+  GIT_INDEX_FILE=$i
+  export GIT_INDEX_FILE
+  g update-index -q --refresh >/dev/null 2>&1
+  g diff-files --name-only -z >"$i.new" 2>/dev/null
+); then
+  cat "$i.list"
+  printf '\0'
+  cat "$i.new"
+  printf '\0'
+else
+  printf '\0\0'
+fi
+rm -f "$i.new"
 g status --porcelain=v1 -z --no-renames --untracked-files=all`
 
-// probe asks git in the guest for the state of the clone.
-func (r *cloneRun) probe(ctx context.Context, tips []string) (*cloneProbe, *Error) {
-	p := &probeParser{}
+// probe asks git in the guest for the state of the clone. refs are the refs of
+// the host, and tips are commits of them.
+func (r *cloneRun) probe(ctx context.Context, tips []string, refs []workspace.Ref) (*cloneProbe, *Error) {
+	p := &probeParser{hostTags: map[string]string{}}
+	for _, ref := range refs {
+		if name, ok := strings.CutPrefix(ref.Name, "refs/tags/"); ok {
+			p.hostTags[name] = ref.Object
+		}
+	}
 	code, msg, xerr := r.m.guestScript(ctx, r.rt, r.name, cloneProbeExecID+randHex(4), cloneProbeScript, append([]string{r.clone.Path}, tips...), p)
 	if xerr != nil {
 		return nil, xerr
@@ -510,62 +547,173 @@ func (r *cloneRun) gitFailed(what string, code int, msg string) *Error {
 		"git cannot %s in sandbox %s (exit code %d): %s", what, r.name, code, msg)
 }
 
-// probeParser reads the output of cloneProbeScript. It is an io.Writer, so
-// that the number of files has no limit. The output is untrusted.
-type probeParser struct {
-	field  []byte
-	fields []string
-	files  int
-	err    error
-}
+// The sections of the output of cloneProbeScript.
+const (
+	probeHead = iota
+	probeBranch
+	probeBranches
+	probeTags
+	probeCommits
+	probeStashes
+	// The entries of probeCopied and of probeChanged end with an empty entry.
+	probeCopied
+	probeChanged
+	probeFiles
+)
 
-// probeFields is the number of fields before the entries of git status.
-const probeFields = 5
+// probeParser reads the output of cloneProbeScript. It is an io.Writer, so
+// that the numbers of files and tags have no limit. The output is untrusted.
+type probeParser struct {
+	// hostTags are the tags of the host, with the ID of the object of each.
+	hostTags map[string]string
+
+	section int
+	// part is the current field, line or entry. long tells that part has only
+	// its start.
+	part   []byte
+	long   bool
+	fields [probeCopied]string
+
+	tags     []workspace.Ref
+	moreTags bool
+	// copied has the paths of the files that Sandpit copied from the host and
+	// that did not change. The value tells that the copy deleted the file.
+	// status is the status of the next path.
+	copied     map[string]bool
+	copiedSize int
+	status     string
+	files      int
+	err        error
+}
 
 func (p *probeParser) Write(b []byte) (int, error) {
 	n := len(b)
 	for len(b) > 0 && p.err == nil {
-		i := bytes.IndexByte(b, 0)
-		part := b
-		if i >= 0 {
-			part = b[:i]
+		ends := "\x00"
+		if p.section == probeTags {
+			ends = "\n\x00"
 		}
-		if len(p.fields) < probeFields {
-			if len(p.field)+len(part) > maxCloneField {
-				p.err = errors.New("a field is too long")
-				break
-			}
-			p.field = append(p.field, part...)
-		}
+		i := bytes.IndexAny(b, ends)
 		if i < 0 {
+			p.add(b)
 			break
 		}
-		b = b[i+1:]
-		if len(p.fields) < probeFields {
-			p.fields = append(p.fields, string(p.field))
-			p.field = p.field[:0]
-		} else if p.files < maxCloneCount {
-			p.files++
+		p.add(b[:i])
+		if p.err == nil {
+			p.end(b[i])
 		}
+		b = b[i+1:]
 	}
 	return n, nil
+}
+
+// add adds bytes to the current part.
+func (p *probeParser) add(b []byte) {
+	limit := maxCloneEntry
+	if p.section < probeCopied && p.section != probeTags {
+		limit = maxCloneField
+	}
+	if room := limit - len(p.part); len(b) > room {
+		if p.section < probeCopied {
+			p.err = errors.New("a field is too long")
+			return
+		}
+		b, p.long = b[:room], true
+	}
+	p.part = append(p.part, b...)
+}
+
+// end ends the current part, which has the byte sep after it.
+func (p *probeParser) end(sep byte) {
+	s, long := string(p.part), p.long
+	p.part, p.long = p.part[:0], false
+	switch p.section {
+	case probeTags:
+		if s != "" {
+			p.tag(s)
+		}
+		if sep == '\n' {
+			return
+		}
+	case probeCopied:
+		if s != "" {
+			p.copy(s, long)
+			return
+		}
+	case probeChanged:
+		if s != "" {
+			delete(p.copied, s)
+			return
+		}
+	case probeFiles:
+		p.file(s, long)
+		return
+	default:
+		p.fields[p.section] = s
+	}
+	p.section++
+}
+
+// tag reads a line of the tags. It keeps only a tag that the host does not
+// have, or that has another object there.
+func (p *probeParser) tag(line string) {
+	id, ref, _ := strings.Cut(line, " ")
+	name, ok := strings.CutPrefix(ref, "refs/tags/")
+	switch {
+	case !ok || !workspace.ValidObjectID(id):
+		p.err = errors.New("bad tag")
+	case p.hostTags[name] == id:
+	case len(p.tags) >= maxCloneTags:
+		p.moreTags = true
+	default:
+		p.tags = append(p.tags, workspace.Ref{Name: name, Object: id})
+	}
+}
+
+// copy reads an entry of the copied files: a status, or the path after it.
+// A path above the limits counts as a file of the agent.
+func (p *probeParser) copy(s string, long bool) {
+	if p.status == "" {
+		p.status = s
+		return
+	}
+	if !long && len(p.copied) < maxCopiedEntries && p.copiedSize+len(s) <= maxCopiedBytes {
+		if p.copied == nil {
+			p.copied = map[string]bool{}
+		}
+		p.copied[s] = p.status == "D"
+		p.copiedSize += len(s)
+	}
+	p.status = ""
+}
+
+// file counts an entry of git status, for example " M name".
+func (p *probeParser) file(s string, long bool) {
+	if !long && len(s) > 3 {
+		if deleted, ok := p.copied[s[3:]]; ok && deleted == strings.Contains(s[:2], "D") {
+			return
+		}
+	}
+	if p.files < maxCloneCount {
+		p.files++
+	}
 }
 
 func (p *probeParser) finish() (*cloneProbe, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
-	if len(p.fields) < probeFields {
+	if p.section < probeFiles {
 		return nil, errors.New("the answer is not complete")
 	}
-	out := &cloneProbe{head: p.fields[0], files: p.files}
+	out := &cloneProbe{head: p.fields[probeHead], files: p.files, tags: p.tags, moreTags: p.moreTags}
 	if out.head != "" && !workspace.ValidObjectID(out.head) {
 		return nil, errors.New("bad commit ID of HEAD")
 	}
-	if b, ok := strings.CutPrefix(p.fields[1], "refs/heads/"); ok && workspace.ValidBranch(b) {
+	if b, ok := strings.CutPrefix(p.fields[probeBranch], "refs/heads/"); ok && workspace.ValidBranch(b) {
 		out.branch = b
 	}
-	for line := range strings.Lines(p.fields[2]) {
+	for line := range strings.Lines(p.fields[probeBranches]) {
 		id, ref, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
 		name, ok := strings.CutPrefix(ref, "refs/heads/")
 		if !ok || !workspace.ValidObjectID(id) {
@@ -577,12 +725,12 @@ func (p *probeParser) finish() (*cloneProbe, error) {
 		out.branches = append(out.branches, workspace.Ref{Name: name, Object: id})
 	}
 	var err error
-	if out.commits, err = probeCount(p.fields[3]); err != nil {
+	if out.commits, err = probeCount(p.fields[probeCommits]); err != nil {
 		return nil, errors.New("bad number of commits")
 	}
-	if p.fields[4] != "" {
+	if n := p.fields[probeStashes]; n != "" {
 		// With no stash, git gives no number.
-		if out.stashes, err = probeCount(p.fields[4]); err != nil {
+		if out.stashes, err = probeCount(n); err != nil {
 			return nil, errors.New("bad number of stash entries")
 		}
 	}
@@ -599,18 +747,16 @@ func probeCount(s string) (int, error) {
 
 // The fetch.
 
-// cloneBundleScript writes the bundle $2 with the commits of the clone $1.
-// $3 is "source" to leave out the commits that the clone has from the host
-// repository, or "all". The other arguments are commits that the host has.
+// cloneBundleScript writes the bundle $2 with the commits of the clone $1. The
+// other arguments are the tags to add, then --not and the commits that the host
+// has.
 const cloneBundleScript = `IFS= read -r _ || exit 3
-c=$1 f=$1/.git/$2 mode=$3
-shift 3
+c=$1 f=$1/.git/$2
+shift 2
 cd "$c" || exit 3
 rm -f "$f" "$f.lock"
 g() { git --git-dir="$c/.git" --work-tree="$c" "$@"; }
 command -v git >/dev/null || exit 127
-[ "$mode" = all ] || set -- --remotes=` + cloneOrigin + ` "$@"
-[ $# -eq 0 ] || set -- --not "$@"
 head=$(g rev-parse --verify --quiet 'HEAD^{commit}')
 [ -z "$head" ] || set -- HEAD "$@"
 g bundle create "$f" --ignore-missing --branches "$@" >/dev/null && exit
@@ -634,12 +780,15 @@ var errCloneTooLarge = errors.New("the new commits are too large")
 // delete of a branch. The second bundle then has them.
 func (r *cloneRun) fetchObjects(ctx context.Context, store *workspace.ObjectStore, res *cloneCheckResult, tips []string) error {
 	var first error
-	for _, mode := range []string{"source", "all"} {
-		b, err := r.fetchBundle(ctx, store, mode, tips)
+	for _, not := range [][]string{{"--remotes=" + cloneOrigin}, nil} {
+		b, err := r.fetchBundle(ctx, store, slices.Concat(res.tagRefs, []string{"--not"}, not, tips))
 		if err == nil {
-			ids := make([]string, 0, len(b.Refs))
+			ids := slices.Clone(res.tagCommits)
 			for _, ref := range b.Refs {
-				ids = append(ids, ref.Object)
+				// The object of a tag can be a tag object.
+				if !strings.HasPrefix(ref.Name, "refs/tags/") {
+					ids = append(ids, ref.Object)
+				}
 			}
 			if err = store.CheckConnected(ctx, ids, tips); err == nil {
 				res.update(b)
@@ -661,13 +810,15 @@ func (r *cloneRun) fetchObjects(ctx context.Context, store *workspace.ObjectStor
 
 // update takes the branches of the bundle b.
 func (r *cloneCheckResult) update(b *workspace.Bundle) {
+	// The agent can make a commit with a detached HEAD after the probe.
+	defer r.nameHead()
 	for _, ref := range b.Refs {
 		name, ok := strings.CutPrefix(ref.Name, "refs/heads/")
 		if ref.Name == "HEAD" {
 			if r.branch != "" {
 				continue
 			}
-			name, ok, r.head = detachedBranch, true, ref.Object
+			name, ok, r.head = r.detached, r.detached != "", ref.Object
 		}
 		if !ok {
 			continue
@@ -686,9 +837,9 @@ func (r *cloneCheckResult) update(b *workspace.Bundle) {
 }
 
 // fetchBundle makes a bundle in the guest, and adds its pack to the object
-// store of the host.
-func (r *cloneRun) fetchBundle(ctx context.Context, store *workspace.ObjectStore, mode string, tips []string) (*workspace.Bundle, error) {
-	args := append([]string{r.clone.Path, cloneBundleFile, mode}, tips...)
+// store of the host. revs are the last arguments of cloneBundleScript.
+func (r *cloneRun) fetchBundle(ctx context.Context, store *workspace.ObjectStore, revs []string) (*workspace.Bundle, error) {
+	args := append([]string{r.clone.Path, cloneBundleFile}, revs...)
 	code, msg, xerr := r.m.guestScript(ctx, r.rt, r.name, cloneBundleExecID+randHex(4), cloneBundleScript, args, io.Discard)
 	if xerr != nil {
 		return nil, xerr
@@ -727,7 +878,7 @@ func (r *cloneRun) fetchBundle(ctx context.Context, store *workspace.ObjectStore
 	if b.SHA256 != store.SHA256() {
 		return nil, errors.New("the clone and the host repository have different object formats")
 	}
-	if len(b.Refs) > maxCloneBranches+1 {
+	if len(b.Refs) > maxCloneBranches+maxCloneTags+1 {
 		return nil, fmt.Errorf("the clone has more than %d branches", maxCloneBranches)
 	}
 	if err := store.ImportPack(ctx, br, maxCloneBundle); err != nil {

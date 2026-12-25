@@ -144,7 +144,7 @@ func (g *cloneGuest) Serve(req guestproto.Request, st net.Conn) {
 		g.mu.Unlock()
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true})
 		_, _, _ = guestproto.ReadTyped(st)
-		_ = guestproto.WriteTyped(st, guestproto.FrameStdout, []byte("\x00refs/heads/main\x00\x000\x00\x00"))
+		_ = guestproto.WriteTyped(st, guestproto.FrameStdout, []byte("\x00refs/heads/main\x00\x00\x000\x00\x00\x00\x00"))
 		b, _ := json.Marshal(guestproto.Exit{})
 		_ = guestproto.WriteTyped(st, guestproto.FrameExit, b)
 		return

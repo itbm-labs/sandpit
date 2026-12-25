@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/cloneinfo"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -31,7 +32,10 @@ const (
 	copyFilesTimeout = 10 * time.Minute
 	// cloneFilesExecID starts the IDs of the guest execs that change files
 	// of a new clone (see cloneProbeExecID).
-	cloneFilesExecID = "sandpit-clone-files-"
+	cloneFilesExecID = guestproto.QuietExecPrefix + "files-"
+	// cloneCopiedFile is the index of cloneCopiedScript in the Git folder of
+	// the clone. The list has the suffix .list.
+	cloneCopiedFile = "sandpit-copied"
 	// maxRemoveArgs is the largest number of bytes of the names that one
 	// guest exec deletes.
 	maxRemoveArgs = 32 << 10
@@ -272,6 +276,9 @@ func (m *manager) copyIntoClone(ctx context.Context, rt *runtime, sb *Sandbox) (
 	if err == nil && len(f.deleted) > 0 {
 		err = m.removeFromClone(ctx, rt, sb, f.deleted)
 	}
+	if f.set != nil || len(f.deleted) > 0 {
+		m.noteCopied(ctx, rt, sb)
+	}
 	if ctx.Err() != nil {
 		return nil, nil, guestError(sb.Name, ctx.Err())
 	}
@@ -327,6 +334,35 @@ func (m *manager) removeFromClone(ctx context.Context, rt *runtime, sb *Sandbox,
 		names = names[n:]
 	}
 	return nil
+}
+
+// cloneCopiedScript keeps which files of the new clone $1 Git shows because
+// Sandpit copied or deleted them, so that they do not count as work of the agent
+// (cloneProbeScript). It makes an index with all files, and the list of the
+// differences to the commit. It runs before the agent starts.
+const cloneCopiedScript = `IFS= read -r _ || exit 3
+c=$1 i=$1/.git/` + cloneCopiedFile + `
+cd "$c" || exit 3
+rm -f "$i" "$i.lock" "$i.list"
+cp "$c/.git/index" "$i" || exit 4
+GIT_INDEX_FILE=$i
+export GIT_INDEX_FILE
+g() { git --git-dir="$c/.git" --work-tree="$c" "$@"; }
+g add --all . && g diff-index --cached --name-status --no-renames -z HEAD -- >"$i.list" && exit
+code=$?
+rm -f "$i" "$i.lock" "$i.list"
+exit $code`
+
+// noteCopied runs cloneCopiedScript in the clone of sb. Without its result,
+// the copied files count as files that the agent did not commit.
+func (m *manager) noteCopied(ctx context.Context, rt *runtime, sb *Sandbox) {
+	code, msg, xerr := m.guestScript(ctx, rt, sb.Name, cloneFilesExecID+randHex(4), cloneCopiedScript, []string{sb.Clone.Path}, io.Discard)
+	if xerr == nil && code != 0 {
+		xerr = newError(CodeInternal, "", "git failed with exit code %d: %s", code, msg)
+	}
+	if xerr != nil {
+		m.log.Warn("cannot note the copied files of a clone; they count as files that are not committed", "sandbox", sb.Name, "err", xerr.Message)
+	}
 }
 
 // addWarnings adds the warnings that the sandbox does not have. The caller

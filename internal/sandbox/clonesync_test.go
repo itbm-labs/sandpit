@@ -510,9 +510,14 @@ func TestCloneFetchMissingBase(t *testing.T) {
 
 func TestProbeParser(t *testing.T) {
 	id := strings.Repeat("a", 40)
-	good := id + "\x00refs/heads/main\x00" + id + " refs/heads/main\n" + id + " refs/heads/a/b\n\x003\x00\x00 M a\x00?? b\nc\x00"
+	other := strings.Repeat("b", 40)
+	good := id + "\x00refs/heads/main\x00" + id + " refs/heads/main\n" + id + " refs/heads/a/b\n\x00" +
+		id + " refs/tags/host\n" + id + " refs/tags/moved\n" + id + " refs/tags/v/1\n\x003\x00\x00" +
+		// The copied files, and the ones of them that changed.
+		"M\x00same\x00A\x00new\nfile\x00D\x00gone\x00D\x00again\x00M\x00changed\x00\x00changed\x00\x00" +
+		" M same\x00?? new\nfile\x00 D gone\x00 M again\x00 M changed\x00 M a\x00?? b\nc\x00"
 	for _, size := range []int{1, 7, len(good)} {
-		p := &probeParser{}
+		p := &probeParser{hostTags: map[string]string{"host": id, "moved": other}}
 		for b := []byte(good); len(b) > 0; {
 			n := min(size, len(b))
 			if _, err := p.Write(b[:n]); err != nil {
@@ -521,8 +526,9 @@ func TestProbeParser(t *testing.T) {
 			b = b[n:]
 		}
 		got, err := p.finish()
-		want := &cloneProbe{head: id, branch: "main", commits: 3, files: 2,
-			branches: []workspace.Ref{{Name: "main", Object: id}, {Name: "a/b", Object: id}}}
+		want := &cloneProbe{head: id, branch: "main", commits: 3, files: 4,
+			branches: []workspace.Ref{{Name: "main", Object: id}, {Name: "a/b", Object: id}},
+			tags:     []workspace.Ref{{Name: "moved", Object: id}, {Name: "v/1", Object: id}}}
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("size %d: %+v %v", size, got, err)
 		}
@@ -530,14 +536,19 @@ func TestProbeParser(t *testing.T) {
 	for name, s := range map[string]string{
 		"empty":        "",
 		"cut":          id + "\x00refs/heads/main\x00",
-		"bad head":     "HEAD\x00\x00\x000\x00\x00",
-		"bad branch":   id + "\x00\x00" + id + " refs/tags/x\n\x000\x00\x00",
-		"bad ID":       id + "\x00\x00abc refs/heads/x\n\x000\x00\x00",
-		"bad count":    id + "\x00\x00\x00many\x00\x00",
-		"negative":     id + "\x00\x00\x00-1\x00\x00",
-		"bad stash":    id + "\x00\x00\x001\x00x\x00",
-		"long field":   strings.Repeat("a", maxCloneField+1) + "\x00\x00\x000\x00\x00",
-		"many entries": id + "\x00\x00" + strings.Repeat(id+" refs/heads/x\n", maxCloneBranches+1) + "\x000\x00\x00",
+		"no copies":    id + "\x00\x00\x00\x000\x00\x00",
+		"cut copies":   id + "\x00\x00\x00\x000\x00\x00A\x00x\x00\x00x\x00",
+		"bad head":     "HEAD\x00\x00\x00\x000\x00\x00\x00\x00",
+		"bad branch":   id + "\x00\x00" + id + " refs/tags/x\n\x00\x000\x00\x00\x00\x00",
+		"bad ID":       id + "\x00\x00abc refs/heads/x\n\x00\x000\x00\x00\x00\x00",
+		"bad tag":      id + "\x00\x00\x00" + id + " refs/heads/x\n\x000\x00\x00\x00\x00",
+		"bad tag ID":   id + "\x00\x00\x00abc refs/tags/x\n\x000\x00\x00\x00\x00",
+		"long tag":     id + "\x00\x00\x00" + id + " refs/tags/" + strings.Repeat("x", maxCloneEntry) + "\n\x000\x00\x00\x00\x00",
+		"bad count":    id + "\x00\x00\x00\x00many\x00\x00\x00\x00",
+		"negative":     id + "\x00\x00\x00\x00-1\x00\x00\x00\x00",
+		"bad stash":    id + "\x00\x00\x00\x001\x00x\x00\x00\x00",
+		"long field":   strings.Repeat("a", maxCloneField+1) + "\x00\x00\x00\x000\x00\x00\x00\x00",
+		"many entries": id + "\x00\x00" + strings.Repeat(id+" refs/heads/x\n", maxCloneBranches+1) + "\x00\x000\x00\x00\x00\x00",
 	} {
 		p := &probeParser{}
 		_, _ = p.Write([]byte(s))
@@ -545,14 +556,21 @@ func TestProbeParser(t *testing.T) {
 			t.Errorf("%s: no error, %+v", name, got)
 		}
 	}
+	// A long path is a file of the agent, and the tags have a limit.
+	long := strings.Repeat("x", maxCloneEntry+1)
+	p := &probeParser{}
+	_, _ = p.Write([]byte(id + "\x00\x00\x00" + strings.Repeat(id+" refs/tags/x\n", maxCloneTags+1) + "\x000\x00\x00A\x00" + long + "\x00\x00\x00?? " + long + "\x00"))
+	if got, err := p.finish(); err != nil || len(got.tags) != maxCloneTags || !got.moreTags || got.files != 1 {
+		t.Errorf("limits: %v, %+v", err, got)
+	}
 }
 
 func FuzzProbeParser(f *testing.F) {
 	id := strings.Repeat("a", 40)
-	f.Add([]byte(id+"\x00refs/heads/main\x00"+id+" refs/heads/main\n\x003\x002\x00 M a\x00"), uint8(3))
-	f.Add([]byte("\x00\x00\x000\x00\x00"), uint8(1))
+	f.Add([]byte(id+"\x00refs/heads/main\x00"+id+" refs/heads/main\n\x00"+id+" refs/tags/v1\n\x003\x002\x00A\x00a\x00D\x00b\x00\x00a\x00\x00 M a\x00 D b\x00"), uint8(3))
+	f.Add([]byte("\x00\x00\x00\x000\x00\x00\x00\x00"), uint8(1))
 	f.Fuzz(func(t *testing.T, data []byte, size uint8) {
-		p := &probeParser{}
+		p := &probeParser{hostTags: map[string]string{"v1": id}}
 		for b := data; len(b) > 0; {
 			n := min(int(size)+1, len(b))
 			_, _ = p.Write(b[:n])
@@ -562,13 +580,70 @@ func FuzzProbeParser(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if got.commits < 0 || got.stashes < 0 || got.files < 0 || len(got.branches) > maxCloneBranches ||
+		if got.commits < 0 || got.stashes < 0 || got.files < 0 || len(got.branches) > maxCloneBranches || len(got.tags) > maxCloneTags ||
 			got.head != "" && !workspace.ValidObjectID(got.head) || got.branch != "" && !workspace.ValidBranch(got.branch) {
 			t.Errorf("bad probe %+v", got)
 		}
-		for _, b := range got.branches {
+		for _, b := range append(got.branches, got.tags...) {
 			if !workspace.ValidObjectID(b.Object) {
 				t.Errorf("bad branch %q", b.Name)
+			}
+		}
+	})
+}
+
+func TestTagsParser(t *testing.T) {
+	a, b, c := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	good := a + "\n" + c + "^{commit} missing\n" + b + "\n\x00" + a + "\n" + c + "\n"
+	for _, size := range []int{1, 7, len(good)} {
+		p := &tagsParser{want: 3, only: map[string]bool{}}
+		for s := []byte(good); len(s) > 0; {
+			n := min(size, len(s))
+			_, _ = p.Write(s[:n])
+			s = s[n:]
+		}
+		if err := p.finish(); err != nil || !slices.Equal(p.commits, []string{a, "", b}) || !p.only[a] || p.only[b] || p.count != 2 {
+			t.Errorf("size %d: %+v %v", size, p, err)
+		}
+	}
+	for name, s := range map[string]string{
+		"empty":      "",
+		"no list":    a + "\n",
+		"one tag":    "\x00",
+		"three tags": a + "\n" + a + "\n" + a + "\n\x00",
+		"cut":        a + "\n" + b + "\n\x00" + a,
+		"bad commit": a + "\n" + b + "\n\x00main\n",
+		"bad end":    a + "\n" + b + "\n\x00" + a + "\x00",
+		"part":       a + "\n" + b + "\x00",
+		"long":       a + "\n" + strings.Repeat("x", maxCloneEntry+1) + "\n\x00",
+	} {
+		p := &tagsParser{want: 2, only: map[string]bool{}}
+		_, _ = p.Write([]byte(s))
+		if err := p.finish(); err == nil {
+			t.Errorf("%s: no error, %+v", name, p)
+		}
+	}
+}
+
+func FuzzTagsParser(f *testing.F) {
+	id := strings.Repeat("a", 40)
+	f.Add([]byte(id+"\nx missing\n\x00"+id+"\n"), uint8(2), uint8(9))
+	f.Fuzz(func(t *testing.T, data []byte, want, size uint8) {
+		p := &tagsParser{want: int(want), only: map[string]bool{}}
+		for b := data; len(b) > 0; {
+			n := min(int(size)+1, len(b))
+			_, _ = p.Write(b[:n])
+			b = b[n:]
+		}
+		if p.finish() != nil {
+			return
+		}
+		if len(p.commits) != int(want) || p.count < 0 {
+			t.Errorf("bad result %+v", p)
+		}
+		for _, c := range p.commits {
+			if c != "" && !workspace.ValidObjectID(c) {
+				t.Errorf("bad commit %q", c)
 			}
 		}
 	})

@@ -180,8 +180,12 @@ $ git fetch sandpit-<name>
   changes, and the number of Git stash entries.
 - When the HEAD of the clone is not on a branch, its commits come into the
   branch `sandpit-<name>/detached-HEAD`.
-- Sandpit does not get the tags of the sandbox. To get them, run
-  `git fetch sandpit-<name> --tags` while the sandbox runs.
+- When only a tag has a commit, the commit comes into the branch
+  `sandpit-<name>/tags/<tag>`. Sandpit does not make the tag in your
+  repository. To get the tags, run `git fetch sandpit-<name> --tags` while the
+  sandbox runs.
+- If the clone has a branch with one of these names, Sandpit adds a number, for
+  example `sandpit-<name>/tags-2/<tag>`.
 - Sandpit does not get more than 1 GiB of new objects. `sandpit inspect`
   then shows a note. Use `git fetch` for such a clone.
 - For a stopped sandbox, `git fetch sandpit-<name>` gives the branches that
@@ -252,6 +256,9 @@ files. A file that you copy is in the sandbox, so the agent can read it: do
 not copy a file with secrets that the agent must not have. Use
 [credentials](credentials.md) for these.
 
+A copied file in a clone does not count as work of the agent while the agent
+does not change it. `sandpit rm` then does not ask about it.
+
 - Sandpit copies at most 50000 files and 2 GiB. For more files, it copies
   none and shows a warning.
 - A symbolic link that points out of the repository, a device file and a FIFO
@@ -270,9 +277,9 @@ Sandbox claude-my-app has 1 file that is not committed. Remove the sandbox and l
 
 - The numbers come from the check at the last stop. The stop first ends the
   processes in the sandbox, so the check also finds a commit that a process
-  makes when it ends. When Sandpit could not
-  check the clone, for example because the host lost power, the question
-  tells you. Start and stop the sandbox to check the clone.
+  makes when it ends.
+- When Sandpit could not check the clone, for example because the host lost
+  power, the question tells you. Start and stop the sandbox to check the clone.
 - `sandpit rm -f` does not ask. For a running sandbox, it first gets the
   commits. Then it shows a warning about the work that it deleted.
 - `sandpit rm` removes the remote `sandpit-<name>` from the host repository,
