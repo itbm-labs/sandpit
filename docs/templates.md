@@ -44,8 +44,8 @@ See [Agent templates on first use](#agent-templates-on-first-use).
 
 | Template | Contents | Agent | Published |
 | --- | --- | --- | --- |
-| `ghcr.io/itbm-labs/sandpit/base:1-slim` | The tools that each agent needs. See [Base templates](#base-templates). | `shell` | Yes |
-| `ghcr.io/itbm-labs/sandpit/base:1-docker` | `base:1-slim` and Docker Engine. | - | Yes |
+| `ghcr.io/itbm-labs/sandpit/base:1-slim` | The tools that each agent needs. See [Base templates](#base-templates). | - | Yes |
+| `ghcr.io/itbm-labs/sandpit/base:1-docker` | `base:1-slim` and Docker Engine. | `shell` | Yes |
 | `ghcr.io/itbm-labs/sandpit/base:1` | `base:1-docker`, more languages, databases, a browser and a display. | - | Yes |
 | `claude-code` | A base template and Claude Code. | `claude` | No |
 | `codex` | A base template and the OpenAI Codex CLI. | `codex` | No |
@@ -77,17 +77,20 @@ Each base template has all that the ones before it have:
 
 | Name | Image | Use it for | Download | On the disk |
 | --- | --- | --- | --- | --- |
-| `slim` | `base:1-slim` | Most work. This is the default. | 152 MB | 0.6 GB |
-| `docker` | `base:1-docker` | Work that runs containers or builds images. | 256 MB | 1 GB |
+| `slim` | `base:1-slim` | Work with no containers. The smallest download. | 152 MB | 0.6 GB |
+| `docker` | `base:1-docker` | Most work. Each sandbox can run its own Docker Engine. This is the default. | 256 MB | 1 GB |
 | `full` | `base:1` | Work that needs Go, PHP, Ruby, Java, Rust, a database server, a browser or a [display](display.md). | Less than 1.5 GB | 5.7 GB |
 
 The sizes are for `linux/amd64`. The agent is not in these numbers. For
 example, Claude Code adds a download of 186 MB.
 
+With a slow connection or a small disk, use `slim`. It has no Docker Engine,
+but you can [add it later](#docker-in-a-sandbox-of-the-slim-template).
+
 To select a base template for a new sandbox, use its name with `--template`:
 
 ```console
-$ sandpit run claude --template docker
+$ sandpit run claude --template slim
 ```
 
 - The name works for each official agent and for the `shell` agent. The
@@ -99,10 +102,11 @@ $ sandpit run claude --template docker
 
   ```yaml
   agents:
-    claude: docker
+    claude: slim
   ```
 
-- A sandbox keeps its template. To add Docker to a sandbox that exists, see
+- A sandbox keeps its template. To add Docker to a sandbox of the `slim`
+  template, see
   [Docker in a sandbox of the slim template](#docker-in-a-sandbox-of-the-slim-template).
 - `sandpit run --display` uses `full` when you do not select a base
   template, because only `full` has the programs of a display.
@@ -137,8 +141,9 @@ to its log.
 
 ### Docker in a sandbox of the slim template
 
-The `slim` template has no Docker Engine. The `docker` command in such a
-sandbox tells you, and the agent, how to get it. You have two ways:
+The default base template `docker` has Docker Engine. The `slim` template
+does not have it. The `docker` command in a `slim` sandbox tells you, and the
+agent, how to get it. You have two ways:
 
 - Make a new sandbox with the `docker` template:
 
@@ -235,7 +240,7 @@ pulls a template. To check it yourself, use
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```console
-$ cosign verify ghcr.io/itbm-labs/sandpit/base:1-slim \
+$ cosign verify ghcr.io/itbm-labs/sandpit/base:1-docker \
     --certificate-identity-regexp '^https://github.com/itbm-labs/sandpit/\.github/workflows/templates\.yml@' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -251,8 +256,8 @@ the progress, and then makes the sandbox:
 ```console
 $ sandpit create claude
 Creating sandbox claude-my-app for the agent claude...
-create: looking for the base image ghcr.io/itbm-labs/sandpit/base:1-slim
-create: downloading the base image: 60.0 MiB of 144.9 MiB (41%); downloading @anthropic-ai/claude-code-linux-x64 2.1.332: 88.8 MiB of 177.5 MiB (50%)
+create: looking for the base image ghcr.io/itbm-labs/sandpit/base:1-docker
+create: downloading the base image: 100.0 MiB of 244.1 MiB (41%); downloading @anthropic-ai/claude-code-linux-x64 2.1.332: 88.8 MiB of 177.5 MiB (50%)
 ...
 create: starting the sandbox
 Sandbox claude-my-app is ready (running).
@@ -301,10 +306,10 @@ To make the template on another [base template](#base-templates), add
 `--base`:
 
 ```console
-$ sandpit template build --official claude-code --base docker
+$ sandpit template build --official claude-code --base slim
 ```
 
-A sandbox with `--template docker` then uses this template. The daemon does
+A sandbox with `--template slim` then uses this template. The daemon does
 not download the agent again. The template has the version of the agent that
 [the settings](#agent-versions) select.
 
@@ -377,7 +382,7 @@ it. New sandboxes use the new image. To give the new image to an existing
 sandbox, remove the sandbox and make it again.
 
 The `shell` agent uses the base template itself, and keeps the one that the
-host has. To get the newest build, run `sandpit template pull slim`.
+host has. To get the newest build, run `sandpit template pull docker`.
 
 ### Use another base template
 
@@ -387,13 +392,13 @@ sandbox of `sandpit template build`, and of the `shell` agent:
 
 ```yaml
 templates:
-  base_image: docker
+  base_image: slim
 ```
 
 - The value is the name of a [base template](#base-templates) (`slim`,
   `docker` or `full`), or a registry reference of an image of your own, for
   example `registry.example.com/mirror/sandpit-base:1-docker`. The default is
-  `slim`.
+  `docker`.
 - The image must have the user `agent`, `/bin/bash` and the GNU C library
   (glibc). Codex, Gemini CLI and GitHub Copilot CLI also need Node.js.
 - The image can also be a template that only your computer has, for example
@@ -458,7 +463,7 @@ template each time, set it as the default of the agent. See
 
 For larger changes, copy the Dockerfile from `templates/NAME/` and change
 it. Start it from a base template, for example
-`FROM ghcr.io/itbm-labs/sandpit/base:1-slim`, not from an official agent
+`FROM ghcr.io/itbm-labs/sandpit/base:1-docker`, not from an official agent
 template name: the name changes with each Sandpit version, and the builder
 sandbox does not have the image.
 
@@ -721,7 +726,7 @@ daemon also makes a base disk with all the layers at the first start.
 1. Write a Dockerfile that starts from a [base template](#base-templates):
 
    ```dockerfile
-   FROM ghcr.io/itbm-labs/sandpit/base:1-slim
+   FROM ghcr.io/itbm-labs/sandpit/base:1-docker
 
    USER root
    RUN apt-get update \
@@ -729,6 +734,8 @@ daemon also makes a base disk with all the layers at the first start.
     && rm -rf /var/lib/apt/lists/*
    USER agent
    ```
+
+   For a smaller template with no Docker Engine, start from `base:1-slim`.
 
 2. Build and push the image with your OCI tool:
 
@@ -759,8 +766,9 @@ host needs no Docker:
 $ sandpit template build -t claude-pg:1 .
 ```
 
-- The builder sandbox starts from the base template `docker` and uses your
-  network policy. The policy must allow the registries of the `FROM` images.
+- The builder sandbox starts from the base template `docker`, or from your
+  setting `templates.base_image`. It uses your network policy. The policy must
+  allow the registries of the `FROM` images.
 - The command removes the builder sandbox at the end. Use `--keep` to keep
   it and look for errors.
 - The command copies the image archive out of the builder sandbox to the
@@ -1159,7 +1167,9 @@ Docker Agent gets its model catalogue from `models.dev`.
 ### Other agents
 
 To run an agent that has no adapter, make a template with the agent and a
-command label, and use it with the `shell` agent:
+command label, and use it with the `shell` agent. This example starts from
+`base:1-slim`, because the agent needs no Docker Engine. If the agent must
+run containers, start from `base:1-docker`:
 
 ```dockerfile
 FROM ghcr.io/itbm-labs/sandpit/base:1-slim

@@ -165,7 +165,7 @@ for each agent. The adapter gives:
 | `claude` | Claude Code | The official template `claude-code` |
 | `codex` | OpenAI Codex CLI | The official template `codex` |
 | `gemini` | Gemini CLI | The official template `gemini` |
-| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | The base template `slim` |
+| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | The base template `docker` |
 | `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` |
 | `docker-agent` | Docker Agent | The official template `docker-agent` |
 
@@ -213,12 +213,12 @@ the ones before it have:
 
 | Name | Contents | Download |
 | --- | --- | --- |
-| `slim` (the default) | Git, GitHub CLI, Node.js, Python with uv | 152 MB |
-| `docker` | `slim`, and Docker Engine with Buildx and Compose | 256 MB |
+| `slim` | Git, GitHub CLI, Node.js, Python with uv | 152 MB |
+| `docker` (the default) | `slim`, and Docker Engine with Buildx and Compose | 256 MB |
 | `full` | `docker`, and Go, PHP, Ruby, Java, Rust, PostgreSQL, MariaDB, Valkey, SQLite, Playwright with Chromium, and a display | Less than 1.5 GB |
 
 To select one, use `--template`, for example
-`sandpit run claude --template docker`. See
+`sandpit run claude --template full`. See
 [Base templates](templates.md#base-templates).
 
 The official agent templates, for example `claude-code`, are Dockerfiles in
@@ -488,9 +488,10 @@ See [Published ports](ports.md).
 
 ## Docker in the sandbox
 
-Each sandbox can run its own Docker Engine. The template must have it: use
-`--template docker` or `--template full`. The default base template `slim`
-does not have Docker Engine. To add it to a sandbox that exists, see
+Each sandbox can run its own private Docker Engine. The template must have
+it, as the default base template `docker` and the base template `full` do.
+The base template `slim` does not have Docker Engine. To add it to a sandbox
+of that template, see
 [Docker in a sandbox of the slim template](templates.md#docker-in-a-sandbox-of-the-slim-template).
 
 `sandpit-init` starts `dockerd` on the first use of `/var/run/docker.sock`.

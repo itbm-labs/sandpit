@@ -167,7 +167,8 @@ To make a sandbox:
 4. Select the workspace folder.
 5. Optional: type a name.
 6. Optional: select a **Base template**: **Slim**, **Docker** or **Full**.
-   Without a selection, the sandbox uses the one in the settings. See
+   Without a selection, the sandbox uses the one in the settings, which is
+   **Docker** when you do not change it. See
    [Base templates](templates.md#base-templates).
 7. Optional: select a backend.
 8. Optional: select a screen size in **Display**. The sandbox then gets a

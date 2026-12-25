@@ -224,9 +224,8 @@ $ sandpit stop claude-my-app
    template on your computer. The agent templates are not published: Sandpit
    makes each one once for each version, from a published base template and
    the packages of the vendor. For Claude Code on x86-64, the first run
-   downloads about 340 MB. The sandbox has Git, GitHub CLI, Python and
-   Node.js. To also get Docker Engine, use
-   `sandpit run claude --template docker`. See
+   downloads about 440 MB. The sandbox has its own private Docker Engine,
+   Git, GitHub CLI, Python and Node.js. For other base templates, see
    [docs/templates.md](docs/templates.md#base-templates).
 3. `sandpit policy log --follow` shows each connection that the sandbox
    opens, and the decision.

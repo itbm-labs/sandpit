@@ -119,8 +119,8 @@ sandboxes. See [OAuth logins](credentials.md#oauth-logins).
 The command does these steps:
 
 1. The first time, the daemon makes the official Claude Code template on
-   your computer. It downloads the published base template `slim`, and adds
-   Claude Code from the npm registry: about 340 MB in total for x86-64. This
+   your computer. It downloads the published base template `docker`, and adds
+   Claude Code from the npm registry: about 440 MB in total for x86-64. This
    happens once for each Sandpit version. See
    [Agent templates on first use](templates.md#agent-templates-on-first-use).
    To use the newest version of an agent, see
@@ -129,12 +129,14 @@ The command does these steps:
 3. It mounts `~/src/my-app` in the sandbox at the same path.
 4. It starts Claude Code in that folder and attaches your terminal.
 
-The sandbox has Git, GitHub CLI, Node.js and Python. When your project needs
-more, select another [base template](templates.md#base-templates):
+The sandbox has Git, GitHub CLI, Node.js, Python and its own private Docker
+Engine: `docker build`, `docker run` and `docker compose` work with no
+option. See [Docker in the sandbox](concepts.md#docker-in-the-sandbox).
 
-- `sandpit run claude --template docker` also has Docker Engine.
-- `sandpit run claude --template full` also has Go, PHP, Ruby, Java, Rust,
-  database servers and a browser. It is a large download.
+When your project needs more, use `sandpit run claude --template full`. This
+sandbox also has Go, PHP, Ruby, Java, Rust, database servers and a browser. It
+is a large download. For a smaller download, see
+[Base templates](templates.md#base-templates).
 
 Claude Code runs with no permission prompts, because the sandbox is the
 isolation boundary. The agent can change the files in `~/src/my-app`. Use

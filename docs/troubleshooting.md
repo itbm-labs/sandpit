@@ -441,9 +441,9 @@ of 166.3 MiB (28%)". This is correct. Sandpit does not publish the agent
 templates. See
 [Agent templates on first use](templates.md#agent-templates-on-first-use).
 
-- The first agent also downloads the base template: 152 MB for x86-64. The
-  next agents use the same files. With `--template docker` or
-  `--template full`, the download is larger. See
+- The first agent also downloads the base template: 256 MB for x86-64. The
+  next agents use the same files. With `--template full`, the download is
+  larger. With `--template slim`, it is smaller. See
   [Base templates](templates.md#base-templates).
 - When a second command needs the same template, it waits for the first
   one, and shows the same progress.
@@ -464,7 +464,7 @@ policy has no effect on these downloads.
 | `HOST sent the HTTP status 404` | The vendor removed this version. Upgrade Sandpit, or [select another version](templates.md#agent-versions). |
 | `the download of PACKAGE from HOST does not have the pinned checksum` | A proxy or a filter in the network changed the file. The daemon did not use it. Try again in another network. |
 | `not enough free disk space` | Free some disk space. `sandpit df` shows what Sandpit uses. |
-| `the registry does not have this image` for a base image | The registry removed the image that this Sandpit version pins, or a mirror does not have it. Upgrade Sandpit. Or get the newest image with the command in the hint, for example `sandpit template pull slim`, then try again. |
+| `the registry does not have this image` for a base image | The registry removed the image that this Sandpit version pins, or a mirror does not have it. Upgrade Sandpit. Or get the newest image with the command in the hint, for example `sandpit template pull docker`, then try again. |
 | Another error about the base image | See [The template pull fails](#the-template-pull-fails). |
 
 After you fix the problem, run the command again. The daemon does not
@@ -740,16 +740,17 @@ folder stays, remove it with `sudo rm -rf`.
 ### The sandbox has no Docker Engine
 
 The `docker` command says "this sandbox has no Docker Engine". The sandbox
-uses the base template `slim`, which does not have it.
+uses the base template `slim`, which does not have it. `slim` is not the
+default: `--template`, `settings.yaml` or a custom template selected it.
 
 - To add Docker Engine to this sandbox, run `sudo sandpit-add-docker` in the
   sandbox. From the host, run
   `sandpit exec -u root NAME -- sandpit-add-docker`. The network policy must
   allow `download.docker.com:443` and `deb.debian.org:80`. The `balanced`
   preset allows them.
-- To make new sandboxes with Docker Engine, use `--template docker`. To do
-  this for all new sandboxes, set `templates.base_image: docker` in
-  `settings.yaml`.
+- To make a new sandbox with Docker Engine, use `--template docker`. To do
+  this for all new sandboxes, remove `slim` from `templates.base_image` and
+  `agents` in `settings.yaml`.
 
 See [Docker in a sandbox of the slim template](templates.md#docker-in-a-sandbox-of-the-slim-template).
 

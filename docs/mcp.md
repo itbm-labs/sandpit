@@ -410,8 +410,8 @@ request of a sandbox. These rules apply:
 - A helper is mountless. It uses the `shell` agent, and it has no MCP
   gateway.
 - The image is the `--image` of the definition, or the setting
-  `templates.base_image`. The default is the base template `slim`, which has
-  Node.js and Python with uv, but no Docker Engine.
+  `templates.base_image`. The default is the base template `docker`, which has
+  Node.js and Python with uv. A helper never starts a Docker Engine.
 - The limits are those of the definition, else `mcp.helper.resources`,
   else `resources`.
 - A helper stops when its parent stops. It also stops when it gets no

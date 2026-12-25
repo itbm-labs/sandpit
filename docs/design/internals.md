@@ -1182,6 +1182,11 @@ compression of the published images.
 - `Bases`, `LookupBase` and `BaseByRef` in `templates/base.go` give the short
   names and the references. The reference of `full` is the variable
   `defaultBaseImage`. The other ones add `-slim` and `-docker` to its tag.
+- `DefaultBase` in `templates/base.go` is the default, `docker`, so that each
+  sandbox has a Docker Engine with no option. The agent Dockerfiles and
+  `docker-bake.hcl` name the same base template, and a test compares them.
+  `BuilderImage` gives the template of the builder sandbox. It is the base
+  image of the settings, except for `slim`: then it is `docker`.
 - The create request, `agents.<name>.template` and `templates.base_image`
   accept a short name. The daemon resolves it, so a client needs no list of
   references. The feature `base-templates` tells a client that the daemon
