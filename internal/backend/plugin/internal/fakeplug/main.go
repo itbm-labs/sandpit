@@ -507,8 +507,14 @@ func helperMain(args []string) {
 			if err != nil {
 				return
 			}
-			fmt.Fprintf(c, "fake-guest %s\n", *id)
-			c.Close()
+			go func() {
+				defer c.Close()
+				fmt.Fprintf(c, "fake-guest %s\n", *id)
+				// Wait for the end of the client, as a guest agent does. On
+				// macOS, a client cannot read the address of a peer that
+				// closed the connection already.
+				_, _ = io.Copy(io.Discard, c)
+			}()
 		}
 	}()
 	go func() {
