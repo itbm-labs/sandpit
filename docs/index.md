@@ -29,6 +29,23 @@ When something does not work, read [Troubleshooting](troubleshooting.md).
 
 ## Guides
 
+Do one task, step by step:
+
+- [Your own agent](guides/own-agent.md): run an agent that Sandpit does not
+  know.
+- [Git](guides/git.md): select a workspace mode, review the commits, sign
+  them and push.
+- [Private registries](guides/private-registries.md): private images and
+  packages, and the proxy of a company.
+- [Network rules](guides/network-rules.md): find a blocked host, and write
+  the rules for a project or a team.
+- [CI and jobs with no terminal](guides/ci.md): run an agent in a script, a
+  CI job or a timer.
+- [A remote server](guides/remote-server.md): run your sandboxes on another
+  computer.
+- [Editors and desktop apps](guides/editors.md): connect an editor or a
+  desktop agent app to a sandbox.
+
 Work with sandboxes:
 
 - [Workspaces](workspaces.md): direct mode, clone mode, review mode, mounts
