@@ -314,8 +314,9 @@ func (a *app) checkOtherOptions(sb *api.Sandbox, opts []otherOption) error {
 }
 
 // existingSandbox returns the sandbox that the daemon uses for the create
-// request req, or nil when the daemon makes a new sandbox. It also returns
-// nil when the CLI cannot tell: then the daemon decides.
+// request req, or nil when the daemon makes a new sandbox, or makes a
+// sandbox complete whose create did not end. It also returns nil when the
+// CLI cannot tell: then the daemon decides.
 func (a *app) existingSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
 	if req.Worktree != nil {
 		// The daemon makes the path of the worktree.
@@ -344,7 +345,7 @@ func (a *app) existingSandbox(ctx context.Context, c *client.Client, req api.San
 	var found *api.Sandbox
 	for i, sb := range list {
 		switch {
-		case sb.Agent != req.Agent, sb.Mode != *req.Mode, sb.Helper != nil, sb.State == api.SandboxStateRemoving,
+		case sb.Agent != req.Agent, sb.Mode != *req.Mode, sb.Helper != nil, sb.State == api.SandboxStateRemoving, incomplete(&sb),
 			(req.Kits == nil) != (sb.Kit == nil), req.Kits != nil && !sameKits(&sb, *req.Kits),
 			req.Workspace == nil && str(sb.Workspace) != "",
 			req.Workspace != nil && !c.Remote() && !sameHostFolder(str(sb.Workspace), *req.Workspace):

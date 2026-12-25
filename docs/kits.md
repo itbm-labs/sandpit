@@ -327,7 +327,16 @@ phase `runtime`. A restart runs only the policy step of the runtime phase
 and the kit.start step. A restart keeps the lock and the selection of the
 kits.
 
-The agent session of a kit sandbox starts after the kit phases.
+The sandbox has the state `starting` until the kit phases end. Then it has
+the state `running`, and the agent session starts. While the sandbox has
+the state `starting`, you can run a command in it with `sandpit exec`, for
+example to look at a hook that hangs. The MCP servers of the sandbox also
+work in this state, so a hook can use them. `sandpit stop` ends the phases
+and stops the sandbox. The next start then runs the open phases again.
+
+When the daemon stops during a phase, the sandbox keeps running. The next
+daemon goes on with the phase. No hook runs two times in one start of the
+sandbox.
 
 Each step sends a `kit.phase` event when it starts and when it ends. The
 event has the phase (`install` or `runtime`), the step and the state

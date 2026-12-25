@@ -206,7 +206,7 @@ func (m *manager) checkCloneNow(ctx context.Context, key string) (*Sandbox, erro
 			return nil, asError(err, CodeUnavailable)
 		}
 		unlockEntry(e)
-	case sb.State == StateRunning && sb.Clone.Ready:
+	case guestServes(sb) && sb.Clone.Ready:
 		rt, xerr := m.guestRuntime(e)
 		if xerr != nil {
 			return nil, xerr

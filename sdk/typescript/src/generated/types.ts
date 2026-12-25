@@ -215,6 +215,9 @@ export type MirrorInfo = components["schemas"]["MirrorInfo"];
 /** The schema Mount of the API. */
 export type Mount = components["schemas"]["Mount"];
 
+/** The schema NetworkLogInfo of the API. */
+export type NetworkLogInfo = components["schemas"]["NetworkLogInfo"];
+
 /** The schema NetworkRecord of the API. */
 export type NetworkRecord = components["schemas"]["NetworkRecord"];
 
@@ -388,6 +391,9 @@ export type SandboxPending = components["schemas"]["SandboxPending"];
 
 /** The schema SandboxRecreate of the API. */
 export type SandboxRecreate = components["schemas"]["SandboxRecreate"];
+
+/** The schema SandboxRepair of the API. */
+export type SandboxRepair = components["schemas"]["SandboxRepair"];
 
 /** The schema SandboxState of the API. */
 export type SandboxState = components["schemas"]["SandboxState"];

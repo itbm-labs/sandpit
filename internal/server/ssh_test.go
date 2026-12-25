@@ -435,7 +435,7 @@ func TestSSHSDK(t *testing.T) {
 	h := newHarness(t)
 	m := h.withSSHManager()
 	m.setServe(func(c net.Conn) { serveExecSSH(m.hostKey, c) })
-	c := serveUnix(t, h)
+	c := serveLocal(t, h)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 

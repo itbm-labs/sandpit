@@ -234,6 +234,7 @@ func TestBrowserLoopFlood(t *testing.T) {
 		fb.frames <- browserFrame(t, guestproto.BrowserOpen{URL: "https://example.com/" + itoa(i)})
 	}
 	eventually(t, "two calls run", func() bool { return h.active.Load() == maxBrowserCalls })
+	eventually(t, "no accept call", func() bool { return fb.waiting.Load() == 0 })
 	time.Sleep(100 * time.Millisecond)
 	if p := h.peak.Load(); p != maxBrowserCalls {
 		t.Errorf("peak %d, want %d", p, maxBrowserCalls)

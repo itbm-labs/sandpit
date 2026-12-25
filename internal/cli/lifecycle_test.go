@@ -18,6 +18,16 @@ import (
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
+// inGuest returns the guest path of a workspace or a mount of the host.
+func inGuest(t *testing.T, host string) string {
+	t.Helper()
+	p, err := guestPath(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 func TestRunCreateBody(t *testing.T) {
 	h := newHarness(t)
 	ws := h.workspace("my-app")
@@ -43,7 +53,7 @@ func TestRunCreateBody(t *testing.T) {
 		"agent_args": []any{"--model", "opus"},
 		"start":      true,
 		"mounts": []any{
-			map[string]any{"source": extra, "destination": extra},
+			map[string]any{"source": extra, "destination": inGuest(t, extra)},
 			map[string]any{"source": ref, "destination": "/ref", "read_only": true},
 		},
 		"resources": map[string]any{"cpus": float64(2), "memory_bytes": float64(4 << 30), "disk_bytes": float64(10 << 30)},
@@ -628,11 +638,12 @@ func TestDoctorGit(t *testing.T) {
 	}
 	host.mu.Unlock()
 	links := map[string]string{"/usr/bin/" + GitRemoteHelper: "/opt/sandpit/sandpit", "/usr/bin/sandpit": "/opt/sandpit/sandpit"}
+	noLinks := p.evalSymlinks
 	p.evalSymlinks = func(s string) (string, error) {
 		if r, ok := links[s]; ok {
 			return r, nil
 		}
-		return s, nil
+		return noLinks(s)
 	}
 	p.executable = func() (string, error) { return "/usr/bin/sandpit", nil }
 	h.mustRun(0, "doctor")

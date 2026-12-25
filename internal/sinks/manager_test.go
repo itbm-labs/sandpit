@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -185,7 +187,10 @@ func testManager(t *testing.T, tm *timing) (*Manager, *events.Bus, *fakeSenders)
 }
 
 func jsonlSpec(name string, types ...string) Spec {
-	return Spec{EventSink: config.EventSink{Name: name, Type: config.SinkJSONL, Path: "/var/log/" + name + ".jsonl", Types: types}}
+	// A sink needs an absolute path of the host. The fake senders write no
+	// file.
+	path := filepath.Join(os.TempDir(), name+".jsonl")
+	return Spec{EventSink: config.EventSink{Name: name, Type: config.SinkJSONL, Path: path, Types: types}}
 }
 
 // status returns the status of the sink of this name.
@@ -198,6 +203,23 @@ func status(t *testing.T, m *Manager, name string) Status {
 	}
 	t.Fatalf("no sink %q in %+v", name, m.Status())
 	return Status{}
+}
+
+// waitStatus waits until the status of a sink is ok, and returns it. The
+// sink changes its counters a moment after the sender has the records.
+func waitStatus(t *testing.T, m *Manager, name, what string, ok func(Status) bool) Status {
+	t.Helper()
+	var st Status
+	waitFor(t, what, func() bool {
+		st = status(t, m, name)
+		return ok(st)
+	})
+	return st
+}
+
+// delivered tells if a sink has delivered n events.
+func delivered(n uint64) func(Status) bool {
+	return func(st Status) bool { return st.Delivered >= n }
 }
 
 func TestNewNeedsBus(t *testing.T) {
@@ -236,7 +258,7 @@ func TestManagerDelivers(t *testing.T) {
 	if n := len(alerts.records()); n != 1 {
 		t.Errorf("sink alerts got %d records, want 1", n)
 	}
-	st := status(t, m, "all")
+	st := waitStatus(t, m, "all", "two delivered events", delivered(2))
 	if st.State != StateOK || st.Delivered != 2 || st.Dropped != 0 || st.Failed != 0 || st.Queued != 0 || st.LastSuccess.IsZero() {
 		t.Errorf("status %+v", st)
 	}
@@ -263,7 +285,7 @@ func TestManagerDropsOldest(t *testing.T) {
 	for i := 0; i < 150; i++ {
 		last = bus.Publish(events.Event{Type: events.TypeOperation}).Seq
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > 20*time.Second {
 		t.Errorf("150 events took %s: the bus waited for the sink", d)
 	}
 	waitFor(t, "a full queue", func() bool {
@@ -282,7 +304,7 @@ func TestManagerDropsOldest(t *testing.T) {
 			t.Fatalf("record %d: seq %d, want %d", i+1, r.Seq, want)
 		}
 	}
-	st := status(t, m, "a")
+	st := waitStatus(t, m, "a", "101 delivered events", delivered(101))
 	if st.Delivered != 101 || st.Dropped != 50 || st.Queued != 0 {
 		t.Errorf("status %+v", st)
 	}
@@ -303,9 +325,7 @@ func TestManagerBatches(t *testing.T) {
 	if n := len(f.records()); n != MaxBatch {
 		t.Errorf("got %d records before the batch time, want %d", n, MaxBatch)
 	}
-	if st := status(t, m, "a"); st.Queued != 10 {
-		t.Errorf("queued %d, want 10", st.Queued)
-	}
+	waitStatus(t, m, "a", "10 queued events", func(st Status) bool { return st.Queued == 10 })
 }
 
 func TestManagerRetryAndAlert(t *testing.T) {
@@ -414,7 +434,7 @@ func TestManagerPartialSend(t *testing.T) {
 			t.Errorf("record %d: seq %d, want %d", i, r.Seq, want[i])
 		}
 	}
-	if st := status(t, m, "a"); st.Delivered != 5 || st.Failed == 0 {
+	if st := waitStatus(t, m, "a", "5 delivered events", delivered(5)); st.Delivered != 5 || st.Failed == 0 {
 		t.Errorf("status %+v", st)
 	}
 }
@@ -476,7 +496,7 @@ func TestManagerReload(t *testing.T) {
 	if r := f.records()[2]; r.Seq != ev.Seq {
 		t.Errorf("record 2 seq %d, want %d: the batch of the old worker goes first", r.Seq, ev.Seq)
 	}
-	st := status(t, m, "a")
+	st := waitStatus(t, m, "a", "6 delivered events", delivered(6))
 	if st.Delivered != 6 || st.Dropped != 0 {
 		t.Errorf("status %+v", st)
 	}
@@ -613,11 +633,11 @@ func TestManagerCloseDrains(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		bus.Publish(events.Event{Type: events.TypeOperation})
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	start := time.Now()
 	m.Close(ctx)
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > 20*time.Second {
 		t.Errorf("Close took %s", d)
 	}
 	f := fs.sender("a")

@@ -4,6 +4,7 @@ package secrets
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // TestProbeNoBus checks that the real probe returns at once when there is
@@ -65,15 +68,27 @@ func startTestBus(t *testing.T) string {
 	if err := cmd.Start(); err != nil {
 		t.Skipf("start dbus-daemon: %v", err)
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	for range 100 {
-		if _, err := os.Stat(sock); err == nil {
-			return "unix:path=" + sock
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-exited })
+	// dbus-daemon makes the socket file before it listens.
+	waittest.Until(t, "dbus-daemon listens", func() bool {
+		select {
+		case <-exited:
+			t.Skip("dbus-daemon does not run on this host")
+		default:
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Skip("dbus-daemon did not start")
-	return ""
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	})
+	return "unix:path=" + sock
 }
 
 func TestProbeBusWithoutSecretService(t *testing.T) {

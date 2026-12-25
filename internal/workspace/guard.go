@@ -145,6 +145,9 @@ type guard struct {
 	// incomplete is set after the alert for a search that stopped at its
 	// bound.
 	incomplete bool
+	// checked, when it is not nil, gets a call after each check of all the
+	// Git directories in run, when the watches are on. Only tests set it.
+	checked func()
 	// keep, revert and known are GuardConfig.Keep, RevertConfig and Known.
 	keep   func(*TakenFile) error
 	revert bool
@@ -409,6 +412,9 @@ func (g *guard) run(ctx context.Context) error {
 	g.checkAll(false)
 	g.watch()
 	g.checkMu.Unlock()
+	if g.checked != nil {
+		g.checked()
+	}
 
 	ticker := time.NewTicker(guardInterval)
 	defer ticker.Stop()
@@ -480,6 +486,9 @@ func (g *guard) run(ctx context.Context) error {
 			g.checkAll(false)
 			g.watch()
 			g.checkMu.Unlock()
+			if g.checked != nil {
+				g.checked()
+			}
 		}
 	}
 }

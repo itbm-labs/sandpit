@@ -121,6 +121,20 @@ func (m *manager) creating() string {
 	return ""
 }
 
+// unknownTemplate returns the name of a sandbox that uses a template that the
+// manager does not know, or "". The manager cannot read the state file of
+// such a sandbox (unreadable.go).
+func (m *manager) unknownTemplate() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.byID {
+		if !e.gone && e.sb.Repair == RepairStateFile && e.sb.Template.Digest == "" {
+			return e.sb.Name
+		}
+	}
+	return ""
+}
+
 // usersOf returns the names of the sandboxes that use a template.
 func (m *manager) usersOf(key string) []string {
 	t, err := m.tpl.Get(key)

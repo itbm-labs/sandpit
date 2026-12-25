@@ -342,6 +342,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	} else {
 		reuse = m.findReuseLocked(ag.Name, mode, ws, kitReq)
 	}
+	// A sandbox whose create did not end gets the settings of this
+	// request, and keeps its ID and its name (repair.go).
+	var broken *entry
+	if reuse != nil && reuse.incompleteLocked() {
+		broken, reuse = reuse, nil
+	}
 	if reuse != nil {
 		// The kits are fixed at create; a recreate changes them.
 		if xerr := checkReuseKits(reuse, kitReq, req); xerr != nil {
@@ -379,6 +385,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, dockerDirErr
 	}
 	name := req.Name
+	if broken != nil {
+		name = broken.sb.Name
+	}
 	if name == "" {
 		if name, xerr = m.allocNameLocked(defaultName(ag.Name, ws.Path)); xerr != nil {
 			m.mu.Unlock()
@@ -386,9 +395,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 	}
 	var id string
-	if mv != nil {
+	switch {
+	case mv != nil:
 		id = mv.id
-	} else {
+	case broken != nil:
+		id = broken.sb.ID
+	default:
 		id = m.allocIDLocked()
 	}
 	sb := &Sandbox{
@@ -400,6 +412,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Backend:   beName,
 		Template:  TemplateRef{Ref: tplRef},
 		State:     StateCreating,
+		Repair:    RepairCreate,
 		Resources: res,
 		Mounts:    mounts,
 		Shadows:   shadows.paths,
@@ -421,6 +434,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		AutoRemove:    req.AutoRemove,
 	}
 	sb.ShadowFiles = shadows.files
+	if mv != nil {
+		// The bundle of an import is gone after a stop of the daemon.
+		sb.Repair = RepairRemove
+	}
 	mv.moveShadowDirs(sb)
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
@@ -441,11 +458,22 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 	if wt != nil {
 		sb.Worktree = m.newWorktreeStateLocked(wt.Worktree, ws)
-		sb.CopiedFiles = wt.copied
-		addWarnings(sb, wt.warnings)
+		if broken != nil && !wt.New && broken.sb.CopiedFiles != nil {
+			// The create that did not end made the worktree, with the files.
+			sb.CopiedFiles = broken.sb.CopiedFiles
+		} else {
+			sb.CopiedFiles = wt.copied
+			addWarnings(sb, wt.warnings)
+		}
 	}
 	if mode == ModeReview {
 		sb.Review = &review.State{}
+	}
+	if broken != nil {
+		m.mu.Unlock()
+		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+			return m.runRepair(ctx, broken, sb, plan, opID)
+		})
 	}
 	e := newEntry(sb, agentState{})
 	if mode == ModeReview {
@@ -490,6 +518,8 @@ func (m *manager) checkNameLocked(name, agent string, mode Mode, ws workspace.In
 	switch {
 	case e.gone || e.sb.State == StateRemoving:
 		return nil, newError(CodeConflict, "Wait for the removal, then try again.", "sandbox %s is being removed", name)
+	case e.sb.Repair == RepairStateFile:
+		return nil, checkRepair(e.sb)
 	case e.sb.Agent != agent || !sameKey(e.sb, mode, ws):
 		return nil, newError(CodeConflict, "Use another name, or remove the sandbox: sandpit rm "+name,
 			"the name %s is taken by a sandbox with %s", name, keyDifference(e.sb, agent, mode, ws))
@@ -674,8 +704,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if p.start && opCancelled(ctx) {
 		return fail(cancelledError())
 	}
-	m.setState(e, StateStopped, "")
-	m.runHooks(hookCreate, e)
+	if err := m.createDone(e); err != nil {
+		return fail(err)
+	}
 	if p.start {
 		if err := m.doStart(ctx, e, opID); err != nil {
 			if p.move == nil && opCancelled(ctx) {
@@ -713,6 +744,9 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID strin
 	defer unlockEntry(e)
 	if xerr := m.checkGone(e); xerr != nil {
 		return nil, nil, xerr
+	}
+	if sb, _ := m.snapshot(e); sb.Repair != "" {
+		return sb, nil, checkRepair(sb)
 	}
 	if start {
 		if err := m.doStart(ctx, e, opID); err != nil {
@@ -1883,16 +1917,26 @@ func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
 //
 // A request with kits finds only a sandbox with the same kits and
 // arguments, and a request with no kits finds only a sandbox with no kits.
+// When no sandbox matches, it finds a sandbox whose create did not end,
+// with any kits.
 func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info, kr *kitRequest) *entry {
-	var found []*entry
+	var found, broken []*entry
 	for _, e := range m.byID {
-		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) || e.sb.Helper != nil {
+		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) || e.sb.Helper != nil || e.sb.Repair == RepairStateFile {
+			continue
+		}
+		if e.incompleteLocked() {
+			// The request makes it complete, with the kits of the request.
+			broken = append(broken, e)
 			continue
 		}
 		if (kr == nil) != (e.sb.Kit == nil) || kr != nil && (e.kit == nil || !sameRefArgs(e.kit.Refs, kr.refs)) {
 			continue
 		}
 		found = append(found, e)
+	}
+	if len(found) == 0 {
+		found = broken
 	}
 	if len(found) == 0 {
 		return nil

@@ -118,9 +118,7 @@ func (c *Client) Attach(ctx context.Context, execID string, opts AttachOptions) 
 }
 
 func (s *Session) send(typ byte, payload []byte) error {
-	msg := make([]byte, 1+len(payload))
-	msg[0] = typ
-	copy(msg[1:], payload)
+	msg := append([]byte{typ}, payload...)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.conn.Write(s.ctx, websocket.MessageBinary, msg)

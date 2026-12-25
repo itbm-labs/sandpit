@@ -163,7 +163,7 @@ func (r *cloneDiffRun) fail(ctx context.Context, err error) *Error {
 // open makes the list or the patch. The caller closes the reader. For a
 // stopped sandbox, warnings tell what the changes do not have.
 func (r *cloneDiffRun) open(ctx context.Context, o workspace.CloneDiffOptions, limit int64) (io.ReadCloser, *review.CloneRange, []string, *Error) {
-	if r.sb.State == StateRunning {
+	if guestServes(r.sb) {
 		rt, xerr := r.m.guestRuntime(r.e)
 		if xerr != nil {
 			return nil, nil, nil, xerr

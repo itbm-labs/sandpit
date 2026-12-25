@@ -28,6 +28,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // probeKitType is the capability type of the kit handler of the tests
@@ -155,22 +156,18 @@ func (te *testEnv) setKitGuest(id string, f func(op string) guestproto.Response)
 func (te *testEnv) kitSteps(ch <-chan events.Event) []string {
 	te.t.Helper()
 	var out []string
-	for {
-		select {
-		case ev := <-ch:
-			d, ok := ev.Data.(events.KitPhaseEvent)
-			if !ok {
-				te.t.Fatalf("kit.phase event with the data %T", ev.Data)
-			}
-			s := d.Phase + " " + d.Step + " " + d.State
-			if d.Error != "" {
-				s += ": " + d.Error
-			}
-			out = append(out, s)
-		case <-time.After(100 * time.Millisecond):
-			return out
+	for _, ev := range waittest.Drain(ch, 100*time.Millisecond) {
+		d, ok := ev.Data.(events.KitPhaseEvent)
+		if !ok {
+			te.t.Fatalf("kit.phase event with the data %T", ev.Data)
 		}
+		s := d.Phase + " " + d.Step + " " + d.State
+		if d.Error != "" {
+			s += ": " + d.Error
+		}
+		out = append(out, s)
 	}
+	return out
 }
 
 func subscribeKitSteps(te *testEnv) <-chan events.Event {
@@ -589,17 +586,11 @@ func TestKitArgumentsStayPrivate(t *testing.T) {
 		t.Errorf("the error repeats the argument value: %+v", e)
 	}
 
-	for {
-		select {
-		case ev := <-all:
-			b, _ := json.Marshal(ev)
-			if strings.Contains(string(b), secret) || strings.Contains(string(b), bad) {
-				t.Fatalf("an event holds an argument value: %s", b)
-			}
-			continue
-		case <-time.After(100 * time.Millisecond):
+	for _, ev := range waittest.Drain(all, 100*time.Millisecond) {
+		b, _ := json.Marshal(ev)
+		if strings.Contains(string(b), secret) || strings.Contains(string(b), bad) {
+			t.Fatalf("an event holds an argument value: %s", b)
 		}
-		break
 	}
 }
 

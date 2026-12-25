@@ -44,7 +44,7 @@ func (m *manager) checkAtStopFor(ctx context.Context, e *entry, timeout, cloneTi
 	rt := e.rt
 	m.mu.Unlock()
 	clone := sb.Clone != nil && sb.Clone.Ready
-	if rt == nil || sb.State != StateRunning || !clone && sb.Mode != ModeReview {
+	if rt == nil || !guestServes(sb) || !clone && sb.Mode != ModeReview {
 		return
 	}
 	// The sessions end now, because of the stop (doStop). A client that then

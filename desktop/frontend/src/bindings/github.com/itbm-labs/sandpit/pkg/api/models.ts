@@ -1255,6 +1255,31 @@ export interface Mount {
 }
 
 /**
+ * NetworkLogInfo The state of the network log. Its file is `paths.audit_log`.
+ */
+export interface NetworkLogInfo {
+    /**
+     * Error The last write error. Not set when no record is lost.
+     */
+    "error"?: string | null;
+
+    /**
+     * Failing True when the daemon could not write the last record.
+     */
+    "failing": boolean;
+
+    /**
+     * LastLostAt The time of the last lost record.
+     */
+    "last_lost_at"?: string | null;
+
+    /**
+     * Lost The number of records that the daemon could not write to the file since it started.
+     */
+    "lost": number;
+}
+
+/**
  * NetworkRecord defines model for NetworkRecord.
  */
 export interface NetworkRecord {
@@ -2751,6 +2776,25 @@ export interface Sandbox {
      * Ports The published ports of the sandbox, with their live state.
      */
     "ports"?: Port[] | null;
+
+    /**
+     * Repair What a sandbox needs before it can start again. A sandbox gets it
+     * when an operation on it fails half way, or when the daemon or the
+     * host stops during the operation.
+     * 
+     * - `create`: the sandbox is not complete. Create it again with the
+     *   same name, agent and workspace: the daemon then completes the
+     *   sandbox and keeps its ID. Or remove it.
+     * - `recreate`: the disk of the sandbox is not complete. Recreate the
+     *   sandbox, or remove it.
+     * - `remove`: a part of the data of the sandbox is gone. Remove the
+     *   sandbox.
+     * - `state-file`: the daemon cannot read the state file of the
+     *   sandbox, and `error` says why. The other fields of the sandbox can
+     *   be empty. Correct the file and restart the daemon, or remove the
+     *   sandbox with `force`.
+     */
+    "repair"?: SandboxRepair | null;
     "resources": Resources;
 
     /**
@@ -2795,6 +2839,13 @@ export interface Sandbox {
      */
     "ssh_agent"?: SSHAgentConfig | null;
     "started_at": string | null;
+
+    /**
+     * State A sandbox stays `starting` until the lifecycle commands of its kits
+     * and the clone of its workspace end. In the state `error`, `error` of
+     * the sandbox says why, and `repair` says what the sandbox needs. A
+     * start of a sandbox in this state with no `repair` tries again.
+     */
     "state": SandboxState;
 
     /**
@@ -3152,7 +3203,42 @@ export interface SandboxPending {
 }
 
 /**
- * SandboxState defines model for SandboxState.
+ * SandboxRepair What a sandbox needs before it can start again. A sandbox gets it
+ * when an operation on it fails half way, or when the daemon or the
+ * host stops during the operation.
+ * 
+ *   - `create`: the sandbox is not complete. Create it again with the
+ *     same name, agent and workspace: the daemon then completes the
+ *     sandbox and keeps its ID. Or remove it.
+ *   - `recreate`: the disk of the sandbox is not complete. Recreate the
+ *     sandbox, or remove it.
+ *   - `remove`: a part of the data of the sandbox is gone. Remove the
+ *     sandbox.
+ *   - `state-file`: the daemon cannot read the state file of the
+ *     sandbox, and `error` says why. The other fields of the sandbox can
+ *     be empty. Correct the file and restart the daemon, or remove the
+ *     sandbox with `force`.
+ */
+export enum SandboxRepair {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SandboxRepair.
+     */
+    SandboxRepairCreate = "create",
+    SandboxRepairRecreate = "recreate",
+    SandboxRepairRemove = "remove",
+    SandboxRepairStateFile = "state-file",
+};
+
+/**
+ * SandboxState A sandbox stays `starting` until the lifecycle commands of its kits
+ * and the clone of its workspace end. In the state `error`, `error` of
+ * the sandbox says why, and `repair` says what the sandbox needs. A
+ * start of a sandbox in this state with no `repair` tries again.
  */
 export enum SandboxState {
     /**
@@ -3185,6 +3271,13 @@ export interface SandboxUsage {
      */
     "limit_bytes"?: number | null;
     "name": string;
+
+    /**
+     * State A sandbox stays `starting` until the lifecycle commands of its kits
+     * and the clone of its workspace end. In the state `error`, `error` of
+     * the sandbox says why, and `repair` says what the sandbox needs. A
+     * start of a sandbox in this state with no `repair` tries again.
+     */
     "state"?: SandboxState | null;
 }
 
@@ -3450,6 +3543,11 @@ export interface SystemInfo {
      * Mirror The pull-through registry mirror of the daemon.
      */
     "mirror"?: MirrorInfo | null;
+
+    /**
+     * NetworkLog The state of the network log. Its file is `paths.audit_log`.
+     */
+    "network_log"?: NetworkLogInfo | null;
     "org_policy"?: SystemOrgPolicyInfo | null;
     "os": string;
     "paths": { [_ in string]?: string } | null;

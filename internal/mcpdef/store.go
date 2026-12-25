@@ -18,6 +18,8 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 )
 
 // Store keeps the MCP server definitions in a YAML file. A Store is safe
@@ -329,7 +331,7 @@ func (s *Store) update(fn func(list []Server) ([]Server, bool, error)) error {
 	if len(data) > MaxFileSize {
 		return fmt.Errorf("%w: the MCP server file would be larger than %d bytes; remove some servers first", ErrLimit, MaxFileSize)
 	}
-	if err := writeFileAtomic(s.path, data, 0o600); err != nil {
+	if err := writeFile(s.path, data); err != nil {
 		return fmt.Errorf("write the MCP server file: %w", err)
 	}
 	s.servers = next
@@ -913,45 +915,13 @@ func typeErrorText(e string) string {
 	return "line " + m[1] + ": the value must be " + want
 }
 
-// writeFileAtomic writes data to path through a temporary file in the same
-// folder and a rename. It makes the folder with mode 0700 if necessary. The
-// file gets the mode perm whatever the umask is.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
+// writeFile replaces the file at path in one step, with mode 0600. It makes
+// the folder with mode 0700 if necessary. When path is a symbolic link, it
+// replaces the target of the link.
+func writeFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("make folder %s: %w", dir, err)
 	}
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer func() {
-		if err != nil {
-			_ = f.Close()
-			_ = os.Remove(tmp)
-		}
-	}()
-	// Set the final mode before the data goes in, so that a wider mode
-	// never shows the data.
-	if err := f.Chmod(perm); err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
-	}
-	return nil
+	return atomicfile.Write(path, data, 0o600)
 }

@@ -153,6 +153,8 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
 <data>/daemon-id        ID of the daemon; it stays after a restart
+<data>/layout.json      layout version of the data folder, and the version of the
+                        last daemon that used it
 <data>/volumes/  <data>/host-mounts/
                         kit volumes and host-mount folders; they stay when the sandbox goes
 <data>/plugins/         sockets of the driver plug-ins, <name>.log and <name>.log.1
@@ -402,12 +404,160 @@ the command line of the process. There are two special cases:
         runsc processes through pidfds that it opened before the jail.
       - `sandpit-vmm` is a cgo build, so the jail uses libpsx to apply the
         changes on all threads. Landlock thus also allows to read the
-        folder `/proc/<pid>/task`: libpsx lists the threads there.
+        folder `/proc/<pid>/task`: libpsx lists the threads there. The
+        helper holds that folder open until the jail is complete. Else the
+        kernel can drop it from its cache, and the Landlock rule does not
+        hold for the new inode of the folder.
    5. Exits when runsc exits, and removes the runsc state.
 6. After the start, the manager opens the sessions with the helper and the
    guest (see "Sessions with the helper and the guest"). Then it opens the
    published ports, the SSH agent loop and the file event loop of the
    sandbox, when they apply.
+
+## Crash recovery
+
+The daemon can stop at each point of an operation: a crash, `kill -9`, or a
+loss of power. The state file of a sandbox (`sandbox.json`) must always tell
+the next daemon what to do. The rules are:
+
+- Each sandbox is in the list. No operation leaves a folder that the user
+  cannot see.
+- A sandbox that is not complete does not start.
+- A retry of the command that stopped works.
+- An operation leaves no data after its retry, or after a remove.
+
+The state file goes to the disk with `internal/atomicfile`: a new file, an
+fsync, a rename, and an fsync of the folder. So a crash leaves the old state
+or the new state, never a part.
+
+### The repair marker
+
+`Sandbox.Repair` tells what a sandbox needs before it can start
+(`internal/sandbox/repair.go`). An operation writes the marker before its
+first step that it cannot take back, and removes it at its end. A stop
+between these points leaves the marker. When the manager loads a sandbox
+with a marker, it gives the sandbox the state `error`.
+
+The operation fails when it cannot write the state file with no marker, for
+example because the disk is full (`dropMarker`). The next daemon trusts the
+file, and it would remove a complete import. So an import never reports
+success before the file is right, and a move keeps the source sandbox.
+
+| Marker | Written by | The way out |
+| --- | --- | --- |
+| `create` | A create, with the first state file. | The next create with the same key, or with the same name, makes the sandbox complete (`runRepair`). It removes the parts of the root disk and the kit data of the first create, and keeps the ID and the name. |
+| `recreate` | A recreate, before the reset of the root disk. | Another recreate. When the marker cannot go to the disk, the recreate stops, and the root disk does not change. |
+| `remove` | A remove, before it removes the policy rules; and an import, with the first state file. | Another remove. The manager removes an import that did not end by itself, because its bundle is gone. |
+| `state-file` | Never on the disk: the manager cannot read the state file. | `sandpit rm -f ID`. |
+
+`checkRepair` refuses a start, a save, an export and a create of a sandbox
+with a marker. When the manager finds a sandbox in the state `creating` with
+a template digest, only the last step of the create is open. The manager
+then ends the create itself, in the background.
+
+`Sandbox.StartAgain` marks a sandbox that a save (`--stop`) or a recreate
+stopped. The next daemon starts it again, one time. When the sandbox runs
+already, the next daemon removes the mark. When the helper runs with no
+runtime files, the next daemon stops the helper first (`recoverUnreachable`).
+
+### The load of the sandboxes
+
+The API of the daemon answers after the manager loaded each sandbox. So the
+load must not wait for a guest, a pull or a stop: one guest that hangs would
+stop each command of the user. The manager opens the sessions of a running
+sandbox with no wait (`openRuntime`). Then it waits for the guests and the
+published ports of all sandboxes together, for at most 1 second
+(`loadWait`). The end of a create, the end of a start (`resumeStart`) and
+the end of a stop (`resumeStop`) run in the background, under the operation
+lock of the sandbox.
+
+A sandbox with the state `stopping` whose helper still runs does not go back
+to `running`: its guest can have the shutdown request already. The manager
+finishes the stop. It does not check the work of the agent again, so the state
+of the clone or of the review stays `unchecked`, and a remove asks first.
+
+### Faults in the daemon
+
+A panic in an operation does not end the daemon, because the daemon carries
+the network of all sandboxes. `callOp` writes the stack to the daemon log and
+fails the operation. When the operation left its sandbox between two states,
+the sandbox gets the state `error`, with a repair marker when it needs one.
+An operation gives its operation lock free with a `defer`, so the next
+operation works. When the panic left a lock of the manager held, the daemon
+cannot go on. Then the panic ends the daemon, and the next daemon recovers
+the sandboxes.
+
+### State files that cannot be read
+
+The manager lists a sandbox whose state file it cannot read
+(`internal/sandbox/unreadable.go`). It never writes that file, because a
+newer version or a person can still read it. It keeps the templates while it
+does not know which template such a sandbox uses. It reads the name also
+from a file that is damaged or cut (`readLoose`), because the policy rules
+and the secrets have that name. When it finds no name, a forced remove gives
+a warning with the names that have rules or secrets, but no sandbox. A folder
+with no state file whose helper runs is in the list too. A folder with no
+state file and no helper is left over, and the manager removes it.
+
+### Left-over files
+
+At its start, the daemon removes the files that a killed daemon left and that
+belong to no sandbox (`internal/daemon/leftovers.go`): the test folders of
+the backend checks, and the temporary files of atomic writes in the config,
+data, state and template folders. A file goes only when it is older than 10
+minutes, because the CLI writes files in the same folders. The template
+store, the registry mirror and the imports remove the temporary files of
+their downloads.
+
+### The data folder of a newer version
+
+A user can install an earlier version of Sandpit again. The daemon must then
+not damage the data of the newer version.
+
+- Each state file has a version. A daemon does not start with a store (for
+  example the secrets, the tokens or the template index) that has a newer
+  version. It lists a sandbox with a newer state file, and does not change
+  the file.
+- `<data>/layout.json` has the version of the layout of the whole folder
+  (`dataLayout` in `internal/daemon/datalayout.go`). A daemon does not start
+  when the layout is newer than the layout that it knows. The error names
+  the version of the last daemon that used the folder. Increase
+  `dataLayout` only when a change would make an earlier daemon damage the
+  folder.
+
+The lock files of the folders (`sandpitd.lock`) use `flock`, so the kernel
+frees the locks when the daemon ends, also after `kill -9`. A lock file that
+stays is no error, and nobody must remove it.
+
+### The crash tests
+
+`internal/sandbox/crash_test.go` checks the rules at each point of a create,
+a start, a stop, a recreate, a remove, a save with `--stop` and an import. A
+recorder copies the folders of the daemon after each write of a state file
+(`manager.stateWrite`), after each change of a secret, before and after each
+driver call, and in the kit phases. Each copy is what a kill of the daemon at
+that point leaves. The test opens a new manager on each copy, checks the
+rules, and gives the command again. It does the same for each point of the
+recovery. For a create, an import and a recreate, it also lets the last write
+of the state file fail. When you add a step to an operation, these tests check it with no
+change. When you add an operation that changes a sandbox, add a `crashTest`
+for it.
+
+### The clock of the host
+
+The clock of the host can jump: the computer sleeps, or it gets the time
+from the network after the daemon starts. The rules are:
+
+- A time limit, a rate limit and the age of an operation use the monotonic
+  clock of Go. Do not call `UTC()` before such a comparison: it removes the
+  monotonic reading.
+- The end of an OAuth token, of a certificate and of an organisation policy
+  uses the clock of the host, because another computer gives the time.
+- A clock before `clockFloor` (`internal/ca`) is wrong for sure. The daemon
+  then does not replace a CA certificate that is not valid yet, and it makes
+  a new certificate that is valid also after the clock is right.
+- The CA certificate cache makes a new leaf certificate when the clock went
+  back to a time before the start of the old one.
 
 ## OCI spec
 
@@ -1811,7 +1961,8 @@ its root file system. The user guide is
 
 - A running sandbox gives a conflict. With `--stop`, the manager stops the
   sandbox first, and starts it again after the save. A failed restart is a
-  warning; the new template stays.
+  warning; the new template stays. When the daemon stops during the save,
+  the next daemon starts the sandbox again (see "Crash recovery").
 - The driver writes the layer (`backend.ChangeExporter`). The gVisor
   driver reads the upper layer of the root overlay on the host
   (`overlay.WriteLayer`): as root in the daemon process with the
@@ -2524,6 +2675,13 @@ runtime phase and step 4. A recreate sets the phase back, so the install
 runs again. Each step sends a `kit.phase` event when it starts and when it
 ends. A step that fails stops the sandbox, which gets the error state. The
 hooks of a kit always run in the guest, never on the host.
+
+The sandbox has the state `starting` until step 4 ends. A stop or a forced
+remove ends the context of the steps (`bootContext`). A daemon that stops
+during the steps leaves the sandbox running in the state `starting`, and
+the next daemon goes on (`resumeStart`). It calls the steps again: the
+guest agent keeps the results of `kit.install` and `kit.start` for one
+boot, and a second call waits for the first one.
 
 The policy engine applies only the kit rules of the current phase
 (`Engine.SetKitRules` and `SetKitPhase`, see `internal/policy/kit.go`).

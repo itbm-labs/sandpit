@@ -18,6 +18,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // clipboardCap returns a clipboard@1 request with the filters.
@@ -272,8 +273,7 @@ func TestKitClipboardServiceLimit(t *testing.T) {
 		go svc.serve(ctx, local)
 		held = append(held, guest)
 	}
-	// Give the service time to take each held connection.
-	time.Sleep(100 * time.Millisecond)
+	waittest.Blocked(t, kitClipboardConns, "guestproto.ReadKitClipboardRequest")
 
 	guest, local := net.Pipe()
 	defer guest.Close()

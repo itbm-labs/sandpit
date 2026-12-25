@@ -54,7 +54,7 @@ func guardWithKeep(t *testing.T, cfg GuardConfig) (*GitGuard, *alertLog, *keepLo
 	log, k := &alertLog{}, &keepLog{dir: t.TempDir()}
 	cfg.Alert, cfg.Keep, cfg.RevertConfig = log.add, k.keep, true
 	g := NewGuard(cfg)
-	runGuard(t, g)
+	log.run(t, g)
 	return g, log, k
 }
 

@@ -288,7 +288,7 @@ func (m *manager) loadReview(e *entry) {
 		}
 		st = reviewSummary(sb.Review)
 	}
-	if sb.State == StateRunning || sb.State == StateStopping {
+	if isRunningState(sb.State) {
 		// The sandbox wrote files after the last check. An older daemon does not
 		// tell it in the file.
 		if st == nil {
@@ -372,7 +372,7 @@ func (m *manager) saveReview(id string, st *review.State) error {
 		// records. The last file still has most of them.
 		return errors.New("the review state is too large for its file")
 	}
-	return writeFileAtomic(filepath.Join(m.paths.SandboxDataDir(id), reviewStateFile), data)
+	return m.writeState(filepath.Join(m.paths.SandboxDataDir(id), reviewStateFile), data)
 }
 
 // reviewState returns the review state of e. Nobody changes it: copy it
@@ -833,7 +833,7 @@ func (m *manager) openReview(ctx context.Context, e *entry, locked, running bool
 		if xerr != nil {
 			return fail(xerr)
 		}
-		if (sb.State == StateRunning || sb.State == StateStopping && locked) && rt != nil {
+		if (guestServes(sb) || sb.State == StateStopping && locked) && rt != nil {
 			// The run reads the upper layer while the sandbox runs, so it
 			// needs no lock. The checks of a stop read it before the guest
 			// stops (checkAtStop).

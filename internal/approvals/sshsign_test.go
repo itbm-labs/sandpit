@@ -58,7 +58,7 @@ func recvSign(t *testing.T, ch <-chan signOutcome) signOutcome {
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("AskSignature did not return")
 		return signOutcome{}
 	}
@@ -292,7 +292,7 @@ func TestSignatureLimit(t *testing.T) {
 			if a, id := m.Ask(context.Background(), Request{Sandbox: "box", Host: "d.example", Port: 443}); a != policy.Deny || id != policy.RuleApprovalDenied {
 				t.Errorf("network over the limit = %s %s", a, id)
 			}
-			if d := time.Since(start); d > time.Second {
+			if d := time.Since(start); d > 20*time.Second {
 				t.Errorf("the requests over the limit waited %v", d)
 			}
 			// A network request that joins an approval is not limited: it

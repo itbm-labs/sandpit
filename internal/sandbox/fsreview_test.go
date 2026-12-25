@@ -12,6 +12,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/fsevents"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // countRefreshes makes the fake helper count the refreshes of the review
@@ -90,7 +91,18 @@ func TestReviewRefreshOnHost(t *testing.T) {
 // a file all the time does not put off the repeated refresh.
 func TestReviewRefreshRepeatWithWrites(t *testing.T) {
 	fe := newFSEnv(t)
-	n := countRefreshes(fe, nil)
+	var last atomic.Int64 // the time of the last refresh
+	var n, repeats atomic.Int32
+	countRefreshes(fe, func(int32) helperproto.ControlResponse {
+		// The refreshes for the batches of one change come in a much
+		// shorter time.
+		now := time.Now().UnixNano()
+		if d := time.Duration(now - last.Swap(now)); d >= fsRefreshAgain/2 {
+			repeats.Add(1)
+		}
+		n.Add(1)
+		return helperproto.ControlResponse{OK: true}
+	})
 	ws := workspaceDir(t, "writes")
 	log, err := os.Create(filepath.Join(ws, "log"))
 	if err != nil {
@@ -103,17 +115,24 @@ func TestReviewRefreshRepeatWithWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the refresh after a new file", func() bool { return n.Load() >= 2 })
-	// The new file can be in one more batch, so take the count after some
-	// time that is shorter than the repeat.
-	time.Sleep(fsRefreshAgain / 4)
-	before := n.Load()
-	for end := time.Now().Add(2 * fsRefreshAgain); time.Now().Before(end); time.Sleep(fsevents.Window) {
+	repeats.Store(0)
+	write := func() {
 		if _, err := log.WriteString("x"); err != nil {
 			t.Fatal(err)
 		}
+		time.Sleep(fsevents.Window)
 	}
-	if got := n.Load(); got != before+1 {
-		t.Errorf("%d refreshes during the writes, want 1", got-before)
+	for start := time.Now(); repeats.Load() == 0; write() {
+		if time.Since(start) > waittest.Limit {
+			t.Fatal("no repeated refresh during the writes")
+		}
+	}
+	// The repeat comes one time only.
+	for end := time.Now().Add(fsRefreshAgain + 500*time.Millisecond); time.Now().Before(end); {
+		write()
+	}
+	if got := repeats.Load(); got != 1 {
+		t.Errorf("%d repeated refreshes during the writes, want 1", got)
 	}
 }
 

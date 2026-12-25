@@ -363,15 +363,16 @@ func TestOpenProgramStillRuns(t *testing.T) {
 func TestOpenContextEnds(t *testing.T) {
 	paths, out := fakes(t, "good")
 	runLong(t, out, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	o := Opener{Command: []string{paths["good"]}}
-	if err := o.Open(ctx, mustURL(t, loginURL)); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Open: %v, want context.DeadlineExceeded", err)
-	}
+	o := Opener{Command: []string{paths["good"]}, Wait: time.Hour}
+	res := make(chan error, 1)
+	go func() { res <- o.Open(ctx, mustURL(t, loginURL)) }()
 	waitRecords(t, out, 1)
-	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
+	if err := <-res; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Open: %v, want context.Canceled", err)
+	}
 	if err := o.Open(ctx, mustURL(t, loginURL)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Open with an ended ctx: %v, want context.Canceled", err)
 	}

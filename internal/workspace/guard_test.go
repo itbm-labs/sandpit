@@ -21,7 +21,13 @@ import (
 type alertLog struct {
 	mu     sync.Mutex
 	alerts []Alert
+	// checks counts the checks of all the Git directories (guard.checked).
+	checks int
 }
+
+// guardLimit is the time that a test waits for the guard. It is long,
+// because a busy host can stop the guard for some seconds.
+const guardLimit = 30 * time.Second
 
 func (l *alertLog) add(a Alert) {
 	l.mu.Lock()
@@ -37,10 +43,40 @@ func (l *alertLog) take() []Alert {
 	return out
 }
 
-// waitAlerts waits until an alert matches, and returns all alerts so far.
+func (l *alertLog) checked() {
+	l.mu.Lock()
+	l.checks++
+	l.mu.Unlock()
+}
+
+// waitChecks waits until n more checks of all the Git directories ended.
+func (l *alertLog) waitChecks(t *testing.T, n int) {
+	t.Helper()
+	count := func() int {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.checks
+	}
+	want := count() + n
+	for deadline := time.Now().Add(guardLimit); count() < want; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the guard ended %d checks, want %d", count(), want)
+		}
+	}
+}
+
+// settle waits until the guard has checked everything that changed before
+// the call. The first check can already run at the call, and thus miss a
+// change, so settle waits for the second one.
+func (l *alertLog) settle(t *testing.T) {
+	t.Helper()
+	l.waitChecks(t, 2)
+}
+
+// wait waits until an alert matches, and returns all alerts so far.
 func (l *alertLog) wait(t *testing.T, match func(Alert) bool) []Alert {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(guardLimit)
 	var seen []Alert
 	for time.Now().Before(deadline) {
 		seen = append(seen, l.take()...)
@@ -117,13 +153,15 @@ func startGuardAfter(t *testing.T, change func(), cfg GuardConfig) *alertLog {
 		t.Fatalf("the guard has %d Git directories, want %d; alerts: %+v", n, len(cfg.Dirs), log.take())
 	}
 	change()
-	runGuard(t, g)
+	log.run(t, g)
 	return log
 }
 
-// runGuard runs a guard until the end of the test.
-func runGuard(t *testing.T, g *GitGuard) {
+// run runs the guard until the end of the test. It returns when the guard
+// has its watches and made its first check.
+func (l *alertLog) run(t *testing.T, g *GitGuard) {
 	t.Helper()
+	g.impl.checked = l.checked
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- g.Run(ctx) }()
@@ -133,8 +171,7 @@ func runGuard(t *testing.T, g *GitGuard) {
 			t.Errorf("Run: %v", err)
 		}
 	})
-	// Let the watcher start.
-	time.Sleep(50 * time.Millisecond)
+	l.waitChecks(t, 1)
 }
 
 func mustRead(t *testing.T, p string) string {
@@ -264,15 +301,37 @@ func TestGitGuardNoHooksFolder(t *testing.T) {
 	gd := fakeGitDir(t)
 	os.RemoveAll(filepath.Join(gd, "hooks"))
 	log := startGuard(t, gd)
-	os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
-	os.WriteFile(filepath.Join(gd, "hooks", "post-checkout"), []byte("evil"), 0o755)
+	addHook(t, gd, "post-checkout")
 	log.wait(t, hookAlert("post-checkout", "removed"))
 	waitGone(t, filepath.Join(gd, "hooks"))
 }
 
+// addHook writes the hook name in the Git directory gd, while a guard runs.
+// A check of the guard can remove a new hooks folder with no hook. So a new
+// folder comes with its hook in one step.
+func addHook(t *testing.T, gd, name string) {
+	t.Helper()
+	hooks := filepath.Join(gd, "hooks")
+	dir := hooks
+	if _, err := os.Stat(hooks); err != nil {
+		dir = filepath.Join(t.TempDir(), "hooks")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho evil\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if dir != hooks {
+		if err := os.Rename(dir, hooks); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func waitGone(t *testing.T, p string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Lstat(p); os.IsNotExist(err) {
 			return
@@ -313,7 +372,7 @@ func TestGitGuardConfig(t *testing.T) {
 	// An unrelated change does not alert again for the same value. A new
 	// value for a known key alerts.
 	writeAtomic(evil + "[user]\n\tname = x\n")
-	time.Sleep(400 * time.Millisecond)
+	log.settle(t)
 	for _, a := range log.take() {
 		if a.Kind == events.AlertGitConfig {
 			t.Errorf("alert again: %+v", a)
@@ -343,7 +402,7 @@ func TestGitGuardReplacedDir(t *testing.T) {
 	_ = alerts
 	// The guard keeps the original folder and does not write in the new
 	// one.
-	time.Sleep(400 * time.Millisecond)
+	log.settle(t)
 	if _, err := os.Lstat(filepath.Join(gd, "hooks", "pre-push")); !os.IsNotExist(err) {
 		t.Errorf("guard wrote in the new folder: %v", err)
 	}
@@ -371,7 +430,6 @@ func TestGitGuardPeriodic(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	log.wait(t, hookAlert("pre-rebase", "removed"))
 	// A second Run at the same time fails.
-	time.Sleep(20 * time.Millisecond)
 	if err := g.Run(ctx); err == nil {
 		t.Error("second Run: no error")
 	}
@@ -410,7 +468,7 @@ func TestGitGuardRealRepo(t *testing.T) {
 	git(t, wt, "commit", "-q", "-m", "work")
 	git(t, repo, "status")
 	git(t, repo, "config", "user.name", "Someone")
-	time.Sleep(500 * time.Millisecond)
+	log.settle(t)
 	if a := log.take(); len(a) != 0 {
 		t.Fatalf("alerts for normal Git use: %+v", a)
 	}
@@ -446,7 +504,7 @@ func TestGitGuardConfigComesBack(t *testing.T) {
 	log.wait(t, configAlert("core.fsmonitor"))
 	// The user removes the value, and the guard checks the clean file.
 	writeConfigAtomic(t, cfg, base)
-	time.Sleep(400 * time.Millisecond)
+	log.settle(t)
 	log.take()
 	writeConfigAtomic(t, cfg, evil)
 	log.wait(t, configAlert("core.fsmonitor"))
@@ -460,7 +518,7 @@ func TestGitGuardConfigComesBack(t *testing.T) {
 	os.WriteFile(wt, []byte("[core]\n\tsshCommand = ssh -i /tmp/k\n"), 0o644)
 	log.wait(t, inWorktree("core.sshcommand"))
 	os.Remove(wt)
-	time.Sleep(400 * time.Millisecond)
+	log.settle(t)
 	log.take()
 	os.WriteFile(wt, []byte("[core]\n\tsshCommand = ssh -i /tmp/k\n"), 0o644)
 	log.wait(t, inWorktree("core.sshcommand"))
@@ -486,7 +544,7 @@ func TestGitGuardLargeHooksStay(t *testing.T) {
 		os.WriteFile(name(i), bytes.Repeat([]byte{byte('a' + i)}, maxHookFile), 0o755)
 	}
 	log := startGuard(t, gd)
-	time.Sleep(700 * time.Millisecond)
+	log.settle(t)
 	if a := log.take(); len(a) != 0 {
 		t.Fatalf("alerts with no change: %+v", a)
 	}
@@ -636,17 +694,7 @@ func startGuardWith(t *testing.T, cfg GuardConfig) *alertLog {
 	t.Cleanup(func() { guardInterval, guardDebounce = oldI, oldD })
 	log := &alertLog{}
 	cfg.Alert = log.add
-	g := NewGuard(cfg)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- g.Run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("Run: %v", err)
-		}
-	})
-	time.Sleep(50 * time.Millisecond)
+	log.run(t, NewGuard(cfg))
 	return log
 }
 
@@ -711,13 +759,7 @@ func TestGitGuardFindsGitDirs(t *testing.T) {
 
 	log := startGuardWith(t, GuardConfig{Dirs: []string{top}, Roots: []string{ws}})
 	for _, gd := range []string{sub, nested, linked} {
-		// The guard can remove the new folder before the hook is in it.
-		for range 100 {
-			os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
-			if os.WriteFile(filepath.Join(gd, "hooks", "post-checkout"), []byte("#!/bin/sh\necho evil\n"), 0o755) == nil {
-				break
-			}
-		}
+		addHook(t, gd, "post-checkout")
 		log.wait(t, hookIn(gd, "post-checkout", "removed"))
 	}
 	git(t, filepath.Join(ws, "sub"), "config", "core.fsmonitor", "sh -c evil")
@@ -734,7 +776,7 @@ func TestGitGuardFindsGitDirs(t *testing.T) {
 	}
 	// The Git directory outside the folders is not changed, and the
 	// core.worktree that Git gives a submodule does not alert.
-	time.Sleep(300 * time.Millisecond)
+	log.settle(t)
 	for _, a := range log.take() {
 		if a.Details["git_dir"] == outside || a.Details["key"] == "core.worktree" {
 			t.Fatalf("alert %+v", a)

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // testWriter sends the log of the agent to the test log.
@@ -543,7 +544,7 @@ func TestExecInputDoesNotBlockFrames(t *testing.T) {
 // waitGoroutines waits until n goroutines run fn.
 func waitGoroutines(t *testing.T, fn string, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for goroutinesIn(fn) != n {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d goroutines run %s, want %d", goroutinesIn(fn), fn, n)
@@ -653,7 +654,7 @@ func TestExecDetachKeepsRunning(t *testing.T) {
 	a.send(guestproto.FrameStdin, []byte("one\n"))
 	a.waitFor("one")
 	a.st.Close() // detach
-	time.Sleep(100 * time.Millisecond)
+	waittest.Gone(t, "agent.(*execManager).attach")
 	if st := g.call(guestproto.Request{Op: guestproto.OpExecStatus, ExecID: "d"}); !st.Running {
 		t.Fatal("the exec stopped at detach")
 	}

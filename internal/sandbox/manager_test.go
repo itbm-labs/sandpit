@@ -203,7 +203,7 @@ func TestOperationEvents(t *testing.T) {
 	}
 	// Finished operations expire after one hour.
 	te.mi.opMu.Lock()
-	te.mi.ops[op.ID].FinishedAt = time.Now().Add(-2 * time.Hour)
+	te.mi.ops[op.ID].ended = time.Now().Add(-2 * time.Hour)
 	te.mi.opMu.Unlock()
 	if _, err := te.m.Operation(op.ID); err == nil {
 		t.Fatal("an old operation stays")
@@ -1240,9 +1240,12 @@ func TestConcurrentOperations(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if o := te.wait(op); o.State == OpSucceeded {
-				got[i] = o.Sandbox.ID
+			o := te.wait(op)
+			if o.State != OpSucceeded {
+				t.Errorf("create of the same workspace: %+v", o.Err)
+				return
 			}
+			got[i] = o.Sandbox.ID
 		}()
 	}
 	wg.Wait()

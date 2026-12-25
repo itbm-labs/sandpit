@@ -38,7 +38,7 @@ func TestCLIExecLostStreamIsNotSilent(t *testing.T) {
 		}()
 		return a, nil
 	}
-	code, stdout, stderr := runCLI(serveUnix(t, h), "exec", "box", "--", "cat", "build.log")
+	code, stdout, stderr := runCLI(serveLocal(t, h), "exec", "box", "--", "cat", "build.log")
 	if !strings.Contains(stdout, "first part") {
 		t.Errorf("stdout %q", stdout)
 	}
@@ -138,7 +138,7 @@ func TestCLILostSession(t *testing.T) {
 			if args == nil {
 				args = []string{"exec", "box", "--", "make"}
 			}
-			code, _, stderr := runCLI(serveUnix(t, h), args...)
+			code, _, stderr := runCLI(serveLocal(t, h), args...)
 			if code != 125 {
 				t.Errorf("exit code %d, want 125", code)
 			}
@@ -189,7 +189,7 @@ func TestCLIExecTellsWhyTheSandboxStops(t *testing.T) {
 				}()
 				return a, nil
 			}
-			code, _, stderr := runCLI(serveUnix(t, h), "exec", "box", "--", "make")
+			code, _, stderr := runCLI(serveLocal(t, h), "exec", "box", "--", "make")
 			if code != tc.code {
 				t.Errorf("exit code %d, want %d", code, tc.code)
 			}
@@ -237,7 +237,7 @@ func TestCLIExecTellsMemoryKill(t *testing.T) {
 				}()
 				return a, nil
 			}
-			code, _, stderr := runCLI(serveUnix(t, h), "exec", "box", "--", "make")
+			code, _, stderr := runCLI(serveLocal(t, h), "exec", "box", "--", "make")
 			if code != tc.code {
 				t.Errorf("exit code %d, want %d", code, tc.code)
 			}

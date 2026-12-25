@@ -22,6 +22,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // TestGVisor runs sandpit-init as PID 1 in gVisor. It needs root, runsc and
@@ -66,8 +67,9 @@ func TestGVisor(t *testing.T) {
 	writeTestFile(t, filepath.Join(files, "bin", "sandpit-init"), "", 0o755)
 	// A fake dockerd records the socket activation and waits for SIGTERM.
 	writeTestFile(t, filepath.Join(rootfs, "usr/bin/dockerd"), `#!/bin/sh
-echo "pid=$$ listen_pid=$LISTEN_PID fds=$LISTEN_FDS fd3=$(readlink /proc/$$/fd/3) args=$*" > /var/run/fake-dockerd.out
 trap 'echo stopped >> /var/run/fake-dockerd.out; exit 0' TERM
+echo "pid=$$ listen_pid=$LISTEN_PID fds=$LISTEN_FDS fd3=$(readlink /proc/$$/fd/3) args=$*" > /var/run/fake-dockerd.tmp
+mv /var/run/fake-dockerd.tmp /var/run/fake-dockerd.out
 while :; do sleep 0.1; done
 `, 0o755)
 	writeTestFile(t, filepath.Join(files, "ca.pem"), string(testCAPEM(t, "Sandpit test CA")), 0o644)
@@ -224,7 +226,12 @@ while :; do sleep 0.1; done
 
 	// Process lookup: the accepted socket of "nc -l" has local port 5555.
 	g.start(guestproto.Request{ExecID: "srv", Argv: []string{"nc", "-l", "-p", "5555"}, Stdin: true})
-	time.Sleep(300 * time.Millisecond)
+	// 15B3 is port 5555, and 0A is the state "listen".
+	g.start(guestproto.Request{ExecID: "srv-up", Argv: []string{"/bin/sh", "-c",
+		"until grep -q ':15B3 [0-9A-F]*:0000 0A ' /proc/net/tcp /proc/net/tcp6; do sleep 0.1; done"}})
+	if code := g.attach("srv-up").wait(); code != 0 {
+		t.Fatalf("the wait for nc ended with exit code %d", code)
+	}
 	g.start(guestproto.Request{ExecID: "cli", Argv: []string{"/bin/sh", "-c", "sleep 5 | nc 127.0.0.1 5555"}})
 	var lookup guestproto.Response
 	for deadline := time.Now().Add(10 * time.Second); ; {
@@ -246,18 +253,29 @@ while :; do sleep 0.1; done
 	if code := g.attach("orphan").wait(); code != 0 {
 		t.Fatalf("orphan exit code %d", code)
 	}
-	time.Sleep(time.Second)
-	g.start(guestproto.Request{ExecID: "zombies", User: "root",
-		Argv: []string{"/bin/sh", "-c", "for f in /proc/[0-9]*/stat; do read -r line < $f && echo \"$line\"; done"}})
-	z := g.attach("zombies")
-	z.wait()
-	for _, line := range strings.Split(z.out.String(), "\n") {
-		if f := strings.Fields(line); len(f) > 2 && f[2] == "Z" {
-			t.Fatalf("zombie process: %s", line)
+	// The sleep and a zombie of it are both gone in the end.
+	for n, deadline := 0, time.Now().Add(waittest.Limit); ; n++ {
+		id := fmt.Sprintf("zombies-%d", n)
+		g.start(guestproto.Request{ExecID: id, User: "root",
+			Argv: []string{"/bin/sh", "-c", "for f in /proc/[0-9]*/stat; do read -r line < $f && echo \"$line\"; done"}})
+		z := g.attach(id)
+		z.wait()
+		if !strings.Contains(z.out.String(), "(sandpit-init)") {
+			t.Fatalf("bad process list %q", z.out.String())
 		}
-	}
-	if !strings.Contains(z.out.String(), "(sandpit-init)") {
-		t.Fatalf("bad process list %q", z.out.String())
+		left := ""
+		for line := range strings.SplitSeq(z.out.String(), "\n") {
+			if f := strings.Fields(line); len(f) > 3 && (f[2] == "Z" || f[1] == "(sleep)" && f[3] == "1") {
+				left = line
+			}
+		}
+		if left == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a process that no one reaps: %s", left)
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 
 	// The first client of the Docker socket starts dockerd.

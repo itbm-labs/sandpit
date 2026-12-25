@@ -363,6 +363,13 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", s.Key, err)
 	}
+	if sb != nil && sb.Repair != nil && *sb.Repair == api.SandboxRepairCreate {
+		// The create of the sandbox did not end. The daemon makes the
+		// sandbox complete at the next create, with the settings of that
+		// create. So the plan is the plan of a new sandbox.
+		warn = fmt.Sprintf("the create of sandbox %s did not end, so env up creates it again", cleanText(sb.Name, 128))
+		sb, foundBy = nil, ""
+	}
 	it.Sandbox, it.FoundBy = sb, foundBy
 	if warn != "" {
 		it.Warnings = append(it.Warnings, warn)

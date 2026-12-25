@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 )
 
 // Live holds the current settings and reloads them from the file.
@@ -221,8 +223,9 @@ func (l *Live) write(edit func(root *yaml.Node) error) error {
 // updateFile changes the YAML file at path with edit. The root that edit
 // gets is the top-level map of the file. updateFile keeps the comments and
 // the other keys of the file. It writes the new file only when Load
-// accepts its content: first to a temporary file in the same folder, and
-// then it renames that file. An error in the old file is a *FileError.
+// accepts its content, and replaces the old file in one step. When path is
+// a symbolic link, it changes the target of the link. An error in the old
+// file is a *FileError.
 func updateFile(path string, edit func(root *yaml.Node) error) error {
 	var doc yaml.Node
 	data, err := os.ReadFile(path)
@@ -297,11 +300,7 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 	if err := s.Validate(); err != nil {
 		return fmt.Errorf("the new settings file is not valid: %w", err)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, out, 0o600)
 }
 
 // isNull tells if n is a null scalar: "", "~" or "null".

@@ -19,6 +19,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -725,7 +726,9 @@ func TestIdempotencyConcurrent(t *testing.T) {
 			h.expect(http.StatusAccepted, "POST", "/v1/sandboxes", map[string]any{"agent": "claude"}, &ops[i], "Idempotency-Key", "same")
 		}()
 	}
-	time.Sleep(100 * time.Millisecond)
+	// One request runs in the manager, and the other one waits for it.
+	waittest.Blocked(t, 1, "server.(*fakeManager).Create")
+	waittest.Blocked(t, 1, "server.(*idemEntry).wait")
 	close(gate)
 	wg.Wait()
 	if ops[0].Id == "" || ops[0].Id != ops[1].Id || mgr.creates != 1 {

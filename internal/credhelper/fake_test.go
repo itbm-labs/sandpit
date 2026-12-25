@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -19,7 +20,9 @@ import (
 
 func TestMain(m *testing.M) {
 	if os.Getenv(EnvMarker) == "1" && len(os.Args) == 2 {
-		os.Exit(fakeMain())
+		// syscall.Exit, because os.Exit of a test program with coverage
+		// writes a warning to the standard error output of the helper.
+		syscall.Exit(fakeMain())
 	}
 	code := m.Run()
 	if fakeRoot != "" {

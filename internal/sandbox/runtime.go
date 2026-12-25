@@ -36,6 +36,9 @@ const (
 	// guestLimitedWait limits the time that startRuntime waits for that
 	// call. The call continues after it, but the start does not wait.
 	guestLimitedWait = 2 * time.Second
+	// loadWait limits the time that the load of all sandboxes waits for
+	// their guests (waitRuntimes).
+	loadWait = time.Second
 )
 
 // runtime holds the sessions of a running sandbox: the helper session loop
@@ -57,6 +60,10 @@ type runtime struct {
 	wg     sync.WaitGroup
 
 	guard *guardRun
+
+	// opened are the channels that close when the runtime has the limited
+	// features of the guest and the listeners of the published ports.
+	opened []<-chan struct{}
 
 	gmu sync.Mutex
 	gc  *guestproto.Client
@@ -164,15 +171,46 @@ func (gr *guardRun) discard() {
 	}()
 }
 
-// startRuntime starts the sessions of a running sandbox. guard can be nil;
-// then the runtime makes a new guard from the baseline of the sandbox
-// (reconnectGuard). A runtime whose sessions stopped is replaced. It also
-// reads the limited features of the guest agent (readGuestLimited) and
-// opens the listeners of the published ports (openPorts). It waits up to
-// guestLimitedWait for both, so that the answer of a start has them. The
-// replay of host file events (fsLoop) starts at the same time, and the
-// start does not wait for it.
+// startRuntime starts the sessions of a running sandbox (openRuntime), and
+// waits up to guestLimitedWait for the limited features of the guest agent
+// and for the listeners of the published ports, so that the answer of a
+// start has them.
 func (m *manager) startRuntime(e *entry, guard *guardRun) {
+	m.openRuntime(e, guard)
+	m.waitRuntimes(guestLimitedWait, e)
+}
+
+// waitRuntimes waits until the runtimes of the sandboxes es have the
+// limited features of their guests and the listeners of the published
+// ports. It waits for at most wait for all of them.
+func (m *manager) waitRuntimes(wait time.Duration, es ...*entry) {
+	var opened []<-chan struct{}
+	m.mu.Lock()
+	for _, e := range es {
+		if e.rt != nil {
+			opened = append(opened, e.rt.opened...)
+		}
+	}
+	m.mu.Unlock()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	for _, done := range opened {
+		select {
+		case <-done:
+		case <-t.C:
+			return
+		}
+	}
+}
+
+// openRuntime starts the sessions of a running sandbox and does not wait
+// for the guest. guard can be nil; then the runtime makes a new guard from
+// the baseline of the sandbox (reconnectGuard). A runtime whose sessions
+// stopped is replaced. It also reads the limited features of the guest
+// agent (readGuestLimited) and opens the listeners of the published ports
+// (openPorts); runtime.opened tells when these two are done. The replay of
+// host file events (fsLoop) starts at the same time.
+func (m *manager) openRuntime(e *entry, guard *guardRun) {
 	m.dropDeadRuntime(e)
 	m.mu.Lock()
 	closed := m.closed
@@ -217,6 +255,8 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror,
 		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb), Traffic: &gateway.Traffic{}}
 	rt.ssh = newSSHRun(sb)
+	limitedDone, portsDone := make(chan struct{}), make(chan struct{})
+	rt.opened = []<-chan struct{}{limitedDone, portsDone}
 	e.rt = rt
 	n := 6
 	rt.guard = guard
@@ -278,25 +318,14 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.reviewLoop)
 	}
 	rt.goRun(rt.clockLoop)
-	limitedDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(limitedDone)
 		rt.readGuestLimited()
 	})
-	portsDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(portsDone)
 		rt.openPorts()
 	})
-	wait := time.NewTimer(guestLimitedWait)
-	defer wait.Stop()
-	for _, done := range []chan struct{}{limitedDone, portsDone} {
-		select {
-		case <-done:
-		case <-wait.C:
-			return
-		}
-	}
 }
 
 // readGuestLimited reads the limited features that the guest agent reports
@@ -794,17 +823,27 @@ func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
 	}
 }
 
-// guestRuntime returns the runtime of a running sandbox.
+// guestRuntime returns the runtime of a running sandbox. A sandbox whose
+// kits start has one too: a hook can need a login on the host, and the user
+// can look at a hook that hangs (sandpit exec). The guest agent refuses the
+// agent session until the kits are ready.
 func (m *manager) guestRuntime(e *entry) (*runtime, *Error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if e.gone {
 		return nil, newError(CodeNotFound, "", "sandbox %s was removed", e.sb.Name)
 	}
-	if e.sb.State != StateRunning || e.rt == nil {
+	if e.rt == nil || !guestServes(e.sb) {
 		return nil, errNotRunning(e.sb.Name)
 	}
 	return e.rt, nil
+}
+
+// guestServes tells if a sandbox that has a runtime serves its guest: it
+// runs, or its kits start. A kit sandbox keeps the state starting until its
+// hooks end (kitphase.go), and the hooks can use what the agent can use.
+func guestServes(sb *Sandbox) bool {
+	return sb.State == StateRunning || sb.State == StateStarting && sb.Kit != nil
 }
 
 // guestError maps an error of a guest call.

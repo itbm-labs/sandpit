@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..models.backend_info import BackendInfo
     from ..models.client_access import ClientAccess
     from ..models.mirror_info import MirrorInfo
+    from ..models.network_log_info import NetworkLogInfo
     from ..models.ssh_agent_info import SSHAgentInfo
     from ..models.system_info_paths import SystemInfoPaths
     from ..models.system_mcp_info import SystemMcpInfo
@@ -43,6 +44,7 @@ class SystemInfo:
         uid (int | Unset):
         ssh_agent (SSHAgentInfo | Unset): The SSH agent of the host that the daemon forwards to sandboxes.
         mirror (MirrorInfo | Unset): The pull-through registry mirror of the daemon.
+        network_log (NetworkLogInfo | Unset): The state of the network log. Its file is `paths.audit_log`.
         user_sid (str | Unset): The security identifier (SID) of the daemon user. Set only on Windows, where `uid` is
             not set.
         api_address (str | Unset): The address of the API: `unix:///path/to/sandpitd.sock`, or `npipe:////./pipe/NAME`
@@ -73,6 +75,7 @@ class SystemInfo:
     uid: int | Unset = UNSET
     ssh_agent: SSHAgentInfo | Unset = UNSET
     mirror: MirrorInfo | Unset = UNSET
+    network_log: NetworkLogInfo | Unset = UNSET
     user_sid: str | Unset = UNSET
     api_address: str | Unset = UNSET
     daemon_id: str | Unset = UNSET
@@ -122,6 +125,10 @@ class SystemInfo:
         mirror: dict[str, Any] | Unset = UNSET
         if not isinstance(self.mirror, Unset):
             mirror = self.mirror.to_dict()
+
+        network_log: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.network_log, Unset):
+            network_log = self.network_log.to_dict()
 
         user_sid = self.user_sid
 
@@ -174,6 +181,8 @@ class SystemInfo:
             field_dict["ssh_agent"] = ssh_agent
         if mirror is not UNSET:
             field_dict["mirror"] = mirror
+        if network_log is not UNSET:
+            field_dict["network_log"] = network_log
         if user_sid is not UNSET:
             field_dict["user_sid"] = user_sid
         if api_address is not UNSET:
@@ -199,6 +208,7 @@ class SystemInfo:
         from ..models.backend_info import BackendInfo  # noqa: PLC0415
         from ..models.client_access import ClientAccess  # noqa: PLC0415
         from ..models.mirror_info import MirrorInfo  # noqa: PLC0415
+        from ..models.network_log_info import NetworkLogInfo  # noqa: PLC0415
         from ..models.ssh_agent_info import SSHAgentInfo  # noqa: PLC0415
         from ..models.system_info_paths import SystemInfoPaths  # noqa: PLC0415
         from ..models.system_mcp_info import SystemMcpInfo  # noqa: PLC0415
@@ -252,6 +262,13 @@ class SystemInfo:
         else:
             mirror = MirrorInfo.from_dict(_mirror)
 
+        _network_log = d.pop("network_log", UNSET)
+        network_log: NetworkLogInfo | Unset
+        if isinstance(_network_log, Unset):
+            network_log = UNSET
+        else:
+            network_log = NetworkLogInfo.from_dict(_network_log)
+
         user_sid = d.pop("user_sid", UNSET)
 
         api_address = d.pop("api_address", UNSET)
@@ -300,6 +317,7 @@ class SystemInfo:
             uid=uid,
             ssh_agent=ssh_agent,
             mirror=mirror,
+            network_log=network_log,
             user_sid=user_sid,
             api_address=api_address,
             daemon_id=daemon_id,

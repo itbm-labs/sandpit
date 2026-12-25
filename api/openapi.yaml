@@ -2729,7 +2729,32 @@ components:
               fixed at create.
     SandboxState:
       type: string
+      description: |
+        A sandbox stays `starting` until the lifecycle commands of its kits
+        and the clone of its workspace end. In the state `error`, `error` of
+        the sandbox says why, and `repair` says what the sandbox needs. A
+        start of a sandbox in this state with no `repair` tries again.
       enum: [creating, stopped, starting, running, stopping, removing, error]
+    SandboxRepair:
+      type: string
+      description: |
+        What a sandbox needs before it can start again. A sandbox gets it
+        when an operation on it fails half way, or when the daemon or the
+        host stops during the operation.
+
+        - `create`: the sandbox is not complete. Create it again with the
+          same name, agent and workspace: the daemon then completes the
+          sandbox and keeps its ID. Or remove it.
+        - `recreate`: the disk of the sandbox is not complete. Recreate the
+          sandbox, or remove it.
+        - `remove`: a part of the data of the sandbox is gone. Remove the
+          sandbox.
+        - `state-file`: the daemon cannot read the state file of the
+          sandbox, and `error` says why. The other fields of the sandbox can
+          be empty. Correct the file and restart the daemon, or remove the
+          sandbox with `force`.
+      enum: [create, recreate, remove, state-file]
+      x-enum-varnames: [SandboxRepairCreate, SandboxRepairRecreate, SandboxRepairRemove, SandboxRepairStateFile]
     WorkspaceMode:
       type: string
       description: |
@@ -3227,6 +3252,7 @@ components:
         template: {$ref: "#/components/schemas/TemplateRef"}
         state: {$ref: "#/components/schemas/SandboxState"}
         error: {type: string}
+        repair: {$ref: "#/components/schemas/SandboxRepair"}
         stop_reason:
           type: string
           description: |
@@ -3903,6 +3929,7 @@ components:
         sandboxes_running: {type: integer}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentInfo"}
         mirror: {$ref: "#/components/schemas/MirrorInfo"}
+        network_log: {$ref: "#/components/schemas/NetworkLogInfo"}
         user_sid:
           type: string
           description: The security identifier (SID) of the daemon user. Set only on Windows, where `uid` is not set.
@@ -3922,6 +3949,19 @@ components:
           description: The version of the Kit Specification that the daemon uses, for example `3.0.0-m.14`.
         mcp: {$ref: "#/components/schemas/SystemMcpInfo"}
         org_policy: {$ref: "#/components/schemas/SystemOrgPolicyInfo"}
+    NetworkLogInfo:
+      type: object
+      description: The state of the network log. Its file is `paths.audit_log`.
+      required: [lost, failing]
+      properties:
+        lost:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The number of records that the daemon could not write to the file since it started.
+        failing: {type: boolean, description: True when the daemon could not write the last record.}
+        error: {type: string, description: The last write error. Not set when no record is lost.}
+        last_lost_at: {type: string, format: date-time, description: The time of the last lost record.}
     SSHKey:
       type: object
       description: A public key in the SSH agent of the host. No field holds private data.

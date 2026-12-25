@@ -388,9 +388,34 @@ func cloneCheckCommand(dst string) []string {
 // cloneEnv is the environment of the git commands of the clone.
 var cloneEnv = map[string]string{"LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"}
 
-// errCloneStopped is the cause of a clone that a stop of the sandbox
-// stopped.
-var errCloneStopped = errors.New("the sandbox is being stopped")
+// errBootStopped is the cause of a start that a stop of the sandbox
+// stopped while its kits started or its clone was made.
+var errBootStopped = errors.New("the sandbox is being stopped")
+
+// bootContext returns the context of the part of a start after the guest
+// boots: the kit phases and the clone. They can take a long time, and the
+// start holds the operation lock of e. So a stop and a forced remove, which
+// wait for the lock, end the context, with the cause errBootStopped or
+// errPullRemoved. The caller calls done at the end.
+func (m *manager) bootContext(ctx context.Context, e *entry) (bctx context.Context, done func()) {
+	bctx, cancel := context.WithCancelCause(ctx)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e.cancelBoot = cancel
+	switch {
+	case e.removeWanted:
+		cancel(errPullRemoved)
+	case e.stopWaits > 0:
+		// A stop came before this part of the start.
+		cancel(errBootStopped)
+	}
+	return bctx, func() {
+		m.mu.Lock()
+		e.cancelBoot = nil
+		m.mu.Unlock()
+		cancel(nil)
+	}
+}
 
 // finishClone makes the clone of a sandbox that starts, then marks the
 // clone as ready, gives the sandbox the state running and starts the agent
@@ -402,7 +427,7 @@ var errCloneStopped = errors.New("the sandbox is being stopped")
 // operation lock, stops git, then the sandbox, which then has the state
 // stopped. A forced remove stops the sandbox at once.
 // When the manager closes during the clone, the sandbox keeps running: the
-// next manager finds the clone again (resumeClone).
+// next manager finds the clone again (resumeStart).
 func (m *manager) finishClone(ctx context.Context, e *entry, progress func(string)) error {
 	m.mu.Lock()
 	rt := e.rt
@@ -416,23 +441,8 @@ func (m *manager) finishClone(ctx context.Context, e *entry, progress func(strin
 		m.setState(e, StateError, xerr.Message)
 		return xerr
 	}
-	cctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	m.mu.Lock()
-	e.cancelClone = cancel
-	switch {
-	case e.removeWanted:
-		cancel(errPullRemoved)
-	case e.stopWaits > 0:
-		// A stop came before the clone started.
-		cancel(errCloneStopped)
-	}
-	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		e.cancelClone = nil
-		m.mu.Unlock()
-	}()
+	cctx, done := m.bootContext(ctx, e)
+	defer done()
 	progress("cloning the repository")
 	var finish func(*Sandbox)
 	xerr := m.makeClone(cctx, rt, sb)
@@ -445,7 +455,7 @@ func (m *manager) finishClone(ctx context.Context, e *entry, progress func(strin
 		}
 		state := StateError
 		switch cause := context.Cause(cctx); {
-		case errors.Is(cause, errCloneStopped):
+		case errors.Is(cause, errBootStopped):
 			state = StateStopped
 			xerr = newError(CodeConflict, "Start it again: sandpit start "+sb.Name, "the clone of sandbox %s did not finish: %v", sb.Name, cause)
 		case errors.Is(cause, errPullRemoved):
@@ -622,7 +632,7 @@ func (m *manager) waitGuestExec(ctx context.Context, rt *runtime, name, id strin
 // when it gets SIGTERM. exited closes when the exec exits; when it is nil,
 // stopGuestExec asks the guest. A forced remove removes the disk, so it
 // sends no signal. When the manager closes, the command keeps running, so
-// that the next manager finds it (resumeClone).
+// that the next manager finds it (resumeStart).
 func (m *manager) stopGuestExec(ctx context.Context, rt *runtime, id string, exited <-chan struct{}) {
 	if m.ctx.Err() != nil || errors.Is(context.Cause(ctx), errPullRemoved) {
 		return
@@ -718,15 +728,15 @@ func (m *manager) stopAfterClone(ctx context.Context, e *entry, rt *runtime) {
 	m.endHostFiles(e)
 }
 
-// resumeClone finishes the clone of a sandbox that runs after a restart
-// of the daemon, when the first start did not finish it. It runs a start
-// operation, which waits for the clone in the guest or makes it again.
-func (m *manager) resumeClone(e *entry) {
+// resumeStart finishes the start of a sandbox that runs after a restart of
+// the manager and has the state starting: the last manager stopped during
+// its kit phases or its clone. It runs in the background, as an operation.
+func (m *manager) resumeStart(e *entry) {
 	sb, _ := m.snapshot(e)
-	if !needsClone(sb) || sb.State != StateStarting {
+	if sb.State != StateStarting {
 		return
 	}
-	m.log.Info("the clone of a sandbox is not ready; the manager makes it", "sandbox", sb.Name)
+	m.log.Info("the start of a sandbox did not finish; the manager finishes it", "sandbox", sb.Name)
 	_, err := m.runOp(OpStart, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		if err := lockEntry(ctx, e); err != nil {
 			return nil, nil, err
@@ -736,18 +746,36 @@ func (m *manager) resumeClone(e *entry) {
 			return nil, nil, xerr
 		}
 		sb, _ := m.snapshot(e)
-		if !needsClone(sb) || sb.State != StateStarting {
+		if sb.State != StateStarting {
 			// Another operation finished or stopped the start.
 			return sb, nil, nil
 		}
-		err := m.finishClone(ctx, e, m.progress(opID, sb.Name))
-		if err == nil {
-			m.runHooks(hookStart, e)
-		}
+		m.mu.Lock()
+		kr := e.kitRun
+		m.mu.Unlock()
+		err := m.finishStart(ctx, e, kr, m.progress(opID, sb.Name))
 		sb, _ = m.snapshot(e)
 		return sb, nil, err
 	})
 	if err != nil {
-		m.log.Warn("cannot finish the clone of a sandbox", "sandbox", sb.Name, "err", err)
+		m.log.Warn("cannot finish the start of a sandbox", "sandbox", sb.Name, "err", err)
 	}
+}
+
+// finishStart is the last part of a start: the kit phases of kr, which is
+// nil for a sandbox with no kits, then the clone in clone mode. The sandbox
+// then runs, and the start hooks run. The caller holds the operation lock.
+func (m *manager) finishStart(ctx context.Context, e *entry, kr *kitRun, progress func(string)) error {
+	if kr != nil {
+		if err := m.runKitPhases(ctx, e, kr, progress); err != nil {
+			return err
+		}
+	}
+	if sb, _ := m.snapshot(e); needsClone(sb) {
+		if err := m.finishClone(ctx, e, progress); err != nil {
+			return err
+		}
+	}
+	m.runHooks(hookStart, e)
+	return nil
 }

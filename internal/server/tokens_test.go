@@ -80,7 +80,6 @@ func TestTokensHooks(t *testing.T) {
 	})
 	rec.expect(t, "redactEvent", func() {
 		_, ch, _ := openEvents(t, h, "")
-		time.Sleep(50 * time.Millisecond)
 		e := h.bus.Publish(events.Event{Type: events.TypeAlert, Sandbox: "box", Data: events.Alert{Kind: "disk-limit", Message: "full"}})
 		m := nextEvent(t, ch)
 		if m.event != "alert" || m.id == "" || e.Seq == 0 {
@@ -662,7 +661,6 @@ func TestRedactedEventStream(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	ch := readSSE(resp.Body)
-	time.Sleep(50 * time.Millisecond)
 	th.bus.Publish(events.Event{Type: events.TypeOAuthBrowser, Sandbox: "box", Data: events.OAuthBrowser{
 		Sandbox: "box", Decision: events.OAuthBrowserNotOpened, Host: "auth.example.test", Path: "/authorize",
 		Login: true, URL: "https://auth.example.test/authorize?state=SECRET-STATE",

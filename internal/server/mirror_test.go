@@ -104,7 +104,7 @@ func TestClearMirror(t *testing.T) {
 	}
 
 	// The SDK: a second clear frees nothing.
-	c := serveUnix(t, h)
+	c := serveLocal(t, h)
 	freed, err := c.ClearMirror(context.Background())
 	if err != nil || freed != 0 {
 		t.Errorf("ClearMirror = %d, %v", freed, err)
@@ -152,7 +152,7 @@ func TestClearMirrorNoMirror(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for i, c := range []*client.Client{serveUnix(t, h), fc} {
+	for i, c := range []*client.Client{serveLocal(t, h), fc} {
 		_, err := c.ClearMirror(ctx)
 		var ce *client.Error
 		if !errors.As(err, &ce) || ce.Status != http.StatusServiceUnavailable || ce.Code != client.CodeUnavailable {

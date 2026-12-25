@@ -520,7 +520,7 @@ func TestFilterUnpacks(t *testing.T) {
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			rel, _ := filepath.Rel(root, p)
-			got = append(got, rel)
+			got = append(got, filepath.ToSlash(rel))
 		}
 		return nil
 	})

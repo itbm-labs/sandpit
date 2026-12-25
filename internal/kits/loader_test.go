@@ -682,6 +682,9 @@ func TestLayoutSourceRefuses(t *testing.T) {
 		if err := os.Remove(p); err != nil {
 			t.Fatal(err)
 		}
+		if runtime.GOOS == "windows" {
+			t.Skip("a folder on Windows has no named pipes")
+		}
 		mkfifo, err := exec.LookPath("mkfifo")
 		if err != nil {
 			t.Skipf("no mkfifo: %v", err)

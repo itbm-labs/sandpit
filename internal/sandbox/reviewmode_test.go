@@ -29,6 +29,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fakeUpper is the upper layer of a fake review overlay. Its entries are
@@ -450,21 +451,16 @@ func findChange(d *review.Diff, p string) *review.Change {
 	return nil
 }
 
-// reviewEvents returns the data of the review events that ch has now or
-// gets within wait.
-func reviewEvents(ch <-chan events.Event, wait time.Duration) []events.Review {
+// reviewEvents returns the data of the review events that ch has now, or
+// gets until it is quiet for a short time.
+func reviewEvents(ch <-chan events.Event, quiet time.Duration) []events.Review {
 	var out []events.Review
-	timeout := time.After(wait)
-	for {
-		select {
-		case ev := <-ch:
-			if r, ok := ev.Data.(events.Review); ok {
-				out = append(out, r)
-			}
-		case <-timeout:
-			return out
+	for _, ev := range waittest.Drain(ch, quiet) {
+		if r, ok := ev.Data.(events.Review); ok {
+			out = append(out, r)
 		}
 	}
+	return out
 }
 
 func (te *testEnv) reviewRecords(id string) *review.State {

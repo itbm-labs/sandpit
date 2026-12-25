@@ -59,7 +59,7 @@ func readJSON(r io.Reader, v any) error {
 }
 
 func writeTyped(w io.Writer, typ byte, data []byte) error {
-	if len(data)+1 > MaxFrame {
+	if len(data) >= MaxFrame {
 		return fmt.Errorf("frame of %d bytes is larger than %d", len(data)+1, MaxFrame)
 	}
 	buf := make([]byte, 5+len(data))
