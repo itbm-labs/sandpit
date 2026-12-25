@@ -79,7 +79,7 @@ func TestAgentLs(t *testing.T) {
 	hasTexts(t, "stdout", h.out(),
 		"claude   2.1.0     pinned            2.2.0     3 hours ago   ready\n",
 		"codex    0.1.0     custom template   0.101.0   just now      not on the host\n")
-	if h.errs() != "Newer versions: claude 2.2.0. To use them in new sandboxes, run: sandpit agent update claude\n" {
+	if h.errs() != "Newer versions: claude 2.2.0. To use the newest version in new sandboxes, run: sandpit agent update claude\n" {
 		t.Errorf("stderr = %q", h.errs())
 	}
 
@@ -107,7 +107,18 @@ func TestAgentUpdateCheck(t *testing.T) {
 	h.srv.AgentNewest = map[string]string{"claude": "2.2.0", "codex": "0.100.0"}
 	h.mustRun(0, "agent", "update", "--check")
 	hasTexts(t, "stdout", h.out(), "claude   2.1.0     pinned    2.2.0 ", "codex    0.100.0   pinned    0.100.0 ")
-	hasTexts(t, "stderr", h.errs(), "Newer versions: claude 2.2.0. To use them in new sandboxes, run: sandpit agent update claude\n")
+	hasTexts(t, "stderr", h.errs(), "Newer versions: claude 2.2.0. To use the newest version in new sandboxes, run: sandpit agent update AGENT\n")
+
+	// The command names only the agents that the user has.
+	h.srv.Lock()
+	h.srv.AgentNewest["codex"] = "0.101.0"
+	h.srv.Unlock()
+	h.setAgent("codex", func(a *api.AgentInfo) { a.TemplateReady = true })
+	h.mustRun(0, "agent", "update", "--check")
+	hasTexts(t, "stderr", h.errs(), "Newer versions: claude 2.2.0, codex 0.101.0. ", "run: sandpit agent update codex\n")
+	h.srv.Lock()
+	h.srv.AgentNewest["codex"] = "0.100.0"
+	h.srv.Unlock()
 
 	// One agent, with no newer version.
 	h.mustRun(0, "agent", "update", "--check", "codex", "codex")

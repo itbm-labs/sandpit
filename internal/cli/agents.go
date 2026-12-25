@@ -250,14 +250,26 @@ func newerAgents(list []api.AgentInfo) []api.AgentInfo {
 }
 
 // newerHint names the agents of newerAgents, and the command that updates
-// them.
+// the ones that the user has: an update of the others makes templates that
+// the user does not need.
 func (a *app) newerHint(newer []api.AgentInfo) {
 	var texts, names []string
 	for _, ag := range newer {
 		texts = append(texts, clean(ag.Name)+" "+clean(str(ag.LatestVersion)))
-		names = append(names, clean(ag.Name))
+		if inUse(ag) {
+			names = append(names, clean(ag.Name))
+		}
 	}
-	a.infof("Newer versions: %s. To use them in new sandboxes, run: sandpit agent update %s", strings.Join(texts, ", "), strings.Join(names, " "))
+	if len(names) == 0 {
+		names = []string{"AGENT"}
+	}
+	a.infof("Newer versions: %s. To use the newest version in new sandboxes, run: sandpit agent update %s", strings.Join(texts, ", "), strings.Join(names, " "))
+}
+
+// inUse tells if the user has the agent: its template is on the host, or
+// the settings select its version.
+func inUse(ag api.AgentInfo) bool {
+	return ag.TemplateReady || str(ag.VersionSetting) != config.VersionPinned
 }
 
 // checkAgents is agent update --check. An agent whose vendor does not
@@ -335,7 +347,7 @@ func (a *app) updateAgents(cmd *cobra.Command, names []string, version string) e
 			switch {
 			case ag.CustomTemplate:
 				a.infof("Skipped %s: the settings have a template for this agent.", clean(ag.Name))
-			case ag.TemplateReady || str(ag.VersionSetting) != config.VersionPinned:
+			case inUse(ag):
 				names = append(names, ag.Name)
 			}
 		}
@@ -527,10 +539,10 @@ func (a *app) oldSandboxesHint(ctx context.Context, c *client.Client, list []api
 	switch len(names) {
 	case 0:
 	case 1:
-		a.infof("The sandbox %s keeps the version that it has. To use the new version, save your work and make the sandbox again: sandpit rm %s, then %s in the same folder. The remove deletes the disk of the sandbox.",
+		a.infof("The sandbox %s keeps the version that it has. To change its version, save your work and make the sandbox again: sandpit rm %s, then %s in the same folder. The remove deletes the disk of the sandbox.",
 			keep[0], names[0], commands[0])
 	default:
-		a.infof("These sandboxes keep the version that they have: %s. To use the new version, save your work and make a sandbox again: sandpit rm NAME, then %s in the same folder. The remove deletes the disk of the sandbox.",
+		a.infof("These sandboxes keep the version that they have: %s. To change the version of a sandbox, save your work and make the sandbox again: sandpit rm NAME, then %s in the same folder. The remove deletes the disk of the sandbox.",
 			strings.Join(keep, ", "), strings.Join(commands, " or "))
 	}
 	if len(unused) > 0 {
