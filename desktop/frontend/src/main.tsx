@@ -7,6 +7,7 @@ import "./components/app.css";
 import { App } from "./App.tsx";
 import { startDaemonWatch } from "./lib/daemon.ts";
 import { startEvents } from "./lib/events.ts";
+import { startJobs } from "./lib/jobs.ts";
 
 async function main(): Promise<void> {
   if (import.meta.env.MODE === "mock") {
@@ -15,6 +16,7 @@ async function main(): Promise<void> {
   }
   startEvents();
   startDaemonWatch();
+  startJobs();
   const root = document.getElementById("root");
   if (!root) {
     throw new Error("the page has no root element");

@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DaemonBanner } from "./components/DaemonBanner.tsx";
+import { JobWatch } from "./components/JobWatch.tsx";
 import { Nav } from "./components/Nav.tsx";
 import { NoDaemon } from "./components/NoDaemon.tsx";
 import { Toasts } from "./components/Toasts.tsx";
@@ -66,6 +67,7 @@ export function App() {
           </>
         )}
       </main>
+      <JobWatch />
       <Toasts />
     </div>
   );

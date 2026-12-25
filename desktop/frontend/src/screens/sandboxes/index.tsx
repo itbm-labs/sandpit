@@ -6,8 +6,12 @@
 // the table.
 // It lists the sandboxes every 3 seconds while it shows, and at once after
 // a change of a sandbox state, or when an operation starts or ends.
+//
+// "New sandbox" starts a job of the app (lib/jobs.ts) and opens the page of
+// the job. The table also shows the jobs that run and that failed.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { jobPath } from "../../components/JobWatch.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
@@ -16,14 +20,15 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
+import { dismissJob, type JobItem, onJobEnd, retryJob, useJobs } from "../../lib/jobs.ts";
 import { usePoll } from "../../lib/poll.ts";
 import { navigate, pathFor } from "../../lib/router.ts";
-import { type api, type EditorResult, PrefsService, SandboxService, type SandboxRow } from "../../lib/services.ts";
+import { type api, type EditorResult, JobService, PrefsService, SandboxService, type SandboxRow } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
 import type { ScreenProps } from "../../routes.tsx";
 import { NewSandboxDialog } from "./NewSandboxDialog.tsx";
 import { type Action, isRunning, listChanges, PollInterval, sortRows, summary } from "./model.ts";
-import { SandboxTable } from "./SandboxTable.tsx";
+import { type JobAction, SandboxTable } from "./SandboxTable.tsx";
 
 interface Failure {
   title: string;
@@ -47,7 +52,6 @@ export default function SandboxesScreen(_props: ScreenProps) {
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [removing, setRemoving] = useState<api.Sandbox | null>(null);
   const [creating, setCreating] = useState(false);
-  const [pending, setPending] = useState<string[]>([]);
   const [ssh, setSSH] = useState(false);
   const [editorNote, setEditorNote] = useState<EditorNote | null>(null);
   // opening holds the IDs of the sandboxes that open in an editor now, so
@@ -194,20 +198,37 @@ export default function SandboxesScreen(_props: ScreenProps) {
     void runOp(sb, "Removing", "Cannot remove the sandbox", () => SandboxService.Remove(sb.id, isRunning(sb) || sb.state === "starting"));
   };
 
-  const onCreated = async (op: api.Operation, name: string) => {
+  const onCreated = (job: JobItem) => {
     setCreating(false);
-    setPending((p) => [...p, name]);
-    refresh();
-    try {
-      await SandboxService.Wait(op.id);
-    } catch (err) {
-      setFailure({ title: "Cannot create the sandbox", error: toAppError(err) });
-    } finally {
-      setPending((p) => p.filter((n) => n !== name));
-      refresh();
+    navigate(jobPath(job));
+  };
+
+  const onJob = async (action: JobAction, job: JobItem) => {
+    if (action === "dismiss") {
+      dismissJob(job.id);
+      return;
+    }
+    setFailure(null);
+    if (action === "cancel") {
+      const r = await attempt(JobService.Cancel(job.id));
+      if (r.error && live.current) {
+        setFailure({ title: "Cannot cancel the new sandbox", error: r.error });
+      }
+      return;
+    }
+    const r = await attempt(retryJob(job.id));
+    if (r.error && live.current) {
+      setFailure({ title: "Cannot create the sandbox", error: r.error });
+    } else if (r.value && live.current) {
+      navigate(jobPath(r.value));
     }
   };
 
+  // A job that ended can have made or removed a sandbox.
+  useEffect(() => onJobEnd(() => refresh()), [refresh]);
+
+  const jobs = useJobs();
+  const making = useMemo(() => jobs.filter((j) => j.kind === "sandbox" && (j.state === "running" || j.state === "failed")), [jobs]);
   const sorted = useMemo(() => rows ?? [], [rows]);
 
   return (
@@ -228,20 +249,6 @@ export default function SandboxesScreen(_props: ScreenProps) {
     >
       {loadError && daemon.connected ? <ErrorNote error={loadError} title="Cannot list the sandboxes" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
-      {pending.length > 0 ? (
-        <div className="note info" role="status" data-testid="creating-note">
-          <p>
-            Creating the sandbox{" "}
-            {pending.map((n, i) => (
-              <span key={n}>
-                {i > 0 ? ", " : ""}
-                <Untrusted value={n} max={64} />
-              </span>
-            ))}
-            …
-          </p>
-        </div>
-      ) : null}
       {editorNote ? (
         <div className="note info" role="status" data-testid="editor-note">
           <div>
@@ -267,7 +274,15 @@ export default function SandboxesScreen(_props: ScreenProps) {
           </button>
         </div>
       ) : null}
-      <SandboxTable rows={sorted} loaded={rows !== null} busy={busy} onAction={(a, sb) => void onAction(a, sb)} ssh={ssh} />
+      <SandboxTable
+        rows={sorted}
+        jobs={making}
+        onJob={(a, j) => void onJob(a, j)}
+        loaded={rows !== null}
+        busy={busy}
+        onAction={(a, sb) => void onAction(a, sb)}
+        ssh={ssh}
+      />
       {removing ? (
         <ConfirmDialog
           title="Remove the sandbox?"
@@ -288,7 +303,7 @@ export default function SandboxesScreen(_props: ScreenProps) {
           ) : null}
         </ConfirmDialog>
       ) : null}
-      {creating ? <NewSandboxDialog onClose={() => setCreating(false)} onCreated={(op, name) => void onCreated(op, name)} /> : null}
+      {creating ? <NewSandboxDialog onClose={() => setCreating(false)} onCreated={onCreated} /> : null}
     </Page>
   );
 }

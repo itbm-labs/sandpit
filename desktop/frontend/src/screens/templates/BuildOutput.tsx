@@ -27,9 +27,11 @@ export interface BuildOutputProps {
   log: LogView | null;
   error: AppError | null;
   onClose: () => void;
+  /** heading is the element of the title, for the heading order of the page. The default is h3. */
+  heading?: "h2" | "h3";
 }
 
-export function BuildOutput({ title, info, log, error, onClose }: BuildOutputProps) {
+export function BuildOutput({ title, info, log, error, onClose, heading: Heading = "h3" }: BuildOutputProps) {
   const pre = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   const text = useMemo(() => (log ? log.lines.map((l) => cleanText(l, maxBuildLine)).join("\n") : ""), [log]);
@@ -52,9 +54,9 @@ export function BuildOutput({ title, info, log, error, onClose }: BuildOutputPro
   return (
     <div className="tpl-output" data-testid="build-log" aria-label={`Output of ${title}`} role="region">
       <div className="tpl-output-head">
-        <h3>
+        <Heading>
           Output of <span className="mono">{title}</span>
-        </h3>
+        </Heading>
         {st ? (
           <span className={`badge ${stateBadge[st]}`} data-testid="build-log-state">
             {BuildStateText[st]}

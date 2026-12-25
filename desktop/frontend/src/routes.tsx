@@ -9,12 +9,14 @@
 //	/sandboxes                  Sandboxes: the list (screen "sandboxes")
 //	/sandboxes/:id              Sandbox detail (screen "sandbox")
 //	/sandboxes/:id/:tab         Sandbox detail tab: terminal, display, network, diff or settings
+//	/jobs/:job                  A job that makes a sandbox (screen "job")
 //	/policy                     Network policy
 //	/approvals                  Approvals that wait (main window)
 //	/secrets                    Secrets
 //	/secrets/:tab               Secrets tab: mcp (the MCP servers)
 //	/templates                  Templates
 //	/templates/:tab             Templates tab: kits
+//	/templates/jobs/:job        A job that makes a template (screen "job")
 //	/settings                   Settings
 //	/settings/:section          Settings part, for example updates
 //	/approval                   The approval window (no sidebar)
@@ -28,6 +30,7 @@ import { matchPath, type Params } from "./lib/router.ts";
 export const screenNames = [
   "sandboxes",
   "sandbox",
+  "job",
   "policy",
   "approvals",
   "secrets",
@@ -55,6 +58,8 @@ export interface RouteDef {
   title: string;
   /** nav is the label in the sidebar. Routes with no label are not in it. */
   nav?: string;
+  /** under is the screen in the sidebar that this route belongs to, when it is not its own screen. */
+  under?: ScreenName;
   /** bare shows the screen with no sidebar and no banner. */
   bare?: boolean;
 }
@@ -69,14 +74,16 @@ export type SandboxTab = (typeof sandboxTabs)[number];
 
 export const routes: readonly RouteDef[] = [
   { pattern: "/sandboxes", screen: "sandboxes", title: "Sandboxes", nav: "Sandboxes" },
-  { pattern: "/sandboxes/:id", screen: "sandbox", title: "Sandbox" },
-  { pattern: "/sandboxes/:id/:tab", screen: "sandbox", title: "Sandbox" },
+  { pattern: "/sandboxes/:id", screen: "sandbox", title: "Sandbox", under: "sandboxes" },
+  { pattern: "/sandboxes/:id/:tab", screen: "sandbox", title: "Sandbox", under: "sandboxes" },
+  { pattern: "/jobs/:job", screen: "job", title: "Job", under: "sandboxes" },
   { pattern: "/policy", screen: "policy", title: "Network policy", nav: "Network policy" },
   { pattern: "/approvals", screen: "approvals", title: "Approvals", nav: "Approvals" },
   { pattern: "/secrets", screen: "secrets", title: "Secrets", nav: "Secrets" },
   { pattern: "/secrets/:tab", screen: "secrets", title: "Secrets" },
   { pattern: "/templates", screen: "templates", title: "Templates", nav: "Templates" },
   { pattern: "/templates/:tab", screen: "templates", title: "Templates" },
+  { pattern: "/templates/jobs/:job", screen: "job", title: "Job", under: "templates" },
   { pattern: "/settings", screen: "settings", title: "Settings", nav: "Settings" },
   { pattern: "/settings/:section", screen: "settings", title: "Settings" },
   { pattern: "/approval", screen: "approval", title: "Approval", bare: true },

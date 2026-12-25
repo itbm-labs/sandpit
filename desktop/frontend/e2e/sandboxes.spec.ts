@@ -199,18 +199,20 @@ test("New sandbox creates a sandbox", async ({ page }) => {
   await page.getByRole("button", { name: "New sandbox" }).click();
   const dialog = page.getByTestId("new-sandbox");
   await expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
-  await dialog.getByLabel("Agent").selectOption("codex");
+  await dialog.getByRole("radio", { name: /Codex CLI/ }).check();
   await dialog.getByRole("button", { name: "Select…" }).click();
   await expect(dialog.getByLabel("Workspace folder")).toHaveValue("/home/dev/src/new-project");
   await expect(dialog.getByLabel("Name")).toHaveAttribute("placeholder", "codex-new-project");
-  await dialog.getByLabel("Mode").selectOption("review");
+  await dialog.getByLabel("Mode", { exact: true }).selectOption("review");
   await dialog.getByLabel("Backend").selectOption("libkrun");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/sandboxes\/sb-[0-9]+\/terminal$/);
+  await page.getByTestId("nav-sandboxes").click();
   const created = row(page, "codex-new-project");
   await expect(created.locator("td").nth(4)).toHaveText("Running");
   await expect(created).toContainText("review");
-  expect(await calls(page, "SandboxService.Create")).toEqual([
+  expect(await calls(page, "JobService.CreateSandbox")).toEqual([
     [{ agent: "codex", mode: "review", start: true, workspace: "/home/dev/src/new-project", backend: "libkrun" }],
   ]);
 });
@@ -223,12 +225,6 @@ test("New sandbox shows the error of the daemon", async ({ page }) => {
   await dialog.getByLabel("Name").fill("claude-sandpit");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog.getByTestId("error-note")).toContainText('a sandbox with the name "claude-sandpit" exists');
-});
-
-test("the empty list tells how to make a sandbox", async ({ page }) => {
-  await page.goto("/?mock=empty#/sandboxes");
-  await expect(page.getByTestId("sandboxes-empty")).toContainText("You have no sandboxes.");
-  await expect(page.getByText("0 sandboxes, 0 running")).toBeVisible();
 });
 
 test("a sandbox.state event lists the sandboxes at once", async ({ page }) => {

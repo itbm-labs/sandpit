@@ -3,6 +3,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { startEvents } from "../../lib/events.ts";
+import { startJobs } from "../../lib/jobs.ts";
+import { type api, JobService } from "../../lib/services.ts";
 import { mockCalls, mockState, resetMock, sendEvents, servicesPkg } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
 import { MockError, registerMethod } from "../../mock/runtime.ts";
@@ -73,6 +75,36 @@ describe("Sandbox screen", () => {
     expect(screen.getByTestId("settings-tab")).toBeTruthy();
   });
 
+  it("shows the progress while a job makes the sandbox, and then the terminal", async () => {
+    const st = resetMock("demo", { opDelay: 0 });
+    st.jobHold = "create";
+    startEvents();
+    startJobs();
+    const job = await JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: "direct" as api.WorkspaceMode });
+    const id = job?.sandbox ?? "";
+    renderScreen({ id });
+    const panel = await screen.findByTestId("job-panel");
+    expect(panel.dataset.phase).toBe("create");
+    expect(screen.getByTestId("sandbox-subtitle").textContent).toContain("Creating");
+    expect(screen.queryByTestId("sandbox-tabs")).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    st.jobHold = "";
+    await loaded();
+    expect(screen.queryByTestId("job-panel")).toBeNull();
+    expect(screen.getByTestId("terminal-tab")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("sandbox-subtitle").textContent).toContain("Running"));
+    expect(screen.queryByTestId("terminal-stopped")).toBeNull();
+  });
+
+  it("tells that the terminal waits for a sandbox that another program makes", async () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-c4e512")!;
+    sb.state = "creating" as api.SandboxState;
+    renderScreen({ id: sb.id });
+    await loaded();
+    expect((await screen.findByTestId("terminal-waits")).textContent).toContain("Sandpit makes the sandbox. The terminal opens when the sandbox runs.");
+    expect(screen.queryByTestId("terminal-stopped")).toBeNull();
+  });
+
   it("shows the Changes tab with the number of changes for a sandbox in review mode", async () => {
     renderScreen({ id: "sb-2b81d0", tab: "diff" });
     await loaded();
@@ -108,6 +140,7 @@ describe("Sandbox screen", () => {
   });
 
   it("opens the terminal by default and keeps it when another tab shows", async () => {
+    xterm.FakeTerminal.count = 0;
     const view = renderScreen({ id: "sb-7f3a9c" });
     await loaded();
     expect(screen.getByTestId("terminal-tab")).toBeTruthy();

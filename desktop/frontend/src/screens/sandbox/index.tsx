@@ -5,6 +5,9 @@
 // sandbox every 5 seconds while it shows, and at once after an event about
 // the sandbox.
 //
+// While a job of the app makes the sandbox, the screen shows the progress of
+// the job in place of the tabs. The terminal opens when the sandbox runs.
+//
 // The route gives the sandbox ID or its name. The links of the tabs always
 // use the ID that the daemon gives back.
 
@@ -17,11 +20,13 @@ import { Untrusted } from "../../components/Untrusted.tsx";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
+import { sandboxJob, useJobs } from "../../lib/jobs.ts";
 import { usePoll } from "../../lib/poll.ts";
 import { href, navigate, pathFor } from "../../lib/router.ts";
 import { type api, SandboxService } from "../../lib/services.ts";
 import { cleanText } from "../../lib/text.ts";
 import type { SandboxTab, ScreenProps } from "../../routes.tsx";
+import { JobPanel } from "../job/JobPanel.tsx";
 import { DiffTab } from "./DiffTab.tsx";
 import { DisplayTab } from "./DisplayTab.tsx";
 import { canStart, hasDisplay, isOfSandbox, isReview, isRunning, isTab, PollInterval, tabLabels, visibleTabs } from "./model.ts";
@@ -185,6 +190,14 @@ function SandboxDetail({ params }: ScreenProps) {
   const actionBusy = busy !== "" || !connected;
   const title = sb ? cleanText(sb.name, 64) || "Sandbox" : "Sandbox";
   const tabs = visibleTabs(sb, diffSupported);
+  const job = sandboxJob(useJobs(), sb?.id ?? "");
+  // The end of the job comes before the next load of the sandbox.
+  const making = job !== null;
+  useEffect(() => {
+    if (!making) {
+      refresh();
+    }
+  }, [making, refresh]);
 
   return (
     <Page
@@ -221,7 +234,8 @@ function SandboxDetail({ params }: ScreenProps) {
       ) : null}
       {loadError && connected ? <ErrorNote error={loadError} title="Cannot load the sandbox" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
-      {sb ? (
+      {sb && job ? <JobPanel job={job} onRetry={() => undefined} /> : null}
+      {sb && !job ? (
         <>
           <nav className="tabs" aria-label="Views of the sandbox" data-testid="sandbox-tabs">
             {tabs.map((t) => (

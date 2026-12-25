@@ -40,7 +40,7 @@ export function Nav({ active, appVersion }: NavProps) {
           key={r.pattern}
           className="nav-link"
           href={href(r.pattern)}
-          aria-current={active?.screen === r.screen ? "page" : undefined}
+          aria-current={active?.screen === r.screen ? "page" : active?.under === r.screen ? "true" : undefined}
           data-testid={`nav-${r.screen}`}
         >
           <span>{r.nav}</span>

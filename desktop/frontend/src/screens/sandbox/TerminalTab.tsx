@@ -93,6 +93,8 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
   const [linkError, setLinkError] = useState<AppError | null>(null);
   const [title, setTitle] = useState("");
   const running = isRunning(sandbox);
+  // waits tells that the sandbox runs soon with no action of the user.
+  const waits = String(sandbox.state) === "creating" || String(sandbox.state) === "starting";
   const sandboxID = sandbox.id;
 
   useEffect(() => {
@@ -270,7 +272,7 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
           </button>
         )}
         <span className="muted terminal-status" role="status" data-testid="terminal-status" data-state={running ? status.state : "stopped"}>
-          {running ? statusText(status, kind) : "The sandbox does not run."}
+          {running ? statusText(status, kind) : waits ? "The terminal opens when the sandbox runs." : "The sandbox does not run."}
         </span>
         {title ? (
           <span className="muted terminal-title" data-testid="terminal-title">
@@ -278,7 +280,13 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
           </span>
         ) : null}
       </div>
-      {!running ? (
+      {waits ? (
+        <div className="note info" role="status" data-testid="terminal-waits">
+          <p>
+            Sandpit {String(sandbox.state) === "creating" ? "makes" : "starts"} the sandbox. The terminal opens when the sandbox runs.
+          </p>
+        </div>
+      ) : !running ? (
         <div className="note info" data-testid="terminal-stopped">
           <p>Start the sandbox to open a terminal.</p>
           <button type="button" className="btn small primary" onClick={onStart} disabled={busy}>
