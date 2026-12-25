@@ -62,12 +62,14 @@ func TestPush(t *testing.T) {
 	run("remote", "add", "origin", "https://example.com/acme/app")
 	run("config", "remote.origin.pushurl", bare)
 	run("remote", "add", "sandpit-box", "sandpit::box")
+	run("remote", "add", "near", "../near.git")
 	run("config", "core.sshCommand", "touch "+mark)
 	run("config", "remote.pushDefault", "origin")
 	run("update-ref", "refs/remotes/origin/main", "HEAD")
 	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	rs, err := ListRemotes(ctx, repo)
-	want := &Remotes{List: []Remote{{Name: "origin", URL: bare, Head: "main"}}, Default: "origin", Ignored: []string{"core.sshcommand"}}
+	want := &Remotes{List: []Remote{{Name: "origin", URL: bare, Head: "main"}}, Default: "origin", Ignored: []string{"core.sshcommand"},
+		Refused: map[string]string{"near": "the URL is a relative path, or it has a form that Sandpit does not use"}}
 	if err != nil || !reflect.DeepEqual(rs, want) {
 		t.Fatalf("remotes %+v, want %+v: %v", rs, want, err)
 	}

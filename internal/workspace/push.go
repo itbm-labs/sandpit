@@ -36,6 +36,9 @@ type Remote struct {
 // Remotes are the remotes of a repository.
 type Remotes struct {
 	List []Remote
+	// Refused are the remotes that Push cannot use, by name, and why. The
+	// remotes of sandboxes are not in it.
+	Refused map[string]string
 	// Default is the remote for a push of the setting remote.pushDefault, or
 	// "".
 	Default string
@@ -103,8 +106,15 @@ func ListRemotes(ctx context.Context, repo string) (*Remotes, error) {
 		if push[n] != "" {
 			u = push[n]
 		}
-		if CheckPushURL(u) == nil {
+		err := CheckPushURL(u)
+		switch {
+		case err == nil:
 			out.List = append(out.List, Remote{Name: n, URL: u, Head: heads[n]})
+		case !strings.HasPrefix(u, "sandpit::"):
+			if out.Refused == nil {
+				out.Refused = map[string]string{}
+			}
+			out.Refused[n] = err.Error()
 		}
 	}
 	return out, nil
@@ -154,7 +164,7 @@ func CheckPushURL(u string) error {
 	if !strings.HasPrefix(u, "-") && !strings.Contains(u, "::") && scpURL.MatchString(u) {
 		return nil
 	}
-	return errors.New("the URL is not one that Sandpit can push to")
+	return errors.New("the URL is a relative path, or it has a form that Sandpit does not use")
 }
 
 // HostedRepo is a repository on a web service.

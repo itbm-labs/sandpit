@@ -596,17 +596,35 @@ func (a *app) prRemote(ctx context.Context, repo string, o prOpts) (push, target
 		}
 		return rs.List[i], true
 	}
+	// refused tells why the push cannot use a remote that exists.
+	refused := func(name string) error {
+		why, ok := rs.Refused[name]
+		if !ok {
+			return nil
+		}
+		return &cmdError{msg: fmt.Sprintf("Sandpit cannot push to the remote %s: %s", clean(name), why),
+			hint: "Give it an HTTPS or SSH URL, or an absolute path: git remote set-url " + shellWord(name) + " URL"}
+	}
 	ok := false
 	if o.remote != "" {
 		if push, ok = find(o.remote); !ok {
+			if err := refused(o.remote); err != nil {
+				return push, target, err
+			}
 			return push, target, &cmdError{msg: fmt.Sprintf("the repository has no remote %q that Sandpit can push to", o.remote), hint: "See the remotes with: git remote -v"}
 		}
 	} else if push, ok = find(rs.Default); !ok {
+		if err := refused(rs.Default); err != nil {
+			return push, target, err
+		}
 		if push, ok = find("origin"); !ok && len(rs.List) == 1 {
 			push, ok = rs.List[0], true
 		}
 	}
 	if !ok {
+		if err := refused("origin"); err != nil {
+			return push, target, err
+		}
 		hint := "Add one with: git remote add origin URL"
 		if len(rs.List) > 1 {
 			hint = "Give one with --remote. See the remotes with: git remote -v"
