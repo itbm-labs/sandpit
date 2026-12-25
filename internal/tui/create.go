@@ -22,6 +22,9 @@ const (
 	maxCreateField = 4096
 	// createAnswerWait limits the wait for the answer to the create request.
 	createAnswerWait = 30 * time.Second
+	// maxCreateWarnings is the number of warnings that the offer to attach
+	// shows.
+	maxCreateWarnings = 3
 )
 
 // CreateOptions let the dashboard create a sandbox.
@@ -78,6 +81,8 @@ type createState struct {
 	// that it was there before.
 	sandbox  string
 	existing bool
+	// warnings are the warnings of the new sandbox. They are not clean.
+	warnings []string
 	// prepared tells that the daemon got the request.
 	prepared  bool
 	cancelled bool
@@ -170,6 +175,9 @@ func (j *createJob) run(ctx context.Context, c *client.Client, prepare func(cont
 				s.sandbox = orEmpty(final.Target)
 				if final.Sandbox != nil {
 					s.sandbox = final.Sandbox.Name
+					if w := final.Sandbox.Warnings; w != nil {
+						s.warnings = *w
+					}
 				}
 			}
 		})
@@ -430,11 +438,22 @@ func (c *creator) end(s createState) tea.Cmd {
 	if s.existing {
 		text = fmt.Sprintf("The sandbox %s is there already for this agent and this folder.", name)
 	}
-	c.e.setStatus(text)
+	status := text
+	if n := len(s.warnings); n > 0 {
+		status += " It has " + count(n, "warning", "warnings") + ". To see them, run: sandpit inspect " + name
+	}
+	c.e.setStatus(status)
 	if !free || attachSandbox == nil || c.e.o.Attach == nil {
 		return c.e.list()
 	}
 	lines := []string{text}
+	for i, w := range s.warnings {
+		if i == maxCreateWarnings {
+			lines = append(lines, "To see all the warnings, run: sandpit inspect "+name)
+			break
+		}
+		lines = append(lines, "Warning: "+termtext.OneLine(w, maxErrorText))
+	}
 	if k := c.e.o.DetachKeys; k != "" {
 		lines = append(lines, "To go back to the dashboard from the agent, press "+termtext.OneLine(k, maxText)+".")
 	}

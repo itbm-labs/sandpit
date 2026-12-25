@@ -181,6 +181,22 @@ func TestCreateExisting(t *testing.T) {
 	}
 }
 
+// TestCreateWarnings checks that the offer to attach shows the warnings of
+// the new sandbox.
+func TestCreateWarnings(t *testing.T) {
+	h := newHarness(t)
+	h.start(withCreate(&fakePrepare{}), func(o *Options) { o.Attach = (&fakeAttach{}).attach })
+	h.waitReady()
+	h.press("n", "enter")
+	h.typeText("/warn")
+	h.press("enter", "enter")
+	h.typeText("mine")
+	h.press("enter", "enter")
+	h.waitText("Attach to mine?")
+	h.waitText("Warning: the workspace has a file with more than one hard link")
+	h.waitText("It has 1 warning. To see them, run: sandpit inspect mine")
+}
+
 // TestCreateBusy checks that the end of a create takes no keys from a user
 // who does something else: the offer to attach does not show.
 func TestCreateBusy(t *testing.T) {
