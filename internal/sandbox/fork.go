@@ -757,7 +757,15 @@ func (r *forkRun) create(ctx, opctx context.Context) (*moveCreate, error) {
 	m.mu.Lock()
 	e.sb.Warnings = append(e.sb.Warnings, r.warnings...)
 	e.sb.setForkMissing(&r.missing)
+	ports := slices.Clone(e.sb.Ports)
 	m.mu.Unlock()
+	// The kits of the fork publish their ports, and its scope can have
+	// secrets and MCP servers from before.
+	for _, p := range ports {
+		m.forkGotPort(e, p)
+	}
+	m.forksGotSecret(r.p.name)
+	m.forksGotServer(r.p.name)
 	return mv, nil
 }
 

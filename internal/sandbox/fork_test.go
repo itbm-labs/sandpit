@@ -113,6 +113,28 @@ func TestForkWarningsEnd(t *testing.T) {
 	}
 }
 
+// TestForkWarningsHave checks that no warning names a port that the kits of
+// the fork publish, or a secret and an MCP server that its scope had before.
+func TestForkWarningsHave(t *testing.T) {
+	te := newSnapEnv(t, withKitGrants)
+	te.m.impl.mcpServerNames = func(scope string) []string { return map[string][]string{"copy": {"docs"}}[scope] }
+	ref := writeRuntimeKitLayout(t, nil, portCap(t, spec.Port{Container: 8080}, false))
+	grantKit(te, ref)
+	te.create(CreateRequest{Agent: "shell", Name: "web", Kits: []kits.RefArgs{{Ref: ref}}})
+	for _, scope := range []string{"web", "copy"} {
+		if err := te.sec.Set(scope, "github", []byte("token")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := te.fork(ForkRequest{Sandbox: "web", Name: "copy", MCPServers: []string{"docs"}})
+	if len(f.Ports) != 1 || f.Ports[0].GuestPort != 8080 {
+		t.Fatalf("ports %+v", f.Ports)
+	}
+	if anyHas(f.Warnings, "The fork does not") || f.ForkMissing != nil {
+		t.Errorf("warnings %q, missing %+v", f.Warnings, f.ForkMissing)
+	}
+}
+
 // TestFork checks that a fork has the disk and the settings of its source,
 // and nothing that belongs only to the source.
 func TestFork(t *testing.T) {
