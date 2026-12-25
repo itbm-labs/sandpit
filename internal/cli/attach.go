@@ -57,6 +57,12 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 		restore = func() { once.Do(func() { _ = r() }) }
 	}
 	defer restore()
+	stopNotes := func(bool) {}
+	if o.agent && o.tty && a.term.StdoutIsTerminal() {
+		n := a.newAgentNotes(ctx, c, o.name)
+		opts.Stdout, stopNotes = n, n.stop
+	}
+	defer func() { stopNotes(false) }()
 
 	s, err := c.Attach(ctx, x.Id, opts)
 	if err != nil {
@@ -108,6 +114,7 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	case sig = <-ended:
 	default:
 	}
+	stopNotes(sig == nil)
 	switch {
 	case errors.Is(err, client.ErrDetached):
 		if sig != nil {
