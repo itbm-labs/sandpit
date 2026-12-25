@@ -23,6 +23,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 // Guest values.
@@ -409,8 +410,13 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 // refused when a source is not the same real path, or when it is now in a
 // Sandpit folder.
 func (m *manager) checkSources(sb *Sandbox) *Error {
-	hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the folders that you want to share."
-	for _, mt := range sb.Mounts {
+	base := baseMounts(sb)
+	for i, mt := range sb.Mounts {
+		hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the folders that you want to share."
+		if i >= base && sb.Kit == nil && sb.Helper == nil {
+			// An update can remove this mount, and the sandbox keeps its disk.
+			hint = "Bring the folder back, or remove the mount: sandpit update " + sb.Name + " --rm-mount " + termtext.ShellWord(mt.Destination)
+		}
 		real, err := realpath.Eval(mt.Source)
 		if err != nil {
 			return newError(CodeConflict, hint, "the mount source %s of sandbox %s does not exist any more", mt.Source, sb.Name)
