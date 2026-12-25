@@ -28,7 +28,9 @@ const gib = int64(1) << 30
 func TestUpdateAndRestart(t *testing.T) {
 	d := Shared(t)
 	sb := d.CreateShell(t, NewWorkspace(t), "--cpus", "1", "--disk", "2GiB")
-	d.Sh(t, sb.Name, "echo kept > /root/update.txt")
+	// The home folder is on the disk of the sandbox. A daemon with no root runs
+	// the command as a user that cannot write to /root.
+	d.Sh(t, sb.Name, "echo kept > ~/update.txt")
 	size := rootSize(t, d, sb.Name)
 	extra := NewWorkspace(t)
 	writeFile(t, filepath.Join(extra, "extra.txt"), "from the host\n")
@@ -63,7 +65,7 @@ func TestUpdateAndRestart(t *testing.T) {
 	if c, b := got.Resources.Cpus, got.Resources.DiskBytes; c == nil || *c != 2 || b == nil || *b != 4*gib {
 		t.Errorf("resources after the restart: %+v", got.Resources)
 	}
-	out := d.Sh(t, sb.Name, "cat /root/update.txt; echo $E2E_UPDATE; cat /e2e-extra/extra.txt")
+	out := d.Sh(t, sb.Name, "cat ~/update.txt; echo $E2E_UPDATE; cat /e2e-extra/extra.txt")
 	if out != "kept\nyes\nfrom the host\n" {
 		t.Errorf("the sandbox after the restart gave %q", out)
 	}
