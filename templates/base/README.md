@@ -8,7 +8,7 @@ templates. Use it as the base image of your own templates.
 - Debian stable (Debian 13 "trixie", slim image).
 - Docker Engine with the Buildx and Compose plugins. `sandpit-init` starts
   `dockerd` on the first use of the Docker socket.
-- Git, GitHub CLI (`gh`), `make`, `jq`, `ripgrep`, `curl`, CA certificates
+- Git, GitHub CLI (`gh`), `make`, `jq`, `ripgrep`, `fdfind`, `curl`, CA certificates
   and the OpenSSH client.
 - The C compiler and linker (`build-essential`) and `pkg-config`. Rust
   needs them to link programs. Native modules of Node.js, Ruby and Python
