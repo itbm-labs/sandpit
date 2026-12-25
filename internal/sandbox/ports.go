@@ -396,7 +396,7 @@ func (m *manager) publishPortMapping(ctx context.Context, key string, p portfwd.
 
 	st := PortStatus{Sandbox: name, State: portfwd.StateStopped}
 	for try := 1; ; try++ {
-		if st.Mapping, err = m.reservePort(ctx, owner, p, o.check && rt == nil); err != nil {
+		if st.Mapping, err = m.reservePort(ctx, owner, p, o.check && rt == nil || o.auto != nil); err != nil {
 			return PortStatus{}, portError(err)
 		}
 		if rt == nil {

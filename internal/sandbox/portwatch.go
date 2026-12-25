@@ -234,7 +234,9 @@ func (rt *runtime) syncAutoPorts(list []guestproto.ListenPort) {
 		if auto >= maxAutoPorts || rt.ctx.Err() != nil {
 			return
 		}
-		if p.Agent || published[p.Port] || rt.autoPortOff(p.Port) {
+		// A program in the sandbox must not get a system port of the host,
+		// for example 25. A daemon of root could open it.
+		if p.Agent || p.Port < portfwd.MinFreePort || published[p.Port] || rt.autoPortOff(p.Port) {
 			continue
 		}
 		mp := portfwd.Mapping{HostIP: portfwd.DefaultHostIP(), HostPort: p.Port, GuestPort: p.Port}

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"net"
 	"net/netip"
 	"os"
@@ -352,6 +353,24 @@ func TestAutoPublishTaken(t *testing.T) {
 	}
 	if owner, ok := te.m.PortRegistry().Lookup(portfwd.DefaultHostIP(), taken); ok {
 		t.Errorf("the registry has the port that is in use: %s", owner)
+	}
+}
+
+// A port below 1024 is a system port of the host, so it stays not published.
+func TestAutoPublishLowPort(t *testing.T) {
+	te := newTestEnv(t)
+	te.autoPublish(config.AutoPublishOn)
+	te.mi.portListen = func(_ context.Context, network, address string) (net.Listener, error) {
+		// A daemon of root can open each port.
+		host, _, _ := net.SplitHostPort(address)
+		return net.Listen(network, net.JoinHostPort(host, "0"))
+	}
+	sb, fp := te.portsBox("mail")
+	fp.set(lp(25), lp(portfwd.MinFreePort))
+	te.waitListening(sb.Name, ListeningPort{GuestPort: 25, Process: "node"},
+		ListeningPort{GuestPort: portfwd.MinFreePort, Process: "node", Published: true})
+	if got := te.get(sb.Name); len(got.Ports) != 1 || got.Ports[0].HostPort != portfwd.MinFreePort {
+		t.Errorf("ports %+v", got.Ports)
 	}
 }
 

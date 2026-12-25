@@ -11,10 +11,10 @@ import (
 	"github.com/itbm-labs/sandpit/internal/neterr"
 )
 
-// minFreePort is the lowest guest port that ReserveFree tries as the host
+// MinFreePort is the lowest guest port that ReserveFree tries as the host
 // port. A host port below it needs privileges on most hosts, and a port
 // that listens only on some hosts would be a surprise.
-const minFreePort = 1024
+const MinFreePort = 1024
 
 // freeTries is the number of ports from the system that ReserveFree tries.
 // A port from the system is free at that moment, so only a mapping of a
@@ -61,7 +61,7 @@ func (r *Registry) ReserveFree(ctx context.Context, owner Owner, m Mapping, list
 		}
 		return Mapping{}, false, nil
 	}
-	if m.GuestPort >= minFreePort {
+	if m.GuestPort >= MinFreePort {
 		if ln, err := bindProbe(ctx, listen, m.HostIP, m.GuestPort); err == nil {
 			if rec, ok, err := take(ln, m.GuestPort); ok || err != nil {
 				return rec, err
@@ -70,6 +70,9 @@ func (r *Registry) ReserveFree(ctx context.Context, owner Owner, m Mapping, list
 	}
 	for range freeTries {
 		ln, err := bindProbe(ctx, listen, m.HostIP, 0)
+		if InUse(err) {
+			continue
+		}
 		if err != nil {
 			return Mapping{}, err
 		}
@@ -101,10 +104,23 @@ func CheckFree(ctx context.Context, m Mapping, listen ListenFunc) error {
 	return ln.Close()
 }
 
+// probeWildcard is wildcardInUse. Tests replace it.
+var probeWildcard = wildcardInUse
+
 // bindProbe opens a listener on ip and port. Port 0 is a port from the
 // system.
+//
+// On macOS and Windows, the bind of a port on one address succeeds also when
+// another program listens on that port on all addresses. The new listener
+// then takes the connections to that address from the other program. So
+// bindProbe also looks for a listener on all addresses (wildcardInUse).
 func bindProbe(ctx context.Context, listen ListenFunc, ip netip.Addr, port uint16) (net.Listener, error) {
 	addr := netip.AddrPortFrom(ip, port)
+	if port != 0 {
+		if err := checkWildcard(addr); err != nil {
+			return nil, err
+		}
+	}
 	if listen == nil {
 		var lc net.ListenConfig
 		listen = lc.Listen
@@ -113,7 +129,22 @@ func bindProbe(ctx context.Context, listen ListenFunc, ip netip.Addr, port uint1
 	if err != nil {
 		return nil, listenError(addr, err)
 	}
+	if ta, ok := ln.Addr().(*net.TCPAddr); port == 0 && ok {
+		if err := checkWildcard(netip.AddrPortFrom(ip, uint16(ta.Port))); err != nil {
+			ln.Close()
+			return nil, err
+		}
+	}
 	return ln, nil
+}
+
+// checkWildcard returns the error of a port in use when another program
+// listens on the port of addr on all addresses.
+func checkWildcard(addr netip.AddrPort) error {
+	if addr.Addr().IsUnspecified() || !probeWildcard(addr.Addr().Is4(), addr.Port()) {
+		return nil
+	}
+	return listenError(addr, syscall.EADDRINUSE)
 }
 
 // InUse tells if err is the error of a bind of an address that another

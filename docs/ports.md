@@ -236,8 +236,8 @@ ports:
 
 With `on`, these rules apply:
 
-- The daemon publishes a port only when the same host port is free. Else the
-  port stays `listening, not published`. Then publish it with a
+- The daemon publishes a port only when it is 1024 or higher, and when the
+  same host port is free. Else the port stays `listening, not published`. Then publish it with a
   [free host port](#free-host-ports).
 - The state of the port is `listening, auto-published`. The daemon removes
   the port when the program or the sandbox stops, and publishes it again

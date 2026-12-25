@@ -69,6 +69,42 @@ func TestReserveFree(t *testing.T) {
 	}
 }
 
+// A program that listens on all addresses has the port on each address. On
+// macOS and Windows, only wildcardInUse sees that.
+func TestReserveFreeWildcard(t *testing.T) {
+	ctx := context.Background()
+	for _, network := range []string{"tcp4", "tcp"} {
+		ln, err := net.Listen(network, ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		busy := uint16(ln.Addr().(*net.TCPAddr).Port)
+		m, err := NewRegistry().ReserveFree(ctx, Owner{ID: "a", Name: "box"}, Mapping{GuestPort: busy}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.HostPort == busy {
+			t.Errorf("%s: the sandbox gets the port %d of another program", network, busy)
+		}
+		if err := CheckFree(ctx, Mapping{HostPort: busy, GuestPort: 3000}, nil); !InUse(err) {
+			t.Errorf("%s: CheckFree: %v", network, err)
+		}
+	}
+	// The same with a system that permits the bind, as macOS does.
+	ln, free := listenFree(t)
+	ln.Close()
+	probeWildcard = func(ip4 bool, port uint16) bool { return ip4 && port == free }
+	defer func() { probeWildcard = wildcardInUse }()
+	m, err := NewRegistry().ReserveFree(ctx, Owner{ID: "a", Name: "box"}, Mapping{GuestPort: free}, nil)
+	if err != nil || m.HostPort == free {
+		t.Errorf("the mapping is %+v, %v", m, err)
+	}
+	if err := CheckFree(ctx, Mapping{HostPort: free, GuestPort: 3000}, nil); !errors.Is(err, ErrConflict) || !InUse(err) {
+		t.Errorf("CheckFree: %v", err)
+	}
+}
+
 func TestReserveFreeErrors(t *testing.T) {
 	ctx := context.Background()
 	r := NewRegistry()
