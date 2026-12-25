@@ -382,7 +382,8 @@ A kit is an OCI image that adds tools, files, network rules, credentials
 and other capabilities to a sandbox. A sandbox gets the permissions of
 its kits only after you approve them. The examples use the kits
 `ghcr.io/acme/agent-kit:1` and `ghcr.io/acme/tools-kit:2`. Use the
-references of your own kits.
+references of your own kits. To write a kit, see
+[Your first kit](kits.md#your-first-kit).
 
 1. Show the capabilities and the permissions of the kits. Give the
    workload kit first. The command makes nothing:
@@ -400,12 +401,13 @@ references of your own kits.
 
 3. Examine the permissions that the command shows. Then answer:
 
-   - Type `y` to allow the permissions for this sandbox only.
-   - Type `a` to allow them and store a grant for these kits.
+   - Type `y` to allow the permissions. The command stores a grant for
+     these kits.
    - Press Enter to deny them. The command then makes no sandbox.
 
    After an allow, the command asks about each optional capability. Type
-   `y` to turn it on.
+   `y` to turn it on. With `approvals.enabled: true`, `y` allows the
+   permissions for this sandbox only, and `a` also stores a grant.
 
 4. Show the kits and the capabilities of the sandbox:
 

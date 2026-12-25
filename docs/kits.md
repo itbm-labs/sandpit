@@ -1,11 +1,11 @@
 # Kits
 
-This page explains kits: what a kit is, how to make a sandbox from kits,
-how to build a kit from a folder, the permissions of kits (grants and
-approvals), what occurs at each start of a kit sandbox, the capability
-types that Sandpit applies, how to make a kit sandbox again (recreate), how
-to move a kit sandbox, the organisation policy, the limits, the
-conformance suites and how to correct problems.
+This page explains kits: what a kit is, how to write your first kit, how to
+make a sandbox from kits, how to build a kit from a folder, the permissions
+of kits (grants and approvals), what occurs at each start of a kit sandbox,
+the capability types that Sandpit applies, how to make a kit sandbox again
+(recreate), how to move a kit sandbox, the organisation policy, the limits,
+the conformance suites and how to correct problems.
 
 You can use kits with the `sandpit` command, the API or the Go SDK. Each
 section gives the command first, then the API. See
@@ -42,6 +42,147 @@ types that it supports. `GET /v1/system/info` gives these types in
 A kit can declare **arguments**, for example a token. You give the values
 with the reference of the kit. The values are private: no log, event,
 error or API answer shows them.
+
+## Your first kit
+
+A kit is a folder with a **descriptor** in YAML. The descriptor gives the
+kind of the kit, its arguments and its capability requests. A recipe in
+the Dockerfile format gives the content. The files of this section are in
+the folder [`examples/kits`](../examples/kits) of the repository.
+
+### Make a workload kit
+
+1. Make the folder `hello`.
+2. Write the descriptor `hello/hello.yaml`:
+
+   ```yaml
+   # syntax=docker/sandbox-kit:3
+   schemaVersion: "3"
+   kind: workload
+   displayName: Hello
+   description: A small shell environment with Git, curl and a greeting
+   version: "1.0.0"
+   provides: ["hello@1.0.0"]
+
+   args:
+     greeting:
+       description: The name in the greeting
+       default: world
+       pattern: "^[a-z]+$"
+       buildArg: GREETING
+
+   capabilities:
+     # The host starts the agent. The image user runs it.
+     - type: com.docker.sandbox/sbx@1
+
+     # The only network access of the sandbox: read the Alpine packages.
+     - type: com.docker.sandbox/network-policy@2
+       config:
+         runtime:
+           allow:
+             - hosts: [dl-cdn.alpinelinux.org]
+               methods: [GET, HEAD]
+   ```
+
+3. Write the recipe `hello/hello.dockerfile`. The recipe has the name of
+   the descriptor:
+
+   ```dockerfile
+   FROM alpine:3.22
+   ARG GREETING=world
+   # A workload with sbx@1 needs bash and an image user. The other packages
+   # are the tools of this kit.
+   RUN apk add --no-cache bash ca-certificates curl git \
+    && adduser -D -u 1000 -s /bin/bash agent \
+    && echo "hello ${GREETING}" > /etc/motd
+   USER agent
+   WORKDIR /home/agent
+   ENTRYPOINT ["bash"]
+   CMD ["-l"]
+   ```
+
+4. Build the kit:
+
+   ```sh
+   sandpit kit build -t hello-kit:1 --arg greeting=there ./hello
+   ```
+
+5. Make a sandbox from the kit:
+
+   ```sh
+   sandpit run shell --name hello-box --kit hello-kit:1
+   ```
+
+   The command shows the permissions of the kit and asks. Type `y` to
+   store a grant and to make the sandbox.
+
+6. In the sandbox, run `cat /etc/motd`. The output is `hello there`.
+
+You can also give the folder to `--kit`: `--kit ./hello,greeting=there`
+builds the kit when it changed. The build needs `alpine:3.22` from Docker
+Hub and the packages of `dl-cdn.alpinelinux.org`.
+
+### Add a mixin kit
+
+A mixin kit adds files and permissions to a workload kit. This mixin adds
+the command `zen`, and allows the one request that the command makes:
+
+1. Make the folder `zen`.
+2. Write the descriptor `zen/zen.yaml`. A small recipe can be in the
+   descriptor, in the field `build`:
+
+   ```yaml
+   # syntax=docker/sandbox-kit:3
+   schemaVersion: "3"
+   kind: mixin
+   displayName: Zen
+   description: The command zen, which prints a line from the GitHub API
+   version: "1.0.0"
+   provides: ["zen@1.0.0"]
+
+   # The files that the mixin adds to the workload.
+   build: |
+     FROM scratch
+     COPY --chmod=755 zen /usr/local/bin/zen
+
+   capabilities:
+     # The one request that the command makes.
+     - type: com.docker.sandbox/network-policy@2
+       config:
+         runtime:
+           allow:
+             - hosts: [api.github.com]
+               methods: [GET]
+               paths: [/zen]
+   ```
+
+3. Write the file `zen/zen`:
+
+   ```sh
+   #!/bin/sh
+   # Print a line from the GitHub API. The workload must have curl.
+   exec curl -fsS https://api.github.com/zen
+   ```
+
+4. Make a sandbox from the two kits. Give the workload kit first:
+
+   ```sh
+   sandpit run shell --name zen-box --kit ./hello --kit ./zen
+   ```
+
+5. In the sandbox, run `zen`. Each other request to `api.github.com` gets
+   an error, because no kit allows it.
+
+### Learn more
+
+- [Kit Specification v3](https://github.com/docker/sandbox-kit-spec/tree/v3.0.0-m.14/docs/spec):
+  the fields of the descriptor and the configuration of each capability
+  type.
+- [Building kits](https://github.com/docker/sandbox-kit-spec/blob/v3.0.0-m.14/docs/building-kits.md):
+  recipes, arguments and sets.
+- [Capability types](#capability-types): what Sandpit does with each type.
+- `sandpit kit inspect ./hello` shows the capabilities and the permissions
+  of a kit, and makes no sandbox.
 
 ## Make a sandbox from kits
 
@@ -1237,7 +1378,7 @@ default is `kvm@1`.
 
 | Problem | What to do |
 | --- | --- |
-| `kit_approval_required` | Inspect the kits with `sandpit kit inspect REF...`, and store a grant with `sandpit kit grant REF...`. Or turn approvals on, and approve the kits in a terminal. |
+| `kit_approval_required` | Run the command in a terminal, and answer the question. Or inspect the kits with `sandpit kit inspect REF...`, and store a grant with `sandpit kit grant REF...`. |
 | `kit_capability_unsupported` | The daemon does not support a required type of the kits. Use other kits. For an optional type, turn it off with `reject_capabilities`. |
 | `kit_credential_missing` | A required credential or registry login of the kits has no secret. Set the secret with `sandpit secret set NAME`, or log in to the registry, then start the sandbox again. |
 | `kit_invalid` | A kit descriptor or a kit setting is not valid. Read the error, and correct the kit or the kit options. |
