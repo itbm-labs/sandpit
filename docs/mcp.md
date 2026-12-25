@@ -221,10 +221,18 @@ configuration file of the agent at each start of the sandbox:
 | `copilot` | `~/.copilot/mcp-config.json` | `mcpServers` |
 | `opencode` | `~/.config/opencode/opencode.json` | `mcp` |
 | `kiro` | `~/.kiro/settings/mcp.json` | `mcpServers` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | `mcpServers` |
+| `cursor` | `~/.cursor/mcp.json` | `mcpServers` |
+| `droid` | `~/.factory/mcp.json` | `mcpServers` |
+| `goose` | `~/.config/goose/sandpit.json` | `extensions` |
+| `grok` | `~/.grok/config.toml` | `[mcp_servers.mcp-gateway]` |
+| `pi` | `~/.pi/agent/mcp.json` | `mcpServers` |
 
 The entry has the URL of the gateway and the header `Authorization: Bearer
-TOKEN`. The guest agent writes the file with mode 0600. The `shell` agent
-has no entry. A program in a shell sandbox reads these variables:
+TOKEN`. The guest agent writes the file with mode 0600. Goose reads its file
+with the variable `GOOSE_ADDITIONAL_CONFIG_FILES`, which the command `goose`
+of the official template sets. The `shell` agent has no entry. A program in a
+shell sandbox reads these variables:
 
 - `MCP_GATEWAY_URL`: the URL of the gateway.
 - `MCP_SENTINEL_TOKEN_NAME`: the token of the sandbox.

@@ -893,8 +893,9 @@ happens once for each Sandpit version.
 - A build takes some minutes. The builder sandbox needs about 9 GB of free
   disk until the build ends.
 - The network policy must allow the hosts of the build: Docker Hub, and
-  `registry.npmjs.org` or `prod.download.cli.kiro.dev`. The `balanced`
-  preset does not allow `prod.download.cli.kiro.dev`. See
+  `registry.npmjs.org` or the download host of the vendor. The `balanced`
+  preset does not allow the download hosts of `antigravity`, `cursor`,
+  `grok` and `kiro`. See
   [Network hosts of the build](templates.md#network-hosts-of-the-build).
 
 To change an agent template, see

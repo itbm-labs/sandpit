@@ -459,8 +459,8 @@ CLI does not change the policy.
 
 2. Run the command again.
 
-The `kiro` template needs `prod.download.cli.kiro.dev:443`, which the
-`balanced` preset does not allow. See
+The `balanced` preset does not allow the download hosts of the templates
+`antigravity`, `cursor`, `grok` and `kiro`. See
 [Network hosts of the build](templates.md#network-hosts-of-the-build).
 
 To build a template again, for example after an update of the base

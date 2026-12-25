@@ -82,7 +82,7 @@ placeholder tokens.
 | --- | --- | --- |
 | Claude Code | A Claude account | `sandpit secret login anthropic` |
 | Codex | A ChatGPT account | `sandpit secret login openai` |
-| Gemini CLI | A Google account | `sandpit secret login google` |
+| Gemini CLI | A Google account with a Gemini Code Assist Standard or Enterprise licence | `sandpit secret login google` |
 
 - A login replaces the secret of the service in the same scope, also an
   API key.
@@ -227,10 +227,13 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | --- | --- |
 | Start Codex | `sandpit secret set openai` or `sandpit secret login openai`, then `sandpit run codex` |
 | Start Gemini CLI | `sandpit secret set google` or `sandpit secret login google`, then `sandpit run gemini` |
+| Start the Antigravity CLI, for a personal Google account | `sandpit run antigravity`, then log in from the CLI (see [Antigravity](agents.md#antigravity)) |
 | Start Copilot CLI | `sandpit secret set copilot`, then `sandpit run copilot` |
 | Start OpenCode | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run opencode` |
 | Start Kiro CLI | `sandpit secret set kiro`, `sandpit policy allow network prod.download.cli.kiro.dev:443` for the first build, then `sandpit run kiro` |
 | Start Docker Agent | Set the secret of a model provider, for example `sandpit secret set openai`, then `sandpit run docker-agent` |
+| Start Pi or Goose | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run pi` or `sandpit run goose` |
+| Start Cursor CLI, Grok Build or Factory Droid | `sandpit secret set cursor`, then `sandpit run cursor`; `sandpit secret set xai`, then `sandpit run grok`; `sandpit secret set factory`, then `sandpit run droid` (see [Agents](agents.md)) |
 | Start a shell with no agent | `sandpit run shell` |
 | Start in the background | `sandpit run claude --detach`, then `sandpit attach claude-my-app` |
 | Give arguments to the agent | `sandpit run claude -- --continue` |

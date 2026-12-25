@@ -332,8 +332,9 @@ The request accepts these fields: `agent` (required), `name`, `workspace`,
 and `start` (default `true`). If a sandbox for the same workspace, agent
 and mode exists, the operation returns it.
 
-- `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
-  `docker-agent` or `shell`.
+- `agent` is `claude`, `codex`, `gemini`, `antigravity`, `copilot`,
+  `cursor`, `droid`, `goose`, `grok`, `kiro`, `opencode`, `pi`,
+  `docker-agent` or `shell`. See [Agents](agents.md).
 - `backend` is `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`,
   or the name of a [driver plug-in](plugins.md). With no `backend`, the
   daemon uses the `backend` setting. `auto` selects the first backend that

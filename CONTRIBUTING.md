@@ -455,6 +455,7 @@ suite on gVisor and on libkrun.
 | Published ports | `internal/portfwd`, `internal/guestproto`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/gateway`, `internal/cli` | `TestPortPublish`, `TestPortsDaemonRestart`, `TestPortPublishAddress` |
 | Bedrock (SigV4) and custom secrets | `internal/credentials`, `internal/server`, `internal/cli` | `TestAWSSigV4`, `TestCustomSecrets` |
 | Copilot CLI, OpenCode and Kiro CLI | `internal/agents`, `internal/credentials`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Antigravity CLI, Cursor CLI, Factory Droid, Goose, Grok Build and Pi | `internal/agents`, `internal/credentials`, `internal/gateway`, `internal/sandbox`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | SSH agent forwarding | `internal/sshagent`, `internal/approvals`, `internal/guest/agent`, `internal/sandbox`, `internal/cli` | `TestSSHAgent` |
 | File event replay | `internal/fsevents`, `internal/guestproto`, `internal/guest/agent`, `internal/sandbox` | `TestFileEvents`, `TestFileEventsSettings` |
 | Clone mode | `internal/workspace`, `internal/cli`, `internal/sandbox` | `TestClone` (needs Git on the host; template `SANDPIT_E2E_GIT_TEMPLATE`) |
@@ -969,9 +970,10 @@ $ scripts/mcp-config-check.sh
 $ scripts/mcp-config-check.sh --latest codex
 ```
 
-The agents are `claude`, `codex`, `gemini`, `copilot` and `opencode`. With
-no agent, the script checks all of them. It does not check Kiro CLI and
-Docker Agent. Without `--latest`, it installs the pinned version of the
+The agents are `claude`, `codex`, `gemini`, `copilot`, `droid`, `opencode`
+and `pi`. With no agent, the script checks all of them. It does not check the
+agents with no npm package: `antigravity`, `cursor`, `docker-agent`, `goose`,
+`grok` and `kiro`. Without `--latest`, it installs the pinned version of the
 Dockerfile of the official template. The script never logs in and sends
 no prompt. It runs only on Linux. The exit code is 0 when each agent reads
 both entries, 1 when a check or an install fails, and 2 for a usage error.

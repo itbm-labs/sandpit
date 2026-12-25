@@ -166,6 +166,10 @@ Phase 4 adds these features:
   (see [Terminal dashboard and SDKs](#terminal-dashboard-and-sdks)), and
   the agent `docker-agent` with its official template (see
   [Official agent templates](#official-agent-templates)).
+- The agents `antigravity`, `cursor`, `droid`, `goose`, `grok` and `pi`, with
+  the credential services `cursor` and `factory` (see
+  [Session tokens](#session-tokens) and
+  [Services with only the API key](#services-with-only-the-api-key)).
 
 Phase 4 also removes the gates of the earlier phases. The gate code is
 gone. A feature that this version does not have gives the message
@@ -908,6 +912,49 @@ one owner:
 A binding that its placeholder selects never gets the secret of the other
 binding, also when it has no secret of its own. Custom secret owners always
 stay, because each one replaces only its own placeholder.
+
+### Session tokens
+
+Cursor CLI sends its API key only one time, to an exchange endpoint that
+gives session tokens. A service with such an endpoint has a `Session`
+(`SessionExchange`), and its rule has the kind `InjectSession`. The code is
+in `internal/credentials/session.go`.
+
+1. Only a `POST` to exactly the exchange path gets the API key. The proxy
+   compares the path with no cleaning, so another endpoint never gets the
+   key.
+2. `sealResponse` makes a new answer. It has only the fields of
+   `SessionExchange.Tokens`, with a placeholder in each one. An answer that
+   the proxy cannot read, or that has more than 64 KiB, becomes the status
+   502, because it can hold a token.
+3. `openSession` reads the placeholder in the `Authorization` header of
+   another request, and the proxy writes the real token. Another
+   `Authorization` header stays as it is.
+4. A request whose last path segment has a text of
+   `SessionExchange.Blocked` gets the status 403. Its answer would give a
+   real credential to the guest.
+
+The placeholder holds the token, sealed with AES-256-GCM. The key comes from
+the API key (HKDF-SHA-256), and the guest does not have the API key. So the
+daemon keeps no state: a placeholder works after a restart, and it stops
+to work when the API key changes. For a JSON Web Token, only the signature is
+sealed. The header and the claims stay readable, because the agent reads the
+expiry time. The proxy also looks for the real token and its signature in
+the answers, as it does for an API key.
+
+### Services with only the API key
+
+`agents.Agent.KeyOnly` lists the services whose OAuth login the agent cannot
+use. The Antigravity CLI is the only one: it has its own Google login, with
+another OAuth client than Gemini CLI. `credentials.Sandbox.SetKeyOnly` sets
+`Binding.KeyOnly` at create and at start. For such a binding:
+
+- The sandbox gets no value of an OAuth login, and `POST /v1/sandboxes` adds
+  a warning.
+- The gateway does not change a request to the login and token hosts of the
+  OAuth provider. A login that the agent makes itself then works, and it
+  never gets the token of the host.
+- The `BROWSER` shim does not start a login on the host for the service.
 
 ## SSH agent forwarding
 
