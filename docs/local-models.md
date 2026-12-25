@@ -209,6 +209,8 @@ address `http://host.sandpit.internal:PORT`, and the gateway connects it to
   model. A sandbox cannot get, change or remove a model.
 - The sandbox does not get the rules and the credentials of the model
   service that the agent does not use.
+- The sandbox still gets the credentials of a service that also has another
+  use, for example `aws` and `github`.
 
 The rules apply in all [presets](network-policy.md#presets). To use an agent
 with no internet access, select the preset `deny-all`. A deny rule wins: when
