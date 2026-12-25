@@ -1,0 +1,357 @@
+// Package scrub removes secrets and private data from texts that leave this
+// computer, for example the files of "sandpit doctor --bundle".
+//
+// It works on two levels. A Scrubber replaces the values that the caller
+// knows: the secrets, the user, the host and the folders. It also replaces
+// each text that looks like a secret: the known forms of API keys and
+// tokens, private keys, the headers and the fields that hold credentials,
+// and the private parts of a URL. No list of forms is complete, so tell the
+// user to look at the result before they share it.
+package scrub
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Hidden replaces a secret, and a part of a text that can hold one.
+const Hidden = "[hidden]"
+
+// minSecret is the shortest secret value that a Scrubber looks for. A
+// shorter value would match normal words.
+const minSecret = 6
+
+// minWord is the shortest name of a user, a host or a sandbox that a
+// Scrubber replaces.
+const minWord = 3
+
+// Options are the private values that the caller knows.
+type Options struct {
+	// Secrets are secret values. The Scrubber also looks for their JSON, URL
+	// and base64 forms.
+	Secrets []string
+	// User, UserName and Host are the login name and the full name of the
+	// user, and the name of the computer.
+	User     string
+	UserName string
+	Host     string
+	// Home is the home folder. A path below it keeps only the names of
+	// hidden folders, for example ~/.config.
+	Home string
+	// Folders are other folders, with the text that replaces each one, for
+	// example the data folder and "<data>". What comes after the folder in a
+	// path stays.
+	Folders map[string]string
+	// Private are folders with a private name, for example a workspace. The
+	// text of the map replaces the path and all that comes after it.
+	Private map[string]string
+	// Names are private names, for example of sandboxes, with the text that
+	// replaces each one.
+	Names map[string]string
+}
+
+// Scrubber removes private data from texts. It is safe for concurrent use.
+type Scrubber struct {
+	secrets *strings.Replacer
+	private []folder
+	folders []folder
+	home    string
+	names   []word
+}
+
+type folder struct{ path, text string }
+
+type word struct{ old, text string }
+
+// New makes a Scrubber.
+func New(o Options) *Scrubber {
+	s := &Scrubber{private: sortFolders(o.Private), folders: sortFolders(o.Folders)}
+	if o.Home != "" && filepath.Clean(o.Home) != filepath.Dir(o.Home) {
+		s.home = filepath.Clean(o.Home)
+	}
+	var pairs []string
+	seen := map[string]bool{}
+	for _, v := range o.Secrets {
+		v = strings.TrimSpace(v)
+		if len(v) < minSecret {
+			continue
+		}
+		for _, f := range forms(v) {
+			if !seen[f] {
+				seen[f] = true
+				pairs = append(pairs, f)
+			}
+		}
+	}
+	// The longest form first: a secret can hold another one.
+	slices.SortFunc(pairs, func(a, b string) int { return len(b) - len(a) })
+	var args []string
+	for _, p := range pairs {
+		args = append(args, p, Hidden)
+	}
+	s.secrets = strings.NewReplacer(args...)
+	for old, text := range o.Names {
+		s.names = append(s.names, word{old, text})
+	}
+	s.names = append(s.names, word{o.UserName, "[user]"}, word{o.User, "[user]"}, word{o.Host, "[host]"})
+	s.names = slices.DeleteFunc(s.names, func(w word) bool { return len(w.old) < minWord || commonWords[w.old] })
+	slices.SortStableFunc(s.names, func(a, b word) int { return len(b.old) - len(a.old) })
+	return s
+}
+
+// commonWords are names that say nothing about a person or a project, and
+// that are normal words in the logs.
+var commonWords = map[string]bool{
+	"root": true, "localhost": true, "sandpit": true, "sandpitd": true, "sandbox": true, "daemon": true,
+	"shell": true, "claude": true, "codex": true, "gemini": true, "copilot": true, "opencode": true, "test": true,
+}
+
+func sortFolders(m map[string]string) []folder {
+	var out []folder
+	for p, t := range m {
+		if p = filepath.Clean(p); p != "." && p != filepath.Dir(p) {
+			out = append(out, folder{p, t})
+		}
+	}
+	slices.SortFunc(out, func(a, b folder) int {
+		if d := len(b.path) - len(a.path); d != 0 {
+			return d
+		}
+		return strings.Compare(a.path, b.path)
+	})
+	return out
+}
+
+// forms returns v and its forms in other encodings.
+func forms(v string) []string {
+	out := []string{v}
+	if b, err := json.Marshal(v); err == nil {
+		out = append(out, strings.Trim(string(b), `"`))
+	}
+	out = append(out, url.QueryEscape(v), url.PathEscape(v))
+	for _, e := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
+		out = append(out, e.EncodeToString([]byte(v)))
+	}
+	return out
+}
+
+// Text returns text with no private data.
+func (s *Scrubber) Text(text string) string {
+	text = s.secrets.Replace(text)
+	text = email.ReplaceAllString(Secrets(text), "[email]")
+	for _, f := range s.private {
+		text = replacePath(text, f.path, func(string) string { return f.text })
+	}
+	for _, f := range s.folders {
+		text = replacePath(text, f.path, func(rest string) string { return f.text + rest })
+	}
+	if s.home != "" {
+		text = replacePath(text, s.home, func(rest string) string { return "~" + homeRest(rest) })
+	}
+	for _, w := range s.names {
+		text = replaceWord(text, w.old, w.text)
+	}
+	return text
+}
+
+// homeRest returns the part of a path below the home folder that is not
+// private: the path of a program or of a setting, which starts with a hidden
+// folder or Library.
+func homeRest(rest string) string {
+	name := strings.TrimLeft(rest, `/\`)
+	if name == "" || strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "..") || strings.HasPrefix(name, "Library/") {
+		return rest
+	}
+	return "/" + Hidden
+}
+
+// replacePath replaces each path in text that is path or is below it. fn
+// gets the part after path.
+func replacePath(text, path string, fn func(rest string) string) string {
+	var out strings.Builder
+	for {
+		i := strings.Index(text, path)
+		if i < 0 {
+			out.WriteString(text)
+			return out.String()
+		}
+		end := i + len(path)
+		if end < len(text) && !isPathEnd(text[end]) && text[end] != '/' && text[end] != '\\' {
+			// Another folder with a longer name.
+			out.WriteString(text[:end])
+			text = text[end:]
+			continue
+		}
+		stop := end
+		for stop < len(text) && !isPathEnd(text[stop]) {
+			stop++
+		}
+		out.WriteString(text[:i])
+		out.WriteString(fn(text[end:stop]))
+		text = text[stop:]
+	}
+}
+
+// isPathEnd tells if a path in a text ends before c. A path with a space
+// ends too early: the rest of its name stays, so a caller gives the known
+// private paths in Options.Private.
+func isPathEnd(c byte) bool {
+	return c <= ' ' || strings.IndexByte("\"'`,;:<>|()[]{}=", c) >= 0 || c == 0x7f
+}
+
+// replaceWord replaces old in text where no letter, digit or "_" is next to
+// it.
+func replaceWord(text, old, repl string) string {
+	var out strings.Builder
+	last := byte(0)
+	for {
+		i := strings.Index(text, old)
+		if i < 0 {
+			out.WriteString(text)
+			return out.String()
+		}
+		if i > 0 {
+			last = text[i-1]
+		}
+		end := i + len(old)
+		out.WriteString(text[:i])
+		if isWord(last) || end < len(text) && isWord(text[end]) {
+			out.WriteString(old)
+		} else {
+			out.WriteString(repl)
+		}
+		last = old[len(old)-1]
+		text = text[end:]
+	}
+}
+
+func isWord(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+}
+
+var (
+	email = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
+	// urls has the URLs with a host. A unix:// or a file:// URL has only a
+	// path.
+	urls = regexp.MustCompile("(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'`<>\\\\]+")
+	// pemKey is a private key, also in a JSON text and with no end.
+	pemKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+	// known are the forms of the keys and tokens of common services.
+	known = regexp.MustCompile(`\b(?:` + strings.Join([]string{
+		`sk-[A-Za-z0-9_-]{8,}`,                         // Anthropic, OpenAI, OpenRouter
+		`(?:gh[opusr]_|github_pat_)\w{8,}`,             // GitHub
+		`glpat-[\w-]{8,}`,                              // GitLab
+		`xox[a-z]-[\w-]{8,}`,                           // Slack
+		`(?:AKIA|ASIA)[A-Z0-9]{12,}`,                   // AWS
+		`AIza[\w-]{16,}`,                               // Google
+		`ya29\.[\w.-]{8,}`,                             // Google OAuth
+		`(?:gsk|ksk|xai|npm|hf|dckr_pat)[_-][\w-]{8,}`, // Groq, Kiro, xAI, npm, Hugging Face, Docker
+		`pypi-[\w-]{16,}`,                              // PyPI
+		`sandpit_[A-Za-z0-9]{6,}_\w{8,}`,               // API tokens of Sandpit
+		`eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?`,         // JSON Web Tokens
+	}, "|") + `)`)
+	// scheme is a credential after the name of its HTTP scheme.
+	scheme = regexp.MustCompile(`(?i)\b(bearer|basic|digest|negotiate)(\s+)[A-Za-z0-9+/=._~-]{6,}`)
+	// field is a field or a variable whose name tells that it holds a
+	// credential, with its value: token=x, "api_key": "x", X-Api-Key: x.
+	field = regexp.MustCompile(`(?i)(\b[\w.-]*(?:token|passw(?:or)?d|passphrase|secret|credential|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie)\\?["']?\s*[:=]\s*)(\\?"(?:[^"\\]|\\[^"])*\\?"|'[^']*'|[^\s"',;&}\])]+)`)
+)
+
+// Secrets returns text with no value that looks like a secret. It also hides
+// the private parts of each URL.
+func Secrets(text string) string {
+	text = pemKey.ReplaceAllString(text, Hidden)
+	text = urls.ReplaceAllStringFunc(text, URL)
+	text = known.ReplaceAllString(text, Hidden)
+	text = scheme.ReplaceAllString(text, "$1$2"+Hidden)
+	return field.ReplaceAllStringFunc(text, func(m string) string {
+		p := field.FindStringSubmatchIndex(m)
+		name, val := m[p[2]:p[3]], m[p[4]:p[5]]
+		bare := strings.Trim(val, `\"'`)
+		if plainValue(bare) {
+			return m
+		}
+		i := strings.Index(val, bare)
+		return name + val[:i] + Hidden + val[i+len(bare):]
+	})
+}
+
+// plainValue tells if v is the value of a field that holds no credential,
+// for example a switch, a number or a value that is hidden already.
+func plainValue(v string) bool {
+	switch strings.ToLower(v) {
+	case "", "true", "false", "null", "none", "yes", "no", "on", "off", strings.ToLower(Hidden):
+		return true
+	case "[hidden":
+		return true
+	}
+	return strings.Trim(v, "0123456789.") == ""
+}
+
+// URL returns the URL raw with its scheme and its host only. It hides the
+// user, the path, the query and the fragment: each one can hold a token, for
+// example in the URL of a webhook. It returns a text that is not a URL, and
+// a URL with no host, as it is.
+func URL(raw string) string {
+	name, rest, ok := strings.Cut(raw, "://")
+	if !ok || rest == "" || strings.HasPrefix(rest, "/") {
+		return raw
+	}
+	host, tail := rest, ""
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		host, tail = rest[:i], rest[i:]
+	}
+	out := name + "://"
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		out, host = out+Hidden+"@", host[i+1:]
+	}
+	out += host
+	switch end := strings.TrimRight(tail, ".,:;)]}"); end {
+	case "", "/":
+		return out + tail
+	default:
+		return out + "/" + Hidden + tail[len(end):]
+	}
+}
+
+// secretWords are the parts of a key name that tell that its value is a
+// credential.
+var secretWords = regexp.MustCompile(`(?i)(?:^|[_.-])(?:token|tokens|password|passwd|passphrase|secret|secrets|authorization|apikey|(?:api|access|private|secret)[_-]?key)$`)
+
+// Value returns a copy of v, a value from JSON or YAML, with no value that
+// looks like a secret. The value of a key with a name such as "token" is
+// hidden, and each URL has only its host.
+func Value(v any) any {
+	switch t := v.(type) {
+	case string:
+		return Secrets(t)
+	case []string:
+		out := make([]string, len(t))
+		for i, x := range t {
+			out[i] = Secrets(x)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = Value(x)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, x := range t {
+			if s, ok := x.(string); ok && s != "" && secretWords.MatchString(k) {
+				out[k] = Hidden
+				continue
+			}
+			out[k] = Value(x)
+		}
+		return out
+	}
+	return v
+}
