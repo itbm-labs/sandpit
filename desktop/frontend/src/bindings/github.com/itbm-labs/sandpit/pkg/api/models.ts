@@ -2626,6 +2626,15 @@ export interface Sandbox {
      * Services Credential services with a placeholder in this sandbox.
      */
     "services"?: string[] | null;
+
+    /**
+     * ShadowFiles The items of `shadows` that are files. The others are folders.
+     */
+    "shadow_files"?: string[] | null;
+
+    /**
+     * Shadows The paths in the sandbox that have a sandbox-local folder or file.
+     */
     "shadows"?: string[] | null;
 
     /**
@@ -2783,7 +2792,7 @@ export interface SandboxCreate {
     "resources"?: Resources | null;
 
     /**
-     * Shadows Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
+     * Shadows Workspace-relative paths that get a sandbox-local folder or file, for example `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when the host does not have it.
      */
     "shadows"?: string[] | null;
 

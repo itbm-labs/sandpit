@@ -61,8 +61,9 @@ class SandboxCreate:
             host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
         resources (Resources | Unset):
         mounts (list[Mount] | Unset):
-        shadows (list[str] | Unset): Workspace-relative paths that get a sandbox-local folder, for example
-            `node_modules`.
+        shadows (list[str] | Unset): Workspace-relative paths that get a sandbox-local folder or file, for example
+            `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when
+            the host does not have it.
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.

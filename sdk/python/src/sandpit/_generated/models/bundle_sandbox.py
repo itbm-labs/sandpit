@@ -59,6 +59,7 @@ class BundleSandbox:
         workspace (str | Unset): The workspace on the source host.
         mounts (list[Mount] | Unset):
         shadows (list[str] | Unset):
+        shadow_files (list[str] | Unset): The items of `shadows` that are files. The others are folders.
         workdir (str | Unset):
         labels (BundleSandboxLabels | Unset):
         env (BundleSandboxEnv | Unset):
@@ -79,6 +80,7 @@ class BundleSandbox:
     workspace: str | Unset = UNSET
     mounts: list[Mount] | Unset = UNSET
     shadows: list[str] | Unset = UNSET
+    shadow_files: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
     labels: BundleSandboxLabels | Unset = UNSET
     env: BundleSandboxEnv | Unset = UNSET
@@ -113,6 +115,10 @@ class BundleSandbox:
         shadows: list[str] | Unset = UNSET
         if not isinstance(self.shadows, Unset):
             shadows = self.shadows
+
+        shadow_files: list[str] | Unset = UNSET
+        if not isinstance(self.shadow_files, Unset):
+            shadow_files = self.shadow_files
 
         workdir = self.workdir
 
@@ -161,6 +167,8 @@ class BundleSandbox:
             field_dict["mounts"] = mounts
         if shadows is not UNSET:
             field_dict["shadows"] = shadows
+        if shadow_files is not UNSET:
+            field_dict["shadow_files"] = shadow_files
         if workdir is not UNSET:
             field_dict["workdir"] = workdir
         if labels is not UNSET:
@@ -215,6 +223,8 @@ class BundleSandbox:
 
         shadows = cast(list[str], d.pop("shadows", UNSET))
 
+        shadow_files = cast(list[str], d.pop("shadow_files", UNSET))
+
         workdir = d.pop("workdir", UNSET)
 
         _labels = d.pop("labels", UNSET)
@@ -266,6 +276,7 @@ class BundleSandbox:
             workspace=workspace,
             mounts=mounts,
             shadows=shadows,
+            shadow_files=shadow_files,
             workdir=workdir,
             labels=labels,
             env=env,

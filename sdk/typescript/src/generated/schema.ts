@@ -2193,7 +2193,7 @@ export interface components {
             backend?: string;
             resources?: components["schemas"]["Resources"];
             mounts?: components["schemas"]["Mount"][];
-            /** @description Workspace-relative paths that get a sandbox-local folder, for example `node_modules`. */
+            /** @description Workspace-relative paths that get a sandbox-local folder or file, for example `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when the host does not have it. */
             shadows?: string[];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description Turns on the virtual display with this screen size. The display is fixed at create. */
@@ -2441,7 +2441,10 @@ export interface components {
             resources: components["schemas"]["Resources"];
             /** @description The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. */
             mounts: components["schemas"]["Mount"][];
+            /** @description The paths in the sandbox that have a sandbox-local folder or file. */
             shadows?: string[];
+            /** @description The items of `shadows` that are files. The others are folders. */
+            shadow_files?: string[];
             /** @description The folder where the agent starts. */
             workdir?: string;
             /** Format: date-time */
@@ -3834,6 +3837,8 @@ export interface components {
             workspace?: string;
             mounts?: components["schemas"]["Mount"][];
             shadows?: string[];
+            /** @description The items of `shadows` that are files. The others are folders. */
+            shadow_files?: string[];
             workdir?: string;
             template: components["schemas"]["TemplateRef"];
             resources: components["schemas"]["Resources"];

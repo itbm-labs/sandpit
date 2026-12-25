@@ -70,7 +70,8 @@ class Sandbox:
         created_at (datetime.datetime):
         workspace (str | Unset): Empty for a mountless sandbox.
         error (str | Unset):
-        shadows (list[str] | Unset):
+        shadows (list[str] | Unset): The paths in the sandbox that have a sandbox-local folder or file.
+        shadow_files (list[str] | Unset): The items of `shadows` that are files. The others are folders.
         workdir (str | Unset): The folder where the agent starts.
         started_at (datetime.datetime | None | Unset):
         limited (list[str] | Unset): Features that work only partly in this sandbox:
@@ -127,6 +128,7 @@ class Sandbox:
     workspace: str | Unset = UNSET
     error: str | Unset = UNSET
     shadows: list[str] | Unset = UNSET
+    shadow_files: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     limited: list[str] | Unset = UNSET
@@ -181,6 +183,10 @@ class Sandbox:
         shadows: list[str] | Unset = UNSET
         if not isinstance(self.shadows, Unset):
             shadows = self.shadows
+
+        shadow_files: list[str] | Unset = UNSET
+        if not isinstance(self.shadow_files, Unset):
+            shadow_files = self.shadow_files
 
         workdir = self.workdir
 
@@ -287,6 +293,8 @@ class Sandbox:
             field_dict["error"] = error
         if shadows is not UNSET:
             field_dict["shadows"] = shadows
+        if shadow_files is not UNSET:
+            field_dict["shadow_files"] = shadow_files
         if workdir is not UNSET:
             field_dict["workdir"] = workdir
         if started_at is not UNSET:
@@ -381,6 +389,8 @@ class Sandbox:
         error = d.pop("error", UNSET)
 
         shadows = cast(list[str], d.pop("shadows", UNSET))
+
+        shadow_files = cast(list[str], d.pop("shadow_files", UNSET))
 
         workdir = d.pop("workdir", UNSET)
 
@@ -515,6 +525,7 @@ class Sandbox:
             workspace=workspace,
             error=error,
             shadows=shadows,
+            shadow_files=shadow_files,
             workdir=workdir,
             started_at=started_at,
             limited=limited,
