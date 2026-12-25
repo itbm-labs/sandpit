@@ -88,6 +88,114 @@
   font-size: 12px;
 }
 
+/* The bar over the list, the boxes and the headers that sort. */
+
+.list-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.list-filter {
+  flex: 0 1 320px;
+}
+
+.bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.bulk > span {
+  margin-right: 4px;
+  font-weight: 600;
+}
+
+.row-select {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.table tbody tr.selected {
+  background: var(--info-bg);
+}
+
+.th {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  gap: 9px;
+}
+
+.th-sort {
+  position: relative;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.th-sort:hover {
+  color: var(--text);
+}
+
+th[aria-sort] .th-sort {
+  color: var(--text);
+}
+
+/* The arrow is in the space between two columns, so that a click does not
+   move the columns. */
+th[aria-sort] .th-sort::after {
+  content: "\25B2";
+  position: absolute;
+  left: calc(100% + 2px);
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 8px;
+}
+
+th[aria-sort="descending"] .th-sort::after {
+  content: "\25BC";
+}
+
+/* The actions stay at the right edge when the table is wider than the
+   window. */
+
+.sandboxes .actions-cell {
+  position: sticky;
+  right: 0;
+}
+
+.sandboxes tbody tr {
+  background: var(--panel);
+}
+
+.sandboxes tbody .actions-cell {
+  background: inherit;
+}
+
+.remove-names {
+  margin: 0;
+  padding-left: 20px;
+}
+
 /* The state cell of a sandbox that a job makes. */
 
 .job-state {

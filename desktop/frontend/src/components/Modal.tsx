@@ -57,9 +57,10 @@ function tabStops(box: HTMLElement): HTMLElement[] {
   return all.filter((el) => !otherOption(el, all));
 }
 
-// The messages (Toasts.tsx) are on top of a dialog, and the user can use them.
+// The messages (Toasts.tsx) and the list of a menu are on top of a dialog,
+// and the user can use them.
 function mayHaveFocus(el: Node, box: HTMLElement): boolean {
-  return box.contains(el) || (el instanceof Element && el.closest(".toasts") !== null);
+  return box.contains(el) || (el instanceof Element && el.closest(".toasts, .menu") !== null);
 }
 
 function giveBack(to: HTMLElement | null): void {

@@ -24,6 +24,10 @@ function row(id: string): HTMLElement {
   return el;
 }
 
+const names = () => screen.queryAllByTestId("sandbox-name").map((e) => e.textContent);
+const box = (name: string) => screen.getByRole("checkbox", { name: `Select ${name}` }) as HTMLInputElement;
+const all = () => screen.getByRole("checkbox", { name: "Select all sandboxes in the list" }) as HTMLInputElement;
+
 describe("Sandboxes screen", () => {
   it("lists the sandboxes by name", async () => {
     renderScreen();
@@ -167,5 +171,132 @@ describe("Sandboxes screen", () => {
     for (const a of container.querySelectorAll("a")) {
       expect(a.getAttribute("href")).toMatch(/^#\//);
     }
+  });
+});
+
+describe("the list of the Sandboxes screen", () => {
+  it("filters by text and by state, and tells when nothing matches", async () => {
+    const { unmount } = renderScreen();
+    await rows();
+    const filter = screen.getByRole("searchbox", { name: "Filter the sandboxes" }) as HTMLInputElement;
+    fireEvent.change(filter, { target: { value: "codex" } });
+    expect(names()).toEqual(["codex-webapp"]);
+    // The view stays when the user comes back to the screen.
+    unmount();
+    renderScreen();
+    await rows();
+    expect(names()).toEqual(["codex-webapp"]);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nothing" } });
+    expect(names()).toEqual([]);
+    expect(screen.getByTestId("sandboxes-empty").textContent).toContain("No sandbox matches the filter.");
+    fireEvent.click(screen.getByRole("button", { name: "Clear the filter" }));
+    expect(names().length).toBe(4);
+    const state = screen.getByRole("combobox", { name: "Show the sandboxes with this state" });
+    expect(Array.from(state.querySelectorAll("option")).map((o) => o.textContent)).toEqual([
+      "All states (4)",
+      "Running (2)",
+      "Stopped (1)",
+      "Error (1)",
+    ]);
+    fireEvent.change(state, { target: { value: "running" } });
+    expect(names()).toEqual(["claude-sandpit", "codex-webapp"]);
+  });
+
+  it("clears the filter with Escape", async () => {
+    renderScreen();
+    await rows();
+    const filter = screen.getByRole("searchbox") as HTMLInputElement;
+    fireEvent.change(filter, { target: { value: "codex" } });
+    fireEvent.keyDown(filter, { key: "Escape" });
+    expect(filter.value).toBe("");
+    expect(names().length).toBe(4);
+  });
+
+  it("sorts with the headers", async () => {
+    renderScreen();
+    await rows();
+    const header = (name: string) => screen.getByRole("columnheader", { name: new RegExp(name) });
+    expect(header("Name").getAttribute("aria-sort")).toBe("ascending");
+    fireEvent.click(screen.getByRole("button", { name: "Name" }));
+    expect(header("Name").getAttribute("aria-sort")).toBe("descending");
+    expect(names()).toEqual(["shell-scratch", "gemini-docs", "codex-webapp", "claude-sandpit"]);
+    fireEvent.click(screen.getByRole("button", { name: "Memory" }));
+    expect(header("Name").getAttribute("aria-sort")).toBeNull();
+    expect(header("Memory").getAttribute("aria-sort")).toBe("descending");
+    expect(names().slice(0, 2)).toEqual(["codex-webapp", "claude-sandpit"]);
+  });
+
+  it("stops and starts the selected sandboxes that can stop or start", async () => {
+    renderScreen();
+    await rows();
+    expect(screen.queryByTestId("bulk-bar")).toBeNull();
+    fireEvent.click(all());
+    const bar = screen.getByTestId("bulk-bar");
+    expect(bar.textContent).toContain("4 selected");
+    expect(screen.getByTestId("bulk-start").textContent).toBe("Start 2");
+    fireEvent.click(screen.getByTestId("bulk-stop"));
+    await waitFor(() => expect(screen.getByTestId("bulk-start").textContent).toBe("Start 4"));
+    expect(mockCalls("SandboxService.Stop").map((c) => c.args)).toEqual([["sb-7f3a9c"], ["sb-2b81d0"]]);
+    expect((screen.getByTestId("bulk-stop") as HTMLButtonElement).disabled).toBe(true);
+    expect(mockCalls("SandboxService.Start")).toEqual([]);
+    fireEvent.click(within(bar).getByRole("button", { name: "Clear the selection" }));
+    expect(screen.queryByTestId("bulk-bar")).toBeNull();
+  });
+
+  it("selects a range with the Shift key", async () => {
+    renderScreen();
+    await rows();
+    fireEvent.click(box("codex-webapp"));
+    expect(all().indeterminate).toBe(true);
+    fireEvent.click(box("shell-scratch"), { shiftKey: true });
+    expect(["claude-sandpit", "codex-webapp", "gemini-docs", "shell-scratch"].map((n) => box(n).checked)).toEqual([false, true, true, true]);
+    fireEvent.click(box("claude-sandpit"));
+    expect(all().checked).toBe(true);
+    expect(all().indeterminate).toBe(false);
+  });
+
+  it("removes only the selected sandboxes that show, after a question with their names", async () => {
+    renderScreen();
+    await rows();
+    fireEvent.click(all());
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "co" } });
+    fireEvent.click(box("codex-webapp"));
+    fireEvent.click(box("codex-webapp"));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "webapp" } });
+    expect(screen.getByTestId("bulk-remove").textContent).toBe("Remove 1…");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+    fireEvent.click(box("claude-sandpit"));
+    fireEvent.click(screen.getByTestId("bulk-remove"));
+    const dialog = screen.getByRole("dialog", { name: "Remove 3 sandboxes?" });
+    expect(Array.from(dialog.querySelectorAll("li")).map((e) => e.textContent)).toEqual([
+      "codex-webapp (runs now) (review mode)",
+      "gemini-docs",
+      "shell-scratch",
+    ]);
+    expect(dialog.textContent).toContain("One of them runs now. Sandpit stops it first.");
+    expect(dialog.textContent).toContain("The changes that you did not apply in review mode go away");
+    expect(mockCalls("SandboxService.Remove")).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove 3 sandboxes" }));
+    await waitFor(() => expect(names()).toEqual(["claude-sandpit"]));
+    expect(mockCalls("SandboxService.Remove").map((c) => c.args)).toEqual([
+      ["sb-2b81d0", true],
+      ["sb-c4e512", false],
+      ["sb-09aa41", false],
+    ]);
+    expect(screen.queryByTestId("bulk-bar")).toBeNull();
+  });
+
+  it("names each sandbox of an action that failed, and works on the others", async () => {
+    renderScreen();
+    await rows();
+    fireEvent.click(all());
+    // Another client removes one of the sandboxes before the list knows it.
+    mockState().sandboxes = mockState().sandboxes.filter((s) => s.id !== "sb-7f3a9c");
+    fireEvent.click(screen.getByTestId("bulk-stop"));
+    const note = await screen.findByTestId("error-note");
+    expect(note.textContent).toContain("Cannot stop 1 of 2 sandboxes");
+    expect(note.textContent).toContain("claude-sandpit: ");
+    expect(mockCalls("SandboxService.Stop").length).toBe(2);
+    await waitFor(() => expect(within(row("sb-2b81d0")).getByRole("button", { name: "Start codex-webapp" })).toBeTruthy());
   });
 });

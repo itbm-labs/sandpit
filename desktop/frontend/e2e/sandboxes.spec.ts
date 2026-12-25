@@ -237,3 +237,41 @@ test("a sandbox.state event lists the sandboxes at once", async ({ page }) => {
   });
   await expect(row(page, "gemini-docs").locator("td").nth(4)).toHaveText("Running", { timeout: 1500 });
 });
+
+test("the filter, the headers and the boxes work together", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  const names = page.getByTestId("sandbox-name");
+  await expect(names).toHaveText(["claude-sandpit", "codex-webapp", "gemini-docs", "shell-scratch"]);
+  await page.getByRole("button", { name: "Memory" }).click();
+  await expect(names.first()).toHaveText("codex-webapp");
+  await page.getByRole("button", { name: "Name" }).click();
+  await page.getByTestId("sandbox-filter").fill("src");
+  await expect(names).toHaveText(["claude-sandpit", "codex-webapp", "gemini-docs"]);
+  await page.getByLabel("Select claude-sandpit").check();
+  await page.getByLabel("Select gemini-docs").click({ modifiers: ["Shift"] });
+  await expect(page.getByTestId("bulk-bar")).toContainText("3 selected");
+  await page.screenshot({ path: "test-results/screens/sandboxes-selected.png" });
+  await page.getByTestId("bulk-stop").click();
+  await expect(page.getByTestId("bulk-start")).toHaveText("Start 3");
+  expect((await calls(page, "SandboxService.Stop")).length).toBe(2);
+  await page.getByTestId("bulk-remove").click();
+  const dialog = page.getByTestId("confirm-dialog");
+  await expect(dialog.locator("li")).toHaveText(["claude-sandpit", "codex-webapp (review mode)", "gemini-docs"]);
+  await dialog.getByRole("button", { name: "Remove 3 sandboxes" }).click();
+  await expect(page.getByTestId("sandboxes-empty")).toContainText("No sandbox matches the filter.");
+  await page.getByRole("button", { name: "Clear the filter" }).click();
+  await expect(names).toHaveText(["shell-scratch"]);
+});
+
+test("the actions of each row are in the window at each width", async ({ page }) => {
+  for (const width of [1200, 1024, 900, 800]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto("/#/sandboxes");
+    const claude = row(page, "claude-sandpit");
+    for (const name of ["Open a terminal in claude-sandpit", "Stop claude-sandpit", "More actions for claude-sandpit"]) {
+      await expect(claude.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+    }
+    // Nothing is behind the edge of the table.
+    expect(await page.locator(".table-wrap").evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
+});

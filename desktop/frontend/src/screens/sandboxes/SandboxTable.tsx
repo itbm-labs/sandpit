@@ -4,7 +4,11 @@
 //
 // A job of the app that makes a sandbox has a row too: before the daemon
 // has the sandbox, and after the job failed, so that the user can try again.
+//
+// A click on a header sorts the list. The box in a row selects the sandbox
+// for the actions over the list (ListBar.tsx).
 
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { jobPath } from "../../components/JobWatch.tsx";
 import { Menu } from "../../components/Menu.tsx";
 import { ProgressBar } from "../../components/ProgressBar.tsx";
@@ -15,6 +19,7 @@ import { isDone, type JobItem, jobName, jobPercent, phaseTitle, phaseWord, progr
 import { href, pathFor } from "../../lib/router.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
+import { columnsFor, type ListView, nextSort, setListView, type SortKey } from "./list.ts";
 import { type Action, canDo, editorTitle, hostFolder, startOrStop } from "./model.ts";
 import "./sandboxes.css";
 
@@ -31,6 +36,15 @@ export interface SandboxTableProps {
   /** busy maps a sandbox ID to the action of the app that runs, for example "Stopping". */
   busy: Readonly<Record<string, string>>;
   onAction: (action: Action, sb: api.Sandbox) => void;
+  view: ListView;
+  /** filtered tells that the filter hides each sandbox and job. */
+  filtered: boolean;
+  onClearFilter: () => void;
+  /** selected has the IDs of the selected sandboxes. */
+  selected: ReadonlySet<string>;
+  /** onSelect changes the box of a row. With range, also the rows to the last one. */
+  onSelect: (id: string, on: boolean, range: boolean) => void;
+  onSelectAll: (on: boolean) => void;
   /**
    * ssh tells that the preference "Open VS Code and Cursor in the sandbox"
    * is on: then a sandbox with no host folder can open in an editor.
@@ -44,54 +58,123 @@ const modeLabels: Record<string, string> = {
   mountless: "no folder",
 };
 
-export function SandboxTable({ rows, jobs, onJob, loaded, busy, onAction, ssh = false }: SandboxTableProps) {
+const labels: Record<SortKey, string> = {
+  name: "Name",
+  agent: "Agent",
+  folder: "Workspace",
+  backend: "Backend",
+  state: "State",
+  cpu: "CPU",
+  memory: "Memory",
+};
+
+/** useWidth returns the width of an element in pixels, or Infinity while it is not known. */
+function useWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(Infinity);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    setWidth(el.clientWidth);
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return width;
+}
+
+export function SandboxTable(props: SandboxTableProps) {
+  const { rows, jobs, onJob, loaded, busy, onAction, view, filtered, onClearFilter, selected, onSelect, onSelectAll, ssh = false } = props;
   const alone = jobs.filter((j) => !j.sandbox || !rows.some((r) => r.sandbox.id === j.sandbox));
+  const count = rows.filter((r) => selected.has(r.sandbox.id)).length;
+  const wrap = useRef<HTMLDivElement>(null);
+  const columns = columnsFor(useWidth(wrap));
   return (
-    <div className="table-wrap">
+    <div className="table-wrap sandboxes" ref={wrap}>
       <table className="table" data-testid="sandboxes-table">
         <thead>
           <tr>
-            <th scope="col">Name</th>
-            <th scope="col">Agent</th>
-            <th scope="col">Workspace</th>
-            <th scope="col">Backend</th>
-            <th scope="col">State</th>
-            <th scope="col" className="num">
-              CPU
-            </th>
-            <th scope="col" className="num">
-              Memory
-            </th>
-            <th scope="col" className="num">
+            {columns.map((c) => (
+              <th
+                key={c}
+                scope="col"
+                className={c === "cpu" || c === "memory" ? "num" : undefined}
+                aria-sort={view.sort !== c ? undefined : view.down ? "descending" : "ascending"}
+              >
+                <span className="th">
+                  {c === "name" ? <SelectAll count={count} total={rows.length} onSelectAll={onSelectAll} /> : null}
+                  <button type="button" className="th-sort" onClick={() => setListView(nextSort(view, c))}>
+                    {labels[c]}
+                  </button>
+                </span>
+              </th>
+            ))}
+            <th scope="col" className="num actions-cell">
               <span className="muted">Actions</span>
             </th>
           </tr>
         </thead>
         <tbody>
           {alone.map((j) => (
-            <JobRow key={j.id} job={j} onJob={onJob} />
+            <JobRow key={j.id} job={j} columns={columns} onJob={onJob} />
           ))}
           {rows.map((row) => (
             <Row
               key={row.sandbox.id}
               row={row}
+              columns={columns}
               job={sandboxJob(jobs, row.sandbox.id)}
               onJob={onJob}
               busy={busy[row.sandbox.id] ?? ""}
               onAction={onAction}
+              selected={selected.has(row.sandbox.id)}
+              onSelect={onSelect}
               ssh={ssh}
             />
           ))}
           {rows.length === 0 && alone.length === 0 ? (
             <tr>
-              <td colSpan={8} className="empty" data-testid="sandboxes-empty">
-                {loaded ? "You have no sandboxes." : "Loading…"}
+              <td colSpan={columns.length + 1} className="empty" data-testid="sandboxes-empty">
+                {!loaded ? (
+                  "Loading…"
+                ) : filtered ? (
+                  <>
+                    <p>No sandbox matches the filter.</p>
+                    <button type="button" className="btn small" onClick={onClearFilter}>
+                      Clear the filter
+                    </button>
+                  </>
+                ) : (
+                  "You have no sandboxes."
+                )}
               </td>
             </tr>
           ) : null}
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** SelectAll is the box in the header. It selects each sandbox that shows. */
+function SelectAll({ count, total, onSelectAll }: { count: number; total: number; onSelectAll: SandboxTableProps["onSelectAll"] }) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.indeterminate = count > 0 && count < total;
+    }
+  }, [count, total]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      className="row-select"
+      checked={total > 0 && count === total}
+      disabled={total === 0}
+      onChange={(e) => onSelectAll(e.target.checked)}
+      aria-label="Select all sandboxes in the list"
+    />
   );
 }
 
@@ -117,7 +200,13 @@ function CancelButton({ job, name, onJob }: { job: JobItem; name: string; onJob:
   );
 }
 
-function JobRow({ job, onJob }: { job: JobItem; onJob: SandboxTableProps["onJob"] }) {
+interface JobRowProps {
+  job: JobItem;
+  columns: readonly SortKey[];
+  onJob: SandboxTableProps["onJob"];
+}
+
+function JobRow({ job, columns, onJob }: JobRowProps) {
   const label = jobName(job);
   const name = cleanText(label, 64);
   return (
@@ -132,13 +221,15 @@ function JobRow({ job, onJob }: { job: JobItem; onJob: SandboxTableProps["onJob"
           <Untrusted value={job.agent} max={40} />
         </span>
       </td>
-      <td>
-        <span className="cell-clip mono">
-          <Untrusted value={job.folder} max={Limits.path} empty="No folder" />
-        </span>
-      </td>
-      <td className="muted">-</td>
-      <td colSpan={3}>
+      {columns.includes("folder") ? (
+        <td>
+          <span className="cell-clip mono">
+            <Untrusted value={job.folder} max={Limits.path} empty="No folder" />
+          </span>
+        </td>
+      ) : null}
+      {columns.includes("backend") ? <td className="muted">-</td> : null}
+      <td colSpan={columns.length - columns.indexOf("state")}>
         {isDone(job) ? (
           <>
             <span className="badge bad">Not created</span>{" "}
@@ -150,7 +241,7 @@ function JobRow({ job, onJob }: { job: JobItem; onJob: SandboxTableProps["onJob"
           <JobState job={job} />
         )}
       </td>
-      <td>
+      <td className="actions-cell">
         <div className="actions">
           {isDone(job) ? (
             <>
@@ -172,15 +263,18 @@ function JobRow({ job, onJob }: { job: JobItem; onJob: SandboxTableProps["onJob"
 
 interface RowProps {
   row: SandboxRow;
+  columns: readonly SortKey[];
   /** job is the job that makes the sandbox now, or null. */
   job: JobItem | null;
   onJob: SandboxTableProps["onJob"];
   busy: string;
   onAction: SandboxTableProps["onAction"];
+  selected: boolean;
+  onSelect: SandboxTableProps["onSelect"];
   ssh: boolean;
 }
 
-function Row({ row, job, onJob, busy, onAction, ssh }: RowProps) {
+function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh }: RowProps) {
   const sb = row.sandbox;
   const name = cleanText(sb.name, 64);
   const folder = hostFolder(sb);
@@ -191,42 +285,61 @@ function Row({ row, job, onJob, busy, onAction, ssh }: RowProps) {
   const cpuLimit = sb.resources?.cpus ? `Limit: ${sb.resources.cpus} CPUs` : undefined;
   const act = (a: Action) => () => onAction(a, sb);
   return (
-    <tr data-testid="sandbox-row" data-id={sb.id}>
+    <tr data-testid="sandbox-row" data-id={sb.id} className={selected ? "selected" : undefined}>
       <td>
-        <a href={href(pathFor("/sandboxes/:id", { id: sb.id }))} className="cell-clip name" data-testid="sandbox-name">
-          <Untrusted value={sb.name} max={64} />
-        </a>
-        {mode ? <span className="badge mode">{mode}</span> : null}
+        <div className="name-cell">
+          <input
+            type="checkbox"
+            className="row-select"
+            checked={selected}
+            onChange={(e) => onSelect(sb.id, e.target.checked, e.nativeEvent instanceof MouseEvent && e.nativeEvent.shiftKey)}
+            aria-label={`Select ${name}`}
+          />
+          <div>
+            <a href={href(pathFor("/sandboxes/:id", { id: sb.id }))} className="cell-clip name" data-testid="sandbox-name">
+              <Untrusted value={sb.name} max={64} />
+            </a>{" "}
+            {mode ? <span className="badge">{mode}</span> : null}
+          </div>
+        </div>
       </td>
       <td className="nowrap">
         <span className="cell-clip narrow">
           <Untrusted value={sb.agent} max={40} />
         </span>
       </td>
-      <td>
-        <span className="cell-clip mono">
-          <Untrusted value={folder} max={Limits.path} empty="No folder" />
-        </span>
-      </td>
-      <td className="nowrap">
-        <span className="cell-clip narrow">
-          <Untrusted value={sb.backend} max={32} />
-        </span>
-      </td>
+      {columns.includes("folder") ? (
+        <td>
+          <span className="cell-clip mono">
+            <Untrusted value={folder} max={Limits.path} empty="No folder" />
+          </span>
+        </td>
+      ) : null}
+      {columns.includes("backend") ? (
+        <td className="nowrap">
+          <span className="cell-clip narrow">
+            <Untrusted value={sb.backend} max={32} />
+          </span>
+        </td>
+      ) : null}
       <td className="nowrap">
         {job ? <JobState job={job} /> : isBusy ? <span className="badge info">{busy}…</span> : <StateBadge state={sb.state} detail={sb.error} />}
       </td>
-      <td className="num" title={cpuLimit} data-testid="sandbox-cpu">
-        {row.cpu_percent !== undefined && row.cpu_percent !== null ? formatPercent(row.cpu_percent) : <span className="muted">-</span>}
-      </td>
-      <td className="num" title={memLimit} data-testid="sandbox-memory">
-        {sb.memory_usage_bytes !== undefined && sb.memory_usage_bytes !== null ? (
-          formatBytes(sb.memory_usage_bytes)
-        ) : (
-          <span className="muted">-</span>
-        )}
-      </td>
-      <td>
+      {columns.includes("cpu") ? (
+        <td className="num" title={cpuLimit} data-testid="sandbox-cpu">
+          {row.cpu_percent !== undefined && row.cpu_percent !== null ? formatPercent(row.cpu_percent) : <span className="muted">-</span>}
+        </td>
+      ) : null}
+      {columns.includes("memory") ? (
+        <td className="num" title={memLimit} data-testid="sandbox-memory">
+          {sb.memory_usage_bytes !== undefined && sb.memory_usage_bytes !== null ? (
+            formatBytes(sb.memory_usage_bytes)
+          ) : (
+            <span className="muted">-</span>
+          )}
+        </td>
+      ) : null}
+      <td className="actions-cell">
         <div className="actions">
           <button
             type="button"

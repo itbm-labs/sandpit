@@ -4,6 +4,8 @@
 // With the preference "Open VS Code and Cursor in the sandbox", the Go side
 // opens the editor over SSH and returns notes, which show in a note above
 // the table.
+// The bar over the table filters the list and works on the selected
+// sandboxes (ListBar.tsx, list.ts).
 // It lists the sandboxes every 3 seconds while it shows, and at once after
 // a change of a sandbox state, or when an operation starts or ends.
 //
@@ -14,7 +16,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { jobPath } from "../../components/JobWatch.tsx";
-import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
@@ -26,10 +27,13 @@ import { dismissJob, type JobItem, onJobEnd, retryJob, useJobs, useJobsLoaded } 
 import { usePoll } from "../../lib/poll.ts";
 import { navigate, pathFor } from "../../lib/router.ts";
 import { type api, type EditorResult, JobService, PrefsService, SandboxService, type SandboxRow } from "../../lib/services.ts";
-import { Limits } from "../../lib/text.ts";
+import { cleanText, Limits } from "../../lib/text.ts";
 import type { ScreenProps } from "../../routes.tsx";
 import { NewSandboxDialog } from "./NewSandboxDialog.tsx";
+import { ListBar } from "./ListBar.tsx";
+import { applyView, type BulkAction, defaultView, eachAtOnce, isFiltered, jobMatches, MaxAtOnce, setListView, toggleRange, useListView } from "./list.ts";
 import { type Action, isRunning, listChanges, PollInterval, sortRows, summary } from "./model.ts";
+import { RemoveDialog } from "./RemoveDialog.tsx";
 import { type JobAction, SandboxTable } from "./SandboxTable.tsx";
 import { Setup } from "./Setup.tsx";
 
@@ -47,13 +51,57 @@ interface EditorNote {
 /** MaxEditorNotes is the most notes of an editor result that the screen shows. */
 const MaxEditorNotes = 8;
 
+interface Op {
+  /** label shows in the row while the action runs. */
+  label: string;
+  /** verb is the action in the title of an error. */
+  verb: string;
+  call: (sb: api.Sandbox) => PromiseLike<api.Operation | null>;
+}
+
+const ops: Record<BulkAction, Op> = {
+  start: { label: "Starting", verb: "start", call: (sb) => SandboxService.Start(sb.id) },
+  stop: { label: "Stopping", verb: "stop", call: (sb) => SandboxService.Stop(sb.id) },
+  remove: {
+    label: "Removing",
+    verb: "remove",
+    call: (sb) => SandboxService.Remove(sb.id, isRunning(sb) || String(sb.state) === "starting"),
+  },
+};
+
+/** MaxFailures is the most errors of one action that the screen shows. */
+const MaxFailures = 5;
+
+/** failureOf returns the note about the sandboxes of an action that failed. */
+function failureOf(action: BulkAction, total: number, failed: ReadonlyArray<{ name: string; error: AppError }>): Failure {
+  const { verb } = ops[action];
+  const [first] = failed;
+  if (total === 1) {
+    return { title: `Cannot ${verb} the sandbox`, error: first.error };
+  }
+  const list = failed.slice(0, MaxFailures).map((f) => `${f.name}: ${f.error.message.replace(/[.\s]+$/, "")}.`);
+  if (failed.length > MaxFailures) {
+    list.push(`And ${failed.length - MaxFailures} more.`);
+  }
+  // One hint helps only when each error has the same one.
+  const hint = failed.every((f) => f.error.hint === first.error.hint) ? first.error.hint : "";
+  return {
+    title: `Cannot ${verb} ${failed.length} of ${total} sandboxes`,
+    error: { code: first.error.code, message: list.join(" "), hint },
+  };
+}
+
 export default function SandboxesScreen(_props: ScreenProps) {
   const daemon = useDaemon();
   const [rows, setRows] = useState<SandboxRow[] | null>(null);
   const [loadError, setLoadError] = useState<AppError | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
-  const [removing, setRemoving] = useState<api.Sandbox | null>(null);
+  const [removing, setRemoving] = useState<api.Sandbox[] | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  // lastPick is the row of the last click on a box, for a range.
+  const lastPick = useRef<string | null>(null);
+  const view = useListView();
   const [creating, setCreating] = useState(false);
   const [ssh, setSSH] = useState(false);
   const [editorNote, setEditorNote] = useState<EditorNote | null>(null);
@@ -125,23 +173,38 @@ export default function SandboxesScreen(_props: ScreenProps) {
   };
 
   // runOp runs an action that returns an operation, waits for its end, and
-  // lists the sandboxes again.
-  const runOp = async (sb: api.Sandbox, label: string, title: string, call: () => PromiseLike<api.Operation | null>) => {
-    setFailure(null);
-    setBusyFor(sb.id, label);
+  // lists the sandboxes again. It returns the error of the action, or null.
+  const runOp = async (action: BulkAction, sb: api.Sandbox): Promise<AppError | null> => {
+    const op = ops[action];
+    setBusyFor(sb.id, op.label);
     try {
-      const op = await call();
+      const started = await op.call(sb);
       refresh();
-      if (op?.id) {
-        await SandboxService.Wait(op.id);
+      if (started?.id) {
+        await SandboxService.Wait(started.id);
       }
+      return null;
     } catch (err) {
-      if (live.current) {
-        setFailure({ title, error: toAppError(err) });
-      }
+      return toAppError(err);
     } finally {
       setBusyFor(sb.id, null);
       refresh();
+    }
+  };
+
+  // run runs an action on one or more sandboxes. An error of one sandbox
+  // does not stop the action on the others.
+  const run = async (action: BulkAction, targets: readonly api.Sandbox[]) => {
+    setFailure(null);
+    const failed: Array<{ name: string; error: AppError }> = [];
+    await eachAtOnce(targets, MaxAtOnce, async (sb) => {
+      const error = await runOp(action, sb);
+      if (error) {
+        failed.push({ name: cleanText(sb.name, 64), error });
+      }
+    });
+    if (failed.length > 0 && live.current) {
+      setFailure(failureOf(action, targets.length, failed));
     }
   };
 
@@ -151,13 +214,11 @@ export default function SandboxesScreen(_props: ScreenProps) {
         navigate(pathFor("/sandboxes/:id/:tab", { id: sb.id, tab: "terminal" }));
         return;
       case "stop":
-        await runOp(sb, "Stopping", "Cannot stop the sandbox", () => SandboxService.Stop(sb.id));
-        return;
       case "start":
-        await runOp(sb, "Starting", "Cannot start the sandbox", () => SandboxService.Start(sb.id));
+        await run(action, [sb]);
         return;
       case "remove":
-        setRemoving(sb);
+        setRemoving([sb]);
         return;
       case "folder": {
         setFailure(null);
@@ -192,13 +253,22 @@ export default function SandboxesScreen(_props: ScreenProps) {
     }
   };
 
+  const onBulk = (action: BulkAction, targets: api.Sandbox[]) => {
+    if (action === "remove") {
+      setRemoving(targets);
+    } else {
+      void run(action, targets);
+    }
+  };
+
   const confirmRemove = () => {
-    const sb = removing;
-    if (!sb) {
+    if (!removing) {
       return;
     }
+    // A sandbox can start or stop while the question shows.
+    const now = removing.map((sb) => rows?.find((r) => r.sandbox.id === sb.id)?.sandbox ?? sb);
     setRemoving(null);
-    void runOp(sb, "Removing", "Cannot remove the sandbox", () => SandboxService.Remove(sb.id, isRunning(sb) || sb.state === "starting"));
+    void run("remove", now);
   };
 
   const onCreated = (job: JobItem) => {
@@ -233,7 +303,26 @@ export default function SandboxesScreen(_props: ScreenProps) {
   const jobs = useJobs();
   const jobsLoaded = useJobsLoaded();
   const making = useMemo(() => jobs.filter((j) => j.kind === "sandbox" && (j.state === "running" || j.state === "failed")), [jobs]);
-  const sorted = useMemo(() => rows ?? [], [rows]);
+  const shown = useMemo(() => applyView(rows ?? [], view), [rows, view]);
+  const shownJobs = useMemo(() => making.filter((j) => jobMatches(j, view)), [making, view]);
+  // An action works only on the selected sandboxes that show.
+  const selected = useMemo(() => shown.map((r) => r.sandbox).filter((sb) => picked.has(sb.id)), [shown, picked]);
+  const onSelect = (id: string, on: boolean, range: boolean) => {
+    setPicked(toggleRange(picked, shown.map((r) => r.sandbox.id), id, on, range ? lastPick.current : null));
+    lastPick.current = id;
+  };
+  const onSelectAll = (on: boolean) => {
+    const next = new Set(picked);
+    for (const r of shown) {
+      if (on) {
+        next.add(r.sandbox.id);
+      } else {
+        next.delete(r.sandbox.id);
+      }
+    }
+    setPicked(next);
+    lastPick.current = null;
+  };
   const first = jobsLoaded && rows !== null && rows.length === 0 && making.length === 0;
 
   return (
@@ -282,36 +371,28 @@ export default function SandboxesScreen(_props: ScreenProps) {
       {first ? (
         <Setup onCreated={onCreated} />
       ) : (
-        <SandboxTable
-          rows={sorted}
-          jobs={making}
-          onJob={(a, j) => void onJob(a, j)}
-          loaded={rows !== null}
-          busy={busy}
-          onAction={(a, sb) => void onAction(a, sb)}
-          ssh={ssh}
-        />
+        <>
+          {rows && rows.length > 0 ? (
+            <ListBar rows={rows} view={view} selected={selected} busy={busy} onBulk={onBulk} onClear={() => setPicked(new Set())} />
+          ) : null}
+          <SandboxTable
+            rows={shown}
+            jobs={shownJobs}
+            onJob={(a, j) => void onJob(a, j)}
+            loaded={rows !== null}
+            busy={busy}
+            onAction={(a, sb) => void onAction(a, sb)}
+            view={view}
+            filtered={isFiltered(view) && (rows ?? []).length > 0}
+            onClearFilter={() => setListView({ query: defaultView.query, state: defaultView.state })}
+            selected={picked}
+            onSelect={onSelect}
+            onSelectAll={onSelectAll}
+            ssh={ssh}
+          />
+        </>
       )}
-      {removing ? (
-        <ConfirmDialog
-          title="Remove the sandbox?"
-          confirmLabel="Remove"
-          danger
-          onConfirm={confirmRemove}
-          onCancel={() => setRemoving(null)}
-        >
-          <p>
-            Sandpit removes the sandbox <strong><Untrusted value={removing.name} max={64} /></strong> and its disk.
-            {isRunning(removing) ? " The sandbox runs now. Sandpit stops it first." : ""}
-          </p>
-          {removing.mode === "review" ? (
-            <p className="muted">The changes that you did not apply go away with the sandbox.</p>
-          ) : null}
-          {removing.mode === "direct" ? (
-            <p className="muted">The files in the workspace folder on the host stay.</p>
-          ) : null}
-        </ConfirmDialog>
-      ) : null}
+      {removing ? <RemoveDialog sandboxes={removing} onConfirm={confirmRemove} onCancel={() => setRemoving(null)} /> : null}
       {creating ? <NewSandboxDialog onClose={() => setCreating(false)} onCreated={onCreated} /> : null}
     </Page>
   );

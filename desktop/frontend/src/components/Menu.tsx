@@ -1,5 +1,5 @@
-// <Menu> is a button that opens a short list of actions. The list has a
-// fixed position at the button, so that a scrolled table does not cut it.
+// <Menu> is a button that opens a short list of actions. The list is on top
+// of the page, at the button, so that a scrolled table does not cut it.
 // It follows the button when the page scrolls. Escape and a click outside
 // close it.
 //
@@ -9,6 +9,7 @@
 // dialog that the action opens can give the focus back to the button.
 
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export interface MenuItem {
   label: string;
@@ -171,38 +172,41 @@ export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
       >
         {label}
       </button>
-      {open ? (
-        <div
-          ref={list}
-          id={id}
-          role="menu"
-          aria-label={ariaLabel ?? label}
-          className="menu"
-          // Before its first place, the list is transparent and not hidden: a
-          // hidden item cannot get the focus.
-          style={pos ? { top: pos.top, right: pos.right } : { top: 0, right: 0, opacity: 0 }}
-          onKeyDown={onListKey}
-        >
-          {items.map((it) => (
-            <button
-              key={it.label}
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className={it.danger ? "menu-item danger" : "menu-item"}
-              disabled={it.disabled}
-              title={it.title}
-              onClick={() => {
-                setOpen(null);
-                button.current?.focus();
-                it.onSelect();
-              }}
+      {open
+        ? createPortal(
+            <div
+              ref={list}
+              id={id}
+              role="menu"
+              aria-label={ariaLabel ?? label}
+              className="menu"
+              // Before its first place, the list is transparent and not hidden: a
+              // hidden item cannot get the focus.
+              style={pos ? { top: pos.top, right: pos.right } : { top: 0, right: 0, opacity: 0 }}
+              onKeyDown={onListKey}
             >
-              {it.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {items.map((it) => (
+                <button
+                  key={it.label}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={it.danger ? "menu-item danger" : "menu-item"}
+                  disabled={it.disabled}
+                  title={it.title}
+                  onClick={() => {
+                    setOpen(null);
+                    button.current?.focus();
+                    it.onSelect();
+                  }}
+                >
+                  {it.label}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }

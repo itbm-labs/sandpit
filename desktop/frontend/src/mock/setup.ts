@@ -9,6 +9,7 @@ import { stopDaemonWatch } from "../lib/daemon.ts";
 import { stopEvents } from "../lib/events.ts";
 import { stopJobs } from "../lib/jobs.ts";
 import { clearToasts } from "../lib/toasts.ts";
+import { resetListView } from "../screens/sandboxes/list.ts";
 import { resetMock } from "./index.ts";
 import { Events } from "./runtime.ts";
 
@@ -51,5 +52,6 @@ afterEach(() => {
   stopDaemonWatch();
   stopJobs();
   clearToasts();
+  resetListView();
   Events.OffAll();
 });
