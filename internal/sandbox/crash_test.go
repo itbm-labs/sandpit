@@ -78,6 +78,42 @@ type crashRecorder struct {
 	mu     sync.Mutex
 	on     bool
 	points []crashPoint
+	// fail, when it is not nil, returns the error of a write of a state
+	// file, or nil for a write that works.
+	fail func(file string, data []byte) error
+}
+
+// write is manager.stateWrite: it records a point after each write.
+func (r *crashRecorder) write(file string, data []byte) error {
+	r.mu.Lock()
+	fail := r.fail
+	r.mu.Unlock()
+	if fail != nil {
+		if err := fail(file, data); err != nil {
+			r.point("after the failed write of " + filepath.Base(file))
+			return err
+		}
+	}
+	if err := writeFileAtomic(file, data); err != nil {
+		return err
+	}
+	r.point("after the write of " + filepath.Base(file))
+	return nil
+}
+
+// failLast lets each write of the state stopped with no repair marker fail
+// from now on, as a full disk does. It is the last write of a create, an
+// import and a recreate.
+func (r *crashRecorder) failLast() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fail = func(file string, data []byte) error {
+		if filepath.Base(file) == stateFileName && bytes.Contains(data, []byte(`"state": "stopped"`)) &&
+			!bytes.Contains(data, []byte(`"repair": `)) {
+			return errors.New("no space left on device")
+		}
+		return nil
+	}
 }
 
 // point records the state now.
@@ -299,7 +335,7 @@ const crashName = "crash"
 func (ct *crashTest) wire(te *testEnv, r *crashRecorder) envOpt {
 	return func(_ *testEnv, o *Options) {
 		r.te, r.root = te, filepath.Dir(te.paths.DataDir)
-		te.stateHook = func(file string) { r.point("after the write of " + filepath.Base(file)) }
+		te.stateWrite = r.write
 		te.sec = &crashSecrets{Store: te.sec, r: r}
 		o.Secrets = te.sec
 		drv := backend.Driver(te.drv)
@@ -491,6 +527,9 @@ func (te *testEnv) settled() {
 		}
 		if sb.Repair != "" && sb.State != StateError {
 			te.t.Errorf("the sandbox has the state %s and the repair marker %q", sb.State, sb.Repair)
+		}
+		if sb.StartAgain && sb.State == StateRunning {
+			te.t.Error("the sandbox is running, and it has the mark to start again")
 		}
 	}
 	te.drv.mu.Lock()
@@ -715,14 +754,74 @@ func TestCrashRecreate(t *testing.T) {
 		opts:  []envOpt{withKitGrants},
 		setup: func(te *testEnv) { te.create(req(te)) },
 		run:   func(te *testEnv, _ *crashRecorder) { te.mustOp(te.m.Recreate(bg, crashName, RecreateRequest{})) },
-		again: func(te *testEnv) {
-			te.mustOp(te.m.Recreate(bg, crashName, RecreateRequest{}))
-			// A recreate keeps a stopped sandbox stopped.
-			if te.crashBox().State == StateStopped {
-				te.mustOp(te.m.Start(bg, crashName))
+		recovered: func(te *testEnv, twice bool) {
+			// The sandbox ran before the recreate, so it runs again, or
+			// the user must give the recreate again. A manager tries the
+			// start one time (startAgain).
+			if sb := te.crashBox(); sb == nil || sb.State == StateStopped && !twice {
+				te.t.Errorf("the recreate left the sandbox %+v", sb)
 			}
 		},
-		want: StateRunning,
+		again: recreateAgain,
+		want:  StateRunning,
+	}).do(t)
+}
+
+// recreateAgain makes the sandbox again from its kits, and starts it.
+func recreateAgain(te *testEnv) {
+	te.t.Helper()
+	te.mustOp(te.m.Recreate(bg, crashName, RecreateRequest{}))
+	// A recreate keeps a stopped sandbox stopped.
+	if te.crashBox().State == StateStopped {
+		te.mustOp(te.m.Start(bg, crashName))
+	}
+}
+
+// failOp waits for the operation op, which must fail because its last write
+// of the state failed.
+func (te *testEnv) failOp(op *Operation, err error) {
+	te.t.Helper()
+	if err != nil {
+		te.t.Fatal(err)
+	}
+	if o := te.wait(op); o.State != OpFailed || o.Err == nil || !strings.Contains(o.Err.Message, "cannot write the state of sandbox "+crashName) {
+		te.t.Fatalf("the operation is %s, error %+v", o.State, o.Err)
+	}
+}
+
+// A create, an import and a recreate whose last write of the state fails,
+// for example because the disk is full, do not report success: the marker
+// is still in the file, so the next daemon does not know that the sandbox is
+// complete.
+func TestCrashCreateLastWrite(t *testing.T) {
+	req := func(*testEnv) CreateRequest { return CreateRequest{Agent: "claude", Name: crashName, Start: true} }
+	(&crashTest{
+		run: func(te *testEnv, r *crashRecorder) {
+			r.failLast()
+			te.failOp(te.m.Create(bg, req(te)))
+			if sb := te.crashBox(); sb != nil {
+				te.t.Errorf("the create failed, and left the sandbox %+v", sb)
+			}
+		},
+		again: runAgain(req),
+		want:  StateRunning,
+	}).do(t)
+}
+
+func TestCrashRecreateLastWrite(t *testing.T) {
+	req := kitCrashRequest()
+	(&crashTest{
+		opts:  []envOpt{withKitGrants},
+		setup: func(te *testEnv) { te.create(req(te)); te.mustOp(te.m.Stop(bg, crashName, 0)) },
+		run: func(te *testEnv, r *crashRecorder) {
+			r.failLast()
+			te.failOp(te.m.Recreate(bg, crashName, RecreateRequest{}))
+			if sb := te.crashBox(); sb == nil || sb.State != StateError || sb.Repair != RepairRecreate {
+				te.t.Errorf("the recreate failed, and left the sandbox %+v", sb)
+			}
+		},
+		again: recreateAgain,
+		want:  StateRunning,
 	}).do(t)
 }
 
@@ -788,7 +887,10 @@ func TestCrashSaveStop(t *testing.T) {
 	}).do(t)
 }
 
-func TestCrashImport(t *testing.T) {
+// importCrashTest returns the crash test of an import. again gives the
+// import again, unless the sandbox is there.
+func importCrashTest(t *testing.T, run func(te *testEnv, r *crashRecorder, bundle []byte)) *crashTest {
+	t.Helper()
 	src, xd := newMoveSource(t)
 	src.create(CreateRequest{Agent: "claude", Name: crashName, Env: map[string]string{"A": "1"}})
 	xd.setLayer(reg("home/agent/a.txt", "a"))
@@ -800,18 +902,12 @@ func TestCrashImport(t *testing.T) {
 	if err := src.m.Export(bg, crashName, ExportOptions{Disk: move.DiskFormatLayer}, &bundle); err != nil {
 		t.Fatal(err)
 	}
-	load := func(te *testEnv, r io.Reader) {
-		te.t.Helper()
-		te.mustOp(te.m.Import(bg, r, ImportOptions{Start: true}))
-	}
-	(&crashTest{
-		run: func(te *testEnv, r *crashRecorder) {
-			load(te, &crashReader{Reader: bytes.NewReader(bundle.Bytes()), r: r})
-		},
+	return &crashTest{
+		run: func(te *testEnv, r *crashRecorder) { run(te, r, bundle.Bytes()) },
 		again: func(te *testEnv) {
 			switch sb := te.crashBox(); {
 			case sb == nil:
-				load(te, bytes.NewReader(bundle.Bytes()))
+				te.mustOp(te.m.Import(bg, bytes.NewReader(bundle.Bytes()), ImportOptions{Start: true}))
 			case sb.State != StateRunning:
 				te.mustOp(te.m.Start(bg, sb.ID))
 			}
@@ -824,5 +920,24 @@ func TestCrashImport(t *testing.T) {
 			}
 		},
 		want: StateRunning,
+	}
+}
+
+func TestCrashImport(t *testing.T) {
+	importCrashTest(t, func(te *testEnv, r *crashRecorder, bundle []byte) {
+		te.mustOp(te.m.Import(bg, &crashReader{Reader: bytes.NewReader(bundle), r: r}, ImportOptions{Start: true}))
+	}).do(t)
+}
+
+// The import must fail: a client removes the source of a move after an
+// import that succeeds, and the next daemon would remove the new sandbox
+// with the marker RepairRemove.
+func TestCrashImportLastWrite(t *testing.T) {
+	importCrashTest(t, func(te *testEnv, r *crashRecorder, bundle []byte) {
+		r.failLast()
+		te.failOp(te.m.Import(bg, bytes.NewReader(bundle), ImportOptions{}))
+		if sb := te.crashBox(); sb != nil {
+			te.t.Errorf("the import failed, and left the sandbox %+v", sb)
+		}
 	}).do(t)
 }

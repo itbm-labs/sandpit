@@ -787,8 +787,9 @@ type testEnv struct {
 	// rr, when it is not nil, is the driver of the manager in place of
 	// drv: drv with backend.ReviewReader (withReviewReader).
 	rr *reviewDriver
-	// stateHook is manager.stateHook of the managers that open makes.
-	stateHook func(file string)
+	// stateWrite, when it is not nil, is manager.stateWrite of the managers
+	// that open makes.
+	stateWrite func(file string, data []byte) error
 
 	smu      sync.Mutex
 	settings config.Settings
@@ -935,7 +936,9 @@ func (te *testEnv) open(o Options) {
 		mi.backoffMin = 10 * time.Millisecond
 		mi.backoffMax = 50 * time.Millisecond
 		mi.startTimeout = 5 * time.Second
-		mi.stateHook = te.stateHook
+		if te.stateWrite != nil {
+			mi.stateWrite = te.stateWrite
+		}
 		mi.gitIdentity = func(context.Context) (string, string) { return "Test User", "test@example.com" }
 	})
 	if err != nil {

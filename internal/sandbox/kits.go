@@ -1263,7 +1263,10 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 		m.setState(e, StateError, xerr.Message)
 		return nil, nil, xerr
 	}
-	m.update(e, func(s *Sandbox) { s.State, s.Error, s.Repair = StateStopped, "", "" })
+	if err := m.dropMarker(e); err != nil {
+		m.setState(e, StateError, asError(err, CodeInternal).Message)
+		return nil, nil, err
+	}
 	m.log.Info("sandbox recreated from its kits", "sandbox", sb.Name, "kits", len(st.Refs), "asked", cp.asked)
 	if startAgain {
 		err := m.doStart(ctx, e, opID)

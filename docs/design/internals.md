@@ -476,6 +476,11 @@ first step that it cannot take back, and removes it at its end. A stop
 between these points leaves the marker. When the manager loads a sandbox
 with a marker, it gives the sandbox the state `error`.
 
+The operation fails when it cannot write the state file with no marker, for
+example because the disk is full (`dropMarker`). The next daemon trusts the
+file, and it would remove a complete import. So an import never reports
+success before the file is right, and a move keeps the source sandbox.
+
 | Marker | Written by | The way out |
 | --- | --- | --- |
 | `create` | A create, with the first state file. | The next create with the same key, or with the same name, makes the sandbox complete (`runRepair`). It removes the parts of the root disk and the kit data of the first create, and keeps the ID and the name. |
@@ -489,7 +494,8 @@ a template digest, only the last step of the create is open. The manager
 then ends the create itself, in the background.
 
 `Sandbox.StartAgain` marks a sandbox that a save (`--stop`) or a recreate
-stopped. The next daemon starts it again, one time.
+stopped. The next daemon starts it again, one time. When the sandbox runs
+already, the next daemon removes the mark.
 
 ### The load of the sandboxes
 
@@ -561,11 +567,12 @@ stays is no error, and nobody must remove it.
 `internal/sandbox/crash_test.go` checks the rules at each point of a create,
 a start, a stop, a recreate, a remove, a save with `--stop` and an import. A
 recorder copies the folders of the daemon after each write of a state file
-(`manager.stateHook`), after each change of a secret, before and after each
+(`manager.stateWrite`), after each change of a secret, before and after each
 driver call, and in the kit phases. Each copy is what a kill of the daemon at
 that point leaves. The test opens a new manager on each copy, checks the
 rules, and gives the command again. It does the same for each point of the
-recovery. When you add a step to an operation, these tests check it with no
+recovery. For a create, an import and a recreate, it also lets the last write
+of the state file fail. When you add a step to an operation, these tests check it with no
 change. When you add an operation that changes a sandbox, add a `crashTest`
 for it.
 

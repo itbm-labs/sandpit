@@ -615,7 +615,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if err := p.drv.Prepare(ctx, m.buildSpec(ctx, sb, ags, tpl)); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
 	}
-	m.createDone(e)
+	if err := m.createDone(e); err != nil {
+		return fail(err)
+	}
 	if p.start {
 		if err := m.doStart(ctx, e, opID); err != nil {
 			sb, _ := m.snapshot(e)

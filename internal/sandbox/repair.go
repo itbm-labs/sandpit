@@ -107,12 +107,42 @@ func (m *manager) markRecreate(e *entry) error {
 	return err
 }
 
-// createDone ends the create of a sandbox whose disk is ready.
-func (m *manager) createDone(e *entry) {
-	m.update(e, func(sb *Sandbox) {
-		sb.State, sb.Error, sb.Repair = StateStopped, "", ""
-	})
+// dropMarker ends an operation that wrote a marker: the sandbox is complete
+// and stopped. When the state file cannot be written, the sandbox keeps its
+// state and its marker, and dropMarker returns an error. The operation must
+// then fail: the next daemon finds the marker in the file, and does not know
+// that the sandbox is complete. After an import, it removes the sandbox.
+func (m *manager) dropMarker(e *entry) error {
+	m.mu.Lock()
+	if e.gone {
+		m.mu.Unlock()
+		return nil
+	}
+	state, msg, repair := e.sb.State, e.sb.Error, e.sb.Repair
+	e.sb.State, e.sb.Error, e.sb.Repair = StateStopped, "", ""
+	id, name := e.sb.ID, e.sb.Name
+	m.mu.Unlock()
+	if err := m.save(e); err != nil {
+		m.mu.Lock()
+		e.sb.State, e.sb.Error, e.sb.Repair = state, msg, repair
+		m.mu.Unlock()
+		return newError(CodeInternal, "Free some disk space, then try again.",
+			"cannot write the state of sandbox %s: %s", name, cleanText(err.Error(), maxErrText))
+	}
+	if state != StateStopped || msg != "" {
+		m.publishState(id, name, string(StateStopped), "")
+	}
+	return nil
+}
+
+// createDone ends the create of a sandbox whose disk is ready. The create
+// fails when createDone returns an error (dropMarker).
+func (m *manager) createDone(e *entry) error {
+	if err := m.dropMarker(e); err != nil {
+		return err
+	}
 	m.runHooks(hookCreate, e)
+	return nil
 }
 
 // resumeStop finishes the stop of a sandbox that still runs after a restart

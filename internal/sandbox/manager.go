@@ -234,9 +234,10 @@ type manager struct {
 	// opHook, when it is not nil, runs at the start of each operation
 	// goroutine. Tests use it to change the order of goroutines.
 	opHook func(kind, target, opID string)
-	// stateHook, when it is not nil, runs after each write of a state file
-	// (writeState), with the path of the file. The crash tests use it.
-	stateHook func(file string)
+	// stateWrite replaces a state file (writeState). It is
+	// writeFileAtomic. The crash tests set another function: it records the
+	// state after each write, or a write fails.
+	stateWrite func(file string, data []byte) error
 	// portListen, when it is not nil, opens the listeners of the
 	// published ports (portfwd.Options.Listen).
 	portListen func(ctx context.Context, network, address string) (net.Listener, error)
@@ -290,6 +291,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		backoffMax:     5 * time.Second,
 		gitIdentity:    workspace.GitIdentity,
 		createWorktree: workspace.CreateWorktree,
+		stateWrite:     writeFileAtomic,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskFree,
 		helperLocks:    map[string]*keyLock{},
@@ -507,7 +509,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	if sb.State == StateCreating && m.finishCreate(e, sb, ag, drv) {
 		return
 	}
-	state, msg, startedAt, repair := sb.State, sb.Error, sb.StartedAt, sb.Repair
+	state, msg, startedAt, repair, startAgain := sb.State, sb.Error, sb.StartedAt, sb.Repair, sb.StartAgain
 	reconnect, unguarded := false, false
 	switch {
 	case sb.State == StateCreating, sb.State == StateError && sb.Template.Digest == "" && repair == "":
@@ -531,6 +533,12 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			// resumeStart finishes the start.
 			state = StateStarting
 		}
+		if state != StateStopping {
+			// The last daemon did not stop the sandbox, or it started
+			// the sandbox again already. With the mark, a later daemon
+			// would start the sandbox although no operation stopped it.
+			startAgain = false
+		}
 		if startedAt.IsZero() {
 			startedAt = st.StartedAt.UTC()
 		}
@@ -551,10 +559,10 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		state, startedAt = StateStopped, time.Time{}
 		unguarded = true
 	}
-	if state != sb.State || msg != sb.Error || !startedAt.Equal(sb.StartedAt) || repair != sb.Repair {
+	if state != sb.State || msg != sb.Error || !startedAt.Equal(sb.StartedAt) || repair != sb.Repair || startAgain != sb.StartAgain {
 		m.log.Info("sandbox state fixed after a restart", "sandbox", sb.Name, "old", sb.State, "state", state)
 		m.mu.Lock()
-		e.sb.State, e.sb.Error, e.sb.StartedAt, e.sb.Repair = state, msg, startedAt, repair
+		e.sb.State, e.sb.Error, e.sb.StartedAt, e.sb.Repair, e.sb.StartAgain = state, msg, startedAt, repair, startAgain
 		m.mu.Unlock()
 		if err := m.save(e); err != nil {
 			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
@@ -569,7 +577,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		sb, _ := m.snapshot(e)
 		m.restoreAfterOutage(sb)
 	}
-	if state == StateStopped && sb.StartAgain {
+	if state == StateStopped && startAgain {
 		m.startAgain(e)
 	}
 	// The sessions start after the save, because they can change the state.
@@ -635,7 +643,11 @@ func (m *manager) finishCreate(e *entry, sb *Sandbox, ag agentState, drv backend
 		err := drv.Prepare(m.ctx, m.buildSpec(m.ctx, sb, ag, tpl))
 		switch {
 		case err == nil:
-			m.createDone(e)
+			if err := m.createDone(e); err != nil {
+				msg := asError(err, CodeInternal).Message
+				m.log.Warn("cannot finish the create of a sandbox", "sandbox", sb.Name, "err", msg)
+				m.setBroken(e, RepairCreate, msg)
+			}
 		case m.ctx.Err() != nil:
 			// The daemon stops. The next one finishes the create.
 		default:
@@ -789,13 +801,7 @@ func (m *manager) save(e *entry) error {
 // writeState writes a state file of a sandbox: sandbox.json, kit.json or
 // the state of the review.
 func (m *manager) writeState(file string, data []byte) error {
-	if err := writeFileAtomic(file, data); err != nil {
-		return err
-	}
-	if m.stateHook != nil {
-		m.stateHook(file)
-	}
-	return nil
+	return m.stateWrite(file, data)
 }
 
 // update changes a sandbox under the lock, writes the state file and sends
