@@ -135,10 +135,10 @@ func (s sysRoot) lookupUser(spec string) (userInfo, error) {
 	var u userInfo
 	idx := pdb.find(name)
 	if idx < 0 {
-		if uid, ok := parseAccountID(name); ok {
-			idx = pdb.findID(2, int(uid))
+		if uid, ok := parseID(name); ok {
+			idx = pdb.findID(2, uid)
 			if idx < 0 {
-				u = userInfo{Name: name, UID: int(uid), GID: 0, Home: "/", Shell: "/bin/sh"}
+				u = userInfo{Name: name, UID: uid, GID: 0, Home: "/", Shell: "/bin/sh"}
 			}
 		} else {
 			return userInfo{}, fmt.Errorf("unknown user %q", name)
@@ -146,12 +146,12 @@ func (s sysRoot) lookupUser(spec string) (userInfo, error) {
 	}
 	if idx >= 0 {
 		f := pdb.lines[idx].fields
-		uid, uidOK := parseAccountID(f[2])
-		gid, gidOK := parseAccountID(f[3])
+		uid, uidOK := parseID(f[2])
+		gid, gidOK := parseID(f[3])
 		if !uidOK || !gidOK {
 			return userInfo{}, fmt.Errorf("bad passwd entry for user %q", f[0])
 		}
-		u = userInfo{Name: f[0], UID: int(uid), GID: int(gid), Home: f[5], Shell: f[6]}
+		u = userInfo{Name: f[0], UID: uid, GID: gid, Home: f[5], Shell: f[6]}
 		if u.Home == "" {
 			u.Home = "/"
 		}
@@ -159,12 +159,12 @@ func (s sysRoot) lookupUser(spec string) (userInfo, error) {
 			u.Shell = "/bin/sh"
 		}
 		// Supplementary groups: the groups that list the user as a member.
-		seen := map[int64]bool{gid: true}
+		seen := map[int]bool{gid: true}
 		for _, l := range gdb.lines {
 			if l.fields == nil {
 				continue
 			}
-			gid, ok := parseAccountID(l.fields[2])
+			gid, ok := parseID(l.fields[2])
 			if !ok || seen[gid] {
 				continue
 			}
@@ -175,18 +175,18 @@ func (s sysRoot) lookupUser(spec string) (userInfo, error) {
 		}
 	}
 	if hasGroup {
-		gid, ok := parseAccountID(group)
+		gid, ok := parseID(group)
 		if !ok {
 			gi := gdb.find(group)
 			if gi < 0 {
 				return userInfo{}, fmt.Errorf("unknown group %q", group)
 			}
-			gid, ok = parseAccountID(gdb.lines[gi].fields[2])
+			gid, ok = parseID(gdb.lines[gi].fields[2])
 			if !ok {
 				return userInfo{}, fmt.Errorf("bad group entry for group %q", group)
 			}
 		}
-		u.GID = int(gid)
+		u.GID = gid
 	}
 	slices.Sort(u.Groups)
 	return u, nil
