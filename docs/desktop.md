@@ -366,7 +366,9 @@ also reads the policy again when the daemon sends a change event.
   host, or for a value in the query or the body, use
   `sandpit secret set-custom`. Use **Sign in** to log in to a service
   with OAuth, with the browser, manual or device method. The app never
-  shows a secret value. See [credentials.md](credentials.md) and
+  shows a secret value. The mark **Refused by the server** or **Helper
+  failed** shows that a secret does not work, with the cause and what to do.
+  See [credentials.md](credentials.md) and
   [OAuth logins](credentials.md#oauth-logins). Use **Use a helper** or
   **Use a credential helper** to get the value of a secret from a
   credential helper (see [Credential helpers](#credential-helpers)). The

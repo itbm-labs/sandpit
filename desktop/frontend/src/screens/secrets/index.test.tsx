@@ -5,6 +5,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { startEvents } from "../../lib/events.ts";
+import { type api } from "../../lib/services.ts";
 import { mockCalls, mockState, resetMock, sendEvents } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
 import SecretsScreen from "./index.tsx";
@@ -52,6 +53,36 @@ describe("Secrets screen", () => {
     expect(screen.getByText("2 of 3 services set, 1 custom secret")).toBeTruthy();
     expect(mockCalls("SecretService.Services").length).toBe(1);
     expect(mockCalls("SecretService.List").length).toBe(1);
+  });
+
+  it("marks a secret that a server refused, and shows the account of a secret", async () => {
+    const status = (host: string) => ({
+      state: "rejected" as api.SecretStatusState,
+      message: `${host} refused the credential with HTTP 401.`,
+      hint: "Make a new key, then set it again.",
+    });
+    renderScreen();
+    await loaded();
+    expect(screen.queryByTestId("secret-problem")).toBeNull();
+    const secrets = mockState().secrets;
+    const anthropic = secrets.find((s) => s.name === "anthropic");
+    const custom = secrets.find((s) => s.kind === "custom");
+    if (!anthropic || !custom) {
+      throw new Error("the demo has no secrets");
+    }
+    anthropic.status = status("api.anthropic.com");
+    custom.status = { state: "helper_failed" as api.SecretStatusState, message: "The helper needs a login." };
+    // The name of the host can come from a sandbox.
+    secrets.push({ scope: "account_work", name: "github", kind: "service" as api.SecretKind, status: status("evil\u202Egithub.com") });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.getAllByTestId("secret-problem").length).toBe(3));
+    expect(within(serviceRow("anthropic")).getByTestId("secret-problem").textContent).toBe(
+      "Refused by the serverapi.anthropic.com refused the credential with HTTP 401. Make a new key, then set it again.",
+    );
+    expect(within(screen.getByTestId("custom-row")).getByTestId("secret-problem").textContent).toContain("Helper failed");
+    const row = screen.getByTestId("sandbox-secret-row");
+    expect(row.textContent).toContain("Account work");
+    expect(row.textContent).not.toContain("\u202E");
   });
 
   it("sets an API key and keeps no value in the state", async () => {

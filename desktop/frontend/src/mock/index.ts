@@ -862,6 +862,11 @@ function secretKey(scope: string, name: string) {
   return (s: api.Secret) => s.scope === scope && s.name === name;
 }
 
+/** customHosts returns the hosts of a custom secret definition. An older client gives one host. */
+function customHosts(spec: api.CustomSecretSpec): string[] {
+  return spec.hosts ?? (spec.host ? [spec.host] : []);
+}
+
 /** refuseHelperSecret refuses a value write over a secret that a credential helper gives, as the daemon does. */
 function refuseHelperSecret(scope: string, name: string): void {
   const sec = state.secrets.find(secretKey(scope, name));
@@ -912,7 +917,7 @@ service("SecretService", {
     }
     refuseHelperSecret(scope, name);
     state.secrets = state.secrets.filter((s) => !secretKey(scope, name)(s));
-    const sec: api.Secret = { scope, name, kind: "custom" as api.SecretKind, env: spec.env, hosts: [spec.host], store: "keychain", updated_at: now() };
+    const sec: api.Secret = { scope, name, kind: "custom" as api.SecretKind, env: spec.env, hosts: customHosts(spec), places: spec.places ?? ["header" as api.SecretPlace], store: "keychain", updated_at: now() };
     state.secrets.push(sec);
     return sec;
   },

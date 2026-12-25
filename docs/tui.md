@@ -211,7 +211,8 @@ numeric name or the gateway name does not give a rule.
 The Secrets tab shows the name, the scope, the kind, the store, the time of
 the last change and the hosts of each secret. The kind is `service`,
 `custom` or `oauth`. Under the list, the tab shows the details of the
-selected secret. The dashboard never shows the value of a secret.
+selected secret. When a secret does not work, `Problem` tells the cause and
+what to do. The dashboard never shows the value of a secret.
 
 | Key | What it does |
 | --- | --- |
@@ -223,8 +224,9 @@ selected secret. The dashboard never shows the value of a secret.
 
 1. In the Secrets tab, press `n`.
 2. Type the name of the secret, for example `anthropic`. Press `Enter`.
-3. Type the scope: `global` for all the sandboxes, or the name of one
-   sandbox. Press `Enter`.
+3. Type the scope: `global` for all the sandboxes, the name of one
+   sandbox, or `account_NAME` for an
+   [account](credentials.md#accounts). Press `Enter`.
 4. Paste or type the value. Press `Enter` to send it.
 
 The name must be a credential service or a custom secret that exists. To

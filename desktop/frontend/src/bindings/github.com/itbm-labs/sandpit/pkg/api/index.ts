@@ -41,6 +41,8 @@ export {
     SecretKind,
     SecretLoginMethod,
     SecretOAuthOrigin,
+    SecretPlace,
+    SecretStatusState,
     TokenScope,
     VolumeStorage,
     WorkspaceMode
@@ -117,6 +119,7 @@ export type {
     SecretHelperRef,
     SecretLogin,
     SecretOAuth,
+    SecretStatus,
     Service,
     SystemInfo,
     SystemMcpInfo,

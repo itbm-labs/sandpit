@@ -252,9 +252,12 @@ export interface CloneInfo {
 
 /**
  * CustomSecretSpec The definition of a custom secret. The daemon replaces the placeholder
- * with the value only in requests to `host`, in headers, in the query
- * and in the body. The placeholder in a request to another host is a
- * credential misuse, and the daemon blocks the request.
+ * with the value only in requests to `hosts`, and only in `places`. The
+ * placeholder in a request to another host is a credential misuse, and
+ * the daemon blocks the request. It also blocks a request to a host of
+ * the secret with the placeholder in another place.
+ * 
+ * Give `hosts`, or `host` for one host.
  */
 export interface CustomSecretSpec {
     /**
@@ -263,11 +266,29 @@ export interface CustomSecretSpec {
     "env"?: string[] | null;
 
     /**
-     * Host The one host that gets the value, for example `api.stripe.com`.
-     * Use a host name or an IP address, with an optional `:port`. Do
-     * not use `*` or `**`.
+     * Host One host that gets the value, as an item of `hosts`.
      */
-    "host": string;
+    "host"?: string | null;
+
+    /**
+     * Hosts The hosts that get the value, for example `api.stripe.com`. Use a
+     * host name or an IP address, with an optional `:port`.
+     * `*.example.com` is for the names with one more label, for
+     * example `api.example.com`. `**.example.com` is for all names
+     * below `example.com`. A wildcard is not for `example.com` itself:
+     * add that host too. The wildcard is the first label only, and the
+     * domain after it must belong to one owner: `*.com` and
+     * `*.github.io` are not valid.
+     */
+    "hosts"?: string[] | null;
+
+    /**
+     * Places The places of a request where the daemon replaces the placeholder.
+     * The default for a new definition is `header` only. A server can
+     * show the query and the body to other people, for example in a log
+     * or in a web page, so add them only when the service needs them.
+     */
+    "places"?: SecretPlace[] | null;
 
     /**
      * Prefix The start of the placeholder, for tools that check the format of a key. The default is `sandpit-cs-`.
@@ -2228,6 +2249,11 @@ export interface SSHSignRequest {
  * Sandbox defines model for Sandbox.
  */
 export interface Sandbox {
+    /**
+     * Accounts The accounts of the sandbox: the name of the account of each
+     * credential service that does not use the global secret.
+     */
+    "accounts"?: { [_ in string]?: string } | null;
     "agent": string;
     "agent_session"?: AgentSession | null;
     "backend": string;
@@ -2364,6 +2390,16 @@ export interface Sandbox {
  * SandboxCreate defines model for SandboxCreate.
  */
 export interface SandboxCreate {
+    /**
+     * Accounts The accounts of the sandbox: the key is a credential service, and
+     * the value is the name of an account. The sandbox then uses the
+     * secret of the scope `account_<name>` for the service, and never
+     * the global secret. A secret of the scope of the sandbox still
+     * comes first. The secret must exist. The accounts are fixed at
+     * create.
+     */
+    "accounts"?: { [_ in string]?: string } | null;
+
     /**
      * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
      */
@@ -2656,13 +2692,36 @@ export interface Secret {
      * Oauth The OAuth record of a secret. The tokens stay on the host, and no field has a token.
      */
     "oauth"?: SecretOAuth | null;
+
+    /**
+     * Places The places of a request where the value of a custom secret goes. Set only for a custom secret.
+     */
+    "places"?: SecretPlace[] | null;
+
+    /**
+     * Scope `global`: the secret is for all sandboxes. The name of a sandbox:
+     * the secret is only for that sandbox. `account_<name>`: the secret
+     * is only for the sandboxes that use the account (see
+     * `SandboxCreate.accounts`).
+     */
     "scope": string;
+
+    /**
+     * Status What the daemon knows about the value of a secret. It is not set when
+     * the daemon knows nothing. The daemon keeps it in memory only.
+     */
+    "status"?: SecretStatus | null;
 
     /**
      * Store `keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows. `helper:<name>` for a secret that a credential helper gives.
      */
     "store"?: string | null;
     "updated_at"?: string | null;
+
+    /**
+     * Warnings Problems of the new value, for example a value that looks like the key of another service. Only the answer to a change has them.
+     */
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -2837,6 +2896,75 @@ export enum SecretOAuthOrigin {
      */
     SecretOAuthOriginHost = "host",
     SecretOAuthOriginSandbox = "sandbox",
+};
+
+/**
+ * SecretPlace A place of a request where the daemon replaces the placeholder of a custom secret: the values of the `header` fields, the `query` of the URL, or the `body`.
+ */
+export enum SecretPlace {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SecretPlace.
+     */
+    SecretPlaceBody = "body",
+    SecretPlaceHeader = "header",
+    SecretPlaceQuery = "query",
+};
+
+/**
+ * SecretStatus What the daemon knows about the value of a secret. It is not set when
+ * the daemon knows nothing. The daemon keeps it in memory only.
+ */
+export interface SecretStatus {
+    /**
+     * Hint What the user can do.
+     */
+    "hint"?: string | null;
+
+    /**
+     * Host The host that refused the value. The name can come from a sandbox.
+     */
+    "host"?: string | null;
+    "http_status"?: number | null;
+    "message": string;
+
+    /**
+     * Sandbox The sandbox that sent the refused request.
+     */
+    "sandbox"?: string | null;
+
+    /**
+     * State `ok`: the credential helper gave the value, or a server accepted
+     * it in a check. `rejected`: a server refused the value, for example
+     * with HTTP 401. `helper_failed`: the credential helper did not give
+     * the value, so requests to the hosts of the secret fail.
+     */
+    "state": SecretStatusState;
+    "time"?: string | null;
+}
+
+/**
+ * SecretStatusState `ok`: the credential helper gave the value, or a server accepted
+ * it in a check. `rejected`: a server refused the value, for example
+ * with HTTP 401. `helper_failed`: the credential helper did not give
+ * the value, so requests to the hosts of the secret fail.
+ */
+export enum SecretStatusState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SecretStatusState.
+     */
+    SecretStateHelperFailed = "helper_failed",
+    SecretStateOk = "ok",
+    SecretStateRejected = "rejected",
 };
 
 /**
