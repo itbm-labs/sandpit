@@ -207,6 +207,13 @@ func causeText(err error) string {
 // IsNotFound tells if err is an API error with the code not_found.
 func IsNotFound(err error) bool { return hasCode(err, CodeNotFound) }
 
+// IsNoEndpoint tells if err is the answer of a daemon that does not know the
+// endpoint of the call, because the daemon is older than this client.
+func IsNoEndpoint(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == CodeNotFound && strings.HasPrefix(e.Message, "no API endpoint ")
+}
+
 // IsConflict tells if err is an API error with the code conflict.
 func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 

@@ -65,7 +65,7 @@ type selectMsg struct{ sandbox string }
 type sandboxKeys struct {
 	up, down, pageUp, pageDown, home, end key.Binding
 	open, attach, shell, editor           key.Binding
-	start, stop, rm                       key.Binding
+	start, stop, rm, usage                key.Binding
 }
 
 // sandboxesTab lists the sandboxes with their state and their use of CPU
@@ -99,6 +99,7 @@ func newSandboxesTab(e *env) tab {
 		start:    key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start")),
 		stop:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "stop")),
 		rm:       key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "remove")),
+		usage:    key.NewBinding(key.WithKeys("u"), key.WithHelp("u", "tokens and cost")),
 	}
 	t.keyMap.open.SetEnabled(openDetail != nil)
 	attach := attachSandbox != nil && e.o.Attach != nil
@@ -121,7 +122,7 @@ func (t *sandboxesTab) keys() []key.Binding {
 // movement keys that the short help leaves out.
 func (t *sandboxesTab) fullKeys() []key.Binding {
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.open, k.attach, k.shell, k.editor, k.start, k.stop, k.rm}
+	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.open, k.attach, k.shell, k.editor, k.start, k.stop, k.rm, k.usage}
 }
 
 func (t *sandboxesTab) setFilter(text string) {
@@ -237,6 +238,8 @@ func (t *sandboxesTab) key(k tea.KeyPressMsg) tea.Cmd {
 		t.move(-maxRows)
 	case key.Matches(k, km.end):
 		t.move(maxRows)
+	case key.Matches(k, km.usage):
+		return openView(newUsageView(t.e, ""))
 	}
 	r := t.selected()
 	if r == nil {

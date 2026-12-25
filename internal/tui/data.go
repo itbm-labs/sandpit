@@ -132,8 +132,9 @@ type env struct {
 	status string
 	// banner is an error, or "".
 	banner string
-	// bodyHeight is the number of lines of the body of the screen.
-	bodyHeight int
+	// bodyHeight is the number of lines of the body of the screen, and
+	// bodyWidth is the number of cells of a line.
+	bodyHeight, bodyWidth int
 	// prompt is a question that waits for an answer, or nil.
 	prompt *prompt
 }

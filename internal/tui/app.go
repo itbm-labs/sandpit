@@ -304,7 +304,7 @@ func newModel(ctx context.Context, o Options) *model {
 	sort.SliceStable(specs, func(i, j int) bool { return specs[i].order < specs[j].order })
 	m := &model{e: e, keys: newGlobalKeys(), help: help.New(), filters: map[tab]string{}}
 	m.help.Styles = e.st.help
-	e.bodyHeight = m.bodyHeight()
+	e.bodyHeight, e.bodyWidth = m.bodyHeight(), defaultWidth
 	for _, s := range specs {
 		m.tabs = append(m.tabs, s.make(e))
 	}
@@ -362,6 +362,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.e.bodyHeight = m.bodyHeight()
+		m.e.bodyWidth, _ = m.size()
 		m.help.SetWidth(msg.Width)
 		return m, m.broadcast(msg)
 	case tea.KeyPressMsg:

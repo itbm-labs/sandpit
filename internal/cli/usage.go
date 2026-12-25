@@ -83,7 +83,7 @@ Sandpit counts in whole hours and keeps the numbers for 400 days.`,
 // noUsageError explains the error of a daemon that does not know the usage
 // endpoints.
 func noUsageError(err error) error {
-	if client.IsNotFound(err) && strings.Contains(err.Error(), "no API endpoint") {
+	if client.IsNoEndpoint(err) {
 		return &cmdError{msg: "this version of the daemon counts no tokens", hint: "Update the daemon, and start it again."}
 	}
 	return err
