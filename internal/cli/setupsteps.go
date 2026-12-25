@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -330,39 +331,56 @@ func (s *setupRun) preset(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	list, fixed := s.allowedPresets(ctx)
+	chosen := s.presetChosen()
 	want := api.Preset(s.o.preset)
 	if want == "" {
 		switch {
-		case s.presetChosen():
-			want = p.Default
-		case s.ask:
-			opts := make([]option, len(presets))
-			def := 0
-			for i, x := range presets {
+		case fixed:
+			s.say(stepOK, stepPreset, fmt.Sprintf("%s, from your organisation (%s)", p.Default, presetHelp(p.Default)), "")
+			return nil
+		case !chosen && s.ask:
+			opts := make([]option, len(list))
+			for i, x := range list {
 				opts[i] = option{string(x), upperFirst(presetHelp(x)) + "."}
-				if x == p.Default {
-					def = i
-				}
 			}
-			i, err := s.selectOne(ctx, "Which hosts can the sandboxes open? You can change this at any time.", opts, def)
+			i, err := s.selectOne(ctx, "Which hosts can the sandboxes open? You can change this at any time.", opts, max(0, slices.Index(list, p.Default)))
 			if err != nil {
 				return err
 			}
-			want = presets[i]
-		case s.o.yes:
-			want = p.Default
-		default:
-			s.say(stepOK, stepPreset, fmt.Sprintf("%s, the default: %s", p.Default, presetHelp(p.Default)), "")
+			want = list[i]
+		case !chosen && !s.o.yes:
+			s.say(stepOK, stepPreset, fmt.Sprintf("%s, the default (%s)", p.Default, presetHelp(p.Default)), "")
 			return nil
+		default:
+			want = p.Default
 		}
 	}
-	if want != p.Default || !s.presetChosen() {
+	if want != p.Default || !chosen {
 		if p, err = s.c.UpdatePolicy(ctx, api.PolicyUpdate{Default: &want}); err != nil {
 			return err
 		}
 	}
-	s.say(stepOK, stepPreset, fmt.Sprintf("%s: %s", p.Default, presetHelp(p.Default)), "")
+	s.say(stepOK, stepPreset, fmt.Sprintf("%s (%s)", p.Default, presetHelp(p.Default)), "")
 	return nil
+}
+
+// allowedPresets returns the presets that the organisation policy lets the
+// user select. fixed is true when it sets the preset.
+func (s *setupRun) allowedPresets(ctx context.Context) (list []api.Preset, fixed bool) {
+	org, err := s.c.OrgPolicy(ctx)
+	if err != nil || org.State != api.OrgPolicyStateActive {
+		return presets, false
+	}
+	list = presets
+	if org.MaxPreset != nil {
+		// From the narrowest preset to the widest one.
+		order := []api.Preset{api.DenyAll, api.Balanced, api.AllowAll}
+		if i := slices.Index(order, *org.MaxPreset); i >= 0 {
+			list = slices.DeleteFunc(slices.Clone(presets), func(p api.Preset) bool { return slices.Index(order, p) > i })
+		}
+	}
+	return list, org.Preset != nil
 }
 
 // presetChosen tells if policy.yaml has a preset.

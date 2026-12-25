@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
-	"path/filepath"
+	"path"
 	"slices"
 	"strings"
 
@@ -112,6 +112,10 @@ func (s *setupRun) credentials(ctx context.Context) error {
 	return nil
 }
 
+// agentOrder is the order of the agents in the list of setup. The other
+// agents of this version follow.
+var agentOrder = []string{"claude", "codex", "gemini", "copilot", "opencode", "kiro"}
+
 // setupAgents are the agents that setup offers: all agents of this version
 // except the shell, which needs no preparation.
 func setupAgents() []agents.Agent {
@@ -121,6 +125,13 @@ func setupAgents() []agents.Agent {
 			out = append(out, ag)
 		}
 	}
+	rank := func(ag agents.Agent) int {
+		if i := slices.Index(agentOrder, ag.Name); i >= 0 {
+			return i
+		}
+		return len(agentOrder)
+	}
+	slices.SortStableFunc(out, func(a, b agents.Agent) int { return rank(a) - rank(b) })
 	return out
 }
 
@@ -230,20 +241,25 @@ func (s *setupRun) selectAgent(ctx context.Context) error {
 }
 
 // bestAgent returns the index of the agent that fits this computer best: it
-// has a secret, its program is here, or it has an account login here.
+// has a secret, its program is here, or it has an account login here. An
+// agent that works with the keys of many providers has less weight, because
+// such a key can be for something else.
 func (s *setupRun) bestAgent(list []agents.Agent) int {
 	best, top := 0, 0
 	for i, ag := range list {
 		score := 0
-		if s.hasCredential(ag) {
-			score += 4
+		svcs := modelServices(ag)
+		if len(svcs) == 1 && s.logins[svcs[0]] != "" {
+			score += 2
 		}
-		if svcs := modelServices(ag); len(svcs) == 1 && s.logins[svcs[0]] != "" {
-			score++
+		if s.hasCredential(ag) {
+			if score++; len(svcs) == 1 {
+				score += 3
+			}
 		}
 		if len(ag.Command) > 0 {
-			if _, err := s.a.probes.lookPath(filepath.Base(ag.Command[0])); err == nil {
-				score += 2
+			if _, err := s.a.probes.lookPath(path.Base(ag.Command[0])); err == nil {
+				score += 3
 			}
 		}
 		if score > top {

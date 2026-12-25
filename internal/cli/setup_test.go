@@ -438,3 +438,57 @@ func TestSetupCredential(t *testing.T) {
 	s.mustRun(0, append(args, "none")...)
 	s.has("skip  agent: no agent is selected")
 }
+
+// TestSetupPresetOrg checks the preset of an organisation policy.
+func TestSetupPresetOrg(t *testing.T) {
+	s := newSetupHost(t)
+	args := []string{"setup", "--skip", "linger,credentials,agent,completion,test"}
+	org := api.OrgPolicy{State: api.OrgPolicyStateActive, MaxPreset: ptr(api.Balanced)}
+	s.mustRun(0, args...)
+	s.svc.srv.SetOrgPolicy(org)
+	s.answers("2")
+	s.mustRun(0, args...)
+	s.has("1) balanced ", "2) deny-all ", "Number [1]:", "ok    preset: deny-all")
+	s.hasNot("allow-all")
+	org.Preset = ptr(api.DenyAll)
+	s.svc.srv.SetOrgPolicy(org)
+	s.answers()
+	s.mustRun(0, args...)
+	s.has("ok    preset: deny-all, from your organisation")
+}
+
+func TestSetupBestAgent(t *testing.T) {
+	list := setupAgents()
+	for _, tc := range []struct {
+		name    string
+		set     []string
+		logins  []string
+		program string
+		want    string
+	}{
+		{name: "nothing", want: "claude"},
+		{name: "an OpenAI key", set: []string{"openai"}, want: "codex"},
+		{name: "a key of another provider", set: []string{"groq"}, want: "opencode"},
+		{name: "a GitHub token", set: []string{"github"}, want: "claude"},
+		{name: "a login", logins: []string{"google"}, want: "gemini"},
+		{name: "a program", program: "codex", want: "codex"},
+		{name: "a key and another program", set: []string{"anthropic"}, program: "codex", want: "claude"},
+	} {
+		h := newSetupHost(t)
+		if tc.program != "" {
+			h.host.stats["/usr/bin/"+tc.program] = true
+		}
+		a := newApp(h.deps())
+		a.probes = h.probes
+		s := &setupRun{a: a, set: map[string]bool{}, logins: map[string]string{}}
+		for _, n := range tc.set {
+			s.set[n] = true
+		}
+		for _, n := range tc.logins {
+			s.logins[n] = "a login"
+		}
+		if got := list[s.bestAgent(list)].Name; got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
