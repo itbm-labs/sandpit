@@ -552,7 +552,7 @@ phase 2. Some tests need more than a gVisor host. The variables of
 | Driver plug-ins | `pkg/driverplugin`, `pkg/driverplugin/helperkit`, `pkg/driverplugin/unpack`, `internal/backend/plugin`, `internal/daemon`, `internal/cli` | `TestDriverPlugin`, `TestDriverPluginBadHash` (only as root), `TestUnavailableBackends` |
 | SSH endpoint and editors | `internal/editor`, `internal/guest/agent`, `internal/guestproto`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli` | `TestSSHEndpoint`, `TestEditorOpenSSH`, `TestEditorVSCodeServer` (needs `SANDPIT_E2E_VSCODE=1`) |
 | Display | `internal/display`, `internal/guest/agent`, `internal/guestproto`, `internal/sandbox`, `internal/server`, `internal/orgpolicy`, `pkg/client`, `internal/cli`, `desktop/internal/bridge`, `desktop/internal/services` | `TestDisplay` (installs TigerVNC, so it needs a network); `TestDesktopDisplay`, `TestDesktopRealDisplay` (see [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app)) |
-| Terminal user interface | `internal/tui`, `internal/termtext`, `internal/recordrule`, `internal/cli` | `TestTUI` |
+| Terminal user interface | `internal/tui`, `internal/termmode`, `internal/termtext`, `internal/recordrule`, `internal/cli` | `TestTUI` |
 | SDKs for TypeScript and Python | `sdk/typescript` and `sdk/python` (`make sdk-test`), `test/sdkfake` | `TestSDKTypeScript`, `TestSDKPython`, `TestSDKTypeScriptSSH`, `TestSDKPythonSSH`. They need npm and Python, and the tests over SSH need `SANDPIT_E2E_SSHD`. |
 | Docker Agent template | `internal/agents`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | Desktop app | `desktop/internal/services`, `desktop/internal/opener`, `desktop/internal/approvalui`, and the front end in `desktop/frontend` | `TestDesktopKits`, `TestDesktopOrgPolicy` |
@@ -594,6 +594,7 @@ These are the fuzz targets of the features in the table:
 | `internal/sshagent` | `FuzzBoundedSign`, `FuzzKnownHosts` |
 | `internal/templates` | `FuzzKitManifest` |
 | `internal/templates/layoutstage` | `FuzzStageLayout` |
+| `internal/termmode` | `FuzzTracker` |
 | `internal/termtext` | `FuzzClean` |
 | `internal/tokens` | `FuzzLoadTokens`, `FuzzParseToken` |
 | `pkg/client` | `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle` |
