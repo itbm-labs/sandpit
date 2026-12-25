@@ -100,19 +100,22 @@ func TestSetupInterrupted(t *testing.T) {
 	e := newTestEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stop := make(chan struct{})
-	t.Cleanup(func() { close(stop) })
+	stopped := ""
 	e.srv.Lock()
 	e.srv.ExecFunc = func(x *clienttest.ExecIO) int {
 		if slices.Contains(x.Cmd, "two") {
 			cancel()
-			<-stop
+			stopped = <-x.Signals
+			return 143
 		}
 		return 0
 	}
 	e.srv.Unlock()
 	if _, err := Apply(ctx, e.c, e.plan(t, e.load(t, setupFile)), ApplyOptions{}); err == nil {
 		t.Fatal("no error")
+	}
+	if stopped != "SIGTERM" {
+		t.Errorf("the line got the signal %q, want SIGTERM", stopped)
 	}
 	if v := e.label(LabelSetup); !strings.HasPrefix(v, "pending 1/3 ") {
 		t.Fatalf("label %q", v)

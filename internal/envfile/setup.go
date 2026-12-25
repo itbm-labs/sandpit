@@ -180,7 +180,17 @@ func (a *applier) setup(ctx context.Context, key string, sb *api.Sandbox, lines 
 	return len(lines) - from, nil
 }
 
-// setupLine runs one setup line and returns its exit code.
+// Times of setupLine.
+const (
+	// setupAttach limits the connection to a new setup line.
+	setupAttach = 30 * time.Second
+	// setupStop is how long a setup line can take to end after Ctrl-C.
+	setupStop = 5 * time.Second
+)
+
+// setupLine runs one setup line and returns its exit code. When ctx ends, it
+// stops the line: an attach that ends leaves the line running in the sandbox,
+// and the next Apply runs the same line again.
 func (a *applier) setupLine(ctx context.Context, sb *api.Sandbox, line string, o client.AttachOptions) (int, error) {
 	req := api.ExecCreate{Cmd: &[]string{"sh", "-c", line}}
 	if wd := str(sb.Workdir); wd != "" {
@@ -190,9 +200,28 @@ func (a *applier) setupLine(ctx context.Context, sb *api.Sandbox, line string, o
 	if err != nil {
 		return 0, err
 	}
-	sess, err := a.c.Attach(ctx, x.Id, o)
+	actx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	late := time.AfterFunc(setupAttach, cancel)
+	sess, err := a.c.Attach(actx, x.Id, o)
+	late.Stop()
 	if err != nil {
 		return 0, err
 	}
-	return sess.Wait()
+	select {
+	case <-sess.Done():
+		return sess.Wait()
+	case <-ctx.Done():
+	}
+	// The end of the attach also ends a write to a daemon that does not answer.
+	end := time.AfterFunc(2*setupStop, cancel)
+	defer end.Stop()
+	_ = sess.Signal("SIGTERM")
+	select {
+	case <-sess.Done():
+	case <-time.After(setupStop):
+		_ = sess.Signal("SIGKILL")
+		<-sess.Done()
+	}
+	return 0, ctx.Err()
 }
