@@ -206,7 +206,8 @@ func TestModelServerErrors(t *testing.T) {
 		{"agent with no adapter", "gemini", ModelRequest{Provider: "ollama", Name: "a"}, CodeInvalid, "the agent gemini cannot use another model server", "claude, "},
 		{"API that the server does not have", "claude", ModelRequest{Provider: "openai-compatible", Name: "a", BaseURL: srv.URL}, CodeInvalid, "needs a server with the API Anthropic messages", "codex"},
 		{"no URL", "codex", ModelRequest{Provider: "openai-compatible", Name: "a"}, CodeInvalid, "the provider openai-compatible needs a base URL", "--base-url"},
-		{"no model", "codex", ModelRequest{Provider: "openai-compatible", BaseURL: srv.URL}, CodeInvalid, "needs the name of a model", "--model"},
+		{"more than one model of a compatible server", "codex", ModelRequest{Provider: "openai-compatible", BaseURL: srv.URL}, CodeInvalid, "has more than one model", "--model"},
+		{"no list and no model", "codex", ModelRequest{Provider: "openai-compatible", BaseURL: locked.URL}, CodeInvalid, "does not give a list of its models", "--model"},
 		{"bad URL", "codex", ModelRequest{Provider: "ollama", Name: "a", BaseURL: "localhost:1"}, CodeInvalid, "must start with http://", ""},
 		{"bad window", "codex", ModelRequest{Provider: "ollama", Name: "a", Context: 1}, CodeInvalid, "the context window must have", ""},
 		{"server does not run", "claude", ModelRequest{Provider: "ollama", Name: "coder:30b", BaseURL: dead}, CodeUnavailable,
@@ -564,5 +565,36 @@ func TestModelStateCheck(t *testing.T) {
 		if c.check() == nil {
 			t.Errorf("%s: %+v is valid", name, c)
 		}
+	}
+}
+
+// CheckModel tells what a create gets, and makes no sandbox.
+func TestCheckModel(t *testing.T) {
+	te := newTestEnv(t)
+	srv := newModels(t, "coder:30b", "tiny:latest")
+	got, err := te.m.CheckModel(bg, "claude", &ModelRequest{Provider: "ollama", Name: "tiny", BaseURL: srv.URL}, false)
+	if err != nil || got.Model == nil || got.Model.Name != "tiny" || got.Model.Context != assumedWindow || len(got.Models) != 2 {
+		t.Errorf("check %+v, %v", got, err)
+	}
+	// Without a model server.
+	if got, err := te.m.CheckModel(bg, "claude", nil, false); err != nil || got.Model != nil || got.Models != nil {
+		t.Errorf("check with no server %+v, %v", got, err)
+	}
+	// An error of the create is an error of the check. A list has no
+	// error for the model.
+	for _, name := range []string{"", "other"} {
+		req := &ModelRequest{Provider: "ollama", Name: name, BaseURL: srv.URL}
+		_, err := te.m.CheckModel(bg, "claude", req, false)
+		wantCode(t, err, CodeInvalid)
+		if got, err := te.m.CheckModel(bg, "claude", req, true); err != nil || len(got.Models) != 2 || got.Model.Name != name {
+			t.Errorf("list %+v, %v", got, err)
+		}
+	}
+	_, err = te.m.CheckModel(bg, "claude", &ModelRequest{Provider: "ollama", BaseURL: deadURL(t)}, true)
+	wantCode(t, err, CodeUnavailable)
+	_, err = te.m.CheckModel(bg, "nobody", nil, false)
+	wantCode(t, err, CodeInvalid)
+	if list := te.m.List(bg, ListFilter{}); len(list) != 0 {
+		t.Errorf("the check made %d sandboxes", len(list))
 	}
 }

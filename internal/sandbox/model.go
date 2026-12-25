@@ -159,7 +159,8 @@ type modelPlan struct {
 	cfg ModelConfig
 	// urls are the base URLs that checkModel tries.
 	urls []string
-	api  string
+	// models are the models of the server, after fetchModels.
+	models []modelserver.Model
 	// checked tells that checkModel ran.
 	checked bool
 	// warnings go to the new sandbox.
@@ -234,7 +235,7 @@ func planModel(ag agents.Agent, req *ModelRequest, s config.Settings) (plan *mod
 	if len(urls) == 0 {
 		return nil, "", errInvalid("Give the URL with --base-url, for example: --base-url https://models.example.com/v1", "the provider %s needs a base URL", p.Name)
 	}
-	plan = &modelPlan{cfg: ModelConfig{Provider: p.Name, Name: r.Name, Context: r.Context}, api: ag.Model.API}
+	plan = &modelPlan{cfg: ModelConfig{Provider: p.Name, Name: r.Name, Context: r.Context}}
 	for _, u := range urls {
 		e, err := modelserver.Parse(p.Name, u)
 		if err != nil {
@@ -243,9 +244,6 @@ func planModel(ag agents.Agent, req *ModelRequest, s config.Settings) (plan *mod
 		plan.urls = append(plan.urls, e.String())
 	}
 	plan.cfg.BaseURL = plan.urls[0]
-	if r.Name == "" && !p.Complete {
-		return nil, "", errInvalid("Give the model with --model.", "the provider %s needs the name of a model", p.Name)
-	}
 	return plan, "", nil
 }
 
@@ -322,23 +320,25 @@ func (m *manager) assumeModel(ctx context.Context, plan *modelPlan) *Error {
 	return nil
 }
 
-// checkModel asks the server of the plan for its models, and fills the
-// configuration of the plan. name is the name of the new sandbox, or empty.
-func (m *manager) checkModel(ctx context.Context, plan *modelPlan, name string) *Error {
+// fetchModels asks the server of the plan for its models. It selects the
+// first base URL of the plan that a server answers at. The list is empty for
+// a server with no list, for example because the list needs a key. The
+// daemon never sends a key. timeout limits each request; 0 means the default.
+func (m *manager) fetchModels(ctx context.Context, plan *modelPlan, timeout time.Duration) (modelserver.Endpoint, *Error) {
 	var (
-		e      modelserver.Endpoint
-		models []modelserver.Model
-		err    error
+		e   modelserver.Endpoint
+		err error
 	)
 	client := m.modelClient()
+	client.Timeout = timeout
 	for _, u := range plan.urls {
 		var perr error
 		if e, perr = modelserver.Parse(plan.cfg.Provider, u); perr != nil {
-			return errInvalid("", "%v", perr)
+			return e, errInvalid("", "%v", perr)
 		}
-		models, err = client.Models(ctx, e)
+		plan.models, err = client.Models(ctx, e)
 		if ctx.Err() != nil {
-			return newError(CodeUnavailable, "", "the create was stopped")
+			return e, newError(CodeUnavailable, "", "the check of the model server was stopped")
 		}
 		var status *modelserver.StatusError
 		if err == nil || errors.As(err, &status) || errors.Is(err, modelserver.ErrNotServer) {
@@ -346,16 +346,22 @@ func (m *manager) checkModel(ctx context.Context, plan *modelPlan, name string) 
 			break
 		}
 	}
-	p := e.Provider
-	switch {
-	case err == nil:
-		if xerr := plan.selectModel(p, models); xerr != nil {
-			return xerr
-		}
-	case errors.Is(err, modelserver.ErrNoList) && !p.Complete:
-		// A gateway can have no list, or only a list with a key.
-	default:
-		return modelServerError(p, plan.urls, err)
+	if err != nil && (!errors.Is(err, modelserver.ErrNoList) || e.Provider.Complete) {
+		return e, modelServerError(e.Provider, plan.urls, err)
+	}
+	return e, nil
+}
+
+// checkModel checks that the server of the plan runs and has the model, and
+// fills the configuration of the plan. name is the name of the new sandbox,
+// or empty.
+func (m *manager) checkModel(ctx context.Context, plan *modelPlan, name string) *Error {
+	e, xerr := m.fetchModels(ctx, plan, 0)
+	if xerr != nil {
+		return xerr
+	}
+	if xerr := plan.selectModel(e.Provider); xerr != nil {
+		return xerr
 	}
 	if plan.cfg.Context == 0 && (e.Local || isPrivateIP(e)) {
 		plan.cfg.Context = assumedWindow
@@ -376,27 +382,32 @@ func (m *manager) checkModel(ctx context.Context, plan *modelPlan, name string) 
 
 // selectModel finds the model of the plan in the models of the server. With
 // no name in the request, it takes the only model.
-func (plan *modelPlan) selectModel(p modelserver.Provider, models []modelserver.Model) *Error {
-	url := plan.cfg.BaseURL
+func (plan *modelPlan) selectModel(p modelserver.Provider) *Error {
+	url, models := plan.cfg.BaseURL, plan.models
 	get := ""
 	if p.Get != "" {
 		get = "Get the model with: " + fmt.Sprintf(p.Get, cmp.Or(plan.cfg.Name, "NAME"))
 	}
 	if plan.cfg.Name == "" {
 		switch {
-		case len(models) == 0:
-			return errInvalid(cmp.Or(get, "Start the server with a model."), "%s at %s has no model", p.Title, url)
+		case len(models) == 1:
+			plan.cfg.Name = models[0].Name
 		case len(models) > 1:
 			return errInvalid("Give one of them with --model.", "%s at %s has more than one model: %s", p.Title, url, modelserver.NameList(models, ""))
+		case p.Complete:
+			return errInvalid(cmp.Or(get, "Start the server with a model."), "%s at %s has no model", p.Title, url)
+		default:
+			return errInvalid("Give the name of the model with --model.", "%s at %s does not give a list of its models", p.Title, url)
 		}
-		plan.cfg.Name = models[0].Name
 	}
 	found, ok := p.Find(models, plan.cfg.Name)
 	switch {
 	case ok:
 		plan.cfg.Context = cmp.Or(plan.cfg.Context, found.Context)
 	case !p.Complete:
-		plan.warnings = append(plan.warnings, "The model list of "+url+" does not have the model "+plan.cfg.Name+". If the agent gets an error for the model, correct the name.")
+		if len(models) > 0 {
+			plan.warnings = append(plan.warnings, "The model list of "+url+" does not have the model "+plan.cfg.Name+". If the agent gets an error for the model, correct the name.")
+		}
 	case len(models) == 0:
 		return errInvalid(cmp.Or(get, "Start the server with the model."), "%s at %s has no model", p.Title, url)
 	default:
@@ -407,6 +418,59 @@ func (plan *modelPlan) selectModel(p modelserver.Provider, models []modelserver.
 		return errInvalid(hint, "%s at %s does not have the model %s. It has: %s", p.Title, url, plan.cfg.Name, modelserver.NameList(models, plan.cfg.Name))
 	}
 	return nil
+}
+
+// ModelCheck is the result of CheckModel.
+type ModelCheck struct {
+	// Model is the model server that a new sandbox of the agent gets, or nil
+	// when the agent uses its own model service.
+	Model *ModelConfig
+	// Models are the models of the server. The list is empty when the server
+	// does not give it.
+	Models []modelserver.Model
+	// Warnings are the warnings that the new sandbox gets.
+	Warnings []string
+}
+
+// CheckModel does the check of a model server for a new sandbox of the
+// agent, and makes no sandbox. req is as in CreateRequest. With list, it
+// gets only the models of the server: a model name that is empty or that the
+// server does not have is then no error, and Model has the name of req.
+func (m *Manager) CheckModel(ctx context.Context, agent string, req *ModelRequest, list bool) (*ModelCheck, error) {
+	out, xerr := m.impl.modelCheck(ctx, agent, req, list)
+	if xerr != nil {
+		return nil, xerr
+	}
+	return out, nil
+}
+
+func (m *manager) modelCheck(ctx context.Context, agent string, req *ModelRequest, list bool) (*ModelCheck, *Error) {
+	ag, _, xerr := m.resolveAgent(agent)
+	if xerr != nil {
+		return nil, xerr
+	}
+	plan, note, xerr := planModel(ag, req, m.settings())
+	if xerr != nil {
+		return nil, xerr
+	}
+	out := &ModelCheck{}
+	if note != "" {
+		out.Warnings = append(out.Warnings, note)
+	}
+	if plan == nil {
+		return out, nil
+	}
+	if list {
+		_, xerr = m.fetchModels(ctx, plan, 0)
+	} else {
+		xerr = m.checkModel(ctx, plan, "")
+	}
+	if xerr != nil {
+		return nil, xerr
+	}
+	out.Model, out.Models = plan.cfg.clone(), plan.models
+	out.Warnings = append(out.Warnings, plan.warnings...)
+	return out, nil
 }
 
 // modelServerError is the error of a server that does not give its models.
@@ -683,7 +747,8 @@ func (m *manager) refreshModel(ctx context.Context, e *entry) bool {
 }
 
 // modelWarning asks the model server of a sandbox that exists for its models,
-// and tells when the agent cannot work, or returns "".
+// and tells when the agent cannot work, or returns "". It asks only a server
+// on this computer or on the local network.
 func (m *manager) modelWarning(ctx context.Context, sb *Sandbox) string {
 	if sb.Model == nil {
 		return ""
@@ -692,23 +757,16 @@ func (m *manager) modelWarning(ctx context.Context, sb *Sandbox) string {
 	if err != nil {
 		return ""
 	}
-	c := m.modelClient()
-	c.Timeout = modelWarnTimeout
-	models, err := c.Models(ctx, e)
-	if ctx.Err() != nil {
+	if !e.Local && !isPrivateIP(e) && len(sb.Model.Addresses) == 0 {
+		// A service on the internet. The user cannot start it.
 		return ""
 	}
-	var xerr *Error
-	switch {
-	case err == nil && e.Provider.Complete:
-		plan := &modelPlan{cfg: *sb.Model.clone()}
-		xerr = plan.selectModel(e.Provider, models)
-	case err == nil, errors.Is(err, modelserver.ErrNoList) && !e.Provider.Complete:
-		return ""
-	default:
-		xerr = modelServerError(e.Provider, []string{sb.Model.BaseURL}, err)
-	}
+	plan := &modelPlan{cfg: *sb.Model.clone(), urls: []string{sb.Model.BaseURL}}
+	_, xerr := m.fetchModels(ctx, plan, modelWarnTimeout)
 	if xerr == nil {
+		xerr = plan.selectModel(e.Provider)
+	}
+	if xerr == nil || ctx.Err() != nil {
 		return ""
 	}
 	return sentence(xerr.Message) + " " + sentence(xerr.Hint)
