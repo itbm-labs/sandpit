@@ -46,3 +46,30 @@ func TestMemoryLimitTellsTheReason(t *testing.T) {
 		t.Errorf("exec --no-start of a stopped sandbox: %s", r)
 	}
 }
+
+// TestMemoryLimitStopsAProgram checks that exec and inspect tell the reason
+// when the kernel of the host kills one program at the memory limit, and that
+// the sandbox continues to run.
+func TestMemoryLimitStopsAProgram(t *testing.T) {
+	requireBackend(t, backendGVisor)
+	d := Shared(t)
+	sb := d.CreateShell(t, NewWorkspace(t), "--memory", "256MiB")
+	if slices.Contains(strList(d.Inspect(t, sb.Name).Limited), "resource-limits") {
+		t.Skip("this host cannot apply the memory limit")
+	}
+	r := d.Exec(t, sb.Name, "awk", `BEGIN { s = "x"; while (1) s = s s }`)
+	if r.Code == 125 && strings.Contains(r.Stderr, "stopped before the command exited") {
+		t.Skip("the kernel stopped the whole sandbox, which TestMemoryLimitTellsTheReason checks")
+	}
+	if r.Code != 137 || !strings.Contains(r.Stderr, "needed more than its memory limit of 256 MiB") {
+		t.Fatalf("exec above the memory limit: %s", r)
+	}
+	got := d.Inspect(t, sb.Name)
+	if got.State != api.SandboxStateRunning || got.MemoryKill == nil || got.MemoryKill.Reason != "memory-limit" || got.MemoryKill.Count < 1 {
+		t.Errorf("state %s, killed processes %+v", got.State, got.MemoryKill)
+	}
+	// Another SIGKILL has nothing to do with the memory.
+	if r := d.Exec(t, sb.Name, "sh", "-c", "kill -KILL $$"); r.Code != 137 || strings.Contains(r.Stderr, "memory") {
+		t.Errorf("a killed command: %s", r)
+	}
+}
