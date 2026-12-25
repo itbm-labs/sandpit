@@ -63,10 +63,7 @@ internal/templates TestEnsureDisk TestEnsureDiskFailure # Windows does not repla
 
 internal/vmm/krun TestCheckLibPath TestCheckVM # The libkrun backend is only for Linux.
 
-internal/vmm/vmmconf TestKrunRoundTrip TestRoundTrip TestVMSpec TestVZRoundTrip TestValidate # Unix paths, which are not absolute on Windows.
-internal/vmm/vmmconf TestValidateKind TestValidateReview TestValidateVZ # Unix paths, which are not absolute on Windows.
-
-internal/vmm/vmspec TestParseErrors TestParseRoundTrip TestValidateErrors TestValidateSample # Unix paths, which are not absolute on Windows.
+internal/vmm/vmmconf TestRoundTrip TestValidate TestValidateReview # The gVisor backend is only for Linux.
 
 internal/vmm/vz TestCappedLog TestSeatbeltProfile # The vz backend is only for macOS.
 
