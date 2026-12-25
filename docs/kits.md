@@ -615,8 +615,10 @@ event has the phase (`install` or `runtime`), the step and the state
 A step that fails stops the sandbox, which gets the `error` state. The
 error gives the kit, the phase (install or startup), the number of the hook
 and its exit code. The number counts all the hooks of the phase, also the
-hooks of the other kits and the background hooks. The error never gives the
-output of the hook, because it can have credentials. To find the cause:
+hooks of the other kits and the background hooks. When a background hook
+cannot start, the error gives only the step `kit.start`, and the log of the
+guest agent has the number of the hook. The error never gives the output of
+the hook, because it can have credentials. To find the cause:
 
 - `sandpit logs NAME --source helper` shows the lines of the guest agent. A
   line such as `kit install hook 2: stopped at the time limit of 30m0s` tells
