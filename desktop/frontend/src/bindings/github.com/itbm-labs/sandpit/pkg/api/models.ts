@@ -2153,6 +2153,13 @@ export interface ReviewApplyResult {
      * of it undoes the apply.
      */
     "checkpoint"?: string | null;
+
+    /**
+     * CheckpointWarning Tells which changes a restore of the checkpoint does not undo, or
+     * why the daemon could not make the checkpoint. Not set when a
+     * restore undoes the complete apply.
+     */
+    "checkpoint_warning"?: string | null;
     "conflicts": number;
     "dry_run": boolean;
     "items": ReviewApplyItem[] | null;
