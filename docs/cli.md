@@ -2057,7 +2057,7 @@ Options:
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
-| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, docker-agent, gemini, kiro, opencode). |
+| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, docker-agent, gemini, kiro, opencode), or the template of the agent NAME. |
 | `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
 
 Examples:
@@ -2078,6 +2078,10 @@ sandpit template ls
 ```
 
 Aliases: `list`.
+
+Ls lists the templates on the host. A template with more than one name has
+one row for each name, with the same ID. template rm NAME removes only that
+name when the template has another one.
 
 ### sandpit template pull
 

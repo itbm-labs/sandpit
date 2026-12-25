@@ -46,7 +46,10 @@ func (a *app) templateLsCmd() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List the templates on the host",
-		Args:    noArgs,
+		Long: `Ls lists the templates on the host. A template with more than one name has
+one row for each name, with the same ID. template rm NAME removes only that
+name when the template has another one.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -61,7 +64,9 @@ func (a *app) templateLsCmd() *cobra.Command {
 				return a.printJSON(list)
 			case a.quiet:
 				for _, t := range list {
-					fmt.Fprintln(a.out, clean(t.Ref))
+					for _, ref := range templateNames(t) {
+						fmt.Fprintln(a.out, clean(ref))
+					}
 				}
 				return nil
 			}
@@ -71,11 +76,25 @@ func (a *app) templateLsCmd() *cobra.Command {
 				if tp.InUse {
 					use = "yes"
 				}
-				t.row(tp.Id, tp.Ref, str(tp.Agent), humanSize(tp.SizeBytes), ago(tp.PulledAt), use)
+				for _, ref := range templateNames(tp) {
+					t.row(tp.Id, ref, str(tp.Agent), humanSize(tp.SizeBytes), ago(tp.PulledAt), use)
+				}
 			}
 			return t.flush()
 		},
 	}
+}
+
+// templateNames returns the names of a template. The first one is the newest. A
+// daemon of an earlier version gives only the newest one.
+func templateNames(t api.Template) []string {
+	out := []string{t.Ref}
+	for _, ref := range strs(t.Refs) {
+		if ref != t.Ref {
+			out = append(out, ref)
+		}
+	}
+	return out
 }
 
 func (a *app) pullTemplate(ctx context.Context, c *client.Client, ref string) (*api.Operation, error) {
@@ -129,12 +148,15 @@ layout.`,
 			if file && (c.Remote() || o.tag != "") {
 				return a.uploadTemplate(cmd, c, ref, o.tag)
 			}
-			a.infof("Pulling %s...", clean(args[0]))
-			op, err := a.pullTemplate(cmd.Context(), c, args[0])
+			if ref, err = a.absImageRef(ref); err != nil {
+				return err
+			}
+			a.infof("Pulling %s...", clean(ref))
+			op, err := a.pullTemplate(cmd.Context(), c, ref)
 			if err != nil {
 				return err
 			}
-			return a.printPulled(op, args[0])
+			return a.printPulled(op, ref)
 		},
 	}
 	cmd.Flags().StringVar(&o.tag, "tag", "", "name of the new template, for example my-template:1; the CLI then reads the OCI layout or the archive and sends it")
@@ -146,6 +168,26 @@ layout.`,
 func isImageFile(ref string) bool {
 	ref = strings.TrimSpace(ref)
 	return strings.HasPrefix(ref, layoutPrefix) || strings.HasPrefix(ref, archivePrefix)
+}
+
+// absImageRef makes the path of an oci-layout: or a docker-archive:
+// reference absolute, because the local daemon does not know the current
+// folder of the CLI. Another reference stays as it is.
+func (a *app) absImageRef(ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if p, ok := strings.CutPrefix(ref, archivePrefix); ok && p != "" {
+		p, err := a.absPath(p)
+		return archivePrefix + p, err
+	}
+	if s, ok := strings.CutPrefix(ref, layoutPrefix); ok && s != "" {
+		p, tag := splitLayoutSpec(s, a.absPath)
+		p, err := a.absPath(p)
+		if tag != "" {
+			p += ":" + tag
+		}
+		return layoutPrefix + p, err
+	}
+	return ref, nil
 }
 
 // The prefixes of the template references of an image in a file or a
@@ -729,7 +771,7 @@ the same build. --base then sets the base image of the build, and -t and
 	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default")
 	fs.StringArrayVar(&o.buildArgs, "build-arg", nil, "build argument K=V (repeatable)")
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
-	fs.StringVar(&o.official, "official", "", "build the official agent template NAME ("+officialNames()+")")
+	fs.StringVar(&o.official, "official", "", "build the official agent template NAME ("+officialNames()+"), or the template of the agent NAME")
 	return cmd
 }
 

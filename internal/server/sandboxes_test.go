@@ -726,6 +726,7 @@ func TestTemplates(t *testing.T) {
 	mgr := h.withFakeManager()
 	mgr.tmpls = []sandbox.TemplateInfo{{
 		Template: &templates.Template{ID: "abcdef012345", Ref: "sandpit.invalid/claude-code:0123456789ab", Digest: "sha256:abcdef012345", SizeBytes: 42,
+			Refs:     []string{"sandpit.invalid/claude-code:0123456789ab", "docker.io/library/mine:1"},
 			PulledAt: time.Now().UTC(), Config: templates.ImageConfig{Workdir: "/home/agent", Labels: map[string]string{"io.sandpit.agent.name": "claude"}}},
 		InUse: true, Agent: "claude",
 	}}
@@ -733,6 +734,9 @@ func TestTemplates(t *testing.T) {
 	h.expect(http.StatusOK, "GET", "/v1/templates", nil, &list)
 	if len(list) != 1 || !list[0].InUse || list[0].Agent == nil || *list[0].Agent != "claude" || list[0].SizeBytes != 42 || list[0].Workdir == nil || list[0].Labels == nil {
 		t.Errorf("templates %+v", list)
+	}
+	if refs := list[0].Refs; refs == nil || !slices.Equal(*refs, []string{list[0].Ref, "docker.io/library/mine:1"}) {
+		t.Errorf("the names of the template: %v", refs)
 	}
 	var op api.Operation
 	h.expect(http.StatusAccepted, "POST", "/v1/templates/pull", map[string]any{"ref": "ubuntu:24.04"}, &op)

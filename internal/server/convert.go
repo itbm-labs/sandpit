@@ -414,6 +414,7 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 	out := api.Template{
 		Id:        t.ID,
 		Ref:       t.Ref,
+		Refs:      slicePtr(t.Refs),
 		Digest:    t.Digest,
 		SizeBytes: t.SizeBytes,
 		PulledAt:  t.PulledAt,

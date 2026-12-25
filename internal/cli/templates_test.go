@@ -304,6 +304,68 @@ func TestTemplatePullLsRm(t *testing.T) {
 	}
 }
 
+// A template with more than one name has one row for each name.
+func TestTemplateLsNames(t *testing.T) {
+	h := newHarness(t)
+	h.srv.Lock()
+	h.srv.Templates = []api.Template{
+		{Id: "000000000001", Ref: "docker.io/library/app:2", Refs: &[]string{"docker.io/library/app:2", "docker.io/library/app:1\x1b[2J"}},
+		// An earlier daemon gives no refs.
+		{Id: "000000000002", Ref: "docker.io/library/tools:1"},
+	}
+	h.srv.Unlock()
+	h.mustRun(0, "template", "ls")
+	lines := strings.Split(strings.TrimSpace(h.out()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("ls = %q", h.out())
+	}
+	for i, want := range [][2]string{{"000000000001", "docker.io/library/app:2"}, {"000000000001", "docker.io/library/app:1"}, {"000000000002", "docker.io/library/tools:1"}} {
+		if f := strings.Fields(lines[i+1]); len(f) < 2 || f[0] != want[0] || !strings.HasPrefix(f[1], want[1]) {
+			t.Errorf("row %d = %q", i+1, lines[i+1])
+		}
+	}
+	if strings.Contains(h.out(), "\x1b") {
+		t.Errorf("ls shows a control character: %q", h.out())
+	}
+	h.mustRun(0, "template", "ls", "-q")
+	if n := strings.Count(h.out(), "\n"); n != 3 || !strings.HasPrefix(h.out(), "docker.io/library/app:2\ndocker.io/library/app:1") {
+		t.Errorf("ls -q = %q", h.out())
+	}
+}
+
+// The local daemon does not know the current folder of the CLI, so the CLI
+// sends an absolute path.
+func TestTemplateRelativePath(t *testing.T) {
+	h := newHarness(t)
+	dir := h.workspace("out")
+	tar := filepath.Join(h.wd, "image.tar")
+	if err := os.WriteFile(tar, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"docker-archive:image.tar", "docker-archive:" + tar},
+		{"docker-archive:./image.tar", "docker-archive:" + tar},
+		{"docker-archive:" + tar, "docker-archive:" + tar},
+		{"oci-layout:out", "oci-layout:" + dir},
+		{"oci-layout:./out:1", "oci-layout:" + dir + ":1"},
+		{"ubuntu:24.04", "ubuntu:24.04"},
+	} {
+		h.mustRun(0, "template", "pull", tc.in)
+		h.srv.Lock()
+		got := h.srv.Pulls[len(h.srv.Pulls)-1]
+		h.srv.Unlock()
+		if got != tc.want {
+			t.Errorf("pull %s sends %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	h.mustRun(0, "create", "shell", "--mode", "mountless", "--name", "s1", "--no-start", "--template", "oci-layout:./out:1")
+	var req api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.Template == nil || *req.Template != "oci-layout:"+dir+":1" {
+		t.Errorf("create template = %v", str(req.Template))
+	}
+}
+
 // saveOps returns the template save operations of the fake, by ID.
 func saveOps(h *harness) []api.Operation {
 	h.srv.Lock()

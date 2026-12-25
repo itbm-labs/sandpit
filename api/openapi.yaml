@@ -3143,7 +3143,11 @@ components:
       required: [id, ref, digest, size_bytes, pulled_at, in_use]
       properties:
         id: {type: string}
-        ref: {type: string}
+        ref: {type: string, description: "The newest name of the template, or its digest when it has no name."}
+        refs:
+          type: array
+          description: All names of the template, `ref` included.
+          items: {type: string}
         digest: {type: string}
         size_bytes: {type: integer, format: int64}
         pulled_at: {type: string, format: date-time}

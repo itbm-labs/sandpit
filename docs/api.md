@@ -1065,6 +1065,7 @@ An approval has a `kind`:
 files of the gVisor backend, and `base_disk_bytes`, the disk space of the
 base disk of the microVM backends. A template with no base disk has no
 `base_disk_bytes`. A template with only a base disk has `size_bytes` 0.
+`ref` is the newest name of the template, and `refs` has all its names.
 
 `GET /v1/system/info` gives `backends` and `default_backend`:
 

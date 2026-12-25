@@ -408,6 +408,14 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	}
 	if f.template != "" {
 		req.Template = &f.template
+		if !remote {
+			// On a remote host, the path is a path on the server.
+			ref, err := a.absImageRef(f.template)
+			if err != nil {
+				return req, err
+			}
+			req.Template = &ref
+		}
 	}
 	if f.backend != "" {
 		req.Backend = &f.backend

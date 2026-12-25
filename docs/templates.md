@@ -159,6 +159,9 @@ for example before you go offline:
 $ sandpit template build --official claude-code
 ```
 
+NAME is the name of an official template, for example `claude-code`, or the
+name of its agent, for example `claude`.
+
 The build:
 
 1. The CLI checks that the network policy allows the hosts of the build
@@ -309,6 +312,11 @@ version, and the builder sandbox does not have the image.
 
 `sandpit df` counts the base disks in the disk use of the templates.
 
+A template can have more than one name, for example when two tags point to
+the same image. `sandpit template ls` then shows one row for each name, with
+the same ID. `sandpit template rm NAME` removes only that name when the
+template has another one.
+
 When you pull a tag again and it points to a new image, the old template
 loses the tag. The daemon removes it at once if no sandbox uses it. Else it
 stays, with its digest as its reference, and the daemon removes it when the
@@ -345,6 +353,10 @@ $ sandpit run claude --template registry.example.com/team/claude-pg:1 --pull alw
 | `registry.example.com/team/tools:2` | A registry. The default registry is `docker.io`, and the default tag is `latest`. |
 | `oci-layout:/path/to/layout[:tag]` | An OCI image layout folder. |
 | `docker-archive:/path/to/image.tar` | A tar file from `docker save`. |
+
+A relative path starts at the current folder, for example
+`docker-archive:./image.tar`. `--template` of `sandpit run` and
+`sandpit create` also accepts these references.
 
 The local daemon reads `oci-layout:` and `docker-archive:` files itself.
 On a remote host (`--host`), these files are on this computer: the CLI

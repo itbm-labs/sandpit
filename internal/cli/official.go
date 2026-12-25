@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -208,11 +209,19 @@ func (a *app) hasTemplate(ctx context.Context, c *client.Client, ref string) (bo
 		return false, err
 	}
 	for _, t := range list {
-		if n, err := imageref.Normalise(t.Ref); err == nil && n == want {
+		if hasRef(t, want) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// hasRef tells if want, in its normal form, is a name of the template t.
+func hasRef(t api.Template, want string) bool {
+	return slices.ContainsFunc(templateNames(t), func(ref string) bool {
+		n, err := imageref.Normalise(ref)
+		return err == nil && n == want
+	})
 }
 
 // templateDigest returns the digest of the template with the reference
@@ -227,7 +236,7 @@ func (a *app) templateDigest(ctx context.Context, c *client.Client, ref string) 
 		return ""
 	}
 	for _, t := range list {
-		if n, err := imageref.Normalise(t.Ref); err == nil && n == want {
+		if hasRef(t, want) {
 			return t.Digest
 		}
 	}
@@ -263,6 +272,10 @@ func (a *app) lockBuild(ctx context.Context, ref, name string) (func(), error) {
 // buildOfficialCmd is template build --official.
 func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	tp, ok := officialtemplates.Lookup(o.official)
+	if !ok {
+		// The name of the agent, for example claude for claude-code.
+		tp, ok = officialtemplates.ForAgent(o.official)
+	}
 	if !ok {
 		return usagef(cmd, "unknown official template %q: use %s", o.official, officialNames())
 	}

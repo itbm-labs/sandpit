@@ -401,6 +401,13 @@ func TestFirstUseSkips(t *testing.T) {
 			h.srv.Templates = append(h.srv.Templates, api.Template{Id: "0fc1a1000001", Ref: mustOfficialRef(h.t, "claude-code", base), Digest: "sha256:" + strings.Repeat("cd", 32)})
 			h.srv.Unlock()
 		}},
+		// The template has a second, newer name.
+		"other name": {setup: func(h *harness) {
+			ref := mustOfficialRef(h.t, "claude-code", base)
+			h.srv.Lock()
+			h.srv.Templates = append(h.srv.Templates, api.Template{Id: "0fc1a1000001", Ref: "docker.io/library/mine:1", Refs: &[]string{"docker.io/library/mine:1", ref}, Digest: "sha256:" + strings.Repeat("cd", 32)})
+			h.srv.Unlock()
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -477,6 +484,22 @@ func TestFirstUseBaseSetting(t *testing.T) {
 	}
 	if bc := builderCreates(t, h); len(bc) != 3 || *bc[2].Template != officialtemplates.DefaultBaseImage() {
 		t.Fatalf("builder creates = %+v", bc)
+	}
+}
+
+// template build --official also accepts the name of the agent.
+func TestTemplateBuildOfficialAgent(t *testing.T) {
+	h := newHarness(t)
+	b, _ := firstUse(t, h, officialtemplates.DefaultBaseImage(), "my-claude:1")
+	h.mustRun(0, "-q", "template", "build", "--official", "claude", "-t", "my-claude:1")
+	if h.out() != "my-claude:1\n" {
+		t.Errorf("output = %q", h.out())
+	}
+	if cmds := b.commands(); len(cmds) != 2 || cmds[1][6] != "claude-code" {
+		t.Errorf("commands = %q", cmds)
+	}
+	if code := h.run("template", "build", "--official", "nope"); code != 125 || !strings.Contains(h.errs(), `unknown official template "nope"`) {
+		t.Errorf("--official nope: exit %d, %q", code, h.errs())
 	}
 }
 

@@ -882,14 +882,43 @@ func pullError(ref string, err error) *Error {
 	}
 	msg := fmt.Sprintf("cannot pull the template %s: %s", ref, cleanText(err.Error(), maxErrText))
 	hint := "Check the reference and the network, then try: sandpit template pull " + ref
+	official := officialPullHint(ref)
 	var te *transport.Error
 	switch {
 	case errors.As(err, &te) && te.StatusCode == 404, errors.Is(err, fs.ErrNotExist):
-		return &Error{Code: CodeNotFound, Message: msg, Hint: "Check the reference: sandpit template pull " + ref}
+		if official == "" {
+			official = "Check the reference: sandpit template pull " + ref
+		}
+		return &Error{Code: CodeNotFound, Message: msg, Hint: official}
 	case errors.As(err, &te) && (te.StatusCode == 401 || te.StatusCode == 403):
-		return &Error{Code: CodeForbidden, Message: msg, Hint: "Log in to the registry with the Docker credential helper of the host, then try again."}
+		// A registry gives this answer for a private repository, and
+		// Docker Hub also gives it for a repository that does not exist.
+		msg = fmt.Sprintf("cannot pull the template %s: the repository does not exist, or it needs a login: %s", ref, cleanText(err.Error(), maxErrText))
+		if official == "" {
+			official = "Check the name. For a private repository, log in to the registry on the daemon host (docker login), then try again."
+		}
+		return &Error{Code: CodeForbidden, Message: msg, Hint: official}
 	}
 	return &Error{Code: CodeUnavailable, Message: msg, Hint: hint}
+}
+
+// officialPullHint returns the hint for a reference with only the name of an
+// agent or of an official agent template, for example claude-code. Such a
+// name is a repository of Docker Hub, and no registry has the official
+// templates. It returns "" for another reference.
+func officialPullHint(ref string) string {
+	name, ok := strings.CutPrefix(ref, "docker.io/library/")
+	if !ok {
+		return ""
+	}
+	name, _, _ = strings.Cut(name, ":")
+	tp, ok := officialtemplates.Lookup(name)
+	if !ok {
+		if tp, ok = officialtemplates.ForAgent(name); !ok {
+			return ""
+		}
+	}
+	return fmt.Sprintf("The template of the agent %s is not in a registry. Build it with: sandpit template build --official %s", tp.Agent, tp.Name)
 }
 
 // stopOnRemove returns a context that a forced remove of e ends with the
