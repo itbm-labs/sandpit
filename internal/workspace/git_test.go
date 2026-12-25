@@ -192,16 +192,16 @@ func TestRemoteRunsNoCommand(t *testing.T) {
 	ctx := context.Background()
 	marker := filepath.Join(t.TempDir(), "ran")
 	script := filepath.Join(t.TempDir(), "evil")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+filepath.ToSlash(marker)+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	hooks := filepath.Join(repo, ".git", "hooks")
 	for _, h := range []string{"reference-transaction", "post-index-change", "pre-auto-gc"} {
-		if err := os.WriteFile(filepath.Join(hooks, h), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(hooks, h), []byte("#!/bin/sh\ntouch "+filepath.ToSlash(marker)+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	git(t, repo, "config", "core.fsmonitor", script)
+	git(t, repo, "config", "core.fsmonitor", filepath.ToSlash(script))
 	if err := AddRemote(ctx, repo, "sandpit-x", "sandpit::x"); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestIsTracked(t *testing.T) {
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(sub, "a*.yaml")
+	file := filepath.Join(sub, "a[b].yaml")
 	if err := os.WriteFile(file, []byte("x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -238,15 +238,15 @@ func TestIsTracked(t *testing.T) {
 	if ok, err := IsTracked(ctx, file); ok || err != nil {
 		t.Errorf("another file with a name that the pattern matches: %v, %v", ok, err)
 	}
-	git(t, repo, "--literal-pathspecs", "add", "values/a*.yaml")
+	git(t, repo, "--literal-pathspecs", "add", "values/a[b].yaml")
 
 	// The check runs no command of the repository configuration.
 	marker := filepath.Join(t.TempDir(), "ran")
 	script := filepath.Join(t.TempDir(), "evil")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+filepath.ToSlash(marker)+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	git(t, repo, "config", "core.fsmonitor", script)
+	git(t, repo, "config", "core.fsmonitor", filepath.ToSlash(script))
 	if ok, err := IsTracked(ctx, file); !ok || err != nil {
 		t.Errorf("a file in the index: %v, %v", ok, err)
 	}

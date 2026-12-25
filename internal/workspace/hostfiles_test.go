@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -34,6 +35,15 @@ func openTree(t *testing.T, repo string) *HostTree {
 	return h
 }
 
+// quotedFile is a file with a name that Git writes with quotes when it does
+// not end the names with a NUL byte. Windows has no names with a double quote.
+var quotedFile = func() string {
+	if runtime.GOOS == "windows" {
+		return "new dir/a\u00fcb"
+	}
+	return "new dir/a\"b"
+}()
+
 // filesRepo makes a repository with changes of each kind.
 func filesRepo(t *testing.T) string {
 	t.Helper()
@@ -48,7 +58,7 @@ func filesRepo(t *testing.T) string {
 	putFile(t, repo, "staged", "staged change\n")
 	putFile(t, repo, "added", "added\n")
 	git(t, repo, "add", "staged", "added")
-	putFile(t, repo, "new dir/a\"b", "new\n")
+	putFile(t, repo, quotedFile, "new\n")
 	git(t, repo, "rm", "-q", "--cached", "sub/x")
 	if err := os.Remove(filepath.Join(repo, "gone")); err != nil {
 		t.Fatal(err)
@@ -84,7 +94,7 @@ func TestHostTreeUncommitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{".env.example", "added", "change", "new dir/a\"b", "staged", "sub/x"}; !slices.Equal(u.Changed, want) {
+	if want := []string{".env.example", "added", "change", quotedFile, "staged", "sub/x"}; !slices.Equal(u.Changed, want) {
 		t.Errorf("changed %q, want %q", u.Changed, want)
 	}
 	if want := []string{"gone"}; !slices.Equal(u.Deleted, want) {
@@ -112,7 +122,7 @@ func TestHostTreeUncommitted(t *testing.T) {
 // monitor of the repository configuration do not run.
 func TestHostTreeRunsNoCommand(t *testing.T) {
 	repo := filesRepo(t)
-	mark := filepath.Join(t.TempDir(), "ran")
+	mark := filepath.ToSlash(filepath.Join(t.TempDir(), "ran"))
 	putFile(t, repo, ".gitattributes", "* filter=evil\n")
 	git(t, repo, "config", "filter.evil.clean", "touch "+mark+"; cat")
 	git(t, repo, "config", "filter.evil.process", "touch "+mark)
@@ -141,7 +151,7 @@ func TestHostTreeMatch(t *testing.T) {
 		{[]string{"/.env"}, []string{".env"}},
 		{[]string{".env*", "!node_modules/**"}, []string{".env", ".env.example", "app/.env.local"}},
 		{[]string{"dist/"}, []string{"dist/out"}},
-		{[]string{"new dir/"}, []string{"new dir/a\"b"}},
+		{[]string{"new dir/"}, []string{quotedFile}},
 		// Tracked files never match.
 		{[]string{"keep", "change"}, nil},
 		{[]string{"#x", "nothing"}, nil},
