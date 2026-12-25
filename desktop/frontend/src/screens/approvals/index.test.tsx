@@ -29,6 +29,13 @@ async function armed(): Promise<void> {
   }, wait);
 }
 
+/** pressArmed clicks a button of a whole sandbox. Its delay is not the
+ * delay of the cards, so it can be off for a moment after armed. */
+async function pressArmed(find: () => HTMLElement): Promise<void> {
+  await waitFor(() => expect((find() as HTMLButtonElement).disabled).toBe(false), wait);
+  fireEvent.click(find());
+}
+
 function card(id: string): HTMLElement {
   const el = screen.getAllByTestId("approval-item").find((c) => c.dataset.id === id);
   expect(el, id).toBeTruthy();
@@ -185,7 +192,7 @@ describe("Approvals view", () => {
     const allow = within(group("sb-7f3a9c")).getByRole("button", { name: "Allow all 3 connections for this sandbox" }) as HTMLButtonElement;
     expect(allow.disabled).toBe(true);
     await armed();
-    fireEvent.click(allow);
+    await pressArmed(() => allow);
     await items(4);
     expect(answers().sort()).toEqual([
       ["ap-1", "allow", "sandbox"],
@@ -193,7 +200,7 @@ describe("Approvals view", () => {
       ["ap-3", "allow", "sandbox"],
     ]);
     await armed();
-    fireEvent.click(within(group("codex-webapp")).getByRole("button", { name: "Deny all 2" }));
+    await pressArmed(() => within(group("codex-webapp")).getByRole("button", { name: "Deny all 2" }));
     await items(2);
     expect(answers().slice(3).sort()).toEqual([
       ["ap-4", "deny", "once"],
@@ -207,7 +214,7 @@ describe("Approvals view", () => {
     await items(4);
     await armed();
     const button = (name: RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
-    expect(button(/^Allow all 2/).disabled).toBe(false);
+    await waitFor(() => expect([button(/^Allow all 2/).disabled, button(/^Deny all 2/).disabled]).toEqual([false, false]), wait);
     add("ap-3", "sb-7f3a9c");
     changed();
     await items(5);
@@ -230,7 +237,7 @@ describe("Approvals view", () => {
       }
     };
     end("ap-1");
-    fireEvent.click(screen.getByRole("button", { name: /^Allow all 3/ }));
+    await pressArmed(() => screen.getByRole("button", { name: /^Allow all 3/ }));
     const note = await screen.findByTestId("error-note");
     expect(note.textContent).toContain("Cannot allow 1 of 3 requests");
     await items(2);
@@ -241,7 +248,7 @@ describe("Approvals view", () => {
     await items(4);
     await armed();
     end("ap-4");
-    fireEvent.click(screen.getByRole("button", { name: "Deny all 2" }));
+    await pressArmed(() => screen.getByRole("button", { name: "Deny all 2" }));
     await items(2);
     expect(screen.queryByTestId("error-note")).toBeNull();
   });
