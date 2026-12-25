@@ -1,22 +1,37 @@
 # syntax=docker/dockerfile:1
 #
-# Sandpit base template: ghcr.io/itbm-labs/sandpit/base:1
+# Sandpit base templates: ghcr.io/itbm-labs/sandpit/base
 #
-# Debian stable with the tools that coding agents use:
-#   - Docker Engine with the Buildx and Compose plugins, Git, GitHub CLI,
-#     make, jq, ripgrep, curl and CA certificates.
-#   - Languages: Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby
-#     with Bundler, Java (OpenJDK) with Maven, and Rust with rustup. The C
-#     compiler and linker (build-essential) are also in the image.
-#   - Databases: PostgreSQL, MariaDB, Valkey and SQLite, servers and clients.
-#     The servers do not start with the sandbox. Start one with
-#     "sudo service <name> start".
-#   - Browser: Playwright with Chromium and its system libraries.
-#   - Display: TigerVNC Xvnc (a virtual X server with a VNC server), xauth,
-#     fonts, xdotool, xsetroot and xwd. The guest agent starts Xvnc only in
-#     a sandbox that has a display ("sandpit run --display").
-# The non-root user "agent" has password-less sudo. The agent templates and
-# custom templates start with "FROM ghcr.io/itbm-labs/sandpit/base:1".
+# This file makes three images. Each one adds layers to the one before it,
+# so the images share their lower layers, on the registry and on the disk of
+# the user:
+#
+#   Target   Tag        Contents
+#   slim     1-slim     Debian stable with the tools that each agent needs:
+#                       Git, GitHub CLI, make, jq, ripgrep, curl, CA
+#                       certificates, Python 3 with uv and Node.js LTS.
+#   docker   1-docker   slim, and Docker Engine with the Buildx and Compose
+#                       plugins. The agents and the builder sandbox use this
+#                       image if the user does not select another one.
+#   full     1          docker, and:
+#     - Languages: Go, PHP with Composer, Ruby with Bundler, Java (OpenJDK)
+#       with Maven, and Rust with rustup. The C compiler and linker
+#       (build-essential) are also in the image.
+#     - Databases: PostgreSQL, MariaDB, Valkey and SQLite, servers and
+#       clients. The servers do not start with the sandbox. Start one with
+#       "sudo service <name> start".
+#     - Browser: Playwright with Chromium and its system libraries.
+#     - Display: TigerVNC Xvnc (a virtual X server with a VNC server),
+#       xauth, fonts, xdotool, xsetroot and xwd. The guest agent starts Xvnc
+#       only in a sandbox that has a display ("sandpit run --display").
+#
+# "docker buildx build templates/base" builds the full image. Add
+# "--target slim" or "--target docker" for the other ones. The targets
+# base-slim, base-docker and base of templates/docker-bake.hcl build them
+# all.
+#
+# The non-root user "agent" has password-less sudo. A custom template starts
+# with FROM and one of the tags.
 #
 # At sandbox start, sandpit-init (PID 1 of the guest) gives the "agent" user
 # the UID of the host user, so that file ownership stays correct on the host.
@@ -24,7 +39,7 @@
 # (RUSTUP_HOME, CARGO_HOME) and Playwright (PLAYWRIGHT_BROWSERS_PATH) are
 # writable for all users.
 #
-# CI builds this image again each week, so that it gets the security fixes
+# CI builds the images again each week, so that they get the security fixes
 # of Debian, Node.js, Go and Rust. The Debian image stays pinned by digest
 # (and Dependabot updates the pin), so the first RUN upgrades the packages
 # that the image already has to the versions of trixie-security and
@@ -35,30 +50,20 @@
 
 FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# --- slim ------------------------------------------------------------------
+
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS slim
 
 ARG TARGETARCH
 ARG NODE_MAJOR=26
-ARG GO_VERSION=
-ARG RUST_TOOLCHAIN=stable
-# Pinned downloads and their SHA-256 sums. Change each version together with
-# its sums. The SHA-256 sums of the Playwright browser archives are in
-# playwright-browsers.sha256.
-ARG COMPOSER_VERSION=2.11.3
-ARG COMPOSER_SHA256=04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec
-ARG RUSTUP_VERSION=1.29.3
-ARG RUSTUP_SHA256_AMD64=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
-ARG RUSTUP_SHA256_ARM64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
-ARG PLAYWRIGHT_VERSION=1.65.1
-# OpenPGP fingerprints of the apt repository keys.
-ARG DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+# The OpenPGP fingerprint of the apt repository key of GitHub CLI.
 ARG GH_KEY_FPR=7F38BBB59D064DBCB3D84D725612B36462313325
 ARG DEBIAN_FRONTEND=noninteractive
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# PostgreSQL makes its first cluster with the locale of the build, so the
-# locale must be set before the database packages are installed.
+# PostgreSQL in the full image makes its first cluster with the locale of
+# the build, so the locale is set before all packages.
 ENV LANG=C.UTF-8
 
 # Debian packages. apt-get install does not upgrade the packages of the
@@ -72,28 +77,121 @@ RUN apt-get update \
       python3 python3-venv python3-pip python-is-python3 \
  && rm -rf /var/lib/apt/lists/*
 
-# Docker Engine, Buildx, Compose and GitHub CLI from their apt repositories.
-# The build stops if a repository key has another fingerprint. policy-rc.d
-# stops the package scripts from starting dockerd during the build;
-# sandpit-init starts dockerd on the first use of the Docker socket.
+# GitHub CLI from its apt repository. The build stops if the repository key
+# has another fingerprint.
 RUN install -d -m 0755 /etc/apt/keyrings \
- && curl -fsSL --proto '=https' https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
- && gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc | grep -q "^fpr:::::::::${DOCKER_KEY_FPR}:" \
  && curl -fsSL --proto '=https' https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli.gpg \
  && gpg --show-keys --with-colons /etc/apt/keyrings/githubcli.gpg | grep -q "^fpr:::::::::${GH_KEY_FPR}:" \
- && chmod 0644 /etc/apt/keyrings/docker.asc /etc/apt/keyrings/githubcli.gpg \
- && . /etc/os-release \
- && echo "deb [arch=${TARGETARCH} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${VERSION_CODENAME} stable" \
-      > /etc/apt/sources.list.d/docker.list \
+ && chmod 0644 /etc/apt/keyrings/githubcli.gpg \
  && echo "deb [arch=${TARGETARCH} signed-by=/etc/apt/keyrings/githubcli.gpg] https://cli.github.com/packages stable main" \
       > /etc/apt/sources.list.d/github-cli.list \
- && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 0755 /usr/sbin/policy-rc.d \
  && apt-get update \
- && apt-get install -y --no-install-recommends \
-      docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin gh \
- && rm -f /usr/sbin/policy-rc.d \
+ && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/* \
- && docker --version && docker buildx version && docker compose version && gh --version
+ && gh --version
+
+# Node.js LTS from nodejs.org. The build checks the SHA-256 of the archive.
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) arch=x64 ;; \
+      arm64) arch=arm64 ;; \
+      *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"; \
+    tmp="$(mktemp -d)"; cd "$tmp"; \
+    curl -fsSLO --proto '=https' "${base}/SHASUMS256.txt"; \
+    file="$(grep -oE "node-v[0-9]+\.[0-9]+\.[0-9]+-linux-${arch}\.tar\.xz" SHASUMS256.txt | head -n1)"; \
+    test -n "${file}"; \
+    curl -fsSLO --proto '=https' "${base}/${file}"; \
+    grep "  ${file}\$" SHASUMS256.txt | sha256sum -c -; \
+    tar -xJf "${file}" -C /usr/local --strip-components=1 --no-same-owner \
+      --exclude='node-v*/CHANGELOG.md' --exclude='node-v*/README.md'; \
+    install -d /usr/local/share/doc/node; \
+    mv /usr/local/LICENSE /usr/local/share/doc/node/LICENSE; \
+    cd /; rm -rf "$tmp"; \
+    node --version; npm --version; \
+    rm -rf /root/.npm /tmp/node-compile-cache
+
+# uv and uvx, the Python package and project manager.
+COPY --from=uv /uv /uvx /usr/local/bin/
+
+# The agent user: UID 1000, home /home/agent, password-less sudo, and the
+# docker group. npm installs global packages of the agent in its home. The
+# docker group is in this image, so that the agent can use the Docker socket
+# after sandpit-add-docker with no new login.
+RUN set -eux; \
+    groupadd --gid 1000 agent; \
+    useradd --uid 1000 --gid agent --create-home --home-dir /home/agent --shell /bin/bash agent; \
+    groupadd --system docker; \
+    usermod -aG docker agent; \
+    echo 'agent ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/agent; \
+    chmod 0440 /etc/sudoers.d/agent; \
+    visudo -cf /etc/sudoers.d/agent; \
+    install -d -o agent -g agent -m 0755 \
+      /home/agent/workspace /home/agent/.local /home/agent/.local/bin /home/agent/.npm-global; \
+    echo 'prefix=/home/agent/.npm-global' > /home/agent/.npmrc; \
+    chown agent:agent /home/agent/.npmrc; \
+    git config --system init.defaultBranch main
+
+# This image has no Docker Engine. sandpit-add-docker installs it, in the
+# docker target below or in a sandbox. Until then, the docker command tells
+# the user how to get Docker. The Docker CLI package replaces that file.
+COPY --chmod=0755 sandpit-add-docker /usr/local/sbin/sandpit-add-docker
+COPY --chmod=0755 docker-missing /usr/bin/docker
+
+ENV PATH=/home/agent/.local/bin:/home/agent/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# io.sandpit.template.base tells the daemon which base template an image
+# starts from. The images that start from this one inherit it.
+LABEL io.sandpit.template.version="1" \
+      io.sandpit.template.base="slim" \
+      org.opencontainers.image.title="Sandpit base template (slim)" \
+      org.opencontainers.image.description="Debian with Git, GitHub CLI, Python and Node.js for Sandpit sandboxes" \
+      org.opencontainers.image.source="https://github.com/itbm-labs/sandpit" \
+      org.opencontainers.image.vendor="The Sandpit Authors"
+
+USER agent
+WORKDIR /home/agent/workspace
+CMD ["/bin/bash"]
+
+# --- docker ----------------------------------------------------------------
+
+FROM slim AS docker
+
+USER root
+
+# Docker Engine, Buildx and Compose from the apt repository of Docker, with
+# the script that also adds them to a sandbox of the slim image.
+# sandpit-init starts dockerd on the first use of the Docker socket.
+RUN sandpit-add-docker \
+ && docker --version && docker buildx version && docker compose version
+
+LABEL io.sandpit.template.base="docker" \
+      org.opencontainers.image.title="Sandpit base template (docker)" \
+      org.opencontainers.image.description="Debian with Docker Engine, Git, GitHub CLI, Python and Node.js for Sandpit sandboxes"
+
+USER agent
+
+# --- full ------------------------------------------------------------------
+
+FROM docker AS full
+
+ARG TARGETARCH
+ARG GO_VERSION=
+ARG RUST_TOOLCHAIN=stable
+# Pinned downloads and their SHA-256 sums. Change each version together with
+# its sums. The SHA-256 sums of the Playwright browser archives are in
+# playwright-browsers.sha256.
+ARG COMPOSER_VERSION=2.11.3
+ARG COMPOSER_SHA256=04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_SHA256_AMD64=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+ARG RUSTUP_SHA256_ARM64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+ARG PLAYWRIGHT_VERSION=1.65.1
+ARG DEBIAN_FRONTEND=noninteractive
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+USER root
 
 # Languages from Debian: PHP with the common extensions, Ruby with Bundler,
 # and the default JDK (headless) with Maven. build-essential and pkg-config
@@ -154,28 +252,6 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 0755 /usr/sb
  && ln -s valkey-server /etc/init.d/redis-server \
  && psql --version && mariadb --version && valkey-server --version && redis-cli --version && sqlite3 --version
 
-# Node.js LTS from nodejs.org. The build checks the SHA-256 of the archive.
-RUN set -eux; \
-    case "${TARGETARCH}" in \
-      amd64) arch=x64 ;; \
-      arm64) arch=arm64 ;; \
-      *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"; \
-    tmp="$(mktemp -d)"; cd "$tmp"; \
-    curl -fsSLO --proto '=https' "${base}/SHASUMS256.txt"; \
-    file="$(grep -oE "node-v[0-9]+\.[0-9]+\.[0-9]+-linux-${arch}\.tar\.xz" SHASUMS256.txt | head -n1)"; \
-    test -n "${file}"; \
-    curl -fsSLO --proto '=https' "${base}/${file}"; \
-    grep "  ${file}\$" SHASUMS256.txt | sha256sum -c -; \
-    tar -xJf "${file}" -C /usr/local --strip-components=1 --no-same-owner \
-      --exclude='node-v*/CHANGELOG.md' --exclude='node-v*/README.md'; \
-    install -d /usr/local/share/doc/node; \
-    mv /usr/local/LICENSE /usr/local/share/doc/node/LICENSE; \
-    cd /; rm -rf "$tmp"; \
-    node --version; npm --version; \
-    rm -rf /root/.npm /tmp/node-compile-cache
-
 # Go from go.dev. The build checks the SHA-256 of the archive.
 RUN set -eux; \
     version="${GO_VERSION}"; \
@@ -192,9 +268,6 @@ RUN set -eux; \
     tar -xzf /tmp/go.tar.gz -C /usr/local --no-same-owner; \
     rm -f /tmp/go.tar.gz; \
     /usr/local/go/bin/go version
-
-# uv and uvx, the Python package and project manager.
-COPY --from=uv /uv /uvx /usr/local/bin/
 
 # Composer from getcomposer.org. The build checks the SHA-256 of the file.
 RUN set -eux; \
@@ -284,21 +357,6 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && test -x /usr/bin/Xtigervnc
 
-# The agent user: UID 1000, home /home/agent, password-less sudo, and the
-# docker group. npm installs global packages of the agent in its home.
-RUN set -eux; \
-    groupadd --gid 1000 agent; \
-    useradd --uid 1000 --gid agent --create-home --home-dir /home/agent --shell /bin/bash agent; \
-    usermod -aG docker agent; \
-    echo 'agent ALL=(ALL:ALL) NOPASSWD: ALL' > /etc/sudoers.d/agent; \
-    chmod 0440 /etc/sudoers.d/agent; \
-    visudo -cf /etc/sudoers.d/agent; \
-    install -d -o agent -g agent -m 0755 \
-      /home/agent/workspace /home/agent/.local /home/agent/.local/bin /home/agent/.npm-global; \
-    echo 'prefix=/home/agent/.npm-global' > /home/agent/.npmrc; \
-    chown agent:agent /home/agent/.npmrc; \
-    git config --system init.defaultBranch main
-
 # GEM_HOME puts the gems of "gem install" and "bundle install" in the home
 # of the agent, so they need no root. COMPOSER_HOME does the same for
 # "composer global require", and its vendor/bin folder is in the PATH.
@@ -310,12 +368,8 @@ ENV GEM_HOME=/home/agent/.local/share/gem \
     NODE_PATH=/usr/local/lib/node_modules \
     PATH=/home/agent/.local/bin:/home/agent/.npm-global/bin:/home/agent/go/bin:/home/agent/.local/share/gem/bin:/home/agent/.config/composer/vendor/bin:/usr/local/cargo/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-LABEL io.sandpit.template.version="1" \
+LABEL io.sandpit.template.base="full" \
       org.opencontainers.image.title="Sandpit base template" \
-      org.opencontainers.image.description="Debian with Docker Engine, Git, GitHub CLI, Node.js, Python, Go, PHP, Ruby, Java, Rust, PostgreSQL, MariaDB, Valkey, SQLite and Playwright with Chromium for Sandpit sandboxes" \
-      org.opencontainers.image.source="https://github.com/itbm-labs/sandpit" \
-      org.opencontainers.image.vendor="The Sandpit Authors"
+      org.opencontainers.image.description="Debian with Docker Engine, Git, GitHub CLI, Node.js, Python, Go, PHP, Ruby, Java, Rust, PostgreSQL, MariaDB, Valkey, SQLite and Playwright with Chromium for Sandpit sandboxes"
 
 USER agent
-WORKDIR /home/agent/workspace
-CMD ["/bin/bash"]

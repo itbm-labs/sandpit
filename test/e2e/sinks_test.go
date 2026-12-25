@@ -427,11 +427,11 @@ func TestEventSinks(t *testing.T) {
 		}
 		// A sink of type jsonl sends no headers.
 		r = d.RunWith(t, RunOptions{Stdin: strings.NewReader("x\n")}, "system", "sinks", "credential", "file", "--value-stdin")
-		if r.Code != 1 || !strings.Contains(r.Stderr, "only sinks of type otlp and http") {
+		if r.Code != 125 || !strings.Contains(r.Stderr, "only sinks of type otlp and http") {
 			t.Errorf("credential of a jsonl sink: %s", r)
 		}
 		r = d.RunWith(t, RunOptions{Stdin: strings.NewReader("x\n")}, "system", "sinks", "credential", "no-such-sink", "--value-stdin")
-		if r.Code != 1 || !strings.Contains(r.Stderr, "no-such-sink") {
+		if r.Code != 125 || !strings.Contains(r.Stderr, "no-such-sink") {
 			t.Errorf("credential of an unknown sink: %s", r)
 		}
 	})

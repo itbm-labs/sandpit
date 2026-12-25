@@ -9,15 +9,18 @@ package agent
 //
 // Stage 0 of a sandbox:
 //
-//  1. Mount /proc, /sys and /dev in the boot share, and find the two disks
-//     by their virtio-blk serial in /sys/block/<name>/serial.
+//  1. Mount /proc, /sys and /dev in the boot share, and find the disks by
+//     their virtio-blk serial in /sys/block/<name>/serial.
 //  2. Make an ext4 file system on the read-write disk when the disk is new
 //     (all zero). Stage 0 runs the static mke2fs of the boot share
 //     (guestproto.BootMke2fsPath).
 //  3. Mount a staging tmpfs on /mnt. Mount the base disk read-only and the
 //     read-write disk, and mount an overlay of the two: the base disk is
 //     the lower folder, upper/ and work/ on the read-write disk are the
-//     upper and work folders. With BootConfig.ResetRoot (the first boot
+//     upper and work folders. With BootConfig.LayersSerial, the base disk
+//     has only the lower layers of the template: upper/ of the layers disk,
+//     also read-only, has the changes of the other layers, and is a second
+//     lower folder above the base disk. With BootConfig.ResetRoot (the first boot
 //     after a recreate), stage 0 first removes upper/ and work/, so that
 //     the root file system has no changes. The other folders of the
 //     read-write disk stay. When the host made the read-write disk larger
@@ -69,9 +72,15 @@ package agent
 // the upper layer keeps its entries, so that the user can still see the
 // changes.
 //
-// Stage 0 of a builder VM makes an ext4 file system with no journal on its
-// one disk and mounts it on /mnt/target. It does not change the root.
-// sandpit-init then serves only guestproto.OpDiskBuild (diskbuild.go).
+// Stage 0 of a builder VM makes an ext4 file system with no journal on the
+// new disk and mounts it on /mnt/target. It does not change the root.
+// sandpit-init then serves only guestproto.OpDiskBuild (diskbuild.go). With
+// BootConfig.BaseSerial, the new disk is a layers disk: stage 0 also mounts
+// the base disk read-only, and an overlay with the base disk as the lower
+// folder and upper/ of the new disk as the upper folder. The layers go into
+// this overlay, so the kernel writes the whiteouts, the opaque folders and
+// the copies of changed files in the format that the overlay of a sandbox
+// reads later.
 //
 // Stage 0 of an export VM (guestproto.BootModeExport) is in
 // vminit_export_linux.go. sandpit-init then serves only
@@ -412,15 +421,17 @@ func (s *vmBoot) stage0() (*vmReady, error) {
 		return nil, err
 	}
 	serials := []string{s.cfg.RWSerial}
-	if s.cfg.BaseSerial != "" {
-		serials = append(serials, s.cfg.BaseSerial)
+	for _, sn := range []string{s.cfg.BaseSerial, s.cfg.LayersSerial} {
+		if sn != "" {
+			serials = append(serials, sn)
+		}
 	}
 	disks, err := s.findDisks(serials)
 	if err != nil {
 		return nil, err
 	}
 	if s.cfg.Mode == guestproto.BootModeBuild {
-		t, err := s.stageBuild(disks[s.cfg.RWSerial])
+		t, err := s.stageBuild(disks[s.cfg.RWSerial], disks[s.cfg.BaseSerial])
 		if err != nil {
 			return nil, err
 		}
@@ -433,7 +444,7 @@ func (s *vmBoot) stage0() (*vmReady, error) {
 		}
 		return &vmReady{export: t}, nil
 	}
-	if err := s.stageSandbox(disks[s.cfg.BaseSerial], disks[s.cfg.RWSerial]); err != nil {
+	if err := s.stageSandbox(disks[s.cfg.BaseSerial], disks[s.cfg.LayersSerial], disks[s.cfg.RWSerial]); err != nil {
 		return nil, err
 	}
 	return &vmReady{env: slices.Clone(s.cfg.Env), net: s.cfg.Net}, nil
@@ -703,14 +714,23 @@ func (s *vmBoot) mkfs(dev, label string, empty, journal bool) error {
 	return nil
 }
 
-// stageBuild formats and mounts the disk of a builder VM.
-func (s *vmBoot) stageBuild(disk string) (*buildTarget, error) {
+// layersUpper is the folder of a layers disk with the changes of its layers,
+// in the format of the upper layer of overlayfs.
+const layersUpper = "upper"
+
+// stageBuild formats and mounts the new disk of a builder VM. With a base
+// disk, the new disk is a layers disk above it.
+func (s *vmBoot) stageBuild(disk, baseDisk string) (*buildTarget, error) {
 	dev := s.devPath(disk)
 	st, err := probeDisk(dev)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.mkfs(dev, "sandpit-base", st == diskEmpty, false); err != nil {
+	label := "sandpit-base"
+	if baseDisk != "" {
+		label = "sandpit-layers"
+	}
+	if err := s.mkfs(dev, label, st == diskEmpty, false); err != nil {
 		return nil, err
 	}
 	stage := s.bootPath(stageDir)
@@ -726,7 +746,7 @@ func (s *vmBoot) stageBuild(disk string) (*buildTarget, error) {
 	}
 	// Images have no lost+found folder.
 	_ = os.Remove(filepath.Join(target, "lost+found"))
-	return &buildTarget{
+	t := &buildTarget{
 		dir: target,
 		finish: func() error {
 			unix.Sync()
@@ -737,11 +757,67 @@ func (s *vmBoot) stageBuild(disk string) (*buildTarget, error) {
 			}
 			return nil
 		},
+	}
+	if baseDisk == "" {
+		return t, nil
+	}
+	merged, unmount, err := s.mountLayers(baseDisk, target)
+	if err != nil {
+		return nil, err
+	}
+	readOnly := t.finish
+	t.dir, t.finish = merged, func() error {
+		if err := unmount(); err != nil {
+			return err
+		}
+		return readOnly()
+	}
+	return t, nil
+}
+
+// mountLayers mounts the base disk, and an overlay with the new layers disk
+// at target above it. It returns the merged view, and a function that
+// unmounts the overlay and leaves only the changes on the layers disk.
+func (s *vmBoot) mountLayers(baseDisk, target string) (merged string, unmount func() error, err error) {
+	stage := s.bootPath(stageDir)
+	base := filepath.Join(stage, "base")
+	merged = filepath.Join(stage, "merged")
+	for _, d := range []string{base, merged} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			return "", nil, err
+		}
+	}
+	if err := s.mnt(s.devPath(baseDisk), base, "ext4", unix.MS_RDONLY, ""); err != nil {
+		return "", nil, err
+	}
+	upper, work := filepath.Join(target, layersUpper), filepath.Join(target, "work")
+	if err := s.makeUpper(base, upper); err != nil {
+		return "", nil, err
+	}
+	if err := os.Mkdir(work, 0o700); err != nil {
+		return "", nil, err
+	}
+	// The options stop overlayfs from keeping a file partly on the base
+	// disk (redirect_dir, metacopy) and from an index of the base disk,
+	// because a sandbox mounts the disks in another overlay.
+	opts := "lowerdir=" + base + ",upperdir=" + upper + ",workdir=" + work + ",redirect_dir=nofollow,metacopy=off,index=off"
+	if err := s.mnt("overlay", merged, "overlay", 0, opts); err != nil {
+		return "", nil, err
+	}
+	return merged, func() error {
+		if err := s.sys.unmount(merged, 0); err != nil {
+			return fmt.Errorf("unmount the layers: %w", err)
+		}
+		if err := os.RemoveAll(work); err != nil {
+			return fmt.Errorf("remove the work folder of the layers: %w", err)
+		}
+		return nil
 	}, nil
 }
 
 // stageSandbox makes the root file system of a sandbox and switches to it.
-func (s *vmBoot) stageSandbox(baseDisk, rwDisk string) error {
+// layersDisk is empty when the base disk has all the layers of the template.
+func (s *vmBoot) stageSandbox(baseDisk, layersDisk, rwDisk string) error {
 	rwDev := s.devPath(rwDisk)
 	st, err := probeDisk(rwDev)
 	if err != nil {
@@ -770,6 +846,21 @@ func (s *vmBoot) stageSandbox(baseDisk, rwDisk string) error {
 	if err := s.mnt(s.devPath(baseDisk), base, "ext4", unix.MS_RDONLY, ""); err != nil {
 		return err
 	}
+	// top is the topmost lower folder: its root folder gives the owner and
+	// the mode of the root folder. lower are the lower folders, the topmost
+	// one first.
+	top, lower := base, base
+	if layersDisk != "" {
+		layers := filepath.Join(stage, "layers")
+		if err := os.Mkdir(layers, 0o755); err != nil {
+			return err
+		}
+		if err := s.mnt(s.devPath(layersDisk), layers, "ext4", unix.MS_RDONLY, ""); err != nil {
+			return err
+		}
+		top = filepath.Join(layers, layersUpper)
+		lower = top + ":" + base
+	}
 	if err := s.mnt(rwDev, rw, "ext4", 0, ""); err != nil {
 		return err
 	}
@@ -782,13 +873,13 @@ func (s *vmBoot) stageSandbox(baseDisk, rwDisk string) error {
 			return err
 		}
 	}
-	if err := s.makeUpper(base, upper); err != nil {
+	if err := s.makeUpper(top, upper); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return err
 	}
-	opts := "lowerdir=" + base + ",upperdir=" + upper + ",workdir=" + work
+	opts := "lowerdir=" + lower + ",upperdir=" + upper + ",workdir=" + work
 	if err := s.mnt("overlay", newRoot, "overlay", 0, opts); err != nil {
 		return err
 	}
@@ -865,14 +956,14 @@ func (s *vmBoot) resetRoot(upper, work string) error {
 	return nil
 }
 
-// makeUpper makes the upper folder of the overlay on the first boot. It
-// gets the mode and the owner of the root folder of the base disk, because
+// makeUpper makes the upper folder of an overlay when it does not exist. It
+// gets the mode and the owner of lower, the topmost lower folder, because
 // the root folder of the overlay shows them.
-func (s *vmBoot) makeUpper(base, upper string) error {
+func (s *vmBoot) makeUpper(lower, upper string) error {
 	if _, err := os.Lstat(upper); err == nil {
 		return nil
 	}
-	fi, err := os.Stat(base)
+	fi, err := os.Stat(lower)
 	if err != nil {
 		return err
 	}

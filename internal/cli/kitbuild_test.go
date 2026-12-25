@@ -135,6 +135,7 @@ func TestKitBuild(t *testing.T) {
 	for _, want := range []string{
 		"Building the kit " + ref + " from " + filepath.ToSlash(dir) + "/hello.yaml...",
 		"Making the builder sandbox",
+		"Removing the builder sandbox",
 		"declares the build secret token",
 	} {
 		if !strings.Contains(h.errs(), want) {
@@ -166,7 +167,7 @@ func TestKitBuild(t *testing.T) {
 	if len(imports) != 1 || imports[0].Format != api.ImportTemplateParamsFormatOciLayout || imports[0].Tag != ref {
 		t.Fatalf("imports %+v", imports)
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, h, tmp)
 
 	// The file of the builds has the build, for this daemon.
 	data, err := os.ReadFile(h.paths.KitBuildsFile())
@@ -515,7 +516,7 @@ func TestKitBuildFails(t *testing.T) {
 	if _, err := os.Stat(h.paths.KitBuildsFile()); err == nil {
 		t.Error("a failed build is in kit-builds.json")
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, h, tmp)
 }
 
 func TestKitBuildRemote(t *testing.T) {
@@ -530,7 +531,7 @@ func TestKitBuildRemote(t *testing.T) {
 	if imports := mh.srv.Imports(); len(imports) != 1 || imports[0].Format != api.ImportTemplateParamsFormatOciLayout {
 		t.Errorf("imports %+v", imports)
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, mh.harness, tmp)
 }
 
 // A kit folder in --kit builds first. The build arguments go to the build,

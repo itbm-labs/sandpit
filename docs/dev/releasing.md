@@ -23,9 +23,13 @@ repository on GitHub.
    The list has roles, teams and apps. When it cannot name one person, select
    the role **Repository admin**, and give this role only to the lead
    maintainer.
-2. Make sure that the run of `release-dry-run.yml` on `main` is green. See
+2. Make the release key, so that the installer and `sandpit upgrade` can check
+   a release without `cosign`. See [The release key](#the-release-key).
+3. Run the workflow `templates.yml` on `main`, so that the registry has the
+   base templates. The release pins them by digest.
+4. Make sure that the run of `release-dry-run.yml` on `main` is green. See
    [Test the release configuration](#test-the-release-configuration).
-3. Make the first tag a pre-release, for example `v0.1.0-rc.1`. It tests the
+5. Make the first tag a pre-release, for example `v0.1.0-rc.1`. It tests the
    parts that a dry run cannot test: the signature, the upload and the
    attestation.
 
@@ -47,8 +51,8 @@ repository on GitHub.
    The packages contain `README.md` and the pages of `docs/`. Before the
    first release, these pages say that there is no release, and the script
    lists each such text. Change each text in the same pull request. Tell
-   the user how to install a package. Also remove the item for the first
-   release from [ROADMAP.md](../../ROADMAP.md).
+   the user how to install Sandpit with the installer script. Also remove
+   the item for the first release from [ROADMAP.md](../../ROADMAP.md).
 
    When the SDK jobs are on, add the option `--sdk`. The script then also
    lists the texts that say that the SDK packages are not published.
@@ -72,7 +76,7 @@ tag.
 ## The jobs of the release workflow
 
 A maintainer pushes a tag `vX.Y.Z`. The release workflow
-(`.github/workflows/release.yml`) has sixteen jobs:
+(`.github/workflows/release.yml`) has seventeen jobs:
 
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
@@ -114,9 +118,11 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 7. GoReleaser (`.goreleaser.yaml`) runs in an Ubuntu 22.04 container, so
    that `sandpit-vmm` needs only glibc 2.34. `make check-glibc` stops the
    release when `sandpit-vmm` or libkrun needs a newer glibc. The job
-   also adds the files of the jobs 2 to 6 that ran to the release.
-   `scripts/release-notes.sh` gives the text of the release from
-   `CHANGELOG.md`. With the key of the packages, the job signs the `.rpm`
+   also adds the installer `scripts/install.sh` and the files of the jobs
+   2 to 6 that ran to the release. `scripts/release-notes.sh` gives the text
+   of the release from `CHANGELOG.md`. When the secret `SANDPIT_RELEASE_KEY`
+   exists, the job signs `checksums.txt` also with OpenSSH. See
+   [The release key](#the-release-key). With the key of the packages, the job signs the `.rpm`
    packages and adds the apt repository. See
    [Turn on the package repositories](#turn-on-the-package-repositories).
 8. Desktop app update manifests: after the release, the job writes and
@@ -148,18 +154,23 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
     `ci.yml` and for each other workflow that ran for the push of this commit
     to `main`, and stops the release when one of them is not green. While
     `SANDPIT_RELEASE_DARWIN` is not `true`, `e2e-vz.yml` gives only a warning.
-14. Homebrew formula (`homebrew`): after a release with the macOS tarballs,
+14. Digests of the base templates (`base-digests`): before the builds, the
+    job runs `make base-digests` and checks the cosign signature of each
+    image. The builds pin the base templates to these digests with
+    `-ldflags -X`. When the registry does not have all the base templates,
+    the job shows a warning, and the release has no pins.
+15. Homebrew formula (`homebrew`): after a release with the macOS tarballs,
     `scripts/homebrew-formula.sh` writes the formula `sandpit.rb` from the
     template `packaging/homebrew/sandpit.rb` and from `checksums.txt`. The
     job installs and tests the formula on an Apple silicon runner, and adds
     it to the release. It pushes the formula to a Homebrew tap only when the
     tap is on. See [Turn on the Homebrew tap](#turn-on-the-homebrew-tap).
-15. dnf repository (`dnf-repository`): after a final release, the job uploads
+16. dnf repository (`dnf-repository`): after a final release, the job uploads
     the signed metadata of the dnf repository to the GitHub release with the
     tag `dnf/repodata`. Without the key of the packages, this job does not
     run. An older version than the newest release does not change the
     repository.
-16. AUR package (`aur`): after a final release, `scripts/aur-package.sh`
+17. AUR package (`aur`): after a final release, `scripts/aur-package.sh`
     writes the files of `sandpit-bin`. The run keeps them as the artefact
     `sandpit-bin-aur`. The job pushes them only with the secret
     `SANDPIT_AUR_KEY`, and only when the AUR has no newer version. See
@@ -176,18 +187,24 @@ exists, so the first version of the npm package may need a publish by hand.
 ## The files of a release
 
 The release is for Linux on x86-64 and Arm64. It has tarballs, `.deb` and
-`.rpm` packages, SBOMs, `checksums.txt` and a keyless cosign signature of
-`checksums.txt`. The packages and tarballs contain the credential helpers
-next to `sandpitd`. The packages also contain `/usr/lib/sandpit/libkrun.so.1`,
-`/usr/lib/sandpit/libkrunfw.so.5` and `/usr/lib/sandpit/guest/<arch>/mke2fs`
-(in a tarball: `lib/sandpit/...`). The release also has
+`.rpm` packages, SBOMs, the installer `install.sh`, `checksums.txt`, a
+keyless cosign signature of `checksums.txt` and, with the release key, the
+OpenSSH signature `checksums.txt.sig`. The packages and tarballs contain the
+credential helpers next to `sandpitd`. The packages also contain
+`/usr/lib/sandpit/runsc`, `/usr/lib/sandpit/gvisor-bin/`,
+`/usr/lib/sandpit/libkrun.so.1`, `/usr/lib/sandpit/libkrunfw.so.5` and
+`/usr/lib/sandpit/guest/<arch>/mke2fs` (in a tarball: `lib/sandpit/...`).
+`packaging/licenses` has the complete licence of gVisor. When you change
+`PINNED_RELEASE` in `scripts/fetch-runsc.sh`, compare that file with the
+`LICENSE` of gVisor, and change `TestedRelease` in
+`internal/backend/gvisor/runscpath`. The release also has
 `sandpit-guest-src_<version>.tar`, the GPL and LGPL source of the guest
 kernel, libkrunfw and e2fsprogs (see
 [packaging/guest/README.md](../../packaging/guest/README.md#the-source-archive)).
 The release has no macOS, Windows or desktop files while their jobs are
 off.
 
-The packages also have the shell completion and the man pages.
+The packages and the tarballs also have the shell completion and the man pages.
 `packaging/man` writes the man pages from the commands of the CLI, so there is
 no text to keep up to date by hand. Only `packaging/man/sandpitd.8` is a
 source file. The packages use zstd at level 19. The `apt` and `dnf` of all
@@ -252,8 +269,8 @@ Linux with Docker or Podman, Go, `syft` at the version of `release.yml`,
    ```
 
 4. Build the files again in the container of the release. The command takes
-   libkrun, the guest kernel and `mke2fs` from the published tarballs. To build
-   these too, see [packaging/guest/README.md](../../packaging/guest/README.md):
+   libkrun, the guest kernel, `mke2fs` and the digests of the base templates from
+   the published tarballs. To build the guest files too, see [packaging/guest/README.md](../../packaging/guest/README.md):
 
    ```console
    $ scripts/release-dry-run.sh -c -r /tmp/published
@@ -314,10 +331,104 @@ Linux 9, for amd64 and arm64. To run it now:
 $ gh workflow run release-dry-run.yml --ref my-branch
 ```
 
+## The release key
+
+The cosign signature needs the program `cosign`, which few computers have.
+So `scripts/install.sh` and `sandpit upgrade` check a second signature of
+`checksums.txt`, which an OpenSSH key makes. This signature is off until the
+repository has the key. It is not the key of the packages, which is for `apt`
+and `dnf` (see
+[Turn on the package repositories](#turn-on-the-package-repositories)).
+
+Do these steps before the first release. A Sandpit that was built with no
+public key cannot check the signature, so its users must install `cosign`
+or run the installer again to update.
+
+1. Make a key with no passphrase, on a computer that you trust:
+
+   ```console
+   $ ssh-keygen -t ed25519 -N '' -C sandpit-release -f sandpit-release-key
+   ```
+
+2. Add the private key as a secret of the repository:
+
+   ```console
+   $ gh secret set SANDPIT_RELEASE_KEY --repo itbm-labs/sandpit < sandpit-release-key
+   ```
+
+   You can also open **Settings**, **Secrets and variables**, **Actions** in
+   GitHub, and paste the complete file, with its first and last line.
+
+3. Add the public key to the repository:
+
+   ```console
+   $ scripts/release-key.sh add sandpit-release-key.pub
+   ```
+
+   The command changes `packaging/release/allowed_signers` and
+   `scripts/install.sh`. The programs get the key from the first file.
+
+4. Commit the two files, and merge them to `main` before you push the tag.
+5. Keep a copy of the private key in a safe place with no network, for
+   example in a password manager. Then remove the file `sandpit-release-key`.
+
+The release job checks the key before it builds:
+
+| Secret | Public key in the repository | Result |
+| --- | --- | --- |
+| No | No | The release has only the cosign signature. |
+| Yes | No | The release has both signatures, and the job shows a warning: nobody can check the OpenSSH signature. |
+| Yes | The key of the secret | The release has both signatures. |
+| Yes | Only another key | The job stops. |
+| No | Yes | The job stops, because the installer refuses a release with no signature. |
+
+To change the key, use two releases. So the users of the old version can
+update:
+
+1. Make the new key, and add its public key with `scripts/release-key.sh add`.
+   Do not change the secret.
+2. Publish a release. The old key signs it, and it has both public keys.
+3. Change the secret `SANDPIT_RELEASE_KEY` to the new private key. The next
+   releases have the new signature.
+4. When most users have the release of step 2, remove the line of the old
+   key from `packaging/release/allowed_signers`. Then run
+   `scripts/release-key.sh sync`.
+
+If somebody else got the private key, do not use two releases. Remove the
+line of the old key, add the new key, change the secret, and publish a
+release at once. Tell the users in a security advisory to run the installer
+again: their `sandpit upgrade` trusts only the old key.
+
+## The installer
+
+`scripts/install.sh` is an asset of each release. The address in the
+documentation is `releases/latest/download/install.sh`, so a change of the
+script comes to the users with the next release. The script must work with
+each POSIX shell.
+
+- `go test ./test/installer` runs the script against a local server with
+  made-up releases, with each shell of your computer. It changes nothing on
+  the computer.
+- `scripts/test-installer.sh` does the same in containers of the
+  distributions, and also installs, updates and removes real packages. It
+  needs Docker or Podman (`CONTAINER_ENGINE=podman`). Give an image to test
+  only one distribution, for example `scripts/test-installer.sh fedora:44`.
+- The workflow `installer.yml` runs `shellcheck`, the containers and the
+  tests on macOS when a file of the installer changes.
+
+`sandpit upgrade` (`internal/update`) does the same update in Go. Both use the
+same names of the release files, the same folder for the old version and the
+same test for a release folder. When you change one of them, change the other
+too. The tests of `internal/update` and `internal/cli` use the made-up
+releases of `internal/update/updatetest`.
+
 ## The templates
 
-The base template in `templates/base` goes to `ghcr.io/itbm-labs/sandpit`. CI
-builds it again each week and signs it with cosign. CI builds the agent
+`templates/base` makes the three base templates `base:1-slim`,
+`base:1-docker` and `base:1` in `ghcr.io/itbm-labs/sandpit`. CI builds them
+again each week and signs them with cosign. Each build also has a tag with
+its date, for example `base:1-20261224-slim`. Do not delete these images from
+the registry: the releases pin them by digest. CI builds the agent
 templates only to check their Dockerfiles. The Sandpit binaries embed the
 agent folders and `templates/docker-bake.hcl` (the Go package in
 `templates/`), and Sandpit builds each agent template on the computer of

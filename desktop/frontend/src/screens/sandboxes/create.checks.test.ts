@@ -28,6 +28,7 @@ describe("checkForm", () => {
       disk: "512 MiB",
       env: "A=1\n# note\n\nB= two = 2 \r\n",
       args: "--resume 'the bug'",
+      agentConfig: "off",
       mounts: [{ source: " ~/docs ", destination: "", readOnly: true }, { source: "/lib", destination: "/opt/lib/", readOnly: false }],
       shadows: "node_modules\n\n web/dist \n",
       worktree: "feature/login",
@@ -51,6 +52,7 @@ describe("checkForm", () => {
       resources: { cpus: 2, memory_bytes: 4 * 1024 ** 3, disk_bytes: 512 * 1024 ** 2 },
       env: { A: "1", B: " two = 2 " },
       agent_args: ["--resume", "the bug"],
+      agent_config: false,
       mounts: [
         { source: "~/docs", destination: "", read_only: true },
         { source: "/lib", destination: "/opt/lib/" },
@@ -69,6 +71,23 @@ describe("checkForm", () => {
     expect(clone.request).toEqual({ agent: "claude", mode: "clone", start: true, workspace: "/w", mounts: [{ source: "/d", destination: "" }] });
     // Review mode takes only read-only folders.
     expect(check({ mounts: over.mounts, mode: "review" }).request.mounts).toEqual([{ source: "/d", destination: "", read_only: true }]);
+  });
+
+  it("uses a base template as the template", () => {
+    expect(check({ base: "slim" })).toMatchObject({ problems: {}, request: { template: "slim" } });
+    expect(check({ base: "full", display: "1280x800" })).toMatchObject({ problems: {}, request: { template: "full" } });
+    // The daemon selects Full for a display when the user selects no base.
+    expect(check({ display: "1280x800" })).toMatchObject({ problems: {}, request: { display: { width: 1280, height: 800 } } });
+    expect(check({ base: "slim", display: "1280x800" }).problems).toEqual({ base: "A display needs the base template Full. Select Full or the default base template." });
+    expect(check({ base: "slim", template: "a:1" }).problems.base).toContain("a template and a base template");
+    expect(check({ base: "slim", kits: "ghcr.io/acme/kit:1" }).problems.base).toContain("comes from its first kit");
+  });
+
+  it("shares no configuration for a shell", () => {
+    expect(check({ agentConfig: "share" }).request.agent_config).toBe(true);
+    expect(check({ agent: "shell", agentConfig: "share" }).request).toEqual({ agent: "shell", mode: "direct", start: true, workspace: "/w" });
+    expect(changedAdvanced({ ...newForm(), agentConfig: "share" })).toBe(1);
+    expect(changedAdvanced({ ...newForm(), agent: "shell", agentConfig: "share" })).toBe(0);
   });
 
   it("finds a mistake in each field", () => {

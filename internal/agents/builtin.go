@@ -27,17 +27,22 @@ const (
 )
 
 // ShellCommand returns the command of the shell agent. A template with no
-// Bash, for example Alpine, gets sh. The shell gets the agent arguments,
-// for example -c and a command line. The last item is $0 of the script.
+// Bash, for example Alpine, gets sh. The arguments after the command go to
+// that shell, for example -c and a command line. The last item is the name
+// ($0) of the script.
 func ShellCommand() []string {
 	return []string{"/bin/sh", "-c", `command -v bash >/dev/null 2>&1 && exec bash -l "$@"; exec sh -l "$@"`, "sh"}
 }
+
+// defaultBase is the base image of the templates in the table of the
+// built-in agents: the default of the build.
+var defaultBase = officialtemplates.DefaultBaseImage()
 
 // officialRef returns the derived name of an official agent template for
 // the default base image of the build. The daemon uses the name for the
 // base image of its settings instead (see TemplateFor).
 func officialRef(name string) string {
-	ref, err := officialtemplates.RefFor(name, officialtemplates.DefaultBaseImage())
+	ref, err := officialtemplates.RefFor(name, defaultBase)
 	if err != nil {
 		// The inputs are embedded and the default base is checked at
 		// init, so this is a defect of the build.
@@ -106,13 +111,16 @@ var builtins = []Agent{
 		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:         claudeMCP,
 		ContextFile: ".claude/CLAUDE.md",
+		Setup:       claudeSetup,
 		// The session history, the task lists, the shell snapshots, the
 		// feature flag cache and the credential file of Claude Code.
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
 		},
-		available: true,
+		Resume:     claudeResume,
+		UserConfig: claudeConfig,
+		available:  true,
 	},
 	{
 		Name:        "codex",
@@ -131,9 +139,12 @@ var builtins = []Agent{
 		OAuth:       &OAuth{Service: "openai", Files: codexFiles},
 		MCP:         codexMCP,
 		ContextFile: ".codex/AGENTS.md",
+		Setup:       codexSetup,
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
 		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
+		Resume:     codexResume,
+		UserConfig: codexConfig,
 		available:  true,
 	},
 	{
@@ -153,15 +164,21 @@ var builtins = []Agent{
 		OAuth:       &OAuth{Service: "google", Files: geminiFiles},
 		MCP:         geminiMCP,
 		ContextFile: ".gemini/GEMINI.md",
+		Setup:       geminiSetup,
+		// With both variables of the google service, Gemini CLI prints a
+		// warning at each start and uses GOOGLE_API_KEY.
+		OmitEnv: []string{"GOOGLE_API_KEY"},
 		// The chat history, the OAuth credential file and the Google
 		// account of the login of Gemini CLI.
 		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
+		Resume:     geminiResume,
+		UserConfig: geminiConfig,
 		available:  true,
 	},
 	{
 		Name:        "shell",
 		Description: "A login shell with no agent: Bash, or sh when the template has no Bash",
-		Template:    officialtemplates.DefaultBaseImage(),
+		Template:    defaultBase,
 		Command:     ShellCommand(),
 		Services:    []string{"github"},
 		Rules:       []string{},
@@ -192,6 +209,8 @@ var builtins = []Agent{
 		},
 		MCP:         copilotMCP,
 		ContextFile: ".copilot/copilot-instructions.md",
+		Resume:      copilotResume,
+		UserConfig:  copilotConfig,
 		available:   true,
 	},
 	{
@@ -218,6 +237,8 @@ var builtins = []Agent{
 		// OpenCode reads ~/.claude/CLAUDE.md only when this file does not
 		// exist.
 		ContextFile: ".config/opencode/AGENTS.md",
+		Resume:      opencodeResume,
+		UserConfig:  opencodeConfig,
 		available:   true,
 	},
 	{
@@ -240,6 +261,9 @@ var builtins = []Agent{
 		MCP: kiroMCP,
 		// Kiro reads each file of the steering folder.
 		ContextFile: ".kiro/steering/sandpit.md",
+		Setup:       kiroSetup,
+		Resume:      kiroResume,
+		UserConfig:  kiroConfig,
 		available:   true,
 	},
 	{
@@ -282,6 +306,8 @@ var builtins = []Agent{
 		// The session database and the logs, and the OAuth tokens of
 		// the remote MCP servers with the key that seals them.
 		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
+		Resume:     dockerAgentResume,
+		UserConfig: dockerAgentConfig,
 		available:  true,
 	},
 }
@@ -327,6 +353,13 @@ func (a Agent) clone() Agent {
 		mc := *a.MCP
 		a.MCP = &mc
 	}
+	if a.Setup != nil {
+		st := *a.Setup
+		a.Setup = &st
+	}
+	a.Resume = a.Resume.clone()
+	a.UserConfig = a.UserConfig.clone()
+	a.OmitEnv = slices.Clone(a.OmitEnv)
 	return a
 }
 
@@ -438,15 +471,15 @@ func validEnvName(s string) bool {
 }
 
 // TemplateFor returns the default template of the agent for the base image
-// base, which the daemon gets from templates.base_image: the derived name
-// of the official agent template of the agent for base, or base for an
-// agent that uses the base image. For any other agent it returns Template.
+// base, a short name or a reference, which the daemon gets from the request
+// or the settings: the derived name of the official agent template of the
+// agent for base, or base for an agent that uses the base image. For any
+// other agent it returns Template.
 func (a Agent) TemplateFor(base string) string {
-	def := officialtemplates.DefaultBaseImage()
-	if a.Template == def {
+	if a.Template == defaultBase {
 		return officialtemplates.BaseImage(base)
 	}
-	if tmpl, _, ok := officialtemplates.ParseRef(a.Template); ok && officialtemplates.IsCurrent(a.Template, def) {
+	if tmpl, _, ok := officialtemplates.ParseRef(a.Template); ok && officialtemplates.IsCurrent(a.Template, defaultBase) {
 		if ref, err := officialtemplates.RefFor(tmpl, officialtemplates.BaseImage(base)); err == nil {
 			return ref
 		}

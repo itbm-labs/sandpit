@@ -97,7 +97,7 @@ func TestPostInstall(t *testing.T) {
 	s.write("share/apparmor/sandpit", "profile")
 	for _, args := range [][]string{{"configure", ""}, {"configure"}, {"1"}} {
 		out, calls := s.run("postinstall.sh", args...)
-		if !strings.Contains(out, "systemctl --user enable --now sandpitd") || !strings.Contains(calls, reloadCall) {
+		if !strings.Contains(out, "\n    sandpit setup\n") || !strings.Contains(calls, reloadCall) {
 			t.Errorf("install %q: output %q, systemctl %q", args, out, calls)
 		}
 	}

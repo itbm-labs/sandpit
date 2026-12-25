@@ -36,8 +36,6 @@ function data(over: Record<string, unknown> = {}): Record<string, unknown> {
     phase: "download",
     done_bytes: 0,
     total_bytes: 0,
-    step: 0,
-    steps: 0,
     agent: "claude",
     folder: "/src/app",
     official: "claude-code",
@@ -73,8 +71,8 @@ describe("parseJob", () => {
   );
 
   it("replaces values that are not valid", () => {
-    const j = job({ rev: "9", phases: ["x", "build", 7], phase: "x", done_bytes: -1, total_bytes: Number.NaN, step: "2", steps: Infinity, agent: 5, error: "boom", started: "yes" });
-    expect(j).toMatchObject({ rev: 0, phases: ["build"], phase: "build", doneBytes: 0, totalBytes: 0, step: 0, steps: 0, agent: "", error: null, started: false });
+    const j = job({ rev: "9", phases: ["x", "build", 7], phase: "x", done_bytes: -1, total_bytes: Number.NaN, agent: 5, error: "boom", started: "yes" });
+    expect(j).toMatchObject({ rev: 0, phases: ["build"], phase: "build", doneBytes: 0, totalBytes: 0, agent: "", error: null, started: false });
     expect(job({ phases: null, phase: null }).phases).toEqual(["create"]);
     expect(job({ detail: "x".repeat(100_000) }).detail.length).toBeLessThanOrEqual(2000);
   });
@@ -98,7 +96,7 @@ describe("parseJob", () => {
         continue;
       }
       expect(j.phases.length).toBeGreaterThan(0);
-      for (const n of [j.rev, j.doneBytes, j.totalBytes, j.step, j.steps]) {
+      for (const n of [j.rev, j.doneBytes, j.totalBytes]) {
         expect(Number.isFinite(n) && n >= 0).toBe(true);
       }
       const p = jobPercent(j);
@@ -186,11 +184,10 @@ describe("the texts of a job", () => {
     expect(progressText(job({ done_bytes: 20, total_bytes: 10 }))).toBe("10 B of 10 B (100 %)");
   });
 
-  it("shows the step of a build", () => {
-    const j = job({ phase: "build", step: 3, steps: 8 });
-    expect(jobPercent(j)).toBe(25);
-    expect(progressText(j)).toBe("Step 3 of 8");
-    expect(progressText(job({ phase: "build" }))).toBe("");
+  it("knows no part of a build that is done", () => {
+    const j = job({ phase: "build", done_bytes: 5, total_bytes: 10 });
+    expect(jobPercent(j)).toBeNull();
+    expect(progressText(j)).toBe("");
   });
 
   it("names the phases", () => {

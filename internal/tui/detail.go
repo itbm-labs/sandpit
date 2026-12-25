@@ -45,8 +45,8 @@ type displayMsg struct {
 
 // detailKeys are the keys of the detail view.
 type detailKeys struct {
-	next, prev                 key.Binding
-	attach, shell, start, stop key.Binding
+	next, prev                         key.Binding
+	attach, resume, shell, start, stop key.Binding
 	// parts shows next and prev as one item of the short help. The view
 	// does not use it to match keys.
 	parts key.Binding
@@ -83,12 +83,14 @@ func newDetailView(e *env, name string) *detailView {
 		next:   key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("→/l", "next part")),
 		prev:   key.NewBinding(key.WithKeys("left", "h"), key.WithHelp("←/h", "previous part")),
 		attach: key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "attach"), key.WithDisabled()),
+		resume: key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "continue"), key.WithDisabled()),
 		shell:  key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "shell"), key.WithDisabled()),
 		start:  key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start")),
 		stop:   key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "stop")),
 		parts:  key.NewBinding(key.WithKeys("left", "right", "h", "l"), key.WithHelp("←/→", "part")),
 	}
 	v.keyMap.attach.SetEnabled(attach)
+	v.keyMap.resume.SetEnabled(attach)
 	v.keyMap.shell.SetEnabled(attach)
 	return v
 }
@@ -106,7 +108,7 @@ func (v *detailView) keys() []key.Binding {
 	out := []key.Binding{k.parts}
 	switch v.part {
 	case partInfo:
-		out = append(out, k.attach, k.shell, k.start, k.stop)
+		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop)
 	case partNetwork:
 		out = append(out, v.log.keys()...)
 	}
@@ -118,7 +120,7 @@ func (v *detailView) fullKeys() []key.Binding {
 	out := []key.Binding{k.prev, k.next}
 	switch v.part {
 	case partInfo:
-		out = append(out, k.attach, k.shell, k.start, k.stop)
+		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop)
 	case partNetwork:
 		out = append(out, v.log.fullKeys()...)
 	}
@@ -291,9 +293,11 @@ func (v *detailView) infoKey(k tea.KeyPressMsg) tea.Cmd {
 	name := termtext.OneLine(v.name, maxText)
 	switch {
 	case key.Matches(k, km.attach) && km.attach.Enabled():
-		return attachSandbox(v.e, v.name, false)
+		return attachSandbox(v.e, v.name, SessionAgent)
+	case key.Matches(k, km.resume) && km.resume.Enabled():
+		return attachSandbox(v.e, v.name, SessionContinue)
 	case key.Matches(k, km.shell) && km.shell.Enabled():
-		return attachSandbox(v.e, v.name, true)
+		return attachSandbox(v.e, v.name, SessionShell)
 	case key.Matches(k, km.start):
 		if r.sb.State == api.SandboxStateRunning {
 			v.e.setStatus(name + " is already running.")

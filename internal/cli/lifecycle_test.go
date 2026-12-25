@@ -41,17 +41,19 @@ func TestRunCreateBody(t *testing.T) {
 	var got map[string]any
 	h.body("POST", "/v1/sandboxes", &got)
 	want := map[string]any{
-		"agent":      "claude",
-		"name":       "box",
-		"workspace":  ws,
-		"mode":       "direct",
-		"template":   "registry.example.com/team/claude-code:1",
-		"backend":    "gvisor",
-		"worktree":   "feature-x",
-		"shadows":    []any{"node_modules", "dist"},
-		"env":        map[string]any{"A": "1", "B": "x=y"},
-		"agent_args": []any{"--model", "opus"},
-		"start":      true,
+		"agent":     "claude",
+		"name":      "box",
+		"workspace": ws,
+		"mode":      "direct",
+		"template":  "registry.example.com/team/claude-code:1",
+		"backend":   "gvisor",
+		"worktree":  "feature-x",
+		"shadows":   []any{"node_modules", "dist"},
+		"env":       map[string]any{"A": "1", "B": "x=y"},
+		"start":     true,
+		// The arguments after -- are for this run: the agent gets them from
+		// the request of the session.
+		"start_agent": false,
 		"mounts": []any{
 			map[string]any{"source": extra, "destination": inGuest(t, extra)},
 			map[string]any{"source": ref, "destination": "/ref", "read_only": true},
@@ -61,6 +63,11 @@ func TestRunCreateBody(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		gb, _ := json.MarshalIndent(got, "", " ")
 		t.Fatalf("create body:\n%s", gb)
+	}
+	var x api.ExecCreate
+	h.body("POST", "/v1/sandboxes/box/exec", &x)
+	if x.Agent == nil || !*x.Agent || x.AgentArgs == nil || !slices.Equal(*x.AgentArgs, []string{"--model", "opus"}) {
+		t.Errorf("exec body = %+v", x)
 	}
 	if h.out() != "Sandbox box runs (running).\n" {
 		t.Errorf("stdout = %q", h.out())
@@ -92,7 +99,7 @@ func TestRunDefaultsAndMountless(t *testing.T) {
 	if code := h.run("run", "claude", "--mode", "mountless", "/tmp"); code != 125 {
 		t.Fatalf("mountless with a path: exit %d", code)
 	}
-	if code := h.run("run", "claude", "./nope"); code != 1 || !strings.Contains(h.errs(), "workspace") {
+	if code := h.run("run", "claude", "./nope"); code != 125 || !strings.Contains(h.errs(), "workspace") {
 		t.Fatalf("missing workspace: exit %d, %s", code, h.errs())
 	}
 	if code := h.run("run", "claude", "--memory", "lots"); code != 125 {
@@ -127,13 +134,15 @@ func TestRunReusesSandbox(t *testing.T) {
 		t.Fatalf("run with no agent made a sandbox")
 	}
 	h.wd = h.workspace("empty")
-	if code := h.run("run"); code != 1 || !strings.Contains(h.errs(), "sandpit run claude") {
+	if code := h.run("run"); code != 125 || !strings.Contains(h.errs(), "sandpit run claude") {
 		t.Fatalf("run with no agent and no sandbox: exit %d, %s", code, h.errs())
 	}
 }
 
 func TestRunAttachExitCode(t *testing.T) {
 	h := newHarness(t)
+	h.setSecret("anthropic", nil)
+	h.setSecret("openai", nil)
 	ws := h.workspace("app")
 	h.srv.Lock()
 	h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
@@ -261,11 +270,11 @@ func TestStopRmPrune(t *testing.T) {
 	}
 	// prune asks. With --no-input, or with no terminal, it stops and prints
 	// the command.
-	h.mustRun(1, "prune", "--no-input")
+	h.mustRun(125, "prune", "--no-input")
 	if !strings.Contains(h.errs(), "Hint: Run: sandpit prune -f") {
 		t.Errorf("stderr = %q", h.errs())
 	}
-	h.mustRun(1, "prune")
+	h.mustRun(125, "prune")
 	h.term.isTerm = true
 	h.stdin = strings.NewReader("n\n")
 	h.mustRun(1, "prune")

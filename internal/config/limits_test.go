@@ -36,7 +36,7 @@ func TestSetKeyLimits(t *testing.T) {
 		{"approvals.timeout", "24h", ""},
 		{"approvals.timeout", "1s", ""},
 	} {
-		p := settingsText(t, "backend: auto\n")
+		p := writeSettings(t, "backend: auto\n")
 		err := SetKey(p, mustKey(t, c.key), []string{c.val})
 		if c.want == "" {
 			if err != nil {
@@ -53,7 +53,7 @@ func TestSetKeyLimits(t *testing.T) {
 	}
 	// A value that is in the file already does not stop another change, and
 	// the command can correct it.
-	p := settingsText(t, "resources:\n  memory: 5\napprovals:\n  timeout: 100h\n")
+	p := writeSettings(t, "resources:\n  memory: 5\napprovals:\n  timeout: 100h\n")
 	if err := SetKey(p, mustKey(t, "docker"), []string{"false"}); err != nil {
 		t.Errorf("set another key: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestLimitErrors(t *testing.T) {
 		t.Errorf("the defaults: %v", errs)
 	}
 	// The daemon starts with a file that an older version accepted.
-	s, err := Load(settingsText(t, "resources: {memory: 5, disk: 2, cpus: 99999}\napprovals: {timeout: 100h}\nmcp: {helper: {resources: {memory: 1k}}}\n"))
+	s, err := Load(writeSettings(t, "resources: {memory: 5, disk: 2, cpus: 99999}\napprovals: {timeout: 100h}\nmcp: {helper: {resources: {memory: 1k}}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestCheckFileProblems(t *testing.T) {
 // Each of many writers at the same time keeps the changes of the others.
 // They have a lock file each, as two processes have.
 func TestSetKeyKeepsOtherChanges(t *testing.T) {
-	p := settingsText(t, "# Keep.\nbackend: auto\n")
+	p := writeSettings(t, "# Keep.\nbackend: auto\n")
 	const n = 16
 	errs := make([]error, n)
 	var wg sync.WaitGroup

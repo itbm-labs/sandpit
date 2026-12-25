@@ -69,8 +69,9 @@ type VM struct {
 	// its root file system at boot, for example the guest-files folder of
 	// the sandbox. The VMM always shows it read-only.
 	BootDir string `json:"boot_dir"`
-	// Disks are the raw disk images: the read-only base disk and the
-	// read-write disk of a sandbox, or the one disk of a builder VM.
+	// Disks are the raw disk images: the read-only base disk, the
+	// read-only layers disk (optional) and the read-write disk of a
+	// sandbox, or the disks of a builder VM.
 	Disks []vmspec.Disk `json:"disks,omitempty"`
 	// Shares are the host folders that the guest mounts with virtio-fs.
 	Shares []vmspec.Share `json:"shares,omitempty"`
@@ -158,8 +159,8 @@ func (c *Config) validateLibkrun() error {
 			return err
 		}
 	}
-	if c.LowerDir != "" || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
-		return errors.New("lower_dir, runsc and no_cgroups are settings of the gVisor helper; a libkrun helper must not have them")
+	if len(c.LowerDirs) > 0 || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
+		return errors.New("lower_dirs, runsc and no_cgroups are settings of the gVisor helper; a libkrun helper must not have them")
 	}
 	if len(c.Mounts) > 0 || len(c.Shadows) > 0 {
 		return errors.New("a libkrun helper takes its host folders from vm.shares; mounts and shadows must be empty")
@@ -199,8 +200,8 @@ func (c *Config) validateVZ() error {
 			return err
 		}
 	}
-	if c.LowerDir != "" || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
-		return errors.New("lower_dir, runsc and no_cgroups are settings of the gVisor helper; a vz helper must not have them")
+	if len(c.LowerDirs) > 0 || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
+		return errors.New("lower_dirs, runsc and no_cgroups are settings of the gVisor helper; a vz helper must not have them")
 	}
 	if len(c.Mounts) > 0 || len(c.Shadows) > 0 {
 		return errors.New("a vz helper takes its host folders from vm.shares; mounts and shadows must be empty")
@@ -241,8 +242,8 @@ func (c *Config) validateOpenVMM() error {
 			return err
 		}
 	}
-	if c.LowerDir != "" || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
-		return errors.New("lower_dir, runsc and no_cgroups are settings of the gVisor helper; an openvmm helper must not have them")
+	if len(c.LowerDirs) > 0 || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
+		return errors.New("lower_dirs, runsc and no_cgroups are settings of the gVisor helper; an openvmm helper must not have them")
 	}
 	if len(c.Mounts) > 0 || len(c.Shadows) > 0 {
 		return errors.New("an openvmm helper takes its host folders from vm.shares; mounts and shadows must be empty")

@@ -104,7 +104,7 @@ func (g *gw) connections(sandbox string) []audit.Record {
 // opened adds a connection or a request of the flow to the open connections
 // of the sandbox. The list never has a secret value (see openConns.list).
 func (f *flow) opened(r audit.Record, start time.Time, live func(*audit.Record)) (remove func()) {
-	return f.st.open.add(r, start, f.sb.Creds, live)
+	return f.st.open.add(r, start, f.creds, live)
 }
 
 // byteCount counts the bytes of a connection that is open.

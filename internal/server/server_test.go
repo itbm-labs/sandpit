@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -563,6 +564,30 @@ func TestSystemInfo(t *testing.T) {
 	}
 	if u := du.Sandboxes[1]; deref(u.LimitBytes) != 9000 || deref(u.State) != api.SandboxStateStopped {
 		t.Errorf("df of a sandbox %+v", u)
+	}
+}
+
+// TestSystemInfoCheckBackend checks that the default backend comes after the
+// new checks of the manager.
+func TestSystemInfoCheckBackend(t *testing.T) {
+	var checked atomic.Bool
+	h := newHarness(t, func(o *Options) {
+		o.Drivers = map[string]backend.Driver{"libkrun": fakeDriver{check: backend.Check{Name: "libkrun", Reason: "from the driver"}}}
+		o.CheckBackend = func(_ context.Context, n string) backend.Check {
+			checked.Store(true)
+			return backend.Check{Name: n, Available: true}
+		}
+		o.DefaultBackend = func() string {
+			if !checked.Load() {
+				return "gvisor"
+			}
+			return "libkrun"
+		}
+	})
+	var info api.SystemInfo
+	h.expect(http.StatusOK, "GET", "/v1/system/info", nil, &info)
+	if info.DefaultBackend != "libkrun" || len(info.Backends) != 1 || !info.Backends[0].Available {
+		t.Errorf("info %+v", info)
 	}
 }
 

@@ -113,6 +113,9 @@ const (
 	ProblemFormatUnknown = "format_unknown"
 	// ProblemNoSpace: the target has not enough free disk space.
 	ProblemNoSpace = "no_space"
+	// ProblemSensitiveFolder: the workspace or a mount is the home folder
+	// of the user, holds it, or has keys or logins (sensitive.go).
+	ProblemSensitiveFolder = ReasonSensitiveFolder
 )
 
 // Labels of the template that a move import makes in layer mode.
@@ -151,6 +154,10 @@ type ImportOptions struct {
 	Workspace string
 	// DropMounts leaves out the extra mounts.
 	DropMounts bool
+	// AllowSensitive accepts a workspace or a mount that is the home folder
+	// of the user, that holds it, or that has keys or logins
+	// (sensitive.go).
+	AllowSensitive bool
 	// Backend is the backend of the new sandbox. Empty means the backend
 	// on the source when the target has it, else the default backend.
 	Backend string

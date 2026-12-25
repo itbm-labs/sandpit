@@ -44,6 +44,13 @@ func (d *download) add(n int) {
 	}
 }
 
+// count returns the number of bytes until now.
+func (d *download) count() int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.done
+}
+
 // reader returns rc with a count of the bytes that it gives.
 func (d *download) reader(rc io.ReadCloser) io.ReadCloser {
 	return &downloadReader{ReadCloser: rc, d: d}

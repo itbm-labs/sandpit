@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -189,6 +190,45 @@ func TestExecs(t *testing.T) {
 		{"cmd": []string{"ls"}, "env": map[string]string{"": "x"}},
 	} {
 		h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/sandboxes/box/exec", body)
+	}
+}
+
+// TestTerminalHeader checks that the terminal of the client gets to the
+// manager, and that a bad header is never an error.
+func TestTerminalHeader(t *testing.T) {
+	h := newHarness(t)
+	mgr := h.withFakeManager()
+	mgr.add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box"})
+	requests := map[string]any{
+		"/v1/sandboxes":           map[string]any{"agent": "claude"},
+		"/v1/sandboxes/box/start": nil,
+		"/v1/sandboxes/box/exec":  map[string]any{"agent": true},
+	}
+	for _, tc := range []struct {
+		header string
+		want   map[string]string
+	}{
+		{"COLORTERM=truecolor; TERM_PROGRAM=iTerm.app", map[string]string{"COLORTERM": "truecolor", "TERM_PROGRAM": "iTerm.app"}},
+		{"", nil},
+		{"none", map[string]string{}},
+		{"LD_PRELOAD=/x.so; COLORTERM=$(id)", nil},
+		{strings.Repeat("COLORTERM=truecolor;", 100), nil},
+	} {
+		for path, body := range requests {
+			var hdr []string
+			if tc.header != "" {
+				hdr = []string{"Sandpit-Terminal", tc.header}
+			}
+			if resp, b := h.do("POST", path, body, hdr...); resp.StatusCode/100 != 2 {
+				t.Fatalf("%s with %.40q: status %d: %s", path, tc.header, resp.StatusCode, b)
+			}
+			mgr.mu.Lock()
+			got := mgr.terminal
+			mgr.mu.Unlock()
+			if !maps.Equal(got, tc.want) || (got == nil) != (tc.want == nil) {
+				t.Errorf("%s with %.40q: terminal %v, want %v", path, tc.header, got, tc.want)
+			}
+		}
 	}
 }
 
@@ -785,5 +825,34 @@ func TestIdemCacheLimits(t *testing.T) {
 	now = now.Add(idemTTL + time.Second)
 	if _, owner := c.begin("k20", fp); !owner {
 		t.Error("an expired entry is replayed")
+	}
+}
+
+// The base template of a sandbox is in the API only when it is known.
+func TestAPISandboxTemplateBase(t *testing.T) {
+	sb := &sandbox.Sandbox{ID: "0123456789ab", Name: "box", Template: sandbox.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/base:1-docker", Digest: "sha256:abc", Base: "docker"}}
+	if out := apiSandbox(sb).Template; deref(out.Base) != "docker" || deref(out.Digest) != "sha256:abc" || out.Ref != sb.Template.Ref {
+		t.Errorf("template %+v", out)
+	}
+	sb.Template.Base = ""
+	if out := apiSandbox(sb).Template; out.Base != nil {
+		t.Errorf("base %q", *out.Base)
+	}
+}
+
+// The answer for a sandbox names the operation that works on it, so that a
+// client can show its progress. A sandbox that runs has none.
+func TestSandboxOperation(t *testing.T) {
+	h := newHarness(t)
+	m := h.withFakeManager()
+	m.working = map[string]string{"id1": "op-1", "id2": "op-2"}
+	m.add(&sandbox.Sandbox{ID: "id1", Name: "one", State: sandbox.StateCreating})
+	m.add(&sandbox.Sandbox{ID: "id2", Name: "two", State: sandbox.StateRunning})
+	for key, want := range map[string]*string{"one": ptr("op-1"), "two": nil} {
+		var sb api.Sandbox
+		h.expect(http.StatusOK, "GET", "/v1/sandboxes/"+key, nil, &sb)
+		if deref(sb.Operation) != deref(want) {
+			t.Errorf("%s: operation %v", key, deref(sb.Operation))
+		}
 	}
 }

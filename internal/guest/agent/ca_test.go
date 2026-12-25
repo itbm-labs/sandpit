@@ -55,7 +55,7 @@ func TestInstallCADebian(t *testing.T) {
 	if err := os.MkdirAll(a.sys.path("/usr/local/share/ca-certificates"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := a.installCA()
+	bundle, _, err := a.installCA()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestInstallCADebian(t *testing.T) {
 		t.Fatalf("bad bundle:\n%s", first)
 	}
 	// A second boot does not add the CA again.
-	if _, err := a.installCA(); err != nil {
+	if _, _, err := a.installCA(); err != nil {
 		t.Fatal(err)
 	}
 	if again := readTestFile(t, a.sys.path(bundle)); again != first {
@@ -79,7 +79,7 @@ func TestInstallCADebian(t *testing.T) {
 	// A new CA replaces the old one.
 	ca2 := testCAPEM(t, "Sandpit test CA 2")
 	writeTestFile(t, a.sys.path(guestproto.CACertPath), string(ca2), 0o644)
-	if _, err := a.installCA(); err != nil {
+	if _, _, err := a.installCA(); err != nil {
 		t.Fatal(err)
 	}
 	third := readTestFile(t, a.sys.path(bundle))
@@ -104,7 +104,7 @@ func TestInstallCARHEL(t *testing.T) {
 	if err := os.Symlink("../../ca-trust/extracted/pem/tls-ca-bundle.pem", a.sys.path("/etc/pki/tls/certs/ca-bundle.crt")); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := a.installCA()
+	bundle, _, err := a.installCA()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestInstallCAAlpineLinkedBundles(t *testing.T) {
 	if err := os.Symlink("certs/ca-certificates.crt", a.sys.path("/etc/ssl/cert.pem")); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := a.installCA()
+	bundle, _, err := a.installCA()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestInstallCANoBundle(t *testing.T) {
 	a := newTestAgent(root)
 	ca := testCAPEM(t, "Sandpit test CA")
 	writeTestFile(t, a.sys.path(guestproto.CACertPath), string(ca), 0o644)
-	bundle, err := a.installCA()
+	bundle, _, err := a.installCA()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestInstallCABadPEM(t *testing.T) {
 	root := t.TempDir()
 	a := newTestAgent(root)
 	writeTestFile(t, a.sys.path(guestproto.CACertPath), "not a certificate", 0o644)
-	if _, err := a.installCA(); err == nil {
+	if _, _, err := a.installCA(); err == nil {
 		t.Fatal("no error")
 	}
 }

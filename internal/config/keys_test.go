@@ -12,11 +12,20 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
-// settingsText writes a settings file with text and returns its path. With
-// no text, the file does not exist.
-func settingsText(t *testing.T, text string) string {
+// absPath makes the slash path p absolute on this system: C:/w for /w on
+// Windows.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + p
+	}
+	return p
+}
+
+// writeSettings writes a settings file and returns its path.
+func writeSettings(t *testing.T, text string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "settings.yaml")
 	if text != "" {
@@ -95,6 +104,10 @@ func TestKeys(t *testing.T) {
 		if strings.Contains(name, "[]") {
 			continue // A key of an entry.
 		}
+		if strings.Contains(name, "<name>") {
+			mustKey(t, strings.ReplaceAll(name, "<name>", "claude"))
+			continue
+		}
 		if !names[name] {
 			t.Errorf("docs/configuration.md has %s, but Settings does not have it", name)
 			continue
@@ -133,6 +146,15 @@ func TestFindKey(t *testing.T) {
 	if k := mustKey(t, "agents.claude"); k.Type != TypeText || k.Applies != AppliesNew {
 		t.Errorf("agents.claude = %+v", k)
 	}
+	if k := mustKey(t, "agents.my.agent"); !slices.Equal(k.path, []string{"agents", "my.agent"}) {
+		t.Errorf("agents.my.agent = %+v", k)
+	}
+	if k := mustKey(t, "agents.my.agent.version"); !slices.Equal(k.path, []string{"agents", "my.agent", "version"}) {
+		t.Errorf("agents.my.agent.version = %+v", k)
+	}
+	if k := mustKey(t, "agents.claude.version"); k.Type != TypeText || !slices.Equal(k.path, []string{"agents", "claude", "version"}) {
+		t.Errorf("agents.claude.version = %+v", k)
+	}
 	if k := mustKey(t, "credentials.rate_limits.my.secret"); k.Type != TypeRate || k.path[2] != "my.secret" {
 		t.Errorf("credentials.rate_limits.my.secret = %+v", k)
 	}
@@ -146,6 +168,8 @@ func TestFindKey(t *testing.T) {
 		{"docekr", false, []string{"docker"}},
 		{"upstream-proxy", false, []string{"network.upstream_proxy", "network.upstream_proxy_resolves"}},
 		{"agents.", false, nil},
+		{"agents.claude.verson", false, []string{"agents.claude.template", "agents.claude.version"}},
+		{"agents.claude.version.x", false, []string{"agents.claude.template", "agents.claude.version"}},
 		{"", false, nil},
 		{"zzzzzzzzzzzz", false, nil},
 	} {
@@ -167,10 +191,10 @@ func TestFindKey(t *testing.T) {
 }
 
 func TestKeyValue(t *testing.T) {
-	p := settingsText(t, `resources: {memory: 1536MiB}
+	p := writeSettings(t, `resources: {memory: 1536MiB}
 network: {upstream_proxy: "http://me:secret@proxy.example.com:3128"}
 agents: {b: reg/b:1, a: reg/a:1}
-hooks: {start: [/bin/a, /bin/b]}
+hooks: {start: [`+absPath("/bin/a")+`, `+absPath("/bin/b")+`]}
 credentials: {rate_limits: {"*": 5/m}}
 event_sinks:
   - {name: one, type: http, endpoint: "https://x.example.com/?token=abc"}
@@ -186,7 +210,7 @@ mcp: {call_timeout: 90, helper: {idle_timeout: 0}}
 		{"agents", "a: reg/a:1\nb: reg/b:1", "a, b"},
 		{"agents.a", "reg/a:1", "reg/a:1"},
 		{"agents.c", "", ""},
-		{"hooks.start", "/bin/a\n/bin/b", "/bin/a, /bin/b"},
+		{"hooks.start", absPath("/bin/a") + "\n" + absPath("/bin/b"), absPath("/bin/a") + ", " + absPath("/bin/b")},
 		{"hooks.stop", "", ""},
 		{"credentials.rate_limits.*", "5/m", "5/m"},
 		{"mcp.call_timeout", "1m30s", "1m30s"},
@@ -221,7 +245,7 @@ mcp: {call_timeout: 90, helper: {idle_timeout: 0}}
 			t.Errorf("%s: %v, %v", k.Name, v.Any, err)
 		}
 		if v.Text != "" && k.Type != TypeTexts {
-			if err := SetKey(settingsText(t, ""), k, []string{v.Text}); err != nil {
+			if err := SetKey(writeSettings(t, ""), k, []string{v.Text}); err != nil {
 				t.Errorf("set the default of %s: %v", k.Name, err)
 			}
 		}
@@ -229,7 +253,7 @@ mcp: {call_timeout: 90, helper: {idle_timeout: 0}}
 }
 
 func TestSetKey(t *testing.T) {
-	p := settingsText(t, `# My settings.
+	p := writeSettings(t, `# My settings.
 backend: gvisor # pinned
 
 # Ask me.
@@ -245,18 +269,18 @@ hooks: {}
 		{"approvals.timeout", []string{"2m"}},
 		{"resources.memory", []string{"4GiB"}},
 		{"resources.cpus", []string{"2"}},
-		{"hooks.start", []string{"/bin/a b", "/bin/c"}},
+		{"hooks.start", []string{absPath("/bin/a b"), absPath("/bin/c")}},
 		{"runsc.extra_flags", []string{`["--debug", "--x=yes"]`}},
 		{"agents.claude", []string{"true"}},
 		{"credentials.rate_limits.kit:my.name", []string{"5/m"}},
-		{"event_sinks", []string{`[{"name": "local", "type": "jsonl", "path": "/var/log/x", "types": ["alert"]}]`}},
+		{"event_sinks", []string{`[{"name": "local", "type": "jsonl", "path": "` + absPath("/var/log/x") + `", "types": ["alert"]}]`}},
 		{"mcp.helper.idle_timeout", []string{"0"}},
 	} {
 		if err := SetKey(p, mustKey(t, c.key), c.values); err != nil {
 			t.Fatalf("%s: %v", c.key, err)
 		}
 	}
-	const want = `# My settings.
+	want := `# My settings.
 backend: gvisor # pinned
 # Ask me.
 approvals:
@@ -264,8 +288,8 @@ approvals:
   timeout: 2m
 hooks:
   start:
-    - /bin/a b
-    - /bin/c
+    - ` + absPath("/bin/a b") + `
+    - ` + absPath("/bin/c") + `
 resources:
   memory: 4GiB
   cpus: 2
@@ -281,7 +305,7 @@ credentials:
 event_sinks:
   - name: local
     type: jsonl
-    path: /var/log/x
+    path: ` + absPath("/var/log/x") + `
     types:
       - alert
 mcp:
@@ -295,15 +319,15 @@ mcp:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(s.Hooks.Start, []string{"/bin/a b", "/bin/c"}) || s.Agents["claude"] != "true" || s.MCPHelperIdleTimeout() != 0 {
+	if !slices.Equal(s.Hooks.Start, []string{absPath("/bin/a b"), absPath("/bin/c")}) || s.Agents["claude"].Template != "true" || s.MCPHelperIdleTimeout() != 0 {
 		t.Errorf("settings: %+v", s)
 	}
 }
 
 func TestSetKeyRefuses(t *testing.T) {
 	const text = "backend: gvisor\nhooks: 5\n"
-	p := settingsText(t, "backend: gvisor\n")
-	notMap := settingsText(t, text)
+	p := writeSettings(t, "backend: gvisor\n")
+	notMap := writeSettings(t, text)
 	for _, c := range []struct {
 		key  string
 		val  []string
@@ -347,7 +371,7 @@ func TestSetKeyRefuses(t *testing.T) {
 // A wrong value in the file does not stop a change that removes the
 // problem.
 func TestSetKeyRepairsFile(t *testing.T) {
-	p := settingsText(t, "resources:\n  cpus: lots\n")
+	p := writeSettings(t, "resources:\n  cpus: lots\n")
 	if err := SetKey(p, mustKey(t, "docker"), []string{"false"}); err == nil {
 		t.Error("SetKey accepted a file that the daemon cannot read")
 	}
@@ -358,7 +382,7 @@ func TestSetKeyRepairsFile(t *testing.T) {
 		t.Errorf("the file is:\n%s", got)
 	}
 	var fe *FileError
-	if err := SetKey(settingsText(t, "a: [b"), mustKey(t, "docker"), []string{"true"}); !errors.As(err, &fe) {
+	if err := SetKey(writeSettings(t, "a: [b"), mustKey(t, "docker"), []string{"true"}); !errors.As(err, &fe) {
 		t.Errorf("a file that is not YAML: %v", err)
 	}
 }
@@ -378,7 +402,7 @@ approvals:
 agents:
   claude: reg/a:1
 `
-	p := settingsText(t, text)
+	p := writeSettings(t, text)
 	for _, c := range []struct {
 		name string
 		had  bool
@@ -416,9 +440,58 @@ agents:
 	}
 	// The plug-in is in use, so its removal gives a file that is not valid.
 	sum := strings.Repeat("ab", 32)
-	p = settingsText(t, "backend: mine\ndrivers:\n  plugins:\n    - {name: mine, path: /x, sha256: "+sum+"}\n")
+	p = writeSettings(t, "backend: mine\ndrivers:\n  plugins:\n    - {name: mine, path: /x, sha256: "+sum+"}\n")
 	if _, err := UnsetKey(p, "drivers.plugins"); err == nil {
 		t.Error("UnsetKey wrote a file that the daemon cannot read")
+	}
+}
+
+// An entry of agents can be only the text of the template. The keys of the
+// entry work with both forms.
+func TestAgentKeys(t *testing.T) {
+	p := writeSettings(t, "agents:\n  claude: slim # Small.\n")
+	value := func(name string) string {
+		t.Helper()
+		s, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := mustKey(t, name).Value(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Text
+	}
+	if got := value("agents.claude"); got != "slim" {
+		t.Errorf("the short form is %q", got)
+	}
+	if got := value("agents.claude.template"); got != "slim" {
+		t.Errorf("the template of the short form is %q", got)
+	}
+	if err := SetKey(p, mustKey(t, "agents.claude.version"), []string{"latest"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readText(t, p), "agents:\n  claude:\n    template: slim # Small.\n    version: latest\n"; got != want {
+		t.Errorf("the file is:\n%s\nwant:\n%s", got, want)
+	}
+	if got := value("agents.claude"); got != "template: slim\nversion: latest" {
+		t.Errorf("the long form is %q", got)
+	}
+	if err := SetKey(p, mustKey(t, "agents.claude.template"), []string{"reg/a:1"}); err == nil {
+		t.Error("SetKey accepted a template reference and a version")
+	}
+	if had, err := UnsetKey(p, "agents.claude.version"); !had || err != nil {
+		t.Errorf("unset the version: %v, %v", had, err)
+	}
+	if got := value("agents.claude"); got != "slim" {
+		t.Errorf("with no version: %q", got)
+	}
+	p = writeSettings(t, "agents:\n  claude: slim\n  codex: docker\n")
+	if had, err := UnsetKey(p, "agents.claude.template"); !had || err != nil {
+		t.Errorf("unset the template of the short form: %v, %v", had, err)
+	}
+	if got, want := readText(t, p), "agents:\n  codex: docker\n"; got != want {
+		t.Errorf("the file is:\n%s\nwant:\n%s", got, want)
 	}
 }
 
@@ -436,15 +509,16 @@ func TestInFile(t *testing.T) {
 
 // Two programs change the file at the same time: no change gets lost.
 func TestSetKeyAtTheSameTime(t *testing.T) {
-	p := settingsText(t, "backend: auto\n")
-	const n = 4
+	p := writeSettings(t, "backend: auto\n")
+	const n, rounds = 4, 50
 	var wg sync.WaitGroup
 	errs := make([]error, n)
 	for i := range n {
 		wg.Go(func() {
-			k, _ := FindKey(fmt.Sprintf("agents.a%d", i))
-			for {
-				if errs[i] = SetKey(p, k, []string{"reg/x:1"}); !errors.Is(errs[i], ErrFileChanged) {
+			for r := range rounds {
+				k, _ := FindKey(fmt.Sprintf("agents.a%d-%d", i, r))
+				if err := SetKey(p, k, []string{"reg/x:1"}); err != nil {
+					errs[i] = err
 					return
 				}
 			}
@@ -454,8 +528,12 @@ func TestSetKeyAtTheSameTime(t *testing.T) {
 	if err := errors.Join(errs...); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(p); err != nil {
+	s, err := Load(p)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(s.Agents) != n*rounds {
+		t.Errorf("the file has %d of %d changes", len(s.Agents), n*rounds)
 	}
 	if l, _ := filepath.Glob(filepath.Join(filepath.Dir(p), ".*.tmp-*")); len(l) != 0 {
 		t.Errorf("temporary files stay: %v", l)
@@ -463,7 +541,7 @@ func TestSetKeyAtTheSameTime(t *testing.T) {
 }
 
 func TestReplaceFile(t *testing.T) {
-	p := settingsText(t, "backend: auto\n")
+	p := writeSettings(t, "backend: auto\n")
 	if err := ReplaceFile(p, []byte("backend: vz\n"), []byte("backend: gvisor\n")); !errors.Is(err, ErrFileChanged) {
 		t.Errorf("a file with other content: %v", err)
 	}
@@ -485,6 +563,98 @@ func TestReplaceFile(t *testing.T) {
 	}
 	if got := readText(t, p); got != "backend: gvisor\n" {
 		t.Errorf("the target of the link is %q", got)
+	}
+}
+
+// TestReplaceFileNoTarget checks a link to a file that does not exist yet,
+// for example in a folder of dotfiles.
+func TestReplaceFileNoTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a symbolic link needs a right")
+	}
+	dir := t.TempDir()
+	for _, d := range []string{"config", "dotfiles"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := filepath.Join(dir, "dotfiles", "sandpit.yaml")
+	for name, to := range map[string]string{"absolute": target, "relative": "../dotfiles/sandpit.yaml", "two": "relative2"} {
+		link := filepath.Join(dir, "config", name)
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+		if name == "two" {
+			if err := os.Symlink("../dotfiles/sandpit.yaml", filepath.Join(dir, "config", to)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := SetKey(link, mustKey(t, "backend"), []string{"gvisor"}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, err := os.Readlink(link); err != nil || got != to {
+			t.Errorf("%s: the link is %q now: %v", name, got, err)
+		}
+		if got := readText(t, target); got != "backend: gvisor\n" {
+			t.Errorf("%s: the target of the link is %q", name, got)
+		}
+		if err := os.Remove(target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No folder for the target: the link stays, and the error names both.
+	link := filepath.Join(dir, "config", "none")
+	if err := os.Symlink("../none/sandpit.yaml", link); err != nil {
+		t.Fatal(err)
+	}
+	err := SetKey(link, mustKey(t, "backend"), []string{"gvisor"})
+	if err == nil || !strings.Contains(err.Error(), link) || !strings.Contains(err.Error(), filepath.Join("none", "sandpit.yaml")) {
+		t.Errorf("error %v", err)
+	}
+	if _, err := os.Readlink(link); err != nil {
+		t.Error(err)
+	}
+	loop := filepath.Join(dir, "config", "loop")
+	if err := os.Symlink("loop", loop); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplaceFile(loop, nil, []byte("backend: gvisor\n")); err == nil {
+		t.Error("no error for a link to itself")
+	}
+}
+
+// TestLockSettings checks that a write waits for the lock, and that a folder
+// with no lock file does not stop it.
+func TestLockSettings(t *testing.T) {
+	p := writeSettings(t, "backend: auto\n")
+	unlock, err := lockSettings(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- SetKey(p, mustKey(t, "backend"), []string{"gvisor"}) }()
+	select {
+	case err := <-done:
+		t.Fatalf("SetKey did not wait for the lock: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := readText(t, p); got != "backend: auto\n" {
+		t.Errorf("the file is %q", got)
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, p); got != "backend: gvisor\n" {
+		t.Errorf("the file is %q", got)
+	}
+	// A folder in the place of the lock file.
+	p = writeSettings(t, "backend: auto\n")
+	if err := os.Mkdir(filepath.Join(filepath.Dir(p), ".settings.yaml.lock"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetKey(p, mustKey(t, "backend"), []string{"gvisor"}); err != nil {
+		t.Error(err)
 	}
 }
 

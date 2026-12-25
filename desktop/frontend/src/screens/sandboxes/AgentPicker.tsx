@@ -7,6 +7,7 @@ import { useCall } from "../../lib/call.ts";
 import { useDaemon } from "../../lib/daemon.ts";
 import { onJobEnd } from "../../lib/jobs.ts";
 import { type AgentTemplates, TemplateService } from "../../lib/services.ts";
+import { cleanText } from "../../lib/text.ts";
 import { agentReadiness, Agents } from "./model.ts";
 import "./sandboxes.css";
 
@@ -39,6 +40,7 @@ export function AgentPicker({ value, onChange, templates, autoFocus }: AgentPick
       <div className="agent-cards">
         {Agents.map((a) => {
           const r = agentReadiness(templates, a.name);
+          const version = cleanText(templates?.agents?.find((t) => t.agent === a.name)?.version, 32);
           return (
             <label key={a.name} className="agent-card" data-testid={`agent-${a.name}`} data-state={r?.badge ?? ""}>
               <input
@@ -52,7 +54,10 @@ export function AgentPicker({ value, onChange, templates, autoFocus }: AgentPick
               <span className="agent-text">
                 <span className="agent-name">{a.label}</span>
                 <span className="agent-line">
-                  <span className="muted agent-about">{a.about}</span>
+                  <span className="muted agent-about">
+                    {a.about}
+                    {version ? ` · ${version}` : ""}
+                  </span>
                   {r ? <span className={`badge ${r.style}`}>{r.badge}</span> : null}
                 </span>
               </span>

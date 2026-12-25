@@ -78,10 +78,11 @@ func walkKeys(t reflect.Type, n *yaml.Node, path string, out *[]UnknownKey) {
 	for n.Kind == yaml.AliasNode {
 		n = n.Alias
 	}
-	if reflect.PointerTo(t).Implements(unmarshaler) {
+	if reflect.PointerTo(t).Implements(unmarshaler) && t != reflect.TypeFor[Agent]() {
 		return // a scalar with its own syntax, for example a size
 	}
 	switch {
+	// An Agent can also be a scalar, which has no keys.
 	case t.Kind() == reflect.Struct && n.Kind == yaml.MappingNode:
 		walkStruct(t, n, path, out)
 	case t.Kind() == reflect.Map && n.Kind == yaml.MappingNode:

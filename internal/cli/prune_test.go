@@ -57,7 +57,7 @@ func TestPruneFilter(t *testing.T) {
 	}
 
 	// The command of the hint has the filters.
-	h.mustRun(exitFailed, "prune", "--filter", "until=7d", "--no-input")
+	h.mustRun(exitSandpit, "prune", "--filter", "until=7d", "--no-input")
 	if !strings.Contains(h.errs(), "Run: sandpit prune -f --filter until=7d") {
 		t.Errorf("hint: %q", h.errs())
 	}
@@ -110,7 +110,7 @@ func TestTemplatePrune(t *testing.T) {
 	if !strings.Contains(h.errs(), "There is nothing to remove.") {
 		t.Errorf("nothing left: %q", h.errs())
 	}
-	h.mustRun(exitFailed, "template", "prune", "-a")
+	h.mustRun(exitSandpit, "template", "prune", "-a")
 	if !strings.Contains(h.errs(), "Run: sandpit template prune -f --all") {
 		t.Errorf("hint: %q", h.errs())
 	}
@@ -134,7 +134,7 @@ func TestDfVerbose(t *testing.T) {
 	h := newHarness(t)
 	h.srv.Templates = []api.Template{
 		{Id: "bbb", Ref: "docker.io/library/python:3.12", SizeBytes: 1 << 30, BaseDiskBytes: ptr(int64(1 << 30))},
-		{Id: "aaa", Ref: "docker.io/library/alpine:3.22", SizeBytes: 1 << 20, InUse: true},
+		{Id: "aaa", Ref: "docker.io/library/alpine:3.22", SizeBytes: 1 << 20, InUse: true, DiskBytes: ptr(int64(5 << 20)), SharedBytes: ptr(int64(4 << 20))},
 	}
 	h.srv.LeftoverBytes = 5 << 20
 	used := time.Now().Add(-3 * time.Hour)
@@ -150,7 +150,7 @@ func TestDfVerbose(t *testing.T) {
 		"TYPE NAME SIZE DETAILS",
 		"template docker.io/library/alpine:3.22 1.0 MiB in use",
 		"template docker.io/library/python:3.12 2.0 GiB no sandbox uses it",
-		"layers - 1023.0 MiB the downloaded layers of the templates and the kits",
+		"layers - 1023.0 MiB the shared layers of the templates, and the kits",
 		"leftovers - 5.0 MiB the files of pulls that stopped",
 		"sandbox box 1.0 MiB stopped, last used 3 hours ago, limit 64.0 GiB",
 		"volume 0123456789abcdef 7.0 MiB of the sandbox gone",

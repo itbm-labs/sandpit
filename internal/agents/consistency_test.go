@@ -23,13 +23,16 @@ import (
 // in templates/, the bake file and the templates workflow agree.
 
 const (
-	// baseImage is the published base template, the default of
+	// baseImage is the default base template, the default of
 	// ARG BASE_IMAGE in each agent Dockerfile.
-	baseImage    = "ghcr.io/itbm-labs/sandpit/base:1"
+	baseImage    = "ghcr.io/itbm-labs/sandpit/base:1-docker"
 	baseTemplate = "base"
 	bakeFile     = "templates/docker-bake.hcl"
 	workflowFile = ".github/workflows/templates.yml"
 )
+
+// versionRe is the version of an agent.
+var versionRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
 
 // repoRoot is the root of the repository, from the folder of this package.
 var repoRoot = filepath.Join("..", "..")
@@ -155,11 +158,13 @@ func TestTemplateLabels(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			labels := dockerfileLabels(t, string(data))
 			if dir == baseTemplate {
-				for k := range labels {
-					if strings.HasPrefix(k, "io.sandpit.agent.") {
-						t.Errorf("the base template has the label %s", k)
+				// Each stage can set a label again.
+				for _, stage := range strings.Split(string(data), "\nFROM ") {
+					for k := range dockerfileLabels(t, stage) {
+						if strings.HasPrefix(k, "io.sandpit.agent.") {
+							t.Errorf("a base template has the label %s", k)
+						}
 					}
 				}
 				if shell, _ := agents.Lookup("shell"); shell.Template != baseImage {
@@ -167,7 +172,24 @@ func TestTemplateLabels(t *testing.T) {
 				}
 				return
 			}
+			labels := dockerfileLabels(t, string(data))
 			checkAgentDockerfile(t, string(data))
+			// The daemon makes the template from the Dockerfile with its own
+			// reader.
+			tp, ok := officialtemplates.Lookup(dir)
+			if !ok {
+				t.Fatalf("%s is not in the table of the official templates", dir)
+			}
+			l, err := tp.Layer(officialtemplates.Platform{Arch: "amd64"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(l.Config.Labels, labels) {
+				t.Errorf("the layer of the daemon has the labels %q, the Dockerfile %q", l.Config.Labels, labels)
+			}
+			if v := labels["io.sandpit.agent.version"]; !versionRe.MatchString(v) {
+				t.Errorf("label io.sandpit.agent.version %q", v)
+			}
 			name := labels["io.sandpit.agent.name"]
 			a, ok := agents.Lookup(name)
 			if !ok {
@@ -232,8 +254,8 @@ func TestTemplateLabels(t *testing.T) {
 }
 
 // checkAgentDockerfile checks the start of an agent template: the base
-// image comes from BASE_IMAGE, so that the bake file can give the base
-// target, and the default is the published base template.
+// image comes from BASE_IMAGE, so that the bake file can give the base-docker
+// target, and the default is the published base template docker.
 func checkAgentDockerfile(t *testing.T, data string) {
 	t.Helper()
 	lines := strings.Split(data, "\n")
@@ -263,7 +285,14 @@ func checkAgentDockerfile(t *testing.T, data string) {
 func dockerfileLabels(t *testing.T, data string) map[string]string {
 	t.Helper()
 	labels := map[string]string{}
+	args := map[string]string{}
 	for _, inst := range dockerfileInstructions(data) {
+		if arg, ok := cutKeyword(inst, "ARG"); ok {
+			if k, v, ok := strings.Cut(strings.TrimSpace(arg), "="); ok {
+				args[k] = v
+			}
+			continue
+		}
 		rest, ok := cutKeyword(inst, "LABEL")
 		if !ok {
 			continue
@@ -300,6 +329,15 @@ func dockerfileLabels(t *testing.T, data string) map[string]string {
 					t.Fatalf("LABEL %s: no closing quote", key)
 				}
 				rest = rest[i+1:]
+				// A build argument in double quotes, "${NAME}".
+				if name, ok := strings.CutPrefix(val.String(), "${"); ok {
+					v, ok := args[strings.TrimSuffix(name, "}")]
+					if !ok {
+						t.Fatalf("LABEL %s: no ARG for %q", key, val.String())
+					}
+					val.Reset()
+					val.WriteString(v)
+				}
 			default:
 				end := strings.IndexAny(rest, " \t")
 				if end < 0 {
@@ -357,13 +395,15 @@ var (
 	bakeGroupRe   = regexp.MustCompile(`(?s)group\s+"default"\s*\{\s*targets\s*=\s*\[([^\]]*)\]`)
 	bakeTargetRe  = regexp.MustCompile(`(?s)target\s+"([^"]+)"\s*\{(.*?)\n\}`)
 	bakeContextRe = regexp.MustCompile(`(?m)^\s*context\s*=\s*"([^"]+)"`)
-	bakeInheritRe = regexp.MustCompile(`(?m)^\s*inherits\s*=\s*\[\s*"_agent"\s*\]`)
+	bakeInheritRe = regexp.MustCompile(`(?m)^\s*inherits\s*=\s*\[\s*"([^"]+)"\s*\]`)
+	bakeStageRe   = regexp.MustCompile(`(?m)^\s*target\s*=\s*"([^"]+)"`)
 	quotedRe      = regexp.MustCompile(`"([^"]*)"`)
 )
 
 // TestTemplatesInBakeFile checks that the default group of the bake file
-// builds each template folder, with the folder as the context, and that
-// each agent template inherits the base target.
+// builds each template folder, with the folder as the context, that the
+// folder base gives the three base templates, and that each agent template
+// inherits _agent.
 func TestTemplatesInBakeFile(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repoRoot, bakeFile))
 	if err != nil {
@@ -377,33 +417,45 @@ func TestTemplatesInBakeFile(t *testing.T) {
 	for _, q := range quotedRe.FindAllSubmatch(m[1], -1) {
 		group = append(group, string(q[1]))
 	}
-	sort.Strings(group)
-	if dirs := templateDirs(t); !slices.Equal(group, dirs) {
-		t.Errorf("default group %q, template folders %q", group, dirs)
+	// want has the folder, the parent and the stage of each target.
+	type target struct{ context, inherits, stage string }
+	want := map[string]target{
+		"base-slim":   {"templates/base", "_base", "slim"},
+		"base-docker": {"templates/base", "_base", "docker"},
+		"base":        {"templates/base", "_base", "full"},
 	}
-	targets := map[string]string{}
+	for _, dir := range agentDirs(t) {
+		want[dir] = target{"templates/" + dir, "_agent", ""}
+	}
+	sort.Strings(group)
+	if names := slices.Sorted(maps.Keys(want)); !slices.Equal(group, names) {
+		t.Errorf("default group %q, want %q", group, names)
+	}
+	first := func(re *regexp.Regexp, body []byte) string {
+		if m := re.FindSubmatch(body); m != nil {
+			return string(m[1])
+		}
+		return ""
+	}
+	bodies := map[string][]byte{}
 	for _, tm := range bakeTargetRe.FindAllSubmatch(data, -1) {
-		name, body := string(tm[1]), tm[2]
+		bodies[string(tm[1])] = tm[2]
+	}
+	for name, body := range bodies {
 		if strings.HasPrefix(name, "_") {
 			continue
 		}
-		c := bakeContextRe.FindSubmatch(body)
-		if c == nil {
-			t.Errorf("target %s has no context", name)
-			continue
+		got := target{first(bakeContextRe, body), first(bakeInheritRe, body), first(bakeStageRe, body)}
+		if got.context == "" {
+			got.context = first(bakeContextRe, bodies[got.inherits])
 		}
-		targets[name] = string(c[1])
-		if name != baseTemplate && !bakeInheritRe.Match(body) {
-			t.Errorf("target %s does not inherit _agent", name)
+		if got != want[name] {
+			t.Errorf("target %s = %+v, want %+v", name, got, want[name])
 		}
+		delete(want, name)
 	}
-	for _, dir := range templateDirs(t) {
-		if ctx, ok := targets[dir]; !ok || ctx != "templates/"+dir {
-			t.Errorf("target %s: context %q, want %q", dir, ctx, "templates/"+dir)
-		}
-	}
-	if len(targets) != len(templateDirs(t)) {
-		t.Errorf("targets %v", slices.Sorted(maps.Keys(targets)))
+	if len(want) != 0 {
+		t.Errorf("no targets %v", slices.Sorted(maps.Keys(want)))
 	}
 }
 
@@ -448,16 +500,17 @@ func TestTemplatesInWorkflow(t *testing.T) {
 func TestDockerfileLabels(t *testing.T) {
 	data := `# syntax=docker/dockerfile:1
 FROM x
+ARG X_VERSION=1.2.3
 # A comment.
 LABEL a="b c" \
       # A comment line in a continuation.
       io.sandpit.agent.command='["a","b c"]' \
       e="q\"uote" f=plain
-label g='h'
+label g='h' v="${X_VERSION}"
 RUN echo LABEL x=y
 `
 	got := dockerfileLabels(t, data)
-	want := map[string]string{"a": "b c", "io.sandpit.agent.command": `["a","b c"]`, "e": `q"uote`, "f": "plain", "g": "h"}
+	want := map[string]string{"a": "b c", "io.sandpit.agent.command": `["a","b c"]`, "e": `q"uote`, "f": "plain", "g": "h", "v": "1.2.3"}
 	if !maps.Equal(got, want) {
 		t.Errorf("labels %q, want %q", got, want)
 	}
@@ -475,5 +528,45 @@ RUN echo LABEL x=y
 		if d, ok := templateDir(ref); ok {
 			t.Errorf("templateDir(%q) = %q", ref, d)
 		}
+	}
+}
+
+// TestCustomTemplateDocs checks the example Dockerfile of "Make a custom
+// template" in docs/templates.md. The page uses the template with claude, and
+// the base templates have no agent, so the Dockerfile must install the npm
+// package of the official template claude-code.
+func TestCustomTemplateDocs(t *testing.T) {
+	read := func(elem ...string) string {
+		data, err := os.ReadFile(filepath.Join(append([]string{repoRoot}, elem...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	_, section, ok := strings.Cut(read("docs", "templates.md"), "\n## Make a custom template\n")
+	if !ok {
+		t.Fatal("docs/templates.md has no section \"Make a custom template\"")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	if !strings.Contains(section, "$ sandpit run claude --template ") {
+		t.Error("the section does not use the template with claude")
+	}
+	block := regexp.MustCompile("(?s)\n *```dockerfile\n(.*?)\n *```\n").FindStringSubmatch(section)
+	if block == nil {
+		t.Fatal("the section has no Dockerfile")
+	}
+	insts := dockerfileInstructions(block[1])
+	if len(insts) == 0 || insts[0] != "FROM "+baseImage {
+		t.Errorf("the Dockerfile does not start from the default base template %s:\n%s", baseImage, block[1])
+	}
+
+	official := regexp.MustCompile(`npm install --global --prefix /usr/local "([^"$]+@)\$\{CLAUDE_CODE_VERSION\}"`).
+		FindStringSubmatch(read("templates", "claude-code", "Dockerfile"))
+	if official == nil {
+		t.Fatal("templates/claude-code/Dockerfile installs no npm package")
+	}
+	install := regexp.MustCompile(`^RUN npm install --global --prefix /usr/local ` + regexp.QuoteMeta(official[1]) + `\d+\.\d+\.\d+( |$)`)
+	if !slices.ContainsFunc(insts, install.MatchString) {
+		t.Errorf("the Dockerfile does not install Claude Code (%s):\n%s", install, block[1])
 	}
 }

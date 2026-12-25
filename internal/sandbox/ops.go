@@ -70,6 +70,7 @@ func (m *manager) startOp(op *Operation, sandbox string, fn opFunc) (*Operation,
 			o.ended = time.Now()
 			o.FinishedAt = o.ended.UTC()
 			o.Sandbox = publicSandbox(sb)
+			m.fillAgentConfig(o.Sandbox)
 			o.Template = cloneTemplate(tpl)
 			switch {
 			case err != nil && opCancelled(ctx):
@@ -193,6 +194,31 @@ func (m *manager) progress(opID, sandbox string) func(string) {
 	}
 }
 
+// warnOp adds a warning to an operation (Operation.Warnings).
+func (m *manager) warnOp(opID, text string) {
+	if text != "" {
+		m.setOp(opID, "", func(o *Operation) { o.Warnings = append(o.Warnings, cleanText(text, maxErrText)) })
+	}
+}
+
+func (m *manager) sandboxOperation(id string) string {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	var first *Operation
+	for _, op := range m.ops {
+		if op.Target != id || !op.FinishedAt.IsZero() {
+			continue
+		}
+		if first == nil || op.CreatedAt.Before(first.CreatedAt) {
+			first = op
+		}
+	}
+	if first == nil {
+		return ""
+	}
+	return first.ID
+}
+
 // opIDKey is the key of the operation ID in the context of an operation.
 type opIDKey struct{}
 
@@ -271,6 +297,7 @@ func (m *manager) operation(id string) (*Operation, error) {
 // copyOp returns a deep copy of an operation.
 func copyOp(op *Operation) *Operation {
 	c := *op
+	c.Warnings = slices.Clone(op.Warnings)
 	if op.Err != nil {
 		e := *op.Err
 		c.Err = &e
@@ -281,6 +308,7 @@ func copyOp(op *Operation) *Operation {
 		l := *op.Login
 		c.Login = &l
 	}
+	c.Sandboxes = slices.Clone(op.Sandboxes)
 	if op.Download != nil {
 		d := *op.Download
 		c.Download = &d

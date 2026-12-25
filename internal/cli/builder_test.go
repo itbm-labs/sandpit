@@ -1,9 +1,15 @@
 package cli
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -28,16 +34,23 @@ func tempDir(t *testing.T) string {
 	return d
 }
 
-// wantEmpty fails the test when the folder d has a temporary folder of
-// the builder. (The fake daemon has its socket in a folder there too.)
-func wantEmpty(t *testing.T, d string) {
+// wantEmpty fails the test when a build of h left a temporary folder: in
+// the folder of the image archives, or in the temporary folder tmp.
+func wantEmpty(t *testing.T, h *harness, tmp string) {
 	t.Helper()
-	ents, err := os.ReadDir(d)
+	ents, err := os.ReadDir(h.paths.BuildsDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range ents {
-		if strings.HasPrefix(e.Name(), "sandpit-build-") {
+		t.Errorf("the folder %s stays", e.Name())
+	}
+	// The fake daemon has its socket in a folder of tmp.
+	if ents, err = os.ReadDir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), "sandpit-") {
 			t.Errorf("the temporary folder %s stays", e.Name())
 		}
 	}
@@ -83,7 +96,7 @@ func TestBuilderLocalCopyOut(t *testing.T) {
 	if int64(len(archive)) != imports[0].Bytes {
 		t.Errorf("import of %d bytes, archive of %d bytes", imports[0].Bytes, len(archive))
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, h, tmp)
 	if strings.Contains(h.errs(), "server") {
 		t.Errorf("stderr = %q", h.errs())
 	}
@@ -122,29 +135,28 @@ func TestBuilderRemoteImport(t *testing.T) {
 	if len(puts) != 1 || !strings.Contains(strings.Join(tarNames(t, puts[0].Tar), ","), "main.go=package main") {
 		t.Errorf("puts %+v", puts)
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, mh.harness, tmp)
 	if !strings.HasPrefix(mh.out(), "Built my-tools:1 (template ") {
 		t.Errorf("stdout = %q", mh.out())
 	}
 }
 
-// The first use of an official agent template on a remote host builds it
-// the same way. The CLI cannot read the template store of the server, so
-// the build downloads the base image.
-func TestBuilderRemoteFirstUse(t *testing.T) {
+// A build of an official Dockerfile on a remote host works the same way.
+// The CLI cannot read the template store of the server, so the build
+// downloads the base image.
+func TestBuilderRemoteOfficial(t *testing.T) {
 	tmp := tempDir(t)
 	mh := newMappedHarness(t)
 	base := officialtemplates.DefaultBaseImage()
-	ref := mustOfficialRef(t, "claude-code", base)
-	b, _ := firstUse(t, mh.harness, base, ref)
-	mh.mustRun(0, "create", "claude", "--name", "c1", "--no-start")
+	b, _ := officialHost(t, mh.harness, base, "my-claude:1")
+	mh.mustRun(0, "template", "build", "--official", "claude-code", "-t", "my-claude:1")
 	if !strings.Contains(mh.errs(), "The build downloads the base image "+base+" again: the template store is on the server") {
 		t.Errorf("stderr = %q", mh.errs())
 	}
 	if cmds := b.commands(); len(cmds) != 2 || cmds[1][8] != "docker-image://"+base {
 		t.Errorf("commands = %q", cmds)
 	}
-	if imports := mh.srv.Imports(); len(imports) != 1 || imports[0].Tag != ref {
+	if imports := mh.srv.Imports(); len(imports) != 1 || imports[0].Tag != "my-claude:1" {
 		t.Fatalf("imports %+v", imports)
 	}
 	// The CLI asked the daemon for its settings, and read no settings
@@ -152,7 +164,106 @@ func TestBuilderRemoteFirstUse(t *testing.T) {
 	if n := len(mh.srv.RequestsTo("GET", "/v1/system/settings")); n == 0 {
 		t.Errorf("no settings request")
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, mh.harness, tmp)
+}
+
+// The CLI checks the free disk space for the image archive: before the
+// build, and for the size of the archive before the copy.
+func TestBuilderDiskSpace(t *testing.T) {
+	for name, tc := range map[string]struct {
+		free      func(archive int64) int64
+		err       error
+		code      int
+		builders  int
+		want, not string
+	}{
+		"no space before the build": {free: func(int64) int64 { return archiveMargin - 1 }, code: 125,
+			want: ": 256.0 MiB free, 256.0 MiB needed\nHint: Free some disk space, then run the command again."},
+		"no space for the archive": {free: func(n int64) int64 { return archiveMargin + n - 1 }, code: 125, builders: 1,
+			want: "Error: not enough free disk space for the image archive of the build in "},
+		"exact": {free: func(n int64) int64 { return archiveMargin + n }, builders: 1,
+			want: "Warning: "},
+		"less than the base template": {free: func(int64) int64 { return archiveMargin + 1<<30 }, builders: 1,
+			want: " has 1.2 GiB of free disk space. The archive of an image that starts from " + officialtemplates.BuilderImage("") + " can need 4.0 GiB there.\n"},
+		"enough":    {free: func(int64) int64 { return 1 << 40 }, builders: 1, not: "disk space"},
+		"not known": {free: func(int64) int64 { return 0 }, err: errors.New("statfs failed"), builders: 1, not: "disk space"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := tempDir(t)
+			h := newHarness(t)
+			buildSetup(t, h)
+			setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]}]`)
+			h.srv.Lock()
+			h.srv.Templates = []api.Template{{Id: "0ba5e0000001", Ref: officialtemplates.BuilderImage(""), Digest: "sha256:" + strings.Repeat("cd", 32), SizeBytes: 4 << 30}}
+			h.srv.Unlock()
+			hdr, err := tar.NewReader(bytes.NewReader(builtArchive(t, h))).Next()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.diskFree = func(dir string) (int64, error) {
+				if !strings.HasPrefix(dir, h.paths.BuildsDir()) {
+					t.Errorf("a check of %s", dir)
+				}
+				return tc.free(hdr.Size), tc.err
+			}
+			h.mustRun(tc.code, "template", "build", "-t", "my-tools:1", "app")
+			if !strings.Contains(h.errs(), tc.want) || tc.not != "" && strings.Contains(h.errs(), tc.not) {
+				t.Errorf("stderr = %q", h.errs())
+			}
+			if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != tc.builders {
+				t.Errorf("%d builder sandboxes", n)
+			}
+			if n := len(h.srv.Imports()); (n == 1) != (tc.code == 0) {
+				t.Errorf("%d imports", n)
+			}
+			h.srv.Lock()
+			left := len(h.srv.Sandboxes)
+			h.srv.Unlock()
+			if left != 0 {
+				t.Errorf("%d sandboxes stay", left)
+			}
+			wantEmpty(t, h, tmp)
+		})
+	}
+}
+
+// A build removes the archive folders that a stopped CLI left a day ago. It
+// keeps the folder of a build that runs, and all other files.
+func TestBuilderStaleArchives(t *testing.T) {
+	h := newHarness(t)
+	a := newApp(h.deps())
+	dir := h.paths.BuildsDir()
+	mk := func(name string, age time.Duration) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "image.tar"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	old, running, other := mk("build-1", 25*time.Hour), mk("build-2", time.Hour), mk("mine", 48*time.Hour)
+	got, err := a.archiveDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(got); err != nil || filepath.Dir(got) != dir || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
+		t.Errorf("archive folder %s: %v, %v", got, fi, err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("the old folder stays: %v", err)
+	}
+	for _, p := range []string{running, other} {
+		if _, err := os.Stat(filepath.Join(p, "image.tar")); err != nil {
+			t.Error(err)
+		}
+	}
 }
 
 // The builder sandbox is not trusted: a link or a folder at the path of
@@ -181,7 +292,7 @@ func TestBuilderCopyOutNotFile(t *testing.T) {
 			if left != 0 {
 				t.Errorf("the builder sandbox stays")
 			}
-			wantEmpty(t, tmp)
+			wantEmpty(t, h, tmp)
 		})
 	}
 }
@@ -203,7 +314,118 @@ func TestBuilderImportFails(t *testing.T) {
 	if left != 0 {
 		t.Errorf("the builder sandbox stays")
 	}
-	wantEmpty(t, tmp)
+	wantEmpty(t, mh.harness, tmp)
+}
+
+// A signal stops the build: Ctrl-C, or the hangup when the user closes the
+// terminal. The builder sandbox and the temporary folder do not stay.
+func TestBuilderSignal(t *testing.T) {
+	for _, sig := range []os.Signal{os.Interrupt, sigTerm, sigHup} {
+		if sig == nil {
+			continue // Not a signal of this system.
+		}
+		t.Run(signalName(sig), func(t *testing.T) {
+			tmp := tempDir(t)
+			h := newHarness(t)
+			buildSetup(t, h)
+			started := make(chan struct{})
+			h.srv.Lock()
+			h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
+				close(started)
+				<-x.Ctx.Done()
+				return 1
+			}
+			h.srv.Unlock()
+			done := make(chan int, 1)
+			go func() { done <- h.run("template", "build", "-t", "my-tools:1", "app") }()
+			<-started
+			if !h.signal(sig) {
+				t.Error("the build does not handle the signal")
+				h.signal(os.Interrupt)
+			}
+			if code := <-done; code != signalExit(sig) {
+				t.Errorf("exit %d, want %d; stderr %q", code, signalExit(sig), h.errs())
+			}
+			h.srv.Lock()
+			for _, sb := range h.srv.Sandboxes {
+				t.Errorf("the sandbox %s stays", sb.Name)
+			}
+			h.srv.Unlock()
+			wantEmpty(t, h, tmp)
+		})
+	}
+}
+
+// A command that nohup started ignores the hangup, and signalContext does not
+// change this.
+func TestContextSignalsNohup(t *testing.T) {
+	if sigHup == nil || sigHup == sigTerm {
+		t.Skip("this system has no hangup signal")
+	}
+	if !slices.Contains(contextSignals(), sigHup) {
+		t.Error("the hangup does not end a context")
+	}
+	signal.Ignore(sigHup)
+	defer signal.Reset(sigHup)
+	if got := contextSignals(); slices.Contains(got, sigHup) {
+		t.Errorf("signals %v with an ignored hangup", got)
+	}
+}
+
+// The hint of a failed build does not name the builder sandbox that the CLI
+// removed. With --keep, or when the CLI cannot remove the sandbox, the hint
+// of the daemon is still correct.
+func TestBuilderHint(t *testing.T) {
+	const daemonHint = "Check the sandbox: sandpit inspect "
+	for _, tc := range []struct {
+		name string
+		job  buildJob
+		// hint makes the hint of the daemon from the name of the builder.
+		hint func(name string) string
+		// lost makes the sandbox stay: its remove fails.
+		lost bool
+		want string
+	}{
+		{name: "the same command", hint: func(n string) string { return daemonHint + n },
+			want: "Run the command again. Use --keep to keep the builder sandbox and look for the cause."},
+		{name: "keep", job: buildJob{keep: true}, hint: func(n string) string { return daemonHint + n }, want: daemonHint + "NAME"},
+		{name: "the remove fails", hint: func(n string) string { return daemonHint + n }, lost: true, want: daemonHint + "NAME"},
+		{name: "another hint", hint: func(string) string { return "Free some disk space." }, want: "Free some disk space."},
+		{name: "no hint", hint: func(string) string { return "" }, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			buildSetup(t, h)
+			c, err := client.New(h.srv.Host(), client.WithPollInterval(2*time.Millisecond, 10*time.Millisecond))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := newApp(h.deps())
+			var name string
+			job := tc.job
+			job.base, job.tag = officialtemplates.BuilderImage(""), "my-tools:1"
+			job.prepare = func(_ context.Context, _ *client.Client, n string, _ *api.Sandbox) ([]string, error) {
+				name = n
+				if tc.lost {
+					h.srv.Close()
+				}
+				return nil, fmt.Errorf("prepare the builder: %w", &client.Error{Status: 500, Code: client.CodeInternal,
+					Message: "cannot reach the guest agent of sandbox " + n, Hint: tc.hint(n)})
+			}
+			_, err = a.runBuildJob(context.Background(), c, job)
+			if err == nil || name == "" {
+				t.Fatalf("error %v, builder %q", err, name)
+			}
+			// A command can add its own text.
+			code, msg, hint := classify(fmt.Errorf("the first use: %w", err))
+			if code != exitSandpit || msg != "the first use: prepare the builder: cannot reach the guest agent of sandbox "+name {
+				t.Errorf("exit %d, message %q", code, msg)
+			}
+			if want := strings.ReplaceAll(tc.want, "NAME", name); hint != want {
+				t.Errorf("hint %q, want %q", hint, want)
+			}
+		})
+	}
 }
 
 // When the wait ends (Ctrl-C), importStream cancels the import on the

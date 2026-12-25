@@ -11,6 +11,8 @@
 #   make generate    generate pkg/api from api/openapi.yaml
 #   make generate-proto check the driver plug-in protocol and generate its Go code
 #   make docs        write docs/cli.md and docs/api-scopes.md from the code
+#   make agent-pins  update the checksums of the agents after a change of a version (AGENTS)
+#   make base-digests print the digests of the published base templates, for BASE_DIGESTS
 #   make lint        check gofmt, go vet and staticcheck
 #   make staticcheck run staticcheck for Linux, macOS and Windows
 #   make vulncheck   look for known vulnerabilities in the Go modules
@@ -56,9 +58,14 @@ VERSION := 0.1.0-dev
 endif
 COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null)
 
+# BASE_DIGESTS pins the base templates in the build (the output of make
+# base-digests). Without it, a build uses the images that the tags name.
+BASE_DIGESTS ?=
+
 LDFLAGS := -s -w \
 	-X $(MODULE)/internal/version.Version=$(VERSION) \
-	-X $(MODULE)/internal/version.Commit=$(COMMIT)
+	-X $(MODULE)/internal/version.Commit=$(COMMIT) \
+	-X $(MODULE)/templates.defaultBaseDigests=$(BASE_DIGESTS)
 GOFLAGS_BUILD := -trimpath -ldflags '$(LDFLAGS)'
 
 # sandpit, sandpitd, sandpit-init and the credential helpers are static:
@@ -340,7 +347,7 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench \
-	generate generate-proto docs lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
+	generate generate-proto docs agent-pins base-digests lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
 	sdk-fake sdk-generate sdk-check sdk-test
@@ -493,6 +500,20 @@ generate-proto:
 docs:
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./internal/cli -run '^TestReference$$' -count=1
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./api -run '^TestScopeDoc$$' -count=1
+
+## agent-pins: update the pinned checksums in templates/*/Dockerfile from the npm registry and the files of the vendors.
+# AGENTS selects the templates, for example AGENTS="codex kiro". With
+# AGENT_PINS_FLAGS=-check, no file changes, and a value that is not current
+# is an error.
+agent-pins:
+	$(GO) run ./internal/templates/agentpins $(AGENT_PINS_FLAGS) $(AGENTS)
+
+## base-digests: print the digests of the published base templates, for BASE_DIGESTS of a build.
+# The release workflow runs it. Use make -s, so that the output has only the
+# digests. With BASE_DIGESTS_FLAGS=-allow-missing, the output is empty when
+# the registry does not have the images.
+base-digests:
+	@$(GO) run ./internal/templates/basedigests $(BASE_DIGESTS_FLAGS)
 
 ## lint: check the format, run go vet and staticcheck.
 lint: fmt vet staticcheck
@@ -795,7 +816,7 @@ endif
 	sed 's|/usr/bin/sandpitd|$(BINDIR)/sandpitd|' packaging/systemd/sandpitd.service \
 		> $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
 	chmod 0644 $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
-	@echo "Installed. Start the daemon with: systemctl --user daemon-reload && systemctl --user enable --now sandpitd"
+	@echo "Installed. Prepare this computer and start the daemon, as your own user, with: sandpit setup"
 
 ## uninstall: remove the installed files.
 uninstall:

@@ -15,6 +15,8 @@ import {
 import { RequestError, errorFromAnswer, errorFromOperation } from "./errors.js";
 import type { operations as Operations, paths } from "./generated/schema.js";
 import type {
+  AgentInfo,
+  AgentUpdate,
   Approval,
   ApprovalAnswer,
   CustomSecretSpec,
@@ -33,6 +35,7 @@ import type {
   KitGrantRequest,
   KitInspectRequest,
   KitInspection,
+  LogLevel,
   McpLoginRequest,
   McpServer,
   McpServerSpec,
@@ -73,6 +76,9 @@ import type {
   SecretLoginRequest,
   SecretVerification,
   Service,
+  SettingsChange,
+  SettingsChangeResult,
+  SettingsList,
   SSHEndpoint,
   SystemInfo,
   Template,
@@ -231,11 +237,30 @@ export type ListHostMountsParams = Query<"listHostMounts">;
 export type ListVolumesParams = Query<"listVolumes">;
 /** The filters of listMCPServers. */
 export type ListMCPServersParams = Query<"listMcpServers">;
+/** The parameters of listAgents. */
+export type ListAgentsParams = Query<"listAgents">;
+
+/** The options of startSandbox. */
+export interface StartSandboxOptions extends IdempotentCallOptions {
+  /**
+   * False starts the sandbox with no agent session. createExec with agent then
+   * starts the agent, for example with resume or agent_args. The default is
+   * true. A daemon with no agent-run in the features of systemInfo starts the
+   * agent too.
+   */
+  startAgent?: boolean;
+}
 
 /** The options of stopSandbox. */
 export interface StopSandboxOptions extends IdempotentCallOptions {
   /** The number of seconds before the daemon kills the guest. The default comes from the daemon. */
   timeout?: number;
+}
+
+/** The options of updateAgent. */
+export interface UpdateAgentOptions extends IdempotentCallOptions {
+  /** "pinned", "latest" or a version number. With no value, the agent gets the newest version. */
+  version?: string;
 }
 
 /** The options of restartSandbox. */
@@ -346,6 +371,11 @@ export interface ImportSandboxOptions extends CallOptions {
   backend?: string;
   /** Leave out the extra mounts of the sandbox. */
   dropMounts?: boolean;
+  /**
+   * Accept a workspace or a mount that is the home folder of the user, that
+   * holds it, or that has keys or logins.
+   */
+  allowSensitiveFolders?: boolean;
   /** Start the sandbox after the import. */
   start?: boolean;
 }
@@ -676,12 +706,12 @@ export class Sandpit {
   }
 
   /** startSandbox starts the operation that starts a stopped sandbox. */
-  async startSandbox(id: string, o: IdempotentCallOptions = {}): Promise<Operation> {
+  async startSandbox(id: string, o: StartSandboxOptions = {}): Promise<Operation> {
     return this.#retry(o, (key) =>
       this.#json(
         202,
         this.api.POST("/v1/sandboxes/{id}/start", {
-          params: { path: { id }, header: { "Idempotency-Key": key } },
+          params: { path: { id }, header: { "Idempotency-Key": key }, query: { start_agent: o.startAgent } },
           signal: o.signal,
         }),
       ),
@@ -869,6 +899,9 @@ export class Sandpit {
     if (o.dropMounts) {
       q.set("drop_mounts", "true");
     }
+    if (o.allowSensitiveFolders) {
+      q.set("allow_sensitive_folders", "true");
+    }
     if (o.start) {
       q.set("start", "true");
     }
@@ -896,7 +929,11 @@ export class Sandpit {
     );
   }
 
-  /** createExec makes a command session in a sandbox. */
+  /**
+   * createExec makes a command session in a sandbox. With agent, it gives the
+   * agent session and starts the agent when it does not run: resume continues
+   * the last conversation, and prompt runs one task with no terminal.
+   */
   async createExec(sandbox: string, req: ExecCreate, o: IdempotentCallOptions = {}): Promise<Exec> {
     return this.#retry(o, (key) =>
       this.#json(
@@ -1322,6 +1359,35 @@ export class Sandpit {
     return this.#json(200, this.api.POST("/v1/approvals/{id}", { params: { path: { id } }, body: a, signal: o.signal }));
   }
 
+  // Agents.
+
+  /**
+   * listAgents lists the agents, with the version that a new sandbox gets.
+   * With check: true, the daemon first asks the vendors for the newest
+   * versions, which can take up to one minute.
+   */
+  async listAgents(params: ListAgentsParams = {}, o: CallOptions = {}): Promise<AgentInfo[]> {
+    return this.#json(200, this.api.GET("/v1/agents", { params: { query: params }, signal: o.signal }));
+  }
+
+  /**
+   * updateAgent starts the operation that gives new sandboxes another
+   * version of an agent. o.version selects the version.
+   */
+  async updateAgent(name: string, o: UpdateAgentOptions = {}): Promise<Operation> {
+    const body: AgentUpdate = o.version === undefined ? {} : { version: o.version };
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/agents/{name}/update", {
+          params: { path: { name }, header: { "Idempotency-Key": key } },
+          body,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
   // Templates.
 
   /** listTemplates lists the templates on the host. */
@@ -1441,9 +1507,31 @@ export class Sandpit {
   }
 
   /**
+   * settings gets the keys of the settings file of the daemon with their
+   * values. It needs a token with the scope admin. No value has a password or
+   * a token.
+   */
+  async settings(o: CallOptions = {}): Promise<SettingsList> {
+    return this.#json(200, this.api.GET("/v1/system/settings/keys", { signal: o.signal }));
+  }
+
+  /**
+   * changeSettings sets or removes keys of the settings file in one step. The
+   * daemon then reads its files again: an error of that is in reload.
+   */
+  async changeSettings(c: SettingsChange, o: CallOptions = {}): Promise<SettingsChangeResult> {
+    return this.#json(200, this.api.PATCH("/v1/system/settings/keys", { body: c, signal: o.signal }));
+  }
+
+  /** setLogLevel changes the level of the daemon log until the daemon stops. */
+  async setLogLevel(level: LogLevel, o: CallOptions = {}): Promise<void> {
+    await this.#json(200, this.api.PUT("/v1/system/log-level", { body: { level }, signal: o.signal }));
+  }
+
+  /**
    * reloadDaemon makes the daemon read the settings and the policy again. A
-   * part with an error keeps its old state, and does not throw: check ok
-   * and parts of the result.
+   * part with an error keeps its old state, and does not reject the promise:
+   * check ok and parts of the result.
    */
   async reloadDaemon(o: IdempotentCallOptions = {}): Promise<ReloadResult> {
     return this.#retry(o, (key) =>

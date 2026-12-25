@@ -340,9 +340,11 @@ func (h *helper) mountRootfs() error {
 	c := h.cfg
 	p := c.Plan
 	upper, work := c.DataPath(vmmconf.UpperDir), c.DataPath(vmmconf.WorkDir)
+	// The topmost folder of the template gives the root folder.
+	top := c.LowerDirs[len(c.LowerDirs)-1]
 	var st unix.Stat_t
-	if err := unix.Stat(c.LowerDir, &st); err != nil {
-		return fmt.Errorf("template root file system %s: %w", c.LowerDir, err)
+	if err := unix.Stat(top, &st); err != nil {
+		return fmt.Errorf("template root file system %s: %w", top, err)
 	}
 	// The upper folder is the root folder of the guest. On a new disk, it
 	// gets the owner and mode of the template root.
@@ -375,7 +377,7 @@ func (h *helper) mountRootfs() error {
 			}
 		}
 	}
-	return mountOverlay(c.LowerDir, upper, work, c.Path(vmmconf.RootfsDir), p.Rootless)
+	return mountOverlay(c.LowerDirs, upper, work, c.Path(vmmconf.RootfsDir), p.Rootless, 0, "")
 }
 
 // mountReview mounts the review overlay of the workspace, when the sandbox

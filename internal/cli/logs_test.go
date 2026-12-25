@@ -86,7 +86,7 @@ func TestLogsFollow(t *testing.T) {
 	// The stream ends although the sandbox runs.
 	done = start()
 	close(follow)
-	if code := <-done; code != exitFailed || !strings.Contains(h.errs(), "ended, but the sandbox runs") {
+	if code := <-done; code != exitSandpit || !strings.Contains(h.errs(), "ended, but the sandbox runs") {
 		t.Errorf("end of the stream: exit %d, %q", code, h.errs())
 	}
 	h.srv.Lock()

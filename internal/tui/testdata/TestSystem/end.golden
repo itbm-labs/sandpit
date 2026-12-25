@@ -24,7 +24,7 @@
    Memory                 4.0 GiB
    Disk                   64.0 GiB
    MCP gateway            on for new sandboxes
-   Template base          ghcr.io/itbm-labs/sandpit/base:1
+   Template base          ghcr.io/itbm-labs/sandpit/base:1-docker
    Agent claude           ghcr.io/itbm-labs/sandpit-claude:2026.12
  Read at 12:00:00. Press r to read again. Lines 17-42 of 42.
  ↑/k up • ↓/j down • ? help • q quit

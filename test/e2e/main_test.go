@@ -62,6 +62,9 @@
 //   - SANDPIT_E2E_AGENT_TEMPLATES: the templates of the agent smoke tests,
 //     as AGENT=REF items with commas between them. A smoke test skips
 //     when its agent is not in the list.
+//   - SANDPIT_E2E_BASE_TEMPLATES: the base templates of TestBaseTemplates,
+//     as NAME=REF items with commas between them. The names are slim,
+//     docker and full.
 //   - SANDPIT_E2E_LOGS: a folder. When a test fails, or the shared daemon
 //     does not start or stop, the harness copies the logs of the daemon, of
 //     the microVM helpers and of the plug-ins to this folder. CI sets it,

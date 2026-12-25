@@ -315,6 +315,7 @@ func (m *manager) runRepair(ctx context.Context, e *entry, sb *Sandbox, p *creat
 	// A client can publish a port of a sandbox that is not complete.
 	sb.Ports = e.sb.Ports
 	e.sb, e.ag = sb, agentState{}
+	// The new request can give other accounts than the first one.
 	m.accounts.Set(sb.Name, sb.Accounts)
 	e.kit = nil
 	e.review = nil

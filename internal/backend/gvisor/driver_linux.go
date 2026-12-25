@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
@@ -412,8 +414,15 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	if err := d.waitUnlocked(ctx, data); err != nil {
 		return err
 	}
-	if fi, err := os.Stat(spec.Image.RootfsDir); err != nil || !fi.IsDir() || !filepath.IsAbs(spec.Image.RootfsDir) {
-		return fmt.Errorf("the template root file system %q is not a folder", spec.Image.RootfsDir)
+	lowers := spec.Image.Rootfs()
+	if len(lowers) == 0 {
+		return errors.New("the template has no root file system")
+	}
+	for i, dir := range lowers {
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || !filepath.IsAbs(dir) {
+			return fmt.Errorf("the template root file system %q is not a folder", dir)
+		}
+		lowers[i] = filepath.Clean(dir)
 	}
 	for _, m := range spec.Mounts {
 		fi, err := os.Stat(m.Source)
@@ -485,7 +494,7 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		Hostname:   hostname,
 		RuntimeDir: run,
 		DataDir:    data,
-		LowerDir:   filepath.Clean(spec.Image.RootfsDir),
+		LowerDirs:  lowers,
 		InitPath:   initPath,
 		Runsc:      vmmconf.Runsc{Path: runsc, Platform: platform(settings), ExtraFlags: settings.Runsc.ExtraFlags},
 		Plan:       plan,
@@ -1042,17 +1051,48 @@ func (d *driver) UnpackLayers(ctx context.Context, layers []string, dst string) 
 	if !filepath.IsAbs(dst) || filepath.Clean(dst) != dst || dst == "/" {
 		return fmt.Errorf("bad target folder %q", dst)
 	}
-	abs := make([]string, len(layers))
-	for i, l := range layers {
-		a, err := filepath.Abs(l)
-		if err != nil {
-			return err
-		}
-		abs[i] = a
+	abs, err := absPaths(layers)
+	if err != nil {
+		return err
 	}
 	plan, err := userns.NewPlan()
 	if err != nil {
 		return err
 	}
 	return d.unpack(ctx, plan, abs, dst)
+}
+
+// UnpackStack unpacks the layers of an image into several folders, each
+// above the ones before it (Image.RootfsDirs). It implements
+// templates.StackUnpacker.
+func (d *driver) UnpackStack(ctx context.Context, folders []unpack.Folder, work string) error {
+	folders = slices.Clone(folders)
+	for i := range folders {
+		abs, err := absPaths(folders[i].Layers)
+		if err != nil {
+			return err
+		}
+		folders[i].Layers = abs
+	}
+	plan, err := userns.NewPlan()
+	if err != nil {
+		return err
+	}
+	return d.unpackStack(ctx, plan, folders, work)
+}
+
+// StacksRootfs tells that Start accepts Image.RootfsDirs. It implements
+// backend.RootfsStacker.
+func (d *driver) StacksRootfs() bool { return true }
+
+func absPaths(names []string) ([]string, error) {
+	out := make([]string, len(names))
+	for i, n := range names {
+		a, err := filepath.Abs(n)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = a
+	}
+	return out, nil
 }

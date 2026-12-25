@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/termmode"
 )
 
 const (
@@ -118,6 +119,9 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	}
 	if old := m.execs[req.ExecID]; old != nil {
 		if pid, running := old.runState(); running {
+			if isAgent && req.New {
+				return errResp(guestproto.ErrAgentRunning)
+			}
 			if isAgent {
 				return guestproto.Response{OK: true, PID: pid, Running: true}
 			}
@@ -299,7 +303,11 @@ func (m *execManager) kill() {
 func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec, error) {
 	argv := req.Argv
 	tty, stdin := req.TTY, req.Stdin
+	terminal := req.Terminal
 	if agentSession {
+		if terminal == nil {
+			terminal = a.cfg.Terminal
+		}
 		if err := a.kitSessionReady(); err != nil {
 			return execSpec{}, err
 		}
@@ -317,7 +325,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 	}
 	// A session verb of the kits (kitsessions.go).
 	var verbEnv map[string]string
-	if !agentSession && argv[0] == guestproto.KitSessionCommand {
+	if argv[0] == guestproto.KitSessionCommand && (!agentSession || len(req.Argv) > 0) {
 		if a.cfg.Kit != nil && !a.kit.started.Load() {
 			return execSpec{}, errors.New("the kits of the sandbox did not start yet; a session verb runs after them")
 		}
@@ -332,7 +340,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 			return execSpec{}, errors.New("a command argument has a NUL byte")
 		}
 	}
-	if err := checkEnv(req.Env); err != nil {
+	if err := errors.Join(checkEnv(req.Env), checkEnv(terminal)); err != nil {
 		return execSpec{}, err
 	}
 	userSpec := req.User
@@ -344,12 +352,13 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 		return execSpec{}, err
 	}
 	env := buildEnv(envSpec{
-		Image:   a.imageEnv,
-		User:    u,
-		Config:  a.cfg.Env,
-		CA:      a.caEnv,
-		Request: req.Env,
-		TTY:     tty,
+		Image:    a.imageEnv,
+		User:     u,
+		Terminal: terminal,
+		Config:   a.sessionEnv(),
+		CA:       a.caEnv,
+		Request:  req.Env,
+		TTY:      tty,
 	})
 	env = overlayEnv(kitExecEnv(a.cfg.Kit, env), verbEnv)
 	// The working folder comes first: a relative command, such as
@@ -484,6 +493,13 @@ type session struct {
 
 	pipes []*outPipe // the output
 
+	// TTY: the terminal modes at the start of the ring (redraw.go).
+	modes *termmode.Tracker
+	// TTY: the terminal size that the last client gave, and whether a
+	// redraw changes it for a short time.
+	rows, cols int
+	redrawing  bool
+
 	ptmx        *os.File    // TTY: the PTY master
 	stdin       *os.File    // no TTY: the write end of the stdin pipe, or nil
 	input       *stdinQueue // the input for the PTY or the pipe, or nil
@@ -503,6 +519,9 @@ func newSession(id string, tty bool, seq uint64, lg *logger, r *reaper) *session
 		done:   make(chan struct{}),
 	}
 	s.room.L = &s.mu
+	if tty {
+		s.followModes()
+	}
 	return s
 }
 
@@ -563,7 +582,7 @@ func (s *session) spawn(spec execSpec) (err error) {
 		child = append(child, slave)
 		pumps = append(pumps, pumpFile{master, guestproto.FrameStdout})
 		_ = setWinsize(master, spec.rows, spec.cols)
-		s.ptmx = master
+		s.ptmx, s.rows, s.cols = master, spec.rows, spec.cols
 		fd := slave.Fd()
 		files = []uintptr{fd, fd, fd}
 		sys.Setctty = true
@@ -751,7 +770,8 @@ func (s *session) subscribe() *subscriber {
 		mode = clientHolds
 	}
 	sub := newSubscriber(mode)
-	sub.queue, sub.pending = s.ring.snapshot(), s.ring.len()
+	sub.modes = s.restoreModes
+	sub.refill(s.ring)
 	if s.finished {
 		sub.pushExit(s.code)
 		return sub
@@ -934,6 +954,12 @@ func (s *session) resize(rows, cols int) error {
 	if !s.tty {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rows, s.cols = rows, cols
+	if s.redrawing {
+		return nil // the redraw sets the size at its end
+	}
 	return setWinsize(s.ptmx, rows, cols)
 }
 
@@ -957,6 +983,7 @@ func (s *session) signal(sig syscall.Signal) error {
 // the stream or stop is closed. Then it disconnects the client.
 func (s *session) readInput(st net.Conn, sub *subscriber, stop <-chan struct{}) {
 	defer sub.close()
+	first := true // the first size of this client did not come yet
 	for {
 		typ, data, err := guestproto.ReadTyped(st)
 		if err != nil {
@@ -970,6 +997,10 @@ func (s *session) readInput(st net.Conn, sub *subscriber, stop <-chan struct{}) 
 		case guestproto.FrameResize:
 			var r guestproto.Resize
 			if json.Unmarshal(data, &r) == nil {
+				if first {
+					first = false
+					s.redraw(r.Rows, r.Cols)
+				}
 				_ = s.resize(r.Rows, r.Cols)
 			}
 		case guestproto.FrameSignal:
@@ -1035,6 +1066,8 @@ const (
 // subscriber is the output queue of one attach client.
 type subscriber struct {
 	mode clientMode
+	// modes is restoreModes of the session, or nil.
+	modes func() []outChunk
 
 	mu      sync.Mutex
 	cond    sync.Cond
@@ -1053,6 +1086,20 @@ func newSubscriber(mode clientMode) *subscriber {
 	return u
 }
 
+// refill makes the output of the ring the queue. In a TTY session, the
+// terminal modes at the start of the ring come first. The caller holds the
+// mutex of the session.
+func (u *subscriber) refill(ring *outputRing) {
+	u.queue, u.pending = nil, ring.len()
+	if u.modes != nil {
+		u.queue = u.modes()
+	}
+	for _, c := range u.queue {
+		u.pending += len(c.data)
+	}
+	u.queue = append(u.queue, ring.snapshot()...)
+}
+
 // push adds output to the queue. ring is the output ring of the session,
 // which has c already.
 func (u *subscriber) push(c outChunk, ring *outputRing) {
@@ -1066,7 +1113,7 @@ func (u *subscriber) push(c outChunk, ring *outputRing) {
 	if u.pending > maxPending {
 		switch u.mode {
 		case clientSkips:
-			u.queue, u.pending = ring.snapshot(), ring.len()
+			u.refill(ring)
 			u.skips++
 		case clientDrops:
 			u.closed, u.dropped = true, true

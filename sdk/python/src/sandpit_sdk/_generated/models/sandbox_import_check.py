@@ -24,6 +24,8 @@ class SandboxImportCheck:
         name (str | Unset): The name of the new sandbox.
         workspace (str | Unset): The absolute path of the workspace on this host.
         drop_mounts (bool | Unset):  Default: False.
+        allow_sensitive_folders (bool | Unset): Accept a workspace or a mount that is the home folder of the user, that
+            holds it, or that has keys or logins. The default is false.
         backend (str | Unset):
     """
 
@@ -31,6 +33,7 @@ class SandboxImportCheck:
     name: str | Unset = UNSET
     workspace: str | Unset = UNSET
     drop_mounts: bool | Unset = False
+    allow_sensitive_folders: bool | Unset = UNSET
     backend: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -42,6 +45,8 @@ class SandboxImportCheck:
         workspace = self.workspace
 
         drop_mounts = self.drop_mounts
+
+        allow_sensitive_folders = self.allow_sensitive_folders
 
         backend = self.backend
 
@@ -58,6 +63,8 @@ class SandboxImportCheck:
             field_dict["workspace"] = workspace
         if drop_mounts is not UNSET:
             field_dict["drop_mounts"] = drop_mounts
+        if allow_sensitive_folders is not UNSET:
+            field_dict["allow_sensitive_folders"] = allow_sensitive_folders
         if backend is not UNSET:
             field_dict["backend"] = backend
 
@@ -76,6 +83,8 @@ class SandboxImportCheck:
 
         drop_mounts = d.pop("drop_mounts", UNSET)
 
+        allow_sensitive_folders = d.pop("allow_sensitive_folders", UNSET)
+
         backend = d.pop("backend", UNSET)
 
         sandbox_import_check = cls(
@@ -83,6 +92,7 @@ class SandboxImportCheck:
             name=name,
             workspace=workspace,
             drop_mounts=drop_mounts,
+            allow_sensitive_folders=allow_sensitive_folders,
             backend=backend,
         )
 

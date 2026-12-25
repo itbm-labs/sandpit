@@ -7,6 +7,8 @@ body:
       value: |
         Thank you for the report. [Troubleshooting](https://github.com/itbm-labs/sandpit/blob/main/docs/troubleshooting.md) has the solution of common problems.
 
+        Run `sandpit doctor --format markdown`. It prints the text for most of the fields below, with no secrets and no private paths. Look at the text before you copy it.
+
         Do not put secrets, API keys or tokens in this form. For a security vulnerability, do not use this form. See [SECURITY.md](https://github.com/itbm-labs/sandpit/blob/main/SECURITY.md).
   - type: textarea
     id: what-happened
@@ -127,8 +129,13 @@ body:
     id: logs
     attributes:
       label: Log lines about the problem
-      description: For example from "sandpit daemon logs --tail 200" or "journalctl --user -u sandpitd". Remove private data first, for example the names of hosts and folders.
+      description: For example from "sandpit doctor --format markdown", "sandpit daemon logs --tail 200" or "journalctl --user -u sandpitd". Remove private data first, for example the names of hosts and folders.
       render: text
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Diagnostics bundle
+      description: Optional. Run "sandpit doctor --bundle sandpit.tar.gz", look at its files, and drop the archive here. It has the logs and the states of the sandboxes, with no secrets and no names.
   - type: checkboxes
     id: checks
     attributes:

@@ -15,6 +15,8 @@
 //     daemon reports for that sandbox, or, for VS Code and Cursor, a
 //     vscode-remote URI that the app makes from the sandbox. The app asks
 //     in a native dialog before it changes ~/.ssh/config.
+//   - SandboxService.Create and JobService.CreateSandbox ask in a native
+//     dialog before a sandbox gets the home folder or a folder with keys.
 //   - SandboxService.OpenPort takes a sandbox ID and a host port, not a
 //     URL. It opens http://IP:PORT/ only for a port that the daemon reports
 //     for that sandbox.
@@ -200,7 +202,7 @@ func New(d Deps) (*Set, error) {
 		Kit:      &KitService{d: &d, builds: newBuildsFor(d.CLI, d.Emitter, d.Host, EventKitBuild, "kit-build-")},
 		Mcp:      &McpService{d: &d},
 		Display:  &DisplayService{d: &d},
-		Job:      &JobService{d: &d, jobs: newJobs(&d, builds)},
+		Job:      &JobService{d: &d, jobs: newJobs(&d)},
 		Execs:    d.Execs,
 		Displays: d.Displays,
 	}, nil

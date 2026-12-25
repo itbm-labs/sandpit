@@ -239,6 +239,13 @@ have this field. When the variables are not set,
 Docker Agent shows a warning for the entry and continues with its other
 tools.
 
+Gemini CLI shows an error for an MCP server that has no tools. So the
+`gemini` agent gets the entry only when the gateway has a server for it: a
+definition that is approved and enabled. When you add the first server while
+the sandbox runs, the sandbox gets the entry at once. Then restart Gemini
+CLI in the sandbox, because it reads the file only at its start. The other
+agents always have the entry.
+
 The entries of the user in the file stay. Sandpit changes only its own
 entry. In `config.toml`, Sandpit changes only the block between
 `# BEGIN sandpit (managed)` and `# END sandpit (managed)`.
@@ -414,7 +421,8 @@ request of a sandbox. These rules apply:
 - A helper is mountless. It uses the `shell` agent, and it has no MCP
   gateway.
 - The image is the `--image` of the definition, or the setting
-  `templates.base_image`.
+  `templates.base_image`. The default is the base template `docker`, which has
+  Node.js and Python with uv. A helper never starts a Docker Engine.
 - The limits are those of the definition, else `mcp.helper.resources`,
   else `resources`.
 - A helper stops when its parent stops. It also stops when it gets no

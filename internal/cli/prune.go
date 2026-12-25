@@ -223,8 +223,7 @@ func (a *app) templatePruneCmd() *cobra.Command {
   - with --all, also each other template that no sandbox uses
 
 It asks first when it removes templates. The next sandbox that needs a removed
-template pulls it again. An official agent template that you remove is built
-again, and this can take some minutes.
+template downloads it again.
 
 Prune does not remove kits. See sandpit kit rm.`,
 		Example: `  sandpit template prune
@@ -356,7 +355,9 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 	slices.SortFunc(templates, func(x, y api.Template) int { return strings.Compare(x.Ref, y.Ref) })
 	layers := du.TemplatesBytes - leftover
 	for _, tpl := range templates {
-		n := tpl.SizeBytes + val(tpl.BaseDiskBytes)
+		// The space that a removal of this template frees.
+		disk, shared := tpl.Space()
+		n := disk - shared
 		layers -= n
 		details := "in use"
 		if !tpl.InUse {
@@ -368,9 +369,9 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 	}
 	if verbose && du.Templates != nil {
 		if du.LeftoverBytes == nil {
-			row("layers", "", max(layers, 0), "the downloaded layers, also of a pull that runs")
+			row("layers", "", max(layers, 0), "the shared layers of the templates, the kits, and the files of a pull that runs")
 		} else {
-			row("layers", "", max(layers, 0), "the downloaded layers of the templates and the kits")
+			row("layers", "", max(layers, 0), "the shared layers of the templates, and the kits")
 			row("leftovers", "", leftover, "the files of pulls that stopped")
 		}
 	} else {

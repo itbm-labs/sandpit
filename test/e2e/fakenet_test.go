@@ -118,7 +118,10 @@ type FakeNet struct {
 	// Token is a random value in each answer of the servers.
 	Token string
 
-	names    map[string]bool
+	names map[string]bool
+	// others are more names that Handle accepts: a server that is not of
+	// the FakeNet gives their requests to handler (see newOfflineProxy).
+	others   []string
 	tlsAddr  string
 	httpAddr string
 	echoAddr string
@@ -367,7 +370,7 @@ func (f *FakeNet) serveEchoTCP(t testing.TB) string {
 // fakeNames, as http.ServeMux.Handle does for a bad pattern.
 func (f *FakeNet) Handle(host string, h http.Handler) {
 	host = strings.ToLower(host)
-	if !f.names[host] {
+	if !f.names[host] && !slices.Contains(f.others, host) {
 		panic(fmt.Sprintf("fakenet: Handle: %q is not in fakeNames", host))
 	}
 	f.mu.Lock()

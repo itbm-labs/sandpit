@@ -12,6 +12,11 @@
 //	  timeout: 30s
 //	docker: true
 //	agent_context: true
+//	host_time_zone: true     # TZ in the sandboxes
+//	agent_setup:             # answer the first questions of an agent
+//	  "*": true
+//	  codex: false
+//	agent_config: off        # share | off: your skills and instructions
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -33,8 +38,12 @@
 //	file_events:
 //	  enabled: true
 //	  max_watches: 65536
+//	agents:
+//	  claude:
+//	    version: latest       # pinned | latest | a version number
+//	  codex: ghcr.io/example/codex:1   # a template of your own
 //	templates:
-//	  base_image: ghcr.io/itbm-labs/sandpit/base:1
+//	  base_image: docker
 //	oauth:
 //	  browser_shim: true
 //	  open_command: []        # empty: $BROWSER, xdg-open, open or rundll32
@@ -74,6 +83,8 @@
 //	    - name: example
 //	      path: /usr/local/lib/sandpit/plugins/sandpit-driver-example
 //	      sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+//	updates:
+//	  check: false            # look for a new version one time each day
 //
 // The parts of the daemon read the settings at different times. The doc
 // comment of Live tells when a change of each new key applies.
@@ -99,7 +110,14 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
+)
+
+// The values of Settings.AgentConfig.
+const (
+	AgentConfigShare = "share"
+	AgentConfigOff   = "off"
 )
 
 // Settings are the daemon settings.
@@ -122,6 +140,10 @@ type Settings struct {
 	// file of the agent, in the home folder of the guest. Nil means on.
 	// Use AgentContextEnabled to read it.
 	AgentContext *bool `yaml:"agent_context,omitempty" json:"agent_context,omitempty"`
+	// HostTimeZone gives the name of the time zone of the host to each
+	// sandbox that starts, as TZ. Nil means on. Use HostTimeZoneEnabled to
+	// read it.
+	HostTimeZone *bool `yaml:"host_time_zone,omitempty" json:"host_time_zone,omitempty"`
 	// Runsc configures the gVisor backend.
 	Runsc Runsc `yaml:"runsc" json:"runsc"`
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
@@ -132,9 +154,20 @@ type Settings struct {
 	DecisionHooks []DecisionHook `yaml:"decision_hooks" json:"decision_hooks"`
 	// Network holds settings of the egress proxy.
 	Network Network `yaml:"network" json:"network"`
-	// Agents maps an agent name to a template reference, to override the
-	// default template of an agent.
-	Agents map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// Agents has the settings of the agents, with the agent name as the
+	// key: another template, or another version of the agent.
+	Agents map[string]Agent `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// AgentSetup tells for each agent if Sandpit answers the questions of
+	// its first start, for example the trust in the workspace folder
+	// (agents.Setup). The key is an agent name, or "*" for each other
+	// agent. An agent with no value gets the answers. Use
+	// AgentSetupEnabled to read it.
+	AgentSetup map[string]bool `yaml:"agent_setup,omitempty" json:"agent_setup,omitempty"`
+	// AgentConfig tells if the sandboxes that start get the configuration
+	// of the user for the agent (agents.UserConfig): AgentConfigShare or
+	// AgentConfigOff. Empty means that the user made no choice, and has the
+	// effect of AgentConfigOff. Use AgentConfigShared to read it.
+	AgentConfig string `yaml:"agent_config,omitempty" json:"agent_config,omitempty"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -164,6 +197,8 @@ type Settings struct {
 	CredentialHelpers CredentialHelpers `yaml:"credential_helpers" json:"credential_helpers"`
 	// Drivers configures the backend drivers that are plug-ins.
 	Drivers Drivers `yaml:"drivers" json:"drivers"`
+	// Updates configures the hint about new versions of Sandpit.
+	Updates Updates `yaml:"updates" json:"updates"`
 }
 
 // OAuth configures the OAuth logins of agents. The daemon keeps the
@@ -604,6 +639,15 @@ const (
 	maxEnvName = 256
 )
 
+// Updates configures the hint about new versions of Sandpit. Only the CLI
+// reads it. The daemon never looks for a new version.
+type Updates struct {
+	// Check lets the CLI ask GitHub for the latest release, at most one
+	// time each day. The default is off: Sandpit makes no connection of its
+	// own that the user does not know about.
+	Check bool `yaml:"check" json:"check"`
+}
+
 // Drivers configures the backend drivers that are plug-ins. The daemon
 // reads these keys only when it starts.
 type Drivers struct {
@@ -647,13 +691,14 @@ const (
 
 // Templates configures the official templates.
 type Templates struct {
-	// BaseImage is the reference of the base image: the template of the
-	// shell agent and of the builder sandbox, and the base of the official
-	// agent templates. It must be a registry reference. Empty means the
-	// default of the build, ghcr.io/itbm-labs/sandpit/base:1 (see package
-	// officialtemplates). The reference is part of the name of each
+	// BaseImage is the base image: the template of the shell agent and the
+	// base of the official agent templates. It is the short name of a base
+	// template ("slim", "docker" or "full") or a registry reference. Empty
+	// means docker, ghcr.io/itbm-labs/sandpit/base:1-docker (see package
+	// officialtemplates). The builder sandbox uses it too, but gets docker
+	// in the place of slim. The reference is part of the name of each
 	// official agent template, so a new value gives new names, and the
-	// next use of an agent builds its template again.
+	// next use of an agent makes its template again.
 	BaseImage string `yaml:"base_image,omitempty" json:"base_image,omitempty"`
 }
 
@@ -672,8 +717,8 @@ type Approvals struct {
 
 // Runsc configures gVisor.
 type Runsc struct {
-	// Path is the runsc binary. Empty means "runsc" in PATH, then
-	// /usr/lib/sandpit/runsc.
+	// Path is the runsc binary. Empty means "runsc" in PATH, then the
+	// places of runscpath.Places.
 	Path string `yaml:"path" json:"path"`
 	// Platform is the gVisor platform. The default is "systrap".
 	Platform string `yaml:"platform" json:"platform"`
@@ -798,6 +843,47 @@ func (s Settings) FileEventsMaxWatches() int {
 // shim as BROWSER.
 func (s Settings) BrowserShimEnabled() bool {
 	return s.OAuth.BrowserShim == nil || *s.OAuth.BrowserShim
+}
+
+// HostTimeZoneEnabled tells if the sandboxes that start get the time zone of
+// the host.
+func (s Settings) HostTimeZoneEnabled() bool {
+	return s.HostTimeZone == nil || *s.HostTimeZone
+}
+
+// AgentConfigShared tells if the sandboxes that start get the configuration
+// of the user for the agent.
+func (s Settings) AgentConfigShared() bool { return s.AgentConfig == AgentConfigShare }
+
+// AgentSetupEnabled tells if Sandpit answers the questions of the first
+// start of the agent in the sandboxes that start.
+func (s Settings) AgentSetupEnabled(agent string) bool {
+	if on, ok := s.AgentSetup[agent]; ok {
+		return on
+	}
+	on, ok := s.AgentSetup[AllAgents]
+	return on || !ok
+}
+
+// AllAgents is the key of agent_setup for each agent with no key of its
+// own.
+const AllAgents = "*"
+
+// validateAgentSetup checks the agent names of agent_setup.
+func (s Settings) validateAgentSetup() error {
+	for _, name := range slices.Sorted(maps.Keys(s.AgentSetup)) {
+		if name == AllAgents {
+			continue
+		}
+		if _, ok := agents.Lookup(name); !ok {
+			var names []string
+			for _, a := range agents.Builtin() {
+				names = append(names, a.Name)
+			}
+			return fmt.Errorf("agent_setup: %q is not an agent; use one of %s, or \"*\" for all agents", name, strings.Join(names, ", "))
+		}
+	}
+	return nil
 }
 
 // MirrorEnabled tells if the registry mirror is on for the sandboxes that
@@ -1039,6 +1125,12 @@ func (s Settings) Validate() error {
 			return fmt.Errorf("%s must be an absolute path, not %q; the daemon does not expand ~ or variables", p.key, p.path)
 		}
 	}
+	if err := s.validateAgentSetup(); err != nil {
+		return err
+	}
+	if err := validateAgentConfig(s.AgentConfig); err != nil {
+		return err
+	}
 	if c := s.OAuth.OpenCommand; len(c) > 0 && !filepath.IsAbs(c[0]) {
 		return fmt.Errorf("oauth.open_command must start with an absolute path, not %q; the daemon runs the command with no shell and does not expand ~ or variables", c[0])
 	}
@@ -1052,6 +1144,9 @@ func (s Settings) Validate() error {
 		if _, err := officialtemplates.NormaliseBase(b); err != nil {
 			return fmt.Errorf("templates.base_image: %w", err)
 		}
+	}
+	if err := s.validateAgents(); err != nil {
+		return err
 	}
 	if err := s.Remote.TLS.validate(); err != nil {
 		return err
@@ -1644,8 +1739,8 @@ func shortText(s string) string {
 	return s[:n] + "..."
 }
 
-// BaseImage returns templates.base_image, or the default base image of the
-// build when it is not set.
+// BaseImage returns the reference of templates.base_image, or of the
+// default base image of the build when it is not set.
 func (s Settings) BaseImage() string { return officialtemplates.BaseImage(s.Templates.BaseImage) }
 
 // builtinBackends are the names of the built-in backends: the values of
@@ -1808,4 +1903,13 @@ func ParseByteSize(s string) (int64, error) {
 		return 0, fmt.Errorf("bad size %q", s)
 	}
 	return int64(v * float64(mult)), nil
+}
+
+// validateAgentConfig checks a value of Settings.AgentConfig.
+func validateAgentConfig(v string) error {
+	switch v {
+	case "", AgentConfigShare, AgentConfigOff:
+		return nil
+	}
+	return fmt.Errorf("agent_config must be %s or %s, not %q", AgentConfigShare, AgentConfigOff, v)
 }

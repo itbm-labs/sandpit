@@ -20,6 +20,8 @@ port on a loopback address only.
 
 | Operation | Method | Path | Scope |
 |---|---|---|---|
+| `listAgents` | GET | `/v1/agents` | `read` |
+| `updateAgent` | POST | `/v1/agents/{name}/update` | `admin` |
 | `listApprovals` | GET | `/v1/approvals` | `read` |
 | `answerApproval` | POST | `/v1/approvals/{id}` | `admin` |
 | `getEvents` | GET | `/v1/events` | `read` |
@@ -98,6 +100,7 @@ port on a loopback address only.
 | `getDiskUsage` | GET | `/v1/system/df` | `read` |
 | `getHealth` | GET | `/v1/system/health` | `read` |
 | `getSystemInfo` | GET | `/v1/system/info` | `read` |
+| `setLogLevel` | PUT | `/v1/system/log-level` | `admin` |
 | `clearMirror` | DELETE | `/v1/system/mirror` | `admin` |
 | `listDriverPlugins` | GET | `/v1/system/plugins` | `read` |
 | `reloadDaemon` | POST | `/v1/system/reload` | `admin` |
@@ -105,6 +108,8 @@ port on a loopback address only.
 | `createTLSClient` | POST | `/v1/system/remote/tls-clients` | `admin` |
 | `getDaemonSettings` | GET | `/v1/system/settings` | `read` |
 | `updateDaemonSettings` | PUT | `/v1/system/settings` | `admin` |
+| `listSettings` | GET | `/v1/system/settings/keys` | `admin` |
+| `changeSettings` | PATCH | `/v1/system/settings/keys` | `admin` |
 | `shutdownDaemon` | POST | `/v1/system/shutdown` | `admin` |
 | `listEventSinks` | GET | `/v1/system/sinks` | `read` |
 | `putEventSinkCredential` | PUT | `/v1/system/sinks/{name}/credential` | `admin` |

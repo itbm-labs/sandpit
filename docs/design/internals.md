@@ -92,7 +92,7 @@ self-hosted runner or a person on a real host tests these parts:
 | Daemon | `sandpitd` | the user | API, policy, secrets, egress proxy, sandbox manager, port forwarder, SSH agent filter, host file watcher |
 | Helper | `sandpit-vmm` | root in the user namespace of the sandbox (rootless), or root | network namespace, TAP device, overlay root file system, `runsc`, user-space network stack |
 | Guest | `runsc` + `sandpit-init`, or a microVM kernel + `sandpit-init` | gVisor, or the microVM | the guest; `sandpit-init` is PID 1 |
-| CLI | `sandpit` | the user | thin API client; it also builds official agent templates |
+| CLI | `sandpit` | the user | thin API client; it also runs the builds of `sandpit template build` and `sandpit kit build` |
 | Git remote helper | `git-remote-sandpit` (a link to `sandpit`) | the user | `git fetch` from a sandbox in clone mode |
 | MicroVM helper (Linux) | `sandpit-vmm krun` | the user (rootless) or root | libkrun with one microVM, user-space network stack |
 | MicroVM helper (macOS) | `sandpit-vmm vz` | the user of the daemon | one Virtualization.framework microVM, user-space network stack; a process of Virtualization.framework runs the VM |
@@ -127,6 +127,7 @@ their job object, and Windows ends the job when the daemon ends.
 <config>/
   custom-secrets.json   custom secret definitions with no values, mode 0600
   env-trust.json        accepted environment files and plan digests, mode 0600
+  .settings.yaml.lock   lock of settings.yaml for each change by the daemon or the CLI
   desktop.yaml          desktop app settings; the daemon does not read them
   tokens.json           API tokens: ID, name, scope and SHA-256 hash, no value, mode 0600
   mcp.yaml              MCP server definitions with no secret values, mode 0600
@@ -142,12 +143,16 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/mirror/          cache of the registry mirror, by digest
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
+<data>/builds/          image archives of the CLI between a build and the import
 <data>/daemon-id        ID of the daemon; it stays after a restart
 <data>/layout.json      layout version of the data folder, and the version of the
                         last daemon that used it
 <data>/volumes/  <data>/host-mounts/
                         kit volumes and host-mount folders; they stay when the sandbox goes
 <data>/plugins/         sockets of the driver plug-ins, <name>.log and <name>.log.1
+<data>/agent-versions.json
+                        versions and checksums of the agents that are not
+                        pinned, and the last checks for new versions, mode 0600
 <data>/kit-builds.json  index of the kit build cache of the CLI, mode 0600
 <data>/sandboxes/<id>/
   sandbox.json          sandbox state (manager), with ports, ssh_agent,
@@ -184,9 +189,13 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/templates/
   layout/               OCI image layout with all blobs
   index.json            templates
-  rootfs/<digest hex>/  unpacked root file system, shared read-only
+  layers/<id>/          unpacked files of one layer or of a group of layers, shared
+                        read-only; <id> is a hash of the layer digests up to this one
+  rootfs/<digest hex>/  unpacked root file system in one folder, shared read-only
   disks/<digest hex>.ext4
-                        base disk of the microVM backends, shared read-only (mode 0444)
+                        base disk of the microVM backends with all the layers of a
+                        template, shared read-only (mode 0444)
+  disks/<id>.ext4       base disk that templates share, or layers disk of a template
 <runtime>/template-build-<hex>.lock
                         lock of the CLI for the build of one official agent template
 <runtime>/sandpitd-remote.sock
@@ -357,8 +366,10 @@ the command line of the process. There are two special cases:
 5. The helper:
    1. Brings up `lo`, makes the TAP device `eth0` (`IFF_TAP|IFF_NO_PI`), sets
       `192.168.127.2/30` and the default route through `192.168.127.1`.
-   2. Mounts overlayfs at `rootfs/` with `nodev` and `nosuid`: lower is the
-      template rootfs, upper and work are the sandbox disk. Rootless adds the
+   2. Mounts overlayfs at `rootfs/` with `nodev` and `nosuid`: the lower
+      folders are those of the template (`Image.RootfsDir`, or
+      `Image.RootfsDirs` with a folder for each layer), upper and work are
+      the sandbox disk. Rootless adds the
       `userxattr` option. The guest does not need devices or setuid bits
       there: gVisor implements its devices itself and refuses device nodes on
       this mount, and with `--allow-suid` it applies setuid bits in the guest
@@ -699,6 +710,9 @@ The manager builds `guestproto.Config.Env`:
 - `NO_PROXY`, `no_proxy`: `netconf.NoProxy`. It has the loopback names and
   `registry.sandpit.internal`, so that Docker Engine reaches the registry
   mirror directly.
+- `TZ`: the name of the time zone of the host (`internal/hosttz`), when the
+  setting `host_time_zone` is on and the template has no `TZ`. The manager
+  reads it at each start. The user environment can change it.
 - `BROWSER=/run/sandpit-browser/sandpit-browser`, only when the setting
   `oauth.browser_shim` is on. It comes before the adapter and the user
   environment, so the user environment can change it.
@@ -710,10 +724,56 @@ The manager builds `guestproto.Config.Env`:
 - `SSH_AUTH_SOCK=/run/sandpit-ssh/agent.sock`, only when the sandbox
   forwards the SSH agent. The user environment cannot change it.
 
+The variables of the terminal (`internal/termenv`: `COLORTERM`,
+`TERM_PROGRAM`, `TERM_PROGRAM_VERSION`) are not in `Config.Env`:
+
+- The client sends them in the `Sandpit-Terminal` header, not in the body.
+  The daemon refuses a body with an unknown field, but it ignores an unknown
+  header. So a new client works with an old daemon.
+- The daemon puts them in `Request.Terminal` of a TTY session. For the agent,
+  which starts at boot before a client attaches, it also puts them in
+  `Config.Terminal`. The manager keeps the terminal of the last client in
+  memory for this. A client whose terminal has no variables sends `none`,
+  and this removes the values of an earlier client.
+- `buildEnv` in the guest agent puts them above the image environment and
+  below `Config.Env` and `Request.Env`, so a value of the user wins. An old
+  guest agent ignores the fields.
+
 `sandpit-init` adds `NODE_EXTRA_CA_CERTS=/.sandpit/ca.pem`, and sets
 `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`
 to the system bundle after it adds the Sandpit CA to that bundle. It does not
 replace a value that the Config already has.
+
+`sandpit-init` adds the CA to the trust store itself (`ca.go`). It does not
+run the tools of the distribution before the guest is ready, because
+`update-ca-certificates` starts hundreds of processes and can take minutes
+on a busy host. The boot step writes these files:
+
+- The local CA of the distribution:
+  `/usr/local/share/ca-certificates/sandpit.crt` (Debian, Ubuntu, Alpine),
+  or `sandpit.pem` in the anchor folder of `update-ca-trust` (Fedora, Arch
+  Linux). A later run of the tool thus keeps the CA.
+- Each CA bundle that exists. With no bundle, it makes
+  `/etc/ssl/certs/ca-certificates.crt` with only the CA.
+- `/etc/ssl/certs/sandpit.pem`, and the link `<subject hash>.<n>` to it for
+  each CA that has no link yet. OpenSSL finds a CA in a folder (`CApath`)
+  by this link. `subjectHash` (`cahash.go`) computes the hash as
+  `openssl x509 -subject_hash` does.
+
+A background job (`trustJob`) starts after the guest is ready. It does only
+the work that needs a program of the template, for example the key store of
+Java:
+
+- Debian, Ubuntu and Alpine: the job runs the hooks in
+  `/etc/ca-certificates/update.d`, with the CA as the input. It does not run
+  `update-ca-certificates`, so nothing else writes `ca-certificates.crt`.
+- Fedora and Arch Linux: the job runs `update-ca-trust extract`. After the
+  tool ends, the job makes sure that the CA is still in the bundles.
+
+The job writes `/var/lib/sandpit/ca-hooks` at its end, and the next start
+does not run it again for the same CA and the same programs. A program that
+fails runs again at the next start. The install hooks of the kits wait for
+the job, because the hooks and `apt-get` use the lock of `dpkg`.
 
 ## Context of the agent
 
@@ -777,6 +837,18 @@ replace a value that the Config already has.
   reconnect after a daemon restart), the manager reads the limited features
   of the guest with a health call. A start waits up to 2 s for the answer.
   Each answer replaces the guest features of the last one.
+- At the same time, the manager sends one `exec.status` call. The guest
+  agent, also an older one, answers it only after its boot steps, so the
+  answer tells that the guest is ready (`runtime.ready`).
+- A start, a create and a recreate end when the guest is ready. They wait
+  after they release the operation lock, so a stop does not wait for a guest
+  that hangs. After 1 s, the progress text of the operation gives the boot
+  step from the health answer, for example "waiting for the guest: install
+  the Sandpit CA". After the start limit (60 s), the operation ends with no
+  error, because the sandbox runs.
+- An exec, an attach, a copy and an SSH connection wait for the same moment,
+  for at most the start limit. The daemon sends no command to a guest that
+  is not ready, so a client that goes away leaves no command behind.
 
 ## The guest agent
 
@@ -790,15 +862,21 @@ replace a value that the Config already has.
    features.
 4. Listen on `/run/sandpit/agent.sock` (gVisor) or on vsock port 1024
    (microVM).
-5. Run the boot steps: the Sandpit CA, the agent user, the working folder,
-   the Git identity, the SSH agent socket, the BROWSER shim and the agent
-   files (for example the OAuth credential file of the agent). An error in
-   a step goes to the log, and the other steps still run.
+5. Run the boot steps: the Sandpit CA (see
+   [Guest environment](#guest-environment)), the agent user, the working
+   folder, the Git identity, the SSH agent socket, the BROWSER shim and the
+   agent files (for example the OAuth credential file of the agent). An
+   error in a step goes to the log, and the other steps still run.
 6. Start the agent session when `AgentAutostart` is set.
 
-The agent answers `hello`, `health` and `shutdown` at once. Other calls
-wait until the boot steps end, for at most 5 minutes. The daemon sends
-`exec.start` for the exec ID `agent` before it attaches to it.
+The agent answers `hello`, `health` and `shutdown` at once. While a boot step
+runs, `Response.Boot` of a hello or health answer has its name. Other calls
+wait until the boot steps end, for at most 5 minutes. In this time, the agent
+reads the stream of each call that waits. When the daemon closes the stream,
+or when the connection ends, the agent drops the call, so that the command of
+a client that has gone does not run later. The daemon closes the stream of a
+call when the client goes away or the time limit of the call passes. The
+daemon sends `exec.start` for the exec ID `agent` before it attaches to it.
 
 ### Protocol
 
@@ -812,7 +890,8 @@ SSH agent forwarding and the file event replay add four optional calls:
 | `fs.events` | `fs-events` | A stream of batches of host file events for the replay. |
 | `disk.build` | `disk-build` | Only a builder VM: the layers of a new base disk. |
 
-Review mode, OAuth logins and template save add five more optional calls:
+Review mode, OAuth logins, credentials, the agent and template save add
+seven more optional calls:
 
 | Call | Feature | Use |
 | --- | --- | --- |
@@ -820,6 +899,8 @@ Review mode, OAuth logins and template save add five more optional calls:
 | `review.get` | `review` | A tar stream of the named entries of the upper layer. |
 | `browser.accept` | `browser` | One URL of the BROWSER shim (`BrowserOpen`), and the answer of the daemon. |
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
+| `agent.env` | `agent-env` | Changes the credential variables of a running sandbox for the sessions that start later. |
+| `agent.conversation` | `agent-conversation-1` | Tells if the agent has an earlier conversation: the daemon gives forms of file names and texts, and the answer is only yes or no. |
 | `layer.export` | `layer-export` | Only an export VM: the upper layer of the root overlay as a tar stream. |
 
 Kits, the SSH endpoint and the display add six more optional calls:
@@ -836,7 +917,8 @@ Kits, the SSH endpoint and the display add six more optional calls:
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
 `kit-git-identity`, `kit-ssh-agent`, `kit-open-url`, `kit-docker-auth`,
-`kit-clipboard`, `kit-context`, `kit-sessions` and `agent-files-2`. The
+`kit-clipboard`, `kit-context`, `kit-sessions`, `agent-files-2`,
+`agent-files-3` and `agent-config-1`. The
 daemon checks the feature before it uses the field (see [Kits](#kits)).
 
 The hello and health answers list the features in `features`, and the
@@ -1036,7 +1118,9 @@ version.
 `Values.prepare` changes a request in this order:
 
 1. `findMisuse`: a placeholder or real value to a host outside its binding
-   blocks the request.
+   blocks the request. A placeholder of a built-in service for another host
+   of the same provider sets `Misuse.SameProvider`. The gateway then writes
+   a usual deny record (`builtin:credential-host`) and no alert.
 2. `selectOwner`: one owner when two built-in services bind the host.
 3. `onlyInjected`: with `credentials.only_injected`, the credentials of the
    guest go away (see [Only injected credentials](#only-injected-credentials)).
@@ -1111,7 +1195,8 @@ A custom secret is a value of the user for one or more hosts. Its definition
 `custom-secrets.json` with no value. The value stays in the secret store.
 One `CustomStore` serves the gateway, the sandbox manager and the API, so
 that a change has an effect at once. `EnsureCustom` gives a sandbox a
-binding for each custom secret at create and at start.
+binding for each custom secret at create, at start and after a change of a
+custom secret.
 
 For a TLS request to a host of the secret, the proxy replaces the placeholder
 in the places of the definition (`InjectReplace`). The places are the header
@@ -1368,37 +1453,345 @@ Sandpit does not set `protocol.sandpit.allow`. Git then allows the
 `.gitmodules` URL cannot use it. The Git guard reports `remote.<name>.vcs`
 as a dangerous config key, because it selects a remote helper.
 
+## Agent files
+
+The daemon gives the guest agent files for the home folder of the agent
+user (`guestproto.AgentFile`): in `Config.Files` at each start, and with
+`agent.files` while the sandbox runs. The guest agent merges each file, so
+that the values of the user stay. Package `agents` makes the files, and
+`startFiles` puts them together:
+
+1. The files of an OAuth login (`agents.OAuth`). An object value has the
+   marker `sandpit_placeholders`. A value with no marker belongs to the
+   user, and then the file stays.
+2. The MCP gateway entry (`agents.MCPAdapter`), or a file that removes it.
+3. The answers to the first questions of the agent (`agents.Setup`), when
+   the setting `agent_setup` is on for the agent.
+
+The fields of a file tell how the guest agent merges it:
+
+- `rule: defaults` writes only the values that the file does not have. It
+  merges the objects of a JSON file at each depth, adds missing items to an
+  array, and adds missing tables to a TOML file. An item stays out of an array
+  when another array of the same object has it: Claude Code keeps the
+  approved and the rejected API keys in two such arrays.
+- `rule: create` writes the file only when it does not exist. The guest agent
+  does not read the old file, so the file can be YAML.
+- `owned` holds text values that Sandpit wrote before, for example the
+  placeholder of the API key. The guest agent replaces such a value.
+
+An older guest agent ignores `rule`, so a driver plug-in gets these files
+only after the guest agent reports `agent-files-3`. A file of the user can
+have at most 4 MiB, because Claude Code keeps its own data in
+`~/.claude.json`.
+
+The versions of the agents that Sandpit tests are in the comments of
+`internal/agents/setup.go`. A new version of an agent can have a new
+question. Then the user sees this question and answers it.
+
+## Configuration of the user for the agent
+
+With the setting `agent_config`, or with `agent_config` of a create, a
+sandbox gets the user's own instructions, skills and commands for its agent:
+
+1. `agents.UserConfig` is the fixed list of these files for each agent. The
+   table in [Agents](../agents.md#the-files-that-a-sandbox-gets) has the same
+   files.
+2. At each start, package `agentconfig` copies the files of the list from
+   the home folder of the user of the daemon to the folder `agent-config` of
+   the sandbox. It reads the files through `os.Root`, with limits, and it
+   gives a note for each item that stays out.
+3. The guest sees the folder read-only at `/run/sandpit-config`
+   (`guestproto.AgentConfigDir`).
+4. The guest agent applies `Config.AgentConfig` before the agent starts. It
+   puts the instructions between two marker lines in the instruction file of
+   the agent, and makes a link for each skill and each file. It does not
+   touch an item that the sandbox has already, or a file in the workspace or
+   in a mount.
+
+The guest agent gets the list of the folders also with the setting off, so
+that it removes the section and the links of an earlier start. A template
+save leaves them out. An error never stops the start: the sandbox gets a
+warning that starts with "Your configuration of the agent:". The CLI shows
+each of these warnings one time.
+
+## New credentials in running sandboxes
+
+A process gets its variables at its start, and an agent reads its credential
+files at its start. So a new value of a secret needs nothing in the guest,
+but a new secret does. After each change of a secret, the API server calls
+`Manager.PushCredential`. The manager finds the running sandboxes that use
+the secret, and does these steps for each of them:
+
+1. It makes a binding for a new custom secret (`EnsureCustom`), and gives the
+   bindings to the gateway (`gateway.Sandbox.SetCreds`). A connection that is
+   open keeps its bindings until it ends.
+2. It sends the credential variables with `agent.env`. The guest agent
+   changes the environment of the sessions that start later. The variables of
+   the user (`--env`) win, as at a start. When the store or a helper gives an
+   error, the daemon does not take a variable away.
+3. It sends the credential files of the agent with `agent.files`, when the
+   secret belongs to the login adapter of the agent.
+
+The result for each sandbox tells what the user must do: `none`, `agent` (the
+agent session runs since before the change) or `sandbox` (an older guest
+agent with no `agent-env`, or a sandbox that did not answer). A secret `PUT`
+waits at most 10 seconds for the sandboxes. The work then goes on in the
+background for at most 2 minutes. The files and the variables hold only
+placeholders, as at a start.
+
 ## Official agent templates
 
-The project publishes only the base image. The CLI builds each official
-agent template on the host at its first use: `sandpit run`, `sandpit create`
-and `sandpit template build --official`.
+The project publishes only the base images. The daemon makes each official
+agent template on the host at its first use: a create
+(`POST /v1/sandboxes`) or a pull of the official name
+(`POST /v1/templates/pull`, the call of `sandpit template build
+--official`). So the CLI, the desktop app and the SDKs get the same
+function. `SystemInfo.features` has `official-templates`, so that a client
+can find an old daemon.
+
+### Names
 
 - The name is `sandpit.invalid/<template>:<12 hex digits>`
   (package `officialtemplates` in `templates/`). The tag is the start of a
   SHA-256 over a version string, the template name, the normalised base
-  image reference (not its digest), the bake file and each file of the
-  template folder but `README.md`. A Sandpit version that changes an input
-  thus gives a new name, and the next use builds again.
-- The host `sandpit.invalid` never resolves (RFC 6761). The daemon never
-  pulls an official name. A create for an official name that the store does
-  not have gives `not_found` with a build hint.
-- The build runs in a builder sandbox from the base image
-  (`templates.base_image`, default `ghcr.io/itbm-labs/sandpit/base:1`). The CLI copies
-  the base image from the template store into the builder sandbox, and
-  gives it to the bake file as the build context `sandpit-base`. The
-  builder runs the target of the template in the embedded bake file, as CI
-  does. The CLI checks that the image archive has only the tag of the build,
-  and imports it.
+  image reference, the pinned digests of the base template, the `Layer`
+  values of the template for all platforms, the bake file and each file of
+  the template folder but `README.md`. The digest of a base image with no pin
+  is not an input. A Sandpit version that changes an input thus gives a new
+  name, and the next use makes the template again.
+- The host `sandpit.invalid` never resolves (RFC 6761), and the daemon
+  never pulls an official name. The daemon makes only the names of its own
+  version, for the base images of `baseImages`: its `templates.base_image`
+  and the base templates. A create with another official name that the store
+  does not have gives `not_found` with a hint (`officialStale`).
+
+### The base templates
+
+`templates/base/Dockerfile` has one stage for each base template: `slim`,
+`docker` and `full`. Each stage starts from the one before it, so the images
+share their lower layers. `docker-bake.hcl` has a target for each stage, and
+`templates/base/publish.hcl` adds the tags, the attestations and the zstd
+compression of the published images.
+
+- `Bases`, `LookupBase` and `BaseByRef` in `templates/base.go` give the short
+  names and the references. The reference of `full` is the variable
+  `defaultBaseImage`. The other ones add `-slim` and `-docker` to its tag.
+- `DefaultBase` in `templates/base.go` is the default, `docker`, so that each
+  sandbox has a Docker Engine with no option. The agent Dockerfiles and
+  `docker-bake.hcl` name the same base template, and a test compares them.
+  `BuilderImage` gives the template of the builder sandbox. It is the base
+  image of the settings, except for `slim`: then it is `docker`.
+- The create request, `agents.<name>.template` and `templates.base_image`
+  accept a short name. The daemon resolves it, so a client needs no list of
+  references. The feature `base-templates` tells a client that the daemon
+  does this.
+- `selectBase` gives a sandbox with a display the base template `full`, when
+  the request does not select one.
+- The label `io.sandpit.template.base` tells the base template of an image.
+  The daemon keeps it with the sandbox (`TemplateRef.Base`). `BaseCovers`
+  compares it with the short name of a later request for the same sandbox.
+- A release build pins the digest of each image for each platform in
+  `defaultBaseDigests`. A create then gets the image by its digest
+  (`PullOptions.Digest`, `DeriveOptions.BaseDigest`). A refresh or an explicit
+  pull uses the tag.
+- With no pin, `baseFallback` uses `full` in the place of an image that the
+  registry does not have. A create uses the image or the agent template that
+  the store has. When the store has none, the daemon downloads or makes it,
+  and the sandbox has a warning with the reason. A pinned build has no
+  fallback, so that a registry cannot select another image.
+- `docker` in the image `slim` is a script that tells how to get Docker.
+  `sandpit-add-docker` installs the packages. The build of the stage `docker`
+  runs the same script.
+
+### The layer of an agent
+
+`Template.Layer(platform)` describes the layer: the downloads with their
+URL, hosts, checksum and target, the files of the template folder, the
+links, and the changes of the image config. Two parts give these values:
+
+- The Dockerfile is the only place for the versions, the checksums, the
+  labels, the files of `COPY`, the user and the working folder.
+  `parseDockerfile` accepts only the forms that the agent templates use,
+  and gives an error for each other form.
+- `templates/layer.go` has the recipe of each template: which packages it
+  has, and which links npm or the Dockerfile makes. A test makes sure that
+  each recipe uses each pin of its Dockerfile.
+
+`agentlayer.Maker` writes the layer as a tar stream:
+
+- It downloads each file with the proxy of the daemon environment. It
+  accepts redirects only to the hosts of the download, needs HTTPS, and
+  stops when the server sends no data for some time.
+- It computes the pinned SHA-256 or SHA-512 while it reads. The layer
+  becomes part of the store only when each checksum is correct.
+- It reads the archive as not trusted: it has limits for the size, the
+  number of files and the paths, and refuses links and special files.
+- It never runs a file of the archive. npm would run install scripts; the
+  recipes make their result with links.
+- The owner is root, the modes are 0755 or 0644, the time is a fixed time,
+  and the files have a fixed order. So the same input gives the same
+  digest.
+
+`TestDockerfileImage` compares the layer with an image that Docker made from
+the Dockerfile: each path, type, mode, owner, link and content, and the
+image config. The job "Smoke test" of `templates.yml` runs it for each
+template. `make agent-pins` updates and checks the pins (see
+[Upgrade an agent](../dev/ci.md#upgrade-an-agent)).
+
+### Other versions of an agent
+
+The setting `agents.<name>.version` is `pinned`, `latest` or a number
+(`config.Agent`). `Template.Release` gives the version, the versions of the
+dependencies and the checksums of a template, and `Template.With` gives a
+copy with other ones. The copy has another `Layer`, so it has another name.
+
+Package `internal/templates/agentversions` finds a release:
+
+- `Source` reads the metadata of the vendor: the npm manifests with
+  `dist.integrity`, the manifest and the checksum files of Kiro, or the
+  release data of GitHub. `agentlayer.Maker.Document` downloads them with a
+  size limit and the host rules of the files. `Source` checks that the
+  release has the packages that the recipe of the template needs, and no
+  other platform package. If not, the error has the reason `Unsupported`,
+  because this Sandpit version cannot make the version.
+- `Versions` keeps the releases and the times of the checks in
+  `<data>/agent-versions.json`. A recorded release never changes: another
+  checksum for the same version is the error `Changed`. The record keeps
+  the last 50 releases of each agent.
+- The metadata is not trusted. The versions must match the pattern of the
+  Dockerfile, the checksums must be SHA-256 or SHA-512, and the URLs come
+  from the recipe and never from the metadata. `make agent-pins` uses the
+  same code for the pinned versions.
+
+A create resolves the version in its operation (`resolveVersion`):
+
+- `pinned` and a recorded number need no request.
+- `latest` uses the answer of the last check for 24 hours. When the vendor
+  does not answer, `fallbackVersion` selects the highest version whose
+  template is in the store, else the highest version of the record. The
+  sandbox then has a warning.
+- A number that is not in the record needs the vendor, and an error stops
+  the create.
+
+`agent.update` makes the template first, and then writes the setting with
+`Live.SetAgentVersion`. The state of a sandbox has the reference and the
+digest of its template, so a new setting never changes it.
+
+### The template in the store
+
+`templates.Store.Derive` makes the image from the base image and the layer:
+
+- It downloads the missing blobs of the base image and makes the layer at
+  the same time. It keeps the layers of the base as they are, so two agent
+  templates share them.
+- It adds the layer as `tar+zstd`, a history entry and the config changes to
+  the manifest and the config of the base image. The `created` time is the
+  time of the base image.
+- The record in `index.json` has the reference and the digest of the base
+  image and the key of the layer. A second agent finds the base image of the
+  store there, and does not connect to its registry. A template with the
+  same layer key uses the layer again, for example on a new base image.
+- A pull (`Refresh`) looks for a new base image first. A create does not.
+- An operation shows only its last status line. So `jointProgress` puts the
+  amounts of the two downloads in one line, and the line of the agent goes
+  when its layer is ready.
+- Concurrent calls for one template share one run. The run stops when all
+  callers stop. So the cancel of one create does not stop another create that
+  waits for the same template.
+- `CancelOperation` can cancel a create until the driver prepared the sandbox
+  (`keepCreate`). The rollback then removes the sandbox. A cancel in the
+  start would leave a sandbox in the state `error`, so it gives a conflict.
+
+### Shared layers in the template store
+
+Templates with the same lower layers share their prepared files. The code is
+in `internal/templates/layers.go` (folders) and `diskparts.go` (disks). The
+same rules apply to both:
+
+- The name of a shared folder or disk is a hash of the digests of its layers
+  and of the layers below it (`layersID`). The store checked each blob, so
+  the name tells the content. An image can never get the files of other
+  layers.
+- The records in `index.json` name the folders (`parts`) and the disks
+  (`disks`) of each template. A removal and the clean-up delete only a file
+  that no record names.
+- A removal first moves a file to a `.trash-` name, and then writes
+  `index.json`. The clean-up at the start of the daemon removes the trash,
+  unfinished `.tmp` files, and files that no record names. `load` drops the
+  parts of a record when one of them does not exist.
+- A pull holds `blobMu`, so no removal runs before the record names its
+  folders. A disk build does not hold it: `diskHolds` counts the builds that
+  use a disk.
+- A lock for each folder and each disk (`lockDigest`) makes concurrent pulls
+  prepare a base image one time.
+
+The folders, for the gVisor backend:
+
+- The gVisor driver is a `templates.StackUnpacker`. `sandpit-vmm
+  unpack-stack` unpacks each layer into its own folder, above a kernel
+  overlay mount of the folders below it. So hard links, opaque folders and
+  the owners of parent folders are as in one folder, and the kernel writes
+  the whiteouts and the overlay attributes.
+- Each of the lowest 24 layers has a folder. The layers above them have a
+  folder for each group of 16.
+- Without this mount, for example on a host that refuses overlayfs in a user
+  namespace, the store unpacks all layers into `rootfs/<digest hex>/`, as
+  the earlier versions did. A driver that is no `backend.RootfsStacker`, for
+  example a plug-in, also gets this folder (`EnsureRootfsDir`).
+- `vmm.json` gives the folders to the helper as `lower_dirs`. The helper
+  also reads `lower_dir`, the one folder of an earlier version: after an
+  update, the old daemon starts the new helper until the user starts the
+  daemon again.
+- `rootfs/<digest hex>/` of a base image is also the lowest folder of new
+  templates. So a data folder of an earlier version needs no new download
+  and no new unpack of the base image.
+
+[Base disks in the template store](#base-disks-in-the-template-store) has the
+rules for the disks.
+
+The user gets the advice for a full disk (`isDiskFull`) from each step. A
+`sandpit-vmm` command ends with its own exit code for that error
+(`vmmconf.ExitDiskFull`). A builder VM sees only an input/output error, so
+the microVM driver looks at the free disk space of the host when a build
+fails.
+
+`Store.Space` gives the disk space of each template and its shares: one share
+for each group of templates that use the same files. The sum of the own parts
+and of each share is the disk space of all templates.
+
+An earlier version of Sandpit ignores the new fields of `index.json`. It
+drops a template that has only shared files and deletes the disks that it
+does not know, so the user must pull such a template again after a downgrade.
+
+### Builds from the Dockerfile
+
+`sandpit template build --official` with `--build-arg`, `-t`, `--keep` or
+another `--base` builds the Dockerfile in a builder sandbox from the base
+image, as for `sandpit template build`:
+
+- The CLI copies the base image from the template store into the builder
+  sandbox, and gives it to the bake file as the build context
+  `sandpit-base`. The builder runs the target of the template in the
+  embedded bake file, as CI does. The CLI checks that the image archive has
+  only the tag of the build, and imports it.
 - The CLI checks that the network policy allows the hosts of the build. It
   does not change the policy.
-- A lock file `<runtime>/template-build-<hex>.lock` makes a second command
-  wait while the first one builds the same template.
-- `docker-agent` (Docker Agent) has no MCP adapter, because its
-  configuration file is also its agent file. Its template writes
-  `/etc/docker-agent/sandpit.yaml` with the toolset `mcp-gateway`, which
-  reads `MCP_GATEWAY_URL` and `MCP_SENTINEL_TOKEN_NAME` when the agent
-  runs. The file holds no token.
+- The CLI copies the image archive to `<data>/builds`, not to `/tmp`, which
+  is in memory on many Linux systems. It checks the free disk space before
+  the build and before the copy.
+- With an official name (`--keep`), a lock file
+  `<runtime>/template-build-<hex>.lock` makes a second command wait while
+  the first one builds the same template.
+
+### Docker Agent
+
+`docker-agent` (Docker Agent) has no MCP adapter, because its
+configuration file is also its agent file. Its template has
+`/etc/docker-agent/sandpit.yaml` with the toolset `mcp-gateway`, which
+reads `MCP_GATEWAY_URL` and `MCP_SENTINEL_TOKEN_NAME` when the agent runs.
+The file holds no token. The Dockerfile compares it with the default agent
+of the pinned version.
 
 ## Review mode
 
@@ -1573,6 +1966,17 @@ has the details.
   approvals. A URL that needs an approval opens only when the user allows
   it. An allow with the scope `sandbox` allows later URLs to the same host
   until the sandbox stops.
+- `Provider.MatchAuthorize` accepts a scope that the provider table does
+  not list, and the manager logs it. `Provider.GuestScopes` has the scopes
+  that only a login in the sandbox asks for.
+  `scripts/oauth-drift.sh` finds a new scope in the package of an agent.
+- For a login page that does not open, the message to the guest ends with
+  the command `sandpit secret login`. The shim writes the message to
+  stderr. When stderr of the shim is not a terminal, the guest agent also
+  writes a notice to the terminal of the program (`notice.go`). On the main
+  screen, the notice goes below the cursor. On the alternate screen, it
+  covers the first lines for 30 seconds, and then the program draws its
+  screen again.
 - Package `hostopen` opens the canonical URL. It tries the command of
   `oauth.open_command`, then the `BROWSER` variable of the daemon, then the
   program of the system (`xdg-open`, `/usr/bin/open` or `rundll32`). It
@@ -1726,17 +2130,30 @@ is [Templates](../templates.md).
   of 0 removes the key, and the default of the host applies. The server
   refuses more than 256 CPUs, a memory of less than 256 MiB and a disk of
   less than 1 GiB.
-- `sandpit settings` changes the same file from the CLI. The package
-  `config` has a table of all keys (`config.Keys`) with the time when a
-  change applies. A test compares the table with the struct and with
-  `docs/configuration.md`. A change edits the YAML nodes, checks the
-  result with the parser of the daemon, and replaces the file by rename. It
-  starts again when another program changed the file in the meantime.
+- `sandpit settings` changes the same file. The package `config` has a table
+  of all keys (`config.Keys`) with the time when a change applies. A test
+  compares the table with the struct and with `docs/configuration.md`. A
+  change edits the YAML nodes, checks the result with the parser of the
+  daemon, and replaces the file by rename. It starts again when another
+  program changed the file in the meantime (`config.ChangeFile`).
+- For the local daemon, the CLI reads and writes the file itself, so that it
+  can repair the settings of a daemon that does not start. For another
+  daemon, it uses `/v1/system/settings/keys`. The package `settings` makes
+  the list for both. `settings.Effective` adds the values of the environment
+  and of the organisation policy, and `settings.Hide` removes the passwords
+  and the tokens from an answer of the API (package `scrub`).
+- `Key.HostOnly` marks the keys that only a client on the local socket can
+  change: the daemon runs their programs, reads their files or opens their
+  listeners. Think about it for each new key. A test looks for names such as
+  `path` and `command`.
 - `POST /v1/system/reload` and `SIGHUP` run the same code. Each part (the
   settings, the policy, the organisation policy, the event sinks, the MCP
   servers) reloads on its own, so an error in one part does not stop the
   others. The answer has the error of each part, and the changed keys that
   need a restart. The API answers 200 also when a part has an error.
+- `PUT /v1/system/log-level` changes the `slog.LevelVar` of the daemon log.
+  The settings have no log level: the flag `-log-level` of `sandpitd` gives
+  the first level.
 - `POST /v1/system/shutdown` stops the daemon as `SIGTERM` does. The
   server answers 202, then the daemon closes the API. The sandboxes keep
   running. Windows has no `SIGTERM`, so `sandpit daemon stop` uses this
@@ -1787,22 +2204,24 @@ a React front end in `desktop/frontend`. The user guide is
   make a sandbox, build an official agent template, and pull a template.
   A job runs in the app, not in a page, so it goes on when the user opens
   another screen. Each change of a job goes to the pages as the event
-  `sandpit:job`, with a revision number that grows. The daemon never builds
-  an official agent template, so a create job does what `sandpit run` does:
-  - It sends the create request first. A request that is not valid fails
-    here, before a long download. The page keeps the form.
-  - When only the official agent template is missing (`not_found`), the
-    job pulls the base image, builds the template with the CLI, and sends
-    the create request again. The rule that selects the template is
-    `officialtemplates.Choose`, also for the CLI.
-  - The bytes of a download come from `Operation.download`. The step of a
-    build comes from the output of the builder (`buildstep.go`). This
-    output is not trusted: the parser takes a limited length and only
-    numbers.
-  - A cancel stops the pull (`DELETE /v1/operations/{id}`) or the
-    CLI, and removes the sandbox. It never removes a sandbox that the
+  `sandpit:job`, with a revision number that grows. The daemon does the
+  work: it makes an official agent template in the operation of the create
+  or of the pull (see
+  [Official agent templates](#official-agent-templates)).
+  A job follows this operation:
+  - A create job sends the create request first. A request that is not
+    valid fails here, before a long download. The page keeps the form.
+  - A folder with private data gives `sensitive_folder`. The app then asks
+    in a native dialogue, and sends the request again with
+    `allow_sensitive_folders`. A page cannot set this field.
+  - The phases of a job (download, build and create) come from the
+    template that the sandbox needs (`agents.go`), and from the bytes and
+    the progress text of the operation. A phase never goes back.
+    `agents.go` uses `officialtemplates.Choose` and `GET /v1/agents`, which
+    tells the versions of the agents.
+  - A cancel stops the pull (`DELETE /v1/operations/{id}`), or removes the
+    sandbox, which stops its create. It never removes a sandbox that the
     daemon had before the job.
-  - Two jobs never build the same template at the same time.
 - `TemplateService.Agents` tells which agents have their template on the
   host. The agent picker shows this.
 - The app starts the daemon at its own start (`AutoStartDaemon`), one
@@ -1879,7 +2298,13 @@ the `Check` differ.
   not have yet: the base disk (`EnsureDisk`, progress "building the base
   disk") or the root file system (`EnsureRootfs`, progress "unpacking N
   layers"). A forced remove stops that step. The spec of the start gets
-  `Image.BaseDisk`.
+  `Image.BaseDisk`, and `Image.LayersDisk` for a template with two disks.
+- A `backend.DiskStacker` tells if a sandbox with N mounts can have the
+  layers disk. The manager asks two times: before the pull with the mounts
+  of the sandbox, and before the start with the mounts of the kits also.
+  When the answer is no, `EnsureOneDisk` makes a base disk with all the
+  layers. The template keeps its other disks, because a running sandbox can
+  use them.
 - A `backend.DeviceDiskLimit` driver gets no `diskLoop` and no disk check
   at start. The guest gets `ENOSPC` at the limit, and the manager sends no
   `disk-limit` or `disk-usage` alert: the disk file does not get smaller
@@ -1890,9 +2315,10 @@ the `Check` differ.
   shadow folder at or over `/var/lib/docker` (`invalid_argument`),
   because stage 0 binds the Docker folder of the read-write disk there.
   A create that returns an existing sandbox is not refused.
-- `Template.base_disk_bytes` is the allocated space of the base disk, only
-  for a template with a base disk. `size_bytes` counts only the root file
-  system, so it is 0 for a template with only a base disk.
+- `Template.base_disk_bytes` is the allocated space of the base disk and the
+  layers disk, only for a template with a base disk. `size_bytes` counts only
+  the root file system, so it is 0 for a template with only a base disk.
+  `disk_bytes` is the complete disk space, with the blobs.
 
 ### VM description and libkrun binding
 
@@ -1974,11 +2400,13 @@ read-only virtio-fs folder with `vm.json`, `config.json`, `ca.pem`,
 `resolv.conf`, `hosts`, `bin/mke2fs` and empty `dev`, `proc`, `sys` and `mnt`
 folders. Stage 0:
 
-1. Finds the base disk and the read-write disk by their serial.
+1. Finds the base disk, the layers disk (when `vm.json` names one) and the
+   read-write disk by their serial.
 2. Formats the read-write disk with ext4 when its first 64 KiB are zero.
 3. Mounts an overlay: the base disk is the lower folder, and `upper/` and
-   `work/` of the read-write disk are the upper and work folders. It makes
-   the overlay the root file system.
+   `work/` of the read-write disk are the upper and work folders. The folder
+   `upper/` of the layers disk is a lower folder above the base disk. Stage 0
+   makes the overlay the root file system.
 4. Mounts `/proc`, `/sys`, `/dev` and cgroup2 (no cgroup v1).
 5. Mounts the `/run` tmpfs first. Then it binds `docker/` of the read-write
    disk on the Docker folder, mounts the shares in path-depth order
@@ -2000,33 +2428,68 @@ layer keeps its entries.
 
 A builder VM makes an ext4 file system on its one disk and serves only
 `disk.build`. The guest unpacks the layers, so the host never parses the
-tar streams of an image. An export VM (boot mode `export`) mounts the disk
-of a sandbox read-only and serves only `layer.export`. The VM powers off
-after the shutdown call, and after an error of stage 0.
+tar streams of an image. The layers come in one stream. The guest gives the
+bytes of each layer to a queue of its own (`layersplit.go`), so that it
+decompresses the next layers while one goes to the disk. The queues have at
+most 64 MiB, and the decompressed data that waits at most 128 MiB.
+
+For a layers disk, the builder VM also gets the base disk, read-only. Stage 0
+mounts an overlay with the base disk as the lower folder and `upper/` of the
+new disk as the upper folder, and the guest unpacks the layers into this
+mount. So the kernel makes the whiteouts, the opaque folders and the copies
+of the files that a layer changes. The overlay has the options
+`redirect_dir=nofollow`, `metacopy=off` and `index=off`: the files of the
+layers disk then do not refer to the inodes of the base disk, and each base
+disk with the same layers fits.
+
+An export VM (boot mode `export`) mounts the disk of a sandbox read-only and
+serves only `layer.export`. The VM powers off after the shutdown call, and
+after an error of stage 0.
 
 ### Base disks in the template store
 
-The template store can keep a base disk for each image digest:
-`<data>/templates/disks/<digest hex>.ext4`, mode 0444. A base disk is a
-sparse file of 2 GiB plus 4 times the bytes of the compressed layers. The
-store writes a temporary file, gives it to a `templates.DiskBuilder`, checks
-that the builder did not replace it or change its length, and renames it
-into place. The store never mounts, parses or reads a disk image.
+The template store keeps the disks in `<data>/templates/disks/`, mode 0444. A
+template has a base disk with all its layers (`<digest hex>.ext4`), or a base
+disk that it shares and a layers disk. `planDisksLocked` selects:
+
+1. A disk with all the layers exists, also of another template: the template
+   uses it.
+2. Another template has a disk with the lowest layers: it is the base disk.
+   The compressed layers of this disk must have 64 MiB or more, unless they
+   have all the layers of the base image of a derived template.
+3. `Derive` made the template: the layers of its base image go on a new base
+   disk.
+4. Another template has the same lowest layers, with 64 MiB or more, but no
+   disk of them: they go on a new base disk, for this template and the next
+   ones.
+5. Else, the template gets one disk with all its layers.
+
+A template has at most two disks, because each disk is a device of the VM.
+When the build of the layers disk fails, the store makes one disk with all
+the layers and tells the reason in the progress.
+
+A disk is a sparse file of 2 GiB plus 4 times the bytes of all compressed
+layers of the template. The store writes a temporary file, gives it to a
+`templates.DiskBuilder`, checks that the builder did not replace it or change
+its length, and renames it into place. The store never mounts, parses or
+reads a disk image.
 
 `Store.EnsureDisk` makes the disk when a caller asks for it. Concurrent
 calls share one build. A lease keeps the template while the build runs.
 `Store.EnsureRootfs` unpacks the root file system later for a template that
 has only a disk. `PullWith` with `NoRootfs` and `Disk` pulls with the disk
 only; `Pull` still unpacks the root file system. GC, `Remove` and
-`PruneDangling` delete both artefacts.
+`PruneDangling` delete both artefacts (see
+[Shared layers in the template store](#shared-layers-in-the-template-store)).
 
 ### The microVM driver
 
 `microvm.New` returns the driver with the name `libkrun` on Linux, `vz`
 on macOS and `openvmm` on Windows. It implements `backend.Driver`,
-`backend.DiskImager`, `backend.DeviceDiskLimit`, `backend.ChangeExporter`
-(with an export VM, see [Template save](#template-save)) and
-`templates.DiskBuilder`. It does not implement `backend.ReviewReader`.
+`backend.DiskImager`, `backend.DiskStacker`, `backend.DeviceDiskLimit`,
+`backend.ChangeExporter` (with an export VM, see
+[Template save](#template-save)), `templates.DiskBuilder` and
+`templates.LayersDiskBuilder`. It does not implement `backend.ReviewReader`.
 
 - `Options.LibDir` is the folder of the files of the release. The daemon
   gives the folder of `sandpitd`, `lib/sandpit` in it or `../lib/sandpit`:
@@ -2054,10 +2517,16 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
   driver.
 - `Stop` sends `shutdown` to the guest agent and waits for the VM to power
   off. When the VM does not power off, it kills the helper process.
-- `BuildDisk` runs a builder VM: 1 vCPU, 512 MiB, no network card, TSI off,
-  one disk with the serial `sandpit-rw`, and a work folder
-  `<runtime>/build/<id>`. It needs the guest feature `disk-build`. The
-  builder VM stops with the daemon (see [Processes](#processes)).
+- `BuildDisk` runs a builder VM: up to 4 vCPUs (not more than the host has),
+  1 GiB, no network card, TSI off, one disk with the serial `sandpit-rw`, and
+  a work folder `<runtime>/build/<id>`. It needs the guest feature
+  `disk-build`. The builder VM stops with the daemon (see
+  [Processes](#processes)). `BuildLayersDisk` is the same with the base disk
+  as a second, read-only disk (serial `sandpit-base`).
+- The layers disk of a sandbox has the serial `sandpit-layers`. libkrun on
+  x86-64 has 11 virtio devices, and a sandbox with a layers disk uses 9 of
+  them, so `StacksDisks` permits 2 mounts there. It sets no limit for the other
+  VMMs.
 - `ExportChanges` runs an export VM for a template save: a builder VM
   with the disk of the sandbox and the boot mode `export`. The driver
   holds the lock of the sandbox during the export, and refuses a running
@@ -3029,6 +3498,40 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
 - The agent session is a TTY session in the agent workdir, as the agent user.
   It keeps running when no client is attached. Output goes to a 256 KiB ring
   buffer, and a new attach gets the buffer first.
+- A program sets the modes of its terminal one time, for example the
+  alternate screen, the mouse and the keyboard protocol. The package
+  `termmode` follows these modes in the output:
+  - In the guest agent, a `termmode.Tracker` reads the output that leaves
+    the ring buffer. A new attach to a TTY session first gets the control
+    sequences that set the same modes, and then the buffer. When output left
+    the buffer and the client has the terminal size of the last client, the
+    guest agent makes the terminal one line smaller for 100 ms. The program
+    then draws its screen again.
+  - In the CLI, a tracker reads the output that goes to the terminal of the
+    user. At the end of an attach (a detach, a signal, a lost connection or
+    the exit of the program), the CLI undoes only the modes that are on. It
+    drops the output that comes after that. It writes nothing after SIGHUP,
+    because the terminal is gone.
+- A program can also change the form of the keys (the kitty keyboard
+  protocol and `modifyOtherKeys`). The Go client finds the detach keys in
+  each form (`pkg/client/detach.go`). It sends the start of a possible key
+  after 25 ms, so that the Escape key does not wait for the next key. The
+  TypeScript and Python SDKs find only the bytes of the detach keys.
+- The start of a sandbox starts the agent session with the arguments that
+  the sandbox keeps (`agent_args` of the create). `sandpit run` starts a
+  stopped sandbox with `start_agent=false`, and then starts the agent session
+  with the arguments of the run. So the daemon keeps no argument of a run,
+  and the program gets the terminal size of the user from its first moment.
+- `resume` of an exec adds the arguments of the resume adapter
+  (`agents.Resume`). First, the daemon asks the guest agent for the files of
+  a conversation (`Resume.Files`), because some agents stop with an error
+  when they have none (`agent.conversation`). With no conversation, the
+  agent starts a new one. Then the daemon asks a second time for a
+  conversation that only a `prompt` can continue, so that the client can say
+  so (`prompt_conversation`).
+- A headless run (`prompt` or `headless`) is a normal exec with no TTY,
+  beside the agent session. The command of a `prompt` comes from
+  `agents.Agent.Prompt`, which `agent_run` of the MCP server uses too.
 - An exec with `detach: false` starts at its first attach.
 - The attach bridge of the daemon writes to the WebSocket with no time
   limit: a slow client slows the guest stream down (flow control). The

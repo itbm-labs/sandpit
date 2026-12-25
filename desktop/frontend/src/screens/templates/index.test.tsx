@@ -2,8 +2,10 @@
 // right binding with the right arguments, the progress of a pull and the
 // output of a build show, and template data shows only as text.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { JobWatch } from "../../components/JobWatch.tsx";
+import { Toasts } from "../../components/Toasts.tsx";
 import { startEvents } from "../../lib/events.ts";
 import { startJobs } from "../../lib/jobs.ts";
 import { JobService } from "../../lib/services.ts";
@@ -61,6 +63,16 @@ describe("Templates screen", () => {
     expect(screen.getByTestId("builds-empty")).toBeTruthy();
     expect(mockCalls("TemplateService.List").length).toBe(1);
     expect(mockCalls("TemplateService.Builds").length).toBe(1);
+  });
+
+  it("shows the shared disk space, also before a removal", async () => {
+    addSaved();
+    renderScreen();
+    await loaded();
+    expect(within(templateRow(shell)).getByTestId("template-size").textContent).toBe("922 MiB500 MiB shared");
+    expect(within(screen.getByTestId("saved-row")).getByTestId("template-size").textContent).toBe("900 MiB");
+    fireEvent.click(within(templateRow(shell)).getByRole("button", { name: `Remove ${shell}` }));
+    expect(screen.getByTestId("remove-space").textContent).toBe("This frees 422 MiB. Other templates use the other 500 MiB.");
   });
 
   it("shows an empty saved list", async () => {
@@ -163,6 +175,50 @@ describe("Templates screen", () => {
     await waitFor(() => expect(screen.getByTestId("templates-empty").textContent).toContain("There are no templates."));
     fireEvent.click(screen.getByRole("button", { name: "Add a template now" }));
     expect(screen.getByTestId("pull-dialog")).toBeTruthy();
+  });
+
+  it("names the base templates only when the daemon knows them", async () => {
+    renderScreen();
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
+    await waitFor(() => expect(screen.getByTestId("pull-dialog").textContent).toContain("type slim, docker or full"));
+    fireEvent.change(screen.getByTestId("pull-ref"), { target: { value: "docker" } });
+    fireEvent.click(within(screen.getByTestId("pull-dialog")).getByRole("button", { name: "Pull" }));
+    await waitFor(() => expect(screen.queryByTestId("pull-dialog")).toBeNull());
+    expect(mockCalls("JobService.PullTemplate").map((c) => c.args)).toEqual([["docker"]]);
+
+    delete mockState().info.features;
+    const asked = mockCalls("SystemService.Info").length;
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
+    await waitFor(() => expect(mockCalls("SystemService.Info").length).toBeGreaterThan(asked));
+    await act(async () => undefined);
+    expect(screen.getByTestId("pull-dialog").textContent).toContain("Type the reference of an image");
+    expect(screen.getByTestId("pull-dialog").textContent).not.toContain("slim");
+  });
+
+  it("shows the warnings of a pull", async () => {
+    mockState().jobHold = "download";
+    startEvents();
+    startJobs();
+    renderScreen();
+    const { container } = render(
+      <>
+        <JobWatch />
+        <Toasts />
+      </>,
+    );
+    await loaded();
+    fireEvent.click(screen.getByRole("button", { name: "Add a template" }));
+    fireEvent.change(screen.getByTestId("pull-ref"), { target: { value: "docker" } });
+    fireEvent.click(within(screen.getByTestId("pull-dialog")).getByRole("button", { name: "Pull" }));
+    await screen.findByTestId("tpl-job");
+    // The Go side makes one note of the warnings of the daemon.
+    mockState().jobs.at(-1)!.note = "The registry has no image for docker <img src=x>.";
+    mockState().jobHold = "";
+    const toast = await screen.findByTestId("toast", {}, { timeout: 3000 });
+    expect(toast.textContent).toContain("The template docker is ready.");
+    expect(toast.textContent).toContain("The registry has no image for docker <img");
+    expect(container.querySelector("img")).toBeNull();
   });
 
   it("refuses a bad template name before the call", async () => {

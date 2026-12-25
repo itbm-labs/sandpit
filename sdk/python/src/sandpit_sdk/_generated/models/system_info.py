@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.log_level import LogLevel
 from ..models.preset import Preset
 from ..types import UNSET, Unset
 
@@ -57,6 +58,24 @@ class SystemInfo:
             `3.0.0-m.14`.
         mcp (SystemMcpInfo | Unset):
         org_policy (SystemOrgPolicyInfo | Unset):
+        log_level (LogLevel | Unset):
+        settings_error (str | Unset): The error in the settings file. The daemon then uses the settings
+            from before the error. Not set when the file is good.
+        settings_restart_keys (list[str] | Unset): The settings with a new value that applies only after a restart of
+            the daemon.
+        features (list[str] | Unset): The names of the functions that a client can look for before it
+            uses them. A daemon that does not have a function leaves its
+            name out, and an old daemon does not send the field.
+            `official-templates`: the daemon makes the official agent
+            templates. `agent-versions`: the daemon has the operations
+            `listAgents` and `updateAgent`. `base-templates`: the daemon
+            knows the short names `slim`, `docker` and `full` of the base
+            templates.
+            `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+            and `headless`, and a create and a start have `start_agent`.
+            `sensitive-folders`: a create and an update have
+            `allow_sensitive_folders`.
+            `agent-config`: a create has `agent_config`.
     """
 
     version: str
@@ -84,6 +103,10 @@ class SystemInfo:
     kit_spec_version: str | Unset = UNSET
     mcp: SystemMcpInfo | Unset = UNSET
     org_policy: SystemOrgPolicyInfo | Unset = UNSET
+    log_level: LogLevel | Unset = UNSET
+    settings_error: str | Unset = UNSET
+    settings_restart_keys: list[str] | Unset = UNSET
+    features: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -154,6 +177,20 @@ class SystemInfo:
         if not isinstance(self.org_policy, Unset):
             org_policy = self.org_policy.to_dict()
 
+        log_level: str | Unset = UNSET
+        if not isinstance(self.log_level, Unset):
+            log_level = self.log_level.value
+
+        settings_error = self.settings_error
+
+        settings_restart_keys: list[str] | Unset = UNSET
+        if not isinstance(self.settings_restart_keys, Unset):
+            settings_restart_keys = self.settings_restart_keys
+
+        features: list[str] | Unset = UNSET
+        if not isinstance(self.features, Unset):
+            features = self.features
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -199,6 +236,14 @@ class SystemInfo:
             field_dict["mcp"] = mcp
         if org_policy is not UNSET:
             field_dict["org_policy"] = org_policy
+        if log_level is not UNSET:
+            field_dict["log_level"] = log_level
+        if settings_error is not UNSET:
+            field_dict["settings_error"] = settings_error
+        if settings_restart_keys is not UNSET:
+            field_dict["settings_restart_keys"] = settings_restart_keys
+        if features is not UNSET:
+            field_dict["features"] = features
 
         return field_dict
 
@@ -300,6 +345,19 @@ class SystemInfo:
         else:
             org_policy = SystemOrgPolicyInfo.from_dict(_org_policy)
 
+        _log_level = d.pop("log_level", UNSET)
+        log_level: LogLevel | Unset
+        if isinstance(_log_level, Unset):
+            log_level = UNSET
+        else:
+            log_level = LogLevel(_log_level)
+
+        settings_error = d.pop("settings_error", UNSET)
+
+        settings_restart_keys = cast(list[str], d.pop("settings_restart_keys", UNSET))
+
+        features = cast(list[str], d.pop("features", UNSET))
+
         system_info = cls(
             version=version,
             os=os,
@@ -326,6 +384,10 @@ class SystemInfo:
             kit_spec_version=kit_spec_version,
             mcp=mcp,
             org_policy=org_policy,
+            log_level=log_level,
+            settings_error=settings_error,
+            settings_restart_keys=settings_restart_keys,
+            features=features,
         )
 
         system_info.additional_properties = d

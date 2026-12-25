@@ -23,7 +23,8 @@ import (
 //
 // Each session verb is an exec. The first policy step of each start
 // (Phase) puts the session table in the guest config
-// (guestproto.KitSessions). It makes the table from the composed
+// (guestproto.KitSessions). A daemon that finds a running sandbox makes the
+// same table again (Recovered). It makes the table from the composed
 // descriptor and from the image config:
 //
 //   - A headless verb (prompt, resume and continue of agent-sessions@1 or
@@ -72,10 +73,27 @@ func (kitSessionsHandler) Recreate(_ context.Context, kc *kitCreate, _ *kits.Kit
 	return checkKitSessions(kc)
 }
 
-func (kitSessionsHandler) Started(context.Context, *entry) error   { return nil }
-func (kitSessionsHandler) Stopped(*entry)                          {}
-func (kitSessionsHandler) Removed(*entry)                          {}
-func (kitSessionsHandler) Recovered(context.Context, *entry) error { return nil }
+func (kitSessionsHandler) Started(context.Context, *entry) error { return nil }
+func (kitSessionsHandler) Stopped(*entry)                        {}
+func (kitSessionsHandler) Removed(*entry)                        {}
+
+// Recovered makes the session table again for a sandbox that kept running
+// when the daemon ended. The guest has its table since its boot. The daemon
+// reads this one to continue a conversation (planAgent). The sandbox runs on
+// with no table when the daemon cannot make it: then each run starts a new
+// conversation.
+func (h kitSessionsHandler) Recovered(ctx context.Context, e *entry) error {
+	// kitRecovered sets e.kitRun before it calls the handlers, in the same
+	// goroutine.
+	kr := e.kitRun
+	if kr == nil {
+		return nil
+	}
+	if err := h.Phase(ctx, kr, ""); err != nil {
+		kr.m.log.Warn("cannot read the session commands of the kits of a running sandbox", "sandbox", kr.sb.Name, "err", asError(err, CodeInternal).Message)
+	}
+	return nil
+}
 
 // Phase puts the session table in the guest config. It runs before the
 // guest boots (startKitRun). A second call in the same start makes the

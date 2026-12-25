@@ -1,19 +1,19 @@
 package templates
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
@@ -119,6 +119,23 @@ func parseSource(s string) (source, error) {
 	return src, nil
 }
 
+// pin returns src with the image that has the digest digest in the place of
+// the image that its tag names. The name of src stays the same. An empty
+// digest changes nothing.
+func (src source) pin(digest string) (source, error) {
+	if digest == "" {
+		return src, nil
+	}
+	if src.kind != kindRegistry || src.digest != "" {
+		return source{}, fmt.Errorf("templates: %q must be a registry reference with no digest, because it has the pinned digest %q", src.norm, digest)
+	}
+	if h, err := v1.NewHash(digest); err != nil || !validHash(h) {
+		return source{}, fmt.Errorf("templates: the pinned digest %q of %s is not valid", digest, src.norm)
+	}
+	src.ref, src.digest = src.ref.Context().Digest(digest), digest
+	return src, nil
+}
+
 func normaliseSource(ref string) (string, error) {
 	src, err := parseSource(ref)
 	if err != nil {
@@ -162,8 +179,8 @@ func cleanAbs(p string) (string, error) {
 }
 
 // image resolves the source to one image for linux and the host
-// architecture.
-func (src source) image(ctx context.Context) (v1.Image, error) {
+// architecture. opts are the options of the registry calls.
+func (src source) image(opts ...remote.Option) (v1.Image, error) {
 	switch src.kind {
 	case kindLayout:
 		return layoutImage(src.path, src.tag)
@@ -174,11 +191,11 @@ func (src source) image(ctx context.Context) (v1.Image, error) {
 		}
 		return img, nil
 	default:
-		desc, err := remote.Get(src.ref,
-			remote.WithContext(ctx),
-			remote.WithAuthFromKeychain(authn.DefaultKeychain),
-			remote.WithPlatform(platform()),
-			remote.WithUserAgent("sandpit"))
+		desc, err := remote.Get(src.ref, append(opts, remote.WithPlatform(platform()))...)
+		var te *transport.Error
+		if errors.As(err, &te) && te.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%w: %w", ErrNoImage, err)
+		}
 		if err != nil {
 			return nil, err
 		}

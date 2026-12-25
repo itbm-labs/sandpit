@@ -1,7 +1,8 @@
 // The "New sandbox" dialog. The simple form asks for the agent, the mode,
-// the workspace folder, a name, the backend and the display. The Advanced
-// section has the other options of "sandpit create" (Advanced.tsx), and the
-// last part shows the command of the CLI that does the same.
+// the workspace folder, a name, the base template, the backend and the
+// display. The Advanced section has the other options of "sandpit create"
+// (Advanced.tsx), and the last part shows the command of the CLI that does
+// the same.
 //
 // Create starts a job that makes the sandbox (JobService.CreateSandbox). The
 // daemon checks every value before the job starts, so the dialog shows a
@@ -19,6 +20,7 @@ import { type api, JobService, type NetworkAccess, SandboxService, SystemService
 import { cleanText } from "../../lib/text.ts";
 import { Advanced } from "./Advanced.tsx";
 import { AgentPicker, useAgentTemplates } from "./AgentPicker.tsx";
+import { BaseTemplate } from "./BaseTemplate.tsx";
 import { commandsOf } from "./command.ts";
 import { CommandFold } from "./CommandFold.tsx";
 import { appliesTo, checkForm, type Field as FieldName, fieldOrder, type Form, isAdvanced, newForm, type Problems } from "./create.ts";
@@ -267,6 +269,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
             />
           )}
         </Field>
+        <BaseTemplate value={form.base} onChange={(base) => change({ base })} problem={visible.base} />
         <div className="form-cols">
           <Field id="ns-backend" label="Backend">
             {(control) => (

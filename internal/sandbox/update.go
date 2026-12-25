@@ -58,6 +58,9 @@ type UpdateRequest struct {
 	// mounts. Neither can change the mounts of the workspace.
 	AddMounts    []backend.Mount
 	RemoveMounts []string
+	// AllowSensitive accepts a mount of AddMounts that is the home folder
+	// of the user, or that has keys or logins (sensitive.go).
+	AllowSensitive bool
 	// AddShadows and RemoveShadows are paths in the workspace, as in
 	// CreateRequest.Shadows. A removed shadow folder keeps its data.
 	AddShadows    []string
@@ -411,8 +414,12 @@ func (m *manager) newMounts(sb *Sandbox, next *Settings, req UpdateRequest) *Err
 	at := func(list []backend.Mount, dst string) int {
 		return slices.IndexFunc(list, func(mt backend.Mount) bool { return mt.Destination == dst })
 	}
+	_, home, _, _ := m.agentIdentity(sb)
 	for _, dst := range req.RemoveMounts {
 		c := cleanGuestPath(dst)
+		if rest, ok := strings.CutPrefix(c, "~/"); ok {
+			c = home + "/" + rest
+		}
 		if at(base, c) >= 0 {
 			return errInvalid("Only the mounts that --mount or a second PATH added can go. To use another workspace, make another sandbox.",
 				"the mount at %s is part of the workspace of sandbox %s", c, sb.Name)
@@ -423,8 +430,11 @@ func (m *manager) newMounts(sb *Sandbox, next *Settings, req UpdateRequest) *Err
 		}
 		extra = slices.Delete(extra, i, i+1)
 	}
-	add, xerr := m.checkMounts(req.AddMounts)
+	add, xerr := m.checkMounts(req.AddMounts, home)
 	if xerr != nil {
+		return xerr
+	}
+	if xerr := m.checkSensitive(CreateRequest{AllowSensitive: req.AllowSensitive}, "", add); xerr != nil {
 		return xerr
 	}
 	if sb.Mode == ModeReview {

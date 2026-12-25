@@ -28,6 +28,7 @@ from ._generated.api.sandboxes import connect_sandbox_display as _connect_displa
 from ._generated.api.sandboxes import connect_sandbox_ssh as _connect_ssh
 from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
+    AgentInfo,
     Approval,
     ApprovalAnswer,
     CustomSecretSpec,
@@ -84,6 +85,9 @@ from ._generated.models import (
     SecretLoginRequest,
     SecretVerification,
     Service,
+    SettingsChange,
+    SettingsChangeResult,
+    SettingsList,
     SSHEndpoint,
     SystemInfo,
     Template,
@@ -747,9 +751,17 @@ class Client(_Common):
         """
         return self._retry(lambda key: _ops.create_sandbox(req, key), idempotency_key)
 
-    def start_sandbox(self, id: str, *, idempotency_key: str | None = None) -> Operation:
-        """Start the operation that starts a stopped sandbox."""
-        return self._retry(lambda key: _ops.start_sandbox(id, key), idempotency_key)
+    def start_sandbox(
+        self, id: str, *, start_agent: bool | None = None, idempotency_key: str | None = None
+    ) -> Operation:
+        """Start the operation that starts a stopped sandbox.
+
+        With start_agent=False, the sandbox starts with no agent session.
+        create_exec with agent then starts the agent, for example with
+        resume or agent_args. A daemon with no agent-run in the features of
+        system_info starts the agent too.
+        """
+        return self._retry(lambda key: _ops.start_sandbox(id, start_agent, key), idempotency_key)
 
     def stop_sandbox(self, id: str, *, timeout: int | None = None, idempotency_key: str | None = None) -> Operation:
         """Start the operation that stops a sandbox.
@@ -850,15 +862,18 @@ class Client(_Common):
         backend: str | None = None,
         drop_mounts: bool = False,
         start: bool = False,
+        allow_sensitive_folders: bool = False,
     ) -> Operation:
         """Send a move bundle to the daemon, and return the operation that makes the sandbox.
 
         Send the manifest to check_import first. An option that you do not
-        set takes the value of the manifest. The call sends no
+        set takes the value of the manifest. allow_sensitive_folders
+        accepts a workspace or a mount that is the home folder of the user,
+        that holds it, or that has keys or logins. The call sends no
         Idempotency-Key and does not send the bundle again, because the
         client cannot read a stream two times.
         """
-        kw = _ops.import_sandbox(name, workspace, backend, drop_mounts, start)
+        kw = _ops.import_sandbox(name, workspace, backend, drop_mounts, start, allow_sensitive_folders)
         kw["content"] = _sync_body(body)
         return self._execute(Call(kw, 202, Operation.from_dict))
 
@@ -871,7 +886,12 @@ class Client(_Common):
     def create_exec(
         self, sandbox: str, req: ExecCreate | Mapping[str, Any], *, idempotency_key: str | None = None
     ) -> Exec:
-        """Make a command session in a sandbox."""
+        """Make a command session in a sandbox.
+
+        With agent, the call gives the agent session and starts the agent
+        when it does not run: resume continues the last conversation, and
+        prompt runs one task with no terminal.
+        """
         return self._retry(lambda key: _ops.create_exec(sandbox, req, key), idempotency_key)
 
     def get_exec(self, id: str) -> Exec:
@@ -1282,6 +1302,24 @@ class Client(_Common):
         """Answer an approval."""
         return self._execute(_ops.answer_approval(id, a))
 
+    # Agents.
+
+    def list_agents(self, *, check: bool = False) -> list[AgentInfo]:
+        """List the agents, with the version that a new sandbox gets.
+
+        With check, the daemon first asks the vendors for the newest
+        versions, which can take up to one minute.
+        """
+        return self._execute(_ops.list_agents(check))
+
+    def update_agent(self, name: str, version: str | None = None, *, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that gives new sandboxes another version of an agent.
+
+        version is "pinned", "latest" or a version number. With no version,
+        the agent gets the newest version.
+        """
+        return self._retry(lambda key: _ops.update_agent(name, version, key), idempotency_key)
+
     # Templates.
 
     def list_templates(self) -> list[Template]:
@@ -1347,6 +1385,28 @@ class Client(_Common):
     def update_daemon_settings(self, u: DaemonSettingsUpdate | Mapping[str, Any]) -> DaemonSettings:
         """Change the settings of the daemon."""
         return self._execute(_ops.update_daemon_settings(u))
+
+    def settings(self) -> SettingsList:
+        """Get the keys of the settings file with their values.
+
+        It needs a token with the scope admin. No value has a password or a
+        token.
+        """
+        return self._execute(_ops.settings())
+
+    def change_settings(self, c: SettingsChange | Mapping[str, Any]) -> SettingsChangeResult:
+        """Set or remove keys of the settings file in one step.
+
+        The daemon then reads its files again: an error of that is in reload.
+        """
+        return self._execute(_ops.change_settings(c))
+
+    def set_log_level(self, level: str) -> None:
+        """Change the level of the daemon log until the daemon stops.
+
+        level is "debug", "info", "warn" or "error".
+        """
+        self._execute(_ops.set_log_level(level))
 
     def reload_daemon(self, *, idempotency_key: str | None = None) -> ReloadResult:
         """Make the daemon read the settings and the policy again.
@@ -1647,9 +1707,17 @@ class AsyncClient(_Common):
         """Start the operation that creates a sandbox. See Client.create_sandbox."""
         return await self._retry(lambda key: _ops.create_sandbox(req, key), idempotency_key)
 
-    async def start_sandbox(self, id: str, *, idempotency_key: str | None = None) -> Operation:
-        """Start the operation that starts a stopped sandbox."""
-        return await self._retry(lambda key: _ops.start_sandbox(id, key), idempotency_key)
+    async def start_sandbox(
+        self, id: str, *, start_agent: bool | None = None, idempotency_key: str | None = None
+    ) -> Operation:
+        """Start the operation that starts a stopped sandbox.
+
+        With start_agent=False, the sandbox starts with no agent session.
+        create_exec with agent then starts the agent, for example with
+        resume or agent_args. A daemon with no agent-run in the features of
+        system_info starts the agent too.
+        """
+        return await self._retry(lambda key: _ops.start_sandbox(id, start_agent, key), idempotency_key)
 
     async def stop_sandbox(
         self, id: str, *, timeout: int | None = None, idempotency_key: str | None = None
@@ -1721,9 +1789,10 @@ class AsyncClient(_Common):
         backend: str | None = None,
         drop_mounts: bool = False,
         start: bool = False,
+        allow_sensitive_folders: bool = False,
     ) -> Operation:
         """Send a move bundle to the daemon. See Client.import_sandbox."""
-        kw = _ops.import_sandbox(name, workspace, backend, drop_mounts, start)
+        kw = _ops.import_sandbox(name, workspace, backend, drop_mounts, start, allow_sensitive_folders)
         kw["content"] = _async_body(body)
         return await self._execute(Call(kw, 202, Operation.from_dict))
 
@@ -1736,7 +1805,12 @@ class AsyncClient(_Common):
     async def create_exec(
         self, sandbox: str, req: ExecCreate | Mapping[str, Any], *, idempotency_key: str | None = None
     ) -> Exec:
-        """Make a command session in a sandbox."""
+        """Make a command session in a sandbox.
+
+        With agent, the call gives the agent session and starts the agent
+        when it does not run: resume continues the last conversation, and
+        prompt runs one task with no terminal.
+        """
         return await self._retry(lambda key: _ops.create_exec(sandbox, req, key), idempotency_key)
 
     async def get_exec(self, id: str) -> Exec:
@@ -2058,6 +2132,16 @@ class AsyncClient(_Common):
         """Answer an approval."""
         return await self._execute(_ops.answer_approval(id, a))
 
+    async def list_agents(self, *, check: bool = False) -> list[AgentInfo]:
+        """List the agents, with the version that a new sandbox gets. See Client.list_agents."""
+        return await self._execute(_ops.list_agents(check))
+
+    async def update_agent(
+        self, name: str, version: str | None = None, *, idempotency_key: str | None = None
+    ) -> Operation:
+        """Start the operation that gives new sandboxes another version of an agent. See Client.update_agent."""
+        return await self._retry(lambda key: _ops.update_agent(name, version, key), idempotency_key)
+
     async def list_templates(self) -> list[Template]:
         """List the templates."""
         return await self._execute(_ops.list_templates())
@@ -2109,6 +2193,18 @@ class AsyncClient(_Common):
     async def update_daemon_settings(self, u: DaemonSettingsUpdate | Mapping[str, Any]) -> DaemonSettings:
         """Change the settings of the daemon."""
         return await self._execute(_ops.update_daemon_settings(u))
+
+    async def settings(self) -> SettingsList:
+        """Get the keys of the settings file with their values. See Client.settings."""
+        return await self._execute(_ops.settings())
+
+    async def change_settings(self, c: SettingsChange | Mapping[str, Any]) -> SettingsChangeResult:
+        """Set or remove keys of the settings file in one step. See Client.change_settings."""
+        return await self._execute(_ops.change_settings(c))
+
+    async def set_log_level(self, level: str) -> None:
+        """Change the level of the daemon log until the daemon stops. See Client.set_log_level."""
+        await self._execute(_ops.set_log_level(level))
 
     async def reload_daemon(self, *, idempotency_key: str | None = None) -> ReloadResult:
         """Make the daemon read the settings and the policy again. See Client.reload_daemon."""

@@ -244,7 +244,7 @@ func TestEditorOpenInclude(t *testing.T) {
 	e.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", Workdir: ptr("/home/agent/workspace")})
 
 	// No terminal: open stops before the editor starts.
-	e.mustRun(1, "editor", "open", "box")
+	e.mustRun(125, "editor", "open", "box")
 	line := editor.IncludeLine(e.files.Config)
 	if !strings.Contains(e.errs(), "Hint: Run: sandpit editor setup --yes. Or add this line at the top of "+e.userConfig+": "+line) {
 		t.Errorf("stderr: %s", e.errs())
@@ -254,7 +254,7 @@ func TestEditorOpenInclude(t *testing.T) {
 	}
 	// --no-input stops too, also with a terminal.
 	e.term.isTerm = true
-	e.mustRun(1, "editor", "open", "box", "--no-input")
+	e.mustRun(125, "editor", "open", "box", "--no-input")
 
 	// No: the file does not change, and the editor starts.
 	e.harness.stdin = strings.NewReader("n\n")
@@ -522,7 +522,7 @@ func TestEditorSetup(t *testing.T) {
 	if err := os.Remove(e.userConfig); err != nil {
 		t.Fatal(err)
 	}
-	e.mustRun(1, "editor", "setup")
+	e.mustRun(125, "editor", "setup")
 	if !strings.Contains(e.errs(), "Hint: Run: sandpit editor setup --yes.") {
 		t.Errorf("stderr: %s", e.errs())
 	}
@@ -619,7 +619,7 @@ func TestEditorRemove(t *testing.T) {
 	e.mustRun(0, "editor", "setup", "--yes")
 
 	// No terminal: remove asks, so it stops.
-	e.mustRun(1, "editor", "remove")
+	e.mustRun(125, "editor", "remove")
 	if !strings.Contains(e.errs(), "Hint: Run: sandpit editor remove --yes") || e.read(e.files.Config) == "" {
 		t.Errorf("stderr: %s", e.errs())
 	}

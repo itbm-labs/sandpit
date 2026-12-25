@@ -55,7 +55,13 @@ class SandboxCreate:
             `sandpit::<name>`. When you remove the sandbox, the daemon also
             removes the remote. If the daemon cannot remove the remote, the remove
             does not fail.
-        template (str | Unset): Template image reference. The default comes from the agent.
+        template (str | Unset): Template image reference. The default comes from the agent. The
+            short names `slim`, `docker` and `full` are the base templates
+            of Sandpit, when the daemon has the function `base-templates`.
+            A short name selects the base image of the official template of
+            the agent. For the agent `shell`, it selects the template. When
+            the request finds a sandbox that exists and whose base template
+            has less than the short name asks for, the error is `conflict`.
         backend (str | Unset): Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
             `microvm`. The default comes from the settings. `auto` selects
             the microVM backend of the host when it is available, and
@@ -72,7 +78,21 @@ class SandboxCreate:
         worktree (str | Unset): Make a Git worktree and a branch with this name on the host, and use it as the
             workspace.
         env (SandboxCreateEnv | Unset):
-        agent_args (list[str] | Unset):
+        agent_args (list[str] | Unset): Arguments for the command of the agent at each start. The sandbox
+            keeps them. For the arguments of one run, use `agent_args` of
+            `createExec`.
+        start_agent (bool | Unset): False starts the sandbox with no agent session. `createExec`
+            with `agent` starts the session later, for example with
+            `agent_args` or `resume`. The next start of the sandbox starts
+            the agent again. The default is true.
+        allow_sensitive_folders (bool | Unset): Accept a workspace or a mount that is the home folder of the
+            user, that holds it, or that has keys or logins. Without it,
+            such a create gives `forbidden` with the reason
+            `sensitive_folder`. The default is false.
+        agent_config (bool | Unset): Share the configuration files of the user for the agent with the
+            sandbox, read-only: the instructions, the skills, the commands
+            and the subagents. Never a login, a hook, a plug-in or an MCP
+            server. The default comes from the setting `agent_config`.
         labels (SandboxCreateLabels | Unset): Labels of the sandbox, for tools such as `sandpit env up`. A
             sandbox has at most 32 labels. A key has 1 to 128 characters:
             lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
@@ -127,6 +147,9 @@ class SandboxCreate:
     worktree: str | Unset = UNSET
     env: SandboxCreateEnv | Unset = UNSET
     agent_args: list[str] | Unset = UNSET
+    start_agent: bool | Unset = UNSET
+    allow_sensitive_folders: bool | Unset = UNSET
+    agent_config: bool | Unset = UNSET
     labels: SandboxCreateLabels | Unset = UNSET
     start: bool | Unset = True
     kits: list[KitRefArgs] | Unset = UNSET
@@ -186,6 +209,12 @@ class SandboxCreate:
         agent_args: list[str] | Unset = UNSET
         if not isinstance(self.agent_args, Unset):
             agent_args = self.agent_args
+
+        start_agent = self.start_agent
+
+        allow_sensitive_folders = self.allow_sensitive_folders
+
+        agent_config = self.agent_config
 
         labels: dict[str, Any] | Unset = UNSET
         if not isinstance(self.labels, Unset):
@@ -255,6 +284,12 @@ class SandboxCreate:
             field_dict["env"] = env
         if agent_args is not UNSET:
             field_dict["agent_args"] = agent_args
+        if start_agent is not UNSET:
+            field_dict["start_agent"] = start_agent
+        if allow_sensitive_folders is not UNSET:
+            field_dict["allow_sensitive_folders"] = allow_sensitive_folders
+        if agent_config is not UNSET:
+            field_dict["agent_config"] = agent_config
         if labels is not UNSET:
             field_dict["labels"] = labels
         if start is not UNSET:
@@ -351,6 +386,12 @@ class SandboxCreate:
 
         agent_args = cast(list[str], d.pop("agent_args", UNSET))
 
+        start_agent = d.pop("start_agent", UNSET)
+
+        allow_sensitive_folders = d.pop("allow_sensitive_folders", UNSET)
+
+        agent_config = d.pop("agent_config", UNSET)
+
         _labels = d.pop("labels", UNSET)
         labels: SandboxCreateLabels | Unset
         if isinstance(_labels, Unset):
@@ -413,6 +454,9 @@ class SandboxCreate:
             worktree=worktree,
             env=env,
             agent_args=agent_args,
+            start_agent=start_agent,
+            allow_sensitive_folders=allow_sensitive_folders,
+            agent_config=agent_config,
             labels=labels,
             start=start,
             kits=kits,

@@ -39,7 +39,7 @@ func (c *Client) GetSandbox(ctx context.Context, id string) (*api.Sandbox, error
 // wait for the sandbox.
 func (c *Client) CreateSandbox(ctx context.Context, req api.SandboxCreate) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.CreateSandboxWithResponse(ctx, &api.CreateSandboxParams{IdempotencyKey: &key}, req)
+		resp, err := c.api.CreateSandboxWithResponse(ctx, &api.CreateSandboxParams{IdempotencyKey: &key, SandpitTerminal: c.terminal}, req)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -52,8 +52,21 @@ func (c *Client) CreateSandbox(ctx context.Context, req api.SandboxCreate) (*api
 
 // StartSandbox starts the operation that starts a stopped sandbox.
 func (c *Client) StartSandbox(ctx context.Context, id string) (*api.Operation, error) {
+	return c.startSandbox(ctx, id, nil)
+}
+
+// StartSandboxNoAgent is StartSandbox, but the sandbox starts with no agent
+// session. CreateExec with Agent then starts the agent, for example with the
+// arguments of one run. A daemon with no api.FeatureAgentRun starts the agent
+// too.
+func (c *Client) StartSandboxNoAgent(ctx context.Context, id string) (*api.Operation, error) {
+	no := false
+	return c.startSandbox(ctx, id, &no)
+}
+
+func (c *Client) startSandbox(ctx context.Context, id string, agent *bool) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.StartSandboxWithResponse(ctx, id, &api.StartSandboxParams{IdempotencyKey: &key})
+		resp, err := c.api.StartSandboxWithResponse(ctx, id, &api.StartSandboxParams{IdempotencyKey: &key, SandpitTerminal: c.terminal, StartAgent: agent})
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -163,7 +176,7 @@ func (c *Client) GetOperation(ctx context.Context, id string) (*api.Operation, e
 // to it.
 func (c *Client) CreateExec(ctx context.Context, sandbox string, req api.ExecCreate) (*api.Exec, error) {
 	return withRetry(ctx, func(key string) (*api.Exec, error) {
-		resp, err := c.api.CreateExecWithResponse(ctx, sandbox, &api.CreateExecParams{IdempotencyKey: &key}, req)
+		resp, err := c.api.CreateExecWithResponse(ctx, sandbox, &api.CreateExecParams{IdempotencyKey: &key, SandpitTerminal: c.terminal}, req)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -515,8 +528,62 @@ func (c *Client) ListTemplates(ctx context.Context) ([]api.Template, error) {
 // PullTemplate starts the operation that pulls a template. ref is an image
 // reference, "oci-layout:/path[:tag]" or "docker-archive:/path.tar".
 func (c *Client) PullTemplate(ctx context.Context, ref string) (*api.Operation, error) {
+	return c.pullTemplate(ctx, api.TemplatePull{Ref: ref})
+}
+
+// MakeAgentTemplate starts the operation that makes the official template of
+// an agent again, on the newest base image. The template has the version of
+// the agent that the settings of the daemon select. base is slim, docker,
+// full or the base image of the settings. When it is empty, the template has
+// the base image of a new sandbox. A daemon without the feature
+// api.FeatureOfficialTemplates refuses the request.
+func (c *Client) MakeAgentTemplate(ctx context.Context, agent, base string) (*api.Operation, error) {
+	return c.pullTemplate(ctx, api.TemplatePull{Ref: base, Agent: &agent})
+}
+
+func (c *Client) pullTemplate(ctx context.Context, body api.TemplatePull) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.PullTemplateWithResponse(ctx, &api.PullTemplateParams{IdempotencyKey: &key}, api.TemplatePull{Ref: ref})
+		resp, err := c.api.PullTemplateWithResponse(ctx, &api.PullTemplateParams{IdempotencyKey: &key}, body)
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+}
+
+// ListAgents lists the agents, with the version that a new sandbox gets.
+// With check, the daemon first asks the vendor of each agent for the newest
+// version, which can take up to one minute. A daemon without the feature
+// api.FeatureAgentVersions gives a 404 error.
+func (c *Client) ListAgents(ctx context.Context, check bool) ([]api.AgentInfo, error) {
+	var params api.ListAgentsParams
+	if check {
+		params.Check = &check
+	}
+	resp, err := c.api.ListAgentsWithResponse(ctx, &params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// UpdateAgent starts the operation that gives new sandboxes another
+// version of an agent. version is "pinned", "latest" or a version number:
+// the new value of the setting agents.<name>.version. An empty version is
+// the newest version.
+func (c *Client) UpdateAgent(ctx context.Context, name, version string) (*api.Operation, error) {
+	var body api.AgentUpdate
+	if version != "" {
+		body.Version = &version
+	}
+	return withRetry(ctx, func(key string) (*api.Operation, error) {
+		resp, err := c.api.UpdateAgentWithResponse(ctx, name, &api.UpdateAgentParams{IdempotencyKey: &key}, body)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}
@@ -643,6 +710,39 @@ func (c *Client) UpdateDaemonSettings(ctx context.Context, u api.DaemonSettingsU
 		return nil, responseError(resp.HTTPResponse, resp.Body)
 	}
 	return resp.JSON200, nil
+}
+
+// Settings gets the keys of the settings file of the daemon with their
+// values. It needs the scope admin. No value has a password or a token.
+func (c *Client) Settings(ctx context.Context) (*api.SettingsList, error) {
+	resp, err := c.api.ListSettingsWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+}
+
+// ChangeSettings sets or removes keys of the settings file of the daemon in
+// one step. The daemon then reads its files again: an error of that is in
+// the result. The error for a key that only a client on the computer of the
+// daemon can change has the reason ReasonHostOnly.
+func (c *Client) ChangeSettings(ctx context.Context, ch api.SettingsChange) (*api.SettingsChangeResult, error) {
+	resp, err := c.api.ChangeSettingsWithResponse(ctx, ch)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+}
+
+// SetLogLevel changes the level of the daemon log until the daemon stops.
+// SystemInfo has the present level.
+func (c *Client) SetLogLevel(ctx context.Context, level api.LogLevel) error {
+	resp, err := c.api.SetLogLevelWithResponse(ctx, api.LogLevelSettings{Level: level})
+	if err != nil {
+		return c.transportErr(err)
+	}
+	_, err = answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+	return err
 }
 
 // ReloadDaemon tells the daemon to read its settings, the policy and the

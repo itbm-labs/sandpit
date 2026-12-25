@@ -92,6 +92,12 @@ class Reason:
     """A kit needs a credential that has no secret."""
     DISPLAY_OFF: Final = "display_off"
     """With the code conflict: the sandbox has no display. The display is fixed at create."""
+    SENSITIVE_FOLDER: Final = "sensitive_folder"
+    """With the code forbidden: the workspace or a mount is the home folder of
+    the user, holds it, or has keys or logins. The create needs
+    allow_sensitive_folders."""
+    AGENT_RUNNING: Final = "agent_running"
+    """With the code conflict: the agent session runs already, so it cannot get arguments."""
 
 
 # The limit of the message and the hint of an API error, in bytes.

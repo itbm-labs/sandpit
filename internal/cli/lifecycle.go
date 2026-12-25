@@ -53,19 +53,28 @@ type createFlags struct {
 	accounts []string
 	// The restart policy, the idle timeout and the automatic removal.
 	life lifecycleFlags
+	// allowSensitive accepts the home folder and the folders with keys (see
+	// allowSensitive).
+	allowSensitive bool
+	// agentConfig shares the configuration of the user for the agent (see
+	// agentconfig.go).
+	agentConfig bool
+	// The flags of run for one run of the agent (see agentRun).
+	prompt string
+	resume bool
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm", "allow-sensitive-folders", agentConfigFlag}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
 	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless, clone or review")
-	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
+	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
-	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
+	fs.StringVar(&f.template, "template", "", "base template slim, docker or full (see sandpit template), or a template image (default from the agent and the settings)")
 	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings)")
 	fs.Var(&f.cpus, "cpus", "number of CPUs (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
@@ -81,6 +90,8 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
 	fs.StringArrayVar(&f.accounts, "account", nil, "use the secrets of an account, not the global secrets: ACCOUNT for each service that the account has, or SERVICE=ACCOUNT for one service (repeatable; see sandpit secret set --account)")
 	f.life.register(fs)
+	fs.BoolVar(&f.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted")
+	fs.BoolVar(&f.agentConfig, agentConfigFlag, false, "give the sandbox a read-only copy of your own instructions, skills and commands for the agent, for example ~/.claude/CLAUDE.md; never your logins, settings or hooks (default from the setting agent_config)")
 	f.kit.register(fs, false)
 }
 
@@ -263,8 +274,9 @@ func (a *app) parseMountOn(cmd *cobra.Command, s string, remote bool) (api.Mount
 	switch {
 	case len(parts) == 2:
 		dst = parts[1]
-		if !strings.HasPrefix(dst, "/") {
-			return api.Mount{}, usagef(cmd, "bad --mount %q: the destination must be an absolute path", s)
+		// The daemon knows the home folder of the sandbox.
+		if !strings.HasPrefix(dst, "/") && !strings.HasPrefix(dst, "~/") {
+			return api.Mount{}, usagef(cmd, "bad --mount %q: the destination must be an absolute path, or start with ~/ for the home folder of the sandbox", s)
 		}
 	case remote:
 		dst = src
@@ -456,6 +468,12 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 			return req, usagef(cmd, "bad --display %q: %v", f.display, err)
 		}
 		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
+	}
+	if f.allowSensitive {
+		req.AllowSensitiveFolders = ptr(true)
+	}
+	if flagChanged(cmd.Flags(), agentConfigFlag) {
+		req.AgentConfig = &f.agentConfig
 	}
 	if f.noStart {
 		req.Start = ptr(false)
@@ -659,17 +677,30 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 }
 
 // createSandbox makes a sandbox, waits for it and shows its warnings. It
-// first builds the official agent template that the sandbox needs, when
-// the host does not have it (see ensureOfficial).
+// first asks for a sensitive folder (see allowSensitive), and looks for the
+// credential of the agent (see ensureCredential). The daemon makes the
+// official agent template that the sandbox needs.
 //
-// The image of a sandbox with kits comes from its workload kit, so it
-// needs no official template. When its kits need a kit approval, the wait
-// shows the new permissions and asks (see waitKitOp). Ctrl-C cancels the
-// create (see runCreateOp).
+// The credentials of a sandbox with kits come from its kits. When its kits
+// need a kit approval, the wait shows the new permissions and asks (see
+// waitKitOp). Ctrl-C cancels the create (see runCreateOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	if err := a.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
+		return nil, err
+	}
+	// The question for a sensitive folder comes before a login.
+	if err := a.allowSensitive(ctx, c, &req); err != nil {
+		return nil, err
+	}
+	if err := a.checkAgentConfig(ctx, c, &req); err != nil {
+		return nil, err
+	}
 	hasKits := req.Kits != nil && len(*req.Kits) > 0
 	if !hasKits {
-		if err := a.ensureOfficial(ctx, c, req); err != nil {
+		if err := a.ensureCredential(ctx, c, req); err != nil {
+			return nil, err
+		}
+		if err := a.offerAgentConfig(ctx, c, req); err != nil {
 			return nil, err
 		}
 	}
@@ -701,7 +732,12 @@ func (a *app) useSandbox(ctx context.Context, c *client.Client, req api.SandboxC
 func (a *app) sendCreate(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
 	op, err := a.runCreateOp(ctx, c, req)
 	if err != nil {
-		return nil, err
+		if err = a.retrySensitive(&req.AllowSensitiveFolders, err); err == nil {
+			op, err = a.runCreateOp(ctx, c, req)
+		}
+	}
+	if err != nil {
+		return nil, a.officialError(ctx, c, err)
 	}
 	sb := op.Sandbox
 	if sb == nil {
@@ -737,16 +773,26 @@ func (a *app) cloneNotes(sb *api.Sandbox) {
 
 func (a *app) showWarnings(sb *api.Sandbox) {
 	for _, w := range strs(sb.Warnings) {
+		if a.noCredential != "" && strings.Contains(w, setSecretCommand(a.noCredential)) {
+			continue // ensureCredential told it already.
+		}
+		if strings.HasPrefix(w, agentConfigWarning) {
+			continue
+		}
 		a.warnf("%s", oneLine(w))
 	}
-	if l := strs(sb.Limited); len(l) > 0 {
-		a.warnf("these features work only partly on the %s backend: %s", clean(sb.Backend), oneLine(strings.Join(l, ", ")))
-	}
+	a.showAgentConfigWarnings(sb)
+	a.warnLimited(sb)
 }
 
 // ensureRunning starts a sandbox that does not run.
 // It warns about each published port that the daemon cannot open.
 func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Sandbox, error) {
+	return a.ensureRunningWith(ctx, c, sb, c.StartSandbox)
+}
+
+// ensureRunningWith is ensureRunning with the call that starts the sandbox.
+func (a *app) ensureRunningWith(ctx context.Context, c *client.Client, sb *api.Sandbox, start func(context.Context, string) (*api.Operation, error)) (*api.Sandbox, error) {
 	var err error
 	if sb.State == api.SandboxStateCreating || sb.State == api.SandboxStateStarting || sb.State == api.SandboxStateStopping {
 		if sb, err = a.pollSandbox(ctx, c, sb.Name); err != nil {
@@ -762,16 +808,16 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 			a.infof("Sandbox %s stopped before, because %s.", clean(sb.Name), why)
 		}
 		a.infof("Starting sandbox %s...", clean(sb.Name))
-		op, err := c.StartSandbox(ctx, sb.Name)
+		op, err := start(ctx, sb.Name)
 		if err != nil {
 			return nil, err
 		}
-		if op, err = a.waitOp(ctx, c, op.Id, "start"); err != nil {
+		if _, err = a.waitOp(ctx, c, op.Id, "start"); err != nil {
 			return nil, err
 		}
-		if op.Sandbox != nil {
-			sb = op.Sandbox
-		} else if sb, err = c.GetSandbox(ctx, sb.Name); err != nil {
+		// The sandbox of the operation does not tell the agent arguments
+		// (see tellRun).
+		if sb, err = c.GetSandbox(ctx, sb.Name); err != nil {
 			return nil, err
 		}
 		if sb.StartedAt != nil {
@@ -779,6 +825,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		}
 		a.warnFailedPorts(sb)
 		a.warnDiskStop(sb)
+		a.showAgentConfigWarnings(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
 		msg := fmt.Sprintf("sandbox %s is %s", sb.Name, sb.State)
@@ -825,54 +872,6 @@ func stoppedBecause(sb *api.Sandbox) string {
 		return "nobody used it for its idle timeout of " + idleText(val(sb.IdleTimeoutSeconds))
 	}
 	return ""
-}
-
-// startAgent starts the agent of a running sandbox when it does not run,
-// for example after the agent exited, and does not attach. The guest
-// starts the agent session at the exec call. It returns the sandbox again.
-func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Sandbox, error) {
-	if s := sb.AgentSession; s != nil && s.Running {
-		return sb, nil
-	}
-	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
-	if cols, rows, err := a.term.Size(); err == nil {
-		req.Cols, req.Rows = &cols, &rows
-	}
-	if _, err := c.CreateExec(ctx, sb.Name, req); err != nil {
-		return nil, err
-	}
-	if nsb, err := c.GetSandbox(ctx, sb.Name); err == nil {
-		sb = nsb
-	}
-	return sb, nil
-}
-
-// attachAgent attaches to the agent session of a running sandbox. ended tells
-// that the agent ended. It is false when the user detached.
-func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) (ended bool, err error) {
-	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
-	if cols, rows, err := a.term.Size(); err == nil {
-		req.Cols, req.Rows = &cols, &rows
-	}
-	blocks := a.watchBlocks(ctx, c, sb)
-	x, err := c.CreateExec(ctx, sb.Name, req)
-	if err != nil {
-		return false, err
-	}
-	isTerm := a.term.StdinIsTerminal()
-	if isTerm {
-		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
-	}
-	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm, ended: &ended})
-	var ex *exitError
-	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
-		// The attach ended: the agent exited, or the user detached.
-		a.reviewHint(ctx, c, sb.Name)
-	}
-	if err == nil || errors.As(err, &ex) {
-		blocks.report()
-	}
-	return ended, err
 }
 
 // removeEnded stops a sandbox with an automatic removal after its agent
@@ -931,6 +930,22 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+The arguments after -- are for this run of the agent. The sandbox does not
+keep them. When the agent runs already, it cannot get arguments: run says so
+and offers to attach.
+
+With --continue, the agent goes on with its last conversation, for example
+after a stop of the sandbox. When there is none, it starts a new one.
+
+With --prompt, the agent does one task and ends. It gets no terminal, so the
+output is clean. Run sends its input to the agent, and returns the exit code
+of the agent. The agent also gets no terminal when the input or the output
+of run is not a terminal.
+
+When the host has no credential for the agent of a new sandbox, run asks you
+to log in or to set a key. With no terminal, or with --no-input, it shows a
+warning.
+
 In review mode (--mode review), the writes of the sandbox go to an overlay,
 and the host folder does not change. See the changes with sandpit diff NAME.
 Copy them to the host with sandpit apply NAME. Extra mounts must be
@@ -961,6 +976,9 @@ Run returns the exit code of the agent.
 Press Ctrl-C during the create to cancel it. The daemon then removes the new
 sandbox.`,
 		Example: `  sandpit run claude
+  sandpit run claude --continue
+  sandpit run claude --prompt "fix the failing test"
+  git diff | sandpit run claude --prompt "review this change"
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
   sandpit run claude --mode clone
@@ -971,68 +989,13 @@ sandbox.`,
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
 		ValidArgsFunction: a.completeCreate,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			pre, agentArgs := splitDash(cmd, args)
-			agent, paths := "", pre
-			if len(pre) > 0 && !looksLikePath(pre[0]) {
-				agent, paths = pre[0], pre[1:]
-			}
-			req, err := a.buildCreate(cmd, &f, agent, paths, agentArgs)
-			if err != nil {
-				return err
-			}
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			if req.Accounts, err = a.accountsRequest(cmd, c, f.accounts); err != nil {
-				return err
-			}
-			sb, err := a.findSandbox(ctx, c, req)
-			if err != nil {
-				return err
-			}
-			if err := sameAccounts(sb, req.Accounts); err != nil {
-				return err
-			}
-			if sb == nil {
-				if agent == "" {
-					where := "this folder"
-					if req.Workspace != nil {
-						where = *req.Workspace
-					}
-					hint := "Name an agent, for example: sandpit run claude"
-					if req.Kits != nil {
-						hint = "Name an agent, for example: sandpit run shell --kit REF"
-					}
-					return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
-				}
-				if sb, err = a.createSandbox(ctx, c, req); err != nil {
-					return err
-				}
-			} else {
-				a.warnOtherOptions(sb, a.otherOptions(cmd, &f, &req, sb, len(paths) > 0))
-			}
-			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
-				return err
-			}
-			if f.detach {
-				if sb, err = a.startAgent(ctx, c, sb); err != nil {
-					return err
-				}
-				return a.printSandbox(sb, "runs")
-			}
-			ended, err := a.attachAgent(ctx, c, sb)
-			if ended && val(sb.AutoRemove) {
-				// The daemon also stops the sandbox some time after the
-				// agent ended. With run, the user waits for it.
-				a.removeEnded(ctx, c, sb.Name)
-			}
-			return err
+			return a.runAgent(cmd, &f, args)
 		},
 	}
 	f.register(cmd.Flags())
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
+	cmd.Flags().StringVar(&f.prompt, "prompt", "", "give the agent this one task, with no terminal, and end; - reads the task from the input")
+	cmd.Flags().BoolVar(&f.resume, "continue", false, "go on with the last conversation of the agent in the sandbox")
 	return cmd
 }
 
@@ -1046,6 +1009,12 @@ agent, and starts it. If a sandbox exists for the folder, the agent and the
 mode, or with --name, create uses it. When that sandbox does not have the
 options of the command, create stops and tells which options are not the
 same. Change the sandbox with sandpit update.
+
+The sandbox keeps the arguments after --: the agent gets them at each start.
+For the arguments of one run, use sandpit run AGENT -- ARGS.
+
+When the host has no credential for the agent, create asks you to log in or
+to set a key. With no terminal, or with --no-input, it shows a warning.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
@@ -1086,12 +1055,16 @@ A sandbox that existed before stays.`,
 			if len(pre) == 0 || looksLikePath(pre[0]) {
 				return usagef(cmd, "create needs an AGENT, for example: sandpit create claude")
 			}
-			req, err := a.buildCreate(cmd, &f, pre[0], pre[1:], agentArgs)
+			agent := agentName(pre[0])
+			req, err := a.buildCreate(cmd, &f, agent, pre[1:], agentArgs)
 			if err != nil {
 				return err
 			}
 			c, err := a.client()
 			if err != nil {
+				return err
+			}
+			if err := a.checkAgent(cmd.Context(), c, cmd, agent); err != nil {
 				return err
 			}
 			if req.Accounts, err = a.accountsRequest(cmd, c, f.accounts); err != nil {
@@ -1144,8 +1117,7 @@ When the daemon restarts, attach connects again for up to 30 seconds.`,
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
 			}
-			_, err = a.attachAgent(ctx, c, sb)
-			return err
+			return a.attachAgent(ctx, c, sb)
 		},
 	}
 }
@@ -1392,6 +1364,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	if d := sb.Display; d != nil {
 		t.row("Display:", displayRowText(sb.Name, d))
 	}
+	if sb.AgentConfig != nil && *sb.AgentConfig {
+		t.row("Agent config:", "a copy of your instructions, skills and commands")
+	}
 	mcpRow(t, sb, m)
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))
 	if sb.Accounts != nil && len(*sb.Accounts) > 0 {
@@ -1475,6 +1450,9 @@ starts too. Use sandpit attach NAME to connect to it.`,
 			}, func(_ string, op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
+				if op.Sandbox != nil {
+					a.showAgentConfigWarnings(op.Sandbox)
+				}
 			})
 		},
 	}

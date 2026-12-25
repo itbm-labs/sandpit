@@ -9,8 +9,8 @@
 #   1. Installs the AppArmor profiles in /etc/apparmor.d when the host has
 #      AppArmor 4.0 or later, and loads them when AppArmor is active.
 #   2. Tells the systemd user managers about the new user unit.
-#   3. Tells the user how to start the daemon, or, after an upgrade, which
-#      users must restart it. It restarts no daemon itself, because a daemon
+#   3. Tells the user to run "sandpit setup". After an upgrade, tells which
+#      users must restart the daemon. It restarts no daemon itself: a daemon
 #      can be in the middle of the download or of the build of a template.
 
 set -e
@@ -96,16 +96,14 @@ cat <<'EOF'
 
 Sandpit is installed.
 
-Start the daemon as your own user (not as root):
+Prepare this computer and start the daemon, as your own user (not as root):
 
-    systemctl --user enable --now sandpitd
+    sandpit setup
 
-Then check the host:
+It checks the host, offers to correct each problem, and ends with the
+command that starts your agent.
 
-    sandpit doctor
-
-The gVisor backend needs subordinate user and group IDs for your user in
-/etc/subuid and /etc/subgid. See /usr/share/doc/sandpit/docs/install.md.
+To do these steps yourself, see /usr/share/doc/sandpit/docs/install.md.
 
 EOF
 

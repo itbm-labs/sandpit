@@ -1,29 +1,26 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 	"os"
 
 	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
-// fileLock is a lock (LockFileEx) on the lock file of the settings file. It
-// stops two processes from changing the settings at the same time.
-type fileLock struct{ f *os.File }
+func openLock(path string) (*os.File, error) { return winsec.OpenLockFile(path) }
 
-func lockFile(path string) (*fileLock, error) {
-	f, err := winsec.OpenLockFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("open the lock file: %w", err)
+// tryLock takes an exclusive lock on f (LockFileEx). It returns false when
+// another program holds the lock. Windows releases the lock when the process
+// ends, so a lock never stays after a crash.
+func tryLock(f *os.File) (bool, error) {
+	err := winsec.LockFile(f, false)
+	if errors.Is(err, winsec.ErrLocked) {
+		return false, nil
 	}
-	if err := winsec.LockFile(f, true); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("lock %s: %w", path, err)
-	}
-	return &fileLock{f: f}, nil
+	return err == nil, err
 }
 
-func (l *fileLock) unlock() {
-	_ = winsec.UnlockFile(l.f)
-	_ = l.f.Close()
+func unlockFile(f *os.File) {
+	_ = winsec.UnlockFile(f)
+	_ = f.Close()
 }

@@ -8,6 +8,7 @@ import { parseKitLines } from "../../lib/kits.ts";
 import { nameProblem } from "../../lib/names.ts";
 import type { api, NetworkAccess } from "../../lib/services.ts";
 import { hasUnsafe } from "../../lib/text.ts";
+import { BaseFull } from "./model.ts";
 
 /** Limits of the daemon for a new sandbox. */
 export const CreateLimits = {
@@ -40,6 +41,8 @@ export interface Form {
   mode: string;
   workspace: string;
   name: string;
+  /** base is the short name of a base template, or "" for the settings. */
+  base: string;
   backend: string;
   display: string;
   start: boolean;
@@ -50,6 +53,8 @@ export interface Form {
   disk: string;
   env: string;
   args: string;
+  /** agentConfig tells if the sandbox gets a copy of the user's own configuration of the agent. "": the settings decide. */
+  agentConfig: "" | "share" | "off";
   mounts: MountRow[];
   shadows: string;
   worktree: string;
@@ -67,6 +72,7 @@ export function newForm(): Form {
     mode: "direct",
     workspace: "",
     name: "",
+    base: "",
     backend: "",
     display: "",
     start: true,
@@ -77,6 +83,7 @@ export function newForm(): Form {
     disk: "",
     env: "",
     args: "",
+    agentConfig: "",
     mounts: [],
     shadows: "",
     worktree: "",
@@ -97,6 +104,7 @@ export const advancedFields = [
   "disk",
   "env",
   "args",
+  "agentConfig",
   "mounts",
   "shadows",
   "worktree",
@@ -108,10 +116,10 @@ export const advancedFields = [
 export type AdvancedField = (typeof advancedFields)[number];
 
 /** Field is a field with a problem of its own. */
-export type Field = "workspace" | "name" | AdvancedField;
+export type Field = "workspace" | "name" | "base" | AdvancedField;
 
 /** fieldOrder is the order of the fields on the screen. */
-export const fieldOrder: readonly Field[] = ["workspace", "name", ...advancedFields];
+export const fieldOrder: readonly Field[] = ["workspace", "name", "base", ...advancedFields];
 
 /** isAdvanced tells if a field is in the Advanced section. */
 export function isAdvanced(f: Field): f is AdvancedField {
@@ -123,12 +131,17 @@ export function changedAdvanced(f: Form): number {
   const d = newForm();
   const applies = appliesTo(f.mode);
   return advancedFields.filter((k) => {
-    if ((k === "shadows" || k === "worktree") && !applies[k]) {
+    if (((k === "shadows" || k === "worktree") && !applies[k]) || (k === "agentConfig" && !hasConfig(f.agent))) {
       return false;
     }
     const v = f[k];
     return Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : v !== d[k];
   }).length;
+}
+
+/** hasConfig tells if an agent can have configuration files of the user: a shell has none. */
+export function hasConfig(agent: string): boolean {
+  return agent !== "shell";
 }
 
 /** appliesTo tells which options a workspace mode has. */
@@ -445,6 +458,16 @@ export function checkForm(f: Form, facts: Facts): Checked {
     }
     req.template = template;
   }
+  if (f.base !== "") {
+    if (f.kits.trim() !== "") {
+      set("base", "The image of a sandbox with kits comes from its first kit. Select the default base template, or remove the kits.");
+    } else if (template !== "") {
+      set("base", "You selected a template and a base template. Select the default base template, or remove the template.");
+    } else if (size && f.base !== BaseFull) {
+      set("base", "A display needs the base template Full. Select Full or the default base template.");
+    }
+    req.template ??= f.base;
+  }
 
   const resources: api.Resources = {};
   const cpus = f.cpus.trim();
@@ -475,6 +498,9 @@ export function checkForm(f: Form, facts: Facts): Checked {
   set("args", args.problem);
   if (args.args.length > 0) {
     req.agent_args = args.args;
+  }
+  if (f.agentConfig !== "" && hasConfig(f.agent)) {
+    req.agent_config = f.agentConfig === "share";
   }
 
   if (f.mounts.length > 0) {

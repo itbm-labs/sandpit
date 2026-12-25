@@ -9,9 +9,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
-// The BROWSER, review and kit folders of the guest are system paths: a
-// mount must not cover them, be in them or be one of them. A folder with
-// a similar name is not a system path.
+// The BROWSER, review, kit and agent configuration folders of the guest are
+// system paths: a mount must not cover them, be in them or be one of them. A
+// folder with a similar name is not a system path.
 func TestCheckDestinationGuestFolders(t *testing.T) {
 	for _, dst := range []string{
 		guestproto.BrowserSocketDir,
@@ -22,6 +22,7 @@ func TestCheckDestinationGuestFolders(t *testing.T) {
 		guestproto.ReviewLowerDir,
 		guestproto.KitDir,
 		guestproto.KitDir + "/cred",
+		guestproto.AgentConfigDir + "/.claude",
 		"/run",
 	} {
 		xerr := checkDestination(dst)

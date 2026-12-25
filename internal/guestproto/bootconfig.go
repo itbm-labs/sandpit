@@ -101,14 +101,31 @@ func (c *BootConfig) Validate() error {
 		if c.BaseSerial == c.RWSerial {
 			return errors.New("boot configuration: base_serial and rw_serial are the same")
 		}
-	case BootModeBuild:
-		// A builder VM has one disk: the new base disk. It has no shares,
-		// no network card and no Docker folder.
-		if c.BaseSerial != "" {
-			return errors.New("boot configuration: a builder VM has no base_serial")
+		if c.LayersSerial != "" {
+			if err := checkSerial("layers_serial", c.LayersSerial); err != nil {
+				return err
+			}
+			if c.LayersSerial == c.BaseSerial || c.LayersSerial == c.RWSerial {
+				return errors.New("boot configuration: layers_serial and another serial are the same")
+			}
 		}
+	case BootModeBuild:
+		// A builder VM has the new disk, and for a layers disk also the
+		// base disk below it. It has no shares, no network card and no
+		// Docker folder.
 		if err := checkSerial("rw_serial", c.RWSerial); err != nil {
 			return err
+		}
+		if c.BaseSerial != "" {
+			if err := checkSerial("base_serial", c.BaseSerial); err != nil {
+				return err
+			}
+			if c.BaseSerial == c.RWSerial {
+				return errors.New("boot configuration: base_serial and rw_serial are the same")
+			}
+		}
+		if c.LayersSerial != "" {
+			return errors.New("boot configuration: a builder VM has no layers_serial")
 		}
 		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil || c.ResetRoot {
 			return errors.New("boot configuration: a builder VM has no shares, shadow folders, Docker folder, network card, review overlay or root reset")
@@ -119,6 +136,9 @@ func (c *BootConfig) Validate() error {
 		// no Docker folder.
 		if c.BaseSerial != "" {
 			return errors.New("boot configuration: an export VM has no base_serial")
+		}
+		if c.LayersSerial != "" {
+			return errors.New("boot configuration: an export VM has no layers_serial")
 		}
 		if err := checkSerial("rw_serial", c.RWSerial); err != nil {
 			return err

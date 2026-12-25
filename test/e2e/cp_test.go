@@ -163,7 +163,7 @@ func TestCopyToSandbox(t *testing.T) {
 	if r := d.Run(t, "cp", n+":/tmp/into", n+":/tmp/x"); r.Code != 125 {
 		t.Errorf("cp between two sandboxes: %s", r)
 	}
-	if r := d.Run(t, "cp", filepath.Join(host, "missing"), n+":/tmp/"); r.Code != 1 {
+	if r := d.Run(t, "cp", filepath.Join(host, "missing"), n+":/tmp/"); r.Code != 125 {
 		t.Errorf("cp of a missing host file: %s", r)
 	}
 }
@@ -208,7 +208,7 @@ func TestCopyFromSandbox(t *testing.T) {
 	if r := d.Run(t, "cp", n+":/no/such/path", host); r.Code != 125 {
 		t.Errorf("cp of a missing guest path: %s", r)
 	}
-	if r := d.Run(t, "cp", n+":/tmp/src", filepath.Join(host, "no", "such")); r.Code != 1 || !strings.Contains(r.Stderr, "does not exist") {
+	if r := d.Run(t, "cp", n+":/tmp/src", filepath.Join(host, "no", "such")); r.Code != 125 || !strings.Contains(r.Stderr, "does not exist") {
 		t.Errorf("cp to a host folder that does not exist: %s", r)
 	}
 }
@@ -266,8 +266,8 @@ func TestCopyRefusesUnsafeLinks(t *testing.T) {
 	for _, src := range []string{"/tmp/abs", "/tmp/up", "/tmp/abs/pw", "/tmp/up/pw"} {
 		dst := filepath.Join(host, "out-"+strings.ReplaceAll(strings.Trim(src, "/"), "/", "-"))
 		r := d.Run(t, "cp", n+":"+src, dst)
-		if r.Code != 1 || !strings.Contains(r.Stderr, "refused tar entry") || !strings.Contains(r.Stderr, "-L") {
-			t.Errorf("cp of a link out of the target: want exit code 1, a refusal and a hint for -L: %s", r)
+		if r.Code != 125 || !strings.Contains(r.Stderr, "refused tar entry") || !strings.Contains(r.Stderr, "-L") {
+			t.Errorf("cp of a link out of the target: want exit code 125, a refusal and a hint for -L: %s", r)
 		}
 	}
 	// No link to a host file was made.

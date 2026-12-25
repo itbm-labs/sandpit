@@ -49,13 +49,19 @@ Do these steps on the server.
 
 1. Install Sandpit. See [Install Sandpit](install.md).
 
-2. Start the daemon as a systemd user service. See
-   [Start the daemon](install.md#start-the-daemon).
-
-3. Enable lingering, so that the daemon runs when you are not logged in:
+2. Prepare the server and start the daemon as a systemd user service:
 
    ```console
-   $ loginctl enable-linger "$(id -un)"
+   $ sandpit setup --linger
+   ```
+
+   See [Set up Sandpit](install.md#set-up-sandpit).
+
+3. Check that lingering is on, so that the daemon runs when you are not
+   logged in. The output must be `Linger=yes`:
+
+   ```console
+   $ loginctl show-user "$(id -un)" --property=Linger
    ```
 
    Without lingering, systemd stops the daemon and the sandboxes when your
@@ -276,6 +282,13 @@ URL of each host.
 
 ## What changes with a remote daemon
 
+### Settings
+
+With the `admin` scope, you can show and change the settings of the server
+with `sandpit --host NAME settings`. Some keys change only on the server
+itself. See
+[Change the settings of a remote daemon](configuration.md#change-the-settings-of-a-remote-daemon).
+
 ### Folders
 
 `PATH` and the source of `--mount` are folders on the server. Give
@@ -335,8 +348,8 @@ On a remote host, `sandpit doctor` checks only the connection. It checks
 the daemon, the versions of the CLI and the daemon, the transport and the
 scope of the credentials. For a `tcp://` host, it also checks the end dates of the
 client certificate and the server certificate. A certificate that ends in
-less than 14 days gives a warning. Run `sandpit doctor` on the server for
-the host checks.
+less than 14 days gives a warning. The last line tells what new sandboxes on
+the server are. Run `sandpit doctor` on the server for the host checks.
 
 ## Move a sandbox to another host
 
@@ -470,6 +483,7 @@ its code and a hint, and changes nothing:
 | `no_space` | The target does not have enough free disk space. |
 | `kit_missing` | The target cannot pull a kit of the sandbox. |
 | `kit_approval_required` | No grant on the target covers the permissions of the kits, and approvals are off. |
+| `sensitive_folder` | The workspace or a mount on the target is the home folder of the user, holds it, or has keys or logins. Use `--workspace` or `--drop-mounts`, or accept the folder with `--allow-sensitive-folders`. See [Sensitive folders](workspaces.md#sensitive-folders). |
 
 ## Correct problems
 

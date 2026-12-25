@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -60,6 +59,10 @@ type Key struct {
 	Applies Applies
 	// Doc is a short description.
 	Doc string
+	// HostOnly tells that the key names a program or a file of the host, or
+	// opens the host to other computers. The API lets only a client of the
+	// same computer change it.
+	HostOnly bool
 	// path has the names of Name. The last name of an entry of a map can
 	// have a dot.
 	path []string
@@ -73,12 +76,15 @@ var keyInfo = map[string]struct {
 }{
 	"backend":                         {AppliesNew, "The backend: auto, gvisor, libkrun, vz, microvm, openvmm or a driver plug-in."},
 	"resources.cpus":                  {AppliesNew, "The CPU limit. 0 means half of the host CPUs."},
-	"resources.memory":                {AppliesNew, "The memory limit. 0 means half of the host memory, or a quarter on macOS."},
+	"resources.memory":                {AppliesNew, "The memory limit. 0 means half of the host memory. On macOS, 0 means a quarter, but at least 4 GiB."},
 	"resources.disk":                  {AppliesNew, "The disk limit."},
 	"approvals.enabled":               {AppliesNow, "Ask you about connections that no rule matches."},
 	"approvals.timeout":               {AppliesNow, "The time to wait for an answer. With no answer, the decision is deny."},
 	"docker":                          {AppliesNew, "Turn on Docker Engine in the sandbox."},
 	"agent_context":                   {AppliesStart, "Tell the agent about its sandbox in its instruction file."},
+	"host_time_zone":                  {AppliesStart, "Give the name of the time zone of the host to the sandbox, in the variable TZ."},
+	"agent_setup":                     {AppliesStart, "Answer the questions of the first start of each agent. The name * is for all other agents."},
+	"agent_config":                    {AppliesStart, "share gives the sandbox a read-only copy of your own instructions, skills and commands for its agent. off gives no copy."},
 	"runsc.path":                      {AppliesStart, "The runsc binary of gVisor. Empty means the binary of the package."},
 	"runsc.platform":                  {AppliesStart, "The gVisor platform."},
 	"runsc.extra_flags":               {AppliesStart, "Extra flags of each runsc command."},
@@ -89,7 +95,7 @@ var keyInfo = map[string]struct {
 	"network.upstream_ca_file":        {AppliesRestart, "A PEM file with more trusted CA certificates for upstream TLS."},
 	"network.upstream_proxy":          {AppliesNow, "The HTTP or HTTPS proxy for outbound connections. Empty means the proxy variables of the daemon."},
 	"network.upstream_proxy_resolves": {AppliesNow, "Let the upstream proxy resolve the names that the host cannot resolve."},
-	"agents":                          {AppliesNew, "The template of each agent, in place of its default template."},
+	"agents":                          {AppliesNew, "The template or the version of each agent. The text of an entry is the template."},
 	"microvm.libkrun_path":            {AppliesStart, "The libkrun library, for development builds."},
 	"microvm.kernel_path":             {AppliesStart, "The guest kernel, for development builds."},
 	"microvm.openvmm_path":            {AppliesStart, "The openvmm.exe program on Windows."},
@@ -125,6 +131,21 @@ var keyInfo = map[string]struct {
 	"credential_helpers.cache_ttl":    {AppliesNow, "The time to keep a value from a credential helper in memory. 0 means no cache."},
 	"credential_helpers.pass_env":     {AppliesNow, "The variables of the daemon that a credential helper gets."},
 	"drivers.plugins":                 {AppliesRestart, "The backend drivers in separate programs."},
+	"updates.check":                   {AppliesNow, "Ask GitHub for a new version of Sandpit one time each day, and tell you in the terminal."},
+}
+
+// hostOnlyKeys are the keys, or the groups of keys, with Key.HostOnly. The
+// daemon runs the programs, reads the files and opens the listeners of
+// these keys with the rights of its user. An event sink of the type jsonl
+// writes to a file.
+var hostOnlyKeys = []string{
+	"runsc.path", "runsc.extra_flags", "hooks", "decision_hooks", "network.upstream_ca_file", "microvm",
+	"ssh_agent.socket", "oauth.open_command", "remote", "event_sinks", "credential_helpers.dirs",
+	"credential_helpers.pass_env", "drivers.plugins",
+}
+
+func hostOnly(name string) bool {
+	return slices.ContainsFunc(hostOnlyKeys, func(k string) bool { return name == k || strings.HasPrefix(name, k+".") })
 }
 
 // settingsKeys are the keys of Settings, in the order of its fields.
@@ -152,7 +173,7 @@ func keysOf(t reflect.Type, parent []string) []Key {
 		}
 		full := strings.Join(path, ".")
 		info := keyInfo[full]
-		out = append(out, Key{Name: full, Type: typ, Elem: elem, Applies: info.applies, Doc: info.doc, path: path})
+		out = append(out, Key{Name: full, Type: typ, Elem: elem, Applies: info.applies, Doc: info.doc, HostOnly: hostOnly(full), path: path})
 	}
 	return out
 }
@@ -170,6 +191,8 @@ func keyType(t reflect.Type) (typ, elem KeyType) {
 		return TypeDuration, ""
 	case reflect.TypeFor[RateLimit]():
 		return TypeRate, ""
+	case reflect.TypeFor[Agent]():
+		return TypeText, "" // The short form: only the template.
 	}
 	switch t.Kind() {
 	case reflect.Bool:
@@ -204,21 +227,38 @@ func KeysBelow(name string) []Key {
 
 // FindKey returns the key with the name, for example approvals.timeout. For
 // an entry of a map, for example agents.claude, it returns a key with the
-// type of the values of the map. The error of an unknown name gives the
-// keys with a like name.
+// type of the values of the map. An entry of agents has the keys template
+// and version. The error of an unknown name gives the keys with a like name.
 func FindKey(name string) (Key, error) {
 	for _, k := range settingsKeys {
 		if k.Name == name {
 			return k, nil
 		}
 		if entry, ok := strings.CutPrefix(name, k.Name+"."); ok && k.Type == TypeMap && entry != "" {
-			return Key{Name: name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, path: append(slices.Clone(k.path), entry)}, nil
+			if k.Name != agentsKey {
+				return k.Entry(entry), nil
+			}
+			agent, field, near := cutAgentField(entry)
+			if near != nil {
+				return Key{}, &KeyError{Name: name, Near: near}
+			}
+			key := k.Entry(agent)
+			if field != "" {
+				key.Name, key.path = name, append(key.path, field)
+			}
+			return key, nil
 		}
 	}
 	if sub := KeysBelow(name); len(sub) > 0 {
 		return Key{}, &KeyError{Name: name, Group: true, Near: keyNames(sub)}
 	}
 	return Key{}, &KeyError{Name: name, Near: nearKeys(name)}
+}
+
+// Entry returns the key of an entry of the map k. The name of the entry can
+// have dots.
+func (k Key) Entry(name string) Key {
+	return Key{Name: k.Name + "." + name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, HostOnly: k.HostOnly, path: append(slices.Clone(k.path), name)}
 }
 
 // KeyError is the error for a name that is not a key.
@@ -262,7 +302,7 @@ func nearKeys(name string) []string {
 	}
 	if len(out) == 0 {
 		for _, k := range settingsKeys {
-			if nearest.Distance(name, k.Name) <= 3 {
+			if len(name) <= 64 && nearest.Distance(name, k.Name) <= 3 {
 				out = append(out, k.Name)
 			}
 		}
@@ -275,6 +315,7 @@ func nearKeys(name string) []string {
 func (s Settings) Resolved() Settings {
 	s.Docker = ptrTo(s.DockerEnabled())
 	s.AgentContext = ptrTo(s.AgentContextEnabled())
+	s.HostTimeZone = ptrTo(s.HostTimeZoneEnabled())
 	s.FileEvents.Enabled = ptrTo(s.FileEventsEnabled())
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
 	s.OAuth.BrowserShim = ptrTo(s.BrowserShimEnabled())
@@ -288,7 +329,9 @@ func (s Settings) Resolved() Settings {
 	s.MCP.Helper.IdleTimeout = ptrTo(Duration(s.MCPHelperIdleTimeout()))
 	s.CredentialHelpers.Timeout = Duration(s.CredentialHelperTimeout())
 	s.CredentialHelpers.CacheTTL = ptrTo(Duration(s.CredentialHelperCacheTTL()))
-	s.Templates.BaseImage = s.BaseImage()
+	if s.Templates.BaseImage == "" {
+		s.Templates.BaseImage = s.BaseImage()
+	}
 	if s.Backend == "" {
 		s.Backend = "auto"
 	}
@@ -392,9 +435,30 @@ func (k Key) nodeValue(n *yaml.Node) (Value, error) {
 		if err := n.Decode(&out.Any); err != nil {
 			return Value{}, err
 		}
-		out.Text = n.Value
+		if out.Text = n.Value; n.Kind != yaml.ScalarNode {
+			// An entry of agents with a version.
+			b, err := marshalYAML(n)
+			if err != nil {
+				return Value{}, err
+			}
+			out.Text = strings.TrimSuffix(string(b), "\n")
+		}
 	}
 	return out, nil
+}
+
+// YAMLText returns v, a value from JSON or YAML, as the Text of a map or of
+// a list of entries.
+func YAMLText(v any) (string, error) {
+	var n yaml.Node
+	if err := n.Encode(v); err != nil {
+		return "", err
+	}
+	if len(n.Content) == 0 {
+		return "", nil
+	}
+	b, err := marshalYAML(&n)
+	return strings.TrimSuffix(string(b), "\n"), err
 }
 
 // Short returns the value of k on one line for a table. It hides the
@@ -451,8 +515,11 @@ func FormatDuration(d time.Duration) string {
 
 // nodeAt returns the value at path in the map n, or nil.
 func nodeAt(n *yaml.Node, path []string) *yaml.Node {
-	for _, p := range path {
+	for i, p := range path {
 		if n.Kind != yaml.MappingNode {
+			if i == 2 && isAgentTemplate(path) && n.Kind == yaml.ScalarNode {
+				return n // The short form.
+			}
 			return nil
 		}
 		i := slices.IndexFunc(everySecond(n.Content), func(k *yaml.Node) bool { return k.Value == p })
@@ -493,35 +560,21 @@ const maxValue = 64 << 10
 // Load refuses. It refuses an event sink that the daemon would disable, and
 // a value that is out of its limits (LimitErrors).
 func SetKey(path string, k Key, values []string) error {
-	val, err := k.parse(values)
+	val, err := k.newValue(values)
 	if err != nil {
 		return err
 	}
-	if err := checkLimits(k, val); err != nil {
-		return err
+	return updateFile(path, func(root *yaml.Node) error { return k.setIn(root, val) })
+}
+
+// newValue makes the YAML value of k from the texts of the user, and checks
+// its limits.
+func (k Key) newValue(values []string) (*yaml.Node, error) {
+	val, err := k.parse(values)
+	if err != nil {
+		return nil, err
 	}
-	return updateFile(path, func(root *yaml.Node) error {
-		m := root
-		for i, p := range k.path[:len(k.path)-1] {
-			v := mapValue(m, p)
-			switch {
-			case v.Kind == yaml.MappingNode:
-				if v.Style&yaml.FlowStyle != 0 && len(v.Content) == 0 {
-					v.Style = 0 // "{}": write the new key on its own line.
-				}
-			case isNull(v):
-				*v = emptyMap(v)
-			default:
-				return fmt.Errorf("line %d: %s is not a map of keys", v.Line, strings.Join(k.path[:i+1], "."))
-			}
-			m = v
-		}
-		old := mapValue(m, k.path[len(k.path)-1])
-		n := *val
-		n.HeadComment, n.LineComment, n.FootComment = old.HeadComment, old.LineComment, old.FootComment
-		*old = n
-		return nil
-	})
+	return val, checkLimits(k, val)
 }
 
 // checkLimits checks the limits of the value val of the key k, and not of
@@ -543,56 +596,78 @@ func checkLimits(k Key, val *yaml.Node) error {
 	return nil
 }
 
+// setIn writes the value val of k into root, the top-level map of a
+// settings file.
+func (k Key) setIn(root, val *yaml.Node) error {
+	m := root
+	for i, p := range k.path[:len(k.path)-1] {
+		v := mapValue(m, p)
+		switch {
+		case v.Kind == yaml.MappingNode:
+			if v.Style&yaml.FlowStyle != 0 && len(v.Content) == 0 {
+				v.Style = 0 // "{}": write the new key on its own line.
+			}
+		case isNull(v):
+			*v = emptyMap(v)
+		case i == 1 && k.path[0] == agentsKey && v.Kind == yaml.ScalarNode:
+			expandAgent(v)
+		default:
+			return fmt.Errorf("line %d: %s is not a map of keys", v.Line, strings.Join(k.path[:i+1], "."))
+		}
+		m = v
+	}
+	old := mapValue(m, k.path[len(k.path)-1])
+	n := *val
+	n.HeadComment, n.LineComment, n.FootComment = old.HeadComment, old.LineComment, old.FootComment
+	*old = n
+	return nil
+}
+
 // UnsetKey removes the key with the path of name from the settings file at
 // path, so that its default applies. name is a key, an entry of a map or a
 // group of keys. A parent with no other key goes too. UnsetKey tells if the
 // file had the key.
 func UnsetKey(path, name string) (bool, error) {
+	missing, err := ChangeFile(path, nil, []string{name})
+	return err == nil && len(missing) == 0, err
+}
+
+// keyOrGroup returns the key with the name, or a key with only a path for
+// the name of a group.
+func keyOrGroup(name string) (Key, error) {
 	k, err := FindKey(name)
 	var ke *KeyError
 	if errors.As(err, &ke) && ke.Group {
-		k, err = Key{path: strings.Split(name, ".")}, nil
+		return Key{Name: name, path: strings.Split(name, ".")}, nil
 	}
-	if err != nil {
-		return false, err
+	return k, err
+}
+
+// unsetIn removes k from root, the top-level map of a settings file. It
+// tells if root had the key.
+func (k Key) unsetIn(root *yaml.Node) bool {
+	if nodeAt(root, k.path) == nil {
+		return false
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	if isAgentTemplate(k.path) && nodeAt(root, k.path[:2]).Kind == yaml.ScalarNode {
+		k.path = k.path[:2] // The short form.
 	}
-	if err != nil {
-		return false, err
+	maps := []*yaml.Node{root}
+	for i := range k.path[:len(k.path)-1] {
+		maps = append(maps, nodeAt(root, k.path[:i+1]))
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return false, &FileError{Path: path, Err: err}
-	}
-	if len(doc.Content) == 0 || nodeAt(doc.Content[0], k.path) == nil {
-		return false, nil
-	}
-	err = updateFile(path, func(root *yaml.Node) error {
-		maps := []*yaml.Node{root}
-		for i := range k.path[:len(k.path)-1] {
-			n := nodeAt(root, k.path[:i+1])
-			if n == nil || n.Kind != yaml.MappingNode {
-				return nil
-			}
-			maps = append(maps, n)
+	left := ""
+	for i := len(k.path) - 1; i >= 0; i-- {
+		if key := mapKey(maps[i], k.path[i]); key != nil && left != "" {
+			key.HeadComment = joinComments(key.HeadComment, left)
 		}
-		left := ""
-		for i := len(k.path) - 1; i >= 0; i-- {
-			if key := mapKey(maps[i], k.path[i]); key != nil && left != "" {
-				key.HeadComment = joinComments(key.HeadComment, left)
-			}
-			left = deleteKey(maps[i], k.path[i])
-			if len(maps[i].Content) > 0 {
-				return nil
-			}
+		left = deleteKey(maps[i], k.path[i])
+		if len(maps[i].Content) > 0 {
+			return true
 		}
-		root.HeadComment = joinComments(root.HeadComment, left)
-		return nil
-	})
-	return err == nil, err
+	}
+	root.HeadComment = joinComments(root.HeadComment, left)
+	return true
 }
 
 // parse makes the YAML value of k from the texts of the user.

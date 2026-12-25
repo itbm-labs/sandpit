@@ -2,8 +2,14 @@
 
 import type { components } from "./schema.js";
 
+/** The schema AgentInfo of the API. */
+export type AgentInfo = components["schemas"]["AgentInfo"];
+
 /** The schema AgentSession of the API. */
 export type AgentSession = components["schemas"]["AgentSession"];
+
+/** The schema AgentUpdate of the API. */
+export type AgentUpdate = components["schemas"]["AgentUpdate"];
 
 /** The schema Approval of the API. */
 export type Approval = components["schemas"]["Approval"];
@@ -43,6 +49,9 @@ export type ClientAccess = components["schemas"]["ClientAccess"];
 
 /** The schema CloneInfo of the API. */
 export type CloneInfo = components["schemas"]["CloneInfo"];
+
+/** The schema CredentialSandbox of the API. */
+export type CredentialSandbox = components["schemas"]["CredentialSandbox"];
 
 /** The schema CustomSecretSpec of the API. */
 export type CustomSecretSpec = components["schemas"]["CustomSecretSpec"];
@@ -154,6 +163,12 @@ export type KitSelection = components["schemas"]["KitSelection"];
 
 /** The schema KitWidening of the API. */
 export type KitWidening = components["schemas"]["KitWidening"];
+
+/** The schema LogLevel of the API. */
+export type LogLevel = components["schemas"]["LogLevel"];
+
+/** The schema LogLevelSettings of the API. */
+export type LogLevelSettings = components["schemas"]["LogLevelSettings"];
 
 /** The schema LoginCode of the API. */
 export type LoginCode = components["schemas"]["LoginCode"];
@@ -440,6 +455,21 @@ export type SecretVerification = components["schemas"]["SecretVerification"];
 /** The schema Service of the API. */
 export type Service = components["schemas"]["Service"];
 
+/** The schema Setting of the API. */
+export type Setting = components["schemas"]["Setting"];
+
+/** The schema SettingValue of the API. */
+export type SettingValue = components["schemas"]["SettingValue"];
+
+/** The schema SettingsChange of the API. */
+export type SettingsChange = components["schemas"]["SettingsChange"];
+
+/** The schema SettingsChangeResult of the API. */
+export type SettingsChangeResult = components["schemas"]["SettingsChangeResult"];
+
+/** The schema SettingsList of the API. */
+export type SettingsList = components["schemas"]["SettingsList"];
+
 /** The schema ShutdownResult of the API. */
 export type ShutdownResult = components["schemas"]["ShutdownResult"];
 
@@ -475,6 +505,9 @@ export type TemplateRef = components["schemas"]["TemplateRef"];
 
 /** The schema TemplateSave of the API. */
 export type TemplateSave = components["schemas"]["TemplateSave"];
+
+/** The schema TemplateShare of the API. */
+export type TemplateShare = components["schemas"]["TemplateShare"];
 
 /** The schema Token of the API. */
 export type Token = components["schemas"]["Token"];

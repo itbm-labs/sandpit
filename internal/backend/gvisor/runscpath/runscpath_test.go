@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,6 +46,17 @@ func fakeHost(t *testing.T, pathRunsc string, exes, dirs []string) Host {
 			}
 			return nil, fs.ErrNotExist
 		},
+	}
+}
+
+// TestTestedRelease checks that the script and doctor name the same release.
+func TestTestedRelease(t *testing.T) {
+	b, err := os.ReadFile("../../../../scripts/fetch-runsc.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\nPINNED_RELEASE="+TestedRelease+"\n") {
+		t.Errorf("scripts/fetch-runsc.sh does not pin the release %s", TestedRelease)
 	}
 }
 
@@ -91,5 +103,37 @@ func TestFind(t *testing.T) {
 				t.Fatalf("error %q has no runsc.path prefix", err)
 			}
 		})
+	}
+}
+
+// TestPlaces checks that the runsc of a tarball and of a prefix comes
+// before the package folder, and that a package has no other places.
+func TestPlaces(t *testing.T) {
+	for _, c := range []struct {
+		exe  string
+		want []string
+	}{
+		{"", Fallbacks},
+		{"/usr/bin/sandpitd", append([]string{"/usr/bin/runsc", "/usr/bin/lib/sandpit/runsc"}, Fallbacks...)},
+		{"/home/user/.local/lib/sandpit/sandpitd", append([]string{
+			"/home/user/.local/lib/sandpit/runsc",
+			"/home/user/.local/lib/sandpit/lib/sandpit/runsc",
+			"/home/user/.local/lib/lib/sandpit/runsc",
+		}, Fallbacks...)},
+		{"/opt/homebrew/bin/sandpitd", append([]string{
+			"/opt/homebrew/bin/runsc", "/opt/homebrew/bin/lib/sandpit/runsc", "/opt/homebrew/lib/sandpit/runsc",
+		}, Fallbacks...)},
+	} {
+		if got := Places(c.exe); !slices.Equal(got, c.want) {
+			t.Errorf("Places(%q) = %q, want %q", c.exe, got, c.want)
+		}
+	}
+
+	// The release tarball: runsc is in lib/sandpit next to sandpitd.
+	const dir = "/home/user/sandpit_1.2.3_linux_amd64"
+	bundled := dir + "/lib/sandpit/runsc"
+	h := fakeHost(t, "", []string{bundled, LibDir + "/runsc"}, []string{dir + "/lib/sandpit/" + SidecarDir, LibDir + "/" + SidecarDir})
+	if got, err := Find(h, "", Places(dir+"/sandpitd")); err != nil || got != bundled {
+		t.Errorf("Find in a tarball = %q, %v, want %q", got, err, bundled)
 	}
 }

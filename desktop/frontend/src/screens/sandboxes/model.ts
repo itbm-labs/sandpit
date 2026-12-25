@@ -48,8 +48,17 @@ export interface AgentReadiness {
   help: string;
 }
 
-/** defaultBase is the base image of a new Sandpit. Its download has about 1.5 GB (docs/templates.md). */
-const defaultBase = "ghcr.io/itbm-labs/sandpit/base:1";
+/** baseSizes are the downloads of the base images of Sandpit (docs/templates.md). */
+const baseSizes: Readonly<Record<string, string>> = {
+  "ghcr.io/itbm-labs/sandpit/base:1-slim": "150 MB",
+  "ghcr.io/itbm-labs/sandpit/base:1-docker": "260 MB",
+  "ghcr.io/itbm-labs/sandpit/base:1": "1.5 GB",
+};
+
+/** sizeOf returns the size of the download of a base image, or "" for another image. */
+function sizeOf(ref: string): string {
+  return Object.hasOwn(baseSizes, ref) ? ` (about ${baseSizes[ref]})` : "";
+}
 
 /** agentReadiness returns the state of the template of an agent, or null when it is not known. */
 export function agentReadiness(list: AgentTemplates | null | undefined, agent: string): AgentReadiness | null {
@@ -57,7 +66,6 @@ export function agentReadiness(list: AgentTemplates | null | undefined, agent: s
   if (!list || !t) {
     return null;
   }
-  const size = list.base_image === defaultBase ? " (about 1.5 GB)" : "";
   switch (String(t.state)) {
     case "ready":
       return { badge: "Ready", style: "ok", help: "" };
@@ -66,18 +74,18 @@ export function agentReadiness(list: AgentTemplates | null | undefined, agent: s
         ? {
             badge: "First build",
             style: "info",
-            help: "Before the first sandbox, Sandpit builds the template of this agent. This takes some minutes. The next sandboxes start in seconds.",
+            help: "Before the first sandbox, Sandpit builds the template of this agent. This can take some minutes. The next sandboxes start in seconds.",
           }
         : {
             badge: "First download",
             style: "info",
-            help: `Before the first sandbox, Sandpit downloads the base image${size} and builds the template of this agent. This can take some minutes. The next sandboxes start in seconds.`,
+            help: `Before the first sandbox, Sandpit downloads the base image${sizeOf(list.base_image)} and builds the template of this agent. This can take some minutes. The next sandboxes start in seconds.`,
           };
     case "download":
       return {
         badge: "First download",
         style: "info",
-        help: `Before the first sandbox, Sandpit downloads the template of this agent${t.ref === defaultBase ? size : ""}. The next sandboxes start in seconds.`,
+        help: `Before the first sandbox, Sandpit downloads the template of this agent${sizeOf(t.ref)}. The next sandboxes start in seconds.`,
       };
     case "unavailable":
       return {
@@ -96,6 +104,16 @@ export const Modes: ReadonlyArray<{ mode: string; label: string; help: string }>
   { mode: "review", label: "Review", help: "The changes stay in the sandbox until you apply them." },
   { mode: "clone", label: "Clone", help: "The sandbox works in a private clone of the Git repository." },
   { mode: "mountless", label: "No folder", help: "The sandbox gets no folder of the host." },
+];
+
+/** BaseFull is the base template that has the programs of a display. */
+export const BaseFull = "full";
+
+/** BaseTemplates are the base templates (templates/base.go), for "New sandbox". */
+export const BaseTemplates: ReadonlyArray<{ name: string; label: string; help: string }> = [
+  { name: "slim", label: "Slim", help: "The tools that each agent needs, with no Docker Engine. The smallest download." },
+  { name: "docker", label: "Docker", help: "The tools of Slim, and Docker Engine to run containers and build images." },
+  { name: BaseFull, label: "Full", help: "The tools of Docker, more languages, database servers, a browser and the programs of a display. The largest download." },
 ];
 
 /** Action is an action of a row. */

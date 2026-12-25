@@ -245,6 +245,10 @@ const (
 	// does not have the credential of the gateway, while the setting
 	// credentials.only_injected is on.
 	RuleOnlyInjected = "builtin:only-injected"
+	// RuleCredentialHost denies a request that sends the placeholder of a
+	// credential to another host of its provider. The gateway makes this
+	// decision after the policy.
+	RuleCredentialHost = "builtin:credential-host"
 )
 
 // Rule is one policy rule.
@@ -435,6 +439,11 @@ func (e *Engine) Preset() Preset { return e.impl.preset() }
 // error that wraps ErrLocked when the organisation policy forces another
 // preset, or when p is wider than its maximum preset.
 func (e *Engine) SetPreset(p Preset) error { return e.impl.setPreset(p) }
+
+// PresetSaved tells if the policy file has a preset. With no preset in the
+// file, the engine uses balanced, and SetPreset(PresetBalanced) writes the
+// choice of the user.
+func (e *Engine) PresetSaved() bool { return e.impl.presetSaved() }
 
 // PresetVersion is the version of the balanced preset file.
 func (e *Engine) PresetVersion() string { return presetVersion() }

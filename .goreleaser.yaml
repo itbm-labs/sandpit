@@ -5,7 +5,10 @@
 #   - .deb and .rpm packages,
 #   - sandpit-guest-src_<version>.tar, the source code of the GPL parts
 #     (the guest kernel in libkrunfw.so.5, and mke2fs),
+#   - install.sh, the installer script,
 #   - checksums.txt and a keyless cosign (Sigstore) signature bundle of it,
+#   - checksums.txt.sig, an OpenSSH signature of checksums.txt, when the
+#     repository has the release key (scripts/release-key.sh),
 #   - InRelease, Packages, sandpit.sources, sandpit.repo and
 #     sandpit-packages.asc: the apt repository and the files that add the
 #     repositories to a computer, only when the repository has the key of the
@@ -93,6 +96,9 @@ before:
 
 env:
   - CGO_ENABLED=0
+  # The digests of the base templates (make base-digests), which release.yml
+  # sets. A build without them has no pinned base templates.
+  - BASE_DIGESTS={{ envOrDefault "BASE_DIGESTS" "" }}
 
 builds:
   - id: sandpit
@@ -106,6 +112,7 @@ builds:
       - -s -w -buildid=
       - -X github.com/itbm-labs/sandpit/internal/version.Version={{ .Version }}
       - -X github.com/itbm-labs/sandpit/internal/version.Commit={{ slice .FullCommit 0 12 }}
+      - -X github.com/itbm-labs/sandpit/templates.defaultBaseDigests={{ .Env.BASE_DIGESTS }}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
   - id: sandpitd
@@ -256,6 +263,20 @@ archives:
         info: *file_info
       - src: bin/man
         dst: share/man
+        info: *file_info
+      # gVisor runsc and its helper binaries (scripts/fetch-runsc.sh), in
+      # the same layout: lib/sandpit/runsc and lib/sandpit/gvisor-bin. The
+      # daemon finds them there (internal/backend/gvisor/runscpath). So the
+      # tarball works on a host with no Sandpit package and no gVisor.
+      - src: "bin/runsc/{{ .Arch }}/runsc"
+        dst: lib/sandpit/runsc
+        info: *file_info
+      - src: "bin/runsc/{{ .Arch }}/gvisor-bin"
+        dst: lib/sandpit/gvisor-bin
+        info: *file_info
+      # The complete licence file of gVisor. NOTICE has the other licences.
+      - src: packaging/licenses/*.txt
+        dst: licenses
         info: *file_info
 
 nfpms:
@@ -435,6 +456,11 @@ nfpms:
         file_info:
           mode: 0644
           mtime: "{{ .CommitDate }}"
+      - src: packaging/licenses/*.txt
+        dst: /usr/share/doc/sandpit/licenses/
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
       - src: README.md
         dst: /usr/share/doc/sandpit/README.md
         file_info:
@@ -490,6 +516,10 @@ checksum:
   # The files that the release gets from outside GoReleaser. checksums.txt
   # and its signature thus cover them too.
   extra_files:
+    # The installer script. Its address in the documentation is
+    # releases/latest/download/install.sh.
+    - &installer
+      glob: scripts/install.sh
     # The source code of the GPL parts of the guest artefacts. A release
     # without it is not complete, so a hook in "before" checks that the
     # file exists.
@@ -532,9 +562,12 @@ sboms:
 signs:
   # Keyless signature of the checksum file with cosign. In GitHub Actions,
   # cosign uses the OIDC token of the workflow (id-token: write). The script
-  # also writes the signed apt repository to dist/repository when the key of
-  # the packages exists. It is the last step before the upload, so all files of
-  # a release become public at the same time.
+  # also makes the OpenSSH signature checksums.txt.sig when the release key
+  # exists, and it writes the signed apt repository to dist/repository when the
+  # key of the packages exists. GoReleaser does not know these files, because
+  # it expects one file from each entry here. So "extra_files" of the release
+  # adds them. The script is the last step before the upload, so all files of a
+  # release become public at the same time.
   - id: checksums
     cmd: scripts/sign-checksums.sh
     artifacts: checksum
@@ -557,8 +590,10 @@ release:
     owner: itbm-labs
     name: sandpit
   prerelease: auto
-  # The files of checksum.extra_files, and the apt repository.
+  # The files of checksum.extra_files, the OpenSSH signature and the apt
+  # repository.
   extra_files:
+    - *installer
     - *guest_source
     - *darwin
     - *windows
@@ -566,7 +601,21 @@ release:
     - *desktop
     - *desktop_macos
     - glob: dist/repository/*
+    # GoReleaser stops when a path with no wildcard does not exist. The
+    # brackets make a pattern, which can match nothing.
+    - glob: "dist/checksums.txt.si[g]"
   footer: |
+    ## Install
+
+    On Linux and macOS:
+
+    ```sh
+    curl -fsSL https://github.com/itbm-labs/sandpit/releases/download/v{{ .Version }}/install.sh | sh -s -- --version {{ .Version }}
+    ```
+
+    The script checks the files before it installs them. To update an
+    install, run `sandpit upgrade`.
+
     ## Verify this release
 
     Check the signature of the checksum file, then check the files:

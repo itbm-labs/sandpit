@@ -18,7 +18,8 @@ export interface AgentTemplate {
     "agent": string;
 
     /**
-     * Ref is the template reference.
+     * Ref is the template reference. It is empty when the daemon must ask
+     * the vendor for the newest version of the agent first.
      */
     "ref": string;
 
@@ -27,6 +28,12 @@ export interface AgentTemplate {
      * example claude-code. It is empty for another template.
      */
     "official"?: string;
+
+    /**
+     * Version is the version of the agent in a new sandbox, or empty when it
+     * is not known.
+     */
+    "version"?: string;
 
     /**
      * State tells if the host has the template.
@@ -45,8 +52,9 @@ export interface AgentTemplates {
     "base_image": string;
 
     /**
-     * BaseReady tells that the host has the base image. Without it, the
-     * first build also downloads the base image.
+     * BaseReady tells that the host has the base image, or an official
+     * agent template that has its layers. Without it, the first build also
+     * downloads the base image.
      */
     "base_ready": boolean;
 
@@ -497,8 +505,8 @@ export interface HelperKeys {
 }
 
 /**
- * Job is the state of a job of the app. The texts come from the daemon, a
- * registry and a builder sandbox: show them only as text.
+ * Job is the state of a job of the app. The texts come from the daemon and
+ * a registry: show them only as text.
  */
 export interface Job {
     "id": string;
@@ -519,7 +527,7 @@ export interface Job {
     "phase": JobPhase;
 
     /**
-     * Detail is the last progress text of the daemon or of the build.
+     * Detail is the last progress text of the daemon.
      */
     "detail"?: string;
 
@@ -530,13 +538,6 @@ export interface Job {
      */
     "done_bytes": number;
     "total_bytes": number;
-
-    /**
-     * Step and Steps are the step of the build that runs, and the number of
-     * the steps. They are 0 when the build did not tell them.
-     */
-    "step": number;
-    "steps": number;
 
     /**
      * Agent, Folder and Mode are values of the create request.
@@ -557,11 +558,6 @@ export interface Job {
      */
     "template"?: string;
     "official"?: string;
-
-    /**
-     * Build is the ID of the build for TemplateService.BuildLog, or empty.
-     */
-    "build"?: string;
 
     /**
      * Sandbox is the ID of the sandbox when the daemon has it.
@@ -587,7 +583,8 @@ export interface Job {
 
     /**
      * Note is a text for the user about the end of the job, for example
-     * that the daemon continues a download.
+     * that the daemon continues a download, or that it used another base
+     * image.
      */
     "note"?: string;
 
@@ -616,8 +613,7 @@ export enum JobKind {
     JobSandbox = "sandbox",
 
     /**
-     * JobBuild builds an official agent template, and first downloads the
-     * base image.
+     * JobBuild builds an official agent template on the newest base image.
      */
     JobBuild = "build",
 
@@ -644,7 +640,8 @@ export enum JobPhase {
     PhaseDownload = "download",
 
     /**
-     * PhaseBuild builds the official agent template.
+     * PhaseBuild builds the official agent template: the daemon downloads
+     * the files of the agent and adds them to the base image.
      */
     PhaseBuild = "build",
 
@@ -1326,7 +1323,7 @@ export enum TemplateState {
 
     /**
      * TemplateUnavailable: the template is an official agent template of
-     * another Sandpit version or base image, so nothing can make it.
+     * another Sandpit version or base image, so the daemon cannot make it.
      */
     TemplateUnavailable = "unavailable",
 };
@@ -1360,6 +1357,19 @@ export interface TerminalInfo {
      * Stream is the name of the Wails stream to open for the session.
      */
     "stream": string;
+
+    /**
+     * Started tells that this call started the agent. It is false for a
+     * shell, for an agent that ran already and for a daemon of an earlier
+     * version.
+     */
+    "started": boolean;
+
+    /**
+     * Resumed tells that this call started the agent with its last
+     * conversation.
+     */
+    "resumed": boolean;
 }
 
 /**

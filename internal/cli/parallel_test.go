@@ -57,8 +57,8 @@ func TestEachParallel(t *testing.T) {
 		fmt.Fprintln(a.out, name, v)
 	})
 	var ee *exitError
-	if !errors.As(err, &ee) || ee.code != 1 {
-		t.Errorf("error %v, want exit code 1", err)
+	if !errors.As(err, &ee) || ee.code != exitSandpit {
+		t.Errorf("error %v, want exit code 125", err)
 	}
 	if n := top.Load(); n != maxParallel {
 		t.Errorf("%d names at the same time, want %d", n, maxParallel)

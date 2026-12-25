@@ -173,6 +173,7 @@ func (s *Server) StartSecretLogin(w http.ResponseWriter, r *http.Request, scope,
 			return
 		}
 		op.Login.AccountEmail = ptr(fakeLoginEmail)
+		op.Login.Sandboxes = s.credentialSandboxes()
 		now := time.Now().UTC()
 		s.Secrets[k] = api.Secret{
 			Scope: scope, Name: name, Kind: api.SecretKindService,
@@ -269,13 +270,14 @@ var cancelKinds = map[api.OperationKind]bool{
 	api.OperationKindTemplateImport: true,
 	api.OperationKindKitPull:        true,
 	api.OperationKindMcpLogin:       true,
+	api.OperationKindAgentUpdate:    true,
 }
 
 // CancelOperation implements api.ServerInterface. As in the daemon, only
 // an operation of a kind of cancelKinds that has not ended can be
-// cancelled: a create, an OAuth login, a template pull, a template save
-// (templatesave.go), an import or a kit pull. The cancel of a create removes
-// its sandbox, unless the sandbox existed before the create.
+// cancelled: a create, an OAuth login, a template pull or save
+// (templatesave.go), an import, a kit pull or an agent update. The cancel of
+// a create removes its sandbox, unless the sandbox existed before the create.
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -289,8 +291,9 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 		return
 	case !cancelKinds[op.Kind], op.Kind == api.OperationKindSandboxCreate && s.NoCreateCancel:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
-			"Only a create (sandbox.create), an OAuth login (secret.login or mcp.login), a template pull (template.pull), "+
-				"a template save (template.save), an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled.")
+			"Only a create (sandbox.create), an OAuth login (secret.login or mcp.login), a template pull or save "+
+				"(template.pull or template.save), an import (sandbox.import or template.import), a kit pull (kit.pull) or an agent "+
+				"update (agent.update) can be cancelled.")
 		return
 	}
 	answer := *op

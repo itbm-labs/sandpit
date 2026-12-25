@@ -106,6 +106,11 @@ export default function JobScreen({ params, path }: ScreenProps) {
               <p>
                 The template is ready. Go to <a href={href("/templates")}>Templates</a>, or make a sandbox in <a href={href("/sandboxes")}>Sandboxes</a>.
               </p>
+              {job.note ? (
+                <p>
+                  <Untrusted value={job.note} max={Limits.message} />
+                </p>
+              ) : null}
             </div>
           ) : null}
         </>

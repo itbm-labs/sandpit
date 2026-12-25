@@ -185,6 +185,7 @@ func TestCABundleMatch(t *testing.T) {
 		{"/etc/ssl/certs/0a1b2c3d.0", "sandpit.pem", true},
 		{"/etc/ssl/certs/sandpit.pem", "/usr/local/share/ca-certificates/sandpit.crt", true},
 		{"/etc/pki/ca-trust/extracted/pem/directory-hash/1234abcd.0", "../../../source/anchors/sandpit.pem", true},
+		{"/etc/ssl/certs/0a1b2c3d.0", "ca-cert-sandpit.pem", true},
 		{"/etc/ssl/certs/0a1b2c3d.0", "ISRG_Root_X1.pem", false},
 		{"/home/agent/link", "sandpit.pem", false},
 	} {

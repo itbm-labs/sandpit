@@ -28,7 +28,7 @@ import (
 
 func (a *app) daemonCmd() *cobra.Command {
 	cmd := groupCmd("daemon", "Start, stop and check the daemon")
-	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonRestartCmd(), a.daemonReloadCmd(), a.daemonStatusCmd(), a.daemonLogsCmd())
+	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonRestartCmd(), a.daemonInstallCmd(), a.daemonUninstallCmd(), a.daemonStatusCmd(), a.daemonReloadCmd(), a.daemonLogsCmd(), a.daemonLogLevelCmd())
 	return cmd
 }
 
@@ -152,14 +152,33 @@ func (a *app) daemonBinary() (string, error) {
 			exe = r
 		}
 		p := filepath.Join(filepath.Dir(exe), daemonExe())
-		if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
-			return p, nil
+		for _, p := range []string{brewOptPath(p), p} {
+			if p == "" {
+				continue
+			}
+			if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
+				return p, nil
+			}
 		}
 	}
 	if p, err := a.probes.lookPath("sandpitd"); err == nil {
 		return p, nil
 	}
 	return "", &sandpitError{msg: "cannot find sandpitd next to the sandpit binary or in PATH", hint: "Install Sandpit, or put sandpitd in PATH."}
+}
+
+// brewOptPath returns the path of a program of Homebrew that stays the same
+// after an upgrade: PREFIX/Cellar/NAME/VERSION/bin/X is also
+// PREFIX/opt/NAME/bin/X. The service of the daemon keeps its path, and
+// Homebrew removes the folder of the old version. brewOptPath returns "" for
+// another path.
+func brewOptPath(p string) string {
+	prefix, rest, ok := strings.Cut(filepath.ToSlash(p), "/Cellar/")
+	parts := strings.SplitN(rest, "/", 3)
+	if !ok || len(parts) != 3 {
+		return ""
+	}
+	return filepath.FromSlash(prefix + "/opt/" + parts[0] + "/" + parts[2])
 }
 
 // localDaemon checks that the CLI uses the socket of the local daemon of
@@ -213,8 +232,8 @@ log. On Windows, the start-up entry "Sandpit Daemon" starts the daemon only
 at login, so start also runs sandpitd in the background. Start waits until
 the daemon answers.
 
-The desktop app installs the service. A package or "make install" can also
-install the systemd user unit.
+"sandpit daemon install" and the desktop app install the service. A package
+or "make install" can also install the systemd user unit.
 
 Start and stop manage only the local daemon of this user, at the socket in
 the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
@@ -232,14 +251,16 @@ SANDPIT_HOST.`,
 			switch st, _ := probeDaemon(ctx, c, answerWait); st {
 			case daemonRuns:
 				a.infof("The daemon runs already.")
-				if info := systemInfo(ctx, c); info != nil {
-					a.noteVersion(info.Version)
-				}
+				a.noteDaemonVersion(ctx, c)
 				return nil
 			case daemonHangs:
 				return a.hungError()
 			}
-			return a.startDaemon(ctx, c, wait, false)
+			if err := a.startDaemon(ctx, c, wait, false); err != nil {
+				return err
+			}
+			a.noteDaemonVersion(ctx, c)
+			return nil
 		},
 	}
 	cmd.Flags().DurationVar(&wait, "timeout", startWait, "how long to wait for the daemon")
@@ -321,6 +342,11 @@ func (a *app) daemonStatusCmd() *cobra.Command {
 			}
 			fmt.Fprintf(a.out, "Sandboxes: %d (%d running). Backend: %s. Preset: %s. Secret store: %s.\n",
 				info.SandboxesTotal, info.SandboxesRunning, clean(info.DefaultBackend), info.Preset, clean(info.SecretStore))
+			if info.SettingsError != nil {
+				a.warnf("The settings file has an error: %s. The daemon uses the settings from before the error. Correct the file: sandpit settings edit",
+					strings.TrimSuffix(oneLine(*info.SettingsError), "."))
+			}
+			a.restartNote(strs(info.SettingsRestartKeys))
 			if a.isLocal(c) {
 				a.noteVersion(info.Version)
 			}
@@ -612,6 +638,29 @@ type versionInfo struct {
 	Daemon *api.SystemInfo `json:"daemon"`
 }
 
+// fill adds the version of this CLI.
+func (v *versionInfo) fill() {
+	v.Client.Version = version.String()
+	v.Client.API = version.APIVersion
+	v.Client.Go = runtime.Version()
+	v.Client.OS, v.Client.Arch = runtime.GOOS, runtime.GOARCH
+}
+
+// write writes the versions as text. noDaemon takes the place of the version
+// of a daemon that gave no answer.
+func (v *versionInfo) write(w io.Writer, noDaemon string) {
+	fmt.Fprintf(w, "Client: %s (API %s, %s, %s/%s)\n", v.Client.Version, v.Client.API, v.Client.Go, v.Client.OS, v.Client.Arch)
+	if v.Daemon == nil {
+		fmt.Fprintf(w, "Daemon: %s\n", noDaemon)
+		return
+	}
+	d := clean(v.Daemon.Version)
+	if cm := str(v.Daemon.Commit); cm != "" {
+		d += " (" + clean(cm) + ")"
+	}
+	fmt.Fprintf(w, "Daemon: %s (%s/%s)\n", d, clean(v.Daemon.Os), clean(v.Daemon.Arch))
+}
+
 func (a *app) versionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
@@ -619,10 +668,7 @@ func (a *app) versionCmd() *cobra.Command {
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var v versionInfo
-			v.Client.Version = version.String()
-			v.Client.API = version.APIVersion
-			v.Client.Go = runtime.Version()
-			v.Client.OS, v.Client.Arch = runtime.GOOS, runtime.GOARCH
+			v.fill()
 			var derr error
 			local := false
 			if c, err := a.client(); err == nil {
@@ -636,18 +682,13 @@ func (a *app) versionCmd() *cobra.Command {
 			if a.jsonOut() {
 				return a.printJSON(v)
 			}
-			fmt.Fprintf(a.out, "Client: %s (API %s, %s, %s/%s)\n", v.Client.Version, v.Client.API, v.Client.Go, v.Client.OS, v.Client.Arch)
-			if v.Daemon != nil {
-				d := clean(v.Daemon.Version)
-				if cm := str(v.Daemon.Commit); cm != "" {
-					d += " (" + clean(cm) + ")"
-				}
-				fmt.Fprintf(a.out, "Daemon: %s (%s/%s)\n", d, clean(v.Daemon.Os), clean(v.Daemon.Arch))
-				if local {
-					a.noteVersion(v.Daemon.Version)
-				}
-			} else {
-				fmt.Fprintf(a.out, "Daemon: not reachable (%s)\n", clean(apiMessage(derr)))
+			noDaemon := ""
+			if derr != nil {
+				noDaemon = "not reachable (" + clean(apiMessage(derr)) + ")"
+			}
+			v.write(a.out, noDaemon)
+			if local && v.Daemon != nil {
+				a.noteVersion(v.Daemon.Version)
 			}
 			return nil
 		},

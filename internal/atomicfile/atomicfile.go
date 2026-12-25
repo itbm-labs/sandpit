@@ -6,6 +6,7 @@
 package atomicfile
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -129,6 +130,9 @@ func resolve(path string) (string, error) {
 				return "", err
 			}
 			to = filepath.Join(dir, to)
+		}
+		if _, err := os.Stat(filepath.Dir(to)); errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("%s is a link to %s, and the folder of that file does not exist; make the folder, or remove the link", p, to)
 		}
 		p = to
 	}

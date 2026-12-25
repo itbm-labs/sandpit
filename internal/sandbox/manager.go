@@ -25,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/hosttz"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/mirror"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
@@ -36,6 +37,8 @@ import (
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/templates/agentlayer"
+	"github.com/itbm-labs/sandpit/internal/templates/agentversions"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -93,6 +96,13 @@ type entry struct {
 	rt    *runtime
 	execs map[string]*execEntry
 	gone  bool
+	// terminal is the terminal of the agent session (terminal.go), or nil.
+	// It is guarded by manager.mu, and nobody changes the map.
+	terminal map[string]string
+	// agentCmd is the command of the last start of the agent session with
+	// the arguments of one run (agentrun.go), or nil. It is guarded by
+	// manager.mu, and nobody changes the slice.
+	agentCmd []string
 
 	usage   int64
 	usageAt time.Time
@@ -183,6 +193,8 @@ type manager struct {
 	fsrc fsevents.Source
 	// oauth is Options.OAuth (oauthfiles.go), or nil.
 	oauth OAuthHooks
+	// mcpServers is Options.MCPServers.
+	mcpServers func(sandbox, agent string) bool
 	// oauthAll is Options.OAuthPlaceholders (save.go), or nil.
 	oauthAll func() []string
 	// mirror is Options.Mirror (lifecycle.go), or nil.
@@ -242,7 +254,14 @@ type manager struct {
 	backoffMax     time.Duration
 	uid, gid       int
 	gitIdentity    func(context.Context) (string, string)
+	timeZone       func() string
 	createWorktree func(ctx context.Context, repo, branch string) (string, error)
+	// homeFolders returns the home folders of the check for sensitive
+	// folders (sensitive.go).
+	homeFolders func(p string) []string
+	// userHome returns the home folder with the configuration of the user
+	// for the agents (agentconfig.go).
+	userHome func() (string, error)
 	// protected are the real paths of the Sandpit folders. No mount may
 	// hold them or be in them.
 	protected []string
@@ -261,6 +280,13 @@ type manager struct {
 	// diskFree returns the free disk space of the file system of a
 	// folder (save.go).
 	diskFree func(dir string) (int64, error)
+	// layers makes the layers of the official agent templates
+	// (official.go).
+	layers layerMaker
+	// versions has the versions of the agents, and setAgentVersion is
+	// Options.SetAgentVersion, or nil (agentversions.go).
+	versions        agentVersions
+	setAgentVersion func(agent, version string) error
 	// helperInterval is the interval of the helper check (mcphelper.go).
 	helperInterval time.Duration
 }
@@ -292,6 +318,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		signConfirmer:  opts.SignConfirmer,
 		fsrc:           opts.FileEvents,
 		oauth:          opts.OAuth,
+		mcpServers:     opts.MCPServers,
 		oauthAll:       opts.OAuthPlaceholders,
 		mirror:         opts.Mirror,
 		byID:           map[string]*entry{},
@@ -308,10 +335,14 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,
 		gitIdentity:    workspace.GitIdentity,
+		timeZone:       hosttz.Name,
 		createWorktree: workspace.CreateWorktree,
 		stateWrite:     writeFileAtomic,
+		homeFolders:    workspace.HomeFolders,
+		userHome:       os.UserHomeDir,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskspace.Free,
+		layers:         agentlayer.New(opts.Transport),
 		helperLocks:    map[string]*keyLock{},
 		helperJobs:     map[string]bool{},
 		helperKick:     make(chan struct{}, 1),
@@ -329,6 +360,8 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	if m.log == nil {
 		m.log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	m.versions = agentversions.Open(opts.Paths.AgentVersionsFile(), agentversions.NewSource(agentlayer.New(opts.Transport)), m.log)
+	m.setAgentVersion = opts.SetAgentVersion
 	for name, d := range opts.Drivers {
 		if d != nil {
 			m.drivers[name] = d
@@ -1138,8 +1171,9 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	if xerr != nil {
 		return nil, xerr
 	}
-	sb, ag := m.snapshot(e)
+	sb, _ := m.snapshot(e)
 	sb.DiskUsage = m.usageFor(ctx, e, true)
+	m.fillAgentConfig(sb)
 	if sb.Creds != nil && m.sec != nil {
 		sb.Services = sb.Creds.Services(m.sec)
 	}
@@ -1148,7 +1182,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 		// same time.
 		u := make(chan hostUse, 1)
 		go func() { u <- m.helperUsage(ctx, e) }()
-		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
+		sb.AgentSession = m.agentStatus(ctx, e, sb)
 		sb.setHostUse(<-u)
 	}
 	sb.PortStatus = m.portStatus(e)
@@ -1279,6 +1313,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 	for _, e := range es {
 		sb, _ := m.snapshot(e)
 		sb.DiskUsage = m.usageFor(ctx, e, false)
+		m.fillAgentConfig(sb)
 		if sb.Creds != nil && m.sec != nil {
 			sb.Services = sb.Creds.Services(m.sec)
 		}
@@ -1463,16 +1498,35 @@ func hostIDs(goos string) (uid, gid int) {
 	return os.Getuid(), os.Getgid()
 }
 
-// checkDriver returns the cached availability check of a driver. The check
-// of a backend can be slow, so the manager keeps a result: 10 minutes when
-// the backend works, 15 seconds when it does not.
+// checkState is the last availability check of a driver. The check of a
+// backend can be slow, so the manager keeps a result: 10 minutes when the
+// backend works, 15 seconds when it does not.
 type checkState struct {
-	res  backend.Check
-	at   time.Time
-	busy chan struct{}
+	res backend.Check
+	// began and at are the times of the start and of the end of the check.
+	began, at time.Time
+	busy      chan struct{}
 }
 
+// CheckBackend checks the backend with the name name for the system
+// information, and does not use an old result. A create uses the new result
+// too, so that it agrees with the system information.
+func (m *Manager) CheckBackend(ctx context.Context, name string) backend.Check {
+	d := m.impl.drivers[name]
+	if d == nil {
+		return backend.Check{Name: name, Reason: "the daemon does not have this backend"}
+	}
+	return m.impl.checkSince(ctx, d, time.Now())
+}
+
+// checkDriver returns the cached availability check of a driver.
 func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Check {
+	return m.checkSince(ctx, d, time.Time{})
+}
+
+// checkSince returns a check of a driver that began at since or later. With
+// the zero time, it returns the cached check while that is not too old.
+func (m *manager) checkSince(ctx context.Context, d backend.Driver, since time.Time) backend.Check {
 	name := d.Name()
 	for {
 		m.checkMu.Lock()
@@ -1486,7 +1540,11 @@ func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Che
 			if cs.res.Available {
 				ttl = 10 * time.Minute
 			}
-			if !cs.at.IsZero() && time.Since(cs.at) < ttl {
+			good := time.Since(cs.at) < ttl
+			if !since.IsZero() {
+				good = !cs.began.Before(since)
+			}
+			if !cs.at.IsZero() && good {
 				res := cs.res
 				m.checkMu.Unlock()
 				return res
@@ -1494,13 +1552,14 @@ func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Che
 			busy := make(chan struct{})
 			cs.busy = busy
 			m.checkMu.Unlock()
+			began := time.Now()
 			res := d.Check(ctx)
 			if res.Name == "" {
 				res.Name = name
 			}
 			m.checkMu.Lock()
 			if ctx.Err() == nil {
-				cs.res, cs.at = res, time.Now()
+				cs.res, cs.began, cs.at = res, began, time.Now()
 			}
 			cs.busy = nil
 			close(busy)

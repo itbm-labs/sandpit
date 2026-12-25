@@ -11,6 +11,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sinks"
 )
 
+// restartHint tells how to restart the daemon, for a log message.
+const restartHint = "sandpit daemon restart"
+
 // reload reads the settings, the policy file, the organisation policy and
 // the MCP server definitions again, and applies the event sinks. SIGHUP and
 // POST /v1/system/reload call it; cause names one of them for the log. A
@@ -39,7 +42,7 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 		rep.RestartKeys = changedRestartKeys(d.started, s)
 		if keys := rep.RestartKeys; len(keys) > 0 {
 			d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+
-				" apply only after a restart of the daemon (sandpit daemon restart); until then the old values stay in use",
+				" apply only after a restart of the daemon ("+restartHint+"); until then the old values stay in use",
 				"restart_keys", keys)
 		} else {
 			d.log.Info("settings reloaded")

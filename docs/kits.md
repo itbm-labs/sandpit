@@ -158,8 +158,10 @@ context.
 
 The builder sandbox:
 
-- comes from `--base`. The default is the setting `templates.base_image`
-  (`ghcr.io/itbm-labs/sandpit/base:1`). The template must have Docker with buildx.
+- comes from `--base`. The default is the setting `templates.base_image`,
+  which is the [base template](templates.md#base-templates) `docker` when you
+  do not change it. The template must have Docker with buildx. When the
+  setting is `slim`, the builder sandbox uses `docker`.
 - uses the network policy of the host. The policy must allow Docker Hub
   for the frontend `docker/sandbox-kit:3.0.0-m.14`, and the registries of
   the images of the kit. The `balanced` preset allows Docker Hub and the

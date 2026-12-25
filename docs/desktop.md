@@ -163,7 +163,8 @@ The daemon can start each time you log in. To set this up:
 1. Go to **Settings** > **Daemon**.
 2. Under **Start at login**, select **Install the service**.
 
-The app installs a per-user service:
+In a terminal, `sandpit daemon install` does the same. Both install a
+per-user service:
 
 | System | Service |
 | --- | --- |
@@ -220,20 +221,26 @@ To start, stop or remove more than one sandbox:
 To make a sandbox:
 
 1. Select **New sandbox**.
-2. Select the agent. The line below the agents shows if you are signed in.
+2. Select the agent. Each card shows the version of the agent that the
+   sandbox gets. The line below the agents shows if you are signed in.
    If you are not, select **Sign in to** or **Set an API key**.
 3. Select the workspace mode.
 4. Type the workspace folder, or select it with **Select…**. A path can
    start with `~/`. **Recent** has the last 10 folders that you used.
 5. Optional: type a name.
-6. Optional: select a backend.
-7. Optional: select a screen size in **Display**. The sandbox then gets a
+6. Optional: select a **Base template**: **Slim**, **Docker** or **Full**.
+   Without a selection, the sandbox uses the one in the settings, which is
+   **Docker** when you do not change it. See
+   [Base templates](templates.md#base-templates).
+7. Optional: select a backend.
+8. Optional: select a screen size in **Display**. The sandbox then gets a
    virtual screen, which you see in the **Display** tab (see
-   [The Display tab](#the-display-tab)). You cannot add or change the
-   display after you make the sandbox.
-8. Optional: open **Advanced**, and set the other options (see
+   [The Display tab](#the-display-tab)). A display needs the base template
+   **Full**, which is the default for a sandbox with a display. You cannot
+   add or change the display after you make the sandbox.
+9. Optional: open **Advanced**, and set the other options (see
    [The other options of a new sandbox](#the-other-options-of-a-new-sandbox)).
-9. Select **Create**.
+10. Select **Create**.
 
 ![The New sandbox dialog](images/desktop/new-sandbox.png)
 
@@ -259,11 +266,12 @@ you changed. For the other options, for example `--account`, `--restart` and
 
 | Option | Meaning |
 | --- | --- |
-| **Template** | The image of the sandbox (see [templates.md](templates.md)). |
+| **Template** | The image of the sandbox (see [templates.md](templates.md)). With a template, leave **Base template** at its default. |
 | **Kits** | The kits of the sandbox, one on each line (see [kits.md](kits.md)). A sandbox with kits cannot have a template. |
 | **CPUs**, **Memory**, **Disk** | The limits of the sandbox. The grey text shows the default of the settings. A size is, for example, `8g` or `512m`. |
 | **Environment variables** | The variables of the agent, one `NAME=VALUE` on each line. The agent can read the values. For a key or a password, use a secret. |
 | **Agent arguments** | The arguments for each start of the agent. |
+| **Your own configuration of the agent** | Give the sandbox a read-only copy of your own instructions, skills and commands for the agent, or not. See [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent). |
 | **More folders** | More folders of your computer that the sandbox gets. A new row is read-only. |
 | **Shadow folders** | Paths in the workspace that get their own folder in the sandbox, for example `node_modules`. |
 | **New Git worktree branch** | Sandpit makes a Git worktree with this branch, and the sandbox uses it as its workspace. |
@@ -285,11 +293,11 @@ The card of each agent shows one of these marks:
 | Mark | Meaning |
 | --- | --- |
 | **Ready** | The template of the agent is on this computer. A new sandbox starts in seconds. |
-| **First build** | Sandpit builds the template before the first sandbox. This takes some minutes. |
+| **First build** | Sandpit builds the template before the first sandbox: it downloads the files of the agent, and adds them to the base image. This can take some minutes. |
 | **First download** | Sandpit downloads an image before the first sandbox: the base image of the agent templates, or the template of the agent. Then it builds the template, if the agent needs this. |
 | **Not available** | The settings of the daemon select a template that this version of Sandpit cannot build. |
 
-You do not have to prepare an agent. After you select **Create**, the app
+You do not have to prepare an agent. After you select **Create**, the daemon
 downloads and builds the template, and then makes the sandbox. See
 [Agent templates on first use](templates.md#agent-templates-on-first-use).
 For the size of the download and the free disk that the build needs, see
@@ -299,8 +307,7 @@ For the size of the download and the free disk that the build needs, see
 
 After you select **Create**, the app shows a page with the steps of the
 work: the download, the build and the create. The page shows the size of
-the download, and the step of the build. **Show the build output** shows
-the output of the build.
+the download, and the last message of the daemon.
 
 ![The progress of a new sandbox](images/desktop/job.png)
 
@@ -313,11 +320,14 @@ the output of the build.
   that it downloaded, so the next download is shorter.
 - When the work fails, a message shows the error on each screen, and stays
   until you close it. Select **Show the job** to see the step that failed.
-  When a build fails, the page also shows the output of the build. Select
-  **Try again** to start the work again.
+  Select **Try again** to start the work again.
 
-When you quit the app, the app stops the build. The daemon continues a
-download and a create.
+When you quit the app, the daemon continues the work.
+
+If the folder is your home folder, holds it, or has keys or logins, a
+dialog tells you what the agent can read, and asks. If you select
+**Cancel**, the app makes no sandbox. See
+[Sensitive folders](workspaces.md#sensitive-folders).
 
 #### Open a sandbox in an editor
 
@@ -399,6 +409,11 @@ The tab has one terminal for the session of the agent. Select
 **New shell** to open a shell beside it. A sandbox can have 8 shells in the
 app. A shell keeps running when you open another screen. When you come
 back, the tab connects to the shell again.
+
+After the agent ends, **Connect again** starts it with a new conversation,
+and **Continue the last conversation** starts it with the last one. For a
+stopped sandbox, select **Start and continue the last conversation** (see
+[Continue the last conversation](agents.md#continue-the-last-conversation)).
 
 When a terminal loses its connection, the tab shows **(not connected)**. The
 shell can still run. Select **Connect again** to go back to the same shell.
@@ -624,6 +639,9 @@ also reads the policy again when the daemon sends a change event.
   sinks (see [Event sinks](#event-sinks)), the driver plug-ins (see
   [Plug-ins](#plug-ins)), the daemon log and the results of
   `sandpit doctor`.
+  In **Defaults**, **Give the sandboxes a copy of my agent configuration**
+  changes the setting `agent_config` (see
+  [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent)).
 
 ![The Secrets screen](images/desktop/secrets.png)
 
@@ -632,8 +650,8 @@ also reads the policy again when the daemon sends a change event.
 ### Add a template
 
 The template of an agent is not in a registry. Sandpit builds it on your
-computer. The app does this before the first sandbox of the agent. To
-build the template before you need it:
+computer. It does this before the first sandbox of the agent. To build the
+template before you need it:
 
 1. On the **Templates** screen, select **Add a template**.
 2. In the row of the agent, select **Build**.
@@ -642,7 +660,9 @@ To download a template from a registry:
 
 1. On the **Templates** screen, select **Add a template**.
 2. Type the reference of the template, for example
-   `ghcr.io/itbm-labs/sandpit/base:1`.
+   `ghcr.io/itbm-labs/sandpit/base:1`. For a
+   [base template](templates.md#base-templates), you can type `slim`,
+   `docker` or `full`.
 3. Select **Pull**.
 
 ![The Add a template dialog](images/desktop/template-add.png)
@@ -1247,9 +1267,13 @@ The app shows "The daemon did not start".
     [troubleshooting.md](troubleshooting.md).
 
 A new sandbox stops at "Build the agent template".
-:   Read the last lines of the build output on the page of the work. A
-    common cause is a network connection that does not work.
-    Correct the problem, then select **Try again**.
+:   Read the error on the page of the work. A common cause is a network
+    connection that does not work. Correct the problem, then select
+    **Try again**.
+
+The message "the daemon is of an earlier version and cannot make the template of the agent" shows.
+:   The daemon that runs is older than the app. Restart the daemon in
+    **Settings** > **Daemon**.
 
 The message "This version of the daemon cannot stop a download" shows after a cancel.
 :   The daemon that runs is older than the app. The daemon continues the
@@ -1279,7 +1303,7 @@ The **Network policy** screen shows "The organisation policy has expired" or "Th
 
 The **Display** tab shows "The display of the sandbox does not work".
 :   The template has no VNC X server, or the server stopped. Install
-    TigerVNC `Xvnc` in the template, or use the base template of Sandpit.
+    TigerVNC `Xvnc` in the template, or use the base template `full`.
     The sandbox tries again to start the display. See
     [display.md](display.md#correct-problems).
 

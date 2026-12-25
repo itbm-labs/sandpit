@@ -12,7 +12,8 @@
 #              works, but not the libkrun backend.
 #   -r FOLDER  build a published release again. FOLDER has the files of that
 #              release, and HEAD must be the commit of its tag. The script takes
-#              the guest artefacts from the tarballs. Compare the result with
+#              the guest artefacts and the digests of the base templates from
+#              the tarballs. Compare the result with
 #              scripts/release-compare.sh FOLDER dist.
 #   -V VERSION the version of the snapshot, for example 0.0.1-earlier. With two
 #              builds, scripts/test-packages.sh tests an upgrade.
@@ -34,6 +35,8 @@
 #   CONTAINER_ENGINE  docker (default) or podman.
 #   GLIBC_MAX         see make check-glibc. The value is "off" when the guest
 #                     artefacts are not real.
+#   BASE_DIGESTS      the digests of the base templates (make base-digests). The
+#                     default is a build with no digests. -r sets it.
 
 set -eu
 
@@ -79,7 +82,7 @@ in_container() {
 	# SELinux of Fedora and RHEL gives a container no access to other folders.
 	set -- run --rm --security-opt label=disable -v "$PWD:/src" -w /src -v "$(go env GOROOT):/usr/local/go:ro" \
 		-e GOPATH=/src/.cache/release/go -e GOCACHE=/src/.cache/release/build \
-		-e GLIBC_MAX -e SANDPIT_SNAPSHOT_VERSION
+		-e GLIBC_MAX -e BASE_DIGESTS -e SANDPIT_SNAPSHOT_VERSION
 	args=""
 	# A worktree of Git has its data in another folder.
 	git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd)
@@ -115,18 +118,26 @@ placeholders() {
 	echo "This file is not real." >"$1/sandpit-guest-src.tar"
 }
 
+# pinned_bases finds the value of BASE_DIGESTS in a program: the digest of each
+# base template for each architecture (templates/base.go).
+base='(slim|docker|full)/(amd64|arm64)=sha256:[0-9a-f]{64}'
+pinned_bases="$base(,$base){5}"
+
 # guest_of_release takes the guest artefacts out of the files of the release $1
-# and writes them into the folder $2.
+# and writes them into the folder $2. It also sets BASE_DIGESTS to the value of
+# the release, which is empty when the release has no pinned base templates.
 guest_of_release() {
 	rm -rf "$2"
 	for arch in amd64 arm64; do
 		mkdir -p "$2/$arch/x"
 		tar -xzf "$1/sandpit_${version}_linux_$arch.tar.gz" -C "$2/$arch/x" --strip-components=1
+		BASE_DIGESTS=$(LC_ALL=C grep -aoE "$pinned_bases" "$2/$arch/x/sandpitd" | head -n 1)
 		mv "$2/$arch/x/lib/sandpit/libkrun.so.1" "$2/$arch/x/lib/sandpit/libkrunfw.so.5" \
 			"$2/$arch/x/lib/sandpit/guest/$arch/mke2fs" "$2/$arch/"
 		rm -rf "$2/$arch/x"
 	done
 	cp "$1/sandpit-guest-src_$version.tar" "$2/sandpit-guest-src.tar"
+	export BASE_DIGESTS
 }
 
 # build runs GoReleaser.
@@ -181,22 +192,20 @@ check_files() (
 			die "checksums.txt must have one file of Sandpit with the name *$file"
 	done
 	grep -q ' sandpit-guest-src_.*\.tar$' checksums.txt || die "checksums.txt does not have the source of the guest kernel"
+	grep -q ' install\.sh$' checksums.txt || die "checksums.txt does not have the installer"
 	for file in *.deb *.rpm *.tar.gz; do
 		wc -c "$file" | awk '{ printf "%8.1f MB  %s\n", $1 / 1e6, $2 }'
 		case "$skip" in *sbom*) continue ;; esac
 		[ -f "$file.sbom.json" ] || die "$file has no SBOM"
-		for part in github.com/spf13/cobra libkrun libkrunfw Linux e2fsprogs; do
+		for part in github.com/spf13/cobra "gVisor runsc" libkrun libkrunfw Linux e2fsprogs; do
 			grep -q "\"name\": \"$part\"" "$file.sbom.json" || die "the SBOM of $file does not name $part"
 		done
 	done
 	for file in *.deb *.tar.gz; do
 		list=$(tar -tzf "$file" 2>/dev/null || dpkg-deb -c "$file" 2>/dev/null) || continue
-		for path in share/man/man1/sandpit-run.1.gz share/man/man8/sandpitd.8.gz share/bash-completion/completions/sandpit; do
+		for path in lib/sandpit/runsc share/man/man1/sandpit-run.1.gz share/man/man8/sandpitd.8.gz share/bash-completion/completions/sandpit; do
 			case "$list" in *"$path"*) ;; *) die "$file does not have $path" ;; esac
 		done
-	done
-	for file in *.deb *.rpm; do
-		[ ! -f "$file.sbom.json" ] || grep -q '"name": "gVisor runsc"' "$file.sbom.json" || die "the SBOM of $file does not name gVisor runsc"
 	done
 )
 

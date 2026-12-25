@@ -198,6 +198,36 @@ func TestCreateRepairKits(t *testing.T) {
 	}
 }
 
+// A create that completes a sandbox can give another account. The readers of
+// the secret store then use the new one at once.
+func TestCreateRepairRegistry(t *testing.T) {
+	accounts := secrets.NewAccounts()
+	te := newTestEnv(t, func(_ *testEnv, o *Options) { o.Accounts = accounts })
+	for _, account := range []string{"work", "home"} {
+		if err := te.sec.Set(secrets.AccountScope(account), "github", []byte("ghp_"+account)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sb := te.create(CreateRequest{Agent: "shell", Name: "box", Accounts: map[string]string{"github": "work"}})
+	if err := te.m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	te.editState(sb.ID, func(sb *Sandbox, ag *agentState) {
+		sb.State, sb.Repair, sb.Template.Digest, *ag = StateCreating, RepairCreate, "", agentState{}
+	})
+	o := te.options()
+	o.Accounts = accounts
+	te.open(o)
+	for _, want := range []string{"work", "home"} {
+		if got := accounts.Get("box", "github"); got != want {
+			t.Errorf("the registry has the account %q, want %q", got, want)
+		}
+		if got := te.create(CreateRequest{Agent: "shell", Name: "box", Accounts: map[string]string{"github": "home"}}); got.ID != sb.ID || got.Accounts["github"] != "home" {
+			t.Errorf("sandbox %s with the accounts %v", got.ID, got.Accounts)
+		}
+	}
+}
+
 // A complete sandbox for the workspace comes before one whose create did
 // not end.
 func TestCreateRepairPrefersComplete(t *testing.T) {
