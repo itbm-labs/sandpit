@@ -223,6 +223,9 @@ func (e *FilterError) Error() string {
 	return fmt.Sprintf("%d files use a Git filter, which Sandpit does not run", len(e.Paths))
 }
 
+// hostModes tells that the host keeps Unix permission bits. Windows does not.
+var hostModes = runtime.GOOS != "windows"
+
 // Tree makes a commit from changed files. It has a private work tree, which
 // holds only the .gitignore and .gitattributes files of the base and the
 // changed files. The caller writes the changed files (Write, Symlink) and
@@ -238,7 +241,9 @@ type Tree struct {
 	// links are the submodules of the base: the commit for each path.
 	links map[string]string
 
-	add, del []string
+	// add are the changed files, exec the executable ones of them, and del
+	// the removed files.
+	add, exec, del []string
 }
 
 // NewTree starts a commit on top of the commit base. repo is the folder of
@@ -276,7 +281,12 @@ func (t *Tree) setup(ctx context.Context) error {
 	if f := UserExcludes(ctx); f != "" {
 		t.args = append(t.args, "-c", "core.excludesFile="+f)
 	}
-	if set := repoBool(filepath.Join(t.s.common, "config"), "core.filemode"); set != "" {
+	set := repoBool(filepath.Join(t.s.common, "config"), "core.filemode")
+	if !hostModes {
+		// The files of the private work tree have no modes.
+		set = "false"
+	}
+	if set != "" {
 		t.args = append(t.args, "-c", "core.fileMode="+set)
 	}
 	if b, err := readFile(filepath.Join(t.s.common, "info", "exclude"), maxExcludeFile); err == nil {
@@ -393,7 +403,9 @@ func pathInput(paths []string) (io.Reader, error) {
 	return strings.NewReader(strings.Join(paths, "\x00") + "\x00"), nil
 }
 
-// Write sets the content of the file p. exec makes the file executable.
+// Write sets the content of the file p. exec makes the file executable. On a
+// host with no Unix modes, a file of the base keeps its mode, as in the patch
+// of a review.
 func (t *Tree) Write(p string, exec bool, r io.Reader) error {
 	if err := t.makeDirs(p); err != nil {
 		return err
@@ -418,6 +430,9 @@ func (t *Tree) Write(p string, exec bool, r io.Reader) error {
 		return err
 	}
 	t.add = append(t.add, p)
+	if exec {
+		t.exec = append(t.exec, p)
+	}
 	return nil
 }
 
@@ -474,6 +489,10 @@ func (t *Tree) Commit(ctx context.Context, by Identity, message string) (string,
 	if err := t.checkFilters(ctx); err != nil {
 		return "", err
 	}
+	exec, err := t.newExecutables(ctx)
+	if err != nil {
+		return "", err
+	}
 	// The removed paths go first: a removed file can be a folder now.
 	for _, step := range []struct {
 		paths []string
@@ -481,6 +500,7 @@ func (t *Tree) Commit(ctx context.Context, by Identity, message string) (string,
 	}{
 		{t.del, []string{"update-index", "--force-remove", "-z", "--stdin"}},
 		{t.add, []string{"update-index", "--add", "--replace", "-z", "--stdin"}},
+		{exec, []string{"update-index", "--chmod=+x", "-z", "--stdin"}},
 	} {
 		if len(step.paths) == 0 {
 			continue
@@ -505,6 +525,35 @@ func (t *Tree) Commit(ctx context.Context, by Identity, message string) (string,
 		return t.base, nil
 	}
 	return t.s.CommitTree(ctx, tree, []string{t.base}, by, message)
+}
+
+// newExecutables returns the executable files that are not a file of the
+// base, on a host with no Unix modes. Git cannot see their mode there.
+func (t *Tree) newExecutables(ctx context.Context) ([]string, error) {
+	if hostModes || len(t.exec) == 0 {
+		return nil, nil
+	}
+	old := map[string]bool{}
+	for _, p := range t.exec {
+		old[p] = false
+	}
+	list := &records{max: maxRefsOutput, fn: func(rec string) error {
+		meta, p, ok := strings.Cut(rec, "\t")
+		if !ok {
+			return errors.New("git ls-files gave a bad record")
+		}
+		if _, ok := old[p]; ok && strings.HasPrefix(meta, "100") {
+			old[p] = true
+		}
+		return nil
+	}}
+	if err := t.run(ctx, nil, list, "ls-files", "-s", "-z"); err != nil {
+		return nil, err
+	}
+	if err := list.end(); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(t.exec), func(p string) bool { return old[p] }), nil
 }
 
 // checkFilters refuses the files with a filter.
