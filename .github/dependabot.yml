@@ -1,5 +1,19 @@
-# Dependabot keeps the Go modules, the pinned GitHub Actions and the base
-# images of the templates up to date.
+# Dependabot keeps the packages of the repository up to date: the Go
+# modules, the npm and Python packages, the pinned GitHub Actions and the
+# base images of the base template.
+#
+# TestDependabotFolders in test/repofiles fails when a folder with a package
+# file has no entry here. Two kinds of folder need no entry:
+#
+#   - sdk/typescript/go.mod has no dependency. It only keeps the Go files of
+#     node_modules out of the root module.
+#   - The Dockerfile of an agent template starts from the base template. It
+#     gets a new base image from the "Build base" job of templates.yml.
+#     agents-latest.yml tells when a new version of an agent is out.
+#
+# The minor and patch updates of an npm or Python folder come in one pull
+# request. A major update has its own pull request, because it can need a
+# change of the code.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -12,6 +26,50 @@ updates:
     commit-message:
       prefix: "deps"
 
+  # The desktop app is its own module. It uses the packages of the root
+  # module, so an update of the root module can also need "go mod tidy" here.
+  - package-ecosystem: gomod
+    directory: /desktop
+    schedule:
+      interval: weekly
+    groups:
+      golang-x:
+        patterns: ["golang.org/x/*"]
+    commit-message:
+      prefix: "desktop"
+
+  - package-ecosystem: npm
+    directory: /desktop/frontend
+    schedule:
+      interval: weekly
+    groups:
+      frontend:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "desktop"
+
+  - package-ecosystem: npm
+    directory: /sdk/typescript
+    schedule:
+      interval: weekly
+    groups:
+      sdk-typescript:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "sdk/typescript"
+
+  # requirements-dev.txt is the output of "uv pip compile". The uv ecosystem
+  # makes it again from requirements-dev.in. It also reads pyproject.toml.
+  - package-ecosystem: uv
+    directory: /sdk/python
+    schedule:
+      interval: weekly
+    groups:
+      sdk-python:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "sdk/python"
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -23,11 +81,7 @@ updates:
       prefix: "ci"
 
   - package-ecosystem: docker
-    directories:
-      - /templates/base
-      - /templates/claude-code
-      - /templates/codex
-      - /templates/gemini
+    directory: /templates/base
     schedule:
       interval: weekly
     commit-message:

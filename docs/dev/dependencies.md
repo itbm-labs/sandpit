@@ -55,9 +55,10 @@ of this list: Go, GNU make, Git and a C compiler.
   `packaging/windows/build-openvmm.ps1`: PowerShell 7.2 or later, rustup,
   and the Visual Studio C++ build tools with the Windows SDK. See
   [Develop for Windows](windows.md).
-- `make generate-proto`, `make actionlint`, `make kit-tck` and
-  `make kit-tck-validate` need no other tool. They build buf, actionlint
-  and kit-tck at a pinned version with the go command. The first run needs
+- `make generate-proto`, `make staticcheck`, `make vulncheck`,
+  `make actionlint`, `make kit-tck` and `make kit-tck-validate` need no
+  other tool. They build buf, staticcheck, govulncheck, actionlint and
+  kit-tck at a pinned version with the go command. The first run needs
   network access.
 
 ## Add or change a dependency
@@ -96,11 +97,18 @@ Each version is pinned, so that a build gives the same result each time.
 | Go toolchain and Go modules | `go.mod` and `desktop/go.mod` |
 | gVisor `runsc`, with the SHA-512 of its archives | `scripts/fetch-runsc.sh` |
 | libkrun, libkrunfw, the guest kernel, e2fsprogs, Rust and OpenVMM, with their Git commits and SHA-256 values | `packaging/guest/VERSIONS` |
-| The tools buf, actionlint, nfpm and kit-tck | `Makefile` (`BUF_VERSION`, `ACTIONLINT_VERSION`, `NFPM_VERSION`, `KIT_TCK_VERSION`) |
+| The tools buf, staticcheck, govulncheck, actionlint, nfpm and kit-tck | `Makefile` (`BUF_VERSION`, `STATICCHECK_VERSION`, `GOVULNCHECK_VERSION`, `ACTIONLINT_VERSION`, `NFPM_VERSION`, `KIT_TCK_VERSION`) |
 | The agents and the tools of the templates | The `ARG` lines of the Dockerfiles in `templates/` |
 | npm packages | `package-lock.json` in `desktop/frontend` and in `sdk/typescript` |
 | The development tools of the Python SDK | `sdk/python/requirements-dev.txt` |
 | GitHub Actions, by full commit SHA | `.github/workflows` |
 
 `.github/dependabot.yml` lists the dependencies for which Dependabot opens
-a pull request each week.
+a pull request each week. When you add a folder with a package file, for
+example a `go.mod`, a `package-lock.json` or a Dockerfile with a pinned
+base image, add an entry for the folder. `TestDependabotFolders` in
+`test/repofiles` fails when an entry is missing.
+
+Before you send a change of a dependency, run `make vulncheck`. It tells
+you when the code can call a function with a known vulnerability. CI runs
+it for each change of the code and each week.
