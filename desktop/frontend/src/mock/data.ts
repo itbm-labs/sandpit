@@ -894,6 +894,7 @@ export function emptyState(now: number): MockState {
   s.scenario = "empty";
   s.sandboxes = [];
   s.templates = [];
+  s.secrets = [];
   s.cpu = {};
   s.approvals = [];
   s.queue.items = [];

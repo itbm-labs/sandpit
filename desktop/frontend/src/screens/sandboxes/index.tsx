@@ -8,7 +8,9 @@
 // a change of a sandbox state, or when an operation starts or ends.
 //
 // "New sandbox" starts a job of the app (lib/jobs.ts) and opens the page of
-// the job. The table also shows the jobs that run and that failed.
+// the job. The table also shows the jobs that run and that failed. With no
+// sandbox and no job, the screen shows a guide to the first sandbox
+// (Setup.tsx).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { jobPath } from "../../components/JobWatch.tsx";
@@ -20,7 +22,7 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
-import { dismissJob, type JobItem, onJobEnd, retryJob, useJobs } from "../../lib/jobs.ts";
+import { dismissJob, type JobItem, onJobEnd, retryJob, useJobs, useJobsLoaded } from "../../lib/jobs.ts";
 import { usePoll } from "../../lib/poll.ts";
 import { navigate, pathFor } from "../../lib/router.ts";
 import { type api, type EditorResult, JobService, PrefsService, SandboxService, type SandboxRow } from "../../lib/services.ts";
@@ -29,6 +31,7 @@ import type { ScreenProps } from "../../routes.tsx";
 import { NewSandboxDialog } from "./NewSandboxDialog.tsx";
 import { type Action, isRunning, listChanges, PollInterval, sortRows, summary } from "./model.ts";
 import { type JobAction, SandboxTable } from "./SandboxTable.tsx";
+import { Setup } from "./Setup.tsx";
 
 interface Failure {
   title: string;
@@ -228,8 +231,10 @@ export default function SandboxesScreen(_props: ScreenProps) {
   useEffect(() => onJobEnd(() => refresh()), [refresh]);
 
   const jobs = useJobs();
+  const jobsLoaded = useJobsLoaded();
   const making = useMemo(() => jobs.filter((j) => j.kind === "sandbox" && (j.state === "running" || j.state === "failed")), [jobs]);
   const sorted = useMemo(() => rows ?? [], [rows]);
+  const first = jobsLoaded && rows !== null && rows.length === 0 && making.length === 0;
 
   return (
     <Page
@@ -274,15 +279,19 @@ export default function SandboxesScreen(_props: ScreenProps) {
           </button>
         </div>
       ) : null}
-      <SandboxTable
-        rows={sorted}
-        jobs={making}
-        onJob={(a, j) => void onJob(a, j)}
-        loaded={rows !== null}
-        busy={busy}
-        onAction={(a, sb) => void onAction(a, sb)}
-        ssh={ssh}
-      />
+      {first ? (
+        <Setup onCreated={onCreated} />
+      ) : (
+        <SandboxTable
+          rows={sorted}
+          jobs={making}
+          onJob={(a, j) => void onJob(a, j)}
+          loaded={rows !== null}
+          busy={busy}
+          onAction={(a, sb) => void onAction(a, sb)}
+          ssh={ssh}
+        />
+      )}
       {removing ? (
         <ConfirmDialog
           title="Remove the sandbox?"
