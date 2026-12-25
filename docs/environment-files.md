@@ -299,9 +299,11 @@ sandboxes:
 - Do not write a secret in `args`.
 
 `env up` shows each kit in the plan. The trust question covers the text of
-the file, not the content of a kit. For the content, the daemon asks a
-second question: it shows the permissions of the kits that no grant covers.
-See [Permissions](kits.md#permissions-grants-and-approvals).
+the file, not the content of a kit. For the content, `env up` asks a second
+question in a terminal: it shows the permissions of the kits that no grant
+covers. `--yes` does not answer this question. With no terminal, store a grant
+first with `sandpit kit grant`. See
+[Permissions](kits.md#permissions-grants-and-approvals).
 
 ### Ports
 

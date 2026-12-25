@@ -279,9 +279,9 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	}
 	out := &envOutput{a: a}
 	res, err := envfile.Apply(ctx, c, plan, envfile.ApplyOptions{
-		WaitKits: func(ctx context.Context, op *api.Operation) (*api.Operation, error) {
-			op, _, err := a.waitKitOp(ctx, c, op.Id, "Creating the sandbox")
-			return op, err
+		RunCreate: func(ctx context.Context, key string, req *api.SandboxCreate, send func() (*api.Operation, error)) (*api.Operation, error) {
+			out.flush()
+			return a.runEnvCreate(ctx, c, key, req, send)
 		},
 		Prompter: a.envPrompter(),
 		Output:   out,
@@ -307,10 +307,36 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	return err
 }
 
-// buildEnvKits builds the kit folders and the Git kits of the creates of the plan, and puts
-// the references of the new kits in the requests. It runs after the user
-// trusted the file, because a build runs the code of the kit in a builder
-// sandbox.
+// runEnvCreate runs the create req of the entry key with send, and waits for
+// its end. When the kits of the sandbox need an approval, it asks as sandpit
+// create does (runKitOp). It returns the last operation, or nil when no
+// create started.
+func (a *app) runEnvCreate(ctx context.Context, c *client.Client, key string, req *api.SandboxCreate, send func() (*api.Operation, error)) (*api.Operation, error) {
+	kits := a.requestKits(ctx, c, *req)
+	run := func() (*api.Operation, bool, error) {
+		op, err := send()
+		if err != nil {
+			return nil, false, err
+		}
+		var done *api.Operation
+		asked := false
+		if len(kits) > 0 {
+			done, asked, err = a.waitKitOp(ctx, c, op.Id, key, str(req.Name))
+		} else {
+			done, err = a.waitOp(ctx, c, op.Id, key)
+		}
+		if done == nil {
+			done = op
+		}
+		return done, asked, err
+	}
+	return a.runKitOp(ctx, c, kitOp{name: str(req.Name), kits: kits, reject: &req.RejectCapabilities, run: run})
+}
+
+// buildEnvKits builds the kit folders and the Git kits of the creates of the
+// plan, and puts the references of the new kits in the requests. It runs
+// after the user trusted the file, because a build runs the code of the kit
+// in a builder sandbox.
 func (a *app) buildEnvKits(cmd *cobra.Command, plan *envfile.Plan, recreate bool) error {
 	for _, it := range plan.Creates(recreate) {
 		if it.Request.Kits == nil {
