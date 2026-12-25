@@ -52,9 +52,14 @@ const (
 // each test and line.
 const resultFile = "results.jsonl"
 
-// maxOutput is the largest part of the output of a failed test that its
-// result keeps. The log of the job has the complete output.
-const maxOutput = 16 << 10
+// maxOutput is the largest part of the end of the output of a failed test
+// that its result keeps. The end often has only lines of the daemon log, so
+// the result also keeps at most maxErrorLines lines that the test itself
+// wrote. The log of the job has the complete output.
+const (
+	maxOutput     = 16 << 10
+	maxErrorLines = 40
+)
 
 // maxMissing is the part of the tests, in percent, that can have no result
 // in a good report.
@@ -69,7 +74,7 @@ type result struct {
 	Seconds int `json:"seconds"`
 	// VMs is the number of VMs that ran during the test.
 	VMs int `json:"vms"`
-	// Output is the end of the output of a failed test.
+	// Output is the error lines and the end of the output of a failed test.
 	Output string `json:"output,omitempty"`
 }
 
@@ -305,7 +310,7 @@ func runTest(bin, dir, test string, out io.Writer) result {
 	}
 	fmt.Fprintln(out, "::endgroup::")
 	if r.Outcome == fail {
-		r.Output = tail(buf.String(), maxOutput)
+		r.Output = errorLines(buf.String(), maxErrorLines) + tail(buf.String(), maxOutput)
 		if err != nil {
 			r.Output += "\n" + err.Error()
 		}
@@ -324,6 +329,26 @@ func outcome(test, output string, err error) string {
 		return skip
 	}
 	return fail
+}
+
+// testLine finds a line that a test wrote with t.Error, t.Fatal or t.Log.
+var testLine = regexp.MustCompile(`^\s*\w+_test\.go:\d+: `)
+
+// errorLines returns the first n lines of s that a test wrote itself. It
+// cuts each line at 1,000 bytes.
+func errorLines(s string, n int) string {
+	var b strings.Builder
+	for l := range strings.Lines(s) {
+		if n == 0 {
+			break
+		}
+		if testLine.MatchString(l) {
+			l = strings.TrimRight(l, "\r\n")
+			b.WriteString(l[:min(len(l), 1000)] + "\n")
+			n--
+		}
+	}
+	return b.String()
 }
 
 // tail returns the end of s: at most n bytes, from the start of a line.

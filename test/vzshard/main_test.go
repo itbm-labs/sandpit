@@ -196,3 +196,21 @@ func TestTail(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestErrorLines(t *testing.T) {
+	const out = "=== RUN   TestX\n" +
+		"    x_test.go:12: the first error\n" +
+		"        {\"level\":\"DEBUG\",\"msg\":\"x_test.go:1: not a line of the test\"}\n" +
+		"    daemon_test.go:115: log of daemon testx\n" +
+		"--- FAIL: TestX (1.00s)\n"
+	const want = "    x_test.go:12: the first error\n    daemon_test.go:115: log of daemon testx\n"
+	if got := errorLines(out, 5); got != want {
+		t.Errorf("errorLines: %q", got)
+	}
+	if got := errorLines(out, 1); got != "    x_test.go:12: the first error\n" {
+		t.Errorf("errorLines with a limit of one line: %q", got)
+	}
+	if got := errorLines("a_test.go:1: "+strings.Repeat("x", 2000), 1); len(got) != 1001 {
+		t.Errorf("a long line has %d bytes", len(got))
+	}
+}

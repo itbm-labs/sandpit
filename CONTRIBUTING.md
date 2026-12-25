@@ -521,8 +521,8 @@ The Intel runners of GitHub are virtual machines too. Such a Mac stops after
 some VM starts: after about 17 VMs of Sandpit, and earlier when two VMs run
 at the same time. The job then waits for its time limit and ends with no log.
 A small program that uses only Virtualization.framework stops the runner in
-the same way, after 22 to 35 VM starts, so Sandpit cannot prevent this. We
-know no such problem on a real Mac.
+the same way, after 22 to 35 VM starts, so Sandpit cannot prevent this. No
+automatic test ran on a Mac that is not a virtual machine yet.
 
 For this reason, `e2e-vz.yml` runs the tests in rounds, with the program
 `test/vzshard`:

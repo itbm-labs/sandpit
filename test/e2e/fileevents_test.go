@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -202,13 +203,18 @@ func TestFileEventsSettings(t *testing.T) {
 		got := d.Inspect(t, sb.Name).Limited
 		return got != nil && slices.Contains(*got, "file-events")
 	}
-	// The workspace has four folders, more than the cap.
-	Poll(t, replayTimeout, "the file-events limitation", func() error {
-		if !hasLimit() {
-			return errors.New("no file-events in the limited features")
-		}
-		return nil
-	})
+	// The workspace has four folders, more than the cap. The cap is only for
+	// inotify: FSEvents and ReadDirectoryChangesW watch a folder with all its
+	// subfolders.
+	capped := goruntime.GOOS == "linux"
+	if capped {
+		Poll(t, replayTimeout, "the file-events limitation", func() error {
+			if !hasLimit() {
+				return errors.New("no file-events in the limited features")
+			}
+			return nil
+		})
+	}
 	// The root folder has a watch.
 	log := startInotifyd(t, d, sb.Name, ws+":ew")
 	log.waitReplay(t, ws, "capped")
@@ -219,8 +225,8 @@ func TestFileEventsSettings(t *testing.T) {
 	d.Restart(t)
 	d.WaitState(t, sb.Name, api.SandboxStateRunning, stateTimeout)
 	log.waitReplay(t, ws, "restarted")
-	if !hasLimit() {
-		t.Error("the file-events limitation went after a restart of the daemon")
+	if got := hasLimit(); got != capped {
+		t.Errorf("the file-events limitation after a restart of the daemon: %v, want %v", got, capped)
 	}
 
 	d.MustRun(t, "stop", "-t", "1", sb.Name)
