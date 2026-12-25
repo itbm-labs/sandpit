@@ -83,6 +83,7 @@ from .host import (
     ssh_args,
     ssh_command_args,
 )
+from .logs import MAX_LOG_LINE, AsyncLogStream, LogStream
 from .paths import (
     PathEnv,
     check_runtime_dir,
@@ -140,6 +141,7 @@ __all__ = [
     "MAX_DISPLAY_VIEWERS",
     "MAX_ERROR_BODY",
     "MAX_FRAME",
+    "MAX_LOG_LINE",
     "MAX_OCSF_RECORD",
     "MAX_RESPONSE_BYTES_EXTENSION",
     "MAX_SSE_DATA",
@@ -158,6 +160,7 @@ __all__ = [
     "AsyncDaemonTransport",
     "AsyncDisplayConnection",
     "AsyncEventStream",
+    "AsyncLogStream",
     "AsyncOCSFEventStream",
     "AsyncSSHConnection",
     "AttachSession",
@@ -173,6 +176,7 @@ __all__ = [
     "EventStream",
     "ForeignDaemonError",
     "HostError",
+    "LogStream",
     "OCSFEventStream",
     "PathEnv",
     "PeerCred",

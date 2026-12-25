@@ -87,10 +87,7 @@ func sameAccounts(sb *api.Sandbox, want *map[string]string) error {
 	if sb == nil || want == nil {
 		return nil
 	}
-	have := map[string]string{}
-	if sb.Accounts != nil {
-		have = *sb.Accounts
-	}
+	have := val(sb.Accounts)
 	for _, service := range slices.Sorted(maps.Keys(*want)) {
 		if account := (*want)[service]; have[service] != account {
 			return &cmdError{

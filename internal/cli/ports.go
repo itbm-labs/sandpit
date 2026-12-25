@@ -170,6 +170,29 @@ func portDetail(p api.Port) string {
 	return s
 }
 
+// maxPortList is the number of ports of one sandbox in the table of ls.
+const maxPortList = 3
+
+// portList returns the published ports of sb for the table of ls, for
+// example 127.0.0.1:8080->3000/tcp. After maxPortList ports, it gives only
+// the number of the others.
+func portList(sb *api.Sandbox) string {
+	if sb.Ports == nil {
+		return ""
+	}
+	ports := slices.Clone(*sb.Ports)
+	sortPorts(ports)
+	var out []string
+	for i, p := range ports {
+		if i == maxPortList {
+			out = append(out, fmt.Sprintf("+%d", len(ports)-i))
+			break
+		}
+		out = append(out, portHost(p)+"->"+portGuest(p))
+	}
+	return strings.Join(out, ", ")
+}
+
 // sortPorts sorts published ports by sandbox, host address, host port and
 // guest port.
 func sortPorts(ports []api.Port) {

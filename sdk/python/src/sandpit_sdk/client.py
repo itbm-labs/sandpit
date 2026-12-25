@@ -76,6 +76,7 @@ from ._generated.models import (
     SandboxKit,
     SandboxMcp,
     SandboxRecreate,
+    SandboxUpdate,
     Secret,
     SecretHelper,
     SecretHelperKey,
@@ -86,6 +87,7 @@ from ._generated.models import (
     SSHEndpoint,
     SystemInfo,
     Template,
+    TemplatePruneResult,
     TemplateSave,
     TLSClientBundle,
     TLSClientCreate,
@@ -103,6 +105,7 @@ from .errors import Code, RequestError, SandpitError, error_from_body, error_fro
 from .events import AsyncEventStream, AsyncOCSFEventStream, EventStream, OCSFEventStream, events_request
 from .files import first_header, first_header_async, get_files_request, put_files_request
 from .host import DaemonHost, format_host
+from .logs import AsyncLogStream, LogStream
 from .paths import PathEnv
 from .ssh import MAX_SSH_MESSAGE, AsyncSSHConnection, SSHConnection
 from .text import trim_space
@@ -756,6 +759,42 @@ class Client(_Common):
         """
         return self._retry(lambda key: _ops.stop_sandbox(id, timeout, key), idempotency_key)
 
+    def restart_sandbox(self, id: str, *, timeout: int | None = None, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that stops a sandbox, if it runs, and starts it again.
+
+        The disk stays. The new run has the settings that wait in pending
+        (see update_sandbox). timeout is the number of seconds before the
+        daemon kills the guest. The default comes from the daemon.
+        """
+        return self._retry(lambda key: _ops.restart_sandbox(id, timeout, key), idempotency_key)
+
+    def update_sandbox(self, id: str, req: SandboxUpdate | Mapping[str, Any]) -> Sandbox:
+        """Change the settings of a sandbox, and return the sandbox.
+
+        A setting that is not in req does not change. The restart policy,
+        the idle timeout and auto_remove apply at once. The other settings
+        apply at the next start: a sandbox that runs shows them in pending
+        until it stops or starts again.
+        """
+        return self._execute(_ops.update_sandbox(id, req))
+
+    def sandbox_logs(
+        self, id: str, *, source: str | None = None, tail: int | None = None, follow: bool = False
+    ) -> LogStream:
+        """Return the output of the agent and the log of the helper process as a LogStream.
+
+        The entries are sorted by time. The daemon keeps the logs after
+        the sandbox stops. source is "agent" or "helper"; the default is
+        both. tail gives only the last entries, this number of each
+        source. With follow, the stream waits for new entries until the
+        sandbox stops, and it has no read time limit. The messages are
+        untrusted data of the sandbox. Close the stream at the end.
+        """
+        kw = _ops.sandbox_logs(id, source, tail, follow)
+        if follow:
+            kw["timeout"] = _stream_timeout(self._http.timeout)
+        return LogStream(self._open_stream(kw).response)
+
     def remove_sandbox(self, id: str, *, force: bool = False) -> Operation:
         """Start the operation that removes a sandbox and its disk. force also removes a sandbox that runs."""
         return self._execute(_ops.remove_sandbox(id, force))
@@ -1273,6 +1312,16 @@ class Client(_Common):
         """Remove a template."""
         self._execute(_ops.delete_template(id))
 
+    def prune_templates(self, *, all: bool = False, dry_run: bool = False) -> TemplatePruneResult:
+        """Remove the templates with no reference, and the files that a stopped pull left.
+
+        all also removes each template that no sandbox uses. dry_run
+        removes nothing, and returns what the call would remove. While a
+        pull or a create runs, the call gives a SandpitError with the code
+        conflict.
+        """
+        return self._execute(_ops.prune_templates(all, dry_run))
+
     # The daemon.
 
     def system_info(self) -> SystemInfo:
@@ -1607,6 +1656,25 @@ class AsyncClient(_Common):
     ) -> Operation:
         """Start the operation that stops a sandbox. See Client.stop_sandbox."""
         return await self._retry(lambda key: _ops.stop_sandbox(id, timeout, key), idempotency_key)
+
+    async def restart_sandbox(
+        self, id: str, *, timeout: int | None = None, idempotency_key: str | None = None
+    ) -> Operation:
+        """Start the operation that stops a sandbox and starts it again. See Client.restart_sandbox."""
+        return await self._retry(lambda key: _ops.restart_sandbox(id, timeout, key), idempotency_key)
+
+    async def update_sandbox(self, id: str, req: SandboxUpdate | Mapping[str, Any]) -> Sandbox:
+        """Change the settings of a sandbox, and return the sandbox. See Client.update_sandbox."""
+        return await self._execute(_ops.update_sandbox(id, req))
+
+    async def sandbox_logs(
+        self, id: str, *, source: str | None = None, tail: int | None = None, follow: bool = False
+    ) -> AsyncLogStream:
+        """Return the logs of a sandbox as an AsyncLogStream. See Client.sandbox_logs."""
+        kw = _ops.sandbox_logs(id, source, tail, follow)
+        if follow:
+            kw["timeout"] = _stream_timeout(self._http.timeout)
+        return AsyncLogStream((await self._open_stream(kw)).response)
 
     async def remove_sandbox(self, id: str, *, force: bool = False) -> Operation:
         """Start the operation that removes a sandbox and its disk."""
@@ -2013,6 +2081,10 @@ class AsyncClient(_Common):
     async def delete_template(self, id: str) -> None:
         """Remove a template."""
         await self._execute(_ops.delete_template(id))
+
+    async def prune_templates(self, *, all: bool = False, dry_run: bool = False) -> TemplatePruneResult:
+        """Remove the templates and files that nothing uses. See Client.prune_templates."""
+        return await self._execute(_ops.prune_templates(all, dry_run))
 
     async def system_info(self) -> SystemInfo:
         """Get the version, the paths and the features of the daemon."""

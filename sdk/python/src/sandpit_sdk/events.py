@@ -227,11 +227,14 @@ class NDJSONParser:
     """Parse OCSF records: one JSON object on each line, as the Go SDK does.
 
     feed and end return each record as a dict, or a RequestError for a
-    line that is not a JSON object or that is larger than MAX_OCSF_RECORD
-    bytes. Empty lines give nothing. The last line can have no line end.
+    line that is not a JSON object or that is larger than limit bytes.
+    Empty lines give nothing. The last line can have no line end. what is
+    the name of a record in the errors.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, what: str = "OCSF record", limit: int = MAX_OCSF_RECORD) -> None:
+        self._what = what
+        self._limit = limit
         self._line = bytearray()
         self._over = False
 
@@ -244,7 +247,7 @@ class NDJSONParser:
             part = data[start:] if i < 0 else data[start:i]
             if not self._over:
                 self._line += part
-                if len(self._line) > MAX_OCSF_RECORD:
+                if len(self._line) > self._limit:
                     self._over = True
                     self._line.clear()
             if i < 0:
@@ -264,20 +267,21 @@ class NDJSONParser:
         self._line.clear()
         self._over = False
         if over:
-            return [
-                RequestError(f"bad OCSF record from the daemon: a record is larger than {MAX_OCSF_RECORD >> 20} MiB")
-            ]
+            return [self._bad(f"a record is larger than {self._limit >> 20} MiB")]
         if not line:
             return []
         if line[:1] != b"{":
-            return [RequestError("bad OCSF record from the daemon: a line is not a JSON object")]
+            return [self._bad("a line is not a JSON object")]
         try:
             v = json.loads(line)
         except (ValueError, RecursionError):
-            return [RequestError("bad OCSF record from the daemon: a line is not valid JSON")]
+            return [self._bad("a line is not valid JSON")]
         if not isinstance(v, dict):
-            return [RequestError("bad OCSF record from the daemon: a line is not a JSON object")]
+            return [self._bad("a line is not a JSON object")]
         return [v]
+
+    def _bad(self, why: str) -> RequestError:
+        return RequestError(f"bad {self._what} from the daemon: {why}")
 
 
 def events_request(types: Sequence[str] | None, sandbox: str | None, last_event_id: str, ocsf: bool) -> dict[str, Any]:

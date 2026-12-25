@@ -169,7 +169,25 @@ type ControlResponse struct {
 	// CPUSource tells how the helper measured CPUNanos: CPUSourceCgroup,
 	// CPUSourceProc or CPUSourceRusage.
 	CPUSource string `json:"cpu_source,omitempty"`
+	// MemoryKills is the number of processes of the sandbox that the kernel
+	// of the host killed because of the memory since the sandbox started,
+	// for OpStats of the gVisor helper. MemoryKilledAt is the time of the
+	// last one in Unix milliseconds, and MemoryKillReason is
+	// MemoryKillLimit or MemoryKillHost. An older helper does not send
+	// them.
+	MemoryKills      int64  `json:"memory_kills,omitempty"`
+	MemoryKilledAt   int64  `json:"memory_killed_at,omitempty"`
+	MemoryKillReason string `json:"memory_kill_reason,omitempty"`
 }
+
+// Reasons of ControlResponse.MemoryKillReason. They are the same as in the
+// file that tells why a sandbox stopped (vmmconf.StopInfo).
+const (
+	// MemoryKillLimit: the sandbox reached its own memory limit.
+	MemoryKillLimit = "memory-limit"
+	// MemoryKillHost: the host had no free memory.
+	MemoryKillHost = "host-memory"
+)
 
 // Sources of ControlResponse.MemoryBytes.
 const (

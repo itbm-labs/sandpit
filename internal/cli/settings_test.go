@@ -82,7 +82,7 @@ func TestDaemonReload(t *testing.T) {
 	has(t, h.errs(),
 		`Warning: policy: line 3: bad\x1b[31m rule. The old state stays in use.`,
 		"Warning: event sinks: sink x is disabled. type must be jsonl\n",
-		"Warning: The changes of decision_hooks and remote.ssh apply only after a restart of the daemon. Run: sandpit daemon stop, then sandpit daemon start.",
+		"Warning: The changes of decision_hooks and remote.ssh apply only after a restart of the daemon. Run: sandpit daemon restart. The sandboxes keep running.",
 		"Warning: no proxy",
 		"Error: the reload has an error: policy, event sinks")
 	h.mustRun(1, "--format", "json", "daemon", "reload")
@@ -97,7 +97,7 @@ func TestDaemonReloadOldDaemon(t *testing.T) {
 	h := newHarness(t)
 	shutdownServer(t, noSocket(t, h), 404)
 	h.mustRun(125, "daemon", "reload")
-	has(t, h.errs(), "older than this CLI", "sandpit daemon stop, then sandpit daemon start")
+	has(t, h.errs(), "older than this CLI", "sandpit daemon restart")
 }
 
 func TestSettingsSet(t *testing.T) {

@@ -8,13 +8,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -756,16 +756,8 @@ func (a *app) printEnvResult(f *envfile.File, res *envfile.Result) error {
 	return t.flush()
 }
 
-// shellSafe matches a word that a shell does not change.
-var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
-
 // shellWord returns s as one word for a POSIX shell.
-func shellWord(s string) string {
-	if shellSafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+func shellWord(s string) string { return termtext.ShellWord(s) }
 
 // envCommand returns the command line of env up or env down with the
 // extra flags, for a hint. It has -f FILE when the user gave a file.

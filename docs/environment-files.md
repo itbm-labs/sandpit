@@ -373,9 +373,10 @@ remove the sandbox (`sandpit rm -f NAME`) and run `env up` again.
 
 When a step before the setup fails, for example a network rule or the
 start, `env up` removes the new sandbox again. So the next `env up` runs
-the setup. When you press Ctrl-C during the create, the daemon continues
-the create. `env up` waits for the end of the create, for at most 5
-minutes, and then removes the new sandbox.
+the setup. When you press Ctrl-C during the create, `env up` cancels the
+create, and the daemon removes the new sandbox. A daemon of an older version
+continues the create. Then `env up` waits for the end of the create, for at
+most 5 minutes, and removes the new sandbox.
 
 The output of the setup lines comes from the guest. The CLI writes it to
 stderr, and escapes the control characters in it.

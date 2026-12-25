@@ -101,10 +101,10 @@ func (c *Client) Attach(ctx context.Context, execID string, opts AttachOptions) 
 	sctx, cancel := context.WithCancel(ctx)
 	s := &Session{conn: conn, ctx: sctx, cancel: cancel, done: make(chan struct{})}
 	if opts.Cols > 0 && opts.Rows > 0 {
-		if err := s.Resize(opts.Cols, opts.Rows); err != nil {
-			s.finish(-1, fmt.Errorf("send the terminal size: %w", err))
-			return nil, err
-		}
+		// An error means that the connection closed already, for example
+		// because the daemon stops. The read loop tells it: Wait returns
+		// ErrNoExitCode.
+		_ = s.Resize(opts.Cols, opts.Rows)
 	}
 	go s.readLoop(opts.Stdout, opts.Stderr)
 	if opts.Stdin != nil {

@@ -69,7 +69,7 @@ func TestSecretOldDaemon(t *testing.T) {
 		code := h.run(append([]string{"secret"}, tt.args...)...)
 		errs := h.errs()
 		if code != 125 || !strings.Contains(errs, tt.want) || !strings.Contains(errs, "older than this CLI") ||
-			!strings.Contains(errs, "Hint: On the computer of the daemon, update Sandpit if necessary. Then restart the daemon: sandpit daemon stop, then sandpit daemon start.") {
+			!strings.Contains(errs, "Hint: On the computer of the daemon, update Sandpit if necessary. Then restart the daemon: sandpit daemon restart.") {
 			t.Errorf("%v: exit %d, %q", tt.args, code, errs)
 		}
 		if strings.Contains(errs, "Value for") || strings.Contains(errs, "The API paths") {

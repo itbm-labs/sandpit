@@ -11,9 +11,6 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sinks"
 )
 
-// restartHint tells how to restart the daemon, for a log message.
-const restartHint = "sandpit daemon stop, then sandpit daemon start"
-
 // reload reads the settings, the policy file, the organisation policy and
 // the MCP server definitions again, and applies the event sinks. SIGHUP and
 // POST /v1/system/reload call it; cause names one of them for the log. A
@@ -42,15 +39,12 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 		rep.RestartKeys = changedRestartKeys(d.started, s)
 		if keys := rep.RestartKeys; len(keys) > 0 {
 			d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+
-				" apply only after a restart of the daemon ("+restartHint+"); until then the old values stay in use",
+				" apply only after a restart of the daemon (sandpit daemon restart); until then the old values stay in use",
 				"restart_keys", keys)
 		} else {
 			d.log.Info("settings reloaded")
 		}
-		for _, w := range d.settingsProblems(s) {
-			d.log.Warn("a value in the settings file has no effect or does not work", "problem", w)
-			rep.Warnings = append(rep.Warnings, "settings.yaml: "+w)
-		}
+		rep.Warnings = append(rep.Warnings, d.logSettingsProblems(s)...)
 		if s.Network.UpstreamProxy == "" {
 			// With no proxy in the settings, the gateway uses the proxy of
 			// the environment. The start checked it only when the
@@ -102,26 +96,31 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 	return rep
 }
 
-// maxSettingsProblems is the largest number of problems that one reload
-// tells about.
-const maxSettingsProblems = 10
+// maxSettingsProblems is the largest number of problems of the settings
+// file that a start or a reload tells about.
+const maxSettingsProblems = 20
 
-// settingsProblems returns the problems of the settings file that do not
-// stop a reload: the values of s that are out of their limits, and the keys
-// that have no effect, for example with a typing error.
-func (d *daemon) settingsProblems(s config.Settings) []string {
+// logSettingsProblems logs the problems of the settings file that do not
+// stop a start or a reload, and returns their texts: the values of s that
+// are out of their limits, and the keys that have no effect, for example
+// with a typing error.
+func (d *daemon) logSettingsProblems(s config.Settings) []string {
+	file := d.paths.SettingsFile()
 	var out []string
 	for _, err := range s.LimitErrors() {
-		out = append(out, err.Error())
+		out = append(out, "settings.yaml: "+err.Error())
 	}
-	// The reload read the file already, so an error means that the file
-	// changed again. The next reload gives it.
-	keys, _ := config.UnknownKeys(d.paths.SettingsFile())
+	// The daemon read the file a moment before, so an error means that the
+	// file changed again. The next reload gives it.
+	keys, _ := config.UnknownKeys(file)
 	for _, k := range keys {
-		out = append(out, k.String())
+		out = append(out, "settings.yaml: "+k.String())
 	}
 	if n := len(out); n > maxSettingsProblems {
-		out = append(out[:maxSettingsProblems], fmt.Sprintf("the file has %d more problems", n-maxSettingsProblems))
+		out = append(out[:maxSettingsProblems], fmt.Sprintf("settings.yaml has %d more problems", n-maxSettingsProblems))
+	}
+	for _, w := range out {
+		d.log.Warn(w, "file", file)
 	}
 	return out
 }

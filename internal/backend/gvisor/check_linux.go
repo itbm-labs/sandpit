@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
@@ -370,6 +371,26 @@ func (d *driver) probe(ctx context.Context, vmmPath string, plan userns.Plan) (v
 	return r, probeProblems(r, base, plan.Rootless)
 }
 
+// freeSpace is diskspace.Free, or a function of a test.
+var freeSpace = diskspace.Free
+
+// overlayProblem tells what to do when the helper could not mount an
+// overlay file system in base. msg is the error text of the helper.
+func overlayProblem(msg, base string, rootless bool) string {
+	// A mount can also give ENOSPC, for the limit of the mounts of the
+	// host, so look at the disk too.
+	if strings.Contains(msg, syscall.ENOSPC.Error()) {
+		if free, err := freeSpace(base); err == nil && free < diskspace.FullBytes {
+			return diskspace.Message + ", so the helper cannot test its file system in " + base + " (" + msg + "); free some disk space, for example with sandpit rm NAME or sandpit template rm REF"
+		}
+	}
+	msg = "the helper cannot mount an overlay file system in " + base + " (" + msg + "); put the Sandpit data folder on a local file system such as ext4, xfs or btrfs"
+	if rootless {
+		msg += ", and use Linux 5.11 or later, which lets users without root mount overlays"
+	}
+	return msg
+}
+
 // probeProblems turns a probe result into one error that tells what to do.
 func probeProblems(r vmmconf.ProbeResult, base string, rootless bool) error {
 	var p []string
@@ -383,11 +404,7 @@ func probeProblems(r vmmconf.ProbeResult, base string, rootless bool) error {
 		p = append(p, "the helper cannot make a TAP device in its network namespace ("+r.TAP+"); check that "+tunDevice+" works and that no security module stops it")
 	}
 	if r.Overlay != "" {
-		msg := "the helper cannot mount an overlay file system in " + base + " (" + r.Overlay + "); put the Sandpit data folder on a local file system such as ext4, xfs or btrfs"
-		if rootless {
-			msg += ", and use Linux 5.11 or later, which lets users without root mount overlays"
-		}
-		p = append(p, msg)
+		p = append(p, overlayProblem(r.Overlay, base, rootless))
 	}
 	if r.Jail != "" {
 		p = append(p, "the helper cannot apply its seccomp and Landlock jail: "+r.Jail)

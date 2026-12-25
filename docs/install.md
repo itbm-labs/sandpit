@@ -373,8 +373,7 @@ After the update, do one of these steps:
 - Else restart the daemon:
 
   ```console
-  > sandpit daemon stop
-  > sandpit daemon start
+  > sandpit daemon restart
   ```
 
 A pre-release and its final release have the same version number in
@@ -382,51 +381,21 @@ Windows. The installer of the final release replaces the pre-release.
 
 ### Remove Sandpit on Windows
 
-1. Stop and remove your sandboxes:
+1. Quit the desktop app, because it uses the daemon.
+
+2. Remove your sandboxes, templates, secrets, settings and logs, and the
+   start-up entry of the daemon. The command shows what goes, and asks one
+   question. See [What the command removes](#what-the-command-removes).
 
    ```console
-   > sandpit ls --all
-   > sandpit rm -f NAME
+   > sandpit uninstall
    ```
 
-2. Remove your templates:
-
-   ```console
-   > sandpit template ls
-   > sandpit template rm REF
-   ```
-
-3. Optional: remove your secrets:
-
-   ```console
-   > sandpit secret ls
-   > sandpit secret rm anthropic
-   ```
-
-4. Remove the start-up entry. In the desktop app, go to "Start at login" in
-   the settings, and select "Remove the service". Or remove the entry in
-   PowerShell:
-
-   ```console
-   > Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Sandpit Daemon'
-   ```
-
-5. Stop the daemon:
-
-   ```console
-   > sandpit daemon stop
-   ```
-
-6. Remove Sandpit in the Apps page of the Windows settings, or with winget:
+3. Remove the programs in the Apps page of the Windows settings, or with
+   winget:
 
    ```console
    > winget uninstall --id Sandpit.Sandpit -e
-   ```
-
-7. Optional: remove your settings, your policy, your data and the logs:
-
-   ```console
-   > Remove-Item -Recurse -Force "$env:LOCALAPPDATA\sandpit"
    ```
 
 The removal of Sandpit does not turn off WHP. Other programs can need it.
@@ -711,17 +680,23 @@ this.
    $ grep "^$(id -un):" /etc/subuid /etc/subgid
    ```
 
-2. If a file has no line for your user, add a range. Use a range that no
-   other user has:
+2. If a file has no line for your user, run `sandpit doctor`. The hint of
+   the check `subuid` or `subgid` has the command that adds a range. Doctor
+   reads the two files and selects a range that no other user has.
+
+3. Run the command of the hint, for example:
 
    ```console
    $ sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
    ```
 
-3. Restart the daemon if it runs:
+   Do not use a range that another user has. The two users could then use
+   the files of the sandboxes of each other.
+
+4. Restart the daemon if it runs:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 ## AppArmor on Ubuntu
@@ -849,9 +824,14 @@ as a limited feature. See [File ownership](workspaces.md#file-ownership).
 Without lingering, systemd stops your user services, and the sandboxes,
 when your last session ends.
 
+If the daemon does not run, the CLI starts it when a command needs it. It
+uses the systemd unit when the unit is installed. See
+[Daemon](concepts.md#daemon).
+
 The daemon writes its log to `~/.local/state/sandpit/sandpitd.log`. To read
 it, use `sandpit daemon logs`. `journalctl --user -u sandpitd` shows the
-errors that stop the daemon at start.
+errors that stop the daemon at start, and `sandpit daemon start` shows the
+last one.
 
 After you change `policy.yaml` or `settings.yaml`, run
 `sandpit daemon reload`. The daemon reads the files again, and the command
@@ -860,7 +840,8 @@ daemon. It does the same, but only the daemon log shows the errors.
 
 A stop or a restart of the daemon does not stop the sandboxes. Each sandbox
 has its own helper process, and a new daemon finds the helpers again. To
-stop a sandbox, use `sandpit stop`.
+stop a sandbox, use `sandpit stop`. To restart the daemon, use
+`sandpit daemon restart`.
 
 On a host with no systemd user session, use the CLI:
 
@@ -889,6 +870,9 @@ The command checks these items:
   daemon uses,
 - `git` and the Git remote helper `git-remote-sandpit`, for clone mode.
   A missing item gives a warning, not a failure,
+- the free disk space for the data folder. Below 10 GiB it gives a
+  warning, and a full disk is a failure. See
+  [The disk of the host is full](troubleshooting.md#the-disk-of-the-host-is-full),
 - the daemon, its backends and their resource limits,
 - the secret store (the keychain, or the file fallback),
 - the SSH agent of the host: the socket that the daemon forwards to
@@ -1014,8 +998,10 @@ release gets security fixes.
 2. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
+
+Until the restart, the old daemon runs, and the CLI shows a warning.
 
 The sandboxes keep running during the update. The package manager
 replaces each file by rename, so a running sandbox keeps the old files. A
@@ -1036,56 +1022,61 @@ the new template once. Existing sandboxes keep their template. See
 
 On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
 
-1. Stop and remove your sandboxes:
+1. Quit the desktop app, because it uses the daemon.
+
+2. Remove your sandboxes, templates, secrets, settings and logs, and the
+   user service of the daemon. The command shows what goes, and asks one
+   question:
 
    ```console
-   $ sandpit ls --all
-   $ sandpit rm -f NAME
+   $ sandpit uninstall
    ```
 
-2. Remove your templates:
+3. Remove the package. The package manager also removes the package of the
+   desktop app, because it needs the `sandpit` package:
 
    ```console
-   $ sandpit template ls
-   $ sandpit template rm REF
-   ```
-
-3. Optional: remove your secrets:
-
-   ```console
-   $ sandpit secret ls
-   $ sandpit secret rm anthropic
-   ```
-
-4. Stop the daemon:
-
-   ```console
-   $ systemctl --user disable --now sandpitd
-   ```
-
-5. Remove the packages. The desktop app package needs the `sandpit`
-   package, so remove the app first:
-
-   ```console
-   $ sudo apt remove sandpit-desktop
    $ sudo apt remove sandpit
    ```
 
-   On Fedora or RHEL, use `sudo dnf remove sandpit-desktop` and
-   `sudo dnf remove sandpit`. For a tarball
-   install or a source install, see
+   On Fedora or RHEL, use `sudo dnf remove sandpit`. For a tarball install or
+   a source install, see
    [Remove the files of a tarball or a source install](#remove-the-files-of-a-tarball-or-a-source-install).
 
-6. Optional: remove your settings, your policy and the logs:
+To remove only the package and keep your data, stop the daemon with
+`systemctl --user disable --now sandpitd`, and do step 3.
 
-   ```console
-   $ rm -rf ~/.config/sandpit ~/.local/share/sandpit ~/.local/state/sandpit
-   ```
+### What the command removes
 
-Use `sandpit rm` and `sandpit template rm` before you remove the folders.
-Files that the guest makes as root belong to your subordinate IDs on the
-host, so your user cannot remove them with `rm`. If `rm` shows
-"Permission denied", use `sudo rm -rf` for that folder.
+`sandpit uninstall` removes:
+
+- the sandboxes and their disks, also the changes of review mode that you did
+  not apply, and the commits of clone mode that you did not fetch
+- the templates, the kits and their volumes, and the cache of the registry
+  mirror
+- the secrets of the daemon and the credentials of the saved hosts, also the
+  ones in the keychain
+- the settings, the network policy, your hooks, the API tokens and the logs
+- the user service of the daemon
+- the `Include` line of `sandpit editor` in `~/.ssh/config`
+- the [folders of Sandpit](configuration.md#files-and-folders)
+
+It does not change the folders of your projects. It does not remove the
+programs, the subordinate IDs and the organisation policy, because these need
+root. At its end, it tells how to remove the programs.
+
+- To see the list with no change, use `--dry-run`.
+- To remove everything with no question, use `-f`.
+- `sandpit reset --all` does the same as `sandpit uninstall`.
+- When a sandbox does not stop, the command stops and removes no other files.
+- When a [variable](configuration.md#change-the-folders) such as
+  `SANDPIT_DATA_DIR` names a folder, the command removes only the files of
+  Sandpit in that folder. It then does not remove the user service, because
+  the service can belong to the daemon of the default folders.
+
+Do not remove the data folder with `rm`. On the gVisor backend, the files that
+the guest makes as root belong to your subordinate IDs, and your user cannot
+remove them. `sandpit uninstall` removes them with the correct IDs.
 
 ### Remove the files of a tarball or a source install
 

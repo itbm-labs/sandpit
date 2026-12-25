@@ -95,15 +95,15 @@ func reloadPart(name string) string {
 // daemon without the call tells how to restart it.
 func (a *app) reloadDaemon(ctx context.Context, c *client.Client) (*api.ReloadResult, error) {
 	res, err := c.ReloadDaemon(ctx)
-	if noEndpoint(err) {
+	if client.IsUnknownCall(err) {
 		return nil, &sandpitError{msg: "the daemon has no reload call, because it is older than this CLI",
 			hint: "Restart the daemon: " + a.restartText(c)}
 	}
 	return res, err
 }
 
-// restartCommands are the commands that restart the daemon.
-const restartCommands = "sandpit daemon stop, then sandpit daemon start"
+// restartCommand is the command that restarts the daemon.
+const restartCommand = "sandpit daemon restart"
 
 // restartText tells how to restart the daemon of c. A restart keeps the
 // sandboxes.
@@ -112,7 +112,7 @@ func (a *app) restartText(c *client.Client) string {
 	if c.Remote() {
 		where = " on the host of the daemon"
 	}
-	return restartCommands + where + ". The sandboxes keep running."
+	return restartCommand + where + ". The sandboxes keep running."
 }
 
 // reloadNotes prints the errors, the keys that need a restart and the

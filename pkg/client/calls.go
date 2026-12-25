@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 
@@ -77,6 +78,60 @@ func (c *Client) StopSandbox(ctx context.Context, id string, timeout *int) (*api
 		}
 		return resp.JSON202, nil
 	})
+}
+
+// RestartSandbox starts the operation that stops a sandbox and starts it
+// again. timeout is as for StopSandbox. An older daemon does not have the
+// call (IsUnknownCall).
+func (c *Client) RestartSandbox(ctx context.Context, id string, timeout *int) (*api.Operation, error) {
+	return withRetry(ctx, func(key string) (*api.Operation, error) {
+		resp, err := c.api.RestartSandboxWithResponse(ctx, id, &api.RestartSandboxParams{IdempotencyKey: &key, Timeout: timeout})
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+}
+
+// UpdateSandbox changes the settings of a sandbox that are in req, and
+// returns the sandbox. A sandbox that runs gets most settings at its next
+// start: they are in Pending until then. AfterStart returns the sandbox with
+// these settings. An older daemon does not have the call (IsUnknownCall).
+func (c *Client) UpdateSandbox(ctx context.Context, id string, req api.SandboxUpdate) (*api.Sandbox, error) {
+	resp, err := c.api.UpdateSandboxWithResponse(ctx, id, req)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// AfterStart returns sb with the settings that it gets at its next start:
+// the settings of an update that wait in Pending. The result has no Pending.
+func AfterStart(sb api.Sandbox) api.Sandbox {
+	p := sb.Pending
+	if p == nil {
+		return sb
+	}
+	if r := p.Resources; r != nil {
+		// It has only the limits that change.
+		sb.Resources.Cpus = cmp.Or(r.Cpus, sb.Resources.Cpus)
+		sb.Resources.MemoryBytes = cmp.Or(r.MemoryBytes, sb.Resources.MemoryBytes)
+		sb.Resources.DiskBytes = cmp.Or(r.DiskBytes, sb.Resources.DiskBytes)
+	}
+	if p.Mounts != nil {
+		sb.Mounts = *p.Mounts
+	}
+	if p.Shadows != nil {
+		sb.Shadows = p.Shadows
+	}
+	sb.Pending = nil
+	return sb
 }
 
 // RemoveSandbox starts the operation that removes a sandbox and its disk.
@@ -480,6 +535,21 @@ func (c *Client) DeleteTemplate(ctx context.Context, id string) error {
 		return c.transportErr(err)
 	}
 	return noContent(resp.HTTPResponse, resp.Body)
+}
+
+// PruneTemplates removes the templates that lost their last reference and the
+// files that a pull left when it stopped. With all, it also removes each
+// template that no sandbox uses. With dryRun, it removes nothing and tells what
+// it would remove. An older daemon does not have the call (IsUnknownCall).
+func (c *Client) PruneTemplates(ctx context.Context, all, dryRun bool) (*api.TemplatePruneResult, error) {
+	resp, err := c.api.PruneTemplatesWithResponse(ctx, api.TemplatePrune{All: &all, DryRun: &dryRun})
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
 }
 
 // SystemInfo gets daemon and host information.

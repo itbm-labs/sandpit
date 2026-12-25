@@ -1,25 +1,38 @@
 package sandbox
 
 import (
-	"errors"
+	"strings"
 	"syscall"
-)
 
-// The Windows errors for a disk with no free space.
-const (
-	windowsHandleDiskFull syscall.Errno = 39  // ERROR_HANDLE_DISK_FULL
-	windowsDiskFull       syscall.Errno = 112 // ERROR_DISK_FULL
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 )
 
 // isDiskFull tells if err is the error of a disk with no free space.
-// Windows does not give ENOSPC: it has its own error numbers.
-func isDiskFull(err error) bool { return isDiskFullOn(hostOS, err) }
+func isDiskFull(err error) bool { return diskspace.IsFullOn(hostOS, err) }
 
-// isDiskFullOn is isDiskFull for the system goos. The Windows numbers are
-// other errors on the other systems.
-func isDiskFullOn(goos string, err error) bool {
-	if errors.Is(err, syscall.ENOSPC) {
+// errDiskFull is the error for an operation that failed because the disk of
+// the host is full. msg is the text of the error of the operation.
+func errDiskFull(msg string) *Error {
+	return newError(CodeUnavailable, diskspace.Hint, "%s: %s", diskspace.Message, msg)
+}
+
+// hostDiskFull tells if err comes from a full disk of the host. The error
+// of a helper process is only text, and other limits of the host have the
+// same text (for example the number of file watches), so for such an error
+// the disk of the Sandpit folders must also have no free space.
+func (m *manager) hostDiskFull(err error) bool {
+	if isDiskFull(err) {
 		return true
 	}
-	return goos == "windows" && (errors.Is(err, windowsDiskFull) || errors.Is(err, windowsHandleDiskFull))
+	return err != nil && strings.Contains(err.Error(), syscall.ENOSPC.Error()) && m.noDiskSpace()
+}
+
+// noDiskSpace tells if the disk of the data folder or of the runtime folder
+// is full.
+func (m *manager) noDiskSpace() bool {
+	if free, err := m.diskFree(m.paths.DataDir); err == nil && free < diskspace.FullBytes {
+		return true
+	}
+	free, err := m.diskFree(m.paths.RuntimeDir)
+	return err == nil && free < diskspace.SmallFullBytes
 }

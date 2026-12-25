@@ -65,6 +65,7 @@ export const operations = {
   getSandboxDisplay: { method: "GET", path: "/v1/sandboxes/{id}/display", scope: "read", idempotencyKey: false },
   getSandboxExportManifest: { method: "GET", path: "/v1/sandboxes/{id}/export/manifest", scope: "admin", idempotencyKey: false },
   getSandboxKit: { method: "GET", path: "/v1/sandboxes/{id}/kit", scope: "read", idempotencyKey: false },
+  getSandboxLogs: { method: "GET", path: "/v1/sandboxes/{id}/logs", scope: "run", idempotencyKey: false },
   getSandboxMcp: { method: "GET", path: "/v1/sandboxes/{id}/mcp", scope: "read", idempotencyKey: false },
   getSandboxPatch: { method: "GET", path: "/v1/sandboxes/{id}/diff/patch", scope: "run", idempotencyKey: false },
   getSandboxSSH: { method: "GET", path: "/v1/sandboxes/{id}/ssh", scope: "read", idempotencyKey: false },
@@ -92,6 +93,7 @@ export const operations = {
   listTokens: { method: "GET", path: "/v1/tokens", scope: "admin", idempotencyKey: false },
   listVolumes: { method: "GET", path: "/v1/volumes", scope: "read", idempotencyKey: false },
   postSandboxPatch: { method: "POST", path: "/v1/sandboxes/{id}/diff/patch", scope: "run", idempotencyKey: false },
+  pruneTemplates: { method: "POST", path: "/v1/templates/prune", scope: "run", idempotencyKey: false },
   publishPort: { method: "POST", path: "/v1/sandboxes/{id}/ports", scope: "run", idempotencyKey: false },
   pullKit: { method: "POST", path: "/v1/kits/pull", scope: "run", idempotencyKey: true },
   pullTemplate: { method: "POST", path: "/v1/templates/pull", scope: "run", idempotencyKey: true },
@@ -107,6 +109,7 @@ export const operations = {
   removeHostMount: { method: "DELETE", path: "/v1/kits/host-mounts/{id}", scope: "run", idempotencyKey: false },
   removeKit: { method: "DELETE", path: "/v1/kits/{id}", scope: "run", idempotencyKey: false },
   removeVolume: { method: "DELETE", path: "/v1/volumes/{name}", scope: "run", idempotencyKey: false },
+  restartSandbox: { method: "POST", path: "/v1/sandboxes/{id}/restart", scope: "run", idempotencyKey: true },
   saveTemplate: { method: "POST", path: "/v1/templates/save", scope: "run", idempotencyKey: true },
   shutdownDaemon: { method: "POST", path: "/v1/system/shutdown", scope: "admin", idempotencyKey: true },
   startMcpLogin: { method: "POST", path: "/v1/mcp/servers/{scope}/{name}/login", scope: "admin", idempotencyKey: true },
@@ -117,6 +120,7 @@ export const operations = {
   unpublishPort: { method: "DELETE", path: "/v1/sandboxes/{id}/ports", scope: "run", idempotencyKey: false },
   updateDaemonSettings: { method: "PUT", path: "/v1/system/settings", scope: "admin", idempotencyKey: false },
   updatePolicy: { method: "PUT", path: "/v1/policy", scope: "admin", idempotencyKey: false },
+  updateSandbox: { method: "PATCH", path: "/v1/sandboxes/{id}", scope: "run", idempotencyKey: false },
   verifySecret: { method: "POST", path: "/v1/secrets/{scope}/{name}/verify", scope: "admin", idempotencyKey: false },
 } as const satisfies Record<string, OperationInfo>;
 

@@ -100,20 +100,20 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if err := checkReviewSandbox(sb); err != nil {
 		return nil, agentState{}, err
 	}
-	for _, m := range sb.Mounts {
-		if !filepath.IsAbs(m.Source) || !isAbsClean(m.Destination) {
-			return nil, agentState{}, errors.New("a mount has a path that is not absolute")
+	if err := sb.currentSettings().check(); err != nil {
+		return nil, agentState{}, err
+	}
+	if sb.Pending != nil {
+		if err := sb.Pending.check(); err != nil {
+			return nil, agentState{}, fmt.Errorf("the settings for the next start are not valid: %w", err)
 		}
 	}
-	for _, s := range sb.Shadows {
-		if !isAbsClean(s) {
-			return nil, agentState{}, errors.New("a shadow folder has a path that is not absolute")
-		}
+	if sb.BaseMounts < 0 || sb.BaseMounts > len(sb.Mounts) {
+		sb.BaseMounts = 0
 	}
-	for _, d := range sb.GitDirs {
-		if !filepath.IsAbs(d) {
-			return nil, agentState{}, errors.New("a Git folder has a path that is not absolute")
-		}
+	if err := checkLifecycle(sb.RestartPolicy, sb.IdleTimeout, sb.AutoRemove); err != nil {
+		// The sandbox stays usable: only the automatic work is off.
+		sb.RestartPolicy, sb.IdleTimeout, sb.AutoRemove = "", 0, false
 	}
 	if sb.Workdir != "" && !isAbsClean(sb.Workdir) {
 		return nil, agentState{}, errors.New("the working folder is not an absolute path")
@@ -129,9 +129,6 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	}
 	if sb.Kit != nil && sb.Helper != nil {
 		return nil, agentState{}, errors.New("an MCP helper sandbox has kits")
-	}
-	if sb.Resources.CPUs < 0 || sb.Resources.MemoryBytes < 0 || sb.Resources.DiskBytes < 0 {
-		return nil, agentState{}, errors.New("negative resource limits")
 	}
 	ports, err := checkPorts(sb.Ports)
 	if err != nil {
@@ -247,6 +244,11 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.Accounts = maps.Clone(sb.Accounts)
 	c.Helper = sb.Helper.clone()
 	c.Kit = sb.Kit.clone()
+	c.ShadowDirs = slices.Clone(sb.ShadowDirs)
+	if sb.Pending != nil {
+		p := sb.Pending.clone()
+		c.Pending = &p
+	}
 	if sb.Clone != nil {
 		cl := *sb.Clone
 		c.Clone = &cl
@@ -273,6 +275,9 @@ func publicSandbox(sb *Sandbox) *Sandbox {
 	}
 	c := cloneSandbox(sb)
 	c.Env = nil
+	if c.Pending != nil {
+		c.Pending.Env = nil
+	}
 	c.AgentArgs = nil
 	c.Creds = nil
 	c.MCPToken = ""

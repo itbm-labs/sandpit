@@ -27,6 +27,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
 	"github.com/itbm-labs/sandpit/internal/templates/savelayer"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -83,6 +84,9 @@ type moveCreate struct {
 	// with kits, only dockerd@1 turns the Docker Engine on, and the agent
 	// labels of the image do not apply.
 	kits bool
+	// shadowDirs are the folders of the shadow folders on the disk image
+	// (importSpec).
+	shadowDirs []string
 
 	// createWith sets e and plan. The import then holds the operation
 	// lock of e, and it runs runCreate.
@@ -116,6 +120,62 @@ type importSpec struct {
 	// kit is the checked kit extension, or nil for a sandbox with no
 	// kits.
 	kit *moveKitSpec
+	// shadowDirs are the paths in the workspace of the folders shadow/<n>
+	// of the disk image, by n. A path that starts with "/" is not in the
+	// workspace, and the sandbox does not use its folder.
+	shadowDirs []string
+}
+
+// movedShadowDirs returns the guest paths on the source host of the folders
+// shadow/<n>, by n.
+func movedShadowDirs(sb move.Sandbox) []string {
+	if len(sb.ShadowDirs) > 0 {
+		return sb.ShadowDirs
+	}
+	return sb.Shadows
+}
+
+// checkMovedShadowDirs checks the shadow folders of a manifest. The manifest
+// comes from another host.
+func checkMovedShadowDirs(sb move.Sandbox) *Error {
+	seen := map[string]bool{}
+	for _, d := range sb.ShadowDirs {
+		if !isAbsClean(d) || seen[d] {
+			return errInvalid("", "the manifest has a bad shadow folder %s", quoteKey(d))
+		}
+		seen[d] = true
+	}
+	if len(sb.ShadowDirs) > maxShadowDirs {
+		return errInvalid("", "the manifest has %d shadow folders on the disk, and the limit is %d", len(sb.ShadowDirs), maxShadowDirs)
+	}
+	for _, s := range sb.Shadows {
+		if len(seen) > 0 && !seen[s] {
+			return errInvalid("", "the manifest has no folder on the disk for the shadow folder %s", quoteKey(s))
+		}
+	}
+	return nil
+}
+
+// moveShadowDirs gives the new sandbox sb the folders of the shadow folders
+// of mv. A path that starts with "/" stays as it is: no shadow folder of the
+// sandbox has it, unless the workspace has the same path on both hosts.
+func (mv *moveCreate) moveShadowDirs(sb *Sandbox) {
+	if mv == nil || len(mv.shadowDirs) == 0 || len(sb.Shadows) == 0 {
+		return
+	}
+	dirs := make([]string, 0, len(mv.shadowDirs))
+	for _, d := range mv.shadowDirs {
+		if !path.IsAbs(d) {
+			d = path.Join(guestPath(sb.Workspace), d)
+		}
+		dirs = append(dirs, d)
+	}
+	for _, s := range sb.Shadows {
+		if !slices.Contains(dirs, s) {
+			return
+		}
+	}
+	sb.ShadowDirs = dirs
 }
 
 // planner collects the problems and the warnings of an import plan.
@@ -330,7 +390,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 
 	// The shadow folders: paths in the workspace of the source become
 	// paths in the workspace of this host.
-	var shadows []string
+	var shadows, shadowDirs []string
 	if mode == ModeDirect || mode == ModeReview {
 		base := man.Sandbox.Workdir
 		dropped := 0
@@ -341,6 +401,15 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 				continue
 			}
 			shadows = append(shadows, rel)
+		}
+		if xerr := checkMovedShadowDirs(man.Sandbox); xerr != nil {
+			return nil, nil, xerr
+		}
+		for _, sh := range movedShadowDirs(man.Sandbox) {
+			if rel, ok := strings.CutPrefix(sh, base+"/"); ok && base != "" && rel != "" {
+				sh = rel
+			}
+			shadowDirs = append(shadowDirs, sh)
 		}
 		if dropped > 0 {
 			pl.warn("%d shadow folders are not in the workspace, so they are left out.", dropped)
@@ -415,6 +484,10 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if n := goruntime.NumCPU(); res.CPUs > n {
 		pl.warn("The sandbox had %d CPUs. It gets %d, the number of CPUs of this host.", res.CPUs, n)
 		res.CPUs = n
+	}
+	if n := hostMemory(); n > 0 && res.MemoryBytes > n {
+		pl.warn("The sandbox had %s of memory. It gets %s, the memory of this host.", termtext.Size(res.MemoryBytes), termtext.Size(n))
+		res.MemoryBytes = n
 	}
 	if _, xerr := resolveResources(res, s); xerr != nil {
 		return nil, nil, xerr
@@ -521,6 +594,14 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if mode == ModeReview && p.DiskFormat == move.DiskFormatImage {
 		prune = man.ReviewPrune
 	}
+	policy, idle := RestartPolicy(man.Sandbox.RestartPolicy), time.Duration(man.Sandbox.IdleTimeoutSeconds)*time.Second
+	if man.Sandbox.IdleTimeoutSeconds > int64(MaxIdleTimeout/time.Second) {
+		idle = MaxIdleTimeout + 1
+	}
+	if xerr := checkLifecycle(policy, idle, false); xerr != nil {
+		pl.warn("The restart policy and the idle timeout are left out: %s.", xerr.Message)
+		policy, idle = "", 0
+	}
 	spec := &importSpec{
 		req: CreateRequest{
 			Agent:     ag.Name,
@@ -538,7 +619,11 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			Display:   disp,
 			Labels:    labels,
 			Accounts:  accounts,
+
+			RestartPolicy: policy,
+			IdleTimeout:   idle,
 		},
+		shadowDirs:    shadowDirs,
 		workdir:       workdir,
 		format:        p.DiskFormat,
 		digest:        digest,
@@ -1136,7 +1221,7 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 		}
 		tplRef = t.Ref
 	}
-	mv := &moveCreate{id: id, tplRef: tplRef, workdir: spec.workdir, disk: st.disk, kits: spec.kit != nil}
+	mv := &moveCreate{id: id, tplRef: tplRef, workdir: spec.workdir, disk: st.disk, kits: spec.kit != nil, shadowDirs: spec.shadowDirs}
 	if _, err := m.createWith(ctx, spec.req, mv); err != nil {
 		return nil, nil, err
 	}

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.restart_policy import RestartPolicy
 from ..models.workspace_mode import WorkspaceMode
 from ..types import UNSET, Unset
 
@@ -68,6 +69,13 @@ class BundleSandbox:
             keys in `keys`. The private keys stay in the agent of the host.
         ports (list[Port] | Unset):
         display (DisplaySize | Unset): The screen size of a virtual display, from 640x480 to 3840x2160.
+        shadow_dirs (list[str] | Unset): The guest paths of the folders of the shadow folders on the disk image, by the
+            number of the folder. Not set means the order of `shadows`.
+        restart_policy (RestartPolicy | Unset): What the daemon does when it starts and the sandbox does not run, for
+            example after a restart of the computer. `no`: the sandbox stays
+            stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+            before and nobody stopped it.
+        idle_timeout_seconds (int | Unset):
     """
 
     name: str
@@ -86,6 +94,9 @@ class BundleSandbox:
     ssh_agent: SSHAgentConfig | Unset = UNSET
     ports: list[Port] | Unset = UNSET
     display: DisplaySize | Unset = UNSET
+    shadow_dirs: list[str] | Unset = UNSET
+    restart_policy: RestartPolicy | Unset = UNSET
+    idle_timeout_seconds: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -143,6 +154,16 @@ class BundleSandbox:
         if not isinstance(self.display, Unset):
             display = self.display.to_dict()
 
+        shadow_dirs: list[str] | Unset = UNSET
+        if not isinstance(self.shadow_dirs, Unset):
+            shadow_dirs = self.shadow_dirs
+
+        restart_policy: str | Unset = UNSET
+        if not isinstance(self.restart_policy, Unset):
+            restart_policy = self.restart_policy.value
+
+        idle_timeout_seconds = self.idle_timeout_seconds
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -175,6 +196,12 @@ class BundleSandbox:
             field_dict["ports"] = ports
         if display is not UNSET:
             field_dict["display"] = display
+        if shadow_dirs is not UNSET:
+            field_dict["shadow_dirs"] = shadow_dirs
+        if restart_policy is not UNSET:
+            field_dict["restart_policy"] = restart_policy
+        if idle_timeout_seconds is not UNSET:
+            field_dict["idle_timeout_seconds"] = idle_timeout_seconds
 
         return field_dict
 
@@ -256,6 +283,17 @@ class BundleSandbox:
         else:
             display = DisplaySize.from_dict(_display)
 
+        shadow_dirs = cast(list[str], d.pop("shadow_dirs", UNSET))
+
+        _restart_policy = d.pop("restart_policy", UNSET)
+        restart_policy: RestartPolicy | Unset
+        if isinstance(_restart_policy, Unset):
+            restart_policy = UNSET
+        else:
+            restart_policy = RestartPolicy(_restart_policy)
+
+        idle_timeout_seconds = d.pop("idle_timeout_seconds", UNSET)
+
         bundle_sandbox = cls(
             name=name,
             agent=agent,
@@ -273,6 +311,9 @@ class BundleSandbox:
             ssh_agent=ssh_agent,
             ports=ports,
             display=display,
+            shadow_dirs=shadow_dirs,
+            restart_policy=restart_policy,
+            idle_timeout_seconds=idle_timeout_seconds,
         )
 
         bundle_sandbox.additional_properties = d

@@ -191,26 +191,18 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		}
 		req.Workspace = filepath.Clean(req.Workspace)
 	}
-	if res := b.Resources; res != nil {
-		req.Resources = backend.Resources{
-			CPUs:        deref(res.Cpus),
-			MemoryBytes: deref(res.MemoryBytes),
-			DiskBytes:   deref(res.DiskBytes),
-		}
-		if req.Resources.CPUs < 0 || req.Resources.MemoryBytes < 0 || req.Resources.DiskBytes < 0 {
-			return req, invalid("resources must not be negative")
-		}
+	var err error
+	if req.Resources, err = resourcesRequest(b.Resources); err != nil {
+		return req, err
 	}
-	for i, mt := range deref(b.Mounts) {
-		if !filepath.IsAbs(mt.Source) {
-			return req, invalid("mounts[%d].source must be an absolute host path", i)
-		}
-		if !path.IsAbs(mt.Destination) {
-			return req, invalid("mounts[%d].destination must be an absolute guest path", i)
-		}
-		req.Mounts = append(req.Mounts, backend.Mount{Source: mt.Source, Destination: mt.Destination, ReadOnly: deref(mt.ReadOnly)})
+	if req.Mounts, err = mountsRequest("mounts", deref(b.Mounts)); err != nil {
+		return req, err
 	}
 	if err := checkEnv(req.Env); err != nil {
+		return req, err
+	}
+	req.RestartPolicy, req.AutoRemove = sandbox.RestartPolicy(deref(b.RestartPolicy)), deref(b.AutoRemove)
+	if req.IdleTimeout, err = idleTimeout(deref(b.IdleTimeoutSeconds)); err != nil {
 		return req, err
 	}
 	if a := b.SshAgent; a != nil {
@@ -235,6 +227,111 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		}
 	}
 	return req, nil
+}
+
+// resourcesRequest converts the resources of a request. A value that is not
+// set is 0.
+func resourcesRequest(res *api.Resources) (backend.Resources, error) {
+	if res == nil {
+		return backend.Resources{}, nil
+	}
+	out := backend.Resources{
+		CPUs:        deref(res.Cpus),
+		MemoryBytes: deref(res.MemoryBytes),
+		DiskBytes:   deref(res.DiskBytes),
+	}
+	if out.CPUs < 0 || out.MemoryBytes < 0 || out.DiskBytes < 0 {
+		return out, invalid("resources must not be negative")
+	}
+	return out, nil
+}
+
+// mountsRequest converts the mounts in the field name of a request.
+func mountsRequest(name string, list []api.Mount) ([]backend.Mount, error) {
+	var out []backend.Mount
+	for i, mt := range list {
+		if !filepath.IsAbs(mt.Source) {
+			return nil, invalid("%s[%d].source must be an absolute host path", name, i)
+		}
+		if !path.IsAbs(mt.Destination) {
+			return nil, invalid("%s[%d].destination must be an absolute guest path", name, i)
+		}
+		out = append(out, backend.Mount{Source: mt.Source, Destination: mt.Destination, ReadOnly: deref(mt.ReadOnly)})
+	}
+	return out, nil
+}
+
+// idleTimeout converts the idle timeout of a request. The manager checks its
+// limits.
+func idleTimeout(seconds int64) (time.Duration, error) {
+	// Compare before the multiplication, which can overflow.
+	if seconds < 0 || seconds > int64(sandbox.MaxIdleTimeout/time.Second) {
+		return 0, invalid("idle_timeout_seconds must be from 0 to %d", int64(sandbox.MaxIdleTimeout/time.Second)).
+			withHint("Use 0 to turn the idle timeout off.")
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+// updateRequest checks an update body and converts it. The manager checks
+// the rest.
+func updateRequest(b api.SandboxUpdate) (sandbox.UpdateRequest, error) {
+	req := sandbox.UpdateRequest{
+		Env:           deref(b.Env),
+		RemoveEnv:     deref(b.RemoveEnv),
+		RemoveMounts:  deref(b.RemoveMounts),
+		AddShadows:    deref(b.AddShadows),
+		RemoveShadows: deref(b.RemoveShadows),
+		AutoRemove:    b.AutoRemove,
+	}
+	var err error
+	if req.Resources, err = resourcesRequest(b.Resources); err != nil {
+		return req, err
+	}
+	if req.AddMounts, err = mountsRequest("add_mounts", deref(b.AddMounts)); err != nil {
+		return req, err
+	}
+	if err := checkEnv(req.Env); err != nil {
+		return req, err
+	}
+	if b.RestartPolicy != nil {
+		req.RestartPolicy = ptr(sandbox.RestartPolicy(*b.RestartPolicy))
+	}
+	if b.IdleTimeoutSeconds != nil {
+		d, err := idleTimeout(*b.IdleTimeoutSeconds)
+		if err != nil {
+			return req, err
+		}
+		req.IdleTimeout = &d
+	}
+	return req, nil
+}
+
+// UpdateSandbox changes the settings of a sandbox.
+func (s *server) UpdateSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	var body api.SandboxUpdate
+	if err := decodeJSON(w, r, &body); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	req, err := updateRequest(body)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if e := s.authorizeUpdate(r, &body); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
+	sb, err := m.Update(r.Context(), id, req)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apiSandbox(sb))
 }
 
 // checkEnv checks environment variable names.
@@ -294,18 +391,10 @@ func (s *server) StopSandbox(w http.ResponseWriter, r *http.Request, id api.Sand
 	if !ok {
 		return
 	}
-	timeout := 10 * time.Second
-	if params.Timeout != nil {
-		if *params.Timeout < 0 {
-			s.writeError(w, r, invalid("timeout must not be negative"))
-			return
-		}
-		// Compare before the multiplication, which can overflow.
-		if int64(*params.Timeout) > int64(maxStopTimeout/time.Second) {
-			timeout = maxStopTimeout
-		} else {
-			timeout = time.Duration(*params.Timeout) * time.Second
-		}
+	timeout, err := stopTimeout(params.Timeout)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
 	}
 	op, err := m.Stop(background(r), id, timeout)
 	if err != nil {
@@ -313,6 +402,40 @@ func (s *server) StopSandbox(w http.ResponseWriter, r *http.Request, id api.Sand
 		return
 	}
 	s.writeOperation(w, op)
+}
+
+// RestartSandbox stops a sandbox and starts it.
+func (s *server) RestartSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.RestartSandboxParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	timeout, err := stopTimeout(params.Timeout)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	op, err := m.Restart(background(r), id, timeout)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeOperation(w, op)
+}
+
+// stopTimeout returns the time that a stop gives the guest: the seconds of
+// the request, or 10 seconds.
+func stopTimeout(seconds *int) (time.Duration, error) {
+	switch {
+	case seconds == nil:
+		return 10 * time.Second, nil
+	case *seconds < 0:
+		return 0, invalid("timeout must not be negative")
+	case int64(*seconds) > int64(maxStopTimeout/time.Second):
+		// Compare before the multiplication, which can overflow.
+		return maxStopTimeout, nil
+	}
+	return time.Duration(*seconds) * time.Second, nil
 }
 
 func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string) {

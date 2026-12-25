@@ -83,6 +83,10 @@ func TestRunAccountExisting(t *testing.T) {
 		!strings.Contains(h.errs(), "sandbox claude-app exists, and it does not use the account work for anthropic") || !strings.Contains(h.errs(), "give another --name") {
 		t.Errorf("another account: exit %d, %q", code, h.errs())
 	}
+	if code := h.run("create", "claude", ws, "--account", "work"); code != 1 ||
+		!strings.Contains(h.errs(), "sandbox claude-app exists with other options: --account anthropic=work, github=work (it has github=home)") || strings.Contains(h.errs(), "sandpit update") {
+		t.Errorf("create with another account: exit %d, %q", code, h.errs())
+	}
 	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
 		t.Errorf("%d create requests", n)
 	}

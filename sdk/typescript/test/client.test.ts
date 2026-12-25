@@ -157,6 +157,37 @@ describe("client on a Unix socket", () => {
     expect((await sp.getSandbox("sdk-codex")).state).toBe("stopped");
   });
 
+  it("changes the settings of a sandbox that runs and restarts it", async () => {
+    const got = await sp.updateSandbox("sdk-claude", { resources: { cpus: 3 }, restart_policy: "unless-stopped" });
+    expect(got.restart_policy).toBe("unless-stopped");
+    expect(got.resources.cpus).toBe(2);
+    expect(got.pending?.resources?.cpus).toBe(3);
+    const op = await sp.restartSandbox("sdk-claude", { timeout: 5 });
+    expect(op.kind).toBe("sandbox.restart");
+    expect((await sp.wait(op.id)).sandbox?.resources.cpus).toBe(3);
+    expect((await sp.getSandbox("sdk-claude")).pending).toBeUndefined();
+  });
+
+  it("reads the logs of a sandbox", async () => {
+    const all: string[] = [];
+    for await (const e of await sp.sandboxLogs("sdk-claude")) {
+      all.push(`${e.source}: ${e.message}`);
+    }
+    expect(all).toEqual(['helper: level=INFO msg="the sandbox runs"', "agent: Welcome back.", "agent: All tests pass."]);
+    const last: string[] = [];
+    for await (const e of await sp.sandboxLogs("sdk-claude", { source: "agent", tail: 1, follow: true })) {
+      last.push(e.message);
+    }
+    expect(last).toEqual(["All tests pass."]);
+    expect(isNotFound(await sp.sandboxLogs("no-such-sandbox").catch((e: unknown) => e))).toBe(true);
+  });
+
+  it("prunes the templates", async () => {
+    const res = await sp.pruneTemplates({ dryRun: true });
+    expect(res.templates).toEqual([]);
+    expect(res.freed_bytes).toBeGreaterThanOrEqual(0);
+  });
+
   it("makes a command session", async () => {
     const ex = await sp.createExec("sdk-claude", { cmd: ["echo", "hi"] });
     expect(ex.id).toBeTruthy();

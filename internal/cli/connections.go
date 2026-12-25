@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"errors"
-	"net/http"
 	"strconv"
 	"time"
 
@@ -42,8 +40,7 @@ DETAILS.`,
 				return err
 			}
 			list, err := c.PolicyConnections(cmd.Context(), sandbox)
-			var e *client.Error
-			if errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed || e.Status == http.StatusNotImplemented) {
+			if client.IsUnknownCall(err) {
 				return &sandpitError{msg: "the daemon cannot list the open connections, because it is older than this CLI",
 					hint: "Update the daemon, or look at the connections that ended: " + a.sandpitCmd("policy log")}
 			}

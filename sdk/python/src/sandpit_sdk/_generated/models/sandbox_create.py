@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.restart_policy import RestartPolicy
 from ..models.workspace_mode import WorkspaceMode
 from ..types import UNSET, Unset
 
@@ -98,6 +99,18 @@ class SandboxCreate:
             the global secret. A secret of the scope of the sandbox still
             comes first. The secret must exist. The accounts are fixed at
             create.
+        restart_policy (RestartPolicy | Unset): What the daemon does when it starts and the sandbox does not run, for
+            example after a restart of the computer. `no`: the sandbox stays
+            stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+            before and nobody stopped it.
+        idle_timeout_seconds (int | Unset): Stop the sandbox when nobody uses it for this time. 0, the
+            default, turns it off. The smallest time is 60 seconds.
+        auto_remove (bool | Unset): Remove the sandbox and its disk when it stops: after a stop, after
+            the idle timeout, and when the agent ends. It stays when it stopped
+            because of an error, and when it has changes of review mode that
+            are not applied. It does not work with the restart policy
+            `unless-stopped`.
+             Default: False.
     """
 
     agent: str
@@ -121,6 +134,9 @@ class SandboxCreate:
     kit_options: KitOptions | Unset = UNSET
     mcp: bool | Unset = True
     accounts: SandboxCreateAccounts | Unset = UNSET
+    restart_policy: RestartPolicy | Unset = UNSET
+    idle_timeout_seconds: int | Unset = UNSET
+    auto_remove: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -198,6 +214,14 @@ class SandboxCreate:
         if not isinstance(self.accounts, Unset):
             accounts = self.accounts.to_dict()
 
+        restart_policy: str | Unset = UNSET
+        if not isinstance(self.restart_policy, Unset):
+            restart_policy = self.restart_policy.value
+
+        idle_timeout_seconds = self.idle_timeout_seconds
+
+        auto_remove = self.auto_remove
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -245,6 +269,12 @@ class SandboxCreate:
             field_dict["mcp"] = mcp
         if accounts is not UNSET:
             field_dict["accounts"] = accounts
+        if restart_policy is not UNSET:
+            field_dict["restart_policy"] = restart_policy
+        if idle_timeout_seconds is not UNSET:
+            field_dict["idle_timeout_seconds"] = idle_timeout_seconds
+        if auto_remove is not UNSET:
+            field_dict["auto_remove"] = auto_remove
 
         return field_dict
 
@@ -357,6 +387,17 @@ class SandboxCreate:
         else:
             accounts = SandboxCreateAccounts.from_dict(_accounts)
 
+        _restart_policy = d.pop("restart_policy", UNSET)
+        restart_policy: RestartPolicy | Unset
+        if isinstance(_restart_policy, Unset):
+            restart_policy = UNSET
+        else:
+            restart_policy = RestartPolicy(_restart_policy)
+
+        idle_timeout_seconds = d.pop("idle_timeout_seconds", UNSET)
+
+        auto_remove = d.pop("auto_remove", UNSET)
+
         sandbox_create = cls(
             agent=agent,
             name=name,
@@ -379,6 +420,9 @@ class SandboxCreate:
             kit_options=kit_options,
             mcp=mcp,
             accounts=accounts,
+            restart_policy=restart_policy,
+            idle_timeout_seconds=idle_timeout_seconds,
+            auto_remove=auto_remove,
         )
 
         sandbox_create.additional_properties = d

@@ -162,6 +162,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync/atomic"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
@@ -204,6 +205,26 @@ type Sandbox struct {
 	// handler of the MCP gateway checks it. The gateway never logs it and
 	// never puts it in an audit record.
 	MCPToken string
+	// Traffic counts the bytes of all connections of the sandbox. Nil
+	// means that nobody needs the count.
+	Traffic *Traffic
+}
+
+// Traffic counts the bytes between a sandbox and the gateway: the data of
+// its TCP connections, its UDP flows and its DNS queries. It is safe for
+// concurrent use.
+type Traffic struct{ received, sent atomic.Int64 }
+
+// Received returns the bytes that the sandbox received.
+func (t *Traffic) Received() int64 { return t.received.Load() }
+
+// Sent returns the bytes that the sandbox sent.
+func (t *Traffic) Sent() int64 { return t.sent.Load() }
+
+// Add adds bytes to the counters. The gateway calls it. Tests use it too.
+func (t *Traffic) Add(received, sent int64) {
+	t.received.Add(received)
+	t.sent.Add(sent)
 }
 
 // String names the sandbox. It holds no token, so that a format verb

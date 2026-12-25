@@ -3,12 +3,14 @@ package userns
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/user"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -66,9 +68,9 @@ func pickRange(file, name string, uid, hostID int) (Range, error) {
 	if who == "" {
 		who = strconv.Itoa(uid)
 	}
+	free := freeRange(uid)
 	hint := fmt.Sprintf("add a range of %d IDs for %s to /etc/subuid and /etc/subgid, for example %q "+
-		"(as root: usermod --add-subuids 100000-165535 --add-subgids 100000-165535 %s)",
-		MinRange, who, who+":100000:65536", who)
+		"(as root: %s)", MinRange, who, fmt.Sprintf("%s:%d:%d", who, free.Start, free.Count), AddCommand(who, free))
 	f, err := os.Open(file)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -105,21 +107,91 @@ func pickFrom(r io.Reader, file, name string, uid, hostID int, hint string) (Ran
 		hint = "; " + hint
 	}
 	small := false
+	var self *Range
 	for _, r := range ranges {
 		if r.Count < MinRange {
 			small = true
 			continue
 		}
 		if hostID >= r.Start && hostID-r.Start < r.Count {
-			return Range{}, fmt.Errorf("%s: the range %d:%d of %s contains the ID %d of the user itself; "+
-				"use a range that does not contain it", file, r.Start, r.Count, who, hostID)
+			if self == nil {
+				self = &r
+			}
+			continue
 		}
 		return r, nil
+	}
+	if self != nil {
+		return Range{}, fmt.Errorf("%s: the range %d:%d of %s contains the ID %d of the user itself; "+
+			"use a range that does not contain it", file, self.Start, self.Count, who, hostID)
 	}
 	if small {
 		return Range{}, fmt.Errorf("%s has no range of at least %d IDs for %s%s", file, MinRange, who, hint)
 	}
 	return Range{}, fmt.Errorf("%s has no subordinate IDs for %s%s", file, who, hint)
+}
+
+// The bounds of the subordinate IDs that useradd gives (SUB_UID_MIN and
+// SUB_UID_MAX of login.defs).
+const (
+	freeMin = 100000
+	freeMax = 600100000
+)
+
+// freeRange is FreeRange for the subordinate ID files of this host. A file
+// that it cannot read counts as empty.
+func freeRange(uid int) Range {
+	uids, _ := os.ReadFile(subUIDFile)
+	gids, _ := os.ReadFile(subGIDFile)
+	return FreeRange(uids, gids, uid, os.Getgid())
+}
+
+// FreeRange returns the first range of MinRange IDs that no line of the
+// subordinate ID files with the content uids and gids uses, and that does
+// not hold an ID of own. A command can thus give the user the same range in
+// the two files. When two users have the same IDs, the sandboxes of one user
+// can use the files of the other user. When no range is free, FreeRange
+// returns the first range after all others.
+func FreeRange(uids, gids []byte, own ...int) Range {
+	used := append(allRanges(uids), allRanges(gids)...)
+	for _, id := range own {
+		used = append(used, Range{Start: id, Count: 1})
+	}
+	slices.SortFunc(used, func(a, b Range) int { return cmp.Compare(a.Start, b.Start) })
+	start := freeMin
+	for _, r := range used {
+		if r.Start-start >= MinRange || start > freeMax {
+			break
+		}
+		start = max(start, r.Start+r.Count)
+	}
+	return Range{Start: start, Count: MinRange}
+}
+
+// allRanges returns the ranges of all users in the data of a subordinate ID
+// file. It skips the lines that it cannot read.
+func allRanges(data []byte) []Range {
+	var out []Range
+	for line := range strings.Lines(string(data)) {
+		parts := strings.Split(strings.TrimSpace(line), ":")
+		if len(parts) != 3 || strings.HasPrefix(parts[0], "#") {
+			continue
+		}
+		start, err1 := strconv.ParseInt(parts[1], 10, 64)
+		count, err2 := strconv.ParseInt(parts[2], 10, 64)
+		if err1 != nil || err2 != nil || start < 0 || count <= 0 || start > maxID || count > maxID+1-start {
+			continue
+		}
+		out = append(out, Range{Start: int(start), Count: int(count)})
+	}
+	return out
+}
+
+// AddCommand returns the command that gives the range r to the user who in
+// the two subordinate ID files. Root runs it.
+func AddCommand(who string, r Range) string {
+	ids := fmt.Sprintf("%d-%d", r.Start, r.Start+r.Count-1)
+	return "usermod --add-subuids " + ids + " --add-subgids " + ids + " " + who
 }
 
 // ParseSubIDs reads a subordinate ID file (lines "name:start:count") and

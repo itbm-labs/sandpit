@@ -113,7 +113,7 @@ func TestRunSSHAgentExisting(t *testing.T) {
 	ws := h.workspace("app")
 	h.srv.AddSandbox(api.Sandbox{Name: "claude-app", Agent: "claude", Workspace: &ws, State: api.SandboxStateRunning})
 	h.mustRun(0, "run", "claude", ws, "--detach", "--ssh-agent", "--ssh-key", testFP1)
-	if !strings.Contains(h.errs(), "sandbox claude-app exists, so the create flags") {
+	if !strings.Contains(h.errs(), "sandbox claude-app exists, so these options have no effect: --ssh-agent.") {
 		t.Errorf("no warning about the SSH flags: %q", h.errs())
 	}
 	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {

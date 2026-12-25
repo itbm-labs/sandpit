@@ -679,10 +679,11 @@ func TestCheckImportOptions(t *testing.T) {
 		t.Fatalf("plan %+v, %v", plan, err)
 	}
 
-	// Too many CPUs, the Docker data, another architecture and the
+	// Too many CPUs, too much memory, the Docker data, another architecture and the
 	// secrets give warnings.
 	man = baseManifest("")
 	man.Sandbox.Resources.CPUs = goruntime.NumCPU() + 4
+	man.Sandbox.Resources.MemoryBytes = 1 << 60
 	man.DockerData = true
 	man.Source.Arch = "other-arch"
 	man.Services = []string{"openai"}
@@ -692,7 +693,7 @@ func TestCheckImportOptions(t *testing.T) {
 	if err != nil || !plan.OK {
 		t.Fatalf("plan %+v, %v", plan, err)
 	}
-	for _, w := range []string{"CPUs", "Docker data", "other-arch", "openai", "MY_KEY", "1 rules"} {
+	for _, w := range []string{"CPUs", "of memory. It gets", "Docker data", "other-arch", "openai", "MY_KEY", "1 rules"} {
 		if !hasWarning(plan, w) {
 			t.Errorf("no warning about %q: %q", w, plan.Warnings)
 		}

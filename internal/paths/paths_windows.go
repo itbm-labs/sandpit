@@ -16,12 +16,13 @@ import (
 // defaultPaths returns the folders of the user in %LOCALAPPDATA%\sandpit.
 // The XDG variables do not apply on Windows. When the four SANDPIT_*_DIR
 // variables are set, the local application data folder is not necessary.
-func defaultPaths() (Paths, error) {
+// getenv reads the variables.
+func defaultPaths(getenv func(string) string) (Paths, error) {
 	p := Paths{
-		ConfigDir:  os.Getenv("SANDPIT_CONFIG_DIR"),
-		DataDir:    os.Getenv("SANDPIT_DATA_DIR"),
-		StateDir:   os.Getenv("SANDPIT_STATE_DIR"),
-		RuntimeDir: os.Getenv("SANDPIT_RUNTIME_DIR"),
+		ConfigDir:  getenv("SANDPIT_CONFIG_DIR"),
+		DataDir:    getenv("SANDPIT_DATA_DIR"),
+		StateDir:   getenv("SANDPIT_STATE_DIR"),
+		RuntimeDir: getenv("SANDPIT_RUNTIME_DIR"),
 	}
 	if p.ConfigDir != "" && p.DataDir != "" && p.StateDir != "" && p.RuntimeDir != "" {
 		return p, nil

@@ -89,6 +89,14 @@ type Sandbox struct {
 	// Display is the screen size of the virtual display, or nil for a
 	// sandbox with no display. The manager checks the size.
 	Display *Display `json:"display,omitempty"`
+	// ShadowDirs are the guest paths of the folders shadow/<n> on the disk,
+	// by n, when they do not have the order of Shadows. A path that is not
+	// in Shadows is a folder that the user removed from the sandbox.
+	ShadowDirs []string `json:"shadow_dirs,omitempty"`
+	// RestartPolicy and IdleTimeoutSeconds tell when the daemon starts and
+	// stops the sandbox. The manager checks them.
+	RestartPolicy      string `json:"restart_policy,omitempty"`
+	IdleTimeoutSeconds int64  `json:"idle_timeout_seconds,omitempty"`
 }
 
 // Display is the virtual display of the sandbox.
@@ -495,11 +503,12 @@ func (m *Manifest) checkText() error {
 	}
 	str("source", m.Source.DaemonID+m.Source.Version+m.Source.OS+m.Source.Arch+m.Source.Backend)
 	sb := &m.Sandbox
-	str("sandbox", sb.Name+sb.Agent+sb.Mode+sb.Workspace+sb.Workdir+sb.Template.Ref+sb.Template.Digest)
+	str("sandbox", sb.Name+sb.Agent+sb.Mode+sb.Workspace+sb.Workdir+sb.Template.Ref+sb.Template.Digest+sb.RestartPolicy)
 	for _, mt := range sb.Mounts {
 		str("sandbox.mounts", mt.Source+mt.Destination)
 	}
 	list("sandbox.shadows", sb.Shadows)
+	list("sandbox.shadow_dirs", sb.ShadowDirs)
 	dict("sandbox.labels", sb.Labels)
 	dict("sandbox.accounts", sb.Accounts)
 	dict("sandbox.env", sb.Env)

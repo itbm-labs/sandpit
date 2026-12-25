@@ -56,6 +56,9 @@ func processAlive(pid int) bool {
 
 func terminate(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
 
+// kill ends a process that does not act on terminate.
+func kill(pid int) error { return syscall.Kill(pid, syscall.SIGKILL) }
+
 // ownedByRoot tells if root owns the file.
 func ownedByRoot(fi os.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)

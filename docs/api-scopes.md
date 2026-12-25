@@ -62,6 +62,7 @@ port on a loopback address only.
 | `checkSandboxImport` | POST | `/v1/sandboxes/import/check` | `admin` |
 | `deleteSandbox` | DELETE | `/v1/sandboxes/{id}` | `run` |
 | `getSandbox` | GET | `/v1/sandboxes/{id}` | `read` |
+| `updateSandbox` | PATCH | `/v1/sandboxes/{id}` | `run` |
 | `applySandboxChanges` | POST | `/v1/sandboxes/{id}/apply` | `run` |
 | `getSandboxDiff` | GET | `/v1/sandboxes/{id}/diff` | `read` |
 | `getSandboxPatch` | GET | `/v1/sandboxes/{id}/diff/patch` | `run` |
@@ -74,11 +75,13 @@ port on a loopback address only.
 | `getFiles` | GET | `/v1/sandboxes/{id}/files` | `run` |
 | `putFiles` | PUT | `/v1/sandboxes/{id}/files` | `run` |
 | `getSandboxKit` | GET | `/v1/sandboxes/{id}/kit` | `read` |
+| `getSandboxLogs` | GET | `/v1/sandboxes/{id}/logs` | `run` |
 | `getSandboxMcp` | GET | `/v1/sandboxes/{id}/mcp` | `read` |
 | `unpublishPort` | DELETE | `/v1/sandboxes/{id}/ports` | `run` |
 | `listPorts` | GET | `/v1/sandboxes/{id}/ports` | `read` |
 | `publishPort` | POST | `/v1/sandboxes/{id}/ports` | `run` |
 | `recreateSandbox` | POST | `/v1/sandboxes/{id}/recreate` | `run` |
+| `restartSandbox` | POST | `/v1/sandboxes/{id}/restart` | `run` |
 | `getSandboxSSH` | GET | `/v1/sandboxes/{id}/ssh` | `read` |
 | `connectSandboxSSH` | GET | `/v1/sandboxes/{id}/ssh/connect` | `run` |
 | `startSandbox` | POST | `/v1/sandboxes/{id}/start` | `run` |
@@ -107,6 +110,7 @@ port on a loopback address only.
 | `putEventSinkCredential` | PUT | `/v1/system/sinks/{name}/credential` | `admin` |
 | `listTemplates` | GET | `/v1/templates` | `read` |
 | `importTemplate` | POST | `/v1/templates/import` | `run` |
+| `pruneTemplates` | POST | `/v1/templates/prune` | `run` |
 | `pullTemplate` | POST | `/v1/templates/pull` | `run` |
 | `saveTemplate` | POST | `/v1/templates/save` | `run` |
 | `deleteTemplate` | DELETE | `/v1/templates/{id}` | `run` |

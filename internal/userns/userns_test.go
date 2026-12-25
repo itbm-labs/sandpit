@@ -270,6 +270,7 @@ func TestPickRange(t *testing.T) {
 		{"split ranges", "user:100000:32768\nuser:200000:32768\n", 1000, Range{}, "has no range of at least 65536 IDs for user"},
 		{"small", "user:100000:10000\n", 1000, Range{}, "has no range of at least 65536 IDs"},
 		{"own ID", "user:0:65536\n", 1000, Range{}, "contains the ID 1000 of the user itself"},
+		{"own ID, then a good range", "user:0:65536\nuser:200000:65536\n", 1000, Range{200000, 65536}, ""},
 		{"none", "other:100000:65536\n", 1000, Range{}, "has no subordinate IDs for user"},
 		{"bad line", "user:x:65536\n", 1000, Range{}, "bad range"},
 	} {
@@ -294,6 +295,49 @@ func TestFindToolMissing(t *testing.T) {
 	if _, err := FindTool("newuidmap"); err == nil || !strings.Contains(err.Error(), "uidmap") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+func TestFreeRange(t *testing.T) {
+	for _, c := range []struct {
+		name, uids, gids string
+		own              []int
+		want             int
+	}{
+		{"empty files", "", "", []int{1000}, 100000},
+		{"another user", "other:100000:65536\n", "", []int{1000}, 165536},
+		{"only in subgid", "", "other:100000:65536\n", []int{1000}, 165536},
+		{"out of order", "b:165536:65536\na:100000:65536\n", "a:100000:65536\nb:165536:65536\nc:231072:65536\n", nil, 296608},
+		{"a gap", "a:100000:65536\nb:231072:65536\n", "", nil, 165536},
+		{"a gap that is too small", "a:100000:65536\nb:200000:65536\n", "", nil, 265536},
+		{"one range in another", "a:100000:500000\nb:200000:10\n", "", nil, 600000},
+		{"low ranges", "a:0:10\nb:1000:65536\n", "", nil, 100000},
+		{"the ID of the user", "", "", []int{120000}, 120001},
+		{"lines that are not valid", "x\na:b:c\na:-1:5\n#a:100000:65536\na:100000:0\na:1:99999999999999999999\n", "", nil, 100000},
+	} {
+		got := FreeRange([]byte(c.uids), []byte(c.gids), c.own...)
+		if want := (Range{Start: c.want, Count: MinRange}); got != want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, want)
+		}
+	}
+	if got, want := AddCommand("me", Range{Start: 165536, Count: 65536}), "usermod --add-subuids 165536-231071 --add-subgids 165536-231071 me"; got != want {
+		t.Errorf("AddCommand = %q, want %q", got, want)
+	}
+}
+
+func FuzzFreeRange(f *testing.F) {
+	f.Add("a:100000:65536\n", "b:165536:65536\n")
+	f.Add("a:1:4294967294\n", "")
+	f.Fuzz(func(t *testing.T, uids, gids string) {
+		got := FreeRange([]byte(uids), []byte(gids))
+		if got.Start < freeMin || got.Count != MinRange {
+			t.Fatalf("bad range %+v", got)
+		}
+		for _, r := range append(allRanges([]byte(uids)), allRanges([]byte(gids))...) {
+			if got.Start < r.Start+r.Count && r.Start < got.Start+got.Count {
+				t.Fatalf("%+v uses IDs of %+v", got, r)
+			}
+		}
+	})
 }
 
 func FuzzParseSubIDs(f *testing.F) {

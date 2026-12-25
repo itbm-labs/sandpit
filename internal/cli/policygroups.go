@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -36,7 +34,7 @@ To allow a group, use "sandpit policy allow group NAME".`,
 				return err
 			}
 			all, err := c.PolicyGroups(cmd.Context())
-			if noEndpoint(err) {
+			if client.IsUnknownCall(err) {
 				return a.noGroupsError()
 			}
 			if err != nil {
@@ -118,13 +116,6 @@ func (a *app) groupNotes(cmd *cobra.Command, c *client.Client, names []string) {
 func (a *app) noGroupsError() error {
 	return &sandpitError{msg: "the daemon has no groups of hosts, because it is older than this CLI",
 		hint: "Update the daemon, or allow the hosts one by one: " + a.sandpitCmd("policy allow network HOST")}
-}
-
-// noEndpoint tells if err is the answer of a daemon that does not have the
-// endpoint, because it is older than this CLI.
-func noEndpoint(err error) bool {
-	var e *client.Error
-	return errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed || e.Status == http.StatusNotImplemented)
 }
 
 // completeGroups completes the names of the groups. It uses the groups of

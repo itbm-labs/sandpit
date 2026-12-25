@@ -170,6 +170,29 @@ func TestForwardConnect(t *testing.T) {
 	})
 }
 
+// TestTraffic checks the byte counters of a sandbox: the direction of the
+// bytes is that of the sandbox.
+func TestTraffic(t *testing.T) {
+	h := newHarness(t, testPolicy)
+	const size = 100_000
+	h.upstreamTLS(ipAllowed, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		if n == 0 {
+			_, _ = w.Write(bytes.Repeat([]byte("x"), size))
+		}
+	}), "allowed.example")
+	c := h.proxyClient()
+	get(t, c, "GET", "https://allowed.example/", nil, nil)
+	if in, out := h.sb.Traffic.Received(), h.sb.Traffic.Sent(); in < size || in > 2*size || out == 0 || out > size/2 {
+		t.Errorf("a download: received %d, sent %d", in, out)
+	}
+	before := h.sb.Traffic.Received()
+	get(t, c, "POST", "https://allowed.example/", strings.NewReader(strings.Repeat("y", size)), nil)
+	if in, out := h.sb.Traffic.Received()-before, h.sb.Traffic.Sent(); in > size/2 || out < size {
+		t.Errorf("an upload: received %d, sent %d", in, out)
+	}
+}
+
 func TestForwardHTTP(t *testing.T) {
 	h := newHarness(t, testPolicy)
 	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")

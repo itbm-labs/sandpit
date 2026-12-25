@@ -29,6 +29,7 @@ export {
     PortProtocol,
     PortState,
     Preset,
+    RestartPolicy,
     ReviewApplyItemAction,
     ReviewApplyItemStatus,
     ReviewChangeKind,
@@ -77,6 +78,7 @@ export type {
     KitRefArgs,
     KitRetainedVolume,
     KitWidening,
+    MemoryKill,
     MirrorInfo,
     Mount,
     NetworkRecord,
@@ -112,6 +114,7 @@ export type {
     SandboxDisplay,
     SandboxHelper,
     SandboxKitSummary,
+    SandboxPending,
     SandboxUsage,
     Secret,
     SecretHelper,
@@ -128,5 +131,6 @@ export type {
     TemplateRef,
     TemplateSave,
     Token,
-    Volume
+    Volume,
+    VolumeUsage
 } from "./models.js";

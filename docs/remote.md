@@ -168,7 +168,7 @@ Do these steps on the server:
 2. Restart the daemon. The TLS settings apply at the start of the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 3. Show the listener, the fingerprint of the CA certificate and the

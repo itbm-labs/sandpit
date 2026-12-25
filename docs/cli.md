@@ -51,6 +51,7 @@ To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
 | --- | --- |
 | `--format STRING` | Output format: table or json. The default is `table`. |
 | `--host STRING` | Daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST). |
+| `--json` | Print JSON (the same as --format json). |
 | `--no-input` | Never ask a question; stop and print the command to run. |
 | `-q, --quiet` | Print only names or IDs (list commands). |
 
@@ -64,7 +65,11 @@ Attach to the agent session of a sandbox.
 sandpit attach NAME
 ```
 
-Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the terminal closes.
+Attach connects the terminal to the agent session of a sandbox. It starts
+the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps
+running, also when the terminal closes.
+
+When the daemon restarts, attach connects again for up to 30 seconds.
 
 ### sandpit create
 
@@ -75,7 +80,10 @@ sandpit create AGENT [PATH...] [-- AGENT_ARGS...] [flags]
 ```
 
 Create makes a sandbox for a folder (default: the current folder) and an
-agent, and starts it. If the sandbox exists, create returns it.
+agent, and starts it. If a sandbox exists for the folder, the agent and the
+mode, or with --name, create uses it. When that sandbox does not have the
+options of the command, create stops and tells which options are not the
+same. Change the sandbox with sandpit update.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
@@ -103,6 +111,9 @@ question, store a grant first (sandpit kit grant). Use --reject-capability
 to turn off an optional capability. The kits are fixed when create makes
 the sandbox. To change them, use sandpit recreate.
 
+Press Ctrl-C to cancel the create. The daemon then removes the new sandbox.
+A sandbox that existed before stays.
+
 Options:
 
 | Option | Description |
@@ -113,6 +124,7 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
@@ -130,6 +142,8 @@ Options:
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
+| `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
+| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
@@ -193,6 +207,49 @@ Show the details of sandboxes.
 sandpit inspect NAME...
 ```
 
+### sandpit logs
+
+Show the output of the agent and the helper log.
+
+```text
+sandpit logs NAME [flags]
+```
+
+Logs shows the logs of a sandbox. The logs have two sources:
+
+  agent   the output of the agent session, which is also what you see with
+          sandpit attach
+  helper  the log of the helper process, which runs the sandbox on the host.
+          Its lines start with [helper].
+
+The daemon records the logs while the sandbox runs, and keeps them after a
+stop. sandpit rm removes them with the sandbox. For each source, the daemon
+keeps the newest part: 12 MiB of the agent and 3 MiB of the helper.
+
+The logs are text. Logs removes the colours and the control characters, and it
+does not show each picture of a full-screen program: it shows the lines that
+stay on the terminal. The output is untrusted data of the sandbox. It can hold
+text that you typed in the session.
+
+With --format json, each line is one JSON object.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --follow` | Wait for new lines until the sandbox stops. |
+| `--source STRING` | Show only one source: agent or helper. |
+| `-n, --tail N` | Show only the last N lines of each source (0 shows all). |
+| `-t, --timestamps` | Start each line with its time. |
+
+Examples:
+
+```console
+$ sandpit logs claude-my-app
+$ sandpit logs claude-my-app --follow --tail 20
+$ sandpit logs claude-my-app --source helper --timestamps
+```
+
 ### sandpit ls
 
 List sandboxes.
@@ -201,11 +258,16 @@ List sandboxes.
 sandpit ls [flags]
 ```
 
-Aliases: `list`.
+Aliases: `list`, `ps`.
 
 List shows the sandboxes that are not stopped. Use -a to show all
 sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper").
+servers (AGENT "MCP helper"). When stopped sandboxes are not in the list, a
+line on stderr tells how many.
+
+PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
+the state of each port. LAST USED is the last time that somebody, or the
+agent, used the sandbox.
 
 Options:
 
@@ -225,11 +287,35 @@ Prune removes all stopped sandboxes and their disks. It asks first. The
 question gives the number of changes of review mode that are not applied:
 these changes are lost with the disks.
 
+--filter selects the sandboxes. You can give it more than one time, and a
+sandbox must then agree with all filters:
+
+  until=TIME      the sandboxes that nobody used since TIME. TIME is an age such
+                  as 24h or 7d, or a date such as 2026-05-01 or
+                  2026-05-01T12:00:00Z. For a sandbox that never ran, the time of
+                  its create counts.
+  label=KEY       the sandboxes with this label
+  label=KEY=VALUE the sandboxes with this value of the label
+
+--dry-run shows what prune removes, and removes nothing.
+
+Prune does not remove templates. See sandpit template prune.
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--dry-run` | Show what prune removes, and remove nothing. |
+| `--filter FILTER` | Remove only the sandboxes that agree: until=TIME, label=KEY or label=KEY=VALUE. |
 | `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit prune
+$ sandpit prune --dry-run
+$ sandpit prune --filter until=7d
+```
 
 ### sandpit recreate
 
@@ -278,18 +364,41 @@ $ sandpit recreate my-kit-box --reject-capability clipboard@1
 $ sandpit recreate my-kit-box --reject-capability ''
 ```
 
+### sandpit restart
+
+Stop sandboxes and start them again (the disk stays).
+
+```text
+sandpit restart NAME... | --all [flags]
+```
+
+Restart stops sandboxes and starts them again. The disks stay. The programs in
+the sandbox end, and the agent session starts again. The new run has the
+settings of sandpit update.
+
+Restart also starts a sandbox that is stopped. With --all, it restarts only
+the sandboxes that run. It works on up to 8 sandboxes at the same time.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Restart all running sandboxes. |
+| `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
+
 ### sandpit rm
 
 Remove sandboxes and their disks.
 
 ```text
-sandpit rm NAME... [flags]
+sandpit rm NAME... | --all [flags]
 ```
 
 Aliases: `remove`.
 
 Rm removes sandboxes, their disks, their sandbox rules and their sandbox
-secrets. A running sandbox needs --force.
+secrets. A running sandbox needs --force: its programs get SIGTERM and 1
+second to end.
 
 For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
 the host repository, but only when its URL is still sandpit::NAME. Commits
@@ -300,11 +409,16 @@ For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop.
 
+With --all, rm removes all the sandboxes, also those that run. It asks one
+question first. The question gives the names and what you lose. With
+--all --force, it does not ask.
+
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-f, --force` | Stop a running sandbox first, and do not ask about changes that are not applied. |
+| `-a, --all` | Remove all sandboxes, also those that run (asks one question). |
+| `-f, --force` | Stop a running sandbox first, and do not ask a question. |
 
 ### sandpit run
 
@@ -346,7 +460,11 @@ On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
-terminal closes. Run returns the exit code of the agent.
+terminal closes. When the daemon restarts, run connects to the agent again.
+Run returns the exit code of the agent.
+
+Press Ctrl-C during the create to cancel it. The daemon then removes the new
+sandbox.
 
 Options:
 
@@ -359,6 +477,7 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
@@ -375,6 +494,8 @@ Options:
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
+| `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
+| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
@@ -401,25 +522,137 @@ $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 Start stopped sandboxes and do not attach.
 
 ```text
-sandpit start NAME...
+sandpit start NAME... | --all [flags]
 ```
 
-Start starts stopped sandboxes. The agent session starts too. Use
-sandpit attach NAME to connect to it.
+Start starts stopped sandboxes, up to 8 at the same time. The agent session
+starts too. Use sandpit attach NAME to connect to it.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Start all stopped sandboxes. |
+
+### sandpit stats
+
+Show the CPU, memory, disk and network use of sandboxes.
+
+```text
+sandpit stats [NAME...] [flags]
+```
+
+Stats shows the resources that sandboxes use now, and measures them again each
+2 seconds until you stop it with Ctrl+C. With no NAME, it shows all sandboxes
+that run. --no-stream shows one table and ends.
+
+  CPU       the use of CPU, in percent of all CPUs of the sandbox. 100% means
+            that the sandbox uses all its CPUs.
+  MEMORY    the memory that the sandbox uses on the host, and its limit
+  DISK      the size of the disk of the sandbox on the host, and its limit
+  NET IN    the bytes that the sandbox received through the gateway since the
+            start of the sandbox or of the daemon
+  NET OUT   the bytes that the sandbox sent
+
+A - is a value that the daemon cannot measure, for example of a sandbox that
+does not run. With --format json, each table is one JSON array.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-stream` | Show one table and end. |
+
+Examples:
+
+```console
+$ sandpit stats
+$ sandpit stats claude-my-app --no-stream
+$ sandpit stats --no-stream --json
+```
 
 ### sandpit stop
 
 Stop sandboxes (the disk stays).
 
 ```text
-sandpit stop NAME... [flags]
+sandpit stop NAME... | --all [flags]
 ```
+
+Stop ends all programs in the sandboxes, and then the sandboxes. The disks
+stay. Each program gets SIGTERM and the time of --timeout to end. A program
+with a terminal, such as a shell, also gets SIGHUP. With --timeout 0, the
+programs get no time.
+
+Stop also removes a running sandbox that has --rm (see sandpit create) and
+its disk. When the sandbox has changes of review mode that are not applied,
+it stays, and stop tells why. A sandbox that does not run also stays.
+
+Stop works on up to 8 sandboxes at the same time.
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; at most 86400). The default is `10`. |
+| `-a, --all` | Stop all running sandboxes. |
+| `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
+
+### sandpit update
+
+Change the settings of sandboxes.
+
+```text
+sandpit update NAME... [flags]
+```
+
+Update changes the settings of sandboxes and keeps their disks.
+
+--restart, --idle-timeout and --rm apply at once. The other settings apply at
+the next start. For a sandbox that runs, update tells you to restart it. Then
+run sandpit restart NAME. Until then, sandpit inspect NAME shows the settings
+that wait.
+
+--disk can grow the disk of a sandbox. On the gvisor backend, a new disk limit
+applies at once, and it can also be smaller. The disk of a microVM can only
+grow.
+
+--mount adds a folder of the host. To change a mount, give the same path in
+the sandbox again. --rm-mount and --rm-shadow remove a mount and a shadow
+folder. The data of a shadow folder stays on the disk of the sandbox, and it
+comes back when you add the folder again.
+
+Update cannot change the agent, the workspace, the mode, the template or the
+backend. Make a new sandbox to change them. To change the kits of a sandbox,
+use sandpit recreate.
+
+On a remote host (--host), the source of --mount is a folder on the server.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--cpus N` | Number of CPUs. |
+| `--disk STRING` | Disk limit, for example 64GiB; the disk of a microVM can only grow. |
+| `-e, --env STRING` | Environment variable K=V to set for the agent (repeatable). |
+| `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
+| `--memory STRING` | Memory limit, for example 4GiB. |
+| `--mount STRING` | Extra mount SRC:DST[:ro] to add, or to put in place of the mount at DST (repeatable). |
+| `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
+| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
+| `--rm-env STRING` | Name of an environment variable to remove (repeatable). |
+| `--rm-mount STRING` | Path in the sandbox of an extra mount to remove (repeatable). |
+| `--rm-shadow STRING` | Shadow folder to remove; its data stays on the disk of the sandbox (repeatable). |
+| `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+
+Examples:
+
+```console
+$ sandpit update claude-my-app --memory 8GiB --cpus 4
+$ sandpit update claude-my-app --disk 128GiB
+$ sandpit update claude-my-app --mount ~/src/shared:/src/shared:ro --shadow node_modules
+$ sandpit update claude-my-app --restart unless-stopped --idle-timeout 2h
+$ sandpit update claude-my-app --idle-timeout off --rm=false
+```
 
 ## Commands and files
 
@@ -490,6 +723,10 @@ Cp copies files and folders between a sandbox and the host, as docker cp
 does. One side is NAME:PATH. A relative PATH in the sandbox starts at the
 workdir of the sandbox.
 
+If the sandbox does not run, cp starts it first and tells you so on stderr.
+The sandbox then keeps running. With --no-start, cp fails for a sandbox that
+does not run.
+
   - SRC is a folder and DST is a folder that exists: cp copies SRC into DST.
   - SRC ends with "/.": cp copies the contents of SRC.
   - DST does not exist: cp makes DST with the contents of SRC.
@@ -511,6 +748,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-L, --follow-link` | Follow a symbolic link at SRC. |
+| `--no-start` | Fail when the sandbox is not running; do not start it. |
 
 Examples:
 
@@ -585,8 +823,12 @@ Run a command in a sandbox.
 sandpit exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME [--] CMD [ARGS...] [flags]
 ```
 
-Exec runs a command in a running sandbox and returns its exit code. Put the
-options before NAME.
+Exec runs a command in a sandbox and returns its exit code. Put the options
+before NAME.
+
+If the sandbox does not run, exec starts it first and tells you so on
+stderr. The sandbox then keeps running. With --no-start, exec fails for a
+sandbox that does not run.
 
 With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. A
 signal to the CLI, for example when the terminal closes, also detaches: the
@@ -600,6 +842,7 @@ Options:
 | `-d, --detach` | Start the command and do not attach; print the exec ID. |
 | `-e, --env STRING` | Environment variable K=V (repeatable). |
 | `-i, --interactive` | Send stdin to the command. |
+| `--no-start` | Fail when the sandbox is not running; do not start it. |
 | `-t, --tty` | Give the command a terminal. |
 | `-u, --user STRING` | User name or UID in the sandbox (default: the agent user). |
 | `-w, --workdir STRING` | Working folder in the sandbox. |
@@ -610,6 +853,7 @@ Examples:
 $ sandpit exec -it claude-my-app -- bash
 $ sandpit exec claude-my-app -- git status
 $ echo data | sandpit exec -i claude-my-app -- wc -c
+$ sandpit exec --no-start claude-my-app -- git status
 ```
 
 ## Network
@@ -2237,19 +2481,13 @@ Aliases: `remove`.
 Show the kits, the capabilities and the permissions of a sandbox.
 
 ```text
-sandpit kit selection NAME [flags]
+sandpit kit selection NAME
 ```
 
 Selection shows the kit state of a sandbox: its kits with the names of
 their arguments, the kit phase, the capability requests that the daemon
 selected and skipped, and the permissions of the sandbox. A skipped request
 shows the reason. The argument values never show.
-
-Options:
-
-| Option | Description |
-| --- | --- |
-| `--json` | Print the kit state as JSON (the same as --format json). |
 
 ### sandpit kit volumes
 
@@ -2376,6 +2614,41 @@ sandpit template ls
 ```
 
 Aliases: `list`.
+
+### sandpit template prune
+
+Remove templates and files that no sandbox uses.
+
+```text
+sandpit template prune [flags]
+```
+
+Prune frees the disk space of templates. It removes:
+
+  - the files that a pull left when it stopped
+  - the templates that lost their reference, because a newer image has it now
+  - with --all, also each other template that no sandbox uses
+
+It asks first when it removes templates. The next sandbox that needs a removed
+template pulls it again. An official agent template that you remove is built
+again, and this can take some minutes.
+
+Prune does not remove kits. See sandpit kit rm.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Also remove the templates that have a reference, when no sandbox uses them. |
+| `--dry-run` | Show what prune removes, and remove nothing. |
+| `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit template prune
+$ sandpit template prune --all --dry-run
+```
 
 ### sandpit template pull
 
@@ -3613,7 +3886,15 @@ Show the daemon log.
 sandpit daemon logs [--follow] [--tail N] [flags]
 ```
 
-Logs shows the log file of the daemon (JSON lines). With systemd, also see: journalctl --user -u sandpitd.
+Logs shows the log of the daemon. In a terminal, each line has the time, the
+level, the message and the attributes. In a pipe or a file, logs writes the
+lines of the log file, which are JSON. --format json always gives the JSON
+lines, and --format table always gives the text.
+
+The daemon starts a new log file at 10 MiB and keeps two old files. Logs
+shows the old files first.
+
+With systemd, also see: journalctl --user -u sandpitd.
 
 Options:
 
@@ -3654,6 +3935,28 @@ Examples:
 ```console
 $ sandpit daemon reload
 ```
+
+### sandpit daemon restart
+
+Restart the daemon (the sandboxes keep running).
+
+```text
+sandpit daemon restart [flags]
+```
+
+Restart stops sandpitd as "sandpit daemon stop" does, and starts it as
+"sandpit daemon start" does. With no daemon, it only starts one. Use it
+after an update, after a change of a setting that the daemon reads only at
+its start, and for a daemon that does not answer.
+
+The sandboxes and the agents in them keep running. "sandpit run" and
+"sandpit attach" connect to the new daemon again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--timeout DURATION` | How long to wait for the new daemon. The default is `30s`. |
 
 ### sandpit daemon start
 
@@ -3722,8 +4025,23 @@ process (TerminateProcess), but only when its program is sandpitd.exe.
 Show the disk usage of templates, sandboxes and the registry mirror.
 
 ```text
-sandpit df
+sandpit df [flags]
 ```
+
+Df shows the disk space that Sandpit uses on the host.
+
+--verbose also shows each template, the volumes of kits, and the state, the disk
+limit and the last use of each sandbox. It helps to find what you can remove:
+
+  sandpit prune                 the stopped sandboxes
+  sandpit template prune        the files of pulls that stopped
+  sandpit template prune --all  the templates that no sandbox uses
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-v, --verbose` | Show each template and volume, and details of the sandboxes. |
 
 ### sandpit doctor
 
@@ -3736,10 +4054,11 @@ sandpit doctor
 Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
-Git and the Git remote helper git-remote-sandpit, the daemon, the
-backends, the resource limits, the secret store, the secrets, the registry
-mirror and the SSH agent of the host. Each check shows ok, warn, fail or info, and a
-hint. Doctor returns exit code 1 when a check fails.
+Git and the Git remote helper git-remote-sandpit, the free disk space, the
+settings file, the daemon, the backends, the resource limits, the secret
+store, the secrets, the registry mirror and the SSH agent of the host. Each
+check shows ok, warn, fail or info, and a hint. Doctor returns exit code 1
+when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -3769,6 +4088,14 @@ Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
 warning, because only clone mode needs it.
+
+The "disk space" line shows the free space of the disk with the data
+folder: the templates and the disks of the sandboxes. Below 10 GiB it is a
+warning. When the disk is full, it is a failure: a sandbox cannot start.
+
+The "settings" lines show an error in settings.yaml, each value that is out
+of its limits, and each key that Sandpit does not know, with its line
+number. Such a key has no effect.
 
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
@@ -3913,10 +4240,15 @@ Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
 empties the cache of the registry mirror. Secrets and templates stay.
 
+With --all, it removes everything: also the templates, the secrets, the
+settings, the user service of the daemon and the folders of Sandpit, as
+sandpit uninstall does.
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--all` | Remove everything of Sandpit, as sandpit uninstall does. |
 | `-f, --force` | Do not ask for a confirmation. |
 
 ### sandpit settings
@@ -4362,6 +4694,48 @@ certificate, the SHA-256 fingerprint of the server certificate and the
 expiry of the server certificate. Compare the CA fingerprint with the one
 in the client bundle. Compare the server fingerprint with the certificate
 that the listener shows to a client.
+
+### sandpit uninstall
+
+Remove all sandboxes, templates, secrets, settings and data.
+
+```text
+sandpit uninstall [flags]
+```
+
+Uninstall removes all that Sandpit keeps for your user:
+
+  - the sandboxes and their disks
+  - the templates, the kits and their volumes, and the registry mirror
+  - the secrets, also the ones in the keychain
+  - the settings, the policy, the API tokens and the saved hosts
+  - the user service of the daemon, and the Include line of sandpit editor
+    in ~/.ssh/config
+  - the logs, and the folders of Sandpit
+
+It shows the list and asks one question. --dry-run shows the list only.
+
+The folders of your projects stay. The programs of Sandpit stay too: the
+command tells how to remove them. When a variable such as SANDPIT_DATA_DIR
+names a folder, only the files of Sandpit in it go, and the user service
+stays, because it can belong to the daemon of the default folders.
+
+It also works with files that belong to your subordinate IDs, which "rm"
+cannot remove.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show what goes, and remove nothing. |
+| `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit uninstall --dry-run
+$ sandpit uninstall
+```
 
 ### sandpit version
 

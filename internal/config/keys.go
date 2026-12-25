@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm-labs/sandpit/internal/nearest"
 )
 
 // KeyType is the type of the value of a key.
@@ -260,33 +262,12 @@ func nearKeys(name string) []string {
 	}
 	if len(out) == 0 {
 		for _, k := range settingsKeys {
-			if len(name) <= 64 && EditDistance(name, k.Name) <= 3 {
+			if nearest.Distance(name, k.Name) <= 3 {
 				out = append(out, k.Name)
 			}
 		}
 	}
 	return out[:min(len(out), maxNear)]
-}
-
-// EditDistance is the Levenshtein distance of a and b.
-func EditDistance(a, b string) int {
-	row := make([]int, len(b)+1)
-	for j := range row {
-		row[j] = j
-	}
-	for i := range len(a) {
-		prev := row[0]
-		row[0] = i + 1
-		for j := range len(b) {
-			d := prev
-			if a[i] != b[j] {
-				d++
-			}
-			prev = row[j+1]
-			row[j+1] = min(d, row[j+1]+1, row[j]+1)
-		}
-	}
-	return row[len(b)]
 }
 
 // Resolved returns s with the default of each key that s does not set, so
@@ -754,19 +735,9 @@ func CheckFile(data []byte) (problems []string, err error) {
 	for _, err := range s.LimitErrors() {
 		problems = append(problems, err.Error())
 	}
-	for _, k := range unknownIn(data) {
+	keys, _ := unknownIn(data) // parseFile gave the error of a bad file.
+	for _, k := range keys {
 		problems = append(problems, k.String())
 	}
 	return problems, nil
-}
-
-// unknownIn returns the unknown keys of data, a text that Load accepts.
-func unknownIn(data []byte) []UnknownKey {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
-		return nil
-	}
-	var out []UnknownKey
-	walkKeys(reflect.TypeFor[Settings](), doc.Content[0], "", &out)
-	return out
 }

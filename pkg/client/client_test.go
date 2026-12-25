@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -207,6 +208,14 @@ func TestUnreachable(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "socket does not exist") {
 		t.Errorf("message = %q", err.Error())
+	}
+	if !u.NotRunning() {
+		t.Error("a missing socket does not tell that no daemon runs")
+	}
+	for _, e := range []error{&sshStartError{syscall.ENOENT}, &SSHError{ExitCode: 255}, syscall.EACCES, context.DeadlineExceeded} {
+		if (&UnreachableError{Err: e}).NotRunning() {
+			t.Errorf("%v tells that no daemon runs", e)
+		}
 	}
 
 	// A socket file with no process, as after a crash of the daemon.
@@ -1609,5 +1618,46 @@ func TestIsOldDaemon(t *testing.T) {
 	}
 	if IsOldDaemon(nil) || IsOldDaemon(errors.New("no API endpoint GET /x")) {
 		t.Error("an error that is not of the daemon")
+	}
+}
+
+// TestAttachClosedAtOnce checks the attach to a daemon that closes the
+// connection at once, for example because it stops: Wait tells it, and not a
+// write error of Attach.
+func TestAttachClosedAtOnce(t *testing.T) {
+	c, srv := newTestClient(t)
+	srv.AddSandbox(api.Sandbox{Name: "box"})
+	srv.ExecFunc = func(*clienttest.ExecIO) int { return clienttest.DropAttach }
+	x, err := c.CreateExec(t.Context(), "box", api.ExecCreate{Agent: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 100 {
+		s, err := c.Attach(t.Context(), x.Id, AttachOptions{Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Wait(); !errors.Is(err, ErrNoExitCode) {
+			t.Fatalf("err = %v, want ErrNoExitCode", err)
+		}
+	}
+}
+
+func TestUnknownField(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&Error{Status: 400, Message: `bad JSON body: unknown field "auto_remove"`}, "auto_remove"},
+		{fmt.Errorf("create: %w", &Error{Status: 400, Message: `bad JSON body: unknown field "x"`}), "x"},
+		{&Error{Status: 400, Message: `bad JSON body: unknown field "x`}, ""},
+		{&Error{Status: 400, Message: "agent is required"}, ""},
+		{&Error{Status: 404, Message: `unknown field "x"`}, ""},
+		{errors.New(`unknown field "x"`), ""},
+		{nil, ""},
+	} {
+		if got := UnknownField(tc.err); got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }

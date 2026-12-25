@@ -155,9 +155,11 @@ def sync_detailed(
     health check), `auth-blocked` (20 failed authentications in one
     minute from one source), `credential-rate` (a credential binding
     of a sandbox is over its rate limit), `credential-rejected` (a
-    server refused a stored secret, for example with HTTP 401) and
+    server refused a stored secret, for example with HTTP 401),
     `own-credential` (a sandbox used a credential that is not from the
-    gateway, and `credentials.only_injected` is on).
+    gateway, and `credentials.only_injected` is on) and `auto-remove`
+    (the daemon did not remove a sandbox with `auto_remove` after its
+    stop).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -283,9 +285,11 @@ def sync(
     health check), `auth-blocked` (20 failed authentications in one
     minute from one source), `credential-rate` (a credential binding
     of a sandbox is over its rate limit), `credential-rejected` (a
-    server refused a stored secret, for example with HTTP 401) and
+    server refused a stored secret, for example with HTTP 401),
     `own-credential` (a sandbox used a credential that is not from the
-    gateway, and `credentials.only_injected` is on).
+    gateway, and `credentials.only_injected` is on) and `auto-remove`
+    (the daemon did not remove a sandbox with `auto_remove` after its
+    stop).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -406,9 +410,11 @@ async def asyncio_detailed(
     health check), `auth-blocked` (20 failed authentications in one
     minute from one source), `credential-rate` (a credential binding
     of a sandbox is over its rate limit), `credential-rejected` (a
-    server refused a stored secret, for example with HTTP 401) and
+    server refused a stored secret, for example with HTTP 401),
     `own-credential` (a sandbox used a credential that is not from the
-    gateway, and `credentials.only_injected` is on).
+    gateway, and `credentials.only_injected` is on) and `auto-remove`
+    (the daemon did not remove a sandbox with `auto_remove` after its
+    stop).
 
     No event has a token, an authorisation code or the content of a
     file.
@@ -532,9 +538,11 @@ async def asyncio(
     health check), `auth-blocked` (20 failed authentications in one
     minute from one source), `credential-rate` (a credential binding
     of a sandbox is over its rate limit), `credential-rejected` (a
-    server refused a stored secret, for example with HTTP 401) and
+    server refused a stored secret, for example with HTTP 401),
     `own-credential` (a sandbox used a credential that is not from the
-    gateway, and `credentials.only_injected` is on).
+    gateway, and `credentials.only_injected` is on) and `auto-remove`
+    (the daemon did not remove a sandbox with `auto_remove` after its
+    stop).
 
     No event has a token, an authorisation code or the content of a
     file.

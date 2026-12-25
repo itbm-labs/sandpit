@@ -31,12 +31,14 @@ import (
 
 // Timeouts of the driver. Variables, so that tests can change them.
 var (
-	startTimeout       = 60 * time.Second
-	readyPollInterval  = 100 * time.Millisecond
-	helperStopExtra    = 2 * time.Second
-	killTimeout        = 10 * time.Second
-	defaultStopTimeout = 10 * time.Second
-	logTailBytes       = 4 << 10
+	startTimeout      = 60 * time.Second
+	readyPollInterval = 100 * time.Millisecond
+	// guestStopExtra is the shortest wait for the answer and the exit of
+	// the guest agent, also when the stop timeout is 0.
+	guestStopExtra  = 2 * time.Second
+	helperStopExtra = 2 * time.Second
+	killTimeout     = 10 * time.Second
+	logTailBytes    = 4 << 10
 	// maxLogLine is the longest line of the helper log in an error, in
 	// bytes.
 	maxLogLine = 1024
@@ -519,6 +521,9 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	c.limitsApplied = &applied
 	d.mu.Unlock()
 	if err := d.waitReady(ctx, spec.ID, c); err != nil {
+		if readStopReason(run) == backend.StopReasonMemoryLimit {
+			err = fmt.Errorf("%w: the sandbox needs more than its memory limit of %d MiB to start", err, spec.Resources.MemoryBytes>>20)
+		}
 		d.kill(c.pid)
 		select {
 		case <-c.done:
@@ -651,14 +656,14 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 		d.cleanupStopped(id, run)
 		return nil
 	}
-	if timeout <= 0 {
-		timeout = defaultStopTimeout
-	}
+	timeout = max(timeout, 0)
 	pid := st.HelperPID
 
-	// 1. Ask the guest agent to stop.
+	// 1. Ask the guest agent to stop. With a timeout of 0, the agent still
+	// gets a short time to kill the processes and to write the file system
+	// caches to disk.
 	if err := d.shutdownGuest(ctx, id, timeout); err == nil {
-		if d.waitExit(ctx, id, pid, timeout) {
+		if d.waitExit(ctx, id, pid, max(timeout, guestStopExtra)) {
 			d.cleanupStopped(id, run)
 			return nil
 		}
@@ -686,14 +691,17 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 	return nil
 }
 
+// shutdownGuest sends OpShutdown to the guest agent of sandbox id, and
+// waits for the answer. The wait is timeout, but at least guestStopExtra.
 func (d *driver) shutdownGuest(ctx context.Context, id string, timeout time.Duration) error {
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	dial := min(timeout+guestStopExtra, 5*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, dial)
 	defer cancel()
 	conn, err := d.DialGuest(cctx, id)
 	if err != nil {
 		return err
 	}
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(dial))
 	c, _, err := guestproto.NewClient(conn)
 	if err != nil {
 		return err
@@ -702,7 +710,7 @@ func (d *driver) shutdownGuest(ctx context.Context, id string, timeout time.Dura
 	_ = conn.SetDeadline(time.Time{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: int(timeout / time.Millisecond)})
+		_, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: guestproto.ShutdownTimeoutMS(timeout)})
 		done <- err
 	}()
 	select {
@@ -712,7 +720,7 @@ func (d *driver) shutdownGuest(ctx context.Context, id string, timeout time.Dura
 			return err
 		}
 		return nil
-	case <-time.After(timeout):
+	case <-time.After(max(timeout, guestStopExtra)):
 		return nil // The wait for the exit decides.
 	case <-ctx.Done():
 		return ctx.Err()
@@ -802,7 +810,7 @@ func (d *driver) cleanupStopped(id, run string) {
 // removeRuntimeFiles removes the files of the last helper from the runtime
 // folder root.
 func removeRuntimeFiles(root *os.Root) {
-	for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile, vmmconf.GuestDir + "/" + vmmconf.AgentSocket} {
+	for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile, vmmconf.StopFile, vmmconf.GuestDir + "/" + vmmconf.AgentSocket} {
 		_ = root.Remove(f)
 	}
 }
@@ -848,10 +856,10 @@ func (d *driver) status(id string) (backend.Status, error) {
 	pidPath := filepath.Join(run, vmmconf.PIDFile)
 	pid, mtime, err := helperproc.ReadPIDFile(pidPath)
 	if err != nil {
-		return backend.Status{State: backend.StateStopped}, nil
+		return backend.Status{State: backend.StateStopped, StopReason: readStopReason(run)}, nil
 	}
 	if !d.alive(id, pid) {
-		return backend.Status{State: backend.StateStopped, Message: "the helper is not running"}, nil
+		return backend.Status{State: backend.StateStopped, Message: "the helper is not running", StopReason: readStopReason(run)}, nil
 	}
 	st := backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime}
 	if gpid, _, err := helperproc.ReadPIDFile(filepath.Join(run, vmmconf.GuestPIDs)); err == nil {
@@ -864,6 +872,26 @@ func (d *driver) status(id string) (backend.Status, error) {
 	}
 	d.mu.Unlock()
 	return st, nil
+}
+
+// readStopReason returns the reason of the end of the last run, from the file
+// that the helper wrote in the runtime folder run, or "".
+func readStopReason(run string) string {
+	data, _, err := helperproc.ReadFile(filepath.Join(run, vmmconf.StopFile), vmmconf.MaxStopFile)
+	if err != nil {
+		return ""
+	}
+	i, err := vmmconf.ParseStopInfo(data)
+	if err != nil {
+		return ""
+	}
+	switch i.Reason {
+	case vmmconf.StopMemoryLimit:
+		return backend.StopReasonMemoryLimit
+	case vmmconf.StopHostMemory:
+		return backend.StopReasonHostMemory
+	}
+	return ""
 }
 
 func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {

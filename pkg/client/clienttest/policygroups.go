@@ -12,11 +12,11 @@ import (
 
 // ListPolicyGroups implements api.ServerInterface. It gives the groups of
 // the daemon. With NoGroups, it answers as a daemon that has no groups.
-func (s *Server) ListPolicyGroups(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) ListPolicyGroups(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.NoGroups {
-		writeError(w, http.StatusNotFound, "not_found", "no such endpoint", "")
+		writeError(w, http.StatusNotFound, "not_found", "no API endpoint "+r.Method+" "+r.URL.Path, "")
 		return
 	}
 	out := []api.PolicyGroup{}

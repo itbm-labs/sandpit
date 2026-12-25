@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 )
 
@@ -171,7 +171,7 @@ func NearService(name string) string {
 	for _, svc := range Services() {
 		// A short name is near to many words: allow one change for each
 		// three letters.
-		if d := config.EditDistance(name, svc.Name); svc.Available() && d < best && d <= max(1, len(svc.Name)/3) {
+		if d := nearest.Distance(name, svc.Name); svc.Available() && d < best && d <= max(1, len(svc.Name)/3) {
 			best, near = d, svc.Name
 		}
 	}
