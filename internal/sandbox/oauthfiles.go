@@ -139,13 +139,15 @@ func (m *manager) agentFiles(sb *Sandbox) ([]guestproto.AgentFile, *Error) {
 
 // startFiles returns the agent files for guestproto.Config.Files at a
 // start: the files of the OAuth adapter, then the MCP files (mcpFiles),
-// then the setup files (setupFiles). launch is the start command of the
-// agent, and env is its environment. An error of the OAuth files goes to
+// then the setup files (setupFiles). For a kit sandbox, setup are the setup
+// files, which it gets later. left are the setup files that setupFiles
+// leaves out. launch is the start command of the agent, and env is its
+// environment. An error of the OAuth files goes to
 // the log, and the sandbox starts with no OAuth files: the agent can still
 // use an API key or a login in the sandbox. MCP files and setup files that
 // do not go with the other files go to the log, and the sandbox starts
 // without them.
-func (m *manager) startFiles(sb *Sandbox, launch []string, env map[string]string) []guestproto.AgentFile {
+func (m *manager) startFiles(sb *Sandbox, launch []string, env map[string]string) (files, setup []guestproto.AgentFile, left []string) {
 	files, xerr := m.agentFiles(sb)
 	if xerr != nil {
 		m.log.Warn("the sandbox starts with no agent files", "sandbox", sb.Name, "err", xerr.Message)
@@ -153,7 +155,11 @@ func (m *manager) startFiles(sb *Sandbox, launch []string, env map[string]string
 	}
 	login := len(files) > 0
 	files = m.addFiles(sb, files, "the sandbox starts with no MCP gateway entry", m.mcpFiles(sb))
-	return m.addFiles(sb, files, noSetupFiles, m.setupFiles(sb, launch, env, login))
+	setup, left = m.setupFiles(sb, launch, env, login)
+	if sb.Kit != nil {
+		return files, setup, left
+	}
+	return m.addFiles(sb, files, noSetupFiles, setup), nil, left
 }
 
 // noSetupFiles is the log message for setup files that a guest does not get.

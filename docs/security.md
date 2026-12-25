@@ -391,7 +391,10 @@ answer "yes" for the workspace of a sandbox (see
 - The agent runs with no permission prompts in the official templates. It
   can already run each command of the workspace.
 - The answer is only in the files of the sandbox. It does not change the
-  settings of the agent on your host.
+  settings of the agent on your host. When the folder of the agent in the
+  sandbox is a mount of a host folder, for example with
+  `--mount ~/.codex:~/.codex`, Sandpit writes no answer there. A warning
+  names the files, and the agent asks its questions.
 
 The risk that stays is the same as for the agent itself. A workspace that
 you do not know can use the hosts and the credentials of the sandbox. For
@@ -507,8 +510,8 @@ Risks that stay:
 - An approved page can ask you for data or offer a download. Treat it as
   any other link from an unknown source.
 - A mount of the agent folder of the host, for example `~/.claude` or
-  `~/.gemini`, lets the guest agent write placeholder files into these
-  host folders.
+  `~/.gemini`, lets the guest agent write the placeholder files of a login
+  and the entry of the MCP gateway into these host folders.
 - `sandpit secret rm google` sends no revoke request to Google. Remove the
   access of Gemini CLI in your Google account to end the login.
 

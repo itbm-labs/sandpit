@@ -18,6 +18,7 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/templates"
@@ -294,6 +295,9 @@ type kitRun struct {
 	// host (templates.Template.RootfsDir), or "" when the backend uses a
 	// base disk.
 	rootfs string
+	// setup are the setup files of the agent (setupfiles.go) for the current
+	// start.
+	setup []guestproto.AgentFile
 }
 
 // registeredHandler is a kitHandler with its types in full form.

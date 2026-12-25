@@ -243,7 +243,7 @@ func (m *manager) pushCredentialTo(ctx context.Context, e *entry, c CredentialCh
 			return "", err
 		}
 	}
-	login, err := m.pushCredentialFiles(cctx, rt, sb, ag, c, env)
+	login, err := m.pushCredentialFiles(cctx, e, rt, sb, ag, c, env)
 	if err != nil {
 		return "", err
 	}
@@ -337,7 +337,7 @@ func (m *manager) credentialVars(sb *Sandbox, c CredentialChange) (names []strin
 // returns true when the guest got its first login for the service: the
 // placeholders of an earlier login stay the same, so an agent that has them
 // needs nothing.
-func (m *manager) pushCredentialFiles(ctx context.Context, rt *runtime, sb *Sandbox, ag agentState, c CredentialChange, env map[string]string) (bool, error) {
+func (m *manager) pushCredentialFiles(ctx context.Context, e *entry, rt *runtime, sb *Sandbox, ag agentState, c CredentialChange, env map[string]string) (bool, error) {
 	ad, ok := agents.Lookup(sb.Agent)
 	if c.Custom || !ok || ad.OAuth == nil || ad.OAuth.Service != c.Name {
 		return false, nil
@@ -356,7 +356,9 @@ func (m *manager) pushCredentialFiles(ctx context.Context, rt *runtime, sb *Sand
 	if sb.Kit == nil {
 		launch = append(slices.Clone(ag.Command), sb.AgentArgs...)
 	}
-	files = m.addFiles(sb, files, noSetupFiles, m.setupFiles(sb, launch, maps.Clone(env), login))
+	setup, left := m.setupFiles(sb, launch, maps.Clone(env), login)
+	m.setSetupWarning(e, left)
+	files = m.addFiles(sb, files, noSetupFiles, setup)
 	if err := m.sendFiles(ctx, rt, sb, files); err != nil {
 		return false, fmt.Errorf("the credential files: %w", err)
 	}

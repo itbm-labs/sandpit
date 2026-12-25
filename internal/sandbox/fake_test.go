@@ -716,6 +716,19 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		g.upper.serve(req, st)
+	case guestproto.OpAgentFiles:
+		g.mu.Lock()
+		supported := slices.Contains(g.features, guestproto.FeatureAgentFiles)
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		if err := guestproto.ValidateAgentFiles(req.Files); err != nil {
+			fail("%v", err)
+			return
+		}
+		_ = guestproto.WriteJSON(st, ok)
 	case guestproto.OpKitInstall, guestproto.OpKitStart:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeatureKit)

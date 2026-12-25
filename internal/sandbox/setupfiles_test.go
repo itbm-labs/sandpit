@@ -2,15 +2,20 @@ package sandbox
 
 import (
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/docker/sandbox-kit-spec/v3/spec"
+
 	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
@@ -63,7 +68,7 @@ func TestSetupFilesStart(t *testing.T) {
 	// The template gives a command with permission prompts: see
 	// agents.SetupInfo.Command. The arguments of the user count too.
 	launch := []string{"claude"}
-	if f := te.mi.setupFiles(te.get(sb.ID), launch, g.Env, false); len(f) != 2 || f[1].Merge["skipDangerousModePermissionPrompt"] != nil {
+	if f, _ := te.mi.setupFiles(te.get(sb.ID), launch, g.Env, false); len(f) != 2 || f[1].Merge["skipDangerousModePermissionPrompt"] != nil {
 		t.Errorf("with permission prompts: %+v", f)
 	}
 
@@ -92,8 +97,124 @@ func TestSetupFilesNoCredential(t *testing.T) {
 	if f, ok := setupOnly(te.drv.spec(codex.ID).Guest.Files)[".codex/auth.json"]; ok {
 		t.Errorf("auth.json with no secret: %+v", f)
 	}
-	if f := te.mi.setupFiles(&Sandbox{Agent: "claude", Workdir: "/w", Helper: &HelperInfo{}}, nil, nil, false); f != nil {
+	if f, _ := te.mi.setupFiles(&Sandbox{Agent: "claude", Workdir: "/w", Helper: &HelperInfo{}}, nil, nil, false); f != nil {
 		t.Errorf("a helper sandbox: %+v", f)
+	}
+}
+
+// The answers are for the sandbox only. With a mount of the folder of the
+// agent, they must not go through the mount to the settings of the user on the
+// host: there, the agent must ask again.
+func TestSetupFilesHostFolder(t *testing.T) {
+	te := newTestEnv(t)
+	te.setSettings(func(s *config.Settings) { s.Agents["gemini"] = s.Agents["claude"] })
+	for _, s := range []string{"anthropic", "openai", "google"} {
+		if err := te.sec.Set(secrets.ScopeGlobal, s, []byte("sk-real-value-of-the-user")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setupWarnings := func(id string) []string {
+		return slices.DeleteFunc(slices.Clone(te.get(id).Warnings), func(w string) bool { return !strings.HasPrefix(w, setupPrefix) })
+	}
+	for _, tt := range []struct {
+		agent, mount string
+		keep         []string
+		left         string
+	}{
+		{"claude", ".claude", []string{".claude.json"}, "~/.claude/settings.json"},
+		{"codex", ".codex", nil, "~/.codex/auth.json and ~/.codex/config.toml"},
+		{"gemini", ".gemini", nil, "~/.gemini/settings.json"},
+		{"kiro", ".kiro/settings", nil, "~/.kiro/settings/cli.json"},
+	} {
+		for _, ro := range []bool{false, true} {
+			sb := te.create(CreateRequest{Agent: tt.agent, Workspace: workspaceDir(t, tt.agent), Start: true, AllowSensitive: true,
+				Template: "oci-layout:" + te.layout + ":shell", Mounts: []backend.Mount{{Source: t.TempDir(), Destination: "~/" + tt.mount, ReadOnly: ro}}})
+			files := setupOnly(te.drv.spec(sb.ID).Guest.Files)
+			for p := range files {
+				if strings.HasPrefix(p, tt.mount+"/") {
+					t.Errorf("%s: the file %s goes to the host", tt.agent, p)
+				}
+			}
+			for _, p := range tt.keep {
+				if _, ok := files[p]; !ok {
+					t.Errorf("%s: no file %s", tt.agent, p)
+				}
+			}
+			want := []string{setupPrefix + "Sandpit does not write its answers to " + tt.left + ", because it writes no answers to a folder of the host. The agent can ask its first questions."}
+			if got := setupWarnings(sb.ID); !slices.Equal(got, want) {
+				t.Errorf("%s: warnings %q, want %q", tt.agent, got, want)
+			}
+			te.mustOp(te.m.Remove(bg, sb.ID, true))
+		}
+	}
+
+	// A mount at another place changes nothing.
+	sb := te.create(CreateRequest{Agent: "codex", Workspace: workspaceDir(t, "other"), Start: true,
+		Mounts: []backend.Mount{{Source: t.TempDir(), Destination: "/mnt/.codex"}}})
+	if files := setupOnly(te.drv.spec(sb.ID).Guest.Files); len(files) != 2 || len(setupWarnings(sb.ID)) != 0 {
+		t.Errorf("files %+v, warnings %q", files, setupWarnings(sb.ID))
+	}
+}
+
+// The push of a new credential also writes no answer to a folder of the host.
+func TestSetupFilesHostFolderPush(t *testing.T) {
+	d := &filesDriver{}
+	te := newTestEnv(t, withFilesDriver(d))
+	sb := te.create(CreateRequest{Agent: "codex", Workspace: workspaceDir(t, "x"),
+		Mounts: []backend.Mount{{Source: t.TempDir(), Destination: "~/.codex"}}})
+	te.drv.guest(sb.ID).setForward([]string{guestproto.FeatureAgentFiles, guestproto.FeatureAgentFiles2, guestproto.FeatureAgentFiles3}, nil)
+	te.mustOp(te.m.Start(bg, sb.Name))
+	if err := te.sec.Set(secrets.ScopeGlobal, "openai", []byte("sk-real-value-of-the-user")); err != nil {
+		t.Fatal(err)
+	}
+	te.m.PushCredential(bg, CredentialChange{Scope: secrets.ScopeGlobal, Name: "openai"})
+	for _, call := range d.pushes() {
+		for _, f := range call {
+			t.Errorf("the file %s goes to the host", f.Path)
+		}
+	}
+	if w := strings.Join(te.get(sb.ID).Warnings, "\n"); !strings.Contains(w, "~/.codex/auth.json and ~/.codex/config.toml") {
+		t.Errorf("warnings %q", w)
+	}
+}
+
+// A kit sandbox gets the answers after the files and the hooks of its kits,
+// so that a kit file that does not replace a file is written. The agent
+// starts after them.
+func TestSetupFilesKit(t *testing.T) {
+	te := newTestEnv(t)
+	if err := te.sec.Set(secrets.ScopeGlobal, "anthropic", []byte("sk-real-value-of-the-user")); err != nil {
+		t.Fatal(err)
+	}
+	keep := false
+	ref := writeRuntimeKitLayout(t, nil, lifecycleCap(t, spec.Lifecycle{
+		Files: []spec.File{{Path: "/home/agent/.claude/settings.json", Content: `{"model":"kit-model"}`, Overwrite: &keep}},
+	}))
+	sb := te.create(CreateRequest{Agent: "claude", Name: "kitclaude", Kits: []kits.RefArgs{{Ref: ref}}})
+	g := te.setKitGuest(sb.ID, nil)
+	g.mu.Lock()
+	g.features = append(g.features, guestproto.FeatureAgentFiles, guestproto.FeatureAgentFiles2, guestproto.FeatureAgentFiles3)
+	g.mu.Unlock()
+	te.mustOp(te.m.Start(bg, sb.Name))
+	if files := setupOnly(te.drv.spec(sb.ID).Guest.Files); len(files) != 0 {
+		t.Errorf("the guest writes %+v before the kits", files)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var ops []string
+	for _, r := range g.reqs {
+		switch r.Op {
+		case guestproto.OpAgentFiles:
+			if f := setupOnly(r.Files); len(f) != 2 || f[".claude/settings.json"].Rule != guestproto.AgentFileRuleDefaults {
+				t.Errorf("setup files %+v", r.Files)
+			}
+			fallthrough
+		case guestproto.OpKitStart, guestproto.OpExecStart:
+			ops = append(ops, r.Op)
+		}
+	}
+	if want := []string{guestproto.OpKitStart, guestproto.OpAgentFiles, guestproto.OpExecStart}; !slices.Equal(ops, want) {
+		t.Errorf("operations %q, want %q", ops, want)
 	}
 }
 

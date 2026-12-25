@@ -204,7 +204,12 @@ func inHostFolder(sb *Sandbox, p string) bool {
 // setAgentConfigWarnings replaces the warnings about the configuration of the
 // user. The names of files come from the host.
 func (m *manager) setAgentConfigWarnings(e *entry, notes []string) {
-	old := func(w string) bool { return strings.HasPrefix(w, agentConfigPrefix) }
+	m.replaceWarnings(e, agentConfigPrefix, notes)
+}
+
+// replaceWarnings replaces the warnings of the sandbox that start with prefix.
+func (m *manager) replaceWarnings(e *entry, prefix string, notes []string) {
+	old := func(w string) bool { return strings.HasPrefix(w, prefix) }
 	m.mu.Lock()
 	has := slices.ContainsFunc(e.sb.Warnings, old)
 	m.mu.Unlock()
@@ -214,7 +219,7 @@ func (m *manager) setAgentConfigWarnings(e *entry, notes []string) {
 	m.update(e, func(s *Sandbox) {
 		s.Warnings = slices.DeleteFunc(s.Warnings, old)
 		for _, n := range notes {
-			s.Warnings = append(s.Warnings, agentConfigPrefix+cleanText(n, maxErrText)+".")
+			s.Warnings = append(s.Warnings, prefix+cleanText(n, maxErrText)+".")
 		}
 	})
 }

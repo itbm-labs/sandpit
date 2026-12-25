@@ -280,6 +280,7 @@ func (m *manager) runKitPhases(ctx context.Context, e *entry, kr *kitRun, progre
 		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{} })
 		return xerr
 	}
+	m.sendKitSetup(ctx, rt, kr)
 	cur, _ := m.snapshot(e)
 	if !needsClone(cur) && !IsWithoutAgent(ctx) {
 		resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})

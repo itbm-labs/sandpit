@@ -265,6 +265,11 @@ The `copilot`, `opencode` and `docker-agent` agents ask no such question.
   stays, so that you can log in in the sandbox.
 - Sandpit approves only its own placeholder. When you give Claude Code a key
   with `--env ANTHROPIC_API_KEY=...`, Claude Code asks for the approval.
+- Sandpit writes no answers into a folder of the host. An example is
+  `--mount ~/.codex:~/.codex`. A warning in `sandpit inspect NAME` names the
+  files, and the agent asks its questions.
+- In a kit sandbox, Sandpit writes the answers after the files and the hooks
+  of the kits. The values of the kits stay.
 - The trust in the workspace folder lets the hooks and the MCP servers of the
   workspace run in the sandbox. See
   [Trust in the workspace](security.md#trust-in-the-workspace).
