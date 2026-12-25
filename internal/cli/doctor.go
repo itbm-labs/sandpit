@@ -71,6 +71,9 @@ type probes struct {
 	// whp checks the Windows Hypervisor Platform (see checkHypervisor).
 	// When it is nil, doctor uses checkHypervisor.
 	whp func() error
+	// hostClipboard returns the clipboard of this computer, or nil. When it
+	// is nil, the CLI uses hostclip.Find.
+	hostClipboard func() hostClipboard
 	// sameContent tells if two files have the same bytes. When it is nil,
 	// doctor uses sameFileContent.
 	sameContent func(a, b string) (bool, error)

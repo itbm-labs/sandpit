@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/termmode"
@@ -16,6 +17,10 @@ const modeResetWait = time.Second
 // modes. It is safe for concurrent use.
 type modeWriter struct {
 	w io.Writer
+	// clip takes the clipboard sequences out of the output, or is nil.
+	clip *sessionClipboard
+	// pastes tells that the program wants bracketed pastes.
+	pastes atomic.Bool
 
 	// lock has a capacity of one. It guards the fields below.
 	lock  chan struct{}
@@ -23,6 +28,9 @@ type modeWriter struct {
 	// ended drops the output that comes after the reset. The attach can
 	// end while the session still sends output.
 	ended bool
+	// pending is a text of the CLI that waits for the end of a sequence in
+	// the output.
+	pending []byte
 }
 
 func newModeWriter(w io.Writer) *modeWriter {
@@ -35,8 +43,39 @@ func (m *modeWriter) Write(p []byte) (int, error) {
 	if m.ended {
 		return len(p), nil
 	}
+	n := len(p)
+	if m.clip != nil {
+		var add []byte
+		p, add = m.clip.output(p)
+		m.pending = append(m.pending, add...)
+	}
 	_, _ = m.modes.Write(p)
-	return m.w.Write(p)
+	m.pastes.Store(m.modes.BracketedPaste())
+	if _, err := m.w.Write(p); err != nil {
+		return 0, err
+	}
+	m.flush()
+	return n, nil
+}
+
+// add writes a text of the CLI between two sequences of the output.
+func (m *modeWriter) add(p []byte) {
+	m.lock <- struct{}{}
+	defer func() { <-m.lock }()
+	if m.ended {
+		return
+	}
+	m.pending = append(m.pending, p...)
+	m.flush()
+}
+
+// flush writes pending when the output is not in a sequence. The caller
+// holds the lock.
+func (m *modeWriter) flush() {
+	if len(m.pending) > 0 && m.modes.Ground() {
+		_, _ = m.w.Write(m.pending)
+		m.pending = nil
+	}
 }
 
 // reset sets back the modes that the output set on the terminal, and only
@@ -84,7 +123,10 @@ func (m *modeWriter) restart() {
 	if !m.modes.Alternate() {
 		undo = append(undo, clearScreen...)
 	}
-	m.modes = termmode.Tracker{}
+	m.modes, m.pending = termmode.Tracker{}, nil
+	if m.clip != nil {
+		m.clip.restart()
+	}
 	_, _ = m.w.Write(undo)
 }
 
