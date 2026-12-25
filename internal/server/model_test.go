@@ -118,7 +118,7 @@ func TestCheckModel(t *testing.T) {
 		Warnings: []string{"a warning"},
 	}
 	m.res.Models[0] = modelserver.Model{Name: "coder:30b", Context: 8192}
-	h.expect(http.StatusOK, "POST", "/v1/models/check", map[string]any{"agent": "claude", "list": true, "model": map[string]any{"provider": "ollama"}}, &res)
+	h.expect(http.StatusOK, "POST", "/v1/models/check", map[string]any{"agent": "claude", "list_only": true, "model": map[string]any{"provider": "ollama"}}, &res)
 	if m.agent != "claude" || !m.list || !reflect.DeepEqual(m.req, &sandbox.ModelRequest{Provider: "ollama"}) {
 		t.Errorf("agent %q, request %+v, list %v", m.agent, m.req, m.list)
 	}

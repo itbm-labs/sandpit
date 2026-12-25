@@ -65,7 +65,7 @@ func (a *app) completeModelFlags(cmd *cobra.Command, f *createFlags) {
 		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), 3*time.Second)
 		defer cancel()
-		got, err := c.CheckModel(ctx, api.ModelCheck{Agent: args[0], List: ptr(true),
+		got, err := c.CheckModel(ctx, api.ModelCheck{Agent: args[0], ListOnly: ptr(true),
 			Model: &api.ModelServer{Provider: ptr(f.model.provider), BaseUrl: ptr(f.model.baseURL)}})
 		if err != nil || got.Models == nil {
 			return nil, cobra.ShellCompDirectiveNoFileComp

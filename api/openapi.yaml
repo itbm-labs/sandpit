@@ -4220,7 +4220,7 @@ components:
         model:
           $ref: "#/components/schemas/ModelServer"
           description: The model server, as in `createSandbox`.
-        list:
+        list_only:
           type: boolean
           default: false
           description: |

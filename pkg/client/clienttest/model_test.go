@@ -28,7 +28,7 @@ func TestModelServer(t *testing.T) {
 	if got, err := c.CheckModel(ctx, api.ModelCheck{Agent: "claude"}); err != nil || got.Model != nil {
 		t.Errorf("check with no server %+v, %v", got, err)
 	}
-	if got, err := c.CheckModel(ctx, api.ModelCheck{Agent: "claude", Model: server("ollama", "x"), List: ptr(true)}); err != nil || len(deref(got.Models)) != 1 {
+	if got, err := c.CheckModel(ctx, api.ModelCheck{Agent: "claude", Model: server("ollama", "x"), ListOnly: ptr(true)}); err != nil || len(deref(got.Models)) != 1 {
 		t.Errorf("list %+v, %v", got, err)
 	}
 	for _, tc := range []struct {

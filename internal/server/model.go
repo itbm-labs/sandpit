@@ -53,7 +53,7 @@ func (s *server) CheckModel(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, e)
 		return
 	}
-	got, err := mm.CheckModel(r.Context(), agent, modelRequest(body.Model), deref(body.List))
+	got, err := mm.CheckModel(r.Context(), agent, modelRequest(body.Model), deref(body.ListOnly))
 	if err != nil {
 		s.writeError(w, r, err)
 		return

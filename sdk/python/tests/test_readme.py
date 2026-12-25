@@ -57,7 +57,7 @@ async def test_example(number: int, tmp_path: Path, monkeypatch: pytest.MonkeyPa
         if "events(" in source and len(printed) == 3:
             raise EnoughError
 
-    fake = start_fake("--events", "20ms")
+    fake = start_fake("--events", "20ms", "--agent-states")
     try:
         monkeypatch.setenv("SANDPIT_HOST", fake.host)
         monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"hello\n")))

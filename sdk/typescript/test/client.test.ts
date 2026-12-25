@@ -311,7 +311,7 @@ describe("client on a Unix socket", () => {
   });
 
   it("checks a model server", async () => {
-    const all = await sp.checkModel({ agent: "claude", model: { provider: "ollama" }, list: true });
+    const all = await sp.checkModel({ agent: "claude", model: { provider: "ollama" }, list_only: true });
     expect(all.models?.map((m) => m.name)).toEqual(["coder:30b", "tiny:latest"]);
     const one = await sp.checkModel({ agent: "claude", model: { provider: "ollama", name: "coder:30b" } });
     expect(one.model).toMatchObject({ base_url: "http://localhost:11434", context_window: 65536 });

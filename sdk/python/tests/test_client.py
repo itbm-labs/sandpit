@@ -150,7 +150,7 @@ def test_agents(sp: Client) -> None:
 
 
 def test_check_model(sp: Client) -> None:
-    got = sp.check_model({"agent": "claude", "model": {"provider": "ollama"}, "list": True})
+    got = sp.check_model({"agent": "claude", "model": {"provider": "ollama"}, "list_only": True})
     assert [m.name for m in got.models or []] == ["coder:30b", "tiny:latest"]
     got = sp.check_model({"agent": "claude", "model": {"provider": "ollama", "name": "coder:30b"}})
     assert got.model

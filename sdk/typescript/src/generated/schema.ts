@@ -3513,7 +3513,7 @@ export interface components {
              *     or that the server does not have, is then no error.
              * @default false
              */
-            list?: boolean;
+            list_only?: boolean;
         };
         ModelCheckResult: {
             /**

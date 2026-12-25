@@ -453,9 +453,9 @@ CASES = [
     Case(
         "check_model",
         200,
-        lambda s: s.check_model({"agent": "claude", "model": {"provider": "ollama"}, "list": True}),
+        lambda s: s.check_model({"agent": "claude", "model": {"provider": "ollama"}, "list_only": True}),
         "/v1/models/check",
-        body={"agent": "claude", "model": {"provider": "ollama"}, "list": True},
+        body={"agent": "claude", "model": {"provider": "ollama"}, "list_only": True},
     ),
     Case("list_kits", 200, lambda s: s.list_kits(), "/v1/kits"),
     Case("pull_kit", 202, lambda s: s.pull_kit("ghcr.io/x/kit:1"), "/v1/kits/pull", body={"ref": "ghcr.io/x/kit:1"}),

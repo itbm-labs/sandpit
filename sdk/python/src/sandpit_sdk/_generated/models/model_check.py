@@ -22,20 +22,15 @@ class ModelCheck:
         agent (str): The name of the agent, as in `createSandbox`.
         model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
             Ollama, a server on the network, or OpenRouter.
-        list_ (bool | Unset): Get only the models of the server. A model name that is empty,
+        list_only (bool | Unset): Get only the models of the server. A model name that is empty,
             or that the server does not have, is then no error.
              Default: False.
     """
 
     agent: str
     model: ModelServer | Unset = UNSET
-    list_: bool | Unset = False
+    list_only: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
-
-    @property
-    def list(self) -> bool | Unset:
-        """The JSON name of the field list_ (read-only)."""
-        return self.list_
 
     def to_dict(self) -> dict[str, Any]:
         agent = self.agent
@@ -44,7 +39,7 @@ class ModelCheck:
         if not isinstance(self.model, Unset):
             model = self.model.to_dict()
 
-        list_ = self.list_
+        list_only = self.list_only
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -55,8 +50,8 @@ class ModelCheck:
         )
         if model is not UNSET:
             field_dict["model"] = model
-        if list_ is not UNSET:
-            field_dict["list"] = list_
+        if list_only is not UNSET:
+            field_dict["list_only"] = list_only
 
         return field_dict
 
@@ -74,12 +69,12 @@ class ModelCheck:
         else:
             model = ModelServer.from_dict(_model)
 
-        list_ = d.pop("list", UNSET)
+        list_only = d.pop("list_only", UNSET)
 
         model_check = cls(
             agent=agent,
             model=model,
-            list_=list_,
+            list_only=list_only,
         )
 
         model_check.additional_properties = d

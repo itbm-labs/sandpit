@@ -1799,7 +1799,7 @@ export class Sandpit {
     return this.#empty(this.api.DELETE("/v1/agents/{name}", { params: { path: { name } }, signal: o.signal }));
   }
 
-  /** checkModel checks the model server of a new sandbox. With list, it gets the models of the server. */
+  /** checkModel checks the model server of a new sandbox. With list_only, it gets the models of the server. */
   async checkModel(req: ModelCheck, o: CallOptions = {}): Promise<ModelCheckResult> {
     return this.#json(200, this.api.POST("/v1/models/check", { body: req, signal: o.signal }));
   }

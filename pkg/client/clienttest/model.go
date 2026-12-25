@@ -160,7 +160,7 @@ func (s *Server) CheckModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no API endpoint %s %s", r.Method, r.URL.Path), "")
 		return
 	}
-	got, e := s.checkModel(req.Agent, req.Model, req.List != nil && *req.List)
+	got, e := s.checkModel(req.Agent, req.Model, req.ListOnly != nil && *req.ListOnly)
 	if e != nil {
 		writeAPIError(w, e)
 		return

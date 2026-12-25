@@ -3642,9 +3642,9 @@ type ModelCheck struct {
 	// Agent The name of the agent, as in `createSandbox`.
 	Agent string `json:"agent"`
 
-	// List Get only the models of the server. A model name that is empty,
+	// ListOnly Get only the models of the server. A model name that is empty,
 	// or that the server does not have, is then no error.
-	List *bool `json:"list,omitempty"`
+	ListOnly *bool `json:"list_only,omitempty"`
 
 	// Model The model server, as in `createSandbox`.
 	Model *ModelServer `json:"model,omitempty"`

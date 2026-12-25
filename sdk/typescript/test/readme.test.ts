@@ -48,7 +48,7 @@ describe("README.md", () => {
 
   it.each(examples.map((e, i) => [i + 1, e] as const))("runs example %i", async (_, example) => {
     const source = names.reduce((s, [name, value]) => s.replaceAll(name, value), example);
-    const fake = await startFake("--events", "20ms");
+    const fake = await startFake("--events", "20ms", "--agent-states");
     const sandpit = sdk.Sandpit.connect({ host: fake.env.SANDPIT_HOST! });
     vi.stubEnv("SANDPIT_HOST", fake.env.SANDPIT_HOST);
     const printed: unknown[][] = [];
