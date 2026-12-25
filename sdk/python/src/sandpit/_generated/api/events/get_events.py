@@ -14,7 +14,7 @@ def _get_kwargs(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
-    shows_notifications: bool | Unset = False,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
@@ -72,7 +72,7 @@ def sync_detailed(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
-    shows_notifications: bool | Unset = False,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> Response[Error | str]:
     """Stream events as server-sent events.
@@ -184,7 +184,7 @@ def sync_detailed(
         sandbox (str | Unset):
         format_ (GetEventsFormat | Unset):  Default:
             GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT.
-        shows_notifications (bool | Unset):  Default: False.
+        shows_notifications (bool | Unset):
         last_event_id (str | Unset):
 
     Raises:
@@ -216,7 +216,7 @@ def sync(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
-    shows_notifications: bool | Unset = False,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> Error | str | None:
     """Stream events as server-sent events.
@@ -328,7 +328,7 @@ def sync(
         sandbox (str | Unset):
         format_ (GetEventsFormat | Unset):  Default:
             GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT.
-        shows_notifications (bool | Unset):  Default: False.
+        shows_notifications (bool | Unset):
         last_event_id (str | Unset):
 
     Raises:
@@ -355,7 +355,7 @@ async def asyncio_detailed(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
-    shows_notifications: bool | Unset = False,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> Response[Error | str]:
     """Stream events as server-sent events.
@@ -467,7 +467,7 @@ async def asyncio_detailed(
         sandbox (str | Unset):
         format_ (GetEventsFormat | Unset):  Default:
             GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT.
-        shows_notifications (bool | Unset):  Default: False.
+        shows_notifications (bool | Unset):
         last_event_id (str | Unset):
 
     Raises:
@@ -497,7 +497,7 @@ async def asyncio(
     types: str | Unset = UNSET,
     sandbox: str | Unset = UNSET,
     format_: GetEventsFormat | Unset = GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT,
-    shows_notifications: bool | Unset = False,
+    shows_notifications: bool | Unset = UNSET,
     last_event_id: str | Unset = UNSET,
 ) -> Error | str | None:
     """Stream events as server-sent events.
@@ -609,7 +609,7 @@ async def asyncio(
         sandbox (str | Unset):
         format_ (GetEventsFormat | Unset):  Default:
             GetEventsFormat.GET_EVENTS_PARAMS_FORMAT_SANDPIT.
-        shows_notifications (bool | Unset):  Default: False.
+        shows_notifications (bool | Unset):
         last_event_id (str | Unset):
 
     Raises:

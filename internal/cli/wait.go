@@ -41,7 +41,7 @@ var waitTimes = struct {
 	unknown time.Duration
 	// lost is how long the daemon can be away, for example for a restart.
 	lost time.Duration
-}{poll: 10 * time.Second, noEvents: time.Second, idle: 5 * time.Second, unknown: 10 * time.Second, lost: 30 * time.Second}
+}{poll: 10 * time.Second, noEvents: time.Second, idle: 3 * time.Second, unknown: 10 * time.Second, lost: 30 * time.Second}
 
 func (a *app) waitCmd() *cobra.Command {
 	conds := []string{waitFinished}

@@ -1230,7 +1230,7 @@ paths:
             `shown_by` `app` on the desktop of the user. While such a stream
             is open, the daemon shows no desktop notification itself. The
             desktop app uses it.
-          schema: {type: boolean, default: false}
+          schema: {type: boolean}
       responses:
         "200":
           description: An event stream.
