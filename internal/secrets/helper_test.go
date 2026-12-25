@@ -18,6 +18,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/credhelper"
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // testKey is the helper key of the tests. It must never be in a log, an
@@ -238,8 +239,8 @@ func TestHelperStoreOneCallAtATime(t *testing.T) {
 		})
 	}
 	<-run.started
-	// Let the other calls reach the wait.
-	time.Sleep(50 * time.Millisecond)
+	// One call runs the helper, and the others wait for its result.
+	waittest.Blocked(t, n, "secrets.(*HelperStore).Get")
 	close(run.block)
 	wg.Wait()
 	close(errs)

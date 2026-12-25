@@ -254,6 +254,7 @@ func applyKrunJail(j krunJail) (int, error) {
 		HandledAccessNet: landlock.V11.HandledAccessNet,
 		Scoped:           llsys.ScopeAbstractUnixSocket | llsys.ScopeSignal,
 	}.BestEffort()
+	defer holdPsxTaskDir()()
 	if err := ll.Restrict(krunLandlockRules(j, abi)...); err != nil {
 		return abi, fmt.Errorf("landlock: %w", err)
 	}

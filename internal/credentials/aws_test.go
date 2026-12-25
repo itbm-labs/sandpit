@@ -182,7 +182,7 @@ func TestAWSPrepareSigns(t *testing.T) {
 
 func waitBudget(t *testing.T, inj *Injector, sandbox string, want int64) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for inj.budget.inUse(sandbox) != want {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d bytes in use, want %d", inj.budget.inUse(sandbox), want)

@@ -38,8 +38,17 @@ func noSocket(t *testing.T, h *harness) string {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	h.paths.RuntimeDir = dir
 	sock := h.paths.Socket()
-	h.env["SANDPIT_HOST"] = "unix://" + sock
+	h.env["SANDPIT_HOST"] = socketHost(sock)
 	return sock
+}
+
+// socketHost returns the --host value of a socket of paths.Socket. On
+// Windows, the socket is a named pipe.
+func socketHost(sock string) string {
+	if name, ok := strings.CutPrefix(sock, `\\.\pipe\`); ok {
+		return "npipe:////./pipe/" + name
+	}
+	return "unix://" + sock
 }
 
 // fakeHost is a host for doctor and daemon start, with all checks good.
@@ -50,6 +59,12 @@ type fakeHost struct {
 	cmds  []string
 	run   func(name string, args ...string) (string, error)
 }
+
+// exeInfo is an executable file. The files of a Windows host have no execute
+// bits.
+type exeInfo struct{ fs.FileInfo }
+
+func (exeInfo) Mode() fs.FileMode { return 0o755 }
 
 func newFakeHost(t *testing.T) *fakeHost {
 	return &fakeHost{
@@ -101,15 +116,21 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 			return nil, fs.ErrNotExist
 		},
 		stat: func(p string) (fs.FileInfo, error) {
+			p = filepath.ToSlash(p)
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.stats[p] {
 				if filepath.Base(p) == "runsc" {
-					return exeFi, nil
+					return exeInfo{exeFi}, nil
 				}
 				return fi, nil
 			}
 			return nil, fs.ErrNotExist
+		},
+		// The host has no links. On Windows, an absolute path has a drive and
+		// backslashes: the fake host is a Linux host there too.
+		evalSymlinks: func(p string) (string, error) {
+			return filepath.ToSlash(strings.TrimPrefix(p, filepath.VolumeName(p))), nil
 		},
 		executable: func() (string, error) { return "", errors.New("no executable") },
 		run: func(name string, args ...string) (string, error) {

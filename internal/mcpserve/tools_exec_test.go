@@ -239,8 +239,20 @@ func TestExecTimeoutDetaches(t *testing.T) {
 
 func TestExecCancelStops(t *testing.T) {
 	h := execHarness(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The client cancels the call when the command runs.
+	go func() {
+		for ctx.Err() == nil {
+			h.srv.mu.Lock()
+			n := len(h.srv.live)
+			h.srv.mu.Unlock()
+			if n == 1 {
+				cancel()
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
 	_, err := h.cs.CallTool(ctx, &mcp.CallToolParams{Name: "sandbox_exec", Arguments: map[string]any{"name": "sb", "argv": []string{"stubborn"}}})
 	if err == nil {
 		t.Fatal("the call did not fail at the end of its context")

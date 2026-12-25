@@ -280,7 +280,7 @@ func TestDaemonSettingsSDK(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for i, c := range []*client.Client{serveUnix(t, h), fc} {
+	for i, c := range []*client.Client{serveLocal(t, h), fc} {
 		before, err := c.DaemonSettings(ctx)
 		if err != nil || before.Backend != "auto" || before.File == "" || deref(before.Resources.Cpus) < 1 {
 			t.Fatalf("client %d: DaemonSettings = %+v, %v", i, before, err)

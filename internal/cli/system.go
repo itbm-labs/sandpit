@@ -737,6 +737,9 @@ func (a *app) printInfo(info *api.SystemInfo) {
 	t.row("Approvals:", appr)
 	t.row("Secret store:", info.SecretStore)
 	t.row("Registry mirror:", mirrorSummary(info.Mirror))
+	if l := info.NetworkLog; l != nil && l.Lost > 0 {
+		t.row("Network log:", plural(int(l.Lost), "record")+" lost (see sandpit doctor)")
+	}
 	t.row("MCP gateway:", mcpSystemText(info.Mcp))
 	t.row("Sandboxes:", fmt.Sprintf("%d (%d running)", info.SandboxesTotal, info.SandboxesRunning))
 	keys := make([]string, 0, len(info.Paths))

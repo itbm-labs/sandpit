@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
@@ -110,6 +111,13 @@ func TestManagerForwardWaitCancelled(t *testing.T) {
 	}
 }
 
+// sleep waits for d of the fake clock, and then until the goroutines of the
+// synctest bubble wait.
+func sleep(d time.Duration) {
+	time.Sleep(d)
+	synctest.Wait()
+}
+
 // waitLog waits for a log line that contains want. The manager writes the
 // line after it does the action, so the line can come a little later.
 func waitLog(t *testing.T, fx *managerFixture, want string) {
@@ -119,17 +127,27 @@ func waitLog(t *testing.T, fx *managerFixture, want string) {
 
 // A forward closes when its login does not come in time, and the next
 // login URL opens a new one.
-func TestManagerLoginTimeout(t *testing.T) {
-	fx := newManagerFixture(t, func(o *Options) { o.LoginTimeout = 50 * time.Millisecond })
+func TestManagerLoginTimeout(t *testing.T) { synctest.Test(t, testManagerLoginTimeout) }
+
+func testManagerLoginTimeout(t *testing.T) {
+	fx := newManagerFixture(t, nil)
 	if r := fx.m.HandleBrowser(context.Background(), anthropicLogin(t, "http://localhost:45678/callback")); !r.Opened {
 		t.Fatalf("result %+v", r)
 	}
-	waitFor(t, "the forward closes", func() bool { return fx.redir.count(45678) == 0 })
+	sleep(GuestLoginTimeout - 1)
+	if n := fx.redir.count(45678); n != 1 {
+		t.Errorf("forward count %d before the time limit, want 1", n)
+	}
+	sleep(1)
 	if n := fx.redir.count(45678); n != 0 {
 		t.Errorf("forward count %d, want 0", n)
 	}
-	waitFor(t, "the login goes", func() bool { return len(fx.m.guestLoginPorts("box")) == 0 })
-	waitLog(t, fx, "did not end in time")
+	if ports := fx.m.guestLoginPorts("box"); len(ports) != 0 {
+		t.Errorf("logins %v after the time limit", ports)
+	}
+	if !strings.Contains(fx.logs.String(), "did not end in time") {
+		t.Errorf("log %s", fx.logs.String())
+	}
 	if r := fx.m.HandleBrowser(context.Background(), anthropicLogin(t, "http://localhost:45678/callback")); !r.Opened {
 		t.Fatalf("result %+v", r)
 	}
@@ -140,8 +158,10 @@ func TestManagerLoginTimeout(t *testing.T) {
 
 // After the gateway saves the login of the guest, the forward closes
 // after the grace time, and the guest gets the agent files.
-func TestManagerLoginDone(t *testing.T) {
-	fx := newManagerFixture(t, func(o *Options) { o.LoginGrace = 50 * time.Millisecond })
+func TestManagerLoginDone(t *testing.T) { synctest.Test(t, testManagerLoginDone) }
+
+func testManagerLoginDone(t *testing.T) {
+	fx := newManagerFixture(t, nil)
 	if r := fx.m.HandleBrowser(context.Background(), anthropicLogin(t, "http://localhost:45678/callback")); !r.Opened {
 		t.Fatalf("result %+v", r)
 	}
@@ -157,7 +177,14 @@ func TestManagerLoginDone(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no push of the agent files")
 	}
-	waitFor(t, "the forward closes", func() bool { return fx.redir.count(45678) == 0 })
+	sleep(GuestLoginGrace - 1)
+	if fx.redir.count(45678) != 1 {
+		t.Error("the forward closed before the end of the grace time")
+	}
+	sleep(1)
+	if fx.redir.count(45678) != 0 {
+		t.Error("the forward stays open after the grace time")
+	}
 	// The other login keeps its forward.
 	if fx.redir.count(45679) != 1 {
 		t.Error("the login of another port closed")
@@ -170,7 +197,10 @@ func TestManagerLoginDone(t *testing.T) {
 	fx.pushErr.Store(&pushErr)
 	fx.m.guestLoginDone(GuestLogin{Sandbox: "box", Service: "anthropic", Provider: ProviderAnthropic})
 	<-fx.pushes
-	waitFor(t, "the forward closes", func() bool { return fx.redir.count(45679) == 0 })
+	sleep(GuestLoginGrace)
+	if fx.redir.count(45679) != 0 {
+		t.Error("the forward of the provider stays open after the grace time")
+	}
 	waitLog(t, fx, "cannot send the agent files")
 	fx.checkLog(t)
 
@@ -187,8 +217,10 @@ func TestManagerLoginDone(t *testing.T) {
 
 // A login URL with the port of a login that is done starts the time limit
 // of the forward again.
-func TestManagerLoginAgainAfterDone(t *testing.T) {
-	fx := newManagerFixture(t, func(o *Options) { o.LoginGrace = 100 * time.Millisecond })
+func TestManagerLoginAgainAfterDone(t *testing.T) { synctest.Test(t, testManagerLoginAgainAfterDone) }
+
+func testManagerLoginAgainAfterDone(t *testing.T) {
+	fx := newManagerFixture(t, nil)
 	req := anthropicLogin(t, "http://localhost:45678/callback")
 	if r := fx.m.HandleBrowser(context.Background(), req); !r.Opened {
 		t.Fatalf("result %+v", r)
@@ -204,9 +236,13 @@ func TestManagerLoginAgainAfterDone(t *testing.T) {
 	if ports := fx.m.guestLoginPorts("box"); len(ports) != 1 || ports[45678] {
 		t.Errorf("logins %v, want a new login", ports)
 	}
-	time.Sleep(200 * time.Millisecond)
+	sleep(2 * GuestLoginGrace)
 	if fx.redir.count(45678) != 1 {
 		t.Error("the forward closed at the old grace time")
+	}
+	sleep(GuestLoginTimeout - 2*GuestLoginGrace)
+	if fx.redir.count(45678) != 0 {
+		t.Error("the forward stays open after the new time limit")
 	}
 }
 

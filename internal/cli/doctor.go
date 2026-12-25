@@ -182,6 +182,14 @@ the registry mirror of the daemon, the size of its cache, and if the
 mirror uses the registry credentials of the host. The mirror is not
 available when its cache does not open. Then the daemon log tells why.
 
+The "network log" line is there only when the daemon could not write some
+records of the policy log to the disk. These records are lost.
+
+A "sandbox" line names a sandbox that cannot start before a repair, for
+example because the daemon stopped before the create finished, or because
+the daemon cannot read the state file of the sandbox. The hint tells what
+to do.
+
 The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
 fingerprint or a comment of a key to run or create with --ssh-key. The
@@ -1038,7 +1046,9 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	}
 	// An older daemon does not tell about the SSH agent. Then doctor
 	// probes the agent itself.
-	return append(out, sc, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+	out = append(out, sc, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+	out = append(out, checkNetworkLog(info)...)
+	return append(out, checkRepairs(ctx, cl)...)
 }
 
 // remoteCertWarn is the time before the end of a certificate from which

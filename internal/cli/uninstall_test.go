@@ -55,7 +55,7 @@ func installed(t *testing.T, h *harness) *fakeService {
 		RuntimeDir: run,
 	}
 	sock := h.paths.Socket()
-	h.env["SANDPIT_HOST"] = "unix://" + sock
+	h.env["SANDPIT_HOST"] = socketHost(sock)
 	p := h.paths
 	putFile(t, p.SettingsFile(), "{}\n")
 	putFile(t, p.SecretsFile(), "{}\n")
@@ -311,7 +311,7 @@ func TestUninstallMacRuntimeFolder(t *testing.T) {
 		installed(t, h)
 		up := filepath.Join(t.TempDir(), ".sandpit")
 		h.paths.RuntimeDir = filepath.Join(up, "run")
-		h.env["SANDPIT_HOST"] = "unix://" + h.paths.Socket()
+		h.env["SANDPIT_HOST"] = socketHost(h.paths.Socket())
 		putFile(t, filepath.Join(h.paths.SandboxRuntimeDir("aaaaaaaaaaaa"), "helper.log"), "x")
 		if other {
 			putFile(t, filepath.Join(up, "notes.txt"), "mine\n")

@@ -44,6 +44,10 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Warnings:  slicePtr(sb.Warnings),
 		Services:  slicePtr(sb.Services),
 	}
+	if sb.State == sandbox.StateError && sb.Repair != "" {
+		// In another state, an operation runs that completes the sandbox.
+		out.Repair = ptr(api.SandboxRepair(sb.Repair))
+	}
 	out.StopReason = ptrIf(sb.StopReason)
 	if n := sb.DiskStop; n > 0 && sb.State == sandbox.StateRunning {
 		out.DiskStopBytes = &n
@@ -570,6 +574,15 @@ func apiApproval(p approvals.Pending) api.Approval {
 		out.Browser = &api.BrowserApproval{Url: b.URL, Host: b.Host, Path: b.Path, Login: b.Login}
 	}
 	fillApprovalKit(&out, p)
+	return out
+}
+
+func apiNetworkLogInfo(st audit.Status) *api.NetworkLogInfo {
+	out := &api.NetworkLogInfo{Lost: st.Lost, Failing: st.Failing}
+	if st.Lost > 0 {
+		out.Error = ptrIf(st.Error)
+		out.LastLostAt = ptr(st.LastLost)
+	}
 	return out
 }
 

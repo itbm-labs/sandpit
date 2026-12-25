@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 )
@@ -66,7 +67,14 @@ var knownStates = map[State]bool{
 // folder of the file.
 func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	var f stateFile
-	if err := json.Unmarshal(data, &f); err != nil {
+	err := json.Unmarshal(data, &f)
+	if f.Version > stateVersion {
+		// This comes before err: a newer format can have a field with
+		// another type.
+		return nil, agentState{}, fmt.Errorf("a newer version of Sandpit wrote the state file (version %d of the format, and this daemon reads version %d); update Sandpit",
+			f.Version, stateVersion)
+	}
+	if err != nil {
 		return nil, agentState{}, fmt.Errorf("bad state file: %w", err)
 	}
 	if f.Version != stateVersion {
@@ -84,6 +92,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	}
 	if !knownStates[sb.State] {
 		return nil, agentState{}, fmt.Errorf("unknown state %q", cleanText(string(sb.State), 40))
+	}
+	if !knownRepairs[sb.Repair] {
+		return nil, agentState{}, fmt.Errorf("unknown repair %q", cleanText(string(sb.Repair), 40))
 	}
 	switch sb.Mode {
 	case ModeDirect, ModeMountless, ModeClone, ModeReview:
@@ -170,43 +181,10 @@ func readState(dir, id string) (*Sandbox, agentState, error) {
 	return parseState(data, id)
 }
 
-// writeFileAtomic writes a file with mode 0600: it writes a temporary file
-// in the same folder, syncs it and renames it.
+// writeFileAtomic replaces a file in one step, with mode 0600. It does not
+// make the folder: a late write must not bring back a removed sandbox.
 func writeFileAtomic(name string, data []byte) error {
-	dir := filepath.Dir(name)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(name)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			tmp.Close()
-			os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, name); err != nil {
-		return err
-	}
-	ok = true
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		d.Close()
-	}
-	return nil
+	return atomicfile.Write(name, data, 0o600)
 }
 
 // isAbsClean tells if p is a clean absolute slash path.

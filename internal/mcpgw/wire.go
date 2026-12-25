@@ -849,6 +849,8 @@ func (s *Service) startHelperProcess(ctx context.Context, helper string, argv []
 // the error of the start. A conflict or a "not found" error when the
 // sandbox does not run or is gone gives the state stopped. A conflict when
 // the sandbox runs (the helper changes or stops) gives the state starting.
+// A sandbox that starts counts as running: the hooks of its kits can use
+// the server.
 // These are not failures of the server, so they do not count for the wait
 // before the next start. A "not found" error when the sandbox runs (for
 // example, the image of the server is not found) is a failure: the server
@@ -862,7 +864,7 @@ func (s *Service) helperError(parent string, err error) error {
 	switch se.Code {
 	case sandbox.CodeConflict, sandbox.CodeNotFound:
 		cur, lerr := s.opts.Sandboxes.Lookup(parent)
-		if lerr != nil || cur == nil || cur.State != sandbox.StateRunning {
+		if lerr != nil || cur == nil || cur.State != sandbox.StateRunning && cur.State != sandbox.StateStarting {
 			return &gatewayError{state: StateStopped, msg: msg}
 		}
 		if se.Code == sandbox.CodeConflict {

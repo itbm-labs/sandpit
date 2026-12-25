@@ -178,6 +178,18 @@ the error says. Or stop it first with the command that
 `sandpit daemon start` shows. Two daemons on the same sandboxes would damage
 them.
 
+## The daemon refuses the data folder of a newer version
+
+The daemon stops at its start with the message "a newer version of Sandpit
+used the data folder". This occurs after you install an earlier version of
+Sandpit. The earlier version cannot read the folder, and it does not change
+it. Do one of these steps:
+
+- Install the version in the message, or a later version.
+- Give the earlier version its own folders. Set `XDG_DATA_HOME`,
+  `XDG_CONFIG_HOME` and `XDG_STATE_HOME` for the daemon and for the CLI. The
+  sandboxes of the newer version stay in the old folder.
+
 ## A setting has no effect
 
 1. Look for a key that Sandpit does not know:
@@ -324,6 +336,54 @@ The error is often "operation not permitted" when the sandbox starts.
 
 The daemon waits 60 seconds for the helper and the guest agent. A slow host
 or a large first pull can need more time. Start the sandbox again.
+
+## A sandbox needs a repair
+
+The daemon or the computer can stop in the middle of an operation, or an
+operation can fail half way. When the sandbox is then not complete, it gets
+the state `error`, and a start gives an error with a hint. `sandpit doctor`
+names each such sandbox. `sandpit inspect NAME` shows the line `Repair`.
+
+| Message | What to do |
+| --- | --- |
+| `the daemon stopped before the create finished` | Run the same `sandpit run`, `sandpit create` or `sandpit env up` command again. The sandbox keeps its name and its ID. Or remove it with `sandpit rm NAME`. |
+| `the daemon stopped before the recreate finished` | Run `sandpit recreate NAME`. |
+| `the daemon stopped before the remove finished`, or a remove failed | Correct the cause in the message, if there is one. Then run `sandpit rm -f NAME`. |
+| `the daemon cannot read the state file of the sandbox` | See the next section. |
+
+After a stop in the middle of `sandpit template save --stop` or
+`sandpit recreate`, the daemon starts the sandbox again at its next start,
+because the sandbox ran before.
+
+### The state file cannot be read
+
+The daemon keeps the state of a sandbox in the file
+`~/.local/share/sandpit/sandboxes/ID/sandbox.json`. When the daemon cannot
+read the file, `sandpit ls` shows the sandbox in the state `error`, with
+its ID when the name is not known. The daemon does not change the file. If
+the sandbox runs, it keeps running with no network.
+
+- When the message says that a newer version of Sandpit wrote the file,
+  install that version again.
+- When a disk error damaged the file, restore it from a backup, and restart
+  the daemon.
+- Else, remove the sandbox. This stops the sandbox, and removes its disk,
+  its policy rules and its secrets:
+
+  ```console
+  $ sandpit rm -f ID
+  ```
+
+When the file has no name that the daemon can read, the remove keeps the
+rules and the secrets of that name. A warning then lists the names that have
+rules or secrets, but no sandbox. A new sandbox with such a name gets them.
+To remove them, run:
+
+```console
+$ sandpit policy rm --sandbox NAME
+$ sandpit secret ls
+$ sandpit secret rm SECRET --sandbox NAME
+```
 
 ## The libkrun backend does not work
 

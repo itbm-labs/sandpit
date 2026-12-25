@@ -439,7 +439,7 @@ jobs:
 
             $env:GOOS = 'windows'
             $env:GOARCH = $arch
-            go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+            go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm './cmd/sandpit-credential-...'
             go -C desktop build -trimpath -tags production -ldflags "$ldflags -H windowsgui" -o (Join-Path $bin 'sandpit-desktop.exe') .
             # The Git remote helper is a copy of the CLI. Windows lets
             # only some users make symbolic links.

@@ -67,6 +67,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	case StateCreating:
 		return newError(CodeConflict, "Wait for the create, then try again.", "sandbox %s is not created yet", sb.Name)
 	}
+	if xerr := checkRepair(sb); xerr != nil {
+		return xerr
+	}
 	m.mu.Lock()
 	rt := e.rt
 	m.mu.Unlock()
@@ -78,9 +81,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		return newError(CodeUnavailable, "Run: sandpit doctor", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
 	}
 	progress := m.progress(opID, sb.Name)
-	// In clone mode, the first start has the state starting until the
-	// clone is made (finishClone).
-	clone := needsClone(sb)
+	// The state is starting until the kit phases end, and at the first
+	// start in clone mode until the clone is made (finishStart).
+	booting := needsClone(sb) || sb.Kit != nil
 	if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning && !m.stopUnreachable(ctx, drv, sb, st) {
 		// The helper runs already: connect to it. The Git guard first
 		// restores the state of its baseline.
@@ -106,9 +109,10 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 			}
 		}
 		guard := m.reconnectGuard(sb)
+		booting = needsClone(sb) || m.kitUnfinished(e, sb)
 		m.update(e, func(s *Sandbox) {
-			s.State, s.Error = StateRunning, ""
-			if clone {
+			s.State, s.Error, s.StartAgain = StateRunning, "", false
+			if booting {
 				s.State = StateStarting
 			}
 			if s.StartedAt.IsZero() {
@@ -119,8 +123,11 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 			}
 		})
 		m.startRuntime(e, guard)
-		if clone {
-			return m.finishClone(ctx, e, progress)
+		if booting {
+			m.mu.Lock()
+			kr := e.kitRun
+			m.mu.Unlock()
+			return m.finishStart(ctx, e, kr, progress)
 		}
 		return nil
 	}
@@ -147,7 +154,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	m.setState(e, StateStarting, "")
 	fail := func(err error) error {
 		xerr := asError(err, CodeInternal)
-		m.setState(e, StateError, xerr.Message)
+		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartAgain = StateError, xerr.Message, false })
 		return xerr
 	}
 	tpl, err := m.templateForStart(ctx, e, sb, progress)
@@ -231,8 +238,8 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	}
 	st, _ := drv.Status(ctx, sb.ID)
 	m.update(e, func(s *Sandbox) {
-		s.State, s.Error = StateRunning, ""
-		if clone {
+		s.State, s.Error, s.StartAgain = StateRunning, "", false
+		if booting {
 			s.State = StateStarting
 		}
 		s.StartedAt = time.Now().UTC()
@@ -240,18 +247,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	})
 	m.startRuntime(e, guard)
 	m.warnPluginGuest(e, spec.Guest.Files)
-	if kr != nil {
-		if err := m.runKitPhases(ctx, e, kr, progress); err != nil {
-			return err
-		}
-	}
-	if clone {
-		if err := m.finishClone(ctx, e, progress); err != nil {
-			return err
-		}
-	}
-	m.runHooks(hookStart, e)
-	return nil
+	return m.finishStart(ctx, e, kr, progress)
 }
 
 // ensureServices gives the sandbox a credential binding for each service
@@ -611,22 +607,22 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		return nil, errInvalid("Give a timeout of 0 or more seconds.", "the stop timeout must not be negative")
 	}
 	sb, _ := m.snapshot(e)
-	clone := needsClone(sb)
-	if clone {
-		// A start that makes the clone holds the operation lock for up
-		// to cloneTimeout: stop the clone. A start that holds the lock
-		// and did not start the clone yet does not start it.
+	boot := needsClone(sb) || sb.Kit != nil
+	if boot {
+		// A start that runs the kit phases or makes the clone holds the
+		// operation lock for a long time: end them. A start that holds
+		// the lock and did not begin them yet does not begin them.
 		m.mu.Lock()
 		e.stopWaits++
-		if e.cancelClone != nil {
-			e.cancelClone(errCloneStopped)
+		if e.cancelBoot != nil {
+			e.cancelBoot(errBootStopped)
 		}
 		m.mu.Unlock()
 	}
 	var once sync.Once
 	waitDone := func() {
 		once.Do(func() {
-			if clone {
+			if boot {
 				m.mu.Lock()
 				e.stopWaits--
 				m.mu.Unlock()
@@ -639,7 +635,7 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 			return nil, nil, err
 		}
 		defer unlockEntry(e)
-		// Before the unlock, so that a later start makes its clone.
+		// Before the unlock, so that a later start is complete.
 		defer waitDone()
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
@@ -656,6 +652,7 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 			reviewed = m.reviewAtStop(ctx, e)
 		}
 		err := m.doStop(ctx, e, timeout)
+		m.dropStartAgain(e)
 		var keep string
 		switch {
 		case err != nil:
@@ -714,6 +711,9 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 // them when its session ends, and that is before the end of the stop.
 func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration, reason, msg string) error {
 	sb, _ := m.snapshot(e)
+	if sb.Repair == RepairStateFile {
+		return checkRepair(sb)
+	}
 	// The processes of a helper sandbox end because the host stops them,
 	// and the helpers of a sandbox stop with it (mcphelper.go).
 	m.markHelperStop(e)
@@ -723,7 +723,9 @@ func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration
 	m.mu.Unlock()
 	drv := m.drivers[sb.Backend]
 	if rt == nil && !helperRuns(ctx, drv, sb.ID) {
-		if sb.State != StateStopped || !sb.StartedAt.IsZero() || sb.KeepRunning {
+		// A sandbox that needs a repair does not run, and it keeps its
+		// error.
+		if sb.Repair == "" && (sb.State != StateStopped || !sb.StartedAt.IsZero() || sb.KeepRunning) {
 			m.update(e, func(s *Sandbox) {
 				if s.State != StateStopped {
 					s.State, s.Error = StateStopped, ""
@@ -791,6 +793,9 @@ func (m *manager) remove(ctx context.Context, key string, force bool) (*Operatio
 		return nil, xerr
 	}
 	sb, _ := m.snapshot(e)
+	if !force && sb.Repair == RepairStateFile {
+		return nil, checkRepair(sb)
+	}
 	if !force && (sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping) {
 		return nil, newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
 			"sandbox %s is running", sb.Name)
@@ -803,8 +808,8 @@ func (m *manager) remove(ctx context.Context, key string, force bool) (*Operatio
 		if e.cancelPull != nil {
 			e.cancelPull(errPullRemoved)
 		}
-		if e.cancelClone != nil {
-			e.cancelClone(errPullRemoved)
+		if e.cancelBoot != nil {
+			e.cancelBoot(errPullRemoved)
 		}
 		m.mu.Unlock()
 	}
@@ -860,6 +865,12 @@ func (m *manager) startRemove(e *entry, force bool) (*Operation, error) {
 // returns the warnings of a remove that succeeds.
 func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string, error) {
 	sb, _ := m.snapshot(e)
+	if sb.Repair == RepairStateFile {
+		if !force {
+			return nil, checkRepair(sb)
+		}
+		return m.removeUnreadable(ctx, e, sb)
+	}
 	m.mu.Lock()
 	rt := e.rt
 	m.mu.Unlock()
@@ -886,9 +897,13 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	m.markHelperStop(e)
 	defer m.kickHelpers()
 	m.setState(e, StateRemoving, "")
+	// broken is the marker of the sandbox when the remove fails. After the
+	// first step that deletes data, only another remove is possible: the
+	// sandbox must not start with no policy rules or with no secrets.
+	broken := sb.Repair
 	failHint := func(hint, format string, args ...any) error {
 		xerr := newError(CodeInternal, hint, format, args...)
-		m.setState(e, StateError, xerr.Message)
+		m.setBroken(e, broken, xerr.Message)
 		return xerr
 	}
 	fail := func(format string, args ...any) error {
@@ -939,11 +954,13 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		if err := m.pol.RemoveScope(sb.Name); err != nil {
 			return nil, policyFail(err)
 		}
+		broken = RepairRemove
 		if err := m.pol.ForgetSandbox(sb.Name); err != nil {
 			return nil, policyFail(err)
 		}
 		_ = m.setTemplateRules(sb.Name, nil)
 	}
+	broken = RepairRemove
 	// The OAuth placeholders go with the secrets, so that a new sandbox
 	// with the same name never gets them. They go before the secrets:
 	// Forget cancels the host logins of the scope and waits for a login
@@ -964,7 +981,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {
 			if xerr := lockedError(sb.Name, err); xerr != nil {
-				m.setState(e, StateError, xerr.Message)
+				m.setBroken(e, broken, xerr.Message)
 				return nil, xerr
 			}
 			return nil, fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))

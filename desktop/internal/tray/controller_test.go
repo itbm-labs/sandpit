@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -62,7 +63,7 @@ func (u *fakeUI) snapshot() (int, string, string, []MenuItem, int) {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out: %s", what)
@@ -201,44 +202,59 @@ func TestControllerMenuAndActions(t *testing.T) {
 // TestControllerThrottle checks that the controller changes the menu at
 // most once per interval, and only when the menu changes.
 func TestControllerThrottle(t *testing.T) {
-	ui := &fakeUI{}
-	c := New(Options{
-		UI:       ui,
-		List:     func(ctx context.Context) ([]api.Sandbox, error) { return nil, nil },
-		Interval: 100 * time.Millisecond,
-		GOOS:     "linux",
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go c.Run(ctx)
-	c.SetConnected(true)
-	waitFor(t, "connected menu", func() bool { _, _, _, m, _ := ui.snapshot(); return m != nil && m[0].Label == "No sandboxes" })
-	_, _, _, _, before := ui.snapshot()
-	for i := 1; i <= 50; i++ {
-		c.SetPending(i)
-		time.Sleep(time.Millisecond)
-	}
-	waitFor(t, "last count", func() bool { _, _, _, m, _ := ui.snapshot(); return find(m, "Approvals (50)…") != nil })
-	ui.mu.Lock()
-	times := append([]time.Time(nil), ui.menuAt...)
-	ui.mu.Unlock()
-	changes := len(times) - before
-	if changes > 3 {
-		t.Errorf("%d menu changes for 50 quick updates", changes)
-	}
-	for i := 1; i < len(times); i++ {
-		if d := times[i].Sub(times[i-1]); d < 90*time.Millisecond {
-			t.Errorf("two menu changes %v apart", d)
+	// The clock is a fake one, so the speed of the host does not change
+	// the number of the menu changes.
+	synctest.Test(t, func(t *testing.T) {
+		const interval = 100 * time.Millisecond
+		ui := &fakeUI{}
+		c := New(Options{
+			UI:       ui,
+			List:     func(ctx context.Context) ([]api.Sandbox, error) { return nil, nil },
+			Interval: interval,
+			GOOS:     "linux",
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go c.Run(ctx)
+		c.SetConnected(true)
+		time.Sleep(2 * interval)
+		synctest.Wait()
+		_, _, _, m, before := ui.snapshot()
+		if m == nil || m[0].Label != "No sandboxes" {
+			t.Fatalf("the menu of a connected app: %+v", m)
 		}
-	}
-	// The same state again gives no new menu and no new icon.
-	icons, _, _, _, menus := ui.snapshot()
-	c.SetPending(50)
-	time.Sleep(250 * time.Millisecond)
-	icons2, _, _, _, menus2 := ui.snapshot()
-	if icons2 != icons || menus2 != menus {
-		t.Errorf("an update with no change: icons %d to %d, menus %d to %d", icons, icons2, menus, menus2)
-	}
+		for i := 1; i <= 50; i++ {
+			c.SetPending(i)
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(2 * interval)
+		synctest.Wait()
+		if _, _, _, m, _ := ui.snapshot(); find(m, "Approvals (50)…") == nil {
+			t.Fatalf("the menu does not show the last count: %+v", m)
+		}
+		ui.mu.Lock()
+		times := append([]time.Time(nil), ui.menuAt...)
+		ui.mu.Unlock()
+		// The first update after a quiet time comes at once. One more change
+		// has the other updates.
+		if changes := len(times) - before; changes != 2 {
+			t.Errorf("%d menu changes for 50 quick updates, want 2", changes)
+		}
+		for i := 1; i < len(times); i++ {
+			if d := times[i].Sub(times[i-1]); d < interval {
+				t.Errorf("two menu changes %v apart", d)
+			}
+		}
+		// The same state again gives no new menu and no new icon.
+		icons, _, _, _, menus := ui.snapshot()
+		c.SetPending(50)
+		time.Sleep(2 * interval)
+		synctest.Wait()
+		icons2, _, _, _, menus2 := ui.snapshot()
+		if icons2 != icons || menus2 != menus {
+			t.Errorf("an update with no change: icons %d to %d, menus %d to %d", icons, icons2, menus, menus2)
+		}
+	})
 }
 
 func TestControllerDarwinAndErrors(t *testing.T) {

@@ -76,7 +76,6 @@ func TestKitAutoRestart(t *testing.T) {
 	if n := te.drv.startCount(a.ID); n != starts+1 {
 		t.Errorf("%d starts after the outage, want %d", n, starts+1)
 	}
-	// The state is running before the kit steps of the start end.
 	eventually(t, "the startup hooks run again", func() bool { return len(ga.ops(guestproto.OpKitStart)) == 2 })
 	// Give a wrong start time to happen.
 	time.Sleep(100 * time.Millisecond)

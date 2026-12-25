@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -228,7 +229,9 @@ func TestEchoBounded(t *testing.T) {
 	}
 }
 
-func TestWatchCloseAndLimit(t *testing.T) {
+func TestWatchCloseAndLimit(t *testing.T) { synctest.Test(t, testWatchCloseAndLimit) }
+
+func testWatchCloseAndLimit(t *testing.T) {
 	called := make(chan struct{}, 4)
 	released := 0
 	w := newWatch(1, func() { called <- struct{}{} }, func() { released++ })
@@ -254,7 +257,7 @@ func TestWatchCloseAndLimit(t *testing.T) {
 		_, err := w.Next(context.Background())
 		errc <- err
 	}()
-	time.Sleep(5 * time.Millisecond)
+	synctest.Wait() // Next waits for the end of the window.
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}

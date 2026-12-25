@@ -859,6 +859,12 @@ Built-in rule IDs:
 | `approval:denied` | You denied the connection, or the approval timed out. |
 | `hook:<name>` | A decision hook made the decision. |
 
+The daemon writes each record to the disk at once. When it cannot write a
+record, for example because the disk is full, the record is lost. The
+decision does not change: the daemon does not stop the traffic. The event
+stream still has the record. `sandpit doctor` and `sandpit system info`
+show the number of lost records, and the daemon log has the time.
+
 The log file is `~/.local/state/sandpit/audit.jsonl`, one JSON record on
 each line. At 64 MiB, the daemon moves it to `audit.jsonl.1` and starts a
 new file. The log never contains header values, request bodies or secrets.

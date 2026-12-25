@@ -39,6 +39,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
@@ -428,8 +429,7 @@ func readLimited(path string) ([]byte, error) {
 	return data, nil
 }
 
-// save writes the hosts file through a temporary file and a rename, with
-// mode 0600.
+// save writes the hosts file in one step, with mode 0600.
 func (s *Store) save(f *File) error {
 	f.Version = FileVersion
 	if f.Hosts == nil {
@@ -441,7 +441,7 @@ func (s *Store) save(f *File) error {
 	}
 	data := append([]byte("# The remote hosts of the sandpit CLI. Change them with \"sandpit host\".\n"+
 		"# This file holds no token and no private key: they are in the keychain.\n"), body...)
-	return writeFileAtomic(s.path, data)
+	return writeFile(s.path, data)
 }
 
 // List returns the saved hosts, sorted by name, and the name of the
@@ -673,35 +673,12 @@ func (s *Store) Credentials(h Host) (Credentials, error) {
 	return c, nil
 }
 
-// writeFileAtomic writes data to path through a temporary file in the same
-// folder and a rename, with mode 0600. It makes the folder with mode 0700.
-func writeFileAtomic(path string, data []byte) (err error) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// writeFile replaces the file at path in one step, with mode 0600. It makes
+// the folder with mode 0700. When path is a symbolic link, it replaces the
+// target of the link.
+func writeFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer func() {
-		if err != nil {
-			_ = f.Close()
-			_ = os.Remove(tmp)
-		}
-	}()
-	if err := f.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.Write(path, data, 0o600)
 }

@@ -2,8 +2,11 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 	"maps"
+	"runtime/debug"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/events"
@@ -21,7 +24,8 @@ type opFunc func(ctx context.Context, opID string) (*Sandbox, *templates.Templat
 // CancelOperation cancels the operation (hostops.go). When fn returns an
 // error after a cancel, the operation fails with errOpCancelled. When fn
 // returns nil after a cancel, the operation succeeds: the cancel came too
-// late to stop its work.
+// late to stop its work. When fn panics, the operation fails, and the
+// daemon and the other sandboxes run on (callOp).
 func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, error) {
 	m.mu.Lock()
 	if m.closed {
@@ -31,8 +35,8 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 	m.wg.Add(1)
 	m.mu.Unlock()
 
-	now := time.Now().UTC()
-	op := &Operation{ID: "op-" + randHex(8), Kind: kind, Target: target, State: OpPending, CreatedAt: now}
+	now := time.Now()
+	op := &Operation{ID: "op-" + randHex(8), Kind: kind, Target: target, State: OpPending, CreatedAt: now.UTC()}
 	ctx, cancel := context.WithCancelCause(m.ctx)
 	m.opMu.Lock()
 	m.pruneOpsLocked(now)
@@ -49,13 +53,14 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 			m.opHook(kind, target, op.ID)
 		}
 		m.setOp(op.ID, sandbox, func(o *Operation) { o.State = OpRunning })
-		sb, tpl, err := fn(ctx, op.ID)
+		sb, tpl, err := m.callOp(ctx, op.ID, kind, sandbox, fn)
 		m.setOp(op.ID, sandbox, func(o *Operation) {
 			// setOp holds opMu, and CancelOperation cancels under opMu.
 			// So a cancel either comes before this point and counts, or
 			// finds the operation ended.
 			delete(m.opCancels, o.ID)
-			o.FinishedAt = time.Now().UTC()
+			o.ended = time.Now()
+			o.FinishedAt = o.ended.UTC()
 			o.Sandbox = publicSandbox(sb)
 			o.Template = cloneTemplate(tpl)
 			switch {
@@ -73,6 +78,89 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 		})
 	}()
 	return first, nil
+}
+
+// panicLockWait is the time that callOp waits for the locks of the manager
+// after a panic. A test changes it.
+var panicLockWait = 5 * time.Second
+
+// callOp calls fn, the work of the operation id for the sandbox with the
+// name sandbox, or "". A panic in fn becomes an error of the operation: a
+// fault that one sandbox shows must not stop the daemon, which has the
+// network of all sandboxes. The daemon log gets the stack.
+//
+// Only the work that still holds a lock of the manager is an exception:
+// each later request would wait for that lock without end. Then the panic
+// goes on and ends the daemon. The sandboxes keep running, and the next
+// daemon recovers them.
+func (m *manager) callOp(ctx context.Context, id, kind, sandbox string, fn opFunc) (sb *Sandbox, tpl *templates.Template, err error) {
+	defer func() {
+		p := recover()
+		if p == nil {
+			return
+		}
+		msg := cleanText(fmt.Sprint(p), maxErrText)
+		m.log.Error("an operation stopped because of an error in the daemon", "op", id, "kind", kind, "sandbox", sandbox,
+			"panic", msg, "stack", string(debug.Stack()))
+		if !m.locksFree(panicLockWait) {
+			panic(p)
+		}
+		xerr := newError(CodeInternal, "Report this error with the daemon log. Run: sandpit daemon logs", "the operation %s stopped because of an error in the daemon", kind)
+		sb, tpl, err = m.afterPanic(sandbox, xerr), nil, xerr
+	}()
+	return fn(ctx, id)
+}
+
+// locksFree tells if m.mu and m.opMu are free at some time in the next
+// wait.
+func (m *manager) locksFree(wait time.Duration) bool {
+	end := time.Now().Add(wait)
+	for _, mu := range []*sync.Mutex{&m.mu, &m.opMu} {
+		for !mu.TryLock() {
+			if time.Now().After(end) {
+				return false
+			}
+			time.Sleep(time.Millisecond)
+		}
+		mu.Unlock()
+	}
+	return true
+}
+
+// afterPanic gives the sandbox of an operation that stopped with a panic
+// the state error, when the operation left it between two states or with a
+// repair marker. It returns the sandbox, or nil. The operation gave the
+// operation lock free, so another operation can already have the sandbox:
+// then it decides about the state.
+func (m *manager) afterPanic(name string, cause *Error) *Sandbox {
+	m.mu.Lock()
+	e := m.byName[name]
+	m.mu.Unlock()
+	if e == nil {
+		return nil
+	}
+	select {
+	case e.lock <- struct{}{}:
+		defer unlockEntry(e)
+	default:
+		sb, _ := m.snapshot(e)
+		return sb
+	}
+	m.update(e, func(s *Sandbox) {
+		switch s.State {
+		case StateRemoving:
+			// Perhaps a part of the data is gone.
+			s.State, s.Error, s.Repair = StateError, cause.Message, RepairRemove
+		case StateCreating, StateStarting, StateStopping:
+			s.State, s.Error = StateError, cause.Message
+		default:
+			if s.Repair != "" && s.State != StateError {
+				s.State, s.Error = StateError, cause.Message
+			}
+		}
+	})
+	sb, _ := m.snapshot(e)
+	return sb
 }
 
 // setOp changes an operation and sends an operation event.
@@ -105,21 +193,23 @@ func (m *manager) publishOp(sandbox string, op *Operation) {
 }
 
 // pruneOpsLocked removes finished operations that are older than opKeep,
-// and the oldest finished operations when there are too many. The caller
-// holds m.opMu.
+// and the oldest finished operations when there are too many. The age comes
+// from the monotonic clock: a client that waits for an operation must still
+// get its result when the clock of the host jumps, for example after the
+// computer slept. The caller holds m.opMu.
 func (m *manager) pruneOpsLocked(now time.Time) {
 	for id, op := range m.ops {
-		if !op.FinishedAt.IsZero() && now.Sub(op.FinishedAt) > opKeep {
+		if !op.ended.IsZero() && now.Sub(op.ended) > opKeep {
 			delete(m.ops, id)
 		}
 	}
 	for len(m.ops) >= maxOps {
 		var oldest *Operation
 		for _, op := range m.ops {
-			if op.FinishedAt.IsZero() {
+			if op.ended.IsZero() {
 				continue
 			}
-			if oldest == nil || op.FinishedAt.Before(oldest.FinishedAt) {
+			if oldest == nil || op.ended.Before(oldest.ended) {
 				oldest = op
 			}
 		}
@@ -133,7 +223,7 @@ func (m *manager) pruneOpsLocked(now time.Time) {
 func (m *manager) operation(id string) (*Operation, error) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	m.pruneOpsLocked(time.Now().UTC())
+	m.pruneOpsLocked(time.Now())
 	op := m.ops[id]
 	if op == nil {
 		return nil, newError(CodeNotFound, "A finished operation stays for 1 hour.", "no operation %s", quoteKey(id))

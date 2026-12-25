@@ -553,6 +553,40 @@ func TestUpdateFileRefusesBadResult(t *testing.T) {
 
 // A reload at the same time as SetDefaults never puts back the settings
 // of the file before SetDefaults.
+// A user can keep settings.yaml in another folder, and make a link to it.
+// A change through the daemon keeps the link and changes the real file.
+func TestSetDefaultsKeepsLink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "settings.yaml")
+	if err := os.Mkdir(filepath.Dir(real), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte("# mine\nbackend: gvisor\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "settings.yaml")
+	if err := os.Symlink(real, p); err != nil {
+		t.Skip("cannot make a symbolic link: ", err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetDefaults("libkrun", nil); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(p); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link is gone: %v, %v", fi, err)
+	}
+	data, err := os.ReadFile(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); !strings.Contains(got, "backend: libkrun") || !strings.Contains(got, "# mine") {
+		t.Errorf("the real file has %q", got)
+	}
+}
+
 func TestReloadAndSetDefaultsRace(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.yaml")
 	if err := os.WriteFile(p, []byte("backend: gvisor\nresources:\n  cpus: 1\n"), 0o600); err != nil {
