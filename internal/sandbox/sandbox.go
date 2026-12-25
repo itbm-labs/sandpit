@@ -659,6 +659,9 @@ type Operation struct {
 	Template   *templates.Template `json:"template,omitempty"`
 	CreatedAt  time.Time           `json:"created_at"`
 	FinishedAt time.Time           `json:"finished_at,omitzero"`
+	// Reused is set only for OpCreate. It tells if the sandbox existed
+	// before the request, so that the client knows whose sandbox it is.
+	Reused *bool `json:"reused,omitempty"`
 	// Login is the OAuth login on the host of an operation of the kind
 	// OpSecretLogin or OpMCPLogin, or nil. The function of RunHostOp sets it with
 	// SetOperationLogin. Its AuthorizeURL has the state value of the

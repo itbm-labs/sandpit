@@ -223,6 +223,9 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 	if o.Sandbox.ID != a.ID || o.Sandbox.State != StateRunning || o.Target != a.ID {
 		t.Fatalf("reuse: %+v", o.Sandbox)
 	}
+	if o.Reused == nil || !*o.Reused {
+		t.Error("the operation does not tell that the sandbox existed")
+	}
 	// A symbolic link to the workspace is the same workspace.
 	link := filepath.Join(realTempDir(t), "link")
 	if err := os.Symlink(ws, link); err != nil {
@@ -253,9 +256,16 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 		t.Fatal("no reuse with the own name")
 	}
 	// A new free name: a second sandbox for the same workspace.
-	d := te.create(CreateRequest{Agent: "claude", Workspace: ws, Name: "second"})
-	if d.ID == a.ID {
+	second := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Name: "second"}))
+	if second.Sandbox.ID == a.ID {
 		t.Fatal("no new sandbox for a new name")
+	}
+	if second.Reused == nil || *second.Reused {
+		t.Error("the operation does not tell that the sandbox is new")
+	}
+	// Only a create has the field.
+	if o := te.mustOp(te.m.Start(bg, "second")); o.Reused != nil {
+		t.Errorf("a start has reused %v", *o.Reused)
 	}
 	// With no name, the sandbox with the default name wins.
 	if o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws})); o.Sandbox.ID != a.ID {

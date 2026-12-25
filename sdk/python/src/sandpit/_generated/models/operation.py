@@ -42,6 +42,10 @@ class Operation:
             only while it downloads layers. The layers that the host has already
             do not count. The `operation` events never have it: poll the
             operation.
+        reused (bool | Unset): Only for `sandbox.create`. `true`: the sandbox existed before the
+            request, and the operation made no new one. `false`: the
+            operation makes the sandbox. A daemon of an older version does
+            not send it.
         finished_at (datetime.datetime | None | Unset):
     """
 
@@ -56,6 +60,7 @@ class Operation:
     template: Template | Unset = UNSET
     login: SecretLogin | Unset = UNSET
     download: Download | Unset = UNSET
+    reused: bool | Unset = UNSET
     finished_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -92,6 +97,8 @@ class Operation:
         if not isinstance(self.download, Unset):
             download = self.download.to_dict()
 
+        reused = self.reused
+
         finished_at: None | str | Unset
         if isinstance(self.finished_at, Unset):
             finished_at = UNSET
@@ -124,6 +131,8 @@ class Operation:
             field_dict["login"] = login
         if download is not UNSET:
             field_dict["download"] = download
+        if reused is not UNSET:
+            field_dict["reused"] = reused
         if finished_at is not UNSET:
             field_dict["finished_at"] = finished_at
 
@@ -185,6 +194,8 @@ class Operation:
         else:
             download = Download.from_dict(_download)
 
+        reused = d.pop("reused", UNSET)
+
         def _parse_finished_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -214,6 +225,7 @@ class Operation:
             template=template,
             login=login,
             download=download,
+            reused=reused,
             finished_at=finished_at,
         )
 

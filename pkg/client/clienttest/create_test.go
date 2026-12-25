@@ -51,6 +51,9 @@ func TestStrictCreate(t *testing.T) {
 	if err != nil || *again.Target != *op.Target {
 		t.Fatalf("the second create = %+v, %v; want the sandbox %s", again, err, *op.Target)
 	}
+	if op.Reused == nil || *op.Reused || again.Reused == nil || !*again.Reused {
+		t.Errorf("reused %v and %v, want false and true", op.Reused, again.Reused)
+	}
 	other := t.TempDir()
 	name := "claude-sandbox-2"
 	srv.Lock()

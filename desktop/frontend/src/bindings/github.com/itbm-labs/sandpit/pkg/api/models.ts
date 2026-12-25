@@ -1082,6 +1082,14 @@ export interface Operation {
      */
     "login"?: SecretLogin | null;
     "progress"?: string | null;
+
+    /**
+     * Reused Only for `sandbox.create`. `true`: the sandbox existed before the
+     * request, and the operation made no new one. `false`: the
+     * operation makes the sandbox. A daemon of an older version does
+     * not send it.
+     */
+    "reused"?: boolean | null;
     "sandbox"?: Sandbox | null;
     "state": OperationState;
 

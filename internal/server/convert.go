@@ -312,6 +312,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		Progress:   ptrIf(op.Progress),
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
+		Reused:     op.Reused,
 	}
 	if op.Err != nil {
 		e := apiSandboxError(op.Err)

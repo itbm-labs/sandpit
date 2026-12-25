@@ -126,6 +126,24 @@ func TestUnavailableFeature(t *testing.T) {
 	}
 }
 
+func TestOperationReused(t *testing.T) {
+	s := &server{log: slog.New(slog.DiscardHandler)}
+	op := sandbox.Operation{ID: "op1", Kind: sandbox.OpStart, State: sandbox.OpRunning}
+	for _, want := range []string{"", `"reused":true`, `"reused":false`} {
+		if want != "" {
+			reused := want == `"reused":true`
+			op.Kind, op.Reused = sandbox.OpCreate, &reused
+		}
+		b, err := json.Marshal(s.apiOperation(&op))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && strings.Contains(string(b), "reused") || !strings.Contains(string(b), want) {
+			t.Errorf("operation %s, want %s", b, want)
+		}
+	}
+}
+
 func TestOperationDownload(t *testing.T) {
 	s := &server{log: slog.New(slog.DiscardHandler)}
 	op := sandbox.Operation{ID: "op1", Kind: sandbox.OpTemplatePull, State: sandbox.OpRunning}

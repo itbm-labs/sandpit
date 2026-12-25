@@ -2663,6 +2663,13 @@ components:
         template: {$ref: "#/components/schemas/Template"}
         login: {$ref: "#/components/schemas/SecretLogin"}
         download: {$ref: "#/components/schemas/Download"}
+        reused:
+          type: boolean
+          description: |
+            Only for `sandbox.create`. `true`: the sandbox existed before the
+            request, and the operation made no new one. `false`: the
+            operation makes the sandbox. A daemon of an older version does
+            not send it.
         created_at: {type: string, format: date-time}
         finished_at: {type: [string, "null"], format: date-time}
     Download:

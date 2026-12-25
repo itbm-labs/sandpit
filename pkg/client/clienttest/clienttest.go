@@ -134,6 +134,9 @@ type Server struct {
 	// NoDownload makes the fake a daemon of an old version: a pull does not
 	// show its download.
 	NoDownload bool
+	// NoReused makes the fake a daemon of an old version: the operation of
+	// a create does not tell if the sandbox existed before.
+	NoReused bool
 	// Saves records the template saves that the fake accepted (see
 	// templatesave.go).
 	Saves []api.TemplateSave
@@ -726,6 +729,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	})
 	if pull != nil {
 		s.opPulls[op.Id] = true
+	}
+	if !s.NoReused {
+		op.Reused = ptr(false)
 	}
 	writeJSON(w, http.StatusAccepted, op)
 }

@@ -2183,6 +2183,13 @@ export interface components {
             template?: components["schemas"]["Template"];
             login?: components["schemas"]["SecretLogin"];
             download?: components["schemas"]["Download"];
+            /**
+             * @description Only for `sandbox.create`. `true`: the sandbox existed before the
+             *     request, and the operation made no new one. `false`: the
+             *     operation makes the sandbox. A daemon of an older version does
+             *     not send it.
+             */
+            reused?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */

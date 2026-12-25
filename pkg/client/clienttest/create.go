@@ -22,6 +22,7 @@ import (
 //   - A create with no name uses the sandbox that has the same agent,
 //     folder and mode. A create with a name uses the sandbox with this name,
 //     or gives 409 when the sandbox is for another agent or folder.
+//     The operation tells if the sandbox existed before (Reused).
 //   - The operation of a create shows a download of pullBytes when the
 //     template is not in Templates. The end of the create adds the template.
 //
@@ -90,13 +91,17 @@ func (s *Server) sameSandbox(sb *api.Sandbox, name *string) *api.Sandbox {
 // reuseOp returns the operation of a create that uses the sandbox sb. The
 // caller holds s.mu.
 func (s *Server) reuseOp(sb *api.Sandbox, start bool) *api.Operation {
-	return s.newOp(api.OperationKindSandboxCreate, sb.Id, func(op *api.Operation) {
+	op := s.newOp(api.OperationKindSandboxCreate, sb.Id, func(op *api.Operation) {
 		if start {
 			sb.State = api.SandboxStateRunning
 		}
 		c := *sb
 		op.Sandbox = &c
 	})
+	if !s.NoReused {
+		op.Reused = ptr(true)
+	}
+	return op
 }
 
 // hasTemplate tells if Templates has the reference. The caller holds s.mu.

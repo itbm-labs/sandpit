@@ -24,6 +24,13 @@ type opFunc func(ctx context.Context, opID string) (*Sandbox, *templates.Templat
 // returns nil after a cancel, the operation succeeds: the cancel came too
 // late to stop its work.
 func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, error) {
+	return m.startOp(&Operation{Kind: kind, Target: target}, sandbox, fn)
+}
+
+// startOp is runOp for an operation that has more than a kind and a target
+// from its first state.
+func (m *manager) startOp(op *Operation, sandbox string, fn opFunc) (*Operation, error) {
+	kind, target := op.Kind, op.Target
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -33,7 +40,7 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 	m.mu.Unlock()
 
 	now := time.Now().UTC()
-	op := &Operation{ID: "op-" + randHex(8), Kind: kind, Target: target, State: OpPending, CreatedAt: now}
+	op.ID, op.State, op.CreatedAt = "op-"+randHex(8), OpPending, now
 	ctx, cancel := context.WithCancelCause(m.ctx)
 	m.opMu.Lock()
 	m.pruneOpsLocked(now)
@@ -188,6 +195,10 @@ func copyOp(op *Operation) *Operation {
 	if op.Download != nil {
 		d := *op.Download
 		c.Download = &d
+	}
+	if op.Reused != nil {
+		r := *op.Reused
+		c.Reused = &r
 	}
 	return &c
 }
