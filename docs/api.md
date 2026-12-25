@@ -442,8 +442,8 @@ A sandbox object has these fields, and others:
 | `mounts` | The folders of the host in the sandbox. Each `source` is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
 | `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
-| `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
-| `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
+| `memory_usage_bytes` | The memory that a running sandbox uses, in bytes. On vz and openvmm, the guest reports it. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
+| `cpu_usage_ns` | The CPU time that a running sandbox used since its start, in nanoseconds. On vz and openvmm, the guest reports it. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
 | `helper` | Only for a helper sandbox of a local MCP server: `kind` (`mcp`), `parent` (the sandbox that uses the server) and `server`. |
 
@@ -463,10 +463,10 @@ gVisor, the helper uses one of these sources for the memory:
   and gofer processes. This value is lower: it does not count the kernel
   memory of the sandbox, or the page cache of the host for its files.
 
-The value includes the page cache of the guest. On gVisor, the CPU time
-comes from the cgroup of the sandbox, or else from the runsc processes.
-The daemon waits at most 2 seconds for the helper. When the helper does
-not answer in time, the fields are not there.
+On libkrun and gVisor, the memory includes the page cache of the guest. On
+gVisor, the CPU time comes from the cgroup of the sandbox, or else from the
+runsc processes. The daemon waits at most 2 seconds for the helper. When the
+helper does not answer in time, the fields are not there.
 
 ## Review mode
 

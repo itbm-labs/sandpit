@@ -51,8 +51,9 @@ the microVM backends:
 - The memory use of a running sandbox in `GET /v1/sandboxes/{id}` (see
   [OCI spec](#oci-spec) for gVisor, and
   [The libkrun helper and its jail](#the-libkrun-helper-and-its-jail)),
-  and the benchmarks of [benchmark.md](benchmark.md). The vz backend
-  does not report the memory use.
+  and the benchmarks of [benchmark.md](benchmark.md). On vz and openvmm,
+  the memory use comes from the guest agent (see
+  [The vz helper and its Seatbelt profile](#the-vz-helper-and-its-seatbelt-profile)).
 
 Only CI can boot a microVM, because a boot needs a hypervisor:
 
@@ -1778,14 +1779,15 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
 
 - `Options.LibDir` is the folder of the files of the release. The daemon
   gives the folder of `sandpitd`, `lib/sandpit` in it or `../lib/sandpit`:
-  the first one that has `libkrun.so.1` (Linux) or `Image` (macOS).
-  Without one, the driver uses `/usr/lib/sandpit`. On Windows, the folder
-  is `..\lib`, `lib` or the folder of `sandpitd.exe` (see
-  [Windows](#windows)).
+  the first one that has `libkrun.so.1` (Linux), or on macOS the kernel:
+  `Image` on Apple silicon or `bzImage` on an Intel Mac. Without one, the
+  driver uses `/usr/lib/sandpit`. On Windows, the folder is `..\lib`,
+  `lib` or the folder of `sandpitd.exe` (see [Windows](#windows)).
 - On Linux, it finds libkrun at `microvm.libkrun_path`, else
   `LibDir/libkrun.so.1`, and the guest kernel at `microvm.kernel_path`,
   else `LibDir/libkrunfw.so.5`. On macOS, the guest kernel is
-  `microvm.kernel_path`, else `LibDir/Image`. `mke2fs` is
+  `microvm.kernel_path`, else `LibDir/Image` on Apple silicon or
+  `LibDir/bzImage` on an Intel Mac. `mke2fs` is
   `LibDir/guest/<arch>/mke2fs`. It finds `sandpit-vmm` and `sandpit-init`
   next to the daemon, then in `PATH`, then in `LibDir`. On Windows, the
   guest kernel is `microvm.kernel_path`, else
@@ -1867,8 +1869,8 @@ An ad hoc signature works.
   Desktop, Downloads or iCloud Drive.
 - `OpStats` reports no memory and no CPU time: the guest is in the process
   of Virtualization.framework. The manager then asks the guest agent
-  (`guestproto.OpStats`, `internal/sandbox/guest_stats.go`). `OpShutdown` and `SIGTERM` stop the VM from
-  the host.
+  (`guestproto.OpStats`, `internal/sandbox/guest_stats.go`). `OpShutdown`
+  and `SIGTERM` stop the VM from the host.
 - `helperproc` finds a helper with `kern.procargs2` (`IsHelper`), and
   dials its socket with a check of `LOCAL_PEERCRED`
   (`DialUnixNoFollow`). `peercred` uses `LOCAL_PEERCRED` and
