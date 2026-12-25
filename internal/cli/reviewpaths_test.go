@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+// absInAPI returns the absolute host path p as diff and apply send it.
+func absInAPI(t *testing.T, p string) string {
+	t.Helper()
+	got, err := guestPath(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
 // A relative PATH starts at the current folder when that is in the workspace.
 func TestReviewPathsRelative(t *testing.T) {
 	h, ws := newReviewHarness(t)
@@ -20,6 +30,7 @@ func TestReviewPathsRelative(t *testing.T) {
 		}
 	}
 	outside := t.TempDir()
+	old := filepath.Join(ws, "old.txt")
 	link, inLink := filepath.Join(outside, "link"), filepath.Join(ws, "to-src")
 	if runtime.GOOS != "windows" {
 		if err := errors.Join(os.Symlink(ws, link), os.Symlink("src", inLink)); err != nil {
@@ -32,7 +43,7 @@ func TestReviewPathsRelative(t *testing.T) {
 		want []string
 	}{
 		{ws, []string{"src/main.go", "."}, []string{"src/main.go", "."}},
-		{filepath.Join(ws, "src"), []string{"main.go", "./deep/", "../README.md", ".", ws + "/old.txt"}, []string{"src/main.go", "src/deep", "README.md", "src", ws + "/old.txt"}},
+		{filepath.Join(ws, "src"), []string{"main.go", "./deep/", "../README.md", ".", old}, []string{"src/main.go", "src/deep", "README.md", "src", absInAPI(t, old)}},
 		{filepath.Join(ws, "src", "deep"), []string{"../.."}, []string{"."}},
 		{outside, []string{"src/main.go"}, []string{"src/main.go"}},
 		{filepath.Join(ws, "gone"), []string{"a"}, []string{"gone/a"}},
@@ -85,8 +96,9 @@ func TestReviewNoMatch(t *testing.T) {
 	if want := "No change of sandbox box matches src/none.go, src/b, src/c or 2 other PATHs. A relative PATH starts at the current folder: src/ in the workspace " + ws + "."; !strings.Contains(h.errs(), want) {
 		t.Errorf("stderr %q, want %q", h.errs(), want)
 	}
-	h.mustRun(0, "diff", "box", ws+"/none.go")
-	if !strings.Contains(h.errs(), "matches "+ws+"/none.go. See all changes") {
+	none := filepath.Join(ws, "none.go")
+	h.mustRun(0, "diff", "box", none)
+	if !strings.Contains(h.errs(), "matches "+absInAPI(t, none)+". See all changes") {
 		t.Errorf("stderr %q", h.errs())
 	}
 	h.term.isTerm = true
