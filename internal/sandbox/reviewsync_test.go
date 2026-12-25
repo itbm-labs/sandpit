@@ -134,6 +134,44 @@ func TestReviewHostVersionsNotNow(t *testing.T) {
 	}
 }
 
+// The time between two scans follows the work of a scan, and not the wait for a
+// long apply.
+func TestReviewScanTook(t *testing.T) {
+	te := newTestEnv(t, withLiveReader)
+	sb, _, u := reviewBox(te, "proj")
+	u.file("a.txt", "agent\n")
+	te.waitBase(sb.ID, "a.txt")
+	te.mi.mu.Lock()
+	e := te.mi.byID[sb.ID]
+	rt := e.rt
+	te.mi.mu.Unlock()
+	if err := lockReview(bg, e); err != nil {
+		t.Fatal(err)
+	}
+	const hold = 2 * time.Second
+	time.AfterFunc(hold, func() { unlockReview(e) })
+	from := time.Now()
+	res, err := rt.reviewScan(bg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all := time.Since(from); all < hold || res.took <= 0 || res.took >= hold {
+		t.Errorf("a scan of %v tells that it took %v", all, res.took)
+	}
+}
+
+func TestHostSyncRest(t *testing.T) {
+	var h hostSync
+	h.rest(hostSyncSlow)
+	if !h.next.IsZero() {
+		t.Errorf("a wait after a fast round: %v", h.next)
+	}
+	h.rest(3 * time.Second)
+	if d := time.Until(h.next); d < 10*time.Second || d > 12*time.Second {
+		t.Errorf("the wait after a round of 3 s is %v", d)
+	}
+}
+
 func TestHostSyncKnown(t *testing.T) {
 	var h hostSync
 	var k review.HostKey

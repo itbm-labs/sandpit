@@ -38,6 +38,10 @@ const (
 	// could not write.
 	hostSyncBusy  = 10 * time.Second
 	hostSyncRetry = 5 * time.Minute
+	// After a round of more than hostSyncSlow, the next round waits at least
+	// hostSyncLoad times its duration, so that an apply gets the review lock.
+	hostSyncSlow = time.Second
+	hostSyncLoad = 4
 )
 
 // hostSync keeps the results of the host versions of a runtime. Only the
@@ -46,6 +50,16 @@ type hostSync struct {
 	seen map[string]hostSyncSeen
 	// failed tells that the last round had an error.
 	failed bool
+	// next is the earliest time of the next round.
+	next time.Time
+}
+
+// rest sets the time of the next round after a round that took d.
+func (h *hostSync) rest(d time.Duration) {
+	h.next = time.Time{}
+	if d > hostSyncSlow {
+		h.next = time.Now().Add(d * hostSyncLoad)
+	}
 }
 
 // hostSyncSeen is the last result for a path.
@@ -77,6 +91,11 @@ func (h *hostSync) known(p string, k review.HostKey) bool {
 // syncHostLogged is syncHost, but it only logs an error: a scan does not need
 // the host versions. It logs only the first error of a sequence.
 func (r *reviewRun) syncHostLogged(ctx context.Context, rt *runtime, entries []guestproto.ReviewEntry) (more bool) {
+	from := time.Now()
+	if from.Before(rt.hostSync.next) {
+		return false
+	}
+	defer func() { rt.hostSync.rest(time.Since(from)) }()
 	more, err := r.syncHost(ctx, rt, entries)
 	if err != nil && ctx.Err() == nil && !rt.hostSync.failed {
 		r.m.log.Info("cannot send the host versions of applied files to a sandbox in review mode; the sandbox sees them after its next start",

@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -194,26 +195,35 @@ func TestReviewSyncBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	for _, remove := range []bool{false, true} {
-		for name, closed := range map[string]bool{"open": false, "closed": true} {
+	proc := selfProc(t)
+	for _, c := range []struct{ remove, closed, noLease bool }{
+		{false, false, false}, {false, true, false}, {true, false, false}, {true, true, false},
+		{false, false, true}, {false, true, true}, {true, false, true}, {true, true, true},
+	} {
+		t.Run(fmt.Sprintf("remove %v, closed %v, no lease %v", c.remove, c.closed, c.noLease), func(t *testing.T) {
+			remove, closed := c.remove, c.closed
 			// A program opens the file after the first check, and writes it.
 			fi, err := os.Stat(p)
 			if err != nil {
 				t.Fatal(err)
 			}
-			early, err := os.OpenFile(p, os.O_RDWR|os.O_APPEND, 0)
+			reader, err := os.Open(p)
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := &reviewSyncer{root: root, procRoot: t.TempDir()}
+			defer reader.Close()
+			var late *os.File
+			s := &reviewSyncer{root: root, procRoot: proc, noLease: c.noLease}
 			s.between = func() {
-				if _, err := early.WriteString("late\n"); err != nil {
+				// The name can have another file now. This opens the old one.
+				if late, err = os.OpenFile(fmt.Sprintf("/proc/self/fd/%d", reader.Fd()), os.O_RDWR|os.O_APPEND, 0); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := late.WriteString("late\n"); err != nil {
 					t.Error(err)
 				}
 				if closed {
-					early.Close()
-				} else {
-					s.procRoot = "/proc"
+					late.Close()
 				}
 			}
 			it := guestproto.ReviewSync{Path: "a.txt", Have: sha256Hex(readTestFile(t, p)), Remove: remove}
@@ -227,16 +237,89 @@ func TestReviewSyncBusy(t *testing.T) {
 				want = errSyncChanged
 			}
 			if err := s.sync(it, data); err != want {
-				t.Errorf("remove %v, %s: %v, want %v", remove, name, err, want)
+				t.Errorf("%v, want %v", err, want)
 			}
 			if got := readTestFile(t, p); got != before+"late\n" {
-				t.Errorf("remove %v, %s: the file has %q", remove, name, got)
+				t.Errorf("the file has %q", got)
 			}
 			if now, err := os.Stat(p); err != nil || !os.SameFile(now, fi) || now.Sys().(*syscall.Stat_t).Nlink != 1 {
-				t.Errorf("remove %v, %s: the program does not have the file of the workspace: %v", remove, name, err)
+				t.Errorf("the program does not have the file of the workspace: %v", err)
 			}
-			early.Close()
+			late.Close()
 			checkNoTemp(t, work)
+		})
+	}
+}
+
+// selfProc gives a folder like /proc that has only this process.
+func selfProc(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Symlink("/proc/self", filepath.Join(dir, "1")); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// Both checks for a writer give the same result, and a program that opens the
+// file during the checks never sees an error.
+func TestReviewSyncWriters(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a")
+	writeTestFile(t, p, "one\n", 0o644)
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := leaseBusy(f); !ok {
+		t.Log("the file system has no leases")
+	}
+	proc := selfProc(t)
+	check := func(want bool) {
+		t.Helper()
+		for _, noLease := range []bool{false, true} {
+			s := &reviewSyncer{procRoot: proc, noLease: noLease}
+			if got := s.openForWrite(f, fi); got != want {
+				t.Errorf("no lease %v: open for writing %v, want %v", noLease, got, want)
+			}
+		}
+	}
+	check(false)
+	for _, flag := range []int{os.O_WRONLY, os.O_RDWR} {
+		w, err := os.OpenFile(p, flag, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(true)
+		w.Close()
+		check(false)
+	}
+	done := make(chan error, 1)
+	go func() {
+		for range 2000 {
+			w, err := os.OpenFile(p, os.O_WRONLY, 0)
+			if err != nil {
+				done <- err
+				return
+			}
+			w.Close()
+		}
+		done <- nil
+	}()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("a program that writes the file: %v", err)
+			}
+			check(false)
+			return
+		default:
+			leaseBusy(f)
 		}
 	}
 }

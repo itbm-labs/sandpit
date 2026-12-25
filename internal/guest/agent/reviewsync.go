@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
@@ -114,6 +116,9 @@ func (a *agent) openReviewSync() (*reviewSyncer, error) {
 type reviewSyncer struct {
 	root     *os.Root
 	procRoot string
+	// noLease makes openForWrite use procRoot also when the kernel has
+	// leases. Only the tests set it.
+	noLease bool
 	// between runs after a change and before the second check. Only the
 	// tests set it.
 	between func()
@@ -184,7 +189,7 @@ func (s *reviewSyncer) check(it guestproto.ReviewSync, f *os.File, want fs.FileI
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
 		return nil, errSyncChanged
 	}
-	if s.openForWrite(fi) {
+	if s.openForWrite(f, fi) {
 		return nil, errSyncBusy
 	}
 	return fi, nil
@@ -196,7 +201,7 @@ func (s *reviewSyncer) touched(f *os.File, fi fs.FileInfo) error {
 	if s.between != nil {
 		s.between()
 	}
-	if s.openForWrite(fi) {
+	if s.openForWrite(f, fi) {
 		return errSyncBusy
 	}
 	now, err := f.Stat()
@@ -321,9 +326,17 @@ func syncName(p string) string {
 	return path.Join(path.Dir(p), syncPrefix+rand.Text())
 }
 
-// openForWrite tells if a process has the file fi open for writing. It does
-// not find a process that maps the file in its memory and then closes it.
-func (s *reviewSyncer) openForWrite(fi fs.FileInfo) bool {
+// openForWrite tells if a process has the file f open for writing. fi is the
+// information of f, which is open for reading. It does not find a process that
+// maps the file in its memory and then closes it.
+func (s *reviewSyncer) openForWrite(f *os.File, fi fs.FileInfo) bool {
+	if !s.noLease {
+		if busy, ok := leaseBusy(f); ok {
+			return busy
+		}
+	}
+	// gVisor has no leases. The files of all processes tell it too, but a
+	// sandbox can have many of them.
 	procs, err := os.ReadDir(s.procRoot)
 	if err != nil {
 		return true
@@ -350,6 +363,29 @@ func (s *reviewSyncer) openForWrite(fi fs.FileInfo) bool {
 		}
 	}
 	return false
+}
+
+// leaseBusy asks the kernel for a read lease of the file f, which is open for
+// reading. The kernel gives it only when no process has the file open for
+// writing. ok is false when the kernel or the file system has no leases.
+//
+// The agent gives the lease back at once. A process that opens the file for
+// writing in that moment waits for it. The kernel then sends SIGIO, which the
+// Go runtime ignores.
+func leaseBusy(f *os.File) (busy, ok bool) {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return false, false
+	}
+	var lerr error
+	if err := rc.Control(func(fd uintptr) {
+		if _, lerr = unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_RDLCK); lerr == nil {
+			_, _ = unix.FcntlInt(fd, unix.F_SETLEASE, unix.F_UNLCK)
+		}
+	}); err != nil {
+		return false, false
+	}
+	return errors.Is(lerr, unix.EAGAIN), lerr == nil || errors.Is(lerr, unix.EAGAIN)
 }
 
 // fdFlags reads the open flags from the text of a /proc/PID/fdinfo file.

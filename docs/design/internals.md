@@ -1325,6 +1325,10 @@ writes the host version in the merged view, as a program of the sandbox does.
 - Each item has the SHA-256 of the file that the sandbox must still have. The
   guest agent changes nothing when the sandbox has another file, when the
   file has two hard links, or when a process has the file open for writing.
+  A read lease of the kernel (`F_SETLEASE`) tells that. gVisor has no leases,
+  so the guest agent then reads the open files of all processes in `/proc`.
+- A round has at most 20 seconds, because it holds the review lock. After a
+  slow round, the next one waits at least four times the duration.
 - The guest agent writes a temporary file in the same folder and renames it
   over the file. It keeps the old file under a second name, and then looks for
   writers again. When a process opened the old file in the meantime, the

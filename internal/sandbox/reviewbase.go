@@ -99,12 +99,10 @@ func (rt *runtime) reviewLoop() {
 	idle := reviewScanMin
 	failures := 0
 	for {
-		started := time.Now()
 		res, err := rt.reviewScan(rt.ctx, true)
 		if rt.ctx.Err() != nil {
 			return
 		}
-		took := time.Since(started)
 		wait, gap := reviewScanMin, time.Duration(0)
 		switch {
 		case err != nil:
@@ -127,8 +125,8 @@ func (rt *runtime) reviewLoop() {
 			} else {
 				idle = min(idle*3/2, longest)
 			}
-			wait = max(idle, took*reviewScanLoad)
-			gap = took * reviewScanLoad / 4
+			wait = max(idle, res.took*reviewScanLoad)
+			gap = res.took * reviewScanLoad / 4
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -161,6 +159,10 @@ type scanResult struct {
 	changed bool
 	// hashed tells that the source read all files for the list.
 	hashed bool
+	// took is the duration of the list and of the records. It does not have
+	// the wait for the review lock, for example during a long apply, and the
+	// host versions for the sandbox: these must not delay the next scan.
+	took time.Duration
 }
 
 // lastScans scans the upper layers of the running sandboxes in review mode
@@ -204,16 +206,20 @@ func (rt *runtime) reviewScan(ctx context.Context, send bool) (scanResult, error
 	if err != nil {
 		return scanResult{}, err
 	}
+	res := scanResult{hashed: hashed, took: time.Since(started)}
 	if err := lockReview(ctx, rt.e); err != nil {
-		return scanResult{}, err
+		return res, err
 	}
 	defer unlockReview(rt.e)
+	locked := time.Now()
 	before := rt.m.reviewState(rt.e).Rev()
 	if _, err := r.recordLocked(ctx, entries, truncated, started); err != nil {
-		return scanResult{hashed: hashed}, err
+		return res, err
 	}
+	res.took += time.Since(locked)
 	more := send && !truncated && r.syncHostLogged(ctx, rt, entries)
-	return scanResult{changed: more || rt.m.reviewState(rt.e).Rev() != before, hashed: hashed}, nil
+	res.changed = more || rt.m.reviewState(rt.e).Rev() != before
+	return res, nil
 }
 
 // record updates the base records with a list of the upper layer that
