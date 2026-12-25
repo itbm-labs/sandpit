@@ -824,7 +824,7 @@ func (s *jobs) build(j *job, name string) error {
 			return err
 		}
 		s.update(j, func(i *Job) {
-			i.Detail = cleanText(st.last, maxJobDetail)
+			i.Detail = buildDetail(st.last)
 			i.Step, i.Steps = st.step, st.steps
 		})
 		if st.info.Done {

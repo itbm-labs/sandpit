@@ -28,3 +28,23 @@ func parseBuildStep(line string) (step, steps int, ok bool) {
 	}
 	return step, steps, true
 }
+
+// buildLayerLine is the plain progress line of BuildKit for a layer of an
+// image, for example "#7 sha256:0a1b... 10.49MB / 50.33MB 1.2s" or
+// "#7 extracting sha256:0a1b... 3.1s".
+var buildLayerLine = regexp.MustCompile(`^#\d{1,6} (extracting )?sha256:[0-9a-f]{64}(?: |$)`)
+
+// buildDetail returns the progress text of a job for a build output line. A
+// build reads and unpacks the layers of the base image for some minutes. The
+// lines of BuildKit for this have only digests, so they become a text that a
+// person can read. The output of the build keeps the lines.
+func buildDetail(line string) string {
+	m := buildLayerLine.FindStringSubmatch(line)
+	switch {
+	case m == nil:
+		return cleanText(line, maxJobDetail)
+	case m[1] != "":
+		return "unpacking the layers of the base image"
+	}
+	return "reading the layers of the base image"
+}

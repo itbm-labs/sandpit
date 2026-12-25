@@ -1,6 +1,9 @@
 package services
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseBuildStep(t *testing.T) {
 	for line, want := range map[string][2]int{
@@ -25,6 +28,26 @@ func TestParseBuildStep(t *testing.T) {
 	}
 }
 
+func TestBuildDetail(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("0a1b2c3d", 8)
+	const reading, unpacking = "reading the layers of the base image", "unpacking the layers of the base image"
+	for line, want := range map[string]string{
+		"#7 " + digest + " 10.49MB / 50.33MB 1.2s":      reading,
+		"#7 " + digest + " 50.33MB / 50.33MB 5.2s done": reading,
+		"#7 extracting " + digest:                       unpacking,
+		"#7 extracting " + digest + " 3.1s done":        unpacking,
+		"#7 extracting sha256:0a1b":                     "#7 extracting sha256:0a1b",
+		"echo #7 extracting " + digest:                  "echo #7 extracting " + digest,
+		"#8 [2/3] RUN npm install":                      "#8 [2/3] RUN npm install",
+		"#8 0.9 a\x1b[31m red\u202e":                    "#8 0.9 a [31m red",
+		"":                                              "",
+	} {
+		if got := buildDetail(line); got != want {
+			t.Errorf("buildDetail(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
+
 func FuzzParseBuildStep(f *testing.F) {
 	f.Add("#7 [stage-1  2/12] COPY a b")
 	f.Add("#1 [ 0001/1000]")
@@ -33,6 +56,9 @@ func FuzzParseBuildStep(f *testing.F) {
 		step, steps, ok := parseBuildStep(line)
 		if !ok && (step != 0 || steps != 0) || ok && (step < 1 || step > steps || steps > maxBuildSteps) {
 			t.Errorf("parseBuildStep(%q) = %d, %d, %v", line, step, steps, ok)
+		}
+		if d := buildDetail(line); len(d) > maxJobDetail+len("…") || strings.ContainsAny(d, "\x00\x1b\n\r\u202e") {
+			t.Errorf("buildDetail(%q) = %q", line, d)
 		}
 	})
 }
