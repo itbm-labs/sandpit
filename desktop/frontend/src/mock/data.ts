@@ -35,7 +35,7 @@ export interface MockState {
   templates: api.Template[];
   info: api.SystemInfo;
   settings: api.DaemonSettings;
-  /** computer is what the app knows about the computer of the daemon (AppService.Computer). */
+  /** computer is what the app knows about the computer (AppService.Computer). */
   computer: Computer;
   /** recentFolders are the folders of the last new sandboxes of the app. */
   recentFolders: string[];
@@ -561,7 +561,7 @@ export function demoState(now: number): MockState {
         ],
       },
     },
-    computer: { remote: false, host: "", cpus: 8 },
+    computer: { host: "", cpus: 8 },
     recentFolders: ["/home/dev/src/new-project"],
     folders: { "/home/dev": { home: true, repo: "" }, "/home/dev/docs": { repo: "" }, "/home/dev/src/webapp/web": { repo: "/home/dev/src/webapp" } },
     settings: { backend: "auto", file: "/home/dev/.config/sandpit/settings.yaml", resources: { cpus: 4, memory_bytes: 8 * GiB, disk_bytes: 64 * GiB } },

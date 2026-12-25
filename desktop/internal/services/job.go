@@ -581,7 +581,7 @@ func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network
 		return nil, err
 	}
 	info.Phases = append(info.Phases, PhaseCreate)
-	if p := str(req.Workspace); p != "" && !s.d.Client.Remote() {
+	if p := str(req.Workspace); p != "" {
 		// The list is only a help for the next sandbox.
 		_ = s.d.Recent.Add(p)
 	}

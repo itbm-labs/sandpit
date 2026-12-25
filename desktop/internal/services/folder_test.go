@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
-	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
@@ -72,46 +71,6 @@ func TestCheckFolder(t *testing.T) {
 	}
 }
 
-// remoteEnv is an env whose client is for a daemon on another computer. The
-// daemon does not answer.
-func remoteEnv(t *testing.T) *env {
-	t.Helper()
-	return newEnv(t, func(d *Deps) {
-		c, err := client.New("ssh://me@build.example.com", client.WithSSHCommand(filepath.Join(t.TempDir(), "no-ssh")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		d.Client, d.Host = c, "ssh://me@build.example.com"
-	})
-}
-
-func TestFoldersOfRemoteDaemon(t *testing.T) {
-	setHome(t)
-	e := remoteEnv(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if c := e.set.App.Computer(ctx); !c.Remote || c.Host != "ssh://me@build.example.com" || c.CPUs != 0 {
-		t.Errorf("Computer = %+v", c)
-	}
-	// This computer cannot look at the folders of the other computer.
-	if f, err := e.set.App.CheckFolder(ctx, "/srv/project"); err != nil || f.State != FolderUnknown || f.Path != "/srv/project" {
-		t.Errorf("CheckFolder = %+v, %v", f, err)
-	}
-	for _, in := range []string{"~/project", "project"} {
-		if _, err := e.set.App.CheckFolder(ctx, in); errCode(err) != CodeInvalid || !strings.Contains(AsError(err).Hint, "computer of the daemon") {
-			t.Errorf("CheckFolder(%q) = %v", in, err)
-		}
-	}
-	// The recent folders of this computer are not on the other one.
-	dir := t.TempDir()
-	if err := e.set.App.d.Recent.Add(dir); err != nil {
-		t.Fatal(err)
-	}
-	if l, err := e.set.App.RecentFolders(ctx); err != nil || len(l) != 0 {
-		t.Errorf("RecentFolders = %q, %v", l, err)
-	}
-}
-
 // lastBody decodes the body of the last request.
 func lastBody(t *testing.T, srv *clienttest.Server, method, path string, v any) {
 	t.Helper()
@@ -127,6 +86,10 @@ func lastBody(t *testing.T, srv *clienttest.Server, method, path string, v any) 
 func TestComputer(t *testing.T) {
 	e := newEnv(t)
 	if c := e.set.App.Computer(context.Background()); c != (Computer{CPUs: 4}) {
+		t.Errorf("Computer = %+v", c)
+	}
+	e = newEnv(t, func(d *Deps) { d.Host, d.NumCPU = "unix:///run/x.sock", 0 })
+	if c := e.set.App.Computer(context.Background()); c != (Computer{Host: "unix:///run/x.sock", CPUs: runtime.NumCPU()}) {
 		t.Errorf("Computer = %+v", c)
 	}
 }

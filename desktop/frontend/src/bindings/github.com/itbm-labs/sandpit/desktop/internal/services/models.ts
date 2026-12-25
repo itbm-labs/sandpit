@@ -277,19 +277,14 @@ export interface BuildRequest {
  */
 export interface Computer {
     /**
-     * Remote tells that the daemon runs on another computer. The host paths
-     * are then paths of that computer.
-     */
-    "remote": boolean;
-
-    /**
      * Host is the value of --host of the CLI for this daemon, or empty for
-     * the local daemon.
+     * the daemon that the CLI uses with no --host. It is always a daemon of
+     * this computer (app.CheckLocalHost).
      */
     "host": string;
 
     /**
-     * CPUs is the number of CPUs of the computer, or 0 for another computer.
+     * CPUs is the number of CPUs of the computer.
      */
     "cpus": number;
 }
@@ -481,8 +476,7 @@ export enum FolderState {
     FolderUnreadable = "unreadable",
 
     /**
-     * FolderUnknown: the folder is on another computer, or did not answer
-     * in time.
+     * FolderUnknown: the folder did not answer in time.
      */
     FolderUnknown = "unknown",
 };

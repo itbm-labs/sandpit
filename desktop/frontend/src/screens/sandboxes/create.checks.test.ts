@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { quote } from "./command.ts";
 import { branchProblem, changedAdvanced, checkForm, CreateLimits, type Facts, type Form, newForm, parseArgs, parseBytes, parseEnv, pathProblem } from "./create.ts";
 
-const facts: Facts = { remote: false, windows: false, cpus: 8 };
+const facts: Facts = { windows: false, cpus: 8 };
 const check = (over: Partial<Form>, f: Partial<Facts> = {}) => checkForm({ ...newForm(), workspace: "/w", ...over }, { ...facts, ...f });
 
 describe("checkForm", () => {
@@ -118,11 +118,9 @@ describe("checkForm", () => {
 });
 
 describe("pathProblem", () => {
-  it("knows the paths of the computer of the daemon", () => {
+  it("knows the paths of each system", () => {
     expect(pathProblem("~/x", "the folder", facts)).toBe("");
     expect(pathProblem("~dev/x", "the folder", facts)).toBe("Start the folder with / or ~/.");
-    expect(pathProblem("~/x", "the folder", { ...facts, remote: true })).toContain("The daemon is on another computer.");
-    expect(pathProblem("/srv/x", "the folder", { ...facts, remote: true, windows: true })).toBe("");
     const win = { ...facts, windows: true };
     for (const p of ["C:\\src", "c:/src", "~\\src", "~/src", "\\\\server\\share"]) {
       expect(pathProblem(p, "the folder", win), p).toBe("");

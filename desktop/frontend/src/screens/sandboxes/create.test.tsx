@@ -227,19 +227,6 @@ describe("New sandbox dialog", () => {
     expect(document.activeElement).toBe(d.getByRole("button", { name: "Recent folders" }));
   });
 
-  it("does not show the folders of this computer for a daemon on another one", async () => {
-    mockState().computer = { remote: true, host: "ssh://build@server", cpus: 0 };
-    renderScreen();
-    const dialog = await openDialog();
-    const d = within(dialog);
-    await waitFor(() => expect(d.queryByRole("button", { name: "Select…" })).toBeNull());
-    type(dialog, "Workspace folder", "~/api");
-    fireEvent.blur(d.getByLabelText("Workspace folder"));
-    expect(describedBy(d.getByLabelText("Workspace folder"))).toContain("The daemon is on another computer.");
-    type(dialog, "Workspace folder", "/srv/api");
-    expect(commandText(dialog)).toBe("sandpit --host ssh://build@server create claude /srv/api");
-  });
-
   it("tells when the daemon has the sandbox already", async () => {
     renderScreen();
     const dialog = await openDialog();
@@ -253,12 +240,13 @@ describe("New sandbox dialog", () => {
   });
 
   it("copies the command of the CLI", async () => {
+    mockState().computer.host = "unix:///run/x.sock";
     renderScreen();
     const dialog = await openDialog();
     const fold = within(dialog).getByTestId("cli-command");
     expect(fold.textContent).toContain("Select a workspace folder to see the command.");
     type(dialog, "Workspace folder", "~/src/api");
-    expect(commandText(dialog)).toBe("sandpit create claude ~/src/api");
+    expect(commandText(dialog)).toBe("sandpit --host unix:///run/x.sock create claude ~/src/api");
     type(dialog, "CPUs", "x");
     expect(fold.textContent).toContain("Correct the marked fields to see the command.");
     type(dialog, "CPUs", "3");
@@ -274,7 +262,7 @@ describe("New sandbox dialog", () => {
     try {
       const copy = within(dialog).getByRole("button", { name: "Copy", hidden: true });
       fireEvent.click(copy);
-      expect(taken).toEqual(["copy", "sandpit create claude ~/src/api --cpus 3"]);
+      expect(taken).toEqual(["copy", "sandpit --host unix:///run/x.sock create claude ~/src/api --cpus 3"]);
       expect(fold.textContent).toContain("The command is in the clipboard.");
       // Another command is not in the clipboard.
       type(dialog, "CPUs", "4");

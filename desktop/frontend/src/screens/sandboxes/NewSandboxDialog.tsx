@@ -240,7 +240,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
           <input type="checkbox" checked={form.start} onChange={(e) => change({ start: e.target.checked })} />
           Start the sandbox after the create
         </label>
-        <Advanced form={form} onChange={change} problems={visible} facts={facts} info={info} open={advanced} onToggle={setAdvanced} onError={setError} />
+        <Advanced form={form} onChange={change} problems={visible} info={info} open={advanced} onToggle={setAdvanced} onError={setError} />
         <CommandFold commands={commands} />
         <div ref={errorBox}>
           <ErrorNote error={error} title="Cannot create the sandbox" />

@@ -10,7 +10,7 @@ import type { api, NetworkAccess } from "../../lib/services.ts";
 export interface CommandOptions {
   request: api.SandboxCreate;
   network: NetworkAccess | "";
-  /** host is the value of --host for the daemon of the app, or "" for the local daemon. */
+  /** host is the value of --host for the daemon of the app, or "" when the CLI needs none. */
   host: string;
   /** windows tells that the terminal of this computer has PowerShell. */
   windows: boolean;
@@ -68,8 +68,7 @@ function withoutDrive(path: string, windows: boolean): string {
 /** commandsOf returns the commands for a create request of the dialog. */
 export function commandsOf({ request: r, network, host, windows }: CommandOptions): Commands {
   const q = (s: string) => quote(s, windows);
-  const remote = host !== "";
-  const sandpit = remote ? ["sandpit", "--host", q(host)] : ["sandpit"];
+  const sandpit = host ? ["sandpit", "--host", q(host)] : ["sandpit"];
   const mode = r.mode || "direct";
   const folder = mode === "mountless" ? "" : (r.workspace ?? "");
   const words = [...sandpit, "create", q(r.agent)];
@@ -105,7 +104,7 @@ export function commandsOf({ request: r, network, host, windows }: CommandOption
     flag("--env", `${k}=${r.env?.[k] ?? ""}`);
   }
   for (const m of r.mounts ?? []) {
-    if (withoutDrive(m.source, windows && !remote).includes(":") || m.destination.includes(":")) {
+    if (withoutDrive(m.source, windows).includes(":") || m.destination.includes(":")) {
       return { lines: [], problem: "The command line cannot use an extra folder with a colon in its path." };
     }
     words.push("--mount", quotePath(m.source + (m.destination ? `:${m.destination}` : "") + (m.read_only ? ":ro" : ""), windows));

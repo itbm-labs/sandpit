@@ -1,5 +1,5 @@
-// What the dialogs for a new sandbox know about the computer of the daemon
-// and about the workspace folder that the user typed.
+// What the dialogs for a new sandbox know about the computer and about the
+// workspace folder that the user typed.
 
 import { useEffect, useState } from "react";
 import { attempt, useCall } from "../../lib/call.ts";
@@ -15,10 +15,10 @@ function onWindows(): boolean {
   return typeof navigator !== "undefined" && /^win/i.test(navigator.platform);
 }
 
-/** useComputer returns what the app knows about the computer of the daemon. */
+/** useComputer returns what the app knows about the computer. */
 export function useComputer(): ComputerFacts {
   const { data } = useCall(() => AppService.Computer(), []);
-  return { remote: data?.remote ?? false, windows: onWindows(), cpus: data?.cpus ?? 0, host: data?.host ?? "" };
+  return { windows: onWindows(), cpus: data?.cpus ?? 0, host: data?.host ?? "" };
 }
 
 /** checkDelay is the time in ms between the last key and the look at the folder. */

@@ -137,10 +137,8 @@ export function appliesTo(mode: string): { folder: boolean; shadows: boolean; wo
   return { folder: mode !== "mountless", shadows: direct, worktree: direct, writableMounts: mode !== "review" };
 }
 
-/** Facts are what the dialog knows about the computer of the daemon. */
+/** Facts are what the dialog knows about the computer. */
 export interface Facts {
-  /** remote tells that the daemon runs on another computer. */
-  remote: boolean;
   /** windows tells that the app runs on Windows. */
   windows: boolean;
   /** cpus is the number of CPUs of the computer, or 0 when it is not known. */
@@ -182,9 +180,6 @@ export function pathProblem(path: string, what: string, facts: Facts): string {
     return `Use a path of at most ${CreateLimits.maxPath} bytes for ${what}.`;
   }
   const home = path === "~" || path.startsWith("~/") || (facts.windows && path.startsWith("~\\"));
-  if (facts.remote) {
-    return path.startsWith("/") ? "" : `The daemon is on another computer. Give the absolute path on that computer for ${what}, for example /srv/project.`;
-  }
   if (home || (facts.windows ? /^([A-Za-z]:[\\/]|\\\\)/.test(path) : path.startsWith("/"))) {
     return "";
   }

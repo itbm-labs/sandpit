@@ -39,8 +39,7 @@ const (
 	FolderFile FolderState = "file"
 	// FolderUnreadable: the app cannot read the folder.
 	FolderUnreadable FolderState = "unreadable"
-	// FolderUnknown: the folder is on another computer, or did not answer
-	// in time.
+	// FolderUnknown: the folder did not answer in time.
 	FolderUnknown FolderState = "unknown"
 )
 
@@ -59,24 +58,19 @@ type Folder struct {
 
 // Computer describes the computer of the daemon, for the New sandbox dialog.
 type Computer struct {
-	// Remote tells that the daemon runs on another computer. The host paths
-	// are then paths of that computer.
-	Remote bool `json:"remote"`
 	// Host is the value of --host of the CLI for this daemon, or empty for
-	// the local daemon.
+	// the daemon that the CLI uses with no --host. It is always a daemon of
+	// this computer (app.CheckLocalHost).
 	Host string `json:"host"`
-	// CPUs is the number of CPUs of the computer, or 0 for another computer.
+	// CPUs is the number of CPUs of the computer.
 	CPUs int `json:"cpus"`
 }
 
 // Computer returns what the app knows about the computer of the daemon.
 func (s *AppService) Computer(context.Context) Computer {
-	c := Computer{Remote: s.d.Client.Remote(), Host: s.d.Host}
-	if !c.Remote {
-		c.CPUs = s.d.NumCPU
-		if c.CPUs <= 0 {
-			c.CPUs = runtime.NumCPU()
-		}
+	c := Computer{Host: s.d.Host, CPUs: s.d.NumCPU}
+	if c.CPUs <= 0 {
+		c.CPUs = runtime.NumCPU()
 	}
 	return c
 }
@@ -89,9 +83,6 @@ func (s *AppService) CheckFolder(ctx context.Context, path string) (*Folder, err
 	p, err := s.d.hostPath("folder", path)
 	if err != nil {
 		return nil, err
-	}
-	if s.d.Client.Remote() {
-		return &Folder{Path: p, State: FolderUnknown}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, folderTime)
 	defer cancel()
@@ -154,12 +145,8 @@ func repoOf(p string) string {
 // new sandboxes of this app, and then the folders of the sandboxes of the
 // daemon, the newest first. It returns only folders that exist.
 func (s *AppService) RecentFolders(ctx context.Context) ([]string, error) {
-	remote := s.d.Client.Remote()
-	var all []string
-	if !remote {
-		// A broken file must not hide the folders of the sandboxes.
-		all, _ = s.d.Recent.List()
-	}
+	// A broken file must not hide the folders of the sandboxes.
+	all, _ := s.d.Recent.List()
 	// The daemon can be off. The list of the app is still of use.
 	if list, err := s.d.Client.ListSandboxes(ctx, nil); err == nil {
 		slices.SortStableFunc(list, func(a, b api.Sandbox) int { return b.CreatedAt.Compare(a.CreatedAt) })
@@ -174,14 +161,6 @@ func (s *AppService) RecentFolders(ctx context.Context) ([]string, error) {
 		}
 	}
 	out := []string{}
-	if remote {
-		for _, p := range all {
-			if len(out) < recent.Max && !slices.Contains(out, p) {
-				out = append(out, p)
-			}
-		}
-		return out, nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, folderTime)
 	defer cancel()
 	ch := make(chan string)
@@ -225,24 +204,12 @@ func (d *Deps) hostPath(what, p string) (string, error) {
 	if len(p) > maxHostPath || hasControl(p) {
 		return "", invalidf("the %s is not valid", what)
 	}
-	remote := d.Client.Remote()
 	if rest, ok := homePath(p); ok {
-		if remote {
-			return "", &Error{Code: CodeInvalid, Message: "the daemon is on another computer, so the " + what + " cannot start with ~",
-				Hint: "Give the absolute path on the computer of the daemon."}
-		}
 		home, err := os.UserHomeDir()
 		if err != nil || !filepath.IsAbs(home) {
 			return "", &Error{Code: CodeInvalid, Message: "the app does not know your home folder", Hint: "Give the absolute path."}
 		}
 		return filepath.Join(home, rest), nil
-	}
-	if remote {
-		if !strings.HasPrefix(p, "/") {
-			return "", &Error{Code: CodeInvalid, Message: "the " + what + " " + quoteText(p) + " is not an absolute path",
-				Hint: "Give the absolute path on the computer of the daemon, for example /srv/project."}
-		}
-		return p, nil
 	}
 	if !filepath.IsAbs(p) {
 		hint := "Start the path with / or ~/."
@@ -286,11 +253,7 @@ func (d *Deps) expandCreate(req api.SandboxCreate) (api.SandboxCreate, error) {
 			if m.Destination != "" {
 				continue
 			}
-			goos := runtime.GOOS
-			if d.Client.Remote() {
-				goos = "linux"
-			}
-			if m.Destination, err = workspace.GuestPathFor(goos, abs); err != nil {
+			if m.Destination, err = workspace.GuestPathFor(runtime.GOOS, abs); err != nil {
 				return req, &Error{Code: CodeInvalid, Message: "the mount of " + quoteText(abs) + " has no place in the sandbox",
 					Hint: "Give the path in the sandbox."}
 			}

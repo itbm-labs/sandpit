@@ -25,11 +25,11 @@ describe("the commands of the CLI", () => {
     expect(commandsOf({ request: c.request, network: (c.network ?? "") as never, host: "", windows: false })).toEqual({ lines: c.commands, problem: "" });
   });
 
-  it("names a remote daemon in each command", () => {
-    expect(of({ workspace: "/srv/app" }, { host: "ssh://build@server", network: "deny-all" }).lines).toEqual([
-      "sandpit --host ssh://build@server create claude /srv/app --name claude-app --no-start",
-      "sandpit --host ssh://build@server policy deny network '**' --sandbox claude-app",
-      "sandpit --host ssh://build@server start claude-app",
+  it("names another daemon in each command", () => {
+    expect(of({ workspace: "/srv/app" }, { host: "unix:///run/my box.sock", network: "deny-all" }).lines).toEqual([
+      "sandpit --host 'unix:///run/my box.sock' create claude /srv/app --name claude-app --no-start",
+      "sandpit --host 'unix:///run/my box.sock' policy deny network '**' --sandbox claude-app",
+      "sandpit --host 'unix:///run/my box.sock' start claude-app",
     ]);
   });
 

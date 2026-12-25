@@ -11,14 +11,13 @@ import { formatBytes } from "../../lib/format.ts";
 import { type api, AppService, NetworkService, SystemService, TemplateService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { presetLabel } from "../policy/model.ts";
-import { appliesTo, changedAdvanced, CreateLimits, type Facts, type Form, type MountRow, type Problems } from "./create.ts";
+import { appliesTo, changedAdvanced, CreateLimits, type Form, type MountRow, type Problems } from "./create.ts";
 
 export interface AdvancedProps {
   form: Form;
   onChange: (change: Partial<Form>) => void;
   /** problems are the problems that the user can see now. */
   problems: Problems;
-  facts: Facts;
   info: api.SystemInfo | null | undefined;
   open: boolean;
   onToggle: (open: boolean) => void;
@@ -47,7 +46,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function Advanced({ form, onChange, problems, facts, info, open, onToggle, onError }: AdvancedProps) {
+export function Advanced({ form, onChange, problems, info, open, onToggle, onError }: AdvancedProps) {
   const { data: settings } = useCall(() => SystemService.DaemonSettings(), []);
   const { data: templates } = useCall(() => TemplateService.List(), []);
   const { data: policy } = useCall(() => NetworkService.Policy(), []);
@@ -115,7 +114,7 @@ export function Advanced({ form, onChange, problems, facts, info, open, onToggle
           </Field>
         </Group>
         <Group title="Folders">
-          <Mounts rows={form.mounts} onChange={(mounts) => onChange({ mounts })} problem={problems.mounts} facts={facts} writable={applies.writableMounts} onError={onError} />
+          <Mounts rows={form.mounts} onChange={(mounts) => onChange({ mounts })} problem={problems.mounts} writable={applies.writableMounts} onError={onError} />
           {applies.shadows ? (
             <Field
               id="ns-shadows"
@@ -176,13 +175,12 @@ interface MountsProps {
   rows: readonly MountRow[];
   onChange: (rows: MountRow[]) => void;
   problem?: string;
-  facts: Facts;
   /** writable tells that the mode lets a sandbox change an extra folder. */
   writable: boolean;
   onError: (err: AppError) => void;
 }
 
-function Mounts({ rows, onChange, problem, facts, writable, onError }: MountsProps) {
+function Mounts({ rows, onChange, problem, writable, onError }: MountsProps) {
   const set = (i: number, change: Partial<MountRow>) => onChange(rows.map((r, n) => (n === i ? { ...r, ...change } : r)));
   const pick = async (i: number) => {
     const r = await attempt(AppService.PickFolder("Select a folder for the sandbox"));
@@ -206,16 +204,14 @@ function Mounts({ rows, onChange, problem, facts, writable, onError }: MountsPro
               aria-label={`Folder ${i + 1}`}
               value={r.source}
               onChange={(e) => set(i, { source: e.target.value })}
-              placeholder={facts.remote ? "/srv/docs" : "~/docs"}
+              placeholder="~/docs"
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
             />
-            {facts.remote ? null : (
-              <button type="button" className="btn" aria-label={`Select folder ${i + 1}`} onClick={() => void pick(i)}>
-                Select…
-              </button>
-            )}
+            <button type="button" className="btn" aria-label={`Select folder ${i + 1}`} onClick={() => void pick(i)}>
+              Select…
+            </button>
             <button type="button" className="btn" aria-label={`Remove folder ${i + 1}`} onClick={() => onChange(rows.filter((_, n) => n !== i))}>
               Remove
             </button>

@@ -61,7 +61,6 @@ export function FolderField({ id, value, onChange, onError, mode, worktree = fal
           </>
         ) : undefined
       }
-      help={facts.remote ? "A folder on the computer of the daemon." : undefined}
     >
       {(control) => (
         <div className="row">
@@ -70,7 +69,7 @@ export function FolderField({ id, value, onChange, onError, mode, worktree = fal
             className="input grow mono"
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            placeholder={facts.remote ? "/srv/project" : "~/src/project"}
+            placeholder="~/src/project"
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
@@ -82,12 +81,9 @@ export function FolderField({ id, value, onChange, onError, mode, worktree = fal
             disabled={folders.length === 0}
             items={folders.map((f) => ({ label: cleanText(f, Limits.path), onSelect: () => onChange(f) }))}
           />
-          {/* The dialog of this computer cannot show the folders of another one. */}
-          {facts.remote ? null : (
-            <button type="button" className="btn" onClick={() => void pick()}>
-              Select…
-            </button>
-          )}
+          <button type="button" className="btn" onClick={() => void pick()}>
+            Select…
+          </button>
         </div>
       )}
     </Field>

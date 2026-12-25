@@ -1941,7 +1941,7 @@ service("AppService", {
   Computer: () => state.computer,
   CheckFolder: (path: string) => {
     const p = expandHome(path);
-    return { path: p, state: state.computer.remote ? "unknown" : "ok", repo: p, home: false, ...state.folders[p] };
+    return { path: p, state: "ok", repo: p, home: false, ...state.folders[p] };
   },
   RecentFolders: () => [...new Set([...state.recentFolders, ...state.sandboxes.map((s) => s.workspace ?? "").filter((w) => w.startsWith("/"))])],
   OpenURL: (raw: string) => {
