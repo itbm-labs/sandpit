@@ -622,8 +622,10 @@ Git server. The sandboxes connect through the daemon, so the daemon needs the
 permission. Without it, the connection fails, usually with the text `no route
 to host`. The internet and the servers on your Mac work.
 
-A daemon that you started in a terminal needs no permission. For a daemon
-that starts at login, or that the desktop app started:
+A daemon that you started in the Terminal app of macOS, or over SSH, needs no
+permission. For a daemon that you started in another terminal app, give the
+permission to that app. For a daemon that starts at login, or that the desktop
+app started:
 
 1. Open **System Settings > Privacy & Security > Local Network**.
 2. Turn on **Sandpit** or `sandpitd`.
