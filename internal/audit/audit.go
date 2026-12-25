@@ -27,6 +27,8 @@ const (
 	PathMirror      PathType = "mirror"      // the registry mirror of the gateway
 	PathMCP         PathType = "mcp"         // the MCP gateway of the sandbox
 	PathHostPort    PathType = "host-port"   // a guest connection to a host port
+	PathUDP         PathType = "udp"         // dropped UDP packets other than DNS
+	PathICMP        PathType = "icmp"        // dropped ICMP echo requests (ping)
 )
 
 // Record kinds.

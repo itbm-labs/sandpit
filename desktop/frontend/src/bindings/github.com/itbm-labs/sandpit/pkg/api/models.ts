@@ -57,7 +57,8 @@ export interface Approval {
      * request to `mcp.sandpit.internal:8811` itself gets no record. A
      * refused one has the path type `tcp` or `forward`. `host-port` is a
      * connection from a guest port to a host port of a kit
-     * (`host-port@1`).
+     * (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+     * `icmp` is dropped ICMP echo requests (`ping`).
      */
     "path_type"?: PathType | null;
 
@@ -1021,7 +1022,8 @@ export interface NetworkRecord {
      * request to `mcp.sandpit.internal:8811` itself gets no record. A
      * refused one has the path type `tcp` or `forward`. `host-port` is a
      * connection from a guest port to a host port of a kit
-     * (`host-port@1`).
+     * (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+     * `icmp` is dropped ICMP echo requests (`ping`).
      */
     "path_type": PathType;
     "port": number;
@@ -1310,7 +1312,8 @@ export enum OrgSwitch {
  * request to `mcp.sandpit.internal:8811` itself gets no record. A
  * refused one has the path type `tcp` or `forward`. `host-port` is a
  * connection from a guest port to a host port of a kit
- * (`host-port@1`).
+ * (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+ * `icmp` is dropped ICMP echo requests (`ping`).
  */
 export enum PathType {
     /**
@@ -1324,11 +1327,13 @@ export enum PathType {
     PathTypeDns = "dns",
     PathTypeForward = "forward",
     PathTypeHostPort = "host-port",
+    PathTypeIcmp = "icmp",
     PathTypeIntercepted = "intercepted",
     PathTypeMcp = "mcp",
     PathTypeMirror = "mirror",
     PathTypeTcp = "tcp",
     PathTypeTransparent = "transparent",
+    PathTypeUdp = "udp",
 };
 
 /**

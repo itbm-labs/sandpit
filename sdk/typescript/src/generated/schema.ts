@@ -2354,10 +2354,11 @@ export interface components {
          *     request to `mcp.sandpit.internal:8811` itself gets no record. A
          *     refused one has the path type `tcp` or `forward`. `host-port` is a
          *     connection from a guest port to a host port of a kit
-         *     (`host-port@1`).
+         *     (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+         *     `icmp` is dropped ICMP echo requests (`ping`).
          * @enum {string}
          */
-        PathType: "forward" | "intercepted" | "transparent" | "tcp" | "dns" | "mirror" | "mcp" | "host-port";
+        PathType: "forward" | "intercepted" | "transparent" | "tcp" | "dns" | "mirror" | "mcp" | "host-port" | "udp" | "icmp";
         NetworkRecord: {
             /** Format: date-time */
             time: string;

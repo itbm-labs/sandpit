@@ -80,6 +80,8 @@ func TestRule(t *testing.T) {
 		{Host: "Gateway.Sandpit.Internal.", Port: 53, Decision: Allow, Scope: ScopeGlobal},
 		// A network rule does not change these records.
 		{Host: "example.com", Port: 53, PathType: "dns", Decision: Allow, Scope: ScopeGlobal},
+		{Host: "example.com", Port: 443, PathType: "udp", Decision: Allow, Scope: ScopeGlobal},
+		{Host: "example.com", Port: 443, PathType: "icmp", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "127.0.0.1", Port: 8080, PathType: "host-port", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "mcp.example.com", Port: 443, PathType: "mcp", Kind: "mcp-call", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "api.example.com", Port: 443, Kind: "credential-misuse", Decision: Allow, Scope: ScopeGlobal},

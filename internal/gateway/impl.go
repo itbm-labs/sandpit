@@ -38,6 +38,11 @@ const (
 	// ruleDNSApprovals is the rule ID of a DNS answer that the gateway
 	// gives because approvals are on.
 	ruleDNSApprovals = "builtin:dns-approvals"
+
+	// ruleUDPBlocked and ruleICMPBlocked are the rule IDs of packets that
+	// the network stack dropped.
+	ruleUDPBlocked  = "builtin:udp-blocked"
+	ruleICMPBlocked = "builtin:icmp-blocked"
 )
 
 // streamLimit is MaxStreams. Tests change it.
@@ -360,6 +365,8 @@ func (g *gw) serveStream(ctx context.Context, sb *Sandbox, h helperproto.StreamH
 	case helperproto.TypeTCP:
 		f := newFlow(ctx, g, sb, st, h)
 		f.handleTCP(&guestConn{Conn: conn})
+	case helperproto.TypeDrop:
+		newFlow(ctx, g, sb, st, h).packetsDropped()
 	default:
 		g.log.Debug("gateway: stream of unknown type", "sandbox", sb.Name, "type", h.Type)
 	}

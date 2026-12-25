@@ -82,7 +82,11 @@ func networkFields(rec *Record, r audit.Record, m Meta, allow bool) {
 	if r.PathType == audit.PathDNS {
 		return // A DNS query has no connection of its own.
 	}
-	rec.ConnectionInfo = &ConnectionInfo{ProtocolName: "tcp", DirectionID: directionOutbound, Direction: "Outbound"}
+	proto := "tcp"
+	if r.PathType == audit.PathUDP || r.PathType == audit.PathICMP {
+		proto = string(r.PathType)
+	}
+	rec.ConnectionInfo = &ConnectionInfo{ProtocolName: proto, DirectionID: directionOutbound, Direction: "Outbound"}
 	rec.Traffic = &Traffic{
 		Bytes:    addBytes(nonNegative(r.BytesSent), nonNegative(r.BytesReceived)),
 		BytesIn:  nonNegative(r.BytesReceived),

@@ -120,6 +120,8 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 	switch {
 	case r.PathType == string(api.PathTypeDns):
 		return rule, invalid("the record is a DNS query; make the rule from the record of the connection")
+	case r.PathType == string(api.PathTypeUdp) || r.PathType == string(api.PathTypeIcmp):
+		return rule, invalid("the record is a dropped UDP or ICMP packet; a network rule opens only TCP")
 	case r.PathType == string(api.PathTypeHostPort):
 		return rule, invalid("the record is a connection to a host port of a kit; a network rule does not change it")
 	case r.Kind == "mcp-call":

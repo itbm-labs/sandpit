@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/policy"
@@ -204,6 +206,45 @@ func (f *flow) denyConn(pt audit.PathType, host string, ip netip.Addr, port uint
 	r.DurationMS = time.Since(f.start).Milliseconds()
 	r = f.audit(r)
 	f.log.Debug("gateway: connection denied", "host", r.Host, "ip", r.IP, "port", port, "rule", d.RuleID)
+}
+
+// packetsDropped writes the record of the packets that the network stack
+// dropped: UDP other than DNS, or ICMP echo requests. The stack reports each
+// destination at most once each minute, with the number of packets.
+func (f *flow) packetsDropped() {
+	ip, port := f.hdr.Dst.Addr().WithZone("").Unmap(), f.hdr.Dst.Port()
+	n := max(f.hdr.Count, 1)
+	var pt audit.PathType
+	d := policy.Decision{Action: policy.Deny}
+	switch f.hdr.Transport {
+	case "udp":
+		pt, d.RuleID = audit.PathUDP, ruleUDPBlocked
+		d.Reason = "The gateway sends no UDP packets, except DNS queries to its own DNS server. Use a TCP protocol. No rule can allow UDP."
+	case "icmp":
+		pt, d.RuleID = audit.PathICMP, ruleICMPBlocked
+		d.Reason = "The gateway sends no ICMP packets, so ping does not work. To test a host, use TCP, for example curl. No rule can allow ICMP."
+	default:
+		f.log.Debug("gateway: drop report of an unknown transport")
+		return
+	}
+	if !ip.IsValid() {
+		return
+	}
+	if n > 1 {
+		d.Reason += fmt.Sprintf(" The sandbox sent %d packets to this destination since the last record.", n)
+	}
+	host, placeholder := f.st.dns.entry(ip, time.Now())
+	switch {
+	case ip == netconf.HostServicesIP:
+		host = netconf.HostName
+	case ip == netconf.GatewayIP:
+		host = netconf.GatewayName
+	}
+	if placeholder {
+		// The address stands only for the name.
+		ip = netip.Addr{}
+	}
+	f.audit(f.record(pt, host, ip, port, d))
 }
 
 // decideAddrs applies the rules of the addresses that the gateway dials

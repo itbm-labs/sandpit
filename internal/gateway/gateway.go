@@ -60,6 +60,11 @@
 // registry.sandpit.internal and mcp.sandpit.internal resolve to
 // netconf.GatewayIP.
 //
+// UDP and ICMP: the network stack of the helper drops all UDP packets other
+// than DNS and all ICMP packets. It reports each destination with a "drop"
+// stream, and the gateway writes a denied record for it (path type "udp" or
+// "icmp").
+//
 // Host services: a connection to netconf.HostServicesIP:PORT goes to
 // localhost:PORT on the host only when a rule allows
 // host.sandpit.internal:PORT. The names of netconf.HostAliases are aliases

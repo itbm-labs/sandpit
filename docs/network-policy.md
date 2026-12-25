@@ -48,8 +48,13 @@ and decides as usual. The gateway waits 3 seconds for the program when the
 decision needs an approval, when an HTTP rule or a credential applies, and
 when no rule allows the destination.
 
-The gateway blocks all UDP traffic except DNS, and all ICMP. QUIC clients
-then use TCP. `ping` does not work in a sandbox.
+The gateway blocks all UDP traffic except DNS, and all ICMP. No rule can
+allow it. For a UDP packet, the sandbox gets the ICMP message "port
+unreachable", so a program sees the failure at once. QUIC clients then use
+TCP. `ping` gets no answer. The first blocked packet to a destination gives a
+policy log record. For more packets to the same destination, Sandpit writes
+one record each minute at most, with the number of packets in the reason. The
+log shows at most 256 destinations each minute for a sandbox.
 
 ## The policy file
 
@@ -887,7 +892,7 @@ Each record has these fields:
 | `time` | The time of the decision. |
 | `sandbox` | The sandbox name. |
 | `host`, `ip`, `port` | The destination. |
-| `path_type` | `forward` (proxy settings), `intercepted` (TLS decrypted), `transparent` (no proxy settings), `tcp` (raw TCP), `dns`, or `mirror` (a request to the [registry mirror](#registry-mirror)). |
+| `path_type` | `forward` (proxy settings), `intercepted` (TLS decrypted), `transparent` (no proxy settings), `tcp` (raw TCP), `dns`, `mirror` (a request to the [registry mirror](#registry-mirror)), `udp` (blocked UDP packets), or `icmp` (blocked `ping` packets). |
 | `decision` | `allow` or `deny`. |
 | `rule_id` | The rule that made the decision, or a built-in ID. |
 | `reason` | The reason in plain words. |
@@ -907,6 +912,8 @@ Built-in rule IDs:
 | `builtin:credential-misuse` | The request sent a credential or its placeholder to a host outside its binding. |
 | `builtin:interception-required` | The host needs TLS decryption or HTTP checks that the gateway cannot do on this connection. |
 | `builtin:dns-approvals` | A DNS answer with a placeholder address, because approvals are on. |
+| `builtin:udp-blocked` | The gateway blocks UDP other than DNS. No rule can allow it. |
+| `builtin:icmp-blocked` | The gateway blocks ICMP, for example `ping`. No rule can allow it. |
 | `builtin:stream-limit` | The sandbox reached its limit of open connections or upstream connections. |
 | `builtin:invalid-request` | The request has no valid destination, or the gateway cannot handle it, for example a `CONNECT` in HTTP/2. |
 | `builtin:mirror` | The registry mirror answered the request itself, with no request to a registry. Examples are the version check and data from the cache. |
