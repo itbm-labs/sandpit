@@ -74,6 +74,9 @@ func allowHint(host, ruleID, reason string) string {
 		return "The request sent a credential to a host outside the binding of its service.\n" +
 			"Use the default API host of the service. See the credential-misuse records in\n" +
 			"\"sandpit policy log\".\n"
+	case ruleID == policy.RuleCredentialHost:
+		return "The credential of the sandbox does not work for this host. A login and an API key\n" +
+			"of one provider have different hosts. No network rule changes this.\n"
 	case ruleID == policy.RulePrivateAddress:
 		return "The address is in a blocked range. Only an IP or CIDR rule can allow it, for\n" +
 			"example, on the host:\n\n  sandpit policy allow network 10.1.2.3:22\n"

@@ -627,6 +627,44 @@ func TestOAuthMisuseBeforeEndpoint(t *testing.T) {
 	})
 }
 
+// TestCredentialHostOfProvider: Codex with an API key asks chatgpt.com for
+// its models at each start. The gateway blocks the request with a usual deny
+// record and with no alert.
+func TestCredentialHostOfProvider(t *testing.T) {
+	oh := newOAuthHarness(t, true)
+	if err := oh.store.Set(secrets.ScopeGlobal, "openai", []byte("sk-real-openai-0123456789")); err != nil {
+		t.Fatal(err)
+	}
+	alerts, stop := oh.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
+	defer stop()
+	c := oh.client(false)
+	resp, out := get(t, c, "GET", "https://chatgpt.com/backend-api/codex/models", nil,
+		map[string]string{"Authorization": "Bearer " + placeholder(oh.sb, "openai")})
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(out, policy.RuleCredentialHost) || strings.Contains(out, "misuse") {
+		t.Fatalf("%d %s", resp.StatusCode, out)
+	}
+	r := oh.waitRecord("deny", func(r audit.Record) bool { return r.Host == "chatgpt.com" && r.Method == "GET" })
+	if r.Kind != audit.KindNetwork || r.RuleID != policy.RuleCredentialHost || r.Decision != "deny" || r.Status != http.StatusForbidden ||
+		!strings.Contains(r.Reason, "openai") {
+		t.Errorf("record %+v", r)
+	}
+
+	// The first alert is the one of a real misuse.
+	resp, _ = get(t, c, "GET", "https://chatgpt.com/backend-api/codex/models", nil,
+		map[string]string{"X-Other": placeholder(oh.sb, "anthropic")})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("misuse: %d", resp.StatusCode)
+	}
+	select {
+	case e := <-alerts:
+		if a := e.Data.(events.Alert); a.Details["service"] != "anthropic" {
+			t.Errorf("alert %+v", a)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("no alert for the misuse")
+	}
+}
+
 func TestOAuthEndpointsOff(t *testing.T) {
 	// With no OAuth endpoints, the gateway sends the requests upstream as
 	// before.

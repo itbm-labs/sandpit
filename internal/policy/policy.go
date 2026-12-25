@@ -208,6 +208,10 @@ const (
 	// RuleCredentialRateLimit denies a request after a credential binding
 	// of the sandbox is over its rate limit.
 	RuleCredentialRateLimit = "builtin:credential-rate-limit"
+	// RuleCredentialHost denies a request that sends the placeholder of a
+	// credential to another host of its provider. The gateway makes this
+	// decision after the policy.
+	RuleCredentialHost = "builtin:credential-host"
 )
 
 // Rule is one policy rule.

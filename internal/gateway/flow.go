@@ -286,15 +286,22 @@ func (f *flow) oauthSandbox() *oauth.Sandbox {
 // credential-misuse, a log line and an alert. None has a secret value:
 // the value can be in the host or the path, so they use the redacted
 // record. r is the record of the request, with its method, path, status,
-// bytes and duration.
+// bytes and duration. A placeholder that went to another host of its own
+// provider gives a usual deny record, with no alert: Codex with an API key
+// asks chatgpt.com for its models at each start, for example.
 func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 	r.Decision = string(policy.Deny)
-	r.RuleID = ruleCredentialMisuse
+	r.RuleID = misuseRule(m)
 	r.Reason = m.Error()
-	r.Kind = audit.KindCredentialMisuse
 	if r.Status == 0 {
 		r.Status = http.StatusForbidden
 	}
+	if m.SameProvider {
+		r = f.audit(r)
+		f.log.Info("gateway: a credential is not for this host of its provider", "host", r.Host, "service", m.Service, "where", m.Where)
+		return
+	}
+	r.Kind = audit.KindCredentialMisuse
 	r = f.audit(r)
 	f.log.Warn("gateway: credential misuse blocked", "host", r.Host, "service", m.Service, "where", m.Where)
 	if f.g.opts.Bus != nil {
@@ -309,4 +316,12 @@ func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 			},
 		})
 	}
+}
+
+// misuseRule returns the rule ID of a blocked credential.
+func misuseRule(m *credentials.Misuse) string {
+	if m.SameProvider {
+		return policy.RuleCredentialHost
+	}
+	return ruleCredentialMisuse
 }

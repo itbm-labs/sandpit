@@ -283,6 +283,13 @@ type Misuse struct {
 	Real bool `json:"real"`
 	// Custom is true when Service is the name of a custom secret.
 	Custom bool `json:"custom,omitempty"`
+	// SameProvider is true when a placeholder of a built-in service went
+	// to another host of its own provider in the URL or a header, for
+	// example the placeholder of an OpenAI API key to chatgpt.com. An
+	// agent does this with no bad intent, so it is a normal deny and not
+	// a security alert. The proxy blocks the request in both cases. It is
+	// never true for a real value or for a value in the body.
+	SameProvider bool `json:"same_provider,omitempty"`
 }
 
 // Injector changes requests and responses. It is safe for concurrent use.

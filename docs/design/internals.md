@@ -911,7 +911,9 @@ services of phases 1 and 2 are available in this version.
 `Values.prepare` changes a request in this order:
 
 1. `findMisuse`: a placeholder or real value to a host outside its binding
-   blocks the request.
+   blocks the request. A placeholder of a built-in service for another host
+   of the same provider sets `Misuse.SameProvider`. The gateway then writes
+   a usual deny record (`builtin:credential-host`) and no alert.
 2. `selectOwner`: one owner when two built-in services bind the host.
 3. Header and query injection of the owners.
 4. The replacement of custom secret placeholders.

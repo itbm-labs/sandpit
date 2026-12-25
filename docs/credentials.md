@@ -577,13 +577,13 @@ or an API key:
 - A revoke request of the agent gets a local answer. The daemon forgets the
   placeholders of the sandbox. It revokes and removes only a login that the
   agent made in the sandbox.
-- With an `openai` login, `api.openai.com` gets no token. An `openai`
-  placeholder sent there is misuse.
+- With an `openai` login, `api.openai.com` gets no token. The gateway
+  blocks an `openai` placeholder sent there.
 - With a `google` login, `generativelanguage.googleapis.com` gets no token.
-  A `google` placeholder sent there is misuse. The other Google hosts also
-  get no token.
-- Each placeholder of a login is misuse outside the API and token hosts of
-  its provider. See [Misuse blocks](#misuse-blocks).
+  The gateway blocks a `google` placeholder sent there. The other Google
+  hosts also get no token.
+- Each placeholder of a login is misuse outside the hosts of its provider.
+  See [Misuse blocks](#misuse-blocks).
 
 ### Network rules for a login
 
@@ -1167,6 +1167,30 @@ record, the alert and the daemon log show `[redacted]` in its place. This is
 true for the records of all connections and HTTP requests of the sandbox,
 also for requests that the gateway allows or that a rule denies. The records
 of DNS queries show the name that the sandbox asked for.
+
+### Another host of the same provider
+
+Some agents ask two hosts of their provider with the same credential. For
+example, Codex with an OpenAI API key also asks `chatgpt.com`, which accepts
+only a ChatGPT login. This is a usual request of the agent and not an
+attack, so the gateway does not send an alert for it:
+
+- The gateway blocks the request. The host does not get the credential.
+- The policy log gets a usual `deny` record (kind `network`) with the rule
+  `builtin:credential-host`. The reason names the service.
+- The event stream gets no `alert` event.
+
+This applies only when each of these conditions is true:
+
+- The service is a built-in service, for example `openai`.
+- The request uses HTTPS, and the host is an API host or a token host of
+  the same provider.
+- The request has a placeholder in a header or in the URL, and no real
+  value.
+
+All other cases are misuse. A real value is always misuse outside its
+hosts. A placeholder in the body of a request to such a host is also
+misuse.
 
 ## Rate limits
 

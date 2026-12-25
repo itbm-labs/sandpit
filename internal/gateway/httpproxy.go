@@ -555,7 +555,7 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		if ri != nil {
 			ri.setMisuse(m)
 		}
-		writeBlocked(w, hostLabel(ri), ruleCredentialMisuse, m.Error(), true)
+		writeBlocked(w, hostLabel(ri), misuseRule(m), m.Error(), true)
 		return
 	}
 	if dd := asDialDenied(err); dd != nil {
