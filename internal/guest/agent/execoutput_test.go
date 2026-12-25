@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // slowReader reads the frames of an attach stream. It waits for pause
@@ -329,6 +330,13 @@ func TestExecForegroundExtraClientDoesNotHold(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	g.start(guestproto.Request{ExecID: "two", Argv: numbersCommand(lines), Foreground: true, User: execUser()})
 	first := g.stream("two")
+	// The guest agent answers an attach before it adds the client.
+	x := g.agent.execs.get("two")
+	waittest.Until(t, "the first client holds the command", func() bool {
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		return x.owner != nil
+	})
 	second := g.stream("two")
 	res := slowReader{st: first, step: 1 << 30}.read()
 	if res.err != nil || res.exit == nil || res.n != size || res.sum != sum {

@@ -517,12 +517,14 @@ func TestSSHCloseStopsSSH(t *testing.T) {
 	} else if err != nil {
 		t.Errorf("deadline: %v", err)
 	}
-	start := time.Now()
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(start) > time.Second {
+	// This ssh runs until the end by force.
+	select {
+	case <-done:
 		t.Error("Close waits for ssh")
+	default:
 	}
 	select {
 	case <-done:

@@ -25,6 +25,11 @@ class CheckpointChange:
         binary (bool | Unset): True for a file of the workspace that is not text.
         lines_added (int | Unset): The number of added lines of a text file of the workspace.
         lines_deleted (int | Unset): The number of deleted lines of a text file of the workspace.
+        old_mode (int | Unset): The permission bits in the first state, for example 420 (octal
+            0644). Set only when the daemon knows that the permission bits
+            changed. The copy of the workspace knows only if a file is
+            executable (0755) or not (0644).
+        new_mode (int | Unset): The permission bits in the second state. Set together with `old_mode`.
     """
 
     path: str
@@ -35,6 +40,8 @@ class CheckpointChange:
     binary: bool | Unset = UNSET
     lines_added: int | Unset = UNSET
     lines_deleted: int | Unset = UNSET
+    old_mode: int | Unset = UNSET
+    new_mode: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     @property
@@ -59,6 +66,10 @@ class CheckpointChange:
 
         lines_deleted = self.lines_deleted
 
+        old_mode = self.old_mode
+
+        new_mode = self.new_mode
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -79,6 +90,10 @@ class CheckpointChange:
             field_dict["lines_added"] = lines_added
         if lines_deleted is not UNSET:
             field_dict["lines_deleted"] = lines_deleted
+        if old_mode is not UNSET:
+            field_dict["old_mode"] = old_mode
+        if new_mode is not UNSET:
+            field_dict["new_mode"] = new_mode
 
         return field_dict
 
@@ -101,6 +116,10 @@ class CheckpointChange:
 
         lines_deleted = d.pop("lines_deleted", UNSET)
 
+        old_mode = d.pop("old_mode", UNSET)
+
+        new_mode = d.pop("new_mode", UNSET)
+
         checkpoint_change = cls(
             path=path,
             kind=kind,
@@ -110,6 +129,8 @@ class CheckpointChange:
             binary=binary,
             lines_added=lines_added,
             lines_deleted=lines_deleted,
+            old_mode=old_mode,
+            new_mode=new_mode,
         )
 
         checkpoint_change.additional_properties = d

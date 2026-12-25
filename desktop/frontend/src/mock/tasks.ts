@@ -209,6 +209,8 @@ export function demoTasks(now: number): MockTasks {
     created_at: at(27 * Hour),
     timeout_s: 3600,
     parallel: 1,
+    resources: { cpus: 2, memory_bytes: 1536 * 1024 ** 2 },
+    keep_running: true,
     attempts: [
       {
         number: 1,
@@ -354,6 +356,8 @@ export function taskService(h: TaskHost): Record<string, (...args: never[]) => u
         check: req.check,
         parallel: req.parallel,
         timeout_s: req.timeout_s,
+        resources: req.sandbox.resources,
+        keep_running: req.keep_running,
         active: true,
         created_at: new Date().toISOString(),
         attempts: list,

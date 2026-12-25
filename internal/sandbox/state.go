@@ -294,6 +294,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		f := *sb.ForkedFrom
 		c.ForkedFrom = &f
 	}
+	c.ForkMissing = sb.ForkMissing.clone()
 	c.History = sb.History.clone()
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}

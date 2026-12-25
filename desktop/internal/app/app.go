@@ -247,8 +247,8 @@ func Run(cfg Config) error {
 		wn = &wailsNotifier{svc: notifications.New()}
 		notifier = wn
 	}
-	// The notifications about the agents. A click on one shows the terminal
-	// of its sandbox. A click on the update notification shows the Updates
+	// The notifications about the agents and the tasks. A click on one shows
+	// the terminal of its sandbox, or its task. A click on the update notification shows the Updates
 	// part of the Settings screen. The actions of the other notifications
 	// go to the approval queue.
 	var agents *agentui.Controller
@@ -257,6 +257,7 @@ func Run(cfg Config) error {
 			Notifier: notifier,
 			Enabled:  func() bool { return set.Prefs.Get(ctx).Prefs.Notifications },
 			Open:     func(name string) { openAgent(ctx, c, w, name) },
+			OpenTask: func(name string) { openTask(ctx, c, w, name) },
 			Logger:   logger,
 		})
 		notifier = &routedNotifier{Notifier: notifier, onAgent: agents.HandleAction, onUpdate: func() {
@@ -511,6 +512,18 @@ func openAgent(ctx context.Context, c *client.Client, windows services.Windows, 
 	route := "/sandboxes"
 	if sb, err := c.GetSandbox(ctx, name); err == nil {
 		route = "/sandboxes/" + url.PathEscape(sb.Id) + "/terminal"
+	}
+	_ = windows.ShowMain(route)
+}
+
+// openTask shows the task name in the main window, for a click on a
+// notification. When the task is gone, it shows the list.
+func openTask(ctx context.Context, c *client.Client, windows services.Windows, name string) {
+	ctx, cancel := context.WithTimeout(ctx, openAgentWait)
+	defer cancel()
+	route := "/tasks"
+	if t, err := c.GetTask(ctx, name); err == nil {
+		route += "/" + url.PathEscape(t.Id)
 	}
 	_ = windows.ShowMain(route)
 }

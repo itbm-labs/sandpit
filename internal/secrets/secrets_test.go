@@ -978,6 +978,34 @@ func (b *slowBackend) set(k key, value []byte, at time.Time) error {
 	return b.memBackend.set(k, value, at)
 }
 
+// TestChangeTimeSteps checks the time of a change on a clock with long steps,
+// as on Windows: it is later than a read just before the change, and not
+// later than a read just after it.
+func TestChangeTimeSteps(t *testing.T) {
+	start := time.Now()
+	now := func() time.Time { return start.Add(time.Since(start).Truncate(5 * time.Millisecond)) }
+	s := newStore(&memBackend{data: make(map[key][]byte)}, newIndex(""), 0)
+	s.now = now
+	for range 5 {
+		before := now()
+		if err := s.Set(ScopeGlobal, "a", []byte("value")); err != nil {
+			t.Fatal(err)
+		}
+		after := now()
+		list, err := s.List()
+		if err != nil || len(list) != 1 {
+			t.Fatalf("List = %v, %v", list, err)
+		}
+		if at := list[0].UpdatedAt; !before.Before(at) || after.Before(at) {
+			t.Errorf("the change is at %s, the read before it at %s, and the read after it at %s", at, before, after)
+		}
+	}
+	// A clock that stands still does not stop the change.
+	if got := changeTime(func() time.Time { return start }); got.After(start) {
+		t.Errorf("changeTime = %s, want at most %s", got, start)
+	}
+}
+
 // TestSetChangeTime checks that the time of a change is not before the end
 // of the write: until then, the gateway can read the old value, and a
 // refusal of it must not count for the new one (credentials.Rejections).

@@ -64,6 +64,22 @@ describe("Use a credential helper", () => {
     expect(set.title).toBe(HelperValueBlock);
   });
 
+  it("tells why the daemon does not run a helper", async () => {
+    const why = "the group or other users can write to the helper program /opt/sandpit-credential-bad (mode 0775)";
+    mockState().helpers = [
+      { name: "bad", path: "/opt/sandpit-credential-bad", problem: why },
+      { name: "pass", path: "/opt/sandpit-credential-pass", version: "1.0" },
+    ];
+    renderScreen();
+    await loaded();
+    fireEvent.click(within(serviceRow("github")).getByRole("button", { name: "Use a helper for github" }));
+    const dialog = screen.getByTestId("helper-dialog");
+    await helpersLoaded(dialog, ["bad", "pass"]);
+    expect(within(dialog).getByTestId("helper-problem").textContent).toBe(`The daemon does not run this helper: ${why}`);
+    fireEvent.change(within(dialog).getByTestId("helper-name"), { target: { value: "pass" } });
+    expect(within(dialog).queryByTestId("helper-problem")).toBeNull();
+  });
+
   it("makes a new custom secret with a key from the list of the helper", async () => {
     renderScreen();
     await loaded();

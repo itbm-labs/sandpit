@@ -16,6 +16,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 func skipNoUnix(t *testing.T) {
@@ -563,8 +564,29 @@ func TestVersionAndHelpers(t *testing.T) {
 	if h := byName["fake-badversion"]; h.VersionError == "" || h.Version != "" || h.Problem != "" {
 		t.Errorf("fake-badversion = %#v", h)
 	}
-	if h := byName["unsafe"]; !strings.Contains(h.Problem, "can write") || h.Version != "" {
+	if h := byName["unsafe"]; !strings.Contains(h.Problem, "can write") || h.Version != "" ||
+		!strings.Contains(h.Problem, unsafe) || h.Reason != "the group or other users can write to the helper program (mode 0777)" {
 		t.Errorf("unsafe = %#v", h)
+	}
+
+	// The reason has no path, also for a link and for the folder.
+	target := ownHelper(t, t.TempDir(), "target")
+	if err := os.Symlink(target, filepath.Join(dir, ProgramName("linked"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("no-such-file", filepath.Join(dir, ProgramName("broken"))); err != nil {
+		t.Fatal(err)
+	}
+	chmod(t, filepath.Dir(target), 0o777)
+	reasons := map[string]string{}
+	for _, h := range r.Helpers(context.Background()) {
+		reasons[h.Name] = h.Reason
+	}
+	if got := reasons["linked"]; got != "the group or other users can write to the folder (mode 0777)" {
+		t.Errorf("reason of the link: %q", got)
+	}
+	if got := reasons["broken"]; got != "cannot follow the links of the helper program" {
+		t.Errorf("reason of the broken link: %q", got)
 	}
 }
 
@@ -604,28 +626,28 @@ func TestFromSettings(t *testing.T) {
 func TestParallelLimit(t *testing.T) {
 	skipNoUnix(t)
 	dir := helperDir(t, "fake")
-	r := newTestRunner(Config{Dirs: []string{dir}, Timeout: time.Second})
+	r := newTestRunner(Config{Dirs: []string{dir}, Timeout: time.Minute})
 	// MaxParallel calls that sleep take all the places. One more call
 	// waits, and its context ends first.
 	done := make(chan error, MaxParallel)
+	sleep, stop := context.WithCancel(context.Background())
+	defer stop()
 	for range MaxParallel {
 		go func() {
-			_, err := r.Get(context.Background(), "fake", "sleep")
+			_, err := r.Get(sleep, "fake", "sleep")
 			done <- err
 		}()
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(r.sem) < MaxParallel && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waittest.Until(t, "the calls take all the places", func() bool { return len(r.sem) == MaxParallel })
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	if _, err := r.Get(ctx, "fake", "k"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v, want the context error", err)
 	}
+	stop()
 	for range MaxParallel {
-		if err := <-done; !errors.Is(err, ErrTimeout) {
-			t.Errorf("err = %v, want ErrTimeout", err)
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want the context error", err)
 		}
 	}
 }

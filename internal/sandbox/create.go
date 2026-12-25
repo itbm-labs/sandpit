@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -1287,8 +1288,9 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 			m.log.Warn("cannot remove the disk of a sandbox whose create failed", "sandbox", name, "err", err)
 		}
 	}
-	_ = os.RemoveAll(m.paths.SandboxDataDir(id))
+	// The data folder goes last: it tells the next daemon what to remove.
 	_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
+	_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 	_ = m.logBook(e).remove()
 	m.gw.Forget(id)
 	msg := ""
@@ -1453,7 +1455,7 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, 
 		return pulled{}, asError(officialError(*tp, base, err), CodeUnavailable)
 	}
 	xerr := pullError(ref, err)
-	if xerr.Code == CodeNotFound && !refresh && basePin(ref) != "" {
+	if xerr.Code == CodeNotFound && !refresh && basePin(ref) != "" && upstreamHint(err) == "" {
 		xerr.Hint = goneHint(ref)
 	}
 	return pulled{}, xerr
@@ -1476,6 +1478,12 @@ func pullError(ref string, err error) *Error {
 	msg := fmt.Sprintf("cannot pull the template %s: %s", ref, cleanText(err.Error(), maxErrText))
 	hint := "Check the reference and the network, then try: sandpit template pull " + ref
 	official := officialPullHint(ref)
+	if up := upstreamHint(err); up != "" {
+		hint = up
+		if official == "" {
+			official = up
+		}
+	}
 	var te *transport.Error
 	switch {
 	case errors.As(err, &te) && te.StatusCode == 404, errors.Is(err, fs.ErrNotExist):
@@ -1493,6 +1501,28 @@ func pullError(ref string, err error) *Error {
 		return &Error{Code: CodeForbidden, Message: msg, Hint: official}
 	}
 	return &Error{Code: CodeUnavailable, Message: msg, Hint: hint}
+}
+
+// upstreamHint returns the hint for a pull that mirror.upstreams sent to
+// another registry, or "" for another error. The name of the image does not
+// tell which registry the daemon asked.
+func upstreamHint(err error) string {
+	var ue *templates.UpstreamError
+	if !errors.As(err, &ue) {
+		return ""
+	}
+	target := cleanText(ue.Target, 256)
+	todo := "Check that this computer can connect to " + target + ", or change the setting"
+	var te *transport.Error
+	if errors.As(err, &te) {
+		switch te.StatusCode {
+		case http.StatusNotFound:
+			todo = "Put the image into " + target + ", or change the setting"
+		case http.StatusUnauthorized, http.StatusForbidden:
+			todo = "Check that " + target + " has the image, and log in on the daemon host: docker login " + target
+		}
+	}
+	return fmt.Sprintf("The daemon asked %s in place of %s, because of the setting mirror.upstreams.%[2]s. %[3]s.", target, cleanText(ue.Registry, 256), todo)
 }
 
 // officialPullHint returns the hint for a reference with only the name of an

@@ -28,7 +28,6 @@ read [CONTRIBUTING.md](CONTRIBUTING.md), and write in the issue first.
 - **Published benchmarks** for microVMs, next to the results for gVisor.
 - **Review mode for a stopped microVM.** Today, you must start the sandbox
   before `sandpit diff` and `sandpit apply`.
-- **CPU and memory use** of a sandbox on macOS and Windows.
 
 ## Later
 
@@ -36,7 +35,9 @@ read [CONTRIBUTING.md](CONTRIBUTING.md), and write in the issue first.
   on real Windows hosts first.
 - **A desktop app for a remote daemon.** Today, the app connects only to
   the daemon on its own computer.
-- **Signature checks** when Sandpit pulls a template or a kit.
+- **Keyless signatures** of templates and kits. Today, the
+  [signature rules](docs/configuration.md#signatures) accept only signatures
+  of a public key.
 - **More kit capabilities:** `usb-device@1` and `kvm@1`.
 - **Driver plug-ins** for other microVM monitors.
 - **A move of kit volumes and MCP definitions** with `sandpit move`.

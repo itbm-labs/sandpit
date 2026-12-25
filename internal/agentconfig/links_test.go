@@ -199,7 +199,7 @@ func TestResolve(t *testing.T) {
 		"home/.claude/CLAUDE.md":  "-> ROOT/home/work/CLAUDE.md",
 		"home/.claude/loop.md":    "-> loop.md",
 		"home/.claude/none.md":    "-> none",
-		"home/.claude/up.md":      "-> ../../../../../../../../../.." + root[len(filepath.VolumeName(root)):] + "/data/work/CLAUDE.md",
+		"home/.claude/up.md":      "-> " + strings.Repeat("../", 40) + ".." + root[len(filepath.VolumeName(root)):] + "/data/work/CLAUDE.md",
 		"home/.claude/second.md":  "-> ../far/second.md",
 		"home/far/second.md":      "-> ../work/CLAUDE.md",
 		"home/.claude/inside.md":  "-> ../far/inside.md",

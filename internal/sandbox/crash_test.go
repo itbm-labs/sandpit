@@ -558,7 +558,10 @@ func (te *testEnv) settled() {
 // nothingLeft checks that the manager with no sandbox has no data of one.
 func (te *testEnv) nothingLeft() {
 	te.t.Helper()
-	for _, d := range []string{te.paths.SandboxesDir(), filepath.Dir(te.paths.SandboxRuntimeDir("x")), te.paths.ImportDir(), te.paths.SandboxLogsDir()} {
+	// A new manager removes the logs of a sandbox that is gone in the
+	// background, and settled does not wait for that.
+	eventually(te.t, "the logs of the sandbox go", func() bool { return len(folderNames(te.t, te.paths.SandboxLogsDir())) == 0 })
+	for _, d := range []string{te.paths.SandboxesDir(), filepath.Dir(te.paths.SandboxRuntimeDir("x")), te.paths.ImportDir()} {
 		if got := folderNames(te.t, d); len(got) != 0 {
 			te.t.Errorf("the folder %s has %q", d, got)
 		}

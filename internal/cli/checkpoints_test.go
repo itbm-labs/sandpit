@@ -212,10 +212,14 @@ func TestCheckpointDiff(t *testing.T) {
 			{Path: "/etc/passwd", Kind: api.CheckpointChangeKindModified, OldSize: ptr(int64(1024)), NewSize: ptr(int64(2048))},
 			{Path: "/root/\x1b]0;x\x07", Kind: api.CheckpointChangeKindDeleted, OldSize: ptr(int64(5))},
 		}, Truncated: ptr(true)},
-		Review:    &api.CheckpointChanges{Changes: []api.CheckpointChange{}},
-		Workspace: &api.CheckpointChanges{Changes: []api.CheckpointChange{{Path: "a.txt", Kind: api.CheckpointChangeKindModified, LinesAdded: ptr(1), LinesDeleted: ptr(1)}}},
-		Patch:     ptr(patch),
-		Notes:     &[]string{"The daemon did not compare X\x1b[2J."},
+		Review: &api.CheckpointChanges{Changes: []api.CheckpointChange{}},
+		Workspace: &api.CheckpointChanges{Changes: []api.CheckpointChange{
+			{Path: "a.txt", Kind: api.CheckpointChangeKindModified, LinesAdded: ptr(1), LinesDeleted: ptr(1)},
+			{Path: "run.sh", Kind: api.CheckpointChangeKindModified, OldMode: ptr(0o644), NewMode: ptr(0o755)},
+			{Path: "test.sh", Kind: api.CheckpointChangeKindModified, LinesAdded: ptr(2), OldMode: ptr(0o755), NewMode: ptr(0o644)},
+		}},
+		Patch: ptr(patch),
+		Notes: &[]string{"The daemon did not compare X\x1b[2J."},
 	})
 	h.mustRun(0, "checkpoint", "diff", "box", "a")
 	want := `Disk (3 changes):
@@ -223,8 +227,10 @@ A /usr/lib/new/
 M /etc/passwd (1.0 KiB -> 2.0 KiB)
 D "/root/\033]0;x\a"
 
-Workspace (1 change):
+Workspace (3 changes):
 M a.txt (+1 -1)
+M run.sh (mode 0644 -> 0755)
+M test.sh (+2 -0, mode 0755 -> 0644)
 `
 	if h.out() != want {
 		t.Errorf("stdout = %s\nwant %s", h.out(), want)
@@ -235,7 +241,7 @@ M a.txt (+1 -1)
 	}
 
 	h.mustRun(0, "-q", "checkpoint", "diff", "box", "a", "b", "--only", "workspace")
-	if h.out() != "a.txt\n" {
+	if h.out() != "a.txt\nrun.sh\ntest.sh\n" {
 		t.Errorf("-q = %q", h.out())
 	}
 	q := queryOf(t, h, "GET", "/v1/sandboxes/box/checkpoints/a/diff")
@@ -321,6 +327,9 @@ func TestForkCommand(t *testing.T) {
 		{"fork"},
 		{"fork", "box", "a", "b"},
 		{"fork", "box", ""},
+		{"fork", "box", "my_fork"},
+		{"fork", "box", "system"},
+		{"fork", "box", "0123456789ab"},
 		{"fork", "box", "--worktree", ""},
 		{"fork", "box", "--workspace", ""},
 		{"fork", "box", "--checkpoint", " "},

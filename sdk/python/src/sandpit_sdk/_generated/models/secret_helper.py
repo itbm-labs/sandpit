@@ -18,11 +18,16 @@ class SecretHelper:
         name (str):
         path (str): The path of the helper program.
         version (str | Unset): The output of the verb `version`.
+        problem (str | Unset): Why the daemon does not run the program, for example because
+            other users can write to it. A helper with no problem has no
+            value. Only a client with the scope `admin` gets the paths of
+            the host in the text.
     """
 
     name: str
     path: str
     version: str | Unset = UNSET
+    problem: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -31,6 +36,8 @@ class SecretHelper:
         path = self.path
 
         version = self.version
+
+        problem = self.problem
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -42,6 +49,8 @@ class SecretHelper:
         )
         if version is not UNSET:
             field_dict["version"] = version
+        if problem is not UNSET:
+            field_dict["problem"] = problem
 
         return field_dict
 
@@ -54,10 +63,13 @@ class SecretHelper:
 
         version = d.pop("version", UNSET)
 
+        problem = d.pop("problem", UNSET)
+
         secret_helper = cls(
             name=name,
             path=path,
             version=version,
+            problem=problem,
         )
 
         secret_helper.additional_properties = d

@@ -55,6 +55,14 @@ describe("Secrets screen", () => {
     expect(mockCalls("SecretService.List").length).toBe(1);
   });
 
+  it("gives all hosts of a custom secret in a tooltip, because the cell cuts a long list", async () => {
+    const hosts = ["api.one.example", "api.two.example", "api.three.example", "api.four.example"];
+    mockState().secrets.find((s) => s.name === "internal-api")!.hosts = hosts;
+    renderScreen();
+    await loaded();
+    expect(within(screen.getByTestId("custom-row")).getByTitle(hosts.join(", "))).toBeTruthy();
+  });
+
   it("marks a secret that a server refused, and shows the account of a secret", async () => {
     const status = (host: string) => ({
       state: "rejected" as api.SecretStatusState,

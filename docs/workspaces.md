@@ -283,8 +283,9 @@ Sandbox claude-my-app has 1 file that is not committed. Remove the sandbox and l
 - The numbers come from the check at the last stop. The stop first ends the
   processes in the sandbox, so the check also finds a commit that a process
   makes when it ends.
-- When Sandpit could not check the clone, for example because the host lost
-  power, the question tells you. Start and stop the sandbox to check the clone.
+- When Sandpit did not check the clone, for example because the host lost
+  power or because a new fork did not start yet, the question tells you. Start
+  and stop the sandbox to check the clone.
 - `sandpit rm -f` does not ask. For a running sandbox, it first gets the
   commits. Then it shows a warning about the work that it deleted.
 - `sandpit rm` removes the remote `sandpit-<name>` from the host repository,
@@ -536,7 +537,9 @@ Apply checks each change again before it writes:
   the file over the target. Thus a host file is never half written.
 - It never writes through a symbolic link, and each parent folder must be
   a real folder on the host.
-- It removes the set-user-ID, set-group-ID and sticky bits.
+- It removes the set-user-ID, set-group-ID and sticky bits of the sandbox. A
+  folder that the host already has keeps its set-group-ID bit, so its new files
+  get the group of the project.
 - It removes a host folder only when it removes each entry in the folder.
   When the host folder has an entry that the diff does not show, the
   change is in conflict.
@@ -546,7 +549,7 @@ Apply checks each change again before it writes:
   refuses a name that the host cannot tell from another name.
 
 Apply never copies a refused change. `sandpit diff` shows a warning for
-each refused change. Apply refuses:
+the first 20 refused changes, and then the number of the others. Apply refuses:
 
 - a symbolic link with an absolute target, or with a target out of the
   workspace,
@@ -602,6 +605,9 @@ When the sandbox version has your host change, add `--overwrite`.
 A sandbox of an earlier version of Sandpit has no bases. The daemon records
 them when it looks at the sandbox for the first time. A host file that
 changed after the create is then in conflict.
+
+`sandpit diff` shows a warning for the first 20 conflicts, and then the number
+of the others. To see all of them, use `--name-status` or `--format json`.
 
 When a selected change is in conflict, apply writes nothing. To continue:
 
@@ -709,9 +715,10 @@ them.
 
 The changes that you did not apply are lost with the sandbox disk.
 `sandpit rm` asks first when the last check found such changes, and when
-Sandpit could not count them at the stop. To see the changes, run
-`sandpit diff <name>`. `sandpit rm -f` does not ask. The question of
-`sandpit prune` gives the number of changes that the stopped sandboxes lose.
+Sandpit did not count them, for example in a fork that did not start yet. To
+see the changes, run `sandpit diff <name>`. `sandpit rm -f` does not ask. The
+question of `sandpit prune` gives the number of changes that the stopped
+sandboxes lose.
 
 #### Limits of review mode
 

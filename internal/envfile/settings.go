@@ -181,7 +181,7 @@ func (f *File) checkAgent(ctx context.Context, c *client.Client, s *Spec) error 
 		return nil
 	}
 	field := join("sandboxes", s.Key)
-	help := "sandpit agents lists the agents"
+	help := "sandpit agent ls lists the agents"
 	if near := nearest.Matches(agent, names); len(near) > 0 {
 		help = "did you mean " + strings.Join(near, " or ") + "?"
 	}

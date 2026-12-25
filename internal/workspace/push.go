@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -221,8 +222,114 @@ func (s *ObjectStore) Push(ctx context.Context, u, commit, branch string, progre
 	if !ValidObjectID(commit) || !ValidBranch(branch) {
 		return errors.New("bad commit or branch")
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false", "-c", "push.recurseSubmodules=no", "-c", "push.followTags=false",
+	cmd := s.remoteCommand(ctx, "-c", "push.recurseSubmodules=no", "-c", "push.followTags=false",
 		"push", "--no-verify", "--no-force", "--no-mirror", "--", u, commit+":refs/heads/"+branch)
+	cmd.Stdout, cmd.Stderr = progress, progress
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("git push: %w", err)
+	}
+	return nil
+}
+
+// ErrRemoteAsks tells that Git cannot connect to a remote without a question
+// for the user, for example for a password.
+var ErrRemoteAsks = errors.New("git must ask for a login or a host key")
+
+// askTexts are in the error of a connection that cannot ask: of git, and of ssh
+// in the batch mode. No program translates them.
+var askTexts = [][]byte{[]byte("terminal prompts disabled"), []byte("Permission denied ("), []byte("Host key verification failed")}
+
+// askFilter writes the lines of Git to w. It holds the lines from the first one
+// with an ask text on.
+type askFilter struct {
+	w          io.Writer
+	line, held []byte
+}
+
+func (f *askFilter) Write(p []byte) (int, error) {
+	for part := range bytes.Lines(p) {
+		if f.line = append(f.line, part...); part[len(part)-1] == '\n' || len(f.line) > maxGitOutput {
+			if err := f.flush(); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return len(p), nil
+}
+
+// flush writes or holds the present line.
+func (f *askFilter) flush() error {
+	line := f.line
+	f.line = nil
+	if f.held != nil || slices.ContainsFunc(askTexts, func(s []byte) bool { return bytes.Contains(line, s) }) {
+		f.held = append(f.held, line[:min(len(line), maxGitOutput-len(f.held))]...)
+		return nil
+	}
+	_, err := f.w.Write(line)
+	return err
+}
+
+// HasRemoteBranch tells if the repository at u has the branch. It connects in
+// the same way as Push, but Git and ssh do not ask the user: the push after it
+// would ask the same again. The error is then ErrRemoteAsks. A user with an SSH
+// command of their own can still get a question. progress gets the other
+// messages of Git and of the server, which are untrusted.
+func (s *ObjectStore) HasRemoteBranch(ctx context.Context, u, branch string, progress io.Writer) (bool, error) {
+	if err := CheckPushURL(u); err != nil {
+		return false, err
+	}
+	if !ValidBranch(branch) {
+		return false, errors.New("bad branch")
+	}
+	ref := "refs/heads/" + branch
+	cmd := s.remoteCommand(ctx, "ls-remote", "--", u, ref)
+	// An empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS.
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=")
+	if !s.ownSSH(ctx) {
+		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+	}
+	var out cappedBuffer
+	filter := &askFilter{w: progress}
+	cmd.Stdout, cmd.Stderr = &out, filter
+	err := cmd.Run()
+	_ = filter.flush()
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		if filter.held != nil {
+			return false, ErrRemoteAsks
+		}
+		return false, fmt.Errorf("git ls-remote: %w", err)
+	}
+	// Git also gives a ref that ends with the name, such as
+	// refs/remotes/x/refs/heads/main.
+	for line := range strings.Lines(out.String()) {
+		if id, name, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok && name == ref && ValidObjectID(id) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ownSSH tells if the user has an SSH command for Git. GIT_SSH_COMMAND would
+// win over the key of the configuration.
+func (s *ObjectStore) ownSSH(ctx context.Context) bool {
+	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
+		return true
+	}
+	out, err := s.remoteCommand(ctx, "config", "--get", "core.sshCommand").Output()
+	return err == nil && len(bytes.TrimSpace(out)) > 0
+}
+
+// remoteCommand returns a git command that connects to a remote with the
+// configuration and the credentials of the user, and with no setting of the
+// repository.
+func (s *ObjectStore) remoteCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Dir = s.priv
 	for _, kv := range os.Environ() {
 		if !slices.ContainsFunc(pushEnvDrop, func(p string) bool { return strings.HasPrefix(kv, p) }) {
@@ -231,13 +338,6 @@ func (s *ObjectStore) Push(ctx context.Context, u, commit, branch string, progre
 	}
 	cmd.Env = append(cmd.Env, "GIT_DIR="+s.priv, "GIT_OBJECT_DIRECTORY="+filepath.Join(s.common, "objects"), "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1")
 	cmd.Stdin = os.Stdin
-	cmd.Stdout, cmd.Stderr = progress, progress
 	cmd.WaitDelay = gitWaitDelay
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fmt.Errorf("git push: %w", err)
-	}
-	return nil
+	return cmd
 }

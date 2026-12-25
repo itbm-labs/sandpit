@@ -108,7 +108,7 @@ export function Nav({ active, appVersion, onFind, onHelp }: NavProps) {
             <Icon name={icons[r.screen] ?? "box"} />
             <span className="nav-label">{r.nav}</span>
             {r.screen === "sandboxes" ? <Badge count={agents} label={`${plural(agents, "agent waits", "agents wait")} for you`} testId="agents-badge" /> : null}
-            {r.screen === "approvals" ? <Badge count={waiting} label={`${waiting} waiting`} testId="approvals-badge" /> : null}
+            {r.screen === "approvals" ? <Badge count={d.connected ? waiting : 0} label={`${waiting} waiting`} testId="approvals-badge" /> : null}
           </a>
         );
       })}

@@ -252,8 +252,10 @@ the SHA-256 of each browser archive.
 ### Verify the base template
 
 The release workflow of Sandpit checks the signatures of the base templates
-before it pins their digests. Sandpit does not check a signature when it
-pulls a template. To check it yourself, use
+before it pins their digests. When Sandpit pulls a base template, it does not
+check the signature. A release accepts only the pinned digest. A build of
+Sandpit with no pins, and a pull of a newer build, accept the image that the
+tag names. To check the signature yourself, use
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```console
@@ -875,6 +877,8 @@ daemon also makes a base disk with all the layers at the first start.
    commands and use the template with `sandpit run shell`.
 
    For a smaller template with no Docker Engine, start from `base:1-slim`.
+   When the registry does not have the tag that you use, the build stops, and
+   the hint tells you to use `base:1`. It has all that the other two have.
 
 2. Build and push the image with your OCI tool:
 
@@ -1321,7 +1325,8 @@ $ sandpit policy allow network mirror.example.com
 - For the pulls in a sandbox, the policy of the sandbox must allow your
   registry. The third command adds the rule for all sandboxes, also for the
   builder sandbox. A rule for the public registry is then not necessary.
-- When your registry does not have an image, the error names your registry.
+- When your registry does not have an image, the error names your registry,
+  and the hint names the entry of the setting that selects it.
   Docker Engine then tries the public registry itself, when the policy of the
   sandbox allows it.
 - A sandbox with the mirror off does not use the setting for Docker Engine.

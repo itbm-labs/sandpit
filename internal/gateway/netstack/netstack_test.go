@@ -32,6 +32,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 var guestMAC = tcpip.LinkAddress("\x02\x00\x00\x00\x00\x02")
@@ -461,9 +462,15 @@ func testUDPOtherPortDropped(t *testing.T, link LinkKind) {
 	}
 	h.waitStats("udp drop", func(s Stats) bool { return s.UDPDropped == 1 })
 	// The guest gets ICMP port unreachable, so that the program fails at
-	// once.
-	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
-	if _, err := c.Read(make([]byte, 10)); err == nil || !strings.Contains(err.Error(), "refused") {
+	// once. A Read of gonet that waits does not see an ICMP error: only a
+	// new Read does.
+	waittest.Until(t, "the end of the read", func() bool {
+		_ = c.SetReadDeadline(time.Now().Add(10 * time.Millisecond))
+		_, err = c.Read(make([]byte, 10))
+		var ne net.Error
+		return !errors.As(err, &ne) || !ne.Timeout()
+	})
+	if err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("read after a dropped packet: %v", err)
 	}
 	// The daemon gets a report with no data, once for the destination.

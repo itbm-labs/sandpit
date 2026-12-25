@@ -283,7 +283,7 @@ func (a *app) buildDevImage(ctx context.Context, cmd *cobra.Command, c *client.C
 	if rel, err := filepath.Rel(b.Context, b.Dockerfile); err != nil || !filepath.IsLocal(rel) {
 		cache = projectCache(cacheDocker, b.Context, b.Dockerfile)
 	}
-	job := buildJob{base: base, tag: ref, want: ref, cache: cache, localImages: !hasPlatform(dockerfile)}
+	job := buildJob{base: base, tag: ref, want: ref, cache: cache, localImages: !hasPlatform(dockerfile), noKeepFlag: true}
 	job.prepare = func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {
 		if err := a.prepareBuilder(ctx, c, name, "mkdir", "-p", "/work", "/tmp/sandpit-build"); err != nil {
 			return nil, err

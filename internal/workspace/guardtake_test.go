@@ -334,3 +334,15 @@ func TestGitGuardPutBack(t *testing.T) {
 		t.Error("PutBack accepts another key")
 	}
 }
+
+// Two files that the guard moves at the same time do not get the same name.
+func TestAsideName(t *testing.T) {
+	seen := map[string]bool{}
+	for range 10_000 {
+		name := asideName("config")
+		if seen[name] {
+			t.Fatalf("%s comes two times", name)
+		}
+		seen[name] = true
+	}
+}

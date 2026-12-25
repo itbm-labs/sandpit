@@ -88,6 +88,21 @@ type CheckpointChange struct {
 	Added, Deleted int
 	// Binary tells that a file of the workspace is not text.
 	Binary bool
+	// Mode are the permission bits of the two states. It is nil when they
+	// are the same, or when the comparison does not know them.
+	Mode *ModeChange
+}
+
+// ModeChange is a change of the permission bits of a path.
+type ModeChange struct{ Old, New uint32 }
+
+// modeChange returns the change from the permission bits a to b, or nil.
+func modeChange(a, b int64) *ModeChange {
+	const bits = 0o7777
+	if a < 0 || b < 0 || a&bits == b&bits {
+		return nil
+	}
+	return &ModeChange{Old: uint32(a & bits), New: uint32(b & bits)}
 }
 
 // CheckpointChanges are the changes of one part.
@@ -354,6 +369,10 @@ func (m *manager) diffWorkspace(ctx context.Context, e *entry, sb *Sandbox, from
 			ch.Status = ChangeAdded
 		case 'D':
 			ch.Status = ChangeDeleted
+		}
+		// In Git, only a file has permission bits, and not a link.
+		if c.OldMode>>12 == 0o10 && c.NewMode>>12 == 0o10 {
+			ch.Mode = modeChange(int64(c.OldMode), int64(c.NewMode))
 		}
 		out.Changes = append(out.Changes, ch)
 	}
@@ -715,12 +734,12 @@ func compareManifests(a, b diskManifest, below func(string) (has, known bool), p
 		below = func(string) (bool, bool) { return false, false }
 	}
 	out := &CheckpointChanges{Changes: []CheckpointChange{}}
-	add := func(p string, st ChangeStatus, folder bool, olds, news int64) {
+	add := func(p string, st ChangeStatus, folder bool, olds, news int64, mode *ModeChange) {
 		if len(out.Changes) >= maxDiffChanges {
 			out.More = true
 			return
 		}
-		out.Changes = append(out.Changes, CheckpointChange{Path: prefix + cleanText(p, savelayer.MaxPath), Status: st, Folder: folder, OldSize: olds, NewSize: news})
+		out.Changes = append(out.Changes, CheckpointChange{Path: prefix + cleanText(p, savelayer.MaxPath), Status: st, Folder: folder, OldSize: olds, NewSize: news, Mode: mode})
 	}
 	gone := "" // the last deleted folder, with "/"
 	for _, p := range keys {
@@ -733,37 +752,41 @@ func compareManifests(a, b diskManifest, below func(string) (has, known bool), p
 		case sa == pathPresent && sb == pathPresent:
 			da, db := ea.kind == tar.TypeDir, eb.kind == tar.TypeDir
 			if !ea.same(eb) || da && db && eb.opaque && !ea.opaque {
-				add(p, ChangeModified, db, ea.bytes(), eb.bytes())
+				var mode *ModeChange
+				if ea.kind == eb.kind {
+					mode = modeChange(ea.mode, eb.mode)
+				}
+				add(p, ChangeModified, db, ea.bytes(), eb.bytes(), mode)
 			}
 		case sa == pathPresent && ea.kind == tar.TypeDir:
 			has, known := below(p)
 			if sb == pathAbsent || known && !has {
-				add(p, ChangeDeleted, true, -1, -1)
+				add(p, ChangeDeleted, true, -1, -1, nil)
 				gone = p + "/"
 			}
 		case sa == pathPresent:
 			if has, _ := below(p); sb == pathBelow && has {
-				add(p, ChangeModified, false, ea.bytes(), -1)
+				add(p, ChangeModified, false, ea.bytes(), -1, nil)
 			} else {
-				add(p, ChangeDeleted, false, ea.bytes(), -1)
+				add(p, ChangeDeleted, false, ea.bytes(), -1, nil)
 			}
 		case sb == pathPresent && eb.kind == tar.TypeDir:
 			if has, _ := below(p); sa == pathBelow && eb.opaque && has {
-				add(p, ChangeModified, true, -1, -1)
+				add(p, ChangeModified, true, -1, -1, nil)
 			}
 		case sb == pathPresent:
 			if has, _ := below(p); sa == pathBelow && has {
-				add(p, ChangeModified, false, -1, eb.bytes())
+				add(p, ChangeModified, false, -1, eb.bytes(), nil)
 			} else {
-				add(p, ChangeAdded, false, -1, eb.bytes())
+				add(p, ChangeAdded, false, -1, eb.bytes(), nil)
 			}
 		case sa == pathAbsent && sb == pathBelow:
 			if has, known := below(p); has || !known {
-				add(p, ChangeAdded, false, -1, -1)
+				add(p, ChangeAdded, false, -1, -1, nil)
 			}
 		case sa == pathBelow && sb == pathAbsent:
 			if has, known := below(p); has || !known {
-				add(p, ChangeDeleted, false, -1, -1)
+				add(p, ChangeDeleted, false, -1, -1, nil)
 			}
 		}
 	}

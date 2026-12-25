@@ -83,6 +83,24 @@ func TestCreateOptions(t *testing.T) {
 	}
 }
 
+// TestRunNoFolder checks the hint for a task that the user gave as the
+// folder.
+func TestRunNoFolder(t *testing.T) {
+	h := newHarness(t)
+	const folder = "Give a folder that exists."
+	const prompt = "To give the agent a task, use --prompt."
+	h.mustRun(125, "run", "claude", "fix the failing test")
+	if e := h.errs(); !strings.Contains(e, folder) || !strings.Contains(e, prompt) {
+		t.Errorf("run: stderr = %q", e)
+	}
+	for _, args := range [][]string{{"create", "claude", "no-folder"}, {"task", "run", "-C", "no-folder", "Fix it"}} {
+		h.mustRun(125, args...)
+		if e := h.errs(); !strings.Contains(e, folder) || strings.Contains(e, prompt) || strings.Contains(e, "argument") {
+			t.Errorf("%s: stderr = %q", args[0], e)
+		}
+	}
+}
+
 // TestCreateOptionsOldDaemon checks the error for a daemon that does not
 // know a field of the create request.
 func TestCreateOptionsOldDaemon(t *testing.T) {
@@ -94,6 +112,34 @@ func TestCreateOptionsOldDaemon(t *testing.T) {
 		h.mustRun(125, append([]string{"create", "shell", h.workspace("app")}, args...)...)
 		if !strings.Contains(h.errs(), "the daemon is older than this CLI and cannot use "+args[0]) {
 			t.Errorf("%q: stderr = %q", args, h.errs())
+		}
+	}
+}
+
+// Run and create refuse a bad name before they tell that they create the
+// sandbox, and before they send a request.
+func TestCreateBadName(t *testing.T) {
+	for name, want := range map[string]string{
+		"Bad Name":              `the sandbox name "Bad Name" is not valid`,
+		"x\x1b[2J":              `is not valid`,
+		"-bad":                  `is not valid`,
+		"x..y":                  `is not valid`,
+		"a":                     `must have 2 to 63 characters`,
+		strings.Repeat("a", 64): `must have 2 to 63 characters`,
+		"Default":               `is reserved`,
+		"0123456789ab":          `looks like a sandbox ID`,
+	} {
+		for _, args := range [][]string{{"run", "claude", "--name", name}, {"run", "--name", name, "claude", "--detach"}, {"create", "claude", "--name", name}} {
+			h := newHarness(t)
+			if code := h.run(args...); code != exitSandpit || !strings.Contains(h.errs(), want) {
+				t.Errorf("%q: exit %d, stderr %q, want %q", args, code, h.errs(), want)
+			}
+			if strings.Contains(h.errs(), "Creating") || strings.Contains(h.errs(), "\x1b[2J") {
+				t.Errorf("%q: stderr %q", args, h.errs())
+			}
+			if n := h.creates(); n != 0 {
+				t.Errorf("%q sent %d create requests", args, n)
+			}
 		}
 	}
 }

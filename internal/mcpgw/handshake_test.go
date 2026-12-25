@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -264,7 +265,9 @@ func TestHandshakeForget(t *testing.T) {
 
 // TestHandshakeNoAnswer checks that the error of a silent server names the
 // method.
-func TestHandshakeNoAnswer(t *testing.T) {
+func TestHandshakeNoAnswer(t *testing.T) { synctest.Test(t, testHandshakeNoAnswer) }
+
+func testHandshakeNoAnswer(t *testing.T) {
 	h := newStdioHarness(t)
 	h.startProcs(func(int) *scriptProc {
 		return newScriptProc(nil, func(string, json.RawMessage) string { return "" })

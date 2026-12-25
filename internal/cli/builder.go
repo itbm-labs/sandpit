@@ -20,6 +20,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The builder makes an image in a builder sandbox, so that the host needs
@@ -73,6 +74,11 @@ type buildJob struct {
 	// normalised form.
 	tag, want string
 	keep      bool
+	// noKeepFlag tells that the command of the user has no flag --keep, for
+	// example run --kit DIR. keepCmd is then the command that does the same
+	// build with --keep, or nil when there is none.
+	noKeepFlag bool
+	keepCmd    []string
 	// cache is the key of the build cache that the build uses (projectCache),
 	// or "" for a new builder sandbox with no cache.
 	cache string
@@ -109,6 +115,12 @@ func randomHex(n int) string {
 func (j buildJob) keepHint() string {
 	if j.keep {
 		return ""
+	}
+	if j.noKeepFlag {
+		if len(j.keepCmd) == 0 {
+			return ""
+		}
+		return " To keep the builder sandbox and look for the cause, run: " + shellQuote(j.keepCmd)
 	}
 	return " Use --keep to keep the builder sandbox and look for the cause."
 }
@@ -158,7 +170,8 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ 
 
 	// 3. The build, and docker save.
 	a.infof("Building %s...", j.tag)
-	out := j.secrets.mask(a.errOut)
+	end := &tailWriter{w: a.errOut}
+	out := j.secrets.mask(end)
 	err = a.runBuilderTo(ctx, c, name, shArgs, out)
 	out.Close()
 	a.dropSecrets(ctx, c, name, secretDir)
@@ -170,7 +183,9 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ 
 				tool = "docker build"
 			}
 			hint := "Look at the build output above."
-			if h := b.blockedHint(); h != "" {
+			if h := noBaseHint(end.buf); h != "" {
+				hint = h
+			} else if h := b.blockedHint(); h != "" {
 				hint += " " + h
 			} else {
 				hint += j.keepHint()
@@ -201,6 +216,49 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ 
 
 	// 5. The import, with the template import of the API.
 	return a.importImage(ctx, c, archive, j.tag)
+}
+
+// tailWriter writes to w and keeps the end of the output of a build.
+type tailWriter struct {
+	w   io.Writer
+	buf []byte
+}
+
+// maxBuildTail is the smallest part of the output that a tailWriter keeps.
+// The error of a build is in its last lines.
+const maxBuildTail = 16 << 10
+
+func (t *tailWriter) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p[max(0, len(p)-maxBuildTail):]...)
+	if len(t.buf) > 2*maxBuildTail {
+		t.buf = append(t.buf[:0], t.buf[len(t.buf)-maxBuildTail:]...)
+	}
+	return t.w.Write(p)
+}
+
+// noBaseHint returns the hint for a build that failed because the registry
+// does not have the tag of a base template of Sandpit, for example before the
+// release that brings the tag, or "". The output comes from the builder
+// sandbox, so only the references that the CLI knows go into the hint.
+func noBaseHint(out []byte) string {
+	full, _ := officialtemplates.LookupBase(officialtemplates.BaseFull)
+	for _, b := range officialtemplates.Bases() {
+		if b.Ref == full.Ref {
+			continue
+		}
+		_, after, found := bytes.Cut(out, []byte("failed to resolve source metadata for "+b.Ref+": "))
+		line, _, _ := bytes.Cut(after, []byte("\n"))
+		if !found || !bytes.HasSuffix(bytes.TrimSpace(line), []byte("not found")) {
+			continue
+		}
+		hint := fmt.Sprintf("The registry does not have the base template %s. Use the full one in the Dockerfile: FROM %s. It has all that the other one has, but is larger.", b.Ref, full.Ref)
+		if _, ok := b.Fallback(); ok {
+			// Not a release: a release pins the base templates of its registry.
+			hint += " Or wait for the release of Sandpit that puts " + b.Ref + " into the registry."
+		}
+		return hint
+	}
+	return ""
 }
 
 // archiveDir makes a new folder for the image archive of a build in

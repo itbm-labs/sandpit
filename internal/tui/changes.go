@@ -107,7 +107,7 @@ func (p *changesPart) keys() []key.Binding {
 		return nil
 	}
 	k := p.keyMap
-	return []key.Binding{k.patch, k.mark, k.all, k.apply, k.discard}
+	return []key.Binding{k.patch, k.apply, k.discard, k.mark, k.all}
 }
 
 func (p *changesPart) fullKeys() []key.Binding {

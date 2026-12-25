@@ -157,6 +157,8 @@ func TestGuestNotReady(t *testing.T) {
 	if _, err := te.m.Exec(cctx, "box", exec); err == nil {
 		t.Error("an exec of a client that went away worked")
 	}
+	// The short limit was for the guest that is not ready.
+	te.mi.startTimeout = time.Minute
 	close(boot.done)
 	if _, err := te.m.Exec(ctx, "box", exec); err != nil {
 		t.Fatalf("exec after the boot steps: %v", err)

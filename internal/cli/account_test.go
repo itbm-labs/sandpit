@@ -114,7 +114,8 @@ func TestCreateSSHAgentWarnings(t *testing.T) {
 	h.srv.Lock()
 	h.srv.Info.SshAgent = &api.SSHAgentInfo{Socket: ptr("/run/agent.sock"), Error: ptr("the SSH agent does not answer")}
 	h.srv.Unlock()
-	if errs := create("b", "me@laptop"); !strings.Contains(errs, "Warning: the daemon has no SSH agent to forward, so SSH does not work with your keys in the sandbox: the SSH agent does not answer. Make sure that the SSH agent runs") {
+	if errs := create("b", "me@laptop"); !strings.Contains(errs, "Warning: the daemon has no SSH agent to forward, so SSH does not work with your keys in the sandbox: the SSH agent does not answer. Make sure that the SSH agent runs") ||
+		strings.Contains(errs, "restart the sandbox") { // The daemon connects to the agent for each guest connection.
 		t.Errorf("no agent: %q", errs)
 	}
 	h.srv.Lock()

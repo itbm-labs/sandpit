@@ -387,7 +387,14 @@ func (a *app) stopDaemonOf(ctx context.Context, c *client.Client, viaService boo
 		// For the Windows start-up entry, Stop is the shutdown call of the
 		// API.
 		triedAPI = !serviceManaged(st.Kind)
-		err := m.Stop(ctx)
+		sctx, cancel := ctx, context.CancelFunc(func() {})
+		if state == daemonHangs && st.Kind == service.KindLaunchd {
+			// launchd waits 30 seconds before it kills the daemon. The
+			// signals below are quicker.
+			sctx, cancel = context.WithTimeout(ctx, hungStopWait)
+		}
+		err := m.Stop(sctx)
+		cancel()
 		switch {
 		case err == nil:
 			if waitStopped(ctx, c, 15*time.Second) && waitExited(ctx, apiPID, 15*time.Second) {
@@ -462,6 +469,14 @@ func (a *app) daemonStartError(msg string, s daemonStart) error {
 		}
 	}
 	if reason != "" {
+		if strings.Contains(reason, " the settings: ") {
+			hint = "Correct the file with: sandpit settings edit. Then run the command again."
+			// Another file, for example network.upstream_ca_file, is a value of
+			// the settings.
+			if p, err := a.d.Paths(); err == nil && strings.Contains(reason, "read the settings: open ") && isAccessText(reason) {
+				hint = settingsAccessHint(p.SettingsFile())
+			}
+		}
 		return &sandpitError{msg: "sandpitd stopped at start: " + reason, hint: hint}
 	}
 	// With a full disk, the log does not have the reason.

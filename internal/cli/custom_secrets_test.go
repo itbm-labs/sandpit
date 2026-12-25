@@ -13,12 +13,14 @@ func TestSecretSetCustom(t *testing.T) {
 	h := newHarness(t)
 	// The policy allows the host, so there is no policy warning.
 	h.srv.Rules = []api.PolicyRule{{Id: "r1", Decision: api.RuleDecisionAllow, Kind: api.Network, Hosts: []string{"api.stripe.com"}}}
+	// The secret file is encrypted, so there is no warning about it.
+	h.srv.Info.SecretStore = "file+systemd-creds"
 	h.stdin = strings.NewReader(value + "\n")
 	h.mustRun(0, "secret", "set-custom", "stripe", "--host", "api.stripe.com", "--env", "STRIPE_API_KEY,STRIPE_KEY", "--prefix", "sk_test_")
 	if got := secretValue(h, "global/stripe"); got != value {
 		t.Fatalf("stored %q", got)
 	}
-	want := "Custom secret stripe is set for global in the file store: host api.stripe.com, variables STRIPE_API_KEY, STRIPE_KEY.\n"
+	want := "Custom secret stripe is set for global in the file+systemd-creds store: host api.stripe.com, variables STRIPE_API_KEY, STRIPE_KEY.\n"
 	if h.out() != want {
 		t.Errorf("output = %q", h.out())
 	}

@@ -116,7 +116,7 @@ func (s *store) share(ctx context.Context, key string, bytes func(done, total in
 		c = &call{done: make(chan struct{}), cancel: cancel, waiters: map[int]func(string){}}
 		id, _ = c.join(progress)
 		s.inflight[key] = c
-		go s.run(pctx, key, c, fn)
+		s.calls.Go(func() { s.run(pctx, key, c, fn) })
 	}
 	s.mu.Unlock()
 	c.onBytes(id, bytes)
@@ -134,6 +134,21 @@ func (s *store) share(ctx context.Context, key string, bytes func(done, total in
 	case <-ctx.Done():
 		c.leave(id)
 		return nil, ctx.Err()
+	}
+}
+
+// wait waits for the end of the shared calls, or for the end of ctx.
+func (s *store) wait(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.calls.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -160,11 +175,12 @@ func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit f
 		return nil, fmt.Errorf("pull %s: %w", src.norm, err)
 	}
 	place := placeText(src.ref, to)
+	from := src.ref
 	src.ref = to
 	emit("pulling " + src.norm + place)
 	img, err := src.image(ropts...)
 	if err != nil {
-		return nil, fmt.Errorf("pull %s%s: %w", src.norm, place, err)
+		return nil, fmt.Errorf("pull %s%s: %w", src.norm, place, upstreamError(from, to, err))
 	}
 	h, err := img.Digest()
 	if err != nil {

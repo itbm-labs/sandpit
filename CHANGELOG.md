@@ -8,8 +8,8 @@ entry then says so.
 
 ## [Unreleased]
 
-There is no release yet. The `main` branch has the features in this
-section.
+There is no final release yet. The `main` branch and the pre-releases have
+the features in this section.
 
 ### Added
 
@@ -31,7 +31,8 @@ Sandboxes and workspaces:
 - The state of each agent in `sandpit ls`, the terminal dashboard and the
   desktop app: it works, waits for you, finished or failed. `sandpit wait`
   waits for an agent in a script. Notifications come on the desktop, in the
-  terminal and from your own program (`hooks.notify`). See
+  terminal and from your own program (`hooks.notify`). A task gives one
+  notification after its last attempt. See
   [Agent status and notifications](docs/agent-status.md).
 - A history of the conversations of Claude Code, Codex, Gemini CLI and
   Copilot CLI, which stays after a sandbox is gone. A new sandbox continues
@@ -57,12 +58,14 @@ Sandboxes and workspaces:
   host files into the clone.
 - Checkpoints of the disk and of the workspace of a sandbox. `sandpit
   checkpoint` makes, compares and restores them, and `sandpit fork` makes a new
-  sandbox from the state of another one. A checkpoint before each
+  sandbox from the state of another one. The comparison also shows a change of
+  the permissions of a file. A checkpoint before each
   `sandpit apply` lets you undo the apply. See
   [Checkpoints and forks](docs/checkpoints.md).
 - `sandpit task`, which runs one prompt in more than one sandbox and compares
   the results, and `sandpit pr`, which opens a pull request with the work of a
-  sandbox. See [Parallel agents and pull requests](docs/parallel-agents.md).
+  sandbox. In the desktop app, you can run a task again with the same values. See
+  [Parallel agents and pull requests](docs/parallel-agents.md).
 - Package caches with `--cache`, which sandboxes of the same project share.
   `sandpit cache` lists and removes them. See
   [Package caches](docs/package-caches.md).
@@ -94,7 +97,8 @@ Sandboxes and workspaces:
   `--deny-network` of `run` and `create`.
 - Environment files (`sandpit.yaml`), with the values of one person in
   `sandpit.local.yaml`, arguments, kits and a JSON schema for editors.
-  `sandpit init` writes the first file, and `sandpit env exec` and `env logs`
+  `sandpit init` writes the first file, with a template that has the languages
+  of the project. `sandpit env exec` and `env logs`
   work with one sandbox of the file. An `env up` that failed in the setup
   continues at the line that failed.
 - Dev containers: `sandpit run --devcontainer` makes a sandbox with the
@@ -128,6 +132,7 @@ Network and credentials:
 - SSH agent forwarding with an approval for each signature.
 - Credential helpers for 1Password, HashiCorp Vault, AWS, Google Cloud and
   Azure. The helper `exec` gets a secret from a command of your settings.
+  `sandpit secret helpers ls` tells why the daemon does not run a helper.
 - `sandpit policy allow github-repo`, which limits a sandbox to one repository
   on GitHub, and `network.github_repos` in `sandpit.yaml`.
 - For company networks: SOCKS5 proxies, the proxy settings of macOS, hosts
@@ -148,7 +153,8 @@ Clients and administration:
   servers.
 - In the desktop app: the screens **Tasks**, **Usage** and **History**, and the
   tabs **Checkpoints** and **Logs** of a sandbox. The app also undoes an apply,
-  opens pull requests, and gives a new sandbox package caches. See
+  opens pull requests, and gives a new sandbox package caches. Its tables
+  show the long names of sandboxes and secrets in full. See
   [The desktop app](docs/desktop.md).
 - `sandpit system profile`, which records a profile of the daemon for a bug
   report.

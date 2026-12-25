@@ -66,7 +66,10 @@ func Find(getenv func(string) string, look func(string) (string, error), goos st
 	case "darwin":
 		if has("pbcopy", "osascript") {
 			return &Clipboard{
-				write:  []string{"pbcopy"},
+				// pbcopy takes the encoding from the locale. In a terminal
+				// with no UTF-8 locale, it would change each character that
+				// is not ASCII.
+				write:  []string{"/usr/bin/env", "LC_ALL=en_US.UTF-8", "pbcopy"},
 				types:  []string{"osascript", "-e", "clipboard info"},
 				image:  []string{"osascript", "-e", "the clipboard as «class PNGf»"},
 				decode: appleData,

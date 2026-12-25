@@ -6,6 +6,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/hostnotify"
 	"github.com/itbm-labs/sandpit/internal/notifier"
+	"github.com/itbm-labs/sandpit/internal/tasks"
 )
 
 // newDesktopNotifier makes the notifier of the host desktop. Tests replace
@@ -37,4 +38,18 @@ func (d *daemon) startNotifier() {
 			d.log.Debug("close the desktop notifications", "error", err)
 		}
 	}
+}
+
+// endOfTask counts the attempts of a task that ended.
+func endOfTask(t *tasks.Task) notifier.Task {
+	n := notifier.Task{Name: t.Name, Repository: t.Repository, Attempts: len(t.Attempts), Check: t.Check != ""}
+	for _, a := range t.Attempts {
+		if a.State == tasks.StateSucceeded {
+			n.Succeeded++
+			if a.Check.Passed() {
+				n.Passed++
+			}
+		}
+	}
+	return n
 }

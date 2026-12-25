@@ -475,7 +475,7 @@ func (a *app) hasCredential(ctx context.Context, c *client.Client, services []st
 	if err != nil {
 		return true
 	}
-	return slices.ContainsFunc(list, func(s api.Secret) bool { return slices.Contains(services, s.Name) })
+	return slices.ContainsFunc(list, func(s api.Secret) bool { return s.Scope == "global" && slices.Contains(services, s.Name) })
 }
 
 // addKitAgent adds an agent that kits make: it inspects the kits, asks for

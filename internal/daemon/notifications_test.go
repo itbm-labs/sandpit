@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/hostnotify"
+	"github.com/itbm-labs/sandpit/internal/notifier"
+	"github.com/itbm-labs/sandpit/internal/tasks"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -36,5 +38,18 @@ func TestNotificationsOfTheDaemon(t *testing.T) {
 	}
 	if n := info.Notifications; n == nil || n.ShownBy != api.NotificationInfoShownByNone || n.Reason == nil || *n.Reason != "No desktop in a test." {
 		t.Errorf("notifications %+v", n)
+	}
+}
+
+func TestEndOfTask(t *testing.T) {
+	zero, one := 0, 1
+	task := &tasks.Task{Spec: tasks.Spec{Name: "fix", Check: "make test"}, Repository: "/r", Attempts: []*tasks.Attempt{
+		{State: tasks.StateSucceeded, Check: &tasks.Check{ExitCode: &zero}},
+		{State: tasks.StateSucceeded, Check: &tasks.Check{ExitCode: &one}},
+		{State: tasks.StateFailed},
+		{State: tasks.StateStopped},
+	}}
+	if got, want := endOfTask(task), (notifier.Task{Name: "fix", Repository: "/r", Attempts: 4, Succeeded: 2, Check: true, Passed: 1}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

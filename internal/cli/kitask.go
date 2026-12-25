@@ -165,13 +165,21 @@ func inspectionApproval(kits []api.KitRefArgs, ins *api.KitInspection) *api.KitA
 	}
 	out := &api.KitApproval{Refs: &refs, Widenings: ins.Widenings}
 	ids := make([]string, 0, len(ins.Kits))
-	for i, k := range ins.Kits {
-		if i == 0 {
-			out.DisplayName = k.DisplayName
-		}
+	names := make([]string, 0, len(ins.Kits))
+	named := false
+	for _, k := range ins.Kits {
 		ids = append(ids, k.Ref+"@"+k.Digest)
+		// Cut each name, so that a long one does not hide the next ones.
+		n := kitCell(str(k.DisplayName))
+		if named = named || n != ""; n == "" {
+			n = kitCell(k.Ref)
+		}
+		names = append(names, n)
 	}
 	out.Identity = strings.Join(ids, " + ")
+	if named {
+		out.DisplayName = ptr(strings.Join(names, ", "))
+	}
 	if opt := optionalCapabilities(ins); len(opt) > 0 {
 		out.Optional = &opt
 	}

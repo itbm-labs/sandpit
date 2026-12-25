@@ -510,6 +510,9 @@ func (s *setupRun) updates(ctx context.Context) error {
 	return nil
 }
 
+// testPrefix is the start of the name of the test sandbox.
+const testPrefix = "sandpit-setup-"
+
 // test starts a small sandbox, runs a command in it and removes it.
 func (s *setupRun) test(ctx context.Context) error {
 	tpl, size := s.template, ""
@@ -526,7 +529,8 @@ func (s *setupRun) test(ctx context.Context) error {
 		if h := s.proxyHint(ctx, msg); h != "" {
 			hint = h
 		}
-		if hint == "" {
+		if hint == "" || strings.Contains(hint, testPrefix) {
+			// Setup removed the test sandbox, so it has no logs of its own.
 			hint = "Look at the log of the daemon: sandpit daemon logs --tail 20"
 		}
 		return &cmdError{msg: "the test sandbox does not work: " + msg, hint: hint}
@@ -540,7 +544,7 @@ func (s *setupRun) test(ctx context.Context) error {
 // command.
 func (s *setupRun) testSandbox(ctx context.Context, tpl string) (took time.Duration, err error) {
 	a, c := s.a, s.c
-	name, mode := "sandpit-setup-"+randomHex(3), api.Mountless
+	name, mode := testPrefix+randomHex(3), api.Mountless
 	tctx, cancel := context.WithTimeout(ctx, setupTestTimeout)
 	defer cancel()
 	begin := time.Now()

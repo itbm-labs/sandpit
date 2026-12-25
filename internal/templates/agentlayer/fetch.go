@@ -223,7 +223,12 @@ func (f *file) request() (again bool, err error) {
 	}
 	timer := time.AfterFunc(f.m.idle, func() { stop(errIdle) })
 	resp, err := client.Do(req)
-	timer.Stop()
+	if !timer.Stop() && err == nil {
+		// The answer came when the time ended. The request is cancelled, so
+		// the server can stop with an answer that has no data.
+		resp.Body.Close()
+		err = errIdle
+	}
 	if err != nil {
 		var re *redirectError
 		if errors.As(err, &re) {
@@ -270,7 +275,7 @@ func (f *file) request() (again bool, err error) {
 // cause returns the reason of a failed request. It removes the URL from the
 // error, because the URL of a redirect can have a short-lived token.
 func (f *file) cause(rctx context.Context, err error) error {
-	if c := context.Cause(rctx); errors.Is(c, errIdle) {
+	if errors.Is(err, errIdle) || errors.Is(context.Cause(rctx), errIdle) {
 		return fmt.Errorf("%w for %s", errIdle, f.m.idle)
 	}
 	var ue *url.Error

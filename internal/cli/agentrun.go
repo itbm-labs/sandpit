@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -150,7 +151,7 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	if len(pre) > 0 && !looksLikePath(pre[0]) {
 		agent, paths = agentName(pre[0]), pre[1:]
 	}
-	req, err := a.buildCreate(cmd, f, agent, paths, nil)
+	req, err := a.parseCreate(cmd, f, agent, paths, nil)
 	if err != nil {
 		return err
 	}
@@ -177,6 +178,23 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	if req.Accounts, err = a.accountsRequest(cmd, c, f.accounts); err != nil {
 		return err
 	}
+	if agent == "" && slices.ContainsFunc(deref(req.Kits), func(k api.KitRefArgs) bool { return needsKitBuild(k.Ref) }) {
+		// Without a sandbox, run stops. Tell it before the build of a kit
+		// folder. The search after the build compares the kits.
+		noKits := req
+		noKits.Kits = nil
+		if sb, err := a.findSandbox(ctx, c, noKits); err == nil && sb == nil {
+			return noRunSandbox(req)
+		}
+	}
+	if err := a.checkBeforeKitBuild(ctx, c, &req, func() error {
+		return a.checkCopiedEnv(ctx, c, f.envSet, f.name)
+	}); err != nil {
+		return err
+	}
+	if err := a.buildKitFolders(cmd, deref(req.Kits)); err != nil {
+		return err
+	}
 	sb, err := a.findSandbox(ctx, c, req)
 	if err != nil {
 		return err
@@ -185,15 +203,7 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 		return err
 	}
 	if sb == nil && agent == "" {
-		where := "this folder"
-		if req.Workspace != nil {
-			where = *req.Workspace
-		}
-		hint := "Name an agent, for example: sandpit run claude"
-		if req.Kits != nil {
-			hint = "Name an agent, for example: sandpit run shell --kit REF"
-		}
-		return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
+		return noRunSandbox(req)
 	}
 	// The kits of a sandbox that exists count, not those of the command.
 	kits := req.Kits != nil
@@ -317,6 +327,19 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 		a.removeEnded(ctx, c, sb.Name)
 	}
 	return err
+}
+
+// noRunSandbox is the error of run with no agent when it finds no sandbox.
+func noRunSandbox(req api.SandboxCreate) error {
+	where := "this folder"
+	if req.Workspace != nil {
+		where = *req.Workspace
+	}
+	hint := "Name an agent, for example: sandpit run claude"
+	if req.Kits != nil {
+		hint = "Name an agent, for example: sandpit run shell --kit REF"
+	}
+	return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
 }
 
 // agentRuns tells if the agent session of a sandbox runs. Without an answer

@@ -16,7 +16,7 @@
 #       GITHUB_ENV. With no private key and no public key, it prints
 #       nothing, and the release has only its cosign signature.
 #
-# CONTRIBUTING.md ("The release key") tells how to make the key.
+# docs/dev/releasing.md ("The release key") tells how to make the key.
 
 set -eu
 

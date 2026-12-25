@@ -166,14 +166,14 @@ func TestSecretSetHelperFails(t *testing.T) {
 	setFakeHelpers(h)
 	h.srv.Lock()
 	h.srv.HelperStates = map[string]api.SecretStatus{
-		"global/github": {State: api.SecretStateHelperFailed, Message: "The credential helper vault did not give the value: it has no value for the key. Its error text: no such key", Hint: ptr("Check the key.")},
+		"global/github": {State: api.SecretStateHelperFailed, Message: "The credential helper vault did not give the value: it has no value for the key. Its error text: no such key", Hint: ptr("Check the key. To see the keys of the helper, run: sandpit secret helpers keys vault")},
 		"global/jira":   {State: api.SecretStateHelperFailed, Message: "The credential helper vault did not give the value: it stopped with exit code 1."},
 	}
 	h.srv.Unlock()
 	code := h.run("secret", "set", "github", "--helper", "vault", "--key", "kv/github")
 	if code != 1 || !strings.Contains(h.out(), "Secret github is set for global") ||
 		!strings.Contains(h.errs(), "Error: the secret github has no value: The credential helper vault did not give the value: it has no value for the key. Its error text: no such key") ||
-		!strings.Contains(h.errs(), "Hint: Check the key. The secret is set, and the daemon runs the helper again") {
+		!strings.Contains(h.errs(), "Hint: The secret is set, and the daemon runs the helper again when a sandbox needs the value. Check the key. To see the keys of the helper, run: sandpit secret helpers keys vault\n") {
 		t.Errorf("exit %d, %q, %q", code, h.out(), h.errs())
 	}
 	code = h.run("secret", "set-custom", "jira", "--host", "jira.example.com", "--helper", "vault", "--key", "kv/jira")
@@ -322,6 +322,8 @@ func TestSetCustomPolicy(t *testing.T) {
 	h.srv.AddSandbox(api.Sandbox{Id: "0123456789ac", Name: "web", Agent: "shell"})
 	h.srv.Lock()
 	h.srv.Rules = []api.PolicyRule{{Id: "r1", Decision: api.RuleDecisionAllow, Kind: api.Network, Hosts: []string{"api.example.com"}, Sandbox: ptr("alp")}}
+	// The secret file is encrypted, so there is no warning about it.
+	h.srv.Info.SecretStore = "file+systemd-creds"
 	h.srv.Unlock()
 	h.stdin = strings.NewReader(value)
 	h.mustRun(0, "secret", "set-custom", "tok", "--host", "api.example.com")

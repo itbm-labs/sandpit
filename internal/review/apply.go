@@ -397,7 +397,8 @@ func validDigest(s string) bool {
 //     change of only the permission bits of a file changes the mode of the
 //     open file, or writes the file again when it has more than one hard
 //     link.
-//  5. It sets the permission bits of the other folders, deepest first.
+//  5. It sets the permission bits of the other folders, deepest first. A
+//     folder that the host had keeps its setgid bit.
 //
 // All host access goes through root, and each parent folder is opened one
 // name at a time: Apply never writes through a symbolic link. When the
@@ -1403,14 +1404,26 @@ func (a *applier) run() error {
 	}
 	// Set the mode of each host folder whose new mode lets its owner
 	// write in it, shallowest first. Then step 4 can write in a folder
-	// that the sandbox made writable. The other folders get their mode in
-	// step 5.
-	early := planned(func(it *item) bool {
-		return it.action == ActionChmod && it.c.New.Type == TypeDir && it.c.New.Mode&0o300 == 0o300
-	})
+	// that the sandbox made writable. A new folder that has its mode is no
+	// conflict for the next apply when this one stops in step 4, for
+	// example because the disk is full or the daemon ends. The other
+	// folders get their mode in step 5.
+	var early []*item
+	for _, it := range a.items {
+		if it.c == nil || it.c.New == nil || it.c.New.Type != TypeDir {
+			continue
+		}
+		mode := it.c.New.Mode
+		if it.status == StatusPlanned && it.action == ActionChmod && mode&0o300 == 0o300 ||
+			it.status == StatusApplied && it.action == ActionMkdir && mode&0o700 == 0o700 {
+			early = append(early, it)
+		}
+	}
 	slices.SortFunc(early, func(x, y *item) int { return -deeperFirst(x.path, y.path) })
 	for _, it := range early {
-		if err := a.step(it, a.dirMode); err != nil {
+		// The files of step 4 get the group of a folder with the setgid
+		// bit.
+		if err := a.step(it, func(it *item) error { return a.dirMode(it, fs.ModeSetgid) }); err != nil {
 			return err
 		}
 	}
@@ -1456,7 +1469,12 @@ func (a *applier) run() error {
 	}
 	slices.SortFunc(dirModes, func(x, y *item) int { return deeperFirst(x.path, y.path) })
 	for _, it := range dirModes {
-		if err := a.step(it, a.dirMode); err != nil {
+		var keep fs.FileMode
+		if it.action == ActionChmod {
+			// The host gave this folder its setgid bit.
+			keep = fs.ModeSetgid
+		}
+		if err := a.step(it, func(it *item) error { return a.dirMode(it, keep) }); err != nil {
 			return err
 		}
 	}
@@ -1662,12 +1680,12 @@ func hasName(r *os.Root, name string) bool {
 	}
 }
 
-// mkdir makes the folder of the item (step 3). The folder gets its mode in
-// step 5. On a host that ignores case, a folder with another name is not the
-// folder of the item: the item is then in conflict. That folder is new, or
-// step 2 could not remove it because it got a new entry. The files of the
-// item go into it, so that the host does not lose the files that step 1
-// removed.
+// mkdir makes the folder of the item (step 3). The folder gets its mode
+// before step 4 or in step 5. On a host that ignores case, a folder with
+// another name is not the folder of the item: the item is then in conflict.
+// That folder is new, or step 2 could not remove it because it got a new
+// entry. The files of the item go into it, so that the host does not lose the
+// files that step 1 removed.
 func (a *applier) mkdir(it *item) error {
 	r, name, fi, ok, err := a.lstatParent(it)
 	if err != nil || !ok {
@@ -1698,10 +1716,11 @@ func (a *applier) mkdir(it *item) error {
 	return nil
 }
 
-// dirMode sets the mode of a folder of the item (step 3 or step 5). A
-// change of only the mode of a folder is applied here. A folder that step 3
-// made is already applied, so a host change does not change its status.
-func (a *applier) dirMode(it *item) error {
+// dirMode sets the mode of a folder of the item (before step 4 or in step 5).
+// The folder keeps its bits of keep. A change of only the mode of a folder is
+// applied here. A folder that step 3 made is already applied, so a host change
+// does not change its status.
+func (a *applier) dirMode(it *item, keep fs.FileMode) error {
 	planned := it.status == StatusPlanned
 	if !hostModes {
 		if planned {
@@ -1744,7 +1763,14 @@ func (a *applier) dirMode(it *item) error {
 		}
 		return nil
 	}
-	if err := f.Chmod(it.c.New.Mode.Perm()); err != nil {
+	perm, kept := it.c.New.Mode.Perm(), cur.Mode()&keep
+	err = f.Chmod(perm | kept)
+	if kept != 0 && errors.Is(err, fs.ErrPermission) {
+		// macOS refuses the setgid bit to a user who is not in the group of
+		// the folder. Linux removes the bit and gives no error.
+		err = f.Chmod(perm)
+	}
+	if err != nil {
 		return hostError("change the mode of", it.path, err)
 	}
 	if planned {
@@ -2050,8 +2076,13 @@ func (a *applier) recordBase(it *item) {
 	b := Base{Digest: DigestAbsent, After: nanos(a.now)}
 	if n := c.New; n != nil {
 		b.Type, b.Mode, b.Size = n.Type, UnixMode(n.Mode.Perm()), n.Size
-		if !hostModes && c.Old != nil {
+		switch {
+		case c.Old == nil:
+		case !hostModes:
 			b.Mode = UnixMode(c.Old.Mode)
+		case n.Type == TypeDir && c.Old.Type == TypeDir:
+			// dirMode keeps the setgid bit of the host folder.
+			b.Mode = UnixMode(n.Mode.Perm() | c.Old.Mode&fs.ModeSetgid)
 		}
 		switch n.Type {
 		case TypeFile:

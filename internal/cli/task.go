@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -236,6 +238,7 @@ func (a *app) waitTask(ctx context.Context, c *client.Client, t *api.Task) (*api
 	ctx, cancel := a.signalContext(ctx)
 	defer cancel()
 	last := map[int]api.TaskState{}
+	var lost lostDaemon
 	for {
 		for _, at := range t.Attempts {
 			if at.State != api.TaskStateQueued && last[at.Number] != at.State {
@@ -253,13 +256,33 @@ func (a *app) waitTask(ctx context.Context, c *client.Client, t *api.Task) (*api
 		}
 		next, err := c.GetTask(ctx, t.Id)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || lost.wait(a, err) {
 				continue
 			}
 			return nil, err
 		}
+		lost = lostDaemon{}
 		t = next
 	}
+}
+
+// lostDaemon is the time since a daemon does not answer. The tasks run on while
+// the daemon starts again, so a command that follows a task waits for it.
+type lostDaemon struct{ since time.Time }
+
+// wait tells if the command must try again after the error err. It gives up
+// after reattachWait.
+func (l *lostDaemon) wait(a *app, err error) bool {
+	var ae *client.Error
+	var ce *cmdError
+	if errors.As(err, &ce) || errors.As(err, &ae) && ae.Status != http.StatusServiceUnavailable {
+		return false // not a problem of the connection
+	}
+	if l.since.IsZero() {
+		l.since = time.Now()
+		a.infof("Lost the connection to the daemon. Sandpit tries to connect again for up to %s. The task runs on.", reattachWait)
+	}
+	return time.Since(l.since) < reattachWait
 }
 
 func (a *app) taskLsCmd() *cobra.Command {
@@ -469,46 +492,24 @@ func (a *app) taskLogs(ctx context.Context, c *client.Client, task string, n int
 		defer pw.Close()
 		w = pw
 	}
+	w = &errWriter{w: w}
 	var offset int64
-	for {
-		// Look at the state before the log, so that the last output is not
-		// lost.
-		ended := !follow
-		if follow {
-			t, err := c.GetTask(ctx, task)
-			if err != nil {
-				return a.taskErr(err)
-			}
-			if n > len(t.Attempts) {
-				return &cmdError{msg: fmt.Sprintf("task %s has no attempt %d", clean(t.Name), n)}
-			}
-			switch t.Attempts[n-1].State {
-			case api.TaskStateSucceeded, api.TaskStateFailed, api.TaskStateStopped:
-				ended = true
-			case api.TaskStateSaving, api.TaskStateChecking:
-				ended = !check
-			}
-		}
-		rc, err := c.TaskLog(ctx, task, n, check, offset)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return a.taskErr(err)
-		}
-		got, err := io.Copy(w, rc)
-		rc.Close()
+	var lost lostDaemon
+	for answered := false; ; {
+		got, ended, err := a.taskLogStep(ctx, c, w, task, n, check, follow, offset)
 		offset += got
 		switch {
 		case ctx.Err() != nil:
 			return nil
-		case err != nil:
-			return &cmdError{msg: "the log is not complete: " + err.Error()}
-		case ended:
+		case err == nil && ended:
 			if offset == 0 {
 				a.infof("%s", a.noTaskLog(ctx, c, task, n, check))
 			}
 			return nil
+		case err == nil:
+			answered, lost = true, lostDaemon{}
+		case !answered || !lost.wait(a, err):
+			return a.taskErr(err)
 		}
 		select {
 		case <-ctx.Done():
@@ -516,6 +517,50 @@ func (a *app) taskLogs(ctx context.Context, c *client.Client, task string, n int
 		case <-time.After(taskPoll):
 		}
 	}
+}
+
+// taskLogStep prints the log of an attempt from offset, and returns the number
+// of the bytes. ended tells that no more output comes.
+func (a *app) taskLogStep(ctx context.Context, c *client.Client, w io.Writer, task string, n int, check, follow bool, offset int64) (got int64, ended bool, err error) {
+	ended = !follow
+	if follow {
+		// Look at the state before the log, so that the last output is not
+		// lost.
+		t, err := c.GetTask(ctx, task)
+		if err != nil {
+			return 0, false, err
+		}
+		if n > len(t.Attempts) {
+			return 0, false, &cmdError{msg: fmt.Sprintf("task %s has no attempt %d", clean(t.Name), n)}
+		}
+		switch t.Attempts[n-1].State {
+		case api.TaskStateSucceeded, api.TaskStateFailed, api.TaskStateStopped:
+			ended = true
+		case api.TaskStateSaving, api.TaskStateChecking:
+			ended = !check
+		}
+	}
+	rc, err := c.TaskLog(ctx, task, n, check, offset)
+	if err != nil {
+		return 0, false, err
+	}
+	defer rc.Close()
+	if got, err = io.Copy(w, rc); err != nil {
+		err = fmt.Errorf("the log is not complete: %w", err)
+	}
+	return got, ended, err
+}
+
+// errWriter gives a write error as a *cmdError, so that it is not the error of
+// a connection.
+type errWriter struct{ w io.Writer }
+
+func (w *errWriter) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if err != nil {
+		err = &cmdError{msg: "cannot write the output: " + err.Error()}
+	}
+	return n, err
 }
 
 // noTaskLog tells why taskLogs printed nothing.

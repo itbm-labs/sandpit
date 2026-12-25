@@ -438,7 +438,7 @@ export interface EditorInfo {
     "name": string;
 
     /**
-     * Available tells that the command is in PATH.
+     * Available tells that the editor is on this computer.
      */
     "available": boolean;
 

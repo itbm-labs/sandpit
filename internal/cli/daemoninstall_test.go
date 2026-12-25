@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,6 +93,56 @@ func useManager(t *testing.T, m service.Manager, f *fakeService) {
 		return m, nil
 	}
 	t.Cleanup(func() { newServiceManager = old })
+}
+
+// TestDaemonInstallXDG checks the XDG variables of the shell on macOS, which
+// launchd does not give to the daemon.
+func TestDaemonInstallXDG(t *testing.T) {
+	home := filepath.FromSlash("/Users/user")
+	for _, tt := range []struct {
+		name, goos string
+		env        map[string]string
+		launchd    map[string]string // the variables of "launchctl setenv"
+		want       string            // the variables in the error
+	}{
+		{"no variable", "darwin", nil, nil, ""},
+		{"the defaults", "darwin", map[string]string{"XDG_CONFIG_HOME": home + "/.config/", "XDG_DATA_HOME": home + "/.local/share"}, nil, ""},
+		{"other folders", "darwin", map[string]string{"XDG_DATA_HOME": "/Volumes/x", "XDG_RUNTIME_DIR": "/Users/user/run"}, nil, "XDG_DATA_HOME, XDG_RUNTIME_DIR"},
+		{"launchctl setenv", "darwin", map[string]string{"XDG_DATA_HOME": "/Volumes/x"}, map[string]string{"XDG_DATA_HOME": "/Volumes/x"}, ""},
+		{"another value in launchd", "darwin", map[string]string{"XDG_DATA_HOME": "/Volumes/x"}, map[string]string{"XDG_DATA_HOME": "/Volumes/y"}, "XDG_DATA_HOME"},
+		{"both variables", "darwin", map[string]string{"SANDPIT_DATA_DIR": "/a", "XDG_DATA_HOME": "/Volumes/x"}, nil, "SANDPIT_DATA_DIR"},
+		{"linux", "linux", map[string]string{"XDG_DATA_HOME": "/mnt/x", "XDG_RUNTIME_DIR": "/run/user/1000"}, nil, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{"HOME": home}
+			maps.Copy(env, tt.env)
+			a := &app{d: Deps{Getenv: func(k string) string { return env[k] }}, probes: &probes{
+				goos: tt.goos,
+				run: func(name string, args ...string) (string, error) {
+					if tt.goos != "darwin" || name != "launchctl" || len(args) != 2 || args[0] != "getenv" {
+						t.Errorf("runs %s %q", name, args)
+						return "", errors.New("not found")
+					}
+					// launchctl prints nothing for a variable that is not set.
+					if v := tt.launchd[args[1]]; v != "" {
+						return v + "\n", nil
+					}
+					return "", nil
+				},
+			}}
+			err := a.checkMovedFolders()
+			if tt.want == "" {
+				if err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			var no *noServiceError
+			if !errors.As(err, &no) || !strings.Contains(err.Error(), "the service does not get "+tt.want+" from this shell") {
+				t.Errorf("error %v, want %q", err, tt.want)
+			}
+		})
+	}
 }
 
 func TestDaemonInstall(t *testing.T) {

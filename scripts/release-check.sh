@@ -79,7 +79,7 @@ check() {
 case ${version%%+*} in
 *-*) ;;
 *)
-	check 'no release yet|first release (is|will|has)|(until|before|after) the first release' \
+	check 'no (final )?release yet|first release (is|will|has)|(until|before|after) the first release' \
 		"These texts say that there is no release. Change them before you make the tag v$version:"
 	;;
 esac

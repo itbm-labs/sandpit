@@ -163,7 +163,7 @@ describe("Settings tab", () => {
     const dialog = screen.getByTestId("save-template");
     const save = within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
-    fireEvent.change(within(dialog).getByLabelText("Template reference"), { target: { value: "docs-base:1" } });
+    fireEvent.change(within(dialog).getByLabelText("Template name"), { target: { value: "docs-base:1" } });
     fireEvent.click(within(dialog).getByLabelText("Also save the workspace"));
     fireEvent.change(within(dialog).getByLabelText("Paths to leave out (optional)"), { target: { value: "/home/agent/.cache\n\n/tmp/x\n" } });
     fireEvent.click(save);
@@ -182,7 +182,7 @@ describe("Settings tab", () => {
     // The daemon refuses to save a running sandbox that it cannot stop.
     expect(within(dialog).getByTestId("save-stops").textContent).toContain("Sandpit stops it for the save, then starts it again.");
     expect(within(dialog).queryByLabelText("Also save the workspace")).toBeNull();
-    fireEvent.change(within(dialog).getByLabelText("Template reference"), { target: { value: "a:1" } });
+    fireEvent.change(within(dialog).getByLabelText("Template name"), { target: { value: "a:1" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop and save" }));
     await waitFor(() => expect(mockCalls("TemplateService.Save").map((c) => c.args)).toEqual([[{ sandbox: "sb-7f3a9c", ref: "a:1", stop: true }]]));
   });

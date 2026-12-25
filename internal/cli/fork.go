@@ -62,6 +62,9 @@ its state of now.`,
 				if name = args[1]; strings.TrimSpace(name) == "" {
 					return usagef(cmd, "the NAME of the fork must not be empty")
 				}
+				if err := checkNewName(cmd, name); err != nil {
+					return err
+				}
 			}
 			return a.forkSandbox(cmd, args[0], name, o)
 		},

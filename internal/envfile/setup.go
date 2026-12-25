@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -123,20 +124,91 @@ const labelWait = 10 * time.Second
 
 // saveSetup records in the labels of the sandbox that the first done lines
 // ran. A problem is a warning: the lines did their work.
-func (a *applier) saveSetup(ctx context.Context, sandbox string, lines []string, done int, ri *ResultItem) {
+func (a *applier) saveSetup(ctx context.Context, sandbox string, s *Spec, done int, ri *ResultItem) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), labelWait)
 	defer cancel()
-	labels := map[string]string{LabelSetup: newSetupState(lines, done).String()}
+	labels := map[string]string{LabelSetup: newSetupState(s.Setup, done).String()}
 	if _, err := a.c.UpdateSandbox(ctx, sandbox, api.SandboxUpdate{Labels: &labels}); err != nil {
-		a.warn(ri, "cannot record that the setup line "+strconv.Itoa(done)+" ran, so the next env up can run it again: "+cleanText(err.Error(), 512))
+		what := "that the setup starts again"
+		if done > 0 {
+			what = "that the " + s.setupAt(done-1).String() + " ran, so the next env up can run it again"
+		}
+		a.warn(ri, "cannot record "+what+": "+cleanText(err.Error(), 512))
 	}
+}
+
+// setupPlace is the place of a line of Spec.Setup in the file that has it.
+type setupPlace struct {
+	// n is the number of the line in the setup list of the entry, or of the
+	// command in devcontainer.json, from 1, and total is the number of all.
+	n, total int
+	// dev is the key of the command in devcontainer.json, or "".
+	dev string
+}
+
+// setupAt returns the place of the line s.Setup[i]. The commands of a dev
+// container come before the setup lines of the entry (mergeDevcontainer).
+func (s *Spec) setupAt(i int) setupPlace {
+	n := 0
+	if s.Dev != nil {
+		cmds := slices.Concat(s.Dev.Create, s.Dev.Start)
+		if n = len(cmds); i < n {
+			return setupPlace{n: i + 1, total: n, dev: cmds[i].Key}
+		}
+	}
+	return setupPlace{n: i + 1 - n, total: len(s.Setup) - n}
+}
+
+func (p setupPlace) String() string {
+	if p.dev != "" {
+		return fmt.Sprintf("devcontainer.json command %d (%s)", p.n, p.dev)
+	}
+	return fmt.Sprintf("setup line %d", p.n)
+}
+
+// progress is String with the number of all lines.
+func (p setupPlace) progress() string {
+	if p.dev != "" {
+		return fmt.Sprintf("devcontainer.json command %d of %d (%s)", p.n, p.total, p.dev)
+	}
+	return fmt.Sprintf("setup line %d of %d", p.n, p.total)
+}
+
+// maxSetupText is the length of the text of a setup line in a message, in
+// characters.
+const maxSetupText = 80
+
+// setupText returns the start of the line s.Setup[i] for a message, or "" for
+// a command of a dev container. It has the references to the arguments of the
+// file, and not their values: a user can give a secret as a value.
+func (s *Spec) setupText(i int) string {
+	p := s.setupAt(i)
+	if p.dev != "" {
+		return ""
+	}
+	line := s.Setup[i]
+	if raw, ok := s.setupRaw[p.n-1]; ok {
+		line = raw
+	}
+	r := []rune(cleanText(line, utf8.UTFMax*maxSetupText))
+	if len(r) > maxSetupText {
+		return strings.TrimSpace(string(r[:maxSetupText-3])) + "..."
+	}
+	return string(r)
 }
 
 // SetupError is a setup line that ran in the sandbox and failed. It is a
 // failure of the command of the user, not of Sandpit.
 type SetupError struct {
-	// Line is the number of the line, from 1.
+	// Line is the number of the line in the setup list, or of the command in
+	// devcontainer.json, from 1.
 	Line int
+	// Dev is the key of the command in devcontainer.json, or "" for a line of
+	// the setup list.
+	Dev string
+	// Text is the start of the line of the setup list. Error does not have
+	// it, and Message has it.
+	Text string
 	// Code is the exit code of the line.
 	Code int
 	// Resume tells that the next Apply continues with the line. It is false
@@ -144,37 +216,53 @@ type SetupError struct {
 	Resume bool
 }
 
-func (e *SetupError) Error() string {
-	if e.Resume {
-		return fmt.Sprintf("setup line %d exited with code %d. The sandbox stays. "+
-			"Correct the line, and run sandpit env up again: it continues with this line", e.Line, e.Code)
+func (e *SetupError) Error() string { return e.message("") }
+
+// Message is Error with the text of the line, for the terminal of the user.
+func (e *SetupError) Message() string {
+	if e.Text == "" {
+		return e.Error()
 	}
-	return fmt.Sprintf("setup line %d exited with code %d. The sandbox stays, and the setup does not run again: "+
-		"correct the line, remove the sandbox and apply the file again", e.Line, e.Code)
+	return e.message(" (" + e.Text + ")")
 }
 
-// setup runs the setup lines from the index from in the guest with "sh -c",
+func (e *SetupError) message(text string) string {
+	what, line := setupPlace{n: e.Line, dev: e.Dev}.String(), "line"
+	if e.Dev != "" {
+		what, line = "the "+what, "command"
+	}
+	if e.Resume {
+		return fmt.Sprintf("%s exited with code %d%s. The sandbox stays. "+
+			"Correct the %s, and run sandpit env up again: it continues with this %s", what, e.Code, text, line, line)
+	}
+	return fmt.Sprintf("%s exited with code %d%s. The sandbox stays, and the setup does not run again: "+
+		"correct the %s, remove the sandbox and apply the file again", what, e.Code, text, line)
+}
+
+// setup runs the setup lines of s from the index from in the guest with "sh -c",
 // as the agent user in the work folder of the sandbox. It stops at the first
 // line that fails, and returns the number of lines that ran with success. When
 // the sandbox has the label LabelSetup, setup records each line that ran.
-func (a *applier) setup(ctx context.Context, key string, sb *api.Sandbox, lines []string, from int, ri *ResultItem) (int, error) {
+func (a *applier) setup(ctx context.Context, key string, sb *api.Sandbox, s *Spec, from int, ri *ResultItem) (int, error) {
+	lines := s.Setup
 	stdout, stderr := a.out.SetupOutput(key)
 	record := sb.Labels != nil && (*sb.Labels)[LabelSetup] != ""
 	if record && from == 0 {
 		// The state of an earlier setup is not valid from now on.
-		a.saveSetup(ctx, sb.Name, lines, 0, ri)
+		a.saveSetup(ctx, sb.Name, s, 0, ri)
 	}
 	for i := from; i < len(lines); i++ {
-		a.out.Progress(key, fmt.Sprintf("Running setup line %d of %d", i+1, len(lines)))
+		at := s.setupAt(i)
+		a.out.Progress(key, "Running "+at.progress())
 		code, err := a.setupLine(ctx, sb, lines[i], client.AttachOptions{Stdout: stdout, Stderr: stderr})
 		if err != nil {
-			return i - from, fmt.Errorf("setup line %d: %w", i+1, err)
+			return i - from, fmt.Errorf("%s: %w", at, err)
 		}
 		if code != 0 {
-			return i - from, &SetupError{Line: i + 1, Code: code, Resume: record}
+			return i - from, &SetupError{Line: at.n, Dev: at.dev, Text: s.setupText(i), Code: code, Resume: record}
 		}
 		if record {
-			a.saveSetup(ctx, sb.Name, lines, i+1, ri)
+			a.saveSetup(ctx, sb.Name, s, i+1, ri)
 		}
 	}
 	return len(lines) - from, nil

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -211,7 +212,7 @@ func sameHostFolder(a, b string) bool {
 	}
 	ra, err1 := realpath.Eval(a)
 	rb, err2 := realpath.Eval(b)
-	return err1 == nil && err2 == nil && ra == rb
+	return err1 == nil && err2 == nil && realpath.Same(ra, rb)
 }
 
 // hostPathKeepLink is hostPath, but it does not resolve a link at the last
@@ -350,9 +351,39 @@ func (a *app) parseMountOn(cmd *cobra.Command, s string, remote bool) (api.Mount
 // On a remote host, PATH and the source of --mount are paths on the
 // server (see serverPath). With no PATH and no --mode, the sandbox is
 // mountless. The CLI reads no file on this computer for them.
+//
+// A kit folder in --kit builds, and that takes long. A command with more
+// checks calls parseCreate, then its checks, and then buildKitFolders.
 func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, paths, agentArgs []string) (api.SandboxCreate, error) {
+	req, err := a.parseCreate(cmd, f, agent, paths, agentArgs)
+	if err != nil {
+		return req, err
+	}
+	return req, a.buildKitFolders(cmd, deref(req.Kits))
+}
+
+// workspaceHint returns the hint for a workspace that is not a folder. The
+// folder can also come from task run --workspace or from the form of the
+// dashboard, so only the hint of run tells about the arguments: many users
+// give the task for the agent as an argument there.
+func workspaceHint(cmd *cobra.Command) string {
+	const hint = "Give a folder that exists."
+	if cmd.Flags().Lookup("prompt") == nil {
+		return hint
+	}
+	return "The argument after the agent is the folder for the sandbox. " + hint + " To give the agent a task, use --prompt."
+}
+
+// parseCreate is buildCreate without the build of the kit folders: the kits
+// of the request have the references that the user gave.
+func (a *app) parseCreate(cmd *cobra.Command, f *createFlags, agent string, paths, agentArgs []string) (api.SandboxCreate, error) {
 	req := api.SandboxCreate{Agent: agent}
 	remote := a.remote()
+	if f.name != "" {
+		if err := checkSandboxName(cmd, f.name); err != nil {
+			return req, err
+		}
+	}
 	switch f.mode {
 	case "":
 	case "direct", "mountless", "clone", "review":
@@ -421,10 +452,10 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		}
 		fi, err := os.Stat(p)
 		if err != nil {
-			return req, &cmdError{msg: fmt.Sprintf("workspace %s: %v", p, errors.Unwrap(err))}
+			return req, &cmdError{msg: fmt.Sprintf("workspace %s: %v", p, errors.Unwrap(err)), hint: workspaceHint(cmd)}
 		}
 		if !fi.IsDir() {
-			return req, &cmdError{msg: fmt.Sprintf("workspace %s is not a folder", p)}
+			return req, &cmdError{msg: fmt.Sprintf("workspace %s is not a folder", p), hint: workspaceHint(cmd)}
 		}
 		req.Workspace = &p
 		var mounts []api.Mount
@@ -516,8 +547,6 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
 	}
-	// Check the resource flags before the kits: a kit folder can need a
-	// build, and a usage error must come before it.
 	if req.Resources, err = resourceFlags(cmd, f.cpus, f.memory, f.disk); err != nil {
 		return req, err
 	}
@@ -537,7 +566,7 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		return req, err
 	}
 	req.SshAgent = ssh
-	if err := a.buildKits(cmd, f, &req); err != nil {
+	if err := a.parseKits(cmd, f, &req); err != nil {
 		return req, err
 	}
 	if remote {
@@ -572,6 +601,39 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	}
 	return req, nil
 }
+
+// checkSandboxName checks --name before the CLI tells that it creates the
+// sandbox. Run and create also take the ID of a sandbox that exists, so
+// createSandbox refuses a name that looks like an ID. The daemon checks the
+// name again.
+func checkSandboxName(cmd *cobra.Command, name string) error {
+	switch {
+	case len(name) < 2 || len(name) > 63:
+		return usagef(cmd, "the sandbox name %s must have 2 to 63 characters", quoted(name))
+	case !validSandboxName(name):
+		return usagef(cmd, "the sandbox name %s is not valid: use only letters, digits, hyphens and periods, and start and end each part between periods with a letter or a digit", quoted(name))
+	}
+	switch strings.ToLower(name) {
+	case "default", "global", "system":
+		return usagef(cmd, "the sandbox name %s is reserved", quoted(name))
+	}
+	return nil
+}
+
+// checkNewName checks the name of a new sandbox in a command that never takes
+// the ID of a sandbox that exists in its place: fork and move.
+func checkNewName(cmd *cobra.Command, name string) error {
+	if err := checkSandboxName(cmd, name); err != nil {
+		return err
+	}
+	if sandboxID.MatchString(name) {
+		return usagef(cmd, "the sandbox name %s looks like a sandbox ID; use another name", name)
+	}
+	return nil
+}
+
+// sandboxID matches the ID of a sandbox.
+var sandboxID = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // checkRemoteCreatePaths checks the other host paths of run and create for
 // a remote host. These are paths on the server: the --ssh-key paths, the
@@ -779,11 +841,8 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // When its kits need a kit approval, the CLI shows the new permissions and
 // asks (see runKitOp). Ctrl-C cancels the create (see runCreateOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
-	if err := a.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
-		return nil, err
-	}
 	// The question for a sensitive folder comes before a login.
-	if err := a.allowSensitive(ctx, c, &req); err != nil {
+	if err := a.checkNewSandbox(ctx, c, &req); err != nil {
 		return nil, err
 	}
 	if err := a.checkAgentConfig(ctx, c, &req); err != nil {
@@ -825,6 +884,55 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	}
 	a.createTips(ctx, c, sb)
 	return sb, nil
+}
+
+// checkNewSandbox makes the first checks of createSandbox: the name, the base
+// template and the folders.
+func (a *app) checkNewSandbox(ctx context.Context, c *client.Client, req *api.SandboxCreate) error {
+	if sandboxID.MatchString(str(req.Name)) {
+		return &cmdError{msg: "the sandbox name " + *req.Name + " looks like a sandbox ID; use another name"}
+	}
+	if err := a.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
+		return err
+	}
+	return a.allowSensitive(ctx, c, req)
+}
+
+// checkBeforeKitBuild makes the checks of a new sandbox before the build of
+// the kit folders of req, because a build takes long. Only the build gives the
+// references of the kits. So when a sandbox exists that perhaps has these
+// kits, the checks come after the build. checks are more checks of the caller.
+//
+// createSandbox makes the checks again. It asks again only when the sensitive
+// folders are not the same then, for example with the mounts of a dev container.
+// So req does not change: a daemon with no such check does not get the field.
+func (a *app) checkBeforeKitBuild(ctx context.Context, c *client.Client, req *api.SandboxCreate, checks ...func() error) error {
+	if !slices.ContainsFunc(deref(req.Kits), func(k api.KitRefArgs) bool { return needsKitBuild(k.Ref) }) {
+		return nil
+	}
+	other := *req
+	other.Kits = nil
+	sb, err := a.findSandbox(ctx, c, other)
+	switch {
+	case err != nil && req.Name != nil:
+		return err // The name is for another agent or mode.
+	case err != nil || sb != nil:
+		return nil
+	}
+	for _, check := range checks {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	early, text := *req, ""
+	if !a.remote() {
+		text, _ = a.sensitiveText(sharedWorkspace(req), deref(req.Mounts))
+	}
+	if err := a.checkNewSandbox(ctx, c, &early); err != nil {
+		return err
+	}
+	a.sensitiveYes = text
+	return nil
 }
 
 // requestKits returns the kits of the sandbox of a create request: the kits
@@ -1086,7 +1194,7 @@ of run is not a terminal.
 
 When the host has no credential for the agent of a new sandbox, run asks you
 to log in or to set a key. With no terminal, or with --no-input, it shows a
-warning.
+warning. For an agent of your own, it only shows the warning.
 
 In review mode (--mode review), the writes of the sandbox go to an overlay,
 and the host folder does not change. See the changes with sandpit diff NAME.
@@ -1096,8 +1204,8 @@ read-only.
 The backend of a new sandbox comes from --backend, else from the backend
 setting. microvm is the microVM backend of the host: libkrun on Linux, vz
 on macOS and openvmm on Windows. auto selects the microVM backend when it
-works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
-doctor to see which backends work.
+works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its
+backend. Run sandpit doctor to see which backends work.
 
 With --provider and --model, the agent of a new sandbox uses another model
 server, for example Ollama on this computer. The daemon checks that the
@@ -1147,6 +1255,7 @@ sandbox.`,
   sandpit run claude --ask
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
   sandpit run claude --account work
+  sandpit run shell -- -c "npm test"
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
 		ValidArgsFunction: a.completeCreate,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1180,7 +1289,8 @@ The sandbox keeps the arguments after --: the agent gets them at each start.
 For the arguments of one run, use sandpit run AGENT -- ARGS.
 
 When the host has no credential for the agent, create asks you to log in or
-to set a key. With no terminal, or with --no-input, it shows a warning.
+to set a key. With no terminal, or with --no-input, it shows a warning. For an
+agent of your own, it only shows the warning.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
@@ -1226,7 +1336,7 @@ A sandbox that existed before stays.`,
 				return usagef(cmd, "create needs an AGENT, for example: sandpit create claude")
 			}
 			agent := agentName(pre[0])
-			req, err := a.buildCreate(cmd, &f, agent, pre[1:], agentArgs)
+			req, err := a.parseCreate(cmd, &f, agent, pre[1:], agentArgs)
 			if err != nil {
 				return err
 			}
@@ -1241,6 +1351,12 @@ A sandbox that existed before stays.`,
 				return err
 			}
 			if err := a.checkCopiedEnv(cmd.Context(), c, f.envSet, f.name); err != nil {
+				return err
+			}
+			if err := a.checkBeforeKitBuild(cmd.Context(), c, &req); err != nil {
+				return err
+			}
+			if err := a.buildKitFolders(cmd, deref(req.Kits)); err != nil {
 				return err
 			}
 			sb, err := a.existingSandbox(cmd.Context(), c, req)
@@ -1282,6 +1398,7 @@ running, also when the terminal closes. To detach with other keys, use
 --detach-keys or the setting detach_keys.
 
 When the daemon restarts, attach connects again for up to 30 seconds.`,
+		Example:           "  sandpit attach claude-my-app",
 		Args:              exactArgs(1, "one sandbox NAME"),
 		ValidArgsFunction: a.completeFirstSandbox,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1332,10 +1449,14 @@ For review mode, it is the number of changes that you did not apply. For
 clone mode, it is the number of commits that you did not merge, of files that
 are not committed and of Git stash entries. The numbers come from the last
 check: a diff, an apply, the end of an agent session or a stop. "not checked"
-is for a stopped clone that the daemon could not check.
+is for a stopped sandbox whose work the daemon did not check, for example a
+fork that did not start yet.
 
 The column ALERTS is there when a sandbox changed something that can run code
 on the host. It is the number of open alerts: see them with sandpit guard ls.`,
+		Example: `  sandpit ls
+  sandpit ls --all
+  sandpit ls --format json`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1631,6 +1752,8 @@ func (a *app) startCmd() *cobra.Command {
 		Short: "Start stopped sandboxes and do not attach",
 		Long: `Start starts stopped sandboxes, up to 8 at the same time. The agent session
 starts too. Use sandpit attach NAME to connect to it.`,
+		Example: `  sandpit start claude-my-app
+  sandpit start --all`,
 		Args:              all.args,
 		ValidArgsFunction: a.completeStates(api.SandboxStateStopped, api.SandboxStateError),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1687,6 +1810,8 @@ work of clone mode that is not on the host, it stays, and stop tells why. A
 sandbox that does not run also stays.
 
 Stop works on up to 8 sandboxes at the same time.`,
+		Example: `  sandpit stop claude-my-app
+  sandpit stop --all`,
 		Args:              all.args,
 		ValidArgsFunction: a.completeStates(api.SandboxStateRunning, api.SandboxStateStarting),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1757,7 +1882,8 @@ sandpit-NAME/* with commits that you did not merge stay.
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop. Rm also asks
-when Sandpit could not count the changes at the stop.
+when Sandpit did not count the changes, for example in a fork that did not
+start yet.
 
 Rm also asks first when the sandbox has checkpoints that you made (sandpit
 checkpoint). They are lost with the sandbox.
@@ -1958,7 +2084,9 @@ func (a *app) confirmPending(ctx context.Context, c *client.Client, sb *api.Sand
 
 // reviewRemoveQuestion returns the question before the remove of a stopped
 // sandbox in review mode, or "" when the remove loses nothing. An older daemon
-// gives no unchecked field.
+// gives no unchecked field. Not only a stop with no count gives unchecked
+// changes: a new fork or a restored disk had no stop, so the question does not
+// name the reason.
 func reviewRemoveQuestion(sb *api.Sandbox) string {
 	r := sb.Review
 	if r == nil {
@@ -1969,7 +2097,7 @@ func reviewRemoveQuestion(sb *api.Sandbox) string {
 	case unknown && r.Pending > 0:
 		return fmt.Sprintf("Sandbox %s had %s that you did not apply at the last check, and it can have more. Remove it and lose them?", name, plural(r.Pending, "change"))
 	case unknown:
-		return fmt.Sprintf("Sandpit could not count the changes of sandbox %s at its stop, so it can have changes that you did not apply. Remove it and lose them?", name)
+		return fmt.Sprintf("Sandpit did not count the changes of sandbox %s, so it can have changes that you did not apply. Remove it and lose them?", name)
 	case r.Pending > 0:
 		return fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", name, plural(r.Pending, "change"))
 	}

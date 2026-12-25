@@ -80,6 +80,12 @@ Options:
 | --- | --- |
 | `--detach-keys STRING` | The keys that detach, for example ctrl-a,d; "" turns them off (default: the setting detach_keys, ctrl-p,ctrl-q). |
 
+Examples:
+
+```console
+$ sandpit attach claude-my-app
+```
+
 ### sandpit checkpoint
 
 Save the state of a sandbox, compare it and go back to it.
@@ -276,7 +282,8 @@ The sandbox keeps the arguments after --: the agent gets them at each start.
 For the arguments of one run, use sandpit run AGENT -- ARGS.
 
 When the host has no credential for the agent, create asks you to log in or
-to set a key. With no terminal, or with --no-input, it shows a warning.
+to set a key. With no terminal, or with --no-input, it shows a warning. For an
+agent of your own, it only shows the warning.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
@@ -549,7 +556,8 @@ For review mode, it is the number of changes that you did not apply. For
 clone mode, it is the number of commits that you did not merge, of files that
 are not committed and of Git stash entries. The numbers come from the last
 check: a diff, an apply, the end of an agent session or a stop. "not checked"
-is for a stopped clone that the daemon could not check.
+is for a stopped sandbox whose work the daemon did not check, for example a
+fork that did not start yet.
 
 The column ALERTS is there when a sandbox changed something that can run code
 on the host. It is the number of open alerts: see them with sandpit guard ls.
@@ -559,6 +567,14 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-a, --all` | Show all sandboxes, also the stopped ones, the helper sandboxes and the builder sandboxes. |
+
+Examples:
+
+```console
+$ sandpit ls
+$ sandpit ls --all
+$ sandpit ls --format json
+```
 
 ### sandpit prune
 
@@ -677,6 +693,13 @@ Options:
 | `-a, --all` | Restart all running sandboxes. |
 | `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
 
+Examples:
+
+```console
+$ sandpit restart claude-my-app
+$ sandpit restart --all
+```
+
 ### sandpit rm
 
 Remove sandboxes and their disks.
@@ -703,7 +726,8 @@ sandpit-NAME/* with commits that you did not merge stay.
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop. Rm also asks
-when Sandpit could not count the changes at the stop.
+when Sandpit did not count the changes, for example in a fork that did not
+start yet.
 
 Rm also asks first when the sandbox has checkpoints that you made (sandpit
 checkpoint). They are lost with the sandbox.
@@ -774,7 +798,7 @@ of run is not a terminal.
 
 When the host has no credential for the agent of a new sandbox, run asks you
 to log in or to set a key. With no terminal, or with --no-input, it shows a
-warning.
+warning. For an agent of your own, it only shows the warning.
 
 In review mode (--mode review), the writes of the sandbox go to an overlay,
 and the host folder does not change. See the changes with sandpit diff NAME.
@@ -784,8 +808,8 @@ read-only.
 The backend of a new sandbox comes from --backend, else from the backend
 setting. microvm is the microVM backend of the host: libkrun on Linux, vz
 on macOS and openvmm on Windows. auto selects the microVM backend when it
-works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
-doctor to see which backends work.
+works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its
+backend. Run sandpit doctor to see which backends work.
 
 With --provider and --model, the agent of a new sandbox uses another model
 server, for example Ollama on this computer. The daemon checks that the
@@ -900,6 +924,7 @@ $ sandpit run claude --provider ollama --model MODEL
 $ sandpit run claude --ask
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 $ sandpit run claude --account work
+$ sandpit run shell -- -c "npm test"
 $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 ```
 
@@ -919,6 +944,13 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-a, --all` | Start all stopped sandboxes. |
+
+Examples:
+
+```console
+$ sandpit start claude-my-app
+$ sandpit start --all
+```
 
 ### sandpit stats
 
@@ -983,6 +1015,13 @@ Options:
 | --- | --- |
 | `-a, --all` | Stop all running sandboxes. |
 | `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
+
+Examples:
+
+```console
+$ sandpit stop claude-my-app
+$ sandpit stop --all
+```
 
 ### sandpit task
 
@@ -1490,7 +1529,9 @@ on stderr that tells how many there are:
 
 Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
-get a warning on stderr.
+get a warning on stderr. Diff names the first 20 changes of each kind, and
+then gives the number of the others. --name-status and --format json show
+all of them.
 
 In review mode, diff needs a running sandbox. For the gvisor backend, diff
 also works on a stopped sandbox.
@@ -2779,9 +2820,10 @@ sandpit secret
 ```
 
 Secret manages the credentials of the sandboxes. The daemon keeps each
-secret in the OS keychain (or in an encrypted file on a headless host). The
-proxy writes the secret into the requests to the bound hosts. A sandbox sees
-only a placeholder. No command shows a secret value.
+secret in the OS keychain. On a host with no keychain, for example a server,
+it uses a file: sandpit doctor tells if this file is encrypted. The proxy
+writes the secret into the requests to the bound hosts. A sandbox sees only a
+placeholder. No command shows a secret value.
 
 For a service with an OAuth login, for example a Claude or ChatGPT
 subscription or a Google account, "sandpit secret login" runs the login on
@@ -2856,7 +2898,8 @@ Ls lists the credential helpers that the daemon finds and that the
 organisation policy allows. The daemon runs each helper with the verb
 version. The VERSION column shows "-" when the helper gives no version,
 when the verb fails, or when the daemon does not run the program because it
-is not safe. The daemon log tells why.
+is not safe. For a program that is not safe, the PROBLEM column tells why.
+When the verb fails, the daemon log tells why.
 
 ### sandpit secret import
 
@@ -3140,7 +3183,8 @@ variables, so set names the sandboxes where you must start the agent again.
 Set warns when the value does not look like a value of the service. With
 --verify, the daemon then asks the server of the service if it accepts the
 value. Set returns exit code 1 when the server refuses it. The secret stays
-set.
+set. Set also warns when the host has no keychain and cannot encrypt the
+secret file of the daemon.
 
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
@@ -4560,9 +4604,9 @@ configuration file, in the folder ssh of the Sandpit configuration folder.
 The host alias is NAME.sandpit for the local daemon, and
 NAME.HOST-XXXXXXXX.sandpit for another daemon. The file also has an entry
 for the sandboxes that you make later, so you run setup only one time.
-Your ~/.ssh/config gets one Include line for the file of Sandpit. Sandpit asks before it adds the
-line. Sandpit does not change a ~/.ssh/config that is a symbolic link: it
-shows the line to add.
+Your ~/.ssh/config gets one Include line for the file of Sandpit. Sandpit
+asks before it adds the line. Sandpit does not change a ~/.ssh/config that
+is a symbolic link: it shows the line to add.
 
 Examples:
 
@@ -4988,6 +5032,9 @@ Init reads files of the project and runs nothing.
 The new file does not open the network. The hosts that the package managers
 use are in a comment, and you decide about them. Ports get only the loopback
 address of this computer.
+
+For Go, PHP, Ruby, Java and Rust, the file selects the base template full,
+because the default template does not have these languages.
 
 Examine the file, change it, and then run sandpit env up.
 
@@ -5981,8 +6028,10 @@ server.
 
 The service does not get the variables of your shell. Install refuses to
 work when SANDPIT_CONFIG_DIR, SANDPIT_DATA_DIR, SANDPIT_STATE_DIR or
-SANDPIT_RUNTIME_DIR is set. On a system with no service manager, for
-example in a container, use "sandpit daemon start".
+SANDPIT_RUNTIME_DIR is set. On macOS, this is also true for XDG_CONFIG_HOME,
+XDG_DATA_HOME, XDG_STATE_HOME and XDG_RUNTIME_DIR, when they give another
+folder than the default. On a system with no service manager, for example in
+a container, use "sandpit daemon start".
 
 Options:
 
@@ -6325,7 +6374,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--backend STRING` | Backend of the sandboxes of --isolation (the default is the backend of new sandboxes). |
-| `--bundle STRING` | Write the diagnostics for a bug report to this new `.tar.gz` file, with no secrets. |
+| `--bundle STRING` | Write the diagnostics for a bug report to this new .tar.gz file, with no secrets. |
 | `--format STRING` | Output format: table, json, or markdown for a bug report. The default is `table`. |
 | `--isolation` | Start two small sandboxes, and check that the first one cannot reach this computer, the other sandbox, blocked hosts and secrets. |
 
@@ -6522,8 +6571,9 @@ makes the daemon read it.
 
 When the copy has an error, Sandpit shows the error and asks if you want to
 edit the copy again. The settings file does not change until the copy is
-good. An editor that runs in its own window must wait until you close the
-file, for example "code --wait".
+good. When you change nothing and the settings file has an error, edit shows
+the error and returns exit code 125. An editor that runs in its own window
+must wait until you close the file, for example "code --wait".
 
 Edit works only on the computer of the daemon, because the API does not give
 the passwords and the tokens of the file.

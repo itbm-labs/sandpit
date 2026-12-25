@@ -218,6 +218,10 @@ func TestServiceInstall(t *testing.T) {
 	if _, err := e.set.System.InstallService(ctx); errCode(err) != CodeForbidden {
 		t.Errorf("InstallService as root = %v", err)
 	}
+	e.svc.installErr = service.ErrTranslocated
+	if _, err := e.set.System.InstallService(ctx); errCode(err) != CodeConflict {
+		t.Errorf("InstallService from the disk image = %v", err)
+	}
 	e.svc.installErr = service.ErrNoServiceManager
 	if _, err := e.set.System.InstallService(ctx); errCode(err) != CodeConflict {
 		t.Errorf("InstallService with no service manager = %v", err)

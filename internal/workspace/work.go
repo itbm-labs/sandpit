@@ -102,6 +102,23 @@ func (s *ObjectStore) TreeOf(ctx context.Context, commit string) (string, error)
 	return s.oneID(ctx, nil, s.env, "", "rev-parse", "--verify", "--quiet", commit+"^{tree}")
 }
 
+// CommitTime returns the time when a commit was made, from its committer line.
+func (s *ObjectStore) CommitTime(ctx context.Context, commit string) (time.Time, error) {
+	if !ValidObjectID(commit) {
+		return time.Time{}, errors.New("bad object ID")
+	}
+	var out limitBuffer
+	if err := s.run(ctx, nil, &out, "rev-list", "--timestamp", "--max-count=1", commit); err != nil {
+		return time.Time{}, err
+	}
+	text, _, _ := strings.Cut(out.String(), " ")
+	sec, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return time.Time{}, errors.New("git rev-list gave no time")
+	}
+	return time.Unix(sec, 0).UTC(), nil
+}
+
 // HasFolder tells if a commit has the folder p. p is relative to the top
 // folder of the repository, with "/".
 func (s *ObjectStore) HasFolder(ctx context.Context, commit, p string) (bool, error) {
@@ -609,11 +626,16 @@ type WorkFile struct {
 func (t *Tree) WorkFiles(ctx context.Context, top, gitDir, sub string) (files []WorkFile, repos []string, err error) {
 	// A copy of the index of the user has the times of the files, so that
 	// Git does not read each file. git status writes a new index file, so
-	// the copy also protects the index of the user.
+	// the copy also protects the index of the user. The copy keeps the time
+	// of the index: Git reads a file that is not older than the index, because
+	// a change in the same second can have the same time and size.
 	index := filepath.Join(t.s.priv, "index-user")
-	switch b, err := readFile(filepath.Join(gitDir, "index"), maxWorkIndex); {
+	switch b, at, err := readFileTime(filepath.Join(gitDir, "index"), maxWorkIndex); {
 	case err == nil:
 		if err := os.WriteFile(index, b, 0o600); err != nil {
+			return nil, nil, err
+		}
+		if err := os.Chtimes(index, at, at); err != nil {
 			return nil, nil, err
 		}
 	case !errors.Is(err, fs.ErrNotExist):
@@ -683,19 +705,26 @@ func (r *records) end() error {
 
 // readFile reads a regular file of at most max bytes.
 func readFile(name string, max int64) ([]byte, error) {
+	b, _, err := readFileTime(name, max)
+	return b, err
+}
+
+// readFileTime is readFile, and returns the time of the last change too.
+func readFileTime(name string, max int64) ([]byte, time.Time, error) {
 	f, err := openNoBlock(name)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a file", name)
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, time.Time{}, fmt.Errorf("%s is not a file", name)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err == nil && int64(len(b)) > max {
 		err = fmt.Errorf("%s has more than %d bytes", name, max)
 	}
-	return b, err
+	return b, fi.ModTime(), err
 }
 
 // repoBool returns "true" or "false" for a boolean of the config file of a

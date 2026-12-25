@@ -848,6 +848,10 @@ textarea.input.mono {
   align-items: center;
 }
 
+.banner > .toolbar {
+  flex: none;
+}
+
 /* Tables */
 
 /* The columns of a table depend on the width of the table, not of the
@@ -929,7 +933,12 @@ table.table {
   .table[data-mid~="6"] tr > :nth-child(6) {
     display: none;
   }
+}
 
+/* The buttons of a row go below each other only when the table is too
+   narrow for them. In a wider table, a long name must not break the row of
+   the buttons. */
+@container (max-width: 699px) {
   .table .actions {
     flex-wrap: wrap;
   }
@@ -963,6 +972,17 @@ table.table {
 
 .cell-clip.name {
   max-width: clamp(110px, 18cqi, 320px);
+}
+
+.cell-clip.name.long {
+  min-width: 130px;
+  white-space: normal;
+}
+
+/* A line breaks after a hyphen, and in a word only when the word is wider
+   than the column. */
+.cell-clip.name.long .untrusted {
+  overflow-wrap: break-word;
 }
 
 /* A text that a user must read, for example a rule: at most three lines. */
@@ -1290,12 +1310,17 @@ table.table {
 }
 
 .palette-label {
-  min-width: 0;
-}
-
-.palette-about {
   flex: 0 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The note gets the room that the name leaves: a long folder does not break
+   a name. */
+.palette-about {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
   overflow: hidden;
   color: var(--muted);
   font-size: 12.5px;

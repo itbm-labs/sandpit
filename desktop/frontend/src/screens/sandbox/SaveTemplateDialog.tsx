@@ -127,7 +127,7 @@ export function SaveTemplateDialog({ sandbox, onClose, onStarted }: SaveTemplate
           start from it.
         </p>
         <div className="field">
-          <label htmlFor="save-ref">Template reference</label>
+          <label htmlFor="save-ref">Template name</label>
           <input
             id="save-ref"
             className="input mono"

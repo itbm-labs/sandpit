@@ -339,12 +339,13 @@ func (m *manager) removeFromClone(ctx context.Context, rt *runtime, sb *Sandbox,
 // cloneCopiedScript keeps which files of the new clone $1 Git shows because
 // Sandpit copied or deleted them, so that they do not count as work of the agent
 // (cloneProbeScript). It makes an index with all files, and the list of the
-// differences to the commit. It runs before the agent starts.
+// differences to the commit. It runs before the agent starts. The copy of the
+// index keeps its time (see cloneDiffScript).
 const cloneCopiedScript = `IFS= read -r _ || exit 3
 c=$1 i=$1/.git/` + cloneCopiedFile + `
 cd "$c" || exit 3
 rm -f "$i" "$i.lock" "$i.list"
-cp "$c/.git/index" "$i" || exit 4
+cp -p "$c/.git/index" "$i" || exit 4
 GIT_INDEX_FILE=$i
 export GIT_INDEX_FILE
 g() { git --git-dir="$c/.git" --work-tree="$c" "$@"; }

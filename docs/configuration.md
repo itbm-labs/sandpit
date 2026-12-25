@@ -50,7 +50,7 @@ for example `agents.claud`.
 | `sandpit settings set KEY VALUE...` | Changes one key. Give the items of a list as more than one `VALUE`. |
 | `sandpit settings set KEY --value-stdin` | Changes one key to the value on stdin. In a terminal, the command asks for the value with no echo. |
 | `sandpit settings unset KEY...` | Removes keys or groups of keys from the file. |
-| `sandpit settings edit` | Opens the file in your editor (`$VISUAL` or `$EDITOR`). The command checks the file before it saves it. |
+| `sandpit settings edit` | Opens the file in your editor (`$VISUAL` or `$EDITOR`). The command checks the file before it saves it. When you change nothing and the file has an error, the command shows the error and returns exit code 125. |
 | `sandpit settings path` | Prints the path of the file. |
 
 For a value with a password, for example a proxy URL such as
@@ -58,6 +58,14 @@ For a value with a password, for example a proxy URL such as
 `sandpit settings edit`. A value on the command line stays in the history
 of your shell, and the other users of the computer can see it in the list
 of the processes.
+
+A command with `sudo` can make `root` the owner of the file. The daemon then
+cannot read it, and the error has the text "permission denied". To make your
+user the owner again, run the command of the hint, for example:
+
+```console
+$ sudo chown -hR "$(id -u):$(id -g)" ~/.config/sandpit/settings.yaml && chmod u+rwX ~/.config/sandpit/settings.yaml
+```
 
 The source of a value is one of these:
 
@@ -337,7 +345,7 @@ detach_keys: ctrl-p,ctrl-q
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` (the absolute path of a program) or `url` (an `http` or `https` URL), and an optional `timeout` (default 2 seconds). A change applies at the next start of the daemon. See [Decision hooks](#decision-hooks) and [Decision hooks](network-policy.md#decision-hooks) in the page about the network policy. |
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway, the pulls of templates and kits, and the downloads of the agents trust these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. The trust of a guest changes at the next start of its sandbox after that: it then trusts each new certificate, and no longer trusts a certificate that you removed from the file. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128` or `socks5h://proxy.example.com:1080`. The URL starts with `http://`, `https://`, `socks5://` or `socks5h://`. The last two mean the same: the proxy gets the name of the host. The pulls of templates and kits and the downloads of the agents also use this proxy, but not for the hosts in `NO_PROXY` of the daemon. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon, then the [proxy of the operating system](#the-proxy-of-the-operating-system). |
-| `network.no_proxy` | empty | The hosts that the daemon connects to with no proxy, at most 256. Each entry is a host name (also for its subdomains), `.example.com` (only the subdomains), an IP address, a CIDR block or `*`. A host can have a port. The key applies to the proxy of each source. A change has an effect at once. |
+| `network.no_proxy` | empty | The hosts that the daemon connects to with no proxy, at most 256. Each entry is a host name (also for its subdomains), `.example.com` (only the subdomains), an IP address, a CIDR block or `*`. A host can have a port. The key applies to the proxy of each source. A loopback address, for example `127.0.0.1`, never uses a proxy. A change has an effect at once. |
 | `network.upstream_proxy_resolves` | `false` | For a network where only the upstream proxy resolves external names. With `true`, the gateway sends a name that the host cannot resolve to the proxy, if an allow rule names the host. The gateway cannot check the addresses of such a name. The daemon reads the value for each new connection. See [Networks where only the proxy resolves names](network-policy.md#networks-where-only-the-proxy-resolves-names). |
 | `agents` | empty | A map from an agent name to the template and the version of the agent. The two rows below are its keys. To change more than the template and the version, use an agent file. See [Change a built-in agent](agents.md#change-a-built-in-agent). |
 | `agents.<name>.template` | empty | A template reference, or the name of a [base template](templates.md#base-templates): `slim`, `docker` or `full`. A reference changes the default template of the agent. A name selects the base template of the official template of the agent. The short form `<name>: <template>` is the same. A change has an effect at once for new sandboxes. See [Use a custom template as the default of an agent](templates.md#use-a-custom-template-as-the-default-of-an-agent). |
@@ -814,7 +822,7 @@ A lifecycle hook is a program on the host. The daemon runs it when a
 sandbox is made (`hooks.create`), when a sandbox starts (`hooks.start`)
 and when a sandbox stops (`hooks.stop`). It also runs the programs of
 `hooks.notify` for each [notification](agent-status.md#notifications), for
-example when an agent waits for you.
+example when an agent waits for you or when a task ended.
 
 - Only the settings file can add hooks. A template, a kit or an
   environment file cannot add them.
@@ -853,6 +861,7 @@ A `hooks.notify` program also gets these variables:
 
 | Variable | Value |
 | --- | --- |
+| `SANDPIT_TASK` | The name of the task, for the end of a [task](parallel-agents.md). The variables of the sandbox and the agent are then empty, and `SANDPIT_WORKSPACE` is the repository. For the other notifications, the variable is not set. |
 | `SANDPIT_NOTIFICATION` | The event: a value of `notifications.events`. |
 | `SANDPIT_TITLE` | The title, for example `claude-my-app waits for your permission`. |
 | `SANDPIT_MESSAGE` | The message, or an empty value. It can be a text of the agent, so do not use it as a command. It has one line with no control characters, and it does not start with a hyphen. |
@@ -1169,7 +1178,7 @@ theme: system
 | Key | Default | Description |
 | --- | --- | --- |
 | `update_channel` | `stable` | The releases that the app looks for: `stable`, `beta` or `off`. See [Updates](desktop.md#updates). |
-| `editor` | empty | The editor of **Open in an editor**: `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed`, `subl`, `idea` or `goland`, or the absolute path of one of these programs, with no arguments. Empty means the first of `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed` and `subl` in `PATH`. In the app, this is **Editor for “Open in an editor”**. |
+| `editor` | empty | The editor of **Open in an editor**: `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed`, `subl`, `idea` or `goland`, or the absolute path of one of these programs, with no arguments. Empty means the first of `code`, `cursor`, `code-insiders`, `codium`, `windsurf`, `zed` and `subl` that is on your computer. In the app, this is **Editor for “Open in an editor”**. |
 | `editor_remote` | `true` | Open a sandbox in `code`, `cursor`, `code-insiders`, `codium` and `windsurf` over SSH, in the sandbox. `false` opens the host folder of the sandbox. The other editors always open the host folder. In the app, this is **Open the editor in the sandbox (SSH)**. See [Open a sandbox in an editor](desktop.md#open-a-sandbox-in-an-editor). |
 | `notifications` | `true` | Show native notifications for approvals, alerts and agents. In the app, this is **Show notifications for approvals, alerts and agents**. |
 | `start_at_login` | `false` | Start the app when you log in. In the app, this is **Start the app when I log in**. This key does not start the daemon. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |

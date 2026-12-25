@@ -182,9 +182,10 @@ func (m *Manager) CollectWork(ctx context.Context, key string, req WorkRequest, 
 
 // ImportWork makes a branch from the pack of an earlier CollectWork. pack
 // can be nil when the host repository has the commit. sandbox is the ID of
-// the sandbox of the work. The sandbox can be gone.
+// the sandbox of the work. The sandbox can be gone. A branch that has newer
+// work of this sandbox stays as it is, with a warning.
 func (m *Manager) ImportWork(ctx context.Context, sandbox string, w Work, pack io.Reader, branch string) (*BranchResult, error) {
-	res, err := m.impl.placeWork(ctx, sandbox, w, branch, func(ctx context.Context, store *workspace.ObjectStore) error {
+	res, err := m.impl.placeWork(ctx, sandbox, w, branch, true, func(ctx context.Context, store *workspace.ObjectStore) error {
 		if pack == nil {
 			return errors.New("there is no pack")
 		}
@@ -291,7 +292,7 @@ func (m *manager) makeBranch(_ context.Context, req BranchRequest) (*Operation, 
 				branch = r.branch
 			}
 			progress("making the branch " + branch)
-			if res, err = m.placeWork(ctx, sb.ID, *r.work, branch, func(ctx context.Context, store *workspace.ObjectStore) error {
+			if res, err = m.placeWork(ctx, sb.ID, *r.work, branch, false, func(ctx context.Context, store *workspace.ObjectStore) error {
 				return copyPack(ctx, r, store)
 			}); err != nil {
 				return nil, nil, err
@@ -551,7 +552,7 @@ func namePaths(paths []string) string {
 // as a commit with the message $4. The refs of the remote $5 are commits that
 // the host has. The exit codes from 90 to 95 tell which step failed. The lines
 // "repo" name the submodules with files that are not in a commit, at most
-// maxWorkRepos.
+// maxWorkRepos. The copy of the index keeps its time (see cloneDiffScript).
 const workScript = `cd "$1" || exit 90
 g() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
 dir=$(g rev-parse --absolute-git-dir) || exit 91
@@ -561,7 +562,7 @@ work=$head
 files=$(g status --porcelain --untracked-files=all --ignore-submodules=dirty --no-renames | wc -l) || exit 93
 if [ "$files" -gt 0 ] && [ "$3" = all ]; then
   index=$dir/sandpit-index.$$
-  cp "$(g rev-parse --git-path index)" "$index" 2>/dev/null
+  cp -p "$(g rev-parse --git-path index)" "$index" 2>/dev/null
   export GIT_INDEX_FILE="$index"
   tree=$(g add -A >&2 && g write-tree)
   code=$?
@@ -1176,7 +1177,9 @@ func (m *manager) writeWork(ctx context.Context, r *workRun, tree *workspace.Tre
 
 // placeWork adds the objects of the work to the host repository, and makes or
 // moves the branch. add adds the objects that the repository does not have.
-func (m *manager) placeWork(ctx context.Context, sandboxID string, w Work, branch string, add func(context.Context, *workspace.ObjectStore) error) (*BranchResult, error) {
+// saved tells that the work is from an earlier CollectWork, so the branch can
+// have newer work of the sandbox.
+func (m *manager) placeWork(ctx context.Context, sandboxID string, w Work, branch string, saved bool, add func(context.Context, *workspace.ObjectStore) error) (*BranchResult, error) {
 	repo := w.Repository
 	if !workspace.ValidBranch(branch) || !workspace.ValidObjectID(w.Commit) || !workspace.ValidObjectID(w.Base) {
 		return nil, errInvalid("Give another name.", "%q is not a valid name for a Git branch", cleanText(branch, 200))
@@ -1225,9 +1228,12 @@ func (m *manager) placeWork(ctx context.Context, sandboxID string, w Work, branc
 				return nil, newError(CodeConflict, "Give another name with --branch, or delete the branch: git branch -D "+branch,
 					"the branch %s of %s has commits that are not from this sandbox", branch, cleanText(repo, 400))
 			}
-			next, err := m.joinWork(ctx, store, w, old.Commit)
+			next, newer, err := m.joinWork(ctx, store, w, old.Commit, saved)
 			if err != nil {
 				return nil, errWork(ctx, "make a commit", repo, err)
+			}
+			if newer {
+				res.Warnings = append(slices.Clone(w.Warnings), "The branch "+branch+" has newer work of the sandbox, so it stays as it is. To get the files of the saved result, give another name with --branch.")
 			}
 			res.Commit = next
 			if err := res.list(ctx, store); err != nil {
@@ -1247,20 +1253,43 @@ func (m *manager) placeWork(ctx context.Context, sandboxID string, w Work, branc
 	return res, nil
 }
 
+// newerWork tells if the commit old, which Sandpit made or took from the same
+// sandbox, has newer work than the commit saved. When the agent made no
+// commit, or changed its last one, old does not reach saved. Then the times of
+// the commits tell it.
+func newerWork(ctx context.Context, store *workspace.ObjectStore, saved, old string) (bool, error) {
+	if has, err := store.IsAncestor(ctx, saved, old); err != nil || has {
+		return has, err
+	}
+	was, err := store.CommitTime(ctx, saved)
+	if err != nil {
+		return false, err
+	}
+	is, err := store.CommitTime(ctx, old)
+	return err == nil && is.After(was), err
+}
+
 // joinWork makes a commit with the files of the work after the commit old,
 // which an earlier MakeBranch made for the same sandbox. The branch then
-// moves only forward, so a push needs no force.
-func (m *manager) joinWork(ctx context.Context, store *workspace.ObjectStore, w Work, old string) (string, error) {
+// moves only forward, so a push needs no force. When the work is a saved one
+// and old has newer work, joinWork gives old and true: a commit with the files
+// of the saved work would undo the newer work.
+func (m *manager) joinWork(ctx context.Context, store *workspace.ObjectStore, w Work, old string, saved bool) (commit string, newer bool, err error) {
 	tree, err := store.TreeOf(ctx, w.Commit)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	before, err := store.TreeOf(ctx, old)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if tree == before {
-		return old, nil
+		return old, false, nil
+	}
+	if saved {
+		if newer, err := newerWork(ctx, store, w.Commit, old); err != nil || newer {
+			return old, newer, err
+		}
 	}
 	parents := []string{old}
 	message := "Update the work"
@@ -1269,14 +1298,15 @@ func (m *manager) joinWork(ctx context.Context, store *workspace.ObjectStore, w 
 	}
 	more, err := store.CountCommits(ctx, []string{w.Commit}, []string{old})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if more > 1 {
 		// The new commits of a clone stay in the history. A single one has
 		// only the files that the branch gets now.
 		parents = append(parents, w.Commit)
 	}
-	return store.CommitTree(ctx, tree, parents, m.workIdentity(ctx), message)
+	commit, err = store.CommitTree(ctx, tree, parents, m.workIdentity(ctx), message)
+	return commit, false, err
 }
 
 // workBranches returns the branches that MakeBranch made for a sandbox, with

@@ -172,6 +172,11 @@ per-user service:
 | macOS | The launchd agent `io.github.itbm-labs.sandpit.sandpitd` in `~/Library/LaunchAgents`. |
 | Windows | The start-up entry "Sandpit Daemon" in the Run key of your user. |
 
+On macOS, `Sandpit.app` must be in the Applications folder before you
+install the service. macOS runs an app that you open in the disk image or in
+the Downloads folder from a temporary folder. The daemon would then not start
+at the next login, so Sandpit refuses to install the service.
+
 A computer with no per-user service manager, for example a container, has
 no service. The app then starts the daemon as a process, and the daemon
 does not start at login.
@@ -185,7 +190,7 @@ The bar on the left side of the window opens the screens. The bottom of the
 bar shows the state and the version of the daemon. In a window narrower
 than 1000 pixels, the bar shows only the icons of the screens. The tables
 then leave out the columns with the least value, and keep the buttons of
-each row in view.
+each row in view. A long name of a sandbox or a secret goes on more lines.
 
 The app has a light and a dark theme, and follows the theme of your
 desktop. To select a theme, open **Settings** > **App**.
@@ -379,6 +384,11 @@ is missing.
 The other editors open the host folder of the sandbox. They cannot open a
 sandbox with no host folder.
 
+The app looks for an editor in `PATH`, and then in the usual install folders.
+On macOS, install the editor in the Applications folder. IntelliJ IDEA and
+GoLand also need their command, `idea` or `goland`, in `/usr/local/bin` or
+`/opt/homebrew/bin`.
+
 To open the host folder in all the editors:
 
 1. Go to **Settings** > **App**.
@@ -561,8 +571,9 @@ To make a checkpoint:
 
 To see what changed after a checkpoint, select **Compare**. The view has a
 list for the workspace, for the disk and, in review mode, for the changes that
-wait for a review. It shows the lines only for the workspace files. Press J for
-the next file and K for the previous file. In **Compare with**, select another
+wait for a review. It shows the lines only for the workspace files, and the
+permissions of a file when they changed. Press J for the next file and K for the
+previous file. In **Compare with**, select another
 checkpoint to compare the two.
 
 To go back to a checkpoint:
@@ -723,9 +734,12 @@ only when Sandpit counted some for the sandbox (see [Usage](#usage)).
   request…** opens the dialog of [Pull requests](#pull-requests).
 - **Stop all** stops the attempts that did not end. To stop only one, open
   **More** beside it.
-- **Run again…** opens a new task with the same folder, work, agents, check and
-  time limit. The CPUs, the memory and the option to keep the sandboxes running
-  have their default values again.
+- **Run again…** opens a new task with the same folder, work, agents, check, time
+  limit, mode, CPUs and memory. It also keeps the option that the sandboxes run
+  on after the end. A daemon of an older version does not tell the CPUs, the
+  memory and this option. Then they have their default values. The other options
+  of `sandpit task run`, for example the disk limit and the environment
+  variables, are not in the new task.
 - **Remove…** deletes the task, its results and its sandboxes. The branches
   stay.
 
@@ -1404,11 +1418,13 @@ the approval window. When more than three approvals wait, the app shows
 one summary notification and no notification for each request.
 
 The app also shows a notification when an agent waits for you, and when it
-finished or failed. A click on it shows the terminal of the sandbox. The
-notification of a wait goes away when the agent goes on. While the app
-runs, the daemon shows no notification itself. To select the events, go to
-**Settings** > **Notifications**. The choice also applies to the
-notifications of the daemon and of the terminals. See
+finished or failed. A click on it shows the terminal of the sandbox. When the
+last attempt of a [task](#tasks) ended, one notification tells how many
+attempts succeeded. A click on it shows the task. The notification of a wait
+goes away when the agent goes on. While the app runs, the daemon shows no
+notification itself. To select the events, go to **Settings** >
+**Notifications**. The choice also applies to the notifications of the daemon
+and of the terminals. See
 [Agent status and notifications](agent-status.md#notifications).
 
 The notification shows the text from the sandbox as plain text. When the

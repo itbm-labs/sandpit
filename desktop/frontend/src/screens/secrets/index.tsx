@@ -17,6 +17,7 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
+import { nameClass } from "../../lib/format.ts";
 import { type api, SandboxService, SecretService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { CustomSecretDialog } from "./CustomSecretDialog.tsx";
@@ -225,7 +226,7 @@ export default function SecretsScreen() {
               {custom.map((sec) => (
                 <tr key={`${sec.scope}/${sec.name}`} data-testid="custom-row" data-name={sec.name}>
                   <td>
-                    <span className="cell-clip name">
+                    <span className={nameClass(sec.name)}>
                       <Untrusted value={sec.name} max={128} />
                     </span>
                   </td>
@@ -235,12 +236,12 @@ export default function SecretsScreen() {
                     </span>
                   </td>
                   <td>
-                    <span className="cell-clip mono">
+                    <span className="cell-wrap mono" title={cleanText((sec.hosts ?? []).join(", "), Limits.message)}>
                       <Untrusted value={(sec.hosts ?? []).join(", ")} max={Limits.path} />
                     </span>
                   </td>
                   <td>
-                    <span className="cell-clip mono">
+                    <span className="cell-wrap mono" title={cleanText((sec.env ?? []).join(", "), Limits.message) || undefined}>
                       <Untrusted value={(sec.env ?? []).join(", ")} max={Limits.path} empty="None" />
                     </span>
                     {isHelperSecret(sec) ? (

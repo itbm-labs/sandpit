@@ -551,7 +551,7 @@ func (c *comparer) same(p string, fi fs.FileInfo, old *Side) {
 // sameSide tells if the host side and the sandbox side of one type are the
 // same.
 func sameSide(old, new *Side) bool {
-	modes := !hostModes || old.Mode == new.Mode
+	modes := !hostModes || sameMode(old, new)
 	switch new.Type {
 	case TypeFile:
 		return modes && old.Size == new.Size && new.SHA256 != "" && old.SHA256 == new.SHA256
@@ -561,6 +561,13 @@ func sameSide(old, new *Side) bool {
 		return old.Link == new.Link
 	}
 	return false
+}
+
+// sameMode tells if the host side and the sandbox side of one type have the
+// same mode. An apply keeps the setgid bit of a host folder, so a sandbox
+// folder without this bit is no change.
+func sameMode(old, new *Side) bool {
+	return old.Mode == new.Mode || new.Type == TypeDir && old.Mode == new.Mode|fs.ModeSetgid
 }
 
 // removal is what the removed host entries under a folder have from the upper
@@ -945,7 +952,7 @@ func notes(ch *Change) []string {
 	}
 	var out []string
 	o := ch.Old
-	if hostModes && o != nil && o.Type == n.Type && (n.Type == TypeFile || n.Type == TypeDir) && o.Mode != n.Mode {
+	if hostModes && o != nil && o.Type == n.Type && (n.Type == TypeFile || n.Type == TypeDir) && !sameMode(o, n) {
 		out = append(out, NoteMode)
 	}
 	if n.Type == TypeFile && n.Mode&0o111 != 0 {

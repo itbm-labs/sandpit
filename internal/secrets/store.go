@@ -170,12 +170,12 @@ func (s *store) Set(scope, name string, value []byte) error {
 	// Drop the cache entry first, so that no reader sees the old value
 	// after the backend has the new one.
 	s.invalidate(k)
-	if err := s.be.set(k, v, s.changeTime()); err != nil {
+	if err := s.be.set(k, v, s.now().UTC().Truncate(time.Microsecond)); err != nil {
 		return fmt.Errorf("store secret %s: %w", k, err)
 	}
 	// Until now, a reader got the old value. A keychain that asks the user
 	// can need some time.
-	at := s.changeTime()
+	at := changeTime(s.now)
 	s.cmu.Lock()
 	s.gen++
 	s.cache[k] = cached{value: v, at: s.now()}
@@ -187,11 +187,28 @@ func (s *store) Set(scope, name string, value []byte) error {
 	return nil
 }
 
+// clockSteps is the number of times that changeTime looks at the clock, and
+// clockStep is the time between two of them. Together they are longer than a
+// step of the Windows clock, which has up to 16 ms.
+const (
+	clockSteps = 100
+	clockStep  = 200 * time.Microsecond
+)
+
 // changeTime returns the time for Entry.UpdatedAt. credentials.Rejections
 // compares it with the time at which the gateway read a value, so it has
-// more than the milliseconds.
-func (s *store) changeTime() time.Time {
-	return s.now().UTC().Truncate(time.Microsecond)
+// more than the milliseconds, and it is later than each time before the call:
+// on a clock with long steps, changeTime waits for the next step. Else a
+// refusal of the old value can have the same time as the new value, and
+// counts for it.
+func changeTime(now func() time.Time) time.Time {
+	first := now()
+	t := first.UTC().Truncate(time.Microsecond)
+	for i := 0; i < clockSteps && !t.After(first); i++ {
+		time.Sleep(clockStep)
+		t = now().UTC().Truncate(time.Microsecond)
+	}
+	return t
 }
 
 func (s *store) Delete(scope, name string) error {

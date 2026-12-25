@@ -432,10 +432,10 @@ jobs:
       # The tests of all packages, with no race detector.
       - name: All unit tests
         if: ${{ !cancelled() }}
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           CGO_ENABLED: "1"
-        run: go run ./test/testrun run -title 'Unit tests on macOS' -- -count=1 ./...
+        run: go run ./test/testrun run -title 'Unit tests on macOS' -- -count=1 -timeout 25m ./...
 
   # The unit tests on an Intel Mac. The macos job has the checks of the vz
   # helper and the tests with the race detector.
@@ -479,7 +479,7 @@ jobs:
       contains(format(' {0} ', inputs.jobs), ' all ') ||
       contains(format(' {0} ', inputs.jobs), ' windows ') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -530,12 +530,14 @@ jobs:
           Get-ChildItem bin
 
       # The tests of all packages. The step shows the failures of the tests
-      # of windows-failures.txt, and does not fail for them.
+      # of windows-failures.txt, and does not fail for them. Git and
+      # other programs start slowly on Windows: there, the tests of the sandbox
+      # manager alone take 17 to 20 minutes.
       - name: Unit tests
-        timeout-minutes: 30
+        timeout-minutes: 45
         env:
           TITLE: Unit tests on Windows (${{ matrix.arch }})
-        run: go run ./test/testrun run -title $env:TITLE -known test/testrun/windows-failures.txt -- -count=1 -timeout 20m ./...
+        run: go run ./test/testrun run -title $env:TITLE -known test/testrun/windows-failures.txt -- -count=1 -timeout 40m ./...
 
       # Each step runs also when an earlier step fails, so that one run
       # shows all the failures.

@@ -294,6 +294,35 @@ func TestCopyTreeErrors(t *testing.T) {
 	}
 }
 
+// TestCopyTreeFolderGone checks that a folder that the guest removes after the
+// copy opened it does not stop the first pass. In the second pass, nothing
+// writes to the tree, so it is an error there.
+func TestCopyTreeFolderGone(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		dirs := map[string]int{"src": 0, "dst": 0}
+		for name := range dirs {
+			dir := filepath.Join(t.TempDir(), name)
+			mkdir(t, dir)
+			fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unix.Close(fd)
+			dirs[name] = fd
+			if name == "src" {
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		c := &treeCopy{ctx: t.Context(), live: live}
+		f, err := c.dir(dirs["src"], dirs["dst"], "x", nil, 1)
+		if live && (err != nil || f == nil) || !live && !errors.Is(err, unix.ENOENT) {
+			t.Errorf("live %v: the folder %v, the error %v", live, f, err)
+		}
+	}
+}
+
 // TestCopyTreeBusy copies a tree while a writer changes it. The copy must
 // have the state of the pause.
 func TestCopyTreeBusy(t *testing.T) {

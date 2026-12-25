@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/events"
@@ -38,10 +39,19 @@ var errNoPlace = errors.New("there is no place for a copy")
 // errTooLarge tells that a file is too large for GuardConfig.Keep.
 var errTooLarge = errors.New("the file is too large for a copy")
 
+// asideLast is the number in the last name of asideName.
+var asideLast atomic.Int64
+
 // asideName returns a new name in a Git directory for the entry name. Git
-// does not use it.
+// does not use it. The clock of Windows can stand still for 16 ms, so the name
+// has a later time than the last name.
 func asideName(name string) string {
-	return fmt.Sprintf("%s%s-%d", quarantinePrefix, name, time.Now().UnixNano())
+	for {
+		last := asideLast.Load()
+		if n := max(time.Now().UnixNano(), last+1); asideLast.CompareAndSwap(last, n) {
+			return fmt.Sprintf("%s%s-%d", quarantinePrefix, name, n)
+		}
+	}
 }
 
 // TakeHook takes the entry rel ("hooks/pre-push") out of the hooks folder of

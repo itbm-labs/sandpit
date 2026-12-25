@@ -57,6 +57,9 @@ func ParseVersion(s string) (Version, error) {
 
 func (v Version) String() string { return v.text }
 
+// Prerelease tells if v is a pre-release, for example 0.3.0-rc.1.
+func (v Version) Prerelease() bool { return len(v.pre) > 0 }
+
 // Compare returns -1, 0 or 1 when v is older than, the same as or newer
 // than w.
 func (v Version) Compare(w Version) int {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -21,13 +22,37 @@ import (
 // and the CLI does not find the daemon.
 var folderVars = []string{"SANDPIT_CONFIG_DIR", "SANDPIT_DATA_DIR", "SANDPIT_STATE_DIR", "SANDPIT_RUNTIME_DIR"}
 
-// movedFolders returns the variables of folderVars that are set.
+// xdgVars are the XDG variables that move the folders of folderVars, in the
+// same order, with their default in the home folder. macOS has no default
+// for XDG_RUNTIME_DIR.
+var xdgVars = []struct{ name, def string }{
+	{"XDG_CONFIG_HOME", ".config"},
+	{"XDG_DATA_HOME", ".local/share"},
+	{"XDG_STATE_HOME", ".local/state"},
+	{"XDG_RUNTIME_DIR", ""},
+}
+
+// movedFolders returns the variables of this shell that give the CLI other
+// folders than a daemon of the service: the variables of folderVars, and on
+// macOS also xdgVars. systemd gives a user service its own XDG_RUNTIME_DIR,
+// and Linux distributions set the other XDG variables for the whole login.
+// launchd knows only the variables of "launchctl setenv".
 func (a *app) movedFolders() []string {
 	var out []string
-	for _, v := range folderVars {
+	for i, v := range folderVars {
 		if a.d.Getenv(v) != "" {
 			out = append(out, v)
+			continue
 		}
+		x := xdgVars[i]
+		dir := a.d.Getenv(x.name)
+		if a.probes.goos != "darwin" || dir == "" || x.def != "" && filepath.Clean(dir) == filepath.Join(a.d.Getenv("HOME"), x.def) {
+			continue
+		}
+		if got, err := a.probes.run("launchctl", "getenv", x.name); err == nil && strings.TrimSpace(got) == dir {
+			continue
+		}
+		out = append(out, x.name)
 	}
 	return out
 }
@@ -196,8 +221,10 @@ server.
 
 The service does not get the variables of your shell. Install refuses to
 work when SANDPIT_CONFIG_DIR, SANDPIT_DATA_DIR, SANDPIT_STATE_DIR or
-SANDPIT_RUNTIME_DIR is set. On a system with no service manager, for
-example in a container, use "sandpit daemon start".`,
+SANDPIT_RUNTIME_DIR is set. On macOS, this is also true for XDG_CONFIG_HOME,
+XDG_DATA_HOME, XDG_STATE_HOME and XDG_RUNTIME_DIR, when they give another
+folder than the default. On a system with no service manager, for example in
+a container, use "sandpit daemon start".`,
 		Example: `  sandpit daemon install
   sandpit daemon install --linger`,
 		Args: noArgs,

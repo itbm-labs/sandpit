@@ -125,6 +125,32 @@ func TestNotifyHook(t *testing.T) {
 	}
 }
 
+// The end of a task has no sandbox, and the hook still gets each variable.
+func TestNotifyTaskHook(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("shell scripts need a Unix host")
+	}
+	te := newTestEnv(t)
+	dir := realTempDir(t)
+	out := filepath.Join(dir, "env")
+	script := filepath.Join(dir, "env.sh")
+	text := "#!/bin/sh\nset -u\nprintf '%s|' \"$SANDPIT_EVENT\" \"$SANDPIT_SANDBOX_NAME\" \"$SANDPIT_TASK\" \"$SANDPIT_WORKSPACE\" \"$SANDPIT_NOTIFICATION\" \"$SANDPIT_TITLE\" \"$SANDPIT_MESSAGE\" > " +
+		out + ".tmp && mv " + out + ".tmp " + out + "\n"
+	if err := os.WriteFile(script, []byte(text), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	te.setSettings(func(s *config.Settings) { s.Hooks.Notify = []string{script} })
+	te.m.NotifyTaskHooks("fix", "/r", "finished", "Task fix finished", "2 of 3 attempts succeeded")
+	eventually(t, "hook output", func() bool {
+		_, err := os.Stat(out)
+		return err == nil
+	})
+	b, err := os.ReadFile(out)
+	if want := "notify||fix|/r|finished|Task fix finished|2 of 3 attempts succeeded|"; err != nil || string(b) != want {
+		t.Errorf("got %q (%v), want %q", b, err, want)
+	}
+}
+
 // TestHookUnsafe checks that a lifecycle hook that is not safe to run
 // never runs, and that the log tells why.
 func TestHookUnsafe(t *testing.T) {

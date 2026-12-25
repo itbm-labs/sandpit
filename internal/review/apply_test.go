@@ -1292,6 +1292,113 @@ func TestApplyRemovedThenStopped(t *testing.T) {
 	noTemp(t, h.dir)
 }
 
+// The next apply after one that stopped at a file has no conflict at the
+// folders that the first one made.
+func TestApplyAgainAfterStop(t *testing.T) {
+	needUnix(t)
+	for _, state := range []*State{nil, {}} { // no state: the daemon ended before it saved it
+		h := newHost(t).file("a", "a\n", 0o644)
+		u := newUpper().dir("d", 0o755).dir("d/e", 0o750).file("d/e/f", strings.Repeat("new\n", 200), 0o644)
+		d := compare(t, h, u, CompareOptions{State: state})
+		if _, err := Apply(context.Background(), d, h.root, &truncFetcher{u: u}, ApplyRequest{}, applyOpts(state)); err == nil {
+			t.Fatal("the apply did not stop")
+		}
+		if h.mode("d") != 0o755 || h.mode("d/e") != 0o750 || h.exists("d/e/f") {
+			t.Errorf("after the stop: modes %04o %04o", h.mode("d"), h.mode("d/e"))
+		}
+		d = compare(t, h, u, CompareOptions{State: state})
+		res, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, ApplyRequest{}, applyOpts(state))
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkItems(t, res, map[string]string{"d/e/f": "write applied"})
+	}
+}
+
+// modeFetcher records the modes of the host folders when Apply gets the files.
+type modeFetcher struct {
+	fetcher
+	h     *host
+	modes map[string]fs.FileMode
+}
+
+func (f *modeFetcher) Fetch(ctx context.Context, paths []string) (io.ReadCloser, error) {
+	for p := range f.modes {
+		fi, err := os.Lstat(filepath.Join(f.h.dir, p))
+		if err != nil {
+			return nil, err
+		}
+		f.modes[p] = fi.Mode()
+	}
+	return f.fetcher.Fetch(ctx, paths)
+}
+
+// Apply can write in its new folders. They keep the setgid bit until they have
+// their files, so the files get the group of the project.
+func TestApplyNewFolderModeWhileWriting(t *testing.T) {
+	needUnix(t)
+	h := newHost(t).file("a", "a\n", 0o644)
+	if err := os.Chmod(h.dir, 0o755|fs.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	// Linux gives the bit to a new folder, and macOS does not.
+	if err := os.Mkdir(filepath.Join(h.dir, "probe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(filepath.Join(h.dir, "probe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gid := fi.Mode() & fs.ModeSetgid
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(h.dir, "w"), 0o700) })
+	u := newUpper().dir("d", 0o755).file("d/f", "f\n", 0o644).dir("w", 0o300).file("w/f", "f\n", 0o644)
+	f := &modeFetcher{fetcher: fetcher{u: u}, h: h, modes: map[string]fs.FileMode{"d": 0, "w": 0}}
+	d := compare(t, h, u, CompareOptions{})
+	res, err := Apply(context.Background(), d, h.root, f, ApplyRequest{}, applyOpts(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkItems(t, res, map[string]string{"d": "mkdir applied", "d/f": "write applied", "w": "mkdir applied", "w/f": "write applied"})
+	if f.modes["d"] != fs.ModeDir|gid|0o755 || f.modes["w"] != fs.ModeDir|gid|0o700 {
+		t.Errorf("modes at the write: %v", f.modes)
+	}
+	if h.mode("d") != 0o755 || h.mode("w") != 0o300 {
+		t.Errorf("modes %04o %04o", h.mode("d"), h.mode("w"))
+	}
+}
+
+// A new mode of a host folder does not remove its setgid bit, so the new files
+// in it get the group of the project.
+func TestApplyKeepsHostSetgid(t *testing.T) {
+	needUnix(t)
+	h := newHost(t).file("d/a", "a\n", 0o644).file("ro/a", "a\n", 0o644)
+	for _, p := range []string{"d", "ro"} {
+		if err := os.Chmod(filepath.Join(h.dir, p), 0o755|fs.ModeSetgid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.mode("d") != 0o2755 {
+		t.Skip("the host does not keep the setgid bit of a folder")
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(h.dir, "ro"), 0o700) })
+	u := newUpper().dir("d", 0o775).file("d/new", "n\n", 0o644).dir("ro", 0o555)
+	st := &State{}
+	res, _ := runApply(t, h, u, ApplyRequest{}, st)
+	checkItems(t, res, map[string]string{"d": "chmod applied", "d/new": "write applied", "ro": "chmod applied"})
+	if h.mode("d") != 0o2775 || h.mode("ro") != 0o2555 {
+		t.Errorf("modes %04o %04o", h.mode("d"), h.mode("ro"))
+	}
+	// The kept bit is no new change, and no conflict for the next mode.
+	if d := compare(t, h, u, CompareOptions{State: st}); len(d.Changes) != 0 {
+		t.Errorf("changes after the apply: %+v", d.Changes)
+	}
+	res, _ = runApply(t, h, newUpper().dir("d", 0o750), ApplyRequest{}, st)
+	checkItems(t, res, map[string]string{"d": "chmod applied"})
+	if h.mode("d") != 0o2750 {
+		t.Errorf("mode %04o after the second apply", h.mode("d"))
+	}
+}
+
 func TestApplyFolderModeOrder(t *testing.T) {
 	needUnix(t)
 	h := newHost(t).file("ro/a", "a\n", 0o644).mkdir("ro", 0o555).file("w/a", "a\n", 0o644)

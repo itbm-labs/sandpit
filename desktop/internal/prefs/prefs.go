@@ -5,7 +5,7 @@
 // The file is YAML, for example:
 //
 //	update_channel: stable   # stable, beta or off
-//	editor: code             # empty: the first editor in PATH
+//	editor: code             # empty: the first editor on this computer
 //	editor_remote: true      # open the editor in the sandbox over SSH
 //	notifications: true
 //	start_at_login: false
@@ -57,7 +57,7 @@ type Prefs struct {
 	UpdateChannel string `json:"update_channel"`
 	// Editor is the editor that "Open in an editor" uses. Empty selects
 	// the first of code, cursor, code-insiders, codium, windsurf, zed and
-	// subl in PATH.
+	// subl that is on this computer.
 	Editor string `json:"editor"`
 	// EditorRemote opens VS Code (code), Cursor (cursor), code-insiders,
 	// codium and windsurf in the sandbox over SSH, with package editor, in

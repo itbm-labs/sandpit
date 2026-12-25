@@ -84,7 +84,8 @@ const (
 	// changes. Data: an AgentStateEvent as JSON.
 	TypeAgentState = "agent.state"
 	// TypeNotification is sent when the user must know something about an
-	// agent, for example that it waits. Data: a NotificationEvent as JSON.
+	// agent or a task, for example that an agent waits. Data: a
+	// NotificationEvent as JSON.
 	TypeNotification = "notification"
 )
 
@@ -178,7 +179,10 @@ const (
 
 // NotificationEvent is the data of a TypeNotification event.
 type NotificationEvent struct {
-	Sandbox string `json:"sandbox"`
+	// Sandbox is empty for the end of a task (package tasks). Task then has
+	// the name of the task.
+	Sandbox string `json:"sandbox,omitempty"`
+	Task    string `json:"task,omitempty"`
 	Agent   string `json:"agent,omitempty"`
 	// Event is one of the events of the settings key notifications.events.
 	Event string `json:"event"`

@@ -451,6 +451,8 @@ settings of sandpit update.
 
 Restart also starts a sandbox that is stopped. With --all, it restarts only
 the sandboxes that run. It works on up to 8 sandboxes at the same time.`,
+		Example: `  sandpit restart claude-my-app
+  sandpit restart --all`,
 		Args:              all.args,
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {

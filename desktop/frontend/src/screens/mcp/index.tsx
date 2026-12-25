@@ -199,7 +199,7 @@ export default function McpScreen() {
           server from an environment file waits for your approval.
         </p>
         <div className="table-wrap">
-          <table className="table" data-testid="mcp-table">
+          <table className="table mcp-table" data-testid="mcp-table">
             <thead>
               <tr>
                 <th scope="col">Name</th>

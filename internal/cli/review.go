@@ -150,7 +150,9 @@ on stderr that tells how many there are:
 
 Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
-get a warning on stderr.
+get a warning on stderr. Diff names the first 20 changes of each kind, and
+then gives the number of the others. --name-status and --format json show
+all of them.
 
 In review mode, diff needs a running sandbox. For the gvisor backend, diff
 also works on a stopped sandbox.`,
@@ -481,9 +483,14 @@ func (a *app) copyPatch(r io.Reader, color bool) error {
 	return err
 }
 
+// maxPathWarnings is the largest number of changes that reviewWarnings names
+// for each kind of warning.
+const maxPathWarnings = 20
+
 // reviewWarnings prints the warnings of a diff to stderr: the warnings of
-// the daemon, a list that is not complete, and each change that apply
-// refuses or that is in conflict with the host.
+// the daemon, a list that is not complete, and the changes that apply
+// refuses or that are in conflict with the host. It names at most
+// maxPathWarnings changes of each kind.
 func (a *app) reviewWarnings(d *api.ReviewDiff) {
 	for _, w := range strs(d.Warnings) {
 		a.warnf("%s", oneLine(w))
@@ -491,16 +498,32 @@ func (a *app) reviewWarnings(d *api.ReviewDiff) {
 	if d.Truncated != nil && *d.Truncated {
 		a.warnf("sandbox %s has more changes than the daemon can list. Give PATHs to see the other changes.", oneLine(d.Sandbox))
 	}
+	refused, conflicts := 0, 0
 	for _, ch := range d.Changes {
 		switch {
 		case inGitDir(ch.Path):
 			// Only --git and a PATH in a .git folder list this change, and
 			// apply refuses each of them.
 		case str(ch.Refused) != "":
-			a.warnf("apply refuses %s: %s", review.QuotePath(ch.Path), oneLine(*ch.Refused))
+			if refused++; refused <= maxPathWarnings {
+				a.warnf("apply refuses %s: %s", review.QuotePath(ch.Path), oneLine(*ch.Refused))
+			}
 		case str(ch.Conflict) != "":
-			a.warnf("%s is in conflict with the host: %s", review.QuotePath(ch.Path), oneLine(*ch.Conflict))
+			if conflicts++; conflicts <= maxPathWarnings {
+				a.warnf("%s is in conflict with the host: %s", review.QuotePath(ch.Path), oneLine(*ch.Conflict))
+			}
 		}
+	}
+	all := "To see all of them, run: sandpit diff --name-status " + clean(d.Sandbox)
+	if n := refused - maxPathWarnings; n > 0 {
+		a.warnf("apply refuses %s. %s", plural(n, "other change"), all)
+	}
+	if n := conflicts - maxPathWarnings; n > 0 {
+		verb := "are"
+		if n == 1 {
+			verb = "is"
+		}
+		a.warnf("%s %s in conflict with the host. %s", plural(n, "other change"), verb, all)
 	}
 	a.hostEditedWarning(d)
 }

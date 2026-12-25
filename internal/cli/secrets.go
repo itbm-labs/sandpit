@@ -33,9 +33,10 @@ const maxSecret = 64 << 10
 func (a *app) secretCmd() *cobra.Command {
 	cmd := groupCmd("secret", "Manage credentials")
 	cmd.Long = `Secret manages the credentials of the sandboxes. The daemon keeps each
-secret in the OS keychain (or in an encrypted file on a headless host). The
-proxy writes the secret into the requests to the bound hosts. A sandbox sees
-only a placeholder. No command shows a secret value.
+secret in the OS keychain. On a host with no keychain, for example a server,
+it uses a file: sandpit doctor tells if this file is encrypted. The proxy
+writes the secret into the requests to the bound hosts. A sandbox sees only a
+placeholder. No command shows a secret value.
 
 For a service with an OAuth login, for example a Claude or ChatGPT
 subscription or a Google account, "sandpit secret login" runs the login on
@@ -185,7 +186,8 @@ variables, so set names the sandboxes where you must start the agent again.
 Set warns when the value does not look like a value of the service. With
 --verify, the daemon then asks the server of the service if it accepts the
 value. Set returns exit code 1 when the server refuses it. The secret stays
-set.
+set. Set also warns when the host has no keychain and cannot encrypt the
+secret file of the daemon.
 
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
@@ -608,6 +610,7 @@ func (a *app) customDone(ctx context.Context, c *client.Client, s *api.Secret, s
 			return err
 		}
 		a.secretWarnings(s)
+		a.plainStoreWarning(s)
 	}
 	a.customEnvWarnings(ctx, c, s)
 	if err := a.customPolicy(ctx, c, s, sandbox, allow); err != nil {
@@ -1747,7 +1750,8 @@ func (a *app) secretHelpersLsCmd() *cobra.Command {
 organisation policy allows. The daemon runs each helper with the verb
 version. The VERSION column shows "-" when the helper gives no version,
 when the verb fails, or when the daemon does not run the program because it
-is not safe. The daemon log tells why.`,
+is not safe. For a program that is not safe, the PROBLEM column tells why.
+When the verb fails, the daemon log tells why.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1771,11 +1775,27 @@ is not safe. The daemon log tells why.`,
 				a.infof("The daemon finds no credential helper. Put a program named sandpit-credential-HELPER in a folder of the setting credential_helpers.dirs.")
 				return nil
 			}
-			t := newTable(a.out, "NAME", "VERSION", "PATH")
-			for _, h := range list {
-				t.row(h.Name, str(h.Version), h.Path)
+			head := []string{"NAME", "VERSION", "PATH"}
+			// An older daemon does not send the problem.
+			problems := slices.ContainsFunc(list, func(h api.SecretHelper) bool { return str(h.Problem) != "" })
+			if problems {
+				head = append(head, "PROBLEM")
 			}
-			return t.flush()
+			t := newTable(a.out, head...)
+			for _, h := range list {
+				row := []string{h.Name, str(h.Version), h.Path}
+				if problems {
+					row = append(row, oneLine(str(h.Problem)))
+				}
+				t.row(row...)
+			}
+			if err := t.flush(); err != nil {
+				return err
+			}
+			if problems {
+				a.infof("The daemon does not run a program with a problem. The program and its folder must belong to the user of the daemon or to root, and other users must not be able to change them. To remove the write access, run for example: chmod go-w PROGRAM")
+			}
+			return nil
 		},
 	}
 }

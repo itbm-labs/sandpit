@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func scratch(t *testing.T, repo string) *ObjectStore {
@@ -267,6 +269,33 @@ func TestTreeWorkFiles(t *testing.T) {
 	}
 }
 
+// TestTreeWorkFilesSameTime changes a file in the same second as the index,
+// with the same size. Git then sees the change only from the time of the
+// index.
+func TestTreeWorkFilesSameTime(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	ctx := context.Background()
+	repo := newRepo(t)
+	file, index := filepath.Join(repo, "a"), filepath.Join(repo, ".git/index")
+	tr := newTree(t, scratch(t, repo), commitFile(t, repo, "a", "one\n"))
+	at := time.Now().Add(-time.Minute).Truncate(time.Second)
+	if err := os.Chtimes(file, at, at); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "update-index", "--refresh")
+	write(t, file, "two\n")
+	for _, p := range []string{file, index} {
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, _, err := tr.WorkFiles(ctx, repo, filepath.Join(repo, ".git"), "")
+	if want := []WorkFile{{"a", false}}; err != nil || !slices.Equal(files, want) {
+		t.Errorf("files %+v, %v, want %+v", files, err, want)
+	}
+}
+
 func TestHasFolder(t *testing.T) {
 	needGit(t)
 	isolateGit(t)
@@ -321,6 +350,10 @@ func TestBranchOf(t *testing.T) {
 	}
 	if ok, err := s.IsAncestor(ctx, next, base); err != nil || ok {
 		t.Errorf("IsAncestor = %v, %v", ok, err)
+	}
+	want := strings.TrimSpace(git(t, repo, "log", "-1", "--format=%ct", next))
+	if got, err := s.CommitTime(ctx, next); err != nil || strconv.FormatInt(got.Unix(), 10) != want {
+		t.Errorf("CommitTime = %v, %v, want %s", got, err, want)
 	}
 	if err := SetBranch(ctx, repo, "a/b", next, next); err == nil {
 		t.Error("a move from the wrong commit: no error")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/gitsnap"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
@@ -497,13 +500,58 @@ func (r *restore) workspace(ctx context.Context, sb *Sandbox, f *checkpointFile,
 		r.warnings = append(r.warnings, fmt.Sprintf("The checkpoint is from the commit %s, and the workspace is now on another commit. "+
 			"The restore changed only files. It did not change your branches or the Git index.", want.Head[:min(len(want.Head), 12)]))
 	}
+	lost := 0
+	if f.Checkpoint.Reason == CheckpointApply && sb.Mode == ModeReview {
+		lost = lostChanges(m.reviewState(r.e), f.Checkpoint.CreatedAt, res.Changed)
+	}
 	m.undoApplied(ctx, r.e, sb, filepath.Join(m.paths.SandboxCheckpointsDir(sb.ID), r.id), res.Changed)
 	if err != nil {
 		back := "sandpit checkpoint restore " + sb.Name + " " + r.safety.ID + " --only workspace"
 		return newError(CodeInternal, "Try again, or go back to the files of before with: "+back,
 			"the restore of the workspace stopped after %s: %s", countFiles(res.Written+res.Deleted), cleanText(err.Error(), maxErrText))
 	}
+	if lost > 0 {
+		r.warnings = append(r.warnings, fmt.Sprintf("Sandbox %[1]s does not have the changes of %[2]s that this restore undid, so sandpit diff does not show them. "+
+			"A start after the apply removed them from the sandbox, or the files changed on the host after the apply. Only checkpoint %[3]s has them now. "+
+			"To get them back, run: sandpit checkpoint restore %[1]s %[3]s", sb.Name, countFiles(lost), r.safety.ID))
+	}
 	return nil
+}
+
+// lostChanges gives the number of the paths changed whose changes the sandbox
+// does not have, so undoApplied cannot make them wait for an apply again. st
+// is the review state before undoApplied, and since is the time of the
+// checkpoint. The start of a sandbox removes the applied changes from its
+// upper layer, and the next scan removes their records. The sandbox also does
+// not have the files that the user changed on the host.
+func lostChanges(st *review.State, since time.Time, changed []string) int {
+	if st == nil || st.Boot.After(since) {
+		// No scan used the list of the last start yet.
+		return len(changed)
+	}
+	n := 0
+	for _, p := range changed {
+		// A base record tells that the upper layer has an entry at the path.
+		if _, ok := st.Base[p]; !ok && st.Applied[p].Type == "" && !folderHides(st, p) {
+			n++
+		}
+	}
+	return n
+}
+
+// folderHides tells if the upper layer has the change of p in a folder above
+// it: the sandbox removed or replaced a folder of the host. A folder that the
+// sandbox made, or that has only changed entries, tells nothing about p.
+func folderHides(st *review.State, p string) bool {
+	for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
+		if b := st.Base[d]; b.Hides && !b.Made && b.Digest != review.DigestAbsent {
+			return true
+		}
+		if r := st.Applied[d]; r.Type != "" && r.Type != guestproto.ReviewDirectory {
+			return true
+		}
+	}
+	return false
 }
 
 func countFiles(n int) string {

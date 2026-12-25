@@ -229,16 +229,18 @@ export function DaemonSection() {
       {service ? (
         <div data-testid="daemon-service" data-kind={service.kind} data-installed={service.installed ? "yes" : "no"}>
           {service.kind === "process" ? (
-            <p className="note info">
-              This computer has no per-user service manager. The app starts the daemon as a process, and the daemon does not start at
-              login.
-              {service.detail ? (
-                <>
-                  {" "}
-                  <Untrusted value={service.detail} max={Limits.message} />
-                </>
-              ) : null}
-            </p>
+            <div className="note info">
+              <p>
+                This computer has no per-user service manager. The app starts the daemon as a process, and the daemon does not start at
+                login.
+                {service.detail ? (
+                  <>
+                    {" "}
+                    <Untrusted value={service.detail} max={Limits.message} />
+                  </>
+                ) : null}
+              </p>
+            </div>
           ) : (
             <>
               <dl className="settings-facts">

@@ -797,9 +797,10 @@ checks the addresses, and then sends the name to the proxy. By default, it
 refuses a name that the host cannot resolve. A SOCKS proxy gets the same
 checks as an HTTP proxy.
 
-The gateway connects to the hosts of `network.no_proxy` with no proxy. The
-host must then resolve the name itself, and it must have a route to the
-address.
+The gateway connects to the hosts of `network.no_proxy` and to loopback
+addresses, for example an MCP server at `127.0.0.1`, with no proxy. For a
+host of `network.no_proxy`, the host of the daemon must then resolve the name
+itself, and it must have a route to the address.
 
 In some company networks, only the proxy resolves external names. For such
 a network, do these steps:
@@ -829,6 +830,8 @@ when one of these conditions is true:
   example `*.example.com`. The rules of a preset, a template, an
   environment file and an approval count too.
 - You allowed the connection one time, in an approval.
+- The host is in the URL of a remote MCP server, and you approved its
+  definition. This is true for the MCP gateway only.
 
 These things do not count, because an agent can then choose the name:
 
@@ -1617,6 +1620,7 @@ $ sandpit policy check https://api.github.com/user --sandbox claude-my-app
 The result also tells you if the gateway decrypts TLS for the host. To
 check an HTTP rule, give the method, for example `--method POST`. For a
 denied destination, the command that allows it follows on standard error.
+The command shows a warning when no sandbox has the name of `--sandbox`.
 
 The check uses the rules only. It does not know the published ports. So
 it can show `allow` for the host address of a published port, but the

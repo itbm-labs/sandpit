@@ -585,6 +585,21 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 			svc := mcpLink.Load()
 			return svc == nil || svc.Serves(sandbox, agent)
 		},
+		MCPServerNames: func(scope string) []string {
+			svc := mcpLink.Load()
+			if svc == nil {
+				return nil
+			}
+			list, err := svc.List(scope, "")
+			if err != nil {
+				log.Warn("cannot list the MCP servers", "scope", scope, "error", err)
+			}
+			var names []string
+			for _, srv := range list {
+				names = append(names, srv.Name)
+			}
+			return names
+		},
 		// A template save looks for the OAuth placeholders of all
 		// sandboxes in the files of a sandbox.
 		OAuthPlaceholders: ostate.KnownAll,
@@ -661,6 +676,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	var taskService server.TaskService
 	if svc, terr := tasks.New(mctx, tasks.Options{
 		Sandboxes: d.manager, Dir: p.TasksDir(), Settings: d.live.Get, Logger: log.With("part", "tasks"),
+		Ended: func(t *tasks.Task) { d.notifier.TaskEnded(endOfTask(t)) },
 	}); terr != nil {
 		log.Error("the tasks do not open; the API refuses them", "path", p.TasksDir(), "error", terr)
 	} else {
@@ -1128,10 +1144,11 @@ func upstreamRoots(caFile string) (*x509.CertPool, []byte, error) {
 // settings when it is set, else the proxy of the daemon environment
 // (HTTPS_PROXY, HTTP_PROXY and NO_PROXY), else the proxy sys of the system
 // settings (upstreamProxyOS, only on macOS and Windows). A host of
-// network.no_proxy gets none of them. It reads the settings at each call, so
-// a reload changes the proxy. It refuses a proxy of the settings with a
-// scheme that the gateway does not support, and such a proxy of the
-// environment when the settings have no proxy.
+// network.no_proxy gets none of them, and a loopback address gets no proxy:
+// it is this computer, for example an MCP server. It reads the settings at
+// each call, so a reload changes the proxy. It refuses a proxy of the
+// settings with a scheme that the gateway does not support, and such a proxy
+// of the environment when the settings have no proxy.
 func upstreamProxy(settings func() config.Settings, sys *sysProxyCache) (func(*url.URL) (*url.URL, error), error) {
 	envCfg := httpproxy.FromEnvironment()
 	env := envCfg.ProxyFunc()
@@ -1157,7 +1174,7 @@ func upstreamProxy(settings func() config.Settings, sys *sysProxyCache) (func(*u
 	)
 	return func(u *url.URL) (*url.URL, error) {
 		n := settings().Network
-		if direct.has(n.NoProxy, u) {
+		if loopbackURL(u) || direct.has(n.NoProxy, u) {
 			return nil, nil
 		}
 		s := n.UpstreamProxy

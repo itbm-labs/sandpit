@@ -100,7 +100,10 @@ func checkPrivateDir(dir string, fi os.FileInfo) error {
 		return &UnsafeDirError{Dir: dir, Reason: "is not a folder"}
 	}
 	if uid, ok := ownerOf(fi); ok && uid != os.Getuid() {
-		return &UnsafeDirError{Dir: dir, Reason: fmt.Sprintf("belongs to another user (uid %d)", uid)}
+		// Another user can make /tmp/sandpit-0 before root. That folder is
+		// not the folder of a daemon, and root must not run as its owner.
+		sudo := os.Getuid() == 0 && filepath.Base(dir) != filepath.Base(tempRuntimeDirs()[0])
+		return &UnsafeDirError{Dir: dir, Reason: fmt.Sprintf("belongs to another user (uid %d)", uid), sudo: sudo}
 	}
 	if othersCanWrite(fi) {
 		return &UnsafeDirError{Dir: dir, Reason: fmt.Sprintf("can be changed by other users (mode %04o)", fi.Mode().Perm())}

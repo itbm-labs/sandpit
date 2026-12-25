@@ -181,6 +181,7 @@ func TestSuggestions(t *testing.T) {
 		{[]string{"remov"}, "Did you mean: sandpit rm?"},
 		{[]string{"claude"}, "Did you mean: sandpit run claude?"},
 		{[]string{"pull", "x"}, "Did you mean: sandpit template pull?"},
+		{[]string{"ssh", "box"}, "Did you mean: sandpit exec?"},
 		{[]string{"policy", "alow"}, "Did you mean: sandpit policy allow? Run 'sandpit policy --help'."},
 		{[]string{"kubernetes"}, "Hint: Run 'sandpit --help'."},
 	} {

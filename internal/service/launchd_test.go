@@ -1,11 +1,14 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeLaunchd is launchd for tests, for the user 501.
@@ -17,6 +20,10 @@ type fakeLaunchd struct {
 	disabled bool
 	oldForm  bool // print-disabled of macOS 10.15 (=> true)
 	noGUI    bool // the user has no graphical session
+	// slow is how many more looks at the agent find it after bootout. The
+	// daemon still stops, and bootout gives EINPROGRESS.
+	slow     int
+	stopping bool
 }
 
 const testTarget = "gui/501/" + LaunchdLabel
@@ -38,6 +45,11 @@ func (f *fakeLaunchd) run(line string) (string, error) {
 	case "launchctl print gui/501":
 		return "gui/501 = {\n\ttype = login\n}\n", nil
 	case "launchctl print " + testTarget:
+		if f.stopping {
+			if f.slow--; f.slow < 0 {
+				f.stopping, f.loaded, f.running = false, false, false
+			}
+		}
 		if !f.loaded {
 			return "Could not find service \"" + LaunchdLabel + "\" in domain for user gui: 501\n", errors.New("exit status 113")
 		}
@@ -57,12 +69,16 @@ func (f *fakeLaunchd) run(line string) (string, error) {
 		f.loaded, f.running = true, true
 		return "", nil
 	case "launchctl kickstart " + testTarget:
-		if !f.loaded {
+		if !f.loaded || f.stopping {
 			return "Could not find service\n", errors.New("exit status 113")
 		}
 		f.running = true
 		return "", nil
 	case "launchctl bootout " + testTarget:
+		if f.slow > 0 {
+			f.stopping = true
+			return "Boot-out failed: 36: Operation now in progress\n", errors.New("exit status 36")
+		}
 		f.loaded, f.running = false, false
 		return "", nil
 	case "launchctl enable " + testTarget:
@@ -91,6 +107,7 @@ func newFakeLaunchd(t *testing.T) (*launchdManager, *fakeLaunchd, *fakeRunner) {
 	o.UID = 501
 	o.DaemonPath = "/Applications/Sandpit.app/Contents/MacOS/sandpitd"
 	m := newLaunchd(o).(*launchdManager)
+	m.poll = time.Millisecond
 	fl.plist = m.plistPath()
 	return m, fl, r
 }
@@ -173,6 +190,92 @@ func TestLaunchdLifecycle(t *testing.T) {
 	}
 }
 
+// TestLaunchdSlowStop stops a daemon that needs some time. bootout then fails
+// with EINPROGRESS before the daemon ends, and the agent stays loaded for a
+// moment.
+func TestLaunchdSlowStop(t *testing.T) {
+	asUser(t, 501)
+	m, fl, r := newFakeLaunchd(t)
+	ctx := t.Context()
+	// Install does not take the paths of Windows, so the test writes the
+	// property list. TestLaunchdLifecycle has Install.
+	start := func() {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(fl.plist), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fl.plist, []byte("plist"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start()
+	fl.slow = 3
+	if err := m.Stop(ctx); err != nil || fl.loaded {
+		t.Fatalf("Stop: %v, loaded %v, %q", err, fl.loaded, r.commands())
+	}
+	// Start after Stop loads the agent again.
+	r.reset()
+	if err := m.Start(ctx); err != nil || !fl.running || !r.has("launchctl bootstrap gui/501 "+fl.plist) {
+		t.Errorf("Start: %v, running %v, %q", err, fl.running, r.commands())
+	}
+	fl.slow = 3
+	if err := m.Uninstall(ctx); err != nil || fl.loaded || exists(fl.plist) {
+		t.Errorf("Uninstall: %v, loaded %v, plist %v", err, fl.loaded, exists(fl.plist))
+	}
+
+	// The agent goes away between the look of Start and its kickstart.
+	start()
+	fl.slow, fl.stopping = 1, true
+	r.reset()
+	if err := m.Start(ctx); err != nil || !fl.running {
+		t.Errorf("Start in an unload: %v, running %v, %q", err, fl.running, r.commands())
+	}
+
+	// A daemon that never ends.
+	fl.slow = 1 << 30
+	m.unloadWait = 5 * time.Millisecond
+	if err := m.Stop(ctx); err == nil || !strings.Contains(err.Error(), "did not stop the daemon") {
+		t.Errorf("Stop of a daemon that does not end: %v", err)
+	}
+	m.unloadWait = time.Minute
+	short, cancel := context.WithTimeout(ctx, 5*time.Millisecond)
+	defer cancel()
+	if err := m.Stop(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Stop with an end of the context: %v", err)
+	}
+
+	// The context ends while launchctl looks at the agent, and launchctl then
+	// fails. This is not the end of the daemon.
+	ended, end := context.WithCancel(ctx)
+	defer end()
+	run, stopped := m.o.Run, false
+	m.o.Run = RunnerFunc(func(ctx context.Context, name string, args ...string) (string, error) {
+		if stopped {
+			end()
+			return "", errors.New("signal: killed")
+		}
+		stopped = args[0] == "bootout"
+		return run.Run(ctx, name, args...)
+	})
+	for range 2 {
+		if err := m.Stop(ended); !errors.Is(err, context.Canceled) || !fl.loaded {
+			t.Errorf("Stop with an end of the context in launchctl: %v, loaded %v", err, fl.loaded)
+		}
+	}
+}
+
+func TestLaunchdInProgress(t *testing.T) {
+	if !launchdInProgress("Boot-out failed: 36: Operation now in progress\n", errors.New("x")) {
+		t.Error("EINPROGRESS is not found")
+	}
+	if launchdInProgress("Boot-out failed: 5: Input/output error\n", errors.New("exit status 5")) {
+		t.Error("another error counts as EINPROGRESS")
+	}
+}
+
 func TestLaunchdStatusDisabled(t *testing.T) {
 	asUser(t, 501)
 	m, fl, _ := newFakeLaunchd(t)
@@ -223,6 +326,11 @@ func TestLaunchdInstallRefusals(t *testing.T) {
 	m.o.DaemonPath = "Sandpit.app/sandpitd"
 	if err := m.Install(t.Context()); err == nil || exists(fl.plist) {
 		t.Errorf("Install with a relative path: %v", err)
+	}
+	// An app that runs from the disk image or from Downloads.
+	m.o.DaemonPath = "/private/var/folders/ab/cd/T/AppTranslocation/01234567-89AB/d/Sandpit.app/Contents/MacOS/sandpitd"
+	if err := m.Install(t.Context()); !errors.Is(err, ErrTranslocated) || exists(fl.plist) {
+		t.Errorf("Install from a temporary folder: %v", err)
 	}
 }
 

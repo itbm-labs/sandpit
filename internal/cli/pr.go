@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -226,7 +227,7 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 		return a.printPR(b, prOpened{})
 	}
 	if remoteErr != nil {
-		return remoteErr
+		return branchStays(remoteErr, b)
 	}
 	remote := p.remote
 	if err := p.checkExpected(o); err != nil {
@@ -248,8 +249,13 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 			return err
 		}
 	}
-	a.infof("Pushing the branch...")
 	text := newGuestText(a.errOut, 64<<10)
+	if o.base != "" {
+		if err := a.checkRemoteBase(ctx, store, p, text); err != nil {
+			return err
+		}
+	}
+	a.infof("Pushing the branch...")
 	if err := store.Push(ctx, remote.URL, b.Work.Commit, p.branch, text); err != nil {
 		return &cmdError{msg: "cannot push the branch " + clean(p.branch) + ": " + err.Error(),
 			hint: fmt.Sprintf("Read the messages of git above. The branch is in your repository. When the remote branch has other commits, give another name with --branch. To push with the settings of the repository, run: git push %s %s", clean(remote.Name), clean(p.branch))}
@@ -607,6 +613,20 @@ func prNotPushed(b *api.SandboxBranch) string {
 	return "The branch " + clean(b.Branch) + " is in your repository. Nothing was pushed."
 }
 
+// branchStays adds to the error of prRemote that the branch is in the
+// repository already, and how to go on.
+func branchStays(err error, b *api.SandboxBranch) error {
+	var e *cmdError
+	if !errors.As(err, &e) {
+		return err
+	}
+	hint := prNotPushed(b) + " Correct the remote, then run the same command again."
+	if e.hint != "" {
+		hint = e.hint + "\n" + hint
+	}
+	return &cmdError{msg: e.msg, hint: hint}
+}
+
 // confirmPR asks for the push. The answer d shows the patch. again is the
 // command that pushes with no question, or "".
 func (a *app) confirmPR(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch, v *prView, again string) error {
@@ -712,6 +732,36 @@ type prPlan struct {
 func (p *prPlan) checkBase() error {
 	if p.base == p.branch && p.remote.URL == p.target.URL {
 		return &cmdError{msg: fmt.Sprintf("the branch %s is the base of the pull request", clean(p.branch)), hint: "Give another branch with --branch."}
+	}
+	return nil
+}
+
+// checkRemoteBase refuses a base branch that the remote of the pull request
+// does not have. Else only gh refuses it, after the push. It connects to the
+// remote, so pr calls it only after the yes of the user. When there is no
+// answer, it only warns, because the push tells the cause. When Git would ask
+// for a login, there is no check, because the push would ask again.
+func (a *app) checkRemoteBase(ctx context.Context, store *workspace.ObjectStore, p prPlan, text io.Writer) error {
+	if p.target.URL != p.remote.URL {
+		// The credentials of the user go only to the host of the push. pr
+		// opens no pull request on another host.
+		from, ok := workspace.ParseHosted(p.remote.URL)
+		to, ok2 := workspace.ParseHosted(p.target.URL)
+		if !ok || !ok2 || from.Host != to.Host {
+			return nil
+		}
+	}
+	has, err := store.HasRemoteBranch(ctx, p.target.URL, p.base, text)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, workspace.ErrRemoteAsks):
+		a.infof("Git asks for your login, so pr does not first check that the remote %s has the branch %s.", clean(p.target.Name), clean(p.base))
+	case err != nil:
+		a.warnf("cannot check that the remote %s has the branch %s: %s", clean(p.target.Name), clean(p.base), clean(err.Error()))
+	case !has:
+		return &cmdError{msg: fmt.Sprintf("the remote %s has no branch %s", clean(p.target.Name), clean(p.base)),
+			hint: "Nothing was pushed. Give a branch of the remote with --base, or push this branch first."}
 	}
 	return nil
 }

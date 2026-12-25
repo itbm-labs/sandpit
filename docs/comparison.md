@@ -12,6 +12,17 @@ find the product that fits your computer and your work.
   not mean that the product cannot do it.
 - The Sandpit column tells what the code of this version has.
 
+In short, look at Sandpit when these points are important for you:
+
+- It is open source, and it needs no account.
+- It runs on a Linux computer or server with KVM, and also with no KVM.
+- In review mode, your files change only when you apply the changes.
+- API keys stay on the host, and local MCP servers do not run on the host.
+- You see and control each network connection of the agent.
+
+Sandpit has no release yet, and its first release is for Linux only. See
+[When another product is the better choice](#when-another-product-is-the-better-choice).
+
 The products change often. To report an error in a table, open
 [an issue](https://github.com/itbm-labs/sandpit/issues/new?template=question.yml),
 and give a link to the correct page of the product.

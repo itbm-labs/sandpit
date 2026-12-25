@@ -138,14 +138,18 @@ M /etc/motd (3 B)
 A /opt/pkg/a (0 B)
 A /opt/pkg/b (0 B)
 
-Workspace (3 changes):
+Workspace (4 changes):
 M a.txt (+1 -1)
 A b.txt (+12 -0)
 D old.txt (+0 -3)
+M run.sh (mode 0644 -> 0755)
 ```
 
 `A` is an added file, `M` is a changed file and `D` is a deleted file. In
 review mode, a third section shows the changes that wait for a review.
+
+`mode` shows a change of the permissions of a file. For the workspace, Sandpit
+knows only if a file is executable (0755) or not (0644).
 
 Compare two checkpoints, or print the changes of the workspace as a patch:
 
@@ -206,6 +210,13 @@ The workspace from before the apply is checkpoint cp-91c3d4e0. To undo the apply
 The changes then wait for a review again, and `sandpit diff` shows them. In
 the desktop app, select **Undo the apply** after an apply in the **Changes**
 tab.
+
+A new start of the sandbox after an apply removes the applied changes from the
+disk of the sandbox, because the host has them. A restore after this start
+undoes the apply on the host, but `sandpit diff` does not show the changes. Only
+the checkpoint that the restore prints has them. The restore shows a warning
+with the command that gets them back. The warning also counts the files that
+you changed on the host after the apply.
 
 This checkpoint also has the files that the apply changes and that Git
 ignores, for example `.env`. So the restore brings them back too. When the
@@ -334,7 +345,9 @@ credential placeholders. A file on the disk with a placeholder of the source
 does not work in the fork.
 
 The command shows a warning for the published ports, the kit volumes, the
-secrets and the MCP servers that the fork does not get.
+secrets and the MCP servers that the fork does not get. `sandpit inspect` shows
+the warnings again. The warning about a port, a secret or an MCP server goes
+away when you add it to the fork.
 
 ### Remove a fork
 

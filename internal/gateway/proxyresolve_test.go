@@ -256,9 +256,9 @@ func (r *silentResolver) LookupNetIP(ctx context.Context, network, host string) 
 // TestProxyResolvesSlowDNS checks that a DNS server that does not answer
 // costs time one time only, and that the gateway asks the host again later.
 func TestProxyResolvesSlowDNS(t *testing.T) {
-	oldT, oldTTL := proxyLookupTimeout, unresolvedTTL
-	proxyLookupTimeout, unresolvedTTL = 50*time.Millisecond, 400*time.Millisecond
-	defer func() { proxyLookupTimeout, unresolvedTTL = oldT, oldTTL }()
+	old := proxyLookupTimeout
+	proxyLookupTimeout = 50 * time.Millisecond
+	defer func() { proxyLookupTimeout = old }()
 	h, _ := proxyResolveHarness(t, proxyResolvePolicy, true)
 	res := &silentResolver{fakeResolver: h.res}
 	h.gw.impl.res = res
@@ -276,8 +276,14 @@ func TestProxyResolvesSlowDNS(t *testing.T) {
 	if status, _ := connectStatus(t, h, "named.example:443"); status != 200 || res.n.Load() != n {
 		t.Fatalf("second CONNECT: %d, %d lookups, want %d", status, res.n.Load(), n)
 	}
-	// The name now resolves on the host, to a private address.
-	time.Sleep(unresolvedTTL)
+	// The entry of the name ends. The name now resolves on the host, to a
+	// private address.
+	c := &h.gw.impl.unresolved
+	c.mu.Lock()
+	for name := range c.m {
+		c.m[name] = time.Now()
+	}
+	c.mu.Unlock()
 	h.res.set("named.example", "10.0.0.7")
 	res.ok.Store(true)
 	if status, body := connectStatus(t, h, "named.example:443"); status != 403 || !strings.Contains(body, policy.RulePrivateAddress) {

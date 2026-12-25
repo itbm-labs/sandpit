@@ -2318,9 +2318,10 @@ paths:
         `message`. `previous` is not set for the first state after a start
         of the sandbox or of the daemon.
 
-        `notification` tells the user something about an agent, for example
-        that it waits. The settings select the events. Its data has
-        `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+        `notification` tells the user something about an agent or a task,
+        for example that an agent waits. The settings select the events. Its
+        data has `sandbox`, or `task` (the name) for the end of a task,
+        `agent`, `event` (`waiting-permission`, `waiting-input`,
         `finished`, `failed`, `idle` or `approval`), `title`, `message`,
         `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
         shows the notification, `desktop` when the daemon showed it on the
@@ -6574,6 +6575,20 @@ components:
         binary: {type: boolean, description: True for a file of the workspace that is not text.}
         lines_added: {type: integer, minimum: 0, description: The number of added lines of a text file of the workspace.}
         lines_deleted: {type: integer, minimum: 0, description: The number of deleted lines of a text file of the workspace.}
+        old_mode:
+          type: integer
+          minimum: 0
+          maximum: 4095
+          description: |
+            The permission bits in the first state, for example 420 (octal
+            0644). Set only when the daemon knows that the permission bits
+            changed. The copy of the workspace knows only if a file is
+            executable (0755) or not (0644).
+        new_mode:
+          type: integer
+          minimum: 0
+          maximum: 4095
+          description: The permission bits in the second state. Set together with `old_mode`.
     CheckpointChanges:
       type: object
       required: [changes]
@@ -6798,6 +6813,10 @@ components:
         check: {type: string, description: The check command.}
         parallel: {type: integer, minimum: 1}
         timeout_s: {type: integer, minimum: 1}
+        resources:
+          $ref: "#/components/schemas/Resources"
+          description: The limits that the request gave for each sandbox. A limit that is not set has its default value.
+        keep_running: {type: boolean, description: True when the sandboxes run on after the end of their attempts.}
         active: {type: boolean, description: True while an attempt did not end.}
         created_at: {type: string, format: date-time}
         attempts:
@@ -8919,6 +8938,13 @@ components:
         name: {type: string}
         path: {type: string, description: The path of the helper program.}
         version: {type: string, description: The output of the verb `version`.}
+        problem:
+          type: string
+          description: |
+            Why the daemon does not run the program, for example because
+            other users can write to it. A helper with no problem has no
+            value. Only a client with the scope `admin` gets the paths of
+            the host in the text.
     SecretHelperList:
       type: object
       required: [items]

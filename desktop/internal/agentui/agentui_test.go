@@ -107,6 +107,36 @@ func TestShow(t *testing.T) {
 	}
 }
 
+// The end of a task has no sandbox. The states of its sandboxes do not change
+// its notification.
+func TestTask(t *testing.T) {
+	n := &fakeNotifier{}
+	opened := make(chan string, 1)
+	c := New(Options{Notifier: n, OpenTask: func(name string) { opened <- name }})
+	task := api.Event{Type: "notification", Data: map[string]any{"task": "fix", "event": "finished", "title": "Task fix finished", "message": "2 of 3 attempts succeeded", "shown_by": "app"}}
+	c.handle(task)
+	c.handle(state("fix", "working"))
+	if len(n.sent) != 1 || n.sent[0].ID != "task-fix" || n.sent[0].Title != "Task fix finished" || n.sent[0].Body != "2 of 3 attempts succeeded" || len(n.shown) != 1 {
+		t.Fatalf("sent %+v, shown %v", n.sent, n.shown)
+	}
+	task.Data["task"] = "../x"
+	c.handle(task)
+	if len(n.sent) != 1 {
+		t.Errorf("sent %+v", n.sent)
+	}
+	if !c.HandleAction("task-fix", notify.ActionDefault) {
+		t.Error("the controller did not take its action")
+	}
+	select {
+	case name := <-opened:
+		if name != "fix" {
+			t.Errorf("opened %q", name)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the click opened nothing")
+	}
+}
+
 // TestIgnore checks the events that show nothing.
 func TestIgnore(t *testing.T) {
 	n := &fakeNotifier{}

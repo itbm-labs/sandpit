@@ -329,6 +329,10 @@ func apiCheckpointChanges(c *sandbox.CheckpointChanges) *api.CheckpointChanges {
 		return &n
 	}
 	for _, ch := range c.Changes {
+		var oldMode, newMode *int
+		if m := ch.Mode; m != nil {
+			oldMode, newMode = ptr(int(m.Old)), ptr(int(m.New))
+		}
 		out.Changes = append(out.Changes, api.CheckpointChange{
 			Path:         ch.Path,
 			Kind:         api.CheckpointChangeKind(ch.Status),
@@ -338,6 +342,8 @@ func apiCheckpointChanges(c *sandbox.CheckpointChanges) *api.CheckpointChanges {
 			Binary:       ptrIf(ch.Binary),
 			LinesAdded:   ptrIf(ch.Added),
 			LinesDeleted: ptrIf(ch.Deleted),
+			OldMode:      oldMode,
+			NewMode:      newMode,
 		})
 	}
 	return out

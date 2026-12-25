@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -36,6 +37,9 @@ const (
 	// stopTimeout is the time that the processes get at the stop of the
 	// sandbox of an attempt.
 	stopTimeout = 10 * time.Second
+	// removeWait is the longest wait for the end of a stop of a sandbox that
+	// the user can be removing.
+	removeWait = time.Minute
 	// opPoll is the time between two looks at an operation.
 	opPoll = 200 * time.Millisecond
 	// attachRetry is the time before a new attach after a lost connection,
@@ -80,6 +84,9 @@ func (s *Service) run(ctx context.Context, t *Task, a *Attempt) {
 			return
 		}
 	}
+	// The task, when this attempt was the last one to end, and an attempt
+	// ended by itself after the last stop by the user.
+	var last *Task
 	s.update(t, a, func(a *Attempt) {
 		a.FinishedAt = time.Now().UTC()
 		switch {
@@ -94,8 +101,15 @@ func (s *Service) run(ctx context.Context, t *Task, a *Attempt) {
 		default:
 			a.State = StateSucceeded
 		}
+		t.news = t.news || !stopped
+		if t.news && !t.Active() {
+			last = t.clone()
+		}
 	})
 	s.log.Info("an attempt of a task ended", "task", t.ID, "attempt", a.Number, "state", a.State)
+	if last != nil && s.o.Ended != nil {
+		s.o.Ended(last)
+	}
 }
 
 // steps does the steps of an attempt. The fields of the attempt that it reads
@@ -126,6 +140,10 @@ func (s *Service) steps(ctx context.Context, t *Task, a *Attempt) error {
 	fail := a.Error
 	if fail == "" && a.ExitCode != nil && *a.ExitCode != 0 {
 		fail = fmt.Sprintf("the agent ended with the exit code %d", *a.ExitCode)
+	}
+	if fail != "" && killed(a.ExitCode) && s.removed(ctx, a) {
+		return &sandbox.Error{Code: sandbox.CodeNotFound, Message: "the sandbox was removed before the agent ended",
+			Hint: "To try again, run the task again. To stop an attempt and keep its sandbox, use: sandpit task stop TASK ATTEMPT"}
 	}
 	if a.Result == nil {
 		s.update(t, a, func(a *Attempt) { a.State = StateSaving })
@@ -429,6 +447,8 @@ func (s *Service) check(ctx context.Context, t *Task, a *Attempt) error {
 	}
 	c := &Check{ExitCode: code, Duration: time.Since(began).Round(time.Millisecond)}
 	switch {
+	case killed(code) && s.removed(ctx, a):
+		c.ExitCode, c.Error = nil, "the sandbox was removed before the check ended"
 	case errors.Is(err, errTimeLimit):
 		c.ExitCode, c.Error = nil, fmt.Sprintf("the check did not end in the time limit of %s, and Sandpit stopped it", limit(t.Timeout))
 	case err != nil:
@@ -436,6 +456,33 @@ func (s *Service) check(ctx context.Context, t *Task, a *Attempt) error {
 	}
 	s.update(t, a, func(a *Attempt) { a.Check = c })
 	return nil
+}
+
+// killed tells that a command ended with a signal, or that its exit code is not
+// known. The remove of a sandbox ends its commands in this way.
+func killed(code *int) bool { return code == nil || *code > 128 }
+
+// removed tells that the sandbox of an attempt is gone, or that a remove of it
+// runs. A remove first stops the sandbox, so it waits for the end of a stop.
+func (s *Service) removed(ctx context.Context, a *Attempt) bool {
+	ctx, cancel := context.WithTimeout(ctx, removeWait)
+	defer cancel()
+	for {
+		sb, err := s.o.Sandboxes.Lookup(a.SandboxID)
+		switch {
+		case err != nil:
+			return hasCode(err, sandbox.CodeNotFound)
+		case sb.State == sandbox.StateRemoving:
+			return true
+		case sb.State != sandbox.StateStopping:
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(opPoll):
+		}
+	}
 }
 
 // subject is the message for the commit of the files that the agent did not
@@ -568,9 +615,9 @@ func (l *logFile) settle() {
 		l.quiet.Stop()
 		l.quiet = nil
 	}
-	p := l.replay
+	p, part := l.replay, l.partial()
 	l.replay = nil
-	if len(p) == 0 {
+	if len(p) == 0 || part {
 		return
 	}
 	n := overlap(l.end(maxReplay), p)
@@ -579,6 +626,14 @@ func (l *logFile) settle() {
 		l.put([]byte("\n[sandpit: the daemon connected to the command again, so some lines can be missing or can be here two times]\n"))
 	}
 	l.put(p[n:])
+}
+
+// partial tells that the log has all of the replay, but not at its end. So the
+// guest did not send all of the replay yet, and nothing in it is new. The caller
+// holds l.mu.
+func (l *logFile) partial() bool {
+	end := l.end(maxReplay)
+	return !bytes.HasSuffix(end, l.replay) && bytes.Contains(end, l.replay)
 }
 
 // end returns the last bytes of the log, at most max.
@@ -639,7 +694,7 @@ func (l *logFile) write(p []byte) {
 	t = time.AfterFunc(replayQuiet, func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if l.quiet == t {
+		if l.quiet == t && !l.partial() {
 			l.settle()
 		}
 	})

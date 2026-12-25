@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -972,7 +973,11 @@ func TestKitRecreate(t *testing.T) {
 	te := newTestEnv(t, withKitGrants)
 	plainRef := writeGrantKitLayout(t)
 	probeRef := writeProbeKitLayout(t, true)
-	sb := te.create(CreateRequest{Agent: "shell", Name: "remake", Kits: []kits.RefArgs{{Ref: plainRef}}})
+	sb := te.create(CreateRequest{Agent: "shell", Name: "remake", Kits: []kits.RefArgs{{Ref: plainRef}}, Labels: map[string]string{envKitArgsLabel: "12ab", envLabelPrefix + "key": "web"}})
+	te.mustOp(te.m.Recreate(bg, "remake", RecreateRequest{}))
+	if got := te.get("remake").Labels; len(got) != 2 {
+		t.Errorf("labels after a recreate with the same kits %q", got)
+	}
 
 	// New kits with a widening need a grant or an approval: the sandbox
 	// keeps its kits.
@@ -985,6 +990,10 @@ func TestKitRecreate(t *testing.T) {
 	got := te.get("remake")
 	if got.ID != sb.ID || !slices.Equal(got.Kit.Refs, []string{probeRef}) || got.State != StateStopped || got.Kit.Phase != "" {
 		t.Fatalf("after the recreate %+v %+v", got, got.Kit)
+	}
+	// The arguments are not those of the environment file.
+	if want := map[string]string{envLabelPrefix + "key": "web"}; !maps.Equal(got.Labels, want) {
+		t.Errorf("labels after a recreate with new kits %q", got.Labels)
 	}
 	if got := probe.callsOf(sb.ID); len(got) != 0 {
 		t.Errorf("handler calls for a type that is off %q", got)

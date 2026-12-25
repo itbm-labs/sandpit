@@ -297,6 +297,9 @@ func (a *app) policyCheckCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if noSandbox(cmd.Context(), c, sandbox) {
+				a.warnf("no sandbox has the name %s. List the sandboxes: %s", clean(sandbox), a.sandpitCmd("ls"))
+			}
 			if a.jsonOut() {
 				return a.printJSON(res)
 			}
@@ -337,6 +340,10 @@ func (a *app) checkHint(req api.PolicyCheckRequest, res *api.PolicyCheckResult) 
 	r := api.NetworkRecord{Host: res.Host, Port: res.Port, RuleId: res.RuleId, Method: req.Method, Path: req.Path, Sandbox: str(req.Sandbox)}
 	if u, err := url.Parse(str(req.Url)); err == nil && str(r.Path) == "" && u.Path != "" {
 		r.Path = &u.Path
+	}
+	if str(r.Method) == "" {
+		// The daemon checks a GET request when the check has no method.
+		r.Method = ptr(http.MethodGet)
 	}
 	switch h := a.allowHint(r); {
 	case h.isCommand && strings.HasPrefix(res.RuleId, "r-"):

@@ -240,6 +240,8 @@ type manager struct {
 	oauth OAuthHooks
 	// mcpServers is Options.MCPServers.
 	mcpServers func(sandbox, agent string) bool
+	// mcpServerNames is Options.MCPServerNames.
+	mcpServerNames func(scope string) []string
 	// oauthAll is Options.OAuthPlaceholders (save.go), or nil.
 	oauthAll func() []string
 	// mirror is Options.Mirror (lifecycle.go), or nil.
@@ -422,6 +424,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		fsrc:           opts.FileEvents,
 		oauth:          opts.OAuth,
 		mcpServers:     opts.MCPServers,
+		mcpServerNames: opts.MCPServerNames,
 		oauthAll:       opts.OAuthPlaceholders,
 		mirror:         opts.Mirror,
 		byID:           map[string]*entry{},
@@ -1017,8 +1020,9 @@ func (m *manager) removeOrphans(ids []string) {
 		if err := m.removeSandboxCheckpoints(id, ""); err != nil {
 			m.log.Warn("cannot remove the checkpoints of a sandbox folder with no state file", "id", id, "err", err)
 		}
-		_ = os.RemoveAll(m.paths.SandboxDataDir(id))
+		// The data folder goes last: it tells the next daemon what to remove.
 		_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
+		_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 	}
 }
 
@@ -1547,7 +1551,7 @@ func sameWorkspace(sb *Sandbox, clean, real string) bool {
 	if sb.Workspace == clean {
 		return true
 	}
-	return real != "" && len(sb.Mounts) > 0 && sb.Mounts[0].Source == real
+	return real != "" && len(sb.Mounts) > 0 && realpath.Same(sb.Mounts[0].Source, real)
 }
 
 func (m *manager) counts() (total, running int) {

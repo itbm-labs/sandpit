@@ -1749,7 +1749,7 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 	if !known {
 		kind = api.SecretKindCustom
 	}
-	sec := api.Secret{Scope: scope, Name: name, Kind: kind, Hosts: &hosts, Places: places, UpdatedAt: &now, Store: ptr("file")}
+	sec := api.Secret{Scope: scope, Name: name, Kind: kind, Hosts: &hosts, Places: places, UpdatedAt: &now, Store: ptr(s.Info.SecretStore)}
 	if len(env) > 0 {
 		sec.Env = &env
 	}

@@ -189,6 +189,8 @@ type Task struct {
 	Folder    string     `json:"folder,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
 	Attempts  []*Attempt `json:"attempts"`
+	// news tells that an attempt ended by itself after the last stop.
+	news bool
 }
 
 // Active tells that an attempt has not ended.
@@ -297,7 +299,11 @@ type Options struct {
 	Dir string
 	// Settings returns the current settings.
 	Settings func() config.Settings
-	Logger   *slog.Logger
+	// Ended gets a copy of a task when its last attempt ended by itself. A
+	// task that ends because of Stop or Remove is no news for the user. Ended
+	// must not block. Nil means nothing.
+	Ended  func(t *Task)
+	Logger *slog.Logger
 }
 
 // Service runs tasks. It is safe for concurrent use.
@@ -809,6 +815,7 @@ func (s *Service) Stop(ctx context.Context, key string, n int) (*Task, error) {
 		if a.State.Final() || n != 0 && a.Number != n {
 			continue
 		}
+		t.news = false
 		if r := s.runs[a]; r != nil {
 			r.cancel(errStopped)
 			wait = append(wait, r)

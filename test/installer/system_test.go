@@ -54,7 +54,7 @@ func (y *system) run(code int, want []string, args ...string) string {
 	cmd.Dir = y.home
 	cmd.Env = []string{"HOME=" + y.home, "USER=" + y.name, "SHELL=/bin/sh", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"FAKE_LOG=/dev/null", "SANDPIT_INSTALL_URL=" + y.s.URL + "/releases", "no_proxy=127.0.0.1", "NO_PROXY=127.0.0.1"}
-	cmd.Stdin = strings.NewReader(script(y.t))
+	cmd.Stdin = strings.NewReader(noKeys(y.t))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: &syscall.Credential{Uid: y.uid, Gid: y.gid}}
 	out, err := cmd.CombinedOutput()
 	var ee *exec.ExitError

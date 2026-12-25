@@ -72,6 +72,12 @@ type Filter struct {
 	// OSC.
 	held []byte
 	head int
+	// cut is true when these bytes come directly after a sequence with no
+	// end, which the Filter gave to the terminal: for example the second ESC
+	// of ESC ESC. When the Filter then drops the sequence, it must end the
+	// first one. Otherwise the terminal joins it to the text that comes next,
+	// and the two can be a clipboard sequence.
+	cut bool
 	// text has the content of a write (OSC 52), after "52;". keep is false
 	// for a sequence with no text of interest, and for one that is too
 	// large.
@@ -109,6 +115,7 @@ func (f *Filter) Write(p []byte) (out []byte, texts []string) {
 			case b == esc:
 				// A terminal starts the sequence again.
 				out = append(out, esc)
+				f.cut = true
 			case b < 0x20 && b != can && b != sub || b == 0x7f:
 				// A terminal does this control character at once, or
 				// ignores it, and stays in the sequence.
@@ -116,6 +123,7 @@ func (f *Filter) Write(p []byte) (out []byte, texts []string) {
 			case b == 0xc2:
 				// U+009D starts an OSC, also after ESC.
 				out = f.release(out)
+				f.cut = true
 				i--
 			default:
 				out = f.release(out, b)
@@ -127,12 +135,14 @@ func (f *Filter) Write(p []byte) (out []byte, texts []string) {
 				continue
 			}
 			out = f.release(out)
+			f.cut = b == esc || b == 0xc2
 			i-- // b can start a sequence
 		case start:
 			switch {
 			case b == esc || b == 0xc2:
 				// The end of the sequence, or a character of its text.
 				out = f.release(out)
+				f.cut = true
 				i--
 			case b == bel || b == can || b == sub:
 				out = f.release(out, b)
@@ -167,6 +177,7 @@ func (f *Filter) release(out []byte, b ...byte) []byte {
 	out = append(append(out, f.held...), b...)
 	f.held = f.held[:0]
 	f.state = ground
+	f.cut = false
 	return out
 }
 
@@ -180,17 +191,15 @@ func (f *Filter) osc(out []byte, b byte) []byte {
 		}
 		f.held = append(f.held, b)
 		if len(f.held)-f.head > maxNumber {
-			f.drop(false)
+			return f.drop(out, false)
 		}
 		return out
 	case !ok && b == ';':
 		switch n, _ := strconv.Atoi(string(num)); n {
 		case 52:
-			f.drop(true)
-			return out
+			return f.drop(out, true)
 		case 5522:
-			f.drop(false)
-			return out
+			return f.drop(out, false)
 		case 1337:
 			f.held = append(f.held, b)
 			return out
@@ -200,10 +209,9 @@ func (f *Filter) osc(out []byte, b byte) []byte {
 		const name = "copy"
 		if n := len(rest); name[n] == b|0x20 {
 			if n+1 == len(name) {
-				f.drop(false)
-			} else {
-				f.held = append(f.held, b)
+				return f.drop(out, false)
 			}
+			f.held = append(f.held, b)
 			return out
 		}
 	}
@@ -211,11 +219,16 @@ func (f *Filter) osc(out []byte, b byte) []byte {
 }
 
 // drop starts a clipboard sequence. keep tells that its text is of interest.
-func (f *Filter) drop(keep bool) {
+func (f *Filter) drop(out []byte, keep bool) []byte {
+	if f.cut {
+		out = append(out, esc, '\\')
+		f.cut = false
+	}
 	f.held = f.held[:0]
 	f.text = nil
 	f.keep = keep
 	f.state = clip
+	return out
 }
 
 // clip reads a byte of a clipboard sequence. It returns the text of a write

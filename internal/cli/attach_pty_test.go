@@ -387,7 +387,7 @@ func TestTUIAttachResetsTerminal(t *testing.T) {
 	waitUntil(t, "the output of the program", func() bool { return strings.Contains(h.out(), "ready") })
 	typeKeys(t, w, "\x10\x11")
 	waitUntil(t, "the dashboard comes back", func() bool {
-		return strings.Contains(h.out(), "Back from the agent session of box.")
+		return h.shows("Back from the agent session of box.")
 	})
 	typeKeys(t, w, "q")
 	waitExit(t, h, done, 0)

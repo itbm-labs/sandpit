@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -18,6 +19,16 @@ type noProxyList struct {
 	mu   sync.Mutex
 	text string
 	fn   func(*url.URL) (*url.URL, error)
+}
+
+// loopbackURL tells if the host of u is a loopback address. A proxy on
+// another computer would connect to itself in place of this computer.
+func loopbackURL(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 // has tells if u gets no proxy with the entries list.

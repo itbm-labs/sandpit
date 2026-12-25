@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/agents"
@@ -39,6 +40,8 @@ type fakeBoxes struct {
 	// for end.
 	code func(argv []string, name string) (int, bool)
 	next int
+	// stopping runs at the start of each stop of a sandbox.
+	stopping func(key string)
 }
 
 type fakeExec struct {
@@ -98,11 +101,36 @@ func (f *fakeBoxes) Start(context.Context, string) (*sandbox.Operation, error) {
 }
 
 func (f *fakeBoxes) Stop(_ context.Context, key string, _ time.Duration) (*sandbox.Operation, error) {
+	if f.stopping != nil {
+		f.stopping(key)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.log = append(f.log, "stop "+key)
-	f.byID(key).State = sandbox.StateStopped
+	b := f.byID(key)
+	if b == nil {
+		return nil, &sandbox.Error{Code: sandbox.CodeNotFound}
+	}
+	b.State = sandbox.StateStopped
 	return f.op(nil), nil
+}
+
+// removeRunning removes a sandbox while its commands run, as the user can do.
+func (f *fakeBoxes) removeRunning(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b := f.boxes[name]
+	b.State = sandbox.StateRemoving
+	for id, x := range f.execs {
+		if strings.HasPrefix(id, b.ID+".") && x.code == nil {
+			x.end <- 143
+		}
+	}
+	time.AfterFunc(20*time.Millisecond, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.boxes, name)
+	})
 }
 
 func (f *fakeBoxes) Remove(_ context.Context, key string, _ bool) (*sandbox.Operation, error) {
@@ -215,6 +243,9 @@ func (f *fakeBoxes) Attach(_ context.Context, id string) (net.Conn, error) {
 }
 
 func (f *fakeBoxes) CollectWork(ctx context.Context, key string, req sandbox.WorkRequest, fn func(*sandbox.Work, func(context.Context, io.Writer) error, func(context.Context, io.Writer) error) error) error {
+	if b, err := f.Lookup(key); err != nil || b.State == sandbox.StateRemoving {
+		return &sandbox.Error{Code: sandbox.CodeNotFound, Message: "no sandbox"}
+	}
 	w := &sandbox.Work{Repository: "/r", Base: strings.Repeat("a", 40), Commit: strings.Repeat("b", 40), CommitCount: 1,
 		Diff: &review.Diff{Changes: []review.Change{{Path: "x", Kind: review.KindAdded, LinesAdded: 5, LinesDeleted: 1}}}}
 	text := func(s string) func(context.Context, io.Writer) error {
@@ -470,6 +501,122 @@ func TestTaskFailures(t *testing.T) {
 	}
 }
 
+// The end of a command with the exit code 143 is not news of the agent when the
+// user removed the sandbox.
+func TestTaskSandboxRemoved(t *testing.T) {
+	f := newBoxes()
+	f.code = func(argv []string, name string) (int, bool) { return 0, argv[0] == "claude" && name == "gone-2" }
+	s := newService(t, f, t.TempDir(), 4)
+	_, err := s.Create(bg, Spec{Name: "gone", Prompt: "x", Agents: []string{"claude"}, Count: 2, Check: "make test", KeepRunning: true, Sandbox: SandboxSpec{Workspace: testRepo(t)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "gone", func(t *Task) bool {
+		return t.Attempts[0].State == StateRunning && t.Attempts[1].State == StateChecking
+	})
+	f.removeRunning("gone-1")
+	f.removeRunning("gone-2")
+	task := waitFor(t, s, "gone", ended)
+	if a := task.Attempts[0]; a.State != StateFailed || a.Error != "the sandbox was removed before the agent ended" || a.Hint == "" {
+		t.Errorf("attempt %+v", a)
+	}
+	if a := task.Attempts[1]; a.State != StateSucceeded || a.Check.ExitCode != nil || a.Check.Error != "the sandbox was removed before the check ended" {
+		t.Errorf("attempt %+v, check %+v", a, a.Check)
+	}
+}
+
+// The end of a task is news one time, after its last attempt. A stop by the
+// user is no news.
+func TestTaskEnded(t *testing.T) {
+	f := newBoxes()
+	f.code = func(argv []string, name string) (int, bool) {
+		return map[string]int{"news-2": 3}[name], !strings.HasPrefix(name, "stop")
+	}
+	news := make(chan *Task, 10)
+	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Ended: func(t *Task) { news <- t }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	repo := testRepo(t)
+	for _, name := range []string{"stop", "news"} {
+		if _, err := s.Create(bg, Spec{Name: name, Prompt: "x", Agents: []string{"claude"}, Count: 3, Parallel: 2, Sandbox: SandboxSpec{Workspace: repo}}); err != nil {
+			t.Fatal(err)
+		}
+		if name == "stop" {
+			if _, err := s.Stop(bg, name, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	waitFor(t, s, "news", ended)
+	s.Close()
+	close(news)
+	var got []string
+	for task := range news {
+		var states []string
+		for _, a := range task.Attempts {
+			states = append(states, string(a.State))
+		}
+		got = append(got, task.Name+" "+strings.Join(states, " "))
+	}
+	if want := []string{"news succeeded failed succeeded"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestTaskEndedInStop ends an attempt while the user stops another one. The
+// end is news only when it comes after the stop started.
+func TestTaskEndedInStop(t *testing.T) {
+	f := newBoxes()
+	f.code = func([]string, string) (int, bool) { return 0, false }
+	hold, stopping := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	f.stopping = func(key string) {
+		if key == "id-job-1" {
+			close(stopping)
+			<-hold
+		}
+	}
+	news := make(chan *Task, 10)
+	// The default limit is 1 on a computer with 3 processors or less.
+	two := func() config.Settings { return config.Settings{Tasks: config.Tasks{Parallel: 2}} }
+	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Settings: two, Ended: func(t *Task) { news <- t }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { release(); s.Close() })
+	if _, err := s.Create(bg, Spec{Name: "job", Prompt: "x", Agents: []string{"claude"}, Count: 2, Parallel: 2, Sandbox: SandboxSpec{Workspace: testRepo(t)}}); err != nil {
+		t.Fatal(err)
+	}
+	task := waitFor(t, s, "job", func(t *Task) bool {
+		return t.Attempts[0].State == StateRunning && t.Attempts[1].State == StateRunning
+	})
+	stopped := make(chan error, 1)
+	go func() {
+		_, err := s.Stop(bg, "job", 1)
+		stopped <- err
+	}()
+	<-stopping
+	f.mu.Lock()
+	f.execs[task.Attempts[1].Exec].end <- 0
+	f.mu.Unlock()
+	waitFor(t, s, "job", func(t *Task) bool { return t.Attempts[1].State.Final() })
+	release()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	close(news)
+	var got []State
+	for task := range news {
+		got = append(got, task.Attempts[0].State, task.Attempts[1].State)
+	}
+	if want := []State{StateStopped, StateSucceeded}; !slices.Equal(got, want) {
+		t.Errorf("the ended tasks have the attempts %q, want %q", got, want)
+	}
+}
+
 func TestTaskStop(t *testing.T) {
 	f := newBoxes()
 	f.code = func([]string, string) (int, bool) { return 0, false }
@@ -670,6 +817,53 @@ func TestLogResumeQuiet(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatalf("log %q", b)
 		}
+	}
+}
+
+// A guest or a host with much work can send the output again in parts, and the
+// connection can close in the meantime. The log has each line one time.
+func TestLogResumeParts(t *testing.T) {
+	var all []byte
+	for i := range 3000 {
+		all = fmt.Appendf(all, "line %d\n", i)
+	}
+	have, half := all[:len(all)-1000], all[:len(all)/2]
+	for name, connect := range map[string]func(l *logFile){
+		"a pause": func(l *logFile) {
+			l.write(half)
+			time.Sleep(3 * replayQuiet)
+			l.write(all[len(half):])
+		},
+		"a lost connection": func(l *logFile) {
+			l.write(half)
+			l.resume()
+			l.write(all)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				file := filepath.Join(t.TempDir(), "log")
+				l, err := openLog(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				l.write(have)
+				l.resume()
+				connect(l)
+				time.Sleep(2 * replayQuiet)
+				synctest.Wait()
+				if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, all) {
+					t.Errorf("the log has %d bytes, want %d: %v", len(got), len(all), err)
+				}
+				// The end of the command in a part of the output.
+				l.resume()
+				l.write(half)
+				l.close()
+				if got, err := os.ReadFile(file); err != nil || !bytes.Equal(got, all) {
+					t.Errorf("after the end, the log has %d bytes, want %d: %v", len(got), len(all), err)
+				}
+			})
+		})
 	}
 }
 

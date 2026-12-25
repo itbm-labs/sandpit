@@ -370,17 +370,17 @@ func runRemove(args []string) int {
 	if err := enterNamespace(); err != nil {
 		return fail(err)
 	}
-	code := 0
+	// The first error ends the remove: the driver gives the data folder of a
+	// sandbox last.
 	for _, d := range fs.Args() {
 		if err := checkAbs(d); err != nil {
-			code = fail(err)
-			continue
+			return fail(err)
 		}
 		if err := os.RemoveAll(d); err != nil {
-			code = fail(err)
+			return fail(err)
 		}
 	}
-	return code
+	return 0
 }
 
 // runDiskUsage prints the bytes that the files under one folder use on the

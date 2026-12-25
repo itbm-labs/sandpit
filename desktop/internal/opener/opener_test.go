@@ -158,7 +158,7 @@ func TestEditor(t *testing.T) {
 		t.Fatalf("calls = %q, want %q", r.calls, want)
 	}
 
-	// A named editor must be in PATH.
+	// A named editor must be on the computer.
 	r.calls = nil
 	if err := o.Editor(ctx, "code", dir); err == nil {
 		t.Fatal("Editor(code) with no code in PATH = nil, want an error")
@@ -182,6 +182,65 @@ func TestEditor(t *testing.T) {
 	}
 	if len(r.calls) != 0 {
 		t.Errorf("refused settings started %q", r.calls)
+	}
+}
+
+// An app that the user opens from the Finder has a PATH with no editor. The
+// app then uses the usual install folders of the editors.
+func TestEditorNotInPath(t *testing.T) {
+	const (
+		dir    = "/work"
+		code   = "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
+		zed    = "/Applications/Zed.app/Contents/MacOS/cli"
+		subl   = "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl"
+		goland = "/opt/homebrew/bin/goland"
+	)
+	r := &fakeRunner{}
+	mac := func(files ...string) *Opener {
+		return &Opener{
+			Runner: r, LookPath: pathOf(), GOOS: "darwin", Getenv: func(string) string { return "" },
+			Stat: func(p string) (fs.FileInfo, error) {
+				if p == dir {
+					return statDir(p)
+				}
+				return statOf(files...)(p)
+			},
+		}
+	}
+	for _, tt := range []struct {
+		o             *Opener
+		setting, want string
+	}{
+		{mac(code, zed), "", code},
+		{mac(zed, subl), "", zed},
+		{mac(zed, subl), "zed", zed},
+		{mac(code, subl), "subl", subl},
+		{mac(goland), "goland", goland},
+		{mac(goland), "", "/usr/bin/open"},
+	} {
+		r.calls = nil
+		if err := tt.o.Editor(context.Background(), tt.setting, dir); err != nil {
+			t.Errorf("Editor(%q): %v", tt.setting, err)
+			continue
+		}
+		if want := [][]string{{tt.want, dir}}; !slices.EqualFunc(r.calls, want, slices.Equal) {
+			t.Errorf("Editor(%q) started %q, want %q", tt.setting, r.calls, want)
+		}
+		if tt.setting != "" && !tt.o.Available(tt.setting) {
+			t.Errorf("Available(%q) = false", tt.setting)
+		}
+	}
+	o := mac(code)
+	for _, name := range []string{"cursor", "subl", "idea", "open"} {
+		if o.Available(name) {
+			t.Errorf("Available(%q) = true", name)
+		}
+	}
+	// The folders of macOS are not for another system.
+	o = mac(goland)
+	o.GOOS = "linux"
+	if o.Available("goland") {
+		t.Error("Linux uses a folder of macOS")
 	}
 }
 

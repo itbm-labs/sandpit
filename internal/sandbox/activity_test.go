@@ -62,16 +62,40 @@ func TestShortDuration(t *testing.T) {
 	}
 }
 
+// fakeWork is the work in the sandboxes of the fake driver, which its helper
+// measures.
+type fakeWork struct {
+	cpu atomic.Int64
+	do  atomic.Pointer[func()]
+}
+
+// set gives the work that is done before each measurement. nil ends the work.
+// So each measurement finds work, also when a busy computer stops the test
+// for a long time.
+func (w *fakeWork) set(do func()) {
+	if do == nil {
+		w.do.Store(nil)
+		return
+	}
+	w.do.Store(&do)
+}
+
+// useCPU uses much more CPU time than the smallest use (minUseCPU).
+func (w *fakeWork) useCPU() { w.cpu.Add(int64(time.Minute)) }
+
 // fakeStats gives the helper of the fake driver a CPU counter.
-func fakeStats(te *testEnv) *atomic.Int64 {
-	cpu := &atomic.Int64{}
-	cpu.Store(1)
+func fakeStats(te *testEnv) *fakeWork {
+	w := &fakeWork{}
+	w.cpu.Store(1)
 	te.drv.mu.Lock()
 	te.drv.control = func(_ string, req helperproto.ControlRequest) helperproto.ControlResponse {
-		return helperproto.ControlResponse{OK: req.Op == helperproto.OpStats, CPUNanos: cpu.Load(), CPUSource: helperproto.CPUSourceCgroup}
+		if do := w.do.Load(); do != nil {
+			(*do)()
+		}
+		return helperproto.ControlResponse{OK: req.Op == helperproto.OpStats, CPUNanos: w.cpu.Load(), CPUSource: helperproto.CPUSourceCgroup}
 	}
 	te.drv.mu.Unlock()
-	return cpu
+	return w
 }
 
 // withUseInterval makes a manager that measures the use each 20 ms.
@@ -92,7 +116,7 @@ func (te *testEnv) setIdle(key string, d time.Duration) {
 func TestIdleTimeout(t *testing.T) {
 	const idle = 150 * time.Millisecond
 	te := newTestEnv(t, withUseInterval)
-	cpu := fakeStats(te)
+	work := fakeStats(te)
 	start := func(name string) *Sandbox {
 		sb := te.create(CreateRequest{Name: name, Agent: "shell", Workspace: workspaceDir(t, name), Start: true})
 		eventually(t, "helper session", func() bool { return te.gw.served(sb.ID) > 0 })
@@ -128,23 +152,10 @@ func TestIdleTimeout(t *testing.T) {
 
 	// The CPU time.
 	sb = start("cpu")
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Millisecond):
-				cpu.Add(int64(5 * time.Millisecond))
-			}
-		}
-	}()
+	work.set(work.useCPU)
 	te.setIdle(sb.ID, idle)
 	runs("an agent that works", sb)
-	close(stop)
-	<-done
+	work.set(nil)
 	stopped(sb)
 
 	// The network.
@@ -153,25 +164,13 @@ func TestIdleTimeout(t *testing.T) {
 	te.mi.mu.Lock()
 	traffic := e.rt.gsb.Traffic
 	te.mi.mu.Unlock()
-	stop, done = make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Millisecond):
-				traffic.Add(100, 20)
-			}
-		}
-	}()
+	work.set(func() { traffic.Add(100_000, 20_000) })
 	te.setIdle(sb.ID, idle)
 	runs("a download", sb)
 	if got := te.get(sb.ID); got.NetReceived <= 0 || got.NetSent*5 != got.NetReceived {
 		t.Errorf("network: %d received, %d sent", got.NetReceived, got.NetSent)
 	}
-	close(stop)
-	<-done
+	work.set(nil)
 	stopped(sb)
 
 	// An attached client.
@@ -215,25 +214,19 @@ func TestIdleTimeoutGuestCPU(t *testing.T) {
 	const idle = 150 * time.Millisecond
 	te := newTestEnv(t, withUseInterval)
 	te.drv.mu.Lock()
+	var g atomic.Pointer[fakeGuest] // the guest, while it works
 	te.drv.control = func(string, helperproto.ControlRequest) helperproto.ControlResponse {
+		// The daemon asks the guest after the helper.
+		if g := g.Load(); g != nil {
+			g.cpu.Add(int64(time.Minute))
+		}
 		return helperproto.ControlResponse{OK: true}
 	}
 	te.drv.mu.Unlock()
 	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app"), Start: true})
-	g := te.drv.guest(sb.ID)
-	g.cpu.Store(1)
-	stop, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Millisecond):
-				g.cpu.Add(int64(5 * time.Millisecond))
-			}
-		}
-	}()
+	guest := te.drv.guest(sb.ID)
+	guest.cpu.Store(1)
+	g.Store(guest)
 	te.setIdle(sb.ID, idle)
 	runs := func(what string) {
 		t.Helper()
@@ -243,8 +236,7 @@ func TestIdleTimeoutGuestCPU(t *testing.T) {
 		}
 	}
 	runs("a quiet task that works")
-	close(stop)
-	<-done
+	g.Store(nil)
 	eventually(t, "the idle stop", func() bool { return te.get(sb.ID).State == StateStopped })
 	if got := te.get(sb.ID); got.StopReason != StopReasonIdleTimeout {
 		t.Errorf("stop reason %q, %q", got.StopReason, got.Error)
@@ -252,7 +244,7 @@ func TestIdleTimeoutGuestCPU(t *testing.T) {
 
 	// An older guest, and a value that cannot be real.
 	for _, cpu := range []int64{0, -1, maxCPUUsage + 1} {
-		g.cpu.Store(cpu)
+		guest.cpu.Store(cpu)
 		te.mustOp(te.m.Start(bg, sb.ID))
 		runs("a sandbox with no CPU time")
 		te.mustOp(te.m.Stop(bg, sb.ID, 0))
@@ -352,27 +344,32 @@ func TestStopIsUse(t *testing.T) {
 	}
 }
 
+// gone tells if the daemon removed the sandbox.
+func (te *testEnv) gone(sb *Sandbox) bool {
+	_, err := te.m.Get(bg, sb.ID)
+	var xerr *Error
+	return errors.As(err, &xerr) && xerr.Code == CodeNotFound
+}
+
+func (te *testEnv) createAutoRemove(name string) *Sandbox {
+	return te.create(CreateRequest{Name: name, Agent: "shell", Workspace: workspaceDir(te.t, name), Start: true, AutoRemove: true})
+}
+
+// endAgent ends the agent session of the sandbox with the exit code 0.
+func (te *testEnv) endAgent(sb *Sandbox) {
+	g := te.drv.guest(sb.ID)
+	g.mu.Lock()
+	g.execs[guestproto.AgentExecID] = &guestproto.Request{ExecID: guestproto.AgentExecID}
+	g.exited[guestproto.AgentExecID] = 0
+	g.mu.Unlock()
+}
+
 // TestAutoRemove checks when the daemon removes a sandbox with AutoRemove,
 // and when it keeps it.
 func TestAutoRemove(t *testing.T) {
 	te := newTestEnv(t, withUseInterval)
-	cpu := fakeStats(te)
-	gone := func(sb *Sandbox) bool {
-		_, err := te.m.Get(bg, sb.ID)
-		var xerr *Error
-		return errors.As(err, &xerr) && xerr.Code == CodeNotFound
-	}
-	create := func(name string) *Sandbox {
-		return te.create(CreateRequest{Name: name, Agent: "shell", Workspace: workspaceDir(t, name), Start: true, AutoRemove: true})
-	}
-
-	endAgent := func(sb *Sandbox) {
-		g := te.drv.guest(sb.ID)
-		g.mu.Lock()
-		g.execs[guestproto.AgentExecID] = &guestproto.Request{ExecID: guestproto.AgentExecID}
-		g.exited[guestproto.AgentExecID] = 0
-		g.mu.Unlock()
-	}
+	fakeStats(te)
+	gone, create, endAgent := te.gone, te.createAutoRemove, te.endAgent
 
 	// A stop of the user.
 	sb := create("stop")
@@ -407,45 +404,6 @@ func TestAutoRemove(t *testing.T) {
 	c.Close()
 	eventually(t, "the remove after the end of the agent", func() bool { return gone(sb) })
 
-	// Work that goes on after the end of the agent, for example a build that
-	// "sandpit exec -d" started, and short commands keep it.
-	for _, tc := range []struct {
-		name string
-		work func(sb *Sandbox)
-	}{
-		{"works", func(*Sandbox) { cpu.Add(int64(5 * time.Millisecond)) }},
-		{"commands", func(sb *Sandbox) {
-			e, xerr := te.mi.lookup(sb.ID)
-			if xerr != nil {
-				return
-			}
-			te.mi.use(e)()
-		}},
-	} {
-		sb = create(tc.name)
-		stop, done := make(chan struct{}), make(chan struct{})
-		go func() {
-			defer close(done)
-			for {
-				select {
-				case <-stop:
-					return
-				case <-time.After(5 * time.Millisecond):
-					tc.work(sb)
-				}
-			}
-		}()
-		time.Sleep(50 * time.Millisecond)
-		endAgent(sb)
-		time.Sleep(300 * time.Millisecond)
-		if got, err := te.m.Get(bg, sb.ID); err != nil || got.State != StateRunning {
-			t.Errorf("%s: the daemon stopped a sandbox in use: %v", tc.name, err)
-		}
-		close(stop)
-		<-done
-		eventually(t, "the remove after the end of the work", func() bool { return gone(sb) })
-	}
-
 	// A restart of the sandbox and a crash keep it.
 	sb = create("stays")
 	te.mustOp(te.m.Restart(bg, sb.ID, time.Second))
@@ -469,6 +427,37 @@ func TestAutoRemove(t *testing.T) {
 	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
 	if !gone(sb) {
 		t.Error("the sandbox stays after a stop")
+	}
+}
+
+// Work that goes on after the end of the agent, for example a build that
+// "sandpit exec -d" started, and short commands keep the sandbox.
+func TestAutoRemoveWork(t *testing.T) {
+	// The interval is longer than the time between a short command and the
+	// check of the daemon, also on a busy computer.
+	const interval = 200 * time.Millisecond
+	te := newTestEnv(t, func(te *testEnv, _ *Options) { te.useInterval = interval })
+	work := fakeStats(te)
+	for _, tc := range []struct {
+		name string
+		work func(sb *Sandbox)
+	}{
+		{"works", func(*Sandbox) { work.useCPU() }},
+		{"commands", func(sb *Sandbox) {
+			if e, xerr := te.mi.lookup(sb.ID); xerr == nil {
+				te.mi.use(e)()
+			}
+		}},
+	} {
+		sb := te.createAutoRemove(tc.name)
+		work.set(func() { tc.work(sb) })
+		te.endAgent(sb)
+		time.Sleep(5 * interval)
+		if te.gone(sb) || te.get(sb.ID).State != StateRunning {
+			t.Fatalf("%s: the daemon stopped a sandbox in use", tc.name)
+		}
+		work.set(nil)
+		eventually(t, "the remove after the end of the work", func() bool { return te.gone(sb) })
 	}
 }
 

@@ -324,7 +324,7 @@ Run sandpit doctor on the server for the host checks.`,
 		},
 	}
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table, json, or markdown for a bug report")
-	cmd.Flags().StringVar(&bundle, "bundle", "", "write the diagnostics for a bug report to this new `.tar.gz` file, with no secrets")
+	cmd.Flags().StringVar(&bundle, "bundle", "", "write the diagnostics for a bug report to this new .tar.gz file, with no secrets")
 	cmd.Flags().BoolVar(&isolation, "isolation", false, "start two small sandboxes, and check that the first one cannot reach this computer, the other sandbox, blocked hosts and secrets")
 	cmd.Flags().StringVar(&backend, "backend", "", "backend of the sandboxes of --isolation (the default is the backend of new sandboxes)")
 	return cmd
@@ -442,6 +442,9 @@ func (a *app) checkSettings() []check {
 	if err != nil {
 		c.Status, c.Message = checkFail, "the settings file has an error: "+err.Error()
 		c.Hint = "Correct the file with: sandpit settings edit. A daemon that runs keeps the old settings, and a new daemon does not start."
+		if errors.Is(err, fs.ErrPermission) {
+			c.Message, c.Hint = "cannot read the settings file: "+err.Error(), settingsAccessHint(file)+". A daemon that runs keeps the old settings, and a new daemon does not start."
+		}
 		return []check{c}
 	}
 	keys, err := config.UnknownKeys(file)
@@ -962,10 +965,21 @@ func (a *app) checkGit() check {
 		return c
 	}
 	c.Status, c.Message = checkOK, path
-	if v, err := a.probes.run(path, "--version"); err == nil {
+	v, err := a.probes.run(path, "--version")
+	if err != nil && a.probes.goos == "darwin" {
+		// /usr/bin/git of macOS is there on each Mac, but it works only with
+		// the command line tools.
+		c.Status, c.Message = checkWarn, path+" does not work. Clone mode needs Git on the host."
 		if l := firstLine(strings.TrimSpace(v)); l != "" {
-			c.Message += " (" + clean(truncate(l, 80)) + ")"
+			// Git can also fail for another reason, for example because the
+			// user did not accept the licence of Xcode.
+			c.Message += " Git says: " + clean(truncate(l, 200))
 		}
+		c.Hint = "Install the command line tools of macOS. Run: xcode-select --install"
+		return c
+	}
+	if l := firstLine(strings.TrimSpace(v)); err == nil && l != "" {
+		c.Message += " (" + clean(truncate(l, 80)) + ")"
 	}
 	return c
 }

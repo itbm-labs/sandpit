@@ -11,6 +11,7 @@ from ..models.workspace_mode import WorkspaceMode
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.resources import Resources
     from ..models.task_attempt import TaskAttempt
 
 
@@ -56,6 +57,8 @@ class Task:
         check (str | Unset): The check command.
         parallel (int | Unset):
         timeout_s (int | Unset):
+        resources (Resources | Unset):
+        keep_running (bool | Unset): True when the sandboxes run on after the end of their attempts.
     """
 
     id: str
@@ -71,6 +74,8 @@ class Task:
     check: str | Unset = UNSET
     parallel: int | Unset = UNSET
     timeout_s: int | Unset = UNSET
+    resources: Resources | Unset = UNSET
+    keep_running: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -103,6 +108,12 @@ class Task:
 
         timeout_s = self.timeout_s
 
+        resources: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.resources, Unset):
+            resources = self.resources.to_dict()
+
+        keep_running = self.keep_running
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -126,11 +137,16 @@ class Task:
             field_dict["parallel"] = parallel
         if timeout_s is not UNSET:
             field_dict["timeout_s"] = timeout_s
+        if resources is not UNSET:
+            field_dict["resources"] = resources
+        if keep_running is not UNSET:
+            field_dict["keep_running"] = keep_running
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.resources import Resources  # noqa: PLC0415
         from ..models.task_attempt import TaskAttempt  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -165,6 +181,15 @@ class Task:
 
         timeout_s = d.pop("timeout_s", UNSET)
 
+        _resources = d.pop("resources", UNSET)
+        resources: Resources | Unset
+        if isinstance(_resources, Unset):
+            resources = UNSET
+        else:
+            resources = Resources.from_dict(_resources)
+
+        keep_running = d.pop("keep_running", UNSET)
+
         task = cls(
             id=id,
             name=name,
@@ -179,6 +204,8 @@ class Task:
             check=check,
             parallel=parallel,
             timeout_s=timeout_s,
+            resources=resources,
+            keep_running=keep_running,
         )
 
         task.additional_properties = d

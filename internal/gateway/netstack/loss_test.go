@@ -6,93 +6,81 @@ import (
 	"context"
 	"io"
 	"net"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
 	"gvisor.dev/gvisor/pkg/tcpip/link/nested"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	tstack "gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
-// busyLink delivers the frames to the guest as the packet socket of runsc
-// does while the host is busy: it holds at most queueBytes, drops the
-// frames that do not fit, and the guest takes some frames each millisecond.
-type busyLink struct {
+// burstLink loses bursts of frames of one download, as the packet socket of
+// runsc does when a busy guest does not read it in time. It loses the first
+// copy of a segment in the last burstBytes of each burstEvery bytes. A
+// segment that comes again arrives, so the loss does not depend on the speed
+// of the test machine.
+type burstLink struct {
 	nested.Endpoint
-	queue        chan queuedFrame
-	bytes        atomic.Int64
-	frames, lost atomic.Int64
-}
-
-type queuedFrame struct {
-	protocol tcpip.NetworkProtocolNumber
-	pkt      *tstack.PacketBuffer
+	started atomic.Bool
+	// first is the number of the first byte, and next is the one after the
+	// last byte so far. Only the reader of the link uses them.
+	first, next uint32
+	lost        atomic.Int64
 }
 
 const (
-	// busyQueueBytes is the receive buffer of a packet socket with the
-	// default net.core.rmem_max, and busyFrameCost is about what the kernel
-	// counts for a frame in addition to its bytes.
-	busyQueueBytes = 425984
-	busyFrameCost  = 800
-	// busyBatch is the number of frames that the guest takes at a time.
-	busyBatch = 64
+	burstEvery = 1 << 20
+	// burstBytes is about a third of the bytes on the way to the guest.
+	burstBytes = 80_000
 )
 
-func newBusyLink(ctx context.Context, child tstack.LinkEndpoint) *busyLink {
-	l := &busyLink{queue: make(chan queuedFrame, busyQueueBytes/busyFrameCost)}
-	l.Endpoint.Init(child, l)
-	go func() {
-		for n := 0; ; n++ {
-			if n%busyBatch == 0 {
-				time.Sleep(time.Millisecond)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case f := <-l.queue:
-				l.bytes.Add(-int64(f.pkt.Size() + busyFrameCost))
-				l.Endpoint.DeliverNetworkPacket(f.protocol, f.pkt)
-				f.pkt.DecRef()
-			}
-		}
-	}()
-	return l
-}
-
 // DeliverNetworkPacket implements stack.NetworkDispatcher.
-func (l *busyLink) DeliverNetworkPacket(protocol tcpip.NetworkProtocolNumber, pkt *tstack.PacketBuffer) {
-	l.frames.Add(1)
-	size := int64(pkt.Size() + busyFrameCost)
-	if l.bytes.Add(size) > busyQueueBytes {
-		l.bytes.Add(-size)
+func (l *burstLink) DeliverNetworkPacket(protocol tcpip.NetworkProtocolNumber, pkt *tstack.PacketBuffer) {
+	if l.loses(protocol, pkt) {
 		l.lost.Add(1)
 		return
 	}
-	select {
-	case l.queue <- queuedFrame{protocol, pkt.IncRef()}:
-	default:
-		l.bytes.Add(-size)
-		l.lost.Add(1)
-		pkt.DecRef()
-	}
+	l.Endpoint.DeliverNetworkPacket(protocol, pkt)
 }
 
-// TestTCPBusyGuest checks that downloads go on when a busy guest loses
-// bursts of frames. With the RACK recovery of gVisor, almost each recovery
-// waits for retransmission timeouts, and the test takes 4 to 20 s in place
-// of 2 s.
-func TestTCPBusyGuest(t *testing.T) { forEachLink(t, testTCPBusyGuest) }
+func (l *burstLink) loses(protocol tcpip.NetworkProtocolNumber, pkt *tstack.PacketBuffer) bool {
+	ip := header.IPv4(pkt.Data().AsRange().ToSlice())
+	if protocol != ipv4.ProtocolNumber || ip.TransportProtocol() != tcp.ProtocolNumber {
+		return false
+	}
+	seg := header.TCP(ip.Payload())
+	n := uint32(len(seg.Payload()))
+	if n == 0 {
+		return false
+	}
+	seq := seg.SequenceNumber()
+	if l.started.CompareAndSwap(false, true) {
+		l.first, l.next = seq, seq
+	}
+	if int32(seq-l.next) < 0 {
+		return false // It comes again.
+	}
+	l.next = seq + n
+	return (seq-l.first)%burstEvery >= burstEvery-burstBytes
+}
 
-func testTCPBusyGuest(t *testing.T, link LinkKind) {
+// TestTCPBurstLoss checks that a download goes on at once when the link
+// loses a burst of frames. The recovery of RFC 6675 needs about 2
+// retransmission timeouts for each burst. The RACK recovery of gVisor needs
+// about 20. The time depends on the speed of the test machine, so the test
+// counts the timeouts only.
+func TestTCPBurstLoss(t *testing.T) { forEachLink(t, testTCPBurstLoss) }
+
+func testTCPBurstLoss(t *testing.T, link LinkKind) {
 	h := newHarness(t, link)
-	const conns, size = 8, 8 << 20
+	const bursts, size = 15, 15<<20 + 512<<10
 	h.connect(func(hdr helperproto.StreamHeader, c net.Conn) {
 		defer c.Close()
 		block := make([]byte, 64<<10)
@@ -102,34 +90,29 @@ func testTCPBusyGuest(t *testing.T, link LinkKind) {
 			}
 		}
 	})
-	busy := newBusyLink(t.Context(), newGuestLink(t, h.link, h.guestFD))
-	gs := h.guestStackOn(busy)
+	l := &burstLink{}
+	l.Endpoint.Init(newGuestLink(t, h.link, h.guestFD), l)
+	gs := h.guestStackOn(l)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	start := time.Now()
-	var wg sync.WaitGroup
-	for range conns {
-		wg.Go(func() {
-			c, err := gonet.DialContextTCP(ctx, gs, fullAddr("1.2.3.4:80"), ipv4.ProtocolNumber)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer c.Close()
-			_ = c.SetReadDeadline(start.Add(2 * time.Minute))
-			if n, err := io.Copy(io.Discard, c); err != nil || n != size {
-				t.Errorf("read %d bytes, want %d: %v", n, size, err)
-			}
-		})
+	c, err := gonet.DialContextTCP(ctx, gs, fullAddr("1.2.3.4:80"), ipv4.ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
 	}
-	wg.Wait()
-	took := time.Since(start)
+	defer c.Close()
+	_ = c.SetReadDeadline(start.Add(2 * time.Minute))
+	if n, err := io.Copy(io.Discard, c); err != nil || n != size {
+		t.Errorf("read %d bytes, want %d: %v", n, size, err)
+	}
 	st := h.st.impl.ts.Load().Stats().TCP
-	timeouts, recoveries := st.Timeouts.Value(), st.SACKRecovery.Value()
-	t.Logf("%s, with %d of %d frames lost, %d recoveries and %d timeouts",
-		took.Round(time.Millisecond), busy.lost.Load(), busy.frames.Load(), recoveries, timeouts)
-	// The time alone shows only a slow test machine.
-	if took > 4*time.Second && timeouts > recoveries/3 {
-		t.Fatalf("the downloads took %s, and %d of %d recoveries waited for a timeout", took, timeouts, recoveries)
+	timeouts, lost := st.Timeouts.Value(), l.lost.Load()
+	t.Logf("%s, with %d frames lost, %d recoveries and %d timeouts",
+		time.Since(start).Round(time.Millisecond), lost, st.SACKRecovery.Value(), timeouts)
+	if lost < bursts*40 {
+		t.Fatalf("the link lost only %d frames", lost)
+	}
+	if timeouts > bursts*10 {
+		t.Fatalf("the download waited for %d timeouts after %d bursts", timeouts, bursts)
 	}
 }

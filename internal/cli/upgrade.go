@@ -517,6 +517,10 @@ func (r *upgradeRun) explain(err error) error {
 	case errors.Is(err, context.Canceled):
 		return err
 	case errors.Is(err, update.ErrNoRelease):
+		if v, released := update.Release(version.Version); released && v.Prerelease() {
+			return &cmdError{msg: "there is no final release of Sandpit yet. This is the pre-release " + v.String(),
+				hint: "To install another pre-release, use the command on its page: " + r.src.Releases()}
+		}
 		return &cmdError{msg: err.Error(), hint: "Look for a release later. To use Sandpit now, build it from source: " + docInstall + "#install-from-source"}
 	case errors.Is(err, update.ErrBusy):
 		return &cmdError{msg: err.Error(), hint: "Wait until it ends, then run the command again."}

@@ -165,6 +165,36 @@ const (
 // errors.Is.
 var ErrUnreachable = errors.New("the Sandpit daemon is not reachable")
 
+// RequestError is a request to the daemon that got no complete answer, for
+// example because the daemon stopped. Its text never has the URL of the
+// request: the host of a local daemon and of a daemon over SSH is only a name
+// for the transport.
+type RequestError struct {
+	// Host is the host of a remote daemon, as Client.Host gives it, or "" for
+	// the local daemon.
+	Host string
+	Err  error
+}
+
+func (e *RequestError) Error() string {
+	const prefix = "request to the Sandpit daemon failed: "
+	if e.Lost() {
+		return prefix + "the connection closed before the end of the answer"
+	}
+	text := e.Err.Error()
+	var ue *url.Error
+	if errors.As(e.Err, &ue) {
+		text = strings.Replace(text, ue.Error(), ue.Err.Error(), 1)
+	}
+	return prefix + text
+}
+
+// Unwrap returns the error of the HTTP client.
+func (e *RequestError) Unwrap() error { return e.Err }
+
+// Lost tells if the connection broke after the client sent the request.
+func (e *RequestError) Lost() bool { return retryable(e.Err) }
+
 // UnreachableError tells that the client cannot connect to the daemon.
 type UnreachableError struct {
 	// Socket is the path of the API socket, the name of the named pipe on
@@ -1046,7 +1076,11 @@ func (c *Client) transportErr(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return fmt.Errorf("request to the Sandpit daemon failed: %w", err)
+	e := &RequestError{Err: err}
+	if c.Remote() {
+		e.Host = c.Host()
+	}
+	return e
 }
 
 // responseError makes an *Error from an answer that is not a success.

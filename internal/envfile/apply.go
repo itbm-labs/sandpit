@@ -220,6 +220,10 @@ func (a *applier) warn(ri *ResultItem, msg string) {
 
 func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 	ri := ResultItem{Key: it.Key, Name: it.Name()}
+	if sb := it.Sandbox; sb != nil {
+		// An error before the first change shows the state too.
+		ri.Sandbox, ri.State = sb, string(sb.State)
+	}
 	a.values = map[string]string{}
 	defer func() { a.values = nil }()
 	for _, w := range it.Warnings {
@@ -230,7 +234,11 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 		return ri, err
 	}
 	if missing := missingSecrets(it.Spec, it.Name(), secrets); len(missing) > 0 {
-		return ri, fmt.Errorf("the required secrets %s do not exist; set them first", strings.Join(missing, ", "))
+		name := missing[0]
+		if len(missing) > 1 {
+			name = "NAME"
+		}
+		return ri, fmt.Errorf("the required secrets %s do not exist; set each one with: sandpit secret set %s", strings.Join(missing, ", "), name)
 	}
 	sb := it.Sandbox
 	action := ""
@@ -270,6 +278,7 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 			// with the sandbox, but later. Remove the definitions of the
 			// file now, so that the new sandbox gets new definitions.
 			a.removeMCP(ctx, it.Key, sb.Name, &ri)
+			ri.Sandbox, ri.State = nil, ""
 			sb, action = nil, ResultRecreated
 		} else {
 			for _, d := range it.Drift {
@@ -298,7 +307,7 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 		return ri, err
 	}
 	if it.RunSetup {
-		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup, it.SetupFrom, &ri)
+		n, err := a.setup(ctx, it.Key, sb, it.Spec, it.SetupFrom, &ri)
 		ri.Setup = n
 		if err != nil {
 			return ri, err
@@ -371,7 +380,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 		}
 	}
 	if len(it.Spec.Setup) > 0 {
-		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup, 0, &ri)
+		n, err := a.setup(ctx, it.Key, sb, it.Spec, 0, &ri)
 		ri.Setup = n
 		if err != nil {
 			return ri, err
@@ -616,7 +625,7 @@ func checkCreated(it *Item, sb *api.Sandbox) error {
 // tells. It tells if it changed something. It sets ri.MCPApproval.
 func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secrets []api.Secret, ri *ResultItem) (bool, error) {
 	s := it.Spec
-	live := &Item{Key: s.Key, Spec: s, Sandbox: sb, mcp: it.mcp}
+	live := &Item{Key: s.Key, Spec: s, Sandbox: sb, mcp: it.mcp, updates: it.updates}
 	if err := live.diffLive(ctx, a.c, secrets); err != nil {
 		return false, err
 	}
@@ -657,11 +666,16 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		}
 		changed = true
 	}
+	var made []string
 	for _, p := range live.AddPorts {
 		a.out.Progress(s.Key, "Publishing the port "+portText(p))
 		got, err := a.c.PublishPort(ctx, name, p)
 		if err != nil {
+			a.savePorts(ctx, live, made, ri)
 			return changed, err
+		}
+		if got != nil && portID(*got) != "" {
+			made = append(made, portID(*got))
 		}
 		if got != nil && got.State != nil && *got.State == api.PortStateFailed {
 			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(*got)+portError(*got))
@@ -671,6 +685,7 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		}
 		changed = true
 	}
+	a.savePorts(ctx, live, made, ri)
 	for _, p := range live.RetryPorts {
 		a.out.Progress(s.Key, "Trying again to open the published port "+portText(p))
 		// The port stays failed when this does not work, as after a start.
@@ -707,6 +722,25 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		}
 	}
 	return changed, nil
+}
+
+// savePorts records in the labels of the sandbox of it that Apply published
+// the ports with the IDs made (LabelPorts). A sandbox with no labels of an
+// entry gets no record. A problem is a warning: the ports are open.
+func (a *applier) savePorts(ctx context.Context, it *Item, made []string, ri *ResultItem) {
+	if l := it.Sandbox.Labels; len(made) == 0 || !it.updates || l == nil || (*l)[LabelFile] == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), labelWait)
+	defer cancel()
+	ids := slices.Concat(it.madePorts, made)
+	if it.oldPorts {
+		ids = slices.Insert(ids, 0, partialPorts)
+	}
+	labels := map[string]string{LabelPorts: strings.Join(ids, " ")}
+	if _, err := a.c.UpdateSandbox(ctx, it.Sandbox.Name, api.SandboxUpdate{Labels: &labels}); err != nil {
+		a.warn(ri, "cannot record the published ports, so env up does not remove them when the file changes: "+cleanText(err.Error(), 512))
+	}
 }
 
 // warnMCPApproval warns for each MCP server of ri that waits for an

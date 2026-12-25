@@ -1381,7 +1381,9 @@ func (d *driver) Remove(ctx context.Context, id string) error {
 	if err := d.removeJail(id, data); err != nil {
 		return fmt.Errorf("remove sandbox %s: %w", id, err)
 	}
-	for _, p := range append([]string{data, run}, d.opts.Paths.EarlierSandboxRuntimeDirs(id)...) {
+	// The data folder goes last: with it, the next start of the daemon finds a
+	// remove that did not end.
+	for _, p := range append(append([]string{run}, d.opts.Paths.EarlierSandboxRuntimeDirs(id)...), data) {
 		if err := os.RemoveAll(p); err != nil {
 			return fmt.Errorf("remove sandbox %s: %w", id, err)
 		}

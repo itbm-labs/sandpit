@@ -34,7 +34,7 @@ describe("Checkpoints tab", () => {
     show(direct);
     await waitFor(() => expect(rows().length).toBe(3));
     expect(rows()[0].textContent).toContain("tests-green");
-    expect(rows()[1].textContent).toContain("before-refactorcp-5b1f0a72Yours50.4 MiBshared1212 files");
+    expect(rows()[1].textContent).toContain("before-refactorcp-5b1f0a72Yours50.4 MiBshared1,212 files");
     expect(rows()[2].textContent).toContain("Before a run");
     expect(screen.queryByTestId("undo-restore")).toBeNull();
   });
@@ -78,6 +78,36 @@ describe("Checkpoints tab", () => {
       expect((await within(dialog).findByTestId("error-note")).textContent).toContain("too little free space");
     } finally {
       restore();
+    }
+  });
+
+  it("shows the progress again after the user opened another tab", async () => {
+    let end: (op: unknown) => void = () => undefined;
+    const wait = registerMethod(`${servicesPkg}.SandboxService.Wait`, () => new Promise((resolve) => (end = resolve)));
+    try {
+      const first = show(direct);
+      await waitFor(() => expect(rows().length).toBe(3));
+      fireEvent.click(screen.getByTestId("checkpoint-create"));
+      fireEvent.click(screen.getByTestId("checkpoint-new-ok"));
+      await screen.findByTestId("checkpoint-work");
+      first.unmount();
+
+      // The tab of another sandbox does not show it.
+      const other = show(review);
+      await waitFor(() => expect(rows().length).toBe(2));
+      expect(screen.queryByTestId("checkpoint-work")).toBeNull();
+      other.unmount();
+
+      show(direct);
+      expect(screen.getByTestId("checkpoint-work").textContent).toContain("Sandpit makes the checkpoint");
+      await waitFor(() => expect(rows().length).toBeGreaterThan(2));
+      expect((screen.getByTestId("checkpoint-create") as HTMLButtonElement).disabled).toBe(true);
+      end({});
+      expect(await screen.findByText("The checkpoint is ready.")).toBeTruthy();
+      expect(screen.queryByTestId("checkpoint-work")).toBeNull();
+      expect((screen.getByTestId("checkpoint-create") as HTMLButtonElement).disabled).toBe(false);
+    } finally {
+      wait();
     }
   });
 

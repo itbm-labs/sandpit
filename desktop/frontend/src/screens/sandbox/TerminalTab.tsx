@@ -292,14 +292,16 @@ export function TerminalTab({ sandbox, busy, onStart, onStartToContinue }: Termi
       ) : !running ? (
         <div className="note info" data-testid="terminal-stopped">
           <p>Start the sandbox to open a terminal.</p>
-          <button type="button" className="btn small primary" onClick={onStart} disabled={busy}>
-            Start
-          </button>
-          {hasConversations(sandbox) ? (
-            <button type="button" className="btn small" onClick={() => void startToContinue()} disabled={busy} data-testid="terminal-start-continue">
-              Start and continue the last conversation
+          <div className="actions">
+            <button type="button" className="btn small primary" onClick={onStart} disabled={busy}>
+              Start
             </button>
-          ) : null}
+            {hasConversations(sandbox) ? (
+              <button type="button" className="btn small" onClick={() => void startToContinue()} disabled={busy} data-testid="terminal-start-continue">
+                Start and continue the last conversation
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
       {sessions.map((s) => (

@@ -75,6 +75,6 @@
 }
 
 .kit-description {
-  display: block;
+  max-width: 420px;
   font-size: 12.5px;
 }

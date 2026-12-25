@@ -3096,9 +3096,12 @@ is [Templates](../templates.md).
 - `env up` finds the sandboxes of a file by the labels
   `io.sandpit.env.file` and `io.sandpit.env.key`. The label
   `io.sandpit.env.vars` has 16 bits of the digest of `env`, so that `env up`
-  finds a change. It is too short to confirm a guess of a value. A sandbox
-  can have at most 32 labels. The create sets them, and they are fixed from
-  then on.
+  finds a change. It is too short to confirm a guess of a value.
+  `io.sandpit.env.kit-args` has the same for the `args` of the kits.
+  `io.sandpit.env.ports` has a short digest of each port that `env up`
+  published, with the time of the publish. So `env up` removes only its own
+  ports. A sandbox can have at most 32 labels. The create sets them, and
+  `PATCH /v1/sandboxes/{id}` changes them.
   `GET /v1/sandboxes?label=key=value` returns only the sandboxes with all
   the labels of the request.
 - The network rules of a file are policy rules with the source `env`. Such
@@ -3418,7 +3421,9 @@ a loss cheap:
 - The shortest retransmission timeout is 50 ms, not 200 ms. The guest is on
   the same host.
 
-`TestTCPBusyGuest` simulates a guest that reads its frames too slowly.
+`TestTCPBurstLoss` loses the same bursts of frames of a download each time,
+and counts the retransmission timeouts. The count does not depend on the speed
+of the test machine.
 
 The MTU of the guest link depends on the backend:
 
@@ -4714,6 +4719,11 @@ The user guide is [Agent status and notifications](../agent-status.md).
   decides if the user gets a notification, and who shows it: the desktop
   app, the daemon or an attached terminal. It publishes one
   `notification` event and runs the programs of `hooks.notify`.
+- Package `tasks` calls `Options.Ended` after the last attempt of a task,
+  but not after a stop by the user. The notifier then makes one notification
+  with the event `finished` or `failed`. Its event has `task` and no
+  `sandbox`. An attempt has no agent session, so its end has no
+  `agent.state` event.
 - After a start of the daemon, a state of the last minute gives a
   notification, but not when `<state>/notifications.json` has it. The state
   can have started while no daemon ran.

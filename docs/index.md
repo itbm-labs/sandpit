@@ -5,6 +5,9 @@ isolated sandboxes on your own computer. This page lists all the pages of
 the documentation. When you are new to Sandpit, read the pages of the first
 part in their order.
 
+There is no release yet. You build Sandpit from source, and it works on
+Linux. See [Status](status.md) for macOS and Windows.
+
 ## Get started
 
 1. [Your first run](guides/first-run.md): from the source code to the first

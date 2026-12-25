@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -50,8 +52,11 @@ const (
 //
 // It prints the base, the commit of HEAD, the ref of HEAD and the number of
 // commits, each with a NUL byte. A private index has the untracked files, so
-// that git diff shows them and the index of the agent does not change. A
-// diff that an earlier daemon did not remove goes after an hour.
+// that git diff shows them and the index of the agent does not change. It
+// keeps the time of the index, or git misses a change of a file with the same
+// size in the same second. A diff that an earlier daemon did not remove goes
+// after an hour, with its index. The index of a diff that runs stays: its time
+// can be old, but its output file is new.
 const cloneDiffScript = `IFS= read -r _ || exit 3
 c=$1 f=$1/.git/$2 n=$4
 export GIT_ALTERNATE_OBJECT_DIRECTORIES="$3"
@@ -59,7 +64,11 @@ shift 4
 cd "$c" || exit 3
 command -v git >/dev/null || exit 127
 g() { git --git-dir="$c/.git" --work-tree="$c" "$@"; }
-find "$c/.git" -maxdepth 1 -name '` + cloneDiffFile + `*' -mmin +60 -exec rm -f {} + 2>/dev/null
+find "$c/.git" -maxdepth 1 -name '` + cloneDiffFile + `*' -mmin +60 -exec sh -c 'for f; do
+  d=${f%%%%.lock}; d=${d%%%%.index}
+  [ "$d" != "$f" ] && [ -e "$d" ] || rm -f "$f" "$f.index" "$f.index.lock"
+done' sh {} + 2>/dev/null
+: >"$f" || exit 4
 tips=
 while [ "$n" -gt 0 ]; do
   tips="$tips $1"
@@ -80,7 +89,7 @@ from=${base:-$(g hash-object -t tree /dev/null)}
 ref=$(g symbolic-ref --quiet HEAD)
 index=$(g rev-parse --path-format=absolute --git-path index 2>/dev/null) || index=$c/.git/index
 rm -f "$f.index"
-if [ -f "$index" ]; then cp "$index" "$f.index" || exit 4; fi
+if [ -f "$index" ]; then cp -p "$index" "$f.index" || exit 4; fi
 export GIT_INDEX_FILE="$f.index"
 g -c advice.addEmbeddedRepo=false add --intent-to-add -- . 2>/dev/null ||
   g ls-files -z --others --exclude-standard | xargs -0 -n 1 git --git-dir="$c/.git" --work-tree="$c" --literal-pathspecs -c advice.addEmbeddedRepo=false add --intent-to-add -- 2>/dev/null
@@ -156,6 +165,9 @@ func (r *cloneDiffRun) tips(ctx context.Context) ([]string, *Error) {
 func (r *cloneDiffRun) fail(ctx context.Context, err error) *Error {
 	if ctx.Err() != nil {
 		return asError(ctx.Err(), CodeUnavailable)
+	}
+	if _, serr := os.Stat(r.sb.Clone.Source); errors.Is(serr, fs.ErrNotExist) {
+		return newError(CodeConflict, folderBackHint(r.sb.Name)+".", "the workspace %s of sandbox %s does not exist any more", r.sb.Clone.Source, r.sb.Name)
 	}
 	return reviewError(r.sb.Name, "read the changes", err)
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/tasks"
 	"github.com/itbm-labs/sandpit/internal/workspace"
@@ -321,7 +322,11 @@ func apiTask(t *tasks.Task) api.Task {
 		Id: t.ID, Name: t.Name, Prompt: t.Prompt, Repository: t.Repository, Base: t.Base, Folder: ptrIf(t.Folder),
 		Mode: api.WorkspaceMode(t.Sandbox.Mode), Active: t.Active(), CreatedAt: t.CreatedAt,
 		Check: ptrIf(t.Check), Parallel: ptrIf(t.Parallel), TimeoutS: ptrIf(int(t.Timeout / time.Second)),
-		Attempts: make([]api.TaskAttempt, 0, len(t.Attempts)),
+		KeepRunning: ptrIf(t.KeepRunning),
+		Attempts:    make([]api.TaskAttempt, 0, len(t.Attempts)),
+	}
+	if r := t.Sandbox.Resources; r != (backend.Resources{}) {
+		out.Resources = &api.Resources{Cpus: ptrIf(r.CPUs), MemoryBytes: ptrIf(r.MemoryBytes), DiskBytes: ptrIf(r.DiskBytes)}
 	}
 	for _, a := range t.Attempts {
 		v := api.TaskAttempt{

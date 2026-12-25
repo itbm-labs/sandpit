@@ -318,11 +318,11 @@ func (t *credTransport) prepare(r *http.Request, method, tool string, rate []str
 	return vals, nil
 }
 
-// refusedError is the error of a request over a rate limit, which the
-// gateway did not send. The Auditor wrote the mcp-call record of the
-// request, with the decision deny, so the broker writes none: it would show
-// an allowed call. A server cannot make this error, whatever code it
-// answers with.
+// refusedError is the error of a request that the gateway did not send: it
+// is over a rate limit, or it sends a credential to a host outside its
+// binding. The Auditor wrote the deny record of the request, so the broker
+// writes no mcp-call record: it would show an allowed call. A server cannot
+// make this error, whatever code it answers with.
 type refusedError struct{ err *jsonrpc.Error }
 
 func (e *refusedError) Error() string { return e.err.Error() }
@@ -333,8 +333,8 @@ func (e *refusedError) Unwrap() error { return e.err }
 // not a state of the server.
 func (t *credTransport) misuse(method, tool string, m *credentials.Misuse) error {
 	t.opts.Auditor.Misuse(t.sb, t.srv, method, tool, m)
-	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams,
-		Message: "The MCP gateway blocked the request, because it sends a credential of the sandbox to a host outside its binding (" + m.Error() + ")."}
+	return &refusedError{&jsonrpc.Error{Code: jsonrpc.CodeInvalidParams,
+		Message: "The MCP gateway blocked the request, because it sends a credential of the sandbox to a host outside its binding (" + m.Error() + ")."}}
 }
 
 // CodeRateLimited is the JSON-RPC error of a request that the MCP gateway

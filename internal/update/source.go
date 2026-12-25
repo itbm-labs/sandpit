@@ -90,6 +90,9 @@ func loopback(u *url.URL) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// Releases is the address of the page with all releases.
+func (s *Source) Releases() string { return s.base }
+
 // Page is the address of the page with the notes of a release.
 func (s *Source) Page(v Version) string { return s.base + "/tag/v" + v.String() }
 

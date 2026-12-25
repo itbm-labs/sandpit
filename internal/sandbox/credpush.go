@@ -103,6 +103,7 @@ func (m *Manager) PushCredential(ctx context.Context, c CredentialChange) []Cred
 }
 
 func (m *manager) pushCredential(ctx context.Context, c CredentialChange) []CredentialSandbox {
+	m.forksGotSecret(c.Scope)
 	targets := m.credentialTargets(c)
 	type result struct {
 		i       int

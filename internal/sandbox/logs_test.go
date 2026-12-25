@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -266,6 +267,7 @@ func TestLogState(t *testing.T) {
 		{"all", logState{Total: 3}, []byte("abc"), 3},
 		{"more", logState{Total: 3}, []byte("abcdef"), 3},
 		{"another session", logState{Total: 9}, []byte("abc"), -1},
+		{"part of a full ring", logState{Total: 5, Tail: []byte("cde")}, []byte("bcdefg"), 4},
 		{"full ring", logState{Total: 1 << 20, Tail: ring[agentRing-100 : agentRing-20]}, ring, 0},
 		{"lost output", logState{Total: 1 << 20, Tail: []byte("gone")}, ring, 0},
 		{"no tail", logState{Total: 0}, ring, 0},
@@ -450,6 +452,118 @@ func TestFollowLogs(t *testing.T) {
 	}
 	err := te.m.Logs(context.Background(), sb.ID, LogRequest{Source: "x\x1b"}, func([]LogEntry) error { return nil })
 	wantCode(t, err, CodeInvalid)
+}
+
+// TestAgentLogLateReplay checks a guest that sends the output that it kept late
+// or in parts, or whose connection closes in the meantime. The log has each
+// line one time.
+func TestAgentLogLateReplay(t *testing.T) {
+	const pid = 7
+	errLost := errors.New("the connection closed")
+	type part struct {
+		after time.Duration
+		data  string
+	}
+	for _, tc := range []struct {
+		name  string
+		parts []part
+		end   error
+		// again is the output of one more connection.
+		again string
+		want  []string
+	}{
+		{"late", []part{{3 * logReplayWait, "one\r\ntwo\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
+		{"in parts", []part{{0, "one\r\n"}, {3 * logReplayWait, "two\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
+		{"slow", []part{{0, "one\r\n"}, {logReplayMax * 2 / 3, "two"}, {logReplayMax * 2 / 3, "\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
+		{"not at all", []part{{2 * logReplayMax, "one\r\n"}}, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
+		{"closed", []part{{0, "one\r\n"}}, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
+		{"closed at once", nil, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
+		{"another session", []part{{0, "new\r\n"}}, errAgentEnded, "", []string{"one", "two", "new"}},
+		{"another session that runs", []part{{0, "new\r\n"}, {2 * logReplayMax, "more\r\n"}}, errAgentEnded, "", []string{"one", "two", "new", "more"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rt := &runtime{ctx: t.Context(), run: time.Now()}
+				b := &logBook{dir: t.TempDir(), helperDir: t.TempDir(), warn: func(msg string, err error) { t.Error(msg, err) }}
+				defer func() { _ = b.remove() }()
+				connect := func(end error, parts ...part) {
+					t.Helper()
+					frames, readErr, done := make(chan []byte), make(chan error, 1), make(chan struct{})
+					defer close(done)
+					go func() {
+						defer close(frames)
+						for _, p := range parts {
+							select {
+							case <-time.After(p.after):
+							case <-done:
+								return
+							}
+							select {
+							case frames <- []byte(p.data):
+							case <-done:
+								return
+							}
+						}
+						readErr <- end
+					}()
+					if err := rt.recordFrames(b, pid, frames, readErr); (err == nil) != (end == errAgentEnded) {
+						t.Fatal(err)
+					}
+				}
+				connect(errLost, part{0, "one\r\ntwo\r\n"})
+				connect(tc.end, tc.parts...)
+				if tc.again != "" {
+					connect(errAgentEnded, part{0, tc.again})
+				}
+				list, _, stop, err := b.open(LogRequest{Source: LogAgent, Tail: -1})
+				if err != nil {
+					t.Fatal(err)
+				}
+				stop()
+				var got []string
+				for _, e := range list {
+					got = append(got, e.Message)
+				}
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("log %q, want %q", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// TestAgentLogLateBusy checks a slow guest with a program that writes all the
+// time: the log goes on soon after the output that the guest agent kept.
+func TestAgentLogLateBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rt := &runtime{ctx: t.Context(), run: time.Now()}
+		b := &logBook{dir: t.TempDir(), helperDir: t.TempDir(), warn: func(msg string, err error) { t.Error(msg, err) }}
+		defer func() { _ = b.remove() }()
+		b.session(rt.run, 7, []byte("one\r\n"))
+		frames, readErr, done := make(chan []byte), make(chan error, 1), make(chan error, 1)
+		go func() { done <- rt.recordFrames(b, 7, frames, readErr) }()
+		for _, p := range []string{"o", "n", "e\r\n"} {
+			time.Sleep(logReplayMax * 2 / 3)
+			frames <- []byte(p)
+		}
+		for i := range 300 {
+			frames <- fmt.Appendf(nil, "line %d\r\n", i)
+			time.Sleep(logReplayWait / 3)
+		}
+		list, _, stop, err := b.open(LogRequest{Source: LogAgent, Tail: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop()
+		if len(list) < 200 || list[0].Message != "one" || list[1].Message != "line 0" {
+			t.Errorf("the log has %d lines while the program writes", len(list))
+		}
+		readErr <- errAgentEnded
+		close(frames)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // TestFollowSlow checks a client that does not read: the log goes on, and

@@ -25,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Guest values.
@@ -432,9 +433,58 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 	}
 	if m.hostDiskFull(err) {
 		return newError(CodeUnavailable, diskspace.Hint, "sandbox %s did not start: %s: %s",
-			sb.Name, diskspace.Message, cleanText(err.Error(), maxErrText))
+			sb.Name, diskspace.Message, startReason(err))
 	}
-	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, cleanText(err.Error(), maxErrText))
+	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, startReason(err))
+}
+
+// logTailMark is the text between the error of a driver and the end of the
+// helper log (helperproc.LogTail).
+const logTailMark = "\nthe end of "
+
+// guestStoppedMark is in the line of the helper log that tells how runsc
+// ended (package vmm). The helper writes it with the level INFO, because a
+// stop of the sandbox also gives it.
+const guestStoppedMark = ` msg="guest stopped" runsc=`
+
+// startReason returns the text of an error of Driver.Start for a message.
+// The error can have the end of the helper log, with one entry in each
+// line. The cause is in the last lines, so a long log loses its first
+// lines. The lines that only tell what the helper does go too. When no line
+// remains, the line about a runsc that failed is the cause.
+func startReason(err error) string {
+	head, tail, ok := strings.Cut(err.Error(), logTailMark)
+	head = cleanText(head, maxErrText)
+	if !ok {
+		return head
+	}
+	_, tail, _ = strings.Cut(tail, "\n") // The path of the log.
+	runsc := ""
+	lines := slices.DeleteFunc(strings.Split(tail, "\n"), func(l string) bool {
+		if strings.TrimSpace(l) == "" {
+			return true
+		}
+		info := strings.HasPrefix(l, "time=") && strings.Contains(l, " level=INFO ")
+		if info && strings.Contains(l, guestStoppedMark) && !strings.Contains(l, guestStoppedMark+`"exit status 0"`) {
+			runsc = l
+		}
+		return info
+	})
+	if len(lines) == 0 {
+		if runsc == "" {
+			return head
+		}
+		lines = []string{runsc}
+	}
+	const sep = "; "
+	room := maxErrText - len(head)
+	first := len(lines) - 1
+	for n := len(lines[first]); first > 0; first-- {
+		if n += len(sep) + len(lines[first-1]); n > room {
+			break
+		}
+	}
+	return head + ". The log of the helper ends with: " + cleanText(strings.Join(lines[first:], sep), max(room, maxErrText/4))
 }
 
 // lockedError returns the error for a disk that another process still uses
@@ -467,7 +517,7 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 	if strings.HasPrefix(sb.Template.Ref, personalRepo) {
 		// The daemon makes this image from the settings of the user, which
 		// can be different now.
-		return nil, newError(CodeConflict, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again.",
+		return nil, newError(CodeConflict, m.templateGoneHint(sb),
 			"the image with the personal setup of sandbox %s is not on the host", sb.Name)
 	}
 	progress(fetchText(sb.Template.Ref))
@@ -477,10 +527,46 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 	}
 	t := got.tpl
 	if sb.Template.Digest != "" && t.Digest != sb.Template.Digest {
-		return nil, newError(CodeConflict, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again.",
+		return nil, newError(CodeConflict, m.templateGoneHint(sb),
 			"the template %s of sandbox %s is not on the host, and the reference now names another image", sb.Template.Ref, sb.Name)
 	}
 	return t, nil
+}
+
+// templateGoneHint is the advice for a sandbox whose template is not on the
+// host any more. The sandbox cannot start, and it can have the only copy of
+// the work of its agent. So the advice first tells how to get the template back
+// and which command reads the work of a stopped sandbox, and then tells about a
+// remove. A pr of a clone and a fork need a start, and a checkpoint goes away
+// with the sandbox, so they do not help here.
+func (m *manager) templateGoneHint(sb *Sandbox) string {
+	hint := ""
+	ref := sb.Template.Ref
+	_, _, local := officialtemplates.ParseRef(ref)
+	for _, p := range []string{personalRepo, "oci-layout:", "docker-archive:"} {
+		local = local || strings.HasPrefix(ref, p)
+	}
+	if !local && sb.Template.Digest != "" && !strings.Contains(ref, "@") {
+		hint = "If the registry still has the image of the sandbox, get it, and then start the sandbox again: sandpit template pull " + ref + "@" + sb.Template.Digest + ". "
+	}
+	switch _, reads := m.drivers[sb.Backend].(backend.ReviewReader); {
+	case sb.Mode == ModeReview && reads:
+		hint += "To save the changes of review mode, run: sandpit apply " + sb.Name + ". "
+	case sb.Mode == ModeReview:
+		hint += "Sandpit cannot read the changes of review mode before the sandbox starts, so keep the sandbox when you need them. "
+	case sb.Mode == ModeClone && sb.Clone != nil && sb.Clone.Head != "" && !sb.Clone.CheckedAt.IsZero():
+		hint += "To see the commits that Sandpit got at the last stop, run: sandpit diff " + sb.Name + ". "
+	}
+	return hint + "A remove of the sandbox deletes the work that is only in it. " +
+		"If you do not need this work, remove the sandbox (sandpit rm " + sb.Name + ") and make it again."
+}
+
+// folderBackHint is the start of the advice for a workspace that moved or
+// went away on the host. The sandbox can have the only copy of the work of its
+// agent, so a remove is not the first advice.
+func folderBackHint(name string) string {
+	return "Put the folder back at this path, then try again. A remove of the sandbox deletes the work that is only in it. " +
+		"If you do not need this work, remove the sandbox (sandpit rm " + name + ") and make it again"
 }
 
 // checkSources checks the mount sources again before a start. The manager
@@ -493,7 +579,7 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 func (m *manager) checkSources(sb *Sandbox) *Error {
 	base := baseMounts(sb)
 	for i, mt := range sb.Mounts {
-		hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the folders that you want to share."
+		hint := folderBackHint(sb.Name) + " with the folders that you want to share."
 		if i >= base && sb.Kit == nil && sb.Helper == nil {
 			// An update can remove this mount, and the sandbox keeps its disk.
 			hint = "Bring the folder back, or remove the mount: sandpit update " + sb.Name + " --rm-mount " + termtext.ShellWord(mt.Destination)
@@ -1177,7 +1263,8 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	if err := m.removeSandboxCheckpoints(sb.ID, sb.Backend); err != nil {
 		return nil, fail("cannot remove the checkpoints of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
-	for _, d := range []string{m.paths.SandboxDataDir(sb.ID), m.paths.SandboxRuntimeDir(sb.ID)} {
+	// The data folder goes last: it tells the next daemon what to remove.
+	for _, d := range []string{m.paths.SandboxRuntimeDir(sb.ID), m.paths.SandboxDataDir(sb.ID)} {
 		if err := os.RemoveAll(d); err != nil {
 			return nil, fail("cannot remove the folder %s: %s", d, cleanText(err.Error(), maxErrText))
 		}

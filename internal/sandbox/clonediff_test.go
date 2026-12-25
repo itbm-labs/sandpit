@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -127,6 +128,64 @@ func TestCloneDiff(t *testing.T) {
 	}
 }
 
+// TestCloneDiffSameTime changes a file in the same second as the index of the
+// clone, with the same size. Git then sees the change only from the time of
+// the index. An old diff goes, with its index, and a new one stays.
+func TestCloneDiffSameTime(t *testing.T) {
+	ctx := context.Background()
+	te, gd := newGitEnv(t)
+	autoFetchOff(te)
+	if err := os.WriteFile(filepath.Join(gd.repo, "same.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitT(t, gd.repo, "add", "same.txt")
+	runGitT(t, gd.repo, "commit", "-q", "-m", "same")
+	te.create(CreateRequest{Agent: "claude", Workspace: gd.repo, Mode: ModeClone, Name: "cl", Start: true})
+	clone := gd.clone(te.get("cl").ID)
+	file, index := filepath.Join(clone, "same.txt"), filepath.Join(clone, ".git", "index")
+	at := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	set := func(names ...string) {
+		t.Helper()
+		for _, p := range names {
+			if err := os.Chtimes(p, at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	set(file)
+	runGitT(t, clone, "update-index", "--refresh")
+	old, fresh, lost := filepath.Join(clone, ".git", cloneDiffFile+"old"), filepath.Join(clone, ".git", cloneDiffFile+"new"), filepath.Join(clone, ".git", cloneDiffFile+"lost")
+	for p, text := range map[string]string{file: "two\n", old: "", old + ".index": "", fresh: "", fresh + ".index": "", lost + ".index": "", lost + ".index.lock": ""} {
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(file, index, old, old+".index", fresh+".index", lost+".index", lost+".index.lock")
+	d, err := te.m.Diff(ctx, "cl", DiffOptions{})
+	if err != nil || len(d.Changes) != 1 || d.Changes[0].Path != "same.txt" {
+		t.Errorf("diff %+v, %v, want the change of same.txt", d, err)
+	}
+	for p, want := range map[string]bool{old: false, old + ".index": false, fresh: true, fresh + ".index": true, lost + ".index": false, lost + ".index.lock": false} {
+		if fileExists(p) != want {
+			t.Errorf("%s exists: %v, want %v", filepath.Base(p), !want, want)
+		}
+	}
+	// The clean-up after a cancelled diff removes the index too.
+	for _, p := range []string{fresh, fresh + ".index.lock"} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", cloneCleanScript, "sh", clone, filepath.Base(fresh))
+	cmd.Stdin = strings.NewReader("\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the clean-up: %v: %s", err, out)
+	}
+	if left, _ := filepath.Glob(filepath.Join(clone, ".git", cloneDiffFile+"*")); len(left) != 0 {
+		t.Errorf("files stay in the clone: %q", left)
+	}
+}
+
 func TestCloneDiffErrors(t *testing.T) {
 	ctx := context.Background()
 	te, gd := newGitEnv(t)
@@ -169,6 +228,11 @@ func TestCloneDiffErrors(t *testing.T) {
 	if e := wantCode(t, func() error { _, err := te.m.Apply(ctx, "cl", review.ApplyRequest{}); return err }(), CodeInvalid); !strings.Contains(e.Hint, "git -C "+gd.repo+" merge sandpit-cl/main") {
 		t.Errorf("apply: %s (%s)", e.Message, e.Hint)
 	}
+	// The user moved the repository.
+	if err := os.Rename(gd.repo, gd.repo+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	refused("no repository", DiffOptions{}, CodeConflict, "the workspace "+gd.repo+" of sandbox cl does not exist any more Put the folder back")
 }
 
 // The error for a sandbox in another mode tells where its changes are.

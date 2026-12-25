@@ -300,7 +300,7 @@ test("the Settings tab shows the sandbox and saves it as a template", async ({ p
 
   await page.getByTestId("save-template-button").click();
   const dialog = page.getByTestId("save-template");
-  await dialog.getByLabel("Template reference").fill("sandpit-dev:1");
+  await dialog.getByLabel("Template name").fill("sandpit-dev:1");
   await dialog.getByRole("button", { name: "Stop and save" }).click();
   await expect(page.getByTestId("save-done")).toContainText("sandpit-dev:1");
   // The sandbox runs, so the dialog asks the daemon to stop it for the save.

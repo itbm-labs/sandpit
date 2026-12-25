@@ -57,7 +57,9 @@ const (
 	// logTail is the number of the last bytes in logState.
 	logTail = 4 << 10
 	// logReplayWait and logReplayMax limit the wait for the output that the
-	// guest agent kept: the time with no output, and the time in all.
+	// guest agent kept: the time with no output, and the time in all. Before
+	// the output has all that the log has already, logReplayMax is the time
+	// with no output. Then the time in all starts again.
 	logReplayWait = 300 * time.Millisecond
 	logReplayMax  = 3 * time.Second
 
@@ -317,6 +319,18 @@ func (b *logBook) session(run time.Time, pid int, replay []byte) {
 	b.writeLocked(replay[have:])
 }
 
+// kept returns the number of bytes that the guest agent still has of the output
+// in the log of the session pid of run. The replay has these bytes at least.
+func (b *logBook) kept(run time.Time, pid int) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.loadLocked()
+	if !b.st.Run.Equal(run) || b.st.PID != pid || b.st.Done {
+		return 0
+	}
+	return int(min(b.st.Total, agentRing))
+}
+
 // have returns the number of bytes at the start of replay that the log has.
 // It returns less than 0 when replay is of another session.
 func (st *logState) have(replay []byte) int {
@@ -325,7 +339,10 @@ func (st *logState) have(replay []byte) int {
 		if st.Total > int64(len(replay)) {
 			return -1
 		}
-		return int(st.Total)
+		if n := int(st.Total); bytes.HasSuffix(replay[:n], st.Tail) {
+			return n
+		}
+		// No: it lost the start, and the end did not come yet.
 	}
 	if i := bytes.LastIndex(replay, st.Tail); i >= 0 && len(st.Tail) > 0 {
 		return i + len(st.Tail)
@@ -778,9 +795,11 @@ func (rt *runtime) recordAgent(b *logBook) (done bool, err error) {
 
 	frames := make(chan []byte, 16)
 	readErr := make(chan error, 1)
+	readCtx, stop := context.WithCancel(rt.ctx)
+	defer stop()
 	go func() {
 		defer close(frames)
-		readErr <- readFrames(rt.ctx, st, frames)
+		readErr <- readFrames(readCtx, st, frames)
 	}()
 	err = rt.recordFrames(b, cmp.Or(resp.PID, pid), frames, readErr)
 	return err == nil, err
@@ -812,23 +831,48 @@ func readFrames(ctx context.Context, st net.Conn, out chan<- []byte) error {
 
 // recordFrames writes the output of one session to the log.
 func (rt *runtime) recordFrames(b *logBook, pid int, frames <-chan []byte, readErr <-chan error) error {
-	// First the output that the guest agent kept.
+	// First the output that the guest agent kept. A guest or a host with much
+	// work can send it late or in parts, so the wait goes on until all the
+	// output that the log has is there. Without it, the log would get these
+	// lines two times.
 	var replay []byte
-	open := true
-	quiet, latest := time.NewTimer(logReplayWait), time.After(logReplayMax)
+	open, kept := true, b.kept(rt.run, pid)
+	pause := func() time.Duration {
+		if len(replay) < kept {
+			return logReplayMax
+		}
+		return logReplayWait
+	}
+	quiet, latest := time.NewTimer(pause()), time.NewTimer(logReplayMax)
 	defer quiet.Stop()
+	defer latest.Stop()
 	for wait := true; wait && open; {
 		select {
 		case p, ok := <-frames:
 			if open = ok; ok {
+				if n := len(replay); n < kept && n+len(p) >= kept {
+					// A program that writes all the time has no quiet time.
+					latest.Reset(logReplayMax)
+				}
 				replay = append(replay, p...)
 				wait = len(replay) < 2*agentRing
-				quiet.Reset(logReplayWait)
+				quiet.Reset(pause())
 			}
 		case <-quiet.C:
 			wait = false
-		case <-latest:
-			wait = false
+		case <-latest.C:
+			wait = len(replay) < kept
+		}
+	}
+	if open && kept > 0 && len(replay) == 0 {
+		return errors.New("the guest agent did not send the output that it kept")
+	}
+	var err error
+	if !open {
+		if err = <-readErr; len(replay) < kept && !errors.Is(err, errAgentEnded) {
+			// The connection closed before the end of this output. The next
+			// connection gives all of it.
+			return err
 		}
 	}
 	rt.output.Add(int64(len(replay)))
@@ -859,7 +903,9 @@ func (rt *runtime) recordFrames(b *logBook, pid int, frames <-chan []byte, readE
 			b.tick(save)
 		}
 	}
-	err := <-readErr
+	if err == nil {
+		err = <-readErr
+	}
 	if errors.Is(err, errAgentEnded) {
 		b.closeSession()
 		return nil

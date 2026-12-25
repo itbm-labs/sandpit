@@ -267,7 +267,9 @@ func TestForgetAndClose(t *testing.T) {
 		t.Errorf("connects = %d, want 2", h.connects("srv"))
 	}
 	// A new ID for the same name makes a new state, with no sessions.
+	h.mu.Lock() // A request of an earlier client can still run.
 	h.sb.ID = "id2"
+	h.mu.Unlock()
 	cs = h.connect("/mcp", "")
 	toolNames(t, cs)
 	if h.connects("srv") != 3 {

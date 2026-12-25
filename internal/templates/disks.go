@@ -123,7 +123,7 @@ func (s *store) ensureDisk(ctx context.Context, key string, b DiskBuilder, one b
 		// The build holds its own lease until it ends, also when all
 		// callers leave before then.
 		s.leases[d]++
-		go s.runDisk(bctx, ck, d, b, one, c)
+		s.calls.Go(func() { s.runDisk(bctx, ck, d, b, one, c) })
 	}
 	s.mu.Unlock()
 

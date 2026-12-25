@@ -47,6 +47,14 @@ func script(t *testing.T) string {
 	return string(data)
 }
 
+// noKeys is the installer with no public key of a release. The releases of
+// the tests have no signature, and the project can add its key at any time.
+// The tests of the signature put their own keys into the script.
+func noKeys(t *testing.T) string {
+	t.Helper()
+	return withKeys(t, script(t))
+}
+
 // shells returns the shells to test, as command lines.
 func shells(t *testing.T) [][]string {
 	t.Helper()
@@ -282,7 +290,7 @@ func newHost(t *testing.T, s *server, sh []string, more ...string) *host {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &host{t: t, s: s, sh: sh, home: filepath.Join(root, "home"), bin: filepath.Join(root, "bin"), script: script(t)}
+	h := &host{t: t, s: s, sh: sh, home: filepath.Join(root, "home"), bin: filepath.Join(root, "bin"), script: noKeys(t)}
 	for _, d := range []string{h.home, h.bin, filepath.Join(root, "tmp")} {
 		if err := os.Mkdir(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -1518,8 +1526,13 @@ func TestTerminal(t *testing.T) {
 		const pathQuestion, setupQuestion = "Add it in ", "Prepare this computer now?"
 		prefix := filepath.Join(h.home, "p")
 		rc := filepath.Join(h.home, ".bashrc")
+		newRC := rc // the file when the user has none
 		if runtime.GOOS == "darwin" {
-			rc = filepath.Join(h.home, ".bash_profile")
+			// bash does not read .profile when there is a .bash_profile.
+			newRC, rc = filepath.Join(h.home, ".bash_profile"), filepath.Join(h.home, ".profile")
+			if err := os.WriteFile(rc, []byte("export A=b\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		out, code := h.terminal([][2]string{{pathQuestion, "\n"}, {setupQuestion, "what\n"}, {"Type y for yes", "y\n"}, {"Setup question?", "blue\n"}},
 			"--prefix", prefix)
@@ -1545,9 +1558,9 @@ func TestTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, code = h.terminal([][2]string{{pathQuestion, "n\n"}, {setupQuestion, ctrlC}}, "--prefix", prefix)
-		h.check(out, code, 130, []string{"To add it, put this line", "Stopped."})
-		if _, err := os.Stat(rc); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%s after no: %v", rc, err)
+		h.check(out, code, 130, []string{newRC + "? [Y/n]", "To add it, put this line", "Stopped."})
+		if _, err := os.Stat(newRC); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s after no: %v", newRC, err)
 		}
 		if v := h.version(prefix + "/bin/sandpit"); v != "0.1.0" {
 			t.Errorf("version %s", v)

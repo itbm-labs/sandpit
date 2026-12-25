@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -20,6 +22,25 @@ func TestClassifyUnsafeEntry(t *testing.T) {
 	dev := &client.UnsafeEntryError{Name: "null", Reason: "device file", Kind: client.UnsafeSpecial}
 	if _, _, hint := classify(dev); strings.Contains(hint, "-L") {
 		t.Errorf("device file hint %q", hint)
+	}
+}
+
+// A daemon that ends during a request gives a hint about its log, and no
+// internal address.
+func TestClassifyLostConnection(t *testing.T) {
+	lost := &url.Error{Op: "Delete", URL: "http://sandpitd/v1/tasks/x?force=true", Err: io.EOF}
+	for host, want := range map[string]string{
+		"":                "To start it again, run: sandpit daemon start",
+		"ssh://me@server": "The daemon on ssh://me@server can have stopped.",
+	} {
+		code, msg, hint := classify(fmt.Errorf("remove: %w", &client.RequestError{Host: host, Err: lost}))
+		if code != exitSandpit || strings.Contains(msg, "sandpitd/") || !strings.Contains(msg, "the connection closed") ||
+			!strings.Contains(hint, want) || !strings.Contains(hint, "sandpit daemon logs --tail 20") {
+			t.Errorf("host %q: %d %q %q", host, code, msg, hint)
+		}
+	}
+	if _, msg, hint := classify(&client.RequestError{Err: errors.New("bad header")}); hint != "" || msg != "request to the Sandpit daemon failed: bad header" {
+		t.Errorf("another error: %q %q", msg, hint)
 	}
 }
 
@@ -47,6 +68,23 @@ func TestClassifyExitCodes(t *testing.T) {
 		if code, msg, _ := classify(tc.err); code != tc.code || !strings.HasPrefix(msg, tc.msg) || (msg == "") != (tc.msg == "") {
 			t.Errorf("%s: %d %q", tc.name, code, msg)
 		}
+	}
+}
+
+// Each error of errors.Join has its own hint. An error of fmt.Errorf with more
+// than one cause stays one error.
+func TestReportJoined(t *testing.T) {
+	h := newHarness(t)
+	a := newApp(h.deps())
+	one, two := &cmdError{msg: "one", hint: "First."}, &sandpitError{msg: "two", hint: "Second."}
+	if code := a.report(errors.Join(one, errDeclined, two)); code != exitSandpit {
+		t.Errorf("exit code %d", code)
+	}
+	if got, want := h.errs(), "Error: one\nHint: First.\nError: cancelled\nError: two\nHint: Second.\n"; got != want {
+		t.Errorf("stderr %q, want %q", got, want)
+	}
+	if list := joinedErrors(fmt.Errorf("a: %w, %w", one, two)); len(list) != 1 {
+		t.Errorf("%d errors", len(list))
 	}
 }
 

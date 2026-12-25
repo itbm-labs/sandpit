@@ -123,3 +123,37 @@ func TestDiskFull(t *testing.T) {
 	}
 	check("a disk of a stored template", oe.wait(op).Err, "not enough free disk space to make the base disk of the template ")
 }
+
+// TestStartReason checks that a start error keeps the cause at the end of a
+// long helper log, and drops the lines that only tell what the helper does.
+func TestStartReason(t *testing.T) {
+	te := newTestEnv(t)
+	sb := &Sandbox{ID: "0123456789ab", Name: "box"}
+	info := `time=2026-12-25T20:00:00Z level=INFO msg="starting runsc" args="` + strings.Repeat("x", 900) + `"`
+	const (
+		head    = "sandbox box did not start: start sandbox 0123: the helper stopped"
+		killed  = `time=2026-12-25T20:00:01Z level=INFO msg="guest stopped" runsc="signal: killed"`
+		stopped = `time=2026-12-25T20:00:01Z level=INFO msg="guest stopped" runsc="exit status 0"`
+	)
+	for _, tc := range []struct{ name, log, want string }{
+		{"no log", "", head},
+		{"info only", "\nthe end of /r/vmm.log:\n" + info + "\n", head},
+		{"killed runsc", "\nthe end of /r/vmm.log:\n" + info + "\n" + killed + "\n" + info + "\n",
+			head + ". The log of the helper ends with: " + killed},
+		{"runsc with no error", "\nthe end of /r/vmm.log:\n" + info + "\n" + stopped + "\n", head},
+		{"killed runsc and a cause", "\nthe end of /r/vmm.log:\nrunning container: no permission\n" + killed + "\n",
+			head + ". The log of the helper ends with: running container: no permission"},
+		{"cause", "\nthe end of /r/vmm.log:\n" + info + "\nrunning container: no permission\n" + info + "\ntime=x level=ERROR msg=bad",
+			head + ". The log of the helper ends with: running container: no permission; time=x level=ERROR msg=bad"},
+		{"first lines go", "\nthe end of /r/vmm.log:\n" + strings.Repeat("a", 600) + "\n" + strings.Repeat("b", 600) + "\ncause",
+			head + ". The log of the helper ends with: " + strings.Repeat("b", 600) + "; cause"},
+	} {
+		if got := te.mi.startError(sb, errors.New("start sandbox 0123: the helper stopped"+tc.log), bg); got.Message != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got.Message, tc.want)
+		}
+	}
+	long := te.mi.startError(sb, errors.New("the helper stopped\nthe end of /r/vmm.log:\n"+strings.Repeat("c", 5000)), bg)
+	if n := len(long.Message); n > 2*maxErrText || !strings.HasSuffix(long.Message, "...") {
+		t.Errorf("a long line gives %d bytes", n)
+	}
+}

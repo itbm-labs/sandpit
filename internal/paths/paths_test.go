@@ -86,6 +86,19 @@ func TestRuntimeDirOfAnotherUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantUnsafe(t, CheckRuntimeDir(dir), "belongs to another user (uid "+strconv.Itoa(otherUID)+")")
+	// The daemon of that user can use the folder.
+	var ue *UnsafeDirError
+	if !errors.As(CheckRuntimeDir(dir), &ue) || strings.Contains(ue.Hint(), "Remove") || !strings.Contains(ue.Hint(), "no sudo") {
+		t.Errorf("hint for root: %v", ue)
+	}
+	// Another user made the folder of root in the temporary folder.
+	squat := filepath.Join(t.TempDir(), "sandpit-0")
+	if err := errors.Join(os.Mkdir(squat, 0o755), os.Chown(squat, otherUID, otherUID)); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.As(CheckRuntimeDir(squat), &ue) || !strings.Contains(ue.Hint(), "Remove "+squat) || strings.Contains(ue.Hint(), "owner") {
+		t.Errorf("hint for the folder of root: %q", ue.Hint())
+	}
 	p := testPaths(t, dir)
 	err := p.Ensure()
 	wantUnsafe(t, err, "belongs to another user")
