@@ -85,6 +85,7 @@ tags:
   - name: secrets
   - name: approvals
   - name: templates
+  - name: agents
   - name: events
   - name: system
   - name: kits
@@ -650,12 +651,12 @@ paths:
       description: |
         Cancels an operation that has not ended. These kinds can be
         cancelled: `secret.login`, `template.save`, `template.import`,
-        `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-        ends in the state `failed`, with the error code `conflict` and the
-        message "the operation was cancelled". An operation of another kind,
-        or an operation that has ended, gives `conflict`. To cancel a
-        `secret.login` or an `mcp.login` operation, a token needs the scope
-        `admin`.
+        `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
+        operation then ends in the state `failed`, with the error code
+        `conflict` and the message "the operation was cancelled". An
+        operation of another kind, or an operation that has ended, gives
+        `conflict`. To cancel a `secret.login`, an `mcp.login` or an
+        `agent.update` operation, a token needs the scope `admin`.
       responses:
         "202":
           description: The operation. It ends soon after the answer.
@@ -1103,6 +1104,77 @@ paths:
       responses:
         "204":
           description: The template is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/agents:
+    get:
+      tags: [agents]
+      operationId: listAgents
+      x-sandpit-scope: read
+      summary: List the agents and their versions.
+      description: |
+        Lists the agents of this Sandpit version, with the version of the
+        agent and the template that a new sandbox gets. The setting
+        `agents.<name>.version` selects the version.
+
+        With `check`, the daemon first asks the vendor of each agent for the
+        newest version, for example the npm registry. This can take up to
+        one minute. An error of one vendor is in `check_error` of its
+        agent. Without `check`, the daemon sends no request, and
+        `latest_version` is the answer of the last check.
+      parameters:
+        - name: check
+          in: query
+          description: Ask the vendors for the newest versions now.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: The agents.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/AgentInfo"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/agents/{name}/update:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: The name of the agent, for example `claude`.
+        schema: {type: string}
+    post:
+      tags: [agents]
+      operationId: updateAgent
+      x-sandpit-scope: admin
+      summary: Give new sandboxes another version of an agent.
+      description: |
+        Makes the template with another version of the agent, and then
+        writes the setting `agents.<name>.version`. The daemon gets the
+        version and the checksums of its files from the vendor of the
+        agent, and records them: a later use of the version checks the
+        same checksums. A failed update does not change the setting.
+
+        The sandboxes that exist keep their template, and so their version
+        of the agent.
+
+        The operation has the kind `agent.update`. Its `template` field has
+        the template when it ends, and `template.agent_version` the version.
+
+        An agent with a template in the settings gives `conflict`, and an
+        agent with no version (`shell`) gives `invalid_argument`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AgentUpdate"}
+      responses:
+        "202":
+          description: The operation that updates the agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
         default: {$ref: "#/components/responses/Error"}
   /v1/events:
     get:
@@ -2657,13 +2729,14 @@ components:
         id: {type: string}
         kind:
           type: string
-          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login]
+          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login, agent.update]
         target:
           type: string
           description: |
             Sandbox ID, template reference or kit reference. For
             `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-            the MCP server as `<scope>/<name>`.
+            the MCP server as `<scope>/<name>`. For `agent.update`, the
+            name of the agent.
         state: {$ref: "#/components/schemas/OperationState"}
         progress: {type: string}
         error: {$ref: "#/components/schemas/Error"}
@@ -3081,6 +3154,9 @@ components:
         size_bytes: {type: integer, format: int64}
         pulled_at: {type: string, format: date-time}
         agent: {type: string}
+        agent_version:
+          type: string
+          description: The version of the agent. Not set when the template does not tell it.
         workdir: {type: string}
         labels:
           type: object
@@ -3090,6 +3166,67 @@ components:
           type: integer
           format: int64
           description: The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+    AgentInfo:
+      type: object
+      description: An agent, and the version that a new sandbox gets.
+      required: [name, description, custom_template, template_ready]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        version_setting:
+          type: string
+          description: |
+            The setting `agents.<name>.version`: `pinned`, `latest` or a
+            version number. Not set for an agent with no version, and when
+            `custom_template` is true.
+        version:
+          type: string
+          description: |
+            The version of the agent in a new sandbox. Not set when the
+            daemon does not know it, for example with the setting `latest`
+            before the first check.
+        pinned_version:
+          type: string
+          description: |
+            The version that the Sandpit project tested. Not set for an
+            agent with no version.
+        latest_version:
+          type: string
+          description: |
+            The newest version that the vendor offered at the time
+            `checked_at`. Not set before the first check.
+        checked_at: {type: string, format: date-time}
+        check_error:
+          type: string
+          description: The error of the check of this request.
+        template:
+          type: string
+          description: |
+            The reference of the template of a new sandbox. Not set when
+            the daemon must ask the vendor first.
+        custom_template:
+          type: boolean
+          description: "True when the settings have a template for the agent (`agents.<name>.template`)."
+        template_ready:
+          type: boolean
+          description: |
+            True when the template is on the host. If not, the next create
+            makes it or pulls it.
+        template_id:
+          type: string
+          description: The ID of the template. Set only when `template_ready` is true.
+    AgentUpdate:
+      type: object
+      properties:
+        version:
+          type: string
+          maxLength: 64
+          description: |
+            `pinned`, `latest` or a version number, for example `1.2.3`: the
+            new value of the setting `agents.<name>.version`. Without this
+            field, the agent gets the newest version, and never an older
+            one. The setting `latest` then stays, and another setting
+            changes to the number of the new version.
     TemplatePull:
       type: object
       required: [ref]
@@ -3176,7 +3313,8 @@ components:
             uses them. A daemon that does not have a function leaves its
             name out, and an old daemon does not send the field.
             `official-templates`: the daemon makes the official agent
-            templates.
+            templates. `agent-versions`: the daemon has the operations
+            `listAgents` and `updateAgent`.
           items: {type: string}
     SSHKey:
       type: object
@@ -3531,7 +3669,7 @@ components:
         agents:
           type: object
           readOnly: true
-          description: "The template of each agent that the settings change (`agents`): agent name to template reference."
+          description: "The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference."
           additionalProperties: {type: string}
         mcp_gateway:
           type: boolean

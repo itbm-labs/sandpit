@@ -584,7 +584,7 @@ func TestRealManagerFlow(t *testing.T) {
 	if info.SandboxesTotal != 1 || info.SandboxesRunning != 1 {
 		t.Errorf("info counts %d/%d", info.SandboxesRunning, info.SandboxesTotal)
 	}
-	if !slices.Contains(deref(info.Features), api.FeatureOfficialTemplates) {
+	if !slices.Contains(deref(info.Features), api.FeatureOfficialTemplates) || !slices.Contains(deref(info.Features), api.FeatureAgentVersions) {
 		t.Errorf("info features %v", deref(info.Features))
 	}
 	var df api.DiskUsage

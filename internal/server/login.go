@@ -334,19 +334,27 @@ func (s *server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 
 // CancelOperation implements api.ServerInterface. Only an operation of the
 // kind secret.login, mcp.login, template.save, template.import,
-// sandbox.import or kit.pull that has not ended can be cancelled. The
-// cancel of an OAuth login (secret.login or mcp.login) needs the admin
-// scope, as the start of the login.
+// sandbox.import, kit.pull or agent.update that has not ended can be
+// cancelled. The cancel of an OAuth login (secret.login or mcp.login) and
+// of an agent update needs the admin scope, as the start of the operation.
 func (s *server) CancelOperation(w http.ResponseWriter, r *http.Request, id string) {
 	mgr, ok := s.manager(w, r)
 	if !ok {
 		return
 	}
-	if cur, err := mgr.Operation(id); err == nil && cur != nil &&
-		(cur.Kind == sandbox.OpSecretLogin || cur.Kind == sandbox.OpMCPLogin) {
-		if e := needAdmin(r); e != nil {
-			s.writeError(w, r, e.withHint("An OAuth login needs a token with the admin scope. Use the token that started the login."))
-			return
+	if cur, err := mgr.Operation(id); err == nil && cur != nil {
+		hint := ""
+		switch cur.Kind {
+		case sandbox.OpSecretLogin, sandbox.OpMCPLogin:
+			hint = "An OAuth login needs a token with the admin scope. Use the token that started the login."
+		case sandbox.OpAgentUpdate:
+			hint = "An agent update needs a token with the admin scope. Use the token that started the update."
+		}
+		if hint != "" {
+			if e := needAdmin(r); e != nil {
+				s.writeError(w, r, e.withHint(hint))
+				return
+			}
 		}
 	}
 	op, err := mgr.CancelOperation(id)

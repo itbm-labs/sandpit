@@ -412,15 +412,16 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 		labels = &l
 	}
 	out := api.Template{
-		Id:        t.ID,
-		Ref:       t.Ref,
-		Digest:    t.Digest,
-		SizeBytes: t.SizeBytes,
-		PulledAt:  t.PulledAt,
-		Agent:     ptrIf(ti.Agent),
-		Workdir:   ptrIf(t.Config.Workdir),
-		Labels:    labels,
-		InUse:     ti.InUse,
+		Id:           t.ID,
+		Ref:          t.Ref,
+		Digest:       t.Digest,
+		SizeBytes:    t.SizeBytes,
+		PulledAt:     t.PulledAt,
+		Agent:        ptrIf(ti.Agent),
+		AgentVersion: ptrIf(templates.AgentVersion(t.Config.Labels)),
+		Workdir:      ptrIf(t.Config.Workdir),
+		Labels:       labels,
+		InUse:        ti.InUse,
 	}
 	// Only a template with a base disk has base_disk_bytes.
 	if t.BaseDisk != "" {

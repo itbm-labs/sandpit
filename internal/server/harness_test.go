@@ -243,6 +243,11 @@ type fakeManager struct {
 	files map[string][]byte
 	puts  []fakePut
 	tmpls []sandbox.TemplateInfo
+	// agents is the result of Agents, and agentCheck its last argument.
+	// updates has the calls of UpdateAgent as "name@version".
+	agents     []sandbox.AgentInfo
+	agentCheck bool
+	updates    []string
 	// attach makes the guest stream of an exec.
 	attach func(execID string) (net.Conn, error)
 	seq    int
@@ -517,6 +522,23 @@ func (m *fakeManager) PullTemplate(_ context.Context, ref string) (*sandbox.Oper
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.newOp(sandbox.OpTemplatePull, ref, nil), nil
+}
+
+func (m *fakeManager) Agents(_ context.Context, check bool) []sandbox.AgentInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.agentCheck = check
+	return m.agents
+}
+
+func (m *fakeManager) UpdateAgent(_ context.Context, name, version string) (*sandbox.Operation, error) {
+	if err := m.check("UpdateAgent"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.updates = append(m.updates, name+"@"+version)
+	return m.newOp(sandbox.OpAgentUpdate, name, nil), nil
 }
 
 func (m *fakeManager) Templates() []sandbox.TemplateInfo {

@@ -123,6 +123,16 @@ type Server struct {
 	// FailPull, if set, makes the template pull operations fail with this
 	// error at their end.
 	FailPull *api.Error
+	// Agents are the agents of GET /v1/agents (see agents.go).
+	Agents []api.AgentInfo
+	// AgentNewest and AgentCheckErrors are the answers of the vendors for a
+	// check, by agent name.
+	AgentNewest, AgentCheckErrors map[string]string
+	// AgentUpdates records the agent updates that the fake accepted.
+	AgentUpdates []AgentUpdate
+	// FailUpdate, if set, makes the agent update operations fail with this
+	// error at their end.
+	FailUpdate *api.Error
 	// Saves records the template saves that the fake accepted (see
 	// templatesave.go).
 	Saves []api.TemplateSave
@@ -244,8 +254,9 @@ func StartAt(socket string) (*Server, error) {
 			Preset:         api.Balanced,
 			Approvals:      api.ApprovalSettings{TimeoutSeconds: 30},
 			SecretStore:    "file",
-			Features:       &[]string{api.FeatureOfficialTemplates},
+			Features:       &[]string{api.FeatureOfficialTemplates, api.FeatureAgentVersions},
 		},
+		Agents:   defaultAgents(),
 		Settings: defaultSettings(),
 		CPUUsage: map[string]int64{},
 	}

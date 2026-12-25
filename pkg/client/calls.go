@@ -390,6 +390,46 @@ func (c *Client) PullTemplate(ctx context.Context, ref string) (*api.Operation, 
 	})
 }
 
+// ListAgents lists the agents, with the version that a new sandbox gets.
+// With check, the daemon first asks the vendor of each agent for the newest
+// version, which can take up to one minute. A daemon without the feature
+// api.FeatureAgentVersions gives a 404 error.
+func (c *Client) ListAgents(ctx context.Context, check bool) ([]api.AgentInfo, error) {
+	var params api.ListAgentsParams
+	if check {
+		params.Check = &check
+	}
+	resp, err := c.api.ListAgentsWithResponse(ctx, &params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// UpdateAgent starts the operation that gives new sandboxes another
+// version of an agent. version is "pinned", "latest" or a version number:
+// the new value of the setting agents.<name>.version. An empty version is
+// the newest version.
+func (c *Client) UpdateAgent(ctx context.Context, name, version string) (*api.Operation, error) {
+	var body api.AgentUpdate
+	if version != "" {
+		body.Version = &version
+	}
+	return withRetry(ctx, func(key string) (*api.Operation, error) {
+		resp, err := c.api.UpdateAgentWithResponse(ctx, name, &api.UpdateAgentParams{IdempotencyKey: &key}, body)
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+}
+
 // DeleteTemplate removes a template that no sandbox uses. id is a template
 // ID, a digest or a reference.
 func (c *Client) DeleteTemplate(ctx context.Context, id string) error {

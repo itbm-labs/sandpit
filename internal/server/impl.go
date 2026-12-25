@@ -40,6 +40,8 @@ type sandboxManager interface {
 	CopyTo(ctx context.Context, key, path string, tar io.Reader) error
 	PullTemplate(ctx context.Context, ref string) (*sandbox.Operation, error)
 	SaveTemplate(ctx context.Context, req sandbox.SaveRequest) (*sandbox.Operation, error)
+	Agents(ctx context.Context, check bool) []sandbox.AgentInfo
+	UpdateAgent(ctx context.Context, name, version string) (*sandbox.Operation, error)
 	Templates() []sandbox.TemplateInfo
 	RemoveTemplate(key string) error
 	DiskUsage(ctx context.Context) (int64, []sandbox.Usage)
