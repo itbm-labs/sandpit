@@ -11,7 +11,9 @@
 #   make generate    generate pkg/api from api/openapi.yaml
 #   make generate-proto check the driver plug-in protocol and generate its Go code
 #   make docs        write docs/cli.md and docs/api-scopes.md from the code
-#   make lint        check gofmt and go vet
+#   make lint        check gofmt, go vet and staticcheck
+#   make staticcheck run staticcheck for Linux, macOS and Windows
+#   make vulncheck   look for known vulnerabilities in the Go modules
 #   make vet-windows run go vet for Windows on amd64 and arm64
 #   make actionlint  check the GitHub workflows with actionlint
 #   make nfpm        run nfpm (NFPM_ARGS), the tool of the desktop packages
@@ -122,6 +124,22 @@ RELEASE_ARCHES := amd64 arm64
 
 # The Windows architectures that make vet-windows checks.
 WINDOWS_ARCHES := amd64 arm64
+
+# make staticcheck runs staticcheck at STATICCHECK_VERSION with the checks of
+# staticcheck.conf. STATICCHECK_BUILDS has one build for each system: a name,
+# the environment and the build tags. One run merges the results of all
+# builds. So it reports an unused name only when no build uses the name.
+STATICCHECK_VERSION ?= v0.8.2
+STATICCHECK ?= $(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
+STATICCHECK_BUILDS := \
+	'linux: GOOS=linux -tags=e2e,bench' \
+	'darwin: GOOS=darwin GOARCH=arm64' \
+	'windows: GOOS=windows'
+
+# make vulncheck runs govulncheck at GOVULNCHECK_VERSION on the root module
+# and on the desktop module. It downloads the Go vulnerability database.
+GOVULNCHECK_VERSION ?= v1.11.0
+GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 
 # make actionlint checks the files in .github/workflows. ACTIONLINT runs
 # actionlint at ACTIONLINT_VERSION. actionlint also runs shellcheck on the
@@ -309,7 +327,7 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench \
-	generate generate-proto docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
+	generate generate-proto docs lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
 	sdk-fake sdk-generate sdk-check sdk-test
@@ -463,8 +481,8 @@ docs:
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./internal/cli -run '^TestReference$$' -count=1
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./api -run '^TestScopeDoc$$' -count=1
 
-## lint: check the format and run go vet.
-lint: fmt vet
+## lint: check the format, run go vet and staticcheck.
+lint: fmt vet staticcheck
 
 # fmt checks the Go files that Git knows: the tracked files and the new
 # files that .gitignore does not ignore. So it skips the Go files in
@@ -492,6 +510,17 @@ vet-windows:
 		echo "GOOS=windows GOARCH=$$a $(GO) vet ./..."; \
 		GOOS=windows GOARCH=$$a $(GO) vet ./... || exit 1; \
 	done
+
+## staticcheck: run staticcheck (STATICCHECK_VERSION) on the packages and their tests for Linux, macOS and Windows.
+staticcheck:
+	printf '%s\n' $(STATICCHECK_BUILDS) | GOOS= GOARCH= $(STATICCHECK) -matrix ./...
+
+## vulncheck: look for known vulnerabilities in the root module and the desktop module (GOVULNCHECK_VERSION).
+# govulncheck reports a vulnerability only when the code can call it. The
+# check of the desktop module needs cgo and the GTK 4 development files.
+vulncheck:
+	$(GOVULNCHECK) ./...
+	cd $(DESKTOP_DIR) && CGO_ENABLED=1 $(GOVULNCHECK) ./...
 
 ## actionlint: check the GitHub workflows with actionlint (ACTIONLINT_VERSION).
 actionlint:

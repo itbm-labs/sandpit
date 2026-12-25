@@ -1,6 +1,7 @@
-# CI of Sandpit: format, vet, unit tests, fuzz, build, end-to-end tests on
-# gVisor and on libkrun, the macOS and Windows builds, and a check of the
-# generated API code and of the generated code of the plug-in protocol.
+# CI of Sandpit: format, vet, staticcheck, unit tests, fuzz, build,
+# end-to-end tests on gVisor and on libkrun, the macOS and Windows builds,
+# and a check of the generated API code and of the generated code of the
+# plug-in protocol.
 #
 # The macos job builds the macOS programs, runs the unit tests of the vz
 # backend, signs sandpit-vmm ad hoc with the virtualisation entitlement,
@@ -111,6 +112,9 @@ jobs:
       # arm64.
       - name: go vet (Windows)
         run: make vet-windows
+      # For Linux, macOS and Windows, with the checks of staticcheck.conf.
+      - name: staticcheck
+        run: make staticcheck
       # The desktop app is its own module and uses packages of the root
       # module. A new dependency there must also be in desktop/go.sum.
       - name: go mod tidy gives no diff

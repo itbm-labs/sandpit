@@ -15,7 +15,7 @@ give it the files, the keys or the network of the user.
 | Test one package | `go test ./internal/policy/...` |
 | Test with the race detector | `CGO_ENABLED=1 go test -race ./internal/policy/...` |
 | Fuzz one target | `go test -run '^$' -fuzz '^FuzzParsePattern$' -fuzztime 30s ./internal/policy` |
-| Check the format and run `go vet` | `make lint` |
+| Check the format, run `go vet` and staticcheck | `make lint` |
 | Check the macOS code on Linux | `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...` |
 | Check the Windows code on Linux | `make vet-windows` |
 | Run one end-to-end test | `make e2e E2E_FLAGS='-v -count=1 -run "^TestLifecycle"'` |

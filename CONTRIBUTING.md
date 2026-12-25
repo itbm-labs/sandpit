@@ -81,7 +81,7 @@ all pages.
 
 - Format Go code with the `gofmt` of the Go toolchain of `go.mod`
   (`$(go env GOROOT)/bin/gofmt`). `make lint` checks this and runs
-  `go vet`.
+  `go vet` and [staticcheck](https://staticcheck.dev/).
 - Follow the [Google Go style guide](https://google.github.io/styleguide/go/).
 - Write comments, error messages and log messages in British English and in
   plain language.

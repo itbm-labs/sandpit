@@ -116,7 +116,7 @@ app with GTK 3 and WebKit2GTK 4.1. `DESKTOP_UPDATE_KEY` puts the public
 release key of the updater into the app. Without the key, the app never
 looks for updates.
 
-`make test` and `make vet` do not include the desktop module. Use
+`make test`, `make vet` and `make staticcheck` do not include the desktop module. Use
 `make desktop-test` for its unit tests. `make fmt` and `make fuzz`
 include the desktop module. After a change of a bound service or of an
 event of package `app`, run `make desktop-bindings` and commit
@@ -138,6 +138,8 @@ event of package `app`, run `make desktop-bindings` and commit
 | `make sdk-generate` | Generates the code of the TypeScript and Python SDKs from `api/openapi.yaml`. It runs `npm ci --ignore-scripts` when `node_modules` is older than `package-lock.json`. The Python tools go into the virtual environment `SDK_VENV` (default `.cache/sdk-venv`), which `PYTHON` (default `python3`) makes. `NPM` gives the npm command. |
 | `make completions` | Writes the shell completion files to `bin/completions`. |
 | `make vet-windows` | Runs `go vet` with `GOOS=windows` and `CGO_ENABLED=0` for each architecture of `WINDOWS_ARCHES` (amd64 and arm64). See [Develop for Windows](windows.md). |
+| `make staticcheck` | Runs [staticcheck](https://staticcheck.dev/) at `STATICCHECK_VERSION` on the packages of the root module and their tests, for Linux, macOS and Windows at the same time. `staticcheck.conf` selects the checks. When a finding is wrong, add `//lint:ignore CHECK reason` above the line. `make lint` runs this target. |
+| `make vulncheck` | Looks for known vulnerabilities in the root module and the desktop module with govulncheck at `GOVULNCHECK_VERSION`. It downloads the Go vulnerability database. The desktop module needs the development packages of GTK 4 and WebKitGTK 6.0. |
 | `make actionlint` | Checks the files in `.github/workflows` with actionlint at `ACTIONLINT_VERSION`. When `shellcheck` is in `PATH`, actionlint also checks the `run` scripts. `ACTIONLINT_FLAGS` ignores the runner labels `ubuntu-26.04`, which this version does not know. |
 | `make nfpm` | Runs nfpm at `NFPM_VERSION` with `NFPM_ARGS` (default `--version`). |
 | `make desktop` | Builds the desktop app into `bin/sandpit-desktop`. `GTK=3` builds with GTK 3. `DESKTOP_UPDATE_KEY` is the public release key of the updater. See [Build the desktop app](#build-the-desktop-app). |
