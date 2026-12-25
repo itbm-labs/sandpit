@@ -258,6 +258,17 @@
 // and a start turns the Docker Engine and the BROWSER shim off when the
 // policy does not allow them.
 //
+// # Agents of the user
+//
+// Options.Agents holds the agent files of the user (package agentdef). A
+// create reads the file of its agent, and a file wins over the built-in
+// agent with the same name. The sandbox keeps the definition of its create
+// (Sandbox.Definition), so a change of the file changes only new
+// sandboxes. The kits of the file are the first kits of the request. For a
+// file with install lines, the first create makes the template
+// (agentbuild.go). Agents, Agent, PutAgent and RemoveAgent are the calls of
+// the API.
+//
 // # Helper sandboxes
 //
 // A local (stdio) MCP server runs in a helper sandbox, not on the host.
@@ -292,6 +303,10 @@
 // A server definition that changed gives a new helper at the next use. A
 // helper that the user removed comes back at the next use.
 //
+// A builder is a helper of the kind HelperKindBuild: it makes the template
+// of an agent file (agentbuild.go). Its parent is the sandbox that is being
+// made, and the create removes it.
+//
 // StartHelperProcess runs the command of the server in a helper, with no
 // terminal (HelperProcess). The broker of package mcpgw speaks MCP with
 // the process over its standard input and output. The guest keeps a
@@ -311,6 +326,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
@@ -498,6 +514,10 @@ type Sandbox struct {
 	// create sets it, and a recreate changes it. KitState gives the kit
 	// state.
 	Kit *KitSummary `json:"kit,omitempty"`
+	// Definition is the agent file of the agent at the create
+	// (useragents.go), or nil for a built-in agent. It does not change
+	// after the create, and nobody changes the value that it points to.
+	Definition *agentdef.Definition `json:"definition,omitempty"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -787,6 +807,9 @@ type Options struct {
 	// Constraints.KitCapabilityAllowed. Nil, or a nil result, means no
 	// organisation policy.
 	Org func() *orgpolicy.Constraints
+	// Agents holds the agent files of the user (paths.AgentsDir). Nil means
+	// no such files.
+	Agents *agentdef.Store
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.

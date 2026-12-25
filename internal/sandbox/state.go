@@ -269,6 +269,8 @@ func publicSandbox(sb *Sandbox) *Sandbox {
 	c.AgentArgs = nil
 	c.Creds = nil
 	c.MCPToken = ""
+	// The definition holds an environment too.
+	c.Definition = nil
 	if c.Kit != nil {
 		// The kit options hold host paths.
 		c.Kit.Options = nil

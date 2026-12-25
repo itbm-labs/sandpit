@@ -61,6 +61,8 @@
 package agentdef
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -213,6 +215,16 @@ func (d *Definition) Clone() *Definition {
 		panic("agentdef: " + err.Error())
 	}
 	return c
+}
+
+// Equal tells if d and o have the same values. Each of them can be nil.
+func (d *Definition) Equal(o *Definition) bool {
+	if d == nil || o == nil {
+		return d == o
+	}
+	a, errA := json.Marshal(d)
+	b, errB := json.Marshal(o)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
 
 // Error is an error at one place of an agent file.

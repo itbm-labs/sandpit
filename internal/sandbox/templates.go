@@ -48,7 +48,7 @@ func (m *manager) templates() []TemplateInfo {
 		out = append(out, TemplateInfo{
 			Template: t,
 			InUse:    used[t.Digest],
-			Agent:    t.Config.Labels[templates.LabelAgentName],
+			Agent:    templateAgent(t),
 		})
 	}
 	return out

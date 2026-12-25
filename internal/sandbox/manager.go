@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
@@ -172,6 +173,11 @@ type manager struct {
 	oauthAll func() []string
 	// mirror is Options.Mirror (lifecycle.go), or nil.
 	mirror *mirror.Mirror
+	// agents is Options.Agents (useragents.go), or nil.
+	agents *agentdef.Store
+	// agentBuildTimeout limits a build of the template of an agent file
+	// (agentbuild.go). Tests change it.
+	agentBuildTimeout time.Duration
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -291,10 +297,13 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		helperJobs:     map[string]bool{},
 		helperKick:     make(chan struct{}, 1),
 		helperInterval: defaultHelperInterval,
+
+		agentBuildTimeout: defaultAgentBuildTimeout,
 	}
 	m.uid, m.gid = hostIDs(hostOS)
 	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
 	m.org = opts.Org
+	m.agents = opts.Agents
 	if m.settings == nil {
 		m.settings = config.Defaults
 	}

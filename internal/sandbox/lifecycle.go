@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
@@ -188,6 +187,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// The agent files only at a start: GuestTokens can refresh a token,
 	// and Prepare at a create does not need the files.
 	spec.Guest.Files = m.startFiles(sb)
+	spec.Guest.Seeds = m.seedFiles(sb)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		m.kitStopped(e)
@@ -253,16 +253,22 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 // the sandbox got a binding. The caller holds the operation lock.
 func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	m.mu.Lock()
-	agentName, helper, kit := e.sb.Agent, e.sb.Helper, e.sb.Kit != nil
+	// The definition does not change after the create.
+	who := &Sandbox{Agent: e.sb.Agent, Definition: e.sb.Definition}
+	helper, kit := e.sb.Helper, e.sb.Kit != nil
 	m.mu.Unlock()
-	ag, ok := agents.Lookup(agentName)
-	if !ok || tpl == nil {
+	if tpl == nil {
 		return false
 	}
-	if !kit {
+	labels := tpl.Config.Labels
+	if kit {
 		// A kit sandbox does not use the agent labels of its kit image,
 		// as at create.
-		ag = ag.WithLabels(tpl.Config.Labels)
+		labels = nil
+	}
+	ag, ok := who.adapter(labels)
+	if !ok {
+		return false
 	}
 	services, _ := availableServices(ag.Services)
 	if helper != nil {

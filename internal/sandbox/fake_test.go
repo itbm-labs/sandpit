@@ -25,6 +25,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
@@ -68,6 +69,12 @@ type fakeDriver struct {
 	// control answers the control requests of the fake helper, as
 	// serveControl does. Nil answers each request with OK.
 	control func(id string, req helperproto.ControlRequest) helperproto.ControlResponse
+	// onGuest, when it is not nil, changes the guest of each new sandbox
+	// before its first use. Set it before the sandbox exists.
+	onGuest func(*fakeGuest)
+	// guests are the guests that onGuest recorded, also of removed
+	// sandboxes (agentbuild_test.go).
+	guests []*fakeGuest
 }
 
 type fakeBox struct {
@@ -104,6 +111,9 @@ func (d *fakeDriver) box(id string) *fakeBox {
 	b := d.boxes[id]
 	if b == nil {
 		b = &fakeBox{guest: newFakeGuest()}
+		if d.onGuest != nil {
+			d.onGuest(b.guest)
+		}
 		d.boxes[id] = b
 	}
 	return b
@@ -905,6 +915,7 @@ func (te *testEnv) options() Options {
 		Secrets:   te.sec,
 		Bus:       te.bus,
 		CACertPEM: []byte("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n"),
+		Agents:    agentdef.NewStore(te.paths.AgentsDir()),
 	}
 }
 

@@ -124,6 +124,17 @@ func TestEmptyLists(t *testing.T) {
 
 const head = "version: 1\nname: mine\nimage: acme/agent:1\ncommand: [mine]\n"
 
+func TestEqual(t *testing.T) {
+	a, b := mustParse(t, full), mustParse(t, full)
+	if !a.Equal(b) || !(*Definition)(nil).Equal(nil) {
+		t.Error("equal definitions are not equal")
+	}
+	b.Env["PORT"] = "1"
+	if a.Equal(b) || a.Equal(nil) || (*Definition)(nil).Equal(a) {
+		t.Error("different definitions are equal")
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	for name, c := range map[string]struct{ text, want string }{
 		"empty":          {"", "agent.yaml: the file is empty"},

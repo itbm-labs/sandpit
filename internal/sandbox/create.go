@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
@@ -65,6 +66,12 @@ type createPlan struct {
 	start   bool
 	// helper is the plan of a helper sandbox, or nil (mcphelper.go).
 	helper *helperPlan
+	// def is the definition of the agent, or nil for a built-in agent
+	// (useragents.go).
+	def *agentdef.Definition
+	// build makes the template tplRef when the store does not have it, or
+	// is nil (agentbuild.go).
+	build *agentBuild
 	// kits is the checked kit request of a kit sandbox, or nil (kits.go).
 	// tplRef is then empty until the kits are composed.
 	kits *kitRequest
@@ -98,7 +105,17 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, errOrgInvalid(oc)
 	}
 
-	ag, xerr := lookupAgent(req.Agent)
+	var (
+		ag   agents.Agent
+		def  *agentdef.Definition
+		xerr *Error
+	)
+	if req.helper != nil {
+		// An agent file of the user does not change a helper sandbox.
+		ag, xerr = lookupAgent(req.Agent)
+	} else {
+		ag, def, xerr = m.resolveAgent(req.Agent)
+	}
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -150,6 +167,15 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// The kits: the references, the arguments and kits_allowed of the
 	// organisation policy, before a worktree or a disk exists.
 	var kitReq *kitRequest
+	if def != nil && len(def.Kits) > 0 && mv == nil {
+		// The kits of the agent file come first, because they have the
+		// workload kit.
+		if req.Template != "" {
+			return nil, errInvalid("Remove --template, or change the agent file.",
+				"the image of the agent %s comes from its kits, so the sandbox cannot have a template", ag.Name)
+		}
+		req.Kits = append(definitionKits(def), req.Kits...)
+	}
 	switch {
 	case len(req.Kits) > 0:
 		if req.helper != nil {
@@ -166,19 +192,16 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
 	tplRef := ""
+	var build *agentBuild
 	if mv != nil {
 		// The import put the template in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
 		ref := req.Template
 		if ref == "" {
-			ref = s.Agents[ag.Name]
-		}
-		if ref == "" {
-			ref = ag.TemplateFor(s.BaseImage())
-		}
-		if ref == "" {
-			return nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
+			if ref, build, xerr = defaultTemplate(ag, def, s); xerr != nil {
+				return nil, xerr
+			}
 		}
 		r, err := templates.NormaliseRef(ref)
 		if err != nil {
@@ -231,7 +254,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		if req.Worktree != "" {
 			if kitReq != nil {
 				// A sandbox with kits has no official agent template.
-			} else if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
+			} else if xerr := m.checkOfficialWorktree(m.neededTemplate(tplRef, build), s.BaseImage(), ws, req.Worktree); xerr != nil {
 				return nil, xerr
 			}
 			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
@@ -261,12 +284,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq, move: mv}
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, def: def, build: build, kits: kitReq, move: mv}
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
 	var missing *Error
 	if kitReq == nil && mv == nil {
-		missing = m.checkOfficial(tplRef, s.BaseImage())
+		missing = m.checkOfficial(m.neededTemplate(tplRef, build), s.BaseImage())
 	}
 	// A mount over the Docker folder of a microVM guest also stops only a
 	// new sandbox. A reuse keeps the backend and the mounts of the sandbox
@@ -331,7 +354,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		m.mu.Unlock()
 		start := req.Start
 		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runReuse(ctx, reuse, start, opID)
+			return m.runReuse(ctx, reuse, def, start, opID)
 		})
 	}
 	if missing != nil {
@@ -378,6 +401,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Display:   disp,
 		Labels:    labels,
 		NoMCP:     req.NoMCP,
+		// The store made the definition for this request, so nobody else
+		// changes it.
+		Definition: def,
 	}
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
@@ -492,6 +518,11 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		tpl, release = cp.tpl, cp.release
 		p.tplRef = composedRef(cp)
+	} else if p.build != nil {
+		// The first use of an agent with install lines makes its template.
+		if tpl, release, err = m.buildAgentTemplate(ctx, e, p.build, p.tplRef, progress); err != nil {
+			return fail(err)
+		}
 	} else if tpl, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
 		return fail(err)
 	}
@@ -508,7 +539,11 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		// The agent labels of a kit image do not apply: they could add
 		// network rules and credential services that no kit approval
 		// covers. ensureServices has the same rule.
-		ag = ag.WithLabels(tpl.Config.Labels)
+		if p.def != nil {
+			ag = p.def.Adapter(tpl.Config.Labels)
+		} else {
+			ag = ag.WithLabels(tpl.Config.Labels)
+		}
 	}
 	services, skipped := availableServices(ag.Services)
 	if p.helper != nil {
@@ -604,8 +639,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	return sb, nil, nil
 }
 
-// runReuse is the create operation for a sandbox that exists.
-func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID string) (*Sandbox, *templates.Template, error) {
+// runReuse is the create operation for a sandbox that exists. def is the
+// definition that the agent has now, or nil.
+func (m *manager) runReuse(ctx context.Context, e *entry, def *agentdef.Definition, start bool, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
 	}
@@ -620,6 +656,9 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID strin
 		}
 	}
 	sb, _ := m.snapshot(e)
+	if w := definitionWarning(sb, def); w != "" {
+		sb.Warnings = append(sb.Warnings, w)
+	}
 	return sb, nil, nil
 }
 
@@ -741,6 +780,9 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 // The pull makes the artefact that the backend of e starts a sandbox from
 // (pullOptions).
 func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(string)) (*templates.Template, error) {
+	if xerr := refuseAgentPull(ref); xerr != nil {
+		return nil, xerr
+	}
 	if xerr := refuseOfficialPull(ref, m.settings().BaseImage()); xerr != nil {
 		return nil, xerr
 	}

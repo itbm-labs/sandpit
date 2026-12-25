@@ -93,6 +93,15 @@ func (s *Store) Get(name string) (Entry, error) {
 	return s.read(name)
 }
 
+// Has tells if the store has a file for an agent, valid or not.
+func (s *Store) Has(name string) bool {
+	if s == nil || !ValidName(name) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(s.dir, name+Extension))
+	return err == nil
+}
+
 // read reads the file of the agent name.
 func (s *Store) read(name string) (Entry, error) {
 	e := Entry{Name: name, Path: filepath.Join(s.dir, name+Extension)}

@@ -2,6 +2,7 @@ package agentdef
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,10 +82,14 @@ func Parse(file string, data []byte) (*Definition, error) {
 	d := &decoder{file: termtext.OneLine(file, 0), at: map[string]place{}}
 	def, err := d.parse(data)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(append(d.errs, err)...)
 	}
 	d.validate(def)
 	if len(d.errs) > 0 {
+		slices.SortStableFunc(d.errs, func(a, b error) int {
+			x, y := Errors(a)[0], Errors(b)[0]
+			return cmp.Or(cmp.Compare(x.Line, y.Line), cmp.Compare(x.Col, y.Col))
+		})
 		return nil, errors.Join(d.errs...)
 	}
 	return def, nil
@@ -218,7 +223,9 @@ func (d *decoder) mapping(n *yaml.Node, field string, known []string, fn func(ke
 		case k.Kind != yaml.ScalarNode || isNull(k):
 			return d.failf(k, field, "a key must be text")
 		case known != nil && !slices.Contains(known, k.Value):
-			return d.failf(k, field, "unknown key %s; the keys are %s", quote(k.Value), strings.Join(known, ", "))
+			// Go on, so that the user sees each wrong key at once.
+			d.errs = append(d.errs, d.failf(k, field, "unknown key %s; the keys are %s", quote(k.Value), strings.Join(known, ", ")))
+			continue
 		case seen[k.Value]:
 			return d.failf(k, field, "the key %s is in the file more than one time", quote(k.Value))
 		}

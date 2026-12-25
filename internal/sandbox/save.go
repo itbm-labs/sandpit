@@ -17,7 +17,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -486,7 +485,7 @@ func (m *manager) saveExcludes(sb *Sandbox, base *templates.Template, req SaveRe
 			add(sb.Clone.Path)
 		}
 	}
-	if ag, ok := agents.Lookup(sb.Agent); ok {
+	if ag, ok := sb.adapter(nil); ok {
 		for _, p := range ag.StatePaths {
 			add(p)
 		}

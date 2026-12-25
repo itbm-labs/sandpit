@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -231,8 +232,14 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	}
 
 	// The agent and the mode.
-	ag, agErr := lookupAgent(man.Sandbox.Agent)
+	ag, _, agErr := m.resolveAgent(man.Sandbox.Agent)
 	if agErr != nil {
+		if a := man.Sandbox.Agent; agentdef.ValidName(a) && !m.agents.Has(a) {
+			// The user of this host decides what an agent gets, so a
+			// bundle does not carry the agent file.
+			agErr.Hint = "If " + a + " is an agent of your own, add its agent file on this host first. On the source host, run: sandpit agent show " + a + " --yaml. " +
+				"On this host, run: sandpit agent add FILE"
+		}
 		pl.problem(ProblemAgentUnknown, agErr.Hint, "%s", agErr.Message)
 	}
 	mode := Mode(man.Sandbox.Mode)

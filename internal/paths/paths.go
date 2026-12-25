@@ -188,6 +188,12 @@ func (p Paths) DaemonLog() string { return filepath.Join(p.StateDir, "sandpitd.l
 // AgentsDir holds the agent files of the user, NAME.yaml (package agentdef).
 func (p Paths) AgentsDir() string { return filepath.Join(p.ConfigDir, "agents") }
 
+// AgentBuildLog is the log file of the last build of the template of an
+// agent file. The caller checks the name of the agent.
+func (p Paths) AgentBuildLog(agent string) string {
+	return filepath.Join(p.StateDir, "agent-builds", agent+".log")
+}
+
 // HooksDir holds lifecycle hook scripts that the user adds.
 func (p Paths) HooksDir() string { return filepath.Join(p.ConfigDir, "hooks") }
 
