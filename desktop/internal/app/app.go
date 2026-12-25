@@ -4,9 +4,9 @@
 // and the security parts of package security (the asset middleware and
 // the log filter).
 // It also wires the tray icon (package tray), the approval window and
-// the approval queue (package approvalui), and the notifications
-// (package notify on Linux, the Wails notifications service on macOS and
-// Windows). It connects the updater of package update to the Wails
+// the approval queue (package approvalui), the notifications about the
+// agents (package agentui), and the native notifications (package notify
+// on Linux, the Wails notifications service on macOS and Windows). It connects the updater of package update to the Wails
 // updater, and asks to restart the daemon after an update on macOS.
 // With package main, it is the only package that imports Wails. The other
 // packages take small interfaces, so that their tests need no GTK.
@@ -20,6 +20,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -33,6 +34,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"github.com/itbm-labs/sandpit/desktop/frontend"
+	"github.com/itbm-labs/sandpit/desktop/internal/agentui"
 	"github.com/itbm-labs/sandpit/desktop/internal/approvalui"
 	"github.com/itbm-labs/sandpit/desktop/internal/bridge"
 	"github.com/itbm-labs/sandpit/desktop/internal/notify"
@@ -83,6 +85,10 @@ const daemonWait = 30 * time.Second
 // trayWait is the longest time that the app waits for its tray icon to
 // start.
 const trayWait = 5 * time.Second
+
+// openAgentWait is the longest time that a click on a notification waits
+// for the daemon.
+const openAgentWait = 5 * time.Second
 
 // approvalOffset is the space in pixels between the tray icon and the
 // approval window on macOS and Windows.
@@ -234,11 +240,19 @@ func Run(cfg Config) error {
 		wn = &wailsNotifier{svc: notifications.New()}
 		notifier = wn
 	}
-	// A click on the update notification shows the Updates part of the
-	// Settings screen. The actions of the other notifications go to the
-	// approval queue.
+	// The notifications about the agents. A click on one shows the terminal
+	// of its sandbox. A click on the update notification shows the Updates
+	// part of the Settings screen. The actions of the other notifications
+	// go to the approval queue.
+	var agents *agentui.Controller
 	if notifier != nil {
-		notifier = &routedNotifier{Notifier: notifier, onUpdate: func() {
+		agents = agentui.New(agentui.Options{
+			Notifier: notifier,
+			Enabled:  func() bool { return set.Prefs.Get(ctx).Prefs.Notifications },
+			Open:     func(name string) { openAgent(ctx, c, w, name) },
+			Logger:   logger,
+		})
+		notifier = &routedNotifier{Notifier: notifier, onAgent: agents.HandleAction, onUpdate: func() {
 			go func() { _ = w.ShowMain(updatesRoute) }()
 		}}
 	}
@@ -252,7 +266,7 @@ func Run(cfg Config) error {
 	var trayIcon *application.SystemTray
 	if hasTray {
 		trayIcon = app.SystemTray.New()
-		trayIcon.SetTooltip(tray.Tooltip(false, 0, 0))
+		trayIcon.SetTooltip(tray.Tooltip(false, 0, 0, 0))
 		if runtime.GOOS == "darwin" {
 			// macOS shows the label next to the icon in the menu bar. The
 			// tray controller sets it to the number of running sandboxes.
@@ -330,11 +344,19 @@ func Run(cfg Config) error {
 	}
 
 	// The forwarder sends the events of the daemon to the page, the
-	// approval queue and the tray. It starts with the app and stops at
-	// shutdown. Its callbacks run on its goroutine and never block.
+	// approval queue, the tray and the notifications about the agents. It
+	// starts with the app and stops at shutdown. Its callbacks run on its
+	// goroutine and never block.
 	fwd := bridge.NewForwarder(c, w, logger)
+	// While the app can send notifications, the daemon sends none. The app
+	// tells it so also when the user turned the notifications of the app
+	// off: then the user wants none on this desktop.
+	fwd.ShowsNotifications = func() bool { return agents != nil && (wn == nil || wn.ready.Load()) }
 	fwd.Subscribe(func(ev api.Event) {
 		queue.HandleEvent(ev)
+		if agents != nil {
+			agents.HandleEvent(ev)
+		}
 		if trayCtl != nil {
 			trayCtl.HandleEvent(ev)
 		}
@@ -354,8 +376,18 @@ func Run(cfg Config) error {
 				fwd.Run(ctx)
 			}()
 			go queue.Run(ctx)
+			if agents != nil {
+				go agents.Run(ctx)
+			}
 			if wn != nil {
-				go wn.start(logger)
+				go func() {
+					wn.start(logger)
+					if wn.ready.Load() {
+						// Tell the daemon that the app shows the
+						// notifications from now.
+						fwd.Refresh()
+					}
+				}()
 			}
 			if trayCtl != nil {
 				go startTray(ctx, app, trayCtl, logger)
@@ -457,11 +489,27 @@ func updateNotification(r update.Release, markup bool) notify.Notification {
 	}
 }
 
-// routedNotifier sends a click on the update notification to onUpdate,
-// and the other actions to the function of OnAction.
+// openAgent shows the terminal of the sandbox name in the main window. The
+// routes of the page have the ID of a sandbox. When the sandbox is not
+// there any more, the window shows the list of the sandboxes.
+func openAgent(ctx context.Context, c *client.Client, windows services.Windows, name string) {
+	ctx, cancel := context.WithTimeout(ctx, openAgentWait)
+	defer cancel()
+	route := "/sandboxes"
+	if sb, err := c.GetSandbox(ctx, name); err == nil {
+		route = "/sandboxes/" + url.PathEscape(sb.Id) + "/terminal"
+	}
+	_ = windows.ShowMain(route)
+}
+
+// routedNotifier sends a click on the update notification to onUpdate, the
+// actions of the notifications about the agents to onAgent, and the other
+// actions to the function of OnAction.
 type routedNotifier struct {
 	notify.Notifier
 	onUpdate func()
+	// onAgent returns false for a notification that is not about an agent.
+	onAgent func(id, action string) bool
 }
 
 // OnAction sets the function that gets the actions of the other
@@ -472,6 +520,9 @@ func (r *routedNotifier) OnAction(fn func(id, action string)) {
 			if action == notify.ActionDefault {
 				r.onUpdate()
 			}
+			return
+		}
+		if r.onAgent != nil && r.onAgent(id, action) {
 			return
 		}
 		if fn != nil {

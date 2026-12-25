@@ -66,9 +66,10 @@ func CountText(n int) string {
 
 // Render returns the tray icon as a PNG image of IconSize pixels: a box
 // of sand with the number of running sandboxes in it (see CountText), and
-// an orange dot at the top right when approvals wait. dark selects a
-// light outline for a dark panel. The icon uses no font file.
-func Render(running, pending int, dark bool) []byte {
+// an orange dot at the top right when waiting is not zero: approvals or
+// agents wait for the user. dark selects a light outline for a dark panel.
+// The icon uses no font file.
+func Render(running, waiting int, dark bool) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, IconSize, IconSize))
 	line := lineLight
 	if dark {
@@ -76,20 +77,20 @@ func Render(running, pending int, dark bool) []byte {
 	}
 	drawBox(img, line, sandColour)
 	drawText(img, CountText(running), digitColour)
-	if pending > 0 {
+	if waiting > 0 {
 		drawBadge(img, line, badgeColour)
 	}
 	return encode(img)
 }
 
 // RenderTemplate returns the template icon of macOS: a black outline of
-// the box, with a filled dot at the top right when approvals wait. macOS
-// colours a template icon to match the menu bar, so it has no number:
-// the label of the tray shows the number.
-func RenderTemplate(pending int) []byte {
+// the box, with a filled dot at the top right when waiting is not zero.
+// macOS colours a template icon to match the menu bar, so it has no
+// number: the label of the tray shows the number.
+func RenderTemplate(waiting int) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, IconSize, IconSize))
 	drawBox(img, templateLine, color.RGBA{})
-	if pending > 0 {
+	if waiting > 0 {
 		drawBadge(img, templateLine, templateLine)
 	}
 	return encode(img)

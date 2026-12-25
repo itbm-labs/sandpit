@@ -60,8 +60,8 @@ type Options struct {
 }
 
 // Controller keeps the tray icon, its tooltip and its menu up to date. It
-// lists the sandboxes at the start, after each sandbox.state event and
-// every 30 seconds. It changes the icon and the menu at most every 500 ms,
+// lists the sandboxes at the start, after each sandbox.state and
+// agent.state event and every 30 seconds. It changes the icon and the menu at most every 500 ms,
 // and only when they change.
 //
 // HandleEvent, SetConnected, SetPending and SetDark never block, so the
@@ -141,10 +141,10 @@ func (c *Controller) SetDark(dark bool) {
 	c.poke()
 }
 
-// HandleEvent takes an event of the daemon. A sandbox.state event makes
-// the controller list the sandboxes again.
+// HandleEvent takes an event of the daemon. A sandbox.state or an
+// agent.state event makes the controller list the sandboxes again.
 func (c *Controller) HandleEvent(ev api.Event) {
-	if ev.Type != "sandbox.state" {
+	if ev.Type != "sandbox.state" && ev.Type != "agent.state" {
 		return
 	}
 	c.mu.Lock()
@@ -209,22 +209,24 @@ func (c *Controller) update(ctx context.Context) {
 		return
 	}
 
-	running := countRunning(st.sandboxes)
+	running, waiting := countRunning(st.sandboxes), countWaiting(st.sandboxes)
+	// The dot of the icon tells that something waits for the user.
+	dot := waiting + st.pending
 	ui := c.o.UI
 	template := c.o.GOOS == "darwin"
-	iconKey := CountText(running) + "|" + boolKey(st.pending > 0) + "|" + boolKey(dark)
+	iconKey := CountText(running) + "|" + boolKey(dot > 0) + "|" + boolKey(dark)
 	if template {
-		iconKey = boolKey(st.pending > 0) + "|template"
+		iconKey = boolKey(dot > 0) + "|template"
 	}
 	if iconKey != c.iconKey {
 		if template {
-			ui.SetIcon(RenderTemplate(st.pending), true)
+			ui.SetIcon(RenderTemplate(dot), true)
 		} else {
-			ui.SetIcon(Render(running, st.pending, dark), false)
+			ui.SetIcon(Render(running, dot, dark), false)
 		}
 		c.iconKey = iconKey
 	}
-	if tip := Tooltip(st.connected, running, st.pending); tip != c.tooltip {
+	if tip := Tooltip(st.connected, running, waiting, st.pending); tip != c.tooltip {
 		ui.SetTooltip(tip)
 		c.tooltip = tip
 	}

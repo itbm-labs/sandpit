@@ -236,14 +236,25 @@ func (n *recordNotifier) Close() error                        { return nil }
 func TestRoutedNotifier(t *testing.T) {
 	inner := &recordNotifier{}
 	updates := 0
-	r := &routedNotifier{Notifier: inner, onUpdate: func() { updates++ }}
+	var agent []string
+	r := &routedNotifier{Notifier: inner, onUpdate: func() { updates++ }, onAgent: func(id, action string) bool {
+		if !strings.HasPrefix(id, "agent-") {
+			return false
+		}
+		agent = append(agent, id+" "+action)
+		return true
+	}}
 	var queue []string
 	r.OnAction(func(id, action string) { queue = append(queue, id+" "+action) })
 	inner.action(updateNotificationID, notify.ActionDefault)
 	inner.action(updateNotificationID, notify.ActionDeny)
 	inner.action("approval-ap-1", notify.ActionAllowOnce)
+	inner.action("agent-box", notify.ActionDefault)
 	if updates != 1 || len(queue) != 1 || queue[0] != "approval-ap-1 "+notify.ActionAllowOnce {
 		t.Errorf("updates %d, queue %q", updates, queue)
+	}
+	if len(agent) != 1 || agent[0] != "agent-box "+notify.ActionDefault {
+		t.Errorf("agent notifications %q", agent)
 	}
 	if err := r.Send(updateNotification(update.Release{Version: "1.5.0"}, r.Markup())); err != nil {
 		t.Fatal(err)

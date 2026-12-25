@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -259,5 +260,35 @@ func TestNextBackoff(t *testing.T) {
 	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}
 	if !slices.Equal(got, want) {
 		t.Errorf("backoff = %v", got)
+	}
+}
+
+// TestForwarderShowsNotifications checks that the daemon knows when the
+// app shows the notifications, and that Refresh loses no event.
+func TestForwarderShowsNotifications(t *testing.T) {
+	srv := clienttest.New(t)
+	e := &emitter{}
+	f := newForwarder(t, srv.Host(), e)
+	f.MinBackoff = time.Hour // only Refresh connects again
+	var shows atomic.Bool
+	f.ShowsNotifications = shows.Load
+	f.Refresh() // before the first connection
+	startForwarder(t, f)
+	eventually(t, "the connection", func() bool { return f.State().Connected && len(srv.RequestsTo("GET", "/v1/events")) >= 1 })
+	first := srv.Publish("agent.state", "box", map[string]any{"state": "working"})
+	eventually(t, "the first event", func() bool { s, _ := e.events(); return len(s) == 1 })
+	if n := srv.NotificationStreams(); n != 0 {
+		t.Fatalf("%d streams show notifications, want 0", n)
+	}
+	shows.Store(true)
+	f.Refresh()
+	last := srv.Publish("agent.state", "box", map[string]any{"state": "finished"})
+	eventually(t, "a stream that shows the notifications", func() bool { return srv.NotificationStreams() == 1 })
+	eventually(t, "the second event", func() bool { s, _ := e.events(); return len(s) == 2 })
+	if s, dropped := e.events(); !slices.Equal(s, []int64{first.Seq, last.Seq}) || dropped != 0 {
+		t.Errorf("events %v, dropped %d", s, dropped)
+	}
+	if st, n := e.lastState(); !st.Connected || n != 1 {
+		t.Errorf("state %+v after %d changes, want 1 change", st, n)
 	}
 }
