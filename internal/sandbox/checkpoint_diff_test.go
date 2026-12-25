@@ -299,6 +299,10 @@ func TestCheckpointDiff(t *testing.T) {
 	wantCode(t, err, CodeNotFound)
 
 	// The folder of the workspace is gone: the disk still has a comparison.
+	if goruntime.GOOS == "windows" {
+		// Windows does not rename a folder that the Git guard watches.
+		te.mustOp(te.m.Stop(bg, sb.Name, 0))
+	}
 	if err := os.Rename(ws, ws+".moved"); err != nil {
 		t.Fatal(err)
 	}
