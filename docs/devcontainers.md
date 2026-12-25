@@ -126,7 +126,7 @@ its Dockerfile is a part of the
 [trust question](environment-files.md#trust-and-the-plan). For
 `sandpit run --devcontainer`, the option is your decision to use the file.
 
-The image comes from the file. When your organization needs
+The image comes from the file. When your organisation needs
 [signed images](org-policy.md), the rules count for this image too.
 
 ## Limits

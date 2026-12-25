@@ -123,7 +123,9 @@ func Look(dir string) *Found {
 	f.composeFile(dir)
 	if p, err := devcontainer.Find(dir); err == nil {
 		if rel, err := filepath.Rel(dir, p); err == nil {
-			f.Devcontainer = filepath.ToSlash(rel)
+			// The name of a folder can have a line break, and Draft writes the
+			// path in a comment.
+			f.Devcontainer = cleanText(filepath.ToSlash(rel), 256)
 		}
 	}
 	return f

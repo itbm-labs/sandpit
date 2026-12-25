@@ -231,7 +231,7 @@ type simplePayload struct {
 // payloadType is the type of a simplePayload.
 const payloadType = "cosign container image signature"
 
-// verifySimple returns the IDs of the keys that made the signature sig
+// VerifySimple returns the IDs of the keys that made the signature sig
 // (base64) of the simple signing payload for digest.
 func VerifySimple(payload []byte, sig, digest string, keys []Key) []string {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sig))
@@ -278,7 +278,7 @@ type bundle struct {
 	} `json:"dsseEnvelope"`
 }
 
-// verifyBundle returns the IDs of the keys that signed the bundle for digest.
+// VerifyBundle returns the IDs of the keys that signed the bundle for digest.
 // The statement in it must be an image signature: an attestation, for example of
 // a build, is not one.
 func VerifyBundle(data []byte, digest string, keys []Key) []string {

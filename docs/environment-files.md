@@ -461,8 +461,9 @@ file.
 
 The first line that fails stops the setup, and `env up` exits with code
 1. The sandbox stays. Correct the line, and run `env up` again. It continues
-with the line that failed. The same is true after Ctrl-C. When you changed a
-line that ran before, `env up` runs all lines again.
+with the line that failed. Ctrl-C stops the line that runs, and the next
+`env up` runs it again. When you changed a line that ran before, `env up`
+runs all lines again.
 
 When you change the lines after a complete setup, `env up` shows a warning
 and runs nothing. To run all setup lines again, use `--setup`:
@@ -471,9 +472,9 @@ and runs nothing. To run all setup lines again, use `--setup`:
 $ sandpit env up --setup web
 ```
 
-`sandpit recreate` makes the root disk of a sandbox again, but it keeps the
-labels. So `env up` does not run the setup lines after it. Use `--setup` then
-too.
+`sandpit recreate` makes the root disk of a sandbox with kits again, but it
+keeps the labels. So `env up` does not run the setup lines after it. Use
+`--setup` then too.
 
 The label `io.sandpit.env.setup` of the sandbox keeps how many lines ran. A
 daemon of an older version cannot change a label. Then the setup does not run

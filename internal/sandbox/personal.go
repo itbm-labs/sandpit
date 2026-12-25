@@ -198,18 +198,28 @@ func (m *manager) personalOn(ctx context.Context, sb *Sandbox, p config.Personal
 	}
 	ref, err := m.personalImage(ctx, sb, base, set, p.Env, progress)
 	if err != nil {
-		return nil, set.Notes(), err
+		return nil, personalNotes(set), err
 	}
 	out := *r
 	if custom {
 		out.template = ref
-		return &out, set.Notes(), nil
+		return &out, personalNotes(set), nil
 	}
 	if out.settings, xerr = m.withBaseImage(r.settings, r.agent.Name, ref, ""); xerr != nil {
-		return nil, set.Notes(), xerr
+		return nil, personalNotes(set), xerr
 	}
 	out.template = ""
-	return &out, set.Notes(), nil
+	return &out, personalNotes(set), nil
+}
+
+// personalNotes returns the notes of the setup as warnings. A file name and an
+// error of git can have control characters.
+func personalNotes(set *personal.Setup) []string {
+	var out []string
+	for _, n := range set.Notes() {
+		out = append(out, cleanText(n, maxErrText))
+	}
+	return out
 }
 
 // personalBase returns the image under the personal layer: the template of the

@@ -65,7 +65,8 @@ links that lead out of the folder. A warning names the files that stay out.
 
 - The dotfiles, the packages and the shell are part of the image of a
   sandbox. A change applies to new sandboxes. To give a sandbox the new
-  setup, make it again with `sandpit recreate NAME`.
+  setup, remove it and make it again. For a sandbox with kits, use
+  `sandpit recreate NAME`.
 - For a Git repository, the daemon asks for the newest commit at each
   create. When the server gives no answer, the daemon uses the last commit
   that it knows.

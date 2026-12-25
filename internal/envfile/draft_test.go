@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -26,12 +27,17 @@ func TestDraft(t *testing.T) {
 			"go.mod":       "module x\n",
 			"compose.yaml": "services:\n  web:\n    ports: [\"127.0.0.1:8080:80\", 5432]\n  db:\n    ports: [{published: \"5432\", target: 5432}]\n",
 		}, []string{"template: docker", "# compose.yaml (db, web).", `- "8080:8080"`, `- "5432:5432"`, "- go mod download"}, []string{"Go"}},
+		{"line break", map[string]string{".devcontainer/a\nagent: x/devcontainer.json": `{"image": "x"}`},
+			[]string{"has .devcontainer/a agent: x/devcontainer.json."}, nil},
 		{"dev container", map[string]string{".devcontainer/devcontainer.json": `{"image": "x"}`, "uv.lock": ""},
 			[]string{"devcontainer: true", ".devcontainer/devcontainer.json", "#     - pypi.org"}, []string{"Python (uv)"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			for name, text := range tt.files {
+				if runtime.GOOS == "windows" && strings.Contains(name, "\n") {
+					t.Skip("no line break in a file name")
+				}
 				p := filepath.Join(dir, filepath.FromSlash(name))
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 					t.Fatal(err)
