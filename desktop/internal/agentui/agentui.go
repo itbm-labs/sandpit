@@ -1,5 +1,5 @@
-// Package agentui shows the native notifications about the agents: an
-// agent waits for the user, or it finished.
+// Package agentui shows the native notifications about the agents and the
+// tasks: an agent waits for the user, or it finished, or a task ended.
 //
 // The daemon decides when there is a notification, and makes its text
 // (package internal/notifier). It sends a notification event with shown_by
@@ -10,7 +10,7 @@
 // notifications off.
 //
 // A notification of a wait goes away when the agent goes on. A click on a
-// notification shows the terminal of the sandbox.
+// notification shows the terminal of the sandbox, or the task.
 //
 // The app shows the approvals itself (package approvalui), so this package
 // ignores the notifications of approvals.
@@ -33,6 +33,8 @@ import (
 const (
 	// idPrefix is the start of the ID of each notification of this package.
 	idPrefix = "agent-"
+	// taskPrefix is the same for the end of a task.
+	taskPrefix = "task-"
 	// maxShown is the most sandboxes with a notification that shows.
 	maxShown = 1000
 	// queueSize is the number of events that can wait for the notification
@@ -56,6 +58,9 @@ type Options struct {
 	// Open shows the terminal of a sandbox, for a click on a notification.
 	// It gets the name of the sandbox. Nil: nothing.
 	Open func(sandbox string)
+	// OpenTask shows a task, for a click on a notification. It gets the name
+	// of the task. Nil: nothing.
+	OpenTask func(task string)
 	// Logger gets the problems of the controller. Nil: no log.
 	Logger *slog.Logger
 }
@@ -103,12 +108,16 @@ func (c *Controller) HandleEvent(ev api.Event) {
 // work on a new goroutine, because it can come from the goroutine of the
 // Notifier.
 func (c *Controller) HandleAction(id, action string) bool {
+	open := c.o.Open
 	name, ok := strings.CutPrefix(id, idPrefix)
 	if !ok {
-		return false
+		open = c.o.OpenTask
+		if name, ok = strings.CutPrefix(id, taskPrefix); !ok {
+			return false
+		}
 	}
-	if action == notify.ActionDefault && c.o.Open != nil {
-		go c.o.Open(name)
+	if action == notify.ActionDefault && open != nil {
+		go open(name)
 	}
 	return true
 }
@@ -126,13 +135,19 @@ func (c *Controller) Run(ctx context.Context) {
 }
 
 func (c *Controller) handle(ev api.Event) {
+	if task, _ := ev.Data["task"].(string); ev.Type == "notification" && ev.Sandbox == nil && validName(task) {
+		c.show(taskPrefix+task, ev.Data)
+		return
+	}
 	if ev.Sandbox == nil || !validName(*ev.Sandbox) {
 		return
 	}
 	name := *ev.Sandbox
 	switch ev.Type {
 	case "notification":
-		c.show(name, ev.Data)
+		if event, sent := c.show(idPrefix+name, ev.Data); sent && len(c.shown) < maxShown {
+			c.shown[name] = agentstate.State(event)
+		}
 	case "agent.state":
 		// A wait ends with a state that is not a wait: the agent can tell
 		// the type of its wait later. The end of a task still shows when
@@ -156,33 +171,32 @@ func (c *Controller) handle(ev api.Event) {
 	}
 }
 
-// show shows the notification of a notification event.
-func (c *Controller) show(name string, data map[string]any) {
-	event, _ := data["event"].(string)
+// show shows the notification of a notification event with an ID. It returns
+// the event, and tells if it sent the notification.
+func (c *Controller) show(id string, data map[string]any) (event string, sent bool) {
+	event, _ = data["event"].(string)
 	shownBy, _ := data["shown_by"].(string)
 	if shownBy != string(api.NotificationInfoShownByApp) || event == eventApproval {
-		return
+		return event, false
 	}
 	if c.o.Enabled != nil && !c.o.Enabled() {
-		return
+		return event, false
 	}
 	title, _ := data["title"].(string)
 	message, _ := data["message"].(string)
 	n := notify.Notification{
-		ID:    idPrefix + name,
+		ID:    id,
 		Title: notify.Text(title, notify.MaxTitle, false),
 		Body:  notify.Text(message, notify.MaxMessage, c.o.Notifier.Markup()),
 	}
 	if n.Title == "" || !c.limiter.Allow(time.Now()) {
-		return
+		return event, false
 	}
 	if err := c.o.Notifier.Send(n); err != nil {
 		c.o.Logger.Info("The app cannot send a notification.", "error", security.CleanText(err.Error(), 300))
-		return
+		return event, false
 	}
-	if len(c.shown) < maxShown {
-		c.shown[name] = agentstate.State(event)
-	}
+	return event, true
 }
 
 func (c *Controller) remove(name string) {

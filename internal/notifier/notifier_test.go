@@ -57,6 +57,12 @@ func (w *world) NotifyHooks(name, event, title, message string) {
 	w.hooks = append(w.hooks, name+"|"+event+"|"+title+"|"+message)
 }
 
+func (w *world) NotifyTaskHooks(task, repository, event, title, message string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.hooks = append(w.hooks, "task "+task+"|"+repository+"|"+event+"|"+title+"|"+message)
+}
+
 func (w *world) Show(_ context.Context, m hostnotify.Notification) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -498,6 +504,53 @@ func TestNoDesktop(t *testing.T) {
 		w.state("box", 9, agentstate.WaitingInput, "")
 		w.wait(2 * time.Second)
 		w.want([]string{"box waits for your answer: Agent: claude"}, "agent.box")
+	})
+}
+
+// The end of a task goes to the desktop and to the hooks, but not to a
+// terminal. It uses the settings of the events finished and failed.
+func TestTaskEnded(t *testing.T) {
+	run(t, func(w *world) {
+		sub := w.bus.SubscribeBuffered(events.Filter{Types: []string{events.TypeNotification}}, 100)
+		defer sub.Close()
+		good := Task{Name: "fix", Repository: "/r", Attempts: 3, Succeeded: 2}
+		w.n.TaskEnded(good)
+		w.wait(0)
+		w.want([]string{"Task fix finished: 2 of 3 attempts succeeded"}, "task.fix")
+		if d := (<-sub.C).Data.(events.NotificationEvent); d.Task != "fix" || d.Sandbox != "" || d.Event != "finished" || d.ShownBy != events.ShownByDesktop || d.Terminal {
+			t.Errorf("event %+v", d)
+		}
+		w.n.TaskEnded(Task{Name: "fix", Repository: "/r", Attempts: 1, Check: true})
+		w.wait(0)
+		w.want([]string{"Task fix failed: 0 of 1 attempt succeeded"}, "task.fix")
+		<-sub.C
+		w.n.TaskEnded(Task{Name: "two", Repository: "/r", Attempts: 2, Succeeded: 2, Check: true, Passed: 1})
+		w.wait(0)
+		w.want([]string{"Task two finished: 2 of 2 attempts succeeded, and 1 passed the check"}, "task.fix", "task.two")
+		<-sub.C
+		// No desktop: the terminals of the agents do not show it.
+		w.mu.Lock()
+		w.set = config.Notifications{Desktop: config.NotifyOff, Terminal: config.NotifyOn}
+		w.hooks = nil
+		w.mu.Unlock()
+		w.n.TaskEnded(good)
+		w.wait(0)
+		if d := (<-sub.C).Data.(events.NotificationEvent); d.ShownBy != events.ShownByNone || d.Terminal {
+			t.Errorf("event %+v", d)
+		}
+		if want := []string{"task fix|/r|finished|Task fix finished|2 of 3 attempts succeeded"}; !slices.Equal(w.hooks, want) {
+			t.Errorf("hooks %q, want %q", w.hooks, want)
+		}
+		// The user does not want the event.
+		w.mu.Lock()
+		w.set, w.hooks = config.Notifications{Events: []string{config.NotifyFailed}}, nil
+		w.mu.Unlock()
+		w.n.TaskEnded(good)
+		w.wait(time.Second)
+		w.want(nil, "task.fix", "task.two")
+		if len(w.hooks) != 0 || len(sub.C) != 0 {
+			t.Errorf("hooks %q, %d events", w.hooks, len(sub.C))
+		}
 	})
 }
 

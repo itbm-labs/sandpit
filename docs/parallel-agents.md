@@ -43,7 +43,8 @@ the four results, takes the best one, and opens a pull request.
    ```
 
    The command returns at once. The daemon runs the attempts in the
-   background. You can close the terminal.
+   background. You can close the terminal. When the last attempt ended, you
+   get one [notification](agent-status.md#notifications).
 
 4. Compare the attempts:
 

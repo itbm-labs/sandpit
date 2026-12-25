@@ -15,8 +15,8 @@ import { registerSection } from "./sections.ts";
 export const NotifyEvents: ReadonlyArray<{ value: string; label: string; help?: string }> = [
   { value: "waiting-permission", label: "An agent waits for your permission" },
   { value: "waiting-input", label: "An agent waits for your answer" },
-  { value: "finished", label: "An agent finished its task" },
-  { value: "failed", label: "An agent failed" },
+  { value: "finished", label: "An agent finished its task", help: "Also the end of a task with more than one sandbox." },
+  { value: "failed", label: "An agent failed", help: "Also a task with no attempt that succeeded." },
   { value: "approval", label: "A request of a sandbox waits for your approval" },
   { value: "idle", label: "An agent has no task", help: "This state is often a guess." },
 ];

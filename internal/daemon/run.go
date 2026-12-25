@@ -661,6 +661,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	var taskService server.TaskService
 	if svc, terr := tasks.New(mctx, tasks.Options{
 		Sandboxes: d.manager, Dir: p.TasksDir(), Settings: d.live.Get, Logger: log.With("part", "tasks"),
+		Ended: func(t *tasks.Task) { d.notifier.TaskEnded(endOfTask(t)) },
 	}); terr != nil {
 		log.Error("the tasks do not open; the API refuses them", "path", p.TasksDir(), "error", terr)
 	} else {

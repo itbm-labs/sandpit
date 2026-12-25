@@ -188,7 +188,7 @@ var shapes = map[string]shape{
 	// The message of both types is a text of the agent, for example the
 	// first line of its answer. It never goes to a sink.
 	events.TypeAgentState:   fields("sandbox", "agent", "state", "previous", "since", "source", "guess"),
-	events.TypeNotification: fields("sandbox", "agent", "event", "title", "shown_by"),
+	events.TypeNotification: fields("sandbox", "task", "agent", "event", "title", "shown_by"),
 }
 
 // displayShape is the shape of the display events.

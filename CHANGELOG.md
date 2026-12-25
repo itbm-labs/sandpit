@@ -31,7 +31,8 @@ Sandboxes and workspaces:
 - The state of each agent in `sandpit ls`, the terminal dashboard and the
   desktop app: it works, waits for you, finished or failed. `sandpit wait`
   waits for an agent in a script. Notifications come on the desktop, in the
-  terminal and from your own program (`hooks.notify`). See
+  terminal and from your own program (`hooks.notify`). A task gives one
+  notification after its last attempt. See
   [Agent status and notifications](docs/agent-status.md).
 - A history of the conversations of Claude Code, Codex, Gemini CLI and
   Copilot CLI, which stays after a sandbox is gone. A new sandbox continues

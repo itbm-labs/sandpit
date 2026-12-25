@@ -108,6 +108,26 @@ func (m *manager) notifyHooks(name, kind, title, message string) {
 	})
 }
 
+// notifyTaskHooks does the same for the end of a task. The variables of the
+// sandbox are empty, because the task has more than one sandbox.
+func (m *manager) notifyTaskHooks(task, repository, kind, title, message string) {
+	list := slices.Clone(m.settings().Hooks.Notify)
+	if len(list) == 0 {
+		return
+	}
+	env := append(lifecycleHookEnv(hookNotify, &Sandbox{Workspace: repository}),
+		"SANDPIT_TASK="+task,
+		"SANDPIT_NOTIFICATION="+kind,
+		"SANDPIT_TITLE="+title,
+		"SANDPIT_MESSAGE="+strings.TrimLeft(message, "- "),
+	)
+	m.goBackground(func() {
+		for _, p := range list {
+			m.runHook(hookNotify, "", p, env)
+		}
+	})
+}
+
 func (m *manager) runHook(event, name, p string, env []string) {
 	if !filepath.IsAbs(p) {
 		m.log.Warn("lifecycle hook skipped: the path is not absolute", "event", event, "hook", p)

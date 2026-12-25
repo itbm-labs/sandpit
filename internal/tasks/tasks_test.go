@@ -519,6 +519,46 @@ func TestTaskSandboxRemoved(t *testing.T) {
 	}
 }
 
+// The end of a task is news one time, after its last attempt. A stop by the
+// user is no news.
+func TestTaskEnded(t *testing.T) {
+	f := newBoxes()
+	f.code = func(argv []string, name string) (int, bool) {
+		return map[string]int{"news-2": 3}[name], !strings.HasPrefix(name, "stop")
+	}
+	news := make(chan *Task, 10)
+	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Ended: func(t *Task) { news <- t }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	repo := testRepo(t)
+	for _, name := range []string{"stop", "news"} {
+		if _, err := s.Create(bg, Spec{Name: name, Prompt: "x", Agents: []string{"claude"}, Count: 3, Parallel: 2, Sandbox: SandboxSpec{Workspace: repo}}); err != nil {
+			t.Fatal(err)
+		}
+		if name == "stop" {
+			if _, err := s.Stop(bg, name, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	waitFor(t, s, "news", ended)
+	s.Close()
+	close(news)
+	var got []string
+	for task := range news {
+		var states []string
+		for _, a := range task.Attempts {
+			states = append(states, string(a.State))
+		}
+		got = append(got, task.Name+" "+strings.Join(states, " "))
+	}
+	if want := []string{"news succeeded failed succeeded"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestTaskStop(t *testing.T) {
 	f := newBoxes()
 	f.code = func([]string, string) (int, bool) { return 0, false }

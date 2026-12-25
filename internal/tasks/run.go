@@ -83,6 +83,7 @@ func (s *Service) run(ctx context.Context, t *Task, a *Attempt) {
 			return
 		}
 	}
+	var last *Task // the task, when this attempt was the last one to end
 	s.update(t, a, func(a *Attempt) {
 		a.FinishedAt = time.Now().UTC()
 		switch {
@@ -97,8 +98,14 @@ func (s *Service) run(ctx context.Context, t *Task, a *Attempt) {
 		default:
 			a.State = StateSucceeded
 		}
+		if !stopped && !t.Active() {
+			last = t.clone()
+		}
 	})
 	s.log.Info("an attempt of a task ended", "task", t.ID, "attempt", a.Number, "state", a.State)
+	if last != nil && s.o.Ended != nil {
+		s.o.Ended(last)
+	}
 }
 
 // steps does the steps of an attempt. The fields of the attempt that it reads

@@ -2508,7 +2508,7 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `mcp.server` | An MCP server of a sandbox changed its state: `sandbox`, `server`, `state` and `error`. |
 | `org.policy` | The daemon loaded the organisation policy, or its state changed: `state` (`none`, `active`, `invalid` or `expired`), `name`, `serial` and `error`. |
 | `agent.state` | The state of the agent of a sandbox changed: `sandbox`, `agent`, `previous` (the state before it), and the fields of `agent_status`. See [The state of the agent](#the-state-of-the-agent). |
-| `notification` | The daemon tells the user about an agent or an approval: `sandbox`, `agent`, `event` (a value of the setting `notifications.events`), `title`, `message`, `shown_by` (`app`, `desktop` or `none`) and `terminal` (true when a terminal that is attached to the agent must show it). See [Notifications](agent-status.md#notifications). |
+| `notification` | The daemon tells the user about an agent, an approval or the end of a task: `sandbox`, or `task` (the name of the task) for the end of a task, `agent`, `event` (a value of the setting `notifications.events`), `title`, `message`, `shown_by` (`app`, `desktop` or `none`) and `terminal` (true when a terminal that is attached to the agent must show it). See [Notifications](agent-status.md#notifications). |
 
 The `approval.requested` and `approval.resolved` events have the `kind` of
 the approval: `network`, `ssh-sign`, `browser` or `kit`. The

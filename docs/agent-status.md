@@ -106,8 +106,8 @@ Sandpit tells you about these events:
 | --- | --- | --- |
 | `waiting-permission` | An agent waits for your permission. | On |
 | `waiting-input` | An agent waits for your answer. | On |
-| `finished` | An agent finished its task. | On |
-| `failed` | An agent failed. | On |
+| `finished` | An agent finished its task, or a [task with more than one sandbox](parallel-agents.md) ended. | On |
+| `failed` | An agent failed, or no attempt of a task succeeded. | On |
 | `approval` | A request of a sandbox waits for your [approval](network-policy.md#approvals). | On |
 | `idle` | An agent has no task. This state is often a guess. | Off |
 
@@ -125,13 +125,19 @@ You get one notification for each event:
 - Sandpit sends at most 6 notifications in one minute for one sandbox, and
   at most 30 for all sandboxes.
 
+A task of `sandpit task run` gives one notification after its last attempt,
+with the name of the task and the counts, for example "2 of 3 attempts
+succeeded". The end of a single attempt gives none. When you stop the last
+attempts yourself, the task gives none.
+
 ### Who shows the notifications
 
 One program shows a notification:
 
 1. The [desktop app](desktop.md#notifications), while it runs.
 2. Else the daemon, on the desktop of the computer that it runs on.
-3. Else your terminal, while it is attached to the agent.
+3. Else your terminal, while it is attached to the agent. No terminal is
+   attached to a task, so a terminal does not show the end of a task.
 
 To see which program does it now, run `sandpit doctor`. The line
 `notifications` tells it, and what to do when no desktop shows them.
@@ -352,7 +358,7 @@ can tell a wrong state, so do not use the state for a security decision.
   characters and no invisible characters.
 - The daemon and the guest agent limit the number of reports.
 - The title of a notification is always a text of Sandpit, with the name of
-  the sandbox.
+  the sandbox or of the task.
 - An event sink does not get the message, because it can have a part of
   your conversation with the agent.
 

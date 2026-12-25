@@ -1404,11 +1404,13 @@ the approval window. When more than three approvals wait, the app shows
 one summary notification and no notification for each request.
 
 The app also shows a notification when an agent waits for you, and when it
-finished or failed. A click on it shows the terminal of the sandbox. The
-notification of a wait goes away when the agent goes on. While the app
-runs, the daemon shows no notification itself. To select the events, go to
-**Settings** > **Notifications**. The choice also applies to the
-notifications of the daemon and of the terminals. See
+finished or failed. A click on it shows the terminal of the sandbox. When the
+last attempt of a [task](#tasks) ended, one notification tells how many
+attempts succeeded. A click on it shows the task. The notification of a wait
+goes away when the agent goes on. While the app runs, the daemon shows no
+notification itself. To select the events, go to **Settings** >
+**Notifications**. The choice also applies to the notifications of the daemon
+and of the terminals. See
 [Agent status and notifications](agent-status.md#notifications).
 
 The notification shows the text from the sandbox as plain text. When the

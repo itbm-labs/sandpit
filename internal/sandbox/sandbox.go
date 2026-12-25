@@ -1517,6 +1517,12 @@ func (m *Manager) NotifyHooks(key, event, title, message string) {
 	m.impl.notifyHooks(key, event, title, message)
 }
 
+// NotifyTaskHooks does the same for the end of a task (package tasks).
+// repository is the folder of its Git repository.
+func (m *Manager) NotifyTaskHooks(task, repository, event, title, message string) {
+	m.impl.notifyTaskHooks(task, repository, event, title, message)
+}
+
 // GetExec returns a command session.
 func (m *Manager) GetExec(ctx context.Context, id string) (*Exec, error) {
 	return m.impl.getExec(ctx, id)
