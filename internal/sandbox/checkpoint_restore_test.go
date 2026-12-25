@@ -687,6 +687,47 @@ func TestCheckpointUndoIgnored(t *testing.T) {
 	}
 }
 
+// TestCheckpointUndoAfterStart undoes an apply after a new start, which
+// removed the applied changes from the sandbox. The restore tells that only
+// its checkpoint has them, and the command of the warning brings them back.
+func TestCheckpointUndoAfterStart(t *testing.T) {
+	te := newSnapEnv(t)
+	sb, ws, u := reviewBox(te, "proj", guestproto.FeaturePortForward, guestproto.FeatureDiskFreeze, guestproto.FeatureReview)
+	u.file("a.txt", "agent\n")
+	u.file("d/new.txt", "new\n")
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	if err != nil || res.Checkpoint == "" {
+		t.Fatalf("apply = %+v, %v", res, err)
+	}
+	te.mustOp(te.m.Stop(bg, sb.Name, time.Second))
+	u.prune(te.mi.reviewPrune(sb))
+	te.mustOp(te.m.Start(bg, sb.Name))
+	for _, step := range []string{"before a scan", "after a scan"} {
+		if step == "after a scan" {
+			if d, err := te.m.Diff(bg, sb.Name, DiffOptions{}); err != nil || len(d.Changes) != 0 {
+				t.Fatalf("%s: diff %+v, %v", step, d, err)
+			}
+			eventually(t, "a scan", func() bool {
+				st := te.reviewRecords(sb.ID)
+				return st.Boot.IsZero() && len(st.Applied) == 0
+			})
+		}
+		op := te.restore(sb.Name, res.Checkpoint)
+		if got := readOr(filepath.Join(ws, "a.txt")); got != "hello\n" {
+			t.Fatalf("%s: a.txt = %q", step, got)
+		}
+		w := strings.Join(op.Sandbox.Warnings, "\n")
+		if !strings.Contains(w, "does not have the changes of 2 files that this restore undid") ||
+			!strings.HasSuffix(w, "To get them back, run: sandpit checkpoint restore "+sb.Name+" "+op.Checkpoint.ID) {
+			t.Errorf("%s: warnings = %q", step, op.Sandbox.Warnings)
+		}
+		te.restore(sb.Name, op.Checkpoint.ID)
+		if a, b := readOr(filepath.Join(ws, "a.txt")), readOr(filepath.Join(ws, "d/new.txt")); a != "agent\n" || b != "new\n" {
+			t.Errorf("%s: after the way back: %q, %q", step, a, b)
+		}
+	}
+}
+
 // TestCheckpointApplyWarning checks the warnings of an apply whose
 // checkpoint is not complete or does not exist.
 func TestCheckpointApplyWarning(t *testing.T) {

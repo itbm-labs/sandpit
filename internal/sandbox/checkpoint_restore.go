@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/gitsnap"
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
@@ -497,13 +499,45 @@ func (r *restore) workspace(ctx context.Context, sb *Sandbox, f *checkpointFile,
 		r.warnings = append(r.warnings, fmt.Sprintf("The checkpoint is from the commit %s, and the workspace is now on another commit. "+
 			"The restore changed only files. It did not change your branches or the Git index.", want.Head[:min(len(want.Head), 12)]))
 	}
+	lost := 0
+	if f.Checkpoint.Reason == CheckpointApply && sb.Mode == ModeReview {
+		lost = lostChanges(m.reviewState(r.e), f.Checkpoint.CreatedAt, res.Changed)
+	}
 	m.undoApplied(ctx, r.e, sb, filepath.Join(m.paths.SandboxCheckpointsDir(sb.ID), r.id), res.Changed)
 	if err != nil {
 		back := "sandpit checkpoint restore " + sb.Name + " " + r.safety.ID + " --only workspace"
 		return newError(CodeInternal, "Try again, or go back to the files of before with: "+back,
 			"the restore of the workspace stopped after %s: %s", countFiles(res.Written+res.Deleted), cleanText(err.Error(), maxErrText))
 	}
+	if lost > 0 {
+		r.warnings = append(r.warnings, fmt.Sprintf("Sandbox %[1]s does not have the changes of %[2]s that this restore undid, so sandpit diff does not show them. "+
+			"A start after an apply removes the applied changes from the sandbox. Only checkpoint %[3]s has them now. "+
+			"To get them back, run: sandpit checkpoint restore %[1]s %[3]s", sb.Name, countFiles(lost), r.safety.ID))
+	}
 	return nil
+}
+
+// lostChanges gives the number of the paths changed whose changes the sandbox
+// does not have any more, so undoApplied cannot make them wait for an apply
+// again. st is the review state before undoApplied, and since is the time of
+// the checkpoint. The start of a sandbox removes the applied changes from its
+// upper layer, and the next scan removes their records.
+func lostChanges(st *review.State, since time.Time, changed []string) int {
+	if st == nil || st.Boot.After(since) {
+		// No scan used the list of the last start yet.
+		return len(changed)
+	}
+	n := 0
+	for _, p := range changed {
+		// The record of a folder is also for the entries in it.
+		for p != "." && st.Applied[p].Type == "" {
+			p = path.Dir(p)
+		}
+		if p == "." {
+			n++
+		}
+	}
+	return n
 }
 
 func countFiles(n int) string {
