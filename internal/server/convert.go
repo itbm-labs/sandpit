@@ -98,6 +98,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		l := maps.Clone(sb.Labels)
 		out.Labels = &l
 	}
+	if len(sb.Accounts) > 0 {
+		out.Accounts = ptr(maps.Clone(sb.Accounts))
+	}
 	fillSandboxLifecycle(&out, sb)
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
@@ -183,7 +186,8 @@ func changedResources(now, next backend.Resources) *api.Resources {
 // apiReviewInfo converts the summary of the review state of a sandbox in
 // review mode. A sandbox with no summary yet has no pending changes.
 func apiReviewInfo(st *review.State) *api.ReviewInfo {
-	out := &api.ReviewInfo{}
+	files := st.Files()
+	out := &api.ReviewInfo{Files: &files}
 	if st != nil {
 		out.Pending = max(st.Pending, 0)
 		out.CheckedAt = timePtr(st.CheckedAt)
@@ -445,6 +449,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		Progress:   ptrIf(op.Progress),
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
+		Reused:     op.Reused,
 	}
 	if op.Err != nil {
 		e := apiSandboxError(op.Err)
@@ -456,6 +461,9 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 	}
 	if op.Login != nil {
 		out.Login = apiSecretLogin(op.Login)
+	}
+	if d := op.Download; d != nil {
+		out.Download = &api.Download{DoneBytes: d.DoneBytes, TotalBytes: d.TotalBytes}
 	}
 	if t := op.Template; t != nil {
 		info := sandbox.TemplateInfo{Template: t, Agent: t.Config.Labels[templates.LabelAgentName]}
@@ -591,6 +599,7 @@ func apiRule(r policy.Rule) api.PolicyRule {
 		Decision: api.RuleDecision(r.Action),
 		Kind:     api.RuleKind(r.Kind),
 		Hosts:    nonNil(append([]string(nil), r.Hosts...)),
+		Groups:   slicePtr(r.Groups),
 		Methods:  slicePtr(r.Methods),
 		Paths:    slicePtr(r.Paths),
 		Sandbox:  ptrIf(r.Sandbox),
@@ -677,6 +686,8 @@ func apiRecord(r audit.Record) api.NetworkRecord {
 		Method:        ptrIf(r.Method),
 		Path:          ptrIf(r.Path),
 		Status:        ptrIf(r.Status),
+		Count:         ptrIf(r.Count),
+		Since:         ptrIf(r.Since),
 	}
 	fillRecordMCP(&out, r)
 	return out

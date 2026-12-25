@@ -41,6 +41,9 @@ type upstream struct {
 	// The dial uses only these addresses, so that the rules that the
 	// decision applied to them hold for the connection.
 	addrs []netip.Addr
+	// approved tells that the user approved the host itself, with no rule:
+	// the host of an approved MCP server definition.
+	approved bool
 }
 
 // byName tells if the gateway dials the upstream by its host name: it
@@ -129,7 +132,8 @@ func errUpstreamLimit() *dialDenied {
 //     because proxies apply their own rules to names and many refuse
 //     CONNECT to an IP address. The proxy resolves the name again: a DNS
 //     answer that changes between the two lookups is a residual risk. With
-//     no host name, it sends CONNECT for the address.
+//     no host name, it sends CONNECT for the address. For networks where
+//     only the proxy resolves names, see proxyresolve.go.
 //   - On all these paths, it refuses the host address of a published port
 //     (see publishedDenied) and the address of the TLS listener of the
 //     daemon (see daemonAPIDenied), also when a rule allows the address.
@@ -197,7 +201,7 @@ func (g *gw) dialChecked(ctx context.Context, sb *Sandbox, u *upstream) (net.Con
 		return nil, err
 	}
 	if proxy != nil {
-		if err := g.checkNameForProxy(ctx, sb, host, u.port); err != nil {
+		if err := g.checkNameForProxy(ctx, sb, u, host); err != nil {
 			return nil, err
 		}
 		return g.dialProxy(ctx, proxy, net.JoinHostPort(host, strconv.Itoa(int(u.port))), netip.AddrPort{})
@@ -342,7 +346,7 @@ func (g *gw) plainProxy(ctx context.Context, sb *Sandbox, u *upstream) (*url.URL
 	if err != nil || proxy == nil {
 		return nil, err
 	}
-	if err := g.checkNameForProxy(ctx, sb, host, u.port); err != nil {
+	if err := g.checkNameForProxy(ctx, sb, u, host); err != nil {
 		return nil, err
 	}
 	return proxy, nil
@@ -352,18 +356,25 @@ func (g *gw) plainProxy(ctx context.Context, sb *Sandbox, u *upstream) (*url.URL
 // upstream proxy, which resolves it again. The name must resolve on the
 // host, no address may match an IP or CIDR deny rule (the proxy chooses
 // the address), each address must be public or allowed by an IP or CIDR
-// rule, and no address may be the host address of a published port.
-func (g *gw) checkNameForProxy(ctx context.Context, sb *Sandbox, host string, port uint16) error {
-	_, err := g.proxyNameAddrs(ctx, sb, host, port)
+// rule, and no address may be the host address of a published port. host is
+// the name of u (see target). With Options.UpstreamProxyResolves, some names
+// need no address (see proxyMayResolve).
+func (g *gw) checkNameForProxy(ctx context.Context, sb *Sandbox, u *upstream, host string) error {
+	_, err := g.proxyNameAddrs(ctx, sb, u, host)
 	return err
 }
 
 // proxyNameAddrs is checkNameForProxy, and returns all addresses of the
-// name: the upstream proxy can connect to any of them.
-func (g *gw) proxyNameAddrs(ctx context.Context, sb *Sandbox, host string, port uint16) ([]netip.Addr, error) {
-	addrs, err := g.lookupHost(ctx, "ip", host)
+// name: the upstream proxy can connect to any of them. It returns no
+// addresses and no error for a name that only the proxy resolves.
+func (g *gw) proxyNameAddrs(ctx context.Context, sb *Sandbox, u *upstream, host string) ([]netip.Addr, error) {
+	port := u.port
+	addrs, err := g.lookupUnlessProxy(ctx, sb, "ip", host, port, u.approved || u.dec.RuleID == policy.RuleApprovalOnce)
+	if errors.Is(err, errProxyResolves) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil, fmt.Errorf("resolve %s: %w. The gateway sends to the upstream proxy only names that it can check", host, err)
+		return nil, err
 	}
 	var all []netip.Addr
 	for _, a := range addrs {
@@ -394,7 +405,8 @@ func (g *gw) proxyNameAddrs(ctx context.Context, sb *Sandbox, host string, port 
 // proxy, all addresses after the checks of checkNameForProxy. The policy
 // then decides with these addresses (policy.Engine.DecideAddrs). The
 // decision for the name must allow u before: the gateway resolves only
-// names that the policy allows.
+// names that the policy allows. It returns no addresses and no error for a
+// name that only the upstream proxy resolves (see proxyresolve.go).
 func (g *gw) checkedAddrs(ctx context.Context, sb *Sandbox, u *upstream) ([]netip.Addr, error) {
 	host, _, err := u.target()
 	if err != nil {
@@ -405,7 +417,7 @@ func (g *gw) checkedAddrs(ctx context.Context, sb *Sandbox, u *upstream) ([]neti
 		return nil, err
 	}
 	if proxy != nil {
-		return g.proxyNameAddrs(ctx, sb, host, u.port)
+		return g.proxyNameAddrs(ctx, sb, u, host)
 	}
 	return g.resolveChecked(ctx, sb, host, u.port)
 }

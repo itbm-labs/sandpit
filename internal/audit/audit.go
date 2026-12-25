@@ -28,6 +28,8 @@ const (
 	PathMirror      PathType = "mirror"      // the registry mirror of the gateway
 	PathMCP         PathType = "mcp"         // the MCP gateway of the sandbox
 	PathHostPort    PathType = "host-port"   // a guest connection to a host port
+	PathUDP         PathType = "udp"         // dropped UDP packets other than DNS
+	PathICMP        PathType = "icmp"        // dropped ICMP echo requests (ping)
 )
 
 // Record kinds.
@@ -56,6 +58,13 @@ type Record struct {
 	Method        string    `json:"method,omitempty"`
 	Path          string    `json:"path,omitempty"`
 	Status        int       `json:"status,omitempty"`
+	// Count is the number of records that this summary record stands for
+	// (see Limiter). It is 0 in all other records. The host of a summary can
+	// be ManyHosts.
+	Count int `json:"count,omitempty"`
+	// Since is the time of the first record that a summary record stands
+	// for.
+	Since time.Time `json:"since,omitzero"`
 	// MCPServer, MCPTool and MCPMethod name the MCP server, the tool and
 	// the JSON-RPC method of a KindMCPCall record. They never hold the
 	// arguments or the result of a call.
@@ -72,6 +81,8 @@ type Query struct {
 	// Until selects the records at this time or before it. Zero selects
 	// all.
 	Until time.Time
+	// Match selects the records for which it is true. Nil selects all.
+	Match func(Record) bool
 	// Limit is the maximum number of records, the newest ones. 0 means 100.
 	Limit int
 }
@@ -116,8 +127,9 @@ func (l *Log) Write(r Record) { l.impl.write(r) }
 func (l *Log) Status() Status { return l.impl.getStatus() }
 
 // Query returns the matching records, oldest first. It reads the current and
-// the rotated file.
+// the rotated file. The Limiters of the log first write their open summaries,
+// so that the counts of the records are complete.
 func (l *Log) Query(q Query) ([]Record, error) { return l.impl.query(q) }
 
-// Close closes the file.
+// Close writes the open summaries of the Limiters, and closes the file.
 func (l *Log) Close() error { return l.impl.close() }

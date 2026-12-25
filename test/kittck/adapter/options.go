@@ -222,7 +222,9 @@ func (a *adapter) bindSecret(ctx context.Context) error {
 			return secretErr(err)
 		}
 	}
-	_, err = a.d.PutCustomSecret(ctx, "global", secretName, v, api.CustomSecretSpec{Host: secretHost})
+	// An older daemon knows only host.
+	host := secretHost
+	_, err = a.d.PutCustomSecret(ctx, "global", secretName, v, api.CustomSecretSpec{Host: &host})
 	return secretErr(err)
 }
 

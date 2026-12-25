@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -307,5 +308,49 @@ func TestExecRunner(t *testing.T) {
 			t.Fatalf("the program did not write its argument: %q, %v", b, err)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestPortURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"127.0.0.1:8080":      "http://127.0.0.1:8080/",
+		"0.0.0.0:1":           "http://127.0.0.1:1/",
+		"[::]:65535":          "http://[::1]:65535/",
+		"[::1]:3000":          "http://[::1]:3000/",
+		"[::ffff:0.0.0.0]:80": "http://127.0.0.1:80/",
+		"192.168.1.5:8080":    "http://192.168.1.5:8080/",
+	} {
+		u, err := PortURL(netip.MustParseAddrPort(in))
+		if err != nil || u.String() != want {
+			t.Errorf("PortURL(%s) = %v, %v; want %s", in, u, err, want)
+		}
+	}
+	for _, bad := range []netip.AddrPort{
+		{},
+		netip.MustParseAddrPort("127.0.0.1:0"),
+		netip.MustParseAddrPort("[fe80::1%eth0]:80"),
+		netip.MustParseAddrPort("224.0.0.1:80"),
+	} {
+		if u, err := PortURL(bad); !errors.Is(err, ErrPort) {
+			t.Errorf("PortURL(%s) = %v, %v; want ErrPort", bad, u, err)
+		}
+	}
+}
+
+// Port gives the URL to the browser, and nothing for a bad address.
+func TestPort(t *testing.T) {
+	var got []string
+	o := &Opener{OpenURL: func(_ context.Context, u *url.URL) error {
+		got = append(got, u.String())
+		return nil
+	}}
+	if err := o.Port(context.Background(), netip.MustParseAddrPort("0.0.0.0:8080")); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Port(context.Background(), netip.AddrPort{}); !errors.Is(err, ErrPort) {
+		t.Errorf("Port with no address = %v", err)
+	}
+	if len(got) != 1 || got[0] != "http://127.0.0.1:8080/" {
+		t.Errorf("opened %q", got)
 	}
 }

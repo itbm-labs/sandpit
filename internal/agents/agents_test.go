@@ -55,6 +55,7 @@ func TestBuiltin(t *testing.T) {
 	}
 	wantClaude := Agent{
 		Name:        "claude",
+		ContextFile: ".claude/CLAUDE.md",
 		Description: claude.Description,
 		Template:    mustRef(t, "claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
@@ -98,6 +99,7 @@ func TestBuiltin(t *testing.T) {
 	copilot, _ := Lookup("copilot")
 	wantCopilot := Agent{
 		Name:        "copilot",
+		ContextFile: ".copilot/copilot-instructions.md",
 		Description: copilot.Description,
 		Template:    mustRef(t, "copilot"),
 		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
@@ -114,6 +116,7 @@ func TestBuiltin(t *testing.T) {
 	opencode, _ := Lookup("opencode")
 	wantOpencode := Agent{
 		Name:        "opencode",
+		ContextFile: ".config/opencode/AGENTS.md",
 		Description: opencode.Description,
 		Template:    mustRef(t, "opencode"),
 		Command:     []string{"opencode"},
@@ -134,6 +137,7 @@ func TestBuiltin(t *testing.T) {
 	kiro, _ := Lookup("kiro")
 	wantKiro := Agent{
 		Name:        "kiro",
+		ContextFile: ".kiro/steering/sandpit.md",
 		Description: kiro.Description,
 		Template:    mustRef(t, "kiro"),
 		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
@@ -154,6 +158,7 @@ func TestBuiltin(t *testing.T) {
 	dockerAgent, _ := Lookup("docker-agent")
 	wantDockerAgent := Agent{
 		Name:        "docker-agent",
+		ContextFile: "AGENTS.md",
 		Description: dockerAgent.Description,
 		Template:    mustRef(t, "docker-agent"),
 		Command:     []string{"docker-agent", "run", "--yolo", "/etc/docker-agent/sandpit.yaml"},

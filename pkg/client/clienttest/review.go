@@ -36,8 +36,8 @@ import (
 //     counts the totals again. A path out of the workspace, or a relative
 //     path with an empty name, a name "." or "..", or a backslash, gives
 //     400 invalid_argument, as for patch and apply. Without stat, the changes have no line
-//     counts. A diff of all changes sets Sandbox.review (pending and
-//     checked_at).
+//     counts. A diff of all changes sets Sandbox.review (pending, files
+//     and checked_at).
 //   - ReviewDiff.Git and Ignored of SetReview are the counts of the diff and
 //     of the result of apply. The parameter git or ignored makes them 0: the
 //     fake has no list of these changes.
@@ -55,8 +55,8 @@ import (
 //     the merge needs conflict_markers, and has one conflict. With
 //     skip_conflicts, the other changes are done. An apply or a discard that is not a dry run
 //     and that is not blocked removes the done changes from the diff,
-//     sets Sandbox.review (pending and applied_at), and sends a review
-//     event. A path that selects no change gives 400 invalid_argument.
+//     sets Sandbox.review (pending, files and applied_at), and sends a
+//     review event. A path that selects no change gives 400 invalid_argument.
 //     A body larger than 8 MiB gives 413 invalid_argument.
 //
 // ReviewApplies returns the decoded apply requests of a sandbox.
@@ -307,7 +307,7 @@ func (s *Server) GetSandboxDiff(w http.ResponseWriter, _ *http.Request, id api.S
 	}
 	if len(paths) == 0 && sb.Mode == api.Review {
 		info := reviewInfo(sb)
-		info.Pending = len(out.Changes)
+		info.Pending, info.Files = len(out.Changes), reviewFiles(out.Changes)
 		info.CheckedAt = ptr(time.Now().UTC())
 		sb.Review = &info
 	}
@@ -556,7 +556,7 @@ func (s *Server) ApplySandboxChanges(w http.ResponseWriter, r *http.Request, id 
 		}
 		rd.diff.Changes = kept
 		info := reviewInfo(sb)
-		info.Pending = len(kept)
+		info.Pending, info.Files = len(kept), reviewFiles(kept)
 		info.AppliedAt = ptr(time.Now().UTC())
 		sb.Review = &info
 	}
@@ -748,9 +748,28 @@ func reviewTotals(changes []api.ReviewChange) api.ReviewTotals {
 // reviewInfo returns a copy of the review summary of a sandbox.
 func reviewInfo(sb *api.Sandbox) api.ReviewInfo {
 	if sb.Review == nil {
-		return api.ReviewInfo{}
+		return api.ReviewInfo{Files: ptr(0)}
 	}
 	return *sb.Review
+}
+
+// reviewFiles returns the number of the changes without the folders that
+// only hold other changes.
+func reviewFiles(changes []api.ReviewChange) *int {
+	holds := make(map[string]bool)
+	for _, c := range changes {
+		for p := path.Dir(c.Path); p != "." && p != "/"; p = path.Dir(p) {
+			holds[p] = true
+		}
+	}
+	folder := func(s *api.ReviewSide) bool { return s == nil || s.Type == api.ReviewSideTypeDir }
+	n := 0
+	for _, c := range changes {
+		if !holds[c.Path] || !folder(c.Old) || !folder(c.New) {
+			n++
+		}
+	}
+	return &n
 }
 
 // copyDiff returns a deep copy of d, so that a test can change its value

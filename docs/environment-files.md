@@ -169,11 +169,12 @@ Other rules:
 
 ### Network rules
 
-The `network` key has three lists:
+The `network` key has four lists:
 
 ```yaml
 network:
   allow: ["api.stripe.com:443", "*.npmjs.org"]
+  groups: [playwright]
   deny: ["telemetry.example.com"]
   http:
     - hosts: [api.github.com]
@@ -184,7 +185,13 @@ network:
 ```
 
 - `allow` and `deny` are host patterns, as for `sandpit policy allow
-  network`. Each pattern becomes one network rule.
+  network`. Each pattern becomes one network rule. `allow` cannot have
+  `localhost`, because this name is the sandbox itself. For a service on
+  the host, use `host.sandpit.internal:PORT`.
+- `groups` are the names of [groups of hosts](network-policy.md#groups-of-hosts)
+  that the sandbox can connect to. `sandpit policy groups` lists them. Each
+  name becomes one group rule. A daemon with an earlier version has no
+  groups, and `env up` then stops with an error.
 - Each `http` item becomes one HTTP rule. `decision` is `allow` (the
   default) or `deny`. `methods` are HTTP methods in upper case, or `ANY`.
   Each path starts with `/`. A path has no spaces, `?`, `#`, empty
@@ -226,11 +233,13 @@ secrets:
   scope of the sandbox. Set them first with `sandpit secret set`. When a
   required secret does not exist, `env up` does not change that sandbox.
 - `custom` defines custom secrets in the scope of the sandbox. `host` is
-  the one host that gets the value, with an optional `:port`. `env` lists
-  the guest variables that get the placeholder. With no `env`, the
-  variable is the name in upper case, with `_` for each `-` and `.`.
-  `prefix` is the start of the placeholder. See
-  [Credentials](credentials.md).
+  the host that gets the value, with an optional `:port`. For more than one
+  host, use the list `hosts`. A host can start with `*.` or `**.`. `in`
+  lists the places of a request where the value goes: `header`, `query` and
+  `body`. The default is `[header]`. `env` lists the guest variables that
+  get the placeholder. With no `env`, the variable is the name in upper
+  case, with `_` for each `-` and `.`. `prefix` is the start of the
+  placeholder. See [Credentials](credentials.md#custom-secrets).
 
 `env up` asks for the value of each custom secret that is new, that
 changed, or that has no value. It asks with no echo, before it creates or
@@ -488,7 +497,8 @@ backends. Extra mounts of the sandbox are not drift. For a pattern in
 look for new files that match the pattern.
 
 The API does not show `env` and `agent_args`, so `env up` does not find a
-change of them. The prefix of a custom secret is not compared either.
+change of them. The prefix of a custom secret is not compared either. The
+places of a custom secret are compared only when the file has `in`.
 Recreate the sandbox to apply such a change.
 
 With `--recreate`, `env up` asks for each sandbox with drift. Then it

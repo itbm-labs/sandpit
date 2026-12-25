@@ -416,12 +416,11 @@ The daemon listens on a named pipe of your user:
 access only to your user and to LocalSystem. Windows refuses connections
 from other computers.
 
-To stop the daemon, use `sandpit daemon stop`. Windows has no signals for a
-reload, so restart the daemon after you change `policy.yaml` or
-`settings.yaml`:
+To stop the daemon, use `sandpit daemon stop`. After you change
+`policy.yaml` or `settings.yaml`, tell the daemon to read the files again:
 
 ```console
-> sandpit daemon restart
+> sandpit daemon reload
 ```
 
 A stop or a restart of the daemon does not stop the sandboxes. The helper
@@ -959,8 +958,10 @@ it, use `sandpit daemon logs`. `journalctl --user -u sandpitd` shows the
 errors that stop the daemon at start, and `sandpit daemon start` shows the
 last one.
 
-To read `policy.yaml` and `settings.yaml` again after you change them, run
-`systemctl --user reload sandpitd`. The reload sends `SIGHUP` to the daemon.
+After you change `policy.yaml` or `settings.yaml`, run
+`sandpit daemon reload`. The daemon reads the files again, and the command
+shows the errors. `systemctl --user reload sandpitd` sends `SIGHUP` to the
+daemon. It does the same, but only the daemon log shows the errors.
 
 A stop or a restart of the daemon does not stop the sandboxes. Each sandbox
 has its own helper process, and a new daemon finds the helpers again. To

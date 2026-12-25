@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	goruntime "runtime"
@@ -130,6 +131,7 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 			Template:  move.TemplateRef{Ref: sb.Template.Ref, Digest: sb.Template.Digest},
 			Resources: move.Resources{CPUs: sb.Resources.CPUs, MemoryBytes: sb.Resources.MemoryBytes, DiskBytes: sb.Resources.DiskBytes},
 			Labels:    maps0(sb.Labels),
+			Accounts:  maps.Clone(sb.Accounts),
 			Env:       maps0(sb.Env),
 			AgentArgs: slices.Clone(sb.AgentArgs),
 			CreatedAt: sb.CreatedAt,
@@ -354,11 +356,17 @@ func (m *manager) scopeRules(name string) []move.Rule {
 		default:
 			continue
 		}
+		hosts := slices.Clone(r.Hosts)
+		if r.Kind == policy.KindGroup {
+			// The names move, and the target uses its hosts of the groups.
+			hosts = []string{}
+		}
 		out = append(out, move.Rule{
 			ID:       r.ID,
 			Decision: string(r.Action),
 			Kind:     string(r.Kind),
-			Hosts:    slices.Clone(r.Hosts),
+			Hosts:    hosts,
+			Groups:   slices.Clone(r.Groups),
 			Methods:  slices.Clone(r.Methods),
 			Paths:    slices.Clone(r.Paths),
 			Sandbox:  r.Sandbox,

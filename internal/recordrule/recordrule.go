@@ -18,7 +18,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -120,12 +122,16 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 	switch {
 	case r.PathType == string(api.PathTypeDns):
 		return rule, invalid("the record is a DNS query; make the rule from the record of the connection")
+	case r.PathType == string(api.PathTypeUdp) || r.PathType == string(api.PathTypeIcmp):
+		return rule, invalid("the record is a dropped UDP or ICMP packet; a network rule opens only TCP")
 	case r.PathType == string(api.PathTypeHostPort):
 		return rule, invalid("the record is a connection to a host port of a kit; a network rule does not change it")
 	case r.Kind == "mcp-call":
 		return rule, invalid("the record is an MCP call; a network rule does not change it. Use the tool rules of the MCP server (sandpit mcp)")
 	case r.Kind == "credential-misuse":
 		return rule, invalid("the record is a blocked secret; a network rule does not change it")
+	case r.Host == audit.ManyHosts:
+		return rule, invalid("the record is a summary for more than one host; make the rule from the record of one connection")
 	}
 	if r.Port < 1 || r.Port > 65535 {
 		return rule, invalid("the port must be from 1 to 65535")
@@ -164,6 +170,32 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 		return rule, invalid("the scope must be sandbox or global")
 	}
 	return rule, nil
+}
+
+// AllowGroup returns the name of the group of hosts whose rule opens the
+// destination of a denied record, or "". It is the smallest group with the
+// host. A group rule does not open a destination that a deny rule or the
+// organisation policy blocks, a blocked secret, UDP or ping.
+func AllowGroup(r api.NetworkRecord) string {
+	if r.Decision != api.NetworkRecordDecisionDeny || r.Kind != nil && *r.Kind != "" && *r.Kind != "network" ||
+		r.PathType == api.PathTypeUdp || r.PathType == api.PathTypeIcmp || !policy.AllowRuleHelps(r.RuleId) {
+		return ""
+	}
+	port, path := r.Port, ""
+	if r.PathType == api.PathTypeDns {
+		port = 443 // The record does not have the port of the destination.
+	}
+	if port < 1 || port > 65535 {
+		return ""
+	}
+	if r.Path != nil {
+		path = *r.Path
+	}
+	names := policy.GroupsFor(r.Host, uint16(port), path)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
 }
 
 // checkSandbox checks the sandbox of a rule for one sandbox: not empty, at

@@ -158,14 +158,11 @@ private key and the CA certificate of the daemon.
 
 Do these steps on the server:
 
-1. Set the address of the listener and the names of the server in
-   `settings.yaml`:
+1. Set the address of the listener and the names of the server:
 
-   ```yaml
-   remote:
-     tls:
-       listen: 0.0.0.0:7443
-       names: [build.example.com]
+   ```console
+   $ sandpit settings set remote.tls.listen 0.0.0.0:7443
+   $ sandpit settings set remote.tls.names build.example.com
    ```
 
 2. Restart the daemon. The TLS settings apply at the start of the daemon:

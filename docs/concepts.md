@@ -363,6 +363,52 @@ agent, from the published base template. See
 The labels of a template can change the values of the adapter. See
 [Templates](templates.md#labels).
 
+### The text for the agent
+
+An agent that does not know its sandbox wastes time: it repeats a request
+that the policy blocks, or it asks you for a key that the gateway already
+has. At each start, Sandpit puts a short text in the instruction file of
+the agent:
+
+| Agent | File in the sandbox |
+| --- | --- |
+| `claude` | `~/.claude/CLAUDE.md` |
+| `codex` | `~/.codex/AGENTS.md` |
+| `gemini` | `~/.gemini/GEMINI.md` |
+| `copilot` | `~/.copilot/copilot-instructions.md` |
+| `opencode` | `~/.config/opencode/AGENTS.md` |
+| `kiro` | `~/.kiro/steering/sandpit.md` |
+| `docker-agent` | `~/AGENTS.md` |
+
+The text tells the agent:
+
+- that it runs in a sandbox, and the name of the sandbox,
+- how a policy block looks, and the command that you run to allow a host,
+- that `ping`, UDP and HTTP/3 do not work,
+- how to connect to a service on the host,
+- that its keys are placeholders,
+- what the [workspace mode](#workspace) means for its files and its
+  commits.
+
+The text is between two comment lines with `sandpit:kit-context`. Sandpit
+replaces it at each start and keeps the other text of the file. Put your
+own instructions outside the two lines. Sandpit never writes the text in
+the workspace or in a folder that you mount from the host.
+
+The text has approximately 250 tokens, and the agent sends it to its model
+with each request. To turn it off, run:
+
+```console
+$ sandpit settings set agent_context false
+```
+
+The next start of each sandbox then removes the text. A sandbox with
+[kits](kits.md) gets the same text in the profile files of its kits.
+
+OpenCode reads `~/.claude/CLAUDE.md` only when
+`~/.config/opencode/AGENTS.md` does not exist. If you use a custom template
+with instructions for OpenCode, put them in `~/.config/opencode/AGENTS.md`.
+
 ### Agent session
 
 The agent runs in a terminal session in the sandbox, as the user `agent`,
@@ -554,8 +600,8 @@ root.
 - It applies the [organisation policy](#organisation-policy), runs the
   [credential helpers](#credential-helpers) and starts the
   [driver plug-ins](#driver-plug-ins).
-- It reads `policy.yaml` and `settings.yaml` again on `SIGHUP`. Windows has
-  no `SIGHUP`, so restart the daemon there.
+- It reads `policy.yaml` and `settings.yaml` again when you run
+  `sandpit daemon reload`, or on the signal `SIGHUP`.
 - It sends no telemetry.
 
 The sandboxes keep running when the daemon stops or restarts. A new daemon
@@ -569,8 +615,8 @@ service, or else it runs `sandpitd` in the background.
 - The CLI never starts the daemon of a remote host.
 - With `sudo`, the CLI does not start a daemon, because the new daemon would
   belong to `root` and would not have your sandboxes.
-- `sandpit daemon`, `sandpit doctor` and `sandpit version` do not start the
-  daemon.
+- `sandpit daemon`, `sandpit settings`, `sandpit doctor` and
+  `sandpit version` do not start the daemon.
 
 After an update, the old daemon runs until you restart it. When the CLI and
 the local daemon have different versions, the CLI shows a warning at most
@@ -848,7 +894,7 @@ The daemon reads it from a fixed folder:
   the credential helpers, the driver plug-ins and other features.
 - It can add event sinks.
 - The daemon checks the minisign signature of the policy. It reads the
-  folder again when a file changes, every 30 seconds and on `SIGHUP`.
+  folder again when a file changes, every 30 seconds and at a reload.
 - When the policy is not valid or has expired, Sandpit fails closed. It
   refuses new sandboxes and denies all network traffic.
 

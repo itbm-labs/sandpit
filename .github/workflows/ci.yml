@@ -532,10 +532,10 @@ jobs:
       # The tests of all packages. The step shows the failures of the tests
       # of windows-failures.txt, and does not fail for them.
       - name: Unit tests
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           TITLE: Unit tests on Windows (${{ matrix.arch }})
-        run: go run ./test/testrun run -title $env:TITLE -known test/testrun/windows-failures.txt -- -count=1 ./...
+        run: go run ./test/testrun run -title $env:TITLE -known test/testrun/windows-failures.txt -- -count=1 -timeout 20m ./...
 
       # Each step runs also when an earlier step fails, so that one run
       # shows all the failures.

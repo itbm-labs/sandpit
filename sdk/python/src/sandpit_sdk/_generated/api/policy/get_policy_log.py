@@ -16,6 +16,8 @@ def _get_kwargs(
     sandbox: str | Unset = UNSET,
     decision: GetPolicyLogDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 100,
 ) -> dict[str, Any]:
 
@@ -33,6 +35,10 @@ def _get_kwargs(
     if not isinstance(since, Unset):
         json_since = since.isoformat()
     params["since"] = json_since
+
+    params["host"] = host
+
+    params["rule"] = rule
 
     params["limit"] = limit
 
@@ -80,6 +86,8 @@ def sync_detailed(
     sandbox: str | Unset = UNSET,
     decision: GetPolicyLogDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 100,
 ) -> Response[Error | list[NetworkRecord]]:
     """Get network decision records, newest last.
@@ -88,6 +96,8 @@ def sync_detailed(
         sandbox (str | Unset):
         decision (GetPolicyLogDecision | Unset):
         since (datetime.datetime | Unset):
+        host (str | Unset):
+        rule (str | Unset):
         limit (int | Unset):  Default: 100.
 
     Raises:
@@ -102,6 +112,8 @@ def sync_detailed(
         sandbox=sandbox,
         decision=decision,
         since=since,
+        host=host,
+        rule=rule,
         limit=limit,
     )
 
@@ -118,6 +130,8 @@ def sync(
     sandbox: str | Unset = UNSET,
     decision: GetPolicyLogDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 100,
 ) -> Error | list[NetworkRecord] | None:
     """Get network decision records, newest last.
@@ -126,6 +140,8 @@ def sync(
         sandbox (str | Unset):
         decision (GetPolicyLogDecision | Unset):
         since (datetime.datetime | Unset):
+        host (str | Unset):
+        rule (str | Unset):
         limit (int | Unset):  Default: 100.
 
     Raises:
@@ -141,6 +157,8 @@ def sync(
         sandbox=sandbox,
         decision=decision,
         since=since,
+        host=host,
+        rule=rule,
         limit=limit,
     ).parsed
 
@@ -151,6 +169,8 @@ async def asyncio_detailed(
     sandbox: str | Unset = UNSET,
     decision: GetPolicyLogDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 100,
 ) -> Response[Error | list[NetworkRecord]]:
     """Get network decision records, newest last.
@@ -159,6 +179,8 @@ async def asyncio_detailed(
         sandbox (str | Unset):
         decision (GetPolicyLogDecision | Unset):
         since (datetime.datetime | Unset):
+        host (str | Unset):
+        rule (str | Unset):
         limit (int | Unset):  Default: 100.
 
     Raises:
@@ -173,6 +195,8 @@ async def asyncio_detailed(
         sandbox=sandbox,
         decision=decision,
         since=since,
+        host=host,
+        rule=rule,
         limit=limit,
     )
 
@@ -187,6 +211,8 @@ async def asyncio(
     sandbox: str | Unset = UNSET,
     decision: GetPolicyLogDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 100,
 ) -> Error | list[NetworkRecord] | None:
     """Get network decision records, newest last.
@@ -195,6 +221,8 @@ async def asyncio(
         sandbox (str | Unset):
         decision (GetPolicyLogDecision | Unset):
         since (datetime.datetime | Unset):
+        host (str | Unset):
+        rule (str | Unset):
         limit (int | Unset):  Default: 100.
 
     Raises:
@@ -211,6 +239,8 @@ async def asyncio(
             sandbox=sandbox,
             decision=decision,
             since=since,
+            host=host,
+            rule=rule,
             limit=limit,
         )
     ).parsed

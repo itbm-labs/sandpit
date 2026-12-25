@@ -25,6 +25,7 @@ export {
   type OCSFEventFilter,
   type PatchOptions,
   type PatchTextOptions,
+  type PolicyConnectionsParams,
   type PolicyLogOCSFParams,
   type PolicyLogParams,
   type PruneTemplatesOptions,

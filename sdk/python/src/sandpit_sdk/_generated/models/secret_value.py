@@ -19,19 +19,29 @@ T = TypeVar("T", bound="SecretValue")
 class SecretValue:
     """
     Attributes:
-        value (str):
+        value (str): The value. It must not be empty, except with `dry_run` or `keep_value`.
+        keep_value (bool | Unset): Change the definition of a custom secret and keep its value. Send
+            `custom` and an empty `value`. Each field that `custom` does not
+            have keeps its value too. When `custom` has a new host, the host
+            gets the value that the secret has.
         custom (CustomSecretSpec | Unset): The definition of a custom secret. The daemon replaces the placeholder
-            with the value only in requests to `host`, in headers, in the query
-            and in the body. The placeholder in a request to another host is a
-            credential misuse, and the daemon blocks the request.
+            with the value only in requests to `hosts`, and only in `places`. The
+            placeholder in a request to another host is a credential misuse, and
+            the daemon blocks the request. It also blocks a request to a host of
+            the secret with the placeholder in another place.
+
+            Give `hosts`, or `host` for one host.
     """
 
     value: str
+    keep_value: bool | Unset = UNSET
     custom: CustomSecretSpec | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         value = self.value
+
+        keep_value = self.keep_value
 
         custom: dict[str, Any] | Unset = UNSET
         if not isinstance(self.custom, Unset):
@@ -44,6 +54,8 @@ class SecretValue:
                 "value": value,
             }
         )
+        if keep_value is not UNSET:
+            field_dict["keep_value"] = keep_value
         if custom is not UNSET:
             field_dict["custom"] = custom
 
@@ -56,6 +68,8 @@ class SecretValue:
         d = dict(src_dict)
         value = d.pop("value")
 
+        keep_value = d.pop("keep_value", UNSET)
+
         _custom = d.pop("custom", UNSET)
         custom: CustomSecretSpec | Unset
         if isinstance(_custom, Unset):
@@ -65,6 +79,7 @@ class SecretValue:
 
         secret_value = cls(
             value=value,
+            keep_value=keep_value,
             custom=custom,
         )
 

@@ -86,6 +86,8 @@ export const operations = {
   listKitGrants: { method: "GET", path: "/v1/kits/grants", scope: "read", idempotencyKey: false },
   listKits: { method: "GET", path: "/v1/kits", scope: "read", idempotencyKey: false },
   listMcpServers: { method: "GET", path: "/v1/mcp/servers", scope: "read", idempotencyKey: false },
+  listPolicyConnections: { method: "GET", path: "/v1/policy/connections", scope: "read", idempotencyKey: false },
+  listPolicyGroups: { method: "GET", path: "/v1/policy/groups", scope: "read", idempotencyKey: false },
   listPolicyRules: { method: "GET", path: "/v1/policy/rules", scope: "read", idempotencyKey: false },
   listPorts: { method: "GET", path: "/v1/sandboxes/{id}/ports", scope: "read", idempotencyKey: false },
   listSandboxes: { method: "GET", path: "/v1/sandboxes", scope: "read", idempotencyKey: false },
@@ -108,6 +110,7 @@ export const operations = {
   putSecret: { method: "PUT", path: "/v1/secrets/{scope}/{name}", scope: "admin", idempotencyKey: false },
   putSecretHelper: { method: "PUT", path: "/v1/secrets/{scope}/{name}/helper", scope: "admin", idempotencyKey: true },
   recreateSandbox: { method: "POST", path: "/v1/sandboxes/{id}/recreate", scope: "run", idempotencyKey: true },
+  reloadDaemon: { method: "POST", path: "/v1/system/reload", scope: "admin", idempotencyKey: true },
   reloadOrgPolicy: { method: "POST", path: "/v1/policy/org/reload", scope: "admin", idempotencyKey: true },
   removeHostMount: { method: "DELETE", path: "/v1/kits/host-mounts/{id}", scope: "run", idempotencyKey: false },
   removeKit: { method: "DELETE", path: "/v1/kits/{id}", scope: "run", idempotencyKey: false },
@@ -125,6 +128,7 @@ export const operations = {
   updateDaemonSettings: { method: "PUT", path: "/v1/system/settings", scope: "admin", idempotencyKey: false },
   updatePolicy: { method: "PUT", path: "/v1/policy", scope: "admin", idempotencyKey: false },
   updateSandbox: { method: "PATCH", path: "/v1/sandboxes/{id}", scope: "run", idempotencyKey: false },
+  verifySecret: { method: "POST", path: "/v1/secrets/{scope}/{name}/verify", scope: "admin", idempotencyKey: false },
 } as const satisfies Record<string, OperationInfo>;
 
 /** The operationId of an operation of the API. */

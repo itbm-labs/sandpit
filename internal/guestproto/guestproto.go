@@ -287,6 +287,10 @@ type Config struct {
 	// Files are the agent files that the guest agent writes before the
 	// agent starts. They have at most MaxAgentFiles items.
 	Files []AgentFile `json:"files,omitempty"`
+	// Context has the instruction files of the agents that get or lose
+	// the section of Sandpit before the agent starts (see
+	// agentcontext.go). They have at most MaxContextFiles items.
+	Context []ContextFile `json:"context,omitempty"`
 	// RegistryMirror is the URL of the registry mirror of the gateway, for
 	// example "http://registry.sandpit.internal:5000". Empty means no
 	// mirror.

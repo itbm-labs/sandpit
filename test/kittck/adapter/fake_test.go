@@ -178,7 +178,7 @@ func (f *fakeDaemon) PutSecret(_ context.Context, scope, name, _ string) (*api.S
 func (f *fakeDaemon) PutCustomSecret(_ context.Context, scope, name, _ string, spec api.CustomSecretSpec) (*api.Secret, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.secretOps = append(f.secretOps, "custom "+scope+"/"+name+" "+spec.Host)
+	f.secretOps = append(f.secretOps, "custom "+scope+"/"+name+" "+*spec.Host)
 	s := api.Secret{Name: name, Scope: scope, Kind: api.SecretKindCustom}
 	f.secrets = append(f.secrets, s)
 	return &s, nil

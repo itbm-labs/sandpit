@@ -749,6 +749,12 @@ func TestKitStepFailures(t *testing.T) {
 		if got := te.get(sb.ID); got.State != StateError {
 			t.Errorf("state %s", got.State)
 		}
+		// The logs of the run end, so a client does not follow them for ever.
+		follow, cancel := context.WithTimeout(bg, 10*time.Second)
+		if err := te.m.Logs(follow, sb.ID, LogRequest{Tail: -1, Follow: true}, func([]LogEntry) error { return nil }); err != nil {
+			t.Errorf("the logs after a failed start: %v", err)
+		}
+		cancel()
 		probe.failOn(t, "started", nil)
 		te.mustOp(te.m.Start(bg, sb.ID))
 	})

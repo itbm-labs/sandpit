@@ -681,7 +681,8 @@ func (d *DockerAuth) Prepare(r *http.Request, host string, tls bool) (*DockerExc
 	}
 	if x.login != nil {
 		// The answer must be plain text, so that Response can read the
-		// tokens. The transport asks for gzip itself and decodes it.
+		// tokens. The gateway asks for a body with no content coding (see
+		// ReadsAnswer).
 		r.Header.Del("Accept-Encoding")
 	}
 	if !guarded {
@@ -836,6 +837,10 @@ func (d *DockerAuth) prepareForm(r *http.Request, x *DockerExchange, regs []*doc
 	r.Header.Del("Content-Length")
 	return nil
 }
+
+// ReadsAnswer tells if Response reads the body of the answer. The proxy
+// then gives it an answer with no content coding.
+func (x *DockerExchange) ReadsAnswer() bool { return x != nil && x.login != nil }
 
 // Response changes the answer of the request of x: it learns the realms
 // of a challenge, gives an opaque location for a credential-bearing

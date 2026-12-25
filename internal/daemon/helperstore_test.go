@@ -60,7 +60,7 @@ func TestHelperStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	bus := events.NewBus(16)
-	store, err := helperStore(base, p, func() config.Settings { return settings }, nil, bus, slog.New(slog.DiscardHandler))
+	store, err := helperStore(base, p, func() config.Settings { return settings }, nil, nil, bus, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestHelperStoreBadFile(t *testing.T) {
 	if err := os.WriteFile(p.SecretHelpersFile(), []byte(`{"version":1,"refs":[{"key":"kv/secret-key"`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := helperStore(secrets.NewMemory(), p, func() config.Settings { return config.Settings{} }, nil, nil, slog.New(slog.DiscardHandler))
+	_, err := helperStore(secrets.NewMemory(), p, func() config.Settings { return config.Settings{} }, nil, nil, nil, slog.New(slog.DiscardHandler))
 	if err == nil {
 		t.Fatal("no error for a file that is not valid")
 	}

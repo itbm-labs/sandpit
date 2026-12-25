@@ -16,6 +16,8 @@ def _get_kwargs(
     decision: GetPolicyLogOcsfDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 1000,
 ) -> dict[str, Any]:
 
@@ -38,6 +40,10 @@ def _get_kwargs(
     if not isinstance(until, Unset):
         json_until = until.isoformat()
     params["until"] = json_until
+
+    params["host"] = host
+
+    params["rule"] = rule
 
     params["limit"] = limit
 
@@ -78,6 +84,8 @@ def sync_detailed(
     decision: GetPolicyLogOcsfDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 1000,
 ) -> Response[Error | str]:
     """Get network decision records as OCSF records.
@@ -90,6 +98,8 @@ def sync_detailed(
         decision (GetPolicyLogOcsfDecision | Unset):
         since (datetime.datetime | Unset):
         until (datetime.datetime | Unset):
+        host (str | Unset):
+        rule (str | Unset):
         limit (int | Unset):  Default: 1000.
 
     Raises:
@@ -105,6 +115,8 @@ def sync_detailed(
         decision=decision,
         since=since,
         until=until,
+        host=host,
+        rule=rule,
         limit=limit,
     )
 
@@ -122,6 +134,8 @@ def sync(
     decision: GetPolicyLogOcsfDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 1000,
 ) -> Error | str | None:
     """Get network decision records as OCSF records.
@@ -134,6 +148,8 @@ def sync(
         decision (GetPolicyLogOcsfDecision | Unset):
         since (datetime.datetime | Unset):
         until (datetime.datetime | Unset):
+        host (str | Unset):
+        rule (str | Unset):
         limit (int | Unset):  Default: 1000.
 
     Raises:
@@ -150,6 +166,8 @@ def sync(
         decision=decision,
         since=since,
         until=until,
+        host=host,
+        rule=rule,
         limit=limit,
     ).parsed
 
@@ -161,6 +179,8 @@ async def asyncio_detailed(
     decision: GetPolicyLogOcsfDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 1000,
 ) -> Response[Error | str]:
     """Get network decision records as OCSF records.
@@ -173,6 +193,8 @@ async def asyncio_detailed(
         decision (GetPolicyLogOcsfDecision | Unset):
         since (datetime.datetime | Unset):
         until (datetime.datetime | Unset):
+        host (str | Unset):
+        rule (str | Unset):
         limit (int | Unset):  Default: 1000.
 
     Raises:
@@ -188,6 +210,8 @@ async def asyncio_detailed(
         decision=decision,
         since=since,
         until=until,
+        host=host,
+        rule=rule,
         limit=limit,
     )
 
@@ -203,6 +227,8 @@ async def asyncio(
     decision: GetPolicyLogOcsfDecision | Unset = UNSET,
     since: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
+    host: str | Unset = UNSET,
+    rule: str | Unset = UNSET,
     limit: int | Unset = 1000,
 ) -> Error | str | None:
     """Get network decision records as OCSF records.
@@ -215,6 +241,8 @@ async def asyncio(
         decision (GetPolicyLogOcsfDecision | Unset):
         since (datetime.datetime | Unset):
         until (datetime.datetime | Unset):
+        host (str | Unset):
+        rule (str | Unset):
         limit (int | Unset):  Default: 1000.
 
     Raises:
@@ -232,6 +260,8 @@ async def asyncio(
             decision=decision,
             since=since,
             until=until,
+            host=host,
+            rule=rule,
             limit=limit,
         )
     ).parsed

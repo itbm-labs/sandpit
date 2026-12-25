@@ -250,7 +250,7 @@ func checkReviewSandbox(sb *Sandbox) error {
 			return errors.New("the review mount of a sandbox is not the workspace")
 		}
 	}
-	if sb.Review != nil && sb.Review.Pending < 0 {
+	if sb.Review != nil && (sb.Review.Pending < 0 || sb.Review.Folders < 0) {
 		return errors.New("the review state has a negative number of changes")
 	}
 	return nil
@@ -270,7 +270,7 @@ func reviewSummary(st *review.State) *review.State {
 	if st == nil {
 		return &review.State{}
 	}
-	return &review.State{Pending: st.Pending, CheckedAt: st.CheckedAt, AppliedAt: st.AppliedAt, Unchecked: st.Unchecked}
+	return &review.State{Pending: st.Pending, Folders: st.Folders, CheckedAt: st.CheckedAt, AppliedAt: st.AppliedAt, Unchecked: st.Unchecked}
 }
 
 // loadReview reads the review state file of a loaded sandbox in review
@@ -339,7 +339,7 @@ func checkReviewState(st *review.State) error {
 	if st == nil {
 		return errors.New("the review state file has no state")
 	}
-	if st.Pending < 0 {
+	if st.Pending < 0 || st.Folders < 0 {
 		return errors.New("the review state has a negative number of changes")
 	}
 	for p, b := range st.Base {
@@ -433,7 +433,7 @@ func sameSummary(a, b *review.State) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.Pending == b.Pending && a.CheckedAt.Equal(b.CheckedAt) && a.AppliedAt.Equal(b.AppliedAt) && a.Unchecked == b.Unchecked
+	return a.Pending == b.Pending && a.Folders == b.Folders && a.CheckedAt.Equal(b.CheckedAt) && a.AppliedAt.Equal(b.AppliedAt) && a.Unchecked == b.Unchecked
 }
 
 // sameReview tells if the state b, a changed copy of a, is still the same,

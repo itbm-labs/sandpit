@@ -86,7 +86,7 @@ func TestDoctorWindows(t *testing.T) {
 		`ok    openvmm          C:\Program Files\Sandpit\bin\openvmm.exe (openvmm 0.5.0)`,
 		`ok    guest kernel     C:\Program Files\Sandpit\lib\guest\amd64\vmlinux`,
 		"info  jail             a restricted token and a job object restrict the helper of each sandbox. The AppContainer is off",
-		"Hint: Set microvm.windows_appcontainer: true in settings.yaml",
+		"run: sandpit settings set microvm.windows_appcontainer true",
 		"ok    secret store     the Windows Credential Manager",
 	} {
 		if !strings.Contains(h.out(), want) {

@@ -814,7 +814,7 @@ func TestReviewDiffPatchApply(t *testing.T) {
 		}
 	}
 	got := te.get(sb.Name).Review
-	if got == nil || got.Pending != 4 || got.CheckedAt.IsZero() || got.Applied != nil {
+	if got == nil || got.Pending != 4 || got.Folders != 1 || got.CheckedAt.IsZero() || got.Applied != nil {
 		t.Fatalf("review summary %+v", got)
 	}
 	if _, err := os.Stat(filepath.Join(te.paths.SandboxDataDir(sb.ID), reviewStateFile)); err != nil {
@@ -1224,6 +1224,7 @@ func TestReviewStateRoundTrip(t *testing.T) {
 		{"no review mount", func(sb *Sandbox) { sb.Mounts[0].Review = false }},
 		{"review mount at another path", func(sb *Sandbox) { sb.Mounts[0].Destination = "/elsewhere" }},
 		{"negative pending", func(sb *Sandbox) { sb.Review = &review.State{Pending: -1} }},
+		{"negative folders", func(sb *Sandbox) { sb.Review = &review.State{Folders: -1} }},
 		{"direct mode with a review state", func(sb *Sandbox) { sb.Mode = ModeDirect; sb.Mounts[0].Review = false }},
 		{"direct mode with a review mount", func(sb *Sandbox) { sb.Mode = ModeDirect; sb.Review = nil }},
 	}

@@ -91,6 +91,10 @@ func (m *manager) pruneTemplatesNow(ctx context.Context, req TemplatePrune) (*Te
 		if m.makesImage("") {
 			return nil, newError(CodeConflict, "Wait until it ends, then try again.", "a recreate or an import runs")
 		}
+		if id := m.unknownTemplate(); id != "" {
+			return nil, newError(CodeConflict, "Correct the state file and restart the daemon, or remove the sandbox: sandpit rm -f "+id,
+				"the state file of sandbox %s is damaged, so the daemon does not know which template the sandbox uses", id)
+		}
 	}
 	res, err := m.tpl.Prune(ctx, templates.PruneOptions{InUse: m.digestInUse, All: req.All, DryRun: req.DryRun})
 	if res == nil {
@@ -121,7 +125,7 @@ func (m *manager) creating() string {
 	return ""
 }
 
-// unknownTemplate returns the name of a sandbox that uses a template that the
+// unknownTemplate returns the ID of a sandbox that uses a template that the
 // manager does not know, or "". The manager cannot read the state file of
 // such a sandbox (unreadable.go).
 func (m *manager) unknownTemplate() string {
@@ -129,7 +133,7 @@ func (m *manager) unknownTemplate() string {
 	defer m.mu.Unlock()
 	for _, e := range m.byID {
 		if !e.gone && e.sb.Repair == RepairStateFile && e.sb.Template.Digest == "" {
-			return e.sb.Name
+			return e.sb.ID
 		}
 	}
 	return ""

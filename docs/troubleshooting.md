@@ -190,6 +190,18 @@ it. Do one of these steps:
   `XDG_CONFIG_HOME` and `XDG_STATE_HOME` for the daemon and for the CLI. The
   sandboxes of the newer version stay in the old folder.
 
+## The daemon is older than the CLI
+
+After an update of Sandpit, the old daemon runs until you restart it. A new
+command or a new option then gives an error that says that the daemon is older
+than this CLI. Restart the daemon. The sandboxes keep running.
+
+```console
+$ sandpit daemon restart
+```
+
+For a daemon on another computer, update Sandpit on that computer first.
+
 ## A setting has no effect
 
 1. Look for a key that Sandpit does not know:
@@ -201,8 +213,12 @@ it. Do one of these steps:
    A `settings` line shows the line number of the key and the name of the
    nearest key. The daemon log shows the same warning.
 
-2. Tell the daemon to read the file again. See
-   [The settings file](configuration.md#the-settings-file).
+2. If you changed the file in an editor, tell the daemon to read it again:
+
+   ```console
+   $ sandpit daemon reload
+   ```
+
 3. Read when a change of the key applies. Some keys apply only to new
    sandboxes, or at the next start of a sandbox or of the daemon. See
    [Keys](configuration.md#keys).
@@ -237,8 +253,12 @@ finds, or each `runsc` that has no `gvisor-bin` folder.
 
 1. Install `runsc`. See [Install gVisor runsc](install.md#install-gvisor-runsc).
 2. Make sure that the `gvisor-bin` folder is next to `runsc`.
-3. If `runsc` is in another place, set `runsc.path` in
-   `~/.config/sandpit/settings.yaml`.
+3. If `runsc` is in another place, set its path:
+
+   ```console
+   $ sandpit settings set runsc.path /opt/runsc/runsc
+   ```
+
 4. Restart the daemon.
 
 ## The user has no subordinate IDs
@@ -351,9 +371,9 @@ names each such sandbox. `sandpit inspect NAME` shows the line `Repair`.
 | `the daemon stopped before the remove finished`, or a remove failed | Correct the cause in the message, if there is one. Then run `sandpit rm -f NAME`. |
 | `the daemon cannot read the state file of the sandbox` | See the next section. |
 
-After a stop in the middle of `sandpit template save --stop` or
-`sandpit recreate`, the daemon starts the sandbox again at its next start,
-because the sandbox ran before.
+After a stop in the middle of `sandpit template save --stop`,
+`sandpit recreate` or `sandpit restart`, the daemon starts the sandbox again
+at its next start, because the sandbox ran before.
 
 ### The state file cannot be read
 
@@ -361,7 +381,9 @@ The daemon keeps the state of a sandbox in the file
 `~/.local/share/sandpit/sandboxes/ID/sandbox.json`. When the daemon cannot
 read the file, `sandpit ls` shows the sandbox in the state `error`, with
 its ID when the name is not known. The daemon does not change the file. If
-the sandbox runs, it keeps running with no network.
+the sandbox runs, it keeps running with no network. `sandpit template prune`
+does not work in the meantime, because the daemon does not know which
+template the sandbox uses.
 
 - When the message says that a newer version of Sandpit wrote the file,
   install that version again.
@@ -620,7 +642,9 @@ log then has a warning, and `sandpit inspect` shows `resource-limits` in
    `network.upstream_proxy` of `settings.yaml`.
 4. The host must resolve each name that a sandbox sends to the proxy.
    The daemon refuses a name that the host cannot resolve, because it must
-   check the addresses of the name first.
+   check the addresses of the name first. If only the proxy resolves
+   external names in your network, see
+   [Networks where only the proxy resolves names](network-policy.md#networks-where-only-the-proxy-resolves-names).
 
 ## The first run of an agent builds its template
 
@@ -674,10 +698,14 @@ The daemon does not build templates.
 
 ## A connection is blocked in the sandbox
 
-1. Find the decision in the policy log:
+A program in the sandbox can show `403`, `Blocked by Sandpit policy`,
+`access denied` or `Could not resolve host`. See
+[A blocked connection in the sandbox](network-policy.md#a-blocked-connection-in-the-sandbox).
+
+1. Find the blocked hosts and the commands that allow them:
 
    ```console
-   $ sandpit policy log --sandbox NAME
+   $ sandpit policy log --summary --decision deny --sandbox NAME
    ```
 
 2. Check the decision for the URL:
@@ -692,14 +720,19 @@ The daemon does not build templates.
    $ sandpit policy allow network api.example.com --sandbox NAME
    ```
 
+   If the hosts are for a common tool, allow its group in place of each
+   host. `sandpit policy groups` lists the groups.
+
 Other reasons:
 
 | Problem | Reason | Solution |
 | --- | --- | --- |
 | `Could not resolve host` | The DNS filter answers `NXDOMAIN` for names that no allow rule can match. | Add an allow rule for the name. |
+| A `mongodb+srv://` URL does not work | The SRV record gives other host names, and each one needs a rule. With approvals on, a name with no rule gets no SRV record. | Allow the cluster and its servers, for example `**.abc12.mongodb.net:27017`. See [Other DNS records](network-policy.md#other-dns-records). |
 | IPv6 does not work | The sandbox has no IPv6 route. DNS gives only IPv4 addresses. | Use IPv4. |
-| `ping` does not work | The gateway blocks ICMP. This also applies to containers in the sandbox. | Use a TCP check, for example `curl`. |
-| A UDP protocol does not work | The gateway blocks UDP other than DNS. QUIC clients use TCP. | Use a TCP protocol. |
+| `ping` does not work, and the rule ID is `builtin:icmp-blocked` | The gateway blocks ICMP. This also applies to containers in the sandbox. | Use a TCP check, for example `curl`. |
+| A UDP protocol does not work, and the rule ID is `builtin:udp-blocked` | The gateway blocks UDP other than DNS. The program gets "connection refused". QUIC clients use TCP. | Use a TCP protocol. |
+| `host.docker.internal` does not work | It is another name of `host.sandpit.internal`, and each port needs a rule. | Run `sandpit policy allow network host.docker.internal:PORT --sandbox NAME`. |
 | `localhost` of the host does not work | The sandbox has its own loopback interface. | Use `host.sandpit.internal:PORT` and a rule. See [Host services](network-policy.md#host-services). |
 | A private address does not work | The gateway blocks private ranges. A host name rule cannot open them. | Add an IP or CIDR rule. |
 | The rule ID is `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can open it, because there is no route between sandboxes. | In the sandbox that publishes the port, connect to the guest port on `127.0.0.1`. See [Published ports of other sandboxes](network-policy.md#published-ports-of-other-sandboxes). |
@@ -735,20 +768,23 @@ Some programs use their own trust store or pin their certificates:
   sandbox) to the trust store of the container image.
 
 If the upstream server uses a company CA, for example behind a TLS proxy,
-set `network.upstream_ca_file` in `settings.yaml`. Then restart the daemon
-and restart the sandbox. The gateway and the guests trust the certificates
+set `network.upstream_ca_file` with `sandpit settings set`. Then restart the
+daemon and restart the sandbox. The gateway and the guests trust the certificates
 of this file.
 
 ## The agent says that its API key is not valid
 
-1. Check that the secret exists:
+1. Check that the secret exists, and read its state:
 
    ```console
    $ sandpit secret ls
    ```
 
 2. Set the secret if it is missing, for example with
-   `sandpit secret set anthropic`.
+   `sandpit secret set anthropic`. If the state is `refused`, the server
+   refused the value. Make a new key at the service, and set the secret
+   again. To check a value, use `sandpit secret verify anthropic`. See
+   [Check a secret](credentials.md#check-a-secret).
 3. Restart the sandbox. A sandbox gets the placeholder of a new service
    only at start:
 
@@ -769,6 +805,29 @@ of this file.
 The key in the sandbox is always a placeholder, for example
 `sk-ant-sandpit-...`. This is correct. The gateway writes the real key into
 each request to the host of the service.
+
+## The gateway refuses a key that I gave to the sandbox
+
+The block page has the rule `builtin:only-injected`, or a request has no key
+and the server answers 401. The setting `credentials.only_injected` is on.
+Then the model APIs and the code hosts take only the credentials that
+Sandpit writes.
+
+- To use your own key, put it in the secret store. For example, run
+  `sandpit secret set openai`. Then remove the key from the sandbox.
+- If the page says that the agent of the sandbox does not use the service, a
+  secret for the service has no effect. Make a custom secret for the host,
+  for example with
+  `sandpit secret set-custom my-openai --host api.openai.com`. Then start the
+  sandbox again.
+- To let the sandboxes use other keys with one host, add the host to
+  `credentials.own_key_hosts`:
+
+  ```console
+  $ sandpit settings set credentials.own_key_hosts api.example.com
+  ```
+
+See [Keys that are not yours](network-policy.md#keys-that-are-not-yours).
 
 ## An OAuth login needs a new login
 
@@ -847,20 +906,25 @@ needs an approval. With approvals off, it does not open. See
 The server gets the placeholder, for example `sandpit-cs-...`, and not the
 value.
 
-1. Check the definition. `sandpit secret ls` shows the host and the guest
-   variables of each custom secret:
+1. Check the definition. `sandpit secret ls` shows the hosts, the places
+   and the guest variables of each custom secret:
 
    ```console
    $ sandpit secret ls
    ```
 
-2. Make sure that the program sends the request over HTTPS to exactly that
-   host. The gateway replaces the placeholder only there. A placeholder in
-   a plain HTTP request, or in a request to another host, is misuse, and
-   the gateway blocks the request.
-3. Make sure that the placeholder is in a header value, in the query or in
-   the body. The gateway does not change the URL path, the header names or
-   a compressed body.
+2. Make sure that the program sends the request over HTTPS to a host of
+   the secret. The gateway replaces the placeholder only there. A
+   placeholder in a plain HTTP request, or in a request to another host, is
+   misuse, and the gateway blocks the request.
+3. Make sure that the placeholder is in a place of the secret. By default,
+   this is only a header value. When the program sends the key in the query
+   or in the body, the gateway blocks the request with the rule
+   `builtin:credential-place`. To add the place, use for example
+   `sandpit secret set-custom stripe --in header,query --keep-value`. The
+   gateway does not change the URL path, the header names or a compressed
+   body. See
+   [Places of a custom secret](credentials.md#places-of-a-custom-secret).
 4. Restart the sandbox after a new custom secret, new variables or a new
    prefix. A sandbox gets the variables and the placeholder at start:
 
@@ -1556,7 +1620,7 @@ See [Problems](event-sinks.md#problems) in the page about event sinks.
 | --- | --- |
 | `STATE` is `failing`, and `ERROR` tells that the daemon cannot connect | Make sure that the host can reach the endpoint. An `otlp` or `http` sink uses `HTTPS_PROXY` and `NO_PROXY` of the daemon, not `network.upstream_proxy`. |
 | `ERROR` tells HTTP status 401 or 403 | Set the credential of the sink again with `sandpit system sinks credential NAME`. |
-| `STATE` is `disabled` | Read `ERROR`. Correct the entry in the settings, then reload the settings. |
+| `STATE` is `disabled` | Read `ERROR`. Correct the entry with `sandpit settings edit`. |
 | `DROPPED` grows | Make the `queue` larger, or select fewer `types`. |
 
 After 5 minutes of failure, the daemon sends the alert `event-sink`.
@@ -1576,9 +1640,10 @@ the error and the start of the error output of the helper. See
 | "the helper program is not safe to run" | Make the program and its folder belong to the user of the daemon or to root. Remove the write access of the group and of other users, for example with `chmod go-w`. |
 | "the helper failed" | Run the helper by hand to find the problem. |
 
-While a helper fails, the sandbox gets `502 Bad Gateway` for its requests
-that the gateway decrypts. The daemon sends the alert `credential-helper`
-at most once each 5 minutes for each secret.
+While a helper fails, the sandbox gets `502 Bad Gateway` for its requests to
+the hosts of the secret. The requests to other hosts go as before.
+`sandpit secret ls` and `sandpit doctor` show the state. The daemon sends
+the alert `credential-helper` at most once each 5 minutes for each secret.
 
 ## A driver plug-in does not run
 
@@ -1615,8 +1680,8 @@ answer is a text page. It names the host, the rule
 - Wait for the seconds of the `Retry-After` header.
 - To see the blocked requests, run
   `sandpit policy log --decision deny`.
-- To allow more requests, change the limit in `settings.yaml`, then
-  reload the daemon.
+- To allow more requests, change the limit, for example with
+  `sandpit settings set credentials.rate_limits.anthropic 60/m`.
 
 An MCP server gets the error -32003 in place of HTTP 429. See
 [Rate limits](credentials.md#rate-limits).

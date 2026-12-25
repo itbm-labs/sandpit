@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
@@ -531,6 +533,11 @@ type BrowserInput struct {
 	// Grants are the hosts that "sandbox" answers of browser approvals
 	// allow. Nil means none.
 	Grants *BrowserGrants
+	// Keys has the settings credentials.only_injected and
+	// credentials.own_key_hosts. When the guest cannot log in at the token
+	// host of a provider (see ProxyOptions.Settings), Decide denies its
+	// login URL.
+	Keys config.Credentials
 }
 
 // BrowserDecision is the result of Decide. No field holds the state value
@@ -628,10 +635,11 @@ const internalSuffix = ".sandpit.internal"
 //  3. The network policy, with policy.Request{Sandbox, Host, Port: 443,
 //     Method: "GET", Path, Phase: policy.PhaseHTTP}. A deny gives
 //     BrowserActionDeny. A host name of the sandbox network
-//     (*.sandpit.internal) also gives BrowserActionDeny.
+//     (*.sandpit.internal, or an alias of host.sandpit.internal) also gives BrowserActionDeny.
 //  4. When the policy allows the URL and MatchAuthorize accepts it for
 //     the provider of a service of in.Request.Services, the result is
-//     BrowserActionOpen with Login set.
+//     BrowserActionOpen with Login set. When in.Keys does not let the
+//     guest log in, it is BrowserActionDeny.
 //  5. When in.Grants has the host for the sandbox, the result is
 //     BrowserActionOpen with Granted set.
 //  6. Else, with approvals on, the result is BrowserActionAsk; with
@@ -658,7 +666,7 @@ func Decide(ctx context.Context, in BrowserInput) BrowserDecision {
 		return d
 	}
 	host := strings.Trim(u.Host, "[]")
-	if host == internalSuffix[1:] || strings.HasSuffix(host, internalSuffix) {
+	if host == internalSuffix[1:] || strings.HasSuffix(host, internalSuffix) || netconf.IsHostAlias(host) {
 		d.Reason = reasonInternal
 		return d
 	}
@@ -695,6 +703,10 @@ func Decide(ctx context.Context, in BrowserInput) BrowserDecision {
 		}
 		if a, ok := p.MatchAuthorize(u); ok {
 			d.Login, d.Authorize = true, a
+			if !canLogIn(p, in.Keys) {
+				d.Reason = noLoginText(svc)
+				return d
+			}
 			break
 		}
 	}
@@ -717,6 +729,17 @@ func Decide(ctx context.Context, in BrowserInput) BrowserDecision {
 		d.Reason = reasonOff
 	}
 	return d
+}
+
+// canLogIn tells if the settings let a guest log in at the token endpoint
+// of p.
+func canLogIn(p Provider, keys config.Credentials) bool {
+	for _, t := range p.TokenURLs {
+		if u, err := url.Parse(t); err == nil && keys.OwnKeys(u.Hostname()) {
+			return true
+		}
+	}
+	return false
 }
 
 // browserErrorReason returns the fixed reason of an ErrBrowserURL.

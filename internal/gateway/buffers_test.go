@@ -150,11 +150,12 @@ func TestGuestReadsSlowly(t *testing.T) {
 		}
 		time.Sleep(slowRead)
 	}
+	took := time.Since(start)
 	if n != size {
-		t.Fatalf("the guest read %d bytes in %s, want %d", n, time.Since(start), size)
+		t.Fatalf("the guest read %d bytes in %s, want %d", n, took, size)
 	}
-	if d := time.Since(start); d <= readStall {
-		t.Fatalf("the guest read all data in %s, which is less than the stall time %s", d, readStall)
+	if took <= readStall {
+		t.Fatalf("the guest read all data in %s, which is less than the stall time %s", took, readStall)
 	}
 }
 

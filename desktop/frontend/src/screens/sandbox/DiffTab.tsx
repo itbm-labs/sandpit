@@ -1,38 +1,56 @@
 // The Changes tab of a sandbox in review mode: the changes that the
-// sandbox made and that the host workspace does not have yet. The user
-// selects changes, and applies them to the workspace or discards them.
-// Each apply sends the digests that the tab showed (expect), so the
-// daemon refuses a change that is not the same any more. The patch sends
-// the same digests: the daemon reads the sandbox again for the patch, and
-// refuses it when the changes are not the changes of the list. So the
-// patch shows the content that an apply of the same selection writes.
+// sandbox made and that the host workspace does not have yet. The tree on
+// the left has all changes, and the right side shows one of them. The user
+// applies changes to the workspace or discards them: one file, or all that
+// have a mark in their box. Each request sends the digests that the tab
+// showed (expect), so the daemon refuses a change that is not the same any
+// more.
 //
-// The paths and the patch come from the guest. The file list shows them
-// through <Untrusted>, and the patch is a <pre> of text nodes: one cleaned
-// text node for each line. The tab never opens a path.
+// The paths and the patches come from the guest: the tab shows them only as
+// text (review.ts, ChangeList.tsx, FileDiff.tsx). The tab never opens a path.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
+import { Icon } from "../../components/Icon.tsx";
+import { Menu } from "../../components/Menu.tsx";
+import { modalOpen } from "../../components/Modal.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
+import { copyText } from "../../lib/copy.ts";
 import { type AppError, Codes } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
 import { plural } from "../../lib/format.ts";
 import { type api, SandboxService } from "../../lib/services.ts";
+import { plainKey } from "../../lib/shortcuts.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
+import { showToast } from "../../lib/toasts.ts";
+import { ChangeList, openTo } from "./ChangeList.tsx";
+import { FileDiff, Patches, type View } from "./FileDiff.tsx";
+import { isOfSandbox } from "./model.ts";
 import {
   applyRequest,
   applySummary,
-  expectFor,
+  cautions,
+  changesAt,
+  changeTree,
+  type ChangeTree,
+  closedAtStart,
+  countText,
+  filesOf,
   hiddenNotes,
-  isOfSandbox,
-  kindLabel,
-  kindStyles,
-  noteLabel,
-  patchLines,
+  isFolder,
+  isMoved,
+  kindOf,
+  needsQuestion,
+  noteOf,
   problemItems,
-} from "./model.ts";
+  removedOver,
+  requestPaths,
+  toggled,
+  versionOf,
+} from "./review.ts";
+import "./changes.css";
 
 export interface DiffTabProps {
   sandbox: api.Sandbox;
@@ -40,73 +58,98 @@ export interface DiffTabProps {
   onUnsupported: () => void;
 }
 
-interface Patch {
-  /** paths are the changes of the patch; empty means all. */
-  paths: string[];
-  text: string;
-  truncated: boolean;
-}
-
 interface Result {
   discard: boolean;
   res: api.ReviewApplyResult;
+  /** changes are the changes of the request. */
+  changes: api.ReviewChange[];
 }
 
-function totalsText(t: api.ReviewTotals | undefined): string {
-  if (!t) {
-    return "";
-  }
-  const parts: string[] = [];
-  if (t.added) {
-    parts.push(`${t.added} added`);
-  }
-  if (t.modified) {
-    parts.push(`${t.modified} modified`);
-  }
-  if (t.deleted) {
-    parts.push(`${t.deleted} deleted`);
-  }
-  if (t.type_changed) {
-    parts.push(`${t.type_changed} with a new type`);
-  }
-  let s = plural(t.files, "change", "changes");
-  if (parts.length > 0) {
-    s += `: ${parts.join(", ")}`;
-  }
-  if (t.lines_added || t.lines_deleted) {
-    s += `. +${t.lines_added} -${t.lines_deleted} lines`;
-  }
-  if (t.conflicts) {
-    s += `. ${plural(t.conflicts, "conflict", "conflicts")}`;
-  }
-  if (t.refused) {
-    s += `. ${t.refused} refused`;
-  }
-  return s + ".";
+/**
+ * Question is one request to apply or to discard. The list can load again
+ * while the question is open, so the question keeps the changes that the
+ * user saw: the request sends the digests of these.
+ */
+interface Question {
+  discard: boolean;
+  /** paths are the paths of the request. */
+  paths: string[];
+  /** changes are all changes that the request selects. */
+  changes: api.ReviewChange[];
+  /** partial is the path of the file of which the tab did not show all lines, or "". */
+  partial: string;
 }
+
+/** MaxCautions is the most files that the question of an apply names. */
+const MaxCautions = 10;
+
+/** ViewKey is the key of the choice of the view in the local storage. */
+const ViewKey = "sandpit.diffView";
+
+function storedView(): View {
+  try {
+    return localStorage.getItem(ViewKey) === "split" ? "split" : "unified";
+  } catch {
+    return "unified";
+  }
+}
+
+// The files that the user viewed, by sandbox ID. The marks stay while the
+// app runs, also when the user opens another screen.
+const viewedOf = new Map<string, ReadonlySet<string>>();
+
+const emptyTree: ChangeTree = { roots: [], leaves: [] };
 
 export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
   const [diff, setDiff] = useState<api.ReviewDiff | null>(null);
   const [error, setError] = useState<AppError | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [patch, setPatch] = useState<Patch | null>(null);
-  const [patchError, setPatchError] = useState<AppError | null>(null);
-  const [asking, setAsking] = useState<"apply" | "discard" | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const [current, setCurrent] = useState("");
+  const [viewed, setViewed] = useState<ReadonlySet<string>>(() => viewedOf.get(sandbox.id) ?? new Set());
+  const [view, setView] = useState<View>(storedView);
+  const [asking, setAsking] = useState<Question | null>(null);
   const [overwrite, setOverwrite] = useState(false);
   const [merge, setMerge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [failure, setFailure] = useState<AppError | null>(null);
+  const [patch, setPatch] = useState<{ version: string; text: string; whole: boolean } | null>(null);
+  const [patches] = useState(() => new Patches());
+  // listed is the number of changes that the daemon told at the last load.
+  const [listed, setListed] = useState<number | undefined>(undefined);
   const sandboxID = sandbox.id;
+  const pending = sandbox.review?.pending;
+  const pendingNow = useRef(pending);
   // The screen can give a new onUnsupported at each render. The ref keeps
   // load the same, so that the tab does not load the changes again.
   const unsupported = useRef(onUnsupported);
   useEffect(() => {
     unsupported.current = onUnsupported;
+    pendingNow.current = pending;
   });
 
-  const load = useCallback(async () => {
+  const tree = useMemo(() => (diff ? changeTree(diff.changes ?? []) : emptyTree), [diff]);
+  const files = useMemo(() => filesOf(tree), [tree]);
+  const changes = useMemo(() => diff?.changes ?? [], [diff]);
+  const change = files.find((c) => c.path === current) ?? null;
+  const at = change ? files.indexOf(change) : -1;
+
+  // place is the index of the file that shows. When an apply takes this
+  // file away, the next file takes its place.
+  const place = useRef(0);
+  const first = useRef(true);
+  // newest is the last load. load ends when the newest list is there, also
+  // when an event starts another load before the first one has its answer.
+  const newest = useRef<Promise<void> | null>(null);
+  const loadOnce = useCallback(async (isNewest: () => boolean): Promise<void> => {
+    setLoading(true);
     const r = await attempt(SandboxService.Diff(sandboxID, null, true));
+    if (!isNewest()) {
+      return newest.current ?? undefined;
+    }
+    setLoading(false);
     if (r.error) {
       if (r.error.code === Codes.notImplemented) {
         unsupported.current();
@@ -117,27 +160,30 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
     }
     const d = r.value ?? null;
     setDiff(d);
+    setListed(pendingNow.current);
     setError(null);
-    // A patch belongs to the digests of the list that it came from.
-    setPatch(null);
-    const paths = new Set((d?.changes ?? []).map((c) => c.path));
-    setSelected((sel) => sel.filter((p) => paths.has(p)));
-  }, [sandboxID]);
-
-  const showPatch = useCallback(
-    async (paths: string[]) => {
-      setPatchError(null);
-      const seen = expectFor(diff?.changes ?? [], paths);
-      const r = await attempt(SandboxService.PatchSeen(sandboxID, paths.length > 0 ? paths : null, seen, -1));
-      if (r.error) {
-        setPatch(null);
-        setPatchError(r.error);
-        return;
+    const t = changeTree(d?.changes ?? []);
+    if (first.current) {
+      first.current = false;
+      setClosed(closedAtStart(t));
+    }
+    const leaves = new Set(t.leaves);
+    setSelected((sel) => new Set([...sel].filter((p) => leaves.has(p))));
+    const list = filesOf(t);
+    setCurrent((p) => {
+      const i = list.findIndex((c) => c.path === p);
+      if (i >= 0) {
+        place.current = i;
+        return p;
       }
-      setPatch({ paths, text: r.value?.text ?? "", truncated: !!r.value?.truncated });
-    },
-    [sandboxID, diff],
-  );
+      return list[Math.min(place.current, list.length - 1)]?.path ?? "";
+    });
+  }, [sandboxID]);
+  const load = useCallback((): Promise<void> => {
+    const p: Promise<void> = loadOnce(() => newest.current === p);
+    newest.current = p;
+    return p;
+  }, [loadOnce]);
 
   useEffect(() => {
     void load();
@@ -148,67 +194,162 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
     (ev) => {
       if (isOfSandbox(ev, sandbox)) {
         void load();
-        setPatch(null);
       }
     },
     () => void load(),
   );
 
-  const changes = useMemo(() => diff?.changes ?? [], [diff]);
-  const allSelected = changes.length > 0 && selected.length === changes.length;
-  const chosen = changes.filter((c) => selected.includes(c.path));
-  const conflicts = chosen.filter((c) => !!c.conflict).length;
-  const lines = useMemo(() => patchLines(patch?.text ?? ""), [patch]);
+  const show = useCallback(
+    (path: string) => {
+      place.current = Math.max(
+        0,
+        files.findIndex((c) => c.path === path),
+      );
+      setCurrent(path);
+      setClosed((c) => openTo(c, path));
+    },
+    [files],
+  );
+  const step = (by: number) => {
+    const next = files[at + by];
+    if (next) {
+      show(next.path);
+    }
+  };
+  const mark = (c: api.ReviewChange, on: boolean) => {
+    const next = new Set(viewed);
+    if (on) {
+      next.add(versionOf(c));
+    } else {
+      next.delete(versionOf(c));
+    }
+    viewedOf.set(sandboxID, next);
+    setViewed(next);
+    return next;
+  };
+  // The key v marks the file, and goes to the next one that has no mark.
+  const markAndGo = (c: api.ReviewChange) => {
+    if (viewed.has(versionOf(c))) {
+      mark(c, false);
+      return;
+    }
+    const next = mark(c, true);
+    const rest = [...files.slice(at + 1), ...files.slice(0, at)].find((x) => !next.has(versionOf(x)));
+    if (rest) {
+      show(rest.path);
+    }
+  };
+  const pick = (path: string) => {
+    const i = tree.leaves.indexOf(path);
+    if (i >= 0) {
+      setSelected(toggled(tree, { from: i, to: i + 1 }, selected));
+    }
+  };
 
-  const toggle = (path: string) => setSelected((sel) => (sel.includes(path) ? sel.filter((p) => p !== path) : [...sel, path]));
+  const keys = useRef<(key: string) => boolean>(() => false);
+  useEffect(() => {
+    keys.current = (key) => {
+      if (modalOpen()) {
+        return false;
+      }
+      switch (key) {
+        case "j":
+          step(1);
+          return true;
+        case "k":
+          step(-1);
+          return true;
+        case "v":
+          if (change) {
+            markAndGo(change);
+          }
+          return true;
+        case "x":
+          if (change && !busy) {
+            pick(change.path);
+          }
+          return true;
+      }
+      return false;
+    };
+  });
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (keys.current(plainKey(e))) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
-  const run = async (discard: boolean) => {
-    const paths = chosen.map((c) => c.path);
+  const run = async (q: Question) => {
     setAsking(null);
     setBusy(true);
     setFailure(null);
     setResult(null);
-    const r = await attempt(SandboxService.Apply(sandboxID, applyRequest(changes, paths, { discard, overwrite: !discard && overwrite, merge: !discard && merge })));
-    setBusy(false);
+    const opts = { discard: q.discard, overwrite: !q.discard && overwrite, merge: !q.discard && merge };
+    const r = await attempt(SandboxService.Apply(sandboxID, applyRequest(q.changes, q.paths, opts)));
     setOverwrite(false);
     setMerge(false);
     if (r.error) {
       setFailure(r.error);
     } else if (r.value) {
-      setResult({ discard, res: r.value });
-      setSelected([]);
-      setPatch(null);
+      setResult({ discard: q.discard, res: r.value, changes: q.changes });
     }
-    void load();
+    // The buttons wait for the new list: until then, the tab shows changes
+    // that are not there any more.
+    await load();
+    setBusy(false);
+  };
+  const question = (paths: string[], discard: boolean, partial = ""): Question => ({ discard, paths, changes: changesAt(changes, paths), partial });
+  const selection = (discard: boolean) => question(requestPaths(tree, selected, discard), discard);
+  const applyOne = (c: api.ReviewChange) => {
+    // The user sees all lines of the file: the click is the answer.
+    const seen = isFolder(c) || (patch?.version === versionOf(c) && patch.whole);
+    const q = question([c.path], false, seen ? "" : c.path);
+    if (seen && q.changes.length === 1 && !needsQuestion(c)) {
+      void run(q);
+    } else {
+      setAsking(q);
+    }
+  };
+
+  const choose = (v: View) => {
+    setView(v);
+    try {
+      localStorage.setItem(ViewKey, v);
+    } catch {
+      // The choice then holds until the tab closes.
+    }
+  };
+  const copyPatch = () => {
+    const ok = !!patch && copyText(patch.text);
+    showToast({ kind: ok ? "info" : "error", key: "copy-patch", title: ok ? "The patch is in the clipboard." : "Sandpit cannot copy the patch." });
   };
 
   const problems = result ? problemItems(result.res) : [];
+  const conflicts = asking?.changes.filter((c) => !!c.conflict).length ?? 0;
+  const look = asking && !asking.discard ? cautions(asking.changes, asking.partial) : [];
+  const moved = !!asking && isMoved(asking.changes, changes, asking.paths);
+  const totals = diff?.totals;
+  const seenFiles = files.filter((c) => viewed.has(versionOf(c))).length;
+  const picked = tree.leaves.filter((p) => selected.has(p)).length;
+  // The number of the daemon is a few seconds old at most. When it is not
+  // the number of the list, the sandbox made new changes.
+  const stale = !!diff && !diff.truncated && !loading && pending !== listed && pending !== undefined && pending !== changes.length;
+  const removed = change ? removedOver(changes, change.path) : "";
+  const isViewed = !!change && viewed.has(versionOf(change));
+  const all = { from: 0, to: tree.leaves.length };
 
   return (
     <div className="diff-tab" data-testid="diff-tab">
-      <div className="tab-toolbar">
-        <button type="button" className="btn small primary" disabled={busy || chosen.length === 0} onClick={() => setAsking("apply")}>
-          Apply selected
-        </button>
-        <button type="button" className="btn small danger" disabled={busy || chosen.length === 0} onClick={() => setAsking("discard")}>
-          Discard selected
-        </button>
-        <button type="button" className="btn small" disabled={busy || chosen.length === 0} onClick={() => void showPatch(chosen.map((c) => c.path))}>
-          Show the patch of the selection
-        </button>
-        <button type="button" className="btn small" disabled={busy} onClick={() => void load()}>
-          Refresh
-        </button>
-        <span className="muted" data-testid="diff-totals">
-          {diff ? totalsText(diff.totals) : "Loading the changes…"}
-        </span>
-      </div>
       {error ? <ErrorNote error={error} title="Cannot load the changes" /> : null}
       {failure ? <ErrorNote error={failure} title="Cannot apply the changes" onDismiss={() => setFailure(null)} /> : null}
       {result ? (
         <div className={`note ${problems.length > 0 ? "warn" : "info"}`} role="status" data-testid="apply-result">
           <div>
-            <p>{applySummary(result.res, result.discard)}</p>
+            <p>{applySummary(result.res, result.discard, result.changes)}</p>
             {problems.length > 0 ? (
               <ul className="plain-list">
                 {problems.map((it, i) => (
@@ -242,156 +383,197 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
           <p>{text}</p>
         </div>
       ))}
-      <div className="table-wrap">
-        <table className="table" data-testid="diff-table">
-          <thead>
-            <tr>
-              <th scope="col">
-                <input
-                  type="checkbox"
-                  aria-label="Select all changes"
-                  checked={allSelected}
-                  disabled={changes.length === 0 || busy}
-                  onChange={() => setSelected(allSelected ? [] : changes.map((c) => c.path))}
-                />
-              </th>
-              <th scope="col">Path</th>
-              <th scope="col">Change</th>
-              <th scope="col" className="num">
-                Lines
-              </th>
-              <th scope="col" className="num">
-                <span className="muted">Patch</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {changes.map((c, i) => {
-              const name = cleanText(c.path, 120);
-              const kind = typeof c.kind === "string" ? c.kind : "";
-              return (
-                <tr key={`${c.path}\u0000${i}`} data-testid="change-row" data-kind={Object.hasOwn(kindStyles, kind) ? kind : "unknown"}>
-                  <td>
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${name}`}
-                      checked={selected.includes(c.path)}
-                      disabled={busy}
-                      onChange={() => toggle(c.path)}
-                    />
-                  </td>
-                  <td>
-                    <span className="cell-clip wide mono" data-testid="change-path">
-                      <Untrusted value={c.path} max={Limits.path} />
-                    </span>
-                    {c.conflict ? (
-                      <div className="sub" data-testid="change-conflict">
-                        <Untrusted value={c.conflict} max={Limits.message} />
-                      </div>
-                    ) : null}
-                    {c.refused ? (
-                      <div className="sub" data-testid="change-refused">
-                        <Untrusted value={c.refused} max={Limits.message} />
-                      </div>
-                    ) : null}
-                  </td>
-                  <td>
-                    <div className="badges">
-                      <span className={`badge ${Object.hasOwn(kindStyles, kind) ? kindStyles[kind] : ""}`}>{kindLabel(c.kind)}</span>
-                      {c.conflict ? <span className="badge bad">Conflict</span> : null}
-                      {c.refused ? <span className="badge bad">Refused</span> : null}
-                      {c.binary ? <span className="badge">Binary</span> : null}
-                      {(c.notes ?? []).map((n, j) => (
-                        <span className="badge warn" key={`n${j}`}>
-                          {noteLabel(n)}
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="num">
-                    {c.binary || (c.lines_added == null && c.lines_deleted == null) ? (
-                      <span className="muted">-</span>
-                    ) : (
-                      <>
-                        <span className="add-count">+{c.lines_added ?? 0}</span> <span className="del-count">-{c.lines_deleted ?? 0}</span>
-                      </>
-                    )}
-                  </td>
-                  <td>
-                    <div className="actions">
-                      <button type="button" className="btn small" onClick={() => void showPatch([c.path])} aria-label={`Show the patch of ${name}`}>
-                        Show
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-            {changes.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="empty" data-testid="diff-empty">
-                  {diff ? "The sandbox has no changes that you did not apply." : error ? "-" : "Loading…"}
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-      </div>
-      {patchError ? <ErrorNote error={patchError} title="Cannot load the patch" onDismiss={() => setPatchError(null)} /> : null}
-      {patch ? (
-        <section className="patch-view" data-testid="patch-view">
-          <div className="row">
-            <h2 className="grow">
-              {patch.paths.length === 1 ? (
-                <>
-                  Patch of <Untrusted value={patch.paths[0]} max={Limits.path} className="mono" />
-                </>
-              ) : (
-                `Patch of ${plural(patch.paths.length, "change", "changes")}`
-              )}
-            </h2>
-            <button type="button" className="btn small" onClick={() => setPatch(null)}>
-              Close the patch
-            </button>
-          </div>
-          {patch.truncated || lines.more > 0 ? (
-            <p className="muted" data-testid="patch-cut">
-              The patch is too large to show in full. To see all of it, run <code>sandpit diff</code> with the name of the sandbox in a
-              terminal on the host.
-            </p>
-          ) : null}
-          <pre className="patch" data-testid="patch">
-            {lines.lines.map((l, i) => (
-              <span key={i} className={`pl ${l.cls}`}>
-                {l.text}
-                {"\n"}
-              </span>
-            ))}
-            {lines.lines.length === 0 ? <span className="muted">The patch is empty.</span> : null}
-          </pre>
-        </section>
+      {stale ? (
+        <div className="note info" role="status" data-testid="diff-stale">
+          <p>The sandbox changed more files after you opened this list.</p>
+          <button type="button" className="btn small" onClick={() => void load()}>
+            Show the new changes
+          </button>
+        </div>
       ) : null}
+      {changes.length === 0 ? (
+        <div className="review-empty">
+          <p className="muted" data-testid={diff ? "diff-empty" : undefined}>
+            {diff ? "The sandbox has no changes that you did not apply." : error ? "" : "Loading the changes…"}
+          </p>
+          <button type="button" className="btn small" disabled={loading} onClick={() => void load()}>
+            Refresh
+          </button>
+        </div>
+      ) : (
+        <div className="review">
+          <section className="review-files" aria-label="Files of the review">
+            <div className="review-bar">
+              <input
+                type="checkbox"
+                aria-label="Select all changes"
+                checked={picked === all.to}
+                ref={(el) => {
+                  if (el) {
+                    el.indeterminate = picked > 0 && picked < all.to;
+                  }
+                }}
+                disabled={busy}
+                onChange={() => setSelected(toggled(tree, all, selected))}
+              />
+              <span className="grow" data-testid="diff-totals">
+                {countText(changes)}{" "}
+                {totals?.lines_added || totals?.lines_deleted ? (
+                  <span className="nowrap">
+                    <span className="add-count">+{totals.lines_added}</span> <span className="del-count">-{totals.lines_deleted}</span>
+                  </span>
+                ) : null}
+              </span>
+              <button type="button" className="btn small" disabled={busy || loading} onClick={() => void load()}>
+                Refresh
+              </button>
+            </div>
+            <ChangeList
+              tree={tree}
+              current={current}
+              closed={closed}
+              selected={selected}
+              viewed={viewed}
+              disabled={busy}
+              onShow={show}
+              onClosed={(path, c) => setClosed((s) => (c ? new Set(s).add(path) : new Set([...s].filter((p) => p !== path))))}
+              onToggle={(n) => setSelected(toggled(tree, n, selected))}
+            />
+            <div className="review-foot">
+              <span className="muted" data-testid="viewed-count">
+                {picked > 0 ? `${countText(selection(true).changes)} selected` : `${seenFiles} of ${files.length} viewed`}
+              </span>
+              <div className="row">
+                <button type="button" className="btn small primary" disabled={busy || picked === 0} onClick={() => setAsking(selection(false))}>
+                  Apply selected
+                </button>
+                <button type="button" className="btn small danger" disabled={busy || picked === 0} onClick={() => setAsking(selection(true))}>
+                  Discard selected
+                </button>
+              </div>
+            </div>
+          </section>
+          {change ? (
+            <section className="review-file" aria-label="Change" data-testid="change-view">
+              <header className="review-head">
+                <div className="review-title">
+                  <h2>
+                    <Untrusted value={change.path} max={Limits.path} className="mono" testId="shown-path" />
+                  </h2>
+                  <span className={`badge ${kindOf(change).style}`}>{kindOf(change).label}</span>
+                  {(change.notes ?? []).map((n, i) => (
+                    <span className="badge warn" key={i} title={noteOf(n).help || undefined}>
+                      {noteOf(n).label}
+                    </span>
+                  ))}
+                  {change.binary || (change.lines_added == null && change.lines_deleted == null) ? null : (
+                    <span className="nowrap" data-testid="shown-lines">
+                      <span className="add-count">+{change.lines_added ?? 0}</span> <span className="del-count">-{change.lines_deleted ?? 0}</span>
+                    </span>
+                  )}
+                </div>
+                <div className="review-tools">
+                  <button type="button" className="btn small icon-btn" disabled={at <= 0} onClick={() => step(-1)} aria-label="Previous file" title="Previous file (k)" aria-keyshortcuts="k">
+                    <Icon name="up" />
+                  </button>
+                  <button type="button" className="btn small icon-btn" disabled={at >= files.length - 1} onClick={() => step(1)} aria-label="Next file" title="Next file (j)" aria-keyshortcuts="j">
+                    <Icon name="down" />
+                  </button>
+                  <span className="muted nowrap">
+                    {at + 1} of {files.length}
+                  </span>
+                  <label className="check-inline" title="Mark the file as viewed (v)">
+                    <input type="checkbox" checked={isViewed} onChange={(e) => mark(change, e.target.checked)} aria-keyshortcuts="v" /> Viewed
+                  </label>
+                  <span className="grow" />
+                  <div className="segments" role="group" aria-label="View">
+                    <button type="button" aria-pressed={view === "unified"} onClick={() => choose("unified")}>
+                      Unified
+                    </button>
+                    <button type="button" aria-pressed={view === "split"} onClick={() => choose("split")}>
+                      Split
+                    </button>
+                  </div>
+                  <button type="button" className="btn small primary" disabled={busy || !!change.refused} onClick={() => applyOne(change)}>
+                    Apply
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small danger"
+                    disabled={busy || removed !== ""}
+                    title={removed ? `The sandbox removed the folder ${cleanText(removed, 200)}. Select the folder to discard this change.` : undefined}
+                    onClick={() => setAsking(question([change.path], true))}
+                  >
+                    Discard
+                  </button>
+                  <Menu
+                    label="More"
+                    ariaLabel="More actions for this change"
+                    items={[{ label: "Copy the patch", onSelect: copyPatch, disabled: patch?.version !== versionOf(change) || patch.text === "" }]}
+                  />
+                </div>
+                {change.conflict ? (
+                  <div className="note warn" data-testid="change-conflict">
+                    <p>
+                      <strong>Conflict:</strong> <Untrusted value={change.conflict} max={Limits.message} />
+                    </p>
+                  </div>
+                ) : null}
+                {change.refused ? (
+                  <div className="note error" data-testid="change-refused">
+                    <p>
+                      <strong>Sandpit does not apply this change:</strong> <Untrusted value={change.refused} max={Limits.message} />
+                    </p>
+                  </div>
+                ) : null}
+              </header>
+              <div className="review-lines" role="region" aria-label="Changed lines" tabIndex={0} key={versionOf(change)}>
+                <FileDiff sandboxID={sandboxID} change={change} changes={changes} patches={patches} view={view} onReload={() => void load()} onPatch={setPatch} />
+              </div>
+            </section>
+          ) : null}
+        </div>
+      )}
       {asking ? (
         <ConfirmDialog
-          title={asking === "apply" ? "Apply the changes?" : "Discard the changes?"}
-          confirmLabel={asking === "apply" ? "Apply" : "Discard"}
-          danger={asking === "discard"}
-          onConfirm={() => void run(asking === "discard")}
+          title={asking.discard ? "Discard the changes?" : "Apply the changes?"}
+          confirmLabel={asking.discard ? "Discard" : "Apply"}
+          danger={asking.discard}
+          onConfirm={() => void run(asking)}
           onCancel={() => {
             setAsking(null);
             setOverwrite(false);
             setMerge(false);
           }}
         >
-          {asking === "apply" ? (
+          {asking.discard ? (
+            <p>
+              Sandpit removes {countText(asking.changes)} from the sandbox. The host workspace does not change. You cannot undo this.
+            </p>
+          ) : (
             <>
               <p>
-                Sandpit copies {plural(chosen.length, "change", "changes")} to the workspace{" "}
+                Sandpit copies {countText(asking.changes)} to the workspace{" "}
                 <Untrusted value={diff?.workspace || sandbox.workspace || ""} max={Limits.path} className="mono" /> on the host.
               </p>
+              {look.length > 0 ? (
+                <div className="note warn" data-testid="ask-look">
+                  <div>
+                    <p>Look at {look.length === 1 ? "this file" : "these files"} before you apply the changes:</p>
+                    <ul className="plain-list">
+                      {look.slice(0, MaxCautions).map(({ change: c, reasons }) => (
+                        <li key={c.path}>
+                          <Untrusted value={c.path} max={Limits.path} className="mono" />: {reasons.join(" ")}
+                        </li>
+                      ))}
+                      {look.length > MaxCautions ? <li>{look.length - MaxCautions} more</li> : null}
+                    </ul>
+                  </div>
+                </div>
+              ) : null}
               {conflicts > 0 ? (
                 <>
-                  <label className="row">
+                  <label className="check">
                     <input
                       type="checkbox"
                       checked={merge}
@@ -406,7 +588,7 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
                       lines, Sandpit applies nothing.
                     </span>
                   </label>
-                  <label className="row">
+                  <label className="check">
                     <input
                       type="checkbox"
                       checked={overwrite}
@@ -423,12 +605,15 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
                 </>
               ) : null}
             </>
-          ) : (
-            <p>
-              Sandpit removes {plural(chosen.length, "change", "changes")} from the sandbox. The host workspace does not change. You cannot
-              undo this.
-            </p>
           )}
+          {moved ? (
+            <div className="note warn" role="status" data-testid="ask-moved">
+              <p>
+                The changes in the sandbox are not the same any more. Sandpit does not {asking.discard ? "discard" : "apply"} a change that you did not see. Select
+                Cancel, and look at the new changes.
+              </p>
+            </div>
+          ) : null}
         </ConfirmDialog>
       ) : null}
     </div>

@@ -214,6 +214,10 @@ func (m *manager) updateSettings(ctx context.Context, key string, req UpdateRequ
 		return nil, newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
 	case sb.State == StateCreating:
 		return nil, newError(CodeConflict, "Wait for the create, then try again.", "sandbox %s is not created yet", sb.Name)
+	case sb.Repair != "" && sb.Repair != RepairRecreate:
+		// A recreate uses the settings of the sandbox. The other repairs
+		// do not.
+		return nil, checkRepair(sb)
 	}
 	policy, idle, remove := sb.RestartPolicy, sb.IdleTimeout, sb.AutoRemove
 	if req.RestartPolicy != nil {
@@ -232,31 +236,41 @@ func (m *manager) updateSettings(ctx context.Context, key string, req UpdateRequ
 	if xerr != nil {
 		return nil, xerr
 	}
-	m.mu.Lock()
-	runs := e.rt != nil || e.sb.State == StateRunning
-	m.mu.Unlock()
+	runs := m.keepsSettings(ctx, e)
 	drv := m.drivers[sb.Backend]
 	liveDisk := drv != nil && !deviceDiskLimit(drv)
-	m.update(e, func(s *Sandbox) {
-		s.RestartPolicy, s.IdleTimeout, s.AutoRemove = normalPolicy(policy), idle, remove
-		if liveDisk && s.Resources.DiskBytes != next.Resources.DiskBytes {
-			// diskLoop reads the limit at each check. newSettings refused a
-			// limit below the use, so no margin is necessary.
-			s.Resources.DiskBytes, s.DiskStop = next.Resources.DiskBytes, 0
-		}
-		switch now := s.currentSettings(); {
-		case !runs:
-			s.setSettings(next)
-			s.Pending = nil
-		case now.same(next):
-			// The user took the change back. The folders of new shadow
-			// folders do not exist, so their numbers are free again.
-			s.Pending = nil
-		default:
-			next.EnvNames = changedNames(now.Env, next.Env)
-			s.Pending = &next
-		}
-	})
+	m.mu.Lock()
+	s := e.sb
+	old := *s
+	s.RestartPolicy, s.IdleTimeout, s.AutoRemove = normalPolicy(policy), idle, remove
+	if liveDisk && s.Resources.DiskBytes != next.Resources.DiskBytes {
+		// diskLoop reads the limit at each check. newSettings refused a
+		// limit below the use, so no margin is necessary.
+		s.Resources.DiskBytes, s.DiskStop = next.Resources.DiskBytes, 0
+	}
+	switch now := s.currentSettings(); {
+	case !runs:
+		s.setSettings(next)
+		s.Pending = nil
+	case now.same(next):
+		// The user took the change back. The folders of new shadow
+		// folders do not exist, so their numbers are free again.
+		s.Pending = nil
+	default:
+		next.EnvNames = changedNames(now.Env, next.Env)
+		s.Pending = &next
+	}
+	m.mu.Unlock()
+	if err := m.save(e); err != nil {
+		// The next daemon would not know the settings, so the update fails
+		// and changes nothing.
+		m.mu.Lock()
+		s.RestartPolicy, s.IdleTimeout, s.AutoRemove = old.RestartPolicy, old.IdleTimeout, old.AutoRemove
+		s.DiskStop, s.Pending = old.DiskStop, old.Pending
+		s.setSettings(old.currentSettings())
+		m.mu.Unlock()
+		return nil, errStateWrite(sb.Name, err)
+	}
 	sb, _ = m.snapshot(e)
 	m.log.Info("the settings of a sandbox changed", "sandbox", sb.Name, "restart_needed", sb.Pending != nil)
 	// A client that shows the sandbox reads it again.
@@ -267,6 +281,26 @@ func (m *manager) updateSettings(ctx context.Context, key string, req UpdateRequ
 	}
 	sb.Warnings = append(sb.Warnings, warnings...)
 	return sb, nil
+}
+
+// keepsSettings tells if a guest can run with the settings that the sandbox of
+// e has now, so that an update must wait for a start. A sandbox with the state
+// error can have a guest too, for example when the driver plug-in of the
+// sandbox does not run. The caller holds the operation lock.
+func (m *manager) keepsSettings(ctx context.Context, e *entry) bool {
+	m.mu.Lock()
+	id, state, rt, drv := e.sb.ID, e.sb.State, e.rt, m.drivers[e.sb.Backend]
+	m.mu.Unlock()
+	switch {
+	case rt != nil, state == StateRunning:
+		return true
+	case state != StateError:
+		return false
+	case drv == nil:
+		return true
+	}
+	st, err := drv.Status(ctx, id)
+	return err != nil || st.State == backend.StateRunning
 }
 
 // changedNames returns the names of the variables that are not the same in

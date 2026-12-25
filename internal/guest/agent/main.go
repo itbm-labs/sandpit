@@ -331,6 +331,7 @@ func (a *agent) boot() {
 	a.step("make the clipboard helpers of clipboard", a.bootKitClipboard)
 	a.step("make the kit folder", a.bootKitDir)
 	a.step("write the agent files", a.writeAgentFiles)
+	a.step("write the agent context", a.writeContext)
 	a.step("start the display", a.bootDisplay)
 	close(a.ready)
 	if a.cfg.AgentAutostart {

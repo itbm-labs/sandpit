@@ -79,9 +79,12 @@ const cases: Case[] = [
   { op: "deletePolicyRules", status: 204, call: (s) => s.deletePolicyRules({ id: "r1" }), path: "/v1/policy/rules", query: "id=r1" },
   { op: "checkPolicy", status: 200, call: (s) => s.checkPolicy({ host: "x.test" } as never), path: "/v1/policy/check", body: { host: "x.test" } },
   { op: "getPolicyLogOCSF", status: 200, call: (s) => s.policyLogOCSF({ sandbox: "sb1", decision: "deny", limit: 2 }).then(readAll), path: "/v1/policy/log/ocsf", query: "sandbox=sb1&decision=deny&limit=2" },
-  { op: "getPolicyLog", status: 200, call: (s) => s.policyLog({ limit: 3 }), path: "/v1/policy/log", query: "limit=3" },
+  { op: "getPolicyLog", status: 200, call: (s) => s.policyLog({ limit: 3, host: "x.test", rule: "r1" }), path: "/v1/policy/log", query: "limit=3&host=x.test&rule=r1" },
+  { op: "listPolicyGroups", status: 200, call: (s) => s.policyGroups(), path: "/v1/policy/groups" },
+  { op: "listPolicyConnections", status: 200, call: (s) => s.policyConnections({ sandbox: "sb1" }), path: "/v1/policy/connections", query: "sandbox=sb1" },
   { op: "listSecrets", status: 200, call: (s) => s.listSecrets(), path: "/v1/secrets" },
   { op: "putSecret", status: 200, call: (s) => s.putSecret("global", "anthropic", "v1"), path: "/v1/secrets/global/anthropic", body: { value: "v1" } },
+  { op: "verifySecret", status: 200, call: (s) => s.verifySecret("account_work", "github"), path: "/v1/secrets/account_work/github/verify" },
   { op: "deleteSecret", status: 204, call: (s) => s.deleteSecret("global", "anthropic"), path: "/v1/secrets/global/anthropic" },
   { op: "startSecretLogin", status: 202, call: (s) => s.startSecretLogin("global", "github", {} as never), path: "/v1/secrets/global/github/login" },
   { op: "putSecretHelper", status: 200, call: (s) => s.setSecretHelper("global", "x", { helper: "h", key: "k" } as never), path: "/v1/secrets/global/x/helper" },
@@ -102,6 +105,7 @@ const cases: Case[] = [
   { op: "clearMirror", status: 200, call: (s) => s.clearMirror(), path: "/v1/system/mirror" },
   { op: "getDaemonSettings", status: 200, call: (s) => s.daemonSettings(), path: "/v1/system/settings" },
   { op: "updateDaemonSettings", status: 200, call: (s) => s.updateDaemonSettings({ backend: "gvisor" } as never), path: "/v1/system/settings" },
+  { op: "reloadDaemon", status: 200, call: (s) => s.reloadDaemon(), path: "/v1/system/reload" },
   { op: "shutdownDaemon", status: 202, call: (s) => s.shutdownDaemon(), path: "/v1/system/shutdown" },
   { op: "getRemoteAccess", status: 200, call: (s) => s.remoteAccess(), path: "/v1/system/remote" },
   { op: "createTLSClient", status: 201, call: (s) => s.createTLSClient({ name: "laptop" } as never), path: "/v1/system/remote/tls-clients" },
@@ -206,6 +210,19 @@ describe("helpers", () => {
       }
     });
   }
+
+  it("send the definition of a custom secret, with and without the value", async () => {
+    status = 200;
+    const before = srv.requests.length;
+    await sp.putCustomSecret("global", "x", "v1", { hosts: ["*.example.com"], places: ["header"] });
+    await sp.redefineCustomSecret("global", "x", { places: ["body"] });
+    const got = srv.requests.slice(before);
+    expect(got.map((r) => `${r.method} ${r.url}`)).toEqual(["PUT /v1/secrets/global/x", "PUT /v1/secrets/global/x"]);
+    expect(got.map((r) => JSON.parse(r.body) as unknown)).toEqual([
+      { value: "v1", custom: { hosts: ["*.example.com"], places: ["header"] } },
+      { value: "", keep_value: true, custom: { places: ["body"] } },
+    ]);
+  });
 
   it("send a tar stream with its content type", async () => {
     status = 202;

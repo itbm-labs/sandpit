@@ -154,7 +154,7 @@ export function Sinks(): $CancellablePromise<api$0.EventSink[] | null> {
 /**
  * StartDaemon starts the daemon with "sandpit daemon start", which uses the
  * per-user service when it is installed. It waits until the daemon
- * answers.
+ * answers. A second call waits for the first one.
  */
 export function StartDaemon(): $CancellablePromise<$models.DaemonState | null> {
     return $Call.ByID(4099622487);

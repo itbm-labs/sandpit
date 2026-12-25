@@ -93,6 +93,10 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 			add(o)
 		}
 	}
+	if sameAccounts(sb, req.Accounts) != nil {
+		// run stops before, with this error.
+		add(otherOption{flag: "--account " + accountsText(*req.Accounts), now: orNone(accountsText(val(sb.Accounts))), daemon: true})
+	}
 	for _, m := range deref(req.Mounts) {
 		i := slices.IndexFunc(now.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination })
 		if i >= 0 && sameFolder(now.Mounts[i].Source, m.Source, remote) && val(now.Mounts[i].ReadOnly) == val(m.ReadOnly) {

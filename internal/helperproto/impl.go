@@ -62,10 +62,12 @@ func readJSON(r io.Reader, v any) error {
 type session struct {
 	ys   *yamux.Session
 	conn net.Conn
+	// peer are the features of the other side.
+	peer []string
 }
 
 // features are the features of this side, for each session.
-var features = []string{FeatureHalfClose}
+var features = []string{FeatureHalfClose, FeatureDropReport}
 
 // streamCloseTimeout is the close timer of a stream in a session with no
 // FeatureHalfClose: the default of yamux. Tests change it.
@@ -122,7 +124,7 @@ func client(conn net.Conn) (*Session, Hello, error) {
 	if err != nil {
 		return nil, h, err
 	}
-	return &Session{impl: &session{ys: ys, conn: conn}}, h, nil
+	return &Session{impl: &session{ys: ys, conn: conn, peer: h.Features}}, h, nil
 }
 
 func server(conn net.Conn, hello Hello) (*Session, error) {
@@ -146,7 +148,7 @@ func server(conn net.Conn, hello Hello) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Session{impl: &session{ys: ys, conn: conn}}, nil
+	return &Session{impl: &session{ys: ys, conn: conn, peer: ack.Features}}, nil
 }
 
 func (s *session) accept() (StreamHeader, net.Conn, error) {

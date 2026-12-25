@@ -34,7 +34,7 @@ var wantScopes = map[string][]string{
 		"listKits", "inspectKit", "listKitGrants", "listHostMounts", "listVolumes", "getSandboxKit",
 		"getRemoteAccess", "listMcpServers", "getMcpServer", "getSandboxMcp", "getSandboxSSH",
 		"getOrgPolicy", "getPolicyLogOCSF", "listEventSinks", "listSecretHelpers", "listDriverPlugins",
-		"getSandboxDisplay", "listGuardAlerts",
+		"getSandboxDisplay", "listGuardAlerts", "listPolicyConnections", "listPolicyGroups",
 	},
 	"run": {
 		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "restartSandbox", "updateSandbox", "checkSandboxClone", "getSandboxLogs", "pruneTemplates", "createExec", "attachExec",
@@ -47,9 +47,9 @@ var wantScopes = map[string][]string{
 		"checkSandboxGuards", "getGuardAlert",
 	},
 	"admin": {
-		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret",
+		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret", "verifySecret",
 		"startSecretLogin", "submitOperationCode", "answerApproval", "clearMirror",
-		"updateDaemonSettings", "shutdownDaemon",
+		"updateDaemonSettings", "shutdownDaemon", "reloadDaemon",
 		"putKitGrant", "deleteKitGrant", "listTokens", "createToken", "deleteToken", "createTLSClient",
 		"getSandboxExportManifest", "exportSandbox", "checkSandboxImport", "importSandbox",
 		"putMcpServer", "deleteMcpServer", "approveMcpServer", "startMcpLogin", "deleteMcpLogin",

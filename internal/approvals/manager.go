@@ -18,11 +18,12 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 )
 
-// Defaults of Options.
-const (
-	defaultTimeout    = 30 * time.Second
-	defaultMaxPending = 5
-)
+// defaultTimeout is the default of Options.Timeout.
+const defaultTimeout = 30 * time.Second
+
+// DefaultMaxPending is the default of Options.MaxPendingPerSandbox. The
+// daemon uses it. The desktop app tells the user when a sandbox reaches it.
+const DefaultMaxPending = 5
 
 // maxProcessText limits each text field of untrusted data from the guest:
 // the process data, the signature data and the host of a browser
@@ -37,6 +38,8 @@ var ErrInvalidAnswer = errors.New("invalid approval answer")
 const (
 	warnNoHost = "The host name is not known. A rule allows the IP address only."
 	warnScope  = "An answer allows only %s on port %d."
+	// warnPunycode is for a name with a label that starts with "xn--".
+	warnPunycode = "The host name has encoded letters (xn--), so it can look like the name of another site."
 
 	warnSignUnknown = "Sandpit cannot tell what the data to sign is for."
 	warnSignHostKey = "The guest reports the server host key. Nothing checked it."
@@ -77,7 +80,7 @@ type entry struct {
 
 func newManager(opts Options) *Manager {
 	if opts.MaxPendingPerSandbox <= 0 {
-		opts.MaxPendingPerSandbox = defaultMaxPending
+		opts.MaxPendingPerSandbox = DefaultMaxPending
 	}
 	return &Manager{impl: &manager{
 		opts:       opts,
@@ -126,7 +129,7 @@ func (m *manager) ask(ctx context.Context, req Request) (policy.Action, string) 
 		if m.perSandbox[req.Sandbox] >= m.opts.MaxPendingPerSandbox {
 			// Too many prompts wait for this sandbox. Deny at once.
 			m.mu.Unlock()
-			return policy.Deny, policy.RuleApprovalDenied
+			return policy.Deny, policy.RuleApprovalLimit
 		}
 		var err error
 		if e, err = m.newEntry(req, key); err != nil {
@@ -269,6 +272,8 @@ func (m *manager) newID() (string, error) {
 	return "", errors.New("approvals: no free ID")
 }
 
+// warning returns the warning of an approval, or "" when nothing is unusual:
+// a warning with each request would have no meaning.
 func warning(p Pending) string {
 	switch p.Kind {
 	case KindSSHSign:
@@ -281,7 +286,10 @@ func warning(p Pending) string {
 	if p.Host == "" {
 		return warnNoHost + " " + fmt.Sprintf(warnScope, p.IP, p.Port)
 	}
-	return fmt.Sprintf(warnScope, p.Host, p.Port)
+	if h := "." + strings.ToLower(p.Host); strings.Contains(h, ".xn--") {
+		return warnPunycode
+	}
+	return ""
 }
 
 // signWarning returns the warning of a signature approval.
@@ -363,7 +371,18 @@ func (m *manager) finish(e *entry, action policy.Action, ruleID, st string) bool
 func (m *manager) expire(e *entry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.finish(e, policy.Deny, policy.RuleApprovalDenied, StateExpired)
+	m.finish(e, policy.Deny, policy.RuleApprovalTimeout, StateExpired)
+}
+
+// denyReason is the text for a rule ID of ask. See Manager.DenyReason.
+func (m *manager) denyReason(ruleID string) string {
+	switch ruleID {
+	case policy.RuleApprovalLimit:
+		return fmt.Sprintf("No rule allows the connection, and the gateway did not ask the user: %d approvals already wait for this sandbox.", m.opts.MaxPendingPerSandbox)
+	case policy.RuleApprovalTimeout:
+		return fmt.Sprintf("No rule allows the connection, and the user did not answer the approval in %s.", m.timeout())
+	}
+	return "The user denied the connection."
 }
 
 func (m *manager) list() []Pending {

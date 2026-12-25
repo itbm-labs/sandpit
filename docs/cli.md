@@ -90,6 +90,10 @@ mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
 them to the host with sandpit apply NAME. Extra mounts must be read-only.
 
+With --account, the sandbox uses the secrets of an account and never the
+global secrets of these services. Make the account with "sandpit secret set
+SERVICE --account NAME".
+
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
@@ -114,6 +118,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Use the secrets of an account, not the global secrets: ACCOUNT for each service that the account has, or SERVICE=ACCOUNT for one service (repeatable; see sandpit secret set --account). |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -484,6 +489,11 @@ With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
 
+With --account, the sandbox uses the secrets of an account, for example the
+keys for your work, and never the global secrets of these services. Make the
+account with "sandpit secret set SERVICE --account NAME". The accounts are
+fixed when run makes the sandbox.
+
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
@@ -498,6 +508,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Use the secrets of an account, not the global secrets: ACCOUNT for each service that the account has, or SERVICE=ACCOUNT for one service (repeatable; see sandpit secret set --account). |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
@@ -544,6 +555,7 @@ $ sandpit run claude --mode clone
 $ sandpit run claude --mode review
 $ sandpit run claude --worktree feature-x -- --model opus
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
+$ sandpit run claude --account work
 $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 ```
 
@@ -1119,8 +1131,15 @@ sandpit approvals [flags]
 ```
 
 Approvals lists the requests that wait for an answer. Answer them with
-"sandpit approve ID" or "sandpit deny ID". With --follow, approvals shows
-new requests as they come.
+"sandpit approve ID" or "sandpit deny ID". When no request waits, approvals
+also tells if the daemon asks about connections at all ("sandpit policy
+approvals").
+
+With --follow, approvals shows new requests as they come. In a terminal, it
+shows one request at a time, and one key answers it: o allows it once, s
+allows it for the sandbox, A allows it always, d denies it, and q stops the
+command. With --no-input, or when the output is not a terminal, it reads no
+keys and writes one line for each request.
 
 The KIND column tells the type of each request:
 
@@ -1156,8 +1175,13 @@ Options:
 Allow a connection, an SSH signature, a URL or kits that wait for approval.
 
 ```text
-sandpit approve ID [--scope once|sandbox|always] [--reject TYPE]... [flags]
+sandpit approve ID...|--all [--scope once|sandbox|always] [--reject TYPE]... [flags]
 ```
+
+Approve answers one or more requests of "sandpit approvals". With --all, it
+answers each request that waits now. It shows the requests and asks you
+first, because the sandboxes select what they ask for. Use --yes to answer
+with no question.
 
 For a connection (kind network), the scope "once" allows this connection
 only. "sandbox" also adds an allow rule for the sandbox, and "always" adds a
@@ -1180,26 +1204,39 @@ this. The scope "sandbox" is not valid for kits.
 Use --reject to turn off an optional capability of the kits, for example
 --reject volume@1. "sandpit approvals" shows the optional capabilities.
 Give --reject one time for each capability. --reject is valid for kits
-only.
+only, with one ID.
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--all` | Answer each request that waits now. |
 | `--reject STRING` | Optional capability type of kits to turn off, for example volume@1 (repeatable). |
 | `--scope STRING` | Once, sandbox or always. The default is `once`. |
+| `-y, --yes` | With --all: allow the requests with no question. |
+
+Examples:
+
+```console
+$ sandpit approve a87a1433c4c0
+$ sandpit approve a87a1433c4c0 51be0c2f7d10 --scope sandbox
+$ sandpit approve --all
+```
 
 ### sandpit deny
 
 Deny a connection, an SSH signature, a URL or kits that wait for approval.
 
 ```text
-sandpit deny ID
+sandpit deny ID...|--all [flags]
 ```
 
-Deny blocks this connection only, and adds no rule. A later connection to
-the same host asks again. To block a host for longer, add a deny rule with
-sandpit policy deny.
+Deny answers one or more requests of "sandpit approvals". With --all, it
+denies each request that waits now.
+
+For a connection, deny blocks this connection only, and adds no rule. A
+later connection to the same host asks again. To block a host for longer,
+add a deny rule with sandpit policy deny.
 
 For an SSH signature, deny refuses this signature only. The next signature
 with the key asks again.
@@ -1208,6 +1245,19 @@ For a URL, deny refuses to open this URL only. The next URL asks again.
 
 For kits, deny stops this create only. The next create with the same kits
 asks again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--all` | Answer each request that waits now. |
+
+Examples:
+
+```console
+$ sandpit deny a87a1433c4c0
+$ sandpit deny --all
+```
 
 ### sandpit policy
 
@@ -1225,18 +1275,28 @@ Host patterns: example.com, example.com:443, *.example.com (one level),
 **.example.com (any depth), 10.1.2.3:22, 192.168.50.0/24:5432,
 host.sandpit.internal:8080.
 
+A group is a named list of the hosts of a common tool, for example
+playwright. "sandpit policy groups" lists the groups.
+
 ### sandpit policy allow
 
-Allow hosts with a policy rule.
+Allow hosts or a group of hosts with a policy rule.
 
 ```text
-sandpit policy allow network|http HOST... [flags]
+sandpit policy allow network|http HOST... | allow group NAME... [flags]
 ```
 
 Adds a rule. A network rule matches hosts and ports. An http rule matches
 HTTP methods and paths of the hosts; an http allow rule narrows a network
 allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
 with spaces or commas.
+
+You can give a URL in place of a host. The rule then has the host and the
+port of the URL. The path of the URL is the path of an http rule. A path that
+ends with / is for all paths below it.
+
+A group rule allows the hosts of common tools, for example playwright or
+rust. "sandpit policy groups" lists the groups and their hosts.
 
 Options:
 
@@ -1252,6 +1312,42 @@ Examples:
 $ sandpit policy allow network api.stripe.com --sandbox claude-my-app
 $ sandpit policy allow network 10.1.2.3:22,192.168.50.0/24:5432
 $ sandpit policy allow http api.github.com --method GET --path '/repos/**'
+$ sandpit policy allow group playwright --sandbox claude-my-app
+```
+
+### sandpit policy approvals
+
+Turn the approvals of connections on or off.
+
+```text
+sandpit policy approvals [on|off] [--timeout TIME] [flags]
+```
+
+Approvals tells if the daemon asks you about a connection that no rule
+matches. With "on" or "off", it turns this on or off, at once and for all
+sandboxes.
+
+When approvals are on, such a connection waits for your answer. When the
+time of --timeout ends, the daemon denies the connection. Answer the
+requests with "sandpit approvals --follow", in "sandpit tui" or in the
+desktop app.
+
+The command changes the settings approvals.enabled and approvals.timeout.
+It also works for the daemon of another host (--host). It does not change
+the approvals of SSH signatures, URLs and kits: these are always on.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--timeout STRING` | How long a connection waits for your answer, from 1s to 24h, for example 2m (default: no change). |
+
+Examples:
+
+```console
+$ sandpit policy approvals
+$ sandpit policy approvals on --timeout 2m
+$ sandpit policy approvals off
 ```
 
 ### sandpit policy check
@@ -1277,6 +1373,41 @@ $ sandpit policy check https://api.github.com/user --method POST
 $ sandpit policy check registry.npmjs.org:443 --sandbox claude-my-app
 ```
 
+### sandpit policy connections
+
+List the open network connections.
+
+```text
+sandpit policy connections [flags]
+```
+
+Aliases: `conns`.
+
+Connections lists the network connections that are open now, oldest first,
+with the time since the start and the bytes until now. SENT is the data from
+the sandbox, and RECEIVED is the data to the sandbox.
+
+The policy log (sandpit policy log) shows an allowed connection only after its
+end. Use this command to find a connection that runs for a long time, for
+example a WebSocket, a download or the answer of a model.
+
+For a TLS connection that the gateway decrypts, the list has the connection
+and each request that runs in it. A request has its method and its path in
+DETAILS.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Show only the connections of this sandbox. |
+
+Examples:
+
+```console
+$ sandpit policy connections
+$ sandpit policy connections --sandbox claude-my-app --format json
+```
+
 ### sandpit policy deny
 
 Deny hosts with a policy rule.
@@ -1289,6 +1420,10 @@ Adds a rule. A network rule matches hosts and ports. An http rule matches
 HTTP methods and paths of the hosts; an http allow rule narrows a network
 allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
 with spaces or commas.
+
+You can give a URL in place of a host. The rule then has the host and the
+port of the URL. The path of the URL is the path of an http rule. A path that
+ends with / is for all paths below it.
 
 Options:
 
@@ -1304,6 +1439,28 @@ Examples:
 $ sandpit policy deny network api.stripe.com --sandbox claude-my-app
 $ sandpit policy deny network 10.1.2.3:22,192.168.50.0/24:5432
 $ sandpit policy deny http api.github.com --method GET --path '/repos/**'
+```
+
+### sandpit policy groups
+
+List the groups of hosts of common tools.
+
+```text
+sandpit policy groups [NAME...]
+```
+
+Groups lists the groups of hosts that a group rule can allow, with their
+hosts. With one or more names, it lists only these groups, with the web page
+that names the hosts. A host with no port has the port 443.
+
+To allow a group, use "sandpit policy allow group NAME".
+
+Examples:
+
+```console
+$ sandpit policy groups
+$ sandpit policy groups playwright
+$ sandpit policy allow group playwright --sandbox claude-my-app
 ```
 
 ### sandpit policy init
@@ -1330,7 +1487,22 @@ sandpit policy log [flags]
 
 Log shows the network decision records, newest last. With --follow, it
 waits for new records. With --format json, each record is one JSON object;
---follow writes one object on each line.
+--follow writes one object on each line. TIME has the date when the record is
+of another day.
+
+With --summary, log counts the records with the same sandbox, decision,
+destination and rule, and gives the commands that allow the denied
+destinations. It reads the newest 10000 records, unless --limit gives another
+number.
+
+When a sandbox makes the same denied connection again and again, the log has
+the first 10 records of each minute, and then one summary record with the
+number of the others. A sandbox that makes very many records gets a summary
+record with the host * for more than one host. COUNT has these numbers. To see
+only the records with the host *, use --dest '*'.
+
+With --limit 0, log shows no records of the history. Use it with --follow to
+see only new records. An allowed connection gets its record after its end.
 
 A record of a request to the MCP gateway has the MCP server and the tool in
 TOOL, as SCOPE/NAME:TOOL. DETAILS has the MCP method, for example
@@ -1346,17 +1518,23 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--decision STRING` | Show only allow or deny records. |
+| `--dest STRING` | Show only the records of this host pattern, IP address or range, for example '*.example.com' or example.com:443. |
 | `-f, --follow` | Wait for new records. |
 | `--format STRING` | Output format: table, json or ocsf. The default is `table`. |
-| `--limit N` | The most records of the history to show. The default is `100`. |
+| `--limit N` | The most records of the history to show (0: none). The default is `100`. |
+| `--rule STRING` | Show only the records of this rule ID, for example preset:default-deny. |
 | `--sandbox STRING` | Show only the records of this sandbox. |
-| `--since STRING` | Show records after this time (2026-11-28T10:00:00Z) or duration (10m). |
+| `--since STRING` | Show records after this time (2026-11-28T10:00:00Z) or duration (10m, 2d). |
+| `--summary` | Count the records for each destination and rule. |
+| `--wide` | Also show the IP address, the bytes and the duration. |
 
 Examples:
 
 ```console
 $ sandpit policy log --sandbox claude-my-app --decision deny
-$ sandpit policy log --follow --format json
+$ sandpit policy log --summary --decision deny --since 1d
+$ sandpit policy log --dest '*.example.com' --wide
+$ sandpit policy log --follow --limit 0
 $ sandpit policy log --format ocsf --limit 100000 > decisions.ocsf.jsonl
 ```
 
@@ -1696,6 +1874,11 @@ host that reads a password manager or a secret manager. The value stays in
 that manager. Set such a secret with "sandpit secret set NAME --helper
 HELPER --key KEY". List the helpers with "sandpit secret helpers ls".
 
+A secret is for all sandboxes (the global scope), for one sandbox
+(--sandbox), or for an account (--account). An account has another secret
+for a service, for example a key for your work. Only the sandboxes that you
+make with --account use it.
+
 ### sandpit secret helpers
 
 List the credential helpers and their keys.
@@ -1757,12 +1940,69 @@ version. The VERSION column shows "-" when the helper gives no version,
 when the verb fails, or when the daemon does not run the program because it
 is not safe. The daemon log tells why.
 
+### sandpit secret import
+
+Find the keys on this computer and store them as secrets.
+
+```text
+sandpit secret import [SERVICE]... [--env-file FILE]... [--sandbox NAME | --account NAME] [--force] [--dry-run] [--yes] [flags]
+```
+
+Import looks for the keys of the built-in services on this computer and
+stores them as secrets. It looks in this order:
+
+  - in each .env file that you give with --env-file
+  - in the environment of this command
+  - for github, in the login of the GitHub CLI ("gh auth token")
+
+Import never looks for .env files by itself. The first value that it finds for
+a service counts. With SERVICE names, import looks only for these services.
+
+Import first shows a table: the services, where the values come from, and
+what it will do. It never shows a value. Then it asks before it stores the
+values. With --yes, it does not ask. With --dry-run, it only shows the table.
+
+A secret that exists in the scope stays as it is. To replace it, give
+--force. Import never replaces a secret that gets its value from a credential
+helper. It also skips a value that is a placeholder, and a value that uses
+another variable or a command.
+
+Import only a file that you trust. An agent can change a .env file in its
+workspace. A key of another person in this file sends your requests to the
+account of this person.
+
+The token of the GitHub CLI can do most of what you can do on GitHub. A
+fine-grained token with few permissions is safer.
+
+The organisation policy can turn import off (secrets.import_env: off).
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
+| `--dry-run` | Show what import finds, and store nothing. |
+| `--env-file STRING` | Look in the .env file FILE too (repeatable). |
+| `--force` | Replace the secrets that exist. |
+| `--no-env` | Do not look in the environment. |
+| `--no-gh` | Do not ask the GitHub CLI for its token. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `-y, --yes` | Store the values with no question. |
+
+Examples:
+
+```console
+$ sandpit secret import
+$ sandpit secret import github anthropic --dry-run
+$ sandpit secret import --env-file ~/work/.env --account work --yes
+```
+
 ### sandpit secret import-env
 
 Copy an environment variable of this shell into the secret store.
 
 ```text
-sandpit secret import-env VAR [--service SERVICE] [--sandbox NAME] [flags]
+sandpit secret import-env VAR [--service SERVICE] [--sandbox NAME | --account NAME] [flags]
 ```
 
 Import-env reads the variable VAR from the environment of this command, one
@@ -1774,12 +2014,15 @@ For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.
 AWS_SESSION_TOKEN is optional.
 
+To find and import many secrets at a time, use "sandpit secret import".
+
 The organisation policy can turn import-env off (secrets.import_env: off).
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--service STRING` | The service of the secret (default: the service that uses VAR). |
 
@@ -1796,7 +2039,7 @@ $ sandpit secret import-env AWS_ACCESS_KEY_ID
 Log in to a service with OAuth on the host.
 
 ```text
-sandpit secret login SERVICE [--sandbox NAME] [--method browser|manual|device] [--no-browser] [--timeout 10m] [flags]
+sandpit secret login SERVICE [--sandbox NAME | --account NAME] [--method browser|manual|device] [--no-browser] [--timeout 10m] [flags]
 ```
 
 Login runs an OAuth login of a service on the host, for example with your
@@ -1824,8 +2067,9 @@ computer. With --no-browser, login shows the URL and does not open it.
 On a remote host (--host), the browser method does not work, and the
 default is the manual or the device method. The tokens stay on the server.
 
-The scope is global, or one sandbox with --sandbox. A login replaces the
-secret of the service in that scope, also an API key. Running sandboxes
+The scope is global, one sandbox with --sandbox, or an account with
+--account. A login replaces the secret of the service in that scope, also an
+API key. Running sandboxes
 that use the login get its agent files at once. Other sandboxes get them at
 their next start.
 
@@ -1839,6 +2083,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
 | `--method STRING` | The method: browser, manual or device (default: browser, or the method that needs no browser on this computer). |
 | `--no-browser` | Show the URL, and do not open a browser. |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
@@ -1875,12 +2120,25 @@ failed: log in again with "sandpit secret login".
 For a secret that gets its value from a credential helper, the STORE
 column shows helper:HELPER. Ls does not run the helper.
 
+The STATE column shows what the daemon knows about the value since its
+start:
+
+  - ok: the server of the service accepted the value in a check, or the
+    credential helper gave the value.
+  - refused: a server refused the value with HTTP 401 or 403.
+  - helper failed: the credential helper did not give the value.
+  - login needed: the refresh of the OAuth login failed.
+  - "-": the daemon does not know.
+
+For each secret that does not work, ls tells on stderr what to do. To check a
+secret now, use "sandpit secret verify".
+
 ### sandpit secret rm
 
 Remove secrets.
 
 ```text
-sandpit secret rm NAME... [--sandbox NAME] [flags]
+sandpit secret rm NAME... [--sandbox NAME | --account NAME] [flags]
 ```
 
 Aliases: `remove`.
@@ -1900,6 +2158,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 
 ### sandpit secret services
@@ -1912,13 +2171,14 @@ sandpit secret services
 
 Services lists the built-in credential services of the daemon.
 
+The SET column shows the scopes that have a secret for the service: global,
+the name of a sandbox, or the name of an account. It shows "not available"
+for a service that this daemon does not support. A later version of Sandpit
+can support it.
+
 The VARIABLES column shows the guest variables that get the placeholder of
 the secret. The HOSTS column shows the hosts that get the real value. The
 INJECTION column shows how the gateway writes the value into a request.
-
-The AVAILABLE column shows "yes" for a service that you can use now. It
-shows "later" for a service that the daemon does not support. Only a later
-version of Sandpit can use that service. You cannot set a secret for it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or
@@ -1929,7 +2189,7 @@ a token.
 Set the secret of a service.
 
 ```text
-sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --from-file FILE | --oauth | --helper HELPER --key KEY [--cache D]] [flags]
+sandpit secret set SERVICE [--sandbox NAME | --account NAME] [--verify] [--value-stdin | --from-file FILE | --oauth | --helper HELPER --key KEY [--cache D]] [flags]
 ```
 
 Set stores the secret of a built-in service, for example anthropic, in the
@@ -1942,6 +2202,15 @@ server.
 
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
+
+With --account NAME, the secret is for the account NAME. Only a sandbox that
+you make with "sandpit run --account NAME" uses it. This sandbox does not
+use the global secret of the service.
+
+Set warns when the value does not look like a value of the service. With
+--verify, the daemon then asks the server of the service if it accepts the
+value. Set returns exit code 1 when the server refuses it. The secret stays
+set.
 
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
@@ -1966,14 +2235,17 @@ sandpit-credential-HELPER on the host when a sandbox needs the value. The
 daemon removes the value that its store has for the secret. The daemon
 keeps the value of the helper in memory for the time of --cache. The
 default is the setting credential_helpers.cache_ttl (5 minutes). The time
-is 0, or from 10s to 24h. --helper also works for a custom secret that
-exists. List the helpers with "sandpit secret helpers ls", and the keys of
-a helper with "sandpit secret helpers keys HELPER".
+is 0, or from 10s to 24h. Set runs the helper one time. When the helper
+fails, set shows its error and returns exit code 1, and the secret stays
+set. --helper also works for a custom secret that exists. List the helpers
+with "sandpit secret helpers ls", and the keys of a helper with "sandpit
+secret helpers keys HELPER".
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
 | `--cache DURATION` | How long the daemon keeps the value of the helper in memory: 0, or 10s to 24h (default: the setting credential_helpers.cache_ttl). |
 | `--from-file STRING` | Read the value from FILE on this computer. |
 | `--helper STRING` | Get the value from the credential helper HELPER (see: sandpit secret helpers ls). |
@@ -1981,12 +2253,14 @@ Options:
 | `--oauth` | Run an OAuth login on the host in place of a value (see: sandpit secret login). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--value-stdin` | Read the value from stdin. |
+| `--verify` | Ask the service if it accepts the value. |
 
 Examples:
 
 ```console
 $ sandpit secret set anthropic
 $ sandpit secret set github --sandbox claude-my-app
+$ sandpit secret set github --account work --verify
 $ sandpit secret set openai --oauth
 $ pass show openai | sandpit secret set openai --value-stdin
 $ sandpit secret set github --from-file ~/.config/tokens/github
@@ -1996,15 +2270,15 @@ $ aws configure export-credentials --format process | sandpit secret set aws --v
 
 ### sandpit secret set-custom
 
-Set a custom secret for one host.
+Set a custom secret for one or more hosts.
 
 ```text
-sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin | --from-file FILE | --helper HELPER --key KEY [--cache D]] [flags]
+sandpit secret set-custom NAME --host HOST [--host HOST]... [--in header,query,body] [--env VAR]... [--prefix P] [--sandbox NAME] [--allow] [--value-stdin | --from-file FILE | --keep-value | --helper HELPER --key KEY [--cache D]] [flags]
 ```
 
-Set-custom stores a secret of your own for one host, for example the API key
-of a service that is not built in. In a terminal, set-custom asks for the
-value with no echo. Else it reads the value from stdin. With --from-file
+Set-custom stores a secret of your own for one or more hosts, for example the
+API key of a service that is not built in. In a terminal, set-custom asks for
+the value with no echo. Else it reads the value from stdin. With --from-file
 FILE, set-custom reads the value from a file on this computer. The command
 line never holds the value.
 
@@ -2014,19 +2288,31 @@ placeholder is the prefix and 32 random characters. The default prefix is
 sandpit-cs-. Give --prefix when a tool checks the start of the key.
 
 The gateway replaces the placeholder with the value only in HTTPS requests
-to HOST: in the header values, in the query and in the body. It does not
-change the URL path. The placeholder or the value in a request to another
-host is misuse, and the gateway blocks the request.
+to the hosts of --host, and only in the header values. When the service needs
+the value in the query of the URL or in the body, give the places with --in,
+for example --in header,body. An agent that can write the value into a body
+can also write it into a text that it reads again, for example a comment or a
+file on the same service. So give only the places that the service needs. The
+gateway does not change the URL path. The placeholder in another place, and
+the placeholder or the value in a request to another host, stops the request.
 
-HOST is one host name or IP address, with an optional :PORT. Wildcards are
-not valid. The value must have at least 8 bytes. The scope is global, or
-one sandbox with --sandbox. Set-custom warns when a variable is also a
-variable of a built-in service, and when the network policy does not allow
-HOST.
+HOST is a host name or an IP address, with an optional :PORT. Give --host
+again for each host, 32 at most. "*.example.com" is for the names with one
+more label, and "**.example.com" is for all names below example.com. The
+domain must belong to one owner: "*.com" and "*.github.io" are not valid. Give
+the exact names when you know them. Put a wildcard in quotes, because the
+shell also uses the character.
+
+The value must have at least 8 bytes. The scope is global, or one sandbox with
+--sandbox. Set-custom warns when a variable is also a variable of a built-in
+service, and when the network policy does not allow a host. With --allow,
+set-custom adds an allow rule for these hosts, in the same scope.
 
 A sandbox gets the placeholder at its next start. A new value or a new host
-has an effect at once. Run set-custom again to replace the definition. To
-change only the value, run "sandpit secret set NAME".
+has an effect at once. Run set-custom again to replace the definition. With
+--keep-value, set-custom asks for no value: it changes only the parts of the
+definition that you give, and keeps the value and the other parts. To change
+only the value, run "sandpit secret set NAME".
 
 With --helper, set-custom takes no value. The new custom secret gets its
 value from the credential helper HELPER, with the key KEY, as with
@@ -2038,11 +2324,14 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow` | Allow the hosts in the network policy, in the same scope. |
 | `--cache DURATION` | How long the daemon keeps the value of the helper in memory: 0, or 10s to 24h (default: the setting credential_helpers.cache_ttl). |
 | `--env STRING` | A guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case). |
 | `--from-file STRING` | Read the value from FILE on this computer. |
 | `--helper STRING` | Get the value from the credential helper HELPER (see: sandpit secret helpers ls). |
-| `--host STRING` | The one host that gets the value: HOST or HOST:PORT (required). |
+| `--host STRING` | A host that gets the value: HOST, HOST:PORT or a wildcard such as '*.example.com'; repeat it, or give hosts with commas (required). |
+| `--in STRING` | The places of a request that get the value: header, query and body; repeat it, or give places with commas (default: header). |
+| `--keep-value` | Change the definition of a custom secret, and keep its value. |
 | `--key STRING` | The key of the value in the helper (with --helper). |
 | `--prefix STRING` | The start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
@@ -2053,8 +2342,44 @@ Examples:
 ```console
 $ sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
 $ pass show jira | sandpit secret set-custom jira --host jira.example.com:8443 --value-stdin
-$ sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app
+$ sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app --allow
+$ sandpit secret set-custom tracker --host api.example.com --host uploads.example.com
+$ sandpit secret set-custom tracker --in header,body --keep-value
 $ sandpit secret set-custom jira --host jira.example.com --helper vault --key kv/jira
+```
+
+### sandpit secret verify
+
+Ask a service if it accepts a stored secret.
+
+```text
+sandpit secret verify SERVICE [--sandbox NAME | --account NAME] [flags]
+```
+
+Verify asks the server of a built-in service if it accepts the stored value.
+The daemon sends one request that costs nothing, for example a request for
+the list of models. The value goes only to the host of the service. A secret
+of a credential helper runs the helper.
+
+Verify returns exit code 0 when the server accepts the value, and exit code 1
+in each other case. Some services have no such request. For these services,
+verify gives an error.
+
+"sandpit secret ls" shows the result in the STATE column until the daemon
+stops or the value changes.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit secret verify github
+$ sandpit secret verify anthropic --account work
 ```
 
 ### sandpit services
@@ -2067,13 +2392,14 @@ sandpit services
 
 Services lists the built-in credential services of the daemon.
 
+The SET column shows the scopes that have a secret for the service: global,
+the name of a sandbox, or the name of an account. It shows "not available"
+for a service that this daemon does not support. A later version of Sandpit
+can support it.
+
 The VARIABLES column shows the guest variables that get the placeholder of
 the secret. The HOSTS column shows the hosts that get the real value. The
 INJECTION column shows how the gateway writes the value into a request.
-
-The AVAILABLE column shows "yes" for a service that you can use now. It
-shows "later" for a service that the daemon does not support. Only a later
-version of Sandpit can use that service. You cannot set a secret for it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or
@@ -3841,6 +4167,39 @@ Options:
 | `-f, --follow` | Wait for new lines. |
 | `-n, --tail N` | Show only the last N lines (0 shows all). |
 
+### sandpit daemon reload
+
+Make the daemon read its settings and policy again.
+
+```text
+sandpit daemon reload
+```
+
+Reload makes the daemon read these files again, and shows the result of
+each part:
+
+  - settings.yaml, with the event sinks
+  - policy.yaml
+  - the organisation policy
+  - the definitions of the MCP servers
+
+A part with an error keeps its old state, and the other parts reload. An
+event sink with an error is disabled, and the other sinks run. When a part
+has an error, the exit code is 1.
+
+Some settings apply only when the daemon starts. When one of them has a new
+value, reload tells its name and how to restart the daemon.
+
+Reload also works for the daemon of another host (--host). On Linux and
+macOS, the signal SIGHUP does the same, and then only the daemon log has
+the result.
+
+Examples:
+
+```console
+$ sandpit daemon reload
+```
+
 ### sandpit daemon restart
 
 Restart the daemon (the sandboxes keep running).
@@ -3963,9 +4322,10 @@ Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
 Git and the Git remote helper git-remote-sandpit, the free disk space, the
-daemon, the backends, the resource limits, the secret store, the registry
-mirror and the SSH agent of the host. Each check shows ok, warn, fail or
-info, and a hint. Doctor returns exit code 1 when a check fails.
+settings file, the daemon, the backends, the resource limits, the secret
+store, the secrets, the registry mirror and the SSH agent of the host. Each
+check shows ok, warn, fail or info, and a hint. Doctor returns exit code 1
+when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -4000,8 +4360,9 @@ The "disk space" line shows the free space of the disk with the data
 folder: the templates and the disks of the sandboxes. Below 10 GiB it is a
 warning. When the disk is full, it is a failure: a sandbox cannot start.
 
-The "settings" lines show an error in settings.yaml, and each key in it
-that Sandpit does not know, with its line number. Such a key has no effect.
+The "settings" lines show an error in settings.yaml, each value that is out
+of its limits, and each key that Sandpit does not know, with its line
+number. Such a key has no effect.
 
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
@@ -4020,7 +4381,7 @@ The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
 fingerprint or a comment of a key to run or create with --ssh-key. The
 daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
-the hint tells you to set ssh_agent.socket in settings.yaml.
+the hint has the command that sets ssh_agent.socket.
 
 On a remote host (--host), the host checks are for the server, so doctor
 runs only the checks of the connection: the daemon, the versions of the
@@ -4168,6 +4529,167 @@ Options:
 | --- | --- |
 | `--all` | Remove everything of Sandpit, as sandpit uninstall does. |
 | `-f, --force` | Do not ask for a confirmation. |
+
+### sandpit settings
+
+Show and change the settings of the daemon.
+
+```text
+sandpit settings
+```
+
+Settings shows and changes the settings file of the local daemon,
+settings.yaml. A key has the name of its group and its own name, for
+example approvals.timeout. "sandpit settings ls" shows all keys.
+
+A change keeps the comments and the other keys of the file. Sandpit checks
+the new value first, and it does not write a file that the daemon cannot
+read. Then the daemon reads the file again: you do not have to reload or
+restart it. Some keys apply only when the daemon starts, and the command
+tells you about them.
+
+Examples:
+
+```console
+$ sandpit settings ls
+$ sandpit settings set resources.memory 8GiB
+$ sandpit settings unset resources.memory
+$ sandpit settings edit
+```
+
+### sandpit settings edit
+
+Change the settings file in your editor.
+
+```text
+sandpit settings edit
+```
+
+Edit opens a copy of the settings file in the editor of $VISUAL or $EDITOR.
+With none of them, it uses nano or vi, or Notepad on Windows. When you close
+the editor, Sandpit checks the copy, writes it to the settings file and
+makes the daemon read it.
+
+When the copy has an error, Sandpit shows the error and asks if you want to
+edit the copy again. The settings file does not change until the copy is
+good. An editor that runs in its own window must wait until you close the
+file, for example "code --wait".
+
+Examples:
+
+```console
+$ sandpit settings edit
+$ VISUAL="code --wait" sandpit settings edit
+```
+
+### sandpit settings get
+
+Print the value of a setting.
+
+```text
+sandpit settings get KEY
+```
+
+Get prints the value of one key: the value in the settings file, or the
+default. A list has one item on each line. A map and a list of entries, for
+example event_sinks, are YAML. The output has the full value, also a
+password in the URL of the upstream proxy.
+
+Examples:
+
+```console
+$ sandpit settings get approvals.timeout
+$ sandpit settings get agents.claude
+```
+
+### sandpit settings ls
+
+List the settings with their values.
+
+```text
+sandpit settings ls [KEY...] [flags]
+```
+
+Ls lists the keys of the settings file with their values. SOURCE is file for
+a key that the file sets, else default. Give a KEY or the name of a group,
+for example resources, to see only these keys.
+
+The table hides the password of the upstream proxy, and it shows only the
+names of the event sinks and of the driver plug-ins. The output of --format
+json has the full values.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--changed` | Show only the keys that the settings file sets. |
+| `--wide` | Also show when a change applies, and a description. |
+
+Examples:
+
+```console
+$ sandpit settings ls
+$ sandpit settings ls approvals mcp.helper --wide
+$ sandpit settings ls --changed
+```
+
+### sandpit settings path
+
+Print the path of the settings file.
+
+```text
+sandpit settings path
+```
+
+Path prints the path of the settings file of the local daemon. The file does
+not exist until something changes a setting.
+
+### sandpit settings set
+
+Change a setting.
+
+```text
+sandpit settings set KEY VALUE...
+```
+
+Set writes the value of one key to the settings file, and makes the daemon
+read the file again.
+
+Give the items of a list as more than one VALUE. Put -- before a VALUE that
+starts with "-". A list of entries, for example event_sinks, is one VALUE in
+YAML or JSON. For a long value, use "sandpit settings edit".
+
+An entry of a map has its name after the key: agents.claude, or
+credentials.rate_limits.anthropic.
+
+Examples:
+
+```console
+$ sandpit settings set approvals.enabled true
+$ sandpit settings set resources.memory 8GiB
+$ sandpit settings set hooks.start /usr/local/bin/one /usr/local/bin/two
+$ sandpit settings set agents.claude registry.example.com/team/claude-code:1
+$ sandpit settings set event_sinks '[{"name": "local", "type": "jsonl", "path": "/home/me/events.jsonl"}]'
+```
+
+### sandpit settings unset
+
+Remove a setting from the file, so that its default applies.
+
+```text
+sandpit settings unset KEY...
+```
+
+Unset removes one or more keys from the settings file, and makes the daemon
+read the file again. Then the defaults of the keys apply. KEY can also be a
+group, for example approvals: then unset removes each key of the group.
+
+Examples:
+
+```console
+$ sandpit settings unset resources.memory
+$ sandpit settings unset approvals agents.claude
+```
 
 ### sandpit system
 

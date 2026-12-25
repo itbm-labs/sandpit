@@ -91,6 +91,8 @@ type harness struct {
 	wd     string
 	paths  paths.Paths
 	probes *probes
+	// ghToken is the token of the GitHub CLI.
+	ghToken string
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
@@ -149,6 +151,8 @@ func (h *harness) deps() Deps {
 		},
 		Paths:    func() (paths.Paths, error) { return h.paths, nil },
 		GiveBack: h.giveBack,
+		// The tests never run the gh program of the computer.
+		GitHubToken: func(context.Context) string { return h.ghToken },
 	}
 }
 

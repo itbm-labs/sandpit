@@ -220,6 +220,44 @@ alice:x:1
 	}
 }
 
+// TestParseRangeLimits checks the limits of the IDs in the two readers of a
+// subordinate ID file.
+func TestParseRangeLimits(t *testing.T) {
+	for _, c := range []struct {
+		ids  string
+		want Range // the zero value for a range that is not valid
+	}{
+		{"0:1", Range{0, 1}},
+		{"0:4294967295", Range{0, 4294967295}},
+		{"1:4294967294", Range{1, 4294967294}},
+		{"4294967294:1", Range{4294967294, 1}},
+		{"0:4294967296", Range{}},
+		{"1:4294967295", Range{}},
+		{"4294967294:2", Range{}},
+		{"4294967295:1", Range{}},
+		{"1:9223372036854775807", Range{}},
+		{"9223372036854775807:1", Range{}},
+		{"1:9223372036854775808", Range{}},
+		{"-9223372036854775808:1", Range{}},
+		{"1:-1", Range{}},
+		{":1", Range{}},
+		{"1:", Range{}},
+	} {
+		var want []Range
+		if c.want != (Range{}) {
+			want = []Range{c.want}
+		}
+		line := "u:" + c.ids + "\n"
+		got, err := ParseSubIDs(strings.NewReader(line), "u", 1)
+		if !reflect.DeepEqual(got, want) || (err == nil) != (want != nil) {
+			t.Errorf("ParseSubIDs of %q: %v, %v, want %v", c.ids, got, err, want)
+		}
+		if got := allRanges([]byte(line)); !reflect.DeepEqual(got, want) {
+			t.Errorf("allRanges of %q: %v, want %v", c.ids, got, want)
+		}
+	}
+}
+
 func TestPlanFor(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, data string) string {

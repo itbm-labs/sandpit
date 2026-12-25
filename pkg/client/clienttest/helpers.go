@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode"
@@ -233,13 +234,16 @@ func (s *Server) PutSecretHelper(w http.ResponseWriter, r *http.Request, scope s
 			sec.Env = ptr(slices.Clone(svc.Env))
 		}
 	} else {
-		sec.Hosts = &[]string{spec.Host}
+		sec.Hosts, sec.Places = ptr(customHosts(spec)), spec.Places
 		if env := customEnv(spec); len(env) > 0 {
 			sec.Env = &env
 		}
 	}
 	if ref.CacheSeconds != nil && *ref.CacheSeconds == 0 {
 		ref.CacheSeconds = nil
+	}
+	if st, ok := s.HelperStates[k]; ok {
+		sec.Status = &st
 	}
 	s.Secrets[k] = sec
 	delete(s.SecretValues, k)
@@ -252,6 +256,9 @@ func (s *Server) PutSecretHelper(w http.ResponseWriter, r *http.Request, scope s
 func fakeScopeFlag(scope string) string {
 	if scope == "global" {
 		return ""
+	}
+	if a, ok := strings.CutPrefix(scope, "account_"); ok {
+		return " --account " + a
 	}
 	return " --sandbox " + scope
 }

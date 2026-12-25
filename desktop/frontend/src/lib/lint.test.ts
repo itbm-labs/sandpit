@@ -59,5 +59,6 @@ describe("ESLint rules", () => {
     const results = await eslint.lintFiles(["src/screens/sandboxes/", "src/components/"]);
     const errors = results.flatMap((r) => r.messages.map((m) => `${r.filePath}:${m.line} ${m.ruleId}: ${m.message}`));
     expect(errors).toEqual([]);
-  });
+    // ESLint needs more than the usual limit for these folders on a busy computer.
+  }, 120_000);
 });

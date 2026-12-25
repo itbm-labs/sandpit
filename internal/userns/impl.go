@@ -177,14 +177,24 @@ func allRanges(data []byte) []Range {
 		if len(parts) != 3 || strings.HasPrefix(parts[0], "#") {
 			continue
 		}
-		start, err1 := strconv.ParseInt(parts[1], 10, 64)
-		count, err2 := strconv.ParseInt(parts[2], 10, 64)
-		if err1 != nil || err2 != nil || start < 0 || count <= 0 || start > maxID || count > maxID+1-start {
-			continue
+		if r, ok := parseRange(parts[1], parts[2]); ok {
+			out = append(out, r)
 		}
-		out = append(out, Range{Start: int(start), Count: int(count)})
 	}
 	return out
+}
+
+// parseRange reads the first ID and the number of IDs of a line of a
+// subordinate ID file. ok is false when the range is empty or has an ID that
+// is not valid. Sandpit runs only on 64-bit systems, so an int has space for
+// each valid ID and for the sum of two of them.
+func parseRange(first, number string) (r Range, ok bool) {
+	start, err1 := strconv.Atoi(first)
+	count, err2 := strconv.Atoi(number)
+	if err1 != nil || err2 != nil || start < 0 || start > maxID || count <= 0 || count > maxID+1 || start+count > maxID+1 {
+		return Range{}, false
+	}
+	return Range{Start: start, Count: count}, true
 }
 
 // AddCommand returns the command that gives the range r to the user who in
@@ -217,12 +227,11 @@ func ParseSubIDs(r io.Reader, name string, uid int) ([]Range, error) {
 		if owner == "" || (owner != uidStr && (name == "" || owner != name)) {
 			continue
 		}
-		start, err1 := strconv.ParseInt(parts[1], 10, 64)
-		count, err2 := strconv.ParseInt(parts[2], 10, 64)
-		if err1 != nil || err2 != nil || start < 0 || count <= 0 || start > maxID || count > maxID+1-start {
+		ids, ok := parseRange(parts[1], parts[2])
+		if !ok {
 			return nil, fmt.Errorf("line %d: bad range %q", line, text)
 		}
-		out = append(out, Range{Start: int(start), Count: int(count)})
+		out = append(out, ids)
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err

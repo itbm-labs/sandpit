@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ..models.port import Port
     from ..models.resources import Resources
     from ..models.review_info import ReviewInfo
+    from ..models.sandbox_accounts import SandboxAccounts
     from ..models.sandbox_helper import SandboxHelper
     from ..models.sandbox_kit_summary import SandboxKitSummary
     from ..models.sandbox_labels import SandboxLabels
@@ -136,6 +137,8 @@ class Sandbox:
         agent_session (AgentSession | Unset):
         services (list[str] | Unset): Credential services with a placeholder in this sandbox.
         ports (list[Port] | Unset): The published ports of the sandbox, with their live state.
+        accounts (SandboxAccounts | Unset): The accounts of the sandbox: the name of the account of each
+            credential service that does not use the global secret.
         clone (CloneInfo | Unset): The clone of a sandbox in `clone` mode. Set only in `clone` mode.
         worktree (WorktreeInfo | Unset): The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the
             workspace.
@@ -207,6 +210,7 @@ class Sandbox:
     agent_session: AgentSession | Unset = UNSET
     services: list[str] | Unset = UNSET
     ports: list[Port] | Unset = UNSET
+    accounts: SandboxAccounts | Unset = UNSET
     clone: CloneInfo | Unset = UNSET
     worktree: WorktreeInfo | Unset = UNSET
     copied_files: CopiedFiles | Unset = UNSET
@@ -312,6 +316,10 @@ class Sandbox:
             for ports_item_data in self.ports:
                 ports_item = ports_item_data.to_dict()
                 ports.append(ports_item)
+
+        accounts: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.accounts, Unset):
+            accounts = self.accounts.to_dict()
 
         clone: dict[str, Any] | Unset = UNSET
         if not isinstance(self.clone, Unset):
@@ -429,6 +437,8 @@ class Sandbox:
             field_dict["services"] = services
         if ports is not UNSET:
             field_dict["ports"] = ports
+        if accounts is not UNSET:
+            field_dict["accounts"] = accounts
         if clone is not UNSET:
             field_dict["clone"] = clone
         if worktree is not UNSET:
@@ -482,6 +492,7 @@ class Sandbox:
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
         from ..models.review_info import ReviewInfo  # noqa: PLC0415
+        from ..models.sandbox_accounts import SandboxAccounts  # noqa: PLC0415
         from ..models.sandbox_helper import SandboxHelper  # noqa: PLC0415
         from ..models.sandbox_kit_summary import SandboxKitSummary  # noqa: PLC0415
         from ..models.sandbox_labels import SandboxLabels  # noqa: PLC0415
@@ -586,6 +597,13 @@ class Sandbox:
                 ports_item = Port.from_dict(ports_item_data)
 
                 ports.append(ports_item)
+
+        _accounts = d.pop("accounts", UNSET)
+        accounts: SandboxAccounts | Unset
+        if isinstance(_accounts, Unset):
+            accounts = UNSET
+        else:
+            accounts = SandboxAccounts.from_dict(_accounts)
 
         _clone = d.pop("clone", UNSET)
         clone: CloneInfo | Unset
@@ -718,6 +736,7 @@ class Sandbox:
             agent_session=agent_session,
             services=services,
             ports=ports,
+            accounts=accounts,
             clone=clone,
             worktree=worktree,
             copied_files=copied_files,

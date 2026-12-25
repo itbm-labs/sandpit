@@ -352,12 +352,14 @@ export function DisplayTab({ sandbox, busy, onStart }: DisplayTabProps) {
         className="display-screen"
         ref={screenRef}
         hidden={!showScreen}
+        data-own-keys
         data-testid="display-screen"
         data-scale={scale ? "fit" : "full"}
-        aria-label="Screen of the sandbox"
+        role="group"
+        aria-label="Sandbox screen"
       />
       <section className="display-type" aria-labelledby="display-type-title">
-        <h3 id="display-type-title">Copy text to the sandbox</h3>
+        <h2 id="display-type-title">Copy text to the sandbox</h2>
         <p className="help">
           The app types the text into the window that has the keyboard focus in the sandbox. It does not use the clipboard. It types at most{" "}
           {MaxTypeText} characters at a time.

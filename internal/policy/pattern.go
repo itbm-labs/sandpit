@@ -17,7 +17,8 @@ import "net/netip"
 //   - "10.0.0.0/8", "192.168.50.0/24:5432", "2001:db8::/32",
 //     "[2001:db8::/32]:443": an IP range (CIDR).
 //   - "host.sandpit.internal:8080": the host service on port 8080. Only a
-//     rule that names host.sandpit.internal can open it.
+//     rule that names host.sandpit.internal can open it. The names
+//     host.docker.internal and gateway.docker.internal are aliases of it.
 //
 // A port suffix is allowed on each form. Host names are compared in lower
 // case with no trailing dot. Internationalised names are compared in their

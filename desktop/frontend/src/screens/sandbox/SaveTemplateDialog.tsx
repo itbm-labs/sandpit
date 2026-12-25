@@ -60,9 +60,6 @@ export function parseExcludes(text: string): { paths: string[]; error: string } 
 
 export function SaveTemplateDialog({ sandbox, onClose, onStarted }: SaveTemplateDialogProps) {
   const [ref, setRef] = useState("");
-  // The daemon saves a running sandbox only when it can stop it for the
-  // save, so the box is on at the start for a running sandbox.
-  const [stop, setStop] = useState(() => isRunning(sandbox));
   const [workspace, setWorkspace] = useState(false);
   const [excludes, setExcludes] = useState("");
   const [busy, setBusy] = useState(false);
@@ -70,6 +67,8 @@ export function SaveTemplateDialog({ sandbox, onClose, onStarted }: SaveTemplate
   const ex = parseExcludes(excludes);
   const refOK = RefPattern.test(ref.trim());
   const withWorkspace = canSaveWorkspace(sandbox);
+  // The daemon saves a running sandbox only when it can stop it for the save.
+  const running = isRunning(sandbox);
 
   const save = async () => {
     if (!refOK || ex.error) {
@@ -78,7 +77,7 @@ export function SaveTemplateDialog({ sandbox, onClose, onStarted }: SaveTemplate
     setBusy(true);
     setError(null);
     const req: api.TemplateSave = { sandbox: sandbox.id, ref: ref.trim() };
-    if (stop && isRunning(sandbox)) {
+    if (running) {
       req.stop = true;
     }
     if (withWorkspace && workspace) {
@@ -111,7 +110,7 @@ export function SaveTemplateDialog({ sandbox, onClose, onStarted }: SaveTemplate
             Cancel
           </button>
           <button type="button" className="btn primary" onClick={() => void save()} disabled={busy || !refOK || ex.error !== ""}>
-            Save
+            {running ? "Stop and save" : "Save"}
           </button>
         </>
       }
@@ -141,15 +140,9 @@ export function SaveTemplateDialog({ sandbox, onClose, onStarted }: SaveTemplate
           />
           <span className="help">Use lower-case letters, digits and the characters . _ / : @ -.</span>
         </div>
-        {isRunning(sandbox) ? (
-          <label className="row">
-            <input type="checkbox" checked={stop} onChange={(e) => setStop(e.target.checked)} />
-            <span>Stop the sandbox for the save, then start it again</span>
-          </label>
-        ) : null}
-        {isRunning(sandbox) && !stop ? (
-          <p className="field-error" data-testid="save-needs-stop">
-            The daemon cannot save a running sandbox. Select the box above, or stop the sandbox first.
+        {running ? (
+          <p className="note info" data-testid="save-stops">
+            The sandbox runs. Sandpit stops it for the save, then starts it again. The programs that run in it end.
           </p>
         ) : null}
         {withWorkspace ? (

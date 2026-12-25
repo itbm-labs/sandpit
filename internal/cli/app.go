@@ -57,6 +57,9 @@ type Deps struct {
 	// ProxyCommand of the SSH entries of sandpit editor. Nil:
 	// os.Executable.
 	Executable func() (string, error)
+	// GitHubToken returns the token of the GitHub CLI for github.com, or ""
+	// (sandpit secret import). Nil: the output of "gh auth token".
+	GitHubToken func(context.Context) string
 	// LookPath finds a program in PATH: the editors of sandpit editor and
 	// the sandpit program. Nil: exec.LookPath.
 	LookPath func(string) (string, error)
@@ -103,6 +106,10 @@ type app struct {
 	hosts *hostcreds.Store
 	// tgt is the daemon of c.
 	tgt target
+	// started is the time at which this command made or started the sandbox,
+	// on the clock of the daemon. It is zero when the sandbox ran before
+	// (see blockWatch).
+	started time.Time
 	// ctx is the context of a command that uses the daemon (needsDaemon),
 	// else nil. With it, client prepares the local daemon (readyLocal).
 	ctx context.Context
@@ -234,7 +241,7 @@ the credentials on the host.`,
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
 	add("tpl", a.templateCmd(), a.kitCmd())
 	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
-	add("sys", a.daemonCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
+	add("sys", a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
 	a.completeFlags(root)
 	root.SetCompletionCommandGroupID("sys")
 	root.SetHelpCommandGroupID("sys")

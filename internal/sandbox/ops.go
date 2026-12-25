@@ -27,6 +27,13 @@ type opFunc func(ctx context.Context, opID string) (*Sandbox, *templates.Templat
 // late to stop its work. When fn panics, the operation fails, and the
 // daemon and the other sandboxes run on (callOp).
 func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, error) {
+	return m.startOp(&Operation{Kind: kind, Target: target}, sandbox, fn)
+}
+
+// startOp is runOp for an operation that has more than a kind and a target
+// from its first state.
+func (m *manager) startOp(op *Operation, sandbox string, fn opFunc) (*Operation, error) {
+	kind, target := op.Kind, op.Target
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -36,7 +43,7 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 	m.mu.Unlock()
 
 	now := time.Now()
-	op := &Operation{ID: "op-" + randHex(8), Kind: kind, Target: target, State: OpPending, CreatedAt: now.UTC()}
+	op.ID, op.State, op.CreatedAt = "op-"+randHex(8), OpPending, now.UTC()
 	ctx, cancel := context.WithCancelCause(m.ctx)
 	m.opMu.Lock()
 	m.pruneOpsLocked(now)
@@ -53,7 +60,7 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 			m.opHook(kind, target, op.ID)
 		}
 		m.setOp(op.ID, sandbox, func(o *Operation) { o.State = OpRunning })
-		sb, tpl, err := m.callOp(ctx, op.ID, kind, sandbox, fn)
+		sb, tpl, err := m.callOp(withOpID(ctx, op.ID), op.ID, kind, sandbox, fn)
 		if sb != nil && (kind == OpCreate || kind == OpStart) {
 			sb.SharedWith = m.sharedWith(sb)
 		}
@@ -62,6 +69,7 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 			// So a cancel either comes before this point and counts, or
 			// finds the operation ended.
 			delete(m.opCancels, o.ID)
+			o.Download = nil
 			o.ended = time.Now()
 			o.FinishedAt = o.ended.UTC()
 			o.Sandbox = publicSandbox(sb)
@@ -188,6 +196,35 @@ func (m *manager) progress(opID, sandbox string) func(string) {
 	}
 }
 
+// opIDKey is the key of the operation ID in the context of an operation.
+type opIDKey struct{}
+
+func withOpID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, opIDKey{}, id)
+}
+
+// downloadBytes returns the function that sets the download of the
+// operation that ctx belongs to (templates.PullOptions.Bytes), or nil when
+// ctx is not of an operation. It sends no operation event.
+func (m *manager) downloadBytes(ctx context.Context) func(done, total int64) {
+	id, _ := ctx.Value(opIDKey{}).(string)
+	if id == "" {
+		return nil
+	}
+	return func(done, total int64) {
+		m.opMu.Lock()
+		defer m.opMu.Unlock()
+		op := m.ops[id]
+		switch {
+		case op == nil || !op.FinishedAt.IsZero():
+		case total <= 0:
+			op.Download = nil
+		default:
+			op.Download = &Download{DoneBytes: done, TotalBytes: total}
+		}
+	}
+}
+
 func (m *manager) publishOp(sandbox string, op *Operation) {
 	if m.bus == nil {
 		return
@@ -246,6 +283,14 @@ func copyOp(op *Operation) *Operation {
 	if op.Login != nil {
 		l := *op.Login
 		c.Login = &l
+	}
+	if op.Download != nil {
+		d := *op.Download
+		c.Download = &d
+	}
+	if op.Reused != nil {
+		r := *op.Reused
+		c.Reused = &r
 	}
 	return &c
 }

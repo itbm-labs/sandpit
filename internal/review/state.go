@@ -40,6 +40,10 @@ type State struct {
 	// Pending is the number of changes at the last check, with no Git data
 	// and no ignored paths.
 	Pending int `json:"pending"`
+	// Folders is the number of the changes in Pending that are only a
+	// folder (Change.IsFolder) and that hold another change. A folder with
+	// no change in it is a change that the user sees.
+	Folders int `json:"folders,omitempty"`
 	// CheckedAt is the time of the last check of the changes.
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	// AppliedAt is the time of the last apply or discard.
@@ -205,9 +209,10 @@ func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
 //   - When the host and the sandbox have the same entry at a path now, that
 //     entry is the new Base.
 //   - When the diff has all paths (no CompareOptions.Paths), it sets
-//     Pending to the number of changes and CheckedAt to at. The Git data and
-//     the ignored paths do not count, also when the diff shows them. It also
-//     clears Unchecked: while the sandbox runs, the caller must set it again.
+//     Pending and Folders to the number of changes and CheckedAt to at. The
+//     Git data and the ignored paths do not count, also when the diff shows
+//     them. It also clears Unchecked: while the sandbox runs, the caller must
+//     set it again.
 func (s *State) Observe(d *Diff, at time.Time) {
 	if s == nil || d == nil {
 		return
@@ -223,10 +228,40 @@ func (s *State) Observe(d *Diff, at time.Time) {
 		}
 	}
 	if !d.filtered {
-		s.Pending = d.pending
+		s.Pending, s.Folders = d.pending, countFolders(d.Changes)
 		s.CheckedAt = at
 		s.Unchecked = false
 	}
+}
+
+// Files gives the number of the changes in Pending without the folders that
+// only hold other changes.
+func (s *State) Files() int {
+	if s == nil {
+		return 0
+	}
+	return max(0, s.Pending-max(0, s.Folders))
+}
+
+// countFolders gives the number of the changes that are only a folder and
+// that hold another change. It does not look at the Git data and the ignored
+// paths. The changes are sorted by path (Diff.Changes), so the first change in
+// a folder comes directly after the folder.
+func countFolders(changes []Change) int {
+	n, last := 0, ""
+	for i := range changes {
+		c := &changes[i]
+		if c.extra {
+			continue
+		}
+		if last != "" && strings.HasPrefix(c.Path, last+"/") {
+			n++
+		}
+		if last = ""; c.IsFolder() {
+			last = c.Path
+		}
+	}
+	return n
 }
 
 // matches tells if the record r describes the upper entry e now: the same

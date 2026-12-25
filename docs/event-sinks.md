@@ -40,10 +40,10 @@ copy of them to another place, also when no client is connected.
 2. Tell the daemon to read the settings again:
 
    ```sh
-   systemctl --user reload sandpitd
+   sandpit daemon reload
    ```
 
-   With no systemd user service, restart the daemon.
+   When the entry of the sink has an error, the command shows it.
 
 3. Make sure that the sink works:
 
@@ -274,7 +274,8 @@ once when 512 events wait.
 
 A sink is `disabled` when its entry is not valid, or when this version of
 Sandpit does not have its type or format. A disabled sink gets no events.
-The daemon log also tells why.
+The other sinks and the other settings continue to work. The daemon log and
+`sandpit daemon reload` also tell why.
 
 ## Credentials of a sink
 
@@ -388,7 +389,7 @@ event_sinks:
 | --- | --- |
 | `STATE` is `failing` and `ERROR` tells that the daemon cannot connect. | Make sure that the host can reach the endpoint or the address. For `https://`, make sure that `tls_ca_file` holds the CA of the server, or that the system trusts it. |
 | `ERROR` tells HTTP status 401 or 403, or tells that the collector refused the credential. | Set the credential of the sink again. See [Credentials of a sink](#credentials-of-a-sink). |
-| `STATE` is `disabled`. | Read `ERROR`. Correct the entry in the settings, then reload the settings. |
+| `STATE` is `disabled`. | Read `ERROR`. Correct the entry with `sandpit settings edit`. |
 | `DROPPED` grows. | The sink is too slow, or it failed for a long time. Make the `queue` larger, or select fewer `types`. |
 | The daemon log says that the daemon lost events for all sinks. | The daemon made events faster than the sinks could take them. Select fewer `types`. |
 | The file of a `jsonl` sink stays empty. | Make sure that the daemon user can write to the folder of `path`. |

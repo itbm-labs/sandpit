@@ -479,9 +479,10 @@ type Sandbox struct {
 	// (repair.go).
 	Repair Repair `json:"repair,omitempty"`
 	// StartAgain tells that the manager stopped the running sandbox for an
-	// operation that starts it again at its end: a template save or a
-	// recreate. When the daemon stops during the operation, the next
-	// daemon starts the sandbox (startAgain). A start and a stop clear it.
+	// operation that starts it again at its end: a template save, a
+	// recreate or a restart. When the daemon stops during the operation,
+	// the next daemon starts the sandbox (startAgain). A start and a stop
+	// clear it.
 	StartAgain bool `json:"start_again,omitempty"`
 
 	Resources backend.Resources    `json:"resources"`
@@ -581,6 +582,9 @@ type Sandbox struct {
 	// Labels are the labels of the sandbox (see CheckLabels). The create
 	// sets them, and they are fixed from then on. Nil means no labels.
 	Labels map[string]string `json:"labels,omitempty"`
+	// Accounts gives the account of each credential service that does not
+	// use the global secret (accounts.go). They are fixed at create.
+	Accounts map[string]string `json:"accounts,omitempty"`
 	// Mirror tells that the current start of the sandbox has the registry
 	// mirror: the guest config names it, and the gateway serves it. Each
 	// start sets it from mirror.enabled. A running sandbox keeps it, also
@@ -756,6 +760,11 @@ type CreateRequest struct {
 	// with CheckLabels. When the request finds a sandbox that exists, Labels
 	// that are not empty must be the same as the labels of that sandbox.
 	Labels map[string]string
+	// Accounts gives the account of a credential service: the sandbox then
+	// uses the secret of the account and never the global secret. The
+	// secret must exist. When the request finds a sandbox that exists,
+	// Accounts that are not empty must be the same as its accounts.
+	Accounts map[string]string
 	// Kits are the kit references with their arguments, the workload kit
 	// first (kits.go). They make a kit sandbox: the composed image of the
 	// kits is its template, so Template must be empty. When a sandbox for
@@ -862,6 +871,9 @@ type Operation struct {
 	Template   *templates.Template `json:"template,omitempty"`
 	CreatedAt  time.Time           `json:"created_at"`
 	FinishedAt time.Time           `json:"finished_at,omitzero"`
+	// Reused is set only for OpCreate. It tells if the sandbox existed
+	// before the request, so that the client knows whose sandbox it is.
+	Reused *bool `json:"reused,omitempty"`
 	// Login is the OAuth login on the host of an operation of the kind
 	// OpSecretLogin or OpMCPLogin, or nil. The function of RunHostOp sets it with
 	// SetOperationLogin. Its AuthorizeURL has the state value of the
@@ -870,9 +882,21 @@ type Operation struct {
 	// shows it. Only the API answers of the operation show it.
 	Login *oauth.HostLogin `json:"-"`
 
+	// Download is the download of the layers of a template while the
+	// operation pulls one, or nil. It changes some times each second, so no
+	// event tells about it, and it is not in the events. Only the API
+	// answers of the operation show it.
+	Download *Download `json:"-"`
+
 	// ended is FinishedAt with the reading of the monotonic clock, for the
 	// age of the operation (pruneOpsLocked).
 	ended time.Time
+}
+
+// Download is the state of a download.
+type Download struct {
+	DoneBytes  int64
+	TotalBytes int64
 }
 
 // ExecRequest is the input of Exec.
@@ -959,6 +983,10 @@ type Options struct {
 	// the sandbox scope. The gateway and the API must use the same store.
 	// Nil means no custom secrets.
 	CustomSecrets *credentials.CustomStore
+	// Accounts gets the accounts of all sandboxes. Give the same value to
+	// the secret store (secrets.HelperOptions.Accounts). Nil means that the
+	// accounts of a sandbox have no effect.
+	Accounts *secrets.Accounts
 	// PortRegistry records the published host addresses of all
 	// sandboxes. Give the same registry to the gateway, so that it
 	// refuses a guest connection to a published port. Nil means a new

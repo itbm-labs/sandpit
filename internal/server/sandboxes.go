@@ -166,6 +166,7 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		Env:       deref(b.Env),
 		AgentArgs: deref(b.AgentArgs),
 		Labels:    deref(b.Labels),
+		Accounts:  deref(b.Accounts),
 		Start:     true,
 
 		WorktreeFrom:       deref(b.WorktreeFrom),

@@ -40,7 +40,10 @@ class ReviewApply:
             apply the others.
         ignored (bool | Unset): Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon
             leaves them out, unless an item of `paths` is such a path.
-        expect (list[ReviewExpect] | Unset):
+        expect (list[ReviewExpect] | Unset): The changes that you saw, with their digests. When `expect` has
+            an item for a folder of `paths`, give an item for each change in
+            the folder: a change with no item is then in conflict, and
+            `overwrite` does not apply it.
     """
 
     paths: list[str] | Unset = UNSET
