@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -614,9 +615,9 @@ func (l *logFile) settle() {
 		l.quiet.Stop()
 		l.quiet = nil
 	}
-	p := l.replay
+	p, part := l.replay, l.partial()
 	l.replay = nil
-	if len(p) == 0 {
+	if len(p) == 0 || part {
 		return
 	}
 	n := overlap(l.end(maxReplay), p)
@@ -625,6 +626,14 @@ func (l *logFile) settle() {
 		l.put([]byte("\n[sandpit: the daemon connected to the command again, so some lines can be missing or can be here two times]\n"))
 	}
 	l.put(p[n:])
+}
+
+// partial tells that the log has all of the replay, but not at its end. So the
+// guest did not send all of the replay yet, and nothing in it is new. The caller
+// holds l.mu.
+func (l *logFile) partial() bool {
+	end := l.end(maxReplay)
+	return !bytes.HasSuffix(end, l.replay) && bytes.Contains(end, l.replay)
 }
 
 // end returns the last bytes of the log, at most max.
@@ -685,7 +694,7 @@ func (l *logFile) write(p []byte) {
 	t = time.AfterFunc(replayQuiet, func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if l.quiet == t {
+		if l.quiet == t && !l.partial() {
 			l.settle()
 		}
 	})
