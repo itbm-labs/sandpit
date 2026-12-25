@@ -45,6 +45,10 @@ export function shortcutHelp(mac = onMac()): ShortcutHelp[] {
     { keys: [mod, `1 to ${Screens}`], label: "Go to a screen of the sidebar" },
     { keys: [mod, ","], label: "Settings" },
     { keys: ["/"], label: "Filter the list of the sandboxes" },
+    { keys: ["J"], label: "Changes of a sandbox: the next file" },
+    { keys: ["K"], label: "Changes of a sandbox: the file before" },
+    { keys: ["V"], label: "Changes of a sandbox: mark the file as viewed, and go to the next one" },
+    { keys: ["X"], label: "Changes of a sandbox: select the file" },
     { keys: ["?"], label: "Show this list" },
   ];
 }
@@ -73,6 +77,18 @@ const typing = 'input:not([type="checkbox"]):not([type="radio"]):not([type="butt
 /** ownsKeys tells if an element sends each key to a sandbox. */
 export function ownsKeys(el: EventTarget | null): boolean {
   return el instanceof Element && el.closest("[data-own-keys], .xterm") !== null;
+}
+
+/**
+ * plainKey returns the letter of a key press with no Ctrl, Cmd, Alt or
+ * Shift, for the keys of one screen. It returns "" while the user types
+ * text, and for a key that belongs to a terminal or a display.
+ */
+export function plainKey(e: KeyboardEvent): string {
+  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || ownsKeys(e.target)) {
+    return "";
+  }
+  return e.target instanceof Element && e.target.closest(typing) ? "" : letter(e);
 }
 
 /** shortcutOf returns the shortcut of a key press, or null. */

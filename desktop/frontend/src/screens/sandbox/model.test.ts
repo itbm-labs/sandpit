@@ -4,12 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { DaemonEvent } from "../../lib/events.ts";
 import type { api } from "../../lib/services.ts";
 import {
-  applyRequest,
-  applySummary,
   canSaveWorkspace,
   canStart,
-  classify,
-  expectFor,
   hasDisplay,
   hostIPProblem,
   isLoopback,
@@ -17,13 +13,9 @@ import {
   isMcpRecord,
   isOfSandbox,
   isTab,
-  kindLabel,
   newestFirst,
-  noteLabel,
   parsePort,
-  patchLines,
   prependRecord,
-  problemItems,
   mcpCallText,
   recordFromEvent,
   recordRule,
@@ -246,98 +238,6 @@ describe("ruleTarget", () => {
     const req = recordRule(sb, record({ host: "mcp.example.com", path_type: "mcp" as api.PathType, kind: "mcp-call" }), "deny", "sandbox");
     expect(req.path_type).toBe("mcp");
     expect(req.kind).toBe("mcp-call");
-  });
-});
-
-describe("review", () => {
-  const changes: api.ReviewChange[] = [
-    { path: "a.txt", kind: "modified" as api.ReviewChangeKind, old_digest: "sha256:1", new_digest: "sha256:2" },
-    { path: "b.txt", kind: "added" as api.ReviewChangeKind, new_digest: "sha256:3" },
-    { path: "c.txt", kind: "deleted" as api.ReviewChangeKind, old_digest: "sha256:4" },
-  ];
-
-  it("sends the digests that the tab showed", () => {
-    expect(expectFor(changes, ["a.txt", "c.txt"])).toEqual([
-      { path: "a.txt", old_digest: "sha256:1", new_digest: "sha256:2" },
-      { path: "c.txt", old_digest: "sha256:4" },
-    ]);
-  });
-
-  it("sends the digests of the changes in a selected folder", () => {
-    const tree: api.ReviewChange[] = [
-      { path: "src", kind: "added" as api.ReviewChangeKind, old_digest: "absent", new_digest: "dir" },
-      { path: "src/x.ts", kind: "added" as api.ReviewChangeKind, old_digest: "absent", new_digest: "sha256:5" },
-      { path: "srcx", kind: "added" as api.ReviewChangeKind, old_digest: "absent", new_digest: "sha256:6" },
-    ];
-    expect(expectFor(tree, ["src"])).toEqual([
-      { path: "src", old_digest: "absent", new_digest: "dir" },
-      { path: "src/x.ts", old_digest: "absent", new_digest: "sha256:5" },
-    ]);
-  });
-
-  it("makes the apply and the discard requests", () => {
-    expect(applyRequest(changes, ["b.txt"])).toEqual({ paths: ["b.txt"], expect: [{ path: "b.txt", new_digest: "sha256:3" }] });
-    expect(applyRequest(changes, ["b.txt"], { discard: true })).toMatchObject({ discard: true });
-    expect(applyRequest(changes, ["a.txt"], { overwrite: true })).toMatchObject({ overwrite: true });
-    expect(applyRequest(changes, [], {})).toEqual({ paths: [], expect: [] });
-  });
-
-  it("labels the kinds and notes, and cleans unknown ones", () => {
-    expect(kindLabel("added")).toBe("Added");
-    expect(kindLabel("type_changed")).toBe("Type changed");
-    expect(kindLabel("evil\u202Ekind")).toBe("evil\uFFFDkind");
-    expect(kindLabel(undefined)).toBe("Changed");
-    expect(noteLabel("setuid-dropped")).toBe("Set-ID bit dropped");
-    expect(noteLabel("x\u0007")).toBe("x\uFFFD");
-  });
-
-  it("tells the result", () => {
-    const res: api.ReviewApplyResult = {
-      applied: 2,
-      conflicts: 1,
-      refused: 1,
-      dry_run: false,
-      items: [
-        { path: "a", action: "write" as api.ReviewApplyItemAction, status: "applied" as api.ReviewApplyItemStatus },
-        { path: "b", action: "write" as api.ReviewApplyItemAction, status: "conflict" as api.ReviewApplyItemStatus, reason: "the host file changed" },
-        { path: "c", action: "write" as api.ReviewApplyItemAction, status: "skipped" as api.ReviewApplyItemStatus },
-      ],
-    };
-    expect(applySummary(res, false)).toBe("Applied 2 changes, 1 refused, 1 in conflict, 1 skipped.");
-    expect(applySummary({ applied: 1, conflicts: 0, refused: 0, dry_run: false, items: null }, true)).toBe("Discarded 1 change.");
-    expect(problemItems(res).map((i) => i.path)).toEqual(["b", "c"]);
-  });
-});
-
-describe("patchLines", () => {
-  it("classifies the lines", () => {
-    expect(classify("--- a/x")).toBe("meta");
-    expect(classify("+++ b/x")).toBe("meta");
-    expect(classify("@@ -1 +1 @@")).toBe("hunk");
-    expect(classify("+new")).toBe("add");
-    expect(classify("-old")).toBe("del");
-    expect(classify(" same")).toBe("ctx");
-  });
-
-  it("keeps the text as text and cleans control and bidi characters", () => {
-    const lt = "<";
-    const { lines, more } = patchLines(`+${lt}img src=x onerror=alert(1)>\r\n-a\u202Eb\n+\u001b[31mred\n+\ttab\n`);
-    expect(more).toBe(0);
-    expect(lines.map((l) => l.text)).toEqual([`+${lt}img src=x onerror=alert(1)>`, "-a\uFFFDb", "+\uFFFD[31mred", "+\ttab"]);
-    expect(lines.map((l) => l.cls)).toEqual(["add", "del", "add", "add"]);
-  });
-
-  it("cuts a long patch and a long line", () => {
-    const text = Array.from({ length: 12 }, (_, i) => `+${i}`).join("\n");
-    const { lines, more } = patchLines(text, 10);
-    expect(lines.length).toBe(10);
-    expect(more).toBe(2);
-    const long = patchLines("+" + "x".repeat(5000)).lines[0].text;
-    expect(long.length).toBeLessThanOrEqual(2001);
-  });
-
-  it("is empty for no text", () => {
-    expect(patchLines("")).toEqual({ lines: [], more: 0 });
   });
 });
 

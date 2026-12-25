@@ -514,6 +514,70 @@ main:focus {
   font-size: 12.5px;
 }
 
+.check,
+.field label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.check input {
+  margin-top: 2px;
+}
+
+.check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+/* A button with only an icon. */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+}
+
+/* Two or three buttons for one choice. */
+.segments {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.segments button {
+  font: inherit;
+  font-size: 12.5px;
+  padding: 3px 9px;
+  border: 0;
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.segments button + button {
+  border-left: 1px solid var(--border);
+}
+
+.segments button:hover {
+  background: var(--hover);
+}
+
+.segments button[aria-pressed="true"] {
+  background: var(--badge);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.segments button:focus-visible {
+  outline-offset: -2px;
+}
+
 .form {
   display: flex;
   flex-direction: column;
@@ -594,6 +658,75 @@ select.input optgroup {
     appearance: auto;
     padding-right: 8px;
     background-image: none;
+  }
+}
+
+/* The boxes and the round buttons have the colours of the app. */
+:where(input[type="checkbox"], input[type="radio"]) {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+  background: var(--panel);
+  vertical-align: -2px;
+}
+
+:where(input[type="radio"]) {
+  border-radius: 50%;
+}
+
+:where(input[type="checkbox"], input[type="radio"]):disabled {
+  opacity: 0.5;
+}
+
+:where(input[type="checkbox"]):is(:checked, :indeterminate),
+:where(input[type="radio"]):checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+:where(input[type="checkbox"]):checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--accent-text);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+:where(input[type="checkbox"]):indeterminate::after {
+  content: "";
+  position: absolute;
+  inset: 5.5px 2px;
+  border: 0;
+  width: auto;
+  height: 2px;
+  transform: none;
+  background: var(--accent-text);
+}
+
+:where(input[type="radio"]):checked::after {
+  content: "";
+  position: absolute;
+  inset: 3.5px;
+  border-radius: 50%;
+  background: var(--accent-text);
+}
+
+@media (forced-colors: active) {
+  :where(input[type="checkbox"], input[type="radio"]) {
+    appearance: auto;
+  }
+
+  :where(input[type="checkbox"], input[type="radio"])::after {
+    display: none;
   }
 }
 

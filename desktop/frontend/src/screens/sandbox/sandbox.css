@@ -47,13 +47,12 @@
   white-space: nowrap;
 }
 
-/* Network and Changes */
+/* Network */
 
 /* The Settings screen of the app has its own .settings-tab class (the
    links of its parts), so the Settings tab of a sandbox uses
    .sandbox-settings. */
 .network-tab,
-.diff-tab,
 .sandbox-settings {
   display: flex;
   flex-direction: column;
@@ -64,64 +63,6 @@
   font-size: 12px;
   color: var(--muted);
   margin-top: 2px;
-}
-
-.add-count {
-  color: var(--ok);
-}
-
-.del-count {
-  color: var(--danger);
-}
-
-.patch-view {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.patch-view h2 {
-  margin: 0;
-  font-size: 15px;
-}
-
-pre.patch {
-  margin: 0;
-  padding: 10px 12px;
-  max-height: 60vh;
-  overflow: auto;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.45;
-  tab-size: 4;
-  white-space: pre;
-}
-
-.pl {
-  display: block;
-  min-height: 1.45em;
-}
-
-.pl.add {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-
-.pl.del {
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-
-.pl.hunk {
-  color: var(--accent);
-}
-
-.pl.meta {
-  color: var(--muted);
-  font-weight: 600;
 }
 
 /* Settings */

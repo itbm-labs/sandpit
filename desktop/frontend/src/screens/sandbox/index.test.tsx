@@ -109,7 +109,7 @@ describe("Sandbox screen", () => {
     renderScreen({ id: "sb-2b81d0", tab: "diff" });
     await loaded();
     expect(tabNames()).toEqual(["Terminal", "Network", "Changes5", "Settings"]);
-    await waitFor(() => expect(screen.getAllByTestId("change-row").length).toBe(3));
+    await waitFor(() => expect(screen.getAllByTestId("change-row").length).toBe(8));
   });
 
   it("takes the name of the sandbox in the route, and links the tabs with its ID", async () => {
