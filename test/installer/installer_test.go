@@ -563,8 +563,15 @@ func TestWgetMessages(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHost(t, newServer(t), []string{"sh"})
-			h.fake("wget", `echo "lock" >"$TMPDIR/.wget-hsts_lck_1000"`+"\necho "+quote(c.msg)+" >&2\nexit 8")
+			// wget2 makes a lock file and a folder for its data.
+			h.fake("wget", `echo "lock" >"$TMPDIR/.wget-hsts_lck_1000"
+mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/wget"
+echo `+quote(c.msg)+` >&2
+exit 8`)
 			h.mustRun(1, []string{c.want}, "--prefix", h.home+"/p")
+			if l := tree(t, h.home); len(l) > 0 {
+				t.Errorf("files: %q", l)
+			}
 			h.noLeftovers()
 		})
 	}

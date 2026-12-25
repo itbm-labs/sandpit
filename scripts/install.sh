@@ -358,12 +358,13 @@ fetch() {
 			}
 		fi
 	else
-		# wget2 leaves lock files in the folder of the temporary files.
+		# wget2 leaves lock files in the folder of the temporary files, and
+		# makes a folder for its data.
 		url=$1 file=$2 show=${3:-} status=200
 		if [ -n "$show" ] && [ -n "$terminal" ]; then
-			TMPDIR=$tmp wget -O "$file" "$url" || status=
+			TMPDIR=$tmp XDG_DATA_HOME=$tmp wget -O "$file" "$url" || status=
 		else
-			TMPDIR=$tmp wget -O "$file" "$url" >"$log" 2>&1 || status=
+			TMPDIR=$tmp XDG_DATA_HOME=$tmp wget -O "$file" "$url" >"$log" 2>&1 || status=
 		fi
 		if [ -z "$status" ]; then
 			# GNU wget says "ERROR 404: Not Found.", wget2 "HTTP ERROR
