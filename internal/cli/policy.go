@@ -23,9 +23,12 @@ A deny rule always wins. Rules are global unless --sandbox sets a scope.
 
 Host patterns: example.com, example.com:443, *.example.com (one level),
 **.example.com (any depth), 10.1.2.3:22, 192.168.50.0/24:5432,
-host.sandpit.internal:8080.`
+host.sandpit.internal:8080.
+
+A group is a named list of the hosts of a common tool, for example
+playwright. "sandpit policy groups" lists the groups.`
 	cmd.AddCommand(a.policyInitCmd(), a.policyLsCmd(), a.policyRuleCmd(api.RuleDecisionAllow), a.policyRuleCmd(api.RuleDecisionDeny),
-		a.policyRmCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyConnectionsCmd(), a.policyResetCmd(), a.policyOrgCmd())
+		a.policyRmCmd(), a.policyGroupsCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyConnectionsCmd(), a.policyResetCmd(), a.policyOrgCmd())
 	return cmd
 }
 
@@ -160,7 +163,7 @@ func (a *app) policyLsCmd() *cobra.Command {
 				if r.Locked != nil && *r.Locked {
 					src += " (locked)"
 				}
-				t.row(r.Id, string(r.Decision), string(r.Kind), strings.Join(r.Hosts, ","), join(r.Methods), join(r.Paths), ruleScope(r), src)
+				t.row(r.Id, string(r.Decision), string(r.Kind), strings.Join(ruleHosts(r), ","), join(r.Methods), join(r.Paths), ruleScope(r), src)
 			}
 			return t.flush()
 		},
@@ -181,86 +184,6 @@ func splitList(args []string) []string {
 		}
 	}
 	return out
-}
-
-func (a *app) policyRuleCmd(decision api.RuleDecision) *cobra.Command {
-	var (
-		sandbox        string
-		methods, paths []string
-	)
-	verb := string(decision)
-	cmd := &cobra.Command{
-		Use:   verb + " network|http HOST...",
-		Short: strings.ToUpper(verb[:1]) + verb[1:] + " hosts with a policy rule",
-		Long: `Adds a rule. A network rule matches hosts and ports. An http rule matches
-HTTP methods and paths of the hosts; an http allow rule narrows a network
-allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
-with spaces or commas.`,
-		Example: fmt.Sprintf(`  sandpit policy %[1]s network api.stripe.com --sandbox claude-my-app
-  sandpit policy %[1]s network 10.1.2.3:22,192.168.50.0/24:5432
-  sandpit policy %[1]s http api.github.com --method GET --path '/repos/**'`, verb),
-		Args: minArgs(2, "a rule kind (network or http) and one or more hosts"),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			kind := api.RuleKind(args[0])
-			if !kind.Valid() {
-				return usagef(cmd, "unknown rule kind %q: use network or http", args[0])
-			}
-			hosts := splitList(args[1:])
-			if len(hosts) == 0 {
-				return usagef(cmd, "give one or more hosts")
-			}
-			req := api.PolicyRuleCreate{Decision: decision, Kind: kind, Hosts: hosts}
-			m, p := splitList(methods), splitList(paths)
-			if kind == api.Network && (len(m) > 0 || len(p) > 0) {
-				return usagef(cmd, "--method and --path need the rule kind http")
-			}
-			for i := range m {
-				m[i] = strings.ToUpper(m[i])
-			}
-			for _, pp := range p {
-				if !strings.HasPrefix(pp, "/") {
-					return usagef(cmd, "bad --path %q: a path starts with /", pp)
-				}
-			}
-			if len(m) > 0 {
-				req.Methods = &m
-			}
-			if len(p) > 0 {
-				req.Paths = &p
-			}
-			if sandbox != "" {
-				req.Sandbox = &sandbox
-			}
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			r, err := c.CreatePolicyRule(cmd.Context(), req)
-			if err != nil {
-				return err
-			}
-			switch {
-			case a.jsonOut():
-				return a.printJSON(r)
-			case a.quiet:
-				_, err := fmt.Fprintln(a.out, clean(r.Id))
-				return err
-			}
-			desc := fmt.Sprintf("%s %s %s", r.Decision, r.Kind, strings.Join(r.Hosts, ", "))
-			if len(strs(r.Methods)) > 0 {
-				desc += " methods " + join(r.Methods)
-			}
-			if len(strs(r.Paths)) > 0 {
-				desc += " paths " + join(r.Paths)
-			}
-			_, err = fmt.Fprintf(a.out, "Added rule %s: %s (%s).\n", clean(r.Id), clean(desc), clean(ruleScope(*r)))
-			return err
-		},
-	}
-	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope of the rule: one sandbox (default: global)")
-	cmd.Flags().StringArrayVar(&methods, "method", nil, "HTTP method, for http rules (repeatable)")
-	cmd.Flags().StringArrayVar(&paths, "path", nil, "HTTP path pattern, for http rules; * is one segment, ** is any depth (repeatable)")
-	return cmd
 }
 
 func (a *app) policyRmCmd() *cobra.Command {
@@ -376,7 +299,7 @@ func (a *app) policyCheckCmd() *cobra.Command {
 			fmt.Fprintf(a.out, "%s %s:%d\n", strings.ToUpper(string(res.Decision)), clean(res.Host), res.Port)
 			rule := clean(res.RuleId)
 			if r := res.Rule; r != nil {
-				rule = fmt.Sprintf("%s (%s %s %s, %s, %s)", clean(r.Id), r.Decision, r.Kind, clean(strings.Join(r.Hosts, ",")), clean(ruleScope(*r)), r.Source)
+				rule = fmt.Sprintf("%s (%s %s %s, %s, %s)", clean(r.Id), r.Decision, r.Kind, clean(strings.Join(ruleHosts(*r), ",")), clean(ruleScope(*r)), r.Source)
 			}
 			fmt.Fprintf(a.out, "Rule:      %s\n", rule)
 			fmt.Fprintf(a.out, "Reason:    %s\n", oneLine(res.Reason))
