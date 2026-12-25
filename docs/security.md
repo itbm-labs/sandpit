@@ -619,8 +619,16 @@ An agent in direct mode can change `sandpit.yaml` in the workspace. See
 - The trust store `<config>/env-trust.json` (mode 0600) keeps a digest of
   the decoded file and of the real host paths of the workspaces and the
   mounts.
-- The plan marks with `!` each item that widens what a sandbox can do.
+- The plan shows all parts of each entry. It marks with `!` each item that
+  widens what a sandbox can do.
   See [Sensitive items](environment-files.md#sensitive-items).
+- The digest and the plan are of the merged result: they have the values of
+  the arguments, the local file (`sandpit.local.yaml`), and the content of
+  a `devcontainer.json` file and its Dockerfile.
+- A file cannot read an environment variable of the host.
+- A `devcontainer.json` file has no effect outside the sandbox: no command
+  of it runs on the host, and it can share only folders of the workspace.
+  See [Dev containers](devcontainers.md#security).
 - When a real path changes after the plan, `env up` refuses to make the
   sandbox.
 

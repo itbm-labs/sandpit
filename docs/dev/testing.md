@@ -424,6 +424,7 @@ code.
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
 | `internal/daemon` | `FuzzParseWinProxy` |
 | `internal/daemonlog` | `FuzzFormatter` |
+| `internal/devcontainer` | `FuzzRead` |
 | `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
 | `internal/envfile` | `FuzzLoad` |

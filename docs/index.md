@@ -30,6 +30,8 @@ Work with sandboxes:
   `sandpit.yaml`.
 - [Published ports](ports.md): use a server in a sandbox from the host.
 - [Display](display.md): give a sandbox a virtual screen.
+- [Dev containers](devcontainers.md): make a sandbox with the
+  `devcontainer.json` file of a project.
 - [Editors](editors.md): open a sandbox in VS Code or Cursor.
 - [Terminal dashboard](tui.md): use `sandpit tui`.
 - [Desktop app](desktop.md): install and use the app.

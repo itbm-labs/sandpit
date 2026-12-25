@@ -269,6 +269,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Agents](docs/agents.md) | Start an agent, give it a task, continue a conversation, and share your own instructions and skills. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
 | [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
+| [Dev containers](docs/devcontainers.md) | `sandpit run --devcontainer`: a sandbox with the `devcontainer.json` file of a project. |
 | [Editors](docs/editors.md) | Open a sandbox in VS Code or Cursor over SSH. |
 | [Network policy](docs/network-policy.md) | Presets, rules, DNS, host services, the registry mirror, approvals and the policy log. |
 | [Credentials](docs/credentials.md) | Built-in services, OAuth logins, custom secrets, placeholders, the secret store and SSH agent forwarding. |
