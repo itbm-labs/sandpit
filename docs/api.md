@@ -448,6 +448,7 @@ A sandbox object has these fields, and others:
 | `mode` | `direct`, `mountless`, `clone` or `review`. |
 | `mounts` | The folders of the host in the sandbox. Each `source` is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
 | `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
+| `guard` | The open [workspace alerts](#workspace-alerts): `open` (the number) and `alerts` (the newest 20). The field is not there when the sandbox has no open alert. |
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
@@ -603,6 +604,32 @@ Errors:
 | A stopped sandbox on a microVM backend. A stopped gVisor sandbox works. | `409 conflict`, with the hint "Start the sandbox: sandpit start NAME" |
 | A patch with `expect`, and the changes are not the changes of `expect`. | `409 conflict`. Get the diff again. |
 | The guest agent of the sandbox does not have review mode. | `503 unavailable`. Stop and start the sandbox. |
+
+## Workspace alerts
+
+The daemon makes an alert when a sandbox changes something that can run code
+on the host. See [Protected Git paths](workspaces.md#protected-git-paths).
+
+| Method and path | Task |
+| --- | --- |
+| `GET /v1/guard/alerts` | List the alerts, the newest first. `sandbox` selects a sandbox by ID or name, also a removed one. `closed=true` adds the closed alerts. |
+| `GET /v1/guard/alerts/{id}` | Get an alert with its change as a unified diff. |
+| `POST /v1/guard/alerts/{id}/restore` | Put the copy back. |
+| `POST /v1/guard/alerts/{id}/accept` | Close the alert, and change no file. |
+| `DELETE /v1/guard/alerts/{id}` | Delete the alert and its copy. |
+| `POST /v1/sandboxes/{id}/guard/check` | Compare the files with the start of the session. Get the open alerts that no earlier call of this operation returned. |
+
+- The list needs the scope `read`. The diff and the check need `run`, because
+  they have text of the workspace. The other calls need `admin`: a hook that you
+  restore runs on the host.
+- `kind` is `git-hook-restored`, `git-config` or `host-file`. `action` tells
+  what Sandpit did. `command` is the command line that undoes it.
+- The paths, the messages and the diff have text of the sandbox. They are
+  untrusted data. Show them only as escaped text.
+- A restore of an alert with no copy gives `409 conflict`. `restorable` tells if
+  there is one.
+- A restore never deletes a file. When another file is in the place, the daemon
+  keeps it as a closed alert with the action `replaced`.
 
 ## Published ports
 
@@ -1701,6 +1728,8 @@ endpoints:
 | List the changes of a review sandbox | `SandboxDiff(ctx, sandbox, &client.DiffOptions{Paths: ..., Stat: true})` |
 | Get the patch of a review sandbox | `SandboxPatch(ctx, sandbox, &client.PatchOptions{Paths: ..., Context: ...})` |
 | Apply or discard changes | `ApplySandboxChanges(ctx, sandbox, api.ReviewApply{...})` |
+| List the workspace alerts, show, restore, accept or delete one | `GuardAlerts(ctx, sandbox, closed)`, `GuardChange(ctx, id)`, `RestoreGuardAlert(ctx, id)`, `AcceptGuardAlert(ctx, id)`, `DeleteGuardAlert(ctx, id)` |
+| Get the new workspace alerts of a sandbox | `CheckGuards(ctx, sandbox)` |
 | Start an OAuth login | `StartSecretLogin(ctx, scope, name, api.SecretLoginRequest{Method: api.SecretLoginMethodManual})` |
 | Give the code of a manual login | `SubmitOperationCode(ctx, operationID, code)` |
 | Cancel a login, a template save, an import or a kit pull | `CancelOperation(ctx, operationID)` |

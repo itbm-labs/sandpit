@@ -915,56 +915,191 @@ writes only to the overlay, and its extra folders are read-only. Apply is
 the only writer to the host workspace, and it never writes a path in
 `.git`. See [Review mode](#review-mode).
 
-What the daemon does:
+### Git hooks
 
-- It takes a snapshot of the hooks when the sandbox starts. It restores
-  each hook that the agent adds or changes, and sends a
-  `git-hook-restored` alert. In a Git directory that the agent made while
-  the sandbox ran, it removes each hook except the `*.sample` files.
-- When it cannot read or change the hooks folder (for example, root in the
-  sandbox made the folder unreadable), it renames the folder to
-  `sandpit-quarantine-hooks-<time>` in the Git directory, where Git does not
-  use it, and makes the hooks folder again from the snapshot. The alert has
-  the action `moved`. Examine and remove the moved folder; files of root in
-  the sandbox need `sudo` to remove.
-- When it cannot rename the folder either, it sends an alert with the
-  action `failed`. `sandpit inspect` then shows a warning, and the stopped
-  sandbox keeps it as its error. Do not run Git in that repository until
-  you examine it.
-- It sends a `git-config` alert when a config file gets a key that can run
-  a command or make Git write files outside the work tree. A key that the
-  agent removes and adds again gives a new alert. The daemon does not
-  change the config files.
-- It checks again every 10 seconds, in case it misses a file event, and it
+The daemon takes a snapshot of the hooks when the sandbox starts. While the
+sandbox runs:
+
+- It removes a hook that is new, and restores a hook that changed. In a Git
+  directory that the agent made, it removes each hook except the `*.sample`
+  files.
+- It keeps a copy of each hook that it removes, and of the changed version of
+  each hook that it restores. The copy is not in the workspace, so the sandbox
+  cannot change it.
+- It sends a `git-hook-restored` alert.
+
+Sandpit cannot see which program wrote a hook, because the files of the agent
+have your user ID. So it also removes a hook that you install on the host
+while a sandbox runs. This includes the hooks of these commands:
+
+- `pre-commit install`
+- `lefthook install`
+- `git lfs install`
+- `husky`, which sets the Git config value `core.hooksPath`
+
+You do not lose the hook. Look at it, and put it back:
+
+```console
+$ sandpit guard ls
+ID          SANDBOX        ACTION   WHAT                            LAST
+g-1a2b3c4d  claude-my-app  removed  /src/my-app/.git/hooks/pre-commit  2 minutes ago
+$ sandpit guard show g-1a2b3c4d
+$ sandpit guard restore g-1a2b3c4d
+Restored /src/my-app/.git/hooks/pre-commit.
+```
+
+After the restore, the guards trust this version of the hook, and protect it
+against changes. You can also install the hooks while no sandbox writes to the
+folder. The next session starts with them.
+
+A program in a hook can be in the workspace too: `pre-commit` reads
+`.pre-commit-config.yaml`, and `lefthook` reads `lefthook.yml`. The agent can
+change these files, so they are in the list of [Other files that run on the
+host](#other-files-that-run-on-the-host).
+
+When Sandpit cannot read or change the hooks folder (for example, root in the
+sandbox made the folder unreadable), it renames the folder to
+`sandpit-quarantine-hooks-<time>` in the Git directory. Git does not use a
+folder with that name. Then it makes the hooks folder again from the snapshot.
+The alert has the action `moved`. Examine and remove the moved folder. Files of
+root in the sandbox need `sudo` to remove.
+
+When Sandpit cannot rename the folder either, it sends an alert with the action
+`failed`. `sandpit inspect` then shows a warning, and the stopped sandbox keeps
+it as its error. Do not run Git in that repository until you examine it.
+
+### Git config
+
+The daemon also watches the config files for a value that makes Git run a
+program or write files outside the work tree. When the sandbox adds or changes
+such a value, the daemon writes the value of the session start again, or
+removes the new one. It changes no other line of the file. It keeps a copy of
+the file, and sends a `git-config` alert.
+
+If you set such a value on the host while a sandbox runs, put it back with
+`sandpit guard restore ID`.
+
+To get only an alert, and to keep the value in the file, set
+`guard.revert_git_config` to `false` in the [settings
+file](configuration.md#settings). For the reason of the default, see
+[Git config that runs programs](security.md#git-config-that-runs-programs).
+
+These are the keys:
+
+- `core.fsmonitor`, `core.hooksPath`, `core.sshCommand`, `core.pager`,
+  `core.editor`, `core.askPass`, `core.gitProxy`, `core.worktree`,
+  `core.alternateRefsCommand`
+- `credential.helper`, `diff.external`, `diff.*.textconv`, `diff.*.command`
+- `filter.*.clean`, `filter.*.smudge`, `filter.*.process`
+- `merge.*.driver`, `sequence.editor`, `pager.*`, `interactive.diffFilter`
+- `gpg.program`, `gpg.*.program`, `gpg.ssh.defaultKeyCommand`
+- `mergetool.*`, `difftool.*`, `guitool.*`, `browser.*` and `man.*` with `cmd`
+  or `path`
+- `include.path`, `includeIf.*.path`
+- `alias.*` values that start with `!`, or that run a program with an option
+- `remote.*.vcs`, `remote.*.uploadpack`, `remote.*.receivepack`,
+  `protocol.allow` and `protocol.ext.allow`
+- `submodule.*.update` values that start with `!`
+- `hook.*.command`, `init.templateDir`, `gc.recentObjectsHook`,
+  `uploadpack.packObjectsHook`, `trailer.*.command`, `trailer.*.cmd`,
+  `tar.*.command`
+- the commands of `sendemail`, `imap`, `instaweb`, `svn` and Git LFS
+
+Some values cause no alert, because they run only a common program of the host:
+
+- `cat`, `less`, `more`, `vi`, `vim`, `nvim`, `nano` or `emacs` as a pager or an
+  editor
+- the filter of Git LFS, as `git lfs install --local` writes it
+- `core.worktree` in the Git directory of a submodule, when it points to a
+  folder that the sandbox can write
+
+### Other files that run on the host
+
+Some other files run a program when you open or use the folder on the host. For
+example, an editor reads `.vscode/tasks.json`, and direnv reads `.envrc`. The
+agent also changes such files as a part of its usual work, so Sandpit does not
+change them. It compares them with the start of the session, and tells you one
+time at the end:
+
+```text
+Warning: /src/my-app/.vscode/tasks.json changed while sandbox claude-my-app ran (task build). VS Code and editors that are made from it run programs from this file. Examine it before you use it on the host. To see the change, run: sandpit guard show g-5e6f7a8b
+```
+
+`sandpit guard show ID` shows the change. `sandpit guard restore ID` writes the
+content of the session start again. `sandpit guard accept ID` closes the alert,
+and the file stays as it is.
+
+Sandpit compares these files in the top folder of the workspace and of each
+read-write mount:
+
+| Files | What runs them |
+| --- | --- |
+| `.vscode/tasks.json`, `settings.json`, `launch.json` and `mcp.json`, `*.code-workspace`, `devcontainer.json` | VS Code and editors that are made from it. Sandpit tells only about the parts that run a program: tasks, paths of programs, terminal profiles, `initializeCommand`. |
+| `.idea/runConfigurations/`, `.idea/watcherTasks.xml`, `.idea/startup.xml`, `.idea/tools/`, `.run/` | JetBrains IDEs. |
+| `.zed/`, `.exrc`, `.nvimrc`, `.nvim.lua`, `.vimrc`, `.dir-locals.el` | Zed, Vim, Neovim and Emacs. |
+| `.claude/settings.json`, `.mcp.json`, `.cursor/`, `.codex/`, `.gemini/settings.json`, `opencode.json` and the files of other agents | A coding agent that runs on the host. Sandpit tells only about hooks, MCP servers, helper commands and permissions. |
+| `.envrc`, `mise.toml` | direnv and mise. |
+| `.husky/`, `.pre-commit-config.yaml`, `lefthook.yml` | The Git hooks that these tools installed. |
+| `package.json` | npm, pnpm, Yarn and Bun. Sandpit tells only about the scripts that an install runs, for example `preinstall`, `postinstall` and `prepare`. |
+| `.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `.cargo/config.toml`, the Gradle and Maven wrappers | The package managers and build tools. |
+
+A `Makefile`, the other scripts of `package.json`, a `Dockerfile` and the CI
+configuration are not in the list. They change in most sessions, and they run
+only when you start them. Review such changes before you run them on the host.
+
+To turn the comparison off, set `guard.host_files` to `false`.
+
+In clone mode and in review mode, the sandbox cannot write the files of the
+host folder, so Sandpit does not compare them. Review the changes when you
+fetch or apply them. Sandpit still compares the files in read-write extra
+mounts.
+
+### Alerts
+
+`sandpit run`, `sandpit attach` and `sandpit stop` print the new alerts of the
+sandbox at their end. Each alert has the command that shows or undoes the
+change. An alert stays open until you restore or accept it. The open alerts are
+in:
+
+- `sandpit guard ls`
+- `sandpit ls`, as a number in the column ALERTS
+- `sandpit inspect`, and the Info part of the [dashboard](tui.md)
+- the field `guard` of the [API](api.md#workspace-alerts), and the [event
+  stream](api.md#events)
+
+These are the commands:
+
+| Command | Task |
+| --- | --- |
+| `sandpit guard ls` | List the open alerts. With `-a`, also list the closed ones. |
+| `sandpit guard show ID` | Show the change. |
+| `sandpit guard restore ID` | Put the copy of Sandpit back: the hook, the config value, or the file of the session start. |
+| `sandpit guard accept ID` | Close the alert, and keep the files as they are now. |
+| `sandpit guard rm ID` | Delete the alert and its copy. |
+
+The copies stay when you remove the sandbox. Sandpit deletes a closed alert
+after 30 days. It keeps at most 200 alerts and 64 MiB of copies for each
+sandbox, and then deletes the oldest closed alerts first. It cannot copy a hook
+of more than 16 MiB. It then renames the hook in the Git directory, and the
+alert names the new path. For other files, it keeps the content of files up to
+256 KiB. Of a larger file, it only tells that the file changed.
+
+Sandpit tells who wrote a file only when it knows. With a rootless daemon on
+gVisor, a file of root in the sandbox has a subordinate user ID, so the alert
+says that the sandbox wrote it.
+
+### Limits of the Git guard
+
+- The daemon checks again every 10 seconds, in case it misses a file event. It
   looks for new Git repositories every 30 seconds. The search has limits
   (50,000 folders, 256 Git directories). When it reaches a limit, a
   `git-config` alert with the change `incomplete` names the folders.
-- When the daemon was not running while the sandbox stopped, for example
-  after a crash, the daemon restores the snapshot when it starts again. A
-  sandbox that stopped while the daemon watched it gets a new snapshot at
-  its next start, so a hook that you add between two sessions stays.
-
-The keys that cause an alert are:
-
-- `core.fsmonitor`, `core.hooksPath`, `core.sshCommand`, `core.pager`,
-  `core.editor`, `core.askPass`, `core.worktree`,
-- `credential.helper`, `diff.external`, `diff.*.textconv`,
-- `filter.*.clean`, `filter.*.smudge`, `filter.*.process`,
-- `merge.*.driver`, `sequence.editor`, `gpg.program`, `gpg.*.program`,
-- `uploadpack.packObjectsHook`, `include.path`, `includeIf.*.path`,
-- `alias.*` values that start with `!`.
-
-Git sets `core.worktree` in the Git directory of a submodule. That value
-causes no alert when it points to a folder that the sandbox can write.
-
-When you get a `git-config` alert, examine `.git/config` before you run Git
-on the host.
-
-The alerts go to the event stream. See [API](api.md#events).
-
-Sandpit does not check other files that can run code later, such as npm
-scripts, a `Makefile` or a CI configuration. Review these changes before
-you run them on the host.
+- A Git command on the host can run a hook or a config value in the short time
+  before the daemon removes it.
+- When the daemon was not running while the sandbox stopped, for example after
+  a crash, the daemon restores the snapshot when it starts again. A sandbox
+  that stopped while the daemon watched it gets a new snapshot at its next
+  start, so a hook that you add between two sessions stays.
 
 ## Linked worktrees
 

@@ -269,6 +269,8 @@ their job object, and Windows ends the job when the daemon ends.
   oauth-placeholders.json
                         placeholders of OAuth logins (no tokens), mode 0600
   org-policy.json       digest and serial of the last valid organisation bundle
+  guard/                alerts of the workspace guards (package guardstore), mode 0700:
+                        index.json, <alert>/copy and <alert>/new
 <data>/mirror/          cache of the registry mirror, by digest
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
@@ -284,6 +286,8 @@ their job object, and Windows ends the job when the daemon ends.
                         mode (manager)
   review-base/          content of base files of review mode, by digest (manager),
                         mode 0700
+  gitguard.json         hooks and config values of the start of the session (manager)
+  hostfiles.json        files that run on the host, at the start of the session (manager)
   kit.json              kit state with the argument values (kit sandbox), mode 0600
   ssh_host_ed25519_key  host key of the SSH endpoint, mode 0600
   upper/  work/         overlay upper and work folders (the sandbox disk)
@@ -1099,6 +1103,40 @@ limited. The stream gives absolute paths and merged flags:
 
 The mapping of the stream events has no cgo, so its tests and
 `FuzzStreamEvent` also run on Linux.
+
+## Workspace guards
+
+Three parts look for code that a sandbox leaves for the host:
+
+- `workspace.GitGuard` watches the hooks and the config of each Git directory
+  that the sandbox can write.
+- `workspace.ScanHostFiles` and `CompareHostFile` compare the other files that
+  run programs on the host (`hostRules` in `hostrun.go`). The manager takes a
+  baseline at the start of the sandbox (`hostfiles.json`), and compares at the
+  end of an agent session, at a stop and at `POST .../guard/check`. There is no
+  watcher: a scan reads only the names of the rules in the top folder of each
+  writable mount, at most 512 files. It keeps at most 256 KiB of each file and
+  8 MiB of all.
+- `guardstore.Store` keeps the alerts and the copies in the state folder. It is
+  not in the data folder of the sandbox, so a removal of the sandbox does not
+  delete a hook of the user.
+
+Rules:
+
+- The guard first renames a hook to `sandpit-quarantine-<name>-<time>` in the
+  Git directory, then gives the content to `GuardConfig.Keep`, and removes the
+  renamed file only when `Keep` has the copy. A stop of the daemon between two
+  steps leaves the file under the new name.
+- The guard edits a config file only with `editGitConfig`. It reads its own
+  result again, and gives up when a variable is not as it must be. It writes a
+  temporary file and renames it. Then only the alert stays.
+- A restore first tells each guard of a running sandbox (`Trust`) and each
+  saved baseline that the hook or the value is good. `Hold` stops the guards
+  while the manager writes the file.
+- The same change again counts up the alert, and makes no new one. An event
+  for the stream goes out each time.
+- `guard/check` marks the alerts that it returns as seen. So `run`, `attach`
+  and `stop` tell each alert one time.
 
 ## Clone mode
 
