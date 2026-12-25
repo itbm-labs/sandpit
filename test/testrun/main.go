@@ -15,7 +15,7 @@
 // test. With -v in the arguments, that is all output. Without -v, it is the
 // output of the failed tests. At the end, it writes the failed tests with
 // their first error lines. The file of -results gets one JSON object for each
-// top-level test. The file of -known names packages that fail for a known
+// top-level test. The file of -known names tests that fail for a known
 // reason: run shows their failures, but they do not fail the run.
 //
 // shard writes a -run pattern with the tests of part N of M. The file of
@@ -71,7 +71,7 @@ func run(args []string, out io.Writer) error {
 		var o runOptions
 		f.StringVar(&o.title, "title", "Tests", "the title of the summary")
 		f.StringVar(&o.results, "results", "", "the `FILE` that gets the result of each top-level test")
-		f.StringVar(&o.known, "known", "", "a `FILE` with the packages that fail for a known reason")
+		f.StringVar(&o.known, "known", "", "a `FILE` with the tests that fail for a known reason")
 		if err := f.Parse(args[1:]); err != nil {
 			return err
 		}

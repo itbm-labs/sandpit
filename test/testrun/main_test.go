@@ -150,25 +150,29 @@ func TestRun(t *testing.T) {
 		t.Errorf("the result file has %v", got)
 	}
 
-	// The same failures, all with a known reason.
-	known := write(t, dir, "known.txt", "# A comment.\n\nexample.com/m/a # Unix paths\nexample.com/m/build # why\nexample.com/m/exit # why\nexample.com/m/hang # why\nexample.com/m/panic # why\n")
+	// Failures with a known reason. Only the tests of the list are known: the
+	// other failures fail the run.
+	known := write(t, dir, "known.txt", "# A comment.\n\nexample.com/m/a TestOK TestBad TestSkip # Unix paths\nexample.com/m/panic TestGone # why\n")
 	out.Reset()
-	if err := run([]string{"run", "-known", known, "--", "-count=1", "-timeout", "5s", "./..."}, &out); err != nil {
+	if err := run([]string{"run", "-known", known, "--", "-count=1", "./a"}, &out); err != nil {
 		t.Errorf("run with -known gave %v; output:\n%s", err, out.String())
 	}
-	contains(t, "known failures", out.String(), "=== Known failures, which do not fail the run", "    example.com/m/a: 1 failed (Unix paths)\n")
+	contains(t, "known failures", out.String(), "a_test.go:8: line one", "=== Known failures, which do not fail the run",
+		"    example.com/m/a TestBad (Unix paths)\n", "::notice::these tests of ", ": example.com/m/a TestOK, example.com/m/a TestSkip\n")
 	if strings.Contains(out.String(), "::error") || strings.Contains(out.String(), "=== Failed") {
 		t.Errorf("a known failure is an error:\n%s", out.String())
 	}
-
-	// A package of the list that passes, and one failure that is not in the
-	// list.
-	known = write(t, dir, "known.txt", "example.com/m/a # Unix paths\n")
 	out.Reset()
-	if err := run([]string{"run", "-known", known, "--", "-count=1", "-run", "TestOK|TestPanic", "./a", "./panic"}, &out); !errors.Is(err, errFailed) {
+	if err := run([]string{"run", "-known", known, "--", "-count=1", "./a", "./exit"}, &out); !errors.Is(err, errFailed) {
 		t.Errorf("run with another failure gave %v", err)
 	}
-	contains(t, "a good package", out.String(), "::notice::the package example.com/m/a passed: remove it from ", "=== Failed (1):\nFAIL example.com/m/panic TestPanic")
+	contains(t, "another failure", out.String(), "    example.com/m/a TestBad (Unix paths)\n", "=== Failed (1):\nFAIL example.com/m/exit (")
+	// The rest of the package did not run after a test that did not end.
+	known = write(t, dir, "known.txt", "example.com/m/panic TestPanic # why\nexample.com/m/hang TestHang # why\n")
+	out.Reset()
+	if err := run([]string{"run", "-known", known, "--", "-count=1", "-timeout", "5s", "./hang"}, &out); !errors.Is(err, errFailed) {
+		t.Errorf("run with a known test that does not end gave %v", err)
+	}
 
 	// All output with -v.
 	out.Reset()
@@ -236,12 +240,15 @@ func TestLongErrors(t *testing.T) {
 
 func TestReadKnownErrors(t *testing.T) {
 	for text, want := range map[string]string{
-		"internal/cli\n":            "no reason",
-		"internal/cli #\n":          "no reason",
-		"a # x\na # y\n":            "two times",
-		`internal\cli # x` + "\n":   "not a package",
-		"a b # x\n":                 "not a package",
-		"# a comment\n\n  # more\n": "",
+		"internal/cli TestA\n":             "no reason",
+		"internal/cli TestA #\n":           "no reason",
+		"internal/cli # x\n":               "no test",
+		"TestA # x\n":                      "not a package",
+		"a TestA # x\na TestB TestA # y\n": "two times",
+		`internal\cli TestA # x` + "\n":    "not a package",
+		"a testA # x\n":                    "not the name",
+		"a TestA/b # x\n":                  "not the name",
+		"# a comment\n\n  # more\n":        "",
 	} {
 		_, err := readKnown(write(t, t.TempDir(), "known.txt", text))
 		if (want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), want) {
@@ -330,6 +337,7 @@ func TestTimes(t *testing.T) {
 	dir := t.TempDir()
 	times := write(t, dir, "times.txt", "# How to make it.\ntest gvisor libkrun\nTestB 60 -\nTestA 100 7\nTestOld 5 -\n")
 	write(t, dir, "res/part-1/"+resultsFile, `{"package":"p","test":"TestA","outcome":"pass","seconds":12.6}`+"\n"+`{"package":"p","test":"TestBroken","outcome":"fail","seconds":900}`+"\n")
+	write(t, dir, "res/part-1/root/"+resultsFile, `{"package":"p","test":"TestA","outcome":"pass","seconds":2}`+"\n")
 	write(t, dir, "res/part-2/"+resultsFile, `{"package":"p","test":"TestC","outcome":"skip","seconds":0}`+"\n"+`{"package":"p","test":"TestB","outc`)
 	if err := run([]string{"times", "-times", times, "-column", "gvisor", "-results", filepath.Join(dir, "res")}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -353,11 +361,21 @@ func TestReport(t *testing.T) {
 		err := run([]string{"report", "-title", "E2E", "-summary", page, "-results", res}, &out)
 		return out.String(), err
 	}
+	if _, err := report(); err == nil || !strings.Contains(err.Error(), "no result file") {
+		t.Errorf("a report of a missing folder gave %v", err)
+	}
 	list := "TestA\nTestB\nTestC\n"
 	write(t, res, "part-1/"+listFile, list)
 	write(t, res, "part-2/"+listFile, list)
 	if _, err := report(); err == nil || errors.Is(err, errFailed) {
 		t.Errorf("a report with no results gave %v", err)
+	}
+	// A manual run with a pattern has no test list, and the pattern can match
+	// no test.
+	empty := filepath.Join(dir, "empty")
+	write(t, empty, "part-1/"+resultsFile, "")
+	if err := run([]string{"report", "-summary", page, "-results", empty}, &bytes.Buffer{}); err != nil {
+		t.Errorf("a report of a run with no test gave %v", err)
 	}
 	write(t, res, "part-1/"+resultsFile, `{"package":"p","test":"TestA","outcome":"pass","seconds":90}`+"\n"+`{"package":"p","test":"TestB","outcome":"skip","seconds":0}`+"\n")
 	out, err := report()
@@ -398,6 +416,42 @@ func TestCover(t *testing.T) {
 	}
 }
 
+// TestWindowsFailures checks the list of the known failures on Windows: each
+// test of the list is in the code.
+func TestWindowsFailures(t *testing.T) {
+	const file = "windows-failures.txt"
+	known, err := readKnown(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := map[string]map[string]bool{}
+	for key := range known {
+		pkg, test, _ := strings.Cut(key, " ")
+		if code[pkg] == nil {
+			code[pkg] = testNames(t, filepath.Join("..", "..", filepath.FromSlash(pkg)))
+		}
+		if !code[pkg][test] {
+			t.Errorf("%s has the test %s, which is not in the code: remove it from the file", file, key)
+		}
+	}
+}
+
+// testNames returns the names of the tests in the files of a package.
+func testNames(t *testing.T, dir string) map[string]bool {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, f := range files {
+		for _, m := range regexp.MustCompile(`(?m)^func ((?:Test|Fuzz)\w*)\(`).FindAllStringSubmatch(read(t, f), -1) {
+			names[m[1]] = true
+		}
+	}
+	return names
+}
+
 // TestE2ETimes checks the times file of the repository: each test of the
 // file is in the code. A test that is not in the file counts as a usual
 // test, so a new test needs no line.
@@ -412,16 +466,7 @@ func TestE2ETimes(t *testing.T) {
 			t.Errorf("the column %s has %d times: %v", c, len(m), err)
 		}
 	}
-	code := map[string]bool{}
-	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range files {
-		for _, m := range regexp.MustCompile(`(?m)^func (Test\w*)\(`).FindAllStringSubmatch(read(t, f), -1) {
-			code[m[1]] = true
-		}
-	}
+	code := testNames(t, dir)
 	for name := range times.rows {
 		if !code[name] {
 			t.Errorf("times.txt has %s, but test/e2e does not: remove the line", name)

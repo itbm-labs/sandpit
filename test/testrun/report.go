@@ -31,12 +31,17 @@ type allResults struct {
 	parts map[string][]result
 	// want has the names of the tests that must have a result.
 	want []string
+	// files is the number of result files.
+	files int
 }
 
 // readResults reads the result files and the test lists in dir.
 func readResults(dir string) (*allResults, error) {
 	all := &allResults{parts: map[string][]result{}}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if p == dir && errors.Is(err, fs.ErrNotExist) {
+			return nil // no part gave a file
+		}
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -52,6 +57,7 @@ func readResults(dir string) (*allResults, error) {
 			if err != nil {
 				return err
 			}
+			all.files++
 			part := filepath.Base(filepath.Dir(p))
 			for line := range bytes.Lines(b) {
 				var r result
@@ -93,8 +99,8 @@ func reportCmd(title, dir, page string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if len(all.results) == 0 {
-		return fmt.Errorf("%s has no results: the jobs stopped before their tests", dir)
+	if all.files == 0 {
+		return fmt.Errorf("%s has no result file: the jobs stopped before their tests", dir)
 	}
 	count := map[string]int{}
 	var failed []result
@@ -124,7 +130,9 @@ func reportCmd(title, dir, page string, out io.Writer) error {
 		fmt.Fprintf(out, "    %s: %s, %.1f min\n", name, plural(len(all.parts[name]), "test"), sum/60)
 		md += fmt.Sprintf("| `%s` | %d | %.1f min |\n", name, len(all.parts[name]), sum/60)
 	}
-	md += slowestMarkdown(all.results)
+	if len(all.results) > 0 {
+		md += slowestMarkdown(all.results)
+	}
 
 	if len(missing) > 0 {
 		text := fmt.Sprintf("%s with no result, because the job of the part stopped: %s", plural(len(missing), "test"), strings.Join(missing, ", "))

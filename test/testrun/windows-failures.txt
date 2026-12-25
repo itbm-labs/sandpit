@@ -1,0 +1,77 @@
+# The unit tests that fail on Windows, for a known reason. The windows job of
+# .github/workflows/ci.yml shows their failures and does not fail for them
+# (testrun run -known). Each other failed test fails the job.
+#
+# Each line has the folder of a package, its tests, and the reason after a
+# number sign. When you correct a test, remove it from this file: the job shows
+# a notice for each test of the file that did not fail. Do not add a test when
+# you can correct the code or the test (see "Unit tests on Windows and macOS" in
+# CONTRIBUTING.md).
+
+internal/backend/gvisor/runscpath TestFind # runsc is a Linux program: the test looks for its execute bit.
+
+internal/backend/plugin TestCheckAddr TestCheckEndpoint TestCheckPlugin TestMemCalls # Unix paths, which are not absolute on Windows.
+internal/backend/plugin TestSpecToPlugin # Unix paths, which are not absolute on Windows.
+
+internal/cli TestAttachTTYSignalsEndAttach TestDaemonStartStopLaunchd TestDaemonStopPIDFile # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
+internal/cli TestDaemonStopShutdownAPI TestDaemonStopStartupEntry TestDaemonStopWaitsForProcess # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
+internal/cli TestDoctorSSHAgentNoDaemon # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
+internal/cli TestAttachInput TestTUIAttach TestTUIShell # The terminal of the test is a file or a pipe, and not a Windows console.
+internal/cli TestCpOutDestinationLinks TestCpOutOneTopEntry TestKitBuild TestSplitLayoutSpec # File modes, file names or link errors of Unix.
+internal/cli TestDiffPathsAndContext TestDoctorSSHAgent TestEnvUpAsksForNewFile # Unix paths, or error texts of Unix.
+internal/cli TestFirstUseBaseFallback TestImportImageNotFile TestKitBuildErrors TestMoveCredentials # Unix paths, or error texts of Unix.
+
+internal/config TestCredentialHelperKeys TestDriverPluginKeys TestEventSinkKeys TestHookKeys # Unix paths, which are not absolute on Windows.
+internal/config TestNewKeys TestOAuthMirrorKeys TestReloadNewKeys TestReloadRemoteMCPSinkKeys # Unix paths, which are not absolute on Windows.
+internal/config TestRemoteKeys TestSetApprovalsKeepsNewKeys TestSetDefaults # Unix paths, which are not absolute on Windows.
+internal/config TestSetDefaultsKeepsOtherKeys TestSetDefaultsPlugin TestValidateBackendPlugin # Unix paths, which are not absolute on Windows.
+internal/config TestValidateEventSinks # Unix paths, which are not absolute on Windows.
+
+internal/daemon TestNotifyReady TestOrgPolicySIGHUP TestRefusesFileAtSocketPath TestRun # The test uses the Unix socket of the daemon, or a signal.
+internal/daemon TestRunTokens TestStaleSocketAndPID TestStopEndsEventStream # The test uses the Unix socket of the daemon, or a signal.
+
+internal/sandbox TestCreateStartStopRemove TestDirClipboard TestGitGuardBaselineAfterRestart # File modes of Unix.
+internal/sandbox TestKitCreateRestartRecreate TestKitDockerAuthStart TestKitGitIdentity # File modes of Unix.
+internal/sandbox TestKitHostMount TestKitVolumeLifecycle # File modes of Unix.
+internal/sandbox TestHooks TestKitHooksNeverHost # The hook of the test is a shell script.
+internal/sandbox TestCreateFinished TestKitPhaseResume # The hook of the test is a batch file on Windows, which no Windows host ran before.
+internal/sandbox TestKitSSHInstallOnly TestKitSSHNeedsGuest TestKitSSHOrg TestKitSSHRuntime # The SSH agent of the test has a Unix socket.
+internal/sandbox TestSSHAgentApprovals TestSSHAgentConfirmGrants TestSSHAgentConnectionLimit # The SSH agent of the test has a Unix socket.
+internal/sandbox TestSSHAgentDaemonRestart TestSSHAgentForwarding TestSSHAgentHostUnavailable # The SSH agent of the test has a Unix socket.
+internal/sandbox TestSSHAgentStopEndsConnections # The SSH agent of the test has a Unix socket.
+internal/sandbox TestCheckCloneState TestCloneCreateStartRemove TestCloneLinkedWorktree # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestCloneModeChecks TestFileEventsCap TestFileEventsReplay TestFileEventsRoots # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestForgedCommonDirIsNotMounted TestGuestConfig TestGuestPathUnix # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestKitContextLabel TestKitContextStart TestLinkedExtraMount # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestMountsLinkedWorktree TestMoveKitPlanChecks TestOfficialTemplateWorktree # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestParseState TestParseStateLabels TestParseStatePorts TestReviewCreateRules # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestReviewLinkedWorktree TestReviewPaths TestShadows TestWorktreeChecksBeforeGit # Paths of a Unix host: the guest path is the same as the host path.
+internal/sandbox TestWorktreeOption TestWorktreeRefusesCommandKeys # Paths of a Unix host: the guest path is the same as the host path.
+
+internal/server TestAuthorizeCreate TestInspectKit TestMCPHooks TestPullKit TestRecreateSandbox # Unix paths, which are not absolute on Windows.
+internal/server TestReviewModeSandbox TestSandboxKitHooks TestSandboxLifecycle # Unix paths, which are not absolute on Windows.
+internal/server TestSystemInfoSSHAgent TestTokensHooks # Unix paths, which are not absolute on Windows.
+
+internal/service TestLaunchdLifecycle TestLaunchdStatusDisabled TestNewSystemdKind # The services of Linux and macOS (systemd and launchd).
+internal/service TestSystemdInstallWritesUnit # The services of Linux and macOS (systemd and launchd).
+
+internal/templates TestEnsureDisk TestEnsureDiskFailure # Windows does not replace an open file, and the fake builder makes no sparse file.
+
+internal/vmm/krun TestCheckLibPath TestCheckVM # The libkrun backend is only for Linux.
+
+internal/vmm/vmmconf TestKrunRoundTrip TestRoundTrip TestVMSpec TestVZRoundTrip TestValidate # Unix paths, which are not absolute on Windows.
+internal/vmm/vmmconf TestValidateKind TestValidateReview TestValidateVZ # Unix paths, which are not absolute on Windows.
+
+internal/vmm/vmspec TestParseErrors TestParseRoundTrip TestValidateErrors TestValidateSample # Unix paths, which are not absolute on Windows.
+
+internal/vmm/vz TestCappedLog TestSeatbeltProfile # The vz backend is only for macOS.
+
+pkg/driverplugin FuzzSpecFromProto TestEndpointsChecks TestHostDirs TestPluginCalls TestPluginErrors # Unix paths, which are not absolute on Windows.
+pkg/driverplugin TestPluginUnsupported TestRequestSizeLimit TestServerPanic TestSpecRoundTrip # Unix paths, which are not absolute on Windows.
+pkg/driverplugin TestSpecValidate # Unix paths, which are not absolute on Windows.
+
+test/kittck/adapter TestCreate TestCreateClipboard TestCreateDockerAuth TestHostMounts # Unix paths, which are not absolute on Windows.
+test/kittck/adapter TestOpenOperand TestRecreateAndSelectionPolicy TestRefusalNamesOperand # Unix paths, which are not absolute on Windows.
+test/kittck/adapter TestSelectionOperands # Unix paths, which are not absolute on Windows.
+
+test/sdkfake TestFakeSocketFlag TestFakeUnixSocket # The fake daemon of the SDK tests has a Unix socket.

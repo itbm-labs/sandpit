@@ -280,7 +280,8 @@ func timesCmd(name, column, dir string, out io.Writer) error {
 	times := map[string]float64{}
 	for _, r := range all.results {
 		if r.Outcome != fail {
-			times[r.Test] = r.Seconds
+			// A test can run two times, for example also as root.
+			times[r.Test] = max(times[r.Test], r.Seconds)
 		}
 	}
 	if len(times) == 0 {

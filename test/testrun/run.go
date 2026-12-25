@@ -63,6 +63,8 @@ type result struct {
 	Seconds float64 `json:"seconds"`
 	// Errors are the first lines of the errors of a failed test.
 	Errors []string `json:"errors,omitempty"`
+	// stopped tells that the test did not end.
+	stopped bool
 }
 
 // name returns the package and the test, with no name of the module.
@@ -174,30 +176,39 @@ func cutVerbose(args []string) (verbose bool, rest []string) {
 	return verbose, rest
 }
 
-// readKnown reads the file with the packages that fail for a known reason.
-// Each line has a package folder and the reason after a number sign.
+// readKnown reads the file with the tests that fail for a known reason. It
+// returns the reason for each key "PACKAGE TEST". Each line has the folder of
+// a package, its tests, and the reason after a number sign.
 func readKnown(name string) (map[string]string, error) {
 	b, err := os.ReadFile(name)
 	if err != nil {
 		return nil, err
 	}
 	known := map[string]string{}
-	for i, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+	for i, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l == "" || l[0] == '#' {
 			continue
 		}
-		pkg, reason, _ := strings.Cut(line, "#")
-		pkg, reason = strings.TrimSpace(pkg), strings.TrimSpace(reason)
+		list, reason, _ := strings.Cut(l, "#")
+		f, reason := strings.Fields(list), strings.TrimSpace(reason)
 		switch {
-		case pkg == "" || strings.ContainsAny(pkg, " \t\\"):
-			return nil, fmt.Errorf("%s:%d: %q is not a package folder", name, i+1, pkg)
+		case strings.Contains(f[0], `\`) || testName.MatchString(f[0]):
+			return nil, fmt.Errorf("%s:%d: %q is not a package folder", name, i+1, f[0])
+		case len(f) == 1:
+			return nil, fmt.Errorf("%s:%d: the package %s has no test", name, i+1, f[0])
 		case reason == "":
-			return nil, fmt.Errorf("%s:%d: the package %s has no reason", name, i+1, pkg)
-		case known[pkg] != "":
-			return nil, fmt.Errorf("%s:%d: the package %s is there two times", name, i+1, pkg)
+			return nil, fmt.Errorf("%s:%d: the tests of %s have no reason", name, i+1, f[0])
 		}
-		known[pkg] = reason
+		for _, test := range f[1:] {
+			key := f[0] + " " + test
+			if !testName.MatchString(test) {
+				return nil, fmt.Errorf("%s:%d: %q is not the name of a test", name, i+1, test)
+			}
+			if known[key] != "" {
+				return nil, fmt.Errorf("%s:%d: the test %s is there two times", name, i+1, key)
+			}
+			known[key] = reason
+		}
 	}
 	return known, nil
 }
@@ -237,8 +248,10 @@ type collector struct {
 	builds map[string][]string
 	// failed has the failed tests and packages.
 	failed []result
-	// packages has the outcome of each package.
+	// packages has the outcome of each package, and tests has the outcome of
+	// each top-level test, as "PACKAGE TEST".
 	packages map[string]string
+	tests    map[string]string
 	count    map[string]int
 	writeErr error
 }
@@ -248,6 +261,7 @@ func (c *collector) read(r io.Reader) error {
 	c.running = map[string]map[string]*topRun{}
 	c.builds = map[string][]string{}
 	c.packages = map[string]string{}
+	c.tests = map[string]string{}
 	c.count = map[string]int{}
 	br := bufio.NewReader(r)
 	for {
@@ -292,8 +306,8 @@ func (c *collector) event(e event) {
 func (c *collector) packageEvent(e event) {
 	switch e.Action {
 	case "output":
-		// go test shows the line PASS only with -v.
-		if c.verbose || e.Output != "PASS\n" {
+		// go test shows these lines of a package that passed only with -v.
+		if c.verbose || e.Output != "PASS\n" && !strings.HasPrefix(e.Output, "coverage: ") {
 			_, _ = io.WriteString(c.out, e.Output)
 		}
 	case pass, fail, skip:
@@ -419,6 +433,7 @@ func (c *collector) endTest(pkg, name, outcome string, seconds float64) {
 	}
 	c.count[outcome]++
 	r := result{Package: pkg, Test: name, Outcome: outcome, Seconds: seconds}
+	c.tests[r.name()] = outcome
 	if outcome == fail && tr != nil {
 		for _, l := range tr.lines {
 			if o := tr.tests[l.test].outcome; o != pass && o != skip {
@@ -477,6 +492,7 @@ func (tr *topRun) failures(pkg string, seconds float64, ended bool) []result {
 			r.Errors = append(slices.Clip(r.Errors), "(more lines are in the log)")
 		}
 		if t.outcome == "" && !ended {
+			r.stopped = true
 			r.Errors = append([]string{"the test did not end"}, r.Errors...)
 		}
 		out = append(out, r)
@@ -502,15 +518,21 @@ func cutLines(l []string) []string {
 
 // summary is the end of the output of run.
 type summary struct {
-	// failed fails the run. known has the failures of the packages with a
-	// known reason, and reasons has these reasons.
+	// failed fails the run. known has the failures with a known reason, and
+	// reasons has the reason of each such test.
 	failed, known []result
 	reasons       map[string]string
-	// good has the packages with a known reason that passed.
+	// good has the tests with a known reason that did not fail.
 	good     []string
 	packages int
 	count    map[string]int
 	time     time.Duration
+}
+
+// topName returns the package and the top-level test of a result.
+func (r result) topName() string {
+	r.Test, _, _ = strings.Cut(r.Test, "/")
+	return r.name()
 }
 
 // summary returns the summary after the end of go test.
@@ -523,22 +545,26 @@ func (c *collector) summary(known map[string]string, d time.Duration) summary {
 	}
 	s := summary{reasons: known, count: c.count, time: d.Round(time.Second)}
 	for _, r := range c.failed {
-		if known[shortPackage(r.Package)] != "" {
+		// A test that did not end stopped the other tests of its package,
+		// so it always fails the run.
+		if known[r.topName()] != "" && !r.stopped {
 			s.known = append(s.known, r)
 		} else {
 			s.failed = append(s.failed, r)
 		}
 	}
-	for pkg, outcome := range c.packages {
+	for test := range known {
+		if o, ok := c.tests[test]; ok && o != fail {
+			s.good = append(s.good, test)
+		}
+	}
+	slices.Sort(s.good)
+	for _, outcome := range c.packages {
 		// A package with no test files has the outcome skip.
 		if outcome != skip {
 			s.packages++
 		}
-		if p := shortPackage(pkg); outcome == pass && known[p] != "" {
-			s.good = append(s.good, p)
-		}
 	}
-	slices.Sort(s.good)
 	return s
 }
 
@@ -552,21 +578,17 @@ func (s summary) counts() string {
 func (s summary) write(o runOptions, out io.Writer) {
 	fmt.Fprintf(out, "\n=== %s: %s\n", o.title, s.counts())
 	if len(s.known) > 0 {
-		pkgs := map[string]int{}
-		var names []string
+		fmt.Fprintf(out, "=== Known failures, which do not fail the run (%s):\n", o.known)
+		last := ""
 		for _, r := range s.known {
-			p := shortPackage(r.Package)
-			if pkgs[p]++; pkgs[p] == 1 {
-				names = append(names, p)
+			if name := r.topName(); name != last {
+				fmt.Fprintf(out, "    %s (%s)\n", name, s.reasons[name])
+				last = name
 			}
 		}
-		fmt.Fprintf(out, "=== Known failures, which do not fail the run (%s):\n", o.known)
-		for _, p := range names {
-			fmt.Fprintf(out, "    %s: %d failed (%s)\n", p, pkgs[p], s.reasons[p])
-		}
 	}
-	for _, p := range s.good {
-		text := fmt.Sprintf("the package %s passed: remove it from %s", p, o.known)
+	if len(s.good) > 0 {
+		text := fmt.Sprintf("these tests of %s did not fail; remove them from the file when they never fail: %s", o.known, strings.Join(s.good, ", "))
 		if o.annotate {
 			fmt.Fprintf(out, "::notice::%s\n", escapeData(text))
 		} else {
@@ -603,10 +625,10 @@ func (s summary) markdown(title string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "### %s\n\n%s\n", title, s.counts())
 	if len(s.known) > 0 {
-		fmt.Fprintf(&b, "\n%s failed in packages with a known reason. They do not fail the run.\n", plural(len(s.known), "test"))
+		fmt.Fprintf(&b, "\n%s failed for a known reason, which does not fail the run.\n", plural(len(s.known), "test"))
 	}
 	if len(s.good) > 0 {
-		fmt.Fprintf(&b, "\nThese packages are in the list of the known failures, but they passed: `%s`\n", strings.Join(s.good, "`, `"))
+		fmt.Fprintf(&b, "\nThese tests are in the list of the known failures, but they did not fail: `%s`\n", strings.Join(s.good, "`, `"))
 	}
 	b.WriteString(failuresMarkdown(s.failed))
 	return b.String()
