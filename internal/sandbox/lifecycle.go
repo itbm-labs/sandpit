@@ -441,10 +441,16 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 // helper log (helperproc.LogTail).
 const logTailMark = "\nthe end of "
 
+// guestStoppedMark is in the line of the helper log that tells how runsc
+// ended (package vmm). The helper writes it with the level INFO, because a
+// stop of the sandbox also gives it.
+const guestStoppedMark = ` msg="guest stopped" runsc=`
+
 // startReason returns the text of an error of Driver.Start for a message.
 // The error can have the end of the helper log, with one entry in each
 // line. The cause is in the last lines, so a long log loses its first
-// lines. The lines that only tell what the helper does go too.
+// lines. The lines that only tell what the helper does go too. When no line
+// remains, the line about a runsc that failed is the cause.
 func startReason(err error) string {
 	head, tail, ok := strings.Cut(err.Error(), logTailMark)
 	head = cleanText(head, maxErrText)
@@ -452,11 +458,22 @@ func startReason(err error) string {
 		return head
 	}
 	_, tail, _ = strings.Cut(tail, "\n") // The path of the log.
+	runsc := ""
 	lines := slices.DeleteFunc(strings.Split(tail, "\n"), func(l string) bool {
-		return strings.TrimSpace(l) == "" || strings.HasPrefix(l, "time=") && strings.Contains(l, " level=INFO ")
+		if strings.TrimSpace(l) == "" {
+			return true
+		}
+		info := strings.HasPrefix(l, "time=") && strings.Contains(l, " level=INFO ")
+		if info && strings.Contains(l, guestStoppedMark) && !strings.Contains(l, guestStoppedMark+`"exit status 0"`) {
+			runsc = l
+		}
+		return info
 	})
 	if len(lines) == 0 {
-		return head
+		if runsc == "" {
+			return head
+		}
+		lines = []string{runsc}
 	}
 	const sep = "; "
 	room := maxErrText - len(head)

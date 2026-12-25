@@ -40,6 +40,36 @@ func secretValue(h *harness, key string) string {
 	return h.srv.SecretValues[key]
 }
 
+// TestSecretPlainStore checks the warning for a secret file that is not
+// encrypted: no other store gives it, and the JSON output does not change.
+func TestSecretPlainStore(t *testing.T) {
+	const warning = "is not encrypted"
+	h := newHarness(t)
+	set := func(store string, args ...string) {
+		t.Helper()
+		h.srv.Lock()
+		h.srv.Info.SecretStore = store
+		h.srv.Unlock()
+		h.stdin = strings.NewReader("sk-ant-test-0123456789")
+		h.mustRun(0, args...)
+	}
+	custom := []string{"secret", "set-custom", "mine", "--host", "api.example.com"}
+	for _, store := range []string{"keychain", "file+systemd-creds", "file+dpapi"} {
+		for _, args := range [][]string{{"secret", "set", "anthropic"}, custom} {
+			if set(store, args...); strings.Contains(h.errs(), warning) {
+				t.Errorf("%s: %v: stderr %q", store, args, h.errs())
+			}
+		}
+	}
+	if set("file", custom...); strings.Count(h.errs(), warning) != 1 {
+		t.Errorf("set-custom: stderr %q", h.errs())
+	}
+	set("file", "--format", "json", "secret", "set", "anthropic")
+	if s := h.out() + h.errs(); strings.Contains(s, warning) || !strings.Contains(s, `"store": "file"`) {
+		t.Errorf("JSON: %q", s)
+	}
+}
+
 func TestSecretSetFromStdin(t *testing.T) {
 	const value = "sk-ant-test-0123456789"
 	h := newHarness(t)
@@ -52,6 +82,9 @@ func TestSecretSetFromStdin(t *testing.T) {
 	}
 	if h.out() != "Secret anthropic is set for global in the file store.\n" {
 		t.Errorf("output = %q", h.out())
+	}
+	if want := "Warning: the secret file of the daemon is not encrypted. "; strings.Count(h.errs(), want) != 1 || !strings.Contains(h.errs(), "run: sandpit doctor\n") {
+		t.Errorf("stderr = %q", h.errs())
 	}
 	var body api.SecretValue
 	h.body("PUT", "/v1/secrets/global/anthropic", &body)

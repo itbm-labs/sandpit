@@ -235,6 +235,56 @@ func TestUnreachable(t *testing.T) {
 	}
 }
 
+// TestRequestError checks the error of a daemon that ends during a request:
+// it tells that the connection closed, and never shows the internal URL.
+func TestRequestError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the client uses a named pipe on Windows")
+	}
+	dir, err := os.MkdirTemp("", "sp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	ln, err := net.Listen("unix", filepath.Join(dir, "d.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			// Read the request, and end with no answer.
+			_, _ = conn.Read(make([]byte, 4096))
+			conn.Close()
+		}
+	}()
+	c, err := New("unix://" + filepath.Join(dir, "d.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Health(context.Background())
+	var re *RequestError
+	if !errors.As(err, &re) || !re.Lost() || re.Host != "" || errors.Is(err, ErrUnreachable) {
+		t.Fatalf("err = %#v, want a lost RequestError", err)
+	}
+	if want := "request to the Sandpit daemon failed: the connection closed before the end of the answer"; err.Error() != want {
+		t.Errorf("message = %q, want %q", err.Error(), want)
+	}
+
+	// Another error keeps its text, with no URL.
+	cause := &url.Error{Op: "Get", URL: baseURL + "/v1/tasks/x?force=true", Err: errors.New("bad header")}
+	for _, e := range []error{cause, fmt.Errorf("dial: %w", cause)} {
+		re := &RequestError{Err: e}
+		if re.Lost() || strings.Contains(re.Error(), "sandpitd") || !strings.HasSuffix(re.Error(), "bad header") {
+			t.Errorf("%q", re.Error())
+		}
+	}
+}
+
 func TestAPIError(t *testing.T) {
 	c, srv := newTestClient(t)
 	_, err := c.GetSandbox(context.Background(), "nope")

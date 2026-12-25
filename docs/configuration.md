@@ -50,7 +50,7 @@ for example `agents.claud`.
 | `sandpit settings set KEY VALUE...` | Changes one key. Give the items of a list as more than one `VALUE`. |
 | `sandpit settings set KEY --value-stdin` | Changes one key to the value on stdin. In a terminal, the command asks for the value with no echo. |
 | `sandpit settings unset KEY...` | Removes keys or groups of keys from the file. |
-| `sandpit settings edit` | Opens the file in your editor (`$VISUAL` or `$EDITOR`). The command checks the file before it saves it. |
+| `sandpit settings edit` | Opens the file in your editor (`$VISUAL` or `$EDITOR`). The command checks the file before it saves it. When you change nothing and the file has an error, the command shows the error and returns exit code 125. |
 | `sandpit settings path` | Prints the path of the file. |
 
 For a value with a password, for example a proxy URL such as
@@ -58,6 +58,14 @@ For a value with a password, for example a proxy URL such as
 `sandpit settings edit`. A value on the command line stays in the history
 of your shell, and the other users of the computer can see it in the list
 of the processes.
+
+A command with `sudo` can make `root` the owner of the file. The daemon then
+cannot read it, and the error has the text "permission denied". To make your
+user the owner again, run the command of the hint, for example:
+
+```console
+$ sudo chown -hR "$(id -u):$(id -g)" ~/.config/sandpit/settings.yaml && chmod u+rwX ~/.config/sandpit/settings.yaml
+```
 
 The source of a value is one of these:
 

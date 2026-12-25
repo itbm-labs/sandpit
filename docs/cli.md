@@ -282,7 +282,8 @@ The sandbox keeps the arguments after --: the agent gets them at each start.
 For the arguments of one run, use sandpit run AGENT -- ARGS.
 
 When the host has no credential for the agent, create asks you to log in or
-to set a key. With no terminal, or with --no-input, it shows a warning.
+to set a key. With no terminal, or with --no-input, it shows a warning. For an
+agent of your own, it only shows the warning.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
@@ -795,7 +796,7 @@ of run is not a terminal.
 
 When the host has no credential for the agent of a new sandbox, run asks you
 to log in or to set a key. With no terminal, or with --no-input, it shows a
-warning.
+warning. For an agent of your own, it only shows the warning.
 
 In review mode (--mode review), the writes of the sandbox go to an overlay,
 and the host folder does not change. See the changes with sandpit diff NAME.
@@ -3178,7 +3179,8 @@ variables, so set names the sandboxes where you must start the agent again.
 Set warns when the value does not look like a value of the service. With
 --verify, the daemon then asks the server of the service if it accepts the
 value. Set returns exit code 1 when the server refuses it. The secret stays
-set.
+set. Set also warns when the host has no keychain and cannot encrypt the
+secret file of the daemon.
 
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
@@ -6565,8 +6567,9 @@ makes the daemon read it.
 
 When the copy has an error, Sandpit shows the error and asks if you want to
 edit the copy again. The settings file does not change until the copy is
-good. An editor that runs in its own window must wait until you close the
-file, for example "code --wait".
+good. When you change nothing and the settings file has an error, edit shows
+the error and returns exit code 125. An editor that runs in its own window
+must wait until you close the file, for example "code --wait".
 
 Edit works only on the computer of the daemon, because the API does not give
 the passwords and the tokens of the file.

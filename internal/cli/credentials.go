@@ -24,7 +24,9 @@ import (
 //
 // The CLI reads only the names of the secrets. It asks nothing when the user
 // gives the agent a login or another provider with --env, and for a sandbox
-// with kits, which can bring their own credentials.
+// with kits, which can bring their own credentials. For an agent from an agent
+// file, it only prints the warning, because the file does not tell if the
+// agent needs a key of its services.
 
 // maxCredentialAsks is how many times ensureCredential shows the choices.
 const maxCredentialAsks = 5
@@ -40,11 +42,11 @@ func loginCommand(service string) string { return "sandpit secret login " + serv
 // does not list the secrets, for example with a token of a small scope, gives
 // no question and no warning.
 func (a *app) ensureCredential(ctx context.Context, c *client.Client, req api.SandboxCreate) error {
-	ag, ok := agents.Lookup(req.Agent)
-	if !ok {
-		return nil
-	}
+	ag, builtin := agents.Lookup(req.Agent)
 	need, ok := ag.Credential()
+	if !builtin {
+		ag, need, ok = a.fileCredential(ctx, c, req.Agent)
+	}
 	if !ok || envCredential(need, req.Env) {
 		return nil
 	}
@@ -65,10 +67,52 @@ func (a *app) ensureCredential(ctx context.Context, c *client.Client, req api.Sa
 	if sb, err := a.findSandbox(ctx, c, req); err != nil || sb != nil {
 		return nil
 	}
-	if len(need.Services) > 1 {
+	switch {
+	case !builtin && len(need.Services) > 1:
+		a.warnf("the agent %s has no credential: the host has no secret for any of the services %s. Set one, for example with: %s",
+			clean(ag.Name), clean(strings.Join(need.Services, ", ")), clean(setSecretCommand(need.Services[0])))
+		return nil
+	case !builtin:
+		a.warnCredential(ctx, c, ag, need, ended)
+		return nil
+	case len(need.Services) > 1:
 		return a.offerProviderKey(ctx, c, ag, need)
 	}
 	return a.offerCredential(ctx, c, ag, need, ended)
+}
+
+// fileCredential returns the credential of the agent name of an agent file. ag
+// has the login of the built-in agent that the file extends. ok is false for
+// an agent with no services, and for another agent.
+func (a *app) fileCredential(ctx context.Context, c *client.Client, name string) (ag agents.Agent, need agents.Credential, ok bool) {
+	info := a.agentInfo(ctx, c, name)
+	if info == nil || info.Source != api.AgentSourceUser || len(strs(info.Services)) == 0 {
+		return ag, need, false
+	}
+	services := slices.Clone(strs(info.Services))
+	base, extends := agents.Lookup(str(info.Extends))
+	if extends {
+		ag = base
+		if need, ok = base.Credential(); !ok && slices.Equal(services, base.Services) {
+			return ag, need, false // As the built-in agent, for example the shell.
+		}
+	}
+	ag.Name = info.Name
+	if envCredential(need, info.Env) {
+		return ag, need, false // For example Amazon Bedrock in the env of the file.
+	}
+	// The other services of an extended agent are not for its login.
+	if both := slices.DeleteFunc(slices.Clone(need.Services), func(s string) bool { return !slices.Contains(services, s) }); len(both) > 0 {
+		need.Services = both
+		return ag, need, true
+	}
+	// The secret of GitHub is for Git, when the agent has another service.
+	if len(services) > 1 {
+		services = slices.DeleteFunc(services, func(s string) bool { return s == "github" })
+	}
+	// The texts of the built-in agent are for the key of another service.
+	need.Services, need.KeyName, need.LoginNote = services, "an API key", ""
+	return ag, need, true
 }
 
 // envCredential tells if the variables of --env give the agent a login or
@@ -133,29 +177,43 @@ type credentialChoice struct {
 	do func() error
 }
 
+// credentialProblem tells what is wrong with the credential of a service, and
+// if the agent can use a login of the service.
+func (a *app) credentialProblem(ctx context.Context, c *client.Client, ag agents.Agent, service string, ended bool) (what string, login bool) {
+	what = "the host has no secret for the service " + service
+	if ended {
+		what = "the login of the service " + service + " does not work any more"
+	}
+	return what, ag.UsesLogin(service) && len(a.loginMethods(ctx, c, service)) > 0
+}
+
+// warnCredential warns that the agent has no credential for the only service
+// that it needs, and gives the commands.
+func (a *app) warnCredential(ctx context.Context, c *client.Client, ag agents.Agent, need agents.Credential, ended bool) {
+	service := need.Services[0]
+	what, login := a.credentialProblem(ctx, c, ag, service, ended)
+	how := "Set " + need.KeyName + " with: " + setSecretCommand(service)
+	if login {
+		note := ""
+		if need.LoginNote != "" {
+			note = " (" + need.LoginNote + ")"
+		}
+		how = "Log in with: " + loginCommand(service) + note + ". Or set " + need.KeyName + " with: " + setSecretCommand(service)
+	}
+	a.noCredential = service
+	a.warnf("the agent %s has no credential: %s. %s", clean(ag.Name), clean(what), clean(how))
+}
+
 // offerCredential tells that the agent has no credential for the only
 // service that it needs. In a terminal, it offers the login, the key of the
 // shell and the key entry.
 func (a *app) offerCredential(ctx context.Context, c *client.Client, ag agents.Agent, need agents.Credential, ended bool) error {
-	service := need.Services[0]
-	login := ag.UsesLogin(service) && len(a.loginMethods(ctx, c, service)) > 0
-	what := "the host has no secret for the service " + service
-	if ended {
-		what = "the login of the service " + service + " does not work any more"
-	}
 	if !a.canOffer() {
-		how := "Set " + need.KeyName + " with: " + setSecretCommand(service)
-		if login {
-			note := ""
-			if need.LoginNote != "" {
-				note = " (" + need.LoginNote + ")"
-			}
-			how = "Log in with: " + loginCommand(service) + note + ". Or set " + need.KeyName + " with: " + setSecretCommand(service)
-		}
-		a.noCredential = service
-		a.warnf("the agent %s has no credential: %s. %s", ag.Name, what, how)
+		a.warnCredential(ctx, c, ag, need, ended)
 		return nil
 	}
+	service := need.Services[0]
+	what, login := a.credentialProblem(ctx, c, ag, service, ended)
 
 	var choices []credentialChoice
 	if v := a.shellKey(ctx, c, service); v != "" {

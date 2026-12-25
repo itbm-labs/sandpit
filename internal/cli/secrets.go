@@ -186,7 +186,8 @@ variables, so set names the sandboxes where you must start the agent again.
 Set warns when the value does not look like a value of the service. With
 --verify, the daemon then asks the server of the service if it accepts the
 value. Set returns exit code 1 when the server refuses it. The secret stays
-set.
+set. Set also warns when the host has no keychain and cannot encrypt the
+secret file of the daemon.
 
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
@@ -609,6 +610,7 @@ func (a *app) customDone(ctx context.Context, c *client.Client, s *api.Secret, s
 			return err
 		}
 		a.secretWarnings(s)
+		a.plainStoreWarning(s)
 	}
 	a.customEnvWarnings(ctx, c, s)
 	if err := a.customPolicy(ctx, c, s, sandbox, allow); err != nil {

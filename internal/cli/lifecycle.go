@@ -1194,7 +1194,7 @@ of run is not a terminal.
 
 When the host has no credential for the agent of a new sandbox, run asks you
 to log in or to set a key. With no terminal, or with --no-input, it shows a
-warning.
+warning. For an agent of your own, it only shows the warning.
 
 In review mode (--mode review), the writes of the sandbox go to an overlay,
 and the host folder does not change. See the changes with sandpit diff NAME.
@@ -1289,7 +1289,8 @@ The sandbox keeps the arguments after --: the agent gets them at each start.
 For the arguments of one run, use sandpit run AGENT -- ARGS.
 
 When the host has no credential for the agent, create asks you to log in or
-to set a key. With no terminal, or with --no-input, it shows a warning.
+to set a key. With no terminal, or with --no-input, it shows a warning. For an
+agent of your own, it only shows the warning.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,7 +119,7 @@ func (a *app) localSettings(ctx context.Context, c *client.Client) (*settingsFil
 func (f *settingsFile) load() (s config.Settings, data []byte, err error) {
 	data, err = os.ReadFile(f.path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return s, nil, &sandpitError{msg: err.Error()}
+		return s, nil, settingsError(err)
 	}
 	if s, err = config.Load(f.path); err != nil {
 		return s, data, settingsError(err)
@@ -194,11 +195,35 @@ func (a *app) oldSettings(err error) error {
 	return err
 }
 
+// settingsAccessHint is the hint for the settings file, or another file of
+// its folder, that the user cannot read or write because of its owner or its
+// mode. A command with sudo can make such a file.
+func settingsAccessHint(file string) string {
+	if runtime.GOOS == "windows" {
+		return "Your user has no access to the file. Look at its owner and its permissions with: icacls " + shellquote.Command(file)
+	}
+	target := file
+	// With no access to the folder, a change of the file has no effect.
+	if _, err := os.Stat(file); err != nil {
+		target = filepath.Dir(file)
+	}
+	return "Your user has no access to the file. Correct its owner and its mode: " + sudoChown([]string{target}) + " && chmod u+rwX " + shellquote.Command(target)
+}
+
+// isAccessText tells if the text of an error of the daemon is about the
+// access to a file.
+func isAccessText(s string) bool {
+	return strings.Contains(s, "permission denied") || strings.Contains(s, "Access is denied")
+}
+
 // settingsError adds a hint to an error of package config.
 func settingsError(err error) error {
 	var fe *config.FileError
 	var ke *config.KeyError
+	var pe *fs.PathError
 	switch {
+	case errors.Is(err, fs.ErrPermission) && errors.As(err, &pe):
+		return &sandpitError{msg: err.Error(), hint: settingsAccessHint(pe.Path)}
 	case errors.As(err, &fe):
 		return &sandpitError{msg: fmt.Sprintf("the settings file %s has an error: %v", fe.Path, fe.Err), hint: "Correct the file: sandpit settings edit"}
 	case errors.As(err, &ke):
@@ -746,8 +771,9 @@ makes the daemon read it.
 
 When the copy has an error, Sandpit shows the error and asks if you want to
 edit the copy again. The settings file does not change until the copy is
-good. An editor that runs in its own window must wait until you close the
-file, for example "code --wait".
+good. When you change nothing and the settings file has an error, edit shows
+the error and returns exit code 125. An editor that runs in its own window
+must wait until you close the file, for example "code --wait".
 
 Edit works only on the computer of the daemon, because the API does not give
 the passwords and the tokens of the file.`,
@@ -776,7 +802,7 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 	fail := func(err error) error { return &sandpitError{msg: err.Error()} }
 	old, err := os.ReadFile(f.path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fail(err)
+		return settingsError(err)
 	}
 	start := old
 	if len(bytes.TrimSpace(old)) == 0 {
@@ -809,6 +835,9 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 		}
 		if bytes.Equal(data, start) {
 			a.infof("No change.")
+			if _, err := config.CheckFile(old); err != nil {
+				return &sandpitError{msg: fmt.Sprintf("the settings file %s still has an error: %v", f.path, err), hint: "Correct the file: sandpit settings edit"}
+			}
 			return nil
 		}
 		if err := config.CheckChange(old, data); err != nil {

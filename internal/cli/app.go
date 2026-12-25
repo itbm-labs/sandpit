@@ -147,6 +147,8 @@ type app struct {
 	// noCredential is the service whose missing credential ensureCredential
 	// told, or "".
 	noCredential string
+	// plainStoreTold tells that plainStoreWarning printed its warning.
+	plainStoreTold bool
 	// sensitiveYes is the text of the sensitive folders that the user accepted
 	// before the build of a kit folder, or "" (see checkBeforeKitBuild).
 	sensitiveYes string

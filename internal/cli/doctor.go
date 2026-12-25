@@ -442,6 +442,9 @@ func (a *app) checkSettings() []check {
 	if err != nil {
 		c.Status, c.Message = checkFail, "the settings file has an error: "+err.Error()
 		c.Hint = "Correct the file with: sandpit settings edit. A daemon that runs keeps the old settings, and a new daemon does not start."
+		if errors.Is(err, fs.ErrPermission) {
+			c.Message, c.Hint = "cannot read the settings file: "+err.Error(), settingsAccessHint(file)+". A daemon that runs keeps the old settings, and a new daemon does not start."
+		}
 		return []check{c}
 	}
 	keys, err := config.UnknownKeys(file)

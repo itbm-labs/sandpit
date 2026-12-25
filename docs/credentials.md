@@ -87,6 +87,10 @@ Choice [1]:
 - The command asks nothing when you give the agent a credential or another
   provider with `--env`, for example `--env CLAUDE_CODE_USE_BEDROCK=1`. It
   also asks nothing for a sandbox with kits.
+- For an agent of an [agent file](agents.md#your-own-agents), the command
+  does not ask. When the host has no secret for the `services` of the file,
+  it shows a warning with the command, and makes the sandbox. There is no
+  warning when the `env` of the file selects another provider.
 
 ## Built-in services
 
@@ -1798,7 +1802,9 @@ and `GET /v1/system/info` show the store that the daemon uses.
 - The private key of the Sandpit CA is also in the store, in the scope
   `system`. `sandpit secret ls` does not show it.
 - On a headless server, the store is a file. Protect the home folder of the
-  user. Do not put it in backups that other people can read.
+  user. Do not put it in backups that other people can read. When the store
+  is `file`, `sandpit secret set` and the other commands that store a key
+  warn you. `sandpit doctor` tells how to get a store that is encrypted.
 
 A secret can also get its value from a credential helper. The value then
 stays in your password manager or secret manager, and the store keeps only
