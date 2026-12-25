@@ -73,8 +73,8 @@ func TestDoctorWithoutDaemon(t *testing.T) {
 	if r.Code != 0 {
 		t.Fatalf("doctor with no daemon: %s", r)
 	}
-	if !regexp.MustCompile(`(?m)^warn\s+daemon\s+not reachable`).MatchString(r.Stdout) {
-		t.Errorf("doctor does not show that the daemon is not reachable:\n%s", r.Stdout)
+	if !regexp.MustCompile(`(?m)^warn\s+daemon\s+does not run: `).MatchString(r.Stdout) {
+		t.Errorf("doctor does not show that the daemon does not run:\n%s", r.Stdout)
 	}
 }
 
@@ -134,6 +134,25 @@ func TestVersionWithoutDaemon(t *testing.T) {
 	r = d.Run(t, "ls")
 	if r.Code != 125 || !strings.Contains(r.Stderr, "cannot connect to the Sandpit daemon") || !strings.Contains(r.Stderr, "sandpit daemon start") {
 		t.Errorf("ls with no daemon: %s", r)
+	}
+}
+
+// TestAutostart checks that a command starts the local daemon when no
+// daemon runs, and tells so on stderr only.
+func TestAutostart(t *testing.T) {
+	d := NewDaemon(t, WithoutTemplate())
+	d.Stop(t)
+	t.Cleanup(func() { d.run(RunOptions{}, "daemon", "stop") })
+	r := d.run(RunOptions{Env: []string{"SANDPIT_AUTOSTART=1"}}, "ls", "--json")
+	if r.Code != 0 || strings.TrimSpace(r.Stdout) != "[]" || !strings.Contains(r.Stderr, "Starting the Sandpit daemon") {
+		t.Fatalf("ls that starts the daemon: %s", r)
+	}
+	if r := d.MustRun(t, "version"); strings.Contains(r.Stdout, "not reachable") {
+		t.Errorf("version after the start:\n%s", r.Stdout)
+	}
+	d.MustRun(t, "daemon", "stop")
+	if r := d.Run(t, "ls"); r.Code != 125 {
+		t.Errorf("ls after daemon stop: %s", r)
 	}
 }
 
