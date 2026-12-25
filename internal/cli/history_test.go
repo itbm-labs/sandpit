@@ -211,6 +211,15 @@ func TestRemoveAndHistory(t *testing.T) {
 	}
 }
 
+func TestResetOneConversation(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddHistory(api.HistoryEntry{Id: histOne, Agent: "claude"}, "")
+	h.mustRun(0, "reset", "-f")
+	if !strings.Contains(h.errs(), "1 conversation stays in the history. To remove it, run: sandpit history prune --all") {
+		t.Errorf("stderr %q", h.errs())
+	}
+}
+
 // TestRmAsksForLostConversations: rm, prune and stop tell the user that the
 // history can miss conversations.
 func TestRmAsksForLostConversations(t *testing.T) {
