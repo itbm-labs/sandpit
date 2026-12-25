@@ -1,7 +1,9 @@
 package sandbox
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
@@ -229,4 +232,240 @@ func TestGitGuardFailureMarksSandbox(t *testing.T) {
 		t.Fatalf("warnings %q", got.Warnings)
 	}
 	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+}
+
+// addHook writes a hook in the Git directory gitDir and returns its path.
+func addHook(t *testing.T, gitDir, name, text string) string {
+	t.Helper()
+	h := filepath.Join(gitDir, "hooks", name)
+	if err := os.WriteFile(h, []byte("#!/bin/sh\necho "+text+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// editState changes the sandbox in the state file of the sandbox id. No
+// manager is open.
+func (te *testEnv) editState(id string, f func(sb map[string]any)) {
+	te.t.Helper()
+	p := filepath.Join(te.paths.SandboxDataDir(id), stateFileName)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		te.t.Fatal(err)
+	}
+	var all map[string]any
+	if err := json.Unmarshal(data, &all); err != nil {
+		te.t.Fatal(err)
+	}
+	f(all["sandbox"].(map[string]any))
+	if data, err = json.Marshal(all); err != nil {
+		te.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		te.t.Fatal(err)
+	}
+}
+
+// The mounts of an update wait while the sandbox runs. When the sandbox
+// ends with no guard, the restore uses the mounts of the run: it does not
+// touch the hooks of a repository that the sandbox never had, and it
+// removes the hooks of the agent in a repository that the update takes
+// away.
+func TestGitGuardOutageWithWaitingMounts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// edit changes the state file after the outage. start starts the
+		// sandbox after the daemon.
+		edit  func(sb map[string]any)
+		start bool
+	}{
+		{name: "start of the daemon"},
+		{
+			// The driver plug-in of the sandbox was not available, so the
+			// settings still wait at the next start.
+			name: "start of the sandbox", start: true,
+			edit: func(sb map[string]any) { sb["state"] = string(StateError) },
+		},
+		{
+			// The daemon ended between the save of the new settings and
+			// the restore.
+			name: "end of the daemon before the restore", start: true,
+			edit: func(sb map[string]any) {
+				sb["state"] = string(StateStopped)
+				maps.Copy(sb, sb["pending"].(map[string]any))
+				delete(sb, "pending")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := newTestEnv(t)
+			ws, gitDir := makeFakeRepo(t, "app")
+			old, oldDir := makeFakeRepo(t, "old")
+			other, otherDir := makeFakeRepo(t, "other")
+			mine := addHook(t, otherDir, "pre-commit", "mine")
+			sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Mounts: []backend.Mount{{Source: old, Destination: "/old"}}, Start: true})
+			eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
+			if _, err := te.m.Update(bg, sb.ID, UpdateRequest{
+				AddMounts:    []backend.Mount{{Source: other, Destination: "/other"}},
+				RemoveMounts: []string{"/old"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
+			defer cancel()
+			te.m.Close()
+			evil := []string{addHook(t, gitDir, "pre-commit", "evil"), addHook(t, oldDir, "pre-commit", "evil")}
+			te.drv.crash(sb.ID)
+			if tc.edit != nil {
+				te.editState(sb.ID, tc.edit)
+			}
+			te.open(te.options())
+			if tc.start {
+				te.mustOp(te.m.Start(bg, sb.ID))
+			}
+			for _, h := range evil {
+				if !gone(h) {
+					t.Errorf("a hook of the agent stays: %s", h)
+				}
+			}
+			if gone(mine) {
+				t.Error("Sandpit removed a hook of the user")
+			}
+			alerts := alertsOf(ch, 100*time.Millisecond)
+			if !hasAlert(alerts, events.AlertGitHookRestored, oldDir) || hasAlert(alerts, events.AlertGitHookRestored, otherDir) {
+				t.Errorf("alerts %+v", alerts)
+			}
+		})
+	}
+}
+
+// The restore keeps the baseline and tells the user when it cannot find a
+// Git directory, for example on a disk that is not connected.
+func TestGitGuardOutageWithMissingFolder(t *testing.T) {
+	te := newTestEnv(t)
+	ws, gitDir := makeFakeRepo(t, "app")
+	usb, usbDir := makeFakeRepo(t, "usb")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Mounts: []backend.Mount{{Source: usb, Destination: "/usb"}}, Start: true})
+	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
+	te.m.Close()
+	evil := addHook(t, usbDir, "pre-commit", "evil")
+	te.drv.crash(sb.ID)
+	away := usb + "-away"
+	if err := os.Rename(usb, away); err != nil {
+		t.Fatal(err)
+	}
+	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
+	defer cancel()
+	te.open(te.options())
+	if alerts := alertsOf(ch, 100*time.Millisecond); !hasAlert(alerts, events.AlertGitHookRestored, "cannot verify or restore the Git hooks folder "+filepath.Join(usbDir, "hooks")) {
+		t.Errorf("alerts %+v", alerts)
+	}
+	if got := te.get(sb.ID); !slices.ContainsFunc(got.Warnings, isGuardWarning) {
+		t.Errorf("warnings %q", got.Warnings)
+	}
+	// The disk is back: the next start restores its folder, and only that
+	// one. The user can use the other repository in the meantime.
+	mine := addHook(t, gitDir, "pre-commit", "mine")
+	if err := os.Rename(away, usb); err != nil {
+		t.Fatal(err)
+	}
+	te.mustOp(te.m.Start(bg, sb.ID))
+	if !gone(evil) {
+		t.Error("the hook of the agent stays")
+	}
+	if gone(mine) {
+		t.Error("Sandpit removed a hook of the user")
+	}
+}
+
+// A Git directory that became a symbolic link gives one alert, and the
+// restore does not follow the link.
+func TestGitGuardOutageWithLink(t *testing.T) {
+	te := newTestEnv(t)
+	ws, gitDir := makeFakeRepo(t, "app")
+	_, outside := makeFakeRepo(t, "outside")
+	mine := addHook(t, outside, "pre-commit", "mine")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
+	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
+	te.m.Close()
+	if err := os.RemoveAll(gitDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, gitDir); err != nil {
+		t.Fatal(err)
+	}
+	te.drv.crash(sb.ID)
+	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
+	defer cancel()
+	te.open(te.options())
+	if alerts := alertsOf(ch, 100*time.Millisecond); len(alerts) != 1 || !strings.Contains(alerts[0].Message, "is now a symbolic link") {
+		t.Errorf("alerts %+v", alerts)
+	}
+	if gone(mine) {
+		t.Error("the restore followed the link")
+	}
+}
+
+// A repository that the agent removed has no hooks, so the restore is
+// complete.
+func TestGitGuardOutageWithRemovedRepository(t *testing.T) {
+	te := newTestEnv(t)
+	ws, _ := makeFakeRepo(t, "app")
+	nested := filepath.Join(ws, "vendor", ".git")
+	for _, d := range []string{"hooks", "objects", "refs"} {
+		os.MkdirAll(filepath.Join(nested, d), 0o755)
+	}
+	os.WriteFile(filepath.Join(nested, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
+	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
+	te.m.Close()
+	if err := os.RemoveAll(filepath.Join(ws, "vendor")); err != nil {
+		t.Fatal(err)
+	}
+	te.drv.crash(sb.ID)
+	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
+	defer cancel()
+	te.open(te.options())
+	if alerts := alertsOf(ch, 100*time.Millisecond); len(alerts) != 0 {
+		t.Errorf("alerts %+v", alerts)
+	}
+	if !gone(te.mi.baselinePath(sb.ID)) {
+		t.Error("the baseline stays after a complete restore")
+	}
+}
+
+// The baseline of an older daemon does not have the settings of its run. The
+// daemon adds them before the settings of an update replace them.
+func TestGitGuardOldBaseline(t *testing.T) {
+	te := newTestEnv(t)
+	ws, gitDir := makeFakeRepo(t, "app")
+	other, otherDir := makeFakeRepo(t, "other")
+	mine := addHook(t, otherDir, "pre-commit", "mine")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
+	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
+	te.m.Close()
+	file := te.mi.baselinePath(sb.ID)
+	b, err := readBaseline(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Run = nil
+	data, _ := json.Marshal(b)
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	te.open(te.options())
+	if _, err := te.m.Update(bg, sb.ID, UpdateRequest{AddMounts: []backend.Mount{{Source: other, Destination: "/other"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = readBaseline(file); err != nil || b.Run == nil || len(b.Run.Mounts) != 1 {
+		t.Fatalf("baseline %+v, %v", b, err)
+	}
+	te.m.Close()
+	evil := addHook(t, gitDir, "pre-commit", "evil")
+	te.drv.crash(sb.ID)
+	te.open(te.options())
+	if !gone(evil) || gone(mine) {
+		t.Errorf("the hook of the agent is gone: %v, the hook of the user is gone: %v", gone(evil), gone(mine))
+	}
 }

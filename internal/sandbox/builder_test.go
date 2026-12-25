@@ -477,6 +477,9 @@ func TestBuilderRefusals(t *testing.T) {
 		"env":         func(r *CreateRequest) { r.Env = map[string]string{"A": "b"} },
 		"label":       func(r *CreateRequest) { r.Labels = map[string]string{"a": "b"} },
 		"allow":       func(r *CreateRequest) { r.AllowNetwork = []string{"example.com"} },
+		"restart":     func(r *CreateRequest) { r.RestartPolicy = RestartUnlessStopped },
+		"idle":        func(r *CreateRequest) { r.IdleTimeout = time.Hour },
+		"auto remove": func(r *CreateRequest) { r.AutoRemove = true },
 		"bad cache":   func(r *CreateRequest) { r.Builder.Cache = "../x" },
 		"no lease":    func(r *CreateRequest) { r.Builder.Lease = "" },
 		"bad lease":   func(r *CreateRequest) { r.Builder.Lease = strings.Repeat("Z", 32) },
@@ -495,6 +498,9 @@ func TestBuilderRefusals(t *testing.T) {
 	// An ordinary create does not get a builder by its name.
 	sb := te.builder(1)
 	_, err := te.m.Create(context.Background(), CreateRequest{Agent: "shell", Name: sb.Name})
+	wantCode(t, err, CodeConflict)
+	remove := true
+	_, err = te.m.Update(context.Background(), sb.ID, UpdateRequest{AutoRemove: &remove})
 	wantCode(t, err, CodeConflict)
 }
 

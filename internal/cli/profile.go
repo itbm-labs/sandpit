@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -154,9 +153,8 @@ func (a *app) recordProfile(cmd *cobra.Command, c *client.Client, kind string, s
 	}
 	r, err := c.DaemonProfile(cmd.Context(), api.GetDaemonProfileParamsKind(kind), seconds)
 	if err != nil {
-		var e *client.Error
-		if errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed || e.Status == http.StatusNotImplemented) {
-			return 0, &sandpitError{msg: "the daemon is an earlier version of Sandpit and does not support profiles", hint: restartDaemonHint}
+		if client.IsUnknownCall(err) || client.IsNotFound(err) {
+			return 0, a.oldDaemon("record a profile")
 		}
 		return 0, err
 	}

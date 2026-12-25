@@ -282,9 +282,9 @@ func TestKitResourcesUnmet(t *testing.T) {
 		t.Fatal(xerr)
 	}
 	// The host has 1 GiB of memory in this test.
-	old := kitHostMemory
-	kitHostMemory = func() int64 { return 1 << 30 }
-	t.Cleanup(func() { kitHostMemory = old })
+	old := hostMemory
+	hostMemory = func() int64 { return 1 << 30 }
+	t.Cleanup(func() { hostMemory = old })
 	tooMany := spec.Resources{CPU: float64(goruntime.NumCPU() + 1)}
 	gpu := spec.Resources{GPU: "nvidia"}
 	tooMuchMemory := spec.Resources{Memory: "2g"}
@@ -315,7 +315,7 @@ func TestKitResourcesUnmet(t *testing.T) {
 	}
 	// When the memory of the host is not known, the daemon does not check
 	// the memory.
-	kitHostMemory = func() int64 { return 0 }
+	hostMemory = func() int64 { return 0 }
 	ref = writeRuntimeKitLayout(t, nil, resourcesCap(t, tooMuchMemory, false))
 	if got := te.create(CreateRequest{Agent: "shell", Name: "unknown", Kits: []kits.RefArgs{{Ref: ref}}}).Resources; got.MemoryBytes != 2<<30 {
 		t.Errorf("memory %d, want 2 GiB", got.MemoryBytes)

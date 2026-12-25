@@ -66,7 +66,7 @@ func (a *app) exportTemplate(cmd *cobra.Command, ref, out string) (err error) {
 	defer cancel()
 	a.infof("Examining and exporting %s...", clean(ref))
 	if out == "-" {
-		return copyExport(ctx, c, ref, a.out)
+		return a.copyExport(ctx, c, ref, a.out)
 	}
 	file, err := a.absPath(out)
 	if err != nil {
@@ -86,7 +86,7 @@ func (a *app) exportTemplate(cmd *cobra.Command, ref, out string) (err error) {
 			_ = os.Remove(f.Name())
 		}
 	}()
-	if err := copyExport(ctx, c, ref, f); err != nil {
+	if err := a.copyExport(ctx, c, ref, f); err != nil {
 		return err
 	}
 	fi, err := f.Stat()
@@ -111,10 +111,10 @@ func (a *app) exportTemplate(cmd *cobra.Command, ref, out string) (err error) {
 }
 
 // copyExport copies the archive of the template ref to w.
-func copyExport(ctx context.Context, c *client.Client, ref string, w io.Writer) error {
+func (a *app) copyExport(ctx context.Context, c *client.Client, ref string, w io.Writer) error {
 	rc, err := c.ExportTemplate(ctx, ref)
-	if noSuchCall(err) {
-		return oldDaemonError("the export of a template")
+	if client.IsUnknownCall(err) {
+		return a.oldDaemon("export a template")
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -281,8 +281,8 @@ func (a *app) pushTemplate(cmd *cobra.Command, ref, dest string) error {
 	ctx, cancel := a.signalContext(cmd.Context())
 	defer cancel()
 	op, err := c.PushTemplate(ctx, ref, dest)
-	if noSuchCall(err) {
-		return oldDaemonError("the push of a template")
+	if client.IsUnknownCall(err) {
+		return a.oldDaemon("push a template")
 	}
 	if err != nil {
 		return err

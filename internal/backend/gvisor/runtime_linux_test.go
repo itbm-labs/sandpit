@@ -113,6 +113,72 @@ func TestStatusFIFO(t *testing.T) {
 	}
 }
 
+// TestStatusStopReason checks that Status of a stopped sandbox tells the
+// reason that the helper wrote, and that it does not trust the file.
+func TestStatusStopReason(t *testing.T) {
+	d := testDriver(t)
+	_, run, err := d.dirs(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	status := func() string {
+		t.Helper()
+		st, err := d.Status(context.Background(), testID)
+		if err != nil || st.State != backend.StateStopped {
+			t.Fatalf("Status = %+v, %v", st, err)
+		}
+		return st.StopReason
+	}
+	file := filepath.Join(run, vmmconf.StopFile)
+	if got := status(); got != "" {
+		t.Errorf("reason %q with no file", got)
+	}
+	for reason, want := range map[string]string{
+		vmmconf.StopMemoryLimit: backend.StopReasonMemoryLimit,
+		vmmconf.StopHostMemory:  backend.StopReasonHostMemory,
+		"another reason":        "",
+	} {
+		if err := (vmmconf.StopInfo{Reason: reason}).Write(run); err != nil {
+			t.Fatal(err)
+		}
+		if got := status(); got != want {
+			t.Errorf("reason %q for %q, want %q", got, reason, want)
+		}
+	}
+	// A helper that the guest took over can put another entry there.
+	victim := filepath.Join(t.TempDir(), "victim.json")
+	if err := os.WriteFile(victim, []byte(`{"reason":"memory-limit"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, put := range map[string]func() error{
+		"link":       func() error { return os.Symlink(victim, file) },
+		"FIFO":       func() error { return unix.Mkfifo(file, 0o600) },
+		"large file": func() error { return os.WriteFile(file, make([]byte, vmmconf.MaxStopFile+1), 0o600) },
+	} {
+		_ = os.Remove(file)
+		if err := put(); err != nil {
+			t.Fatal(err)
+		}
+		if got := status(); got != "" {
+			t.Errorf("reason %q from a %s", got, name)
+		}
+	}
+	// A stop that the user asks for removes the reason of an earlier run.
+	_ = os.Remove(file)
+	if err := (vmmconf.StopInfo{Reason: vmmconf.StopMemoryLimit}).Write(run); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Stop(context.Background(), testID, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got != "" {
+		t.Errorf("reason %q after Stop", got)
+	}
+}
+
 // scriptDriver returns a driver that starts the shell script in place of
 // sandpit-vmm, and a spec for it.
 func scriptDriver(t *testing.T, script string) (*driver, *backend.Spec) {

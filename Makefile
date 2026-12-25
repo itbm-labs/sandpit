@@ -11,7 +11,9 @@
 #   make generate    generate pkg/api from api/openapi.yaml
 #   make generate-proto check the driver plug-in protocol and generate its Go code
 #   make docs        write docs/cli.md and docs/api-scopes.md from the code
-#   make lint        check gofmt and go vet
+#   make lint        check gofmt, go vet and staticcheck
+#   make staticcheck run staticcheck for Linux, macOS and Windows
+#   make vulncheck   look for known vulnerabilities in the Go modules
 #   make vet-windows run go vet for Windows on amd64 and arm64
 #   make actionlint  check the GitHub workflows with actionlint
 #   make nfpm        run nfpm (NFPM_ARGS), the tool of the desktop packages
@@ -123,11 +125,29 @@ RELEASE_ARCHES := amd64 arm64
 # The Windows architectures that make vet-windows checks.
 WINDOWS_ARCHES := amd64 arm64
 
+# make staticcheck runs staticcheck at STATICCHECK_VERSION with the checks of
+# staticcheck.conf. STATICCHECK_BUILDS has one build for each system: a name,
+# the environment and the build tags. One run merges the results of all
+# builds. So it reports an unused name only when no build uses the name.
+STATICCHECK_VERSION ?= v0.8.2
+STATICCHECK ?= $(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
+STATICCHECK_BUILDS := \
+	'linux: GOOS=linux -tags=e2e,bench' \
+	'darwin: GOOS=darwin GOARCH=arm64' \
+	'windows: GOOS=windows'
+
+# make vulncheck runs govulncheck at GOVULNCHECK_VERSION on the root module
+# and on the desktop module. It downloads the Go vulnerability database.
+GOVULNCHECK_VERSION ?= v1.11.0
+GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
 # make actionlint checks the files in .github/workflows. ACTIONLINT runs
 # actionlint at ACTIONLINT_VERSION. actionlint also runs shellcheck on the
 # run scripts when shellcheck is in PATH. This version of actionlint does
 # not know the ubuntu-26.04 runner labels, so ACTIONLINT_FLAGS ignores
 # that one error. Remove the flag when a new version knows these labels.
+# EXAMPLE_WORKFLOWS are workflows for other repositories.
+EXAMPLE_WORKFLOWS := examples/ci-agent/agent.yml
 ACTIONLINT_VERSION ?= v1.7.12
 ACTIONLINT ?= $(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 ACTIONLINT_FLAGS ?= -ignore 'label "ubuntu-26\.04(-arm)?" is unknown'
@@ -280,7 +300,7 @@ SDK_TS_DIR := sdk/typescript
 SDK_TS_GENERATED := $(SDK_TS_DIR)/src/generated
 SDK_PY_DIR := sdk/python
 SDK_PY_CONFIG := $(SDK_PY_DIR)/openapi-python-client.yaml
-SDK_PY_GENERATED := $(SDK_PY_DIR)/src/sandpit/_generated
+SDK_PY_GENERATED := $(SDK_PY_DIR)/src/sandpit_sdk/_generated
 SDK_VENV ?= .cache/sdk-venv
 SDK_VENV_BIN = $(abspath $(SDK_VENV))/bin
 PYTHON ?= python3
@@ -309,7 +329,7 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench bench-check \
-	generate generate-proto docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
+	generate generate-proto docs lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
 	sdk-fake sdk-generate sdk-check sdk-test
@@ -416,7 +436,7 @@ test-short:
 fuzz:
 	FUZZTIME=$(FUZZTIME) GO=$(GO) sh scripts/fuzz.sh
 
-## e2e: run the end-to-end tests. They need runsc (SANDPIT_E2E_RUNSC or PATH); see CONTRIBUTING.md.
+## e2e: run the end-to-end tests. They need runsc (SANDPIT_E2E_RUNSC or PATH); see docs/dev/testing.md.
 e2e: build
 	$(GO) test -tags e2e $(E2E_FLAGS) ./test/e2e/...
 
@@ -467,8 +487,8 @@ docs:
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./internal/cli -run '^TestReference$$' -count=1
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./api -run '^TestScopeDoc$$' -count=1
 
-## lint: check the format and run go vet.
-lint: fmt vet
+## lint: check the format, run go vet and staticcheck.
+lint: fmt vet staticcheck
 
 # fmt checks the Go files that Git knows: the tracked files and the new
 # files that .gitignore does not ignore. So it skips the Go files in
@@ -497,9 +517,21 @@ vet-windows:
 		GOOS=windows GOARCH=$$a $(GO) vet ./... || exit 1; \
 	done
 
-## actionlint: check the GitHub workflows with actionlint (ACTIONLINT_VERSION).
+## staticcheck: run staticcheck (STATICCHECK_VERSION) on the packages and their tests for Linux, macOS and Windows.
+staticcheck:
+	printf '%s\n' $(STATICCHECK_BUILDS) | GOOS= GOARCH= $(STATICCHECK) -matrix ./...
+
+## vulncheck: look for known vulnerabilities in the root module and the desktop module (GOVULNCHECK_VERSION).
+# govulncheck reports a vulnerability only when the code can call it. The
+# check of the desktop module needs cgo and the GTK 4 development files.
+vulncheck:
+	$(GOVULNCHECK) ./...
+	cd $(DESKTOP_DIR) && CGO_ENABLED=1 $(GOVULNCHECK) ./...
+
+## actionlint: check the GitHub workflows, also the one in examples, with actionlint (ACTIONLINT_VERSION).
 actionlint:
 	$(ACTIONLINT) $(ACTIONLINT_FLAGS)
+	$(ACTIONLINT) $(ACTIONLINT_FLAGS) $(EXAMPLE_WORKFLOWS)
 
 ## nfpm: run nfpm (NFPM_VERSION) with NFPM_ARGS (default: --version).
 # go run builds nfpm for this host, also when GOOS or GOARCH is set for
@@ -767,8 +799,8 @@ uninstall:
 	rm -f $(foreach a,$(RELEASE_ARCHES),$(addprefix $(DESTDIR)$(LIBDIR)/guest/$(a)/,$(GUEST_TOOLS)))
 	rm -f $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
 	@for a in $(RELEASE_ARCHES); do rmdir "$(DESTDIR)$(LIBDIR)/guest/$$a" 2>/dev/null || :; done
-	-rmdir $(DESTDIR)$(LIBDIR)/guest 2>/dev/null
-	-rmdir $(DESTDIR)$(LIBDIR) 2>/dev/null
+	@rmdir "$(DESTDIR)$(LIBDIR)/guest" 2>/dev/null || :
+	@rmdir "$(DESTDIR)$(LIBDIR)" 2>/dev/null || :
 
 ## clean: remove the build output.
 clean:

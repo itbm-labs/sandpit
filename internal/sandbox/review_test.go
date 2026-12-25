@@ -346,6 +346,42 @@ func TestGitGuardBaselineAfterRestart(t *testing.T) {
 	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
 }
 
+// A start with a missing mount source tells how to keep the sandbox: an
+// update can remove an extra mount, but not the workspace, and not the
+// mounts of a sandbox with kits.
+func TestStartMissingMountSource(t *testing.T) {
+	te := newTestEnv(t)
+	ws, extra := workspaceDir(t, "proj"), workspaceDir(t, "my data")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Mounts: []backend.Mount{{Source: extra, Destination: "/my data"}}})
+	fails := func(source, hint string) {
+		t.Helper()
+		o := te.wait(mustOpStart(t, te, sb.ID))
+		if o.State != OpFailed || o.Err.Code != CodeConflict || !strings.Contains(o.Err.Message, source+" of sandbox "+sb.Name+" does not exist any more") || !strings.Contains(o.Err.Hint, hint) {
+			t.Fatalf("start: %+v", o.Err)
+		}
+	}
+	const again = "make it again with the folders"
+	if err := os.RemoveAll(extra); err != nil {
+		t.Fatal(err)
+	}
+	fails(extra, "Bring the folder back, or remove the mount: sandpit update "+sb.Name+" --rm-mount '/my data'")
+	e, _ := te.mi.lookup(sb.ID)
+	te.mi.update(e, func(s *Sandbox) { s.Kit = &KitSummary{} })
+	fails(extra, again)
+	te.mi.update(e, func(s *Sandbox) { s.Kit = nil })
+
+	// The advice works.
+	if _, err := te.m.Update(bg, sb.ID, UpdateRequest{RemoveMounts: []string{"/my data"}}); err != nil {
+		t.Fatal(err)
+	}
+	te.mustOp(te.m.Start(bg, sb.ID))
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+	if err := os.RemoveAll(ws); err != nil {
+		t.Fatal(err)
+	}
+	fails(ws, again)
+}
+
 // A mount source that became a symbolic link is refused at the next start.
 func TestStartRefusesSwappedMountSource(t *testing.T) {
 	te := newTestEnv(t)

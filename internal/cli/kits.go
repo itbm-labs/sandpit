@@ -542,16 +542,6 @@ func optionalTypes(list []api.KitCapability) []optionalType {
 	return out
 }
 
-// capabilityText returns the type of a capability without the namespace,
-// and its name when it has one.
-func capabilityText(cp api.KitCapability) string {
-	t := shortType(cp.Type)
-	if n := str(cp.Name); n != "" {
-		t += " (" + n + ")"
-	}
-	return t
-}
-
 // printKitPrompt writes the new permissions of a kit approval to stderr.
 func (a *app) printKitPrompt(ap api.Approval) {
 	w := a.errOut
@@ -1083,8 +1073,7 @@ grant covers. A create with new permissions asks for a kit approval.`,
 }
 
 func (a *app) kitSelectionCmd() *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "selection NAME",
 		Short: "Show the kits, the capabilities and the permissions of a sandbox",
 		Long: `Selection shows the kit state of a sandbox: its kits with the names of
@@ -1102,15 +1091,13 @@ shows the reason. The argument values never show.`,
 			if err != nil {
 				return err
 			}
-			if asJSON || a.jsonOut() {
+			if a.jsonOut() {
 				return a.printJSON(sk)
 			}
 			printSandboxKit(a.out, args[0], sk)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the kit state as JSON (the same as --format json)")
-	return cmd
 }
 
 func (a *app) kitGrantsCmd() *cobra.Command {
@@ -1519,8 +1506,14 @@ recreate shows the new permissions and asks.`,
 			ctx := cmd.Context()
 			a.infof("Making sandbox %s again...", clean(name))
 			op, err := a.runKitOp(ctx, c, kitOp{
-				what: "recreate", name: name, kits: kits, reject: &req.RejectCapabilities,
-				start: func() (*api.Operation, error) { return c.RecreateSandbox(ctx, name, req) },
+				name: name, kits: kits, reject: &req.RejectCapabilities,
+				run: func() (*api.Operation, bool, error) {
+					op, err := c.RecreateSandbox(ctx, name, req)
+					if err != nil {
+						return nil, false, err
+					}
+					return a.waitKitOp(ctx, c, op.Id, "recreate", name)
+				},
 			})
 			if err != nil {
 				return err

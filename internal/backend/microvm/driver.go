@@ -130,25 +130,25 @@ type Options struct {
 }
 
 // New returns the microVM driver. The driver also implements
-// backend.DiskImager, backend.DeviceDiskLimit, backend.ChangeExporter and
-// templates.DiskBuilder.
+// backend.DiskImager, backend.DeviceDiskLimit, backend.DiskGrower,
+// backend.ChangeExporter and templates.DiskBuilder.
 func New(opts Options) (backend.Driver, error) { return newDriver(opts) }
 
 var (
 	_ backend.Driver          = (*driver)(nil)
 	_ backend.DiskImager      = (*driver)(nil)
 	_ backend.DeviceDiskLimit = (*driver)(nil)
+	_ backend.DiskGrower      = (*driver)(nil)
 	_ templates.DiskBuilder   = (*driver)(nil)
 )
 
 // Timeouts of the driver. Variables, so that tests can change them.
 var (
-	startTimeout       = 60 * time.Second
-	exitPollInterval   = 10 * time.Millisecond
-	powerOffTimeout    = 10 * time.Second
-	killTimeout        = 10 * time.Second
-	defaultStopTimeout = 10 * time.Second
-	logTailBytes       = 4 << 10
+	startTimeout     = 60 * time.Second
+	exitPollInterval = 10 * time.Millisecond
+	powerOffTimeout  = 10 * time.Second
+	killTimeout      = 10 * time.Second
+	logTailBytes     = 4 << 10
 )
 
 // helperEnv is the environment of sandpit-vmm. The helper must have no
@@ -280,6 +280,10 @@ func (d *driver) UsesBaseDisk() bool { return true }
 // the size of disk.img.
 func (d *driver) DeviceDiskLimit() bool { return true }
 
+// GrowsDisk implements backend.DiskGrower: Prepare makes disk.img larger,
+// and stage 0 of the guest makes the file system larger.
+func (d *driver) GrowsDisk() bool { return true }
+
 // lock lets only one Start, Stop or Remove of a sandbox run at a time.
 func (d *driver) lock(id string) func() {
 	d.mu.Lock()
@@ -363,8 +367,13 @@ func (d *driver) checkSpec(spec *backend.Spec) (data, run string, err error) {
 			return "", "", errors.New("the sandbox has a prune list but no review overlay")
 		}
 	}
+	folders := map[int]bool{}
 	for i, s := range spec.Shadows {
 		what := fmt.Sprintf("shadow folder %d (%s)", i, s.GuestPath)
+		if s.Index < 0 || s.Index >= guestproto.MaxBootShadows || folders[s.Index] {
+			return "", "", fmt.Errorf("%s: bad folder number %d", what, s.Index)
+		}
+		folders[s.Index] = true
 		if !guestAbsClean(s.GuestPath) || s.GuestPath == "/" {
 			return "", "", fmt.Errorf("%s: bad guest path", what)
 		}
@@ -420,7 +429,8 @@ func validName(n string) bool {
 }
 
 // Prepare makes the data folder of a new sandbox, the guest-files folder
-// and the sparse read-write disk. It does not change a disk that exists.
+// and the sparse read-write disk. It makes a disk that is smaller than the
+// disk limit larger, and never changes the data of a disk.
 func (d *driver) Prepare(ctx context.Context, spec *backend.Spec) error {
 	data, _, err := d.checkSpec(spec)
 	if err != nil {
@@ -540,8 +550,8 @@ func bootConfigFor(spec *backend.Spec, kind string) *guestproto.BootConfig {
 		}
 		b.Shares = append(b.Shares, sh)
 	}
-	for i, s := range spec.Shadows {
-		b.Shadows = append(b.Shadows, guestproto.Shadow{Index: i, GuestPath: s.GuestPath})
+	for _, s := range spec.Shadows {
+		b.Shadows = append(b.Shadows, guestproto.Shadow{Index: s.Index, GuestPath: s.GuestPath})
 	}
 	return b
 }
@@ -1150,9 +1160,7 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 		d.cleanupStopped(run)
 		return nil
 	}
-	if timeout <= 0 {
-		timeout = defaultStopTimeout
-	}
+	timeout = max(timeout, 0)
 	pid := st.HelperPID
 
 	err = d.shutdownGuest(ctx, run, timeout)
@@ -1187,8 +1195,9 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 
 // shutdownGuest sends OpShutdown to the guest agent in run, and waits for
 // the answer. The guest stops its processes for up to timeout, and then it
-// writes its disks, so the wait is timeout and powerOffTimeout. The guest
-// can power off before it answers; that is a success too.
+// writes its disks, so the wait is timeout and powerOffTimeout, also when
+// timeout is 0. The guest can power off before it answers; that is a
+// success too.
 func (d *driver) shutdownGuest(ctx context.Context, run string, timeout time.Duration) error {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -1212,7 +1221,7 @@ func (d *driver) shutdownGuest(ctx context.Context, run string, timeout time.Dur
 	_ = conn.SetDeadline(time.Time{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: int(timeout / time.Millisecond)})
+		_, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: guestproto.ShutdownTimeoutMS(timeout)})
 		done <- err
 	}()
 	select {

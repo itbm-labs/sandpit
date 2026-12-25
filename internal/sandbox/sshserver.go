@@ -213,7 +213,7 @@ func (m *manager) dialSSH(ctx context.Context, key string) (net.Conn, *Error) {
 		return nil, newError(CodeUnavailable, "Check the sandbox: sandpit inspect "+sb.Name,
 			"cannot open an SSH connection to sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
-	return m.openSSHConn(rt, srv, sb, st), nil
+	return &useConn{Conn: m.openSSHConn(rt, srv, sb, st), done: m.use(e)}, nil
 }
 
 // openSSHConn wraps the guest stream st of a new SSH connection, sends the

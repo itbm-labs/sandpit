@@ -16,10 +16,18 @@ interface Case {
   body?: unknown;
 }
 
-// The stream operations: events, attach, SSH, display and files. The cases
-// below leave them out. The stream tests (streams.test.ts and others) test
-// them.
-const streamOperations: OperationId[] = ["attachExec", "connectSandboxDisplay", "connectSandboxSSH", "getEvents", "getFiles", "putFiles"];
+// The stream operations: events, attach, SSH, display, files and logs. The
+// cases below leave them out. The stream tests (streams.test.ts, logs.test.ts
+// and others) test them.
+const streamOperations: OperationId[] = [
+  "attachExec",
+  "connectSandboxDisplay",
+  "connectSandboxSSH",
+  "getEvents",
+  "getFiles",
+  "getSandboxLogs",
+  "putFiles",
+];
 
 // readAll reads a stream to the end.
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
@@ -39,6 +47,8 @@ const cases: Case[] = [
   { op: "createSandbox", status: 202, call: (s) => s.createSandbox({ agent: "shell" }), path: "/v1/sandboxes", body: { agent: "shell" } },
   { op: "startSandbox", status: 202, call: (s) => s.startSandbox("sb1"), path: "/v1/sandboxes/sb1/start" },
   { op: "stopSandbox", status: 202, call: (s) => s.stopSandbox("sb1", { timeout: 7 }), path: "/v1/sandboxes/sb1/stop", query: "timeout=7" },
+  { op: "restartSandbox", status: 202, call: (s) => s.restartSandbox("sb1", { timeout: 7 }), path: "/v1/sandboxes/sb1/restart", query: "timeout=7" },
+  { op: "updateSandbox", status: 200, call: (s) => s.updateSandbox("sb1", { resources: { cpus: 4 }, remove_env: ["A"] }), path: "/v1/sandboxes/sb1", body: { resources: { cpus: 4 }, remove_env: ["A"] } },
   { op: "deleteSandbox", status: 202, call: (s) => s.removeSandbox("sb1", { force: true }), path: "/v1/sandboxes/sb1", query: "force=true" },
   { op: "recreateSandbox", status: 202, call: (s) => s.recreateSandbox("sb1", {}), path: "/v1/sandboxes/sb1/recreate", body: {} },
   { op: "getSandboxKit", status: 200, call: (s) => s.sandboxKit("sb1"), path: "/v1/sandboxes/sb1/kit" },
@@ -88,6 +98,7 @@ const cases: Case[] = [
   { op: "exportTemplate", status: 200, call: (s) => s.exportTemplate("ghcr.io/x/y:1").then(readAll), path: "/v1/templates/ghcr.io%2Fx%2Fy%3A1/archive" },
   { op: "pushTemplate", status: 202, call: (s) => s.pushTemplate("t:1", "ghcr.io/x/y:1"), path: "/v1/templates/push", body: { template: "t:1", destination: "ghcr.io/x/y:1" } },
   { op: "deleteTemplate", status: 204, call: (s) => s.deleteTemplate("t1"), path: "/v1/templates/t1" },
+  { op: "pruneTemplates", status: 200, call: (s) => s.pruneTemplates({ all: true, dryRun: true }), path: "/v1/templates/prune", body: { all: true, dry_run: true } },
   { op: "getSystemInfo", status: 200, call: (s) => s.systemInfo(), path: "/v1/system/info" },
   { op: "getHealth", status: 200, call: (s) => s.health(), path: "/v1/system/health" },
   { op: "getDiskUsage", status: 200, call: (s) => s.diskUsage(), path: "/v1/system/df" },

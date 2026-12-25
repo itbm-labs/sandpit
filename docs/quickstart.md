@@ -140,6 +140,9 @@ Git to review and undo its changes. To examine the changes before they
 reach your files, use review mode. See
 [Review the changes before they reach your files](#review-the-changes-before-they-reach-your-files).
 
+To cancel the create of the sandbox, press Ctrl-C before the agent starts.
+The daemon then removes the new sandbox.
+
 To detach your terminal, press Ctrl-P, then Ctrl-Q. The agent continues to
 run. When the agent exits, `sandpit run` stops with the exit code of the
 agent.
@@ -210,6 +213,9 @@ The shell runs as the `agent` user, in the same sandbox as the agent. The
 `sandpit run` uses the existing sandbox for this folder and this agent. The
 sandbox keeps its disk: the packages that you installed and the files
 outside the workspace stay.
+
+`sandpit attach` and `sandpit exec` also start a sandbox that does not
+run.
 
 ## Remove the sandbox
 
@@ -499,10 +505,10 @@ See [Remote daemons](remote.md).
 
 ## Use Sandpit in PowerShell on Windows
 
-The releases do not contain files for Windows yet. To build and install
-Sandpit on Windows, see [Windows](install.md#windows). Most steps on this
-page are the same in PowerShell. In the examples of this section, `>` is
-the PowerShell prompt.
+There is no package for Windows yet. To build and install Sandpit on
+Windows, see [Windows](install.md#windows). Most steps on this page are the
+same in PowerShell. In the examples of this section, `>` is the PowerShell
+prompt.
 
 1. Open PowerShell as your user. Do not use a terminal with administrator
    rights.
@@ -548,8 +554,7 @@ the PowerShell prompt.
   ```
 
 - Windows has no signal for a reload. After a change of `policy.yaml` or
-  `settings.yaml`, run `sandpit daemon stop`, then `sandpit daemon start`.
-  The sandboxes keep running.
+  `settings.yaml`, run `sandpit daemon restart`. The sandboxes keep running.
 - To complete the commands with the Tab key, run this command, or add it
   to your PowerShell profile:
 

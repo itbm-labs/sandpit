@@ -407,12 +407,19 @@ func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri
 	if op.State != api.OperationStateSucceeded {
 		a.out.Progress(key, "Waiting for the end of the create, to remove the new sandbox")
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createWait)
+		// The daemon then stops the create and removes the sandbox. An older
+		// daemon cannot: it completes the create first.
+		_, _ = a.c.CancelOperation(wctx, op.Id)
 		done, err := a.c.Wait(wctx, op.Id)
 		cancel()
 		switch {
-		case done != nil && done.State == api.OperationStateFailed:
+		case done != nil && done.State == api.OperationStateFailed && done.Sandbox == nil:
 			// The daemon removed the sandbox.
 			return
+		case done != nil && done.State == api.OperationStateFailed:
+			// The daemon could not remove the sandbox of the cancelled
+			// create.
+			name = done.Sandbox.Name
 		case err != nil:
 			a.warn(ri, "the new sandbox "+cleanText(name, 128)+" stays, and the next env up does not run its setup lines. Remove it (sandpit rm -f "+
 				cleanText(name, 128)+"): "+cleanText(err.Error(), 512))
@@ -699,7 +706,8 @@ func (a *applier) start(ctx context.Context, name string) (*api.Sandbox, error) 
 	return a.c.GetSandbox(ctx, name)
 }
 
-// stop stops a sandbox and returns it.
+// stop stops a sandbox and returns it. It returns nil when the daemon removed
+// the sandbox after its stop (auto_remove).
 func (a *applier) stop(ctx context.Context, name string) (*api.Sandbox, error) {
 	op, err := a.c.StopSandbox(ctx, name, nil)
 	if err != nil {
@@ -711,7 +719,11 @@ func (a *applier) stop(ctx context.Context, name string) (*api.Sandbox, error) {
 	if op.Sandbox != nil {
 		return op.Sandbox, nil
 	}
-	return a.c.GetSandbox(ctx, name)
+	sb, err := a.c.GetSandbox(ctx, name)
+	if client.IsNotFound(err) {
+		return nil, nil
+	}
+	return sb, err
 }
 
 // remove removes a sandbox and its disk, also when it runs.
@@ -843,6 +855,10 @@ func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
 	a.out.Progress(ri.Key, "Stopping sandbox "+cleanText(sb.Name, 128))
 	if sb, err = a.stop(ctx, sb.Name); err != nil {
 		return err
+	}
+	if sb == nil {
+		ri.Action, ri.State, ri.Sandbox = ResultRemoved, "", nil
+		return nil
 	}
 	ri.Action, ri.State, ri.Sandbox = ResultStopped, string(sb.State), sb
 	return nil

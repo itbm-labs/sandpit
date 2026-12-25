@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,12 +16,14 @@ import (
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 // Guest values.
@@ -121,6 +124,12 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		}
 		return nil
 	}
+	if sb.Pending != nil {
+		// The helper is gone, and no stop gave the sandbox the settings of
+		// an update.
+		m.update(e, func(s *Sandbox) { s.applyPending() })
+		sb, ag = m.snapshot(e)
+	}
 	// The organisation policy: no boot while it is not valid or expired,
 	// or while it does not allow the backend, the workspace mode or the
 	// SSH agent forwarding of the sandbox. A sandbox whose helper runs
@@ -131,12 +140,10 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if xerr := m.checkOrgKitStart(e, sb); xerr != nil {
 		return xerr
 	}
-	if xerr := m.checkDisk(ctx, e, drv, sb); xerr != nil {
-		return xerr
-	}
 	if xerr := m.checkSources(sb); xerr != nil {
 		return xerr
 	}
+	m.admitDisk(ctx, e, drv, sb)
 	m.setState(e, StateStarting, "")
 	fail := func(err error) error {
 		xerr := asError(err, CodeInternal)
@@ -204,6 +211,8 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// and keeps it as the baseline for a reconnect.
 	guard := m.startGuard(sb)
 	progress("starting the sandbox")
+	logs := m.logBook(e)
+	logs.startHelper()
 	sctx, cancel := context.WithTimeout(ctx, m.startTimeout)
 	err = drv.Start(sctx, spec)
 	cancel()
@@ -217,6 +226,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		}
 		ccancel()
 		m.kitStopped(e)
+		logs.endRun()
 		return fail(m.startError(sb, err, ctx))
 	}
 	st, _ := drv.Status(ctx, sb.ID)
@@ -354,27 +364,15 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 	if ctx.Err() != nil {
 		return asError(ctx.Err(), CodeUnavailable)
 	}
-	hint := "See the helper log: " + filepath.Join(m.paths.SandboxRuntimeDir(sb.ID), "vmm.log")
+	hint := "See the logs of the sandbox: sandpit logs " + sb.Name
 	if errors.Is(err, context.DeadlineExceeded) {
 		return newError(CodeUnavailable, hint, "sandbox %s did not start in %s", sb.Name, m.startTimeout)
 	}
+	if m.hostDiskFull(err) {
+		return newError(CodeUnavailable, diskspace.Hint, "sandbox %s did not start: %s: %s",
+			sb.Name, diskspace.Message, cleanText(err.Error(), maxErrText))
+	}
 	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, cleanText(err.Error(), maxErrText))
-}
-
-// checkDisk refuses a start when the disk of the sandbox uses more than its
-// limit. A driver that applies the limit itself (deviceDiskLimit) has no
-// check.
-func (m *manager) checkDisk(ctx context.Context, e *entry, drv backend.Driver, sb *Sandbox) *Error {
-	limit := sb.Resources.DiskBytes
-	if limit <= 0 || deviceDiskLimit(drv) {
-		return nil
-	}
-	n := m.measure(ctx, e, drv, sb.ID)
-	if n > limit {
-		return newError(CodeConflict, "Remove the sandbox with: sandpit rm "+sb.Name,
-			"the disk of sandbox %s uses %d bytes, more than its limit of %d bytes", sb.Name, n, limit)
-	}
-	return nil
 }
 
 // templateForStart finds the template of a sandbox by its digest. When the
@@ -413,8 +411,13 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 // refused when a source is not the same real path, or when it is now in a
 // Sandpit folder.
 func (m *manager) checkSources(sb *Sandbox) *Error {
-	hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the folders that you want to share."
-	for _, mt := range sb.Mounts {
+	base := baseMounts(sb)
+	for i, mt := range sb.Mounts {
+		hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the folders that you want to share."
+		if i >= base && sb.Kit == nil && sb.Helper == nil {
+			// An update can remove this mount, and the sandbox keeps its disk.
+			hint = "Bring the folder back, or remove the mount: sandpit update " + sb.Name + " --rm-mount " + termtext.ShellWord(mt.Destination)
+		}
 		real, err := realpath.Eval(mt.Source)
 		if err != nil {
 			return newError(CodeConflict, hint, "the mount source %s of sandbox %s does not exist any more", mt.Source, sb.Name)
@@ -435,8 +438,9 @@ func (m *manager) checkSources(sb *Sandbox) *Error {
 func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl *templates.Template) *backend.Spec {
 	data := m.paths.SandboxDataDir(sb.ID)
 	shadows := make([]backend.Shadow, 0, len(sb.Shadows))
-	for i, p := range sb.Shadows {
-		shadows = append(shadows, backend.Shadow{GuestPath: p, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i))})
+	for _, p := range sb.Shadows {
+		i := sb.shadowIndex(p)
+		shadows = append(shadows, backend.Shadow{GuestPath: p, Index: i, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i))})
 	}
 	// The organisation policy can turn the Docker Engine and the BROWSER
 	// shim off.
@@ -628,12 +632,36 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
 		}
-		if timeout > 0 {
-			// A stop with a timeout of 0 kills the guest at once.
-			m.reviewAtStop(ctx, e)
+		sb, _ := m.snapshot(e)
+		// Only the end of a run removes a sandbox with AutoRemove. The
+		// daemon kept a sandbox that stopped before, so that the user can
+		// use its files.
+		ran := m.runs(ctx, e)
+		reviewed := false
+		if timeout > 0 || ran && sb.AutoRemove {
+			// A stop with a timeout of 0 kills the guest at once. But the
+			// daemon must know if it can remove the sandbox.
+			reviewed = m.reviewAtStop(ctx, e)
 		}
 		err := m.doStop(ctx, e, timeout)
-		return m.answer(e), nil, err
+		var keep string
+		switch {
+		case err != nil:
+		case ran:
+			// A stop is a use. The state file keeps its time.
+			m.update(e, func(s *Sandbox) { s.LastUsedAt = time.Now() })
+			var removed bool
+			if removed, keep, err = m.autoRemove(ctx, e, reviewed); removed {
+				return nil, nil, nil
+			}
+		case sb.AutoRemove:
+			keep = fmt.Sprintf("The daemon did not remove sandbox %[1]s, because it did not run. To remove it, run: sandpit rm %[1]s", sb.Name)
+		}
+		sb = m.answer(e)
+		if keep != "" {
+			sb.Warnings = append(sb.Warnings, keep)
+		}
+		return sb, nil, err
 	})
 	if err != nil {
 		waitDone()
@@ -641,8 +669,37 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 	return op, err
 }
 
+// runs tells if the sandbox of e runs, starts or stops. The caller holds the
+// operation lock.
+func (m *manager) runs(ctx context.Context, e *entry) bool {
+	m.mu.Lock()
+	id, state, rt, drv := e.sb.ID, e.sb.State, e.rt, m.drivers[e.sb.Backend]
+	m.mu.Unlock()
+	switch state {
+	case StateRunning, StateStarting, StateStopping:
+		return true
+	}
+	return rt != nil || helperRuns(ctx, drv, id)
+}
+
+// helperRuns tells if the helper of the sandbox id runs. drv can be nil.
+func helperRuns(ctx context.Context, drv backend.Driver, id string) bool {
+	if drv == nil {
+		return false
+	}
+	st, err := drv.Status(ctx, id)
+	return err == nil && st.State == backend.StateRunning
+}
+
 // doStop stops a sandbox. The caller holds the operation lock.
 func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) error {
+	return m.doStopFor(ctx, e, timeout, "", "")
+}
+
+// doStopFor is doStop for a stop that no user asked for. The sandbox gets
+// the reason and msg at the start of the stop, because a client asks for
+// them when its session ends, and that is before the end of the stop.
+func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration, reason, msg string) error {
 	sb, _ := m.snapshot(e)
 	// The processes of a helper sandbox end because the host stops them,
 	// and the helpers of a sandbox stop with it (mcphelper.go).
@@ -652,16 +709,13 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	rt := e.rt
 	m.mu.Unlock()
 	drv := m.drivers[sb.Backend]
-	running := rt != nil
-	if drv != nil {
-		if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning {
-			running = true
-		}
-	}
-	if !running {
-		if sb.State != StateStopped || !sb.StartedAt.IsZero() {
+	if rt == nil && !helperRuns(ctx, drv, sb.ID) {
+		if sb.State != StateStopped || !sb.StartedAt.IsZero() || sb.KeepRunning {
 			m.update(e, func(s *Sandbox) {
-				s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+				if s.State != StateStopped {
+					s.State, s.Error = StateStopped, ""
+				}
+				s.StartedAt, s.KeepRunning = time.Time{}, false
 			})
 		}
 		return nil
@@ -669,7 +723,9 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	if drv == nil {
 		return newError(CodeUnavailable, "", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
 	}
-	m.setState(e, StateStopping, "")
+	// Before the stop: a daemon that ends now does not start the sandbox
+	// again.
+	m.update(e, func(s *Sandbox) { s.State, s.Error, s.StopReason, s.KeepRunning = StateStopping, msg, reason, false })
 	if rt != nil {
 		// Before the guest shutdown: the guest can close the SSH
 		// connections before the sessions stop.
@@ -698,15 +754,17 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 			m.startRuntime(e, nil)
 			return xerr
 		}
+		m.logBook(e).endRun()
 		m.update(e, func(s *Sandbox) {
 			s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{}
 		})
 		return xerr
 	}
+	m.logBook(e).endRun()
 	m.update(e, func(s *Sandbox) {
 		// A Git directory that the guard could not verify stays in the
 		// error of the stopped sandbox.
-		s.State, s.Error, s.StartedAt = StateStopped, guardFailure(s), time.Time{}
+		s.State, s.Error, s.StartedAt = StateStopped, cmp.Or(msg, guardFailure(s)), time.Time{}
 	})
 	m.consumeBaseline(sb.ID, rt)
 	m.kitStopped(e)
@@ -899,6 +957,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		if err := os.RemoveAll(d); err != nil {
 			return nil, fail("cannot remove the folder %s: %s", d, cleanText(err.Error(), maxErrText))
 		}
+	}
+	if err := m.logBook(e).remove(); err != nil {
+		m.log.Warn("cannot remove the logs of a sandbox", "sandbox", sb.Name, "err", err)
 	}
 	m.gw.Forget(sb.ID)
 	m.mu.Lock()

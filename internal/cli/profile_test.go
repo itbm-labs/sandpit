@@ -78,7 +78,7 @@ func TestSystemProfileFails(t *testing.T) {
 		name, body, want string
 		status           int
 	}{
-		{"old daemon", "404 page not found", "earlier version of Sandpit", http.StatusNotFound},
+		{"old daemon", "404 page not found", "the daemon is older than this CLI and cannot record a profile", http.StatusNotFound},
 		{"remote", `{"code":"forbidden","message":"a profile of the daemon is available only on its local socket"}`, "only on its local socket", http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

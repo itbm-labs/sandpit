@@ -258,7 +258,7 @@ func TestPortPublishFree(t *testing.T) {
 	h.srv.FailPublish = &api.Error{Code: "invalid_argument", Message: "host_port must be from 1 to 65535, not 0"}
 	h.srv.Unlock()
 	h.mustRun(125, "port", "publish", "box", "80")
-	if !strings.Contains(h.errs(), "Error: the daemon is an earlier version of Sandpit and does not select a free host port") ||
+	if !strings.Contains(h.errs(), "Error: the daemon is older than this CLI and cannot select a free host port") ||
 		!strings.Contains(h.errs(), "for example 1024:80") {
 		t.Errorf("stderr = %q", h.errs())
 	}

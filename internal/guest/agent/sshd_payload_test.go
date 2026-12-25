@@ -320,7 +320,7 @@ func FuzzSSHPayload(f *testing.F) {
 				strings.ContainsAny(e.Name, "=\x00") || strings.ContainsRune(e.Value, 0) {
 				t.Fatalf("env out of limits: %q", e.Name)
 			}
-			if !bytes.Equal(ssh.Marshal(envMsg{e.Name, e.Value}), b) {
+			if !bytes.Equal(ssh.Marshal(envMsg(e)), b) {
 				t.Fatal("env: not the encoding of the result")
 			}
 		case 3:

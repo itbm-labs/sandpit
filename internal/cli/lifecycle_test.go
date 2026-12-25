@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 	"reflect"
 	"slices"
 	"strings"
@@ -365,6 +366,88 @@ func TestExec(t *testing.T) {
 	h.mustRun(125, "exec", "box", "--")
 }
 
+// Exec starts a sandbox that does not run. The notice goes to stderr, so
+// that a script gets only the output of the command on stdout.
+func TestExecStartsSandbox(t *testing.T) {
+	for _, state := range []api.SandboxState{api.SandboxStateStopped, api.SandboxStateError} {
+		h := newHarness(t)
+		h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: state})
+
+		h.mustRun(125, "exec", "--no-start", "box", "--", "echo", "a")
+		if !strings.Contains(h.errs(), "sandbox box is not running") || h.out() != "" {
+			t.Errorf("%s: exec --no-start: stdout %q, stderr %q", state, h.out(), h.errs())
+		}
+		if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/box/start")); n != 0 {
+			t.Fatalf("%s: exec --no-start sent %d start requests", state, n)
+		}
+
+		h.mustRun(0, "exec", "box", "--", "echo", "a")
+		if h.out() != "a\n" || !strings.Contains(h.errs(), "Starting sandbox box...") {
+			t.Errorf("%s: exec: stdout %q, stderr %q", state, h.out(), h.errs())
+		}
+		h.mustRun(3, "exec", "box", "--", "exit", "3")
+		if h.errs() != "" {
+			t.Errorf("%s: exec in a running sandbox: stderr %q", state, h.errs())
+		}
+		if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/box/start")); n != 1 {
+			t.Errorf("%s: %d start requests, want 1", state, n)
+		}
+	}
+}
+
+// The CLI tells why a sandbox stopped when no user stopped it.
+func TestStopReason(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped,
+		StopReason: ptr("memory-limit"), Error: ptr("the sandbox needed more memory"),
+		Resources: api.Resources{MemoryBytes: ptr(int64(256 << 20))}})
+	h.srv.AddSandbox(api.Sandbox{Name: "new", Agent: "shell", State: api.SandboxStateStopped, StopReason: ptr("new-reason\x1b[2J")})
+	h.srv.AddSandbox(api.Sandbox{Name: "plain", Agent: "shell", State: api.SandboxStateStopped})
+	h.mustRun(0, "ls", "-a")
+	for _, w := range []string{"stopped (memory limit)", "stopped (new reason", "stopped  "} {
+		if !strings.Contains(h.out(), w) {
+			t.Errorf("ls -a does not have %q:\n%s", w, h.out())
+		}
+	}
+	if strings.Contains(h.out(), "\x1b") {
+		t.Errorf("ls -a has a control character: %q", h.out())
+	}
+	h.mustRun(0, "inspect", "box")
+	if !strings.Contains(h.out(), "stopped (memory limit)") || !strings.Contains(h.out(), "the sandbox needed more memory") {
+		t.Errorf("inspect:\n%s", h.out())
+	}
+	h.mustRun(0, "exec", "box", "--", "echo", "a")
+	if !strings.Contains(h.errs(), "Sandbox box stopped before, because it needed more than its memory limit of 256 MiB.") || h.out() != "a\n" {
+		t.Errorf("exec: stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "exec", "plain", "--", "echo", "a")
+	if strings.Contains(h.errs(), "stopped before") {
+		t.Errorf("exec in a sandbox that a user stopped: stderr %q", h.errs())
+	}
+}
+
+// The CLI warns about a sandbox that started above its disk limit.
+func TestStartAboveDiskLimit(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped,
+		StopReason: ptr("disk-limit"), Resources: api.Resources{DiskBytes: ptr(int64(1 << 30))},
+		DiskUsageBytes: ptr(int64(2 << 30)), DiskStopBytes: ptr(int64(2<<30 + 64<<20))})
+	want := "the disk of sandbox box uses more than its limit of 1 GiB. The daemon stops the sandbox when the disk uses more than 2112 MiB."
+	h.mustRun(0, "start", "box")
+	if !strings.Contains(h.errs(), want) || !strings.Contains(h.errs(), "sandpit cp box:PATH") {
+		t.Errorf("start: stderr %q", h.errs())
+	}
+	h.mustRun(0, "stop", "box")
+	h.mustRun(0, "exec", "box", "--", "echo", "a")
+	if !strings.Contains(h.errs(), want) || h.out() != "a\n" {
+		t.Errorf("exec: stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "inspect", "box")
+	if !strings.Contains(h.out(), "2.0 GiB (above the limit; the daemon stops the sandbox above 2112 MiB)") {
+		t.Errorf("inspect:\n%s", h.out())
+	}
+}
+
 func TestExecSignal(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})
@@ -533,7 +616,12 @@ func TestDoctorGit(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv(fakeDaemonEnv) == "1" {
+	switch os.Getenv(fakeDaemonEnv) {
+	case "stubborn":
+		signal.Ignore(sigTerm)
+		fmt.Println("ready")
+		fallthrough
+	case "1":
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}

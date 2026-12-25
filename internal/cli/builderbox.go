@@ -145,7 +145,7 @@ func (b *builderBox) create() error {
 	}
 	a.infof("Making the builder sandbox from %s...", clean(base))
 	op, err := b.c.CreateSandbox(b.ctx, req)
-	if isUnknownField(err, "builder") {
+	if client.UnknownField(err) == "builder" {
 		return b.createOld()
 	}
 	if err != nil {
@@ -166,7 +166,7 @@ func (b *builderBox) createOld() error {
 	// the user in this way, so the builder sandbox gets no credentials.
 	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: ptr(api.Mountless), Template: &b.j.base, Start: ptr(true), Credentials: ptr(false)}
 	op, err := b.c.CreateSandbox(b.ctx, req)
-	if isUnknownField(err, "credentials") {
+	if client.UnknownField(err) == "credentials" {
 		// A daemon of a still earlier version. Its builds run with the
 		// credentials, as before.
 		req.Credentials = nil

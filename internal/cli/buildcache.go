@@ -2,9 +2,7 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -128,8 +126,8 @@ an empty cache. Templates and kits stay.`,
 				return err
 			}
 			res, err := c.ClearBuildCache(cmd.Context())
-			if noSuchCall(err) {
-				return oldDaemonError("a build cache")
+			if client.IsUnknownCall(err) {
+				return a.oldDaemon("keep a build cache")
 			}
 			if err != nil {
 				return err
@@ -147,21 +145,4 @@ an empty cache. Templates and kits stay.`,
 			return nil
 		},
 	}
-}
-
-// noSuchCall tells if err is the answer of a daemon of an earlier version
-// that does not have the call. An object that does not exist also gives
-// HTTP 404, so the message makes the difference.
-func noSuchCall(err error) bool {
-	var e *client.Error
-	if !errors.As(err, &e) {
-		return false
-	}
-	return e.Status == http.StatusMethodNotAllowed || e.Status == http.StatusNotImplemented || e.Code == client.CodeNotImplemented ||
-		e.Status == http.StatusNotFound && (e.Code != client.CodeNotFound || strings.HasPrefix(e.Message, "no API endpoint "))
-}
-
-// oldDaemonError is the error of a command that the daemon does not have.
-func oldDaemonError(what string) error {
-	return &sandpitError{msg: "the daemon does not have " + what, hint: "The daemon is older than this CLI. Install the same version of the two, then restart the daemon."}
 }

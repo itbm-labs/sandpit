@@ -514,8 +514,8 @@ func (v *detailView) info() string {
 		return ""
 	}
 	name := termtext.OneLine(v.name, maxText)
-	if r.sb.State == api.SandboxStateError && r.sb.Error != nil && *r.sb.Error != "" {
-		return name + ": " + termtext.OneLine(*r.sb.Error, maxErrorText)
+	if why := problem(&r.sb); why != "" {
+		return name + ": " + why
 	}
 	return name + " is " + termtext.OneLine(string(r.sb.State), maxText) + "."
 }

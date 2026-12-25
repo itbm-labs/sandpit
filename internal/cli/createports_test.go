@@ -91,8 +91,8 @@ func TestCreatePublishOldDaemon(t *testing.T) {
 	h.srv.Unlock()
 	for _, c := range []string{"create", "run"} {
 		h.mustRun(125, c, "shell", h.workspace("app"), "-p", "3000")
-		if !strings.Contains(h.errs(), "Error: the daemon is an earlier version of Sandpit and does not support --publish") ||
-			!strings.Contains(h.errs(), "run sandpit daemon stop, then sandpit daemon start") {
+		if !strings.Contains(h.errs(), "Error: the daemon is older than this CLI and cannot use --publish") ||
+			!strings.Contains(h.errs(), "sandpit daemon restart") {
 			t.Errorf("%s: stderr = %q", c, h.errs())
 		}
 	}

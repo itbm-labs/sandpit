@@ -148,9 +148,10 @@ func checkBuilderRequest(req *CreateRequest) *Error {
 	if req.Agent != "shell" || req.Name != "" || req.Workspace != "" || (req.Mode != "" && req.Mode != ModeMountless) ||
 		req.Worktree != "" || req.Workdir != "" || len(req.Mounts) > 0 || len(req.Shadows) > 0 || len(req.Ports) > 0 ||
 		len(req.Labels) > 0 || len(req.Env) > 0 || len(req.AgentArgs) > 0 || len(req.AllowNetwork) > 0 || len(req.DenyNetwork) > 0 ||
-		len(req.Kits) > 0 || req.SSHAgent != nil || !req.Display.IsZero() || req.helper != nil {
+		len(req.Kits) > 0 || req.SSHAgent != nil || !req.Display.IsZero() || req.helper != nil ||
+		normalPolicy(req.RestartPolicy) != "" || req.IdleTimeout != 0 || req.AutoRemove {
 		return errInvalid("Give only the agent shell, the template, the backend, the resources and pull.",
-			"a builder sandbox cannot have a name, a workspace, mounts, ports, labels, variables, network rules, kits, an SSH agent or a display")
+			"a builder sandbox cannot have a name, a workspace, mounts, ports, labels, variables, network rules, kits, an SSH agent, a display, a restart policy, an idle timeout or an automatic removal")
 	}
 	req.Mode, req.Start = ModeMountless, true
 	// A RUN step of a build must not use the secrets of the user, and it

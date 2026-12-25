@@ -72,13 +72,6 @@ func (x *index) recordedBackend() string {
 	return x.backend
 }
 
-func (x *index) has(k key) bool {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	_, ok := x.entries[k]
-	return ok
-}
-
 func (x *index) list() []Entry {
 	x.mu.Lock()
 	defer x.mu.Unlock()

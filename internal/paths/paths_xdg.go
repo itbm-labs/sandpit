@@ -10,20 +10,21 @@ import (
 	"strconv"
 )
 
-// defaultPaths returns the XDG folders of the user.
-func defaultPaths() (Paths, error) {
+// defaultPaths returns the XDG folders of the user. getenv reads the
+// variables.
+func defaultPaths(getenv func(string) string) (Paths, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Paths{}, fmt.Errorf("find home folder: %w", err)
 	}
 	p := Paths{
-		ConfigDir:  pick("SANDPIT_CONFIG_DIR", "XDG_CONFIG_HOME", filepath.Join(home, ".config")),
-		DataDir:    pick("SANDPIT_DATA_DIR", "XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
-		StateDir:   pick("SANDPIT_STATE_DIR", "XDG_STATE_HOME", filepath.Join(home, ".local", "state")),
-		RuntimeDir: os.Getenv("SANDPIT_RUNTIME_DIR"),
+		ConfigDir:  pick(getenv, "SANDPIT_CONFIG_DIR", "XDG_CONFIG_HOME", filepath.Join(home, ".config")),
+		DataDir:    pick(getenv, "SANDPIT_DATA_DIR", "XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
+		StateDir:   pick(getenv, "SANDPIT_STATE_DIR", "XDG_STATE_HOME", filepath.Join(home, ".local", "state")),
+		RuntimeDir: getenv("SANDPIT_RUNTIME_DIR"),
 	}
 	if p.RuntimeDir == "" {
-		if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
+		if x := getenv("XDG_RUNTIME_DIR"); x != "" {
 			p.RuntimeDir = filepath.Join(x, "sandpit")
 		} else if d := loginRuntimeDir(); d != "" {
 			// Some SSH and su sessions do not set XDG_RUNTIME_DIR. The
@@ -75,11 +76,11 @@ func checkPrivateDir(dir string, fi os.FileInfo) error {
 	return nil
 }
 
-func pick(override, xdg, fallback string) string {
-	if v := os.Getenv(override); v != "" {
+func pick(getenv func(string) string, override, xdg, fallback string) string {
+	if v := getenv(override); v != "" {
 		return v
 	}
-	if v := os.Getenv(xdg); v != "" {
+	if v := getenv(xdg); v != "" {
 		return filepath.Join(v, "sandpit")
 	}
 	return filepath.Join(fallback, "sandpit")

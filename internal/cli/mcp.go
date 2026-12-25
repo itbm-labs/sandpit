@@ -614,7 +614,7 @@ type mcpAddFlags struct {
 	env        []string
 	secrets    []string
 	allowHosts []string
-	cpus       int
+	cpus       cpuCount
 	memory     string
 	disk       string
 	// The flags of all servers.
@@ -708,7 +708,7 @@ exists, add stops. Give --replace to replace it.`,
 	fs.StringArrayVar(&f.env, "env", nil, "an environment variable NAME=VALUE of a local server that is not secret (repeatable)")
 	fs.StringArrayVar(&f.secrets, "secret", nil, "an environment variable VAR=SECRET of a local server that gets the placeholder of the secret (repeatable)")
 	fs.StringArrayVar(&f.allowHosts, "allow-host", nil, "a host that the helper sandbox of a local server can connect to (repeatable)")
-	fs.IntVar(&f.cpus, "cpus", 0, "the number of CPUs of the helper sandbox (default: the setting mcp.helper.resources)")
+	fs.Var(&f.cpus, "cpus", "the number of CPUs of the helper sandbox (default: the setting mcp.helper.resources)")
 	fs.StringVar(&f.memory, "memory", "", "the memory limit of the helper sandbox, for example 1GiB (default: the setting mcp.helper.resources)")
 	fs.StringVar(&f.disk, "disk", "", "the disk limit of the helper sandbox, for example 16GiB (default: the setting mcp.helper.resources)")
 	fs.StringArrayVar(&f.allowTools, "allow-tool", nil, "a glob pattern of the tools that agents can use (repeatable; default: all tools)")
@@ -874,11 +874,8 @@ func mcpLocalSpec(cmd *cobra.Command, f *mcpAddFlags, spec *api.McpServerSpec) e
 	}
 	var res api.Resources
 	set := false
-	if f.cpus < 0 {
-		return usagef(cmd, "--cpus must not be negative")
-	}
 	if f.cpus > 0 {
-		res.Cpus, set = &f.cpus, true
+		res.Cpus, set = ptr(int(f.cpus)), true
 	}
 	for _, sz := range []struct {
 		flag, val string

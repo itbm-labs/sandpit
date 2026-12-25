@@ -108,7 +108,7 @@ func TestParseBrowserURL(t *testing.T) {
 		{"https://[1.2.3.4]/", "parse"},
 		{"https://exa mple.com/", "parse"},
 		{"https://example.com/\x00", "control"},
-		{"https://example.com/‮", "control"},
+		{"https://example.com/\u202e", "control"},
 		{"https://example.com/ ", "control"},
 		{"https://example.com/\x7f", "control"},
 		{"https://example.com/?q=%zz", "percent escape"},

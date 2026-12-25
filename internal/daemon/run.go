@@ -35,6 +35,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/credhelper"
+	"github.com/itbm-labs/sandpit/internal/daemonlog"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/fsevents"
 	"github.com/itbm-labs/sandpit/internal/gateway"
@@ -103,6 +104,10 @@ func run(ctx context.Context, opts Options) (err error) {
 	if p.ConfigDir == "" || p.DataDir == "" || p.StateDir == "" || p.RuntimeDir == "" {
 		return errors.New("the daemon folders are not set")
 	}
+	var long *paths.LongDirError
+	if err := p.CheckRuntimeDirLength(); errors.As(err, &long) {
+		return fmt.Errorf("%w. %s", long, long.Hint())
+	}
 	if err := p.Ensure(); err != nil {
 		return err
 	}
@@ -110,7 +115,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	if err != nil {
 		return err
 	}
-	logFile, err := openLog(p.DaemonLog())
+	logFile, err := daemonlog.Open(p.DaemonLog(), 0)
 	if err != nil {
 		return err
 	}
@@ -128,6 +133,7 @@ func run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 	defer inst.release()
+	logFile.StartRotation()
 
 	log.Info("sandpitd starts", "version", version.String(), "pid", os.Getpid(), "uid", os.Getuid(),
 		"socket", p.Socket(), "log_level", level.String())
@@ -136,7 +142,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			log.Error("sandpitd stops with an error", "error", err)
+			log.Error(daemonlog.StopError, "error", err)
 		} else {
 			log.Info("sandpitd stopped")
 		}
@@ -165,19 +171,6 @@ func parseLevel(s string) (slog.Level, error) {
 		return slog.LevelError, nil
 	}
 	return 0, fmt.Errorf("unknown log level %q: use debug, info, warn or error", s)
-}
-
-// openLog opens the daemon log file for append, with mode 0600.
-func openLog(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open the daemon log: %w", err)
-	}
-	if err := f.Chmod(0o600); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("set the mode of the daemon log: %w", err)
-	}
-	return f, nil
 }
 
 // daemon holds the parts of a running daemon.
@@ -277,6 +270,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	}
 	settings := d.live.Get()
 	d.started = settings
+	d.warnUnknownKeys()
 
 	d.store, err = openSecrets(secrets.Options{FilePath: p.SecretsFile(), IndexPath: p.SecretsIndexFile()})
 	if err != nil {
@@ -359,6 +353,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	tmpl, err := templates.Open(p.TemplatesDir(), unpacker(d.drivers))
 	if err != nil {
 		return nil, fmt.Errorf("open the template store: %w", err)
+	}
+	if err := tmpl.OpenErr(); err != nil {
+		log.Warn("cannot write the index of the templates; the daemon goes on with the templates that it found", "error", err)
 	}
 	// The driver plug-ins of drivers.plugins: one more backend for each
 	// plug-in. The daemon starts them only when the organisation policy
@@ -1186,6 +1183,28 @@ func changedRestartKeys(a, b config.Settings) []string {
 	return out
 }
 
+// warnUnknownKeys logs the keys of settings.yaml that have no effect.
+func (d *daemon) warnUnknownKeys() {
+	file := d.paths.SettingsFile()
+	keys, err := config.UnknownKeys(file)
+	if err != nil {
+		// Load read the file a moment before: a user changes it now, and
+		// the next reload checks it.
+		return
+	}
+	for i, k := range keys {
+		if i == maxUnknownKeys {
+			d.log.Warn(fmt.Sprintf("settings.yaml has %d more unknown keys", len(keys)-i), "file", file)
+			return
+		}
+		d.log.Warn("settings.yaml: "+k.String(), "file", file)
+	}
+}
+
+// maxUnknownKeys is the largest number of unknown settings keys that the
+// daemon logs one by one.
+const maxUnknownKeys = 20
+
 // reload reads the settings, the policy file, the organisation policy and
 // the MCP server definitions again. A change of a restart key does not
 // apply until the daemon starts again; the log says so at the error level.
@@ -1194,10 +1213,11 @@ func (d *daemon) reload() {
 	if err := d.live.Reload(); err != nil {
 		d.log.Error("reload the settings: the old settings stay", "error", err)
 	} else {
+		d.warnUnknownKeys()
 		s := d.live.Get()
 		if keys := changedRestartKeys(d.started, s); len(keys) > 0 {
 			d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+
-				" apply only after a restart of the daemon (systemctl --user restart sandpitd); until then the old values stay in use",
+				" apply only after a restart of the daemon (sandpit daemon restart); until then the old values stay in use",
 				"restart_keys", keys)
 		} else {
 			d.log.Info("settings reloaded")

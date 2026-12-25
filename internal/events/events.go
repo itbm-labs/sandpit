@@ -90,6 +90,14 @@ const (
 	AlertHardLink         = "hard-link"
 	AlertNetworkFolder    = "network-folder"
 	AlertDiskLimit        = "disk-limit"
+	// AlertDiskUsage tells that the disk of a sandbox nears its limit, or
+	// that a sandbox starts above its limit.
+	AlertDiskUsage = "disk-usage"
+	// AlertMemoryLimit tells that the kernel of the host stopped a sandbox
+	// or processes in it because of the memory: the sandbox needed more than
+	// its limit, or the host had no free memory. With processes in the
+	// details, the sandbox continues to run.
+	AlertMemoryLimit = "memory-limit"
 	// AlertOAuthNeedsLogin tells that an OAuth login expired, and that the
 	// user must log in again.
 	AlertOAuthNeedsLogin = "oauth-needs-login"
@@ -110,6 +118,10 @@ const (
 	// AlertCredentialRate tells that a credential binding of a sandbox is
 	// over its rate limit.
 	AlertCredentialRate = "credential-rate"
+	// AlertAutoRemove tells that the daemon did not remove a sandbox with
+	// automatic removal after its stop, for example because the user did
+	// not apply the changes of review mode.
+	AlertAutoRemove = "auto-remove"
 )
 
 // States of the PortListenEvent.

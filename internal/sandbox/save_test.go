@@ -330,6 +330,21 @@ func TestSaveTemplate(t *testing.T) {
 	}
 }
 
+// A sandbox above its disk limit can be saved: a sandbox of that template
+// can have a larger limit.
+func TestSaveTemplateAboveDiskLimit(t *testing.T) {
+	te, xd := newSaveEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Name: "box", Mode: ModeMountless, Resources: backend.Resources{DiskBytes: 100 << 20}})
+	xd.setLayer(reg("etc/new.conf", "hello"))
+	xd.setUsage(sb.ID, 300<<20)
+	if end := saveOp(t, te, SaveRequest{Sandbox: "box", Ref: "my-template:1"}); end.State != OpSucceeded {
+		t.Fatalf("save failed: %+v", end.Err)
+	}
+	if o := xd.lastOptions(t); o.MaxBytes != 364<<20 {
+		t.Errorf("the export limit is %d, want 364 MiB", o.MaxBytes)
+	}
+}
+
 // A running sandbox needs Stop. With Stop, the manager stops the sandbox
 // for the save and starts it again.
 func TestSaveTemplateStop(t *testing.T) {

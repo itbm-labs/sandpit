@@ -37,7 +37,7 @@ templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/ba
 The official agent templates are not published. The CLI builds each one
 from the files in the Sandpit binary the first time that a sandbox needs it,
 or with template build --official NAME.`
-	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templateBuildCmd(), a.templateSaveCmd(), a.templateExportCmd(), a.templateLoadCmd(), a.templatePushCmd(), a.templateCacheCmd())
+	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templatePruneCmd(), a.templateBuildCmd(), a.templateSaveCmd(), a.templateExportCmd(), a.templateLoadCmd(), a.templatePushCmd(), a.templateCacheCmd())
 	return cmd
 }
 
@@ -484,10 +484,11 @@ func (a *app) printPulled(op *api.Operation, ref string) error {
 
 func (a *app) templateRmCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:     "rm REF|ID...",
-		Aliases: []string{"remove"},
-		Short:   "Remove templates that no sandbox uses",
-		Args:    minArgs(1, "one or more template references or IDs"),
+		Use:               "rm REF|ID...",
+		Aliases:           []string{"remove"},
+		Short:             "Remove templates that no sandbox uses",
+		Args:              minArgs(1, "one or more template references or IDs"),
+		ValidArgsFunction: a.completeTemplates,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {

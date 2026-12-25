@@ -309,7 +309,7 @@ func (a *app) tuiSession(ctx context.Context, c *client.Client, name string, she
 	b := *a
 	b.stdin = in
 	b.errOut = io.Discard
-	err = b.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: !shell, tty: true, stdin: true, detachKeys: true})
+	err = b.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: !shell, tty: true, stdin: true, detachKeys: true, notes: a.errOut})
 	var ex *exitError
 	if errors.As(err, &ex) {
 		// The session ended with an exit code that is not 0, or a signal

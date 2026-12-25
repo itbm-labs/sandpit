@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
@@ -78,13 +77,6 @@ type buildJob struct {
 	// folder that runBuildJob removes after finish. kit build uses it for
 	// an OCI layout.
 	finish func(ctx context.Context, c *client.Client, archive string) (*api.Operation, error)
-}
-
-// isUnknownField tells if err is the answer of a daemon that does not know
-// the field name of a request body.
-func isUnknownField(err error, name string) bool {
-	var ae *client.Error
-	return errors.As(err, &ae) && ae.Code == client.CodeInvalid && strings.Contains(ae.Message, `unknown field "`+name+`"`)
 }
 
 func randomHex(n int) string {

@@ -23,7 +23,7 @@ import (
 // host, with no question for each URL. The user approves the capability
 // with the kits.
 //
-// The guest part uses the BROWSER shim of phase 3. A sandbox whose kits
+// The guest part uses the BROWSER shim of the OAuth logins. A sandbox whose kits
 // select open-url@1 always gets the BROWSER socket (doStart), and the
 // guest agent makes the xdg-open helper guestproto.KitOpenURLHelper before
 // the install hooks (guest openurl.go). The first policy step of a start

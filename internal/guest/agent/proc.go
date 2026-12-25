@@ -243,6 +243,7 @@ func processUID(procRoot string, pid int) (int, bool) {
 type procInfo struct {
 	pid  int
 	pgid int
+	tty  bool // it has a controlling terminal
 }
 
 // listProcs returns the processes of the proc file system at root, but not
@@ -262,31 +263,32 @@ func listProcs(root string) ([]procInfo, error) {
 		if err != nil {
 			continue // the process exited
 		}
-		state, pgid, ok := parseProcStat(data)
+		state, pgid, tty, ok := parseProcStat(data)
 		if !ok || state == 'Z' || state == 'X' {
 			continue
 		}
-		out = append(out, procInfo{pid: pid, pgid: pgid})
+		out = append(out, procInfo{pid: pid, pgid: pgid, tty: tty})
 	}
 	return out, nil
 }
 
 // parseProcStat reads the state and the process group ID of a
-// /proc/PID/stat file. The command name can hold any byte, also spaces and
-// ')', so the fields start after the last ')'.
-func parseProcStat(data []byte) (state byte, pgid int, ok bool) {
+// /proc/PID/stat file, and tells if the process has a controlling
+// terminal. The command name can hold any byte, also spaces and ')', so
+// the fields start after the last ')'.
+func parseProcStat(data []byte) (state byte, pgid int, tty, ok bool) {
 	i := bytes.LastIndexByte(data, ')')
 	if i < 0 {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
-	// state ppid pgrp session ...
+	// state ppid pgrp session tty_nr ...
 	f := strings.Fields(string(data[i+1:]))
 	if len(f) < 3 || len(f[0]) != 1 {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
 	pg, err := strconv.Atoi(f[2])
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, false, false
 	}
-	return f[0][0], pg, true
+	return f[0][0], pg, len(f) > 4 && f[4] != "0", true
 }

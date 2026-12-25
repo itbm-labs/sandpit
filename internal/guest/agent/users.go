@@ -119,7 +119,9 @@ var userNameRE = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}$`)
 
 // lookupUser finds a user by name or UID, with an optional ":group" or
 // ":gid" part. A numeric UID with no passwd entry is allowed, with GID 0
-// and home "/", as other container runtimes do.
+// and home "/", as other container runtimes do. An ID that does not fit the
+// 32 bits of the kernel is an error: the kernel would take 4294967296 as
+// root.
 func (s sysRoot) lookupUser(spec string) (userInfo, error) {
 	name, group, hasGroup := strings.Cut(spec, ":")
 	if name == "" {
@@ -133,7 +135,7 @@ func (s sysRoot) lookupUser(spec string) (userInfo, error) {
 	var u userInfo
 	idx := pdb.find(name)
 	if idx < 0 {
-		if uid, err := strconv.Atoi(name); err == nil && uid >= 0 {
+		if uid, ok := parseID(name); ok {
 			idx = pdb.findID(2, uid)
 			if idx < 0 {
 				u = userInfo{Name: name, UID: uid, GID: 0, Home: "/", Shell: "/bin/sh"}
@@ -144,9 +146,9 @@ func (s sysRoot) lookupUser(spec string) (userInfo, error) {
 	}
 	if idx >= 0 {
 		f := pdb.lines[idx].fields
-		uid, err1 := strconv.Atoi(f[2])
-		gid, err2 := strconv.Atoi(f[3])
-		if err1 != nil || err2 != nil || uid < 0 || gid < 0 {
+		uid, uidOK := parseID(f[2])
+		gid, gidOK := parseID(f[3])
+		if !uidOK || !gidOK {
 			return userInfo{}, fmt.Errorf("bad passwd entry for user %q", f[0])
 		}
 		u = userInfo{Name: f[0], UID: uid, GID: gid, Home: f[5], Shell: f[6]}
@@ -157,13 +159,13 @@ func (s sysRoot) lookupUser(spec string) (userInfo, error) {
 			u.Shell = "/bin/sh"
 		}
 		// Supplementary groups: the groups that list the user as a member.
-		seen := map[int]bool{u.GID: true}
+		seen := map[int]bool{gid: true}
 		for _, l := range gdb.lines {
 			if l.fields == nil {
 				continue
 			}
-			gid, err := strconv.Atoi(l.fields[2])
-			if err != nil || gid < 0 || seen[gid] {
+			gid, ok := parseID(l.fields[2])
+			if !ok || seen[gid] {
 				continue
 			}
 			if slices.Contains(strings.Split(l.fields[3], ","), u.Name) {
@@ -173,19 +175,16 @@ func (s sysRoot) lookupUser(spec string) (userInfo, error) {
 		}
 	}
 	if hasGroup {
-		gid, err := strconv.Atoi(group)
-		if err != nil {
+		gid, ok := parseID(group)
+		if !ok {
 			gi := gdb.find(group)
 			if gi < 0 {
 				return userInfo{}, fmt.Errorf("unknown group %q", group)
 			}
-			gid, err = strconv.Atoi(gdb.lines[gi].fields[2])
-			if err != nil {
+			gid, ok = parseID(gdb.lines[gi].fields[2])
+			if !ok {
 				return userInfo{}, fmt.Errorf("bad group entry for group %q", group)
 			}
-		}
-		if gid < 0 {
-			return userInfo{}, fmt.Errorf("bad group %q", group)
 		}
 		u.GID = gid
 	}

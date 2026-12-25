@@ -152,7 +152,7 @@ func TestBuildDiskGuestError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "the builder VM could not build the disk: unpack:  [2Jbad  layer   end") {
 		t.Fatalf("BuildDisk = %v", err)
 	}
-	for _, bad := range []string{"\x1b", "\x07", "\x00", "‮"} {
+	for _, bad := range []string{"\x1b", "\x07", "\x00", "\u202e"} {
 		if strings.Contains(err.Error(), bad) {
 			t.Errorf("the error has the guest character %q: %q", bad, err)
 		}

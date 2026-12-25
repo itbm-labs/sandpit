@@ -197,7 +197,7 @@ func TestLogTailCut(t *testing.T) {
 func TestCleanLogTail(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "vmm.log")
-	data := "guest\x1b[31m red\r\n\n\t \nbidi ‮ txt more\nbad \xff byte\n" +
+	data := "guest\x1b[31m red\r\n\n\t \nbidi \u202e txt more\nbad \xff byte\n" +
 		strings.Repeat("x", 1500) + "\nthread 'main' panicked at src/lib.rs:1:1\n"
 	if err := os.WriteFile(log, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func TestCleanLogTail(t *testing.T) {
 // has no control characters, bidi controls or line separators, has no
 // spaces at its ends, and is at most maxLine bytes plus the "..." of a cut.
 func FuzzCleanLogTail(f *testing.F) {
-	for _, s := range []string{"", "line\n\nline", "\x1b[2J\x07‮\xff\xfe ", strings.Repeat("é", 700) + "\n"} {
+	for _, s := range []string{"", "line\n\nline", "\x1b[2J\x07\u202e\xff\xfe ", strings.Repeat("é", 700) + "\n"} {
 		f.Add(s, 1024)
 	}
 	f.Add("abc", 0)

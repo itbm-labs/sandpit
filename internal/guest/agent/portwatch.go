@@ -357,7 +357,7 @@ func processGroup(root string, pid int) int {
 	if err != nil {
 		return 0
 	}
-	_, pgid, ok := parseProcStat(data)
+	_, pgid, _, ok := parseProcStat(data)
 	if !ok {
 		return 0
 	}

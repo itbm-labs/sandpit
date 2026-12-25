@@ -82,6 +82,21 @@ type Server struct {
 	// reason kit_approval_required when no stored grant covers the kits,
 	// as in a daemon with the approvals off.
 	KitsNeedGrant bool
+	// FailRemove makes the remove operations of the sandboxes with these
+	// names fail with these errors.
+	FailRemove map[string]*api.Error
+	// NoCreateCancel makes the fake an older daemon, which cannot cancel a
+	// create.
+	NoCreateCancel bool
+	// NoUpdate makes the fake an older daemon, which has no call to change
+	// the settings of a sandbox, none to restart it and none for its logs.
+	// It refuses a create with one of these settings (lifecycle.go).
+	NoUpdate bool
+	// Logs has the log entries of each sandbox, by its ID or its name.
+	Logs map[string][]api.SandboxLogEntry
+	// LogFollow, when it is not nil, gives the entries that a call of the
+	// logs with follow gets after Logs. The call ends when it is closed.
+	LogFollow chan api.SandboxLogEntry
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error
@@ -143,6 +158,9 @@ type Server struct {
 	builders   builderState
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
+	// LeftoverBytes is the size of the files of pulls that stopped. A prune
+	// of the templates sets it to 0.
+	LeftoverBytes int64
 	// MirrorBytes is the size of the cache of the registry mirror (see
 	// mirror.go).
 	MirrorBytes int64
@@ -240,11 +258,11 @@ func StartAt(socket string) (*Server, error) {
 			Approvals:     api.ApprovalSettings{Enabled: false, TimeoutSeconds: 30},
 		},
 		Services: []api.Service{
-			{Name: "anthropic", Env: []string{"ANTHROPIC_API_KEY"}, Hosts: []string{"api.anthropic.com"}, Injection: ptr("anthropic"), Phase: 1,
+			{Name: "anthropic", Env: []string{"ANTHROPIC_API_KEY"}, Hosts: []string{"api.anthropic.com"}, Injection: ptr("anthropic"),
 				LoginMethods: &[]api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodManual}},
-			{Name: "openai", Env: []string{"OPENAI_API_KEY"}, Hosts: []string{"api.openai.com"}, Injection: ptr("bearer"), Phase: 1,
+			{Name: "openai", Env: []string{"OPENAI_API_KEY"}, Hosts: []string{"api.openai.com"}, Injection: ptr("bearer"),
 				LoginMethods: &[]api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodDevice}},
-			{Name: "github", Env: []string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: []string{"api.github.com", "github.com"}, Injection: ptr("bearer"), Phase: 1},
+			{Name: "github", Env: []string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: []string{"api.github.com", "github.com"}, Injection: ptr("bearer")},
 		},
 		Info: api.SystemInfo{
 			Version:        "0.1.0-fake",
@@ -609,6 +627,10 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad body: "+err.Error(), "")
 		return
 	}
+	if f := lifecycleField(&req); s.NoUpdate && f != "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("bad JSON body: unknown field %q", f), "")
+		return
+	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
 	s.mu.Lock()
@@ -646,6 +668,17 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		name = *req.Name
 	} else if req.Workspace != nil {
 		name = req.Agent + "-" + filepath.Base(*req.Workspace)
+	}
+	if old := s.find(name); old != nil && old.Agent == req.Agent && old.Kit == nil && req.Kits == nil {
+		// As in the daemon, a create uses a sandbox that exists.
+		writeJSON(w, http.StatusAccepted, s.newOp(api.OperationKindSandboxCreate, old.Id, func(op *api.Operation) {
+			if req.Start == nil || *req.Start {
+				old.State = api.SandboxStateRunning
+			}
+			c := *old
+			op.Sandbox = &c
+		}))
+		return
 	}
 	sb := api.Sandbox{
 		Name:      name,
@@ -696,6 +729,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if req.Backend != nil {
 		sb.Backend = *req.Backend
 	}
+	s.createLifecycle(&req, &sb)
 	if d := deref(req.Workdir); d != "" {
 		// As in the daemon, a relative folder starts at the workspace.
 		if !path.IsAbs(d) && req.Workspace != nil {
@@ -827,7 +861,13 @@ func (s *Server) DeleteSandbox(w http.ResponseWriter, _ *http.Request, id string
 		return
 	}
 	sid := sb.Id
-	op := s.newOp(api.OperationKindSandboxRemove, sid, func(*api.Operation) {
+	fail := s.FailRemove[sb.Name]
+	op := s.newOp(api.OperationKindSandboxRemove, sid, func(op *api.Operation) {
+		if fail != nil {
+			op.State = api.OperationStateFailed
+			op.Error = fail
+			return
+		}
 		if gone := s.Sandboxes[sid]; gone != nil {
 			s.portEventsLocked(gone, portRemoved)
 		}
@@ -864,6 +904,9 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 		return
 	}
 	op := s.newOp(api.OperationKindSandboxStop, sb.Id, func(op *api.Operation) {
+		if s.autoRemoveLocked(sb) {
+			return
+		}
 		sb.State = api.SandboxStateStopped
 		s.setPortStatesLocked(sb)
 		c := *sb
@@ -903,13 +946,15 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string,
 
 // ---- Files ----
 
-// GetFiles implements api.ServerInterface. It sends Files["<name>:<path>"].
+// GetFiles implements api.ServerInterface. It sends Files["<name>:<path>"]
+// of a running sandbox.
 func (s *Server) GetFiles(w http.ResponseWriter, _ *http.Request, id string, params api.GetFilesParams) {
 	s.mu.Lock()
 	sb := s.find(id)
 	var data []byte
-	ok := false
+	ok, runs := false, false
 	if sb != nil {
+		runs = sb.State == api.SandboxStateRunning
 		data, ok = s.Files[sb.Name+":"+params.Path]
 		if !ok {
 			data, ok = s.Files["*:"+params.Path]
@@ -918,6 +963,10 @@ func (s *Server) GetFiles(w http.ResponseWriter, _ *http.Request, id string, par
 	s.mu.Unlock()
 	if sb == nil {
 		notFound(w, "sandbox", id)
+		return
+	}
+	if !runs {
+		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("sandbox %s is not running", sb.Name), "sandpit start "+sb.Name)
 		return
 	}
 	if !ok {
@@ -945,6 +994,10 @@ func (s *Server) PutFiles(w http.ResponseWriter, r *http.Request, id string, par
 	sb := s.find(id)
 	if sb == nil {
 		notFound(w, "sandbox", id)
+		return
+	}
+	if sb.State != api.SandboxStateRunning {
+		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("sandbox %s is not running", sb.Name), "sandpit start "+sb.Name)
 		return
 	}
 	s.Puts = append(s.Puts, PutFiles{Sandbox: sb.Name, Path: params.Path, Tar: data})
@@ -1407,6 +1460,35 @@ func (s *Server) DeleteTemplate(w http.ResponseWriter, _ *http.Request, id strin
 	notFound(w, "template", id)
 }
 
+// PruneTemplates implements api.ServerInterface. Each template that is not
+// InUse has a reference, so only all removes it.
+func (s *Server) PruneTemplates(w http.ResponseWriter, r *http.Request) {
+	var body api.TemplatePrune
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.noUpdate(w, r, http.StatusMethodNotAllowed) {
+		return
+	}
+	res := api.TemplatePruneResult{Templates: []api.Template{}, LeftoverBytes: s.LeftoverBytes, FreedBytes: s.LeftoverBytes}
+	var keep []api.Template
+	for _, t := range s.Templates {
+		if t.InUse || body.All == nil || !*body.All {
+			keep = append(keep, t)
+			continue
+		}
+		res.Templates = append(res.Templates, t)
+		res.FreedBytes += t.SizeBytes
+	}
+	if body.DryRun == nil || !*body.DryRun {
+		s.Templates, s.LeftoverBytes = keep, 0
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 // ---- Events ----
 
 // GetEvents implements api.ServerInterface. It replays the events after
@@ -1459,9 +1541,7 @@ func (s *Server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		if _, ok := s.eventSubs[notify]; ok {
-			delete(s.eventSubs, notify)
-		}
+		delete(s.eventSubs, notify)
 		s.mu.Unlock()
 	}()
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -1552,8 +1632,26 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 			du.TotalBytes += BuilderBytes
 			continue
 		}
-		du.Sandboxes = append(du.Sandboxes, api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20})
+		u := api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20}
+		if !s.NoUpdate {
+			u.State, u.LastUsedAt, u.LimitBytes = &sb.State, sb.LastUsedAt, sb.Resources.DiskBytes
+		}
+		du.Sandboxes = append(du.Sandboxes, u)
 		du.TotalBytes += 1 << 20
+	}
+	if !s.NoUpdate {
+		tpls, vols := slices.Clone(s.Templates), []api.VolumeUsage{}
+		for _, v := range s.volumeList("", "") {
+			if v.UsedBytes != nil && v.Storage == api.VolumeStorageBlock {
+				vols = append(vols, api.VolumeUsage{Name: v.Name, Sandbox: v.Sandbox, Bytes: *v.UsedBytes})
+			}
+		}
+		du.Templates, du.Volumes, du.LeftoverBytes = &tpls, &vols, ptr(s.LeftoverBytes)
+		du.TemplatesBytes += s.LeftoverBytes
+		du.TotalBytes += s.LeftoverBytes
+		for _, v := range vols {
+			du.TotalBytes += v.Bytes
+		}
 	}
 	if !s.NoMirror {
 		du.MirrorBytes = ptr(s.MirrorBytes)

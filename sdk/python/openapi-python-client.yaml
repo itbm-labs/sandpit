@@ -1,5 +1,5 @@
 # The configuration of openapi-python-client for make sdk-generate. The
-# generator writes the package sandpit._generated from api/openapi.yaml.
+# generator writes the package sandpit_sdk._generated from api/openapi.yaml.
 #
 # The generator knows only some content types. The overrides tell it how to
 # treat the other types of the API (decision 21):

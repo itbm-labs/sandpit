@@ -46,8 +46,7 @@ type diskState struct {
 
 func (rt *runtime) diskState() diskState {
 	var s diskState
-	_, cpu := rt.m.helperUsage(rt.ctx, rt.e)
-	s.cpu = time.Duration(cpu)
+	s.cpu = time.Duration(rt.m.helperUsage(rt.ctx, rt.e).cpu)
 	if n, err := rt.m.diskFree(rt.m.paths.SandboxDataDir(rt.id)); err == nil {
 		s.free = n
 	}
@@ -77,7 +76,8 @@ func (rt *runtime) scanDisk(last *diskScan, limit int64) (n int64, scanned bool)
 // lose much disk space since the scan, and the sandbox used almost no CPU
 // time or the scan is too new for its cost. A busy sandbox in the last tenth
 // of its limit gets each scan. limit is the disk limit, or 0 when there is
-// none.
+// none. For a sandbox that started above its limit, it is the use at which
+// the run stops.
 func (s *diskScan) skip(now time.Time, state diskState, limit int64, interval time.Duration) bool {
 	elapsed := now.Sub(s.at)
 	if s.at.IsZero() || elapsed >= diskMaxSkip*interval {

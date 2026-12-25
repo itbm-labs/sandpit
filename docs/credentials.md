@@ -53,8 +53,7 @@ requests over TLS get real values.
 
 You can use all the services in this table now. `sandpit services` lists
 the services, and the `AVAILABLE` column shows `yes` for each of them. The
-`PHASE` column tells the roadmap phase that added the service. The API
-lists the services at `GET /v1/services`.
+API lists the services at `GET /v1/services`.
 
 The services `anthropic`, `openai` and `google` also take an OAuth login in
 place of an API key. See [OAuth logins](#oauth-logins).
@@ -79,9 +78,9 @@ agent at its next start, for example `aws`. The placeholders that the
 sandbox has already do not change. The services come from the agent and
 from the `io.sandpit.agent.services` label of the template of the sandbox,
 as for a new sandbox. A sandbox always uses the template that it was made
-with. A sandbox of the `claude-code` template of phase 1 does not get `aws`,
-because the label of that template does not list `aws`. To use `aws` in
-such a sandbox, remove the sandbox and make it again.
+with. A sandbox of an old `claude-code` template does not get `aws` when
+the label of that template does not list `aws`. To use `aws` in such a
+sandbox, remove the sandbox and make it again.
 
 ### Amazon Bedrock
 

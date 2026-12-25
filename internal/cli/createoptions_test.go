@@ -53,11 +53,24 @@ func TestCreateOptions(t *testing.T) {
 		added[1].Decision != api.RuleDecisionAllow || str(added[1].Sandbox) != "shell-app" {
 		t.Fatalf("the new rules %+v", added)
 	}
-	for _, args := range [][]string{{"-w", "x"}, {"--pull", "never"}, {"-e", "A=1"}} {
-		h.mustRun(0, append([]string{"run", "shell", ws, "-d"}, args...)...)
-		if !strings.Contains(h.errs(), "sandbox shell-app exists, so the create flags and the agent arguments have no effect") {
-			t.Errorf("%q: stderr = %q", args, h.errs())
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-w", "x"}, "--workdir x"},
+		{[]string{"--pull", "always"}, "--pull always"},
+		{[]string{"-e", "A=1"}, "--env"},
+	} {
+		h.mustRun(0, append([]string{"run", "shell", ws, "-d"}, tc.args...)...)
+		if !strings.Contains(h.errs(), "sandbox shell-app exists, so these options have no effect: "+tc.want) {
+			t.Errorf("%q: stderr = %q", tc.args, h.errs())
 		}
+	}
+	// The sandbox has this start folder, and a sandbox that exists pulls
+	// nothing.
+	h.mustRun(0, "run", "shell", ws, "-d", "-w", "packages/api", "--pull", "never")
+	if strings.Contains(h.errs(), "no effect") {
+		t.Errorf("stderr = %q", h.errs())
 	}
 
 	h.mustRun(125, "create", "shell", h.workspace("two"), "--pull", "sometimes")
@@ -79,7 +92,7 @@ func TestCreateOptionsOldDaemon(t *testing.T) {
 	h.srv.Unlock()
 	for _, args := range [][]string{{"--publish", "80"}, {"--workdir", "x"}, {"--pull", "always"}, {"--allow-network", "a.example"}, {"--deny-network", "a.example"}} {
 		h.mustRun(125, append([]string{"create", "shell", h.workspace("app")}, args...)...)
-		if !strings.Contains(h.errs(), "the daemon is an earlier version of Sandpit and does not support "+args[0]) {
+		if !strings.Contains(h.errs(), "the daemon is older than this CLI and cannot use "+args[0]) {
 			t.Errorf("%q: stderr = %q", args, h.errs())
 		}
 	}

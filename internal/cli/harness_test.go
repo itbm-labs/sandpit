@@ -114,7 +114,7 @@ func newHarness(t *testing.T) *harness {
 		stdin:  strings.NewReader(""),
 		stdout: &lockedBuffer{},
 		stderr: &lockedBuffer{},
-		env:    map[string]string{"SANDPIT_HOST": srv.Host(), "HOME": base},
+		env:    map[string]string{"SANDPIT_HOST": srv.Host(), "HOME": base, envAutostart: "off"},
 		term:   &fakeTerm{},
 		wd:     base,
 		paths: paths.Paths{
@@ -258,4 +258,14 @@ func builtOfficialTemplates(t *testing.T) []api.Template {
 		out = append(out, api.Template{Id: fmt.Sprintf("0fc1a1%06d", i), Ref: ref, Digest: fmt.Sprintf("sha256:%064x", i+1), SizeBytes: 1 << 30, Agent: &agent})
 	}
 	return out
+}
+
+// jsonSandboxes returns the sandboxes of the last output, a JSON list.
+func (h *harness) jsonSandboxes() []api.Sandbox {
+	h.t.Helper()
+	var list []api.Sandbox
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil {
+		h.t.Fatalf("no JSON list of sandboxes: %v: %q", err, h.out())
+	}
+	return list
 }

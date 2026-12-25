@@ -27,9 +27,12 @@ export {
   type PatchTextOptions,
   type PolicyLogOCSFParams,
   type PolicyLogParams,
+  type PruneTemplatesOptions,
   type ReleaseBuilderOptions,
   type RemoveSandboxOptions,
   type RemoveVolumeOptions,
+  type RestartSandboxOptions,
+  type SandboxLogsOptions,
   type SandboxMCPOptions,
   type SandpitOptions,
   type StopSandboxOptions,
@@ -86,6 +89,7 @@ export {
   type SSEMessage,
 } from "./events.js";
 export { filesPath, type CopyFromOptions } from "./files.js";
+export { LogStream, MAX_LOG_LINE, decodeLogLine } from "./logs.js";
 export {
   PIPE_PREFIX,
   dialStdioArgs,

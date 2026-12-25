@@ -15,6 +15,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -203,6 +204,8 @@ func toAPIErrorNoReason(err error) *apiError {
 		return conflict("%s", err.Error()).withHint("Start the sandbox first: sandpit start NAME")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return unavailable("the request was cancelled: %s", err.Error())
+	case diskspace.IsFull(err):
+		return unavailable("%s: %s", diskspace.Message, err.Error()).withHint(diskspace.Hint)
 	}
 	return newError(http.StatusInternalServerError, sandbox.CodeInternal, "%s", err.Error())
 }

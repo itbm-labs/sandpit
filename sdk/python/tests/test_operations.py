@@ -22,13 +22,19 @@ from urllib.parse import parse_qsl
 import pytest
 
 from conftest import Answer, Fake, Recorded, TestServer, json_answer
-from sandpit import Client, RequestError, SandpitError, __version__
-from sandpit._generated import api
+from sandpit_sdk import Client, RequestError, SandpitError, __version__
+from sandpit_sdk._generated import api
 
 # The stream operations with their own tests: events (test_events.py),
-# attach (test_attach.py), SSH (test_ssh.py) and the display
-# (test_display.py).
-STREAM_OPERATIONS = {"attach_exec", "connect_sandbox_display", "connect_sandbox_ssh", "get_events"}
+# attach (test_attach.py), SSH (test_ssh.py), the display (test_display.py)
+# and the logs (test_logs.py).
+STREAM_OPERATIONS = {
+    "attach_exec",
+    "connect_sandbox_display",
+    "connect_sandbox_ssh",
+    "get_events",
+    "get_sandbox_logs",
+}
 
 # The operations that accept an Idempotency-Key, but whose helper sends none,
 # as in the Go SDK: the answer has a secret value, or the body is a stream.
@@ -93,6 +99,20 @@ CASES = [
     ),
     Case("start_sandbox", 202, lambda s: s.start_sandbox("sb1"), "/v1/sandboxes/sb1/start"),
     Case("stop_sandbox", 202, lambda s: s.stop_sandbox("sb1", timeout=7), "/v1/sandboxes/sb1/stop", [("timeout", "7")]),
+    Case(
+        "restart_sandbox",
+        202,
+        lambda s: s.restart_sandbox("sb1", timeout=7),
+        "/v1/sandboxes/sb1/restart",
+        [("timeout", "7")],
+    ),
+    Case(
+        "update_sandbox",
+        200,
+        lambda s: s.update_sandbox("sb1", {"resources": {"cpus": 4}, "remove_env": ["A"]}),
+        "/v1/sandboxes/sb1",
+        body={"resources": {"cpus": 4}, "remove_env": ["A"]},
+    ),
     Case(
         "delete_sandbox", 202, lambda s: s.remove_sandbox("sb1", force=True), "/v1/sandboxes/sb1", [("force", "true")]
     ),
@@ -311,6 +331,13 @@ CASES = [
         body={"template": "t:1", "destination": "ghcr.io/x/y:1"},
     ),
     Case("delete_template", 204, lambda s: s.delete_template("t1"), "/v1/templates/t1"),
+    Case(
+        "prune_templates",
+        200,
+        lambda s: s.prune_templates(all=True, dry_run=True),
+        "/v1/templates/prune",
+        body={"all": True, "dry_run": True},
+    ),
     Case("get_system_info", 200, lambda s: s.system_info(), "/v1/system/info"),
     Case("get_health", 200, lambda s: s.health(), "/v1/system/health"),
     Case("get_disk_usage", 200, lambda s: s.disk_usage(), "/v1/system/df"),
@@ -529,7 +556,7 @@ def test_idempotency_key_of_the_caller(sp: Client, server: TestServer) -> None:
 
 
 def test_model_objects_and_bad_mappings(sp: Client, server: TestServer) -> None:
-    from sandpit.models import SandboxCreate
+    from sandpit_sdk.models import SandboxCreate
 
     sp.status.value = 202  # type: ignore[attr-defined]
     before = len(server.requests)

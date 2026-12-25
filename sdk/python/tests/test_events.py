@@ -14,7 +14,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from conftest import Answer, Fake, Raw, Recorded, TestServer
-from sandpit import (
+from sandpit_sdk import (
     MAX_OCSF_RECORD,
     MAX_SSE_DATA,
     MAX_SSE_LINE,
@@ -23,7 +23,7 @@ from sandpit import (
     RequestError,
     SandpitError,
 )
-from sandpit.events import NDJSONParser, SSEMessage, SSEParser, decode_event
+from sandpit_sdk.events import NDJSONParser, SSEMessage, SSEParser, decode_event
 
 pytestmark = pytest.mark.anyio
 

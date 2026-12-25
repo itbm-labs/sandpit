@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // The CA certificates of a container.
@@ -301,7 +303,7 @@ func (w *wrapper) caFiles(c *containerFS) (string, bool, error) {
 	if len(all.der) == 0 {
 		for _, p := range w.sysBundles {
 			// The names of the bundles are often links.
-			if real, err := filepath.EvalSymlinks(p); err == nil {
+			if real, err := realpath.Eval(p); err == nil {
 				if data, err := readFile(real, maxBundle); err == nil {
 					all.add(data)
 					break

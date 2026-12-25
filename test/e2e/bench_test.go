@@ -7,7 +7,7 @@ package e2e
 // guest sees a change of the host, the replay of host file events, new
 // connections, downloads and uploads, the import of an image, and memory.
 // docs/design/benchmark.md gives the method and the results. Run them with
-// "make bench" (see CONTRIBUTING.md), for example:
+// "make bench" (see docs/dev/testing.md), for example:
 //
 //	make bench BENCH_BACKEND=gvisor BENCH_COUNT=10
 //

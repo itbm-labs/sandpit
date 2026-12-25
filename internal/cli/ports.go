@@ -199,6 +199,29 @@ func portDetail(p api.Port) string {
 	return s
 }
 
+// maxPortList is the number of ports of one sandbox in the table of ls.
+const maxPortList = 3
+
+// portList returns the published ports of sb for the table of ls, for
+// example 127.0.0.1:8080->3000/tcp. After maxPortList ports, it gives only
+// the number of the others.
+func portList(sb *api.Sandbox) string {
+	if sb.Ports == nil {
+		return ""
+	}
+	ports := slices.Clone(*sb.Ports)
+	sortPorts(ports)
+	var out []string
+	for i, p := range ports {
+		if i == maxPortList {
+			out = append(out, fmt.Sprintf("+%d", len(ports)-i))
+			break
+		}
+		out = append(out, portHost(p)+"->"+portGuest(p))
+	}
+	return strings.Join(out, ", ")
+}
+
 // sortPorts sorts published ports by sandbox, host address, host port and
 // guest port.
 func sortPorts(ports []api.Port) {
@@ -342,7 +365,7 @@ server.`,
 			err = a.each(names, func(s string) error {
 				p, err := c.PublishPort(cmd.Context(), name, specs[s].apiPort())
 				if err != nil {
-					return freePortErr(err, int(specs[s].hostPort), int(specs[s].guestPort))
+					return a.freePortErr(err, int(specs[s].hostPort), int(specs[s].guestPort))
 				}
 				out = append(out, *p)
 				switch {
@@ -377,11 +400,10 @@ server.`,
 
 // freePortErr returns the error of a publish. A daemon of an earlier
 // version refuses the host port 0, and its error does not name the cause.
-func freePortErr(err error, hostPort, guestPort int) error {
+func (a *app) freePortErr(err error, hostPort, guestPort int) error {
 	var ae *client.Error
 	if hostPort == 0 && errors.As(err, &ae) && ae.Code == client.CodeInvalid && strings.Contains(ae.Message, "host_port must be from 1") {
-		return &sandpitError{msg: "the daemon is an earlier version of Sandpit and does not select a free host port",
-			hint: restartDaemonHint + fmt.Sprintf(" Or give a host port, for example %d:%d.", max(guestPort, 1024), guestPort)}
+		return a.oldDaemon("select a free host port", fmt.Sprintf("give a host port, for example %d:%d", max(guestPort, 1024), guestPort))
 	}
 	return err
 }

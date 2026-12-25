@@ -51,3 +51,6 @@ func ownedByRoot(os.FileInfo) bool { return false }
 // openShared opens a log file for reading. An open file does not block a
 // rename or a remove on this system.
 func openShared(name string) (*os.File, error) { return os.Open(name) }
+
+// kill ends a process that does not act on terminate, which already kills.
+func kill(pid int) error { return terminate(pid) }

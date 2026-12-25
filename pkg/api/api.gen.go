@@ -532,6 +532,7 @@ const (
 	OperationKindSandboxImport   OperationKind = "sandbox.import"
 	OperationKindSandboxRecreate OperationKind = "sandbox.recreate"
 	OperationKindSandboxRemove   OperationKind = "sandbox.remove"
+	OperationKindSandboxRestart  OperationKind = "sandbox.restart"
 	OperationKindSandboxStart    OperationKind = "sandbox.start"
 	OperationKindSandboxStop     OperationKind = "sandbox.stop"
 	OperationKindSecretLogin     OperationKind = "secret.login"
@@ -557,6 +558,8 @@ func (e OperationKind) Valid() bool {
 	case OperationKindSandboxRecreate:
 		return true
 	case OperationKindSandboxRemove:
+		return true
+	case OperationKindSandboxRestart:
 		return true
 	case OperationKindSandboxStart:
 		return true
@@ -844,6 +847,24 @@ func (e Preset) Valid() bool {
 	}
 }
 
+// Defines values for RestartPolicy.
+const (
+	RestartNo            RestartPolicy = "no"
+	RestartUnlessStopped RestartPolicy = "unless-stopped"
+)
+
+// Valid indicates whether the value is a known member of the RestartPolicy enum.
+func (e RestartPolicy) Valid() bool {
+	switch e {
+	case RestartNo:
+		return true
+	case RestartUnlessStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReviewApplyItemAction.
 const (
 	ReviewApplyItemActionChmod   ReviewApplyItemAction = "chmod"
@@ -1054,6 +1075,24 @@ const (
 func (e SandboxHelperKind) Valid() bool {
 	switch e {
 	case SandboxHelperKindMcp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SandboxLogSource.
+const (
+	LogSourceAgent  SandboxLogSource = "agent"
+	LogSourceHelper SandboxLogSource = "helper"
+)
+
+// Valid indicates whether the value is a known member of the SandboxLogSource enum.
+func (e SandboxLogSource) Valid() bool {
+	switch e {
+	case LogSourceAgent:
+		return true
+	case LogSourceHelper:
 		return true
 	default:
 		return false
@@ -1621,9 +1660,10 @@ type BundleSandbox struct {
 	CreatedAt time.Time `json:"created_at"`
 
 	// Display The virtual display of the sandbox. The target daemon refuses the move when its organisation policy does not allow a display.
-	Display *DisplaySize       `json:"display,omitempty"`
-	Env     *map[string]string `json:"env,omitempty"`
-	Labels  *map[string]string `json:"labels,omitempty"`
+	Display            *DisplaySize       `json:"display,omitempty"`
+	Env                *map[string]string `json:"env,omitempty"`
+	IdleTimeoutSeconds *int64             `json:"idle_timeout_seconds,omitempty"`
+	Labels             *map[string]string `json:"labels,omitempty"`
 
 	// Mode `direct`, `mountless`, `clone` and `review` are available.
 	//
@@ -1652,7 +1692,16 @@ type BundleSandbox struct {
 	Name      string        `json:"name"`
 	Ports     *[]Port       `json:"ports,omitempty"`
 	Resources Resources     `json:"resources"`
-	Shadows   *[]string     `json:"shadows,omitempty"`
+
+	// RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+	// example after a restart of the computer. `no`: the sandbox stays
+	// stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+	// before and nobody stopped it.
+	RestartPolicy *RestartPolicy `json:"restart_policy,omitempty"`
+
+	// ShadowDirs The guest paths of the folders of the shadow folders on the disk image, by the number of the folder. Not set means the order of `shadows`.
+	ShadowDirs *[]string `json:"shadow_dirs,omitempty"`
+	Shadows    *[]string `json:"shadows,omitempty"`
 
 	// SshAgent SSH agent forwarding for a sandbox. The settings are fixed when the
 	// sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
@@ -1772,11 +1821,24 @@ type DiskUsage struct {
 	// They are not in `sandboxes`. `total_bytes` includes it.
 	BuildCacheBytes *int64 `json:"build_cache_bytes,omitempty"`
 
+	// LeftoverBytes The files in the template store that no template uses, for example
+	// from a pull that stopped. `templates_bytes` includes them.
+	// `POST /v1/templates/prune` removes them. Not set while a pull
+	// runs, because the files can be of that pull.
+	LeftoverBytes *int64 `json:"leftover_bytes,omitempty"`
+
 	// MirrorBytes The size of the cache of the registry mirror. `total_bytes` includes it.
-	MirrorBytes    *int64         `json:"mirror_bytes,omitempty"`
-	Sandboxes      []SandboxUsage `json:"sandboxes"`
-	TemplatesBytes int64          `json:"templates_bytes"`
-	TotalBytes     int64          `json:"total_bytes"`
+	MirrorBytes *int64         `json:"mirror_bytes,omitempty"`
+	Sandboxes   []SandboxUsage `json:"sandboxes"`
+
+	// Templates The templates, as in `GET /v1/templates`. `templates_bytes` also
+	// includes the downloaded layers and the kits.
+	Templates      *[]Template `json:"templates,omitempty"`
+	TemplatesBytes int64       `json:"templates_bytes"`
+	TotalBytes     int64       `json:"total_bytes"`
+
+	// Volumes The volumes of kits. `total_bytes` includes them.
+	Volumes *[]VolumeUsage `json:"volumes,omitempty"`
 }
 
 // DisplaySize The screen size of a virtual display, from 640x480 to 3840x2160.
@@ -2468,6 +2530,26 @@ type McpTool struct {
 // McpTransport `http`: Streamable HTTP. `sse`: the old HTTP with server-sent events. `stdio`: a local program in a helper sandbox.
 type McpTransport string
 
+// MemoryKill The processes in a running sandbox that the kernel of the host
+// stopped because of the memory, since the sandbox started. The sandbox
+// continues to run. Only the gVisor backend can tell it. Not set when
+// there is no such process. When the kernel stops the sandbox itself,
+// see `stop_reason`.
+type MemoryKill struct {
+	// At The time of the last one.
+	At time.Time `json:"at"`
+
+	// Count The number of processes.
+	Count int64 `json:"count"`
+
+	// Reason Why the kernel stopped the processes. A later version can have
+	// more reasons.
+	//
+	// - `memory-limit`: the sandbox needed more than its memory limit.
+	// - `host-memory`: the host had no free memory.
+	Reason string `json:"reason"`
+}
+
 // MirrorClear defines model for MirrorClear.
 type MirrorClear struct {
 	// FreedBytes The bytes that the daemon removed.
@@ -2895,6 +2977,12 @@ type Resources struct {
 	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
 }
 
+// RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+// example after a restart of the computer. `no`: the sandbox stays
+// stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+// before and nobody stopped it.
+type RestartPolicy string
+
 // ReviewApply defines model for ReviewApply.
 type ReviewApply struct {
 	// Discard Discard the selected changes, and do not apply them. They leave
@@ -3180,7 +3268,10 @@ type SSHSignRequest struct {
 type Sandbox struct {
 	Agent        string        `json:"agent"`
 	AgentSession *AgentSession `json:"agent_session,omitempty"`
-	Backend      string        `json:"backend"`
+
+	// AutoRemove The daemon removes the sandbox when it stops.
+	AutoRemove *bool  `json:"auto_remove,omitempty"`
+	Backend    string `json:"backend"`
 
 	// Builder Set only for a builder sandbox, which builds images and can keep the build cache.
 	Builder *SandboxBuilder `json:"builder,omitempty"`
@@ -3190,9 +3281,15 @@ type Sandbox struct {
 
 	// CpuUsageNs The CPU time that the sandbox used on the host since it started,
 	// in nanoseconds. Not set when the daemon cannot measure it.
-	CpuUsageNs     *int64    `json:"cpu_usage_ns,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	DiskUsageBytes *int64    `json:"disk_usage_bytes,omitempty"`
+	CpuUsageNs *int64    `json:"cpu_usage_ns,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+
+	// DiskStopBytes Set only for a running sandbox that started above its disk limit.
+	// The daemon stops the sandbox when the disk uses more than this
+	// number of bytes. Delete files in the sandbox, or copy your work
+	// out of it.
+	DiskStopBytes  *int64 `json:"disk_stop_bytes,omitempty"`
+	DiskUsageBytes *int64 `json:"disk_usage_bytes,omitempty"`
 
 	// Display The screen size of the virtual display. Not set for a sandbox with no display.
 	Display *DisplaySize `json:"display,omitempty"`
@@ -3201,6 +3298,9 @@ type Sandbox struct {
 	// Helper Set only for a helper sandbox that the daemon made to run a local MCP server.
 	Helper *SandboxHelper `json:"helper,omitempty"`
 	Id     string         `json:"id"`
+
+	// IdleTimeoutSeconds The daemon stops the sandbox when nobody uses it for this time. Not set when the idle timeout is off.
+	IdleTimeoutSeconds *int64 `json:"idle_timeout_seconds,omitempty"`
 
 	// Kit The kits of a sandbox. Set only for a sandbox with kits.
 	Kit *SandboxKitSummary `json:"kit,omitempty"`
@@ -3211,6 +3311,11 @@ type Sandbox struct {
 	// and ends with a letter or a digit. A value has at most 512 bytes
 	// of printable text.
 	Labels *map[string]string `json:"labels,omitempty"`
+
+	// LastUsedAt The last time that somebody or the agent used the sandbox. The
+	// daemon measures it about each 30 seconds. Not set for a sandbox
+	// that never ran.
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 
 	// Limited Features that work only partly in this sandbox:
 	//
@@ -3229,6 +3334,13 @@ type Sandbox struct {
 	// is too old to report them. The data comes from the guest: do not
 	// trust it.
 	ListeningPorts *[]ListeningPort `json:"listening_ports,omitempty"`
+
+	// MemoryKill The processes in a running sandbox that the kernel of the host
+	// stopped because of the memory, since the sandbox started. The sandbox
+	// continues to run. Only the gVisor backend can tell it. Not set when
+	// there is no such process. When the kernel stops the sandbox itself,
+	// see `stop_reason`.
+	MemoryKill *MemoryKill `json:"memory_kill,omitempty"`
 
 	// MemoryUsageBytes The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
 	MemoryUsageBytes *int64 `json:"memory_usage_bytes,omitempty"`
@@ -3261,9 +3373,28 @@ type Sandbox struct {
 	Mounts []Mount `json:"mounts"`
 	Name   string  `json:"name"`
 
+	// NetworkReceivedBytes The bytes that the sandbox received from the network since the
+	// daemon connected to this run. Not set for a sandbox that does not
+	// run.
+	NetworkReceivedBytes *int64 `json:"network_received_bytes,omitempty"`
+
+	// NetworkSentBytes The bytes that the sandbox sent, as `network_received_bytes`.
+	NetworkSentBytes *int64 `json:"network_sent_bytes,omitempty"`
+
+	// Pending Settings of an update that wait for the next start of the sandbox. A
+	// field that is not set does not change. `resources` has only the limits
+	// that change. `mounts` and `shadows` have the full new lists.
+	Pending *SandboxPending `json:"pending,omitempty"`
+
 	// Ports The published ports of the sandbox, with their live state.
 	Ports     *[]Port   `json:"ports,omitempty"`
 	Resources Resources `json:"resources"`
+
+	// RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+	// example after a restart of the computer. `no`: the sandbox stays
+	// stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+	// before and nobody stopped it.
+	RestartPolicy *RestartPolicy `json:"restart_policy,omitempty"`
 
 	// Review The state of a sandbox in review mode. Set only in `review` mode.
 	Review *ReviewInfo `json:"review,omitempty"`
@@ -3278,8 +3409,22 @@ type Sandbox struct {
 	SshAgent  *SSHAgentConfig `json:"ssh_agent,omitempty"`
 	StartedAt *time.Time      `json:"started_at"`
 	State     SandboxState    `json:"state"`
-	Template  TemplateRef     `json:"template"`
-	Warnings  *[]string       `json:"warnings,omitempty"`
+
+	// StopReason Why the sandbox stopped, when no user stopped it. It is also
+	// there while the daemon stops the sandbox. `error` has the text
+	// for the user. A later version can have more reasons.
+	//
+	// - `disk-limit`: the disk used more than its limit, and the
+	//   daemon stopped the sandbox.
+	// - `memory-limit`: the sandbox needed more than its memory limit,
+	//   and the kernel of the host stopped it.
+	// - `host-memory`: the host had no free memory, and its kernel
+	//   stopped the sandbox.
+	// - `idle-timeout`: nobody used the sandbox for its idle timeout,
+	//   and the daemon stopped it.
+	StopReason *string     `json:"stop_reason,omitempty"`
+	Template   TemplateRef `json:"template"`
+	Warnings   *[]string   `json:"warnings,omitempty"`
 
 	// Workdir The folder where the agent starts.
 	Workdir *string `json:"workdir,omitempty"`
@@ -3356,6 +3501,13 @@ type SandboxCreate struct {
 	// rule does.
 	AllowNetwork *[]string `json:"allow_network,omitempty"`
 
+	// AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
+	// the idle timeout, and when the agent ends. It stays when it stopped
+	// because of an error, and when it has changes of review mode that
+	// are not applied. It does not work with the restart policy
+	// `unless-stopped`.
+	AutoRemove *bool `json:"auto_remove,omitempty"`
+
 	// Backend Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
 	// `microvm`. The default comes from the settings. `auto` selects
 	// the microVM backend of the host when it is available, and
@@ -3384,6 +3536,10 @@ type SandboxCreate struct {
 	// Display Turns on the virtual display with this screen size. The display is fixed at create.
 	Display *DisplaySize       `json:"display,omitempty"`
 	Env     *map[string]string `json:"env,omitempty"`
+
+	// IdleTimeoutSeconds Stop the sandbox when nobody uses it for this time. 0, the
+	// default, turns it off. The smallest time is 60 seconds.
+	IdleTimeoutSeconds *int64 `json:"idle_timeout_seconds,omitempty"`
 
 	// KitOptions Host values for some kit capabilities. Each host path needs the
 	// scope `admin`: `ssh_agent_socket`, `ssh_known_hosts`,
@@ -3457,6 +3613,12 @@ type SandboxCreate struct {
 	// RejectCapabilities Optional capability types of the kits to turn off, for example `ssh-agent@1`.
 	RejectCapabilities *[]string  `json:"reject_capabilities,omitempty"`
 	Resources          *Resources `json:"resources,omitempty"`
+
+	// RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+	// example after a restart of the computer. `no`: the sandbox stays
+	// stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+	// before and nobody stopped it.
+	RestartPolicy *RestartPolicy `json:"restart_policy,omitempty"`
 
 	// Shadows Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
 	Shadows *[]string `json:"shadows,omitempty"`
@@ -3638,6 +3800,23 @@ type SandboxKitSummary struct {
 	Refs []string `json:"refs"`
 }
 
+// SandboxLogEntry defines model for SandboxLogEntry.
+type SandboxLogEntry struct {
+	// Message One line of text with no control characters.
+	Message string `json:"message"`
+
+	// Source `agent`: the output of the agent session. `helper`: the log of the
+	// helper process, which runs the sandbox on the host.
+	Source SandboxLogSource `json:"source"`
+
+	// Time Not set when the line has no time.
+	Time *time.Time `json:"time,omitempty"`
+}
+
+// SandboxLogSource `agent`: the output of the agent session. `helper`: the log of the
+// helper process, which runs the sandbox on the host.
+type SandboxLogSource string
+
 // SandboxMcp defines model for SandboxMcp.
 type SandboxMcp struct {
 	// Enabled True when the sandbox has the MCP gateway.
@@ -3649,6 +3828,17 @@ type SandboxMcp struct {
 
 	// Tools The tools of the servers. Set only with `tools`.
 	Tools *[]McpTool `json:"tools,omitempty"`
+}
+
+// SandboxPending Settings of an update that wait for the next start of the sandbox. A
+// field that is not set does not change. `resources` has only the limits
+// that change. `mounts` and `shadows` have the full new lists.
+type SandboxPending struct {
+	// Env The names of the environment variables that change. The values never show.
+	Env       *[]string  `json:"env,omitempty"`
+	Mounts    *[]Mount   `json:"mounts,omitempty"`
+	Resources *Resources `json:"resources,omitempty"`
+	Shadows   *[]string  `json:"shadows,omitempty"`
 }
 
 // SandboxRecreate defines model for SandboxRecreate.
@@ -3667,11 +3857,54 @@ type SandboxRecreate struct {
 // SandboxState defines model for SandboxState.
 type SandboxState string
 
+// SandboxUpdate The settings to change. A field that is not set does not change.
+type SandboxUpdate struct {
+	// AddMounts Mounts to add. A mount with the guest path of an extra mount replaces that mount.
+	AddMounts *[]Mount `json:"add_mounts,omitempty"`
+
+	// AddShadows Workspace-relative paths that get a sandbox-local folder.
+	AddShadows *[]string `json:"add_shadows,omitempty"`
+
+	// AutoRemove See `SandboxCreate`.
+	AutoRemove *bool `json:"auto_remove,omitempty"`
+
+	// Env Environment variables to set, by name.
+	Env *map[string]string `json:"env,omitempty"`
+
+	// IdleTimeoutSeconds See `SandboxCreate`. 0 turns the idle timeout off.
+	IdleTimeoutSeconds *int64 `json:"idle_timeout_seconds,omitempty"`
+
+	// RemoveEnv Names of environment variables to remove.
+	RemoveEnv *[]string `json:"remove_env,omitempty"`
+
+	// RemoveMounts Guest paths of the extra mounts to remove.
+	RemoveMounts *[]string `json:"remove_mounts,omitempty"`
+
+	// RemoveShadows Shadow folders to remove, as workspace-relative or guest paths. The
+	// guest then sees the folder of the host. The data of the shadow
+	// folder stays, and comes back when you add the folder again.
+	RemoveShadows *[]string `json:"remove_shadows,omitempty"`
+
+	// Resources New limits. A value of 0 does not change the limit.
+	Resources *Resources `json:"resources,omitempty"`
+
+	// RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+	// example after a restart of the computer. `no`: the sandbox stays
+	// stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+	// before and nobody stopped it.
+	RestartPolicy *RestartPolicy `json:"restart_policy,omitempty"`
+}
+
 // SandboxUsage defines model for SandboxUsage.
 type SandboxUsage struct {
-	Bytes int64  `json:"bytes"`
-	Id    string `json:"id"`
-	Name  string `json:"name"`
+	Bytes      int64      `json:"bytes"`
+	Id         string     `json:"id"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+
+	// LimitBytes The disk limit of the sandbox.
+	LimitBytes *int64        `json:"limit_bytes,omitempty"`
+	Name       string        `json:"name"`
+	State      *SandboxState `json:"state,omitempty"`
 }
 
 // Secret defines model for Secret.
@@ -3824,9 +4057,6 @@ type Service struct {
 	// LoginMethods The OAuth login methods of the service. Empty when the service has no OAuth login.
 	LoginMethods *[]SecretLoginMethod `json:"login_methods,omitempty"`
 	Name         string               `json:"name"`
-
-	// Phase The phase of the Sandpit plan that added the service.
-	Phase int `json:"phase"`
 }
 
 // ShutdownResult defines model for ShutdownResult.
@@ -3956,6 +4186,25 @@ type Template struct {
 	Refs      *[]string `json:"refs,omitempty"`
 	SizeBytes int64     `json:"size_bytes"`
 	Workdir   *string   `json:"workdir,omitempty"`
+}
+
+// TemplatePrune defines model for TemplatePrune.
+type TemplatePrune struct {
+	// All Remove each template that no sandbox uses, also when it has a reference.
+	All *bool `json:"all,omitempty"`
+
+	// DryRun Tell what the daemon would remove, and remove nothing.
+	DryRun *bool `json:"dry_run,omitempty"`
+}
+
+// TemplatePruneResult defines model for TemplatePruneResult.
+type TemplatePruneResult struct {
+	// FreedBytes The disk space that the prune frees.
+	FreedBytes int64 `json:"freed_bytes"`
+
+	// LeftoverBytes The part of `freed_bytes` that no template used, for example the files of a pull that stopped.
+	LeftoverBytes int64      `json:"leftover_bytes"`
+	Templates     []Template `json:"templates"`
 }
 
 // TemplatePull defines model for TemplatePull.
@@ -4089,6 +4338,13 @@ type VolumeList struct {
 
 // VolumeStorage `block`: data on the host disk, which stays when the sandbox is removed. `tmpfs`: data in memory, which is empty after each stop.
 type VolumeStorage string
+
+// VolumeUsage defines model for VolumeUsage.
+type VolumeUsage struct {
+	Bytes   int64  `json:"bytes"`
+	Name    string `json:"name"`
+	Sandbox string `json:"sandbox"`
+}
 
 // WorkspaceMode `direct`, `mountless`, `clone` and `review` are available.
 //
@@ -4411,6 +4667,21 @@ type PutFilesParams struct {
 	Path string `form:"path" json:"path"`
 }
 
+// GetSandboxLogsParams defines parameters for GetSandboxLogs.
+type GetSandboxLogsParams struct {
+	// Source Give only the entries of this source.
+	Source *SandboxLogSource `form:"source,omitempty" json:"source,omitempty"`
+
+	// Tail Give only the last entries, this number of each source. The default is all entries.
+	Tail *int `form:"tail,omitempty" json:"tail,omitempty"`
+
+	// Follow Keep the connection open and send new entries as they come. The
+	// answer ends when the sandbox stops. An entry for the text that a
+	// full-screen program shows comes when the text scrolls off the
+	// screen, or when the program ends.
+	Follow *bool `form:"follow,omitempty" json:"follow,omitempty"`
+}
+
 // GetSandboxMcpParams defines parameters for GetSandboxMcp.
 type GetSandboxMcpParams struct {
 	// Tools Also list the tools of each server.
@@ -4427,6 +4698,17 @@ type UnpublishPortParams struct {
 
 // RecreateSandboxParams defines parameters for RecreateSandbox.
 type RecreateSandboxParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// RestartSandboxParams defines parameters for RestartSandbox.
+type RestartSandboxParams struct {
+	// Timeout Seconds to wait before the daemon kills the guest, as for a stop. A value above 86400 (24 hours) counts as 86400.
+	Timeout *int `form:"timeout,omitempty" json:"timeout,omitempty"`
+
 	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
 	// repeated key returns the first response again (the API description
 	// gives the exceptions). The daemon ignores the key on a `PUT`.
@@ -4607,6 +4889,9 @@ type CreateSandboxJSONRequestBody = SandboxCreate
 // CheckSandboxImportJSONRequestBody defines body for CheckSandboxImport for application/json ContentType.
 type CheckSandboxImportJSONRequestBody = SandboxImportCheck
 
+// UpdateSandboxJSONRequestBody defines body for UpdateSandbox for application/json ContentType.
+type UpdateSandboxJSONRequestBody = SandboxUpdate
+
 // ApplySandboxChangesJSONRequestBody defines body for ApplySandboxChanges for application/json ContentType.
 type ApplySandboxChangesJSONRequestBody = ReviewApply
 
@@ -4645,6 +4930,9 @@ type UpdateDaemonSettingsJSONRequestBody = DaemonSettingsUpdate
 
 // PutEventSinkCredentialJSONRequestBody defines body for PutEventSinkCredential for application/json ContentType.
 type PutEventSinkCredentialJSONRequestBody = EventSinkCredential
+
+// PruneTemplatesJSONRequestBody defines body for PruneTemplates for application/json ContentType.
+type PruneTemplatesJSONRequestBody = TemplatePrune
 
 // PullTemplateJSONRequestBody defines body for PullTemplate for application/json ContentType.
 type PullTemplateJSONRequestBody = TemplatePull
@@ -4843,8 +5131,9 @@ type ClientInterface interface {
 	// `credential-helper` (a credential helper failed or did not answer
 	// in time), `driver-plugin` (a driver plug-in stopped or failed its
 	// health check), `auth-blocked` (20 failed authentications in one
-	// minute from one source) and `credential-rate` (a credential binding
-	// of a sandbox is over its rate limit).
+	// minute from one source), `credential-rate` (a credential binding
+	// of a sandbox is over its rate limit) and `auto-remove` (the daemon
+	// did not remove a sandbox with `auto_remove` after its stop).
 	//
 	// No event has a token, an authorisation code or the content of a
 	// file.
@@ -5079,13 +5368,17 @@ type ClientInterface interface {
 	// CancelOperation Cancel a long operation.
 	//
 	// Cancels an operation that has not ended. These kinds can be
-	// cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
-	// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-	// ends in the state `failed`, with the error code `conflict` and the
-	// message "the operation was cancelled". An operation of another kind,
-	// or an operation that has ended, gives `conflict`. To cancel a
-	// `secret.login` or an `mcp.login` operation, a token needs the scope
-	// `admin`.
+	// cancelled: `sandbox.create`, `secret.login`, `template.save`,
+	// `template.push`, `template.import`, `sandbox.import`, `kit.pull` and
+	// `mcp.login`. The operation then ends in the state `failed`, with the
+	// error code `conflict` and the message "the operation was cancelled".
+	// An operation of another kind, or an operation that has ended, gives
+	// `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
+	// a token needs the scope `admin`.
+	//
+	// The cancel of a `sandbox.create` removes the new sandbox. When the
+	// create found a sandbox that exists, the sandbox stays, and only its
+	// start stops.
 	//
 	// Corresponds with DELETE /v1/operations/{id} (the `CancelOperation` operationId).
 	CancelOperation(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -5328,6 +5621,46 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/sandboxes/{id} (the `GetSandbox` operationId).
 	GetSandbox(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// UpdateSandboxWithBody Change the settings of a sandbox.
+	//
+	// Changes the settings that are in the body. The other settings stay.
+	//
+	// `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+	// once. The other settings apply at the next start: a stopped sandbox
+	// has them at once, and a sandbox that runs shows them in `pending`
+	// until it stops or starts again. On a backend that measures the disk
+	// (`gvisor`), a new disk limit also applies at once.
+	//
+	// The disk limit of a microVM sandbox can only grow. A mount or a
+	// shadow folder of a sandbox with kits cannot change. With a `run`
+	// token, the sources of `add_mounts` must be in the roots of the
+	// token.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /v1/sandboxes/{id} (the `UpdateSandbox` operationId).
+	UpdateSandboxWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UpdateSandbox Change the settings of a sandbox.
+	//
+	// Changes the settings that are in the body. The other settings stay.
+	//
+	// `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+	// once. The other settings apply at the next start: a stopped sandbox
+	// has them at once, and a sandbox that runs shows them in `pending`
+	// until it stops or starts again. On a backend that measures the disk
+	// (`gvisor`), a new disk limit also applies at once.
+	//
+	// The disk limit of a microVM sandbox can only grow. A mount or a
+	// shadow folder of a sandbox with kits cannot change. With a `run`
+	// token, the sources of `add_mounts` must be in the roots of the
+	// token.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /v1/sandboxes/{id} (the `UpdateSandbox` operationId).
+	UpdateSandbox(ctx context.Context, id SandboxID, body UpdateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ApplySandboxChangesWithBody Copy the changes of a sandbox in review mode to the host.
 	//
 	// Copies the selected changes from the sandbox to the host workspace,
@@ -5551,6 +5884,26 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
 	RenewLease(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetSandboxLogs Read the logs of a sandbox.
+	//
+	// Gives the output of the agent session and the log of the helper
+	// process of the sandbox, sorted by time. Each line of the answer is one
+	// `SandboxLogEntry`. The daemon keeps the logs after the sandbox stops,
+	// and removes them with the sandbox. It keeps only the last output, up
+	// to 12 MiB for the agent and 3 MiB for the helper.
+	//
+	// The agent output has the text of the terminal, with no control
+	// characters and no terminal commands. A line that the agent writes again
+	// and again, for example a progress bar, is there one time. The last
+	// entries are the lines that are on the terminal now.
+	//
+	// The agent output is untrusted data of the sandbox. It can have what the
+	// user typed and what the agent showed, so the route needs the scope
+	// `run`.
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/logs (the `GetSandboxLogs` operationId).
+	GetSandboxLogs(ctx context.Context, id SandboxID, params *GetSandboxLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetSandboxMcp Get the MCP gateway state of a sandbox.
 	//
 	// Returns the MCP servers that the sandbox can use, with their state.
@@ -5692,6 +6045,15 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
 	ReleaseBuilder(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RestartSandbox Stop a sandbox and start it again.
+	//
+	// Stops the sandbox if it runs, and starts it. The disk stays. The new
+	// run has the settings that wait in `pending`. A sandbox with
+	// `auto_remove` stays too.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/restart (the `RestartSandbox` operationId).
+	RestartSandbox(ctx context.Context, id SandboxID, params *RestartSandboxParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetSandboxSSH Get the SSH endpoint of a sandbox.
 	//
 	// Returns the users and the public host key of the SSH server in the
@@ -5722,6 +6084,11 @@ type ClientInterface interface {
 	StartSandbox(ctx context.Context, id SandboxID, params *StartSandboxParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StopSandbox Stop a sandbox. The disk stays.
+	//
+	// Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+	// operation also removes it, and then has no `sandbox` at its end. When
+	// the daemon keeps such a sandbox, a warning of the `sandbox` of the
+	// operation tells why. A sandbox that does not run stays.
 	//
 	// Corresponds with POST /v1/sandboxes/{id}/stop (the `StopSandbox` operationId).
 	StopSandbox(ctx context.Context, id SandboxID, params *StopSandboxParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6050,6 +6417,30 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/templates/import (the `ImportTemplate` operationId).
 	ImportTemplateWithBody(ctx context.Context, params *ImportTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PruneTemplatesWithBody Remove templates and files that no sandbox uses.
+	//
+	// Removes the templates that have no reference any more and the files
+	// that a pull left when it stopped. With `all`, it also removes each
+	// template that no sandbox uses. Kits stay. While a pull or a create
+	// runs, the answer is `409 conflict`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/templates/prune (the `PruneTemplates` operationId).
+	PruneTemplatesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PruneTemplates Remove templates and files that no sandbox uses.
+	//
+	// Removes the templates that have no reference any more and the files
+	// that a pull left when it stopped. With `all`, it also removes each
+	// template that no sandbox uses. Kits stay. While a pull or a create
+	// runs, the answer is `409 conflict`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/templates/prune (the `PruneTemplates` operationId).
+	PruneTemplates(ctx context.Context, body PruneTemplatesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// PullTemplateWithBody Pull a template image.
 	//
 	// Pulls a template image. With a token that has the scope `run`, only
@@ -6348,8 +6739,9 @@ func (c *Client) AnswerApproval(ctx context.Context, id string, body AnswerAppro
 // `credential-helper` (a credential helper failed or did not answer
 // in time), `driver-plugin` (a driver plug-in stopped or failed its
 // health check), `auth-blocked` (20 failed authentications in one
-// minute from one source) and `credential-rate` (a credential binding
-// of a sandbox is over its rate limit).
+// minute from one source), `credential-rate` (a credential binding
+// of a sandbox is over its rate limit) and `auto-remove` (the daemon
+// did not remove a sandbox with `auto_remove` after its stop).
 //
 // No event has a token, an authorisation code or the content of a
 // file.
@@ -6824,13 +7216,17 @@ func (c *Client) StartMcpLogin(ctx context.Context, scope McpScope, name McpName
 // CancelOperation Cancel a long operation.
 //
 // Cancels an operation that has not ended. These kinds can be
-// cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
-// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-// ends in the state `failed`, with the error code `conflict` and the
-// message "the operation was cancelled". An operation of another kind,
-// or an operation that has ended, gives `conflict`. To cancel a
-// `secret.login` or an `mcp.login` operation, a token needs the scope
-// `admin`.
+// cancelled: `sandbox.create`, `secret.login`, `template.save`,
+// `template.push`, `template.import`, `sandbox.import`, `kit.pull` and
+// `mcp.login`. The operation then ends in the state `failed`, with the
+// error code `conflict` and the message "the operation was cancelled".
+// An operation of another kind, or an operation that has ended, gives
+// `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
+// a token needs the scope `admin`.
+//
+// The cancel of a `sandbox.create` removes the new sandbox. When the
+// create found a sandbox that exists, the sandbox stays, and only its
+// start stops.
 //
 // Corresponds with DELETE /v1/operations/{id} (the `CancelOperation` operationId).
 func (c *Client) CancelOperation(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -7323,6 +7719,66 @@ func (c *Client) GetSandbox(ctx context.Context, id SandboxID, reqEditors ...Req
 	return c.Client.Do(req)
 }
 
+// UpdateSandboxWithBody Change the settings of a sandbox.
+//
+// Changes the settings that are in the body. The other settings stay.
+//
+// `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+// once. The other settings apply at the next start: a stopped sandbox
+// has them at once, and a sandbox that runs shows them in `pending`
+// until it stops or starts again. On a backend that measures the disk
+// (`gvisor`), a new disk limit also applies at once.
+//
+// The disk limit of a microVM sandbox can only grow. A mount or a
+// shadow folder of a sandbox with kits cannot change. With a `run`
+// token, the sources of `add_mounts` must be in the roots of the
+// token.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /v1/sandboxes/{id} (the `UpdateSandbox` operationId).
+func (c *Client) UpdateSandboxWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSandboxRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateSandbox Change the settings of a sandbox.
+//
+// Changes the settings that are in the body. The other settings stay.
+//
+// `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+// once. The other settings apply at the next start: a stopped sandbox
+// has them at once, and a sandbox that runs shows them in `pending`
+// until it stops or starts again. On a backend that measures the disk
+// (`gvisor`), a new disk limit also applies at once.
+//
+// The disk limit of a microVM sandbox can only grow. A mount or a
+// shadow folder of a sandbox with kits cannot change. With a `run`
+// token, the sources of `add_mounts` must be in the roots of the
+// token.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /v1/sandboxes/{id} (the `UpdateSandbox` operationId).
+func (c *Client) UpdateSandbox(ctx context.Context, id SandboxID, body UpdateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateSandboxRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ApplySandboxChangesWithBody Copy the changes of a sandbox in review mode to the host.
 //
 // Copies the selected changes from the sandbox to the host workspace,
@@ -7716,6 +8172,36 @@ func (c *Client) RenewLease(ctx context.Context, id SandboxID, body RenewLeaseJS
 	return c.Client.Do(req)
 }
 
+// GetSandboxLogs Read the logs of a sandbox.
+//
+// Gives the output of the agent session and the log of the helper
+// process of the sandbox, sorted by time. Each line of the answer is one
+// `SandboxLogEntry`. The daemon keeps the logs after the sandbox stops,
+// and removes them with the sandbox. It keeps only the last output, up
+// to 12 MiB for the agent and 3 MiB for the helper.
+//
+// The agent output has the text of the terminal, with no control
+// characters and no terminal commands. A line that the agent writes again
+// and again, for example a progress bar, is there one time. The last
+// entries are the lines that are on the terminal now.
+//
+// The agent output is untrusted data of the sandbox. It can have what the
+// user typed and what the agent showed, so the route needs the scope
+// `run`.
+//
+// Corresponds with GET /v1/sandboxes/{id}/logs (the `GetSandboxLogs` operationId).
+func (c *Client) GetSandboxLogs(ctx context.Context, id SandboxID, params *GetSandboxLogsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSandboxLogsRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetSandboxMcp Get the MCP gateway state of a sandbox.
 //
 // Returns the MCP servers that the sandbox can use, with their state.
@@ -7947,6 +8433,25 @@ func (c *Client) ReleaseBuilder(ctx context.Context, id SandboxID, body ReleaseB
 	return c.Client.Do(req)
 }
 
+// RestartSandbox Stop a sandbox and start it again.
+//
+// Stops the sandbox if it runs, and starts it. The disk stays. The new
+// run has the settings that wait in `pending`. A sandbox with
+// `auto_remove` stays too.
+//
+// Corresponds with POST /v1/sandboxes/{id}/restart (the `RestartSandbox` operationId).
+func (c *Client) RestartSandbox(ctx context.Context, id SandboxID, params *RestartSandboxParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestartSandboxRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetSandboxSSH Get the SSH endpoint of a sandbox.
 //
 // Returns the users and the public host key of the SSH server in the
@@ -8007,6 +8512,11 @@ func (c *Client) StartSandbox(ctx context.Context, id SandboxID, params *StartSa
 }
 
 // StopSandbox Stop a sandbox. The disk stays.
+//
+// Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+// operation also removes it, and then has no `sandbox` at its end. When
+// the daemon keeps such a sandbox, a warning of the `sandbox` of the
+// operation tells why. A sandbox that does not run stays.
 //
 // Corresponds with POST /v1/sandboxes/{id}/stop (the `StopSandbox` operationId).
 func (c *Client) StopSandbox(ctx context.Context, id SandboxID, params *StopSandboxParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -8635,6 +9145,50 @@ func (c *Client) ListTemplates(ctx context.Context, reqEditors ...RequestEditorF
 // Corresponds with POST /v1/templates/import (the `ImportTemplate` operationId).
 func (c *Client) ImportTemplateWithBody(ctx context.Context, params *ImportTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewImportTemplateRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PruneTemplatesWithBody Remove templates and files that no sandbox uses.
+//
+// Removes the templates that have no reference any more and the files
+// that a pull left when it stopped. With `all`, it also removes each
+// template that no sandbox uses. Kits stay. While a pull or a create
+// runs, the answer is `409 conflict`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/templates/prune (the `PruneTemplates` operationId).
+func (c *Client) PruneTemplatesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPruneTemplatesRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PruneTemplates Remove templates and files that no sandbox uses.
+//
+// Removes the templates that have no reference any more and the files
+// that a pull left when it stopped. With `all`, it also removes each
+// template that no sandbox uses. Kits stay. While a pull or a create
+// runs, the answer is `409 conflict`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/templates/prune (the `PruneTemplates` operationId).
+func (c *Client) PruneTemplates(ctx context.Context, body PruneTemplatesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPruneTemplatesRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11084,6 +11638,53 @@ func NewGetSandboxRequest(server string, id SandboxID) (*http.Request, error) {
 	return req, nil
 }
 
+// NewUpdateSandboxRequest calls the generic UpdateSandbox builder with application/json body
+func NewUpdateSandboxRequest(server string, id SandboxID, body UpdateSandboxJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateSandboxRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewUpdateSandboxRequestWithBody constructs an http.Request for the UpdateSandbox method, with any body, and a specified content type
+func NewUpdateSandboxRequestWithBody(server string, id SandboxID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewApplySandboxChangesRequest calls the generic ApplySandboxChanges builder with application/json body
 func NewApplySandboxChangesRequest(server string, id SandboxID, params *ApplySandboxChangesParams, body ApplySandboxChangesJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -11785,6 +12386,91 @@ func NewRenewLeaseRequestWithBody(server string, id SandboxID, contentType strin
 	return req, nil
 }
 
+// NewGetSandboxLogsRequest constructs an http.Request for the GetSandboxLogs method
+func NewGetSandboxLogsRequest(server string, id SandboxID, params *GetSandboxLogsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/logs"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Source != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "source", *params.Source, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Tail != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "tail", *params.Tail, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Follow != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "follow", *params.Follow, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetSandboxMcpRequest constructs an http.Request for the GetSandboxMcp method
 func NewGetSandboxMcpRequest(server string, id SandboxID, params *GetSandboxMcpParams) (*http.Request, error) {
 	var err error
@@ -12101,6 +12787,82 @@ func NewReleaseBuilderRequestWithBody(server string, id SandboxID, contentType s
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRestartSandboxRequest constructs an http.Request for the RestartSandbox method
+func NewRestartSandboxRequest(server string, id SandboxID, params *RestartSandboxParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/restart"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Timeout != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "timeout", *params.Timeout, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -13260,6 +14022,46 @@ func NewImportTemplateRequestWithBody(server string, params *ImportTemplateParam
 	return req, nil
 }
 
+// NewPruneTemplatesRequest calls the generic PruneTemplates builder with application/json body
+func NewPruneTemplatesRequest(server string, body PruneTemplatesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPruneTemplatesRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPruneTemplatesRequestWithBody constructs an http.Request for the PruneTemplates method, with any body, and a specified content type
+func NewPruneTemplatesRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/templates/prune"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewPullTemplateRequest calls the generic PullTemplate builder with application/json body
 func NewPullTemplateRequest(server string, params *PullTemplateParams, body PullTemplateJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -13893,8 +14695,9 @@ type ClientWithResponsesInterface interface {
 	// `credential-helper` (a credential helper failed or did not answer
 	// in time), `driver-plugin` (a driver plug-in stopped or failed its
 	// health check), `auth-blocked` (20 failed authentications in one
-	// minute from one source) and `credential-rate` (a credential binding
-	// of a sandbox is over its rate limit).
+	// minute from one source), `credential-rate` (a credential binding
+	// of a sandbox is over its rate limit) and `auto-remove` (the daemon
+	// did not remove a sandbox with `auto_remove` after its stop).
 	//
 	// No event has a token, an authorisation code or the content of a
 	// file.
@@ -14157,13 +14960,17 @@ type ClientWithResponsesInterface interface {
 	// CancelOperationWithResponse Cancel a long operation.
 	//
 	// Cancels an operation that has not ended. These kinds can be
-	// cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
-	// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-	// ends in the state `failed`, with the error code `conflict` and the
-	// message "the operation was cancelled". An operation of another kind,
-	// or an operation that has ended, gives `conflict`. To cancel a
-	// `secret.login` or an `mcp.login` operation, a token needs the scope
-	// `admin`.
+	// cancelled: `sandbox.create`, `secret.login`, `template.save`,
+	// `template.push`, `template.import`, `sandbox.import`, `kit.pull` and
+	// `mcp.login`. The operation then ends in the state `failed`, with the
+	// error code `conflict` and the message "the operation was cancelled".
+	// An operation of another kind, or an operation that has ended, gives
+	// `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
+	// a token needs the scope `admin`.
+	//
+	// The cancel of a `sandbox.create` removes the new sandbox. When the
+	// create found a sandbox that exists, the sandbox stays, and only its
+	// start stops.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -14430,6 +15237,46 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/sandboxes/{id} (the `GetSandbox` operationId).
 	GetSandboxWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*GetSandboxResponse, error)
 
+	// UpdateSandboxWithBodyWithResponse Change the settings of a sandbox.
+	//
+	// Changes the settings that are in the body. The other settings stay.
+	//
+	// `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+	// once. The other settings apply at the next start: a stopped sandbox
+	// has them at once, and a sandbox that runs shows them in `pending`
+	// until it stops or starts again. On a backend that measures the disk
+	// (`gvisor`), a new disk limit also applies at once.
+	//
+	// The disk limit of a microVM sandbox can only grow. A mount or a
+	// shadow folder of a sandbox with kits cannot change. With a `run`
+	// token, the sources of `add_mounts` must be in the roots of the
+	// token.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/sandboxes/{id} (the `UpdateSandbox` operationId).
+	UpdateSandboxWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSandboxResponse, error)
+
+	// UpdateSandboxWithResponse Change the settings of a sandbox.
+	//
+	// Changes the settings that are in the body. The other settings stay.
+	//
+	// `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+	// once. The other settings apply at the next start: a stopped sandbox
+	// has them at once, and a sandbox that runs shows them in `pending`
+	// until it stops or starts again. On a backend that measures the disk
+	// (`gvisor`), a new disk limit also applies at once.
+	//
+	// The disk limit of a microVM sandbox can only grow. A mount or a
+	// shadow folder of a sandbox with kits cannot change. With a `run`
+	// token, the sources of `add_mounts` must be in the roots of the
+	// token.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /v1/sandboxes/{id} (the `UpdateSandbox` operationId).
+	UpdateSandboxWithResponse(ctx context.Context, id SandboxID, body UpdateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSandboxResponse, error)
+
 	// ApplySandboxChangesWithBodyWithResponse Copy the changes of a sandbox in review mode to the host.
 	//
 	// Copies the selected changes from the sandbox to the host workspace,
@@ -14669,6 +15516,28 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
 	RenewLeaseWithResponse(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewLeaseResponse, error)
 
+	// GetSandboxLogsWithResponse Read the logs of a sandbox.
+	//
+	// Gives the output of the agent session and the log of the helper
+	// process of the sandbox, sorted by time. Each line of the answer is one
+	// `SandboxLogEntry`. The daemon keeps the logs after the sandbox stops,
+	// and removes them with the sandbox. It keeps only the last output, up
+	// to 12 MiB for the agent and 3 MiB for the helper.
+	//
+	// The agent output has the text of the terminal, with no control
+	// characters and no terminal commands. A line that the agent writes again
+	// and again, for example a progress bar, is there one time. The last
+	// entries are the lines that are on the terminal now.
+	//
+	// The agent output is untrusted data of the sandbox. It can have what the
+	// user typed and what the agent showed, so the route needs the scope
+	// `run`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/logs (the `GetSandboxLogs` operationId).
+	GetSandboxLogsWithResponse(ctx context.Context, id SandboxID, params *GetSandboxLogsParams, reqEditors ...RequestEditorFn) (*GetSandboxLogsResponse, error)
+
 	// GetSandboxMcpWithResponse Get the MCP gateway state of a sandbox.
 	//
 	// Returns the MCP servers that the sandbox can use, with their state.
@@ -14816,6 +15685,17 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
 	ReleaseBuilderWithResponse(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseBuilderResponse, error)
 
+	// RestartSandboxWithResponse Stop a sandbox and start it again.
+	//
+	// Stops the sandbox if it runs, and starts it. The disk stays. The new
+	// run has the settings that wait in `pending`. A sandbox with
+	// `auto_remove` stays too.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/restart (the `RestartSandbox` operationId).
+	RestartSandboxWithResponse(ctx context.Context, id SandboxID, params *RestartSandboxParams, reqEditors ...RequestEditorFn) (*RestartSandboxResponse, error)
+
 	// GetSandboxSSHWithResponse Get the SSH endpoint of a sandbox.
 	//
 	// Returns the users and the public host key of the SSH server in the
@@ -14852,6 +15732,11 @@ type ClientWithResponsesInterface interface {
 	StartSandboxWithResponse(ctx context.Context, id SandboxID, params *StartSandboxParams, reqEditors ...RequestEditorFn) (*StartSandboxResponse, error)
 
 	// StopSandboxWithResponse Stop a sandbox. The disk stays.
+	//
+	// Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+	// operation also removes it, and then has no `sandbox` at its end. When
+	// the daemon keeps such a sandbox, a warning of the `sandbox` of the
+	// operation tells why. A sandbox that does not run stays.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -15215,6 +16100,30 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/templates/import (the `ImportTemplate` operationId).
 	ImportTemplateWithBodyWithResponse(ctx context.Context, params *ImportTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ImportTemplateResponse, error)
+
+	// PruneTemplatesWithBodyWithResponse Remove templates and files that no sandbox uses.
+	//
+	// Removes the templates that have no reference any more and the files
+	// that a pull left when it stopped. With `all`, it also removes each
+	// template that no sandbox uses. Kits stay. While a pull or a create
+	// runs, the answer is `409 conflict`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/templates/prune (the `PruneTemplates` operationId).
+	PruneTemplatesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PruneTemplatesResponse, error)
+
+	// PruneTemplatesWithResponse Remove templates and files that no sandbox uses.
+	//
+	// Removes the templates that have no reference any more and the files
+	// that a pull left when it stopped. With `all`, it also removes each
+	// template that no sandbox uses. Kits stay. While a pull or a create
+	// runs, the answer is `409 conflict`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/templates/prune (the `PruneTemplates` operationId).
+	PruneTemplatesWithResponse(ctx context.Context, body PruneTemplatesJSONRequestBody, reqEditors ...RequestEditorFn) (*PruneTemplatesResponse, error)
 
 	// PullTemplateWithBodyWithResponse Pull a template image.
 	//
@@ -17242,6 +18151,54 @@ func (r GetSandboxResponse) ContentType() string {
 	return ""
 }
 
+type UpdateSandboxResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Sandbox
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateSandboxResponse) GetJSON200() *Sandbox {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r UpdateSandboxResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateSandboxResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateSandboxResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateSandboxResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateSandboxResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ApplySandboxChangesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -17817,6 +18774,47 @@ func (r RenewLeaseResponse) ContentType() string {
 	return ""
 }
 
+type GetSandboxLogsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetSandboxLogsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSandboxLogsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSandboxLogsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSandboxLogsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSandboxLogsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSandboxMcpResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -18134,6 +19132,54 @@ func (r ReleaseBuilderResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ReleaseBuilderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RestartSandboxResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r RestartSandboxResponse) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RestartSandboxResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RestartSandboxResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RestartSandboxResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestartSandboxResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RestartSandboxResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -19456,6 +20502,54 @@ func (r ImportTemplateResponse) ContentType() string {
 	return ""
 }
 
+type PruneTemplatesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TemplatePruneResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PruneTemplatesResponse) GetJSON200() *TemplatePruneResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PruneTemplatesResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PruneTemplatesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PruneTemplatesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PruneTemplatesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PruneTemplatesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type PullTemplateResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -20039,8 +21133,9 @@ func (c *ClientWithResponses) AnswerApprovalWithResponse(ctx context.Context, id
 // `credential-helper` (a credential helper failed or did not answer
 // in time), `driver-plugin` (a driver plug-in stopped or failed its
 // health check), `auth-blocked` (20 failed authentications in one
-// minute from one source) and `credential-rate` (a credential binding
-// of a sandbox is over its rate limit).
+// minute from one source), `credential-rate` (a credential binding
+// of a sandbox is over its rate limit) and `auto-remove` (the daemon
+// did not remove a sandbox with `auto_remove` after its stop).
 //
 // No event has a token, an authorisation code or the content of a
 // file.
@@ -20447,13 +21542,17 @@ func (c *ClientWithResponses) StartMcpLoginWithResponse(ctx context.Context, sco
 // CancelOperationWithResponse Cancel a long operation.
 //
 // Cancels an operation that has not ended. These kinds can be
-// cancelled: `secret.login`, `template.save`, `template.push`, `template.import`,
-// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-// ends in the state `failed`, with the error code `conflict` and the
-// message "the operation was cancelled". An operation of another kind,
-// or an operation that has ended, gives `conflict`. To cancel a
-// `secret.login` or an `mcp.login` operation, a token needs the scope
-// `admin`.
+// cancelled: `sandbox.create`, `secret.login`, `template.save`,
+// `template.push`, `template.import`, `sandbox.import`, `kit.pull` and
+// `mcp.login`. The operation then ends in the state `failed`, with the
+// error code `conflict` and the message "the operation was cancelled".
+// An operation of another kind, or an operation that has ended, gives
+// `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
+// a token needs the scope `admin`.
+//
+// The cancel of a `sandbox.create` removes the new sandbox. When the
+// create found a sandbox that exists, the sandbox stays, and only its
+// start stops.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -20870,6 +21969,58 @@ func (c *ClientWithResponses) GetSandboxWithResponse(ctx context.Context, id San
 	return ParseGetSandboxResponse(rsp)
 }
 
+// UpdateSandboxWithBodyWithResponse Change the settings of a sandbox.
+//
+// Changes the settings that are in the body. The other settings stay.
+//
+// `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+// once. The other settings apply at the next start: a stopped sandbox
+// has them at once, and a sandbox that runs shows them in `pending`
+// until it stops or starts again. On a backend that measures the disk
+// (`gvisor`), a new disk limit also applies at once.
+//
+// The disk limit of a microVM sandbox can only grow. A mount or a
+// shadow folder of a sandbox with kits cannot change. With a `run`
+// token, the sources of `add_mounts` must be in the roots of the
+// token.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/sandboxes/{id} (the `UpdateSandbox` operationId).
+func (c *ClientWithResponses) UpdateSandboxWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateSandboxResponse, error) {
+	rsp, err := c.UpdateSandboxWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSandboxResponse(rsp)
+}
+
+// UpdateSandboxWithResponse Change the settings of a sandbox.
+//
+// Changes the settings that are in the body. The other settings stay.
+//
+// `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+// once. The other settings apply at the next start: a stopped sandbox
+// has them at once, and a sandbox that runs shows them in `pending`
+// until it stops or starts again. On a backend that measures the disk
+// (`gvisor`), a new disk limit also applies at once.
+//
+// The disk limit of a microVM sandbox can only grow. A mount or a
+// shadow folder of a sandbox with kits cannot change. With a `run`
+// token, the sources of `add_mounts` must be in the roots of the
+// token.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /v1/sandboxes/{id} (the `UpdateSandbox` operationId).
+func (c *ClientWithResponses) UpdateSandboxWithResponse(ctx context.Context, id SandboxID, body UpdateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateSandboxResponse, error) {
+	rsp, err := c.UpdateSandbox(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateSandboxResponse(rsp)
+}
+
 // ApplySandboxChangesWithBodyWithResponse Copy the changes of a sandbox in review mode to the host.
 //
 // Copies the selected changes from the sandbox to the host workspace,
@@ -21211,6 +22362,34 @@ func (c *ClientWithResponses) RenewLeaseWithResponse(ctx context.Context, id San
 	return ParseRenewLeaseResponse(rsp)
 }
 
+// GetSandboxLogsWithResponse Read the logs of a sandbox.
+//
+// Gives the output of the agent session and the log of the helper
+// process of the sandbox, sorted by time. Each line of the answer is one
+// `SandboxLogEntry`. The daemon keeps the logs after the sandbox stops,
+// and removes them with the sandbox. It keeps only the last output, up
+// to 12 MiB for the agent and 3 MiB for the helper.
+//
+// The agent output has the text of the terminal, with no control
+// characters and no terminal commands. A line that the agent writes again
+// and again, for example a progress bar, is there one time. The last
+// entries are the lines that are on the terminal now.
+//
+// The agent output is untrusted data of the sandbox. It can have what the
+// user typed and what the agent showed, so the route needs the scope
+// `run`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/sandboxes/{id}/logs (the `GetSandboxLogs` operationId).
+func (c *ClientWithResponses) GetSandboxLogsWithResponse(ctx context.Context, id SandboxID, params *GetSandboxLogsParams, reqEditors ...RequestEditorFn) (*GetSandboxLogsResponse, error) {
+	rsp, err := c.GetSandboxLogs(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSandboxLogsResponse(rsp)
+}
+
 // GetSandboxMcpWithResponse Get the MCP gateway state of a sandbox.
 //
 // Returns the MCP servers that the sandbox can use, with their state.
@@ -21412,6 +22591,23 @@ func (c *ClientWithResponses) ReleaseBuilderWithResponse(ctx context.Context, id
 	return ParseReleaseBuilderResponse(rsp)
 }
 
+// RestartSandboxWithResponse Stop a sandbox and start it again.
+//
+// Stops the sandbox if it runs, and starts it. The disk stays. The new
+// run has the settings that wait in `pending`. A sandbox with
+// `auto_remove` stays too.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/restart (the `RestartSandbox` operationId).
+func (c *ClientWithResponses) RestartSandboxWithResponse(ctx context.Context, id SandboxID, params *RestartSandboxParams, reqEditors ...RequestEditorFn) (*RestartSandboxResponse, error) {
+	rsp, err := c.RestartSandbox(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestartSandboxResponse(rsp)
+}
+
 // GetSandboxSSHWithResponse Get the SSH endpoint of a sandbox.
 //
 // Returns the users and the public host key of the SSH server in the
@@ -21466,6 +22662,11 @@ func (c *ClientWithResponses) StartSandboxWithResponse(ctx context.Context, id S
 }
 
 // StopSandboxWithResponse Stop a sandbox. The disk stays.
+//
+// Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+// operation also removes it, and then has no `sandbox` at its end. When
+// the daemon keeps such a sandbox, a warning of the `sandbox` of the
+// operation tells why. A sandbox that does not run stays.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -22014,6 +23215,42 @@ func (c *ClientWithResponses) ImportTemplateWithBodyWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseImportTemplateResponse(rsp)
+}
+
+// PruneTemplatesWithBodyWithResponse Remove templates and files that no sandbox uses.
+//
+// Removes the templates that have no reference any more and the files
+// that a pull left when it stopped. With `all`, it also removes each
+// template that no sandbox uses. Kits stay. While a pull or a create
+// runs, the answer is `409 conflict`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/templates/prune (the `PruneTemplates` operationId).
+func (c *ClientWithResponses) PruneTemplatesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PruneTemplatesResponse, error) {
+	rsp, err := c.PruneTemplatesWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePruneTemplatesResponse(rsp)
+}
+
+// PruneTemplatesWithResponse Remove templates and files that no sandbox uses.
+//
+// Removes the templates that have no reference any more and the files
+// that a pull left when it stopped. With `all`, it also removes each
+// template that no sandbox uses. Kits stay. While a pull or a create
+// runs, the answer is `409 conflict`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/templates/prune (the `PruneTemplates` operationId).
+func (c *ClientWithResponses) PruneTemplatesWithResponse(ctx context.Context, body PruneTemplatesJSONRequestBody, reqEditors ...RequestEditorFn) (*PruneTemplatesResponse, error) {
+	rsp, err := c.PruneTemplates(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePruneTemplatesResponse(rsp)
 }
 
 // PullTemplateWithBodyWithResponse Pull a template image.
@@ -23546,6 +24783,39 @@ func ParseGetSandboxResponse(rsp *http.Response) (*GetSandboxResponse, error) {
 	return response, nil
 }
 
+// ParseUpdateSandboxResponse parses an HTTP response from a UpdateSandboxWithResponse call
+func ParseUpdateSandboxResponse(rsp *http.Response) (*UpdateSandboxResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateSandboxResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Sandbox
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseApplySandboxChangesResponse parses an HTTP response from a ApplySandboxChangesWithResponse call
 func ParseApplySandboxChangesResponse(rsp *http.Response) (*ApplySandboxChangesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -23935,6 +25205,32 @@ func ParseRenewLeaseResponse(rsp *http.Response) (*RenewLeaseResponse, error) {
 	return response, nil
 }
 
+// ParseGetSandboxLogsResponse parses an HTTP response from a GetSandboxLogsWithResponse call
+func ParseGetSandboxLogsResponse(rsp *http.Response) (*GetSandboxLogsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSandboxLogsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSandboxMcpResponse parses an HTTP response from a GetSandboxMcpWithResponse call
 func ParseGetSandboxMcpResponse(rsp *http.Response) (*GetSandboxMcpResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -24147,6 +25443,39 @@ func ParseReleaseBuilderResponse(rsp *http.Response) (*ReleaseBuilderResponse, e
 	}
 
 	response := &ReleaseBuilderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestartSandboxResponse parses an HTTP response from a RestartSandboxWithResponse call
+func ParseRestartSandboxResponse(rsp *http.Response) (*RestartSandboxResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestartSandboxResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -25076,6 +26405,39 @@ func ParseImportTemplateResponse(rsp *http.Response) (*ImportTemplateResponse, e
 	return response, nil
 }
 
+// ParsePruneTemplatesResponse parses an HTTP response from a PruneTemplatesWithResponse call
+func ParsePruneTemplatesResponse(rsp *http.Response) (*PruneTemplatesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PruneTemplatesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TemplatePruneResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParsePullTemplateResponse parses an HTTP response from a PullTemplateWithResponse call
 func ParsePullTemplateResponse(rsp *http.Response) (*PullTemplateResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -25509,6 +26871,9 @@ type ServerInterface interface {
 	// GetSandbox Get one sandbox.
 	// (GET /v1/sandboxes/{id})
 	GetSandbox(w http.ResponseWriter, r *http.Request, id SandboxID)
+	// UpdateSandbox Change the settings of a sandbox.
+	// (PATCH /v1/sandboxes/{id})
+	UpdateSandbox(w http.ResponseWriter, r *http.Request, id SandboxID)
 	// ApplySandboxChanges Copy the changes of a sandbox in review mode to the host.
 	// (POST /v1/sandboxes/{id}/apply)
 	ApplySandboxChanges(w http.ResponseWriter, r *http.Request, id SandboxID, params ApplySandboxChangesParams)
@@ -25548,6 +26913,9 @@ type ServerInterface interface {
 	// RenewLease Renew the lease of a builder sandbox.
 	// (POST /v1/sandboxes/{id}/lease)
 	RenewLease(w http.ResponseWriter, r *http.Request, id SandboxID)
+	// GetSandboxLogs Read the logs of a sandbox.
+	// (GET /v1/sandboxes/{id}/logs)
+	GetSandboxLogs(w http.ResponseWriter, r *http.Request, id SandboxID, params GetSandboxLogsParams)
 	// GetSandboxMcp Get the MCP gateway state of a sandbox.
 	// (GET /v1/sandboxes/{id}/mcp)
 	GetSandboxMcp(w http.ResponseWriter, r *http.Request, id SandboxID, params GetSandboxMcpParams)
@@ -25566,6 +26934,9 @@ type ServerInterface interface {
 	// ReleaseBuilder End the lease of a builder sandbox at the end of a build.
 	// (POST /v1/sandboxes/{id}/release)
 	ReleaseBuilder(w http.ResponseWriter, r *http.Request, id SandboxID)
+	// RestartSandbox Stop a sandbox and start it again.
+	// (POST /v1/sandboxes/{id}/restart)
+	RestartSandbox(w http.ResponseWriter, r *http.Request, id SandboxID, params RestartSandboxParams)
 	// GetSandboxSSH Get the SSH endpoint of a sandbox.
 	// (GET /v1/sandboxes/{id}/ssh)
 	GetSandboxSSH(w http.ResponseWriter, r *http.Request, id SandboxID)
@@ -25650,6 +27021,9 @@ type ServerInterface interface {
 	// ImportTemplate Import a template image from a tar stream.
 	// (POST /v1/templates/import)
 	ImportTemplate(w http.ResponseWriter, r *http.Request, params ImportTemplateParams)
+	// PruneTemplates Remove templates and files that no sandbox uses.
+	// (POST /v1/templates/prune)
+	PruneTemplates(w http.ResponseWriter, r *http.Request)
 	// PullTemplate Pull a template image.
 	// (POST /v1/templates/pull)
 	PullTemplate(w http.ResponseWriter, r *http.Request, params PullTemplateParams)
@@ -27312,6 +28686,32 @@ func (siw *ServerInterfaceWrapper) GetSandbox(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateSandbox operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSandbox(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSandbox(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ApplySandboxChanges operation middleware
 func (siw *ServerInterfaceWrapper) ApplySandboxChanges(w http.ResponseWriter, r *http.Request) {
 
@@ -27830,6 +29230,74 @@ func (siw *ServerInterfaceWrapper) RenewLease(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// GetSandboxLogs operation middleware
+func (siw *ServerInterfaceWrapper) GetSandboxLogs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetSandboxLogsParams
+
+	// ------------- Optional query parameter "source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "source", r.URL.Query(), &params.Source, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "source"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tail" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tail", r.URL.Query(), &params.Tail, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tail"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tail", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "follow" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "follow", r.URL.Query(), &params.Follow, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "follow"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "follow", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSandboxLogs(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSandboxMcp operation middleware
 func (siw *ServerInterfaceWrapper) GetSandboxMcp(w http.ResponseWriter, r *http.Request) {
 
@@ -28046,6 +29514,69 @@ func (siw *ServerInterfaceWrapper) ReleaseBuilder(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReleaseBuilder(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestartSandbox operation middleware
+func (siw *ServerInterfaceWrapper) RestartSandbox(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RestartSandboxParams
+
+	// ------------- Optional query parameter "timeout" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "timeout", r.URL.Query(), &params.Timeout, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "timeout"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "timeout", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestartSandbox(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -28875,6 +30406,20 @@ func (siw *ServerInterfaceWrapper) ImportTemplate(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// PruneTemplates operation middleware
+func (siw *ServerInterfaceWrapper) PruneTemplates(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PruneTemplates(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PullTemplate operation middleware
 func (siw *ServerInterfaceWrapper) PullTemplate(w http.ResponseWriter, r *http.Request) {
 
@@ -29343,8 +30888,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes", wrapper.CreateSandbox)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/sandboxes/{id}", wrapper.DeleteSandbox)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}", wrapper.GetSandbox)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/sandboxes/{id}", wrapper.UpdateSandbox)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/start", wrapper.StartSandbox)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/stop", wrapper.StopSandbox)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/restart", wrapper.RestartSandbox)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/logs", wrapper.GetSandboxLogs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/lease", wrapper.RenewLease)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/release", wrapper.ReleaseBuilder)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/exec", wrapper.CreateExec)
@@ -29379,6 +30927,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/templates", wrapper.ListTemplates)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/pull", wrapper.PullTemplate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/save", wrapper.SaveTemplate)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/prune", wrapper.PruneTemplates)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/push", wrapper.PushTemplate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/templates/{id}/archive", wrapper.ExportTemplate)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/templates/{id}", wrapper.DeleteTemplate)

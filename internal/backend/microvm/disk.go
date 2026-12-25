@@ -25,8 +25,11 @@ import (
 // with mode 0600. The file has no allocated blocks, so it reads as zeros,
 // and the guest makes its file system on the first boot. On Windows, the
 // file gets the sparse mark of NTFS before it gets its size. When p
-// exists, makeDisk does not change it, so a start never removes the data
-// of a sandbox. A symbolic link or another file type at p is an error.
+// exists, makeDisk never changes its data, so a start never removes the
+// data of a sandbox. It only makes a file that is smaller than size
+// larger: the new part has no allocated blocks, and stage 0 of the guest
+// makes the file system larger. A symbolic link or another file type at p
+// is an error.
 func makeDisk(p string, size int64) error {
 	if size <= 0 || size%512 != 0 {
 		return fmt.Errorf("bad disk size %d", size)
@@ -40,7 +43,10 @@ func makeDisk(p string, size int64) error {
 		if !fi.Mode().IsRegular() {
 			return fmt.Errorf("the disk %s is not a regular file", p)
 		}
-		return nil
+		if fi.Size() >= size {
+			return nil
+		}
+		return growDisk(p, size)
 	}
 	if err != nil {
 		return err
@@ -60,6 +66,22 @@ func makeDisk(p string, size int64) error {
 	if err := f.Close(); err != nil {
 		os.Remove(p)
 		return err
+	}
+	return nil
+}
+
+// growDisk sets the size of the disk p, which is smaller than size.
+func growDisk(p string, size int64) error {
+	f, err := openWriteNoFollow(p)
+	if err != nil {
+		return err
+	}
+	err = f.Truncate(size)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("make the disk %s larger: %w", p, err)
 	}
 	return nil
 }

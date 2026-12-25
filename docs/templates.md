@@ -311,7 +311,9 @@ version, and the builder sandbox does not have the image.
 | Load a template from a file | `sandpit template load my-template.tar` |
 | Push a template to a registry | `sandpit template push my-template:1 ghcr.io/acme/my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
+| Remove all templates that no sandbox uses | `sandpit template prune --all` |
 | Show the disk use | `sandpit df` |
+| Show the disk use of each template | `sandpit df --verbose` |
 | Show the builder sandboxes with the build cache | `sandpit template cache ls` |
 | Remove the build cache | `sandpit template cache prune` |
 
@@ -322,6 +324,14 @@ A template can have more than one name, for example when two tags point to
 the same image. `sandpit template ls` then shows one row for each name, with
 the same ID. `sandpit template rm NAME` removes only that name when the
 template has another one.
+
+A pull that stops, for example because you press Ctrl+C, keeps the layers that
+it has. A new pull of the same template goes on from there. The daemon removes
+these files after one hour. `sandpit template prune` removes them at once.
+
+`sandpit template prune --all` keeps the templates of the build cache, because
+the builder sandboxes use them. To remove these templates too, run
+`sandpit template cache prune` first.
 
 When you pull a tag again and it points to a new image, the old template
 loses the tag. The daemon removes it at once if no sandbox uses it. Else it
@@ -598,6 +608,9 @@ $ sandpit template build -t my-tools:1 --secret id=npm,src=$HOME/.npmrc .
   it does not find a value that a step changed, for example with Base64.
 - `--secret` is not for `--official` and `sandpit kit build`.
 
+For a complete example, see
+[examples/custom-template](../examples/custom-template/README.md).
+
 ### Rules for a custom template
 
 - Start from `ghcr.io/itbm-labs/sandpit/base:1`, or make sure that the image has a
@@ -759,7 +772,8 @@ again.
 - A save has a time limit of 3 hours, with the stop and the start of the
   sandbox. On a microVM backend, the export VM has a limit of 2 hours.
 - The new layer can have at most 2,000,000 entries. Its size can be at most
-  the disk limit of the sandbox, or 64 GiB when that is smaller.
+  the disk limit of the sandbox, or 64 GiB when that is smaller. On the
+  gVisor backend, you can also save a sandbox above its disk limit.
 - The templates folder must have free disk space for the disk use of the
   sandbox, plus 1 GiB.
 - The save stops when the upper layer has an overlay redirect or metacopy

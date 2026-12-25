@@ -1,0 +1,29 @@
+# The rules of the files in this repository for editors
+# (https://editorconfig.org). gofmt, ESLint and ruff check the format of the
+# code. This file only makes new files correct from the start.
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[{*.go,go.mod,Makefile,*.sh,*.c,*.h,*.s}]
+indent_style = tab
+indent_size = 8
+
+[{*.py,*.toml,*.ps1,Dockerfile}]
+indent_size = 4
+
+# Test data and generated files keep the bytes that a tool wrote.
+[{**/testdata/**,**/*.golden,**/_generated/**,**/generated/**,**/bindings/**,pkg/api/api.gen.go,docs/cli.md,docs/api-scopes.md}]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
+indent_size = unset

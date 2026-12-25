@@ -71,7 +71,7 @@ func (a *app) publishMissing(ctx context.Context, c *client.Client, sb *api.Sand
 	for _, p := range ports {
 		got, err := c.PublishPort(ctx, sb.Name, p)
 		if err != nil {
-			return freePortErr(err, p.HostPort, p.GuestPort)
+			return a.freePortErr(err, p.HostPort, p.GuestPort)
 		}
 		out = append(out, *got)
 	}

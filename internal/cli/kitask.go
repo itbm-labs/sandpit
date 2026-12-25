@@ -32,9 +32,6 @@ func isKitApprovalError(err error) bool {
 
 // kitOp is a create or a recreate of a sandbox with kits.
 type kitOp struct {
-	// what names the operation in the progress lines, for example
-	// "create".
-	what string
 	// name is the name of the sandbox, or "" when the caller does not know
 	// it.
 	name string
@@ -44,15 +41,16 @@ type kitOp struct {
 	// reject returns the field of the request with the capability types to
 	// turn off. runKitOp adds the types that the user turned off.
 	reject **[]string
-	// start starts the operation.
-	start func() (*api.Operation, error)
+	// run starts the operation and waits for it. asked tells that a kit
+	// approval of the daemon came: the user, or --no-input, answered it.
+	run func() (op *api.Operation, asked bool, err error)
 }
 
-// runKitOp starts the operation o and waits for it. When the kits need an
+// runKitOp runs the operation o. When the kits need an
 // approval, and the daemon could not ask, runKitOp asks in the terminal,
-// stores a grant for the kits and starts the operation one more time.
+// stores a grant for the kits and runs the operation one more time.
 func (a *app) runKitOp(ctx context.Context, c *client.Client, o kitOp) (*api.Operation, error) {
-	op, asked, err := a.startKitOp(ctx, c, o)
+	op, asked, err := o.run()
 	if err == nil || asked || !isKitApprovalError(err) || !a.canAsk() || len(o.kits) == 0 {
 		return op, err
 	}
@@ -63,17 +61,8 @@ func (a *app) runKitOp(ctx context.Context, c *client.Client, o kitOp) (*api.Ope
 	case !ok:
 		return op, err
 	}
-	op, _, err = a.startKitOp(ctx, c, o)
+	op, _, err = o.run()
 	return op, err
-}
-
-// startKitOp starts the operation o and waits for it. asked tells that a
-// kit approval of the daemon came: the user, or --no-input, answered it.
-func (a *app) startKitOp(ctx context.Context, c *client.Client, o kitOp) (op *api.Operation, asked bool, err error) {
-	if op, err = o.start(); err != nil {
-		return nil, false, err
-	}
-	return a.waitKitOp(ctx, c, op.Id, o.what, o.name)
 }
 
 // askKitGrant shows the new permissions of the kits of o and asks. With the
