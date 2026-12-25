@@ -85,7 +85,7 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 			f.dialFailedTLS(guest, audit.PathTransparent, u, err)
 			return
 		}
-		intercept := u.dec.Action == policy.Allow && f.needsIntercept(host, port, u.dec)
+		intercept := u.dec.Action == policy.Allow && f.needsIntercept(host, dst, port, u.dec)
 		up := early.take(f, u, intercept, sniName)
 		if u.dec.Action != policy.Allow {
 			f.denyTLS(guest, audit.PathTransparent, host, dst, port, u.dec)
@@ -380,7 +380,7 @@ func (f *flow) handleConnect(w http.ResponseWriter, r *http.Request) {
 		refuseBlocked(w, f.blocked(u, u.dec))
 		return
 	}
-	intercept := f.needsIntercept(u.host, port, u.dec)
+	intercept := f.needsIntercept(u.host, u.ip, port, u.dec)
 	var up net.Conn
 	if !intercept {
 		// Dial first, so that a failure gets an HTTP answer.
@@ -493,7 +493,7 @@ func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn
 				f.denyTLS(guest, audit.PathForward, sni, netip.Addr{}, u.port, d)
 				return
 			}
-			if f.needsIntercept(sni, u.port, d) {
+			if f.needsIntercept(sni, netip.Addr{}, u.port, d) {
 				f.intercept(guest, su, audit.PathForward)
 				return
 			}

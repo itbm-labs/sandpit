@@ -1032,9 +1032,13 @@ The definition of a custom secret has these parts:
 | Prefix | `--prefix` | The start of the placeholder: at most 32 of `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`. The default is `sandpit-cs-`. Use a prefix when a tool checks the start of the key. |
 | Scope | `--sandbox` | `global` (the default), or the name of a sandbox that exists. |
 
-Give the name of the host when it has one, and not its IP address. The gateway
-does not decrypt a connection to an IP address only for a secret. Such a
-request keeps the placeholder, and the server refuses it.
+Give the host as it is in the URL of the requests. A secret for an IP address
+is only for a URL with this address, and not for a name that leads to it. The
+gateway checks the certificate of the server. For a URL with an IP address,
+the certificate must have this address as a subject alternative name. When the
+certificate is from a CA of your company, give the CA with the setting
+[`network.upstream_ca_file`](configuration.md#keys). Else the gateway
+refuses the request with the status 502, and the value does not leave it.
 
 These guest variables are reserved, and a custom secret cannot use them:
 `PATH`, `HOME`, `SSH_AUTH_SOCK`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
