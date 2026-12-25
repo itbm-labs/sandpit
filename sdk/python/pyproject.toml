@@ -9,6 +9,8 @@ version = "0.1.0.dev0"
 description = "The Python SDK of the Sandpit daemon API"
 readme = "README.md"
 license = "Apache-2.0"
+# A copy of the LICENSE of the repository. TestSDKLicence checks it.
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 classifiers = [
     "Programming Language :: Python :: 3",
