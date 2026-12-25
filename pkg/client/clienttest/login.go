@@ -263,6 +263,7 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 var cancelKinds = map[api.OperationKind]bool{
 	api.OperationKindSandboxCreate:  true,
 	api.OperationKindSecretLogin:    true,
+	api.OperationKindTemplatePull:   true,
 	api.OperationKindTemplateSave:   true,
 	api.OperationKindSandboxImport:  true,
 	api.OperationKindTemplateImport: true,
@@ -285,7 +286,8 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	case op.FinishedAt != nil || (op.State != api.OperationStatePending && op.State != api.OperationStateRunning):
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("operation %s has ended, so it cannot be cancelled", id), "")
 		return
-	case !cancelKinds[op.Kind], op.Kind == api.OperationKindSandboxCreate && s.NoCreateCancel:
+	case !cancelKinds[op.Kind], op.Kind == api.OperationKindSandboxCreate && s.NoCreateCancel,
+		op.Kind == api.OperationKindTemplatePull && s.NoPullCancel:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
 			"Only a create (sandbox.create), an OAuth login (secret.login or mcp.login), a template save (template.save), "+
 				"an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled.")

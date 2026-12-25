@@ -83,6 +83,9 @@ type Server struct {
 	// NoCreateCancel makes the fake an older daemon, which cannot cancel a
 	// create.
 	NoCreateCancel bool
+	// NoPullCancel makes the fake an older daemon, which cannot cancel a
+	// template pull.
+	NoPullCancel bool
 	// NoUpdate makes the fake an older daemon, which has no call to change
 	// the settings of a sandbox, none to restart it and none for its logs.
 	// It refuses a create with one of these settings (lifecycle.go).

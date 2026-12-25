@@ -314,6 +314,8 @@ version, and the builder sandbox does not have the image.
 A pull that stops, for example because you press Ctrl+C, keeps the layers that
 it has. A new pull of the same template goes on from there. The daemon removes
 these files after one hour. `sandpit template prune` removes them at once.
+With a daemon that cannot cancel a pull, the download goes on, and the CLI
+tells you.
 
 When you pull a tag again and it points to a new image, the old template
 loses the tag. The daemon removes it at once if no sandbox uses it. Else it

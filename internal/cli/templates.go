@@ -78,14 +78,6 @@ func (a *app) templateLsCmd() *cobra.Command {
 	}
 }
 
-func (a *app) pullTemplate(ctx context.Context, c *client.Client, ref string) (*api.Operation, error) {
-	op, err := c.PullTemplate(ctx, ref)
-	if err != nil {
-		return nil, err
-	}
-	return a.waitOp(ctx, c, op.Id, "pull")
-}
-
 // pullOpts are the options of template pull.
 type pullOpts struct {
 	tag string
@@ -106,7 +98,9 @@ sends it to the daemon (a template import). The CLI does the same with
 --tag, and the new template gets the name NAME. Without --tag, the image
 must have a name: a tag in the archive, or the annotation
 io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
-layout.`,
+layout.
+
+Press Ctrl-C to cancel a pull. The daemon then stops the download.`,
 		Example: `  sandpit template pull registry.example.com/team/codex:1
   sandpit template pull docker-archive:/tmp/my-template.tar
   sandpit --host build template pull --tag my-template:1 oci-layout:./out:1`,
