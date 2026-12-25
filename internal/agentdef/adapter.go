@@ -83,6 +83,9 @@ func (d *Definition) Adapter(labels map[string]string) agents.Agent {
 	if d.MCP != nil {
 		a.MCP = d.MCP.adapter()
 	}
+	if d.Model != nil {
+		a.Model = d.Model.adapter()
+	}
 	return agents.New(a)
 }
 

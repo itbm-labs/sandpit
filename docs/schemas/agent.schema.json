@@ -163,6 +163,23 @@
         "url_key": {"description": "The key of a server that holds its URL.", "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "default": "url"},
         "type": {"description": "The value of the key type of a server, for example http. The default is no such key.", "type": "string", "maxLength": 64}
       }
+    },
+    "model": {
+      "description": "How the agent uses the model server of the option --provider.",
+      "type": "object",
+      "required": ["api", "env"],
+      "additionalProperties": false,
+      "properties": {
+        "api": {"description": "The API that the agent uses.", "enum": ["anthropic", "openai-chat", "openai-responses"]},
+        "env": {
+          "description": "The environment variables for the agent. {base_url}, {model}, {api_key} and {context_window} in a value get the values of the server. A variable must have {base_url}, and a variable must have {model}.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 128,
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]{0,255}$"},
+          "additionalProperties": {"$ref": "#/$defs/scalar"}
+        }
+      }
     }
   },
   "$defs": {

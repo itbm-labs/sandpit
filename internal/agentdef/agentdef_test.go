@@ -1,6 +1,7 @@
 package agentdef
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -193,6 +194,13 @@ func TestParseErrors(t *testing.T) {
 		"mcp key":        {head + "mcp: {path: ~/x.json}\n", "agent.yaml:5:6: mcp: needs key"},
 		"mcp bad key":    {head + "mcp: {path: ~/x.json, key: \"a b\"}\n", "mcp.key:"},
 		"mcp url key":    {head + "mcp: {path: ~/x.json, key: a, url_key: \"a b\"}\n", "mcp.url_key: must have only letters"},
+		"model api":      {head + "model: {env: {U: \"{base_url}{model}\"}}\n", "agent.yaml:5:8: model: needs api"},
+		"model bad api":  {head + "model: {api: openai, env: {U: \"{base_url}{model}\"}}\n", `agent.yaml:5:14: model.api: unknown API "openai": use one of anthropic, openai-chat, openai-responses`},
+		"model no env":   {head + "model: {api: anthropic}\n", "agent.yaml:5:8: model: needs env with a variable that has {base_url}"},
+		"model no name":  {head + "model: {api: anthropic, env: {U: \"{base_url}\"}}\n", "model: needs env with a variable that has {model}"},
+		"model env name": {head + "model: {api: anthropic, env: {\"A-B\": \"{base_url}{model}\"}}\n", "model.env.A-B: bad variable name"},
+		"model env nul":  {head + "model: {api: anthropic, env: {U: \"{base_url}{model}\\0\"}}\n", "model.env.U: the value has a NUL character"},
+		"model key":      {head + "model: {api: anthropic, url: x, env: {U: \"{base_url}{model}\"}}\n", `unknown key "url"`},
 		"kits command":   {"version: 1\nname: mine\nkits: [ghcr.io/acme/kit:1]\ncommand: [a]\n", "agent.yaml:4:10: command: does not work with kits"},
 		"kits extends":   {"version: 1\nname: claude\nkits: [ghcr.io/acme/kit:1]\n", "kits: a kit gives its own commands"},
 		"kit folder":     {"version: 1\nname: mine\nkits: [./kit]\n", "agent.yaml:3:8: kits[0]: a kit folder does not work here"},
@@ -342,6 +350,52 @@ state: [~/.work]
 	a = mustParse(t, "version: 1\nname: mine\nextends: shell\nimage: acme/agent:1\n").Adapter(nil)
 	if a.Template != "acme/agent:1" {
 		t.Errorf("Template = %q", a.Template)
+	}
+}
+
+// The key model gives an agent of the user a model adapter, and an agent that
+// extends a built-in agent keeps the one of that agent.
+func TestModelAdapter(t *testing.T) {
+	d := mustParse(t, `version: 1
+name: mine
+image: ghcr.io/acme/agent:1
+command: [mine]
+services: [openai, github]
+hosts: [api.openai.com:443, registry.example.com]
+model:
+  api: openai-chat
+  env:
+    OPENAI_BASE_URL: "{base_url}"
+    OPENAI_API_KEY: "{api_key}"
+    MINE_MODEL: "openai/{model}"
+    MINE_WINDOW: "{context_window}"
+    MINE_FORMAT: "{json}"
+`)
+	a := d.Adapter(nil).WithModelServer()
+	if a.Model == nil || a.Model.API != agents.APIOpenAIChat {
+		t.Fatalf("the model adapter is %+v", a.Model)
+	}
+	server := agents.ModelServer{Name: "coder:30b", URL: "http://host.sandpit.internal:11434/v1", Key: "k", Context: 65536}
+	want := map[string]string{
+		"OPENAI_BASE_URL": "http://host.sandpit.internal:11434/v1", "OPENAI_API_KEY": "k",
+		"MINE_MODEL": "openai/coder:30b", "MINE_WINDOW": "65536", "MINE_FORMAT": "{json}",
+	}
+	if s, ok := a.ModelSettings(server); !ok || !maps.Equal(s.Env, want) {
+		t.Errorf("the variables are %q, want %q", s.Env, want)
+	}
+	server.Context = 0
+	delete(want, "MINE_WINDOW")
+	if s, _ := a.ModelSettings(server); !maps.Equal(s.Env, want) {
+		t.Errorf("with no context window, the variables are %q, want %q", s.Env, want)
+	}
+	if !slices.Equal(a.Services, []string{"github"}) || !slices.Equal(a.Rules, []string{"registry.example.com"}) {
+		t.Errorf("services %q, hosts %q", a.Services, a.Rules)
+	}
+	if ext := mustParse(t, "version: 1\nname: my-codex\nextends: codex\n").Adapter(nil); ext.Model == nil || ext.Model.API != agents.APIOpenAIResponses {
+		t.Errorf("an agent that extends codex has the model adapter %+v", ext.Model)
+	}
+	if c := d.Clone(); !c.Equal(d) || c.Model == d.Model {
+		t.Error("Clone does not copy the key model")
 	}
 }
 

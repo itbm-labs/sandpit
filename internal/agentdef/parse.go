@@ -25,7 +25,7 @@ var keys = map[string][]string{
 	"": {
 		"version", "name", "description", "extends", "image", "build", "kits",
 		"command", "permission_flags", "prompt", "resume", "env", "services", "hosts",
-		"files", "workspace_trust", "state", "mcp",
+		"files", "workspace_trust", "state", "mcp", "model",
 	},
 	"build":           {"base", "install", "hosts"},
 	"build.install":   {"run", "user"},
@@ -33,6 +33,7 @@ var keys = map[string][]string{
 	"files":           {"path", "text", "mode", "overwrite"},
 	"workspace_trust": {"path", "text", "mode", "overwrite"},
 	"mcp":             {"path", "key", "url_key", "type"},
+	"model":           {"api", "env"},
 }
 
 // maxDepth is the deepest nesting of YAML nodes that the decoder accepts.
@@ -371,6 +372,8 @@ func (d *decoder) definition(root *yaml.Node) (*Definition, error) {
 			def.State, err = d.list(v, field)
 		case "mcp":
 			def.MCP, err = d.mcp(v, field)
+		case "model":
+			def.Model, err = d.model(v, field)
 		}
 		return err
 	})

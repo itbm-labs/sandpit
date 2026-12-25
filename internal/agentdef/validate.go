@@ -98,6 +98,7 @@ func (d *decoder) validate(def *Definition) {
 	d.env(def, services)
 	d.files(def)
 	d.state(def)
+	d.validateModel(def.Model)
 }
 
 // line checks a text of one line.

@@ -110,7 +110,7 @@ func TestModelSettings(t *testing.T) {
 func TestWithModelServer(t *testing.T) {
 	for _, a := range Builtin() {
 		m := a.WithModelServer()
-		if len(m.Rules) != 0 {
+		if len(m.Rules) != 0 && !(a.Name == "copilot" && slices.Equal(m.Rules, sharedRules)) {
 			t.Errorf("%s keeps the rules %q", a.Name, m.Rules)
 		}
 		for _, s := range modelServices {

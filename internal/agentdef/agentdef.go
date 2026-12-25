@@ -152,6 +152,9 @@ type Definition struct {
 	State []string `json:"state,omitempty"`
 	// MCP is the file in which the agent reads its MCP servers, or nil.
 	MCP *MCP `json:"mcp,omitempty"`
+	// Model tells how the agent uses another model server. Nil means the
+	// value of Extends.
+	Model *Model `json:"model,omitempty"`
 }
 
 // Build tells how the daemon makes the template of an agent.

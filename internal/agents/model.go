@@ -56,6 +56,15 @@ type ModelServer struct {
 	Local bool
 }
 
+// ContextText returns the context window as a text, or "" when it is not
+// known.
+func (s ModelServer) ContextText() string {
+	if s.Context <= 0 {
+		return ""
+	}
+	return strconv.Itoa(s.Context)
+}
+
 // ModelSettings are the settings of an agent for a model server.
 type ModelSettings struct {
 	// Env is added to the environment of the sandbox.
@@ -100,7 +109,15 @@ func (a Agent) ModelSettings(s ModelServer) (ModelSettings, bool) {
 // modelServices are the credential services of model providers. A sandbox
 // with a model server does not get them. The services that also have another
 // use, for example aws and github, are not in the list.
-var modelServices = []string{"anthropic", "google", "groq", "mistral", "openai", "openrouter", "xai"}
+var modelServices = []string{"anthropic", "copilot", "google", "groq", "mistral", "openai", "openrouter", "xai"}
+
+// IsModelService tells if the credential service is for a model provider
+// only.
+func IsModelService(name string) bool { return slices.Contains(modelServices, name) }
+
+// sharedRules are the rules of the built-in agents that are not only for a
+// model provider: Copilot CLI and gh use the same host.
+var sharedRules = []string{"api.github.com:443"}
 
 // WithModelServer returns a copy of a for a sandbox with a model server: with
 // no credential services and no network rules of the model providers, and
@@ -108,9 +125,9 @@ var modelServices = []string{"anthropic", "google", "groq", "mistral", "openai",
 // agents are the hosts of model providers and of logins.
 func (a Agent) WithModelServer() Agent {
 	a = a.clone()
-	a.Services = slices.DeleteFunc(a.Services, func(s string) bool { return slices.Contains(modelServices, s) })
+	a.Services = slices.DeleteFunc(a.Services, IsModelService)
 	a.Rules = slices.DeleteFunc(a.Rules, func(rule string) bool {
-		return slices.ContainsFunc(builtins, func(b Agent) bool { return slices.Contains(b.Rules, rule) })
+		return !slices.Contains(sharedRules, rule) && slices.ContainsFunc(builtins, func(b Agent) bool { return slices.Contains(b.Rules, rule) })
 	})
 	if a.Model != nil {
 		a.StatePaths = append(a.StatePaths, a.Model.StatePaths...)
@@ -125,9 +142,6 @@ func EnvModel(api string, env func(ModelServer) map[string]string) *ModelAdapter
 		return ModelSettings{Env: env(s)}
 	}}
 }
-
-// tokens returns a number of tokens as the value of a variable.
-func tokens(n int) string { return strconv.Itoa(n) }
 
 // The model adapters of the built-in agents.
 var (
@@ -153,7 +167,7 @@ var (
 			"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
 		}
 		if s.Context > 0 {
-			env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = tokens(s.Context)
+			env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = s.ContextText()
 		}
 		return env
 	})
@@ -234,7 +248,7 @@ var (
 			"OPENAI_API_KEY":  s.Key,
 		}
 		if s.Context > 0 {
-			env["GOOSE_CONTEXT_LIMIT"] = tokens(s.Context)
+			env["GOOSE_CONTEXT_LIMIT"] = s.ContextText()
 		}
 		return env
 	})

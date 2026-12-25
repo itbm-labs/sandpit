@@ -8,6 +8,10 @@
 #
 # Aider selects a model from the keys that it finds. To select another
 # model, use: sandpit run aider -- --model MODEL
+#
+# To use a model on your computer, see docs/local-models.md:
+#
+#   sandpit run aider --provider ollama --model MODEL
 version: 1
 name: aider
 description: Aider, a pair programmer that edits files and commits to Git
@@ -46,6 +50,14 @@ services: [anthropic, openai]
 hosts:
   - api.anthropic.com
   - api.openai.com
+
+# The option --provider gives these variables to Aider.
+model:
+  api: openai-chat
+  env:
+    OPENAI_API_BASE: "{base_url}"
+    OPENAI_API_KEY: "{api_key}"
+    AIDER_MODEL: "openai/{model}"
 
 files:
   - path: ~/.aider.conf.yml
