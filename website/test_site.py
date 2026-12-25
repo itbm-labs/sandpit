@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import http.client
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import build
 import check
@@ -27,6 +29,7 @@ Start an agent. See [Workspaces](workspaces.md#two-1).
 
 ```text
 # not a heading
+### not a heading
 ```
 
 #### Linux:
@@ -143,7 +146,7 @@ class SiteTest(unittest.TestCase):
         group = site.render(site.pages["cli/sandboxes.md"])
         self.assertIn("\n## sandpit run {#sandpit-run}\n", group)
         self.assertIn("[Workspaces](../workspaces.md#two-1)", group)
-        self.assertIn("\n# not a heading\n", group)
+        self.assertIn("\n# not a heading\n### not a heading\n", group)
 
     def test_links(self) -> None:
         site = self.load()
@@ -177,11 +180,25 @@ class SiteTest(unittest.TestCase):
         with self.assertRaisesRegex(build.SiteError, "no link to lost.md"):
             self.load().nav()
 
+    def test_build_deletes_only_its_own_folder(self) -> None:
+        for name in ("assets", "overrides"):
+            (self.root / "website" / name).mkdir()
+        self.write("website/mkdocs.yml", "site_name: T\n")
+        for out in (self.root, self.root / "docs/site"):
+            with self.assertRaises(build.SiteError):
+                build.build(self.root, out, "main")
+            self.assertEqual((self.root / "docs/index.md").read_text(encoding="utf-8"), INDEX)
+        out = self.root / ".cache/site"
+        build.build(self.root, out, "main")
+        self.write(".cache/site/docs/old.md", "# Old\n")
+        build.build(self.root, out, "main")
+        self.assertFalse((out / "docs/old.md").exists())
+
 
 class CheckTest(unittest.TestCase):
     BASE = "https://docs.example.com/sandpit/"
 
-    def problems(self, body: str, head: str = "") -> list[str]:
+    def problems(self, body: str, head: str = "", css: str = "") -> list[str]:
         head = head or '<title>T</title><meta name="description" content="d">'
         with tempfile.TemporaryDirectory() as folder:
             site = Path(folder)
@@ -190,6 +207,7 @@ class CheckTest(unittest.TestCase):
             (site / "404.html").write_text(good)
             (site / "a/index.html").write_text(good + '<h1 id="one">One</h1>')
             (site / "index.html").write_text(head + body)
+            (site / "site.css").write_text(css)
             return check.check(site, {"a.md": ["one"]}, self.BASE)
 
     def test_check(self) -> None:
@@ -207,6 +225,17 @@ class CheckTest(unittest.TestCase):
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn(want, problems[0])
         self.assertEqual(len(self.problems("", "<p>no head</p>")), 2)
+
+    def test_check_reads_the_style_sheets(self) -> None:
+        self.assertEqual(self.problems("", css='a{src:url("a.woff2")} b{src:url(data:font/woff2;base64,A//B)}'), [])
+        for css in ("@import '//fonts.example.org/x.css';", "a{src:url( https://fonts.example.org/x.woff2 )}"):
+            with self.subTest(css):
+                self.assertIn("from another host", " ".join(self.problems("", css=css)))
+
+    def test_bad_answer_does_not_stop_the_report(self) -> None:
+        bad = mock.Mock(side_effect=http.client.BadStatusLine("garbage"))
+        with mock.patch("check.time.sleep"), mock.patch("check.urllib.request.urlopen", bad):
+            self.assertIn("garbage", check.open_url("https://example.org/"))
 
 
 if __name__ == "__main__":

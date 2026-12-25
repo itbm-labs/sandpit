@@ -30,6 +30,7 @@ from pathlib import Path
 
 REPO = "https://github.com/itbm-labs/sandpit"
 INDEX = "all-pages.md"  # docs/index.md on the site
+MARKER = ".sandpit-docs-site"  # the script made the folder that has this file
 
 FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*$")
@@ -236,7 +237,8 @@ class Site:
                 rows.append(f"- {spans}[`{name}`]({path}#{ids[0]}): {what}")
                 for i in ids:
                     self.cli[i] = path
-                new.append(re.sub(r"^#(#{2,5} )", r"\1", command, flags=re.M))
+                lines = split_fences(command)
+                new.append("\n".join(x if code else re.sub(r"^#(#{2,5} )", r"\1", x) for x, code in lines))
             overview.append("\n".join([*rows, ""]))
             what = f"{title}: the commands " + ", ".join(name for name, _ in commands[1:]) + "."
             if len(what) > 200:
@@ -376,6 +378,14 @@ def build(root: Path, out: Path, branch: str) -> Site:
     site = Site(root, branch)
     site.load()
     docs = out / "docs"
+    # The script deletes the old copy. It must never delete the documents of a
+    # project, for example with the folder "." of this repository.
+    if out.resolve().is_relative_to((root / "docs").resolve()):
+        raise SiteError(f"{out} is in docs/; give a folder outside docs/")
+    if docs.exists() and not (out / MARKER).is_file():
+        raise SiteError(f"{docs} exists, and this script did not make it; give an empty folder")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / MARKER).touch()
     if docs.exists():
         shutil.rmtree(docs)
     shutil.copytree(root / "docs", docs, ignore=shutil.ignore_patterns("*.md"))

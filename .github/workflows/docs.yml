@@ -37,8 +37,10 @@ on:
 permissions:
   contents: read
 
+# The weekly run has a group of its own. In the group of main, it would take
+# the place of a run that waits to publish the site.
 concurrency:
-  group: docs-${{ github.ref }}
+  group: docs-${{ github.event_name == 'schedule' && 'links' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

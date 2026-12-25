@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import http.client
 import json
 import re
 import sys
@@ -35,6 +36,8 @@ LOADS = {
 }  # fmt: skip
 # The relations of <link> that load nothing.
 QUIET = {"canonical", "alternate", "prev", "next", "author", "license"}
+# The files that a style sheet loads, when the address has a host.
+CSS_LOAD = re.compile(r"""(?:url\(|@import)\s*["']?((?:https?:)?//[^"')\s;]+)""", re.I)
 # The addresses of examples in the texts, and the files of the repository:
 # build.py looks for them on the disk.
 SKIP = re.compile(
@@ -142,6 +145,10 @@ def check(site: Path, anchors: dict[str, list[str]], base: str) -> list[str]:
         for name in names:
             if name not in pages[path].ids:
                 problems.append(f"{source}: the page does not have the GitHub anchor #{name}")
+    for file in sorted(site.rglob("*.css")):
+        for url in CSS_LOAD.findall(file.read_text(encoding="utf-8")):
+            if urllib.parse.urlsplit(urllib.parse.urljoin(base, url)).netloc != root.netloc:
+                problems.append(f"{file.relative_to(site).as_posix()}: the style sheet loads {url} from another host")
     if "404.html" not in pages:
         problems.append("the site has no 404 page")
     return problems
@@ -164,7 +171,7 @@ def open_url(url: str, timeout: float = 20) -> str:
             reason = f"HTTP {err.code}"
             if err.code in (404, 410):
                 break
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, http.client.HTTPException) as err:
             reason = str(getattr(err, "reason", err))
     return " ".join(reason.split())[:200] or "no answer"
 
