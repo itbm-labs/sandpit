@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -92,6 +93,9 @@ type harness struct {
 	// renewEvery is app.renewEvery, when it is not 0.
 	renewEvery time.Duration
 
+	// ignored are the signals that the process ignores.
+	ignored []os.Signal
+
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
 }
@@ -145,7 +149,8 @@ func (h *harness) deps() Deps {
 			defer h.mu.Unlock()
 			delete(h.notif, c)
 		},
-		Paths: func() (paths.Paths, error) { return h.paths, nil },
+		Ignored: func(sig os.Signal) bool { return slices.Contains(h.ignored, sig) },
+		Paths:   func() (paths.Paths, error) { return h.paths, nil },
 	}
 }
 

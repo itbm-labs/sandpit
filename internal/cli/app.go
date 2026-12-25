@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 	"time"
 
@@ -43,6 +44,8 @@ type Deps struct {
 	// Notify and StopNotify subscribe to OS signals, as in os/signal.
 	Notify     func(c chan<- os.Signal, sig ...os.Signal)
 	StopNotify func(c chan<- os.Signal)
+	// Ignored tells if the process ignores an OS signal, as in os/signal.
+	Ignored func(sig os.Signal) bool
 	// Paths returns the host folders of Sandpit.
 	Paths func() (paths.Paths, error)
 	// NewClientOptions makes an API client for a host value with options:
@@ -148,6 +151,9 @@ func newApp(d Deps) *app {
 	}
 	if d.StopNotify == nil {
 		d.StopNotify = stopSignals
+	}
+	if d.Ignored == nil {
+		d.Ignored = signal.Ignored
 	}
 	if d.Paths == nil {
 		d.Paths = paths.Default
@@ -278,7 +284,7 @@ func (a *app) client() (*client.Client, error) {
 func (a *app) signalContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
 	ch := make(chan os.Signal, 2)
-	a.d.Notify(ch, cancelSignals()...)
+	a.d.Notify(ch, a.cancelSignals()...)
 	go func() {
 		select {
 		case <-ch:

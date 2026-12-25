@@ -149,6 +149,21 @@ func TestTemplateBuildSignals(t *testing.T) {
 	}
 }
 
+// A CLI under nohup goes on after its terminal closes.
+func TestCancelSignals(t *testing.T) {
+	if sigHup == nil || sigHup == sigTerm {
+		t.Skip("this system has no signal of its own for a terminal that closes")
+	}
+	h := newHarness(t)
+	if got := newApp(h.deps()).cancelSignals(); !slices.Equal(got, []os.Signal{os.Interrupt, sigTerm, sigHup}) {
+		t.Errorf("signals %v", got)
+	}
+	h.ignored = []os.Signal{sigHup}
+	if got := newApp(h.deps()).cancelSignals(); !slices.Equal(got, []os.Signal{os.Interrupt, sigTerm}) {
+		t.Errorf("signals under nohup %v", got)
+	}
+}
+
 // After a failed build, the CLI names the hosts that the policy blocked.
 func TestTemplateBuildBlockedHosts(t *testing.T) {
 	h := newHarness(t)

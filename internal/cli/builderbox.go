@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/signal"
 	"regexp"
 	"slices"
 	"strconv"
@@ -399,9 +398,9 @@ func listHosts(list []string, sep string) string {
 // cancelSignals are the signals that end a command that cleans up: Ctrl-C,
 // SIGTERM, and SIGHUP of a terminal that closes. A CLI under nohup ignores
 // SIGHUP, and a call of Notify would undo that.
-func cancelSignals() []os.Signal {
+func (a *app) cancelSignals() []os.Signal {
 	sigs := []os.Signal{os.Interrupt, sigTerm}
-	if sigHup != nil && !signal.Ignored(sigHup) {
+	if sigHup != nil && !a.d.Ignored(sigHup) {
 		sigs = append(sigs, sigHup)
 	}
 	return sigs
