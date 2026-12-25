@@ -47,6 +47,14 @@ func script(t *testing.T) string {
 	return string(data)
 }
 
+// noKeys is the installer with no public key of a release. The releases of
+// the tests have no signature, and the project can add its key at any time.
+// The tests of the signature put their own keys into the script.
+func noKeys(t *testing.T) string {
+	t.Helper()
+	return withKeys(t, script(t))
+}
+
 // shells returns the shells to test, as command lines.
 func shells(t *testing.T) [][]string {
 	t.Helper()
@@ -282,7 +290,7 @@ func newHost(t *testing.T, s *server, sh []string, more ...string) *host {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &host{t: t, s: s, sh: sh, home: filepath.Join(root, "home"), bin: filepath.Join(root, "bin"), script: script(t)}
+	h := &host{t: t, s: s, sh: sh, home: filepath.Join(root, "home"), bin: filepath.Join(root, "bin"), script: noKeys(t)}
 	for _, d := range []string{h.home, h.bin, filepath.Join(root, "tmp")} {
 		if err := os.Mkdir(d, 0o755); err != nil {
 			t.Fatal(err)
