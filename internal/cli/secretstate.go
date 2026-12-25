@@ -112,8 +112,13 @@ func (a *app) secretDone(ctx context.Context, c *client.Client, s *api.Secret, v
 	return a.verified(s.Name, res, false)
 }
 
-// restartNote tells when a running agent sees a new secret.
+// restartNote tells when a running agent sees a new secret, or how a
+// sandbox gets the secret of an account.
 func (a *app) restartNote(s *api.Secret) {
+	if account, ok := secrets.ScopeAccount(s.Scope); ok {
+		a.infof("A sandbox uses it only when you make the sandbox with this account. For example, run: sandpit run AGENT --account %s=%s", clean(s.Name), account)
+		return
+	}
 	if s.Scope != "global" && s.Kind != api.SecretKindCustom {
 		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
 	}

@@ -407,8 +407,8 @@ When a server refuses a credential that the gateway wrote, for example
 because the key expired:
 
 - The agent gets the answer of the server.
-- The record in the policy log tells which secret the server refused, and
-  the command that sets a new value.
+- `sandpit policy log` tells which secret the server refused, and the
+  command that sets a new value.
 - `sandpit secret ls` shows `refused`.
 - You get an alert of the kind `credential-rejected`, at most one each 5
   minutes for the same value.

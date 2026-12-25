@@ -501,7 +501,7 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // Notes of a Git read that goes with no credential (credentials.Values).
 const (
-	gitRetryNote = "The gateway sent the Git request again with no secret, because the repository can be public."
+	gitRetryNote = "The gateway sent the Git request again with no secret, because the server refused the secret and the repository can be public."
 	gitDropNote  = "The gateway sent the Git request with no secret, because the server refused the github secret before."
 )
 
@@ -524,7 +524,9 @@ func (p *httpProxy) sendWithCreds(req *http.Request, ri *reqInfo, vals *credenti
 	if err != nil {
 		return nil, err
 	}
-	ri.addCredNote(vals.Answered(resp, ri.credHost))
+	// The note of the answer ends with a command, so it is the last note.
+	note := vals.Answered(resp, ri.credHost)
+	defer func() { ri.addCredNote(note) }()
 	if resp.StatusCode != http.StatusUnauthorized {
 		return resp, nil
 	}

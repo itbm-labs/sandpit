@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"slices"
 	"sort"
 	"strconv"
@@ -665,12 +666,25 @@ func (p *recordPrinter) print(r api.NetworkRecord) {
 	}
 	if reason := str(r.Reason); reason != "" && r.Decision == api.NetworkRecordDecisionDeny {
 		details = append(details, reason)
+	} else if note := failureNote(r); note != "" {
+		details = append(details, note)
 	}
 	row := []string{recordTime(r.Time, time.Now()), r.Sandbox, string(r.Decision), recordHost(r), strconv.Itoa(r.Port), string(r.PathType), r.RuleId, mcpRecordTool(r)}
 	if p.wide {
 		row = append(row, str(r.Ip), optSize(r.BytesSent), optSize(r.BytesReceived), optDuration(r.DurationMs))
 	}
 	p.t.row(append(row, oneLine(strings.Join(details, "; ")))...)
+}
+
+// failureNote returns what the gateway knows about the failure of an allowed
+// HTTP request, for example that the server refused a secret, or "". The
+// first sentence of the reason tells only which rule allows the request.
+func failureNote(r api.NetworkRecord) string {
+	if str(r.Method) == "" || r.Status == nil || *r.Status < http.StatusBadRequest {
+		return ""
+	}
+	_, note, _ := strings.Cut(str(r.Reason), ". ")
+	return note
 }
 
 func (p *recordPrinter) done() error {

@@ -158,7 +158,8 @@ func TestRefusedGitRead(t *testing.T) {
 	}
 	check("fetch", "POST /pub.git/git-upload-pack none")
 	rec := h.waitRecord("retry", func(r audit.Record) bool { return r.Host == "github.com" && r.Status == 200 && r.Method == "GET" })
-	if !strings.Contains(rec.Reason, "refused the secret github") || !strings.Contains(rec.Reason, "again with no secret") {
+	if !strings.Contains(rec.Reason, "refused the secret github") || !strings.Contains(rec.Reason, "again with no secret") ||
+		!strings.HasSuffix(rec.Reason, "sandpit secret set github") {
 		t.Errorf("record of the second try: %q", rec.Reason)
 	}
 	rec = h.waitRecord("drop", func(r audit.Record) bool { return r.Host == "github.com" && r.Method == "POST" })

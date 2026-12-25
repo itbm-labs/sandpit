@@ -192,6 +192,9 @@ func TestSecretAccount(t *testing.T) {
 	h := newHarness(t)
 	h.stdin = strings.NewReader(value)
 	h.mustRun(0, "secret", "set", "github", "--account", "work")
+	if !strings.Contains(h.errs(), "sandpit run AGENT --account github=work") {
+		t.Errorf("the command does not tell how a sandbox gets the secret: %q", h.errs())
+	}
 	if got := secretValue(h, "account_work/github"); got != value {
 		t.Fatalf("stored %q", got)
 	}

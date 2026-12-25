@@ -268,6 +268,31 @@ func TestPolicyLog(t *testing.T) {
 	}
 }
 
+// TestPolicyLogFailureNote checks that the table tells why an allowed
+// request failed, when the gateway knows it.
+func TestPolicyLogFailureNote(t *testing.T) {
+	h := newHarness(t)
+	rec := func(host string, status int, reason string) api.NetworkRecord {
+		return api.NetworkRecord{Time: time.Now(), Sandbox: "box", Decision: api.NetworkRecordDecisionAllow, Host: host, Port: 443, PathType: api.PathTypeIntercepted,
+			RuleId: "balanced:x", Method: ptr("GET"), Path: ptr("/v1"), Status: &status, Reason: &reason}
+	}
+	h.srv.Lock()
+	h.srv.LogRecords = []api.NetworkRecord{
+		rec("api.anthropic.com", 401, "The balanced preset allows api.anthropic.com:443 (rule balanced:x). The server refused the secret anthropic."),
+		rec("api.openai.com", 404, "The balanced preset allows api.openai.com:443 (rule balanced:x)."),
+		rec("github.com", 200, "The balanced preset allows github.com:443 (rule balanced:x). The gateway sent the Git request again."),
+	}
+	h.srv.Unlock()
+	h.mustRun(0, "policy", "log")
+	out := h.out()
+	if !strings.Contains(out, "GET /v1 401; The server refused the secret anthropic.") {
+		t.Errorf("no cause of the failure:\n%s", out)
+	}
+	if strings.Contains(out, "preset allows") || strings.Contains(out, "sent the Git request again") {
+		t.Errorf("a text for a request that did not fail, or the text of the rule:\n%s", out)
+	}
+}
+
 func TestPolicyLogFollow(t *testing.T) {
 	h := newHarness(t)
 	t0 := time.Now().UTC().Truncate(time.Millisecond)
