@@ -178,6 +178,30 @@ describe("approval window", () => {
     await armed();
   });
 
+  // A click on a window with no focus gives the focus first. The window was
+  // in view for longer than the delay, so the click is an answer.
+  it("takes the first click on a window that has no focus", async () => {
+    renderScreen();
+    const card = await topItem("ap-1");
+    await armed();
+    const allow = within(card).getByRole("button", { name: "Allow once" });
+    fireEvent.blur(window);
+    fireEvent.pointerDown(allow);
+    fireEvent.focus(window);
+    expect(screen.getByTestId("screen-approval").dataset.armed).toBe("true");
+    fireEvent.click(allow);
+    await waitFor(() => expect(args("ApprovalService.Answer")).toEqual([["ap-1", "allow", "once"]]));
+  });
+
+  it("disables the buttons again when the page becomes visible", async () => {
+    renderScreen();
+    await topItem("ap-1");
+    await armed();
+    fireEvent(document, new Event("visibilitychange"));
+    expect(screen.getByTestId("screen-approval").dataset.armed).toBe("false");
+    await armed();
+  });
+
   it("shows the error of an answer that the daemon refuses", async () => {
     renderScreen();
     const card = await topItem("ap-1");

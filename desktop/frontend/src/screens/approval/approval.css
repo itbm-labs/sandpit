@@ -99,11 +99,11 @@
   margin: 0;
 }
 
-/* The buttons of a card that is higher than the window stay at the lower
-   edge of the window while the card is in view. */
+/* In the Approvals view, the buttons scroll with their card. Buttons that
+   stay at the lower edge of the window would cover the request of a card
+   that is only partly in view, so the user could answer a request that is
+   not on the screen. */
 .approval-foot {
-  position: sticky;
-  bottom: 0;
   background: var(--panel);
   border-top: 1px solid var(--border);
   border-radius: 0 0 var(--radius) var(--radius);

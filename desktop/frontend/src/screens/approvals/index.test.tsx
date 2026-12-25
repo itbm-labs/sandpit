@@ -153,6 +153,16 @@ describe("Approvals view", () => {
     await armed();
   });
 
+  it("takes the first click on a window that has no focus", async () => {
+    renderScreen();
+    await items(3);
+    await armed();
+    fireEvent.blur(window);
+    fireEvent.focus(window);
+    fireEvent.click(within(card("ap-1")).getByRole("button", { name: "Allow once" }));
+    await waitFor(() => expect(answers()).toEqual([["ap-1", "allow", "once"]]));
+  });
+
   it("takes an answer while the answer of another card runs", async () => {
     add("ap-2", "sb-7f3a9c");
     renderScreen();

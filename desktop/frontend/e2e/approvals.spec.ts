@@ -206,6 +206,24 @@ test("the Approvals view lists all items with the same buttons", async ({ page }
   expect(await calls(page, "ApprovalService.Answer")).toEqual([["ap-1", "allow", "once"]]);
 });
 
+// Buttons over the text of a card would let the user answer a request that is
+// not on the screen.
+test("the buttons of the Approvals view stay below their request in a low window", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 420 });
+  await page.goto("/#/approvals");
+  await expect(page.getByTestId("approval-item")).toHaveCount(3);
+  await page.evaluate(() => window.__sandpitMock!.addKitApproval());
+  await expect(page.getByTestId("approval-item")).toHaveCount(4);
+  const over = await page.getByTestId("approval-item").evaluateAll((cards) =>
+    cards.flatMap((c) => {
+      const body = c.querySelector(".approval-body")!.getBoundingClientRect();
+      const foot = c.querySelector(".approval-foot")!.getBoundingClientRect();
+      return foot.top < body.bottom - 1 ? [`${c.getAttribute("data-id")}: ${foot.top} < ${body.bottom}`] : [];
+    }),
+  );
+  expect(over).toEqual([]);
+});
+
 test("the approval window and the Approvals view show the probes as text", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 340 });
   await page.goto("/?mock=xss#/approval");
