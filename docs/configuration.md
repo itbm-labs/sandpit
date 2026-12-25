@@ -70,7 +70,9 @@ $ sandpit daemon reload
 The command shows the errors, and the keys that apply only after a restart.
 It warns you about a key that Sandpit does not know, with the line number and
 the name of the nearest key. Such a key has no effect. It also warns you about
-a value that is out of its limits. It works on Linux, macOS and Windows, and also with `--host`. On Linux and
+a value that is out of its limits.
+
+Reload works on Linux, macOS and Windows, and also with `--host`. On Linux and
 macOS, `systemctl --user reload sandpitd` and the signal `SIGHUP` do the
 same, but then only the daemon log shows the result.
 
