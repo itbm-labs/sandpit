@@ -387,7 +387,14 @@ func (a *app) stopDaemonOf(ctx context.Context, c *client.Client, viaService boo
 		// For the Windows start-up entry, Stop is the shutdown call of the
 		// API.
 		triedAPI = !serviceManaged(st.Kind)
-		err := m.Stop(ctx)
+		sctx, cancel := ctx, context.CancelFunc(func() {})
+		if state == daemonHangs {
+			// launchd waits 30 seconds before it kills the daemon. The
+			// signals below are quicker.
+			sctx, cancel = context.WithTimeout(ctx, hungStopWait)
+		}
+		err := m.Stop(sctx)
+		cancel()
 		switch {
 		case err == nil:
 			if waitStopped(ctx, c, 15*time.Second) && waitExited(ctx, apiPID, 15*time.Second) {

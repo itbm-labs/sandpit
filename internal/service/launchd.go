@@ -6,17 +6,28 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // launchdManager manages the launchd agent of the daemon.
 type launchdManager struct {
 	o Options
+	// unloadWait is the longest wait for the end of an unload. poll is the
+	// time between two looks at the agent.
+	unloadWait, poll time.Duration
 }
 
-func newLaunchd(o Options) Manager { return &launchdManager{o: o} }
+func newLaunchd(o Options) Manager {
+	return &launchdManager{o: o, unloadWait: launchdUnloadWait, poll: 100 * time.Millisecond}
+}
+
+// launchdUnloadWait is more than ExitTimeOut of the property list: launchd
+// kills a daemon that does not stop before that time.
+const launchdUnloadWait = (launchdExitTimeOut + 5) * time.Second
 
 func (m *launchdManager) Kind() Kind { return KindLaunchd }
 
@@ -114,10 +125,8 @@ func (m *launchdManager) prepareLog() error {
 }
 
 func (m *launchdManager) Uninstall(ctx context.Context) error {
-	if _, ok := m.print(ctx); ok {
-		if _, err := m.o.run(ctx, "launchctl", "bootout", m.target()); err != nil {
-			return err
-		}
+	if err := m.Stop(ctx); err != nil {
+		return err
 	}
 	if err := os.Remove(m.plistPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove the launchd agent: %w", err)
@@ -132,16 +141,27 @@ func (m *launchdManager) Start(ctx context.Context) error {
 	if err := m.prepareLog(); err != nil {
 		return err
 	}
-	if _, ok := m.print(ctx); !ok {
-		// Load the agent. RunAtLoad starts the daemon.
-		if _, err := m.o.run(ctx, "launchctl", "bootstrap", m.domain(), m.plistPath()); err != nil {
+	kickstart := func() error {
+		_, err := m.o.run(ctx, "launchctl", "kickstart", m.target())
+		return err
+	}
+	if _, ok := m.print(ctx); ok {
+		// Start the daemon when the agent is loaded but the daemon does not
+		// run. Without -k, kickstart does not stop a daemon that runs.
+		err := kickstart()
+		if err == nil {
+			return nil
+		}
+		if _, ok := m.print(ctx); ok {
 			return err
 		}
+		// The agent was in the unload of a stop, which ended now.
 	}
-	// Start the daemon when the agent is loaded but the daemon does not
-	// run. Without -k, kickstart does not stop a daemon that runs.
-	_, err := m.o.run(ctx, "launchctl", "kickstart", m.target())
-	return err
+	// Load the agent. RunAtLoad starts the daemon.
+	if _, err := m.o.run(ctx, "launchctl", "bootstrap", m.domain(), m.plistPath()); err != nil {
+		return err
+	}
+	return kickstart()
 }
 
 func (m *launchdManager) Stop(ctx context.Context) error {
@@ -151,8 +171,39 @@ func (m *launchdManager) Stop(ctx context.Context) error {
 	// bootout unloads the agent, so KeepAlive does not start the daemon
 	// again. AbandonProcessGroup keeps the sandbox helpers running. Start
 	// loads the agent again.
-	_, err := m.o.run(ctx, "launchctl", "bootout", m.target())
-	return err
+	args := []string{"bootout", m.target()}
+	if out, err := m.o.Run.Run(ctx, "launchctl", args...); err != nil && !launchdInProgress(out, err) {
+		return commandError("launchctl", args, out, err)
+	}
+	return m.waitUnloaded(ctx)
+}
+
+// launchdInProgress tells if bootout failed with EINPROGRESS: "Boot-out
+// failed: 36: Operation now in progress". The daemon then got SIGTERM, and
+// launchd unloads the agent when the daemon ends.
+func launchdInProgress(out string, err error) bool {
+	const inProgress = 36 // EINPROGRESS of macOS
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ExitCode() == inProgress || strings.Contains(out, "failed: 36:")
+}
+
+// waitUnloaded waits until launchd has unloaded the agent. A Start before
+// that would find the old agent, which goes away a moment later.
+func (m *launchdManager) waitUnloaded(ctx context.Context) error {
+	deadline := time.Now().Add(m.unloadWait)
+	for {
+		if _, ok := m.print(ctx); !ok {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("launchd did not stop the daemon within %s", m.unloadWait)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(m.poll):
+		}
+	}
 }
 
 func (m *launchdManager) Status(ctx context.Context) (Status, error) {
