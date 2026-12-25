@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"io"
 	"net/http"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -438,6 +439,31 @@ func (c *Client) DiskUsage(ctx context.Context) (*api.DiskUsage, error) {
 		return nil, responseError(resp.HTTPResponse, resp.Body)
 	}
 	return resp.JSON200, nil
+}
+
+// DaemonProfile records a performance profile of the daemon, and returns it
+// in the format of the Go tool pprof. The caller must close the stream.
+// seconds is the time of a CPU profile, 1 to 120, and the call takes that
+// time; 0 is the default of the daemon (30). The other kinds ignore it. Only
+// a client of the local socket can get a profile: else the call gives an
+// *Error with the code forbidden.
+func (c *Client) DaemonProfile(ctx context.Context, kind api.GetDaemonProfileParamsKind, seconds int) (io.ReadCloser, error) {
+	params := &api.GetDaemonProfileParams{}
+	if kind != "" {
+		params.Kind = &kind
+	}
+	if seconds != 0 {
+		params.Seconds = &seconds
+	}
+	resp, err := c.api.GetDaemonProfile(ctx, params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		return nil, readError(resp)
+	}
+	return resp.Body, nil
 }
 
 // SaveTemplate starts the operation that saves a sandbox as a template.

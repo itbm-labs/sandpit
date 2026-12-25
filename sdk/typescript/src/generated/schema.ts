@@ -923,6 +923,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/system/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Record a performance profile of the daemon.
+         * @description Records a profile of the daemon process in the format of the Go tool
+         *     `pprof`. The profile has names of functions of the daemon, and
+         *     counts. It has no secrets, no names of sandboxes and no data of
+         *     users.
+         *
+         *     Only the local socket has this operation. On the remote socket and
+         *     on the TLS listener, the answer is `forbidden`. While the daemon
+         *     records a CPU profile, another one gives `conflict`.
+         */
+        get: operations["getDaemonProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/system/mirror": {
         parameters: {
             query?: never;
@@ -5269,6 +5296,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiskUsage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDaemonProfile: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The data of the profile: `cpu` (the functions that use the CPU,
+                 *     for `seconds`), `heap` (the memory in use and the memory
+                 *     allocated since the start) or `goroutine` (the stacks of all
+                 *     goroutines).
+                 */
+                kind?: "cpu" | "heap" | "goroutine";
+                /** @description The time of a CPU profile. The answer comes after this time. The other kinds ignore it. */
+                seconds?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile, compressed with gzip. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             default: components["responses"]["Error"];

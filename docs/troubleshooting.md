@@ -1384,5 +1384,19 @@ $ sandpit daemon logs --tail 200
 $ journalctl --user -u sandpitd --since "1 hour ago"
 ```
 
-Remove private data, such as host names and paths, before you share it.
-Report security problems privately. See [SECURITY.md](../SECURITY.md).
+When the daemon is slow, uses much CPU time or memory, or does not answer
+some requests, also record a profile while that occurs:
+
+```console
+$ sandpit system profile
+$ sandpit system profile heap
+$ sandpit system profile goroutine
+```
+
+Each command writes a file in the current folder. The first command takes
+30 seconds. Attach the files to the report. They have names of functions of
+the daemon, and counts. They have no secrets, no names of sandboxes and no
+data of yours. See [`sandpit system profile`](cli.md#sandpit-system-profile).
+
+Remove private data, such as host names and paths, from the texts before
+you share them. Report security problems privately. See [SECURITY.md](../SECURITY.md).

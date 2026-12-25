@@ -358,6 +358,13 @@ def _stream_timeout(t: httpx2.Timeout) -> httpx2.Timeout:
     return httpx2.Timeout(None, connect=t.connect, pool=t.pool)
 
 
+def _profile_timeout(t: httpx2.Timeout, seconds: int | None) -> httpx2.Timeout:
+    # The daemon sends nothing while it records a CPU profile, 30 seconds by
+    # default.
+    read = None if t.read is None else t.read + (30 if seconds is None else seconds)
+    return httpx2.Timeout(read, connect=t.connect, write=t.write, pool=t.pool)
+
+
 def _no_body(_: Any) -> None:
     return None
 
@@ -1294,6 +1301,18 @@ class Client(_Common):
         """Get the disk use of the daemon."""
         return self._execute(_ops.disk_usage())
 
+    def daemon_profile(self, kind: str = "cpu", *, seconds: int | None = None) -> ByteStream:
+        """Record a performance profile of the daemon, in the format of the Go tool pprof.
+
+        kind is "cpu", "heap" or "goroutine". seconds is the time of a CPU
+        profile (1 to 120, the default is 30), and the call takes that time.
+        Only a client of the local socket can get a profile. The profile has
+        no secrets. Close the stream at the end.
+        """
+        kw = _ops.daemon_profile(kind, seconds)
+        kw["timeout"] = _profile_timeout(self._http.timeout, seconds)
+        return self._open_stream(kw)
+
     def clear_mirror(self) -> int:
         """Remove the cached registry data of the mirror. Return the number of freed bytes."""
         return self._execute(_ops.clear_mirror())
@@ -2004,6 +2023,12 @@ class AsyncClient(_Common):
     async def disk_usage(self) -> DiskUsage:
         """Get the disk use of the daemon."""
         return await self._execute(_ops.disk_usage())
+
+    async def daemon_profile(self, kind: str = "cpu", *, seconds: int | None = None) -> AsyncByteStream:
+        """Record a performance profile of the daemon. See Client.daemon_profile."""
+        kw = _ops.daemon_profile(kind, seconds)
+        kw["timeout"] = _profile_timeout(self._http.timeout, seconds)
+        return await self._open_stream(kw)
 
     async def clear_mirror(self) -> int:
         """Remove the cached registry data of the mirror. Return the number of freed bytes."""

@@ -47,6 +47,7 @@ from .exec_ import Exec
 from .exec_create import ExecCreate
 from .exec_create_env import ExecCreateEnv
 from .export_sandbox_disk import ExportSandboxDisk
+from .get_daemon_profile_kind import GetDaemonProfileKind
 from .get_events_format import GetEventsFormat
 from .get_policy_log_decision import GetPolicyLogDecision
 from .get_policy_log_ocsf_decision import GetPolicyLogOcsfDecision
@@ -260,6 +261,7 @@ __all__ = (
     "ExecCreate",
     "ExecCreateEnv",
     "ExportSandboxDisk",
+    "GetDaemonProfileKind",
     "GetEventsFormat",
     "GetPolicyLogDecision",
     "GetPolicyLogOcsfDecision",

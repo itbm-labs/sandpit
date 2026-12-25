@@ -47,6 +47,7 @@ export const operations = {
   deleteTemplate: { method: "DELETE", path: "/v1/templates/{id}", scope: "run", idempotencyKey: false },
   deleteToken: { method: "DELETE", path: "/v1/tokens/{id}", scope: "admin", idempotencyKey: false },
   exportSandbox: { method: "GET", path: "/v1/sandboxes/{id}/export", scope: "admin", idempotencyKey: false },
+  getDaemonProfile: { method: "GET", path: "/v1/system/profile", scope: "admin", idempotencyKey: false },
   getDaemonSettings: { method: "GET", path: "/v1/system/settings", scope: "read", idempotencyKey: false },
   getDiskUsage: { method: "GET", path: "/v1/system/df", scope: "read", idempotencyKey: false },
   getEvents: { method: "GET", path: "/v1/events", scope: "read", idempotencyKey: false },

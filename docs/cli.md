@@ -3723,6 +3723,50 @@ $ sandpit system plugins
 $ sandpit --format json system plugins
 ```
 
+### sandpit system profile
+
+Record a performance profile of the daemon for a bug report.
+
+```text
+sandpit system profile [cpu|heap|goroutine] [--seconds N] [-o FILE] [flags]
+```
+
+Profile records a profile of the daemon and writes it to a file. Attach the
+file to a bug report about a daemon that is slow, or that uses too much CPU
+time or memory. The kinds are:
+
+  - cpu (the default): the functions that use the CPU, for 30 seconds.
+    --seconds gives another time, 1 to 120. Do the slow work during this
+    time.
+  - heap: the functions that use memory.
+  - goroutine: what each thread of the daemon does now. Use it for a daemon
+    that hangs.
+
+The file has names of functions of the daemon, and counts. It has no
+secrets, no names of sandboxes and no data of yours. To read it, use
+"go tool pprof FILE".
+
+The default file is sandpit-KIND-DATE-TIME.pprof in the current folder.
+Profile never writes over a file. "-o -" writes the profile to stdout.
+
+Only the local socket of the daemon gives a profile. For a daemon on another
+computer, run the command there.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-o, --output STRING` | The profile file (default sandpit-KIND-DATE-TIME.pprof; "-" writes to stdout). |
+| `--seconds N` | The time of a cpu profile, 1 to 120. The default is `30`. |
+
+Examples:
+
+```console
+$ sandpit system profile
+$ sandpit system profile cpu --seconds 10
+$ sandpit system profile heap -o heap.pprof
+```
+
 ### sandpit system sinks
 
 List the event sinks and set their credentials.

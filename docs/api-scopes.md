@@ -94,6 +94,7 @@ port on a loopback address only.
 | `getSystemInfo` | GET | `/v1/system/info` | `read` |
 | `clearMirror` | DELETE | `/v1/system/mirror` | `admin` |
 | `listDriverPlugins` | GET | `/v1/system/plugins` | `read` |
+| `getDaemonProfile` | GET | `/v1/system/profile` | `admin` |
 | `getRemoteAccess` | GET | `/v1/system/remote` | `read` |
 | `createTLSClient` | POST | `/v1/system/remote/tls-clients` | `admin` |
 | `getDaemonSettings` | GET | `/v1/system/settings` | `read` |

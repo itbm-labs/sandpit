@@ -1290,6 +1290,45 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/DiskUsage"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/system/profile:
+    get:
+      tags: [system]
+      operationId: getDaemonProfile
+      x-sandpit-scope: admin
+      summary: Record a performance profile of the daemon.
+      description: |
+        Records a profile of the daemon process in the format of the Go tool
+        `pprof`. The profile has names of functions of the daemon, and
+        counts. It has no secrets, no names of sandboxes and no data of
+        users.
+
+        Only the local socket has this operation. On the remote socket and
+        on the TLS listener, the answer is `forbidden`. While the daemon
+        records a CPU profile, another one gives `conflict`.
+      parameters:
+        - name: kind
+          in: query
+          description: |
+            The data of the profile: `cpu` (the functions that use the CPU,
+            for `seconds`), `heap` (the memory in use and the memory
+            allocated since the start) or `goroutine` (the stacks of all
+            goroutines).
+          schema:
+            type: string
+            enum: [cpu, heap, goroutine]
+            default: cpu
+            x-enum-varnames: [ProfileCPU, ProfileHeap, ProfileGoroutine]
+        - name: seconds
+          in: query
+          description: The time of a CPU profile. The answer comes after this time. The other kinds ignore it.
+          schema: {type: integer, minimum: 1, maximum: 120, default: 30}
+      responses:
+        "200":
+          description: The profile, compressed with gzip.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        default: {$ref: "#/components/responses/Error"}
   /v1/system/mirror:
     delete:
       tags: [system]

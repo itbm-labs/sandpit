@@ -1650,6 +1650,11 @@ is [Templates](../templates.md).
   running. Windows has no `SIGTERM`, so `sandpit daemon stop` uses this
   call there. On Linux and macOS, it uses this call when no systemd or
   launchd service runs the daemon.
+- `GET /v1/system/profile` gives a CPU, heap or goroutine profile of the
+  daemon (`runtime/pprof`). It is not `net/http/pprof`: that handler also
+  gives the command line, and stacks with arguments. Only `TransportLocal`
+  has it. The daemon keeps the profile in memory until its end, and stops a
+  CPU profile when the client goes away.
 - The helper reports the CPU time of a sandbox in its stats
   (`helperproto.ControlResponse.CPUNanos`), and the API gives it as
   `cpu_usage_ns`. The source (`CPUSource`) is `cgroup` (`usage_usec` of

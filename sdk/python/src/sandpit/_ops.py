@@ -84,6 +84,7 @@ from ._generated.api.secrets import put_secret as _put_secret
 from ._generated.api.secrets import put_secret_helper as _put_secret_helper
 from ._generated.api.secrets import start_secret_login as _start_secret_login
 from ._generated.api.system import clear_mirror as _clear_mirror
+from ._generated.api.system import get_daemon_profile as _get_daemon_profile
 from ._generated.api.system import get_daemon_settings as _get_daemon_settings
 from ._generated.api.system import get_disk_usage as _get_disk_usage
 from ._generated.api.system import get_health as _get_health
@@ -113,6 +114,7 @@ from ._generated.models import (
     Exec,
     ExecCreate,
     ExportSandboxDisk,
+    GetDaemonProfileKind,
     GetPolicyLogDecision,
     GetPolicyLogOcsfDecision,
     Health,
@@ -582,6 +584,11 @@ def system_info() -> Call[SystemInfo]:
 
 def health() -> Call[Health]:
     return _json(_get_health._get_kwargs(), 200, Health.from_dict)
+
+
+def daemon_profile(kind: str, seconds: int | None) -> dict[str, Any]:
+    """Return the arguments of the stream request of daemon_profile."""
+    return _get_daemon_profile._get_kwargs(kind=GetDaemonProfileKind(kind), seconds=_u(seconds))
 
 
 def disk_usage() -> Call[DiskUsage]:

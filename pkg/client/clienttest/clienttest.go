@@ -1528,4 +1528,22 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, du)
 }
 
+// GetDaemonProfile implements api.ServerInterface. The answer is not a real
+// profile: "profile KIND SECONDS".
+func (s *Server) GetDaemonProfile(w http.ResponseWriter, _ *http.Request, params api.GetDaemonProfileParams) {
+	kind, seconds := api.ProfileCPU, 30
+	if params.Kind != nil {
+		kind = *params.Kind
+	}
+	if params.Seconds != nil {
+		seconds = *params.Seconds
+	}
+	if !kind.Valid() || seconds < 1 || seconds > 120 {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "the profile request is not valid", "")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = fmt.Fprintf(w, "profile %s %d", kind, seconds)
+}
+
 var _ api.ServerInterface = (*Server)(nil)

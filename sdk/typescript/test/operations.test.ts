@@ -87,6 +87,7 @@ const cases: Case[] = [
   { op: "getSystemInfo", status: 200, call: (s) => s.systemInfo(), path: "/v1/system/info" },
   { op: "getHealth", status: 200, call: (s) => s.health(), path: "/v1/system/health" },
   { op: "getDiskUsage", status: 200, call: (s) => s.diskUsage(), path: "/v1/system/df" },
+  { op: "getDaemonProfile", status: 200, call: (s) => s.daemonProfile({ kind: "cpu", seconds: 5 }).then(readAll), path: "/v1/system/profile", query: "kind=cpu&seconds=5" },
   { op: "clearMirror", status: 200, call: (s) => s.clearMirror(), path: "/v1/system/mirror" },
   { op: "getDaemonSettings", status: 200, call: (s) => s.daemonSettings(), path: "/v1/system/settings" },
   { op: "updateDaemonSettings", status: 200, call: (s) => s.updateDaemonSettings({ backend: "gvisor" } as never), path: "/v1/system/settings" },

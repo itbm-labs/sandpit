@@ -310,6 +310,14 @@ export interface ExportSandboxOptions extends CallOptions {
   disk?: Query<"exportSandbox">["disk"];
 }
 
+/** The options of daemonProfile. */
+export interface DaemonProfileOptions extends CallOptions {
+  /** The data of the profile: "cpu" (the default), "heap" or "goroutine". */
+  kind?: Query<"getDaemonProfile">["kind"];
+  /** The time of a CPU profile in seconds, 1 to 120. The default is 30. */
+  seconds?: number;
+}
+
 /** The options of importSandbox. An option that you do not set takes the value of the manifest. */
 export interface ImportSandboxOptions extends CallOptions {
   /** The name of the new sandbox. */
@@ -1294,6 +1302,25 @@ export class Sandpit {
   /** diskUsage gets the disk use of the templates and the sandboxes. */
   async diskUsage(o: CallOptions = {}): Promise<DiskUsage> {
     return this.#json(200, this.api.GET("/v1/system/df", { signal: o.signal }));
+  }
+
+  /**
+   * daemonProfile records a performance profile of the daemon, in the
+   * format of the Go tool pprof. A CPU profile takes the time of the option
+   * seconds. Only a client of the local socket can get a profile. The
+   * profile has no secrets. Cancel the stream if you do not read it to the
+   * end.
+   */
+  async daemonProfile(o: DaemonProfileOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const q = new URLSearchParams();
+    if (o.kind) {
+      q.set("kind", o.kind);
+    }
+    if (o.seconds !== undefined) {
+      q.set("seconds", String(o.seconds));
+    }
+    const res = await this.fetch(withQuery("/v1/system/profile", q), { signal: o.signal });
+    return okStream(res, o.signal);
   }
 
   /** clearMirror removes all data from the cache of the registry mirror, and returns the number of bytes that it removed. */

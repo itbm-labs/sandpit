@@ -1089,6 +1089,7 @@ An approval has a `kind`:
 | Daemon and host information | `GET /v1/system/info` |
 | Health | `GET /v1/system/health` |
 | Disk use | `GET /v1/system/df` |
+| Record a performance profile of the daemon | `GET /v1/system/profile` |
 | Empty the cache of the registry mirror | `DELETE /v1/system/mirror` |
 | Get the defaults of new sandboxes | `GET /v1/system/settings` |
 | Change the defaults of new sandboxes | `PUT /v1/system/settings` |
@@ -1299,6 +1300,28 @@ setting `event_sinks`. See [Event sinks](event-sinks.md).
 backend name), `path`, `sha256`, `state` (`running`, `failed` or
 `disabled`), `error`, `capabilities` and `kind`. See
 [Driver plug-ins](plugins.md).
+
+### Record a profile of the daemon
+
+`GET /v1/system/profile` records a performance profile of the daemon
+process. The answer is a file in the format of the Go tool `pprof`:
+
+```console
+$ curl --unix-socket "$SOCK" -o heap.pprof 'http://sandpitd/v1/system/profile?kind=heap'
+$ go tool pprof -top heap.pprof
+```
+
+- `kind` is `cpu` (the default), `heap` or `goroutine`.
+- `seconds` is the time of a CPU profile: 1 to 120, 30 by default. The
+  answer comes after this time.
+- The daemon records one CPU profile at a time. During this time, another
+  one gives `409 conflict`.
+- Only the local socket has this endpoint. On the remote socket and on the
+  TLS listener, the answer is `403 forbidden`, also for an `admin` token.
+- The profile has names of functions of the daemon, and counts. It has no
+  secrets, no names of sandboxes and no data of users.
+
+`sandpit system profile` uses this endpoint.
 
 ### Stop the daemon
 

@@ -12,6 +12,7 @@ import inspect
 import json
 import pkgutil
 import re
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from types import ModuleType
@@ -290,6 +291,13 @@ CASES = [
     Case("get_system_info", 200, lambda s: s.system_info(), "/v1/system/info"),
     Case("get_health", 200, lambda s: s.health(), "/v1/system/health"),
     Case("get_disk_usage", 200, lambda s: s.disk_usage(), "/v1/system/df"),
+    Case(
+        "get_daemon_profile",
+        200,
+        lambda s: read_all(s.daemon_profile("cpu", seconds=5)),
+        "/v1/system/profile",
+        [("kind", "cpu"), ("seconds", "5")],
+    ),
     Case("clear_mirror", 200, lambda s: s.clear_mirror(), "/v1/system/mirror"),
     Case("get_daemon_settings", 200, lambda s: s.daemon_settings(), "/v1/system/settings"),
     Case(
@@ -512,3 +520,17 @@ def test_model_objects_and_bad_mappings(sp: Client, server: TestServer) -> None:
     with pytest.raises(TypeError, match="SandboxCreate"):
         sp.create_sandbox(["agent"])  # type: ignore[arg-type]
     assert len(server.requests) == before + 1
+
+
+def test_profile_read_timeout(server: TestServer) -> None:
+    # The daemon sends nothing while it records a CPU profile, so the time of
+    # the profile adds to the read timeout of the client.
+    def handler(_: Recorded) -> Answer:
+        time.sleep(0.6)
+        return Answer(200, b"profile", {"Content-Type": "application/octet-stream"})
+
+    server.handler = handler
+    with Client(server.host, timeout=0.3) as c:
+        assert read_all(c.daemon_profile("cpu", seconds=5)) == b"profile"
+        with pytest.raises(RequestError):
+            c.disk_usage()
