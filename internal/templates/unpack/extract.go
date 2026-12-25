@@ -128,7 +128,7 @@ func (x *extractor) layerFile(name string) error {
 		return err
 	}
 	defer f.Close()
-	r, closer, err := decompress(f)
+	r, closer, err := Decompress(f)
 	if err != nil {
 		return err
 	}
@@ -141,8 +141,11 @@ func (x *extractor) layerFile(name string) error {
 	return x.drain(r)
 }
 
-// decompress returns a reader of the tar stream in r.
-func decompress(r io.Reader) (io.Reader, func(), error) {
+// Decompress returns a reader of the tar stream in r, which is a tar, a
+// gzip tar or a zstd tar. Call the function that it returns after the read.
+// The reader has no size limit: the caller must limit the bytes that it
+// reads.
+func Decompress(r io.Reader) (io.Reader, func(), error) {
 	br := bufio.NewReaderSize(r, 1<<20)
 	magic, err := br.Peek(4)
 	if err != nil && !errors.Is(err, io.EOF) {

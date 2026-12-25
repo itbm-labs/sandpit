@@ -693,6 +693,8 @@ const (
 	OpTemplateSave = "template.save"
 	// OpSandboxImport imports a sandbox that another host exported.
 	OpSandboxImport = "sandbox.import"
+	// OpTemplatePush copies a template to a registry.
+	OpTemplatePush = "template.push"
 	// OpTemplateImport imports a template from an archive.
 	OpTemplateImport = "template.import"
 	// OpKitPull pulls a kit image into the template store.
