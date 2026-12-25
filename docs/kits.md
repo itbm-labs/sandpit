@@ -735,7 +735,9 @@ no profile.
 - At each start, Sandpit writes its part of the profile between the lines
   `<!-- sandpit:kit-context begin -->` and
   `<!-- sandpit:kit-context end -->`. It keeps all other text, the owner
-  and the mode of the file.
+  and the mode of the file. The part starts with the
+  [facts about the sandbox](concepts.md#the-text-for-the-agent), unless the
+  setting `agent_context` is `false`.
 - Bodies that a kit gives on demand get a link in a Kits index. Inline
   bodies and mixin bodies go into `.sandpit-kits/NN-KIT.md` beside the
   first profile.

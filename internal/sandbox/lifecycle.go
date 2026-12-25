@@ -188,6 +188,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// The agent files only at a start: GuestTokens can refresh a token,
 	// and Prepare at a create does not need the files.
 	spec.Guest.Files = m.startFiles(sb)
+	spec.Guest.Context = m.contextFiles(sb, spec.Guest.AgentHome)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		m.kitStopped(e)

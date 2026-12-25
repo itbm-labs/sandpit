@@ -11,6 +11,7 @@
 //	  enabled: false
 //	  timeout: 30s
 //	docker: true
+//	agent_context: true
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -117,6 +118,10 @@ type Settings struct {
 	// Docker turns on the Docker Engine in the guest. On the gVisor backend
 	// this mode is limited.
 	Docker *bool `yaml:"docker,omitempty" json:"docker,omitempty"`
+	// AgentContext puts a short text about the sandbox in the instruction
+	// file of the agent, in the home folder of the guest. Nil means on.
+	// Use AgentContextEnabled to read it.
+	AgentContext *bool `yaml:"agent_context,omitempty" json:"agent_context,omitempty"`
 	// Runsc configures the gVisor backend.
 	Runsc Runsc `yaml:"runsc" json:"runsc"`
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
@@ -807,6 +812,10 @@ func (s Settings) WindowsAppContainerEnabled() bool {
 
 // RemoteSSHEnabled tells if the daemon makes the remote socket.
 func (s Settings) RemoteSSHEnabled() bool { return s.Remote.SSH == nil || *s.Remote.SSH }
+
+// AgentContextEnabled tells if the agents of the sandboxes that start get
+// the text of Sandpit in their instruction file. The default is true.
+func (s Settings) AgentContextEnabled() bool { return s.AgentContext == nil || *s.AgentContext }
 
 // MCPGatewayEnabled tells if the sandboxes that start get the MCP
 // gateway.

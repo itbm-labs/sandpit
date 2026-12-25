@@ -76,6 +76,7 @@ var keyInfo = map[string]struct {
 	"approvals.enabled":               {AppliesNow, "Ask you about connections that no rule matches."},
 	"approvals.timeout":               {AppliesNow, "The time to wait for an answer. With no answer, the decision is deny."},
 	"docker":                          {AppliesNew, "Turn on Docker Engine in the sandbox."},
+	"agent_context":                   {AppliesStart, "Tell the agent about its sandbox in its instruction file."},
 	"runsc.path":                      {AppliesStart, "The runsc binary of gVisor. Empty means the binary of the package."},
 	"runsc.platform":                  {AppliesStart, "The gVisor platform."},
 	"runsc.extra_flags":               {AppliesStart, "Extra flags of each runsc command."},
@@ -290,6 +291,7 @@ func editDistance(a, b string) int {
 // that no pointer of the result is nil.
 func (s Settings) Resolved() Settings {
 	s.Docker = ptrTo(s.DockerEnabled())
+	s.AgentContext = ptrTo(s.AgentContextEnabled())
 	s.FileEvents.Enabled = ptrTo(s.FileEventsEnabled())
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
 	s.OAuth.BrowserShim = ptrTo(s.BrowserShimEnabled())

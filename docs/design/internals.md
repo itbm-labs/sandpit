@@ -564,6 +564,27 @@ The manager builds `guestproto.Config.Env`:
 to the system bundle after it adds the Sandpit CA to that bundle. It does not
 replace a value that the Config already has.
 
+## Context of the agent
+
+- `agents.Agent.ContextFile` names the instruction file of each adapter.
+  `manager.contextFiles` makes `guestproto.Config.Context` for each start:
+  one item with the text for the file of the agent, and one item with no
+  text for the file of each other adapter. An item with no text removes the
+  section. Thus a template that a user saved from a sandbox of another
+  agent does not keep a section with an old sandbox name.
+- The daemon leaves out each file that is in the workspace or in a mount
+  of the host. The guest agent writes only when the home folder of the
+  agent user is `Config.AgentHome`, because the daemon checked the mounts
+  with that folder.
+- The boot step `writeContext` uses the functions and the markers of the
+  kit profiles, so a file never has two sections. It follows no symbolic
+  link and changes no file of another user. An error goes to the log of the
+  guest, and the sandbox starts.
+- A guest agent of an earlier version ignores the field.
+- The text has no value from the guest or from a repository. The workspace
+  path goes in the text only when it has no control character and no
+  backquote.
+
 ## Sessions with the helper and the guest
 
 - After `Driver.Start`, and for each running sandbox at daemon start, the

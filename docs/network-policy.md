@@ -1074,6 +1074,9 @@ Sandpit blocked 2 hosts in this session:
 
 With `--quiet`, the CLI does not show this list.
 
+Sandpit also tells the agent how a block looks and which command allows a
+host. See [The text for the agent](concepts.md#the-text-for-the-agent).
+
 ## Policy log
 
 The daemon writes a record for each network decision.

@@ -67,6 +67,11 @@ type Agent struct {
 	// configuration file that Sandpit can write. The template labels do
 	// not change it. See MCPFiles.
 	MCP *MCPAdapter `json:"-"`
+	// ContextFile is the instruction file that the agent reads for each
+	// project, relative to the home folder of the agent user, or "" when
+	// the agent has none. Sandpit keeps a short section about the sandbox
+	// in it. The template labels do not change it.
+	ContextFile string `json:"-"`
 	// Prompt is the command that runs the agent for one prompt, with no
 	// terminal and with no question to the user, or nil when the agent
 	// has no such mode. Exactly one item is PromptPlaceholder. The tool
