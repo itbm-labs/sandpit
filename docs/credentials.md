@@ -1342,8 +1342,13 @@ binding or with an HTTP rule.
 - The policy log gets a record with the kind `credential-misuse`.
 - The event stream gets an `alert` event with the kind `credential-misuse`.
 
-The gateway blocks each such request. It reports the first 20 requests of
-a sandbox in each minute in full. It counts the others, and writes one
+A request that the network policy denies is not a misuse block, also when it
+has a placeholder. The policy log gets the usual record of a denied request,
+with no alert, because the request does not leave the gateway and a
+placeholder has no value outside the sandbox.
+
+The gateway blocks each misuse. It reports the first 20 requests of a
+sandbox in each minute in full. It counts the others, and writes one
 summary record and one alert at the end of the minute, or when the sandbox
 stops. The summary has the number of requests, and the names of up to 3
 services and 3 hosts. Thus a program in a sandbox cannot fill the logs of
