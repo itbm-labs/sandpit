@@ -190,9 +190,9 @@ Go can check and build them.
    ```
 
 The unit tests of the Windows code run only on Windows. The `windows` job
-of `ci.yml` runs them on x64 and Arm64 (see
-[Continuous integration](#continuous-integration)). On a Windows
-computer, run the commands of that job. Set `SANDPIT_TEST_KEYCHAIN=1` to
+of `ci.yml` runs all unit tests on x64 and Arm64 (see
+[Unit tests on Windows and macOS](#unit-tests-on-windows-and-macos)). On a
+Windows computer, run the commands of that job. Set `SANDPIT_TEST_KEYCHAIN=1` to
 run `TestRealKeychain` and `TestRealKeychainChunks` against the real
 Credential Manager.
 
@@ -247,10 +247,10 @@ write into the old file would stop it with `SIGBUS`.
 
 | Command | What it does |
 | --- | --- |
-| `make test` | Runs all unit tests with the race detector. |
+| `make test` | Runs all unit tests with the race detector. `TEST_FLAGS` gives more flags to `go test`. `GO_TEST` is the command that runs the tests. See [The test runner of the CI](#the-test-runner-of-the-ci). |
 | `make test-short` | Runs the unit tests in short mode. Tests that need the network do not run. |
 | `make fuzz` | Runs each fuzz target (`FuzzXxx`) for 10 seconds. Set `FUZZTIME=1m` for a longer run. |
-| `make e2e` | Runs the end-to-end tests in `test/e2e` (build tag `e2e`). |
+| `make e2e` | Runs the end-to-end tests in `test/e2e` (build tag `e2e`). `E2E_FLAGS` (default `-v -count=1 -timeout 30m`) are the flags of `go test`. `GO_TEST` is the command that runs the tests. |
 | `make bench` | Runs the benchmarks in `test/e2e` (build tags `e2e` and `bench`). See [Benchmarks](#benchmarks). |
 | `make lint` | Checks the format with `gofmt` and runs `go vet`. It uses the `gofmt` of the Go toolchain of `go.mod`, which can be another version than the `gofmt` in `PATH`. Set `GOFMT` to use another program. |
 | `make sdk-test` | Runs the unit tests of the TypeScript and Python SDKs against `bin/sandpit-sdk-fake`. It removes `SANDPIT_HOST`, `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and `SANDPIT_SSH_COMMAND` from the environment, so that no test reaches a real daemon. |
@@ -292,6 +292,29 @@ many threads:
 ```console
 $ go test -race -count=100 -cpu 1,4 -run 'TestTimeout' ./internal/approvals
 ```
+
+### Unit tests on Windows and macOS
+
+CI runs the unit tests of all packages on Linux, macOS and Windows. A test
+that fails on one of them fails the job.
+
+To write a test that runs on each system:
+
+- Use `hosttest.Path` of `internal/hosttest` for a path that must be absolute
+  and that does not exist. `/etc/x` is not an absolute path on Windows.
+- Use `hosttest.CheckMode` to check the permission bits of a file. Windows
+  has no such bits. The function checks there only that the owner can write to
+  the file.
+- Close each file before the end of the test. Windows does not remove an open
+  file.
+- Do not start a shell script as a fake program. Use the test program, or a Go
+  program that the test builds.
+
+Some tests were written for Linux and fail on Windows.
+`test/testrun/windows-failures.txt` names these tests, with the reason. A
+failure of a test in this file does not fail the job. CI shows a notice for
+each test of the file that did not fail. When you correct a test, remove it
+from the file. Do not add a test when the code or the test can be corrected.
 
 ### Unit tests with the real libkrun
 
@@ -367,6 +390,7 @@ These variables change the end-to-end tests:
 | `SANDPIT_E2E_BACKEND` | The backend of the test sandboxes: `gvisor` (the default), `libkrun`, `vz` or `openvmm`. The value `microvm` selects `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows. The tests write the backend to the `backend` setting of each test daemon. The `libkrun` backend needs `/dev/kvm`, `vz` needs macOS, and `openvmm` needs Windows with the Windows Hypervisor Platform. |
 | `SANDPIT_E2E_RUNSC` | The `runsc` binary. The default is `runsc` in `PATH`. The `gvisor-bin` folder must be next to it. A path that is not an executable file counts as no `runsc`. The `gvisor` backend needs it. |
 | `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing backend a failure: no `runsc` for `gvisor`, no `/dev/kvm` for `libkrun`, or no Windows Hypervisor Platform for `openvmm`. Without it, the tests skip when the backend is missing. CI sets it. |
+| `SANDPIT_E2E_LOGS` | A folder for the logs of the failed tests. Each failed test gets a folder with the logs of its daemons and of its helpers. Without the variable, the test shows only the end of the daemon log. CI sets it. |
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file with the CA certificates of a TLS proxy between your host and the internet. The tests write it to `network.upstream_ca_file`. |
 | `SANDPIT_E2E_TEMPLATE` | The template of the test sandboxes. The default is `alpine:3.22`. The tests pull it one time for each run. |
 | `SANDPIT_E2E_BIN` | The folder with `sandpit`, `sandpitd`, `sandpit-vmm` and `sandpit-init`. The default is the `bin` folder of the repository. On Windows, the programs have the `.exe` suffix, and the daemon also finds `sandpit-init` in `lib\guest\<arch>` next to the folder. |
@@ -866,18 +890,21 @@ commit SHAs.
 | --- | --- | --- |
 | `ci.yml` | Format, vet and generated code | `make fmt`, `make vet` and `make vet-windows`, then `make generate` with a check that the committed files did not change. |
 | `ci.yml` | Plug-in protocol and its generated code | `make generate-proto` with a check that the files in `pkg/driverplugin` did not change. |
-| `ci.yml` | Unit tests (race) | `make test` with `SANDPIT_TEST_REQUIRE_IPV6=1`. The job installs the OpenSSH client and `uidmap`, and turns off the AppArmor restriction of user namespaces, so that the tests of the rootless mode run. |
+| `ci.yml` | Unit tests (race) | `make test` with `SANDPIT_TEST_REQUIRE_IPV6=1`. The page of the job has a table with the coverage of each package by its own unit tests. The job installs the OpenSSH client and `uidmap`, and turns off the AppArmor restriction of user namespaces, so that the tests of the rootless mode run. |
 | `ci.yml` | Fuzz (short, 1/4 to 4/4) | `make fuzz FUZZTIME=10s`, in four parts at the same time. `FUZZSHARD` selects the part. |
 | `ci.yml` | Build | `make build` for amd64 and arm64 (with the cross compiler). It checks the architecture of each binary and the `git-remote-sandpit` link. |
-| `ci.yml` | macOS (vz backend) | On an Apple-silicon macOS runner: `go vet` with and without cgo, the build of the macOS programs, an ad hoc signature of `sandpit-vmm` with a check of the entitlement, the probe of the helper, and the unit tests of the macOS code with the race detector. `TestRealKeychain` and `TestRealKeychainChunks` run against the login keychain of the runner. The other unit tests also run, but their result does not fail the job. The job cannot boot a VM. |
-| `ci.yml` | Windows | On `windows-latest` (amd64) and `windows-11-arm` (arm64), with `CGO_ENABLED=0`: `go vet`, the build of the Windows programs with a check of the architecture, the unit tests of the Windows code (no race detector), and `TestRealKeychain` and `TestRealKeychainChunks` against the Credential Manager. `sandpit doctor` and all other unit tests also run, but their result does not fail the job. The job cannot boot a VM. |
-| `ci.yml` | End-to-end tests (gVisor) | `make e2e` as a normal user (rootless), with `SANDPIT_E2E_REQUIRE=1` and `SANDPIT_TEST_REQUIRE_IPV6=1`. The job builds `bin/` and the tests with the tag `e2e`, and root writes the organisation policy bundles to `/opt/sandpit-e2e-org`. Before that, it removes the write access of other users to `/opt`, because the owner check of the bundles refuses a folder that others can write to. It sets `SANDPIT_E2E_ORG=1` and `SANDPIT_E2E_MOTO=1`, with moto and the AWS CLI in a virtual environment. It leaves out the tests of the `remote` and `sdk` jobs. Then it runs `TestOrg` and `TestEventSinks` as root. |
+| `ci.yml` | macOS (vz backend) | On an Apple-silicon macOS runner: `go vet` with and without cgo, the build of the macOS programs, an ad hoc signature of `sandpit-vmm` with a check of the entitlement, the probe of the helper, and the unit tests of the macOS code with the race detector. `TestRealKeychain` and `TestRealKeychainChunks` run against the login keychain of the runner. Then all unit tests run, with no race detector. The job cannot boot a VM. |
+| `ci.yml` | macOS (Intel, unit tests) | The build of the macOS programs and all unit tests on an Intel runner. |
+| `ci.yml` | Windows | On `windows-latest` (amd64) and `windows-11-arm` (arm64), with `CGO_ENABLED=0`: `go vet`, the build of the Windows programs with a check of the architecture, all unit tests (no race detector), and `TestRealKeychain` and `TestRealKeychainChunks` against the Credential Manager. A failure of a test in `test/testrun/windows-failures.txt` does not fail the job. `sandpit doctor` also runs, but its result does not fail the job. The job cannot boot a VM. |
+| `ci.yml` | End-to-end tests (gVisor, 1 to 3 of 3) | The end-to-end tests in three shards at the same time: `make e2e` as a normal user (rootless), with `SANDPIT_E2E_REQUIRE=1` and `SANDPIT_TEST_REQUIRE_IPV6=1`. The job builds `bin/` and the tests with the tag `e2e`, and root writes the organisation policy bundles to `/opt/sandpit-e2e-org`. Before that, it removes the write access of other users to `/opt`, because the owner check of the bundles refuses a folder that others can write to. It sets `SANDPIT_E2E_ORG=1` and `SANDPIT_E2E_MOTO=1`, with moto and the AWS CLI in a virtual environment. It leaves out the tests of the `remote` and `sdk` jobs. Then the first shard runs `TestOrg` and `TestEventSinks` as root. |
+| `ci.yml` | End-to-end tests (gVisor) | The result of the three shards: the failed tests, the time of each shard and the slowest tests. It fails when a shard failed or when a test has no result. |
 | `ci.yml` | End-to-end tests (remote daemons and move) | The tests of `REMOTE_E2E_TESTS` (`TestRemote`, `TestHostAddOverSSH`, `TestToken`, `TestTemplateImportRemote` and `TestMove`) as a normal user, with the OpenSSH client and server and `SANDPIT_E2E_SSHD=/usr/sbin/sshd`. |
 | `ci.yml` | SDKs (TypeScript and Python) | `make sdk-check`, then the end-to-end tests of the SDKs (`SDK_E2E_TESTS`, `^TestSDK`) as a normal user, over the local socket and over SSH. |
 | `ci.yml` | SDKs on macOS | `make sdk-check` on an Apple-silicon runner. It has no end-to-end tests. |
 | `ci.yml` | SDKs on Windows | The TypeScript type check and lint, ruff and mypy. The unit tests of the SDKs also run, but their result does not fail the job, because the fake daemon has no named pipe. |
 | `ci.yml` | Guest artefacts | Calls `guest.yml`, so that a change of `packaging/guest` is tested in the same run. |
-| `ci.yml` | End-to-end tests (libkrun) | The whole end-to-end suite with `SANDPIT_E2E_BACKEND=libkrun` on `ubuntu-26.04` with `/dev/kvm`, with the amd64 guest artefacts in `/usr/lib/sandpit`. It also installs `runsc`, `uidmap` and subordinate IDs, because `sandpit doctor` checks them. It leaves out the end-to-end tests of the SDKs. The test timeout is 100 minutes. |
+| `ci.yml` | End-to-end tests (libkrun, 1 to 4 of 4) | The whole end-to-end suite in four shards at the same time, with `SANDPIT_E2E_BACKEND=libkrun` on `ubuntu-26.04` with `/dev/kvm`, with the amd64 guest artefacts in `/usr/lib/sandpit`. It also installs `runsc`, `uidmap` and subordinate IDs, because `sandpit doctor` checks them. It leaves out the end-to-end tests of the SDKs. The test timeout of a shard is 45 minutes. |
+| `ci.yml` | End-to-end tests (libkrun) | The result of the four shards. |
 | `guest.yml` | Build | Builds the guest artefacts for amd64 and arm64 with the scripts in `packaging/guest`, or gets them from the cache. The cache key is a hash of the inputs. |
 | `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). Then it boots sandboxes in the microVM driver: the `TestKVM` tests of `internal/backend/microvm`, for example the review overlay (`TestKVMReviewOverlay`) and the export VM (`TestKVMExportVM`). It shows the seccomp and Landlock records of the jail. |
 | `e2e-vz.yml` | End-to-end tests (vz) | A maintainer starts it by hand (`workflow_dispatch`). It runs the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on a self-hosted runner with the labels `self-hosted`, `macOS` and `ARM64`. At the end, it stops each program of the run that still runs, because the helper of a sandbox keeps running when the daemon stops. It never runs for a pull request. |
@@ -924,7 +951,8 @@ $ gh workflow run ci.yml --ref my-branch -f jobs="windows macos"
 ```
 
 The input `e2e_run` is a `go test -run` pattern for the jobs `e2e` and
-`e2e-libkrun`. Use it to repeat only some of the end-to-end tests:
+`e2e-libkrun`. Such a run has one shard. Use the input to repeat only some of
+the end-to-end tests:
 
 ```console
 $ gh workflow run ci.yml --ref my-branch -f jobs="e2e-libkrun" \
@@ -932,9 +960,12 @@ $ gh workflow run ci.yml --ref my-branch -f jobs="e2e-libkrun" \
 ```
 
 The job IDs are `lint`, `proto-check`, `test`, `fuzz`, `build`, `macos`,
-`windows`, `e2e`, `remote`, `sdk`, `sdk-macos`, `sdk-windows`, `guest` and
-`e2e-libkrun`. `e2e-libkrun` also runs `guest`. A name that is not a job ID
-selects no job.
+`macos-intel`, `windows`, `e2e`, `remote`, `sdk`, `sdk-macos`, `sdk-windows`,
+`guest` and `e2e-libkrun`. `e2e` and `e2e-libkrun` also run their shards, and
+`e2e-libkrun` also runs `guest`. A name that is not a job ID selects no job.
+
+For a branch protection rule, use the names `End-to-end tests (gVisor)` and
+`End-to-end tests (libkrun)`. They do not change with the number of shards.
 
 These repository variables and secrets turn on jobs or give them keys:
 
@@ -957,6 +988,34 @@ These repository variables and secrets turn on jobs or give them keys:
 | `SANDPIT_UPDATE_KEY` | Secret | The ed25519 private release key in the PKCS#8 PEM form. Only the job `desktop-update-manifest` gets it. |
 | `SANDPIT_WINDOWS_CERT_PFX`, `SANDPIT_WINDOWS_CERT_PASSWORD` | Secrets | The Authenticode certificate (a PFX file in base64) and its password. Without them, the Windows files have no signature. |
 | `SANDPIT_WINDOWS_TIMESTAMP_URL` | Variable | Another time-stamp service for the Authenticode signature. The default is `http://timestamp.digicert.com`. |
+
+### The test runner of the CI
+
+`ci.yml` runs the Go tests with `test/testrun`. It runs `go test`, and writes
+the failed tests with their first errors at the end of the log and on the page
+of the job. It never runs a failed test again. You can use it too:
+
+```console
+$ make test GO_TEST='go run ./test/testrun run --'
+```
+
+When an end-to-end test fails, the job keeps these logs in an artefact for 7
+days: `e2e-gvisor-logs-<shard>`, `e2e-libkrun-logs-<shard>`, `e2e-remote-logs`
+or `e2e-sdk-logs`. Each failed test has a folder with the logs of its daemons
+and of its helpers. `scripts/e2e-logs.sh` adds the logs of a test program that
+the time limit stopped.
+
+`test/e2e/times.txt` has the time of each end-to-end test, so that each shard
+needs about the same time. A test that is not in the file counts as a usual
+test, so a new test needs no line. When one shard takes much longer than the
+others, update the file with the results of a run on `main`:
+
+```console
+$ gh run download <run ID> --pattern 'e2e-gvisor-results-*' --dir /tmp/results
+$ go run ./test/testrun times -times test/e2e/times.txt -column gvisor -results /tmp/results
+```
+
+For `libkrun`, use `e2e-libkrun-results-*` and `-column libkrun`.
 
 ### The OAuth drift check
 
