@@ -590,7 +590,8 @@ a sandbox in direct or review mode, select the workspace of the new sandbox:
 **More** > **Delete** removes a checkpoint. You cannot undo this.
 
 While Sandpit makes or restores a checkpoint, a line shows the progress, and
-**Cancel** stops the work. See
+**Cancel** stops the work. A restore that already changes the sandbox does not
+stop: it runs to its end. See
 [When something stops in the middle](checkpoints.md#when-something-stops-in-the-middle).
 
 ![The Checkpoints tab of a sandbox](images/desktop/checkpoints.png)

@@ -83,6 +83,12 @@ describe("patchesOf", () => {
     expect([...patchesOf(text).entries()]).toEqual([["a b.txt", text]]);
   });
 
+  it("keeps the two patches of a file that becomes a link", () => {
+    const head = "diff --git a/run b/run\n";
+    const text = `${head}deleted file mode 100644\n--- a/run\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n${head}new file mode 120000\n--- /dev/null\n+++ b/run\n@@ -0,0 +1 @@\n+bin/run\n`;
+    expect([...patchesOf(text).entries()]).toEqual([["run", text]]);
+  });
+
   it("reads each text and ends", () => {
     const pieces = ["diff --git ", "a/x b/x", '"a/\\', '\\303"', "\n", "@@ -1 +1 @@", "+", "-", " ", '"', "\\", "\\777", "é", "\u0000"];
     let seed = 11;
@@ -92,10 +98,13 @@ describe("patchesOf", () => {
         seed = (seed * 1103515245 + 12345) % 2147483648;
         s += pieces[seed % pieces.length];
       }
+      // Each piece of the text goes to one file at most.
+      let size = 0;
       for (const [path, text] of patchesOf(s)) {
         expect(path.length).toBeLessThanOrEqual(s.length);
-        expect(s).toContain(text);
+        size += text.length;
       }
+      expect(size).toBeLessThanOrEqual(s.length);
       expect(typeof unquote(s)).toBe("string");
     }
     expect([undefined, null, "", "no patch"].map((t) => patchesOf(t).size)).toEqual([0, 0, 0, 0]);

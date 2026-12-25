@@ -181,7 +181,10 @@ export function patchesOf(patch: string | null | undefined): Map<string, string>
     const names = text.slice(at + start.length, feed < 0 ? end : feed);
     const path = unquote(names.slice(0, (names.length - 1) / 2));
     if (path.startsWith("a/")) {
-      out.set(path.slice(2), text.slice(at, end));
+      // A file that becomes a link has two patches: the removed file and
+      // the new link.
+      const name = path.slice(2);
+      out.set(name, (out.get(name) ?? "") + text.slice(at, end));
     }
     if (next < 0) {
       break;

@@ -24,7 +24,7 @@ import { plural } from "../../lib/format.ts";
 import { type api, SandboxService } from "../../lib/services.ts";
 import { plainKey } from "../../lib/shortcuts.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import { showToast } from "../../lib/toasts.ts";
+import { showError, showToast } from "../../lib/toasts.ts";
 import { ChangeList, openTo } from "./ChangeList.tsx";
 import { UndoApplyDialog } from "./CheckpointDialogs.tsx";
 import { FileDiff, Patches, type View } from "./FileDiff.tsx";
@@ -134,6 +134,13 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
   const [patches] = useState(() => new Patches());
   // listed is the number of changes that the daemon told at the last load.
   const [listed, setListed] = useState<number | undefined>(undefined);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const sandboxID = sandbox.id;
   const pending = sandbox.review?.pending;
   const pendingNow = useRef(pending);
@@ -319,12 +326,19 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
     setBusy(false);
   };
   // undo waits until the workspace has the state from before the apply. The
-  // changes then wait for a review again, so the list loads.
+  // changes then wait for a review again, so the list loads. When the user
+  // opened another screen, a message on top of it tells an error.
   const undo = async (op: api.Operation) => {
     setUndoing("");
     setBusy(true);
     setFailure(null);
     const r = await attempt(SandboxService.Wait(op.id));
+    if (!live.current) {
+      if (r.error) {
+        showError("Cannot undo the apply", r.error);
+      }
+      return;
+    }
     if (r.error) {
       setFailure({ title: "Cannot undo the apply", error: r.error });
     } else {

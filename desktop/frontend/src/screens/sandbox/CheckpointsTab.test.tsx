@@ -81,6 +81,26 @@ describe("Checkpoints tab", () => {
     }
   });
 
+  it("shows the error of a restore that a cancel did not stop", async () => {
+    let fail: (err: Error) => void = () => undefined;
+    const wait = registerMethod(`${servicesPkg}.SandboxService.Wait`, () => new Promise((_, reject) => (fail = reject)));
+    const cancel = registerMethod(`${servicesPkg}.SandboxService.CancelCheckpoint`, () => undefined);
+    try {
+      show(direct);
+      await waitFor(() => expect(rows().length).toBe(3));
+      fireEvent.click(button("Restore before-refactor"));
+      fireEvent.click(screen.getByTestId("checkpoint-restore-ok"));
+      fireEvent.click(within(await screen.findByTestId("checkpoint-work")).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.getByTestId("checkpoint-work").textContent).toContain("Cancelling"));
+      fail(new MockError("internal", "the restore of the workspace stopped after 3 files", "Try again."));
+      expect((await screen.findByTestId("error-note")).textContent).toContain("stopped after 3 files");
+      expect(screen.queryByTestId("checkpoint-work")).toBeNull();
+    } finally {
+      wait();
+      cancel();
+    }
+  });
+
   it("restores a checkpoint after a question, and undoes the restore", async () => {
     show(direct);
     await waitFor(() => expect(rows().length).toBe(3));
@@ -130,6 +150,10 @@ describe("Checkpoints tab", () => {
     expect(screen.getByTestId("compare-about").textContent).toContain("41.0 MiB");
     fireEvent.change(screen.getByTestId("compare-to"), { target: { value: "cp-2c9e7d10" } });
     await waitFor(() => expect(mockCalls("SandboxService.DiffCheckpoint").at(-1)?.args[2]).toBe("cp-2c9e7d10"));
+    expect(screen.getByRole("heading", { name: "Changes after before-refactor" })).toBeTruthy();
+    // Compared with an older state, the changes go back in time.
+    fireEvent.change(screen.getByTestId("compare-to"), { target: { value: "cp-91c3d4e0" } });
+    expect(screen.getByRole("heading", { name: "Changes back from before-refactor" })).toBeTruthy();
     fireEvent.click(button("All checkpoints"));
     expect(rows().length).toBe(3);
   });

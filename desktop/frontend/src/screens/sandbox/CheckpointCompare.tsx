@@ -44,6 +44,8 @@ export function CheckpointCompare({ sandbox: sb, checkpoints, checkpoint: cp, on
   const count = (p: Part) => diff?.[p]?.changes?.length ?? 0;
   const part = chosen && parts.includes(chosen) ? chosen : (parts.find((p) => count(p) > 0) ?? parts[0] ?? null);
   const total = parts.reduce((n, p) => n + count(p), 0);
+  // The daemon gives the oldest checkpoint first.
+  const older = to !== Now && checkpoints.findIndex((c) => c.id === to) < checkpoints.findIndex((c) => c.id === cp.id);
   const patches = useMemo(() => patchesOf(diff?.patch), [diff]);
 
   return (
@@ -53,7 +55,7 @@ export function CheckpointCompare({ sandbox: sb, checkpoints, checkpoint: cp, on
           All checkpoints
         </button>
         <h2>
-          Changes after <Untrusted value={nameOf(cp)} max={64} />
+          {older ? "Changes back from" : "Changes after"} <Untrusted value={nameOf(cp)} max={64} />
         </h2>
         <span className="grow" />
         <label className="label" htmlFor="cp-to">

@@ -191,7 +191,10 @@ export function RestoreDialog({ sandbox: sb, checkpoint: cp, undo = false, onClo
         {files ? (
           <li>
             <strong>Workspace:</strong> the files in <Untrusted value={cp.workspace?.path ?? sb.workspace} max={Limits.path} className="mono" /> on this computer go back to the state of {time}. Sandpit
-            removes the files that came after it. Your branches, your index and the files that Git ignored do not change.
+            removes the files that came after it.{" "}
+            {String(cp.reason) === "apply"
+              ? "The files that the apply changed go back too, also the ones that Git ignores. Your branches and your index do not change."
+              : "Your branches, your index and the files that Git ignored do not change."}
           </li>
         ) : null}
       </ul>

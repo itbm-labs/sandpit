@@ -84,9 +84,9 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
     { types: [EventTypes.operation, EventTypes.review, EventTypes.sandboxState] },
     (ev) => {
       const text = (v: unknown) => (typeof v === "string" ? v : "");
-      if (work && text(ev.data.id) === work.op) {
-        setWork({ ...work, progress: cleanText(text(ev.data.progress), 200) });
-      }
+      // An event can come after the end of the work, so it never brings the
+      // line of the progress back.
+      setWork((w) => (w && text(ev.data.id) === w.op ? { ...w, progress: cleanText(text(ev.data.progress), 200) } : w));
       if (isOfSandbox(ev, sb) || text(ev.data.target) === id) {
         refresh();
       }
@@ -104,7 +104,9 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
     const r = await attempt(SandboxService.Wait(op.id));
     if (r.value) {
       done(r.value);
-    } else if (r.error && cancelled.current !== op.id) {
+    } else if (r.error && (cancelled.current !== op.id || r.error.code !== Codes.conflict)) {
+      // A restore that already changes the sandbox does not stop, and it can
+      // still fail. Only the code conflict tells that the cancel worked.
       if (live.current) {
         setFailure({ title, error: r.error });
       } else {
@@ -112,7 +114,7 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
       }
     }
     if (live.current) {
-      setWork(null);
+      setWork((w) => (w?.op === op.id ? null : w));
       refresh();
     }
   };
@@ -120,18 +122,27 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
     if (!work) {
       return;
     }
-    cancelled.current = work.op;
-    setWork({ ...work, cancelling: true });
-    const r = await attempt(SandboxService.CancelCheckpoint(work.op));
+    const op = work.op;
+    const cancelling = (on: boolean) => setWork((w) => (w?.op === op ? { ...w, cancelling: on } : w));
+    cancelled.current = op;
+    cancelling(true);
+    const r = await attempt(SandboxService.CancelCheckpoint(op));
     // A conflict tells that the operation has ended.
     if (r.error && r.error.code !== Codes.conflict && live.current) {
+      cancelled.current = "";
+      cancelling(false);
       setFailure({ title: "Cannot cancel", error: r.error });
     }
   };
 
   const created = (op: api.Operation) =>
     void follow(op, "Sandpit makes the checkpoint", "Cannot make the checkpoint", (end) => {
-      showToast({ kind: "ok", title: end.checkpoint ? `The checkpoint ${nameOf(end.checkpoint)} is ready.` : "The checkpoint is ready." });
+      showToast({
+        kind: "ok",
+        title: end.checkpoint ? `The checkpoint ${nameOf(end.checkpoint)} is ready.` : "The checkpoint is ready.",
+        // For example, that the checkpoint has no copy of the workspace.
+        message: (end.checkpoint?.warnings ?? []).slice(0, 3).join(" ") || undefined,
+      });
     });
   const restoring = (cp: api.Checkpoint, undo: boolean) => (op: api.Operation) => {
     setComparing("");
