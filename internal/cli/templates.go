@@ -766,9 +766,10 @@ on a remote host. The image then goes from the server to this computer
 and back.
 
 The daemon keeps the builder sandbox with the build cache, and the next
-build of the same CONTEXT uses it. --no-cache runs each step again. To see and to remove the
-build cache, use sandpit template cache. A FROM image that is a template on
-the host needs no download. --pull looks for a new one in the registry.
+build of the same CONTEXT uses it. --no-cache runs each step again. To see
+and to remove the build cache, use sandpit template cache. A FROM image
+that is a template on the host needs no download. --pull looks for a new
+one in the registry.
 
 --secret gives a secret to a RUN step with --mount=type=secret,id=ID. The
 value comes from a file or from an environment variable of this computer,

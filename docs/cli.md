@@ -1731,9 +1731,9 @@ Specification. The frontend builds the content recipe, checks the kit and
 adds the descriptor to the image. A set (kind: set) gets the kits that it
 names and becomes one workload or mixin kit. Then build copies the kit out
 to this computer and sends it to the kit store of the daemon. The daemon
-keeps the builder sandbox with the build cache for the next build (see
-sandpit template cache). The builder sandbox uses the network policy of the
-host, so the policy must allow Docker Hub (for the frontend) and the
+keeps the builder sandbox with the build cache for the next build of DIR
+(see sandpit template cache). The builder sandbox uses the network policy
+of the host, so the policy must allow Docker Hub (for the frontend) and the
 registries of the images that the kit uses.
 
 Without -t, the kit gets the reference sandpit.invalid/kit/NAME:HASH. HASH
@@ -2053,14 +2053,16 @@ on a remote host. The image then goes from the server to this computer
 and back.
 
 The daemon keeps the builder sandbox with the build cache, and the next
-build uses it. --no-cache runs each step again. To see and to remove the
-build cache, use sandpit template cache. A FROM image that is a template on
-the host needs no download. --pull looks for a new one in the registry.
+build of the same CONTEXT uses it. --no-cache runs each step again. To see
+and to remove the build cache, use sandpit template cache. A FROM image
+that is a template on the host needs no download. --pull looks for a new
+one in the registry.
 
 --secret gives a secret to a RUN step with --mount=type=secret,id=ID. The
 value comes from a file or from an environment variable of this computer,
 and it stays in the memory of the builder sandbox. Build hides the value in
-the output. It does not import an image that has the value.
+the output. It does not import an image that has the value. A build with
+--secret does not use the build cache, so each step runs again.
 
 With --official NAME, build builds the official agent template NAME from
 the files in the Sandpit binary, with no CONTEXT. The image gets the name
