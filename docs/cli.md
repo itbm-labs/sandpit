@@ -51,6 +51,7 @@ To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
 | --- | --- |
 | `--format STRING` | Output format: table or json. The default is `table`. |
 | `--host STRING` | Daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST). |
+| `--json` | Print JSON (the same as --format json). |
 | `--no-input` | Never ask a question; stop and print the command to run. |
 | `-q, --quiet` | Print only names or IDs (list commands). |
 
@@ -3530,25 +3531,37 @@ sandpit df
 Check the host for Sandpit.
 
 ```text
-sandpit doctor
+sandpit doctor [flags]
 ```
 
 Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
-Git and the Git remote helper git-remote-sandpit, the daemon, the
-backends, the resource limits, the secret store, the registry mirror and
-the SSH agent of the host. Each check shows ok, warn, fail or info, and a
-hint. Doctor returns exit code 1 when a check fails.
+Git and the Git remote helper git-remote-sandpit, the settings, the
+daemon, the backends, the resource limits, the organisation policy, the
+secret store, the registry mirror and the SSH agent of the host. Each
+check shows ok, warn, fail or info, and a hint.
+
+The last line tells what new sandboxes are, for example "Ready: new
+sandboxes are microVMs (libkrun)." Doctor returns exit code 1 when a check
+fails or when new sandboxes do not work.
+
+A check fails only when you use the part. You use the backend of new
+sandboxes and the backends of your sandboxes. A missing part of another
+backend gives an info line. For example, a computer with KVM needs no
+runsc. When no daemon runs, the settings and /dev/kvm tell doctor which
+backend a daemon selects.
+
+With --json, doctor prints a list of checks. The field "id" of a check
+does not change in a later version, so use it in scripts.
+See docs/troubleshooting.md for the IDs.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
-the "backend libkrun" line shows the result. A backend that is not the
-default backend and does not work gives an info line, not a failure.
-On Linux, the backend auto selects libkrun when it works, else gVisor.
-On macOS, the daemon has only the vz backend. Doctor fails when the
-daemon does not have the default backend, for example the backend
-setting vz on Linux.
+the "backend libkrun" line shows the result. On Linux, the backend auto
+selects libkrun when it works, else gVisor. On macOS, the daemon has only
+the vz backend. Doctor fails when the daemon does not have the default
+backend, for example the backend setting vz on Linux.
 
 On macOS, doctor does not do the checks of runsc, newuidmap, newgidmap,
 the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
@@ -3587,6 +3600,12 @@ CLI and the daemon, the transport, the scope of the credentials and, for a
 tcp:// host, the end dates of the client certificate and of the server
 certificate. A certificate that ends in less than 14 days gives a warning.
 Run sandpit doctor on the server for the host checks.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--format STRING` | Output format: table or json. The default is `table`. |
 
 ### sandpit host
 

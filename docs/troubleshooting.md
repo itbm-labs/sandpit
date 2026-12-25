@@ -21,7 +21,15 @@ $ sandpit doctor
 `sandpit inspect NAME` shows the ID, the state, the error, the warnings and
 the limited features of a sandbox.
 
-For more detail, start the daemon with debug logs:
+For more detail, change the level of the daemon log. The change needs no
+restart, and it stays until the daemon stops:
+
+```console
+$ sandpit daemon log-level debug
+$ sandpit daemon log-level info
+```
+
+To keep the level after a restart, start the daemon with `-log-level debug`:
 
 1. Add a drop-in file:
 
@@ -44,6 +52,66 @@ For more detail, start the daemon with debug logs:
    ```
 
 The logs never contain secret values, header values or request bodies.
+
+## The result of sandpit doctor
+
+The last line tells if this computer is ready, and what new sandboxes are:
+
+```text
+Ready: new sandboxes are microVMs (libkrun).
+```
+
+Each other line has a status:
+
+| Status | Meaning |
+| --- | --- |
+| `ok` | The check passed. |
+| `info` | Nothing to do. For example, a part is missing, but only a backend that you do not use needs it. |
+| `warn` | Sandboxes work, but a feature is limited or not available. |
+| `fail` | Something that you use does not work. |
+
+You use the backend of new sandboxes, and the backend of each sandbox that
+you have. A computer with KVM and with no gVisor thus has no failure, unless
+one of your sandboxes uses gVisor.
+
+Doctor ends with exit code 1 when a check fails or when new sandboxes do not
+work, else with exit code 0.
+
+### Use the result in a script
+
+`sandpit doctor --json` prints a list of checks. Each check has the fields
+`id`, `name`, `status` and `message`, and it can have the field `hint`. The
+IDs do not change in a later version. The names and the texts can change.
+
+An ID can be there more than once: for example, each backend has its own
+check of the resource limits. A check that does not apply is not in the list.
+
+| ID | Checks |
+| --- | --- |
+| `ready` | What new sandboxes are. This check is always the last one. |
+| `host` | The type of the host, when some checks do not apply. |
+| `runsc` | The gVisor program. |
+| `newuidmap`, `newgidmap` | The programs that write the ID maps for gVisor. |
+| `subuid`, `subgid` | The subordinate IDs of your user. |
+| `user-namespaces` | The kernel settings for user namespaces. |
+| `apparmor-userns` | The AppArmor restriction of user namespaces. |
+| `kvm` | Your access to `/dev/kvm`. |
+| `whp` | The Windows Hypervisor Platform. |
+| `git`, `git-helper` | Git, and `git-remote-sandpit` for clone mode. |
+| `settings` | The settings file, and the settings that wait for a restart. |
+| `daemon` | The connection to the daemon. |
+| `pipe` | The named pipe of the daemon on Windows. |
+| `backend-gvisor`, `backend-libkrun`, `backend-vz`, `backend-openvmm` | The result of the check of each backend. A backend of a plug-in has the ID `backend-NAME`. |
+| `default-backend` | A backend of the settings that the daemon does not have. |
+| `libkrun` | The files of the libkrun backend. |
+| `openvmm`, `guest-kernel`, `jail` | The files and the jail of the openvmm backend. |
+| `resource-limits` | The CPU, memory and process limits of a backend. |
+| `organisation-policy` | The policy of your organisation. |
+| `secret-store` | Where the daemon keeps the secrets. |
+| `mirror` | The registry mirror. |
+| `ssh-agent` | The SSH agent of the host. |
+| `version`, `transport`, `scope` | The connection to a remote daemon. |
+| `client-certificate`, `server-certificate` | The end dates of the certificates of a remote daemon. |
 
 ## The CLI cannot connect to the daemon
 

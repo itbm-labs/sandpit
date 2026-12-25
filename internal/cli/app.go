@@ -88,6 +88,7 @@ type app struct {
 
 	host    string
 	format  string
+	json    bool
 	quiet   bool
 	noInput bool
 
@@ -98,6 +99,8 @@ type app struct {
 	hosts *hostcreds.Store
 	// tgt is the daemon of c.
 	tgt target
+	// sysInfo is the answer of the daemon to the checks of doctor, or nil.
+	sysInfo *api.SystemInfo
 }
 
 func newApp(d Deps) *app {
@@ -171,6 +174,11 @@ the credentials on the host.`,
 		Args:          cobra.ArbitraryArgs,
 		RunE:          groupRun,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if a.json {
+				if err := useJSON(cmd); err != nil {
+					return err
+				}
+			}
 			switch a.format {
 			case "", "table", "text":
 				a.format = "table"
@@ -190,6 +198,7 @@ the credentials on the host.`,
 	pf := root.PersistentFlags()
 	pf.StringVar(&a.host, "host", "", "daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST)")
 	pf.StringVar(&a.format, "format", "table", "output format: table or json")
+	pf.BoolVar(&a.json, "json", false, "print JSON (the same as --format json)")
 	pf.BoolVarP(&a.quiet, "quiet", "q", false, "print only names or IDs (list commands)")
 	pf.BoolVar(&a.noInput, "no-input", false, "never ask a question; stop and print the command to run")
 
@@ -218,6 +227,16 @@ the credentials on the host.`,
 	root.SetCompletionCommandGroupID("sys")
 	root.SetHelpCommandGroupID("sys")
 	return root
+}
+
+// useJSON does the work of --json: it sets --format json. Some commands have
+// their own --format flag with more values; it sets that one.
+func useJSON(cmd *cobra.Command) error {
+	f := cmd.Flags().Lookup("format")
+	if f.Changed && f.Value.String() != "json" {
+		return usagef(cmd, "--json and --format %s do not work together: use one of them", f.Value)
+	}
+	return f.Value.Set("json")
 }
 
 // groupRun is the RunE of a command that only holds subcommands. With no

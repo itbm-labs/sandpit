@@ -225,6 +225,8 @@ func TestDoctorSubIDs(t *testing.T) {
 	h := newHarness(t)
 	noSocket(t, h)
 	host := newFakeHost(t)
+	// With no KVM, new sandboxes need gVisor.
+	delete(host.stats, "/dev/kvm")
 	for _, c := range []struct{ subuid, subgid, want string }{
 		{"user:100000:32768\nuser:200000:32768\n", "", "fail  subuid           /etc/subuid has no range of at least 65536 IDs for user"},
 		{"user:0:65536\n", "", "fail  subuid           /etc/subuid: the range 0:65536 of user contains the ID 1000 of the user itself"},
@@ -263,6 +265,8 @@ func TestDoctorRunscSearch(t *testing.T) {
 	noSocket(t, h)
 	host := newFakeHost(t)
 	host.mu.Lock()
+	// With no KVM, new sandboxes need gVisor.
+	delete(host.stats, "/dev/kvm")
 	delete(host.stats, "/usr/bin/gvisor-bin")
 	host.stats["/usr/lib/sandpit/runsc"] = true
 	host.stats["/usr/lib/sandpit/gvisor-bin"] = true

@@ -188,17 +188,19 @@ func TestDoctorMacOS(t *testing.T) {
 	host.files = map[string]string{}
 	host.stats = map[string]bool{"/usr/bin/git": true}
 	host.mu.Unlock()
+
+	// The same host gives failures with the checks of Linux: the fake
+	// daemon has the gVisor backend.
+	h.probes = host.probes(t)
+	if code := h.run("doctor"); code != 1 {
+		t.Errorf("linux checks on a host with no runsc: exit %d\n%s", code, h.out())
+	}
+
 	microvm := api.BackendInfoKindMicrovm
 	h.srv.Lock()
 	h.srv.Info.DefaultBackend = "vz"
 	h.srv.Info.Backends = []api.BackendInfo{{Name: "vz", Kind: &microvm, Available: true}}
 	h.srv.Unlock()
-
-	// The same host gives failures with the checks of Linux.
-	h.probes = host.probes(t)
-	if code := h.run("doctor"); code != 1 {
-		t.Errorf("linux checks on a host with no runsc: exit %d\n%s", code, h.out())
-	}
 
 	h.probes = host.probes(t)
 	h.probes.goos = "darwin"

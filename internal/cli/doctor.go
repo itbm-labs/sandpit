@@ -136,34 +136,55 @@ const (
 
 // check is the result of one doctor check.
 type check struct {
+	// ID is the name for scripts. It does not change when the name for
+	// people changes. When it is empty, it comes from the name (checkID).
+	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Status  string `json:"status"`
 	Message string `json:"message"`
 	Hint    string `json:"hint,omitempty"`
 	// Keys are the public keys of the SSH agent check.
 	Keys []sshKeyInfo `json:"keys,omitempty"`
+
+	// backend is the backend of the check, when it has one, and down tells
+	// that this backend does not work (see backendUse).
+	backend string
+	down    bool
 }
 
 func (a *app) doctorCmd() *cobra.Command {
-	return &cobra.Command{
+	var format string
+	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check the host for Sandpit",
 		Long: `Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
-Git and the Git remote helper git-remote-sandpit, the daemon, the
-backends, the resource limits, the secret store, the registry mirror and
-the SSH agent of the host. Each check shows ok, warn, fail or info, and a
-hint. Doctor returns exit code 1 when a check fails.
+Git and the Git remote helper git-remote-sandpit, the settings, the
+daemon, the backends, the resource limits, the organisation policy, the
+secret store, the registry mirror and the SSH agent of the host. Each
+check shows ok, warn, fail or info, and a hint.
+
+The last line tells what new sandboxes are, for example "Ready: new
+sandboxes are microVMs (libkrun)." Doctor returns exit code 1 when a check
+fails or when new sandboxes do not work.
+
+A check fails only when you use the part. You use the backend of new
+sandboxes and the backends of your sandboxes. A missing part of another
+backend gives an info line. For example, a computer with KVM needs no
+runsc. When no daemon runs, the settings and /dev/kvm tell doctor which
+backend a daemon selects.
+
+With --json, doctor prints a list of checks. The field "id" of a check
+does not change in a later version, so use it in scripts.
+See docs/troubleshooting.md for the IDs.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
-the "backend libkrun" line shows the result. A backend that is not the
-default backend and does not work gives an info line, not a failure.
-On Linux, the backend auto selects libkrun when it works, else gVisor.
-On macOS, the daemon has only the vz backend. Doctor fails when the
-daemon does not have the default backend, for example the backend
-setting vz on Linux.
+the "backend libkrun" line shows the result. On Linux, the backend auto
+selects libkrun when it works, else gVisor. On macOS, the daemon has only
+the vz backend. Doctor fails when the daemon does not have the default
+backend, for example the backend setting vz on Linux.
 
 On macOS, doctor does not do the checks of runsc, newuidmap, newgidmap,
 the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
@@ -204,41 +225,71 @@ certificate. A certificate that ends in less than 14 days gives a warning.
 Run sandpit doctor on the server for the host checks.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			checks := a.runChecks(cmd.Context())
-			failed := 0
-			for _, c := range checks {
-				if c.Status == checkFail {
-					failed++
-				}
+			switch format {
+			case "", "text":
+				format = "table"
+			case "table", "json":
+			default:
+				return usagef(cmd, "unknown format %q: use table or json", format)
 			}
-			if a.jsonOut() {
+			checks := a.doctorChecks(cmd.Context())
+			if format == "json" {
 				if err := a.printJSON(checks); err != nil {
 					return err
 				}
 			} else {
-				width := 0
-				for _, c := range checks {
-					width = max(width, len(c.Name))
-				}
-				for _, c := range checks {
-					fmt.Fprintf(a.out, "%-4s  %-*s  %s\n", c.Status, width, c.Name, oneLine(c.Message))
-					for _, k := range c.Keys {
-						fmt.Fprintf(a.out, "      %-*s  Key: %s\n", width, "", k.text())
-					}
-					if c.Hint != "" && c.Status != checkOK {
-						fmt.Fprintf(a.out, "      %-*s  Hint: %s\n", width, "", oneLine(c.Hint))
-					}
-				}
+				writeChecks(a.out, checks)
 			}
-			if failed > 0 {
-				if a.jsonOut() {
-					return &exitError{code: exitFailed}
-				}
-				return &cmdError{msg: fmt.Sprintf("%d %s failed", failed, map[bool]string{true: "check", false: "checks"}[failed == 1])}
-			}
-			return nil
+			return checksError(checks, format != "table")
 		},
 	}
+	cmd.Flags().StringVar(&format, "format", "table", "output format: table or json")
+	return cmd
+}
+
+// writeChecks writes the checks as text. The last line is the check "ready".
+func writeChecks(w io.Writer, checks []check) {
+	width := 0
+	for _, c := range checks {
+		width = max(width, len(c.Name))
+	}
+	for _, c := range checks {
+		if c.ID == readyID {
+			fmt.Fprintf(w, "\n%s\n", readyLine(c))
+			continue
+		}
+		fmt.Fprintf(w, "%-4s  %-*s  %s\n", c.Status, width, c.Name, oneLine(c.Message))
+		for _, k := range c.Keys {
+			fmt.Fprintf(w, "      %-*s  Key: %s\n", width, "", k.text())
+		}
+		if c.Hint != "" && c.Status != checkOK {
+			fmt.Fprintf(w, "      %-*s  Hint: %s\n", width, "", oneLine(c.Hint))
+		}
+	}
+}
+
+// checksError returns the error of doctor when a check failed. With quiet, it
+// has no text, because the output is for a program.
+func checksError(checks []check, quiet bool) error {
+	failed, ready := 0, true
+	for _, c := range checks {
+		switch {
+		case c.Status != checkFail:
+		case c.ID == readyID:
+			ready = false
+		default:
+			failed++
+		}
+	}
+	switch {
+	case failed == 0 && ready:
+		return nil
+	case quiet:
+		return &exitError{code: exitFailed}
+	case failed == 0:
+		return &cmdError{msg: "new sandboxes do not work"}
+	}
+	return &cmdError{msg: plural(failed, "check") + " failed"}
 }
 
 func (a *app) runChecks(ctx context.Context) []check {
@@ -254,6 +305,7 @@ func (a *app) runChecks(ctx context.Context) []check {
 		out = append(out, check{Name: "host", Status: checkInfo,
 			Message: "Windows: the daemon has only the openvmm backend. The line \"backend openvmm\" tells if it works."})
 		out = append(out, a.checkWHP(), a.checkGit(), a.checkGitHelper())
+		out = append(out, a.checkSettings()...)
 		return append(out, a.checkDaemon(ctx)...)
 	}
 	if p.goos == "darwin" {
@@ -264,6 +316,7 @@ func (a *app) runChecks(ctx context.Context) []check {
 		out = append(out, check{Name: "host", Status: checkInfo,
 			Message: "macOS: the daemon has only the vz backend. The line \"backend vz\" tells if it works."})
 		out = append(out, a.checkGit(), a.checkGitHelper())
+		out = append(out, a.checkSettings()...)
 		return append(out, a.checkDaemon(ctx)...)
 	}
 	root := p.uid() == 0
@@ -280,6 +333,7 @@ func (a *app) runChecks(ctx context.Context) []check {
 	}
 	out = append(out, a.checkKVM())
 	out = append(out, a.checkGit(), a.checkGitHelper())
+	out = append(out, a.checkSettings()...)
 	out = append(out, a.checkDaemon(ctx)...)
 	return out
 }
@@ -367,7 +421,7 @@ func (a *app) checkIDMap(name string, root bool) check {
 			return c
 		}
 		c.Status, c.Message = checkFail, name+" is not found; rootless gVisor needs it"
-		c.Hint = "Install the uidmap package, for example: sudo apt install uidmap"
+		c.Hint = "Install the package with " + name + ". " + a.packageHint(uidmapPackages)
 		return c
 	}
 	fi, err := a.probes.stat(path)
@@ -691,9 +745,13 @@ func (a *app) checkGit() check {
 	path, err := a.probes.lookPath("git")
 	if err != nil {
 		c.Status, c.Message = checkWarn, "git is not in PATH. Clone mode needs it on the host."
-		c.Hint = "Install Git, for example: sudo apt install git"
-		if a.probes.goos == "windows" {
+		switch a.probes.goos {
+		case "windows":
 			c.Hint = "Install Git for Windows, for example: winget install --id Git.Git -e"
+		case "darwin":
+			c.Hint = "Install the command line tools of macOS. Run: xcode-select --install"
+		default:
+			c.Hint = "Install Git. " + a.packageHint(gitPackages)
 		}
 		return c
 	}
@@ -805,7 +863,7 @@ func checkLimits(b api.BackendInfo) (check, bool) {
 		if !ok {
 			return check{}, false
 		}
-		return check{Name: "resource limits", Status: checkOK, Message: clean(v)}, true
+		return check{Name: "resource limits", Status: checkOK, Message: clean(v), backend: b.Name}, true
 	}
 	msg := "not enforced on the " + b.Name + " backend"
 	if why := strings.TrimPrefix(details["resource_limits"], "not enforced: "); why != "" {
@@ -817,7 +875,7 @@ func checkLimits(b api.BackendInfo) (check, bool) {
 	} else {
 		hint += "To apply the limits, let runsc write to the cgroup file system (in a container, mount /sys/fs/cgroup read-write)."
 	}
-	return check{Name: "resource limits", Status: checkWarn, Message: msg, Hint: hint}, true
+	return check{Name: "resource limits", Status: checkWarn, Message: msg, Hint: hint, backend: b.Name}, true
 }
 
 func (a *app) checkDaemon(ctx context.Context) []check {
@@ -842,13 +900,14 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 		d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
 		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
+	a.sysInfo = info
 	d.Status, d.Message = checkOK, fmt.Sprintf("version %s at %s", info.Version, cl.Socket())
 	out := []check{d}
 	if a.probes.goos == "windows" {
 		out = append(out, checkPipe(cl.Socket(), info))
 	}
 	for _, b := range info.Backends {
-		bc := check{Name: "backend " + b.Name}
+		bc := check{Name: "backend " + b.Name, backend: b.Name, down: !b.Available}
 		switch {
 		case b.Available:
 			bc.Status, bc.Message = checkOK, "available"
@@ -915,6 +974,8 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	default:
 		sc.Status, sc.Message = checkInfo, info.SecretStore
 	}
+	out = append(out, a.checkDaemonSettings(cl, info)...)
+	out = append(out, checkOrgPolicy(info)...)
 	// An older daemon does not tell about the SSH agent. Then doctor
 	// probes the agent itself.
 	return append(out, sc, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
@@ -950,6 +1011,7 @@ func (a *app) checkRemote(ctx context.Context, now time.Time) []check {
 		d.Status, d.Message, d.Hint = checkFail, "not reachable at "+daemonAddress(cl)+": "+msg, hint
 		return append(out, d)
 	}
+	a.sysInfo = info
 	d.Status, d.Message = checkOK, fmt.Sprintf("version %s at %s", info.Version, daemonAddress(cl))
 	out = append(out, d)
 
@@ -988,7 +1050,8 @@ func (a *app) checkRemote(ctx context.Context, now time.Time) []check {
 	if strings.HasPrefix(cl.Host(), "tcp://") {
 		out = append(out, a.checkRemoteCerts(cctx, cl, now)...)
 	}
-	return out
+	out = append(out, a.checkDaemonSettings(cl, info)...)
+	return append(out, checkOrgPolicy(info)...)
 }
 
 // checkRemoteCerts checks the end dates of the client certificate of a

@@ -963,6 +963,9 @@ Run `sandpit doctor` after the install:
 $ sandpit doctor
 ```
 
+The last line must start with `Ready`, and it tells what new sandboxes are.
+See [The result of sandpit doctor](troubleshooting.md#the-result-of-sandpit-doctor).
+
 The command checks these items:
 
 - the gVisor backend: `runsc` and its `gvisor-bin` folder, user
@@ -975,7 +978,9 @@ The command checks these items:
   daemon uses,
 - `git` and the Git remote helper `git-remote-sandpit`, for clone mode.
   A missing item gives a warning, not a failure,
+- the settings file, and the settings that wait for a restart,
 - the daemon, its backends and their resource limits,
+- the organisation policy,
 - the secret store (the keychain, or the file fallback),
 - the SSH agent of the host: the socket that the daemon forwards to
   sandboxes, where the daemon found it, and the public keys of the agent.

@@ -348,8 +348,8 @@ On a remote host, `sandpit doctor` checks only the connection. It checks
 the daemon, the versions of the CLI and the daemon, the transport and the
 scope of the credentials. For a `tcp://` host, it also checks the end dates of the
 client certificate and the server certificate. A certificate that ends in
-less than 14 days gives a warning. Run `sandpit doctor` on the server for
-the host checks.
+less than 14 days gives a warning. The last line tells what new sandboxes on
+the server are. Run `sandpit doctor` on the server for the host checks.
 
 ## Move a sandbox to another host
 

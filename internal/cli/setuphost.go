@@ -144,27 +144,50 @@ func (a *app) idMapProblems() []hostProblem {
 // uidmapPackage returns the command that installs newuidmap and newgidmap
 // on this distribution, or nil when setup does not know it.
 func (a *app) uidmapPackage() []string {
+	return a.packageCommand(uidmapPackages)
+}
+
+// The packages with newuidmap and newgidmap, and with git, for each package
+// manager.
+var (
+	uidmapPackages = map[string]string{"apt-get": "uidmap", "dnf": "shadow-utils", "pacman": "shadow", "zypper": "shadow", "apk": "shadow-uidmap"}
+	gitPackages    = map[string]string{"apt-get": "git", "dnf": "git", "pacman": "git", "zypper": "git", "apk": "git"}
+)
+
+// packageCommand returns the command that installs a package on this
+// distribution, or nil when Sandpit does not know it. names has the name of
+// the package for each package manager.
+func (a *app) packageCommand(names map[string]string) []string {
 	for _, id := range a.distribution() {
 		var cmd []string
 		switch id {
 		case "debian", "ubuntu":
-			cmd = []string{"apt-get", "install", "-y", "uidmap"}
+			cmd = []string{"apt-get", "install", "-y"}
 		case "fedora", "rhel", "centos":
-			cmd = []string{"dnf", "install", "-y", "shadow-utils"}
+			cmd = []string{"dnf", "install", "-y"}
 		case "arch":
-			cmd = []string{"pacman", "-S", "--needed", "--noconfirm", "shadow"}
+			cmd = []string{"pacman", "-S", "--needed", "--noconfirm"}
 		case "suse", "opensuse":
-			cmd = []string{"zypper", "--non-interactive", "install", "shadow"}
+			cmd = []string{"zypper", "--non-interactive", "install"}
 		case "alpine":
-			cmd = []string{"apk", "add", "shadow-uidmap"}
+			cmd = []string{"apk", "add"}
 		default:
 			continue
 		}
-		if _, err := a.probes.lookPath(cmd[0]); err == nil {
-			return cmd
+		if _, err := a.probes.lookPath(cmd[0]); err == nil && names[cmd[0]] != "" {
+			return append(cmd, names[cmd[0]])
 		}
 	}
 	return nil
+}
+
+// packageHint returns the command of packageCommand for a hint, or the
+// command for Debian and Ubuntu as an example.
+func (a *app) packageHint(names map[string]string) string {
+	if cmd := a.packageCommand(names); cmd != nil {
+		return "Run: sudo " + strings.Join(cmd, " ")
+	}
+	return "Use the package manager of this computer, for example: sudo apt install " + names["apt-get"]
 }
 
 // distribution returns the ID of the Linux distribution, then the IDs that

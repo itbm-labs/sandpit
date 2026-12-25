@@ -23,6 +23,8 @@ func TestDoctorRunscDoesNotRun(t *testing.T) {
 			h := newHarness(t)
 			noSocket(t, h)
 			host := newFakeHost(t)
+			// With no KVM, new sandboxes need gVisor.
+			delete(host.stats, "/dev/kvm")
 			p := host.probes(t)
 			run := p.run
 			p.run = func(name string, args ...string) (string, error) {

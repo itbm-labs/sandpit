@@ -34,10 +34,10 @@ same.
    $ sandpit doctor
    ```
 
-   The `backend` lines show the backends that work on the host. With the
-   default setting `backend: auto`, each new sandbox is a microVM when the
-   line `backend libkrun` shows `available`. Else, new sandboxes use
-   gVisor. On Windows, see
+   The last line tells what new sandboxes are, for example
+   `Ready: new sandboxes are microVMs (libkrun).` With the default setting
+   `backend: auto`, each new sandbox is a microVM when the libkrun backend
+   works. Else, new sandboxes use gVisor. On Windows, see
    [Use Sandpit in PowerShell on Windows](#use-sandpit-in-powershell-on-windows).
    See [Backend](concepts.md#backend).
 
