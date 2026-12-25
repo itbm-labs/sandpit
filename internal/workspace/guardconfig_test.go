@@ -22,9 +22,10 @@ func configGuard(t *testing.T, cfg GuardConfig) (*dirGuard, *alertLog, *keepLog)
 	if len(g.impl.dirs) != 1 {
 		t.Fatalf("the guard has %d Git directories", len(g.impl.dirs))
 	}
-	d := g.impl.dirs[0]
-	t.Cleanup(func() { d.root.Close() })
-	return d, log, k
+	// Windows does not remove a folder that the guard has open: the Git
+	// directory, and each root.
+	t.Cleanup(g.impl.close)
+	return g.impl.dirs[0], log, k
 }
 
 func oneAlert(t *testing.T, log *alertLog, match func(Alert) bool) Alert {
