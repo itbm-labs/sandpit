@@ -45,8 +45,9 @@ const (
 // runtime holds the sessions of a running sandbox: the helper session loop
 // with the gateway, the guest agent client, the Git guard, the disk check,
 // the published ports (ports.go), the SSH agent forwarding (sshagent.go),
-// the replay of host file events (fsevents.go), and the BROWSER shim and
-// the redirect forwards of OAuth logins (browser.go).
+// the replay of host file events (fsevents.go), the list of the listening
+// ports (portwatch.go), and the BROWSER shim and the redirect forwards of
+// OAuth logins (browser.go).
 type runtime struct {
 	m    *manager
 	e    *entry
@@ -94,6 +95,13 @@ type runtime struct {
 	rmu       sync.Mutex
 	redirects map[*redirect]struct{}
 	rclosed   bool
+
+	// lmu guards listen, the last list of the listening ports of the guest,
+	// and autoOff, the guest ports whose auto port the user removed
+	// (portwatch.go).
+	lmu     sync.Mutex
+	listen  []guestproto.ListenPort
+	autoOff map[uint16]bool
 
 	// hmu guards hsess, the current helper session, or nil. The helper
 	// keeps one session, and a new session replaces the old one, so the
@@ -235,6 +243,11 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if watchDisk {
 		n++
 	}
+	// Nobody uses the ports of a helper sandbox of an MCP server.
+	watchPorts := sb.Helper == nil
+	if watchPorts {
+		n++
+	}
 	m.rtWG.Add(n)
 	rt.wg.Add(n)
 	m.mu.Unlock()
@@ -258,6 +271,9 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
+	if watchPorts {
+		rt.goRun(rt.portWatchLoop)
+	}
 	limitedDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(limitedDone)

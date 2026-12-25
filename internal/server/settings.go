@@ -142,6 +142,8 @@ func (s *server) daemonSettings() api.DaemonSettings {
 		Backend:   backend,
 		Resources: api.Resources{Cpus: &cpus, MemoryBytes: &mem, DiskBytes: &disk},
 		File:      s.opts.Paths.SettingsFile(),
+
+		PortsAutoPublish: ptr(api.DaemonSettingsPortsAutoPublish(cur.AutoPublishPorts())),
 	}
 	// The template settings are in templateimport.go, and the MCP
 	// gateway settings in mcp.go.

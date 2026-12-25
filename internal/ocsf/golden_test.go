@@ -121,6 +121,8 @@ var goldenEvents = map[string]events.Event{
 		"login":   map[string]any{"authorize_url": "https://example.com/?state=" + canary}}},
 	"event_port_state": {Type: events.TypePortState, Sandbox: "claude-app", Data: map[string]any{
 		"sandbox": "claude-app", "host_ip": "127.0.0.1", "host_port": 3000, "guest_port": 3000, "protocol": "tcp", "state": "listening"}},
+	"event_port_listen": {Type: events.TypePortListen, Sandbox: "claude-app", Data: events.PortListenEvent{
+		Sandbox: "claude-app", GuestPort: 5173, State: events.PortListenOpen, Process: "node"}},
 	"event_ssh_signature": {Type: events.TypeSSHSignature, Sandbox: "claude-app", Data: map[string]any{
 		"sandbox": "claude-app", "fingerprint": "SHA256:abcdef", "comment": "me@laptop", "purpose": "ssh-auth", "decision": "allow", "scope": "sandbox"}},
 	"event_review": {Type: events.TypeReview, Sandbox: "claude-app", Data: events.Review{

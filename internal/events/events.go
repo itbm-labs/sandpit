@@ -30,6 +30,10 @@ const (
 	// "state", "error"}. The state is "listening", "stopped", "failed" or
 	// "removed".
 	TypePortState = "port.state"
+	// TypePortListen is sent when a program in a sandbox starts or stops to
+	// listen on a TCP port that a published port can reach. Data: a
+	// PortListenEvent as JSON.
+	TypePortListen = "port.listen"
 	// TypeSSHSignature is sent for each signature request to the SSH agent
 	// of a sandbox. Data: {"sandbox", "fingerprint", "comment", "purpose",
 	// "decision", "scope"}. The data never contains the data to sign or
@@ -107,6 +111,28 @@ const (
 	// over its rate limit.
 	AlertCredentialRate = "credential-rate"
 )
+
+// States of the PortListenEvent.
+const (
+	PortListenOpen   = "open"
+	PortListenClosed = "closed"
+)
+
+// PortListenEvent is the data of a TypePortListen event. The port and the
+// process come from the guest and are untrusted. The process has no control
+// character.
+type PortListenEvent struct {
+	Sandbox string `json:"sandbox"`
+	// GuestPort is the TCP port in the guest.
+	GuestPort uint16 `json:"guest_port"`
+	// State is PortListenOpen or PortListenClosed.
+	State string `json:"state"`
+	// Process is the name of the program, or empty when the guest cannot
+	// tell it.
+	Process string `json:"process,omitempty"`
+	// Agent tells that the coding agent itself listens on the port.
+	Agent bool `json:"agent,omitempty"`
+}
 
 // Review actions of the Review event.
 const (

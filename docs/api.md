@@ -450,6 +450,7 @@ A sandbox object has these fields, and others:
 | `backend` | The backend of the sandbox, for example `libkrun` or `gvisor`. It does not change after the create. |
 | `limited` | The features that work only partly: for example `docker`, `docker-network`, `file-events`, `resource-limits`, `helper-jail` and `file-ownership`. |
 | `ports` | The [published ports](#published-ports), with their live state. The field is not there when the sandbox has no published ports. |
+| `listening_ports` | The TCP ports that programs in the running sandbox listen on, also the ports that are not published. See [Published ports](#published-ports). |
 | `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest) and `ready` (true when the clone is complete). |
 | `ssh_agent` | `{"enabled": false}` with no forwarding. Else `enabled`, `keys` and `confirm`. |
 | `services` | The credential services with a placeholder in the sandbox. |
@@ -611,8 +612,8 @@ $ curl --unix-socket "$SOCK" -X POST \
   [Free host ports](ports.md#free-host-ports).
 - `protocol` is optional. Only `tcp` is valid.
 - The answer is `201` with the port. It has the read-only fields `sandbox`,
-  `state` (`listening`, `stopped` or `failed`), `error`, `created_at` and
-  `connections`. The daemon ignores these fields in a request.
+  `state` (`listening`, `stopped` or `failed`), `error`, `created_at`,
+  `connections` and `auto`. The daemon ignores these fields in a request.
 - When the sandbox runs, the daemon opens the host port at once. When the
   sandbox is stopped, or while the daemon makes the sandbox, the daemon
   keeps the port with the state `stopped` and opens it at the next start.
@@ -634,6 +635,27 @@ $ curl --unix-socket "$SOCK" -X POST \
 
 `GET /v1/sandboxes` and `GET /v1/sandboxes/{id}` also show the published
 ports of each sandbox in `ports`.
+
+A sandbox object also has `listening_ports`: the TCP ports that programs in
+the running sandbox listen on, at most 64. Use it to show the user a port
+that is not published yet. Each item has these fields:
+
+| Field | Value |
+| --- | --- |
+| `guest_port` | The TCP port in the guest. |
+| `process` | The name of the program, for example `node`. The field is not there when the guest agent cannot tell it. |
+| `agent` | True when the coding agent itself listens on the port, for example for its login. |
+| `published` | True when the sandbox publishes the guest port. |
+
+The list comes from the guest. Do not trust it, and do not publish a port
+because of it without the user. The field is not there when no program
+listens, and when the guest agent of the sandbox is too old to report the
+ports. A `port.listen` event tells each change.
+
+With the setting `ports.auto_publish: on`, the daemon publishes the ports
+itself. Such a port has `auto: true` in `ports`. A `POST` of the same port
+keeps it. See
+[Ports that programs listen on](ports.md#ports-that-programs-listen-on).
 
 ## Commands
 
@@ -1202,6 +1224,9 @@ default of the host. The answer also has these fields:
 
 - `mcp_gateway`: true when new sandboxes get the MCP gateway (the setting
   `mcp.gateway`). A `PUT` can change it.
+- `ports_auto_publish`: `off`, `ask` or `on` (the setting
+  `ports.auto_publish`). With `ask`, a client asks the user before it
+  publishes a port that a program listens on. It is read-only.
 - `templates_base_image`: the base image of the templates (the setting
   `templates.base_image`, or the default). It is read-only.
 - `agents`: the template of each agent that the settings change (the
@@ -1504,6 +1529,7 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `alert` | A security alert with a `kind`, a `message` and `details`. |
 | `operation` | A long operation that changed its state. |
 | `port.state` | A published port changed its state: `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`, `state` (`listening`, `stopped`, `failed` or `removed`) and `error`. |
+| `port.listen` | A program in a sandbox started or stopped to listen on a TCP port: `sandbox`, `guest_port`, `state` (`open` or `closed`), `process` and `agent`. The port is not published because of it. The data comes from the guest. |
 | `ssh.signature` | The result of a signature request through the forwarded SSH agent: `sandbox`, `fingerprint`, `comment`, `purpose`, `decision` (`allowed`, `denied` or `failed`) and `scope`. It never has the data to sign or the signature. |
 | `review` | The daemon applied or discarded changes of a sandbox in review mode: `sandbox`, `action` (`apply` or `discard`), `applied`, `discarded`, `refused` and `conflicts`. It never has the content of a file or a link target. |
 | `oauth.browser` | What the daemon did with a URL that a program in a sandbox wanted to open in a browser on the host: `sandbox`, `decision` (`opened`, `not-opened`, `denied` or `asked`), `reason`, `host`, `path`, `login` (true for a login URL of a known provider) and `redirect_port`. `url` is there only when `decision` is `not-opened` and `login` is true, so that the desktop app can open the URL. |

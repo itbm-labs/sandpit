@@ -43,6 +43,10 @@ type Mapping struct {
 	// CreatedAt is the time when the user published the mapping. The
 	// Registry sets it when it is zero.
 	CreatedAt time.Time `json:"created_at,omitzero"`
+	// Auto tells that the daemon published the mapping itself, because a
+	// program in the guest listens on the port (ports.auto_publish). The
+	// daemon removes such a mapping when the program or the sandbox stops.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // ParseHostIP parses the host address of a mapping from the user. It
@@ -127,7 +131,8 @@ func (m Mapping) String() string {
 }
 
 // SameAs reports whether m and o forward the same host address and port to
-// the same guest port with the same protocol. It ignores CreatedAt.
+// the same guest port with the same protocol. It ignores CreatedAt and
+// Auto.
 func (m Mapping) SameAs(o Mapping) bool {
 	return hostKey(m) == hostKey(o) && m.GuestPort == o.GuestPort && proto(m) == proto(o)
 }

@@ -154,6 +154,10 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 		man.Sandbox.Display = &move.Display{Width: sb.Display.Width, Height: sb.Display.Height}
 	}
 	for _, p := range sb.Ports {
+		if p.Auto {
+			// The target daemon applies its own ports.auto_publish.
+			continue
+		}
 		mp := move.Port{HostPort: int(p.HostPort), GuestPort: int(p.GuestPort), Protocol: p.Protocol}
 		if p.HostIP.IsValid() {
 			mp.HostIP = p.HostIP.String()

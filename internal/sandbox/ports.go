@@ -44,6 +44,11 @@ import (
 // Sandbox.Ports or in the port events. A transient mapping does not take
 // portsMu: the registry gives its host address to one mapping only.
 //
+// With ports.auto_publish on, the runtime publishes the ports that
+// programs of the guest listen on itself (portwatch.go). Such an auto port
+// is in Sandbox.Ports with Mapping.Auto until the program or the sandbox
+// stops.
+//
 // Each connection to a host port gets its own guest stream: an
 // OpPortForward call on the forward session of the runtime. The forward
 // session is a second guestproto.Client with a smaller stream window, so
@@ -214,6 +219,10 @@ func (m *manager) reservePorts(sb *Sandbox) {
 	owner := portfwd.Owner{ID: sb.ID, Name: sb.Name}
 	kept := sb.Ports[:0]
 	for _, p := range sb.Ports {
+		if p.Auto {
+			// The guest reports the port again (portwatch.go).
+			continue
+		}
 		rec, _, err := m.portReg.Reserve(owner, p)
 		if err != nil {
 			m.log.Warn("a published port of the state file overlaps the port of another sandbox; the manager drops it",
@@ -302,6 +311,11 @@ type publishOptions struct {
 	// check binds the host port of a stopped sandbox one time, so that a
 	// port that another program uses fails now and not at the next start.
 	check bool
+	// auto, when it is not nil, is the runtime that publishes the port
+	// itself, because a program in the guest listens on it (portwatch.go).
+	// The publish sets portfwd.Mapping.Auto, and fails when the runtime
+	// stops.
+	auto *runtime
 }
 
 // publishPortMapping publishes the port p of a sandbox. With the host port
@@ -316,6 +330,7 @@ func (m *manager) publishPortMapping(ctx context.Context, key string, p portfwd.
 	if err != nil {
 		return PortStatus{}, portError(err)
 	}
+	p.Auto = o.auto != nil
 
 	// Ask the guest agent for its features before the lock, because the
 	// call can wait for the guest. The runtime keeps the answer.
@@ -337,11 +352,31 @@ func (m *manager) publishPortMapping(ctx context.Context, key string, p portfwd.
 	if p.HostPort == 0 {
 		if i := slices.IndexFunc(e.sb.Ports, p.SameGuest); i >= 0 {
 			p = e.sb.Ports[i]
+			p.Auto = false
 		}
 	}
-	known := slices.ContainsFunc(e.sb.Ports, p.SameAs)
+	old := e.sb.Ports
+	at := slices.IndexFunc(old, p.SameAs)
+	known := at >= 0
+	// A publish of the user keeps a port that the daemon published itself.
+	kept := known && old[at].Auto && !p.Auto
+	if kept {
+		e.sb.Ports = slices.Clone(old)
+		e.sb.Ports[at].Auto = false
+	}
+	if known {
+		p.Auto = e.sb.Ports[at].Auto
+	}
 	rt = e.rt
 	m.mu.Unlock()
+	if kept {
+		if err := m.save(e); err != nil {
+			m.mu.Lock()
+			e.sb.Ports = old
+			m.mu.Unlock()
+			return PortStatus{}, newError(CodeInternal, "Try again.", "cannot save the published port of sandbox %s: %s", name, cleanText(err.Error(), maxErrText))
+		}
+	}
 	// A publish during a create is accepted: the rollback of a create
 	// that fails releases the address (releasePorts).
 	if state == StateRemoving {
@@ -350,6 +385,9 @@ func (m *manager) publishPortMapping(ctx context.Context, key string, p portfwd.
 	if rt != nil && rt.ctx.Err() != nil {
 		// The sessions stop. The port opens at the next start.
 		rt = nil
+	}
+	if o.auto != nil && rt != o.auto {
+		return PortStatus{}, errNotRunning(name)
 	}
 	owner := portfwd.Owner{ID: id, Name: name}
 	if known {
@@ -370,7 +408,7 @@ func (m *manager) publishPortMapping(ctx context.Context, key string, p portfwd.
 			st = portStatusOf(name, st.Mapping, rt.liveStatus(), oldErr)
 			break
 		}
-		if errors.Is(err, portfwd.ErrClosed) {
+		if errors.Is(err, portfwd.ErrClosed) && o.auto == nil {
 			// The sessions stop. The port opens at the next start.
 			break
 		}
@@ -389,7 +427,7 @@ func (m *manager) publishPortMapping(ctx context.Context, key string, p portfwd.
 	}
 	rec := st.Mapping
 	m.mu.Lock()
-	old := e.sb.Ports
+	old = e.sb.Ports
 	ports := append(slices.Clone(old), rec)
 	sortPorts(ports)
 	e.sb.Ports = ports
@@ -417,6 +455,7 @@ func (m *manager) reopenPort(ctx context.Context, rt *runtime, owner portfwd.Own
 	if err != nil {
 		return PortStatus{}, portError(err)
 	}
+	rec.Auto = p.Auto
 	st := PortStatus{Mapping: rec, Sandbox: owner.Name, State: portfwd.StateStopped}
 	if rt == nil {
 		return st, nil
@@ -583,18 +622,37 @@ func (m *manager) unpublishPortMapping(_ context.Context, key string, hostIP *ne
 		want = v.HostIP
 	}
 
+	n, err := m.removePorts(e, matchHost(want, hostPort), func(name string) *Error {
+		what := fmt.Sprintf("host port %d", hostPort)
+		if hostIP != nil {
+			what = netip.AddrPortFrom(want, hostPort).String()
+		}
+		return newError(CodeNotFound, "List the published ports with: sandpit port ls "+name,
+			"sandbox %s has no published port on %s", name, what)
+	})
+	return n, err
+}
+
+// removePorts removes the published ports of e that match, and returns
+// their number. When no port matches, it returns the error of none. A nil
+// none is the call of the daemon itself: then no match is not an error, and
+// ports.auto_publish can publish the guest port again.
+func (m *manager) removePorts(e *entry, match func(portfwd.Mapping) bool, none func(name string) *Error) (int, error) {
 	e.portsMu.Lock()
 	defer e.portsMu.Unlock()
 	m.mu.Lock()
+	id, name, rt := e.sb.ID, e.sb.Name, e.rt
 	if e.gone {
 		m.mu.Unlock()
-		return 0, errNotFound(key)
+		if none == nil {
+			return 0, nil
+		}
+		return 0, errNotFound(name)
 	}
-	id, name, rt := e.sb.ID, e.sb.Name, e.rt
 	old := e.sb.Ports
 	var keep, removed []portfwd.Mapping
 	for _, p := range old {
-		if p.HostPort == hostPort && (hostIP == nil || p.HostAddr().Addr() == want) {
+		if match(p) {
 			removed = append(removed, p)
 		} else {
 			keep = append(keep, p)
@@ -605,12 +663,10 @@ func (m *manager) unpublishPortMapping(_ context.Context, key string, hostIP *ne
 	}
 	m.mu.Unlock()
 	if len(removed) == 0 {
-		what := fmt.Sprintf("host port %d", hostPort)
-		if hostIP != nil {
-			what = netip.AddrPortFrom(want, hostPort).String()
+		if none == nil {
+			return 0, nil
 		}
-		return 0, newError(CodeNotFound, "List the published ports with: sandpit port ls "+name,
-			"sandbox %s has no published port on %s", name, what)
+		return 0, none(name)
 	}
 	if err := m.save(e); err != nil {
 		m.mu.Lock()
@@ -623,6 +679,9 @@ func (m *manager) unpublishPortMapping(_ context.Context, key string, hostIP *ne
 	for _, p := range removed {
 		if rt != nil {
 			rt.fwd.Close(p.HostIP, p.HostPort)
+			if p.Auto && none != nil {
+				rt.setAutoPortOff(p.GuestPort)
+			}
 		}
 		m.portReg.Release(id, p.HostIP, p.HostPort)
 		m.log.Info("port removed", "sandbox", name, "port", p.String())
@@ -715,20 +774,24 @@ func (rt *runtime) openPorts() {
 	}
 }
 
-// closePorts closes all listeners and connections of the runtime, and sends
-// a stopped event for each published port. The sessions of the runtime
-// stop.
+// closePorts closes all listeners and connections of the runtime, removes
+// the auto ports (portwatch.go), and sends a stopped event for each other
+// published port. The sessions of the runtime stop.
 func (rt *runtime) closePorts() {
 	m, e := rt.m, rt.e
 	e.portsMu.Lock()
 	defer e.portsMu.Unlock()
 	rt.fwd.CloseAll()
+	auto := m.dropAutoPorts(e)
 	m.mu.Lock()
 	ports := slices.Clone(e.sb.Ports)
 	name, gone := e.sb.Name, e.gone
 	m.mu.Unlock()
 	if gone {
 		return
+	}
+	for _, p := range auto {
+		m.publishPort(name, p, portRemoved, "")
 	}
 	for _, p := range ports {
 		m.publishPort(name, p, string(portfwd.StateStopped), "")

@@ -404,6 +404,10 @@ type fakeGuest struct {
 	// (kit_ports_test.go). The calls need guestproto.FeaturePortReverse in
 	// features. Nil refuses the calls.
 	reverse func(req guestproto.Request, st net.Conn)
+	// portWatch, when it is not nil, serves each OpPortWatch call
+	// (portwatch_test.go). The calls need guestproto.FeaturePortWatch in
+	// features. Nil refuses the calls.
+	portWatch func(st net.Conn)
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -701,6 +705,18 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		reverse(req, st)
+	case guestproto.OpPortWatch:
+		g.mu.Lock()
+		watch := g.portWatch
+		if !slices.Contains(g.features, guestproto.FeaturePortWatch) {
+			watch = nil
+		}
+		g.mu.Unlock()
+		if watch == nil {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		watch(st)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
 	case guestproto.OpShutdown:
@@ -916,6 +932,7 @@ func (te *testEnv) open(o Options) {
 		mi.diskInterval = 20 * time.Millisecond
 		mi.backoffMin = 10 * time.Millisecond
 		mi.backoffMax = 50 * time.Millisecond
+		mi.portPace = 10 * time.Millisecond
 		mi.startTimeout = 5 * time.Second
 		mi.gitIdentity = func(context.Context) (string, string) { return "Test User", "test@example.com" }
 	})

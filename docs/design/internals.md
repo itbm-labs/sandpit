@@ -690,6 +690,12 @@ Kits, the SSH endpoint and the display add six more optional calls:
 | `display.status` | `display` | The state of the virtual display (`DisplayStatus`). |
 | `display.connect` | `display` | One RFB connection to the VNC server of the guest. |
 
+The listening ports add one more optional call:
+
+| Call | Feature | Use |
+| --- | --- | --- |
+| `port.watch` | `port-watch` | A stream of the TCP ports that programs of the guest listen on (`PortList`). |
+
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
 `kit-git-identity`, `kit-ssh-agent`, `kit-open-url`, `kit-docker-auth`,
@@ -916,6 +922,39 @@ sandboxes, also of stopped ones. The daemon gives one `portfwd.Registry`
 to the manager (`sandbox.Options.PortRegistry`) and to the gateway, through
 the small interface `gateway.PortLookup`. This interface avoids an import
 cycle.
+
+### Listening ports
+
+The runtime of each sandbox keeps one `port.watch` stream open
+(`internal/sandbox/portwatch.go`). The guest agent reads the listening
+sockets from `/proc/net/tcp` and `/proc/net/tcp6` and sends the full list
+again when it changes, with at most 64 ports. It looks each 2 seconds after
+an exec, an attach or data of a session, and each 10 seconds when nothing
+occurred for one minute. When a scan is slow, it waits at least 100 times
+the time of the scan. It looks for the program of a socket in `/proc/*/fd`
+only when a new socket is in the list. So a sandbox in which nothing changes
+has almost no cost. With no open stream, the guest agent looks at nothing.
+
+The daemon trusts nothing in a list. `guestproto.ReadPortList` limits the
+frame to 32 KiB, the list to 64 sorted ports and a program name to 32 bytes
+with no control character. The runtime reads at most one list each second.
+A bad list ends the stream, and the daemon opens a new one with a backoff of
+at most one minute. The runtime keeps the last list for the API
+(`Sandbox.Listening`), and sends a `port.listen` event for each port that
+opens or closes.
+
+`ListenPort.Agent` marks a port of the process group of the agent session.
+The CLI does not show such a port, because it is, for example, the redirect
+port of a login, which has its own forward.
+
+With `ports.auto_publish: on`, the runtime publishes each port of a list on
+`127.0.0.1` with the same number. The mapping has `Mapping.Auto`. The
+runtime removes it when the port leaves the list, and when the sandbox
+stops. A daemon that starts drops the auto ports of `sandbox.json`, because
+the guest reports the ports again. A publish of the user clears `Auto`. The
+runtime has at most 16 auto ports, so that a guest cannot use the 32
+mappings of the user. The value `ask` has no effect in the daemon: the CLI
+asks at the end of an attach.
 
 A transient mapping is a mapping that the daemon does not save: the
 redirect forward of an OAuth login in the guest (see

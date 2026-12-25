@@ -25,6 +25,10 @@ import (
 // its sandbox runs, else stopped. The fake opens no host port. Each change
 // sends a port.state event. A test can change the ports of a sandbox under
 // Lock, for example to set the state failed.
+//
+// No program listens in a sandbox of the fake. A test can set
+// Sandbox.ListeningPorts under Lock. The fake keeps their Published field
+// correct, and removes them when the sandbox stops, as the daemon does.
 
 // portRemoved is the state in the event of a removed port.
 const portRemoved = "removed"
@@ -116,9 +120,10 @@ func (s *Server) publishLocked(sb *api.Sandbox, p api.Port) (api.Port, error) {
 			if om, err := portMapping(old); err == nil && om.SameAs(rec) {
 				// The daemon tries a failed port again. In the fake,
 				// the new try works.
+				ports[i].Auto = nil
+				sb.Ports = &ports
 				if deref(old.State) == api.PortStateFailed {
 					ports[i].State, ports[i].Error = ptr(portState(sb)), nil
-					sb.Ports = &ports
 					s.portEventLocked(sb, ports[i], string(portState(sb)))
 				}
 				return ports[i], nil
@@ -138,6 +143,7 @@ func (s *Server) publishLocked(sb *api.Sandbox, p api.Port) (api.Port, error) {
 	ports = append(ports, out)
 	slices.SortFunc(ports, func(a, b api.Port) int { return portAddr(a).Compare(portAddr(b)) })
 	sb.Ports = &ports
+	setListeningPublished(sb)
 	s.portEventLocked(sb, out, string(portState(sb)))
 	return out, nil
 }
@@ -189,6 +195,7 @@ func (s *Server) UnpublishPort(w http.ResponseWriter, _ *http.Request, id string
 	if len(keep) > 0 {
 		sb.Ports = &keep
 	}
+	setListeningPublished(sb)
 	for _, p := range removed {
 		s.portEventLocked(sb, p, portRemoved)
 	}
@@ -254,9 +261,25 @@ func portState(sb *api.Sandbox) api.PortState {
 	return api.PortStateStopped
 }
 
+// setListeningPublished sets the Published field of the listening ports of
+// sb from its published ports.
+func setListeningPublished(sb *api.Sandbox) {
+	if sb.ListeningPorts == nil {
+		return
+	}
+	list := slices.Clone(*sb.ListeningPorts)
+	for i := range list {
+		list[i].Published = slices.ContainsFunc(deref(sb.Ports), func(p api.Port) bool { return p.GuestPort == list[i].GuestPort })
+	}
+	sb.ListeningPorts = &list
+}
+
 // setPortStatesLocked sets the state of each port of sb from the state of
 // sb, and sends an event for each port.
 func (s *Server) setPortStatesLocked(sb *api.Sandbox) {
+	if sb.State != api.SandboxStateRunning {
+		sb.ListeningPorts = nil
+	}
 	if sb.Ports == nil || len(*sb.Ports) == 0 {
 		return
 	}

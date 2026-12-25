@@ -60,6 +60,7 @@ var eventTypes = []string{
 	events.TypeAlert,
 	events.TypeOperation,
 	events.TypePortState,
+	events.TypePortListen,
 	events.TypeSSHSignature,
 	events.TypeReview,
 	events.TypeOAuthBrowser,
@@ -162,6 +163,7 @@ var shapes = map[string]shape{
 		with("sandbox", field{kind: object, shape: fields("id", "name", "agent", "mode", "backend", "state", "error")}).
 		with("template", field{kind: object, shape: fields("id", "ref", "digest")}),
 	events.TypePortState:           fields("sandbox", "host_ip", "host_port", "guest_port", "protocol", "state", "error"),
+	events.TypePortListen:          fields("sandbox", "guest_port", "state", "process", "agent"),
 	events.TypeSSHSignature:        fields("sandbox", "fingerprint", "comment", "purpose", "decision", "scope"),
 	events.TypeReview:              fields("sandbox", "action", "applied", "discarded", "refused", "conflicts"),
 	events.TypeOAuthBrowser:        fields("sandbox", "decision", "reason", "host", "path", "login", "redirect_port"),

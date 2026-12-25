@@ -479,6 +479,9 @@ type Sandbox struct {
 	// PortStatus is filled by Get, List and the start and stop
 	// operations: the live state of each port of Ports, in the same order.
 	PortStatus []PortStatus `json:"-"`
+	// Listening is filled at the same time: the TCP ports that programs of
+	// the running sandbox listen on (portwatch.go), sorted by port.
+	Listening []ListeningPort `json:"-"`
 	// Labels are the labels of the sandbox (see CheckLabels). The create
 	// sets them, and they are fixed from then on. Nil means no labels.
 	Labels map[string]string `json:"labels,omitempty"`

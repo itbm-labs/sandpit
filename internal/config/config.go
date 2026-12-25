@@ -31,6 +31,8 @@
 //	file_events:
 //	  enabled: true
 //	  max_watches: 65536
+//	ports:
+//	  auto_publish: "off"     # off | ask | on
 //	templates:
 //	  base_image: ghcr.io/itbm-labs/sandpit/base:1
 //	oauth:
@@ -141,6 +143,8 @@ type Settings struct {
 	SSHAgent SSHAgent `yaml:"ssh_agent" json:"ssh_agent"`
 	// FileEvents configures the replay of host file events in the guest.
 	FileEvents FileEvents `yaml:"file_events" json:"file_events"`
+	// Ports configures the ports that programs in a sandbox listen on.
+	Ports Ports `yaml:"ports" json:"ports"`
 	// Templates configures the official templates.
 	Templates Templates `yaml:"templates" json:"templates"`
 	// OAuth configures the OAuth logins of agents.
@@ -728,6 +732,31 @@ type SSHAgent struct {
 	Socket string `yaml:"socket,omitempty" json:"socket,omitempty"`
 }
 
+// Values of ports.auto_publish.
+const (
+	// AutoPublishOff publishes no port. The clients only show the ports.
+	AutoPublishOff = "off"
+	// AutoPublishAsk makes the CLI ask the user at the end of an attach or
+	// a run. The daemon publishes nothing itself.
+	AutoPublishAsk = "ask"
+	// AutoPublishOn makes the daemon publish each new port on 127.0.0.1
+	// with the same number, when that host port is free.
+	AutoPublishOn = "on"
+)
+
+// Ports configures the ports that programs in a sandbox listen on.
+type Ports struct {
+	// AutoPublish is AutoPublishOff, AutoPublishAsk or AutoPublishOn. Empty
+	// means AutoPublishOff. Use AutoPublishPorts to read it.
+	AutoPublish string `yaml:"auto_publish,omitempty" json:"auto_publish,omitempty"`
+}
+
+// AutoPublishPorts returns ports.auto_publish. An empty value gives
+// AutoPublishOff.
+func (s Settings) AutoPublishPorts() string {
+	return cmp.Or(s.Ports.AutoPublish, AutoPublishOff)
+}
+
 // FileEvents configures the replay of host file events in the guest. When
 // a host program changes a file in the workspace, a guest program that
 // watches the file gets no event. With file events on, the daemon watches
@@ -974,6 +1003,11 @@ func (s Settings) Validate() error {
 	}
 	if w := s.FileEvents.MaxWatches; w < 1 || w > MaxWatchesLimit {
 		return fmt.Errorf("file_events.max_watches must be from 1 to %d, not %d", MaxWatchesLimit, w)
+	}
+	switch s.Ports.AutoPublish {
+	case "", AutoPublishOff, AutoPublishAsk, AutoPublishOn:
+	default:
+		return fmt.Errorf("ports.auto_publish must be off, ask or on, not %q", s.Ports.AutoPublish)
 	}
 	if b := s.Templates.BaseImage; b != "" {
 		if _, err := officialtemplates.NormaliseBase(b); err != nil {

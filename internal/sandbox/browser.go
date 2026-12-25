@@ -166,6 +166,11 @@ func (m *manager) openRedirect(ctx context.Context, key string, port uint16, v6 
 	if v6 {
 		hosts = append(hosts, portfwd.Mapping{HostIP: netip.IPv6Loopback(), HostPort: port, GuestPort: port})
 	}
+	// The program of the login listens on the port already, so the daemon
+	// can have published it itself (portwatch.go).
+	if err := m.removeAutoPort(e, hosts[0]); err != nil {
+		return nil, err
+	}
 	owner := portfwd.Owner{ID: rt.id, Name: rt.name}
 	rd := &redirect{rt: rt}
 	for _, mp := range hosts {

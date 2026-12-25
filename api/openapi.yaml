@@ -1115,7 +1115,8 @@ paths:
         continue after a sequence number. The event types are
         `sandbox.state`, `network.decision`, `approval.requested`,
         `approval.resolved`, `alert`, `operation`, `port.state`,
-        `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+        `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+        `oauth.login`,
         `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
         `org.policy`, `display.connected` and `display.disconnected`.
 
@@ -1127,6 +1128,12 @@ paths:
         `port.state` tells that a published port changed its state. Its data
         has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
         `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+
+        `port.listen` tells that a program in a sandbox started or stopped
+        to listen on a TCP port. The port is not published because of it.
+        Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+        `process` and `agent`, as in `ListeningPort`. The data comes from
+        the guest.
 
         `ssh.signature` tells the result of a signature request through the
         forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -2675,6 +2682,16 @@ components:
           type: array
           description: The published ports of the sandbox, with their live state.
           items: {$ref: "#/components/schemas/Port"}
+        listening_ports:
+          type: array
+          maxItems: 64
+          description: |
+            The TCP ports that programs in the running sandbox listen on,
+            sorted by port, also the ports that are not published. Not set
+            when no program listens, and when the guest agent of the sandbox
+            is too old to report them. The data comes from the guest: do not
+            trust it.
+          items: {$ref: "#/components/schemas/ListeningPort"}
         clone: {$ref: "#/components/schemas/CloneInfo"}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
         display:
@@ -2824,6 +2841,41 @@ components:
           minimum: 0
           readOnly: true
           description: The number of open connections through the port.
+        auto:
+          type: boolean
+          readOnly: true
+          description: |
+            True when the daemon published the port itself, because a program
+            in the sandbox listens on it (`ports.auto_publish`). The daemon
+            removes the port when the program or the sandbox stops. A publish
+            of the same port keeps it.
+    ListeningPort:
+      type: object
+      description: |
+        A TCP port that a program in a running sandbox listens on, and that a
+        published port can reach.
+      required: [guest_port, published]
+      properties:
+        guest_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: The TCP port in the guest.
+        process:
+          type: string
+          maxLength: 32
+          description: |
+            The name of the program, for example `node`. Not set when the
+            guest agent cannot tell it. It has no control character.
+        agent:
+          type: boolean
+          description: |
+            True when the coding agent itself listens on the port, for
+            example for its login. The daemon never publishes such a port
+            itself.
+        published:
+          type: boolean
+          description: True when the sandbox publishes the guest port.
     Preset:
       type: string
       enum: [allow-all, balanced, deny-all]
@@ -3598,6 +3650,17 @@ components:
         mcp_gateway:
           type: boolean
           description: "True when new sandboxes get the MCP gateway (`mcp.gateway`)."
+        ports_auto_publish:
+          type: string
+          readOnly: true
+          description: |
+            What happens with a port that a program in a sandbox listens on
+            and that is not published (`ports.auto_publish`). With `off`, a
+            client can show the port. With `ask`, a client asks the user if
+            the daemon must publish the port. With `on`, the daemon publishes
+            the port itself.
+          enum: ["off", ask, "on"]
+          x-enum-varnames: [PortsAutoPublishOff, PortsAutoPublishAsk, PortsAutoPublishOn]
     DaemonSettingsUpdate:
       type: object
       properties:

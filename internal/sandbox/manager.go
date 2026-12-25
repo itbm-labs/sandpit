@@ -223,6 +223,7 @@ type manager struct {
 	hookTimeout    time.Duration
 	backoffMin     time.Duration
 	backoffMax     time.Duration
+	portPace       time.Duration
 	uid, gid       int
 	gitIdentity    func(context.Context) (string, string)
 	createWorktree func(ctx context.Context, repo, branch string) (string, error)
@@ -283,6 +284,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		hookTimeout:    defaultHookTimeout,
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,
+		portPace:       portWatchPace,
 		gitIdentity:    workspace.GitIdentity,
 		createWorktree: workspace.CreateWorktree,
 		saveTimeout:    defaultSaveTimeout,
@@ -877,7 +879,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 		got := <-u
 		sb.MemoryUsage, sb.CPUUsage = got.mem, got.cpu
 	}
-	sb.PortStatus = m.portStatus(e)
+	m.fillPorts(e, sb)
 	return sb, nil
 }
 
@@ -991,7 +993,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		if sb.Creds != nil && m.sec != nil {
 			sb.Services = sb.Creds.Services(m.sec)
 		}
-		sb.PortStatus = m.portStatus(e)
+		m.fillPorts(e, sb)
 		out = append(out, sb)
 	}
 	if f.Usage {

@@ -62,6 +62,13 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		}
 		out.Ports = &ports
 	}
+	if len(sb.Listening) > 0 {
+		ls := make([]api.ListeningPort, 0, len(sb.Listening))
+		for _, l := range sb.Listening {
+			ls = append(ls, api.ListeningPort{GuestPort: int(l.GuestPort), Process: ptrIf(l.Process), Agent: ptrIf(l.Agent), Published: l.Published})
+		}
+		out.ListeningPorts = &ls
+	}
 	out.SshAgent = apiSSHAgent(sb.SSHAgent)
 	if !sb.Display.IsZero() {
 		out.Display = &api.DisplaySize{Width: sb.Display.Width, Height: sb.Display.Height}
@@ -258,6 +265,7 @@ func apiPort(p sandbox.PortStatus) api.Port {
 		Error:       ptrIf(msg),
 		CreatedAt:   timePtr(p.CreatedAt),
 		Connections: ptr(max(p.Connections, 0)),
+		Auto:        ptrIf(p.Auto),
 	}
 }
 

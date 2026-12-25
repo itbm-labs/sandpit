@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -454,6 +455,40 @@ func (h *harness) portList(name string) []api.Port {
 // portKey returns "host_ip:host_port->guest_port" of an API port.
 func portKey(p api.Port) string {
 	return fmt.Sprintf("%s:%d->%d", deref(p.HostIp), p.HostPort, p.GuestPort)
+}
+
+// The sandbox answer has the ports that programs listen on.
+func TestListeningPorts(t *testing.T) {
+	h := newHarness(t)
+	mgr := h.withFakeManager()
+	mgr.add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box", State: sandbox.StateRunning, Listening: []sandbox.ListeningPort{
+		{GuestPort: 3000, Process: "node"}, {GuestPort: 8080, Published: true}, {GuestPort: 54545, Process: "claude", Agent: true},
+	}})
+	mgr.add(&sandbox.Sandbox{ID: "0123456789cd", Name: "other", State: sandbox.StateStopped})
+	want := []api.ListeningPort{
+		{GuestPort: 3000, Process: ptr("node")}, {GuestPort: 8080, Published: true}, {GuestPort: 54545, Process: ptr("claude"), Agent: ptr(true)},
+	}
+	var sb, other api.Sandbox
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box", nil, &sb)
+	if sb.ListeningPorts == nil || !reflect.DeepEqual(*sb.ListeningPorts, want) {
+		t.Errorf("listening ports %+v", sb.ListeningPorts)
+	}
+	var list []api.Sandbox
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes", nil, &list)
+	for _, s := range list {
+		if (s.ListeningPorts != nil) != (s.Name == "box") {
+			t.Errorf("sandbox %s has the listening ports %+v", s.Name, s.ListeningPorts)
+		}
+	}
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/other", nil, &other)
+	if other.ListeningPorts != nil {
+		t.Errorf("listening ports of a stopped sandbox: %+v", *other.ListeningPorts)
+	}
+	// A port that the daemon published itself has auto.
+	p := apiPort(sandbox.PortStatus{Mapping: portfwd.Mapping{HostPort: 3000, GuestPort: 3000, Auto: true}, Sandbox: "box", State: portfwd.StateListening})
+	if !deref(p.Auto) {
+		t.Errorf("auto port %+v", p)
+	}
 }
 
 func TestPorts(t *testing.T) {
