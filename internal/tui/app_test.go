@@ -642,8 +642,13 @@ func TestRemovePrompt(t *testing.T) {
 	sb.Mode = api.Direct
 	sb.Review = &api.ReviewInfo{Pending: 3}
 	got = strings.Join(tab.removePrompt(sb).lines, "\n")
-	if strings.Contains(got, "stops it first") || strings.Contains(got, "clone") || !strings.Contains(got, "(3 changes)") {
+	if strings.Contains(got, "stops it first") || strings.Contains(got, "clone") || !strings.Contains(got, "(3 changes)") || strings.Contains(got, "conversations") {
 		t.Errorf("lines of a stopped sandbox = %q", got)
+	}
+	gap := "The history can miss conversations of the agent."
+	sb.HistoryGap = &gap
+	if got = strings.Join(tab.removePrompt(sb).lines, "\n"); !strings.Contains(got, gap+"\nTo copy the conversations first,") {
+		t.Errorf("lines of a sandbox with lost conversations = %q", got)
 	}
 }
 

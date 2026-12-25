@@ -224,7 +224,9 @@ sandpit prune [flags]
 
 Prune removes all stopped sandboxes and their disks. It asks first. The
 question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.
+these changes are lost with the disks. It also names the sandboxes whose
+conversations are perhaps not in the history (sandpit history). To copy
+them, start such a sandbox and stop it again.
 
 Options:
 
@@ -302,13 +304,15 @@ that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop.
 
 The conversations of the agent stay in the history (sandpit history). To
-remove them too, use --forget-history.
+remove them too, use --forget-history. When the history can miss
+conversations of a stopped sandbox, for example after a crash, rm asks
+first. To copy them, start the sandbox and stop it again.
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-f, --force` | Stop a running sandbox first, and do not ask about changes that are not applied. |
+| `-f, --force` | Stop a running sandbox first, and do not ask about changes and conversations that are lost. |
 | `--forget-history` | Also remove the conversations of the sandbox from the history. |
 
 ### sandpit run
@@ -3786,6 +3790,10 @@ sandpit reset [flags]
 Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
 empties the cache of the registry mirror. Secrets and templates stay.
+
+The conversations of the agents also stay, in the history on this computer.
+Reset first copies the conversations of the running sandboxes there. To
+remove them, run: sandpit history prune --all
 
 Options:
 

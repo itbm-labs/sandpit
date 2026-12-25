@@ -1070,8 +1070,11 @@ sandbox stops or goes. See [Conversation history](history.md).
 
 - The daemon takes only regular files with known names, and ignores links.
   A name from the sandbox is never the name of a file on the host.
-- There are limits for each file, each sandbox and the whole history. One
+- There are limits for each file, each sandbox and the whole history. They
+  count the space on the disk and the number of the conversations. One
   sandbox cannot push out the conversations of the others.
+- The copy takes at most 10 seconds. When Sandpit stops a sandbox because of
+  its disk limit, it copies nothing.
 - The conversation of one sandbox does not replace a conversation of
   another sandbox, except when it only adds text to it.
 - Only your user can read the files. The API needs the scope `run`.

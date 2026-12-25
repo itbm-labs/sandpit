@@ -1151,6 +1151,9 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	if xerr := checkRecreateData(sb, drv); xerr != nil {
 		return nil, nil, xerr
 	}
+	if xerr := recreateHistoryError(sb, m.historyGap(sb)); xerr != nil {
+		return nil, nil, xerr
+	}
 	m.mu.Lock()
 	old := e.kit
 	m.mu.Unlock()
@@ -1193,6 +1196,11 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	wasRunning := sb.State == StateRunning || sb.State == StateStarting
 	if wasRunning {
 		progress("stopping the sandbox")
+		if m.hasHistory(sb) {
+			if xerr := recreateHistoryError(sb, m.saveHistory(ctx, e).gap()); xerr != nil {
+				return nil, nil, xerr
+			}
+		}
 		if err := m.doStop(ctx, e, defaultStopTimeout); err != nil {
 			return nil, nil, err
 		}
@@ -1214,6 +1222,7 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	kc.commitKitResources()
 	m.mu.Lock()
 	e.sb.Template = TemplateRef{Ref: composedRef(cp), Digest: cp.tpl.Digest}
+	e.sb.History = &HistoryState{Complete: true} // a new disk
 	if e.sb.Clone != nil {
 		// The clone was on the old root disk: the next start makes it
 		// again.
@@ -1263,6 +1272,17 @@ func checkRecreateData(sb *Sandbox, drv backend.Driver) *Error {
 			"sandbox %s keeps its review changes on its root disk, and a recreate removes the root disk", sb.Name)
 	}
 	return nil
+}
+
+// recreateHistoryError refuses a recreate that would remove conversations
+// of the agent that are only on the root disk. gap tells why the history
+// does not have them, or it is empty.
+func recreateHistoryError(sb *Sandbox, gap string) *Error {
+	if gap == "" {
+		return nil
+	}
+	return newError(CodeConflict, "To copy them, start the sandbox and stop it again. When you do not need them, remove the sandbox (sandpit rm "+sb.Name+") and make it again with the kits.",
+		"a recreate removes the root disk of sandbox %s with its conversations. %s", sb.Name, strings.TrimSuffix(gap, "."))
 }
 
 // rootResetter is an optional interface of a backend driver. ResetRoot

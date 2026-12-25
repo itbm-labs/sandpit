@@ -284,6 +284,9 @@ func (t *sandboxesTab) removePrompt(sb api.Sandbox) prompt {
 	if sb.Review != nil && sb.Review.Pending > 0 {
 		lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s).", count(sb.Review.Pending, "change", "changes")))
 	}
+	if gap := orEmpty(sb.HistoryGap); gap != "" {
+		lines = append(lines, termtext.OneLine(gap, maxText), "To copy the conversations first, start the sandbox and stop it again.")
+	}
 	if sb.Mode == api.Clone {
 		lines = append(lines, "Commits that you did not fetch from the clone are lost.")
 	}

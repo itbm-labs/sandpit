@@ -379,6 +379,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Labels:    labels,
 		NoMCP:     req.NoMCP,
 	}
+	if mv == nil {
+		// The disk is new, so it has no conversations.
+		sb.History = &HistoryState{Complete: true}
+	}
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")

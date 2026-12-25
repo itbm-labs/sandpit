@@ -2907,6 +2907,14 @@ components:
             The CPU time that the sandbox used on the host since it started,
             in nanoseconds. Not set when the daemon cannot measure it.
         review: {$ref: "#/components/schemas/ReviewInfo"}
+        history_gap:
+          type: string
+          description: |
+            One sentence that tells why the history can miss conversations of
+            the agent. A remove of the sandbox then loses them. To copy them,
+            start the sandbox and stop it again. Only for a sandbox that does
+            not run. Not set when the history has all conversations, and when
+            Sandpit keeps no history for the sandbox.
         kit: {$ref: "#/components/schemas/SandboxKitSummary"}
         helper: {$ref: "#/components/schemas/SandboxHelper"}
     TemplateRef:

@@ -627,6 +627,7 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		err := m.doStop(ctx, e, timeout)
 		sb, _ := m.snapshot(e)
 		sb.PortStatus = m.portStatus(e)
+		sb.HistoryGap = m.historyGap(sb)
 		return sb, nil, err
 	})
 	if err != nil {
@@ -635,8 +636,19 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 	return op, err
 }
 
-// doStop stops a sandbox. The caller holds the operation lock.
+// doStop copies the conversations of the agent to the host and stops a
+// sandbox. The caller holds the operation lock.
 func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) error {
+	if timeout <= 0 {
+		// A stop with a timeout of 0 kills the guest at once.
+		return m.stopGuest(ctx, e, timeout, nil)
+	}
+	return m.stopGuest(ctx, e, timeout, m.saveHistory(ctx, e))
+}
+
+// stopGuest stops a sandbox and gives it the history state hist. The caller
+// holds the operation lock.
+func (m *manager) stopGuest(ctx context.Context, e *entry, timeout time.Duration, hist *HistoryState) error {
 	sb, _ := m.snapshot(e)
 	// The processes of a helper sandbox end because the host stops them,
 	// and the helpers of a sandbox stop with it (mcphelper.go).
@@ -662,10 +674,6 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	}
 	if drv == nil {
 		return newError(CodeUnavailable, "", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
-	}
-	if timeout > 0 {
-		// A stop with a timeout of 0 kills the guest at once.
-		m.saveHistory(ctx, e)
 	}
 	m.setState(e, StateStopping, "")
 	if rt != nil {
@@ -698,6 +706,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 		}
 		m.update(e, func(s *Sandbox) {
 			s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{}
+			s.History = hist
 		})
 		return xerr
 	}
@@ -705,6 +714,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 		// A Git directory that the guard could not verify stays in the
 		// error of the stopped sandbox.
 		s.State, s.Error, s.StartedAt = StateStopped, guardFailure(s), time.Time{}
+		s.History = hist
 	})
 	m.consumeBaseline(sb.ID, rt)
 	m.kitStopped(e)
@@ -815,8 +825,11 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	// The disk goes, so this is the last time that Sandpit can keep the
 	// conversations of the agent.
 	historyWarning := ""
-	if running {
-		historyWarning = m.saveHistory(ctx, e)
+	if m.hasHistory(sb) {
+		if running {
+			sb.History = m.saveHistory(ctx, e)
+		}
+		historyWarning = sb.History.gap()
 	}
 	m.setState(e, StateRemoving, "")
 	failHint := func(hint, format string, args ...any) error {

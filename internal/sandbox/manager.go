@@ -523,6 +523,9 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		m.log.Info("sandbox state fixed after a restart", "sandbox", sb.Name, "old", sb.State, "state", state)
 		m.mu.Lock()
 		e.sb.State, e.sb.Error, e.sb.StartedAt = state, msg, startedAt
+		if state == StateRunning {
+			e.sb.History = nil
+		}
 		m.mu.Unlock()
 		if err := m.save(e); err != nil {
 			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
@@ -721,6 +724,9 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	}
 	oldState, oldErr := e.sb.State, e.sb.Error
 	f(e.sb)
+	if e.sb.State == StateRunning {
+		e.sb.History = nil // the agent can write from now on
+	}
 	changed := e.sb.State != oldState || e.sb.Error != oldErr
 	id, name, state, msg := e.sb.ID, e.sb.Name, e.sb.State, e.sb.Error
 	m.mu.Unlock()
@@ -889,6 +895,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	}
 	sb.PortStatus = m.portStatus(e)
 	sb.AgentStatus = m.runningAgentStatus(e)
+	sb.HistoryGap = m.historyGap(sb)
 	return sb, nil
 }
 
@@ -1004,6 +1011,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		}
 		sb.PortStatus = m.portStatus(e)
 		sb.AgentStatus = m.runningAgentStatus(e)
+		sb.HistoryGap = m.historyGap(sb)
 		out = append(out, sb)
 	}
 	if f.Usage {

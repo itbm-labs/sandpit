@@ -454,6 +454,14 @@ type Sandbox struct {
 	// discarded changes in another file (see the package documentation),
 	// so Applied and Discarded are always nil here.
 	Review *review.State `json:"review,omitempty"`
+	// History tells if the history of the conversations is complete
+	// (history.go). The create and each stop set it. It is nil while the
+	// sandbox runs, and after an end with no copy.
+	History *HistoryState `json:"history,omitempty"`
+	// HistoryGap is filled by Get, List and the stop operation: one sentence
+	// that tells why a remove of the stopped sandbox loses conversations of
+	// the agent, or "".
+	HistoryGap string `json:"-"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
 	// MemoryUsage is filled by Get, and by List with Usage, when the

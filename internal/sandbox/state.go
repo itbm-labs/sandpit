@@ -245,6 +245,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		c.Clone = &cl
 	}
 	c.Review = sb.Review.Clone()
+	c.History = sb.History.clone()
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}
 		c.Creds = &cr

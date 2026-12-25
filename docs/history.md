@@ -83,9 +83,9 @@ with the command of the agent, for example `/resume`.
 | `copilot` | Yes | No | `.copilot/session-state/` |
 | Other agents | No | No | |
 
-- OpenCode and Kiro keep all their conversations in one database. A copy of
-  a database that a program changes can be damaged, so Sandpit does not
-  copy it.
+- OpenCode, Kiro and Docker Agent keep all their conversations in one
+  database. A copy of a database that a program changes can be damaged, so
+  Sandpit does not copy it.
 - Sandpit does not keep the conversations of a sandbox with
   [kits](kits.md), because a kit selects the agent and its folders.
 - Sandpit copies only the files of the conversations. It does not copy the
@@ -97,13 +97,38 @@ Sandpit copies the conversations at these times:
   once and copies nothing.
 - Before `sandpit rm -f` removes a running sandbox.
 
-When a sandbox crashed or the computer lost its power, the history has the
-conversations of the last stop. To get the newest ones, start the sandbox
-and stop it again before you remove it. A stopped sandbox has all its
-conversations in the history already.
+The copy takes at most 10 seconds.
 
-The copy takes at most 10 seconds. When `sandpit rm -f` cannot copy all
-conversations, it shows a warning and removes the sandbox.
+### When the history can miss conversations
+
+After a normal stop, the history has all conversations of the sandbox. In
+these cases, it can miss some of them:
+
+- The sandbox crashed, or the computer lost its power.
+- You stopped the sandbox with `--timeout 0`.
+- Sandpit stopped the sandbox because its disk was full. Sandpit then copies
+  nothing, so that the sandbox cannot write more.
+- An older version of Sandpit stopped the sandbox.
+- The copy took too long, or a [limit](#settings-and-limits) stopped it.
+  `sandpit stop` then shows a warning with the reason.
+
+Before you lose these conversations, Sandpit tells you:
+
+- `sandpit rm` and `sandpit prune` ask first. The question tells why the
+  history can miss conversations. With `-f`, they do not ask, and they show a
+  warning.
+- The terminal dashboard and the desktop app tell it in the question before
+  the remove.
+- A [recreate](kits.md) of the sandbox stops with an error.
+
+To copy the conversations, start the sandbox and stop it again:
+
+```console
+$ sandpit start claude-my-app
+$ sandpit stop claude-my-app
+```
+
+When a limit is the reason, change it first.
 
 ## Settings and limits
 
@@ -132,7 +157,11 @@ each copy and each hour.
 
 - The conversations of one sandbox use at most a quarter of
   `history.max_size`. So one sandbox cannot push out the conversations of
-  the others.
+  the others. Sandpit keeps the newest conversations of the sandbox.
+- The size is the space on the disk. Each conversation needs at least 12 KiB,
+  also when it is short.
+- Sandpit keeps at most 1000 conversations of one sandbox, and at most 10,000
+  conversations of all sandboxes.
 - Sandpit does not copy a file that is larger than 128 MiB.
 
 ## Remove conversations
@@ -150,6 +179,8 @@ the IDs, use `--dry-run`.
 
 While the sandbox of a conversation exists, its next stop copies the
 conversation again.
+
+`sandpit reset` and `sandpit prune` do not remove conversations.
 
 ## Secrets in conversations
 

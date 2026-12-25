@@ -156,4 +156,53 @@ func TestRemoveAndHistory(t *testing.T) {
 	if ids := h.srv.HistoryIDs(); !slices.Equal(ids, []string{"one11111"}) {
 		t.Errorf("history = %v", ids)
 	}
+	h.srv.AddSandbox(api.Sandbox{Id: "id-three", Name: "three", Agent: "claude", State: api.SandboxStateStopped})
+	h.srv.AddHistory(api.HistoryEntry{Id: "three111", Agent: "claude", SandboxId: "id-three", Sandbox: "three"}, "")
+	h.mustRun(0, "prune", "-f")
+	if !strings.Contains(h.errs(), "1 conversation of three stays in the history") {
+		t.Errorf("prune: stderr %q", h.errs())
+	}
+	h.srv.AddSandbox(api.Sandbox{Name: "four", Agent: "claude"})
+	h.mustRun(0, "reset", "-f")
+	if !strings.Contains(h.errs(), "2 conversations stay in the history. To remove them, run: sandpit history prune --all") || len(h.srv.HistoryIDs()) != 2 {
+		t.Errorf("reset: stderr %q, history %v", h.errs(), h.srv.HistoryIDs())
+	}
+}
+
+// TestRmAsksForLostConversations: rm, prune and stop tell the user that the
+// history can miss conversations.
+func TestRmAsksForLostConversations(t *testing.T) {
+	const gap = "The history does not have all conversations of the agent: the copy took too long."
+	h := newHarness(t)
+	add := func(name string, state api.SandboxState, gap *string) {
+		h.srv.AddSandbox(api.Sandbox{Name: name, Agent: "claude", State: state, HistoryGap: gap})
+	}
+	add("a", api.SandboxStateStopped, ptr(gap))
+	add("b", api.SandboxStateStopped, nil)
+	add("c", api.SandboxStateRunning, ptr(gap))
+	h.mustRun(1, "rm", "a")
+	if !strings.Contains(h.errs(), gap) || !strings.Contains(h.errs(), "Hint: Run: sandpit rm -f a (to copy the conversations first, start the sandbox and stop it again)") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(0, "stop", "c")
+	if !strings.Contains(h.errs(), "Warning: "+gap) {
+		t.Errorf("stop: stderr = %q", h.errs())
+	}
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("n\n")
+	h.mustRun(1, "rm", "a")
+	if !strings.Contains(h.errs(), gap+" Remove it and lose them? [y/N]") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.stdin = strings.NewReader("n\n")
+	h.mustRun(1, "prune")
+	if !strings.Contains(h.errs(), "The history can miss conversations of a, c. Remove 3 stopped sandboxes and their disks (a, b, c)? [y/N]") {
+		t.Errorf("prune: stderr = %q", h.errs())
+	}
+	if n := len(h.srv.RequestsTo("DELETE", "/v1/sandboxes/a")); n != 0 {
+		t.Fatal("the sandbox was removed with no answer")
+	}
+	h.stdin = strings.NewReader("")
+	h.mustRun(0, "rm", "a", "--forget-history")
+	h.mustRun(0, "rm", "-f", "c")
 }

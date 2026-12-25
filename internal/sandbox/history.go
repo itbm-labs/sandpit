@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -22,6 +23,10 @@ import (
 // agent works too. The store checks each name and each size, because the
 // stream is untrusted.
 //
+// Sandbox.History tells if the copy of the last stop is complete. When it is
+// not, a remove loses conversations, so Get and List show it (HistoryGap),
+// the clients ask the user before the remove, and a recreate refuses.
+//
 // A conversation goes to a sandbox only when a client asks for it
 // (RestoreHistory). A text in it can hold instructions of an attacker, so a
 // new sandbox never gets it by itself.
@@ -31,8 +36,10 @@ import (
 
 const (
 	// historyTimeout limits the copy of the conversations. A guest that
-	// hangs must not stop a stop.
-	historyTimeout = 10 * time.Second
+	// hangs must not stop a stop. historyWriteTime is the last part of it,
+	// for the work of the store after the last byte of the guest.
+	historyTimeout   = 10 * time.Second
+	historyWriteTime = 2 * time.Second
 	// historyInterval is the time between two checks of history.max_age.
 	historyInterval = time.Hour
 )
@@ -69,35 +76,84 @@ func (m *manager) historyLoop() {
 	}
 }
 
-// saveHistory copies the conversations of a running sandbox to the store. It
-// returns a warning when some conversations are not there, or "". The caller
-// holds the operation lock.
-func (m *manager) saveHistory(ctx context.Context, e *entry) string {
-	sb, _ := m.snapshot(e)
-	if sb.Helper != nil || sb.Kit != nil || !history.Supported(sb.Agent) || !m.settings().HistoryKept() {
+// HistoryState tells if the history has the conversations of a sandbox that
+// does not run.
+type HistoryState struct {
+	// Complete tells that the last stop copied them all, or that the agent
+	// did not run yet.
+	Complete bool `json:"complete"`
+	// Error tells why the copy at the last stop is not complete.
+	Error string `json:"error,omitempty"`
+}
+
+func (h *HistoryState) clone() *HistoryState {
+	if h == nil {
+		return nil
+	}
+	c := *h
+	return &c
+}
+
+// gap returns one sentence that tells why the history can miss
+// conversations, or "". A nil state means that the sandbox stopped with no
+// copy, for example in a crash, or that another version of Sandpit stopped
+// it.
+func (h *HistoryState) gap() string {
+	switch {
+	case h == nil:
+		return "The history can miss the last conversations of the agent: the sandbox stopped before Sandpit copied them."
+	case h.Complete:
 		return ""
+	}
+	return "The history does not have all conversations of the agent: " + strings.TrimSuffix(h.Error, ".") + "."
+}
+
+// hasHistory tells if the manager keeps the conversations of the sandbox.
+func (m *manager) hasHistory(sb *Sandbox) bool {
+	return sb.Helper == nil && sb.Kit == nil && history.Supported(sb.Agent) && m.settings().HistoryKept()
+}
+
+// historyGap returns one sentence for the user when a remove of the sandbox,
+// which does not run, loses conversations, or "".
+func (m *manager) historyGap(sb *Sandbox) string {
+	if sb.State != StateStopped && sb.State != StateError || !m.hasHistory(sb) {
+		return ""
+	}
+	return sb.History.gap()
+}
+
+// saveHistory copies the conversations of a running sandbox to the store,
+// and returns the new history state of the sandbox. The caller holds the
+// operation lock.
+func (m *manager) saveHistory(ctx context.Context, e *entry) *HistoryState {
+	sb, _ := m.snapshot(e)
+	if !m.hasHistory(sb) {
+		return nil
 	}
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
-		return ""
+		return sb.History // the agent did not run after the last stop
 	}
 	ctx, cancel := context.WithTimeout(ctx, historyTimeout)
 	defer cancel()
-	fail := func(err error) string {
+	fail := func(err error) *HistoryState {
 		text := cleanText(err.Error(), maxErrText)
 		m.log.Warn("cannot keep all conversations of a sandbox", "sandbox", sb.Name, "err", text)
-		return "the history does not have all conversations of the agent: " + text
+		return &HistoryState{Error: text}
 	}
+	done := &HistoryState{Complete: true}
 	_, home, _, _ := m.agentIdentity(sb)
-	st, resp, err := rt.stream(ctx, guestproto.Request{Op: guestproto.OpFilesGet, Path: path.Join(home, history.Root(sb.Agent))})
+	rctx, rcancel := context.WithTimeout(ctx, historyTimeout-historyWriteTime)
+	defer rcancel()
+	st, resp, err := rt.stream(rctx, guestproto.Request{Op: guestproto.OpFilesGet, Path: path.Join(home, history.Root(sb.Agent))})
 	if err != nil {
 		xerr := guestCallError(sb.Name, resp, err)
 		if xerr.Code == CodeNotFound {
-			return "" // The agent has no conversation yet.
+			return done // The agent has no conversation yet.
 		}
 		return fail(xerr)
 	}
-	r := newCtxStream(ctx, st)
+	r := newCtxStream(rctx, st)
 	defer r.Close()
 	res, err := m.hist.Save(ctx, history.Source{
 		Agent: sb.Agent, Workspace: sb.Workspace, Workdir: sb.Workdir, SandboxID: sb.ID, Sandbox: sb.Name,
@@ -105,7 +161,7 @@ func (m *manager) saveHistory(ctx context.Context, e *entry) string {
 	switch {
 	case err != nil:
 		return fail(err)
-	case ctx.Err() != nil:
+	case res.Cut != nil && rctx.Err() != nil:
 		return fail(errors.New("the copy took too long"))
 	case res.Cut != nil:
 		return fail(res.Cut)
@@ -115,7 +171,7 @@ func (m *manager) saveHistory(ctx context.Context, e *entry) string {
 	if res.Entries > 0 {
 		m.log.Info("kept the conversations of a sandbox", "sandbox", sb.Name, "changed", res.Entries)
 	}
-	return ""
+	return done
 }
 
 func (m *manager) history(f history.Filter) []history.Entry {

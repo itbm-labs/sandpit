@@ -1224,7 +1224,8 @@ goes. See [Conversation history](history.md).
 
 - All these operations need the scope `run`, also the list, because a
   title can have the text of a user. A `run` token can read the
-  conversations of all sandboxes, also of the sandboxes that are gone.
+  conversations of all sandboxes. This includes the sandboxes that are gone,
+  and the sandboxes with a workspace outside the roots of the token.
 - `id` can be the start of an ID, with at least 4 characters. When more
   than one ID starts with it, the answer is `400 invalid_argument`.
 - The titles, the Markdown and the files come from sandboxes, so do not
@@ -1233,6 +1234,10 @@ goes. See [Conversation history](history.md).
   `501 not_implemented`.
 - `restore` gives `409 conflict` when the sandbox has another agent or has
   the conversation already.
+- A stopped sandbox has the field `history_gap` when the history can miss
+  conversations of its agent. The value is a sentence for the user. Show it
+  before you remove the sandbox. See
+  [When the history can miss conversations](history.md#when-the-history-can-miss-conversations).
 
 ### The tokens and the cost of the agents
 

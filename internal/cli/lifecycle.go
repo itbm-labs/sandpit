@@ -1327,6 +1327,13 @@ func (a *app) stopCmd() *cobra.Command {
 				if !a.jsonOut() {
 					fmt.Fprintln(a.out, clean(name))
 				}
+				if op.Sandbox != nil && (t == nil || *t > 0) {
+					// With a timeout of 0, the user asked for a stop with no
+					// copy.
+					if gap := str(op.Sandbox.HistoryGap); gap != "" {
+						a.warnf("%s", oneLine(gap))
+					}
+				}
 				return nil
 			})
 			if a.jsonOut() {
@@ -1360,7 +1367,9 @@ that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop.
 
 The conversations of the agent stay in the history (sandpit history). To
-remove them too, use --forget-history.`,
+remove them too, use --forget-history. When the history can miss
+conversations of a stopped sandbox, for example after a crash, rm asks
+first. To copy them, start the sandbox and stop it again.`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1371,7 +1380,7 @@ remove them too, use --forget-history.`,
 			ops := []api.Operation{}
 			err = a.each(args, func(name string) error {
 				if !force {
-					if err := a.confirmPending(cmd.Context(), c, name); err != nil {
+					if err := a.confirmLoss(cmd.Context(), c, name, forget); err != nil {
 						return err
 					}
 				}
@@ -1393,25 +1402,43 @@ remove them too, use --forget-history.`,
 			return err
 		},
 	}
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about changes that are not applied")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about changes and conversations that are lost")
 	cmd.Flags().BoolVar(&forget, "forget-history", false, "also remove the conversations of the sandbox from the history")
 	return cmd
 }
 
-// confirmPending asks before the remove of a sandbox in review mode that
-// has changes that are not applied. It asks only when a remove with no
-// --force can work, so not for a running sandbox: the daemon refuses its
-// remove.
-func (a *app) confirmPending(ctx context.Context, c *client.Client, name string) error {
+// confirmLoss asks before the remove of a sandbox that has changes of
+// review mode that are not applied, or conversations that the history can
+// miss. It asks only when a remove with no --force can work, so not for a
+// running sandbox: the daemon refuses its remove. With forget, the user does
+// not want the conversations.
+func (a *app) confirmLoss(ctx context.Context, c *client.Client, name string, forget bool) error {
 	sb, err := c.GetSandbox(ctx, name)
 	if err != nil {
 		return err
 	}
-	if sb.Review == nil || sb.Review.Pending <= 0 || sb.State == api.SandboxStateRunning {
+	if sb.State == api.SandboxStateRunning {
 		return nil
 	}
-	q := fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", clean(sb.Name), plural(sb.Review.Pending, "change"))
-	return a.confirm(q, "sandpit rm -f "+name)
+	var lost []string
+	hint := "sandpit rm -f " + name
+	if sb.Review != nil && sb.Review.Pending > 0 {
+		lost = append(lost, fmt.Sprintf("Sandbox %s has %s that you did not apply.", clean(sb.Name), plural(sb.Review.Pending, "change")))
+	}
+	if gap := str(sb.HistoryGap); gap != "" && !forget {
+		lost = append(lost, oneLine(gap))
+		hint += " (to copy the conversations first, start the sandbox and stop it again)"
+	}
+	if len(lost) == 0 {
+		return nil
+	}
+	if !a.canAsk() {
+		// The error tells only that the command needs an answer.
+		for _, l := range lost {
+			a.warnf("%s", l)
+		}
+	}
+	return a.confirm(strings.Join(lost, " ")+" Remove it and lose them?", hint)
 }
 
 // reviewText returns the Review row of inspect: the number of changes that
@@ -1469,7 +1496,9 @@ func (a *app) pruneCmd() *cobra.Command {
 		Short: "Remove all stopped sandboxes",
 		Long: `Prune removes all stopped sandboxes and their disks. It asks first. The
 question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.`,
+these changes are lost with the disks. It also names the sandboxes whose
+conversations are perhaps not in the history (sandpit history). To copy
+them, start such a sandbox and stop it again.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1482,11 +1511,15 @@ these changes are lost with the disks.`,
 			}
 			var names []string
 			pending := map[string]int{}
+			var gaps []string
 			for _, sb := range list {
 				if sb.State == api.SandboxStateStopped {
 					names = append(names, sb.Name)
 					if sb.Review != nil && sb.Review.Pending > 0 {
 						pending[sb.Name] = sb.Review.Pending
+					}
+					if sb.HistoryGap != nil {
+						gaps = append(gaps, sb.Name)
 					}
 				}
 			}
@@ -1515,6 +1548,10 @@ these changes are lost with the disks.`,
 					q = fmt.Sprintf("Remove %d stopped %s and their disks (%s), and lose %s of review mode that you did not apply (%s)?",
 						len(names), noun, clean(strings.Join(names, ", ")), plural(total, "change"), clean(strings.Join(counts, ", ")))
 				}
+				if len(gaps) > 0 {
+					sort.Strings(gaps)
+					q = fmt.Sprintf("The history can miss conversations of %s. %s", clean(strings.Join(gaps, ", ")), q)
+				}
 				if err := a.confirm(q, "sandpit prune -f"); err != nil {
 					return err
 				}
@@ -1529,7 +1566,7 @@ these changes are lost with the disks.`,
 				if !a.jsonOut() {
 					fmt.Fprintln(a.out, clean(name))
 				}
-				return nil
+				return a.historyAfterRemove(cmd.Context(), c, str(op.Target), name, false)
 			})
 			if a.jsonOut() {
 				if perr := a.printJSON(ops); perr != nil {

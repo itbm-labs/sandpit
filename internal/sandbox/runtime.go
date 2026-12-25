@@ -810,7 +810,9 @@ func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
 		// An operation stopped or removed the sandbox first.
 		return
 	}
-	if err := m.doStop(m.ctx, e, diskStopTimeout); err != nil {
+	// Not doStop: a copy of the conversations gives the guest more time to
+	// write, and it needs space on the same host disk.
+	if err := m.stopGuest(m.ctx, e, diskStopTimeout, nil); err != nil {
 		m.log.Warn("cannot stop a sandbox above its disk limit", "sandbox", rt.name, "err", err)
 		return
 	}

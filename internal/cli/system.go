@@ -625,7 +625,11 @@ func (a *app) resetCmd() *cobra.Command {
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.`,
+empties the cache of the registry mirror. Secrets and templates stay.
+
+The conversations of the agents also stay, in the history on this computer.
+Reset first copies the conversations of the running sandboxes there. To
+remove them, run: sandpit history prune --all`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -638,7 +642,7 @@ empties the cache of the registry mirror. Secrets and templates stay.`,
 				return err
 			}
 			if !force {
-				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy and empty the registry mirror?", len(list))
+				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy and empty the registry mirror? The conversations of the agents stay in the history.", len(list))
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
 					return err
 				}
@@ -668,11 +672,20 @@ empties the cache of the registry mirror. Secrets and templates stay.`,
 			if rmErr != nil {
 				return rmErr
 			}
-			if !mirrored {
+			if mirrored {
+				a.infof("Removed %d sandboxes. The policy is reset. The cache of the registry mirror is empty (%s removed).", len(names), humanSize(freed))
+			} else {
 				a.infof("Removed %d sandboxes. The policy is reset.", len(names))
-				return nil
 			}
-			a.infof("Removed %d sandboxes. The policy is reset. The cache of the registry mirror is empty (%s removed).", len(names), humanSize(freed))
+			// An earlier daemon has no history, and an error here does not
+			// make the reset fail.
+			if kept, err := c.ListHistory(ctx, &api.ListHistoryParams{}); err == nil && len(kept) > 0 {
+				verb := "stay"
+				if len(kept) == 1 {
+					verb = "stays"
+				}
+				a.infof("%s %s in the history. To remove them, run: sandpit history prune --all", plural(len(kept), "conversation"), verb)
+			}
 			return nil
 		},
 	}

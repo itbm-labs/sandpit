@@ -117,3 +117,13 @@ func TestHistory(t *testing.T) {
 		t.Errorf("restored %v, removed %v", m.restored, m.removed)
 	}
 }
+
+func TestSandboxHistoryGap(t *testing.T) {
+	const gap = "The history can miss the last conversations of the agent."
+	if got := apiSandbox(&sandbox.Sandbox{Name: "a", HistoryGap: gap}).HistoryGap; got == nil || *got != gap {
+		t.Errorf("history_gap = %v", got)
+	}
+	if got := apiSandbox(&sandbox.Sandbox{Name: "a"}).HistoryGap; got != nil {
+		t.Errorf("history_gap with no gap = %q", *got)
+	}
+}

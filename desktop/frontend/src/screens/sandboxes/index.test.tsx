@@ -80,6 +80,18 @@ describe("Sandboxes screen", () => {
     expect(mockCalls("SandboxService.Remove").map((c) => c.args)).toEqual([["sb-7f3a9c", true]]);
   });
 
+  it("tells that a remove loses conversations", async () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-c4e512");
+    sb!.history_gap = "The history can miss the last conversations of the agent.";
+    renderScreen();
+    await rows();
+    fireEvent.click(within(row("sb-c4e512")).getByRole("button", { name: "More actions for gemini-docs" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
+    expect(screen.getByTestId("confirm-dialog").textContent).toContain(
+      "The history can miss the last conversations of the agent. To copy the conversations first,",
+    );
+  });
+
   it("does not remove when the user cancels", async () => {
     renderScreen();
     await rows();

@@ -283,6 +283,11 @@ export default function SandboxesScreen(_props: ScreenProps) {
           {removing.mode === "review" ? (
             <p className="muted">The changes that you did not apply go away with the sandbox.</p>
           ) : null}
+          {removing.history_gap ? (
+            <p className="muted">
+              <Untrusted value={removing.history_gap} max={400} /> To copy the conversations first, start the sandbox and stop it again.
+            </p>
+          ) : null}
           {removing.mode === "direct" ? (
             <p className="muted">The files in the workspace folder on the host stay.</p>
           ) : null}

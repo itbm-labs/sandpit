@@ -71,8 +71,8 @@ Sometimes the numbers are missing. The text below the table tells you when:
 - **The provider gives no numbers that Sandpit can read.** These are Amazon
   Bedrock and Kiro.
 - **An answer did not end.** When the agent or an error stops an answer, the
-  last numbers are missing. An agent can also ask an API for no numbers. The real
-  use is then higher.
+  last numbers are missing. An agent can also ask an API for no numbers. The
+  real use is then higher.
 
 ## Prices
 

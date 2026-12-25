@@ -104,6 +104,11 @@ class Sandbox:
         cpu_usage_ns (int | Unset): The CPU time that the sandbox used on the host since it started,
             in nanoseconds. Not set when the daemon cannot measure it.
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
+        history_gap (str | Unset): One sentence that tells why the history can miss conversations of
+            the agent. A remove of the sandbox then loses them. To copy them,
+            start the sandbox and stop it again. Only for a sandbox that does
+            not run. Not set when the history has all conversations, and when
+            Sandpit keeps no history for the sandbox.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
     """
@@ -137,6 +142,7 @@ class Sandbox:
     labels: SandboxLabels | Unset = UNSET
     cpu_usage_ns: int | Unset = UNSET
     review: ReviewInfo | Unset = UNSET
+    history_gap: str | Unset = UNSET
     kit: SandboxKitSummary | Unset = UNSET
     helper: SandboxHelper | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -236,6 +242,8 @@ class Sandbox:
         if not isinstance(self.review, Unset):
             review = self.review.to_dict()
 
+        history_gap = self.history_gap
+
         kit: dict[str, Any] | Unset = UNSET
         if not isinstance(self.kit, Unset):
             kit = self.kit.to_dict()
@@ -298,6 +306,8 @@ class Sandbox:
             field_dict["cpu_usage_ns"] = cpu_usage_ns
         if review is not UNSET:
             field_dict["review"] = review
+        if history_gap is not UNSET:
+            field_dict["history_gap"] = history_gap
         if kit is not UNSET:
             field_dict["kit"] = kit
         if helper is not UNSET:
@@ -442,6 +452,8 @@ class Sandbox:
         else:
             review = ReviewInfo.from_dict(_review)
 
+        history_gap = d.pop("history_gap", UNSET)
+
         _kit = d.pop("kit", UNSET)
         kit: SandboxKitSummary | Unset
         if isinstance(_kit, Unset):
@@ -486,6 +498,7 @@ class Sandbox:
             labels=labels,
             cpu_usage_ns=cpu_usage_ns,
             review=review,
+            history_gap=history_gap,
             kit=kit,
             helper=helper,
         )

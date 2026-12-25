@@ -2402,6 +2402,14 @@ export interface components {
              */
             readonly cpu_usage_ns?: number;
             review?: components["schemas"]["ReviewInfo"];
+            /**
+             * @description One sentence that tells why the history can miss conversations of
+             *     the agent. A remove of the sandbox then loses them. To copy them,
+             *     start the sandbox and stop it again. Only for a sandbox that does
+             *     not run. Not set when the history has all conversations, and when
+             *     Sandpit keeps no history for the sandbox.
+             */
+            history_gap?: string;
             kit?: components["schemas"]["SandboxKitSummary"];
             helper?: components["schemas"]["SandboxHelper"];
         };

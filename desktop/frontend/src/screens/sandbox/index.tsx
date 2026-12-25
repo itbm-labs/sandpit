@@ -284,6 +284,11 @@ function SandboxDetail({ params }: ScreenProps) {
             {isRunning(sb) ? " The sandbox runs now. Sandpit stops it first." : ""}
           </p>
           {isReview(sb) ? <p className="muted">The changes that you did not apply go away with the sandbox.</p> : null}
+          {sb.history_gap ? (
+            <p className="muted">
+              <Untrusted value={sb.history_gap} max={400} /> To copy the conversations first, start the sandbox and stop it again.
+            </p>
+          ) : null}
           {sb.mode === ("direct" as api.WorkspaceMode) ? <p className="muted">The files in the workspace folder on the host stay.</p> : null}
         </ConfirmDialog>
       ) : null}
