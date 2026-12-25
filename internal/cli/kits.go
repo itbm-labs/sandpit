@@ -899,7 +899,7 @@ A kit folder on this computer (a reference that starts with ".", "/" or
 
 The display names, the descriptions and the permissions come from the
 kits. The commands show them as escaped text.`
-	cmd.AddCommand(a.kitPullCmd(), a.kitBuildCmd(), a.kitLsCmd(), a.kitInspectCmd(), a.kitRmCmd(), a.kitSelectionCmd(),
+	cmd.AddCommand(a.kitPullCmd(), a.kitBuildCmd(), a.kitPushCmd(), a.kitLsCmd(), a.kitInspectCmd(), a.kitRmCmd(), a.kitSelectionCmd(),
 		a.kitGrantsCmd(), a.kitGrantCmd(), a.kitRevokeCmd(), a.kitVolumesCmd(), a.kitHostMountsCmd())
 	return cmd
 }

@@ -785,6 +785,11 @@ Risks that stay:
 - When the Docker Engine of the builder uses the classic image store,
   `sandpit kit build` makes a BuildKit container builder. Docker then
   pulls the `moby/buildkit` image with no pinned digest.
+- For a kit in a Git repository, the CLI runs the `git` program of your
+  computer with your Git logins. It accepts only `https` and `ssh`, and turns
+  off hooks, submodules, Git LFS and the file system monitor. The build of the
+  kit runs in a builder sandbox. A branch or a tag can move, so give a full
+  commit.
 - Sandpit checks the signature of a kit only when a
   [signature rule](configuration.md#signatures) names its reference. The
   rule compares the public key. It does not look in a transparency log, so

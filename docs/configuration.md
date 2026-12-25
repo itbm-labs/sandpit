@@ -493,6 +493,9 @@ Sign an image with [cosign](https://docs.sigstore.dev/cosign/) and a key:
 cosign sign --key cosign.key ghcr.io/acme/tools@sha256:DIGEST
 ```
 
+For a kit, `sandpit kit push --key` does the same with an SSH key. See
+[Publish a kit](kits.md#publish-a-kit).
+
 The daemon reads the signature tag of cosign (`sha256-DIGEST.sig`) and the
 Sigstore bundles that refer to the image.
 

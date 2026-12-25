@@ -292,6 +292,32 @@ sandpit kit build git@github.com:acme/lint-kit.git
 - A branch or a tag can move to other content. A full commit always gives the
   same content. In `sandpit.yaml`, a Git kit needs a full commit.
 
+### Publish a kit
+
+`sandpit kit push` builds a kit and pushes it to an OCI registry:
+
+```sh
+sandpit kit push ./lint ghcr.io/acme/lint-kit:1
+sandpit kit push --key ~/.ssh/kit_signing ./lint ghcr.io/acme/lint-kit:1
+sandpit kit push oci-layout:./out ghcr.io/acme/lint-kit:1
+```
+
+- The first argument is a kit folder, a Git URL or an OCI layout on this
+  computer. Push builds a folder and a Git URL first.
+- The CLI pushes, not the daemon. It uses the registry logins of the Docker
+  configuration on this computer.
+- The image is for the architecture of the daemon host. For a kit with more
+  architectures, use `docker buildx build`.
+- `--key FILE` signs the kit with an OpenSSH private key, or with a PEM key
+  that has no passphrase. The key stays on this computer. The signature has
+  the format of cosign: `cosign verify --key` accepts it.
+
+To make a key for signatures, run `ssh-keygen -t ed25519 -f kit_signing`.
+Give the text of `kit_signing.pub` to the users of the kit, for their
+[signature rules](#signatures). You cannot use an encrypted cosign key with
+`--key`. Push the kit, then run `cosign sign --key cosign.key
+REF@sha256:DIGEST`.
+
 ## Permissions: grants and approvals
 
 The selected capability requests of the kits give a **permission
@@ -1003,6 +1029,7 @@ An import refuses a bundle whose template is a kit.
 | --- | --- |
 | `sandpit kit pull REF` | Pulls a kit into the kit store. |
 | `sandpit kit build DIR\|URL` | Builds a kit from a kit folder or a Git repository in a builder sandbox, and puts it in the kit store. |
+| `sandpit kit push DIR\|URL\|oci-layout:PATH REF` | Pushes a kit to a registry, and signs it with `--key`. |
 | `sandpit kit ls` | Lists the kits in the kit store. |
 | `sandpit kit inspect REF...` | Shows the capabilities and the permissions of kits. |
 | `sandpit kit rm REF\|ID...` | Removes kits that no sandbox uses. |
