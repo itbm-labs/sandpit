@@ -61,6 +61,13 @@ func waitGrow(t *testing.T, p string, n int64) {
 	}
 }
 
+// writeLoop returns a shell loop that runs the command write until the folder
+// dir or the process of the test is gone. So no loop stays when the test ends
+// early, also when a time limit or a signal ends it with no clean-up.
+func writeLoop(dir, write string) string {
+	return fmt.Sprintf("while [ -d %s ] && [ -d /proc/%d ]; do %s; done", dir, os.Getpid(), write)
+}
+
 func TestDiskFreeze(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -84,7 +91,7 @@ func TestDiskFreeze(t *testing.T) {
 	}
 	shell := g.attach("shell")
 	shell.waitFor("ready> ")
-	shell.send(guestproto.FrameStdin, []byte("sh -c 'while :; do /bin/echo line >> "+file+"; done'\n"))
+	shell.send(guestproto.FrameStdin, []byte("sh -c '"+writeLoop(dir, "/bin/echo line >> "+file)+"'\n"))
 	waitGrow(t, file, 100)
 
 	st, resp, err := g.freeze(time.Minute)
@@ -146,8 +153,10 @@ func TestDiskFreezeEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(dir, "log")
-	if resp := g.call(guestproto.Request{Op: guestproto.OpExecStart, ExecID: "loop", User: execUser(),
-		Argv: []string{"/bin/sh", "-c", "while :; do echo line >> " + file + "; done"}}); !resp.OK {
+	// With a terminal, the kernel ends the loop with the test, also when the
+	// test ends in a pause: a process that is stopped cannot end itself.
+	if resp := g.call(guestproto.Request{Op: guestproto.OpExecStart, ExecID: "loop", User: execUser(), TTY: true, Rows: 24, Cols: 80,
+		Argv: []string{"/bin/sh", "-c", writeLoop(dir, "echo line >> "+file)}}); !resp.OK {
 		t.Fatal(resp.Error)
 	}
 	waitGrow(t, file, 100)
