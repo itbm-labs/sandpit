@@ -115,6 +115,10 @@ jobs:
       # For Linux, macOS and Windows, with the checks of staticcheck.conf.
       - name: staticcheck
         run: make staticcheck
+      # The runner has shellcheck, so this step also checks the scripts of the
+      # workflows.
+      - name: actionlint
+        run: make actionlint
       # The desktop app is its own module and uses packages of the root
       # module. A new dependency there must also be in desktop/go.sum.
       - name: go mod tidy gives no diff

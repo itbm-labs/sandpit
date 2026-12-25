@@ -12,7 +12,7 @@ commit SHAs.
 
 | Workflow | Job | What it does |
 | --- | --- | --- |
-| `ci.yml` | Format, vet and generated code | `make fmt`, `make vet`, `make vet-windows` and `make staticcheck`, then `make generate` with a check that the committed files did not change. |
+| `ci.yml` | Format, vet and generated code | `make fmt`, `make vet`, `make vet-windows`, `make staticcheck` and `make actionlint`, then `make generate` with a check that the committed files did not change. |
 | `ci.yml` | Plug-in protocol and its generated code | `make generate-proto` with a check that the files in `pkg/driverplugin` did not change. |
 | `ci.yml` | Unit tests (race) | `make test` with `SANDPIT_TEST_REQUIRE_IPV6=1`. The job installs the OpenSSH client and `uidmap`, and turns off the AppArmor restriction of user namespaces, so that the tests of the rootless mode run. |
 | `ci.yml` | Fuzz (short, 1/4 to 4/4) | `make fuzz FUZZTIME=10s`, in four parts at the same time. `FUZZSHARD` selects the part. |
