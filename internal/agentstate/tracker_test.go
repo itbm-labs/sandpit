@@ -444,7 +444,7 @@ func TestTrackerShell(t *testing.T) {
 func TestTrackerNoAnswer(t *testing.T) {
 	permission := Report{Event: EventPermission, Message: "Permission to use Bash", Key: "a1", Pending: true}
 	s := newSim(t, false).event(EventStart).event(EventPrompt).report(permission).wait(10 * time.Second)
-	first := s.want(WaitingPermission, SourceHook, false).tr.Status()
+	s.want(WaitingPermission, SourceHook, false)
 	s.key("3").works(time.Second).wait(7*time.Second).want(Idle, SourceOutput, true)
 	s.wait(time.Hour).want(Idle, SourceOutput, true)
 	s.event(EventPrompt).want(Working, SourceHook, false)
@@ -452,7 +452,7 @@ func TestTrackerNoAnswer(t *testing.T) {
 	// The key was not an answer: some seconds later the agent tells that
 	// it still waits. This is the same wait.
 	s = newSim(t, false).event(EventStart).event(EventPrompt).report(permission).wait(3 * time.Second)
-	first = s.tr.Status()
+	first := s.tr.Status()
 	s.key("x").wait(6*time.Second).want(Idle, SourceOutput, true)
 	s.report(Report{Event: EventPermission, Message: "Claude needs your permission", Late: true})
 	if got := s.tr.Status(); got != first {

@@ -1136,9 +1136,10 @@ func testFakeNetRecords(t *testing.T) {
 		return string(b)
 	}
 
-	// Each trusted name has a certificate of the test CA.
+	// Each trusted name has a certificate of the test CA. The registries
+	// are the real ones until a test sets their handlers.
 	for _, n := range fakeNames {
-		if n == untrustedName {
+		if n == untrustedName || slices.Contains(registryNames, n) {
 			continue
 		}
 		req, _ := http.NewRequest(http.MethodGet, "https://"+n+"/name", nil)

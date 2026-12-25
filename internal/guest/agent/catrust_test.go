@@ -506,7 +506,8 @@ func FuzzBundle(f *testing.F) {
 	const pemCert = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
 	const newCert = "-----BEGIN CERTIFICATE-----\nAAAB\n-----END CERTIFICATE-----\n"
 	for _, s := range []string{"", "x", pemCert, caMarkBegin + pemCert + caMarkEnd, caMarkBegin + pemCert, pemCert + caMarkEnd + caMarkBegin,
-		caMarkBegin + pemCert + caMarkEnd + "x" + caMarkBegin + newCert + caMarkEnd, "-----BEGIN CERTIFICATE-----\n" + pemCert, newCert + "text"} {
+		caMarkBegin + pemCert + caMarkEnd + "x" + caMarkBegin + newCert + caMarkEnd, "-----BEGIN CERTIFICATE-----\n" + pemCert, newCert + "text",
+		strings.TrimSuffix(caMarkBegin, "\n"), "x" + strings.TrimSuffix(caMarkBegin, "\n")} {
 		f.Add(s)
 	}
 	old, certs := certSet{string(caCertBlocks([]byte(pemCert))[0]): true}, caCertBlocks([]byte(newCert))

@@ -126,8 +126,10 @@ func addToBundle(path string, caPEM []byte, certs [][]byte, old certSet, create 
 	before, after = dropCerts(before, old), dropCerts(after, old)
 	out := slices.Concat(before, after)
 	if !bundleHas(out, certs) {
-		if len(before) > 0 && before[len(before)-1] != '\n' {
-			before = append(slices.Clip(before), '\n')
+		// The new line can complete a begin marker at the end of the text:
+		// then the marker goes too, else the next call finds a section.
+		for len(before) > 0 && before[len(before)-1] != '\n' {
+			before, _ = cutSection(append(slices.Clip(before), '\n'))
 		}
 		out = slices.Concat(before, []byte(caMarkBegin), caPEM, []byte(caMarkEnd), after)
 	}
