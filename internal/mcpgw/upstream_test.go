@@ -1007,6 +1007,9 @@ func TestHTTPUpstreamNoSecretInLogs(t *testing.T) {
 			t.Errorf("the guest got a value: %s", g)
 		}
 	}
+	// The blocked call has only the credential-misuse record with the
+	// decision deny: an mcp-call record would show a call that the gateway
+	// sent.
 	calls := 0
 	misuse := 0
 	for _, r := range records.all() {
@@ -1018,10 +1021,13 @@ func TestHTTPUpstreamNoSecretInLogs(t *testing.T) {
 			}
 		case r.Kind == audit.KindCredentialMisuse:
 			misuse++
+			if r.Decision != string(policy.Deny) || r.RuleID != ruleCredentialMisuse || r.MCPMethod != "tools/call" || r.MCPTool != "echo" {
+				t.Errorf("record = %+v", r)
+			}
 		}
 	}
-	if calls != 5 || misuse != 1 {
-		t.Errorf("records: %d calls, %d misuse; want 5 and 1", calls, misuse)
+	if calls != 4 || misuse != 1 {
+		t.Errorf("records: %d calls, %d misuse; want 4 and 1", calls, misuse)
 	}
 	if !strings.Contains(logs.String(), "request to an MCP server") {
 		t.Error("the upstream wrote no debug line")
