@@ -30,6 +30,7 @@ func (f *fakeTasks) Create(_ context.Context, sp tasks.Spec) (*tasks.Task, error
 	f.specs = append(f.specs, sp)
 	return f.task, nil
 }
+func (f *fakeTasks) Usage() int64        { return 2048 }
 func (f *fakeTasks) List() []*tasks.Task { return []*tasks.Task{f.task} }
 func (f *fakeTasks) Get(key string) (*tasks.Task, error) {
 	if key != f.task.Name {

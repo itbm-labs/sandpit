@@ -201,7 +201,8 @@ tell that the changes are correct or safe: the agent can change the tests. Read
 the changes.
 
 The daemon keeps the results until you remove the task, also when you remove a
-sandbox. It keeps at most 200 tasks.
+sandbox. It keeps at most 200 tasks. `sandpit df` shows the space of all logs
+and results.
 
 ## Take a result
 

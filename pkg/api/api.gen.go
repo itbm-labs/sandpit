@@ -3017,6 +3017,10 @@ type DiskUsage struct {
 	PackageCacheBytes *int64         `json:"package_cache_bytes,omitempty"`
 	Sandboxes         []SandboxUsage `json:"sandboxes"`
 
+	// TaskBytes The size of the logs and the results of the tasks. `total_bytes`
+	// includes it. The sandboxes of the tasks are in `sandboxes`.
+	TaskBytes *int64 `json:"task_bytes,omitempty"`
+
 	// Templates The templates, as in `GET /v1/templates`. `templates_bytes` also
 	// includes the downloaded layers and the kits.
 	Templates      *[]Template `json:"templates,omitempty"`

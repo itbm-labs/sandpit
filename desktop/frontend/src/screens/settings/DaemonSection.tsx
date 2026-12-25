@@ -2,7 +2,7 @@
 // Stop and Restart, the per-user service that starts the daemon at login,
 // and the disk use. Stop and Restart leave the sandboxes running.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
@@ -140,6 +140,14 @@ export function DaemonSection() {
   const connected = state?.connected ?? daemon.connected;
   const volumeTotal = (disk?.volumes ?? []).reduce((n, v) => n + (v.bytes ?? 0), 0);
   const sandboxTotal = (disk?.sandboxes ?? []).reduce((n, s) => n + (s.bytes ?? 0), 0);
+  // The other parts of the total. A part with no files has no row.
+  const diskParts: [string, number][] = [
+    ["Checkpoints", (disk?.sandboxes ?? []).reduce((n, s) => n + (s.checkpoint_bytes ?? 0), 0)],
+    ["Tasks", disk?.task_bytes ?? 0],
+    ["Package caches", disk?.package_cache_bytes ?? 0],
+    ["Build cache", disk?.build_cache_bytes ?? 0],
+    ["Mirror", disk?.mirror_bytes ?? 0],
+  ];
 
   return (
     <section className="settings-part" aria-labelledby="settings-daemon-title" data-testid="settings-daemon">
@@ -295,12 +303,14 @@ export function DaemonSection() {
                 </dd>
               </>
             ) : null}
-            {disk.mirror_bytes ? (
-              <>
-                <dt>Mirror</dt>
-                <dd>{formatBytes(disk.mirror_bytes)}</dd>
-              </>
-            ) : null}
+            {diskParts.map(([label, bytes]) =>
+              bytes > 0 ? (
+                <Fragment key={label}>
+                  <dt>{label}</dt>
+                  <dd>{formatBytes(bytes)}</dd>
+                </Fragment>
+              ) : null,
+            )}
             <dt>Total</dt>
             <dd>{formatBytes(disk.total_bytes)}</dd>
             {history !== null ? (

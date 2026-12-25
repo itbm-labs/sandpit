@@ -2010,8 +2010,9 @@ service("SystemService", {
     const own = state.templates.reduce((n, t) => n + (t.disk_bytes ?? t.size_bytes) - (t.shared_bytes ?? 0), 0);
     const templates = [...shares.values()].reduce((n, b) => n + b, own);
     const volumes = state.volumes.map((v, i) => ({ name: v.name, sandbox: v.sandbox, bytes: (i + 1) * 340 * 1024 * 1024 }));
-    const total = [...sandboxes, ...volumes].reduce((n, s) => n + s.bytes, templates);
-    return { sandboxes, volumes, templates_bytes: templates, mirror_bytes: 0, total_bytes: total };
+    const tasks = 3 * 1024 * 1024;
+    const total = [...sandboxes, ...volumes].reduce((n, s) => n + s.bytes, templates + tasks);
+    return { sandboxes, volumes, templates_bytes: templates, mirror_bytes: 0, task_bytes: tasks, total_bytes: total };
   },
   Settings: () => {
     needDaemon();

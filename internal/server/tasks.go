@@ -35,6 +35,7 @@ type TaskService interface {
 	Pick(ctx context.Context, key string, n int, branch string) (*sandbox.BranchResult, error)
 	Diff(ctx context.Context, w io.Writer, key string, n, against int) error
 	Log(key string, n int, check bool) (*os.File, error)
+	Usage() int64
 }
 
 var _ TaskService = (*tasks.Service)(nil)

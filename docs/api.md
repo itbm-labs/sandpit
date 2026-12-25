@@ -1741,7 +1741,8 @@ pull, a create, a recreate or an import runs, the answer is `409 conflict`.
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
 the registry mirror, and `build_cache_bytes` is the size of the builder
-sandboxes. `package_cache_bytes` is the size of the package caches.
+sandboxes. `package_cache_bytes` is the size of the package caches, and
+`task_bytes` is the size of the logs and the results of the tasks.
 `checkpoint_bytes` of a sandbox is the size of its checkpoints. `total_bytes`
 includes all of them. `sandboxes` does not have the builder sandboxes. The
 answer also has these details:

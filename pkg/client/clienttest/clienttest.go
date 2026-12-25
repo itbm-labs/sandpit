@@ -284,6 +284,9 @@ type Server struct {
 	// MirrorBytes is the size of the cache of the registry mirror (see
 	// mirror.go).
 	MirrorBytes int64
+	// TaskBytes is the size of the logs and the results of the tasks in the
+	// disk usage. With 0, the disk usage does not have it.
+	TaskBytes int64
 	// NoMirror makes the fake a daemon with no registry mirror (see
 	// mirror.go).
 	NoMirror bool
@@ -2214,6 +2217,10 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	if !s.NoMirror {
 		du.MirrorBytes = ptr(s.MirrorBytes)
 		du.TotalBytes += s.MirrorBytes
+	}
+	if s.TaskBytes > 0 {
+		du.TaskBytes = ptr(s.TaskBytes)
+		du.TotalBytes += s.TaskBytes
 	}
 	if len(s.packageCaches) > 0 {
 		n := int64(0)

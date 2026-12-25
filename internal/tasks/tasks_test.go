@@ -358,6 +358,10 @@ func TestTaskRun(t *testing.T) {
 		// the new task is fix-the-login-2-1.
 		t.Errorf("second task %+v: %v", next, err)
 	}
+	// The logs, the results and the records count until the remove.
+	if n := s.Usage(); n < 100 {
+		t.Errorf("usage before the remove: %d bytes", n)
+	}
 	if err := s.Remove(bg, task.ID, false); err != nil {
 		t.Fatal(err)
 	}

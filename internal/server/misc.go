@@ -565,6 +565,11 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 		out.PackageCacheBytes = ptrIf(n)
 		out.TotalBytes += n
 	}
+	if s.opts.Tasks != nil {
+		n := s.opts.Tasks.Usage()
+		out.TaskBytes = ptrIf(n)
+		out.TotalBytes += n
+	}
 	if bb := s.buildCacheBytes(r.Context()); bb != nil {
 		out.BuildCacheBytes = bb
 		out.TotalBytes += *bb

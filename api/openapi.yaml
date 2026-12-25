@@ -6853,6 +6853,12 @@ components:
           type: integer
           format: int64
           description: The size of the package caches. `total_bytes` includes it.
+        task_bytes:
+          type: integer
+          format: int64
+          description: |
+            The size of the logs and the results of the tasks. `total_bytes`
+            includes it. The sandboxes of the tasks are in `sandboxes`.
         build_cache_bytes:
           type: integer
           format: int64

@@ -481,6 +481,21 @@ func (s *Service) attempt(key string, n int) (*Task, *Attempt, error) {
 	return t, t.Attempts[n-1], nil
 }
 
+// Usage returns the size of the logs and the results of the tasks in bytes.
+func (s *Service) Usage() int64 {
+	total := int64(0)
+	_ = filepath.WalkDir(s.o.Dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil //nolint:nilerr // A task that goes away has no size.
+		}
+		if fi, err := d.Info(); err == nil {
+			total += fi.Size()
+		}
+		return nil
+	})
+	return total
+}
+
 // List returns the tasks, the newest one first.
 func (s *Service) List() []*Task {
 	s.mu.Lock()

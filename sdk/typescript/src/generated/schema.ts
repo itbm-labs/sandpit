@@ -5829,6 +5829,12 @@ export interface components {
             package_cache_bytes?: number;
             /**
              * Format: int64
+             * @description The size of the logs and the results of the tasks. `total_bytes`
+             *     includes it. The sandboxes of the tasks are in `sandboxes`.
+             */
+            task_bytes?: number;
+            /**
+             * Format: int64
              * @description The size of the builder sandboxes, which keep the build cache.
              *     They are not in `sandboxes`. `total_bytes` includes it.
              */

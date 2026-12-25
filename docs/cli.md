@@ -6188,6 +6188,7 @@ limit and the last use of each sandbox. It helps to find what you can remove:
   sandpit template cache prune  the build cache
   sandpit cache prune           the package caches that no sandbox has
   sandpit checkpoint rm         a checkpoint of a sandbox
+  sandpit task rm               a task, its results and its sandboxes
   sandpit kit volumes prune     the volumes of sandboxes that you removed
 
 Options:
