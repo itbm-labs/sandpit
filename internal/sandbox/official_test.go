@@ -270,7 +270,7 @@ func TestOfficialTemplateErrors(t *testing.T) {
 		"redirect":       {err: &agentlayer.Error{Reason: agentlayer.ReasonRedirect, Name: pin, Host: "vendor.example.com", Err: errors.New("sent to \x1b[2Jevil")}, code: CodeUnavailable, msg: "sent to ", hint: "Upgrade Sandpit"},
 		"checksum":       {err: &agentlayer.Error{Reason: agentlayer.ReasonChecksum, Name: pin, Host: "vendor.example.com", Err: errors.New("sha256 aa")}, code: CodeUnavailable, msg: "does not have the pinned checksum", hint: "another network"},
 		"content":        {err: &agentlayer.Error{Reason: agentlayer.ReasonContent, Name: pin, Host: "vendor.example.com", Err: errors.New("no LICENSE")}, code: CodeUnavailable, msg: "is not valid", hint: "Tell the Sandpit project"},
-		"disk full":      {err: fmt.Errorf("write layer: %w", syscall.ENOSPC), code: CodeUnavailable, msg: "disk of the template store is full", hint: "Make free space"},
+		"disk full":      {err: fmt.Errorf("write layer: %w", syscall.ENOSPC), code: CodeUnavailable, msg: "not enough free disk space to make the official template kiro", hint: "Free some disk space"},
 		"no base image":  {down: http.StatusNotFound, code: CodeNotFound, msg: "the base image", hint: "Check the setting templates.base_image"},
 		"registry login": {down: http.StatusForbidden, code: CodeForbidden, msg: "the base image", hint: "Log in to the registry"},
 		"registry down":  {down: http.StatusBadGateway, code: CodeUnavailable, msg: "the base image", hint: "connect to the registry of the base image " + oe.base},
@@ -285,7 +285,7 @@ func TestOfficialTemplateErrors(t *testing.T) {
 			if o = oe.wait(o); o.State != OpFailed || o.Err == nil {
 				t.Fatalf("operation %+v", o)
 			}
-			if o.Err.Code != tc.code || !strings.Contains(o.Err.Message, "cannot make the official template kiro: ") ||
+			if o.Err.Code != tc.code || !strings.Contains(o.Err.Message, "make the official template kiro: ") ||
 				!strings.Contains(o.Err.Message, tc.msg) || !strings.Contains(o.Err.Hint, tc.hint) || strings.Contains(o.Err.Message, "\x1b") {
 				t.Errorf("code %s\nerror %q\nhint %q", o.Err.Code, o.Err.Message, o.Err.Hint)
 			}

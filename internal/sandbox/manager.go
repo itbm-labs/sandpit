@@ -18,6 +18,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/fsevents"
 	"github.com/itbm-labs/sandpit/internal/gateway"
@@ -290,7 +291,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		gitIdentity:    workspace.GitIdentity,
 		createWorktree: workspace.CreateWorktree,
 		saveTimeout:    defaultSaveTimeout,
-		diskFree:       diskFree,
+		diskFree:       diskspace.Free,
 		layers:         agentlayer.New(nil),
 		helperLocks:    map[string]*keyLock{},
 		helperJobs:     map[string]bool{},
