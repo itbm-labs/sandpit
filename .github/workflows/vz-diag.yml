@@ -20,11 +20,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: mem, runner: macos-15-intel, cpus: 1, mem: 1GiB}
-          - {name: big, runner: macos-15-intel, cpus: 1, mem: 3GiB}
-          - {name: tiny, runner: macos-15-intel, cpus: 1, mem: 512MiB}
-          - {name: hold, runner: macos-15-intel, cpus: 1, mem: 1GiB}
-          - {name: memhold, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: klog, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: mini, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: minidev, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: execs, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: writes, runner: macos-15-intel, cpus: 1, mem: 1GiB}
     env:
       TMPDIR: /tmp
       D: /Users/runner/vzdiag
@@ -38,7 +38,7 @@ jobs:
       - name: Host
         run: |
           mkdir -p "$D"
-          sw_vers; sysctl machdep.cpu.brand_string hw.ncpu hw.memsize kern.hv_support kern.hv_vmm_present || true; df -h
+          sw_vers; sysctl machdep.cpu.brand_string hw.ncpu hw.memsize kern.hv_support kern.hv_vmm_present hw.model machdep.cpu.features || true; df -h; ioreg -l -w0 | grep -iE 'manufacturer|product-name|"model"|vmware|qemu|parallels|virtio' | sort | uniq -c | sort -rn | head -20 | tee "$D/host.txt"
       - uses: ./.github/vzdiag
         with:
           dir: /Users/runner/vzdiag

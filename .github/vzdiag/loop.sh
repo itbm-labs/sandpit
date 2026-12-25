@@ -27,10 +27,24 @@ C
 }
 {
   case $KIND in
+    mini|minidev)
+      swiftc -O -o /tmp/mini .github/vzdiag/mini.swift && codesign -s - -f --entitlements packaging/macos/vz.entitlements /tmp/mini
+      say "mini starts"
+      if [ "$KIND" = mini ]; then /tmp/mini "$SANDPIT_E2E_BIN/lib/sandpit/bzImage" none; else /tmp/mini "$SANDPIT_E2E_BIN/lib/sandpit/bzImage" dev; fi
+      exit ;;
+    klog) log stream --style compact --predicate 'process == "kernel"' > "$D/kernel.log" 2>&1 &
+      ( while :; do date -u +%T; sudo zprint -t 2>/dev/null | tail -3; sysctl kern.num_files kern.num_vnodes kern.num_tasks kern.num_threads; sleep 5; done > "$D/zones.log" 2>&1 ) & ;;
     mem) say "touch 11 GiB"; touchmem 11264 20; say "touch end" ;;
     memhold) say "hold 7 GiB"; touchmem 7168 7200 & sleep 40; say "hold on" ;;
   esac
   sandpit daemon start && sandpit template pull alpine:3.22
+  if [ "$KIND" = execs ] || [ "$KIND" = writes ]; then
+    sandpit create shell --mode mountless --template alpine:3.22 --name hold
+    for n in $(seq 1 3000); do
+      say "exec $n"
+      if [ "$KIND" = execs ]; then sandpit exec hold -- cat /proc/uptime; else sandpit exec hold -- sh -c 'for i in $(seq 60); do dd if=/dev/zero of=/root/x bs=1M count=200 2>/dev/null; sync; done; cat /proc/uptime'; fi
+    done
+  fi
   if [ "$KIND" = hold ]; then
     sandpit create shell --mode mountless --template alpine:3.22 --name hold
     for n in $(seq 240); do

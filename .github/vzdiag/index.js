@@ -12,7 +12,7 @@ const { execFileSync } = require('child_process');
 const c = new DefaultArtifactClient();
 const [dir, name, one] = process.argv.slice(2);
 (async () => {
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 999; i++) {
     let ok = false;
     try {
       const f = '/tmp/vzup-' + String(i).padStart(3, '0') + '.tgz';
@@ -22,7 +22,7 @@ const [dir, name, one] = process.argv.slice(2);
       ok = true;
     } catch (e) { console.log(String(e)); }
     if (one && ok && i > 1) return;
-    await new Promise(r => setTimeout(r, 20000));
+    await new Promise(r => setTimeout(r, 6000));
   }
 })();
 `);
