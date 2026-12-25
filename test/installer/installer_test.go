@@ -272,6 +272,7 @@ type host struct {
 	home, bin string
 	script    string
 	env       []string
+	fakes     []string // the names of the stand-ins
 }
 
 func newHost(t *testing.T, s *server, sh []string, more ...string) *host {
@@ -358,6 +359,27 @@ func (h *host) fake(name, text string) {
 	if err := os.WriteFile(filepath.Join(h.bin, name), []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
 		h.t.Fatal(err)
 	}
+	if !slices.Contains(h.fakes, name) {
+		h.fakes = append(h.fakes, name)
+	}
+}
+
+// functions makes the shell use the stand-ins. The BusyBox shell of Debian
+// and Ubuntu runs its own uname, id and mv, and does not look for them in
+// PATH. But a function comes first in each shell. BusyBox has no command with
+// a hyphen that a test replaces, and such a name cannot be a function.
+func (h *host) functions() string {
+	if filepath.Base(h.sh[0]) != "busybox" {
+		return ""
+	}
+	var b strings.Builder
+	for _, name := range h.fakes {
+		p := filepath.Join(h.bin, name)
+		if _, err := os.Stat(p); err == nil && !strings.Contains(name, "-") {
+			fmt.Fprintf(&b, "%s() { %s \"$@\"; }\n", name, quote(p))
+		}
+	}
+	return b.String()
 }
 
 // command makes the command that runs a script as "curl | sh" does: the
@@ -372,7 +394,7 @@ func (h *host) command(ctx context.Context, text string, args ...string) *exec.C
 	cmd := exec.CommandContext(ctx, p, append(argv[1:], args...)...)
 	cmd.Env = h.env
 	cmd.Dir = h.home
-	cmd.Stdin = strings.NewReader(text)
+	cmd.Stdin = strings.NewReader(h.functions() + text)
 	return cmd
 }
 
@@ -1349,11 +1371,6 @@ func TestUninstallData(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// A BusyBox shell can have its own id.
-		remove := "sudo rm -rf "
-		if out, _ := h.runText("id -u\nexit\n"); out == "0\n" {
-			remove = "rm -rf "
-		}
 		const before = `first run "sandpit uninstall"`
 		out, code := h.terminal([][2]string{{"Remove the programs now?", "n\n"}}, "--uninstall", "--prefix", prefix)
 		h.check(out, code, 0, []string{before, "Nothing is removed."})
@@ -1361,7 +1378,7 @@ func TestUninstallData(t *testing.T) {
 
 		out, code = h.terminal([][2]string{{"Remove the programs now?", "\n"}}, "--uninstall", "--prefix", prefix)
 		h.check(out, code, 0, []string{before, "The programs of Sandpit are removed.",
-			"\n  " + remove + h.home + "/.config/sandpit '" + data + "'\n"})
+			"\n  sudo rm -rf " + h.home + "/.config/sandpit '" + data + "'\n"})
 		if _, err := os.Stat(bash); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("the file for the Tab key of bash stays: %v", err)
 		}
