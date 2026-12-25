@@ -256,8 +256,10 @@
 }
 
 /* The end of the path tells which program it is, so the path is not cut. */
-.plugin-path {
+.cell-wrap.plugin-path {
   min-width: 24ch;
+  -webkit-line-clamp: none;
+  line-clamp: none;
 }
 
 .plugin-caps {

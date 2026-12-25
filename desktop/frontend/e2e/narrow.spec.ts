@@ -1,7 +1,7 @@
 // Each screen at 800 pixels, the smallest width of the window: nothing is
 // wider than the window, and each button of a row is in view.
 
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { openScreen, screenCases } from "./screens.ts";
 
 for (const width of [800, 1000]) {
@@ -122,26 +122,42 @@ for (const width of [800, 1000]) {
   });
 }
 
+// wholeText tells if each cell with the text shows all of it, and if its table is
+// not wider than its frame. A cell of a hidden column does not show the text.
+async function wholeText(page: Page, text: string) {
+  const all = page.getByText(text, { exact: true });
+  await expect(all.first()).toBeVisible();
+  return all.evaluateAll((found) =>
+    found.every((x) => {
+      const cell = x.closest(".cell-wrap, .cell-clip")!;
+      const wrap = x.closest(".table-wrap")!;
+      return cell.scrollWidth <= cell.clientWidth && cell.scrollHeight <= cell.clientHeight && wrap.scrollWidth <= wrap.clientWidth;
+    }),
+  );
+}
+
 for (const width of [800, 1000, 1200]) {
-  test(`the program of a plug-in and the rule of a decision are not cut at ${width} pixels`, async ({ page }) => {
+  test(`the program of a plug-in is not cut at ${width} pixels`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
-    const fits = (testId: string) =>
-      page.getByTestId(testId).evaluate((t) => {
-        const wrap = t.closest(".table-wrap")!;
-        return wrap.scrollWidth <= wrap.clientWidth;
-      });
-    const whole = (text: string) =>
-      page.getByText(text, { exact: true }).evaluateAll((all) =>
-        all.every((x) => {
-          const cell = x.closest(".cell-wrap, .cell-clip")!;
-          return cell.scrollWidth <= cell.clientWidth && cell.scrollHeight <= cell.clientHeight;
-        }),
-      );
     await page.goto("/#/settings/plugins");
-    const path = "/usr/local/lib/sandpit/plugins/sandpit-firecracker";
-    await expect(page.getByTestId("plugins-table").getByText(path, { exact: true })).toBeVisible();
-    expect(await whole(path)).toBe(true);
-    expect(await fits("plugins-table")).toBe(true);
+    expect(await wholeText(page, "/usr/local/lib/sandpit/plugins/sandpit-firecracker")).toBe(true);
+    // A path that needs more than three lines.
+    const path = "/home/dev/.local/share/sandpit/driver-plugins/2026.12/linux-amd64/release/bin/sandpit-driver-cloud-hypervisor";
+    await page.evaluate((p) => {
+      window.__sandpitMock!.state().plugins[0].path = p;
+    }, path);
+    await page.getByTestId("plugins-refresh").click();
+    expect(await wholeText(page, path)).toBe(true);
+  });
+}
+
+// A window that is narrower than 1160 pixels does not show the column of the
+// rule.
+for (const width of [1160, 1200]) {
+  test(`the rule of a decision is not cut at ${width} pixels`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto("/#/settings/app");
+    await expect(page.getByTestId("settings-tab-app")).toBeVisible();
     // The rule of each host that no rule allows.
     const rule = "preset:default-deny";
     await page.evaluate((id) => {
@@ -151,8 +167,7 @@ for (const width of [800, 1000, 1200]) {
       window.location.hash = "#/sandboxes/sb-2b81d0/network";
     }, rule);
     await expect(page.getByTestId("network-row")).toHaveCount(2);
-    expect(await whole(rule)).toBe(true);
-    expect(await fits("network-table")).toBe(true);
+    expect(await wholeText(page, rule)).toBe(true);
   });
 }
 
