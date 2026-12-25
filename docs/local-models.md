@@ -230,6 +230,10 @@ The sandbox gets rules for this address and port. When the base URL has a
 host name with a private address, the sandbox gets rules for this address
 too. The daemon looks up the name again at each start of the sandbox.
 
+On macOS 15 and later, the daemon can need your permission for the local
+network. See
+[macOS does not let a sandbox use the local network](troubleshooting.md#macos-does-not-let-a-sandbox-use-the-local-network).
+
 `http://` has no encryption. Each computer on the way can read the prompts
 and the code. Use it only in a network that you trust.
 

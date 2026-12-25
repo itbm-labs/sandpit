@@ -14,7 +14,7 @@ export interface Prefs {
     /**
      * Editor is the editor that "Open in an editor" uses. Empty selects
      * the first of code, cursor, code-insiders, codium, windsurf, zed and
-     * subl in PATH.
+     * subl that is on this computer.
      */
     "editor": string;
 

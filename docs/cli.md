@@ -5982,8 +5982,10 @@ server.
 
 The service does not get the variables of your shell. Install refuses to
 work when SANDPIT_CONFIG_DIR, SANDPIT_DATA_DIR, SANDPIT_STATE_DIR or
-SANDPIT_RUNTIME_DIR is set. On a system with no service manager, for
-example in a container, use "sandpit daemon start".
+SANDPIT_RUNTIME_DIR is set. On macOS, this is also true for XDG_CONFIG_HOME,
+XDG_DATA_HOME, XDG_STATE_HOME and XDG_RUNTIME_DIR, when they give another
+folder than the default. On a system with no service manager, for example in
+a container, use "sandpit daemon start".
 
 Options:
 

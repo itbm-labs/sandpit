@@ -212,7 +212,7 @@ func sameHostFolder(a, b string) bool {
 	}
 	ra, err1 := realpath.Eval(a)
 	rb, err2 := realpath.Eval(b)
-	return err1 == nil && err2 == nil && ra == rb
+	return err1 == nil && err2 == nil && realpath.Same(ra, rb)
 }
 
 // hostPathKeepLink is hostPath, but it does not resolve a link at the last

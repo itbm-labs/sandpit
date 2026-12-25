@@ -121,6 +121,10 @@ const launchdPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/s
 // own, so the line is there only for such an agent.
 const launchdBackground = "<key>LimitLoadToSessionType</key><string>Background</string>"
 
+// launchdExitTimeOut is the time in seconds that the daemon gets to stop,
+// before launchd kills it.
+const launchdExitTimeOut = 30
+
 // LaunchdPlist returns the property list of the launchd agent of the
 // daemon. The agent:
 //   - runs daemonPath at load (RunAtLoad), so it starts at login;
@@ -128,6 +132,8 @@ const launchdBackground = "<key>LimitLoadToSessionType</key><string>Background</
 //     false), but not after a clean stop;
 //   - leaves the processes of the daemon alone when the daemon stops
 //     (AbandonProcessGroup), so that the sandboxes keep running;
+//   - has the process type Interactive. With no type, macOS throttles the
+//     CPU and the disk of the daemon, and of the sandboxes that it starts;
 //   - sends the output of the daemon to logDir/sandpitd.log;
 //   - with background, runs with no graphical session (the session type
 //     Background).
@@ -171,8 +177,10 @@ func LaunchdPlist(label, daemonPath, logDir string, background bool) ([]byte, er
 	}
 	key("AbandonProcessGroup")
 	b.WriteString("\t<true/>\n")
+	key("ProcessType")
+	str("\t", "Interactive")
 	key("ExitTimeOut")
-	b.WriteString("\t<integer>30</integer>\n")
+	fmt.Fprintf(&b, "\t<integer>%d</integer>\n", launchdExitTimeOut)
 	key("ThrottleInterval")
 	b.WriteString("\t<integer>2</integer>\n")
 	key("WorkingDirectory")

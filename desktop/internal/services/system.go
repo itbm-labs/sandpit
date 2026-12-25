@@ -196,6 +196,8 @@ func (s *SystemService) InstallService(ctx context.Context) (*ServiceStatus, err
 		switch {
 		case errors.Is(err, service.ErrRoot):
 			return nil, &Error{Code: CodeForbidden, Message: err.Error()}
+		case errors.Is(err, service.ErrTranslocated):
+			return nil, &Error{Code: CodeConflict, Message: err.Error()}
 		case errors.Is(err, service.ErrNoServiceManager):
 			return nil, &Error{Code: CodeConflict, Message: err.Error(), Hint: "Start the daemon with Start instead. It then does not start at login."}
 		}

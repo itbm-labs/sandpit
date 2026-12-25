@@ -12,7 +12,9 @@ package realpath
 
 import (
 	"io/fs"
+	"os"
 	"runtime"
+	"strings"
 )
 
 // Eval returns the path of p with no symbolic link in it, and on Windows
@@ -20,6 +22,26 @@ import (
 // \\?\ prefix, where Windows gives such a path. It gives an error when p
 // does not exist. On other systems, Eval is filepath.EvalSymlinks.
 func Eval(p string) (string, error) { return eval(p) }
+
+// Same tells if two paths from Eval are the same file or folder. Eval keeps the
+// letter case that the user typed, but the disk of a Mac does not know the
+// letter case: ~/projects/app and ~/Projects/app can be one folder. Two
+// folders that differ only in the letter case, on a disk that knows it, are
+// not the same.
+func Same(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if !strings.EqualFold(a, b) {
+		return false
+	}
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	fb, err := os.Stat(b)
+	return err == nil && os.SameFile(fa, fb)
+}
 
 // Long returns the path p with each short name of Windows (8.3), for example
 // RUNNER~1, changed to the long name of the same entry, and with the folder

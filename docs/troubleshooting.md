@@ -210,6 +210,19 @@ cannot connect:
 
 4. If you set `SANDPIT_RUNTIME_DIR`, set the same value for the daemon and
    for the CLI.
+
+   On macOS, launchd and the desktop app do not get the variables of your
+   shell. When your shell sets `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+   `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` to another folder than the default,
+   the CLI uses other folders than the app, and `sandpit daemon install` gives
+   an error. Remove the variable, or give it to launchd before you start the
+   app:
+
+   ```console
+   $ launchctl setenv XDG_CONFIG_HOME "$XDG_CONFIG_HOME"
+   ```
+
+   launchd forgets the variable when you restart the Mac.
 5. If you updated Sandpit, restart the daemon with `sandpit daemon restart`.
    The daemon of an earlier version can have another runtime folder. See
    [Update Sandpit](install.md#update-sandpit).
@@ -600,6 +613,28 @@ To give the permission:
 
 You can also move the project to a folder that macOS does not protect, for
 example `~/Projects`.
+
+## macOS does not let a sandbox use the local network
+
+macOS 15 and later ask you for permission before a program connects to
+another computer in your local network, for example to a model server or a
+Git server. The sandboxes connect through the daemon, so the daemon needs the
+permission. Without it, the connection fails, usually with the text `no route
+to host`. The internet and the servers on your Mac work.
+
+A daemon that you started in the Terminal app of macOS, or over SSH, needs no
+permission. For a daemon that you started in another terminal app, give the
+permission to that app. For a daemon that starts at login, or that the desktop
+app started:
+
+1. Open **System Settings > Privacy & Security > Local Network**.
+2. Turn on **Sandpit** or `sandpitd`.
+3. Restart the daemon with `sandpit daemon restart`.
+
+If no name is in the list, connect to the server from a sandbox again. macOS
+adds the name at the first connection. The network policy of the sandbox must
+also allow the server. See
+[A connection is blocked in the sandbox](#a-connection-is-blocked-in-the-sandbox).
 
 ## The openvmm backend does not work on Windows
 
@@ -1408,6 +1443,18 @@ $ sandpit update NAME --idle-timeout off
 
 See [Idle timeout](concepts.md#idle-timeout) for how the daemon measures the
 use.
+
+## An agent stops its work while my Mac sleeps
+
+A Mac that sleeps also pauses its sandboxes. The agent goes on when the Mac
+wakes up, but its connections can be closed by then. To keep the Mac awake
+until the agent finishes, run this command in a second terminal:
+
+```console
+$ caffeinate -i sandpit wait NAME
+```
+
+A MacBook also sleeps when you close the lid.
 
 ## A sandbox uses more CPU or memory than its limits
 

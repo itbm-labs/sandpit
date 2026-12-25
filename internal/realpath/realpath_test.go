@@ -104,3 +104,45 @@ func TestMayLink(t *testing.T) {
 		}
 	}
 }
+
+// TestSame checks two spellings of a path. A hard link stands for the second
+// spelling on a disk that knows the letter case.
+func TestSame(t *testing.T) {
+	dir, err := Eval(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	upper, lower := filepath.Join(dir, "App"), filepath.Join(dir, "app")
+	if Same(upper, lower) {
+		t.Error("two paths that do not exist are the same")
+	}
+	if err := os.WriteFile(upper, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lower); err != nil {
+		if err := os.Link(upper, lower); err != nil {
+			t.Skip(err)
+		}
+	}
+	other := filepath.Join(dir, "other")
+	if err := os.Link(upper, other); err != nil {
+		t.Skip(err)
+	}
+	if !Same(upper, upper) || !Same(upper, lower) {
+		t.Error("the spellings of one path are not the same")
+	}
+	if Same(upper, other) {
+		t.Error("a link with another name is the same")
+	}
+
+	one, two := filepath.Join(dir, "Src"), filepath.Join(dir, "src")
+	if err := os.Mkdir(one, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(two, 0o700); err != nil {
+		return // The disk does not know the letter case.
+	}
+	if Same(one, two) {
+		t.Error("two folders are the same")
+	}
+}

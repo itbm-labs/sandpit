@@ -1551,7 +1551,7 @@ func sameWorkspace(sb *Sandbox, clean, real string) bool {
 	if sb.Workspace == clean {
 		return true
 	}
-	return real != "" && len(sb.Mounts) > 0 && sb.Mounts[0].Source == real
+	return real != "" && len(sb.Mounts) > 0 && realpath.Same(sb.Mounts[0].Source, real)
 }
 
 func (m *manager) counts() (total, running int) {

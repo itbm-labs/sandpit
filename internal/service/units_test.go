@@ -260,6 +260,7 @@ func TestLaunchdPlist(t *testing.T) {
 	check("RunAtLoad", "true", "")
 	check("AbandonProcessGroup", "true", "")
 	check("ExitTimeOut", "integer", "30")
+	check("ProcessType", "string", "Interactive")
 	check("StandardOutPath", "string", "/Users/me/.local/state/sandpit/sandpitd.log")
 	check("StandardErrorPath", "string", "/Users/me/.local/state/sandpit/sandpitd.log")
 	check("WorkingDirectory", "string", "/")

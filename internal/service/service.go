@@ -87,6 +87,9 @@ var (
 	// ErrNoServiceManager tells that the host has no per-user service
 	// manager. It wraps errors.ErrUnsupported.
 	ErrNoServiceManager = fmt.Errorf("no per-user service manager: %w", errors.ErrUnsupported)
+	// ErrTranslocated tells that macOS runs the app of the daemon from a
+	// temporary folder, which is not there at the next login.
+	ErrTranslocated = errors.New("macOS runs Sandpit.app from a temporary folder, because the app is not in the Applications folder; quit Sandpit, drag Sandpit.app to the Applications folder, start it from there, and install the service again")
 	// ErrNotInstalled tells that the service is not installed.
 	ErrNotInstalled = errors.New("the daemon service is not installed")
 )
