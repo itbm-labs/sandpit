@@ -13,6 +13,7 @@ import * as PrefsService from "./prefsservice.js";
 import * as SandboxService from "./sandboxservice.js";
 import * as SecretService from "./secretservice.js";
 import * as SystemService from "./systemservice.js";
+import * as TaskService from "./taskservice.js";
 import * as TemplateService from "./templateservice.js";
 import * as TerminalService from "./terminalservice.js";
 import * as UpdateService from "./updateservice.js";
@@ -30,6 +31,7 @@ export {
     SandboxService,
     SecretService,
     SystemService,
+    TaskService,
     TemplateService,
     TerminalService,
     UpdateService,
@@ -81,6 +83,12 @@ export type {
     McpTool,
     PatchText,
     PrefsState,
+    PullRequestCommit,
+    PullRequestFile,
+    PullRequestPreview,
+    PullRequestResult,
+    PullRequestSource,
+    PullRequestText,
     RecordRule,
     SandboxKit,
     SandboxLogs,
@@ -88,6 +96,7 @@ export type {
     SandboxRow,
     ServiceStatus,
     SinkHeader,
+    TaskLog,
     TerminalInfo,
     Transcript,
     TranscriptItem,

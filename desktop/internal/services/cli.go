@@ -8,6 +8,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,11 +88,34 @@ func (c *ExecCLI) command(args []string) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(bin, full...)
 	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	if runtime.GOOS != "windows" {
+		cmd.Env = append(cmd.Env, "PATH="+programPath(os.Getenv("PATH")))
+	}
+	// The app has no terminal for a question of Git or SSH, so such a question
+	// must be an error or a window, and not an endless wait.
+	for _, kv := range []string{"GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=force"} {
+		if k, _, _ := strings.Cut(kv, "="); os.Getenv(k) == "" {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
 	cmd.Stdin = nil
 	// A program that the CLI starts and that keeps the output open (for
 	// example a daemon) must not block Output.
 	cmd.WaitDelay = 5 * time.Second
 	return cmd, nil
+}
+
+// programPath adds the usual folders of installed programs to the end of a
+// PATH. An app that the user opens from the Finder or from a menu gets a short
+// PATH, and the CLI must find programs such as git and gh.
+func programPath(path string) string {
+	dirs := filepath.SplitList(path)
+	for _, d := range []string{"/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"} {
+		if !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	return strings.Join(dirs, string(filepath.ListSeparator))
 }
 
 // Output runs the CLI. When ctx ends, Output stops the CLI.

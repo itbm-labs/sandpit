@@ -10,6 +10,7 @@ import { probes, probeText } from "./probes.ts";
 import { demoReview } from "./review.ts";
 import type { RFBInput } from "./rfb.ts";
 import { demoSettingKeys } from "./settingkeys.ts";
+import { demoTasks, type MockTasks, xssTasks } from "./tasks.ts";
 import { demoUsageRows, type UsageRow, xssUsageRows } from "./usage.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
@@ -88,6 +89,8 @@ export interface MockState {
   transcripts: Record<string, TranscriptItem[]>;
   /** historyOld makes the daemon an old one that keeps no history. */
   historyOld: boolean;
+  /** tasks are the tasks (TaskService) and the previews of pull requests. */
+  tasks: MockTasks;
   /** sandboxLogs are the lines of SandboxService.Logs, by sandbox ID. */
   sandboxLogs: Record<string, api.SandboxLogEntry[]>;
   /** settingKeys are the settings of SystemService.Settings. */
@@ -681,6 +684,7 @@ export function demoState(now: number): MockState {
     history: demoHistory(now),
     transcripts: { "3f9a2c41d0be": demoTranscript(now) },
     historyOld: false,
+    tasks: demoTasks(now),
     sandboxLogs: demoLogs(now),
     settingKeys: demoSettingKeys(),
     saveFolder: "/home/dev/Documents",
@@ -1006,6 +1010,7 @@ export function emptyState(now: number): MockState {
   s.mcpTools = {};
   s.usageRows = [];
   s.history = [];
+  s.tasks.list = [];
   s.sandboxLogs = {};
   if (s.info.mcp) {
     s.info.mcp.servers = 0;
@@ -1051,6 +1056,7 @@ export function xssState(now: number): MockState {
   s.cpu = { [a.id]: 12.5, [b.id]: 3 };
   s.usageRows = xssUsageRows(now);
   s.history = xssHistory(now);
+  s.tasks = xssTasks(now);
   s.transcripts = { [s.history[0].id]: Object.values(probes).flatMap((text) => ["user", "agent", "tool", "result", "note"].map((kind) => ({ kind, text, tool: text }))) };
   s.sandboxLogs = xssLogs(now);
   for (const r of s.records) {

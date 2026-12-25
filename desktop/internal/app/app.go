@@ -639,6 +639,7 @@ func boundServices(set *services.Set) []application.Service {
 		application.NewServiceWithOptions(set.Job, o),
 		application.NewServiceWithOptions(set.Usage, o),
 		application.NewServiceWithOptions(set.History, o),
+		application.NewServiceWithOptions(set.Task, o),
 	}
 }
 

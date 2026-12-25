@@ -14,6 +14,7 @@ export {
   SandboxService,
   SecretService,
   SystemService,
+  TaskService,
   TemplateService,
   TerminalService,
   UpdateService,

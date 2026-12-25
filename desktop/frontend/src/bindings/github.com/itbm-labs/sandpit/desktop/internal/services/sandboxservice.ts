@@ -163,6 +163,16 @@ export function OpenPort(id: string, hostIP: string, hostPort: number): $Cancell
 }
 
 /**
+ * OpenPullRequest pushes the branch of a preview with the Git credentials of
+ * the user, and opens the pull request. It first asks the user in a native
+ * dialog. When the sandbox has other work than the preview, it pushes
+ * nothing.
+ */
+export function OpenPullRequest(preview: string, text: $models.PullRequestText): $CancellablePromise<$models.PullRequestResult | null> {
+    return $Call.ByID(278093283, preview, text);
+}
+
+/**
  * Patch returns the unified diff of the changes of a sandbox in review
  * mode. contextLines is the number of context lines, from 0 to 100; a
  * negative number gives the default of the daemon. The patch is at most
@@ -188,6 +198,15 @@ export function PatchSeen(id: string, paths: string[] | null, expect: api$0.Revi
  */
 export function Ports(id: string): $CancellablePromise<api$0.Port[] | null> {
     return $Call.ByID(694896747, id);
+}
+
+/**
+ * PreparePullRequest makes a branch in the repository of the user from the
+ * work of a sandbox, and returns what a pull request with it has. It pushes
+ * nothing, and it does not change the files of the user.
+ */
+export function PreparePullRequest(id: string, src: $models.PullRequestSource): $CancellablePromise<$models.PullRequestPreview | null> {
+    return $Call.ByID(709365400, id, src);
 }
 
 /**

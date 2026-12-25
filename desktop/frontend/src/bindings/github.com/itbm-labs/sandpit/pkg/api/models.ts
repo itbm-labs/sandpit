@@ -5513,6 +5513,240 @@ export interface SystemOrgPolicyInfo {
 }
 
 /**
+ * Task defines model for Task.
+ */
+export interface Task {
+    /**
+     * Active True while an attempt did not end.
+     */
+    "active": boolean;
+    "attempts": TaskAttempt[] | null;
+
+    /**
+     * Base The commit that the attempts start from.
+     */
+    "base": string;
+
+    /**
+     * Check The check command.
+     */
+    "check"?: string | null;
+    "created_at": string;
+
+    /**
+     * Folder The folder of the repository where the agent and the check run. Not set for the top folder.
+     */
+    "folder"?: string | null;
+    "id": string;
+
+    /**
+     * Mode `direct`, `mountless`, `clone` and `review` are available.
+     * 
+     * In `review` mode, the host workspace is the read-only lower layer of
+     * an overlay, and the writes of the sandbox go to an upper layer on the
+     * sandbox disk. The host gets the changes only when you apply them.
+     * `GET /v1/sandboxes/{id}/diff` shows the changes, and
+     * `POST /v1/sandboxes/{id}/apply` copies the accepted changes to the
+     * host. Extra mounts must be read-only.
+     * 
+     * In `clone` mode, the workspace must be the top folder of a Git
+     * repository. The guest gets the workspace read-only at
+     * `/run/sandbox/source`, and the sandbox makes a private clone on its
+     * disk at the first start. The host repository gets the remote
+     * `sandpit-<name>`, so that you can fetch the work of the sandbox.
+     * 
+     * A create in `clone` mode fails with `invalid_argument` when the
+     * workspace is not the top folder of a Git repository, or when the
+     * request has `shadows` or `worktree`. It fails with `conflict` when the
+     * host repository has a remote `sandpit-<name>` with a URL other than
+     * `sandpit::<name>`. When you remove the sandbox, the daemon also
+     * removes the remote. If the daemon cannot remove the remote, the remove
+     * does not fail.
+     */
+    "mode": WorkspaceMode;
+    "name": string;
+    "parallel"?: number | null;
+    "prompt": string;
+
+    /**
+     * Repository The folder of the host repository.
+     */
+    "repository": string;
+    "timeout_s"?: number | null;
+}
+
+/**
+ * TaskAttempt defines model for TaskAttempt.
+ */
+export interface TaskAttempt {
+    "agent": string;
+
+    /**
+     * Branch The branch that a pick made last.
+     */
+    "branch"?: string | null;
+    "check"?: TaskCheck | null;
+
+    /**
+     * EndedAt The end of the agent.
+     */
+    "ended_at"?: string | null;
+
+    /**
+     * Error Why the attempt failed.
+     */
+    "error"?: string | null;
+
+    /**
+     * ExitCode The exit code of the agent.
+     */
+    "exit_code"?: number | null;
+
+    /**
+     * FinishedAt The end of the attempt.
+     */
+    "finished_at"?: string | null;
+    "hint"?: string | null;
+    "number": number;
+    "result"?: TaskResult | null;
+
+    /**
+     * Sandbox The name of the sandbox.
+     */
+    "sandbox": string;
+
+    /**
+     * SandboxId The ID of the sandbox. Not set before the sandbox exists.
+     */
+    "sandbox_id"?: string | null;
+
+    /**
+     * StartedAt The start of the agent.
+     */
+    "started_at"?: string | null;
+
+    /**
+     * State The state of an attempt. `saving` gets the result, and `checking`
+     * runs the check command. The last three states are final.
+     */
+    "state": TaskState;
+}
+
+/**
+ * TaskCheck defines model for TaskCheck.
+ */
+export interface TaskCheck {
+    "duration_ms": number;
+    "error"?: string | null;
+
+    /**
+     * ExitCode Not set when the command did not end.
+     */
+    "exit_code"?: number | null;
+
+    /**
+     * Passed True for the exit code 0.
+     */
+    "passed": boolean;
+}
+
+/**
+ * TaskCreate defines model for TaskCreate.
+ */
+export interface TaskCreate {
+    /**
+     * Agents The agents. The default is the agent of `sandbox`.
+     */
+    "agents"?: string[] | null;
+
+    /**
+     * Check A shell command that runs in the sandbox after the agent, for
+     * example `make test`. Its exit code is in the result.
+     */
+    "check"?: string | null;
+
+    /**
+     * Count The number of attempts for each agent. A task has at most 16 attempts.
+     */
+    "count"?: number | null;
+
+    /**
+     * KeepRunning Do not stop the sandboxes after the end.
+     */
+    "keep_running"?: boolean | null;
+
+    /**
+     * Name The name of the task: lower case letters, digits and hyphens. The
+     * default comes from the prompt. The sandboxes have the names
+     * `<name>-1`, `<name>-2` and so on.
+     */
+    "name"?: string | null;
+
+    /**
+     * Parallel The largest number of attempts of this task that run at the same time.
+     */
+    "parallel"?: number | null;
+
+    /**
+     * Prompt The work for the agents. It must not start with `-`.
+     */
+    "prompt": string;
+
+    /**
+     * Sandbox The settings of the sandboxes. `workspace` is in the Git
+     * repository. `mode` is `clone` (the default) or `review`. The
+     * daemon ignores `name` and `start`. A task cannot use kits and
+     * `worktree`.
+     */
+    "sandbox": SandboxCreate;
+
+    /**
+     * TimeoutS The time limit of the agent in seconds. The check command has the same limit.
+     */
+    "timeout_s"?: number | null;
+}
+
+/**
+ * TaskResult defines model for TaskResult.
+ */
+export interface TaskResult {
+    /**
+     * Files The number of changed files.
+     */
+    "files": number;
+    "lines_added": number;
+    "lines_deleted": number;
+
+    /**
+     * Work The work of a sandbox as commits.
+     */
+    "work": SandboxWork;
+}
+
+/**
+ * TaskState The state of an attempt. `saving` gets the result, and `checking`
+ * runs the check command. The last three states are final.
+ */
+export enum TaskState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for TaskState.
+     */
+    TaskStateChecking = "checking",
+    TaskStateFailed = "failed",
+    TaskStateQueued = "queued",
+    TaskStateRunning = "running",
+    TaskStateSaving = "saving",
+    TaskStateStarting = "starting",
+    TaskStateStopped = "stopped",
+    TaskStateSucceeded = "succeeded",
+};
+
+/**
  * Template defines model for Template.
  */
 export interface Template {
