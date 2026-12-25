@@ -901,8 +901,9 @@ func writeRateLimited(w http.ResponseWriter, host, reason string, retryAfter int
 	b.WriteString("Rule:   " + policy.RuleCredentialRateLimit + "\n")
 	b.WriteString("Reason: " + cleanText(reason, 1000) + "\n\n")
 	b.WriteString("The gateway did not send the request. Try again after the time in the\n" +
-		"Retry-After header. To change the limit, edit credentials.rate_limits in the\n" +
-		"settings file on the host. See the records in \"sandpit policy log\".\n")
+		"Retry-After header. See the records in \"sandpit policy log\".\n\n" +
+		"To change the limit, run on the host, with the name of the credential:\n\n" +
+		"  sandpit settings set credentials.rate_limits.NAME 60/m\n")
 	body := b.String()
 	h := w.Header()
 	h.Set("Content-Type", "text/plain; charset=utf-8")

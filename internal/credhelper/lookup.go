@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/paths"
@@ -142,8 +144,14 @@ func unsafeError(name, problem string) *Error {
 		Code:   -1,
 		Err:    ErrUnsafe,
 		Detail: problem,
-		Hint:   "Make the helper program and its folder belong to the user of the daemon or to root, and remove the write access of the group and of other users (for example with chmod go-w). " + cleanText(problem, 400),
+		Hint:   sentence(problem) + " Make the helper program and its folder belong to the user of the daemon or to root, and remove the write access of the group and of other users (for example with chmod go-w).",
 	}
+}
+
+// sentence returns a problem as a sentence for a hint.
+func sentence(problem string) string {
+	r, n := utf8.DecodeRuneInString(problem)
+	return cleanText(string(unicode.ToUpper(r))+problem[n:], 400) + "."
 }
 
 // find returns the path of the program of the helper name with no

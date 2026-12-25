@@ -43,7 +43,7 @@ func (r *Runner) command(c Config, key string) ([]string, error) {
 	if problem := r.checkCommand(argv[0]); problem != "" {
 		e := fail(ErrUnsafe)
 		e.Detail = problem
-		e.Hint = "Correct the program of the command in credential_helpers.commands. " + cleanText(problem, 400)
+		e.Hint = sentence(problem) + " Correct the program of the command in credential_helpers.commands."
 		return nil, e
 	}
 	return slices.Clone(argv), nil

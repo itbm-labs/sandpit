@@ -205,7 +205,7 @@ func (e *OwnKeyError) Hint() string {
 			"service has no effect here. Use a sandbox with an agent that uses the service, or\n" +
 			"make a custom secret for this host. Run on the host:\n\n" +
 			"  sandpit secret set-custom NAME --host " + e.hostArg() + "\n\n" +
-			"Then start the sandbox again, and use the variable of the custom secret.\n"
+			"Then start the agent again, and use the variable of the custom secret.\n"
 	case e.Login:
 		s = run + "login " + e.Service + secrets.ScopeFlag(e.Scope) + "\n"
 	case e.Service != "":
