@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -272,6 +273,29 @@ func TestDoctorPackageHints(t *testing.T) {
 	h.probes.goos = "darwin"
 	if got := h.doctorJSON(t, 0)["git"].Hint; !strings.Contains(got, "xcode-select --install") {
 		t.Errorf("git hint on macOS = %q", got)
+	}
+}
+
+// TestDoctorMacGit checks /usr/bin/git of a Mac with no command line tools. It
+// is in PATH, but it only shows a dialog.
+func TestDoctorMacGit(t *testing.T) {
+	works := false
+	a := &app{probes: &probes{
+		goos:     "darwin",
+		lookPath: func(string) (string, error) { return "/usr/bin/git", nil },
+		run: func(string, ...string) (string, error) {
+			if works {
+				return "git version 2.50.1 (Apple Git-155)\n", nil
+			}
+			return "xcode-select: note: No developer tools were found, requesting install.\n", errors.New("exit status 1")
+		},
+	}}
+	if c := a.checkGit(); c.Status != checkWarn || !strings.Contains(c.Hint, "xcode-select --install") {
+		t.Errorf("no command line tools: %+v", c)
+	}
+	works = true
+	if c := a.checkGit(); c.Status != checkOK || c.Message != "/usr/bin/git (git version 2.50.1 (Apple Git-155))" {
+		t.Errorf("command line tools: %+v", c)
 	}
 }
 

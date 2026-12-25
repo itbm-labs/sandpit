@@ -138,6 +138,7 @@ The status is different for the two types of Mac:
 | Item | Requirement |
 | --- | --- |
 | Mac | A Mac with Apple silicon or an Intel processor. |
+| Git | Optional: the command line tools of macOS, for [clone mode](workspaces.md#clone-mode). To install them, run `xcode-select --install`. |
 | macOS | macOS 13 or later. macOS 26 is the last version for Intel Macs. In a macOS virtual machine, the vz backend works only when the host gives nested virtualisation. |
 
 A build from source also needs these items:
