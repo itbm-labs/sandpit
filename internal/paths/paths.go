@@ -75,12 +75,20 @@ func Default() (Paths, error) { return defaultPaths(os.Getenv) }
 type UnsafeDirError struct {
 	Dir    string
 	Reason string
+	// sudo is true when root found the folder of another user, and it is not
+	// the folder that root would make in the temporary folder.
+	sudo bool
 }
 
 func (e *UnsafeDirError) Error() string { return "runtime folder " + e.Dir + " " + e.Reason }
 
 // Hint tells the user what to do.
 func (e *UnsafeDirError) Hint() string {
+	if e.sudo {
+		// The daemon of that user can use the folder, so do not tell root
+		// to remove it.
+		return "Run the command as the owner of the folder, with no sudo. Or " + runtimeDirHint()
+	}
 	return "Remove " + e.Dir + ", or " + runtimeDirHint()
 }
 

@@ -817,7 +817,8 @@ func TestDaemonStartBinaryThatExits(t *testing.T) {
 		t.Fatal(err)
 	}
 	code = h.run("daemon", "start", "--timeout", "10s")
-	if code != 125 || !strings.Contains(h.errs(), "sandpitd stopped at start: read the settings: bad size\n") {
+	if code != 125 || !strings.Contains(h.errs(), "sandpitd stopped at start: read the settings: bad size\n") ||
+		!strings.Contains(h.errs(), "Hint: Correct the file with: sandpit settings edit.") {
 		t.Errorf("a start with a reason: exit %d, stderr %q", code, h.errs())
 	}
 	// With a full disk, the log has no new line.

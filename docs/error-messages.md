@@ -51,7 +51,8 @@ has the exit codes.
 | `sandbox ... is not running` | The command needs a sandbox that runs. | Run `sandpit start NAME`. |
 | `sandbox ... exists for the agent ..., not` | The name is in use for a sandbox with another agent. | Give another name with `--name`, or remove the old sandbox. |
 | `sandbox ... exists, so these options have no effect:` | This is a warning. `sandpit run` used the sandbox that exists, with its old options. | Use the command of the message, or make a new sandbox with `--name`. |
-| `workspace ... is not a folder` | The path is a file, or it does not exist. | Correct the path. The first argument after the agent is the workspace. |
+| `workspace ... is not a folder` | The path is a file, or it does not exist. | Correct the path. The first argument after the agent is the workspace. To give the agent a task, use `--prompt "TASK"`. |
+| `sandbox ... did not start:` | The sandbox stopped during its start. The text after the colon is the cause, with the last lines of the log. | Run `sandpit doctor`. For the full log, run `sandpit logs NAME`. |
 | `sandbox ... did not start in` | The sandbox was not ready in time. | Start it again. See [The sandbox does not start](troubleshooting.md#the-sandbox-does-not-start). |
 | `the workspace ... of sandbox ... does not exist any more` | Someone moved or deleted the folder on the host. | Put the folder back. A remove of the sandbox deletes the work that is only in it. When you do not need this work, remove the sandbox and make it again. |
 | `the mount source ... of sandbox ... does not exist any more` | The workspace or a folder of `--mount` is not on the host now. | Put the folder back. Or remove a folder of `--mount` with the command of the hint. |

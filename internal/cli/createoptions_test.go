@@ -83,6 +83,24 @@ func TestCreateOptions(t *testing.T) {
 	}
 }
 
+// TestRunNoFolder checks the hint for a task that the user gave as the
+// folder.
+func TestRunNoFolder(t *testing.T) {
+	h := newHarness(t)
+	const folder = "Give a folder that exists."
+	const prompt = "To give the agent a task, use --prompt."
+	h.mustRun(125, "run", "claude", "fix the failing test")
+	if e := h.errs(); !strings.Contains(e, folder) || !strings.Contains(e, prompt) {
+		t.Errorf("run: stderr = %q", e)
+	}
+	for _, args := range [][]string{{"create", "claude", "no-folder"}, {"task", "run", "-C", "no-folder", "Fix it"}} {
+		h.mustRun(125, args...)
+		if e := h.errs(); !strings.Contains(e, folder) || strings.Contains(e, prompt) || strings.Contains(e, "argument") {
+			t.Errorf("%s: stderr = %q", args[0], e)
+		}
+	}
+}
+
 // TestCreateOptionsOldDaemon checks the error for a daemon that does not
 // know a field of the create request.
 func TestCreateOptionsOldDaemon(t *testing.T) {

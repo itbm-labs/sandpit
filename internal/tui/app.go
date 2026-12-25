@@ -779,7 +779,8 @@ func (m *model) infoLine(w int) string {
 
 // helpLine renders the short help of the keys that work now.
 func (m *model) helpLine(w int) string {
-	var keys []key.Binding
+	// keys can be too many for the line. last always shows.
+	var keys, last []key.Binding
 	switch top := m.top(); {
 	case m.e.prompt != nil:
 		keys = m.e.prompt.keys()
@@ -792,7 +793,8 @@ func (m *model) helpLine(w int) string {
 		keys = []key.Binding{m.keys.back, m.keys.quit}
 	case capturing(top):
 		// The tab reads text: only its own keys and Ctrl-C work.
-		keys = append(enabled(top.keys()), key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")))
+		keys = enabled(top.keys())
+		last = []key.Binding{key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit"))}
 	default:
 		if top != nil {
 			keys = append(keys, enabled(top.keys())...)
@@ -801,9 +803,27 @@ func (m *model) helpLine(w int) string {
 			keys = append(keys, m.keys.filter)
 		}
 		if len(m.views) > 0 {
-			keys = append(keys, m.keys.back)
+			last = append(last, m.keys.back)
 		}
-		keys = append(keys, m.keys.help, m.keys.quit)
+		last = append(last, m.keys.help, m.keys.quit)
+	}
+	m.help.SetWidth(0) // No limit: the width of the whole text.
+	all := m.help.ShortHelpView(slices.Concat(keys, last))
+	if width(all) <= w-1 {
+		return " " + all
+	}
+	if len(last) > 0 {
+		// A narrow screen leaves out keys in the middle, so that a new user
+		// still sees how to get help and how to quit.
+		st := m.help.Styles
+		sep := st.ShortSeparator.Inline(true).Render(m.help.ShortSeparator)
+		tail := st.Ellipsis.Inline(true).Render(m.help.Ellipsis) + sep + m.help.ShortHelpView(last)
+		for n := len(keys) - 1; n > 0; n-- {
+			if s := m.help.ShortHelpView(keys[:n]) + sep + tail; width(s) <= w-1 {
+				return " " + s
+			}
+		}
+		keys = last
 	}
 	m.help.SetWidth(max(w-1, 1))
 	return " " + m.help.ShortHelpView(keys)

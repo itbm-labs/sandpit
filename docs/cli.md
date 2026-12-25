@@ -80,6 +80,12 @@ Options:
 | --- | --- |
 | `--detach-keys STRING` | The keys that detach, for example ctrl-a,d; "" turns them off (default: the setting detach_keys, ctrl-p,ctrl-q). |
 
+Examples:
+
+```console
+$ sandpit attach claude-my-app
+```
+
 ### sandpit checkpoint
 
 Save the state of a sandbox, compare it and go back to it.
@@ -560,6 +566,14 @@ Options:
 | --- | --- |
 | `-a, --all` | Show all sandboxes, also the stopped ones, the helper sandboxes and the builder sandboxes. |
 
+Examples:
+
+```console
+$ sandpit ls
+$ sandpit ls --all
+$ sandpit ls --format json
+```
+
 ### sandpit prune
 
 Remove all stopped sandboxes.
@@ -677,6 +691,13 @@ Options:
 | `-a, --all` | Restart all running sandboxes. |
 | `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
 
+Examples:
+
+```console
+$ sandpit restart claude-my-app
+$ sandpit restart --all
+```
+
 ### sandpit rm
 
 Remove sandboxes and their disks.
@@ -784,8 +805,8 @@ read-only.
 The backend of a new sandbox comes from --backend, else from the backend
 setting. microvm is the microVM backend of the host: libkrun on Linux, vz
 on macOS and openvmm on Windows. auto selects the microVM backend when it
-works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
-doctor to see which backends work.
+works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its
+backend. Run sandpit doctor to see which backends work.
 
 With --provider and --model, the agent of a new sandbox uses another model
 server, for example Ollama on this computer. The daemon checks that the
@@ -900,6 +921,7 @@ $ sandpit run claude --provider ollama --model MODEL
 $ sandpit run claude --ask
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 $ sandpit run claude --account work
+$ sandpit run shell -- -c "npm test"
 $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 ```
 
@@ -919,6 +941,13 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-a, --all` | Start all stopped sandboxes. |
+
+Examples:
+
+```console
+$ sandpit start claude-my-app
+$ sandpit start --all
+```
 
 ### sandpit stats
 
@@ -983,6 +1012,13 @@ Options:
 | --- | --- |
 | `-a, --all` | Stop all running sandboxes. |
 | `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
+
+Examples:
+
+```console
+$ sandpit stop claude-my-app
+$ sandpit stop --all
+```
 
 ### sandpit task
 
@@ -2779,9 +2815,10 @@ sandpit secret
 ```
 
 Secret manages the credentials of the sandboxes. The daemon keeps each
-secret in the OS keychain (or in an encrypted file on a headless host). The
-proxy writes the secret into the requests to the bound hosts. A sandbox sees
-only a placeholder. No command shows a secret value.
+secret in the OS keychain. On a host with no keychain, for example a server,
+it uses a file: sandpit doctor tells if this file is encrypted. The proxy
+writes the secret into the requests to the bound hosts. A sandbox sees only a
+placeholder. No command shows a secret value.
 
 For a service with an OAuth login, for example a Claude or ChatGPT
 subscription or a Google account, "sandpit secret login" runs the login on

@@ -74,6 +74,8 @@ func TestAgentFlagHint(t *testing.T) {
 		{[]string{"run", "claude", "-e", "A=hush1", "--api-key", "hush2"}, "sandpit run claude -- --api-key ...."},
 		{[]string{"run", "claude", "--api-key=hush2"}, "sandpit run claude -- --api-key ...."},
 		{[]string{"ls", "--model", "fast"}, ""},
+		// A typing error in a flag of the command.
+		{[]string{"run", "claude", "--cpu", "2"}, "Hint: Did you mean --cpus? If --cpu is a flag of the agent, put it after --: sandpit run claude -- --cpu 2. Run 'sandpit run --help'."},
 	} {
 		h := newHarness(t)
 		h.mustRun(125, tc.args...)

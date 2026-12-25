@@ -362,6 +362,18 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	return req, a.buildKitFolders(cmd, deref(req.Kits))
 }
 
+// workspaceHint returns the hint for a workspace that is not a folder. The
+// folder can also come from task run --workspace or from the form of the
+// dashboard, so only the hint of run tells about the arguments: many users
+// give the task for the agent as an argument there.
+func workspaceHint(cmd *cobra.Command) string {
+	const hint = "Give a folder that exists."
+	if cmd.Flags().Lookup("prompt") == nil {
+		return hint
+	}
+	return "The argument after the agent is the folder for the sandbox. " + hint + " To give the agent a task, use --prompt."
+}
+
 // parseCreate is buildCreate without the build of the kit folders: the kits
 // of the request have the references that the user gave.
 func (a *app) parseCreate(cmd *cobra.Command, f *createFlags, agent string, paths, agentArgs []string) (api.SandboxCreate, error) {
@@ -440,10 +452,10 @@ func (a *app) parseCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		}
 		fi, err := os.Stat(p)
 		if err != nil {
-			return req, &cmdError{msg: fmt.Sprintf("workspace %s: %v", p, errors.Unwrap(err))}
+			return req, &cmdError{msg: fmt.Sprintf("workspace %s: %v", p, errors.Unwrap(err)), hint: workspaceHint(cmd)}
 		}
 		if !fi.IsDir() {
-			return req, &cmdError{msg: fmt.Sprintf("workspace %s is not a folder", p)}
+			return req, &cmdError{msg: fmt.Sprintf("workspace %s is not a folder", p), hint: workspaceHint(cmd)}
 		}
 		req.Workspace = &p
 		var mounts []api.Mount
@@ -1192,8 +1204,8 @@ read-only.
 The backend of a new sandbox comes from --backend, else from the backend
 setting. microvm is the microVM backend of the host: libkrun on Linux, vz
 on macOS and openvmm on Windows. auto selects the microVM backend when it
-works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
-doctor to see which backends work.
+works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its
+backend. Run sandpit doctor to see which backends work.
 
 With --provider and --model, the agent of a new sandbox uses another model
 server, for example Ollama on this computer. The daemon checks that the
@@ -1243,6 +1255,7 @@ sandbox.`,
   sandpit run claude --ask
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
   sandpit run claude --account work
+  sandpit run shell -- -c "npm test"
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
 		ValidArgsFunction: a.completeCreate,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1384,6 +1397,7 @@ running, also when the terminal closes. To detach with other keys, use
 --detach-keys or the setting detach_keys.
 
 When the daemon restarts, attach connects again for up to 30 seconds.`,
+		Example:           "  sandpit attach claude-my-app",
 		Args:              exactArgs(1, "one sandbox NAME"),
 		ValidArgsFunction: a.completeFirstSandbox,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1438,6 +1452,9 @@ is for a stopped clone that the daemon could not check.
 
 The column ALERTS is there when a sandbox changed something that can run code
 on the host. It is the number of open alerts: see them with sandpit guard ls.`,
+		Example: `  sandpit ls
+  sandpit ls --all
+  sandpit ls --format json`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1733,6 +1750,8 @@ func (a *app) startCmd() *cobra.Command {
 		Short: "Start stopped sandboxes and do not attach",
 		Long: `Start starts stopped sandboxes, up to 8 at the same time. The agent session
 starts too. Use sandpit attach NAME to connect to it.`,
+		Example: `  sandpit start claude-my-app
+  sandpit start --all`,
 		Args:              all.args,
 		ValidArgsFunction: a.completeStates(api.SandboxStateStopped, api.SandboxStateError),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1789,6 +1808,8 @@ work of clone mode that is not on the host, it stays, and stop tells why. A
 sandbox that does not run also stays.
 
 Stop works on up to 8 sandboxes at the same time.`,
+		Example: `  sandpit stop claude-my-app
+  sandpit stop --all`,
 		Args:              all.args,
 		ValidArgsFunction: a.completeStates(api.SandboxStateRunning, api.SandboxStateStarting),
 		RunE: func(cmd *cobra.Command, args []string) error {
