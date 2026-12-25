@@ -434,11 +434,11 @@ func TestProbe(t *testing.T) {
 
 func TestProbeCancel(t *testing.T) {
 	e := testEnv(t)
-	// An agent that accepts connections but never answers.
+	// An agent that reads the requests but never answers.
 	ln, p := listenEndpoint(t)
 	var mu sync.Mutex
 	var held []net.Conn
-	accepted := make(chan struct{}, 8)
+	asked := make(chan struct{}, 8)
 	t.Cleanup(func() {
 		ln.Close()
 		mu.Lock()
@@ -456,26 +456,26 @@ func TestProbeCancel(t *testing.T) {
 			mu.Lock()
 			held = append(held, c)
 			mu.Unlock()
-			select {
-			case accepted <- struct{}{}:
-			default:
-			}
+			go func() {
+				if _, err := c.Read(make([]byte, 1)); err == nil {
+					asked <- struct{}{}
+				}
+			}()
 		}
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan Info, 1)
 	go func() { done <- e.probe(ctx, p) }()
-	// The first connection is the check of Discover. The second one is for
-	// the list request.
-	for i := range 2 {
-		select {
-		case <-accepted:
-		case info := <-done:
-			t.Fatalf("Probe ends before connection %d: %+v", i+1, info)
-		case <-time.After(10 * time.Second):
-			t.Fatalf("no connection %d from Probe", i+1)
-		}
+	// Wait for the list request. Do not count the connections: the check of
+	// Discover closes its connection at once, and the listener of a named
+	// pipe on Windows does not always give such a connection.
+	select {
+	case <-asked:
+	case info := <-done:
+		t.Fatalf("Probe ends before the list request: %+v", info)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no list request from Probe")
 	}
 	cancel()
 	select {
