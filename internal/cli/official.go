@@ -87,6 +87,8 @@ type daemonView struct {
 	// noOfficial tells that the daemon is too old to make the official
 	// templates.
 	noOfficial bool
+	// agentVersions tells that the daemon knows the versions of the agents.
+	agentVersions bool
 }
 
 // daemonView asks the daemon for its system information and for the base
@@ -107,6 +109,7 @@ func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 		}
 		v.version = info.Version
 		v.noOfficial = !slices.Contains(strs(info.Features), api.FeatureOfficialTemplates)
+		v.agentVersions = slices.Contains(strs(info.Features), api.FeatureAgentVersions)
 	}
 	ds, err := c.DaemonSettings(ctx)
 	if err != nil {
@@ -220,6 +223,15 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 		return err
 	}
 	if !o.keep && officialtemplates.IsCurrent(tag, v.settings.BaseImage()) {
+		if v.agentVersions {
+			ref, err := a.agentTemplate(ctx, c, tp)
+			if err != nil {
+				return err
+			}
+			if ref != "" {
+				tag = ref
+			}
+		}
 		return a.makeOfficial(ctx, c, v, tp, tag)
 	}
 	if _, _, official := officialtemplates.ParseRef(tag); official {

@@ -1640,7 +1640,100 @@ Aliases: `remove`, `revoke`.
 Rm revokes API tokens. A token stops at once, also for the requests that
 use it now.
 
-## Templates and kits
+## Agents, templates and kits
+
+### sandpit agent
+
+Show the agents and update them.
+
+```text
+sandpit agent
+```
+
+Aliases: `agents`.
+
+Each official agent template has one version of its agent. The Sandpit
+project tests that version: it is the pinned version. You can also use the
+newest version of the agent, or a version number.
+
+The setting agents.NAME.version of the daemon selects the version for new
+sandboxes: pinned (the default), latest or a version number. An existing
+sandbox keeps the version that it has.
+
+### sandpit agent ls
+
+List the agents and their versions.
+
+```text
+sandpit agent ls
+```
+
+Aliases: `list`.
+
+Ls shows each agent with these values:
+
+  - VERSION: the version of the agent in a new sandbox
+  - SETTING: the setting agents.NAME.version, which is pinned, latest or a
+    version number. "custom template" tells that the settings have a
+    template for the agent.
+  - NEWEST: the newest version at the time of the last check
+  - CHECKED: the time of the last check
+  - TEMPLATE: "ready" when the template is on the host. If not, the next
+    create of a sandbox makes it.
+
+Ls makes no request to the network. To look for newer versions, use
+sandpit agent update --check.
+
+### sandpit agent update
+
+Give new sandboxes another version of an agent.
+
+```text
+sandpit agent update [--version VERSION] [--check] [AGENT...] [flags]
+```
+
+Update gives new sandboxes the newest version of an agent. The daemon gets
+the version and its checksums from the vendor, and makes the template. Then
+it changes the setting agents.AGENT.version. When the update fails, the
+setting does not change.
+
+With no AGENT, update changes each agent that has a template on the host or
+a version in the settings.
+
+VERSION is one of these values:
+
+  - a number: use this version, for example 1.2.3. The setting keeps the
+    number until the next update.
+  - latest: use the newest version now, and look for a newer version each
+    day when you make a sandbox
+  - pinned: use the version that the Sandpit project tested with this
+    Sandpit version
+
+Without --version, an agent with the setting latest keeps this setting. For
+another agent, the setting changes to the number of the newest version.
+
+An existing sandbox keeps the version that it has. To use the new version,
+save your work, and make the sandbox again: sandpit rm NAME, then sandpit
+run AGENT in the same folder. The remove deletes the disk of the sandbox.
+
+Press Ctrl-C to cancel the update.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--check` | Only show if there are newer versions, and change nothing. |
+| `--version STRING` | Version for new sandboxes: a number such as 1.2.3, latest or pinned (the default is the newest version). |
+
+Examples:
+
+```console
+$ sandpit agent update --check
+$ sandpit agent update claude
+$ sandpit agent update claude --version latest
+$ sandpit agent update codex --version 0.150.0
+$ sandpit agent update codex --version pinned
+```
 
 ### sandpit kit
 
@@ -1982,9 +2075,10 @@ Aliases: `templates`.
 A template is an OCI image with an agent and tools. The daemon pulls
 templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1.
 
-The official agent templates are not published. The CLI builds each one
-from the files in the Sandpit binary the first time that a sandbox needs it,
-or with template build --official NAME.
+The official agent templates are not published. The daemon makes each one
+from the base image and the packages of the vendor, the first time that a
+sandbox needs it, or with template build --official NAME. To use another
+version of an agent, see sandpit agent update.
 
 ### sandpit template build
 
@@ -2009,13 +2103,15 @@ and back.
 With --official NAME, build makes the official agent template NAME, with
 no CONTEXT. The daemon makes this template itself, with no builder sandbox,
 as at the first use of the agent. It also looks for a new base image. The
-image gets the name of the official template, for example
+template has the version of the agent in the settings (see sandpit agent
+update). The image gets the name of the official template, for example
 sandpit.invalid/claude-code:<hash>, and an older image with that name loses
 it.
 
 With --official and -t, --build-arg, --keep or another --base, build builds
-the official Dockerfile in a builder sandbox. -t and --build-arg make a
-custom template, and --base sets the base image of the build.
+the official Dockerfile in a builder sandbox. The image then has the pinned
+version of the agent, or the version of --build-arg. -t and --build-arg make
+a custom template, and --base sets the base image of the build.
 
 Options:
 

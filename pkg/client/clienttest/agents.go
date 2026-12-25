@@ -45,10 +45,23 @@ func defaultAgents() []api.AgentInfo {
 	}
 }
 
+// noAgents answers for an older daemon, which does not have the endpoints
+// of the agents. The caller holds the lock.
+func (s *Server) noAgents(w http.ResponseWriter) bool {
+	if s.Info.Features != nil && slices.Contains(*s.Info.Features, api.FeatureAgentVersions) {
+		return false
+	}
+	writeError(w, http.StatusNotFound, "not_found", "this path does not exist", "")
+	return true
+}
+
 // ListAgents implements api.ServerInterface.
 func (s *Server) ListAgents(w http.ResponseWriter, _ *http.Request, params api.ListAgentsParams) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.noAgents(w) {
+		return
+	}
 	out := []api.AgentInfo{}
 	for i := range s.Agents {
 		a := &s.Agents[i]
@@ -75,6 +88,9 @@ func (s *Server) UpdateAgent(w http.ResponseWriter, r *http.Request, name string
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.noAgents(w) {
+		return
+	}
 	i := slices.IndexFunc(s.Agents, func(a api.AgentInfo) bool { return a.Name == name })
 	switch {
 	case i < 0:

@@ -34,9 +34,10 @@ func (a *app) templateCmd() *cobra.Command {
 	cmd.Long = `A template is an OCI image with an agent and tools. The daemon pulls
 templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1.
 
-The official agent templates are not published. The CLI builds each one
-from the files in the Sandpit binary the first time that a sandbox needs it,
-or with template build --official NAME.`
+The official agent templates are not published. The daemon makes each one
+from the base image and the packages of the vendor, the first time that a
+sandbox needs it, or with template build --official NAME. To use another
+version of an agent, see sandpit agent update.`
 	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templateBuildCmd(), a.templateSaveCmd())
 	return cmd
 }
@@ -65,13 +66,13 @@ func (a *app) templateLsCmd() *cobra.Command {
 				}
 				return nil
 			}
-			t := newTable(a.out, "ID", "REFERENCE", "AGENT", "SIZE", "PULLED", "IN USE")
+			t := newTable(a.out, "ID", "REFERENCE", "AGENT", "VERSION", "SIZE", "PULLED", "IN USE")
 			for _, tp := range list {
 				use := "no"
 				if tp.InUse {
 					use = "yes"
 				}
-				t.row(tp.Id, tp.Ref, str(tp.Agent), humanSize(tp.SizeBytes), ago(tp.PulledAt), use)
+				t.row(tp.Id, tp.Ref, str(tp.Agent), str(tp.AgentVersion), humanSize(tp.SizeBytes), ago(tp.PulledAt), use)
 			}
 			return t.flush()
 		},
@@ -720,13 +721,15 @@ and back.`,
 With --official NAME, build makes the official agent template NAME, with
 no CONTEXT. The daemon makes this template itself, with no builder sandbox,
 as at the first use of the agent. It also looks for a new base image. The
-image gets the name of the official template, for example
+template has the version of the agent in the settings (see sandpit agent
+update). The image gets the name of the official template, for example
 sandpit.invalid/claude-code:<hash>, and an older image with that name loses
 it.
 
 With --official and -t, --build-arg, --keep or another --base, build builds
-the official Dockerfile in a builder sandbox. -t and --build-arg make a
-custom template, and --base sets the base image of the build.`
+the official Dockerfile in a builder sandbox. The image then has the pinned
+version of the agent, or the version of --build-arg. -t and --build-arg make
+a custom template, and --base sets the base image of the build.`
 	fs := cmd.Flags()
 	fs.StringVarP(&o.tag, "tag", "t", "", "name and tag of the image, for example my-template:1")
 	fs.StringVarP(&o.dockerfile, "file", "f", "", "path of the Dockerfile (default CONTEXT/Dockerfile)")
