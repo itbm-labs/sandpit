@@ -1829,8 +1829,12 @@ func validateNoProxy(list []string) error {
 			}
 			continue
 		}
-		if strings.Contains(strings.TrimPrefix(strings.TrimPrefix(e, "*"), "."), "*") {
-			return bad(`has a "*" that is not at the start; use for example *.example.com`)
+		if strings.HasPrefix(e, ":") && !strings.HasPrefix(e, "::") {
+			return bad("has no host; use for example intranet.example.com:8443")
+		}
+		// The library knows a "*" only as the full first label.
+		if strings.Contains(strings.TrimPrefix(e, "*."), "*") {
+			return bad(`has a "*" in the wrong place; use for example *.example.com`)
 		}
 	}
 	return nil

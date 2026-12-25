@@ -13,7 +13,7 @@ func with(change func(*Settings)) error {
 }
 
 func TestValidateNoProxy(t *testing.T) {
-	for _, ok := range [][]string{nil, {"*"}, {"intranet.example.com", ".example.com", "*.example.com", "10.0.0.0/8", "fd00::/8", "10.1.2.3", "wiki", "host.example.com:8443", "[fd00::1]:443"}} {
+	for _, ok := range [][]string{nil, {"*"}, {"intranet.example.com", ".example.com", "*.example.com", "10.0.0.0/8", "fd00::/8", "10.1.2.3", "wiki", "host.example.com:8443", "[fd00::1]:443", "::1", "*.example.com:8443"}} {
 		if err := with(func(s *Settings) { s.Network.NoProxy = ok }); err != nil {
 			t.Errorf("%q: %v", ok, err)
 		}
@@ -24,7 +24,10 @@ func TestValidateNoProxy(t *testing.T) {
 		"https://a.example.com": "is a URL",
 		"a b":                   "has a space",
 		"10.0.0.0/99":           "is not a block",
-		"a.*.example.com":       "not at the start",
+		"a.*.example.com":       "in the wrong place",
+		"*example.com":          "in the wrong place",
+		"*:8443":                "in the wrong place",
+		":8443":                 "has no host",
 	} {
 		err := with(func(s *Settings) { s.Network.NoProxy = []string{"ok.example.com", bad} })
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "network.no_proxy[1]") {
