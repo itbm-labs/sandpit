@@ -462,6 +462,9 @@ func (a *app) daemonStartError(msg string, s daemonStart) error {
 		}
 	}
 	if reason != "" {
+		if strings.Contains(reason, " the settings: ") {
+			hint = "Correct the file with: sandpit settings edit. Then run the command again."
+		}
 		return &sandpitError{msg: "sandpitd stopped at start: " + reason, hint: hint}
 	}
 	// With a full disk, the log does not have the reason.
