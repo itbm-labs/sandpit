@@ -767,9 +767,11 @@ code=$?
 rm -f "$f" "$f.lock"
 exit $code`
 
-// cloneCleanScript removes the bundle $2 of the clone $1.
+// cloneCleanScript removes the bundle or the diff $2 of the clone $1, also
+// the files that git left next to it.
 const cloneCleanScript = `IFS= read -r _
-rm -f "$1/.git/$2"`
+f=$1/.git/$2
+rm -f "$f" "$f.lock" "$f.index" "$f.index.lock"`
 
 // errCloneTooLarge is the error of a fetch above maxCloneBundle.
 var errCloneTooLarge = errors.New("the new commits are too large")

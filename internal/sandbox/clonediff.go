@@ -53,7 +53,8 @@ const (
 // that git diff shows them and the index of the agent does not change. It
 // keeps the time of the index, or git misses a change of a file with the same
 // size in the same second. A diff that an earlier daemon did not remove goes
-// after an hour, with its index: the time of the index alone can be old.
+// after an hour, with its index. The index of a diff that runs stays: its time
+// can be old, but its output file is new.
 const cloneDiffScript = `IFS= read -r _ || exit 3
 c=$1 f=$1/.git/$2 n=$4
 export GIT_ALTERNATE_OBJECT_DIRECTORIES="$3"
@@ -61,8 +62,10 @@ shift 4
 cd "$c" || exit 3
 command -v git >/dev/null || exit 127
 g() { git --git-dir="$c/.git" --work-tree="$c" "$@"; }
-find "$c/.git" -maxdepth 1 -name '` + cloneDiffFile + `*' ! -name '*.index' ! -name '*.lock' -mmin +60 \
-  -exec sh -c 'for f; do rm -f "$f" "$f.index" "$f.index.lock"; done' sh {} + 2>/dev/null
+find "$c/.git" -maxdepth 1 -name '` + cloneDiffFile + `*' -mmin +60 -exec sh -c 'for f; do
+  d=${f%%%%.lock}; d=${d%%%%.index}
+  [ "$d" != "$f" ] && [ -e "$d" ] || rm -f "$f" "$f.index" "$f.index.lock"
+done' sh {} + 2>/dev/null
 : >"$f" || exit 4
 tips=
 while [ "$n" -gt 0 ]; do

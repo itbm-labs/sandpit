@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -153,21 +154,35 @@ func TestCloneDiffSameTime(t *testing.T) {
 	}
 	set(file)
 	runGitT(t, clone, "update-index", "--refresh")
-	old, fresh := filepath.Join(clone, ".git", cloneDiffFile+"old"), filepath.Join(clone, ".git", cloneDiffFile+"new")
-	for p, text := range map[string]string{file: "two\n", old: "", old + ".index": "", fresh: "", fresh + ".index": ""} {
+	old, fresh, lost := filepath.Join(clone, ".git", cloneDiffFile+"old"), filepath.Join(clone, ".git", cloneDiffFile+"new"), filepath.Join(clone, ".git", cloneDiffFile+"lost")
+	for p, text := range map[string]string{file: "two\n", old: "", old + ".index": "", fresh: "", fresh + ".index": "", lost + ".index": "", lost + ".index.lock": ""} {
 		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	set(file, index, old, old+".index", fresh+".index")
+	set(file, index, old, old+".index", fresh+".index", lost+".index", lost+".index.lock")
 	d, err := te.m.Diff(ctx, "cl", DiffOptions{})
 	if err != nil || len(d.Changes) != 1 || d.Changes[0].Path != "same.txt" {
 		t.Errorf("diff %+v, %v, want the change of same.txt", d, err)
 	}
-	for p, want := range map[string]bool{old: false, old + ".index": false, fresh: true, fresh + ".index": true} {
+	for p, want := range map[string]bool{old: false, old + ".index": false, fresh: true, fresh + ".index": true, lost + ".index": false, lost + ".index.lock": false} {
 		if fileExists(p) != want {
 			t.Errorf("%s exists: %v, want %v", filepath.Base(p), !want, want)
 		}
+	}
+	// The clean-up after a cancelled diff removes the index too.
+	for _, p := range []string{fresh, fresh + ".index.lock"} {
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", cloneCleanScript, "sh", clone, filepath.Base(fresh))
+	cmd.Stdin = strings.NewReader("\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the clean-up: %v: %s", err, out)
+	}
+	if left, _ := filepath.Glob(filepath.Join(clone, ".git", cloneDiffFile+"*")); len(left) != 0 {
+		t.Errorf("files stay in the clone: %q", left)
 	}
 }
 
