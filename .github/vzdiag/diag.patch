@@ -1,0 +1,70 @@
+diff --git a/internal/vmm/vz/helper.go b/internal/vmm/vz/helper.go
+index 5ef0e0e..fed59f9 100644
+--- a/internal/vmm/vz/helper.go
++++ b/internal/vmm/vz/helper.go
+@@ -713,9 +713,21 @@ func commandLine() string {
+ 		"panic_print=0",
+ 		"nomodule",
+ 		"quiet",
++		diagCmdline(),
+ 	}, " ")
+ }
+ 
++// Diag tells if the option name is in the file /tmp/vzdiag.conf.
++func diag(name string) bool { return strings.Contains(string(diagConf), name) }
++
++// The files are read before the Seatbelt profile.
++var diagConf, _ = os.ReadFile("/tmp/vzdiag.conf")
++
++func diagCmdline() string {
++	b, _ := os.ReadFile("/tmp/vzdiag.cmdline")
++	return strings.TrimSpace(string(b))
++}
++
+ // netSocketPair makes the socket pair of the network card. Each datagram
+ // is one Ethernet frame. vmFD goes to the VMM, stackFD to the network
+ // stack.
+diff --git a/internal/vmm/vz/helper_vz_darwin.go b/internal/vmm/vz/helper_vz_darwin.go
+index eb4d65f..8faf747 100644
+--- a/internal/vmm/vz/helper_vz_darwin.go
++++ b/internal/vmm/vz/helper_vz_darwin.go
+@@ -155,6 +155,10 @@ func configure(c *vmConfig) (*vz.VirtualMachineConfiguration, error) {
+ 	}
+ 
+ 	var disks []vz.StorageDeviceConfiguration
++	cacheMode, syncMode := vz.DiskImageCachingModeCached, vz.DiskImageSynchronizationModeFsync
++	if diag("disk-auto") {
++		cacheMode, syncMode = vz.DiskImageCachingModeAutomatic, vz.DiskImageSynchronizationModeNone
++	}
+ 	for _, d := range v.Disks {
+ 		// The VMM writes the data of the guest with fsync, as libkrun
+ 		// does on Linux. The caching mode must be Cached: with
+@@ -163,7 +167,7 @@ func configure(c *vmConfig) (*vz.VirtualMachineConfiguration, error) {
+ 		// https://github.com/utmapp/UTM/issues/4840. Lima, vfkit and
+ 		// Tart use the same mode.
+ 		att, err := vz.NewDiskImageStorageDeviceAttachmentWithCacheAndSync(d.Path, d.ReadOnly,
+-			vz.DiskImageCachingModeCached, vz.DiskImageSynchronizationModeFsync)
++			cacheMode, syncMode)
+ 		if err != nil {
+ 			return nil, fmt.Errorf("the disk %s: %w", d.ID, err)
+ 		}
+@@ -253,12 +257,14 @@ func configure(c *vmConfig) (*vz.VirtualMachineConfiguration, error) {
+ 	if err != nil {
+ 		return nil, fmt.Errorf("the random number source: %w", err)
+ 	}
+-	cfg.SetEntropyDevicesVirtualMachineConfiguration([]*vz.VirtioEntropyDeviceConfiguration{entropy})
+-	balloon, err := vz.NewVirtioTraditionalMemoryBalloonDeviceConfiguration()
+-	if err != nil {
+-		return nil, fmt.Errorf("the memory balloon: %w", err)
++	if !diag("no-balloon") {
++		cfg.SetEntropyDevicesVirtualMachineConfiguration([]*vz.VirtioEntropyDeviceConfiguration{entropy})
++		balloon, err := vz.NewVirtioTraditionalMemoryBalloonDeviceConfiguration()
++		if err != nil {
++			return nil, fmt.Errorf("the memory balloon: %w", err)
++		}
++		cfg.SetMemoryBalloonDevicesVirtualMachineConfiguration([]vz.MemoryBalloonDeviceConfiguration{balloon})
+ 	}
+-	cfg.SetMemoryBalloonDevicesVirtualMachineConfiguration([]vz.MemoryBalloonDeviceConfiguration{balloon})
+ 
+ 	ok, err := cfg.Validate()
+ 	if err != nil {

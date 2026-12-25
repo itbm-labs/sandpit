@@ -19,10 +19,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: small, runner: macos-15-intel, cpus: 1, mem: 1GiB, shard: 1}
-          - {name: default, runner: macos-15-intel, cpus: 2, mem: 4GiB, shard: 2}
-          - {name: small-e2e, runner: macos-15-intel, cpus: 1, mem: 1GiB, shard: 3, only: e2e}
-          - {name: macos26, runner: macos-26-intel, cpus: 2, mem: 4GiB, shard: 4}
+          - {name: base, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: cmdline, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: devices, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: idle, runner: macos-15-intel, cpus: 1, mem: 1GiB}
+          - {name: cpu4, runner: macos-15-intel, cpus: 4, mem: 2GiB}
     env:
       TMPDIR: /tmp
       D: /tmp/diag
@@ -52,24 +53,17 @@ jobs:
       - name: Build
         run: |
           set -euo pipefail
+          git apply .github/vzdiag/diag.patch
           work="$RUNNER_TEMP/sandpit"; mkdir -p "$work/guest"
           tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-amd64.tar.gz" -C "$work/guest"
           sh packaging/macos/build-tarball.sh folder -v 0.0.0-e2e -c "$(git rev-parse HEAD)" -g "$work/guest" "$work"
           bin="$work/sandpit_0.0.0-e2e_darwin_amd64"
           sh packaging/macos/build-tarball.sh sign "$bin"
           echo "SANDPIT_E2E_BIN=$bin" >> "$GITHUB_ENV"
-          go test -c -tags e2e -o "$RUNNER_TEMP/e2e.test" ./test/e2e
-      - name: Scenario
-        if: ${{ matrix.only != 'e2e' }}
-        timeout-minutes: 15
-        continue-on-error: true
-        run: |
-          .github/vzdiag/scenario.sh "$D" ${{ matrix.cpus }} ${{ matrix.mem }}
-          tail -200 "$D/scenario.log"
-      - name: Tests one by one
-        if: always()
+      - name: Loop
         timeout-minutes: 45
-        run: .github/vzdiag/e2e.sh "$D" ${{ matrix.shard }}; cat "$D/results.txt"
+        continue-on-error: true
+        run: .github/vzdiag/loop.sh "$D" ${{ matrix.cpus }} ${{ matrix.mem }} ${{ matrix.name }}
       - name: Last upload
         if: always()
         run: sleep 40; tail -5 "$RUNNER_TEMP/vzdiag-up/up.log"
