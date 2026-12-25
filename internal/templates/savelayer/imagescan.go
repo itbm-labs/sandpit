@@ -73,14 +73,16 @@ func (s *ImageScanner) Blob(ctx context.Context, what string, r io.Reader) error
 	left := &countReader{r: ctxReader{ctx, d}, n: s.n, max: s.limit}
 	defer func() { s.n = left.n }()
 	br := bufio.NewReaderSize(left, copyBuf)
-	first, err := br.Peek(1)
-	if errors.Is(err, io.EOF) {
-		return nil
-	}
-	if err != nil {
+	head, err := br.Peek(tarBlock)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return s.readErr(ctx, err)
 	}
-	if first[0] == '{' || first[0] == '[' {
+	if len(head) == 0 {
+		return nil
+	}
+	// A tar starts with the name of its first entry, for example "[id].js".
+	isTar := len(head) == tarBlock && bytes.HasPrefix(head[tarMagic:], []byte("ustar"))
+	if !isTar && (head[0] == '{' || head[0] == '[') {
 		err = s.json(what, br)
 	} else {
 		err = s.layer(br)
@@ -90,6 +92,13 @@ func (s *ImageScanner) Blob(ctx context.Context, what string, r io.Reader) error
 	}
 	return nil
 }
+
+const (
+	// tarBlock is the size of a tar header, and tarMagic is the offset of
+	// "ustar" in it.
+	tarBlock = 512
+	tarMagic = 257
+)
 
 // ctxReader stops a read when the context ends.
 type ctxReader struct {

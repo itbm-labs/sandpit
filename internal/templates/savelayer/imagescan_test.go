@@ -48,6 +48,22 @@ func gzipped(t testing.TB, b []byte) []byte {
 	return out.Bytes()
 }
 
+// TestImageScannerBracketName checks a layer whose first name looks like the
+// start of a JSON document, as the routes of web frameworks do.
+func TestImageScannerBracketName(t *testing.T) {
+	sc := NewScanner([]Pattern{{Name: "the secret", Value: []byte(imageSecret)}})
+	for _, name := range []string{"[id].js", "{x}.txt"} {
+		s := NewImageScanner(sc, 0)
+		blob := imageTar(t, tar.Header{Name: name, Uname: "x " + imageSecret})
+		if err := s.Blob(context.Background(), "a layer", bytes.NewReader(blob)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if r := s.Result(); len(r.Findings) != 1 || r.Findings[0].Path != "/"+name {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+}
+
 // TestImageScanner checks that the scanner finds a pattern in each part of
 // an image, in each compression, and that a finding never has the value.
 func TestImageScanner(t *testing.T) {
