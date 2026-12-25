@@ -75,7 +75,8 @@ as the PROMPT to read it from stdin.
 Each attempt gets a clone of the Git repository in the current folder, at the
 commit of now. The clone does not have the changes that are not in a commit.
 With --mode review, the attempts see your folder with these changes, and
-their writes stay in the sandbox.
+their writes stay in the sandbox. The agent and the check run in the current
+folder of the repository, also in a clone.
 
 The daemon runs only some attempts at the same time, and the others wait (see
 the setting tasks.parallel). When an agent ends, the daemon saves its work,
@@ -108,7 +109,7 @@ tools in the sandbox, and the network policy applies.`,
 	fs.StringVar(&o.name, "name", "", "name of the task: lower case letters, digits and hyphens (default from the prompt)")
 	fs.StringVarP(&o.workspace, "workspace", "C", "", "folder in the Git repository (default: the current folder)")
 	fs.BoolVar(&o.keepRunning, "keep-running", false, "do not stop the sandboxes after the end")
-	fs.BoolVar(&o.wait, "wait", false, "wait for the end and print the results; the command fails when no attempt succeeded")
+	fs.BoolVar(&o.wait, "wait", false, "wait for the end and print the results; the command fails when no agent succeeded or no attempt passed the check")
 	fs.StringVar(&f.mode, "mode", "", "workspace mode: clone or review (default clone)")
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
@@ -206,10 +207,26 @@ func (a *app) taskRun(cmd *cobra.Command, args []string, f *createFlags, o taskR
 	if err := a.printTask(t); err != nil {
 		return err
 	}
+	return taskFailed(t)
+}
+
+// taskFailed is the error of task run --wait: no agent succeeded, or no
+// attempt passed the check of the task. It is nil for a good task.
+func taskFailed(t *api.Task) error {
+	first := 0
 	for _, at := range t.Attempts {
-		if at.State == api.TaskStateSucceeded && (at.Check == nil || at.Check.Passed) {
+		if at.State != api.TaskStateSucceeded {
+			continue
+		}
+		if t.Check == nil || at.Check != nil && at.Check.Passed {
 			return nil
 		}
+		if first == 0 {
+			first = at.Number
+		}
+	}
+	if first != 0 {
+		return &cmdError{msg: "no attempt passed the check", hint: fmt.Sprintf("Read the output of a check with: sandpit task logs --check %s %d", clean(t.Name), first)}
 	}
 	return &cmdError{msg: "no attempt succeeded", hint: "Read a log with: sandpit task logs " + clean(t.Name) + " 1"}
 }
@@ -344,6 +361,9 @@ func (a *app) printTask(t *api.Task) error {
 		return nil
 	}
 	fmt.Fprintf(a.out, "Task:       %s\nPrompt:     %s\nRepository: %s at %.10s\n", clean(t.Name), clean(shortText(t.Prompt, 200)), clean(t.Repository), clean(t.Base))
+	if t.Folder != nil {
+		fmt.Fprintf(a.out, "Folder:     %s\n", oneLine(*t.Folder))
+	}
 	if t.Check != nil {
 		fmt.Fprintf(a.out, "Check:      %s\n", oneLine(*t.Check))
 	}
@@ -365,6 +385,9 @@ func (a *app) printTask(t *api.Task) error {
 			if at.Hint != nil {
 				fmt.Fprintf(a.out, "  %s\n", clean(*at.Hint))
 			}
+		}
+		if at.Check != nil && at.Check.Error != nil {
+			fmt.Fprintf(a.out, "\nAttempt %d: The check has no result: %s\n", at.Number, clean(*at.Check.Error))
 		}
 		if at.Result != nil {
 			for _, w := range at.Result.Work.Warnings {
@@ -639,6 +662,14 @@ attempts that did not end.`,
 					return a.taskErr(err)
 				}
 				if !force {
+					// Only the sandbox can have the work of these warnings.
+					for _, at := range t.Attempts {
+						if at.Result != nil {
+							for _, w := range at.Result.Work.Warnings {
+								a.warnf("Attempt %d: %s", at.Number, clean(w))
+							}
+						}
+					}
 					q := fmt.Sprintf("Remove task %s with the results and the sandboxes of %s?", clean(t.Name), plural(len(t.Attempts), "attempt"))
 					if err := a.confirm(q, "sandpit task rm --force "+clean(t.Name)); err != nil {
 						return err

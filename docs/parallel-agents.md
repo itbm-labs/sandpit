@@ -110,7 +110,7 @@ the four results, takes the best one, and opens a pull request.
 | `--timeout` | The time limit of the agent, and also of the check. The default is 2 hours, and the maximum is 24 hours. |
 | `--mode` | `clone` (the default) or `review`. See [What an attempt sees](#what-an-attempt-sees). |
 | `--keep-running` | Does not stop the sandboxes after the end. |
-| `--wait` | Waits for the end, then prints the comparison. The command fails when no attempt succeeded. |
+| `--wait` | Waits for the end, then prints the comparison. The command fails when no agent succeeded, or when no attempt passed the check. |
 
 To read a long prompt from a file, use `-` as the prompt:
 
@@ -137,6 +137,10 @@ In clone mode, all the attempts of a task start from the same commit, also
 when you make a new commit before the last attempt starts. In review mode, an
 attempt sees the changes that you make in your folder while it runs. So do not
 work in the folder until the task ends.
+
+When you start the task in a subfolder of the repository, the agent and the
+check run in the same subfolder, also in a clone. In clone mode, the commit of
+`HEAD` must have this subfolder.
 
 A task needs a Git repository. It never changes your files.
 
@@ -173,7 +177,9 @@ downloads of the package managers between the attempts, use a
 A failed attempt can also have a result: the work until the error.
 
 When the daemon stops, the sandboxes run on. The next daemon goes on with the
-attempts, and their logs have the full output.
+attempts. The guest keeps the last 256 KiB of the output for the log. When an
+agent writes more while no daemon runs, a line in the log tells that some lines
+can be missing.
 
 ## Compare the results
 

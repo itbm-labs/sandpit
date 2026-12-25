@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,55 @@ func TestTaskCompare(t *testing.T) {
 	}
 	if strings.Contains(out, "\x1b") {
 		t.Errorf("a control character of the sandbox is in the output: %q", out)
+	}
+}
+
+func TestTaskFailed(t *testing.T) {
+	check, code := "make test", 1
+	attempt := func(n int, state api.TaskState, c *api.TaskCheck) api.TaskAttempt {
+		return api.TaskAttempt{Number: n, State: state, Check: c}
+	}
+	bad := attempt(1, api.TaskStateFailed, nil)
+	for name, c := range map[string]struct {
+		check      *string
+		attempts   []api.TaskAttempt
+		text, hint string
+	}{
+		"no check":         {nil, []api.TaskAttempt{bad, attempt(2, api.TaskStateSucceeded, nil)}, "", ""},
+		"one passed":       {&check, []api.TaskAttempt{attempt(1, api.TaskStateSucceeded, &api.TaskCheck{ExitCode: &code}), attempt(2, api.TaskStateSucceeded, &api.TaskCheck{Passed: true})}, "", ""},
+		"no agent":         {&check, []api.TaskAttempt{bad}, "no attempt succeeded", "sandpit task logs fix 1"},
+		"no check passed":  {&check, []api.TaskAttempt{bad, attempt(2, api.TaskStateSucceeded, &api.TaskCheck{ExitCode: &code})}, "no attempt passed the check", "sandpit task logs --check fix 2"},
+		"check with error": {&check, []api.TaskAttempt{attempt(1, api.TaskStateSucceeded, &api.TaskCheck{Error: ptr("x")})}, "no attempt passed the check", "sandpit task logs --check fix 1"},
+	} {
+		err := taskFailed(&api.Task{Name: "fix", Check: c.check, Attempts: c.attempts})
+		var ce *cmdError
+		if c.text == "" && err != nil || c.text != "" && (!errors.As(err, &ce) || ce.msg != c.text || !strings.HasSuffix(ce.hint, c.hint)) {
+			t.Errorf("%s: %+v", name, err)
+		}
+	}
+}
+
+// The error of a check and the folder of the task are in the output. The
+// question of rm shows the warnings about work that is only in the sandbox.
+func TestTaskDetails(t *testing.T) {
+	h := newHarness(t)
+	task := testTask()
+	task.Folder = ptr("web/app")
+	task.Attempts[0].Check = &api.TaskCheck{Error: ptr("the command did not end in the time limit")}
+	task.Attempts[0].Result.Work.Warnings = []string{"The branch does not have the changes in \"sub\"."}
+	h.srv.SetTasks(task)
+	if code := h.run("task", "ls", "fix"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr)
+	}
+	for _, want := range []string{"Folder:     web/app\n", "Attempt 1: The check has no result: the command did not end in the time limit"} {
+		if !strings.Contains(h.stdout.String(), want) {
+			t.Errorf("no %q in:\n%s", want, h.stdout)
+		}
+	}
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("n\n")
+	if code := h.run("task", "rm", "fix"); code == 0 || !strings.Contains(h.stderr.String(), `Warning: Attempt 1: The branch does not have the changes in "sub".`) {
+		t.Errorf("rm: exit %d: %s", code, h.stderr)
 	}
 }
 

@@ -794,7 +794,8 @@ as the PROMPT to read it from stdin.
 Each attempt gets a clone of the Git repository in the current folder, at the
 commit of now. The clone does not have the changes that are not in a commit.
 With --mode review, the attempts see your folder with these changes, and
-their writes stay in the sandbox.
+their writes stay in the sandbox. The agent and the check run in the current
+folder of the repository, also in a clone.
 
 The daemon runs only some attempts at the same time, and the others wait (see
 the setting tasks.parallel). When an agent ends, the daemon saves its work,
@@ -825,7 +826,7 @@ Options:
 | `--parallel N` | Largest number of attempts of this task that run at the same time (default: only the limit of the daemon). |
 | `--template STRING` | Template image (default from the agent). |
 | `--timeout DURATION` | Time limit of the agent, and also of the check. The default is `2h0m0s`. |
-| `--wait` | Wait for the end and print the results; the command fails when no attempt succeeded. |
+| `--wait` | Wait for the end and print the results; the command fails when no agent succeeded or no attempt passed the check. |
 | `-C, --workspace STRING` | Folder in the Git repository (default: the current folder). |
 
 Examples:
