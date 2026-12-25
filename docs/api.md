@@ -1445,7 +1445,8 @@ a service name, for example `anthropic`, or the name of a custom secret.
   same secret gives `409 conflict`: remove the secret first. See
   [Credential helpers](credentials.md#credential-helpers).
 - `GET /v1/secret-helpers` lists the helpers that the daemon finds, with
-  `name`, `path` and `version`. `GET /v1/secret-helpers/{name}/keys` runs
+  `name`, `path` and `version`. For a program that is not safe, `problem`
+  tells why the daemon does not run it. `GET /v1/secret-helpers/{name}/keys` runs
   the helper with the verb `list`. It needs the `admin` scope, because the
   names of the keys can tell what the secrets are. No answer has a value.
 - The value of the `aws` service is JSON in the `credential_process` format
