@@ -24,9 +24,6 @@ import (
 )
 
 const (
-	// guardGrace is the time that the Git guard keeps running after the
-	// guest stops, so that a check for a last change can run.
-	guardGrace = 500 * time.Millisecond
 	// guestDialTimeout limits a connection to the guest agent.
 	guestDialTimeout = 10 * time.Second
 	// lookupTimeout limits a process lookup for an approval prompt.
@@ -335,7 +332,7 @@ func (m *manager) dropDeadRuntime(e *entry) {
 	if old == nil || old.ctx.Err() == nil || closed {
 		return
 	}
-	old.stop(0)
+	old.stop()
 	m.mu.Lock()
 	if e.rt == old {
 		e.rt = nil
@@ -383,18 +380,13 @@ func (rt *runtime) stopSessions() {
 	})
 }
 
-// stop ends all goroutines of the runtime. The Git guard runs for grace
-// more, so that it can check a last change.
-func (rt *runtime) stop(grace time.Duration) {
+// stop ends all goroutines of the runtime. When the sandbox stops, call it
+// after the guest has ended: the Git guard ends with one search and check of
+// everything (GitGuard.Run), so it also sees the last change of the guest.
+func (rt *runtime) stop() {
 	rt.stopOnce.Do(func() {
 		rt.stopSessions()
 		if rt.guard != nil {
-			if grace > 0 {
-				select {
-				case <-time.After(grace):
-				case <-rt.m.ctx.Done():
-				}
-			}
 			rt.guard.cancel()
 		}
 		rt.wg.Wait()
@@ -545,14 +537,14 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
 	m.mu.Unlock()
 	if st, err := rt.drv.Status(m.ctx, rt.id); err == nil && st.State == backend.StateRunning {
 		// The helper runs again: restart the sessions.
-		rt.stop(0)
+		rt.stop()
 		m.mu.Lock()
 		e.rt = nil
 		m.mu.Unlock()
 		m.startRuntime(e, nil)
 		return
 	}
-	rt.stop(guardGrace)
+	rt.stop()
 	m.mu.Lock()
 	if e.rt == rt {
 		e.rt = nil

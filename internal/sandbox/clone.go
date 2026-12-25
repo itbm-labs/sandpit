@@ -640,7 +640,7 @@ func (m *manager) stopAfterClone(ctx context.Context, e *entry, rt *runtime) {
 		}
 		cancel()
 	}
-	rt.stop(guardGrace)
+	rt.stop()
 	m.mu.Lock()
 	if e.rt == rt {
 		e.rt = nil

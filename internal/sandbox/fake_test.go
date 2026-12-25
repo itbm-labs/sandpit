@@ -58,6 +58,9 @@ type fakeDriver struct {
 	// stopErrs is the number of Stop calls that fail and leave the sandbox
 	// running.
 	stopErrs int
+	// lastWork is the work of the guest just before its end in a Stop that
+	// does not fail.
+	lastWork func()
 	// stopTimeouts are the timeouts of the Stop calls.
 	stopTimeouts []time.Duration
 	// diskDelay makes DiskUsage slow. diskCalls counts the calls.
@@ -165,6 +168,9 @@ func (d *fakeDriver) Stop(_ context.Context, id string, timeout time.Duration) e
 	b := d.boxes[id]
 	if b == nil || !b.running {
 		return nil
+	}
+	if d.lastWork != nil {
+		d.lastWork()
 	}
 	d.crashLocked(b)
 	return nil

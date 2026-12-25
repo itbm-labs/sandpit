@@ -641,7 +641,7 @@ func (m *manager) close() error {
 	}
 	m.mu.Unlock()
 	for _, rt := range rts {
-		rt.stop(0)
+		rt.stop()
 	}
 	m.rtWG.Wait()
 	return nil

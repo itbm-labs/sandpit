@@ -677,7 +677,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	}
 	err := drv.Stop(ctx, sb.ID, timeout)
 	if rt != nil {
-		rt.stop(guardGrace)
+		rt.stop()
 	}
 	m.mu.Lock()
 	if e.rt == rt {
@@ -838,7 +838,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 			serr = drv.Stop(ctx, sb.ID, removeStopTimeout)
 		}
 		if rt != nil {
-			rt.stop(guardGrace)
+			rt.stop()
 		}
 		m.mu.Lock()
 		if e.rt == rt {
