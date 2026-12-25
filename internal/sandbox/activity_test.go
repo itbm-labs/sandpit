@@ -215,7 +215,9 @@ func TestIdleTimeoutGuestCPU(t *testing.T) {
 	te := newTestEnv(t, withUseInterval)
 	te.drv.mu.Lock()
 	var g atomic.Pointer[fakeGuest] // the guest, while it works
+	var slow atomic.Int64           // the helper does not answer before this time
 	te.drv.control = func(string, helperproto.ControlRequest) helperproto.ControlResponse {
+		time.Sleep(time.Until(time.Unix(0, slow.Load())))
 		// The daemon asks the guest after the helper.
 		if g := g.Load(); g != nil {
 			g.cpu.Add(int64(time.Minute))
@@ -242,9 +244,12 @@ func TestIdleTimeoutGuestCPU(t *testing.T) {
 		t.Errorf("stop reason %q, %q", got.StopReason, got.Error)
 	}
 
-	// An older guest, and a value that cannot be real.
+	// An older guest, and a value that cannot be real. The first measurement of
+	// the run ends after the idle timeout, as on a busy computer: it alone
+	// cannot stop the sandbox.
 	for _, cpu := range []int64{0, -1, maxCPUUsage + 1} {
 		guest.cpu.Store(cpu)
+		slow.Store(time.Now().Add(2 * idle).UnixNano())
 		te.mustOp(te.m.Start(bg, sb.ID))
 		runs("a sandbox with no CPU time")
 		te.mustOp(te.m.Stop(bg, sb.ID, 0))

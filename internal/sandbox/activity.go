@@ -215,6 +215,8 @@ func (rt *runtime) useLoop() {
 			}
 		}
 		busy := rt.portsInUse() || worked(prev, now)
+		// One measurement alone cannot tell that the sandbox did nothing.
+		first := prev.at.IsZero()
 		prev = now
 		m.mu.Lock()
 		if busy || e.users > 0 {
@@ -228,7 +230,7 @@ func (rt *runtime) useLoop() {
 			rt.saveUse()
 		}
 		idle := rt.idleTime()
-		if rt.wantsIdleStop(idle) {
+		if !first && rt.wantsIdleStop(idle) {
 			m.goBackground(func() { m.stopIdle(e, rt) })
 			continue
 		}
