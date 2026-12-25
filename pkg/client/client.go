@@ -238,6 +238,29 @@ func IsUnknownCall(err error) bool {
 	return false
 }
 
+// unknownField comes before the name of a field that a daemon does not have,
+// in the message of its answer.
+const unknownField = `unknown field "`
+
+// UnknownField returns the name of the field of the request that an older
+// daemon does not have, for example "auto_remove", when err is the answer of
+// such a daemon. Else it returns "".
+func UnknownField(err error) string {
+	var e *Error
+	if !errors.As(err, &e) || e.Status != http.StatusBadRequest {
+		return ""
+	}
+	_, name, ok := strings.Cut(e.Message, unknownField)
+	if !ok {
+		return ""
+	}
+	name, _, ok = strings.Cut(name, `"`)
+	if !ok {
+		return ""
+	}
+	return name
+}
+
 // IsConflict tells if err is an API error with the code conflict.
 func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 

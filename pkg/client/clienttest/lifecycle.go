@@ -27,6 +27,19 @@ func (s *Server) createLifecycle(req *api.SandboxCreate, sb *api.Sandbox) {
 	}
 }
 
+// lifecycleField returns the first lifecycle setting in req, or "".
+func lifecycleField(req *api.SandboxCreate) string {
+	switch {
+	case req.RestartPolicy != nil:
+		return "restart_policy"
+	case req.IdleTimeoutSeconds != nil:
+		return "idle_timeout_seconds"
+	case req.AutoRemove != nil:
+		return "auto_remove"
+	}
+	return ""
+}
+
 // autoRemoveLocked removes a sandbox with auto_remove after its stop. As in
 // the daemon, a sandbox that did not run stays, and so does a sandbox with
 // changes of review mode that are not applied. They get a warning. The caller

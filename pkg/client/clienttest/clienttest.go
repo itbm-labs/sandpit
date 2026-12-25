@@ -84,8 +84,8 @@ type Server struct {
 	// create.
 	NoCreateCancel bool
 	// NoUpdate makes the fake an older daemon, which has no call to change
-	// the settings of a sandbox, none to restart it and none for its logs
-	// (lifecycle.go).
+	// the settings of a sandbox, none to restart it and none for its logs.
+	// It refuses a create with one of these settings (lifecycle.go).
 	NoUpdate bool
 	// Logs has the log entries of each sandbox, by its ID or its name.
 	Logs map[string][]api.SandboxLogEntry
@@ -603,6 +603,10 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	var req api.SandboxCreate
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad body: "+err.Error(), "")
+		return
+	}
+	if f := lifecycleField(&req); s.NoUpdate && f != "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("bad JSON body: unknown field %q", f), "")
 		return
 	}
 	if req.Agent == "" {

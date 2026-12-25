@@ -69,7 +69,24 @@ func (a *app) startCreate(ctx context.Context, c *client.Client, req api.Sandbox
 			hint: "The daemon can still make the sandbox. Look for it with: sandpit ls",
 		}
 	}
+	if f := client.UnknownField(err); f != "" {
+		return nil, a.oldDaemon("use " + createOption(f))
+	}
 	return op, err
+}
+
+// createOption returns the option of create and run that sets the field f of
+// the create request, for a message to the user.
+func createOption(f string) string {
+	switch f {
+	case "restart_policy":
+		return "--restart"
+	case "idle_timeout_seconds":
+		return "--idle-timeout"
+	case "auto_remove":
+		return "--rm"
+	}
+	return fmt.Sprintf("the setting %q", clean(f))
 }
 
 // cancelCreate cancels the create op on the daemon after Ctrl-C, and waits

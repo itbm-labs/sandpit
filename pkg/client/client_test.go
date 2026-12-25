@@ -1616,3 +1616,22 @@ func TestAttachClosedAtOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownField(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&Error{Status: 400, Message: `bad JSON body: unknown field "auto_remove"`}, "auto_remove"},
+		{fmt.Errorf("create: %w", &Error{Status: 400, Message: `bad JSON body: unknown field "x"`}), "x"},
+		{&Error{Status: 400, Message: `bad JSON body: unknown field "x`}, ""},
+		{&Error{Status: 400, Message: "agent is required"}, ""},
+		{&Error{Status: 404, Message: `unknown field "x"`}, ""},
+		{errors.New(`unknown field "x"`), ""},
+		{nil, ""},
+	} {
+		if got := UnknownField(tc.err); got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}

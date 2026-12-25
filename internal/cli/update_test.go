@@ -161,6 +161,31 @@ func TestIdleTime(t *testing.T) {
 	}
 }
 
+// TestOldDaemonCreate checks the options of create and run that an older
+// daemon does not have.
+func TestOldDaemonCreate(t *testing.T) {
+	h := newHarness(t)
+	h.srv.NoUpdate = true
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"create", "claude", "--mode", "mountless", "--rm"}, "--rm"},
+		{[]string{"create", "claude", "--mode", "mountless", "--idle-timeout", "2h"}, "--idle-timeout"},
+		{[]string{"run", "claude", "--mode", "mountless", "--restart", "unless-stopped"}, "--restart"},
+	} {
+		code := h.run(tc.args...)
+		if code != exitSandpit || !strings.Contains(h.errs(), "Error: the daemon is older than this CLI and cannot use "+tc.want+"\n") ||
+			!strings.Contains(h.errs(), "sandpit daemon restart") || strings.Contains(h.errs(), "JSON") {
+			t.Errorf("%q: exit %d, %q", tc.args, code, h.errs())
+		}
+	}
+	h.mustRun(0, "create", "claude", "--mode", "mountless")
+	if got := createOption("new\x1b[31m"); !strings.HasPrefix(got, `the setting "new`) || strings.Contains(got, "\x1b") {
+		t.Errorf("option %q", got)
+	}
+}
+
 // TestOldDaemonLifecycle checks update and restart with a daemon that does
 // not have these calls.
 func TestOldDaemonLifecycle(t *testing.T) {
