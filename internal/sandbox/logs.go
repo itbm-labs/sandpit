@@ -339,7 +339,10 @@ func (st *logState) have(replay []byte) int {
 		if st.Total > int64(len(replay)) {
 			return -1
 		}
-		return int(st.Total)
+		if n := int(st.Total); bytes.HasSuffix(replay[:n], st.Tail) {
+			return n
+		}
+		// No: it lost the start, and the end did not come yet.
 	}
 	if i := bytes.LastIndex(replay, st.Tail); i >= 0 && len(st.Tail) > 0 {
 		return i + len(st.Tail)

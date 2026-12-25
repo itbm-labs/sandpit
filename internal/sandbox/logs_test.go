@@ -267,6 +267,7 @@ func TestLogState(t *testing.T) {
 		{"all", logState{Total: 3}, []byte("abc"), 3},
 		{"more", logState{Total: 3}, []byte("abcdef"), 3},
 		{"another session", logState{Total: 9}, []byte("abc"), -1},
+		{"part of a full ring", logState{Total: 5, Tail: []byte("cde")}, []byte("bcdefg"), 4},
 		{"full ring", logState{Total: 1 << 20, Tail: ring[agentRing-100 : agentRing-20]}, ring, 0},
 		{"lost output", logState{Total: 1 << 20, Tail: []byte("gone")}, ring, 0},
 		{"no tail", logState{Total: 0}, ring, 0},
