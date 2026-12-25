@@ -913,12 +913,15 @@ func (i *Injector) loadKit(ctx context.Context, sandbox string, b Binding, refre
 		}
 		return v, nil
 	case err != nil:
-		return value{}, err
+		if v.failed = helperFailure(err); v.failed == nil {
+			return value{}, err
+		}
+		return v, nil
 	case !rec:
 		if ko != nil {
 			v.cs = ko.api
 		}
-		v.real = real
+		v.real, v.scope = real, scope
 		v.split()
 		return v, nil
 	case ko == nil:

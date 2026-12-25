@@ -440,7 +440,9 @@ func lookupSecretScope(store secrets.Store, sandbox, service string) ([]byte, st
 }
 
 // activeBindings returns the bindings of available services whose secret
-// exists. It never returns a custom secret binding.
+// exists. A secret whose credential helper failed exists: the guest gets its
+// placeholder, and the secret works when the helper works again. It never
+// returns a custom secret binding.
 func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 	if s == nil {
 		return nil
@@ -454,7 +456,7 @@ func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 		if !ok || !cs.svc.Available() || b.Placeholder == "" {
 			continue
 		}
-		if _, err := lookupSecret(store, s.Name, b.Service); err != nil {
+		if _, err := lookupSecret(store, s.Name, b.Service); err != nil && !helperFailed(err) {
 			continue
 		}
 		out = append(out, b)

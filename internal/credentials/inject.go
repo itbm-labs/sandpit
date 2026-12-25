@@ -59,6 +59,9 @@ type value struct {
 
 	// scope is the secret scope of real.
 	scope string
+	// failed is set when the credential helper of the secret failed. real
+	// is then nil, and the requests to the hosts of the binding fail.
+	failed *SecretError
 	// prov is the OAuth provider of the service, or nil.
 	prov *oauthProvider
 	// format is ValueOAuth when real is an OAuth record, else "".
@@ -130,7 +133,9 @@ func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value
 		case err == nil:
 			v.real, v.scope = real, scope
 		case !errors.Is(err, secrets.ErrNotFound):
-			return nil, err
+			if v.failed = helperFailure(err); v.failed == nil {
+				return nil, err
+			}
 		}
 		if v.prov != nil {
 			i.loadOAuth(ctx, sb.Name, &v, refresh)
@@ -150,14 +155,16 @@ func (i *Injector) loadCustom(sandbox string, b Binding) (value, bool, error) {
 	if !ok {
 		return value{}, false, nil
 	}
-	v := value{b: b, cs: cs}
+	v := value{b: b, cs: cs, scope: c.Scope}
 	real, err := lookupCustomValue(i.store, c)
 	switch {
 	case err == nil:
 		v.real = real
 		v.split()
 	case !errors.Is(err, secrets.ErrNotFound):
-		return value{}, false, err
+		if v.failed = helperFailure(err); v.failed == nil {
+			return value{}, false, err
+		}
 	}
 	return v, true, nil
 }
@@ -343,6 +350,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 	var signer *value
 	var replace, writers []value
 	var bindings []string
+	var used []Use
 	for i, o := range owners {
 		if o.prov != nil && o.format != ValueOAuth && o.prov.p.IsBlocked(r.Method, h, r.URL.EscapedPath()) {
 			// A blocked endpoint of the provider would make a real
@@ -359,6 +367,9 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 			}
 			continue
 		}
+		if o.failed != nil && (!o.b.Custom || customUsed(r, o)) {
+			return nil, o.failed
+		}
 		if o.real == nil {
 			// No secret: leave the request as the guest made it.
 			continue
@@ -367,6 +378,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 			writers = append(writers, o)
 			if o.oauthUsed(r, h, port) {
 				bindings = append(bindings, o.b.Service)
+				used = append(used, o.use())
 			}
 			continue
 		}
@@ -380,15 +392,20 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 			if signer == nil {
 				signer = &owners[i]
 				bindings = append(bindings, o.b.Service)
+				used = append(used, o.use())
 			}
 		case InjectReplace:
 			replace = append(replace, o)
 			if customUsed(r, o) {
 				bindings = append(bindings, o.b.Service)
 			}
+			if customInHead(r, o) {
+				used = append(used, o.use())
+			}
 		default:
 			writers = append(writers, o)
 			bindings = append(bindings, o.b.Service)
+			used = append(used, o.use())
 		}
 	}
 	if err := v.takeRate(host, append(bindings, extra...)); err != nil {
@@ -411,6 +428,8 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 		}
 	}
 
+	v.used = used
+
 	if len(needles) > 0 {
 		wrapRequestBody(r, needles, v.redact(host))
 	}
@@ -428,7 +447,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 //     of its service, or in the query parameter of its injection rule. In
 //     a Basic auth value, the check uses the decoded credentials.
 //  2. When the request has no such placeholder, the first binding that
-//     has a secret.
+//     has a secret, also when its credential helper failed.
 //
 // The order is the order of the bindings in the sandbox. A binding that
 // the request selects by its placeholder stays the owner when it has no
@@ -457,7 +476,7 @@ func selectOwner(r *http.Request, owners []value, host string, port uint16) []va
 	}
 	if pick < 0 {
 		for _, i := range services {
-			if owners[i].real != nil {
+			if owners[i].real != nil || owners[i].failed != nil {
 				pick = i
 				break
 			}

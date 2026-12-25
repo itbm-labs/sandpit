@@ -66,6 +66,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
@@ -305,6 +306,8 @@ type Injector struct {
 	providers map[string]*oauthProvider
 	// limits are the rate limits of the bindings. Nil means no limit.
 	limits *RateLimiter
+	// rejections keeps the secrets that a server refused, or is nil.
+	rejections *Rejections
 }
 
 // NewInjector returns an injector that reads values from store. Its
@@ -408,8 +411,9 @@ func (i *Injector) Load(sb *Sandbox) (*Values, error) {
 func (i *Injector) Redact(sb *Sandbox, s string) string { return i.redact(sb, s) }
 
 // Values are the secret values of the bindings of one sandbox, read once
-// with Load. They are safe for concurrent use. A nil *Values knows no
-// binding.
+// with Load. A nil *Values knows no binding. Prepare, Answered,
+// GitReadRetry and DropForGitRead are for the one request of the values.
+// The other methods are safe for concurrent use.
 type Values struct {
 	vals []value
 	// err is the store error, when the values are not known.
@@ -422,6 +426,12 @@ type Values struct {
 	sandbox string
 	// limits are the rate limits of the bindings, or nil.
 	limits *RateLimiter
+	// rejections gets the answers of the servers (Answered), or is nil.
+	// loaded is the time at which the injector read the values.
+	rejections *Rejections
+	loaded     time.Time
+	// used are the secrets that prepare wrote into the request.
+	used []Use
 }
 
 // Prepare is Injector.Prepare with these values.

@@ -111,6 +111,9 @@ type reqInfo struct {
 	upgraded atomic.Bool
 	// oauth tells that the OAuth endpoints handled the request.
 	oauth atomic.Bool
+	// credNote tells what a server or a credential helper did with a
+	// credential of the request, for the record.
+	credNote string
 }
 
 func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
@@ -118,6 +121,16 @@ func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
 	if ri.misuseE == nil {
 		ri.misuseE = m
 	}
+	ri.mu.Unlock()
+}
+
+// addCredNote adds a sentence about a credential to the record.
+func (ri *reqInfo) addCredNote(s string) {
+	if s == "" {
+		return
+	}
+	ri.mu.Lock()
+	ri.credNote += " " + s
 	ri.mu.Unlock()
 }
 
@@ -355,7 +368,8 @@ func upgradeHasToken(v, proto string) bool {
 // endpoints to Options.OAuth and scrubs responses. The order is: load the
 // values (with a refresh of an OAuth record that expires soon), the
 // credential check and injection, the OAuth endpoints, the upstream
-// request, the scrub of the response.
+// request, the check for a refused credential (sendWithCreds), the scrub of
+// the response.
 type roundTripper struct{ p *httpProxy }
 
 func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -397,7 +411,7 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
-	send := func(req *http.Request) (*http.Response, error) { return p.send(req, ri, vals) }
+	send := func(req *http.Request) (*http.Response, error) { return p.sendWithCreds(req, ri, vals) }
 	// read is send for an answer that the gateway itself reads. The OAuth
 	// endpoints and docker-auth@1 remove the Accept-Encoding of the guest.
 	read := func(req *http.Request) (*http.Response, error) {
@@ -451,6 +465,48 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	return resp, nil
+}
+
+// Notes of a Git read that goes with no credential (credentials.Values).
+const (
+	gitRetryNote = "The gateway sent the Git request again with no secret, because the repository can be public."
+	gitDropNote  = "The gateway sent the Git request with no secret, because the server refused the github secret before."
+)
+
+// sendWithCreds is send. It also looks for an answer that refuses a
+// credential of the request (credentials.Values.Answered). A Git read whose
+// credential GitHub refuses gets a second try with no credential. When the
+// second try fails too, the guest gets the first answer.
+func (p *httpProxy) sendWithCreds(req *http.Request, ri *reqInfo, vals *credentials.Values) (*http.Response, error) {
+	if vals == nil || ri.oauth.Load() {
+		return p.send(req, ri, vals)
+	}
+	if vals.DropForGitRead(req) {
+		ri.addCredNote(gitDropNote)
+	}
+	resp, err := p.send(req, ri, vals)
+	if err != nil {
+		return nil, err
+	}
+	ri.addCredNote(vals.Answered(resp, ri.credHost))
+	if resp.StatusCode != http.StatusUnauthorized {
+		return resp, nil
+	}
+	again, ok := vals.GitReadRetry(req)
+	if !ok {
+		return resp, nil
+	}
+	second, err := p.send(again, ri, vals)
+	if err != nil {
+		return resp, nil
+	}
+	if second.StatusCode >= 400 {
+		_ = second.Body.Close()
+		return resp, nil
+	}
+	_ = resp.Body.Close()
+	ri.addCredNote(gitRetryNote)
+	return second, nil
 }
 
 // send sends a request upstream: the address check of the host, then the
@@ -679,6 +735,23 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
 		w.WriteHeader(re.StatusCode)
+		_, _ = io.WriteString(w, msg)
+		return
+	}
+	// The credential helper of the secret of this host failed. The error
+	// of the helper stays on the host: the guest gets the name only.
+	var he *credentials.SecretError
+	if errors.As(err, &he) {
+		text := cleanText(he.Error(), 300)
+		if ri != nil {
+			ri.addCredNote(strings.ToUpper(text[:1]) + text[1:] + ".")
+		}
+		// The helper store logs the error and sends the alert.
+		p.f.log.Debug("gateway: a credential helper failed, so the request fails", "host", hostLabel(ri), "scope", he.Scope, "name", he.Name, "helper", he.Helper)
+		msg := "Sandpit gateway: " + text + ".\n" + he.Hint() + "\n"
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
+		w.WriteHeader(http.StatusBadGateway)
 		_, _ = io.WriteString(w, msg)
 		return
 	}
@@ -1088,6 +1161,9 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if ri.scrubE != nil {
 			rec.Reason = cleanText(rec.Reason+" "+ri.scrubE.Error(), 1000)
+		}
+		if ri.credNote != "" {
+			rec.Reason = cleanText(rec.Reason+ri.credNote, 1000)
 		}
 		ri.mu.Unlock()
 		rec.Status = cw.status

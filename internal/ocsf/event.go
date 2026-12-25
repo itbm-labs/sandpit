@@ -160,6 +160,8 @@ var alertTitles = map[string]string{
 	events.AlertDriverPlugin:     "Driver plug-in failure",
 	events.AlertAuthBlocked:      "Authentication blocked",
 	events.AlertCredentialRate:   "Credential rate limit",
+
+	events.AlertCredentialRejected: "Credential refused by a server",
 }
 
 // Limits of the details of an alert.

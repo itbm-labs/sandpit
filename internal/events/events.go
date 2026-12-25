@@ -106,6 +106,9 @@ const (
 	// AlertCredentialRate tells that a credential binding of a sandbox is
 	// over its rate limit.
 	AlertCredentialRate = "credential-rate"
+	// AlertCredentialRejected tells that a server refused a secret that
+	// the gateway wrote into a request, for example with HTTP 401.
+	AlertCredentialRejected = "credential-rejected"
 )
 
 // Review actions of the Review event.

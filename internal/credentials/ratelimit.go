@@ -528,6 +528,15 @@ func (v value) oauthUsed(r *http.Request, host string, port uint16) bool {
 // placeholder, and the gateway changes it while it sends it, so a request
 // with such a body counts too.
 func customUsed(r *http.Request, o value) bool {
+	if o.b.Placeholder == "" {
+		return false
+	}
+	return customInHead(r, o) || r.Body != nil && r.Body != http.NoBody && identityBody(r.Header)
+}
+
+// customInHead tells if the placeholder of the custom secret owner o is in
+// a header value or in the query, as customUsed looks for it.
+func customInHead(r *http.Request, o value) bool {
 	p := o.b.Placeholder
 	if p == "" {
 		return false
@@ -551,5 +560,5 @@ func customUsed(r *http.Request, o value) bool {
 			}
 		}
 	}
-	return r.Body != nil && r.Body != http.NoBody && identityBody(r.Header)
+	return false
 }

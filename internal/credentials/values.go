@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Redacted replaces a secret value or a placeholder in text for logs,
@@ -17,11 +18,12 @@ const Redacted = "[redacted]"
 // refresh, it refreshes the OAuth records that expire soon. On a store
 // error, it returns the error and Values that know no value.
 func (i *Injector) values(ctx context.Context, sb *Sandbox, refresh bool) (*Values, error) {
+	loaded := time.Now()
 	vals, err := i.load(ctx, sb, refresh)
 	if err != nil {
 		return &Values{err: err}, err
 	}
-	out := &Values{vals: vals, budget: &i.budget, replace: &i.replace, limits: i.limits}
+	out := &Values{vals: vals, budget: &i.budget, replace: &i.replace, limits: i.limits, rejections: i.rejections, loaded: loaded}
 	if sb != nil {
 		out.sandbox = sb.Name
 	}

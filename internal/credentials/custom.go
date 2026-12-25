@@ -718,7 +718,7 @@ func (s *Sandbox) envWith(store secrets.Store, custom CustomLookup) map[string]s
 		if !ok {
 			continue
 		}
-		if _, err := lookupCustomValue(store, c); err != nil {
+		if _, err := lookupCustomValue(store, c); err != nil && !helperFailed(err) {
 			continue
 		}
 		if c.Scope == secrets.ScopeGlobal {

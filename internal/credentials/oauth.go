@@ -59,6 +59,9 @@ type InjectorOptions struct {
 	// request from the limit of each binding that it writes. Nil means no
 	// limit.
 	RateLimits *RateLimiter
+	// Rejections keeps the secrets that a server refused (see
+	// Values.Answered). Nil means that the injector keeps none.
+	Rejections *Rejections
 }
 
 // NewInjectorOptions returns an injector with the options. It reads the
@@ -69,6 +72,7 @@ func NewInjectorOptions(o InjectorOptions) *Injector {
 	i := newInjector(o.Store, o.Custom)
 	i.oauth = o.OAuth
 	i.limits = o.RateLimits
+	i.rejections = o.Rejections
 	if o.Providers != nil {
 		i.providers = compileProviders(o.Providers)
 	}
