@@ -291,11 +291,11 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
                   <td className="actions-cell">
                     <div className="actions">
                       {noRule ? (
-                        <span className="muted nowrap" title={noRule}>
+                        <span className="muted" title={noRule}>
                           No rule
                         </span>
                       ) : rule === "deny" ? (
-                        <span className="muted nowrap" title={DenyWins}>
+                        <span className="muted" title={DenyWins}>
                           Denied by a rule
                         </span>
                       ) : (
