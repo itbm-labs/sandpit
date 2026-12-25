@@ -732,8 +732,15 @@ daemon also makes a base disk with all the layers at the first start.
    RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev \
     && rm -rf /var/lib/apt/lists/*
+   RUN npm install --global --prefix /usr/local @anthropic-ai/claude-code@2.1.332 \
+    && npm cache clean --force
    USER agent
    ```
+
+   A base template has no agent, so this Dockerfile installs Claude Code.
+   For another agent, copy the install commands from its Dockerfile in
+   `templates/NAME/`. For a template with no agent, remove the `npm`
+   commands and use the template with `sandpit run shell`.
 
    For a smaller template with no Docker Engine, start from `base:1-slim`.
 
@@ -787,15 +794,21 @@ $ sandpit template build -t claude-pg:1 .
   command. On the microVM backends, the builder sandbox runs the full
   Docker Engine.
 
-To make a template from the changes on the disk of a sandbox, use
-`sandpit template save`. See
-[Save a sandbox as a template](#save-a-sandbox-as-a-template).
+To make a template with no Dockerfile, install your tools in a sandbox of
+the agent and use `sandpit template save`. The new template keeps the agent.
+See [Save a sandbox as a template](#save-a-sandbox-as-a-template). To change
+the Dockerfile of an official agent template, see
+[Customise an agent template](#customise-an-agent-template).
 
 ### Rules for a custom template
 
 - Start from a [base template](#base-templates), or make sure that the image
   has a non-root user `agent` and `sudo`. `sandpit-init` makes the `agent`
   user if the image has none.
+- Install the agent in the image. The base templates have no agent. When the
+  image does not have the agent, `sandpit run claude` stops with the error
+  `exec "claude": executable file not found in $PATH`. Then install the
+  agent in the image, build it again and make a new sandbox.
 - Install tools system-wide, for example in `/usr/local`. At start,
   `sandpit-init` gives the `agent` user the UID of your host user.
 - Do not start services in the image. `sandpit-init` is PID 1. It starts
@@ -807,7 +820,8 @@ To make a template from the changes on the disk of a sandbox, use
 
 ### Use a custom template as the default of an agent
 
-Set the template of an agent in `~/.config/sandpit/settings.yaml`:
+Set the template of an agent in `~/.config/sandpit/settings.yaml`. The
+template must have the agent:
 
 ```yaml
 agents:

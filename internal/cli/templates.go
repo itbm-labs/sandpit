@@ -38,7 +38,8 @@ To select one for a new sandbox, use --template, for example:
 sandpit run claude --template full. To change the default for all new
 sandboxes, set templates.base_image in the settings. For a template of your
 own, start the Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1-docker.
-The other two images are base:1-slim and base:1 (full).
+The other two images are base:1-slim and base:1 (full). A base template has
+no agent, so the Dockerfile must also install the agent.
 
 The official agent templates are not published. The daemon makes each one
 from the base template and the packages of the vendor, the first time that a

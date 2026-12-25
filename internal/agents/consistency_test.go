@@ -530,3 +530,43 @@ RUN echo LABEL x=y
 		}
 	}
 }
+
+// TestCustomTemplateDocs checks the example Dockerfile of "Make a custom
+// template" in docs/templates.md. The page uses the template with claude, and
+// the base templates have no agent, so the Dockerfile must install the npm
+// package of the official template claude-code.
+func TestCustomTemplateDocs(t *testing.T) {
+	read := func(elem ...string) string {
+		data, err := os.ReadFile(filepath.Join(append([]string{repoRoot}, elem...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	_, section, ok := strings.Cut(read("docs", "templates.md"), "\n## Make a custom template\n")
+	if !ok {
+		t.Fatal("docs/templates.md has no section \"Make a custom template\"")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	if !strings.Contains(section, "$ sandpit run claude --template ") {
+		t.Error("the section does not use the template with claude")
+	}
+	block := regexp.MustCompile("(?s)\n *```dockerfile\n(.*?)\n *```\n").FindStringSubmatch(section)
+	if block == nil {
+		t.Fatal("the section has no Dockerfile")
+	}
+	insts := dockerfileInstructions(block[1])
+	if len(insts) == 0 || insts[0] != "FROM "+baseImage {
+		t.Errorf("the Dockerfile does not start from the default base template %s:\n%s", baseImage, block[1])
+	}
+
+	official := regexp.MustCompile(`npm install --global --prefix /usr/local "([^"$]+@)\$\{CLAUDE_CODE_VERSION\}"`).
+		FindStringSubmatch(read("templates", "claude-code", "Dockerfile"))
+	if official == nil {
+		t.Fatal("templates/claude-code/Dockerfile installs no npm package")
+	}
+	install := regexp.MustCompile(`^RUN npm install --global --prefix /usr/local ` + regexp.QuoteMeta(official[1]) + `\d+\.\d+\.\d+( |$)`)
+	if !slices.ContainsFunc(insts, install.MatchString) {
+		t.Errorf("the Dockerfile does not install Claude Code (%s):\n%s", install, block[1])
+	}
+}
