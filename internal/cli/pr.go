@@ -164,9 +164,6 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 	if err != nil {
 		return err
 	}
-	if !workspace.ValidBranch(b.Branch) || !workspace.ValidObjectID(b.Work.Commit) || !workspace.ValidObjectID(b.Work.Base) {
-		return &sandpitError{msg: "the daemon returned a branch that is not valid"}
-	}
 	if o.expect != "" && b.Work.Commit != o.expect {
 		return &cmdError{msg: fmt.Sprintf("the work of sandbox %s changed: the branch %s has the commit %.10s now, and not %.10s", clean(sb.Name), clean(b.Branch), b.Work.Commit, o.expect),
 			hint: "Nothing was pushed. Look at the changes again."}
@@ -267,8 +264,9 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 	return a.printPR(b, opened)
 }
 
-// prBranch makes the branch with the work of sb. named tells that the commit
-// with the files of the sandbox has a message that describes the work.
+// prBranch makes the branch with the work of sb. The names in b are valid.
+// named tells that the commit with the files of the sandbox has a message that
+// describes the work.
 //
 // The sandbox of a task also has the files that the check made. So prBranch
 // uses the saved result of the attempt, when the user does not want the files
@@ -294,10 +292,21 @@ func (a *app) prBranch(cmd *cobra.Command, c *client.Client, sb *api.Sandbox, o 
 			}
 			return nil, false, &cmdError{msg: which + " changed no file", hint: "To use the files that the sandbox has now, add: --from sandbox"}
 		}
-		a.infof("The branch has the saved result of %s. To use the files that the sandbox has now, add: --from sandbox", which)
 		if b, err = c.PickTaskAttempt(ctx, t.Id, at.Number, o.branch); err != nil {
 			return nil, false, a.taskErr(err)
 		}
+		if err := checkPRBranch(b); err != nil {
+			return nil, false, err
+		}
+		has, err := hasResult(ctx, b, at.Result.Work.Commit)
+		if err != nil {
+			return nil, false, &cmdError{msg: "cannot compare the branch " + clean(b.Branch) + " with the saved result: " + err.Error()}
+		}
+		if !has {
+			return nil, false, &cmdError{msg: fmt.Sprintf("the branch %s has newer work of the sandbox than the saved result of %s", clean(b.Branch), which),
+				hint: "Nothing was pushed, and the branch stays as it is. To use the files that the sandbox has now, give: --from sandbox. To use the saved result, give another name with: --branch NAME"}
+		}
+		a.infof("The branch has the saved result of %s. To use the files that the sandbox has now, add: --from sandbox", which)
 		return b, true, nil
 	}
 	req := api.SandboxBranchCreate{}
@@ -331,7 +340,38 @@ func (a *app) prBranch(cmd *cobra.Command, c *client.Client, sb *api.Sandbox, o 
 		}
 		return nil, false, &cmdError{msg: "sandbox " + name + " has no work: there is no new commit and no changed file", hint: "Look at its files with: sandpit exec " + name + " -- git status"}
 	}
-	return b, req.Message != nil, nil
+	return b, req.Message != nil, checkPRBranch(b)
+}
+
+// checkPRBranch checks the names that the daemon returned.
+func checkPRBranch(b *api.SandboxBranch) error {
+	if !workspace.ValidBranch(b.Branch) || !workspace.ValidObjectID(b.Work.Commit) || !workspace.ValidObjectID(b.Work.Base) {
+		return &sandpitError{msg: "the daemon returned a branch that is not valid"}
+	}
+	return nil
+}
+
+// hasResult tells if the branch b has the files of the commit result, which
+// is the saved result of an attempt. The daemon leaves a branch as it is when
+// it has newer work of the sandbox, because the result would undo this work.
+// The branch then does not have the result, and pr must not publish it as the
+// result. A branch that moved forward to the result has another commit with
+// the same files.
+func hasResult(ctx context.Context, b *api.SandboxBranch, result string) (bool, error) {
+	if b.Work.Commit == result {
+		return true, nil
+	}
+	store, err := workspace.OpenObjects(ctx, b.Work.Repository)
+	if err != nil {
+		return false, err
+	}
+	defer store.Close()
+	want, err := store.TreeOf(ctx, result)
+	if err != nil {
+		return false, err
+	}
+	got, err := store.TreeOf(ctx, b.Work.Commit)
+	return err == nil && got == want, err
 }
 
 // prAttempt returns the task and the attempt of the sandbox sb, or nil.
