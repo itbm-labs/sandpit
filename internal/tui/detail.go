@@ -358,6 +358,9 @@ func (v *detailView) infoView(w, h int) string {
 		lines = append(lines, truncate("  "+pad("State", 11)+" ", w)+st.state(sb.State).Render(state))
 	}
 	add("Agent", termtext.OneLine(sb.Agent, maxText))
+	act, msg := v.e.activityFields(&sb)
+	add("Activity", act)
+	add("Message", msg)
 	add("Backend", termtext.OneLine(sb.Backend, maxText))
 	add("Template", termtext.OneLine(sb.Template.Ref, maxText))
 	add("Mode", termtext.OneLine(string(sb.Mode), maxText))

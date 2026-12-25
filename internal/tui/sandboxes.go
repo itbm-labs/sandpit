@@ -142,7 +142,7 @@ func (t *sandboxesTab) visible() []row {
 		if sb.Workspace != nil {
 			ws = *sb.Workspace
 		}
-		for _, s := range []string{sb.Name, sb.Agent, string(sb.State), sb.Backend, ws} {
+		for _, s := range []string{sb.Name, sb.Agent, string(sb.State), agentState(&sb).Label(), sb.Backend, ws} {
 			if strings.Contains(strings.ToLower(termtext.OneLine(s, maxText)), f) {
 				out = append(out, r)
 				break
@@ -380,8 +380,8 @@ const (
 // columns returns the widths of the name and the workspace columns for a
 // screen of w cells, and tells which other columns fit.
 type columns struct {
-	name, workspace int
-	backend, memory bool
+	name, activity, workspace int
+	backend, memory           bool
 }
 
 func (t *sandboxesTab) columns(rows []row, w int) columns {
@@ -390,9 +390,12 @@ func (t *sandboxesTab) columns(rows []row, w int) columns {
 		nameW = max(nameW, width(termtext.OneLine(r.sb.Name, maxName)))
 	}
 	nameW = min(nameW, maxName)
-	c := columns{name: nameW, backend: true, memory: true}
+	c := columns{name: nameW, activity: activityWidth(rows), backend: true, memory: true}
 	fixed := func() int {
 		n := colMarker + c.name + 1 + colAgent + 1 + colState + 1 + colCPU + 1
+		if c.activity > 0 {
+			n += c.activity + 1
+		}
 		if c.backend {
 			n += colBackend + 1
 		}
@@ -410,13 +413,19 @@ func (t *sandboxesTab) columns(rows []row, w int) columns {
 	if w-fixed() < minWS {
 		c.name = max(minName, w-fixed()+c.name-minWS)
 	}
+	if w < fixed() {
+		c.activity = 0
+	}
 	c.workspace = max(w-fixed(), 0)
 	return c
 }
 
 // line renders the cells of one row of the table.
-func (c columns) line(marker, name, agent, state, backend, cpu, memory, workspace string) []string {
+func (c columns) line(marker, name, agent, state, activity, backend, cpu, memory, workspace string) []string {
 	out := []string{pad(marker, colMarker) + pad(name, c.name), pad(agent, colAgent), pad(state, colState)}
+	if c.activity > 0 {
+		out = append(out, pad(activity, c.activity))
+	}
 	if c.backend {
 		out = append(out, pad(backend, colBackend))
 	}
@@ -434,7 +443,7 @@ func (t *sandboxesTab) view(w, h int) string {
 	st := t.e.st
 	rows := t.visible()
 	c := t.columns(rows, w-1)
-	head := strings.Join(c.line("", "NAME", "AGENT", "STATE", "BACKEND", "CPU", "MEMORY", "WORKSPACE"), " ")
+	head := strings.Join(c.line("", "NAME", "AGENT", "STATE", "ACTIVITY", "BACKEND", "CPU", "MEMORY", "WORKSPACE"), " ")
 	lines := []string{st.header.Render(truncate(head, w))}
 	switch {
 	case !t.e.loaded:
@@ -472,13 +481,20 @@ func (t *sandboxesTab) rowLine(r row, c columns, selected bool, w int) string {
 		marker = ">"
 	}
 	state := termtext.OneLine(string(sb.State), colState)
-	cells := c.line(marker, termtext.OneLine(sb.Name, maxText), termtext.OneLine(sb.Agent, maxText), state,
+	act := activity(&sb, t.e.o.Now())
+	if act == "" {
+		act = "-"
+	}
+	cells := c.line(marker, termtext.OneLine(sb.Name, maxText), termtext.OneLine(sb.Agent, maxText), state, act,
 		termtext.OneLine(sb.Backend, maxText), cpu, mem, ws)
 	if selected {
 		return st.selected.Render(pad(strings.Join(cells, " "), w))
 	}
-	// Colour the state cell only.
+	// Colour only the state of the sandbox and of its agent.
 	cells[2] = st.state(sb.State).Render(cells[2])
+	if c.activity > 0 {
+		cells[3] = st.activity(agentState(&sb)).Render(cells[3])
+	}
 	return strings.Join(cells, " ")
 }
 
@@ -498,6 +514,9 @@ func (t *sandboxesTab) info() string {
 		}
 	}
 	s := fmt.Sprintf("%s, %d running", count(t.e.total, "sandbox", "sandboxes"), running)
+	if n := t.e.waiting(); n > 0 {
+		s += ", " + count(n, "agent waits for you", "agents wait for you")
+	}
 	if t.e.total > len(t.e.rows) {
 		s += fmt.Sprintf(" (the dashboard shows the first %d)", len(t.e.rows))
 	}
