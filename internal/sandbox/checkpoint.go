@@ -311,7 +311,7 @@ func checkpointParts(sb *Sandbox, parts []CheckpointPart) (disk, ws, explicit bo
 		}
 	}
 	if ws && !hostWorkspace(sb) {
-		return false, false, false, errInvalid("Make a checkpoint of the disk: it has the files of the sandbox.",
+		return false, false, false, errInvalid("The files of the sandbox are on its disk. Use only the disk part, which is the default.",
 			"sandbox %s is in %s mode, so it has no workspace on the host", sb.Name, sb.Mode)
 	}
 	return disk, ws, true, nil

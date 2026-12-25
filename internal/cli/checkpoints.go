@@ -427,7 +427,7 @@ a short copy of the disk first. This can need some time.`,
 			if a.jsonOut() {
 				return a.printJSON(d)
 			}
-			return a.printCheckpointDiff(d, args[0], patch, a.useColor(color))
+			return a.printCheckpointDiff(d, args, patch, a.useColor(color))
 		},
 	}
 	partFlag(cmd, &only, "compare")
@@ -445,9 +445,10 @@ type checkpointSection struct {
 	guest bool
 }
 
-// printCheckpointDiff shows a comparison. The notes of the daemon and the
-// lists that are not complete go to stderr.
-func (a *app) printCheckpointDiff(d *api.CheckpointDiff, name string, patch, color bool) error {
+// printCheckpointDiff shows a comparison. args are the arguments of the
+// command. The notes of the daemon and the lists that are not complete go to
+// stderr.
+func (a *app) printCheckpointDiff(d *api.CheckpointDiff, args []string, patch, color bool) error {
 	for _, n := range strs(d.Notes) {
 		a.infof("Note: %s", oneLine(n))
 	}
@@ -476,9 +477,9 @@ func (a *app) printCheckpointDiff(d *api.CheckpointDiff, name string, patch, col
 	if total == 0 {
 		to := "now"
 		if d.To != client.CheckpointCurrent {
-			to = "checkpoint " + clean(d.To)
+			to = "checkpoint " + diffLabel(d.To, args[2:])
 		}
-		a.infof("Sandbox %s has no changes between checkpoint %s and %s.", clean(name), clean(d.From), to)
+		a.infof("Sandbox %s has no changes between checkpoint %s and %s.", clean(args[0]), diffLabel(d.From, args[1:]), to)
 		return nil
 	}
 	w := a.out
@@ -501,6 +502,15 @@ func (a *app) printCheckpointDiff(d *api.CheckpointDiff, name string, patch, col
 		}
 	}
 	return nil
+}
+
+// diffLabel returns the name of the checkpoint id that the user gave as the
+// first of args. "latest" can be another checkpoint later, so it gives the ID.
+func diffLabel(id string, args []string) string {
+	if len(args) == 0 || args[0] == client.CheckpointLatest {
+		return clean(id)
+	}
+	return clean(args[0])
 }
 
 // printCheckpointChange writes the line of one change. With -q, it writes
