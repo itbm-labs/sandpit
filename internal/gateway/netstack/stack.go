@@ -47,6 +47,16 @@ var (
 	// guest is the only peer, on a link that keeps the order of the frames,
 	// so no old segment can come later. The port is free at once.
 	tcpTimeWait time.Duration
+	// tcpSendBuffer is the largest send buffer of a guest connection, and so
+	// the largest number of its bytes on the way to the guest. The TAP
+	// device does not wait for the guest: it drops the frames that do not
+	// fit in the receive buffer of the packet socket of runsc. In rootless
+	// mode, that buffer holds two times net.core.rmem_max, by default 416
+	// KiB with the overhead of the kernel. One download thus loses nothing.
+	tcpSendBuffer = 256 << 10
+	// tcpMinRTO is the shortest retransmission timeout. The guest is on the
+	// same host, so the 200 ms of gVisor only make a wait longer.
+	tcpMinRTO = 50 * time.Millisecond
 	// maxTCPFlows is the number of open guest TCP connections. A new
 	// connection above it gets a reset.
 	maxTCPFlows int64 = 8192
@@ -83,6 +93,8 @@ type stack struct {
 
 	// dgram is the datagram link while the stack uses one. Tests use it.
 	dgram *dgramLink
+	// ts is the gVisor stack while the stack runs. Tests use it.
+	ts atomic.Pointer[tstack.Stack]
 	// stream is the stream link of LinkStream, from New on.
 	stream *streamLink
 
@@ -215,6 +227,7 @@ func (s *stack) run(ctx context.Context) error {
 		}
 		return err
 	}
+	s.ts.Store(ts)
 	<-ctx.Done()
 	// Close aborts all endpoints, so that the copy loops end; then wait for
 	// the goroutines that use the stack before it goes away.
@@ -246,6 +259,23 @@ func (s *stack) build() (*tstack.Stack, error) {
 	sack := tcpip.TCPSACKEnabled(true)
 	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &sack); e != nil {
 		return fail("enable SACK", e)
+	}
+	// The TAP device drops a burst of frames when a busy guest does not read
+	// them in time. After such a burst, the RACK recovery of gVisor sends
+	// about two segments for each retransmission timeout, so a download
+	// stands still for 20 s and more. The recovery of RFC 6675 sends all of
+	// them again in some round trips.
+	recovery := tcpip.TCPRecovery(0)
+	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &recovery); e != nil {
+		return fail("turn off RACK", e)
+	}
+	minRTO := tcpip.TCPMinRTOOption(tcpMinRTO)
+	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &minRTO); e != nil {
+		return fail("set the shortest retransmission timeout", e)
+	}
+	sendBuffer := tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: tcpSendBuffer, Max: tcpSendBuffer}
+	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &sendBuffer); e != nil {
+		return fail("set the send buffer", e)
 	}
 	moderate := tcpip.TCPModerateReceiveBufferOption(true)
 	if e := ts.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate); e != nil {

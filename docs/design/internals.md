@@ -1834,6 +1834,21 @@ stack has a forwarder and no listener. With the 60 s of gVisor, a guest that
 used a source port again waited for up to 63 s. The guest link is IPv4 only,
 so there is no second path to set.
 
+The TAP device does not wait for the guest. It drops the frames that do not
+fit in the receive buffer of the packet socket of runsc. In rootless mode,
+`net.core.rmem_max` of the host limits that buffer. Three settings make such
+a loss cheap:
+
+- The send buffer of a connection has at most 256 KiB. One download thus fits
+  in the buffer, and loses nothing.
+- RACK is off, so gVisor uses the recovery of RFC 6675. The RACK recovery of
+  gVisor sent about two segments for each retransmission timeout after the
+  loss of a burst. A download of 64 MiB then stood still for 5 s to 33 s.
+- The shortest retransmission timeout is 50 ms, not 200 ms. The guest is on
+  the same host.
+
+`TestTCPBusyGuest` simulates a guest that reads its frames too slowly.
+
 ### Stage 0 in the guest
 
 In a microVM, the kernel starts `sandpit-init` on the boot share: a

@@ -80,9 +80,17 @@ func newHarness(t *testing.T, link LinkKind) *harness {
 // newHarnessOn is newHarness on a socket pair of type typ.
 func newHarnessOn(t *testing.T, link LinkKind, typ int) *harness {
 	t.Helper()
+	return newHarnessWith(t, typ, Options{Link: link})
+}
+
+// newHarnessWith is newHarnessOn for a stack with the options o. It sets
+// the file descriptor and the session of o.
+func newHarnessWith(t *testing.T, typ int, o Options) *harness {
+	t.Helper()
 	fds := socketPair(t, typ)
-	h := &harness{t: t, link: link, guestFD: fds[1], headers: make(chan helperproto.StreamHeader, 100), done: make(chan error, 1)}
-	st, err := New(Options{TapFD: fds[0], Link: link, Session: func() *helperproto.Session { return h.sess.Load() }})
+	h := &harness{t: t, link: o.Link, guestFD: fds[1], headers: make(chan helperproto.StreamHeader, 100), done: make(chan error, 1)}
+	o.TapFD, o.Session = fds[0], func() *helperproto.Session { return h.sess.Load() }
+	st, err := New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,11 +173,17 @@ func newGuestLink(t *testing.T, link LinkKind, fd int) tstack.LinkEndpoint {
 // guestStack makes a gVisor stack with the guest address on the guest end.
 func (h *harness) guestStack() *tstack.Stack {
 	h.t.Helper()
+	return h.guestStackOn(newGuestLink(h.t, h.link, h.guestFD))
+}
+
+// guestStackOn is guestStack on the guest link link.
+func (h *harness) guestStackOn(link tstack.LinkEndpoint) *tstack.Stack {
+	h.t.Helper()
 	gs := tstack.New(tstack.Options{
 		NetworkProtocols:   []tstack.NetworkProtocolFactory{ipv4.NewProtocol, arp.NewProtocol},
 		TransportProtocols: []tstack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
-	if e := gs.CreateNIC(1, newGuestLink(h.t, h.link, h.guestFD)); e != nil {
+	if e := gs.CreateNIC(1, link); e != nil {
 		h.t.Fatal(e)
 	}
 	if e := gs.AddProtocolAddress(1, tcpip.ProtocolAddress{
