@@ -53,7 +53,9 @@ To start an agent, set its secret and run it in your project. See
   [Agent versions](templates.md#agent-versions).
 - The sandbox allows the hosts of the agent in all policy presets. See
   [Agent rules](network-policy.md#agent-rules). The telemetry hosts of the
-  vendors are not in these rules.
+  vendors are not in these rules. But Codex can send usage data to
+  `chatgpt.com`, a host that its ChatGPT login needs. To turn this off for a
+  run, use `sandpit run codex -- -c analytics.enabled=false`.
 
 ## Start an agent
 
