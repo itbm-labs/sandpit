@@ -45,6 +45,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // The outcomes of a test.
@@ -470,7 +472,7 @@ func stopPrograms() {
 		return
 	}
 	dirs := []string{dir}
-	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+	if real, err := realpath.Eval(dir); err == nil && real != dir {
 		dirs = append(dirs, real)
 	}
 	for _, d := range dirs {
