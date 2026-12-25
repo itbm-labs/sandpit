@@ -1339,7 +1339,7 @@ func TestRmAsksForPendingChanges(t *testing.T) {
 }
 
 // TestRemoveUncountedChanges checks that rm, prune and reset ask about a
-// sandbox in review mode whose changes the daemon could not count at the stop.
+// sandbox in review mode whose changes the daemon did not count.
 func TestRemoveUncountedChanges(t *testing.T) {
 	h := newHarness(t)
 	h.term.isTerm = true
@@ -1361,7 +1361,7 @@ func TestRemoveUncountedChanges(t *testing.T) {
 	add("c", api.SandboxStateStopped, 1, false)
 	add("d", api.SandboxStateRunning, 4, true)
 	add("e", api.SandboxStateStopped, 0, false)
-	no("Sandpit could not count the changes of sandbox a at its stop, so it can have changes that you did not apply. Remove it and lose them? [y/N]", "rm", "a")
+	no("Sandpit did not count the changes of sandbox a, so it can have changes that you did not apply. Remove it and lose them? [y/N]", "rm", "a")
 	no("Sandbox b had 2 changes that you did not apply at the last check, and it can have more. Remove it and lose them? [y/N]", "rm", "b")
 	no("Remove 4 stopped sandboxes and their disks (a, b, c, e), and lose changes of review mode that you did not apply (a: not checked, b: 2 or more, c: 1)? [y/N]", "prune")
 	h.srv.AddSandbox(cloneSandbox("f", func(c *api.CloneInfo) { c.UncommittedFiles = ptr(3) }))
@@ -1372,6 +1372,14 @@ func TestRemoveUncountedChanges(t *testing.T) {
 	if n := strings.Count(h.out(), "not checked"); n != 1 {
 		t.Errorf("ls:\n%s", h.out())
 	}
+	// A fork that did not start had no stop.
+	h.srv.AddSandbox(api.Sandbox{Id: "id-g", Name: "g", Agent: "claude", Mode: api.Review, Workspace: &ws, State: api.SandboxStateStopped,
+		ForkedFrom: &api.ForkSource{Id: "id-c", Name: "c"}, Review: &api.ReviewInfo{Unchecked: ptr(true)}})
+	no("Sandpit did not count the changes of sandbox g, so it can have changes that you did not apply. Remove it and lose them? [y/N]", "rm", "g")
+	if strings.Contains(h.errs(), "stop") {
+		t.Errorf("the question names a stop: %q", h.errs())
+	}
+	h.mustRun(0, "rm", "-f", "g")
 	h.mustRun(0, "rm", "e")
 	h.mustRun(0, "rm", "-f", "a", "b", "c", "d", "f")
 	no("Remove all 0 sandboxes and their disks, reset the policy, empty the registry mirror and remove the package caches? The conversations of the agents stay in the history. [y/N]", "reset")

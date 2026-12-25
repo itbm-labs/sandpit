@@ -1448,7 +1448,8 @@ For review mode, it is the number of changes that you did not apply. For
 clone mode, it is the number of commits that you did not merge, of files that
 are not committed and of Git stash entries. The numbers come from the last
 check: a diff, an apply, the end of an agent session or a stop. "not checked"
-is for a stopped clone that the daemon could not check.
+is for a stopped sandbox whose work the daemon did not check, for example a
+fork that did not start yet.
 
 The column ALERTS is there when a sandbox changed something that can run code
 on the host. It is the number of open alerts: see them with sandpit guard ls.`,
@@ -1880,7 +1881,8 @@ sandpit-NAME/* with commits that you did not merge stay.
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop. Rm also asks
-when Sandpit could not count the changes at the stop.
+when Sandpit did not count the changes, for example in a fork that did not
+start yet.
 
 Rm also asks first when the sandbox has checkpoints that you made (sandpit
 checkpoint). They are lost with the sandbox.
@@ -2081,7 +2083,9 @@ func (a *app) confirmPending(ctx context.Context, c *client.Client, sb *api.Sand
 
 // reviewRemoveQuestion returns the question before the remove of a stopped
 // sandbox in review mode, or "" when the remove loses nothing. An older daemon
-// gives no unchecked field.
+// gives no unchecked field. Not only a stop with no count gives unchecked
+// changes: a new fork or a restored disk had no stop, so the question does not
+// name the reason.
 func reviewRemoveQuestion(sb *api.Sandbox) string {
 	r := sb.Review
 	if r == nil {
@@ -2092,7 +2096,7 @@ func reviewRemoveQuestion(sb *api.Sandbox) string {
 	case unknown && r.Pending > 0:
 		return fmt.Sprintf("Sandbox %s had %s that you did not apply at the last check, and it can have more. Remove it and lose them?", name, plural(r.Pending, "change"))
 	case unknown:
-		return fmt.Sprintf("Sandpit could not count the changes of sandbox %s at its stop, so it can have changes that you did not apply. Remove it and lose them?", name)
+		return fmt.Sprintf("Sandpit did not count the changes of sandbox %s, so it can have changes that you did not apply. Remove it and lose them?", name)
 	case r.Pending > 0:
 		return fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", name, plural(r.Pending, "change"))
 	}

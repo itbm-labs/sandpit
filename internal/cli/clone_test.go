@@ -35,7 +35,7 @@ func TestRmCloneQuestion(t *testing.T) {
 		{"older-daemon", func(c *api.CloneInfo) { *c = api.CloneInfo{Remote: c.Remote, Ready: true} }, ""},
 		{"commits", func(c *api.CloneInfo) { c.UnfetchedCommits = ptr(2) }, "Sandbox commits has 2 commits that are not on the host. Remove the sandbox and lose this work?"},
 		{"files", func(c *api.CloneInfo) { c.UncommittedFiles, c.Stashes = ptr(1), ptr(2) }, "Sandbox files has 1 file that is not committed and 2 Git stash entries. Remove the sandbox and lose this work?"},
-		{"unchecked", func(c *api.CloneInfo) { c.Unchecked = ptr(true) }, "Sandpit could not check the clone of sandbox unchecked at its stop, so it can have commits that are not on the host. Remove the sandbox and lose this work?"},
+		{"unchecked", func(c *api.CloneInfo) { c.Unchecked = ptr(true) }, "Sandpit did not check the clone of sandbox unchecked, so it can have commits that are not on the host. Remove the sandbox and lose this work?"},
 		{"more", func(c *api.CloneInfo) { c.Unchecked, c.UncommittedFiles = ptr(true), ptr(1) }, "Sandbox more had 1 file that is not committed at the last check, and it can have more. Remove the sandbox and lose this work?"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

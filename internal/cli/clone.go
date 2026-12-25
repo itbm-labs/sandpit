@@ -26,7 +26,8 @@ func cloneLost(cl *api.CloneInfo) string {
 
 // cloneRemoveQuestion returns the question before the remove of a stopped
 // sandbox in clone mode, or "" when the remove loses nothing. An older daemon
-// gives no unchecked field, and then there is no question.
+// gives no unchecked field, and then there is no question. As in
+// reviewRemoveQuestion, a clone with no check can be a new fork.
 func cloneRemoveQuestion(sb *api.Sandbox) string {
 	cl := sb.Clone
 	if cl == nil || !cl.Ready {
@@ -38,7 +39,7 @@ func cloneRemoveQuestion(sb *api.Sandbox) string {
 	case unknown && lost != "":
 		return fmt.Sprintf("Sandbox %s had %s at the last check, and it can have more. Remove the sandbox and lose this work?", name, lost)
 	case unknown:
-		return fmt.Sprintf("Sandpit could not check the clone of sandbox %s at its stop, so it can have commits that are not on the host. Remove the sandbox and lose this work?", name)
+		return fmt.Sprintf("Sandpit did not check the clone of sandbox %s, so it can have commits that are not on the host. Remove the sandbox and lose this work?", name)
 	case lost != "":
 		return fmt.Sprintf("Sandbox %s has %s. Remove the sandbox and lose this work?", name, lost)
 	}
