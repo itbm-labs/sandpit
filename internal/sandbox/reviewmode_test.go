@@ -602,6 +602,30 @@ func TestReviewPatchExpect(t *testing.T) {
 	}
 }
 
+// TestReviewPatchBinary checks the binary content of a patch, and the
+// object IDs of a host repository with SHA-256.
+func TestReviewPatchBinary(t *testing.T) {
+	te := newTestEnv(t)
+	sb, ws, u := reviewBox(te, "proj")
+	u.file("new.bin", "a\x00b")
+	p := readPatch(t, te, sb.Name, PatchOptions{})
+	if !strings.Contains(p, "\nBinary files /dev/null and b/new.bin differ\n") || strings.Contains(p, "GIT binary patch") {
+		t.Errorf("patch:\n%s", p)
+	}
+	p = readPatch(t, te, sb.Name, PatchOptions{Binary: true})
+	if !strings.Contains(p, "\nindex "+strings.Repeat("0", 40)+"..") || !strings.Contains(p, "\nGIT binary patch\nliteral 3\n") {
+		t.Errorf("patch:\n%s", p)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, filepath.Join(ws, ".git", "config"), "[extensions]\n\tobjectFormat = sha256\n")
+	p = readPatch(t, te, sb.Name, PatchOptions{Binary: true})
+	if !strings.Contains(p, "\nindex "+strings.Repeat("0", 64)+"..") {
+		t.Errorf("patch:\n%s", p)
+	}
+}
+
 func TestReviewDiffPatchApply(t *testing.T) {
 	te := newTestEnv(t)
 	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeReview}})

@@ -1,13 +1,16 @@
 diff --git a/dir/x b/dir/x
 new file mode 100644
+index 0000000000000000000000000000000000000000..587be6b4c3f93f93c489c0111bba5596147a26cb
 --- /dev/null
 +++ b/dir/x
 @@ -0,0 +1,1 @@
 +x
 diff --git a/empty b/empty
 new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/new.txt b/new.txt
 new file mode 100644
+index 0000000000000000000000000000000000000000..814f4a422927b82f5f8a43f8fab6d3839e3983f2
 --- /dev/null
 +++ b/new.txt
 @@ -0,0 +1,2 @@

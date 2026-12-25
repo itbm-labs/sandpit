@@ -525,7 +525,11 @@ or an absolute path in the workspace. A folder selects all the changes in
 it.
 
 The default output is a patch in the format of git diff. You can give the
-patch to git apply. The patch comes from the sandbox, so it is untrusted.
+patch to git apply. For a binary file, the patch has only a line that tells
+that the file is different, and git apply then refuses the patch. Use
+--binary to put the content of the binary files in the patch.
+
+The patch comes from the sandbox, so it is untrusted.
 On a terminal, and with colour, diff shows each control character as an
 escape sequence, for example \x1b. To a file or a pipe with no colour, diff
 writes the bytes of the patch with no change.
@@ -550,6 +554,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--binary` | Put the content of the binary files in the patch, for git apply. |
 | `--color STRING` | Colour the patch and the --stat output: auto, always or never (auto: only on a terminal, and only when NO_COLOR is empty and TERM is not dumb). The default is `auto`. |
 | `--name-only` | Show only the paths of the changes (the same as -q). |
 | `--name-status` | Show the kind, a conflict mark and the path of each change. |
@@ -562,7 +567,7 @@ Examples:
 $ sandpit diff claude-my-app
 $ sandpit diff claude-my-app --stat
 $ sandpit diff claude-my-app src/ README.md
-$ sandpit diff claude-my-app > changes.patch
+$ sandpit diff claude-my-app --binary > changes.patch
 ```
 
 ### sandpit exec

@@ -1,11 +1,13 @@
 diff --git a/l1 b/l1
 new file mode 120000
+index 0000000000000000000000000000000000000000..1de565933b05f74c75ff9a6520af5f9f8a5a2f1d
 --- /dev/null
 +++ b/l1
 @@ -0,0 +1,1 @@
 +target
 \ No newline at end of file
 diff --git a/l2 b/l2
+index 489ce0f857e7634a0eb9f328265a3e91fad49f61..3e5126c4e761fd09582fc517918a1601b218dff0 120000
 --- a/l2
 +++ b/l2
 @@ -1,1 +1,1 @@
@@ -15,12 +17,14 @@ diff --git a/l2 b/l2
 \ No newline at end of file
 diff --git a/p b/p
 deleted file mode 100644
+index f73f3093ff865c514c6c51f867e35f693487d0d3..0000000000000000000000000000000000000000
 --- a/p
 +++ /dev/null
 @@ -1,1 +0,0 @@
 -file
 diff --git a/p b/p
 new file mode 120000
+index 0000000000000000000000000000000000000000..f98eb10ae82b19af44956c0891e3cc36187fa092
 --- /dev/null
 +++ b/p
 @@ -0,0 +1,1 @@
@@ -28,6 +32,7 @@ new file mode 120000
 \ No newline at end of file
 diff --git a/q b/q
 deleted file mode 120000
+index 1de565933b05f74c75ff9a6520af5f9f8a5a2f1d..0000000000000000000000000000000000000000
 --- a/q
 +++ /dev/null
 @@ -1,1 +0,0 @@
@@ -35,6 +40,7 @@ deleted file mode 120000
 \ No newline at end of file
 diff --git a/q b/q
 new file mode 100644
+index 0000000000000000000000000000000000000000..3f899ea7ab51da801dbacbf633c168b0591d7765
 --- /dev/null
 +++ b/q
 @@ -0,0 +1,1 @@

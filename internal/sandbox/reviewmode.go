@@ -45,6 +45,9 @@ const (
 	// patchBuffer is the part of a patch that Patch reads before it
 	// returns, so that an error in this part comes before the body.
 	patchBuffer = 4 << 20
+	// reviewGitConfig is the largest size of the Git configuration of the
+	// host workspace that gitSHA256 reads.
+	reviewGitConfig = 1 << 20
 	// reviewGetBudget is the largest JSON size of the paths of one
 	// guestproto.OpReviewGet request. The request is one frame of at most
 	// guestproto.MaxFrame bytes, and its other fields are short.
@@ -1019,7 +1022,8 @@ func reviewError(name, what string, err error) *Error {
 		return errInvalid("Name the paths to apply.", "%s", msg)
 	case errors.Is(err, review.ErrPatchLimit):
 		return errInvalid("Name fewer paths, or show only the list of changes: sandpit diff --stat "+name,
-			"the patch of sandbox %s is larger than %d MiB", name, review.DefaultMaxPatchBytes>>20)
+			"the patch of sandbox %s is larger than %d MiB (%d MiB with the content of binary files)",
+			name, review.DefaultMaxPatchBytes>>20, review.DefaultMaxBinaryPatchBytes>>20)
 	}
 	return newError(CodeInternal, "Try again. The agent can change files while Sandpit reads them.",
 		"cannot %s of sandbox %s: %s", what, name, msg)
@@ -1097,6 +1101,7 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 		r.close()
 		return nil, reviewError(sb.Name, "check the changes", err)
 	}
+	po := review.PatchOptions{Context: o.Context, Binary: o.Binary, SHA256: r.gitSHA256(ctx)}
 	pctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
 	ps := &pipeStream{PipeReader: pr, cancel: cancel, done: make(chan struct{})}
@@ -1106,7 +1111,7 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 		// operation lock until then.
 		defer r.close()
 		var err error
-		if werr := review.WritePatch(pctx, pw, d, r.root, r.src, review.PatchOptions{Context: o.Context}); werr != nil {
+		if werr := review.WritePatch(pctx, pw, d, r.root, r.src, po); werr != nil {
 			err = r.fail(pctx, "write the patch", werr)
 		}
 		pw.CloseWithError(err)
@@ -1122,6 +1127,15 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 		return io.NopCloser(&head), nil
 	}
 	return &patchStream{Reader: io.MultiReader(&head, pr), ps: ps}, nil
+}
+
+// gitSHA256 tells if the Git repository of the host workspace has SHA-256
+// object IDs. "git apply" needs the IDs of the repository for a binary file.
+// A workspace that is not the top folder of a repository, or is a worktree,
+// gives false.
+func (r *reviewRun) gitSHA256(ctx context.Context) bool {
+	b, ok, err := review.ReadHost(ctx, r.root, ".git/config", reviewGitConfig)
+	return err == nil && ok && workspace.GitSHA256(b)
 }
 
 // patchStream is a patch that is larger than patchBuffer: the first part,

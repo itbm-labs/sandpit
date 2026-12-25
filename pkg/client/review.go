@@ -32,6 +32,10 @@ type PatchOptions struct {
 	// Context is the number of context lines around each change, from 0
 	// to 100. Nil means the default of the daemon, 3 lines.
 	Context *int
+	// Binary puts the content of the binary files in the patch, so that
+	// "git apply" can apply them. An older daemon ignores it: the patch then
+	// has a "Binary files ... differ" line for each binary file.
+	Binary bool
 	// Expect holds the digests of the changes that you saw, from the
 	// ReviewDiff of SandboxDiff. With items, the call uses POST, and the
 	// daemon gives a conflict when the changes of the patch are not
@@ -90,6 +94,10 @@ func (c *Client) SandboxPatch(ctx context.Context, sandbox string, opts *PatchOp
 			n := *opts.Context
 			body.Context = &n
 		}
+		if opts.Binary {
+			b := true
+			body.Binary = &b
+		}
 		resp, err = c.api.PostSandboxPatch(ctx, sandbox, body)
 	} else {
 		params := &api.GetSandboxPatchParams{}
@@ -101,6 +109,10 @@ func (c *Client) SandboxPatch(ctx context.Context, sandbox string, opts *PatchOp
 			if opts.Context != nil {
 				n := *opts.Context
 				params.Context = &n
+			}
+			if opts.Binary {
+				b := true
+				params.Binary = &b
 			}
 		}
 		resp, err = c.api.GetSandboxPatch(ctx, sandbox, params)

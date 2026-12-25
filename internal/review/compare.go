@@ -1321,6 +1321,14 @@ func (h *hostFS) hash(p string, fi fs.FileInfo) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
+// ReadHost reads the file p of the host workspace root, at most max bytes.
+// It gives nil and false when the file does not exist, is larger than max or
+// is not a regular file, or when the daemon cannot read it. It follows no
+// symbolic link.
+func ReadHost(ctx context.Context, root *os.Root, p string, max int64) ([]byte, bool, error) {
+	return newHostFS(ctx, root).readHost(p, max)
+}
+
 // readHost reads the host file p, at most max bytes. It gives the content,
 // or nil and false when the file is larger than max, is not a regular file
 // now, or the daemon cannot read it.

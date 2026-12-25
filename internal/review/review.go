@@ -153,6 +153,12 @@ const (
 	DefaultMaxFileBytes int64 = 8 << 20
 	// DefaultMaxPatchBytes is the largest size of a patch.
 	DefaultMaxPatchBytes int64 = 256 << 20
+	// DefaultMaxBinaryBytes is the largest size of a file of which a patch
+	// with binary content has the content.
+	DefaultMaxBinaryBytes int64 = 64 << 20
+	// DefaultMaxBinaryPatchBytes is the largest size of a patch with
+	// binary content.
+	DefaultMaxBinaryPatchBytes int64 = 1 << 30
 	// BinaryProbeBytes is the number of bytes at the start of a file in
 	// which a NUL byte makes the file binary.
 	BinaryProbeBytes = 8000

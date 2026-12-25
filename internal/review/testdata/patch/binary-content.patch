@@ -1,0 +1,84 @@
+diff --git a/big.txt b/big.txt
+index f284ce0a545ebc4eca27e7fa65fce92d457282e3..35193001f7056f75fb2d09f0bfbdff8ef6f06e09 100644
+GIT binary patch
+literal 80
+zc$@%G0I&aI3StUk3StUk3StUk3StUk3StUk3StUk3StUk3StUk3StUk3StUk3StUk
+o3StUk3StUk3StUk3StUk3StUk3StUk3StUk3StUk3StTa0J6Ri;Q#;t
+
+literal 80
+zc$@%G0I&aH3SkOi3SkOi3SkOi3SkOi3SkOi3SkOi3SkOi3SkOi3SkOi3SkOi3SkOi
+o3SkOi3SkOi3SkOi3SkOi3SkOi3SkOi3SkOi3SkOi3SkNZ0IXIJxc~qF
+
+diff --git a/empty b/empty
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+diff --git a/gone.bin b/gone.bin
+deleted file mode 100644
+index 5f2b2ca56c72a3e14646cc0748063002f8066c32..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+Hc$@<O00001
+
+literal 81
+zc$@%H0IvT4XK!w0XK!w0XK!w0XK!w0XK!w0XK!w0XK!w0XK!w0XK!w0XK!w0XK!w0
+pXK!w0XK!w0XK!w0XK!w0XK!w0XK!w0XK!w0XK!w0XK!w00{}ssAvFL1
+
+diff --git a/img.bin b/img.bin
+index f584f4041fdb85307f985f76fce8c128a0d12921..3f6bacbe99807ed423532c48a4a5be9c329a1b35 100644
+GIT binary patch
+literal 66
+zc$@%20KNZ-P)<hx0{{O1{{Q~}{{Q~}{{Q~}{{Q~}{{Q~}{{Q~}{{Q~}{{Q~}{{Q~}
+a{{Q~}{{Q~}{{Q~}{{Q~}{{Q~}{sRDc7CjdL
+
+literal 6
+Sc$@$R0QvukP)<hx0RsRA+5vC?
+
+diff --git a/l b/l
+index cfbf228838498e5c4285da47083efd5f369075e9..3fdc1c55da08fdcfb674e1104d3ba6eebb78b183 120000
+--- a/l
++++ b/l
+@@ -1,1 +1,1 @@
+-img.bin
+\ No newline at end of file
++new.bin
+\ No newline at end of file
+diff --git a/new.bin b/new.bin
+new file mode 100755
+index 0000000000000000000000000000000000000000..20b5be91886d0b6f26dc98a225c0dac05fe2c86e
+GIT binary patch
+literal 3
+Pc$@$O0Q~=90Ad3G0f+#^
+
+literal 0
+Hc$@<O00001
+
+diff --git a/p.bin b/p.bin
+deleted file mode 100755
+index b49e9d6ca1ffa4eb837355c69fd97b4d1947705f..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+Hc$@<O00001
+
+literal 2
+Oc$@$N0R8^}a037UasY7v
+
+diff --git a/p.bin b/p.bin
+new file mode 120000
+index 0000000000000000000000000000000000000000..baf72b1da3ee845c0543fe0acf4e02e1a031f397
+--- /dev/null
++++ b/p.bin
+@@ -0,0 +1,1 @@
++l
+\ No newline at end of file
+diff --git a/tool.bin b/tool.bin
+old mode 100644
+new mode 100755
+diff --git a/z.bin b/z.bin
+index 8fbd3327c85fd49a826901df2efe48982dee3770..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 100644
+GIT binary patch
+literal 0
+Hc$@<O00001
+
+literal 2
+Oc$@$N0R8^}dIJCed;og@
+

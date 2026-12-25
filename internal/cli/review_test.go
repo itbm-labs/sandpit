@@ -341,6 +341,57 @@ func TestDiffPathsAndContext(t *testing.T) {
 	}
 }
 
+// TestDiffBinary checks --binary, and the warning for a patch that git
+// apply refuses because it does not have the content of a binary file.
+func TestDiffBinary(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	patch := reviewPatch +
+		"diff --git a/img.png b/img.png\nindex 1111111..2222222 100644\nBinary files a/img.png and b/img.png differ\n" +
+		"diff --git a/new.bin b/new.bin\nnew file mode 100644\nindex 0000000..2222222\nBinary files /dev/null and b/new.bin differ\n" +
+		"diff --git a/n b/n\nindex 1111111..2222222 100644\n--- a/n\n+++ b/n\n@@ -1 +1 @@\n-Binary files a and b differ\n+Binary files \n"
+	h.srv.SetReview("box", api.ReviewDiff{Changes: reviewChanges()}, patch)
+	h.mustRun(0, "diff", "box")
+	if h.out() != patch {
+		t.Errorf("patch = %q", h.out())
+	}
+	if !strings.Contains(h.errs(), "2 binary files, so git apply refuses it. Add --binary") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff/patch"); q.Has("binary") {
+		t.Errorf("query = %v", q)
+	}
+	h.mustRun(0, "diff", "box", "--binary")
+	if q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff/patch"); q.Get("binary") != "true" {
+		t.Errorf("query = %v", q)
+	}
+	if !strings.Contains(h.errs(), "2 binary files, because") || strings.Contains(h.errs(), "Add --binary") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.srv.SetReview("box", api.ReviewDiff{Changes: reviewChanges()}, reviewPatch)
+	h.mustRun(0, "diff", "box", "--binary")
+	if strings.Contains(h.errs(), "binary") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
+// TestBinaryLines checks the count with writes of each size.
+func TestBinaryLines(t *testing.T) {
+	const patch = "Binary files a and b differ\n Binary files a\nBinary files c\n\nBinary\n files \nBinary files d"
+	for size := 1; size <= len(patch); size++ {
+		b := &binaryLines{}
+		for p := []byte(patch); len(p) > 0; {
+			n := min(size, len(p))
+			if m, err := b.Write(p[:n]); m != n || err != nil {
+				t.Fatalf("Write = %d, %v", m, err)
+			}
+			p = p[n:]
+		}
+		if b.n != 3 {
+			t.Errorf("size %d: %d lines, want 3", size, b.n)
+		}
+	}
+}
+
 // TestDiffUsage checks the flags that do not go together.
 func TestDiffUsage(t *testing.T) {
 	h, _ := newReviewHarness(t)
@@ -350,6 +401,8 @@ func TestDiffUsage(t *testing.T) {
 		{"diff", "box", "--name-only", "--name-status"},
 		{"diff", "box", "--format", "json", "--name-only"},
 		{"diff", "box", "--stat", "-U", "1"},
+		{"diff", "box", "--stat", "--binary"},
+		{"diff", "box", "--format", "json", "--binary"},
 		{"diff", "box", "--format", "json", "-U", "1"},
 		{"diff", "box", "-U", "101"},
 		{"diff", "box", "-U", "-1"},

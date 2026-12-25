@@ -377,6 +377,20 @@ func isBool(v string) bool {
 	return true
 }
 
+// GitSHA256 tells if config, the content of a Git configuration file, sets
+// SHA-256 as the hash of the object IDs of the repository. config is
+// untrusted.
+func GitSHA256(config []byte) bool {
+	format := ""
+	for _, e := range parseGitConfig(config) {
+		if e.key == "extensions.objectformat" {
+			// The last value wins, as in Git.
+			format = oneOf(e, "sha1", "sha256")
+		}
+	}
+	return format == "sha256"
+}
+
 // dangerousEntries returns the variables that can run commands or move
 // the work tree.
 func dangerousEntries(config []byte) []cfgEntry {

@@ -233,3 +233,19 @@ func FuzzParserMatchesGit(f *testing.F) {
 		}
 	})
 }
+
+func TestGitSHA256(t *testing.T) {
+	for cfg, want := range map[string]bool{
+		"":                         false,
+		"[core]\n\tbare = false\n": false,
+		"[extensions]\n\tobjectFormat = sha256\n":                              true,
+		"[extensions]\n\tobjectformat = sha1\n":                                false,
+		"[extensions]\nobjectformat = sha256\nobjectformat = sha1\n":           false,
+		"[extensions]\nobjectformat = sha1\n[Extensions]\nobjectformat=sha256": true,
+		"[extensions \"x\"]\nobjectformat = sha256\n":                          false,
+	} {
+		if got := GitSHA256([]byte(cfg)); got != want {
+			t.Errorf("GitSHA256(%q) = %v, want %v", cfg, got, want)
+		}
+	}
+}

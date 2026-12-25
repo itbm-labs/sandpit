@@ -439,6 +439,14 @@ paths:
           in: query
           description: The number of context lines around each change.
           schema: {type: integer, minimum: 0, maximum: 100, default: 3}
+        - name: binary
+          in: query
+          description: |
+            Put the content of the binary files in the patch, as `git diff
+            --binary` does. Without it, the patch has only a `Binary files
+            ... differ` line for a binary file, and `git apply` refuses the
+            patch. A file that is larger than 64 MiB always gets this line.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           description: The patch, as UTF-8 text.
@@ -3327,6 +3335,10 @@ components:
           maximum: 100
           default: 3
           description: The number of context lines around each change.
+        binary:
+          type: boolean
+          default: false
+          description: Put the content of the binary files in the patch, as `git diff --binary` does.
         expect:
           type: array
           maxItems: 100000

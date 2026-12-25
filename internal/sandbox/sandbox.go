@@ -907,6 +907,9 @@ type PatchOptions struct {
 	// Context is the number of context lines around each change, from 0
 	// to review.MaxContext. The API default is review.DefaultContext.
 	Context int
+	// Binary puts the content of the binary files in the patch
+	// (review.PatchOptions.Binary).
+	Binary bool
 	// Expect holds the digests of the changes that the client saw, in the
 	// form of review.ApplyRequest.Expect. With expect items, Patch first
 	// checks that the changes are exactly these changes

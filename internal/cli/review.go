@@ -75,6 +75,7 @@ type diffFlags struct {
 	stat       bool
 	nameOnly   bool
 	nameStatus bool
+	binary     bool
 	unified    int
 	color      string
 }
@@ -102,7 +103,11 @@ or an absolute path in the workspace. A folder selects all the changes in
 it.
 
 The default output is a patch in the format of git diff. You can give the
-patch to git apply. The patch comes from the sandbox, so it is untrusted.
+patch to git apply. For a binary file, the patch has only a line that tells
+that the file is different, and git apply then refuses the patch. Use
+--binary to put the content of the binary files in the patch.
+
+The patch comes from the sandbox, so it is untrusted.
 On a terminal, and with colour, diff shows each control character as an
 escape sequence, for example \x1b. To a file or a pipe with no colour, diff
 writes the bytes of the patch with no change.
@@ -125,7 +130,7 @@ stopped sandbox.`,
 		Example: `  sandpit diff claude-my-app
   sandpit diff claude-my-app --stat
   sandpit diff claude-my-app src/ README.md
-  sandpit diff claude-my-app > changes.patch`,
+  sandpit diff claude-my-app --binary > changes.patch`,
 		Args:              minArgs(1, "a sandbox NAME, and optional PATHs"),
 		ValidArgsFunction: a.completeFirstSandbox,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -136,6 +141,7 @@ stopped sandbox.`,
 	fs.BoolVar(&o.stat, "stat", false, "show the number of changed lines of each file, and a summary line")
 	fs.BoolVar(&o.nameOnly, "name-only", false, "show only the paths of the changes (the same as -q)")
 	fs.BoolVar(&o.nameStatus, "name-status", false, "show the kind, a conflict mark and the path of each change")
+	fs.BoolVar(&o.binary, "binary", false, "put the content of the binary files in the patch, for git apply")
 	fs.IntVarP(&o.unified, "unified", "U", 3, "number of context lines in the patch, from 0 to 100")
 	fs.StringVar(&o.color, "color", "auto", "colour the patch and the --stat output: auto, always or never (auto: only on a terminal, and only when NO_COLOR is empty and TERM is not dumb)")
 	return cmd
@@ -258,6 +264,9 @@ func (a *app) diffForm(cmd *cobra.Command, o *diffFlags) (diffForm, error) {
 	case n == 0 && a.quiet:
 		form = formNameOnly
 	}
+	if o.binary && form != formPatch {
+		return 0, usagef(cmd, "--binary works only with the patch output")
+	}
 	if flagChanged(cmd.Flags(), "unified") {
 		if form != formPatch {
 			return 0, usagef(cmd, "-U works only with the patch output")
@@ -319,7 +328,7 @@ func (a *app) runDiff(cmd *cobra.Command, name string, args []string, o *diffFla
 		a.infof("Sandbox %s has no changes.", clean(name))
 		return nil
 	}
-	po := &client.PatchOptions{Paths: paths}
+	po := &client.PatchOptions{Paths: paths, Binary: o.binary}
 	if flagChanged(cmd.Flags(), "unified") {
 		po.Context = &o.unified
 	}
@@ -333,7 +342,57 @@ func (a *app) showPatch(ctx context.Context, c *client.Client, name string, po *
 		return err
 	}
 	defer body.Close()
-	return a.copyPatch(body, color)
+	left := &binaryLines{}
+	if err := a.copyPatch(io.TeeReader(body, left), color); err != nil {
+		return err
+	}
+	if left.n == 0 || a.term.StdoutIsTerminal() {
+		// On a terminal, the user sees the lines of the binary files.
+		return nil
+	}
+	if po.Binary {
+		a.warnf("the patch does not have the content of %s, because a file is larger than 64 MiB or the daemon is older than this command. git apply refuses the patch. Use sandpit apply to copy these files.", plural(left.n, "binary file"))
+	} else {
+		a.warnf("the patch does not have the content of %s, so git apply refuses it. Add --binary to put the content in the patch.", plural(left.n, "binary file"))
+	}
+	return nil
+}
+
+// binaryLines counts the lines of a patch that tell that a binary file is
+// different, and so have no content for git apply. A content line of a
+// patch starts with " ", "+", "-" or "\", and a line of binary content with a
+// letter and characters with no space, so only a header line can match.
+type binaryLines struct {
+	n int
+	// line is the start of the current line, at most the length of
+	// binaryLine.
+	line []byte
+}
+
+// binaryLine is the start of the line of a binary file.
+const binaryLine = "Binary files "
+
+// Write implements io.Writer. It gives no error.
+func (b *binaryLines) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		part := p
+		if i >= 0 {
+			part = p[:i]
+		}
+		if free := len(binaryLine) - len(b.line); free > 0 && len(part) > 0 {
+			b.line = append(b.line, part[:min(free, len(part))]...)
+			if string(b.line) == binaryLine {
+				b.n++
+			}
+		}
+		if i < 0 {
+			break
+		}
+		b.line, p = b.line[:0], p[i+1:]
+	}
+	return n, nil
 }
 
 // readErr is a reader that keeps its first error, so that a copy can tell

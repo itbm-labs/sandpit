@@ -274,8 +274,8 @@ func TestReviewPatch(t *testing.T) {
 			t.Errorf("header %s %q, want %q", k, got, v)
 		}
 	}
-	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box/diff/patch", nil, nil)
-	want := []sandbox.PatchOptions{{Paths: []string{"a.go"}, Context: 0}, {Context: review.DefaultContext}}
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box/diff/patch?binary=true", nil, nil)
+	want := []sandbox.PatchOptions{{Paths: []string{"a.go"}, Context: 0}, {Context: review.DefaultContext, Binary: true}}
 	if !reflect.DeepEqual(m.review.patches, want) {
 		t.Errorf("Patch options %+v, want %+v", m.review.patches, want)
 	}
@@ -298,6 +298,7 @@ func TestReviewPatchPost(t *testing.T) {
 	body := map[string]any{
 		"paths":   []string{"a.go"},
 		"context": 1,
+		"binary":  true,
 		"expect":  []map[string]any{{"path": "a.go", "old_digest": "absent", "new_digest": "sha256:" + strings.Repeat("ab", 32)}},
 	}
 	resp, got := h.do("POST", "/v1/sandboxes/box/diff/patch", body)
@@ -309,7 +310,7 @@ func TestReviewPatchPost(t *testing.T) {
 	}
 	h.expect(http.StatusOK, "POST", "/v1/sandboxes/box/diff/patch", map[string]any{}, nil)
 	want := []sandbox.PatchOptions{
-		{Paths: []string{"a.go"}, Context: 1, Expect: []review.Expect{{Path: "a.go", OldDigest: "absent", NewDigest: "sha256:" + strings.Repeat("ab", 32)}}},
+		{Paths: []string{"a.go"}, Context: 1, Binary: true, Expect: []review.Expect{{Path: "a.go", OldDigest: "absent", NewDigest: "sha256:" + strings.Repeat("ab", 32)}}},
 		{Context: review.DefaultContext},
 	}
 	if !reflect.DeepEqual(m.review.patches, want) {
@@ -648,7 +649,7 @@ func TestReviewSDK(t *testing.T) {
 	}
 
 	n := 7
-	rc, err := c.SandboxPatch(ctx, "box", &client.PatchOptions{Paths: []string{"a.go"}, Context: &n})
+	rc, err := c.SandboxPatch(ctx, "box", &client.PatchOptions{Paths: []string{"a.go"}, Context: &n, Binary: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -657,7 +658,7 @@ func TestReviewSDK(t *testing.T) {
 	if err != nil || !bytes.Equal(got, m.review.patch) {
 		t.Errorf("patch %q, %v", got, err)
 	}
-	if want := (sandbox.PatchOptions{Paths: []string{"a.go"}, Context: 7}); !reflect.DeepEqual(m.review.patches[0], want) {
+	if want := (sandbox.PatchOptions{Paths: []string{"a.go"}, Context: 7, Binary: true}); !reflect.DeepEqual(m.review.patches[0], want) {
 		t.Errorf("Patch options %+v, want %+v", m.review.patches[0], want)
 	}
 
@@ -876,8 +877,10 @@ func TestReviewRealManager(t *testing.T) {
 	}
 	ws := t.TempDir()
 	writeFiles(t, ws, map[string]string{"keep.txt": "same\n", "mod.txt": "old line\n", "host-only.txt": "host\n"})
-	// The upper entries come after the host files, so the host files did
-	// not change after the sandbox read them: no conflict.
+	// The sandbox starts after the change of the host files, so the host
+	// files did not change after the sandbox read them: no conflict. The
+	// manager allows 50 ms for the clock of the file times.
+	time.Sleep(60 * time.Millisecond)
 	upper := t.TempDir()
 	writeFiles(t, upper, map[string]string{"keep.txt": "same\n", "mod.txt": "new line\n", "add.txt": "added\n", ".git/config": "[core]\n"})
 	if err := os.Symlink("../../etc/passwd", filepath.Join(upper, "out")); err != nil {

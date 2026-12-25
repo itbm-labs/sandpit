@@ -224,6 +224,7 @@ changes in it.
 | `--name-only`, or the global `-q` | Only the paths. |
 | `--name-status` | A letter for the kind of each change (`A` added, `M` modified, `D` deleted, `T` type changed), a mark (`!` in conflict with the host, `x` refused) and the path. |
 | `--format json` | The list of changes, with their digests and notes. |
+| `--binary` | The patch, with the content of the binary files. |
 | `-U N` | The patch with N lines of context, from 0 to 100. The default is 3. |
 | `--color auto\|always\|never` | Colour for the patch and the `--stat` output. `auto` gives colour only on a terminal, when `NO_COLOR` is empty and `TERM` is not `dumb`. |
 
@@ -235,9 +236,15 @@ commands to your terminal. To a file or a pipe with no colour, the patch
 keeps its bytes, so that `git apply` can read it:
 
 ```console
-$ sandpit diff claude-my-app > changes.patch
-$ git apply --stat changes.patch
+$ sandpit diff claude-my-app --binary > changes.patch
+$ git apply --check changes.patch
 ```
+
+Without `--binary`, the patch has only a line that tells that a binary file
+is different. `git apply` then refuses the patch, and `sandpit diff` shows
+a warning with the number of these files. To apply the other files only,
+use the `--exclude` option of `git apply`. A patch never has the content of
+a file that is larger than 64 MiB. Use `sandpit apply` for such a file.
 
 In the JSON output, a change can have notes. Examine a change with notes
 with care before you apply it:
@@ -249,7 +256,7 @@ with care before you apply it:
 | `setuid-dropped` | The sandbox file has the set-user-ID or set-group-ID bit. Apply removes these bits. |
 | `host-code` | Host tools can run the file, for example `Makefile`, `package.json`, `.envrc`, `.npmrc` or a file in `.vscode/`, `.githooks/` or `.devcontainer/`. |
 | `host-edited` | The host changed the file while the sandbox ran, before the sandbox wrote it. See [Conflicts with the host](#conflicts-with-the-host). |
-| `large` | The file is larger than 8 MiB. The patch shows it as a binary file. |
+| `large` | The file is larger than 8 MiB. The patch shows it as a binary file, with no lines. |
 
 #### Apply the changes
 

@@ -1231,7 +1231,11 @@ and package `review` compares it with the host workspace.
   `.git` name. Apply never copies a refused change. Thus apply never writes
   Git metadata, hooks or configuration.
 - `review.WritePatch` writes the diff in the format of `git diff`. A file
-  of more than 8 MiB (`DefaultMaxFileBytes`) shows as a binary file. The
+  of more than 8 MiB (`DefaultMaxFileBytes`) shows as a binary file. Each
+  part has an `index` line with the full Git object IDs, because `git
+  apply` drops a binary file with no such line and gives no error. With
+  `binary`, a part has the content of both sides of the file
+  (`internal/review/gitblob.go`), up to 64 MiB for a file. The
   line diff is a copy of the diff package of Go (`internal/review/udiff.go`,
   see `NOTICE`).
 - `review.Apply` works in two phases. Phase 1 plans each item and changes
