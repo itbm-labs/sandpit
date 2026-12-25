@@ -27,6 +27,8 @@ export interface DaemonView {
 export const DaemonPoll = {
   down: 5000,
   up: 30000,
+  /** starting is for a start that has not ended. Its last event can get lost. */
+  starting: 1000,
 } as const;
 
 const unknown: DaemonView = { known: false, connected: false, version: "", error: "", starting: false, startError: null };
@@ -37,6 +39,8 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let offEvents: (() => void) | null = null;
 let offStart: (() => void) | null = null;
 let checking = false;
+// startCount counts the events about a start of the daemon.
+let startCount = 0;
 
 function set(next: Partial<DaemonView>): void {
   view = { ...view, ...next };
@@ -58,10 +62,13 @@ function apply(st: DaemonConnection): void {
 }
 
 function applyStart(st: DaemonStart): void {
+  startCount++;
   const ended = view.starting && !st.running;
   set({ starting: st.running, startError: view.connected ? null : st.error });
   if (ended && !st.error && !view.connected) {
     void checkDaemon();
+  } else {
+    schedule();
   }
 }
 
@@ -72,7 +79,7 @@ function schedule(): void {
   timer = setTimeout(() => {
     timer = null;
     void checkDaemon();
-  }, view.connected ? DaemonPoll.up : DaemonPoll.down);
+  }, view.starting ? DaemonPoll.starting : view.connected ? DaemonPoll.up : DaemonPoll.down);
 }
 
 /** checkDaemon asks the Go side for the state of the daemon now. */
@@ -81,10 +88,12 @@ export async function checkDaemon(): Promise<void> {
     return;
   }
   checking = true;
+  const events = startCount;
   try {
     const st = await SystemService.State();
     const start = parseDaemonStart(st.start);
-    if (start) {
+    // An event that came after the question is newer than the answer.
+    if (start && events === startCount) {
       set({ starting: start.running, startError: start.error });
     }
     apply(st);

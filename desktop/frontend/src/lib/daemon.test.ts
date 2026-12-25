@@ -76,6 +76,32 @@ describe("daemon state", () => {
     expect(result.current.starting).toBe(false);
   });
 
+  it("does not go back to an old state of the start", async () => {
+    mockState().daemonStart = { running: true };
+    startEvents();
+    startDaemonWatch();
+    const { result } = renderHook(() => useDaemon());
+    await waitFor(() => expect(result.current.starting).toBe(true));
+    // The start ends while the answer of a check is on its way.
+    await act(async () => {
+      const check = checkDaemon();
+      emit(EventNames.daemonStart, { running: false });
+      await check;
+    });
+    expect(result.current.connected).toBe(true);
+    expect(result.current.starting).toBe(false);
+  });
+
+  it("sees the end of a start when its event gets lost", async () => {
+    mockState().daemonStart = { running: true };
+    startEvents();
+    startDaemonWatch();
+    const { result } = renderHook(() => useDaemon());
+    await waitFor(() => expect(result.current.starting).toBe(true));
+    mockState().daemonStart = { running: false };
+    await waitFor(() => expect(result.current.starting).toBe(false), { timeout: 5000 });
+  });
+
   it("drops start events that are not valid", async () => {
     mockState().daemonUp = false;
     startEvents();
