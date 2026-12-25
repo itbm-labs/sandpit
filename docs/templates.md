@@ -20,6 +20,10 @@ Podman or Buildah, and keep it in any OCI registry.
      the base disk, read-only. See [Base disks](#base-disks).
 3. Each sandbox writes its changes to its own disk.
 
+Templates with the same base image share it. The daemon downloads and
+prepares the base image one time, and then only the layers that each
+template adds. See [Shared layers](#shared-layers).
+
 A pull prepares the image for the default backend. A sandbox of the other
 backend prepares it at its first start. The start then shows "building the
 base disk" or "unpacking N layers".
@@ -280,9 +284,10 @@ sandbox and no program from the packages:
 The template has the same files and the same configuration as an image that
 Docker builds from the Dockerfile. CI compares them.
 
-The template needs disk for its own files and for the base template. The
-daemon keeps the downloads of the base template only one time for all the
-agent templates.
+The template needs disk for its own files and for the base template. All the
+agent templates on one base template share it: the daemon downloads,
+prepares and keeps the base template only one time. See
+[Shared layers](#shared-layers).
 
 To make the template on another [base template](#base-templates), add
 `--base`:
@@ -592,7 +597,37 @@ the pinned version.
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
 | Show the disk use | `sandpit df` |
 
-`sandpit df` counts the base disks in the disk use of the templates.
+### Shared layers
+
+An image is a list of layers. Templates with the same lower layers share
+them on the disk, for example two agent templates on one base template, or a
+saved template and the template of its sandbox. A second agent on the same
+base template then needs only the time and the disk space of its own layer.
+
+`sandpit template ls` shows the shared part of each template:
+
+```console
+$ sandpit template ls
+ID            REFERENCE                                 AGENT   VERSION  SIZE       SHARED     PULLED       IN USE
+3f9a1c2b7d4e  sandpit.invalid/codex:3f9a1c2b7d4e        codex   0.172.0  925.0 MiB  712.0 MiB  1 hour ago   no
+a81c55e0f2d9  sandpit.invalid/claude-code:a81c55e0f2d9  claude  2.1.332  932.0 MiB  712.0 MiB  2 hours ago  yes
+total         -                                         -       -        1.1 GiB    712.0 MiB  -            -
+```
+
+- `SIZE` is all the disk space of the template: the downloaded layers, the
+  unpacked files and the base disks.
+- `SHARED` is the part of `SIZE` that other templates or kits also use.
+- `sandpit template rm` frees `SIZE` minus `SHARED`. The shared layers stay
+  until you remove the last template that uses them.
+- The `total` line counts the shared layers one time.
+- `sandpit df` shows the disk space of all templates and kits in one line.
+
+The daemon makes no change to the files of a template that an earlier
+version of Sandpit prepared. They continue to work, and a new template can
+share the prepared base image with them.
+
+An earlier version of Sandpit cannot use the shared files. If you install an
+earlier version again, pull the templates again.
 
 When you pull a tag again and it points to a new image, the old template
 loses the tag. The daemon removes it at once if no sandbox uses it. Else it
@@ -629,9 +664,19 @@ $ sandpit --host build template pull oci-layout:./out:1
 
 ### Base disks
 
-The microVM backends keep one base disk for each template image, in
-`<data>/templates/disks/` (see
+The microVM backends start a sandbox from the base disk of its template. The
+base disks are in `<data>/templates/disks/` (see
 [Configuration](configuration.md#files)).
+
+A template has one base disk with all its layers, or two disks: a base disk
+with the layers of its base image, which other templates share, and a small
+layers disk with the changes of its own layers. The daemon selects two disks
+in these cases:
+
+- The template is an agent template that the daemon made from a base
+  template.
+- Another template has the same lower layers, and their download is 64 MiB or
+  more.
 
 - A builder VM makes the base disk. It has up to 4 CPUs, 1 GiB of memory and
   no network card. The daemon sends the layers of the image into the builder
@@ -640,10 +685,15 @@ The microVM backends keep one base disk for each template image, in
   size of the layers. It is a sparse file, so it uses host disk space only
   for its data.
 - The file has mode 0444. Each microVM of the template opens it read-only.
-- `sandpit template ls --format json` shows the disk space of the base
-  disk as `base_disk_bytes`. The `SIZE` column does not include it.
-- `sandpit template rm` removes the base disk with the template. A template
-  that a sandbox uses stays.
+- `sandpit template ls --format json` shows the disk space of the base disk
+  and the layers disk as `base_disk_bytes`.
+- `sandpit template rm` removes the disks that no other template uses. A
+  template that a sandbox uses stays.
+
+The layers disk is one more device of the virtual machine. The `libkrun`
+backend on an x86-64 host has devices for a layers disk and up to 2 mounts.
+The workspace is one of the mounts. For a sandbox with more mounts, the
+daemon also makes a base disk with all the layers at the first start.
 
 ## Make a custom template
 

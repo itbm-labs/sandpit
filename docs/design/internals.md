@@ -310,9 +310,13 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/templates/
   layout/               OCI image layout with all blobs
   index.json            templates
-  rootfs/<digest hex>/  unpacked root file system, shared read-only
+  layers/<id>/          unpacked files of one layer or of a group of layers, shared
+                        read-only; <id> is a hash of the layer digests up to this one
+  rootfs/<digest hex>/  unpacked root file system in one folder, shared read-only
   disks/<digest hex>.ext4
-                        base disk of the microVM backends, shared read-only (mode 0444)
+                        base disk of the microVM backends with all the layers of a
+                        template, shared read-only (mode 0444)
+  disks/<id>.ext4       base disk that templates share, or layers disk of a template
 <runtime>/template-build-<hex>.lock
                         lock of the CLI for the build of one official agent template
 <runtime>/sandpitd-remote.sock
@@ -412,8 +416,10 @@ the runsc state in the same way.
 5. The helper:
    1. Brings up `lo`, makes the TAP device `eth0` (`IFF_TAP|IFF_NO_PI`), sets
       `192.168.127.2/30` and the default route through `192.168.127.1`.
-   2. Mounts overlayfs at `rootfs/` with `nodev` and `nosuid`: lower is the
-      template rootfs, upper and work are the sandbox disk. Rootless adds the
+   2. Mounts overlayfs at `rootfs/` with `nodev` and `nosuid`: the lower
+      folders are those of the template (`Image.RootfsDir`, or
+      `Image.RootfsDirs` with a folder for each layer), upper and work are
+      the sandbox disk. Rootless adds the
       `userxattr` option. The guest does not need devices or setuid bits
       there: gVisor implements its devices itself and refuses device nodes on
       this mount, and with `--allow-suid` it applies setuid bits in the guest
@@ -1288,6 +1294,57 @@ digest of its template, so a new setting never changes it.
 - Concurrent calls for one template share one run. The run stops when all
   callers stop.
 
+### Shared layers in the template store
+
+Templates with the same lower layers share their prepared files. The code is
+in `internal/templates/layers.go` (folders) and `diskparts.go` (disks). The
+same rules apply to both:
+
+- The name of a shared folder or disk is a hash of the digests of its layers
+  and of the layers below it (`layersID`). The store checked each blob, so
+  the name tells the content. An image can never get the files of other
+  layers.
+- The records in `index.json` name the folders (`parts`) and the disks
+  (`disks`) of each template. A removal and the clean-up delete only a file
+  that no record names.
+- A removal first moves a file to a `.trash-` name, and then writes
+  `index.json`. The clean-up at the start of the daemon removes the trash,
+  unfinished `.tmp` files, and files that no record names. `load` drops the
+  parts of a record when one of them does not exist.
+- A pull holds `blobMu`, so no removal runs before the record names its
+  folders. A disk build does not hold it: `diskHolds` counts the builds that
+  use a disk.
+- A lock for each folder and each disk (`lockDigest`) makes concurrent pulls
+  prepare a base image one time.
+
+The folders, for the gVisor backend:
+
+- The gVisor driver is a `templates.StackUnpacker`. `sandpit-vmm
+  unpack-stack` unpacks each layer into its own folder, above a kernel
+  overlay mount of the folders below it. So hard links, opaque folders and
+  the owners of parent folders are as in one folder, and the kernel writes
+  the whiteouts and the overlay attributes.
+- Each of the lowest 24 layers has a folder. The layers above them have a
+  folder for each group of 16.
+- Without this mount, for example on a host that refuses overlayfs in a user
+  namespace, the store unpacks all layers into `rootfs/<digest hex>/`, as
+  the earlier versions did. A driver that is no `backend.RootfsStacker`, for
+  example a plug-in, also gets this folder (`EnsureRootfsDir`).
+- `rootfs/<digest hex>/` of a base image is also the lowest folder of new
+  templates. So a data folder of an earlier version needs no new download
+  and no new unpack of the base image.
+
+[Base disks in the template store](#base-disks-in-the-template-store) has the
+rules for the disks.
+
+`Store.Space` gives the disk space of each template and its shares: one share
+for each group of templates that use the same files. The sum of the own parts
+and of each share is the disk space of all templates.
+
+An earlier version of Sandpit ignores the new fields of `index.json`. It
+drops a template that has only shared files and deletes the disks that it
+does not know, so the user must pull such a template again after a downgrade.
+
 ### Builds from the Dockerfile
 
 `sandpit template build --official` with `--build-arg`, `-t`, `--keep` or
@@ -1741,7 +1798,13 @@ the `Check` differ.
   not have yet: the base disk (`EnsureDisk`, progress "building the base
   disk") or the root file system (`EnsureRootfs`, progress "unpacking N
   layers"). A forced remove stops that step. The spec of the start gets
-  `Image.BaseDisk`.
+  `Image.BaseDisk`, and `Image.LayersDisk` for a template with two disks.
+- A `backend.DiskStacker` tells if a sandbox with N mounts can have the
+  layers disk. The manager asks two times: before the pull with the mounts
+  of the sandbox, and before the start with the mounts of the kits also.
+  When the answer is no, `EnsureOneDisk` makes a base disk with all the
+  layers. The template keeps its other disks, because a running sandbox can
+  use them.
 - A `backend.DeviceDiskLimit` driver gets no `diskLoop` and no disk check
   at start. The guest gets `ENOSPC` at the limit, and the manager sends no
   `disk-limit` alert. The manager measures the disk use on demand and
@@ -1750,9 +1813,10 @@ the `Check` differ.
   shadow folder at or over `/var/lib/docker` (`invalid_argument`),
   because stage 0 binds the Docker folder of the read-write disk there.
   A create that returns an existing sandbox is not refused.
-- `Template.base_disk_bytes` is the allocated space of the base disk, only
-  for a template with a base disk. `size_bytes` counts only the root file
-  system, so it is 0 for a template with only a base disk.
+- `Template.base_disk_bytes` is the allocated space of the base disk and the
+  layers disk, only for a template with a base disk. `size_bytes` counts only
+  the root file system, so it is 0 for a template with only a base disk.
+  `disk_bytes` is the complete disk space, with the blobs.
 
 ### VM description and libkrun binding
 
@@ -1834,11 +1898,13 @@ read-only virtio-fs folder with `vm.json`, `config.json`, `ca.pem`,
 `resolv.conf`, `hosts`, `bin/mke2fs` and empty `dev`, `proc`, `sys` and `mnt`
 folders. Stage 0:
 
-1. Finds the base disk and the read-write disk by their serial.
+1. Finds the base disk, the layers disk (when `vm.json` names one) and the
+   read-write disk by their serial.
 2. Formats the read-write disk with ext4 when its first 64 KiB are zero.
 3. Mounts an overlay: the base disk is the lower folder, and `upper/` and
-   `work/` of the read-write disk are the upper and work folders. It makes
-   the overlay the root file system.
+   `work/` of the read-write disk are the upper and work folders. The folder
+   `upper/` of the layers disk is a lower folder above the base disk. Stage 0
+   makes the overlay the root file system.
 4. Mounts `/proc`, `/sys`, `/dev` and cgroup2 (no cgroup v1).
 5. Mounts the `/run` tmpfs first. Then it binds `docker/` of the read-write
    disk on the Docker folder, mounts the shares in path-depth order
@@ -1861,33 +1927,65 @@ A builder VM makes an ext4 file system on its one disk and serves only
 tar streams of an image. The layers come in one stream. The guest gives the
 bytes of each layer to a queue of its own (`layersplit.go`), so that it
 decompresses the next layers while one goes to the disk. The queues have at
-most 64 MiB, and the decompressed data that waits at most 128 MiB. An export VM (boot mode `export`) mounts the disk
-of a sandbox read-only and serves only `layer.export`. The VM powers off
-after the shutdown call, and after an error of stage 0.
+most 64 MiB, and the decompressed data that waits at most 128 MiB.
+
+For a layers disk, the builder VM also gets the base disk, read-only. Stage 0
+mounts an overlay with the base disk as the lower folder and `upper/` of the
+new disk as the upper folder, and the guest unpacks the layers into this
+mount. So the kernel makes the whiteouts, the opaque folders and the copies
+of the files that a layer changes. The overlay has the options
+`redirect_dir=nofollow`, `metacopy=off` and `index=off`: the files of the
+layers disk then do not refer to the inodes of the base disk, and each base
+disk with the same layers fits.
+
+An export VM (boot mode `export`) mounts the disk of a sandbox read-only and
+serves only `layer.export`. The VM powers off after the shutdown call, and
+after an error of stage 0.
 
 ### Base disks in the template store
 
-The template store can keep a base disk for each image digest:
-`<data>/templates/disks/<digest hex>.ext4`, mode 0444. A base disk is a
-sparse file of 2 GiB plus 4 times the bytes of the compressed layers. The
-store writes a temporary file, gives it to a `templates.DiskBuilder`, checks
-that the builder did not replace it or change its length, and renames it
-into place. The store never mounts, parses or reads a disk image.
+The template store keeps the disks in `<data>/templates/disks/`, mode 0444. A
+template has a base disk with all its layers (`<digest hex>.ext4`), or a base
+disk that it shares and a layers disk. `planDisksLocked` selects:
+
+1. A disk with all the layers exists, also of another template: the template
+   uses it.
+2. Another template has a disk with the lowest layers: it is the base disk.
+   The compressed layers of this disk must have 64 MiB or more, unless they
+   have all the layers of the base image of a derived template.
+3. `Derive` made the template: the layers of its base image go on a new base
+   disk.
+4. Another template has the same lowest layers, with 64 MiB or more, but no
+   disk of them: they go on a new base disk, for this template and the next
+   ones.
+5. Else, the template gets one disk with all its layers.
+
+A template has at most two disks, because each disk is a device of the VM.
+When the build of the layers disk fails, the store makes one disk with all
+the layers and tells the reason in the progress.
+
+A disk is a sparse file of 2 GiB plus 4 times the bytes of all compressed
+layers of the template. The store writes a temporary file, gives it to a
+`templates.DiskBuilder`, checks that the builder did not replace it or change
+its length, and renames it into place. The store never mounts, parses or
+reads a disk image.
 
 `Store.EnsureDisk` makes the disk when a caller asks for it. Concurrent
 calls share one build. A lease keeps the template while the build runs.
 `Store.EnsureRootfs` unpacks the root file system later for a template that
 has only a disk. `PullWith` with `NoRootfs` and `Disk` pulls with the disk
 only; `Pull` still unpacks the root file system. GC, `Remove` and
-`PruneDangling` delete both artefacts.
+`PruneDangling` delete both artefacts (see
+[Shared layers in the template store](#shared-layers-in-the-template-store)).
 
 ### The microVM driver
 
 `microvm.New` returns the driver with the name `libkrun` on Linux, `vz`
 on macOS and `openvmm` on Windows. It implements `backend.Driver`,
-`backend.DiskImager`, `backend.DeviceDiskLimit`, `backend.ChangeExporter`
-(with an export VM, see [Template save](#template-save)) and
-`templates.DiskBuilder`. It does not implement `backend.ReviewReader`.
+`backend.DiskImager`, `backend.DiskStacker`, `backend.DeviceDiskLimit`,
+`backend.ChangeExporter` (with an export VM, see
+[Template save](#template-save)), `templates.DiskBuilder` and
+`templates.LayersDiskBuilder`. It does not implement `backend.ReviewReader`.
 
 - `Options.LibDir` is the folder of the files of the release. The daemon
   gives the folder of `sandpitd`, `lib/sandpit` in it or `../lib/sandpit`:
@@ -1916,8 +2014,14 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
   off. When the VM does not power off, it kills the helper process.
 - `BuildDisk` runs a builder VM: up to 4 vCPUs (not more than the host has),
   1 GiB, no network card, TSI off, one disk with the serial `sandpit-rw`, and
-  a work folder `<runtime>/build/<id>`. It needs the guest feature `disk-build`. The
-  builder VM stops with the daemon (see [Processes](#processes)).
+  a work folder `<runtime>/build/<id>`. It needs the guest feature
+  `disk-build`. The builder VM stops with the daemon (see
+  [Processes](#processes)). `BuildLayersDisk` is the same with the base disk
+  as a second, read-only disk (serial `sandpit-base`).
+- The layers disk of a sandbox has the serial `sandpit-layers`. libkrun on
+  x86-64 has 11 virtio devices, and a sandbox with a layers disk uses 9 of
+  them, so `StacksDisks` permits 2 mounts there. It sets no limit for the other
+  VMMs.
 - `ExportChanges` runs an export VM for a template save: a builder VM
   with the disk of the sandbox and the boot mode `export`. The driver
   holds the lock of the sandbox during the export, and refuses a running

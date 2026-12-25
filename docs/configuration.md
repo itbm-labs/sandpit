@@ -626,8 +626,8 @@ read the XDG variables there.
 | `<config>/secret-helpers.json` | The credential helper of each secret that a helper gives, and the key of the secret in the helper, with no values. Mode 0600. |
 | `<config>/helpers/` | The default folder of the credential helpers (`credential_helpers.dirs`). |
 | `<config>/ssh/` | The SSH files of `sandpit editor`: the SSH configuration that `~/.ssh/config` includes, and the `known_hosts` file of the sandboxes. |
-| `<data>/templates/` | The pulled templates: an OCI image layout, and the unpacked files for the gVisor backend. |
-| `<data>/templates/disks/` | The base disks of the microVM backends: one read-only disk file for each template image, `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image. All sandboxes of a template share its base disk. See [Base disks](templates.md#base-disks). |
+| `<data>/templates/` | The pulled templates: an OCI image layout, and the unpacked files for the gVisor backend in `layers/` and `rootfs/`. Templates with the same lower layers share the folders in `layers/`. See [Shared layers](templates.md#shared-layers). |
+| `<data>/templates/disks/` | The base disks and the layers disks of the microVM backends: read-only disk files `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image, or a hash of the layers for a disk that templates can share. All sandboxes of a template share its disks. See [Base disks](templates.md#base-disks). |
 | `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. The disk of a microVM sandbox is the sparse file `disk.img`. Its size is the disk limit. |
 | `<data>/mirror/` | The cache of the registry mirror: image manifests and blobs, which the mirror finds by their digests. `mirror.max_size` sets the maximum size. |
 | `<data>/remote-tls/` | The certificates of the TLS listener: the Sandpit CA of the listener and the server certificate. It holds no private key: the private keys stay in the secret store. |
