@@ -33,8 +33,8 @@ type Capability string
 
 // Capabilities. The daemon uses an optional feature only when Info lists
 // its capability. The SDK adds the capability of each optional interface
-// that the driver implements. A driver lists CapBaseDisk and
-// CapDeviceDiskLimit itself.
+// that the driver implements. A driver lists CapBaseDisk,
+// CapDeviceDiskLimit and CapShadowFile itself.
 const (
 	// CapBaseDisk: the guest boots from the read-only base disk of the
 	// template (Image.BaseDisk), not from an unpacked root file system.
@@ -54,6 +54,9 @@ const (
 	CapTreeRemove Capability = "tree_remove"
 	// CapDiskFile: the driver implements DiskMover.
 	CapDiskFile Capability = "disk_file"
+	// CapShadowFile: the driver can put a file over a guest path
+	// (Shadow.File).
+	CapShadowFile Capability = "shadow_file"
 )
 
 // Host tells a plug-in about the daemon that runs it. The daemon gives it
