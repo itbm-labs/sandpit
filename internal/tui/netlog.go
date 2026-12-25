@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/recordrule"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -47,7 +48,7 @@ type logRow struct {
 // logKeys are the keys of the network log.
 type logKeys struct {
 	up, down, pageUp, pageDown, home, end key.Binding
-	follow, blocked                       key.Binding
+	follow, blocked, details              key.Binding
 	allow, allowAll, deny, denyAll        key.Binding
 	// allowHelp and denyHelp show two keys in one item of the short
 	// help. The view does not use them to match keys.
@@ -103,6 +104,8 @@ type logView struct {
 	dropped int
 	// blocked shows only the records with the decision deny.
 	blocked bool
+	// details shows the full selected record under the table.
+	details bool
 	filter  string
 
 	// cursor is the key of the selected record, and pos its index in
@@ -129,6 +132,7 @@ func newLogView(e *env, sandbox string, reserve int) *logView {
 		end:      key.NewBinding(key.WithKeys("end", "G"), key.WithHelp("G", "last")),
 		follow:   key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "pause")),
 		blocked:  key.NewBinding(key.WithKeys("b"), key.WithHelp("b", "blocked only")),
+		details:  key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
 		allow:    key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "allow for sandbox")),
 		allowAll: key.NewBinding(key.WithKeys("A"), key.WithHelp("A", "allow for all")),
 		deny:     key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "deny for sandbox")),
@@ -145,15 +149,20 @@ func (v *logView) title() string { return "Network" }
 func (v *logView) init() tea.Cmd { return v.load() }
 
 // keys returns the keys for the short help. The full help also shows the
-// movement keys, and each rule key with its scope.
+// movement keys, and each rule key with its scope. The detail of a sandbox
+// has keys of its own, so its short help has no room for the key b.
 func (v *logView) keys() []key.Binding {
 	k := v.keyMap
-	return []key.Binding{k.allowHelp, k.denyHelp, k.follow, k.blocked}
+	out := []key.Binding{k.details, k.allowHelp, k.denyHelp, k.follow}
+	if v.sandbox == "" {
+		out = append(out, k.blocked)
+	}
+	return out
 }
 
 func (v *logView) fullKeys() []key.Binding {
 	k := v.keyMap
-	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.allow, k.allowAll, k.deny, k.denyAll, k.follow, k.blocked}
+	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.details, k.allow, k.allowAll, k.deny, k.denyAll, k.follow, k.blocked}
 }
 
 func (v *logView) setFilter(text string) {
@@ -363,6 +372,10 @@ func (v *logView) key(k tea.KeyPressMsg) tea.Cmd {
 		v.loaded, v.tail, v.cursor = false, true, ""
 		v.setKeyHelp()
 		return v.load()
+	case key.Matches(k, km.details):
+		v.details = !v.details
+		v.setKeyHelp()
+		v.fix()
 	case key.Matches(k, km.allow):
 		return v.ruleKey(recordrule.Allow, recordrule.ScopeSandbox)
 	case key.Matches(k, km.allowAll):
@@ -398,8 +411,14 @@ func (v *logView) toggleFollow() tea.Cmd {
 	return nil
 }
 
-// setKeyHelp sets the help of the keys f and b for the state of the view.
+// setKeyHelp sets the help of the keys f, b and enter for the state of the
+// view.
 func (v *logView) setKeyHelp() {
+	if v.details {
+		v.keyMap.details.SetHelp("enter", "hide details")
+	} else {
+		v.keyMap.details.SetHelp("enter", "details")
+	}
 	if v.follow {
 		v.keyMap.follow.SetHelp("f", "pause")
 	} else {
@@ -518,8 +537,25 @@ func (v *logView) selected() *logRow {
 }
 
 // listHeight is the number of rows on the screen: the body less the
-// lines of the container and the header of the table.
-func (v *logView) listHeight() int { return max(v.e.bodyHeight-v.reserve-1, 1) }
+// lines of the container, the header of the table and the details.
+func (v *logView) listHeight() int {
+	h := v.e.bodyHeight - v.reserve
+	return max(h-1-v.detailHeight(h), 1)
+}
+
+// maxRecordLines is the largest height of the details of a record, with the
+// line above them.
+const maxRecordLines = 14
+
+// detailHeight is the number of lines of the details in a view of h lines.
+// It does not depend on the record, so that the table does not move when
+// the user selects another record.
+func (v *logView) detailHeight(h int) int {
+	if !v.details {
+		return 0
+	}
+	return min(maxRecordLines, h/2)
+}
 
 // fix keeps the cursor on a row that exists, and on the screen.
 func (v *logView) fix() {
@@ -637,12 +673,99 @@ func (v *logView) view(w, h int) string {
 	}
 	if len(rows) > 0 {
 		sel := v.index(rows)
-		end := min(v.offset+max(h-1, 0), len(rows))
+		dh := v.detailHeight(h)
+		end := min(v.offset+max(h-1-dh, 0), len(rows))
 		for i := v.offset; i < end; i++ {
 			lines = append(lines, v.rowLine(rows[i].r, c, i == sel, w))
 		}
+		if dh > 1 {
+			for len(lines) < h-dh {
+				lines = append(lines, "")
+			}
+			lines = append(lines, st.faint.Render(st.rule(w)))
+			detail := v.recordLines(rows[sel].r, w)
+			if len(detail) > dh-1 {
+				detail = append(detail[:dh-2:dh-2], st.warn.Render(truncate(" … More details do not fit. To see them, run: sandpit policy log --wide", w)))
+			}
+			lines = append(lines, detail...)
+		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// recordLines render all fields of a record. The most important fields come
+// first, because a low screen cuts the last ones. All text is clean, and
+// each line has at most w cells.
+func (v *logView) recordLines(r api.NetworkRecord, w int) []string {
+	st := v.e.st
+	var out []string
+	add := func(label, text string, style func(...string) string) {
+		if text == "" {
+			return
+		}
+		for i, l := range wrap(text, max(w-14, 10)) {
+			if i > 0 {
+				label = ""
+			}
+			l = truncate(" "+pad(label, 12)+" "+l, w)
+			if style != nil {
+				l = style(l)
+			}
+			out = append(out, l)
+		}
+	}
+	// A host name of the largest length fits.
+	target := termtext.OneLine(recordHost(r), maxErrorText)
+	if r.Port != 0 {
+		target += ":" + strconv.Itoa(r.Port)
+	}
+	add("Target", target, nil)
+	decision, style := termtext.OneLine(string(r.Decision), maxText), st.good.Render
+	if r.Decision == api.NetworkRecordDecisionDeny {
+		style = st.bad.Render
+	}
+	if k := termtext.OneLine(orEmpty(r.Kind), maxText); k != "" && k != "network" {
+		decision += " (" + k + ")"
+	}
+	add("Decision", decision, style)
+	add("Reason", termtext.OneLine(orEmpty(r.Reason), maxErrorText), nil)
+	add("Rule", termtext.OneLine(r.RuleId, maxErrorText), nil)
+	if r.Decision == api.NetworkRecordDecisionDeny && r.Port > 0 && r.Port <= 65535 {
+		if g := policy.GroupsFor(r.Host, uint16(r.Port), orEmpty(r.Path)); len(g) > 0 {
+			// The reason names the group.
+			add("Group", "To allow the group "+g[0]+", run: sandpit policy allow group "+g[0], nil)
+		}
+	}
+	if m := termtext.OneLine(orEmpty(r.Method), maxText); m != "" {
+		text := strings.TrimSpace(m + " " + termtext.OneLine(orEmpty(r.Path), maxURLText))
+		if r.Status != nil {
+			text += " (status " + strconv.Itoa(*r.Status) + ")"
+		}
+		add("Request", text, nil)
+	}
+	mcp := []string{termtext.OneLine(orEmpty(r.McpServer), maxText), termtext.OneLine(orEmpty(r.McpMethod), maxText), termtext.OneLine(orEmpty(r.McpTool), maxText)}
+	add("MCP", strings.Join(strings.Fields(strings.Join(mcp, " ")), " "), nil)
+	if r.BytesSent != nil || r.BytesReceived != nil {
+		n := func(p *int64) string {
+			if p == nil {
+				return "-"
+			}
+			return humanSize(*p)
+		}
+		add("Bytes", "sent "+n(r.BytesSent)+", received "+n(r.BytesReceived), nil)
+	}
+	at := localTime(r.Time).Format("2006-01-02 15:04:05")
+	if r.DurationMs != nil {
+		at += ", took " + (time.Duration(*r.DurationMs) * time.Millisecond).String()
+	}
+	add("Time", at, nil)
+	add("Sandbox", termtext.OneLine(r.Sandbox, maxText), nil)
+	conn := termtext.OneLine(string(r.PathType), maxText)
+	if ip := termtext.OneLine(orEmpty(r.Ip), maxText); ip != "" && r.Host != "" {
+		conn += ", address " + ip
+	}
+	add("Connection", conn, nil)
+	return out
 }
 
 // rowLine renders one record.
@@ -683,18 +806,23 @@ func (v *logView) rowLine(r api.NetworkRecord, c logColumns, selected bool, w in
 // recordTarget returns the host and the port of a record, or the address
 // and the port when the record has no host name. The text is clean.
 func recordTarget(r api.NetworkRecord) string {
-	host := r.Host
-	if host == "" {
-		host = orEmpty(r.Ip)
-		if strings.Contains(host, ":") {
-			host = "[" + host + "]"
-		}
-	}
-	host = termtext.OneLine(host, maxText)
+	host := termtext.OneLine(recordHost(r), maxText)
 	if r.Port == 0 {
 		return host
 	}
 	return host + ":" + strconv.Itoa(r.Port)
+}
+
+// recordHost returns the host of a record, or its address when it has no
+// host name. The text can come from the guest: clean it.
+func recordHost(r api.NetworkRecord) string {
+	if r.Host != "" {
+		return r.Host
+	}
+	if ip := orEmpty(r.Ip); strings.Contains(ip, ":") {
+		return "[" + ip + "]"
+	}
+	return orEmpty(r.Ip)
 }
 
 // recordDetails returns the details of a record, as sandpit policy log

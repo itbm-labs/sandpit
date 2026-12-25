@@ -14,6 +14,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func init() { registerTab(2, newApprovalsTab) }
@@ -24,6 +25,15 @@ type (
 	approvalsMsg struct {
 		t    *approvalsTab
 		list []api.Approval
+		// state is the state of the approvals of connections.
+		state approvalState
+		err   error
+	}
+	// approvalsSetMsg is the result of a change of the approvals of
+	// connections.
+	approvalsSetMsg struct {
+		t    *approvalsTab
+		done string
 		err  error
 	}
 	// answerAskMsg asks the tab to answer an approval. The yes answer of
@@ -47,6 +57,19 @@ type (
 type approvalKeys struct {
 	up, down, pageUp, pageDown, home, end key.Binding
 	once, sandbox, always, deny           key.Binding
+	// toggle turns the approvals of connections on or off.
+	toggle key.Binding
+}
+
+// approvalState tells if the daemon asks about a connection that no rule
+// matches.
+type approvalState struct {
+	// known is false when the dashboard could not read the state.
+	known   bool
+	enabled bool
+	// orgOff tells that the organisation policy turns the approvals off.
+	orgOff  bool
+	timeout time.Duration
 }
 
 // approvalsTab lists the approvals that wait for an answer, and answers
@@ -56,6 +79,7 @@ type approvalsTab struct {
 	list   []api.Approval
 	total  int
 	loaded bool
+	state  approvalState
 	// listing tells that a list call runs, and again that the tab must
 	// list again at its end.
 	listing bool
@@ -87,6 +111,7 @@ func newApprovalsTab(e *env) tab {
 		sandbox:  key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "allow for sandbox")),
 		always:   key.NewBinding(key.WithKeys("A"), key.WithHelp("A", "allow always")),
 		deny:     key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "deny")),
+		toggle:   key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "turn approvals on"), key.WithDisabled()),
 	}
 	return t
 }
@@ -101,16 +126,20 @@ func (t *approvalsTab) title() string {
 
 func (t *approvalsTab) init() tea.Cmd { return t.load() }
 
-// keys returns the keys for the short help. The full help also shows the
-// movement keys.
+// keys returns the keys for the short help: the keys that answer a request,
+// or the key that turns the approvals on or off when no request waits. The
+// full help shows all keys.
 func (t *approvalsTab) keys() []key.Binding {
 	k := t.keyMap
+	if len(t.list) == 0 && t.state.known {
+		return []key.Binding{k.toggle}
+	}
 	return []key.Binding{k.once, k.sandbox, k.always, k.deny}
 }
 
 func (t *approvalsTab) fullKeys() []key.Binding {
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.once, k.sandbox, k.always, k.deny}
+	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.once, k.sandbox, k.always, k.deny, k.toggle}
 }
 
 func (t *approvalsTab) setFilter(text string) {
@@ -132,8 +161,82 @@ func (t *approvalsTab) load() tea.Cmd {
 		ctx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 		list, err := c.ListApprovals(ctx)
-		return approvalsMsg{t: t, list: list, err: err}
+		return approvalsMsg{t: t, list: list, state: readApprovalState(ctx, c), err: err}
 	}
+}
+
+// readApprovalState reads the state of the approvals of connections. An
+// error is not important: then the tab does not show the state.
+func readApprovalState(ctx context.Context, c *client.Client) approvalState {
+	pol, err := c.GetPolicy(ctx)
+	if err != nil {
+		return approvalState{}
+	}
+	s := approvalState{known: true, enabled: pol.Approvals.Enabled, timeout: time.Duration(pol.Approvals.TimeoutSeconds) * time.Second}
+	if org, err := c.OrgPolicy(ctx); err == nil && org.State == api.OrgPolicyStateActive && org.Approvals != nil {
+		s.orgOff = *org.Approvals == api.OrgSwitchOff
+	}
+	return s
+}
+
+// setState keeps the state of the approvals, and sets the help of the key
+// that changes it.
+func (t *approvalsTab) setState(s approvalState) {
+	if !s.known {
+		return
+	}
+	t.state = s
+	help := "turn approvals on"
+	if s.enabled {
+		help = "turn approvals off"
+	}
+	t.keyMap.toggle.SetHelp("t", help)
+	t.keyMap.toggle.SetEnabled(!s.orgOff)
+}
+
+// offText tells that the approvals of connections are off, or returns "".
+func (s approvalState) offText() string {
+	switch {
+	case !s.known:
+		return ""
+	case s.orgOff:
+		return "The organisation policy turns the approvals of connections off."
+	case !s.enabled:
+		return "Approvals of connections are off."
+	}
+	return ""
+}
+
+// togglePrompt returns the question before a change of the approvals of
+// connections.
+func (t *approvalsTab) togglePrompt() prompt {
+	s := t.state
+	on := !s.enabled
+	p := prompt{
+		question: "Turn on the approvals of connections?",
+		lines: []string{
+			fmt.Sprintf("A connection that no rule matches then waits %s for your answer.", s.timeout),
+			"With no answer, the daemon denies it. This applies to all sandboxes.",
+		},
+		yesLabel: "turn on",
+	}
+	done := "Approvals of connections are on."
+	if !on {
+		p = prompt{
+			question: "Turn off the approvals of connections?",
+			lines:    []string{"The daemon then denies a connection that no rule allows, and does not ask.", "This applies to all sandboxes."},
+			yesLabel: "turn off",
+		}
+		done = "Approvals of connections are off."
+	}
+	c, ctx := t.e.c, t.e.ctx
+	p.yes = func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		_, err := c.UpdatePolicy(ctx, api.PolicyUpdate{Approvals: &api.ApprovalSettings{Enabled: on, TimeoutSeconds: int(s.timeout / time.Second)}})
+		return approvalsSetMsg{t: t, done: done, err: err}
+	}
+	return p
 }
 
 func (t *approvalsTab) update(msg tea.Msg) tea.Cmd {
@@ -142,6 +245,16 @@ func (t *approvalsTab) update(msg tea.Msg) tea.Cmd {
 		if msg.t == t {
 			return t.setList(msg)
 		}
+	case approvalsSetMsg:
+		if msg.t != t {
+			return nil
+		}
+		if msg.err != nil {
+			t.e.setError("Cannot change the approvals", msg.err)
+		} else {
+			t.e.setStatus(msg.done)
+		}
+		return t.load()
 	case answerAskMsg:
 		if msg.t == t {
 			return t.answer(msg.ap, msg.decision, msg.scope)
@@ -201,6 +314,7 @@ func (t *approvalsTab) setList(msg approvalsMsg) tea.Cmd {
 	}
 	t.list = list
 	t.loaded = true
+	t.setState(msg.state)
 	t.fix()
 	return next
 }
@@ -296,6 +410,9 @@ func (t *approvalsTab) key(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case key.Matches(k, km.end):
 		t.move(maxRows)
+		return nil
+	case key.Matches(k, km.toggle):
+		t.e.ask(t.togglePrompt())
 		return nil
 	}
 	ap := t.selected()
@@ -425,7 +542,14 @@ func (t *approvalsTab) view(w, h int) string {
 	case !t.loaded:
 		return strings.Join(append(lines, "  Loading the approvals…"), "\n")
 	case len(t.list) == 0:
-		return strings.Join(append(lines, "  No approvals wait."), "\n")
+		lines = append(lines, "  No approvals wait.")
+		if off := t.state.offText(); off != "" {
+			lines = append(lines, "", truncate("  "+off, w), truncate("  The daemon denies a connection that no rule allows, and does not ask.", w))
+			if !t.state.orgOff {
+				lines = append(lines, truncate("  To turn them on, press t.", w))
+			}
+		}
+		return strings.Join(lines, "\n")
 	case len(list) == 0:
 		return strings.Join(append(lines, "  No approval matches the filter."), "\n")
 	}
@@ -688,7 +812,11 @@ func (t *approvalsTab) info() string {
 	if t.filter != "" {
 		s += fmt.Sprintf(". Filter %q: %d shown", t.filter, len(t.visible()))
 	}
-	return s + "."
+	s += "."
+	if off := t.state.offText(); off != "" {
+		s += " " + off
+	}
+	return s
 }
 
 var (

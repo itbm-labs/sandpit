@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/itbm-labs/sandpit/internal/recordrule"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -341,4 +343,67 @@ func TestNarrowLog(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestNetworkDetails checks the details of a record: Enter shows and hides
+// them, they follow the selection, and they have the full text of each
+// field with no control character.
+func TestNetworkDetails(t *testing.T) {
+	h := newHarness(t)
+	h.addThree()
+	long := netRecord("claude-app", strings.Repeat("a-long-name.", 8)+"example.com", 443, api.NetworkRecordDecisionDeny, 5)
+	long.Reason = ptr("No rule allows the host, and the balanced preset denies all other destinations. \x1b[31mred")
+	long.RuleId = "preset:default-deny"
+	long.Method, long.Path, long.Status = ptr("POST"), ptr("/upload/\u202efile"), ptr(403)
+	long.BytesSent, long.BytesReceived, long.DurationMs = ptr(int64(2048)), ptr(int64(10)), ptr(int64(1500))
+	long.Ip = ptr("203.0.113.9")
+	known := netRecord("claude-app", "cdn.playwright.dev", 443, api.NetworkRecordDecisionDeny, 6)
+	h.srv.Lock()
+	h.srv.LogRecords = []api.NetworkRecord{netRecord("claude-app", "api.anthropic.com", 443, api.NetworkRecordDecisionAllow, 0), long, known}
+	h.srv.Unlock()
+	h.start()
+	h.waitReady()
+	h.press("3")
+	h.waitText("cdn.playwright.dev:443")
+	h.waitFor("the second read of the history", func(m *model) bool { l := topLog(m); return l != nil && !l.loading })
+	if strings.Contains(h.frame(), "Decision ") {
+		t.Fatal("the details show before Enter")
+	}
+	h.press("enter")
+	h.waitText("To allow the group playwright, run: sandpit policy allow group playwright")
+	h.press("k")
+	h.waitText("sent 2.0 KiB, received 10 B")
+	f := h.frame()
+	for _, want := range []string{"preset:default-deny", "denies all other", "POST /upload/", "(status 403)", "2026-12-14 11:59:05, took 1.5s", "203.0.113.9", "enter hide details"} {
+		if !strings.Contains(f, want) {
+			t.Errorf("the details have no %q", want)
+		}
+	}
+	if strings.ContainsAny(f, "\x1b\u202e") {
+		t.Errorf("the screen has a control character: %q", f)
+	}
+	h.goldenSub("details")
+
+	// The selected row stays on the screen, also on a low screen.
+	h.inspect(func(m *model) {
+		l := topLog(m)
+		for i := range 100 {
+			l.add(netRecord("claude-app", fmt.Sprintf("h%d.example", i), 443, api.NetworkRecordDecisionAllow, 100+i))
+		}
+		l.fix()
+	})
+	h.press("G")
+	for _, height := range []int{40, 24, 12, 8} {
+		h.tm.Send(tea.WindowSizeMsg{Width: 80, Height: height})
+		h.waitFor("the size", func(m *model) bool { return m.height == height })
+		f := h.frame()
+		if !strings.Contains(f, "h99.example:443") {
+			t.Errorf("%d lines: the selected row is not on the screen:\n%s", height, f)
+		}
+		if n := strings.Count(f, "\n") + 1; n > height {
+			t.Errorf("%d lines: the screen has %d lines", height, n)
+		}
+	}
+	h.press("enter")
+	h.waitFor("the details close", func(m *model) bool { return !topLog(m).details })
 }
