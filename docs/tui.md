@@ -55,7 +55,11 @@ The screen has these parts, from the top to the bottom:
   `live`, or `reconnecting` after a stream error.
 - The body of the tab.
 - The info line. It shows the first of these items: the last error, the
-  filter that you type, the last result or a summary of the tab.
+  filter that you type, the last result or a summary of the tab. An alert
+  about the disk or the memory, for example `host-disk`, also shows here. The
+  terminal can cut its end. For the next steps, see
+  [The disk of the host is full](troubleshooting.md#the-disk-of-the-host-is-full)
+  and [A sandbox stops at its memory limit](troubleshooting.md#a-sandbox-stops-at-its-memory-limit).
 - The help line. It shows the keys that work now. Press `?` to see all the
   keys.
 

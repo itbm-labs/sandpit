@@ -400,6 +400,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			relist = relist || msg.state.up && !wasUp
 		}
 		if len(msg.events) > 0 {
+			m.e.noteAlerts(msg.events)
 			if m.e.applyEvents(msg.events) {
 				relist = true
 			}
