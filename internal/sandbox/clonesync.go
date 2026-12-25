@@ -28,7 +28,9 @@ import (
 // for example at the end of an agent session. With clone.auto_fetch, the
 // check first gets the commits: git in the guest writes a bundle, the
 // manager adds its pack to the object store of the host repository, and
-// makes the branches refs/remotes/sandpit-<name>/*.
+// makes the branches refs/remotes/sandpit-<name>/*. It does not do this for an
+// attempt of a task that runs (SetCloneHold): the other attempts read the host
+// repository, so they would see the work of this one.
 //
 // The commits that only a new tag has, or only a detached HEAD, come under the
 // name of an extra branch (clonetags.go).
@@ -235,6 +237,13 @@ func (m *manager) checkClone(ctx context.Context, e *entry, rt *runtime, last bo
 		return errInvalid("", "sandbox %s is not in clone mode", sb.Name)
 	}
 	r := &cloneRun{m: m, rt: rt, name: sb.Name, clone: sb.Clone, fetch: m.settings().CloneAutoFetch()}
+	m.mu.Lock()
+	hold := m.cloneHold
+	m.mu.Unlock()
+	if hold != nil && r.fetch {
+		r.held = hold(sb)
+		r.fetch = r.held == ""
+	}
 	res, xerr := r.check(ctx)
 	if xerr != nil {
 		note := "The last check of the clone did not work: " + xerr.Message
@@ -263,6 +272,8 @@ type cloneRun struct {
 	name  string
 	clone *CloneState
 	fetch bool
+	// held tells why there is no fetch now (SetCloneHold), or is empty.
+	held string
 }
 
 // cloneResult is what a check found.
@@ -388,6 +399,9 @@ func (r *cloneRun) check(ctx context.Context) (*cloneCheckResult, *Error) {
 	}
 	if res.unfetched, res.unmerged, err = cloneCounts(ctx, store, c.Source, c.Remote, workspace.Objects(res.branches), lack, res.commits); err != nil {
 		return nil, hostErr("count the commits", err)
+	}
+	if res.unfetched > 0 && r.held != "" {
+		res.setNote(r.held)
 	}
 	return res, nil
 }

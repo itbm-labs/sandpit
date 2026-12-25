@@ -6,7 +6,8 @@ one. It also explains how to open a pull request with the work of any sandbox.
 
 - A **task** is a prompt that runs with one or more agents, one or more
   times, in the background. Each run is an **attempt**. An attempt has a
-  sandbox of its own, so the attempts do not see each other.
+  sandbox of its own, and its commits do not go into your repository while the
+  task runs. So the attempts do not see each other.
 - `sandpit pr` makes a Git branch from the work of a sandbox, shows it to you,
   and pushes it with your own Git credentials after your yes. The sandbox
   never gets these credentials.
@@ -142,6 +143,14 @@ work in the folder until the task ends.
 When you start the task in a subfolder of the repository, the agent and the
 check run in the same subfolder, also in a clone. In clone mode, the commit of
 `HEAD` must have this subfolder.
+
+An attempt can read your repository, also in clone mode (at
+`/run/sandbox/source`). So Sandpit does not get the commits of an attempt into
+your repository while an attempt of the task runs, also when the setting
+[`clone.auto_fetch`](configuration.md#keys) is on. The task keeps the results in
+a folder of its own. When you run `sandpit task pick`, `sandpit pr` or
+`git fetch` for one attempt before the end of the task, the attempts that run
+can read that work. To compare the agents, wait until the task ends.
 
 A task needs a Git repository. It never changes your files.
 

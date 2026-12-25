@@ -19,7 +19,9 @@
 //  5. It stops the sandbox.
 //
 // Pick makes a branch of the host repository from a result. Nothing goes to
-// the repository before that.
+// the repository before that: while a task runs, the manager does not fetch the
+// commits of its clones (Service.hold). Else a slow attempt could read the work
+// of a fast one.
 //
 // A limit for all tasks (config.Settings.TaskParallel) and a limit for each
 // task (Spec.Parallel) tell how many attempts run at the same time. The
@@ -288,6 +290,7 @@ type Sandboxes interface {
 	ImportWork(ctx context.Context, sandboxID string, w sandbox.Work, pack io.Reader, branch string) (*sandbox.BranchResult, error)
 	ForgetWork(name string, w sandbox.Work) error
 	DiffWork(ctx context.Context, w io.Writer, a, b sandbox.WorkPack) error
+	SetCloneHold(f func(sb *sandbox.Sandbox) string)
 }
 
 var _ Sandboxes = (*sandbox.Manager)(nil)
@@ -375,6 +378,8 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 		s.tasks[t.ID] = t
 	}
+	// Before an attempt goes on.
+	o.Sandboxes.SetCloneHold(s.hold)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// The attempts that had a sandbox go on first, so that a queued one
@@ -388,6 +393,25 @@ func New(ctx context.Context, o Options) (*Service, error) {
 	}
 	s.schedule()
 	return s, nil
+}
+
+// hold tells why the commits of a sandbox must not go to the repository of the
+// user now, or "" (sandbox.Manager.SetCloneHold). The attempts of a task read
+// that repository, so they would see the work of an attempt that ended before.
+// The task has the result of each attempt, also after its end.
+func (s *Service) hold(sb *sandbox.Sandbox) string {
+	id := sb.Labels[LabelTask]
+	if id == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.tasks[id]
+	if t == nil || !t.Active() {
+		return ""
+	}
+	return fmt.Sprintf("Sandpit does not get the commits of an attempt while its task runs, because the other attempts can read the repository. "+
+		"The task keeps the result. See it with: sandpit task ls %s", t.Name)
 }
 
 // Close stops the service. The commands in the sandboxes run on, and the

@@ -1900,7 +1900,8 @@ clone at a stop, before a forced remove of a running sandbox, and at
    the commits that no branch, no remote and no commit of the host has
    (`internal/sandbox/clonetags.go`). Such a tag, and a detached HEAD, get the
    name of an extra branch: `tags/<tag>` and `detached-HEAD`.
-3. When the host lacks a commit and `clone.auto_fetch` is on, one more script
+3. When the host lacks a commit and `clone.auto_fetch` is on, and the sandbox is
+   not an attempt of a task that runs (`Manager.SetCloneHold`), one more script
    writes a bundle into the Git folder of the clone. The script waits for a
    line on stdin, because the guest drops the output of a command that nobody
    reads. The bundle goes through a file and not through stdout, because an

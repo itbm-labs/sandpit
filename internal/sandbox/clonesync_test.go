@@ -699,3 +699,41 @@ func FuzzReadScriptOutput(f *testing.F) {
 		}
 	})
 }
+
+// TestCloneHold checks that the commits stay out of the host repository while
+// SetCloneHold gives a reason: no branch and no object, because the other
+// sandboxes of the repository can read both.
+func TestCloneHold(t *testing.T) {
+	te, d := newGitEnv(t)
+	clone := startClone(te, d, "cl")
+	reason := "the task runs"
+	te.m.SetCloneHold(func(sb *Sandbox) string {
+		if sb.Name != "cl" {
+			t.Errorf("a question about the sandbox %s", sb.Name)
+		}
+		return reason
+	})
+	one := commit(t, clone, "one")
+	inHost := func() bool {
+		cmd := exec.Command("git", "-C", d.repo, "cat-file", "-e", one)
+		return cmd.Run() == nil
+	}
+	te.mustOp(te.m.Stop(bg, "cl", 10*time.Second))
+	if c := te.get("cl").Clone; c.UnfetchedCommits != 1 || c.UnmergedCommits != 0 || c.Unknown() || c.Head != one || c.Note != reason {
+		t.Errorf("after a stop with a hold: %+v", c)
+	}
+	if refs := runGitT(t, d.repo, "for-each-ref", "refs/remotes/sandpit-cl"); refs != "" || inHost() {
+		t.Errorf("the work is in the host repository: refs %q, commit %v", refs, inHost())
+	}
+
+	// With no reason, the next stop gets them.
+	te.mustOp(te.m.Start(bg, "cl"))
+	reason = ""
+	te.mustOp(te.m.Stop(bg, "cl", 10*time.Second))
+	if c := te.get("cl").Clone; c.UnfetchedCommits != 0 || c.UnmergedCommits != 1 || c.Note != "" {
+		t.Errorf("after a stop with no hold: %+v", c)
+	}
+	if got := strings.TrimSpace(runGitT(t, d.repo, "rev-parse", "sandpit-cl/main")); got != one {
+		t.Errorf("the branch has the commit %s, want %s", got, one)
+	}
+}

@@ -1664,9 +1664,20 @@ func (m *Manager) Apply(ctx context.Context, key string, req review.ApplyRequest
 // CheckClone counts the commits and the files that are only in the clone of a
 // running sandbox in clone mode, and returns the sandbox with the numbers.
 // With clone.auto_fetch, it first fetches the commits into the host
-// repository. For a stopped sandbox, it returns the numbers of its stop.
+// repository (see also SetCloneHold). For a stopped sandbox, it returns the
+// numbers of its stop.
 func (m *Manager) CheckClone(ctx context.Context, key string) (*Sandbox, error) {
 	return m.impl.checkCloneNow(ctx, key)
+}
+
+// SetCloneHold sets a function that tells why the commits of a sandbox in clone
+// mode must not go to the host repository now, or "". Each other sandbox of the
+// repository can read all that is there. The manager then only counts the
+// commits, as with clone.auto_fetch off. f must not wait for the manager.
+func (m *Manager) SetCloneHold(f func(sb *Sandbox) string) {
+	m.impl.mu.Lock()
+	defer m.impl.mu.Unlock()
+	m.impl.cloneHold = f
 }
 
 // PullTemplate starts a template pull operation.
