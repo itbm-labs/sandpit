@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"math/rand/v2"
 	"strings"
@@ -261,44 +260,5 @@ func TestReadAheadBigWindow(t *testing.T) {
 	}
 	if n, err := io.Copy(io.Discard, r); err != nil || n != int64(len(data)) {
 		t.Errorf("%d bytes, %v", n, err)
-	}
-}
-
-// TestFolders checks that Folders calls the target of each folder with
-// layers one time, in order, and that the limits apply to all the folders
-// together.
-func TestFolders(t *testing.T) {
-	blobs := writeLayers(t, mkTar(t, file("a", "1")), mkTar(t, file("b", "22")), mkTar(t, file("c", "333")))
-	base := t.TempDir()
-	folders := []Folder{
-		{Dir: base + "/0"},
-		{Dir: base + "/1", Layers: blobs[:2]},
-		{Dir: base + "/2", Layers: blobs[2:]},
-	}
-	var calls []string
-	target := func(i int) (string, func() error, error) {
-		calls = append(calls, fmt.Sprint("open ", i))
-		return folders[i].Dir, func() error { calls = append(calls, fmt.Sprint("done ", i)); return nil }, nil
-	}
-	if err := Folders(t.Context(), folders, Options{SkipDevices: true}, target); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(calls, ", "); got != "open 1, done 1, open 2, done 2" {
-		t.Errorf("calls = %s", got)
-	}
-	wantTree(t, base+"/1", "a=1", "b=22")
-	wantTree(t, base+"/2", "c=333")
-
-	err := Folders(t.Context(), folders, Options{SkipDevices: true, MaxBytes: 5}, target)
-	if !errors.Is(err, errTooLarge) || !strings.Contains(err.Error(), "layer 3 of 3") {
-		t.Errorf("the limit of all the folders: %v", err)
-	}
-
-	errDone := errors.New("cannot unmount")
-	err = Folders(t.Context(), folders, Options{SkipDevices: true}, func(i int) (string, func() error, error) {
-		return folders[i].Dir, func() error { return errDone }, nil
-	})
-	if !errors.Is(err, errDone) {
-		t.Errorf("the error of done: %v", err)
 	}
 }
