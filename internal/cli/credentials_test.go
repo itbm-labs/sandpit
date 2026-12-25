@@ -145,6 +145,8 @@ func TestCreateFileAgentCredential(t *testing.T) {
 		{name: "extends claude", file: head + "extends: claude\n", want: []string{"sandpit secret login anthropic", set + "anthropic\n"}},
 		{name: "extends claude with a key", file: head + "extends: claude\n", secret: "anthropic"},
 		{name: "extends claude with another provider", file: head + "extends: claude\n", args: []string{"--env", "CLAUDE_CODE_USE_BEDROCK=1"}},
+		{name: "extends claude with another provider in the file", file: head + "extends: claude\nenv:\n  CLAUDE_CODE_USE_BEDROCK: \"1\"\n"},
+		{name: "extends copilot with another service", file: head + "extends: copilot\nservices: [openai]\n", want: []string{"Set an API key with: " + set + "openai\n"}},
 		{name: "extends the shell", file: head + "extends: shell\n"},
 	} {
 		for _, terminal := range []bool{false, true} {

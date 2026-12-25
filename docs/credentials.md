@@ -89,7 +89,8 @@ Choice [1]:
   also asks nothing for a sandbox with kits.
 - For an agent of an [agent file](agents.md#your-own-agents), the command
   does not ask. When the host has no secret for the `services` of the file,
-  it shows a warning with the command, and makes the sandbox.
+  it shows a warning with the command, and makes the sandbox. There is no
+  warning when the `env` of the file selects another provider.
 
 ## Built-in services
 

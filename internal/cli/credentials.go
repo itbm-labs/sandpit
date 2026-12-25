@@ -98,8 +98,8 @@ func (a *app) fileCredential(ctx context.Context, c *client.Client, name string)
 		}
 	}
 	ag.Name = info.Name
-	if !ok {
-		need.KeyName = "an API key"
+	if envCredential(need, info.Env) {
+		return ag, need, false // For example Amazon Bedrock in the env of the file.
 	}
 	// The other services of an extended agent are not for its login.
 	if both := slices.DeleteFunc(slices.Clone(need.Services), func(s string) bool { return !slices.Contains(services, s) }); len(both) > 0 {
@@ -110,7 +110,8 @@ func (a *app) fileCredential(ctx context.Context, c *client.Client, name string)
 	if len(services) > 1 {
 		services = slices.DeleteFunc(services, func(s string) bool { return s == "github" })
 	}
-	need.Services = services
+	// The texts of the built-in agent are for the key of another service.
+	need.Services, need.KeyName, need.LoginNote = services, "an API key", ""
 	return ag, need, true
 }
 
