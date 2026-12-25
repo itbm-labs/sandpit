@@ -201,7 +201,7 @@ sandbox listen on. Sandpit shows you the ports that are not published:
   the event `port.listen`.
 
 A container port that Docker in the sandbox publishes (`docker run -p`) is
-also in the list. Its program is `docker-proxy`.
+also in the list. Its program is `docker-proxy` or `dockerd`.
 
 These rules apply:
 

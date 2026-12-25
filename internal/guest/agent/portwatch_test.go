@@ -59,6 +59,59 @@ func (p *fakeProc) process(pid, pgid int, cmdline string, inodes ...uint64) {
 	writeTestFile(p.t, filepath.Join(dir, "stat"), fmt.Sprintf("%d (a) b) S 1 %d %d 0 -1", pid, pgid, pgid), 0o644)
 }
 
+// netns puts a process in a network namespace.
+func (p *fakeProc) netns(pid, ns int) {
+	p.t.Helper()
+	dir := filepath.Join(p.root, strconv.Itoa(pid), "ns")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		p.t.Fatal(err)
+	}
+	if err := os.Symlink(fmt.Sprintf("net:[%d]", ns), filepath.Join(dir, "net")); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// The socket table of gVisor has the sockets of all network namespaces. A
+// port of a container is not a port of the guest.
+func TestPortScanNamespaces(t *testing.T) {
+	p := newFakeProc(t)
+	p.tcp = []string{
+		procNetLine("00000000", 80, tcpListen, 10),   // in a container
+		procNetLine("00000000", 8080, tcpListen, 11), // docker-proxy
+		procNetLine("00000000", 5432, tcpListen, 12), // in a container, and a program of the guest
+		procNetLine("00000000", 5432, tcpListen, 13),
+		procNetLine("00000000", 9000, tcpListen, 14), // a container with the network of the guest
+		procNetLine("00000000", 9001, tcpListen, 15), // a socket that went to a container
+	}
+	p.write()
+	p.process(1, 1, "/.sandpit/sandpit-init\x00")
+	p.netns(1, 2)
+	p.process(20, 20, "nginx\x00", 10)
+	p.netns(20, 17)
+	p.process(21, 21, "postgres\x00", 12)
+	p.netns(21, 18)
+	p.process(22, 22, "server\x00", 15)
+	p.netns(22, 18)
+	p.process(30, 30, "/usr/bin/docker-proxy\x00", 11)
+	p.netns(30, 2)
+	p.process(31, 31, "socat\x00", 13)
+	p.netns(31, 2)
+	p.process(32, 32, "hostnet\x00", 14)
+	p.netns(32, 2)
+	p.process(33, 33, "inetd\x00", 15)
+	p.netns(33, 2)
+	s := &portScanner{procRoot: p.root, self: 1, agentPID: func() int { return 0 }}
+	want := []guestproto.ListenPort{
+		{Port: 5432, Process: "socat"}, {Port: 8080, Process: "docker-proxy"}, {Port: 9000, Process: "hostnet"}, {Port: 9001, Process: "inetd"},
+	}
+	for range 2 {
+		list, err := s.scan()
+		if err != nil || !slices.Equal(list.Ports, want) {
+			t.Fatalf("scan: %v\n got %+v\nwant %+v", err, list, want)
+		}
+	}
+}
+
 func TestPortScan(t *testing.T) {
 	p := newFakeProc(t)
 	p.tcp = []string{
@@ -158,17 +211,20 @@ func TestPortProcessName(t *testing.T) {
 }
 
 func TestPortWatchWait(t *testing.T) {
-	for _, tc := range []struct{ calm, cost, least, most time.Duration }{
-		{0, 0, portWatchActive, portWatchActive},
-		{portWatchCalm - 1, time.Millisecond, portWatchActive, portWatchActive},
-		{portWatchCalm, time.Millisecond, portWatchActive, portWatchIdle},
-		{0, 50 * time.Millisecond, 5 * time.Second, 5 * time.Second},
-		{portWatchCalm, 50 * time.Millisecond, 5 * time.Second, portWatchIdle},
-		{0, time.Hour, time.Minute, time.Minute},
-		{portWatchCalm, time.Hour, time.Minute, time.Minute},
+	for _, tc := range []struct{ calm, cost, lookup, least, most time.Duration }{
+		{0, 0, 0, portWatchActive, portWatchActive},
+		{portWatchCalm - 1, time.Millisecond, 0, portWatchActive, portWatchActive},
+		{portWatchCalm, time.Millisecond, 0, portWatchActive, portWatchIdle},
+		{0, 50 * time.Millisecond, 0, 5 * time.Second, 5 * time.Second},
+		{portWatchCalm, 50 * time.Millisecond, 0, 5 * time.Second, portWatchIdle},
+		{0, time.Hour, 0, time.Minute, time.Minute},
+		{portWatchCalm, time.Hour, 0, time.Minute, time.Minute},
+		// A slow lookup of a program, for example of dockerd.
+		{0, 5 * time.Millisecond, 400 * time.Millisecond, 4500 * time.Millisecond, 4500 * time.Millisecond},
+		{0, 0, time.Hour, time.Minute, time.Minute},
 	} {
-		if least, most := portWatchWait(tc.calm, tc.cost); least != tc.least || most != tc.most {
-			t.Errorf("portWatchWait(%v, %v) = %v, %v, want %v, %v", tc.calm, tc.cost, least, most, tc.least, tc.most)
+		if least, most := portWatchWait(tc.calm, tc.cost, tc.lookup); least != tc.least || most != tc.most {
+			t.Errorf("portWatchWait(%v, %v, %v) = %v, %v, want %v, %v", tc.calm, tc.cost, tc.lookup, least, most, tc.least, tc.most)
 		}
 	}
 }

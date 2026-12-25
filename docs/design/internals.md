@@ -930,10 +930,17 @@ The runtime of each sandbox keeps one `port.watch` stream open
 sockets from `/proc/net/tcp` and `/proc/net/tcp6` and sends the full list
 again when it changes, with at most 64 ports. It looks each 2 seconds after
 an exec, an attach or data of a session, and each 10 seconds when nothing
-occurred for one minute. New activity ends the long wait. When a scan is slow, it waits at least 100 times
-the time of the scan. It looks for the program of a socket in `/proc/*/fd`
-only when a new socket is in the list. So a sandbox in which nothing changes
-has almost no cost. With no open stream, the guest agent looks at nothing.
+occurred for one minute. New activity ends the long wait. When a read of the
+tables is slow, it waits at least 100 times the time of the read. It looks
+for the program of a socket in `/proc/*/fd` only when a new socket is in the
+list, and then waits at least 10 times the time of this lookup. So a sandbox
+in which nothing changes has almost no cost. With no open stream, the guest
+agent looks at nothing.
+
+In Linux, `/proc/net/tcp` has only the sockets of one network namespace. In
+gVisor, it has the sockets of all namespaces, also of the containers. So the
+guest agent compares `/proc/PID/ns/net` of the programs of a socket with its
+own, and leaves out a port that is only in a container.
 
 The daemon trusts nothing in a list. `guestproto.ReadPortList` limits the
 frame to 32 KiB, the list to 64 sorted ports and a program name to 32 bytes

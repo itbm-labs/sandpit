@@ -35,13 +35,21 @@ import (
 //   - It waits at least portWatchCostFactor times the duration of the last
 //     read, for a guest with many connections.
 //   - It looks for the program of a socket one time only, when the socket
-//     is new.
+//     is new. This takes longer than the read, for example with dockerd,
+//     but the next read does not do it again. So the wait after it is only
+//     portWatchLookupFactor times its duration, and a port that closes soon
+//     does not stay in the list for a minute.
 //
 // The list has only the ports that a published port can reach: a socket on
 // 127.0.0.1, on ::1 or on all addresses. It does not have the sockets of
 // sandpit-init, for example the reverse ports of a kit, and not the VNC
 // server of the display. A port that a container publishes is in the list:
 // dockerd starts docker-proxy for it, and that program listens on the port.
+//
+// In Linux, a socket table has only the sockets of one network namespace. In
+// gVisor, it has the sockets of all namespaces, also of the containers. So
+// the guest agent leaves out a socket when all its programs are in another
+// namespace: a published port cannot reach it.
 
 const (
 	// portWatchActive and portWatchIdle are the times between two reads.
@@ -52,6 +60,10 @@ const (
 	portWatchCalm = time.Minute
 	// portWatchCostFactor limits the CPU time of the reads to 1 percent.
 	portWatchCostFactor = 100
+	// portWatchLookupFactor limits the CPU time of the lookups of the
+	// programs to 10 percent, for a guest that opens new sockets all the
+	// time.
+	portWatchLookupFactor = 10
 	// maxProcNetTCP is the largest part of a socket table that the guest
 	// agent reads. Linux gives the listening sockets first.
 	maxProcNetTCP = 4 << 20
@@ -63,7 +75,8 @@ func init() { registerFeature(guestproto.FeaturePortWatch) }
 type portOwner struct {
 	process string
 	// own: sandpit-init has the socket. agent: the agent session has it.
-	own, agent bool
+	// foreign: only programs in other network namespaces have it.
+	own, agent, foreign bool
 }
 
 // portScanner reads the listening ports of the guest.
@@ -77,6 +90,9 @@ type portScanner struct {
 	hidden []uint16
 	// owners has the program of each socket of the last scan, by inode.
 	owners map[uint64]portOwner
+	// lookup is the time that the lookups of the programs took since the
+	// caller set it to 0.
+	lookup time.Duration
 }
 
 // portWatch handles guestproto.OpPortWatch. It returns when the daemon
@@ -115,6 +131,7 @@ func (a *agent) portWatch(st net.Conn) {
 	)
 	for portWatchPause(least, most, portWatchActive, busy, closed, a.quit) {
 		start := time.Now()
+		s.lookup = 0
 		list, err := s.next(last)
 		if err != nil {
 			// The table was there at the first read, so this can end.
@@ -134,15 +151,15 @@ func (a *agent) portWatch(st net.Conn) {
 		if n := a.activity.Load(); n != seen {
 			seen, active = n, start
 		}
-		least, most = portWatchWait(start.Sub(active), cost)
+		least, most = portWatchWait(start.Sub(active), cost-s.lookup, s.lookup)
 	}
 }
 
 // portWatchWait returns the shortest and the longest time until the next
-// read. calm is the time with no activity in the guest, and cost is the
-// duration of the last read.
-func portWatchWait(calm, cost time.Duration) (least, most time.Duration) {
-	least = max(portWatchActive, min(cost*portWatchCostFactor, time.Minute))
+// read. calm is the time with no activity in the guest, cost is the duration
+// of the last read, and lookup the duration of its lookups of programs.
+func portWatchWait(calm, cost, lookup time.Duration) (least, most time.Duration) {
+	least = max(portWatchActive, min(cost*portWatchCostFactor+lookup*portWatchLookupFactor, time.Minute))
 	if calm < portWatchCalm {
 		return least, least
 	}
@@ -223,13 +240,15 @@ func (s *portScanner) scan() (guestproto.PortList, error) {
 	if !read {
 		return guestproto.PortList{}, first
 	}
+	start := time.Now()
 	owners := s.findOwners(socks)
 	s.owners = owners
+	s.lookup += time.Since(start)
 
 	byPort := map[uint16]guestproto.ListenPort{}
 	for _, sock := range socks {
 		o := owners[sock.inode]
-		if o.own {
+		if o.own || o.foreign {
 			continue
 		}
 		p, ok := byPort[sock.localPort]
@@ -277,6 +296,7 @@ func (s *portScanner) findOwners(socks []tcpSocket) map[uint64]portOwner {
 		return out
 	}
 	agent := s.agentPID()
+	ns := s.netns(s.self)
 	for _, pid := range procPIDs(s.procRoot) {
 		fdDir := filepath.Join(s.procRoot, strconv.Itoa(pid), "fd")
 		fds, err := os.ReadDir(fdDir)
@@ -290,6 +310,11 @@ func (s *portScanner) findOwners(socks []tcpSocket) map[uint64]portOwner {
 			}
 			inode, ok := want[link]
 			if !ok {
+				continue
+			}
+			if pns := s.netns(pid); ns != "" && pns != "" && pns != ns {
+				// Look for a program in this namespace.
+				out[inode] = portOwner{foreign: true}
 				continue
 			}
 			// The lowest PID is the parent of a server with workers.
@@ -337,6 +362,16 @@ func processGroup(root string, pid int) int {
 		return 0
 	}
 	return pgid
+}
+
+// netns returns the network namespace of a process, for example net:[2], or
+// "" when the process ended.
+func (s *portScanner) netns(pid int) string {
+	link, err := os.Readlink(filepath.Join(s.procRoot, strconv.Itoa(pid), "ns", "net"))
+	if err != nil {
+		return ""
+	}
+	return link
 }
 
 // portProcessName returns the name of the program of pid for a PortList:
