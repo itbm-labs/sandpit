@@ -398,7 +398,8 @@ func errOutsideRoots(r *http.Request, field string) *apiError {
 // Below the admin scope, a request cannot forward the SSH agent of the
 // host, use a template or a kit from host files, or give the host paths
 // of the kit options. It can publish ports on a loopback address only, as
-// in authorizePublish. Each host folder (the workspace, the mount sources
+// in authorizePublish. It can add network deny rules, but no allow rules.
+// Each host folder (the workspace, the mount sources
 // and the folder of a new worktree) must be in the roots of the token.
 func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiError {
 	traceHook("authorizeCreate")
@@ -433,6 +434,10 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 		if e := checkPublishHost(have, p.HostIp); e != nil {
 			return e
 		}
+	}
+	if len(deref(body.AllowNetwork)) > 0 {
+		return insufficientScope(tokens.ScopeAdmin, have).
+			withHint("An allow rule gives the sandbox more access to the network, as a policy rule does. Leave allow_network out, or use a token with the admin scope.")
 	}
 	ws := deref(body.Workspace)
 	if ws != "" && !rootsAllow(r, ws) {

@@ -166,7 +166,12 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		Env:       deref(b.Env),
 		AgentArgs: deref(b.AgentArgs),
 		Labels:    deref(b.Labels),
+		Workdir:   deref(b.Workdir),
+		Pull:      sandbox.PullPolicy(deref(b.Pull)),
 		Start:     true,
+
+		AllowNetwork: deref(b.AllowNetwork),
+		DenyNetwork:  deref(b.DenyNetwork),
 	}
 	if b.Start != nil {
 		req.Start = *b.Start

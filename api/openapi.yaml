@@ -2490,6 +2490,48 @@ components:
             a free host port. When the request finds a sandbox that exists,
             the daemon publishes the ports that are missing.
           items: {$ref: "#/components/schemas/Port"}
+        workdir:
+          type: string
+          maxLength: 4096
+          description: |
+            The folder where the agent, and the commands with no folder,
+            start: an absolute path in the sandbox, or a path in the
+            workspace, for example `packages/api`. The default is the
+            workspace. A folder of the host must exist. The sandbox makes
+            another folder that does not exist. This value does not change
+            after the create.
+        pull:
+          type: string
+          enum: [missing, always, never]
+          default: missing
+          description: |
+            When the daemon pulls the template. `missing` pulls it when the
+            host does not have it. `always` pulls it each time, and the
+            create fails when the pull fails. `never` does not pull it: the
+            create fails with `not_found` when the host does not have it.
+            The daemon never pulls an official agent template. A sandbox
+            with kits has no pull policy, and a request that finds a sandbox
+            that exists pulls nothing.
+        allow_network:
+          type: array
+          maxItems: 128
+          description: |
+            Hosts that the sandbox can connect to, as in a network rule, for
+            example `api.example.com`, `*.example.com` or
+            `10.1.2.3:22`. The daemon adds one policy rule for each host,
+            with the scope of the sandbox and the source `user`, before the
+            first start. For a sandbox that exists, it adds the rules that
+            are missing. This field needs the `admin` scope, as a policy
+            rule does.
+          items: {type: string}
+        deny_network:
+          type: array
+          maxItems: 128
+          description: |
+            Hosts that the sandbox cannot connect to. The daemon adds the
+            policy rules as for `allow_network`. A deny rule needs no
+            `admin` scope here, because it only takes access away.
+          items: {type: string}
         labels:
           type: object
           description: |

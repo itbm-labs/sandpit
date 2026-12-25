@@ -478,6 +478,8 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			AgentGID:       gid,
 			AgentHome:      home,
 			Workdir:        sb.Workdir,
+			StartDir:       sb.StartDir,
+			MakeStartDir:   makeStartDir(sb),
 			AgentCommand:   cmd,
 			AgentAutostart: autostart,
 			Env:            guestEnv(sb, ag, m.sec, m.custom, browser, docker, m.mcpGuestEnv(sb)),

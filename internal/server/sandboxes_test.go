@@ -148,6 +148,30 @@ func TestCreatePorts(t *testing.T) {
 	}
 }
 
+func TestCreateOptions(t *testing.T) {
+	h := newHarness(t)
+	mgr := h.withFakeManager()
+	h.expect(http.StatusAccepted, "POST", "/v1/sandboxes", map[string]any{"agent": "claude", "workdir": "packages/api", "pull": "always",
+		"allow_network": []string{"a.example"}, "deny_network": []string{"b.example", "c.example:22"}}, nil)
+	r := mgr.lastReq
+	if r.Workdir != "packages/api" || r.Pull != sandbox.PullAlways || !slices.Equal(r.AllowNetwork, []string{"a.example"}) ||
+		!slices.Equal(r.DenyNetwork, []string{"b.example", "c.example:22"}) {
+		t.Errorf("the request: %+v", r)
+	}
+	h.expect(http.StatusAccepted, "POST", "/v1/sandboxes", map[string]any{"agent": "claude"}, nil)
+	if r := mgr.lastReq; r.Workdir != "" || r.Pull != "" || r.AllowNetwork != nil || r.DenyNetwork != nil {
+		t.Errorf("the request with no options: %+v", r)
+	}
+
+	// The API gives the folder where the agent starts.
+	mgr.add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box", State: sandbox.StateStopped, Workdir: "/ws", StartDir: "/ws/sub"})
+	var sb api.Sandbox
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box", nil, &sb)
+	if sb.Workdir == nil || *sb.Workdir != "/ws/sub" {
+		t.Errorf("the workdir %v", sb.Workdir)
+	}
+}
+
 func TestManagerErrorCodes(t *testing.T) {
 	h := newHarness(t)
 	mgr := h.withFakeManager()

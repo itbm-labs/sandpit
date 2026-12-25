@@ -409,19 +409,26 @@ func (a *agent) bootUser() {
 
 // bootWorkdir makes the working folder of the agent if it does not exist,
 // for example /home/agent/workspace in a mountless sandbox of a template
-// with no such folder. The new folders belong to the agent user.
+// with no such folder. It also makes the start folder when the daemon asks
+// for it. The new folders belong to the agent user.
 func (a *agent) bootWorkdir() {
 	u, err := a.sys.lookupUser(a.cfg.AgentUser)
 	if err != nil {
 		a.log.printf("make the working folder %s: %v", a.cfg.Workdir, err)
 		return
 	}
-	n, err := a.sys.ensureDir(a.cfg.Workdir, u.UID, u.GID)
-	switch {
-	case err != nil:
-		a.log.printf("make the working folder %s: %v", a.cfg.Workdir, err)
-	case n > 0:
-		a.log.printf("made the working folder %s", a.cfg.Workdir)
+	dirs := []string{a.cfg.Workdir}
+	if a.cfg.StartDir != "" && a.cfg.MakeStartDir {
+		dirs = append(dirs, a.cfg.StartDir)
+	}
+	for _, dir := range dirs {
+		n, err := a.sys.ensureDir(dir, u.UID, u.GID)
+		switch {
+		case err != nil:
+			a.log.printf("make the working folder %s: %v", dir, err)
+		case n > 0:
+			a.log.printf("made the working folder %s", dir)
+		}
 	}
 }
 

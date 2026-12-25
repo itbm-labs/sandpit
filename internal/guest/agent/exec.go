@@ -351,8 +351,8 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 	}, nil
 }
 
-// workdir returns the working folder: the request folder, else the agent
-// workdir, else the home of the user, else "/".
+// workdir returns the working folder: the request folder, else the start
+// folder, else the agent workdir, else the home of the user, else "/".
 func (a *agent) workdir(cwd string, u userInfo) (string, error) {
 	if cwd != "" {
 		if !filepath.IsAbs(cwd) {
@@ -363,7 +363,7 @@ func (a *agent) workdir(cwd string, u userInfo) (string, error) {
 		}
 		return cwd, nil
 	}
-	for _, d := range []string{a.cfg.Workdir, u.Home} {
+	for _, d := range []string{a.cfg.StartDir, a.cfg.Workdir, u.Home} {
 		if d == "" || !filepath.IsAbs(d) {
 			continue
 		}

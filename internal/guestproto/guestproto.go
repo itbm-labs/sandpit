@@ -246,6 +246,14 @@ type Config struct {
 	AgentHome string `json:"agent_home"`
 	// Workdir is where the agent starts.
 	Workdir string `json:"workdir"`
+	// StartDir is the folder where the agent and the commands with no
+	// folder start, in place of Workdir. When it does not exist, they start
+	// in Workdir. Empty means Workdir.
+	StartDir string `json:"start_dir,omitempty"`
+	// MakeStartDir makes StartDir at the boot when it does not exist. The
+	// daemon does not set it for a folder in the workspace: the guest must
+	// not make a folder on the host, or in a clone that does not exist yet.
+	MakeStartDir bool `json:"make_start_dir,omitempty"`
 	// AgentCommand is the agent start command and its arguments.
 	AgentCommand []string `json:"agent_command"`
 	// AgentAutostart starts the agent session at boot.

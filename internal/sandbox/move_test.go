@@ -782,6 +782,52 @@ func TestMoveCloneBecomesMountless(t *testing.T) {
 	}
 }
 
+// TestMovedStartDir checks the start folder of a moved sandbox: a folder in
+// the workspace of the source becomes the same folder in the workspace of
+// this host.
+func TestMovedStartDir(t *testing.T) {
+	src, _ := newMoveSource(t)
+	dst := newMoveTarget(t)
+	sb := src.create(CreateRequest{Agent: "claude", Name: "mono", Mode: ModeMountless, Workdir: "sub"})
+	if man, err := src.m.ExportManifest(context.Background(), "mono"); err != nil || man.Sandbox.StartDir != sb.StartDir || sb.StartDir == "" {
+		t.Fatalf("the manifest has %+v, %v", man, err)
+	}
+	moveSandbox(t, src, dst, "mono", ImportOptions{})
+	if got := dst.get("mono"); got.WorkFolder() != sb.WorkFolder() {
+		t.Fatalf("mountless: the start folder %q, want %q", got.WorkFolder(), sb.WorkFolder())
+	}
+
+	ws := workspaceDir(t, "here")
+	if err := os.MkdirAll(filepath.Join(ws, "packages", "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	man := baseManifest(sb.Template.Digest)
+	man.Sandbox.Mode, man.Sandbox.Workspace, man.Sandbox.Workdir = "direct", "/home/u/there", "/home/u/there"
+	for _, tt := range []struct {
+		dir, want string
+		warn      bool
+	}{
+		{"/home/u/there/packages/api", "packages/api", false},
+		{"/home/u/there", ".", false},
+		{"/srv/tools", "/srv/tools", false},
+		{"/home/u/there/gone", "", true},
+		{"/home/u/there/../x", "", true},
+		{"/home/u/a\nb", "", true},
+	} {
+		man.Sandbox.StartDir = tt.dir
+		plan, spec, err := dst.mi.checkImport(context.Background(), man, ImportOptions{Workspace: ws})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec == nil {
+			t.Fatalf("%q: the plan has problems: %+v", tt.dir, plan.Problems)
+		}
+		if spec.req.Workdir != tt.want || hasWarning(plan, "This host does not have that folder") != tt.warn {
+			t.Errorf("%q: the start folder %q, warnings %q", tt.dir, spec.req.Workdir, plan.Warnings)
+		}
+	}
+}
+
 func TestImportFailureRollback(t *testing.T) {
 	src, _ := newMoveSource(t)
 	dst := newMoveTarget(t)

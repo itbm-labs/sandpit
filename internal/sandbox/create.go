@@ -25,12 +25,14 @@ import (
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/workspace"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Limits of a create request.
@@ -64,6 +66,9 @@ type createPlan struct {
 	ws      workspace.Info
 	shadows []string // guest paths
 	start   bool
+	// workdir is the start folder of the request (startdir.go).
+	workdir string
+	pull    PullPolicy
 	// helper is the plan of a helper sandbox, or nil (mcphelper.go).
 	helper *helperPlan
 	// kits is the checked kit request of a kit sandbox, or nil (kits.go).
@@ -188,8 +193,18 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 		tplRef = r
 	}
+	if xerr := checkPullPolicy(req.Pull, len(req.Kits) > 0); xerr != nil {
+		return nil, xerr
+	}
 	ports, xerr := checkCreatePorts(req.Ports)
 	if xerr != nil {
+		return nil, xerr
+	}
+	rules, xerr := createRules(req.AllowNetwork, req.DenyNetwork)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := checkStartDir(req.Workdir); xerr != nil {
 		return nil, xerr
 	}
 	extra, xerr := m.checkMounts(req.Mounts)
@@ -239,6 +254,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			} else if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
 				return nil, xerr
 			}
+			// A folder that does not exist fails before git makes the
+			// worktree.
+			if _, xerr := resolveStartDir(req.Workdir, mode, ws, extra, nil); xerr != nil {
+				return nil, xerr
+			}
 			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
 				return nil, xerr
 			}
@@ -266,7 +286,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq, move: mv}
+	startDir, xerr := resolveStartDir(req.Workdir, mode, ws, mounts, shadows)
+	if xerr != nil {
+		return nil, xerr
+	}
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start,
+		workdir: req.Workdir, pull: req.Pull, helper: req.helper, kits: kitReq, move: mv}
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
 	var missing *Error
@@ -334,9 +359,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
-		start := req.Start
+		add := reuseAdds{ports: ports, rules: rules, start: req.Start}
 		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runReuse(ctx, reuse, start, ports, opID)
+			return m.runReuse(ctx, reuse, add, opID)
 		})
 	}
 	if missing != nil {
@@ -383,6 +408,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Display:   disp,
 		Labels:    labels,
 		NoMCP:     req.NoMCP,
+		StartDir:  startDir,
 
 		NoCredentials: req.NoCredentials,
 	}
@@ -434,10 +460,16 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		drop()
 		return nil, xerr
 	}
+	undoRules, xerr := m.addCreateRules(name, rules)
+	if xerr != nil {
+		drop()
+		return nil, xerr
+	}
 	op, err := m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		return m.runCreate(ctx, e, plan, opID)
 	})
 	if err != nil {
+		undoRules()
 		drop()
 		return nil, err
 	}
@@ -519,7 +551,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		tpl, release = cp.tpl, cp.release
 		p.tplRef = composedRef(cp)
-	} else if tpl, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
+	} else if tpl, release, err = m.resolveTemplate(ctx, e, p.tplRef, p.pull, progress); err != nil {
 		return fail(err)
 	}
 	// The lease keeps the template until the sandbox records its digest:
@@ -599,6 +631,11 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 			// The clone of a moved sandbox in clone mode.
 			e.sb.Workdir = p.move.workdir
 		}
+		if p.workdir != "" {
+			// A relative folder starts at the working folder, which comes
+			// from the template.
+			e.sb.StartDir = joinStartDir(e.sb.Workdir, p.workdir)
+		}
 	}
 	e.sb.Creds = creds
 	e.sb.Warnings = append(e.sb.Warnings, warnings...)
@@ -632,9 +669,17 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	return sb, nil, nil
 }
 
-// runReuse is the create operation for a sandbox that exists. It publishes
-// the ports that the sandbox does not have.
-func (m *manager) runReuse(ctx context.Context, e *entry, start bool, ports []portfwd.Mapping, opID string) (*Sandbox, *templates.Template, error) {
+// reuseAdds are the parts of a create request that also apply to a sandbox
+// that exists.
+type reuseAdds struct {
+	ports []portfwd.Mapping
+	rules []policy.Rule
+	start bool
+}
+
+// runReuse is the create operation for a sandbox that exists. It adds the
+// network rules and publishes the ports that the sandbox does not have.
+func (m *manager) runReuse(ctx context.Context, e *entry, add reuseAdds, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
 	}
@@ -642,17 +687,21 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, ports []po
 	if xerr := m.checkGone(e); xerr != nil {
 		return nil, nil, xerr
 	}
-	if err := m.publishMissing(ctx, e, ports, start); err != nil {
+	sb, _ := m.snapshot(e)
+	if _, xerr := m.addCreateRules(sb.Name, add.rules); xerr != nil {
+		return sb, nil, xerr
+	}
+	if err := m.publishMissing(ctx, e, add.ports, add.start); err != nil {
 		sb, _ := m.snapshot(e)
 		return sb, nil, err
 	}
-	if start {
+	if add.start {
 		if err := m.doStart(ctx, e, opID); err != nil {
 			sb, _ := m.snapshot(e)
 			return sb, nil, err
 		}
 	}
-	sb, _ := m.snapshot(e)
+	sb, _ = m.snapshot(e)
 	return sb, nil, nil
 }
 
@@ -745,13 +794,19 @@ var errPullRemoved = errors.New("the sandbox is being removed")
 // resolveTemplate finds a template in the store, or pulls it for the
 // sandbox e. It holds the template (templates.Store.Acquire) until release
 // runs, so that no removal deletes it before the sandbox records its
-// digest.
-func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, progress func(string)) (t *templates.Template, release func(), err error) {
+// digest. pull tells when it pulls.
+func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pull PullPolicy, progress func(string)) (t *templates.Template, release func(), err error) {
 	if m.tpl == nil {
 		return nil, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
-	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
-		return t, release, nil
+	if _, _, official := officialtemplates.ParseRef(ref); pull != PullAlways || official {
+		if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
+			return t, release, nil
+		}
+	}
+	if pull == PullNever {
+		return nil, nil, newError(CodeNotFound, "Pull it first: sandpit template pull "+ref+". Or make the sandbox with no pull policy.",
+			"the template %s is not on this host, and the pull policy is never", cleanText(ref, 256))
 	}
 	progress("pulling the template " + ref)
 	pulled, err := m.pull(ctx, e, ref, progress)
@@ -764,6 +819,22 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 		return nil, nil, newError(CodeConflict, "Make the sandbox again.", "the template %s was removed while the sandbox was being made", cleanText(ref, 256))
 	}
 	return t, release, nil
+}
+
+// checkPullPolicy checks the pull policy of a create request.
+func checkPullPolicy(p PullPolicy, hasKits bool) *Error {
+	switch p {
+	case "":
+		return nil
+	case PullMissing, PullAlways, PullNever:
+	default:
+		return errInvalid("Use always, missing or never.", "unknown pull policy %q", cleanText(string(p), 64))
+	}
+	if hasKits {
+		return errInvalid("Leave the pull policy out. The image of a sandbox with kits comes from its workload kit.",
+			"a sandbox with kits has no pull policy")
+	}
+	return nil
 }
 
 // pull pulls a template. It stops after pullTimeout, because a registry

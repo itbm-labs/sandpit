@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -684,6 +685,13 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if req.Backend != nil {
 		sb.Backend = *req.Backend
 	}
+	if d := deref(req.Workdir); d != "" {
+		// As in the daemon, a relative folder starts at the workspace.
+		if !path.IsAbs(d) && req.Workspace != nil {
+			d = path.Join(guestPath(*req.Workspace), d)
+		}
+		sb.Workdir = &d
+	}
 	if req.Workspace != nil && strings.Contains(*req.Workspace, "warn") {
 		sb.Warnings = &[]string{"the workspace has a file with more than one hard link"}
 	}
@@ -705,6 +713,11 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 			return
 		}
 	}
+	if e := s.createRulesLocked(created, &req); e != nil {
+		delete(s.Sandboxes, created.Id)
+		writeAPIError(w, e)
+		return
+	}
 	start := req.Start == nil || *req.Start
 	fail := s.FailCreate
 	op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
@@ -724,6 +737,24 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		op.Sandbox = &c
 	})
 	writeJSON(w, http.StatusAccepted, op)
+}
+
+// createRulesLocked adds the network rules of a create request, one rule for
+// each host. The caller holds s.mu.
+func (s *Server) createRulesLocked(sb *api.Sandbox, req *api.SandboxCreate) *api.Error {
+	for _, l := range []struct {
+		decision api.RuleDecision
+		hosts    []string
+	}{{api.RuleDecisionDeny, deref(req.DenyNetwork)}, {api.RuleDecisionAllow, deref(req.AllowNetwork)}} {
+		for _, h := range l.hosts {
+			rule := api.PolicyRule{Id: s.nextID("r-"), Decision: l.decision, Kind: api.Network, Hosts: []string{h}, Sandbox: &sb.Name, Source: api.PolicyRuleSourceUser}
+			if e := s.refuseLocked(policyChange{Add: &rule}); e != nil {
+				return e
+			}
+			s.Rules = append(s.Rules, rule)
+		}
+	}
+	return nil
 }
 
 // GetSandbox implements api.ServerInterface.

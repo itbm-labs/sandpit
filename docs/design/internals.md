@@ -560,7 +560,11 @@ The manager builds `guestproto.Config.Env`:
 - The credential placeholders: `credentials.Sandbox.EnvWith`. It gives the
   variables of the built-in services and of the custom secrets. A custom
   secret variable wins over a variable of a built-in service.
-- The adapter environment, then the user environment (`--env`).
+- The adapter environment, then the user environment (`--env` and
+  `--env-file`). The user environment wins over a placeholder. So the CLI
+  refuses a credential variable that it would copy from the shell or from a
+  file (`checkCopiedEnv`): only a value that the user types can replace a
+  placeholder.
 - `SANDPIT=1`, `SANDPIT_SANDBOX=<name>`.
 - `SSH_AUTH_SOCK=/run/sandpit-ssh/agent.sock`, only when the sandbox
   forwards the SSH agent. The user environment cannot change it.
@@ -569,6 +573,25 @@ The manager builds `guestproto.Config.Env`:
 `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` and `GIT_SSL_CAINFO`
 to the system bundle after it adds the Sandpit CA to that bundle. It does not
 replace a value that the Config already has.
+
+## Start folder and network rules of a create
+
+`SandboxCreate.workdir` gives the start folder of the agent, of an exec with
+no folder and of an SSH session. The state file has it as `start_dir`, and
+the API gives it as `workdir`. `Sandbox.Workdir` stays the workspace or the
+clone, because the shadow folders, the clone and a move start from it.
+
+- The manager checks a folder in a mount through an `os.Root` of the mount
+  source, so a link in the workspace cannot lead the check out of it.
+- `guestproto.Config.MakeStartDir` tells the guest to make the folder. It is
+  false for a folder in a mount or in the clone: the guest must not make a
+  folder on the host, and `git clone` needs an empty target.
+- When the folder does not exist, the guest agent uses `Workdir`.
+
+`allow_network` and `deny_network` become user rules with the scope of the
+sandbox. The manager adds them before the create operation starts, so a bad
+rule fails the request, and the first connection of the sandbox obeys them.
+When the create fails, the manager removes only the rules that it added.
 
 ## Sessions with the helper and the guest
 
@@ -2328,6 +2351,9 @@ The rules of a move:
 - The mode clone becomes the mode mountless, and the clone stays on the
   disk. A sandbox in the mode direct or review gets the workspace of the
   import, or the same path. The workspace must exist on the target.
+- A start folder in the workspace becomes the same folder in the workspace
+  of the target. When the target does not have it, the plan has a warning,
+  and the agent starts in the workspace.
 - Secret values, OAuth records, MCP definitions of the sandbox scope and
   the MCP gateway token never move. The sandbox gets new placeholders. A
   locked rule does not move, and a rule of an environment file becomes a

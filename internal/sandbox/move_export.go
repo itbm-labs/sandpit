@@ -121,6 +121,7 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 			Mounts:    extraMounts(sb),
 			Shadows:   slices.Clone(sb.Shadows),
 			Workdir:   sb.Workdir,
+			StartDir:  sb.StartDir,
 			Template:  move.TemplateRef{Ref: sb.Template.Ref, Digest: sb.Template.Digest},
 			Resources: move.Resources{CPUs: sb.Resources.CPUs, MemoryBytes: sb.Resources.MemoryBytes, DiskBytes: sb.Resources.DiskBytes},
 			Labels:    maps0(sb.Labels),

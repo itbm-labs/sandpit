@@ -35,7 +35,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Resources: apiResources(sb.Resources),
 		Mounts:    apiMounts(sb.Mounts),
 		Shadows:   slicePtr(sb.Shadows),
-		Workdir:   ptrIf(sb.Workdir),
+		Workdir:   ptrIf(sb.WorkFolder()),
 		CreatedAt: sb.CreatedAt,
 		StartedAt: timePtr(sb.StartedAt),
 		Limited:   slicePtr(sb.Limited),

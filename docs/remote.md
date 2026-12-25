@@ -270,6 +270,7 @@ A `run` token has more limits:
 - It can use only registry templates and kits, not files of the server.
 - It cannot give kit options that are host paths.
 - It can publish a port on a loopback address only.
+- It can make a sandbox with network deny rules, but not with allow rules.
 - It can send a template from your computer only with `--tag` (see
   [Templates](#templates)).
 

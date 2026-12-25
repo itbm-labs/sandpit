@@ -86,6 +86,9 @@ type Sandbox struct {
 	// Display is the screen size of the virtual display, or nil for a
 	// sandbox with no display. The manager checks the size.
 	Display *Display `json:"display,omitempty"`
+	// StartDir is the guest folder where the agent starts, when it is not
+	// Workdir. The manager checks the path.
+	StartDir string `json:"start_dir,omitempty"`
 }
 
 // Display is the virtual display of the sandbox.
@@ -477,7 +480,7 @@ func (m *Manifest) checkText() error {
 	}
 	str("source", m.Source.DaemonID+m.Source.Version+m.Source.OS+m.Source.Arch+m.Source.Backend)
 	sb := &m.Sandbox
-	str("sandbox", sb.Name+sb.Agent+sb.Mode+sb.Workspace+sb.Workdir+sb.Template.Ref+sb.Template.Digest)
+	str("sandbox", sb.Name+sb.Agent+sb.Mode+sb.Workspace+sb.Workdir+sb.StartDir+sb.Template.Ref+sb.Template.Digest)
 	for _, mt := range sb.Mounts {
 		str("sandbox.mounts", mt.Source+mt.Destination)
 	}

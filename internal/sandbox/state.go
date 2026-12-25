@@ -117,6 +117,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if sb.Workdir != "" && !isAbsClean(sb.Workdir) {
 		return nil, agentState{}, errors.New("the working folder is not an absolute path")
 	}
+	if sb.StartDir != "" && !isAbsClean(sb.StartDir) {
+		return nil, agentState{}, errors.New("the start folder is not an absolute path")
+	}
 	if sb.Creds != nil && sb.Creds.Name != sb.Name {
 		return nil, agentState{}, errors.New("the credential bindings are for another sandbox")
 	}

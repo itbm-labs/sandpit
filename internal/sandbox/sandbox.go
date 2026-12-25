@@ -403,19 +403,23 @@ type TemplateRef struct {
 
 // Sandbox is the state of one sandbox.
 type Sandbox struct {
-	ID        string               `json:"id"`
-	Name      string               `json:"name"`
-	Agent     string               `json:"agent"`
-	Workspace string               `json:"workspace,omitempty"`
-	Mode      Mode                 `json:"mode"`
-	Backend   string               `json:"backend"`
-	Template  TemplateRef          `json:"template"`
-	State     State                `json:"state"`
-	Error     string               `json:"error,omitempty"`
-	Resources backend.Resources    `json:"resources"`
-	Mounts    []backend.Mount      `json:"mounts"`
-	Shadows   []string             `json:"shadows,omitempty"`
-	Workdir   string               `json:"workdir"`
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Agent     string            `json:"agent"`
+	Workspace string            `json:"workspace,omitempty"`
+	Mode      Mode              `json:"mode"`
+	Backend   string            `json:"backend"`
+	Template  TemplateRef       `json:"template"`
+	State     State             `json:"state"`
+	Error     string            `json:"error,omitempty"`
+	Resources backend.Resources `json:"resources"`
+	Mounts    []backend.Mount   `json:"mounts"`
+	Shadows   []string          `json:"shadows,omitempty"`
+	Workdir   string            `json:"workdir"`
+	// StartDir is the folder where the agent and the commands with no
+	// folder start, when the create request gave one (startdir.go). Empty
+	// means Workdir. Use WorkFolder to get the folder.
+	StartDir  string               `json:"start_dir,omitempty"`
 	CreatedAt time.Time            `json:"created_at"`
 	StartedAt time.Time            `json:"started_at,omitzero"`
 	Limited   []string             `json:"limited,omitempty"`
@@ -572,6 +576,22 @@ type CreateRequest struct {
 	// sandbox that exists, the manager publishes the ports that are
 	// missing.
 	Ports []portfwd.Mapping
+	// Workdir is the folder of the sandbox where the agent and the commands
+	// with no folder start (startdir.go): an absolute guest path, or a path
+	// in the workspace. Empty means the workspace. Like the mode, it is
+	// fixed at create: a request that finds a sandbox that exists does not
+	// change its folder.
+	Workdir string
+	// Pull tells when the create pulls the template. Empty means
+	// PullMissing.
+	Pull PullPolicy
+	// AllowNetwork and DenyNetwork are host patterns, as for a network rule
+	// of the policy. Each one becomes one user rule with the scope of the
+	// sandbox (createrules.go), before the first start. When the request
+	// finds a sandbox that exists, the manager adds the rules that are
+	// missing.
+	AllowNetwork []string
+	DenyNetwork  []string
 	// Kits are the kit references with their arguments, the workload kit
 	// first (kits.go). They make a kit sandbox: the composed image of the
 	// kits is its template, so Template must be empty. When a sandbox for
@@ -594,6 +614,24 @@ type CreateRequest struct {
 	// EnsureHelper sets it (mcphelper.go).
 	helper *helperPlan
 }
+
+// PullPolicy tells when a create pulls the template of the sandbox.
+type PullPolicy string
+
+// Pull policies.
+const (
+	// PullMissing pulls the template when the template store does not have
+	// it.
+	PullMissing PullPolicy = "missing"
+	// PullAlways pulls the template each time, so that a tag that moved
+	// gives the new template. When the pull fails, the create fails. The
+	// daemon never pulls an official agent template (official.go), so for
+	// such a template it is the same as PullMissing.
+	PullAlways PullPolicy = "always"
+	// PullNever never pulls the template. The create fails when the store
+	// does not have it.
+	PullNever PullPolicy = "never"
+)
 
 // SSHAgentConfig is the SSH agent forwarding of a sandbox. The settings
 // are fixed at create.

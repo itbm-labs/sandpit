@@ -352,6 +352,25 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		}
 	}
 
+	// The start folder: a folder in the workspace of the source becomes the
+	// same folder in the workspace of this host.
+	startDir := movedStartDir(man.Sandbox)
+	if man.Sandbox.StartDir != "" {
+		var guestShadows []string
+		for _, sh := range shadows {
+			guestShadows = append(guestShadows, path.Join(guestPath(ws.Path), sh))
+		}
+		xerr := checkStartDir(startDir)
+		if xerr == nil && startDir != "" && (mode == ModeMountless || ws.Path != "") {
+			_, xerr = resolveStartDir(startDir, mode, ws, extra, guestShadows)
+		}
+		if xerr != nil || startDir == "" {
+			startDir = ""
+			pl.warn("The agent started in the folder %s. This host does not have that folder, so the agent starts in the default folder.",
+				cleanText(man.Sandbox.StartDir, 256))
+		}
+	}
+
 	// The labels, the environment, the arguments and the SSH agent.
 	labels := map[string]string{}
 	envLabels := false
@@ -533,6 +552,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			SSHAgent:  sshCfg,
 			Display:   disp,
 			Labels:    labels,
+			Workdir:   startDir,
 		},
 		workdir:       workdir,
 		format:        p.DiskFormat,
@@ -546,6 +566,21 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		kit:           kit,
 	}
 	return p, spec, nil
+}
+
+// movedStartDir returns the start folder of a moved sandbox in the form of a
+// create request: relative for a folder in the working folder of the
+// source, else absolute. It is empty when the manifest has no valid path.
+func movedStartDir(sb move.Sandbox) string {
+	switch {
+	case !isAbsClean(sb.StartDir):
+		return ""
+	case sb.Workdir == "" || !guestWithin(sb.StartDir, sb.Workdir):
+		return sb.StartDir
+	case sb.StartDir == sb.Workdir:
+		return "."
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(sb.StartDir, sb.Workdir), "/")
 }
 
 // secretWarnings returns the warnings about the secrets of the manifest:

@@ -328,10 +328,10 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `ports`, `labels`, `kits`, `reject_capabilities`,
-`kit_options`, `mcp`, `credentials` and `start` (default `true`). If a
-sandbox for the same workspace, agent and mode exists, the operation
-returns it.
+`agent_args`, `ports`, `workdir`, `pull`, `allow_network`,
+`deny_network`, `labels`, `kits`, `reject_capabilities`, `kit_options`,
+`mcp`, `credentials` and `start` (default `true`). If a sandbox for the
+same workspace, agent and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
   `docker-agent` or `shell`.
@@ -368,6 +368,16 @@ returns it.
   ports before the operation starts: a host port in use gives
   `409 conflict`, and the daemon makes no sandbox. For an existing sandbox,
   the daemon publishes the ports that the sandbox does not have.
+- `workdir` is the folder where the agent and the commands start: a path in
+  the workspace, for example `packages/api`, or an absolute path in the
+  sandbox. See [Working folder](workspaces.md#working-folder).
+- `pull` is `missing` (the default), `always` or `never`. See
+  [When a new sandbox pulls its template](templates.md#when-a-new-sandbox-pulls-its-template).
+- `allow_network` and `deny_network` are lists of
+  [host patterns](network-policy.md#host-patterns), at most 128 together.
+  The daemon adds one network rule of the sandbox for each host before the
+  first start. A rule that is not correct gives `400 invalid_argument`, and
+  the daemon makes no sandbox. `allow_network` needs the `admin` scope.
 - `labels` are key and value pairs for tools, for example
   `{"io.sandpit.env.key": "web"}`. A sandbox has at most 32 labels. A key
   has 1 to 128 characters: lower-case letters, digits, `.`, `_`, `/` and
