@@ -51,6 +51,12 @@ func (a *app) firstTime(key string) bool {
 	return true
 }
 
+// wasShown tells if firstTime recorded the text key.
+func (a *app) wasShown(key string) bool {
+	p, err := a.d.Paths()
+	return err == nil && slices.Contains(readShown(p.CLIShownFile()).Shown, key)
+}
+
 func readShown(file string) shownFile {
 	none := shownFile{Version: 1}
 	f, err := os.Open(file)

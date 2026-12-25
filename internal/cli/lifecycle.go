@@ -51,6 +51,9 @@ type createFlags struct {
 	// allowSensitive accepts the home folder and the folders with keys (see
 	// allowSensitive).
 	allowSensitive bool
+	// agentConfig shares the configuration of the user for the agent (see
+	// agentconfig.go).
+	agentConfig bool
 	// The flags of run for one run of the agent (see agentRun).
 	prompt string
 	resume bool
@@ -59,12 +62,12 @@ type createFlags struct {
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "allow-sensitive-folders"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "allow-sensitive-folders", agentConfigFlag}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
 	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless, clone or review")
-	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
+	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
 	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings)")
@@ -81,6 +84,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
 	fs.BoolVar(&f.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh")
+	fs.BoolVar(&f.agentConfig, agentConfigFlag, false, "give the sandbox a read-only copy of your own instructions, skills and commands for the agent, for example ~/.claude/CLAUDE.md; never your logins, settings or hooks (default from the setting agent_config)")
 	f.kit.register(fs, false)
 }
 
@@ -263,8 +267,9 @@ func (a *app) parseMountOn(cmd *cobra.Command, s string, remote bool) (api.Mount
 	switch {
 	case len(parts) == 2:
 		dst = parts[1]
-		if !strings.HasPrefix(dst, "/") {
-			return api.Mount{}, usagef(cmd, "bad --mount %q: the destination must be an absolute path", s)
+		// The daemon knows the home folder of the sandbox.
+		if !strings.HasPrefix(dst, "/") && !strings.HasPrefix(dst, "~/") {
+			return api.Mount{}, usagef(cmd, "bad --mount %q: the destination must be an absolute path, or start with ~/ for the home folder of the sandbox", s)
 		}
 	case remote:
 		dst = src
@@ -484,6 +489,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	if f.allowSensitive {
 		req.AllowSensitiveFolders = ptr(true)
 	}
+	if flagChanged(cmd.Flags(), agentConfigFlag) {
+		req.AgentConfig = &f.agentConfig
+	}
 	if f.noStart {
 		req.Start = ptr(false)
 	} else {
@@ -667,8 +675,14 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	if err := a.allowSensitive(ctx, c, &req); err != nil {
 		return nil, err
 	}
+	if err := a.checkAgentConfig(ctx, c, &req); err != nil {
+		return nil, err
+	}
 	if !hasKits {
 		if err := a.ensureCredential(ctx, c, req); err != nil {
+			return nil, err
+		}
+		if err := a.offerAgentConfig(ctx, c, req); err != nil {
 			return nil, err
 		}
 		if err := a.ensureOfficial(ctx, c, req); err != nil {
@@ -737,8 +751,12 @@ func (a *app) showWarnings(sb *api.Sandbox) {
 		if a.noCredential != "" && strings.Contains(w, setSecretCommand(a.noCredential)) {
 			continue // ensureCredential told it already.
 		}
+		if strings.HasPrefix(w, agentConfigWarning) {
+			continue
+		}
 		a.warnf("%s", oneLine(w))
 	}
+	a.showAgentConfigWarnings(sb)
 	a.warnLimited(sb)
 }
 
@@ -775,6 +793,7 @@ func (a *app) ensureRunningWith(ctx context.Context, c *client.Client, sb *api.S
 			return nil, err
 		}
 		a.warnFailedPorts(sb)
+		a.showAgentConfigWarnings(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
 		msg := fmt.Sprintf("sandbox %s is %s", sb.Name, sb.State)
@@ -1144,6 +1163,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	}
 	if d := sb.Display; d != nil {
 		t.row("Display:", displayRowText(sb.Name, d))
+	}
+	if sb.AgentConfig != nil && *sb.AgentConfig {
+		t.row("Agent config:", "a copy of your instructions, skills and commands")
 	}
 	mcpRow(t, sb, m)
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))

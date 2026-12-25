@@ -464,7 +464,7 @@ func checkCreated(it *Item, sb *api.Sandbox) error {
 	if it.Request.Mounts != nil {
 		for _, m := range *it.Request.Mounts {
 			src := ""
-			if i := slices.IndexFunc(sb.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination }); i >= 0 {
+			if i := mountAt(sb.Mounts, m.Destination); i >= 0 {
 				src = sb.Mounts[i].Source
 			}
 			have = append(have, src)

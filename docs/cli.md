@@ -109,6 +109,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--agent-config` | Give the sandbox a read-only copy of your own instructions, skills and commands for the agent, for example ~/.claude/CLAUDE.md; never your logins, settings or hooks (default from the setting agent_config). |
 | `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
@@ -127,7 +128,7 @@ Options:
 | `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
-| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox. |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-start` | Create the sandbox but do not start it. |
@@ -365,6 +366,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--agent-config` | Give the sandbox a read-only copy of your own instructions, skills and commands for the agent, for example ~/.claude/CLAUDE.md; never your logins, settings or hooks (default from the setting agent_config). |
 | `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--continue` | Go on with the last conversation of the agent in the sandbox. |
@@ -385,7 +387,7 @@ Options:
 | `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
-| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox. |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--prompt STRING` | Give the agent this one task, with no terminal, and end; - reads the task from the input. |
