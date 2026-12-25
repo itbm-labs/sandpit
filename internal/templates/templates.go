@@ -72,6 +72,10 @@ func AgentVersion(labels map[string]string) string {
 // ErrNotFound is returned for an unknown template.
 var ErrNotFound = errors.New("template not found")
 
+// ErrNoImage is returned when the registry answers that it does not have
+// the image of a reference.
+var ErrNoImage = errors.New("the registry does not have this image")
+
 // ErrInUse is returned when a sandbox uses the template.
 var ErrInUse = errors.New("template is in use")
 
@@ -175,6 +179,11 @@ type PullOptions struct {
 	// concurrent pulls of one reference share one pull, the builder of
 	// the first pull makes the disk.
 	Disk DiskBuilder
+	// Digest pins a registry reference with a tag: the pull gets the image
+	// with this digest, whatever image the tag names, and records it with
+	// the reference. It is the digest of an image, not of an index. Empty
+	// means the image of the tag.
+	Digest string
 }
 
 // Store keeps templates in a folder. It is safe for concurrent use.

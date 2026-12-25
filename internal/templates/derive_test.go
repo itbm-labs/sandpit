@@ -603,3 +603,94 @@ func TestStageLayerZstd(t *testing.T) {
 		t.Errorf("digests %q", sums)
 	}
 }
+
+// A pinned base is the image with that digest, whatever image the tag
+// names.
+func TestDeriveBaseDigest(t *testing.T) {
+	reg := newDeriveRegistry(t)
+	baseRef := reg.host + "/test/base:1"
+	one := testImage(t, runtime.GOARCH, map[string]string{}, map[string]string{"etc/base": "one"})
+	push(t, baseRef, one)
+	push(t, baseRef, testImage(t, runtime.GOARCH, map[string]string{}, map[string]string{"etc/base": "two"}))
+	s, _, _ := openStore(t)
+	s.SetInUse(func(string) bool { return true })
+	derive := func(name, digest string, refresh bool) (*Template, error) {
+		t.Helper()
+		o, _ := agentLayer(t, baseRef, "sandpit.invalid/"+name+":abc", name)
+		o.BaseDigest, o.Refresh = digest, refresh
+		return s.Derive(t.Context(), o, nil)
+	}
+	check := func(name, digest string, refresh bool, want string) {
+		t.Helper()
+		tp, err := derive(name, digest, refresh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, filepath.Join(tp.RootfsDir, "etc/base")); got != want {
+			t.Errorf("%s has the base %q, want %q", name, got, want)
+		}
+	}
+	// The store has the image of the tag, and the pin still wins.
+	check("a", "", false, "two")
+	check("b", digestOf(t, one), false, "one")
+	// The next template needs no registry.
+	n := reg.count.Load()
+	check("c", digestOf(t, one), false, "one")
+	if got := reg.count.Load() - n; got != 0 {
+		t.Errorf("%d requests for a base that the store has", got)
+	}
+	// Refresh asks for the image of the tag.
+	check("b", digestOf(t, one), true, "two")
+
+	// The registry does not have the pinned image. The store has another
+	// one with the same reference.
+	gone := "sha256:" + strings.Repeat("0", 64)
+	check("d", gone, false, "two")
+	checkIdle(t, s)
+	empty, _, _ := openStore(t)
+	o, _ := agentLayer(t, baseRef, "sandpit.invalid/e:abc", "e")
+	o.BaseDigest = gone
+	if _, err := empty.Derive(t.Context(), o, nil); err == nil || !errors.Is(err, ErrNoImage) || !strings.Contains(err.Error(), "the base image "+baseRef) {
+		t.Errorf("a pinned image that is not there: %v", err)
+	}
+	checkIdle(t, empty)
+
+	for _, d := range []string{"abc", "sha256:abc", "md5:" + strings.Repeat("0", 32)} {
+		if _, err := derive("f", d, false); err == nil || !strings.Contains(err.Error(), "pinned digest") {
+			t.Errorf("the digest %q: %v", d, err)
+		}
+	}
+	o.Base = baseRef + "@" + digestOf(t, one)
+	if _, err := empty.Derive(t.Context(), o, nil); err == nil || !strings.Contains(err.Error(), "with no digest") {
+		t.Errorf("two digests: %v", err)
+	}
+}
+
+// A pull with a digest gets that image and records it with the tag.
+func TestPullDigest(t *testing.T) {
+	reg := newDeriveRegistry(t)
+	ref := reg.host + "/test/base:1"
+	one := testImage(t, runtime.GOARCH, map[string]string{}, map[string]string{"etc/base": "one"})
+	push(t, ref, one)
+	push(t, ref, testImage(t, runtime.GOARCH, map[string]string{}, map[string]string{"etc/base": "two"}))
+	s, _, _ := openStore(t)
+	tp, err := s.PullWith(t.Context(), ref, PullOptions{Digest: digestOf(t, one)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tp.Ref != ref || tp.Digest != digestOf(t, one) || readFile(t, filepath.Join(tp.RootfsDir, "etc/base")) != "one" {
+		t.Errorf("template %+v", tp)
+	}
+	if got, err := s.Get(ref); err != nil || got.Digest != tp.Digest {
+		t.Errorf("the tag gives %+v, %v", got, err)
+	}
+	// A pull with no digest gets the image of the tag.
+	if tp, err = s.Pull(t.Context(), ref, nil); err != nil || readFile(t, filepath.Join(tp.RootfsDir, "etc/base")) != "two" {
+		t.Errorf("template %+v, %v", tp, err)
+	}
+	for _, r := range []string{"oci-layout:/nowhere", ref + "@" + tp.Digest} {
+		if _, err := s.PullWith(t.Context(), r, PullOptions{Digest: tp.Digest}, nil); err == nil || !strings.Contains(err.Error(), "with no digest") {
+			t.Errorf("pull %s: %v", r, err)
+		}
+	}
+}

@@ -50,13 +50,17 @@ const (
 // key returns the part of the key of a shared pull that the options give.
 // The zero value gives "", so that Pull keeps its key.
 func (o PullOptions) key() string {
+	pin := ""
+	if o.Digest != "" {
+		pin = "\x00" + o.Digest
+	}
 	switch {
 	case o.Disk == nil:
-		return ""
+		return pin
 	case o.NoRootfs:
-		return "\x00disk"
+		return pin + "\x00disk"
 	default:
-		return "\x00rootfs+disk"
+		return pin + "\x00rootfs+disk"
 	}
 }
 

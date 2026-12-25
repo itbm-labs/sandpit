@@ -32,6 +32,11 @@ const deriveLockPrefix = "derive "
 type DeriveOptions struct {
 	// Base is the registry reference of the base image.
 	Base string
+	// BaseDigest pins the base image, as PullOptions.Digest does. Derive
+	// uses another image of the reference Base only with Refresh, and when
+	// the registry does not give the pinned one and the store has another
+	// one. Artefacts.Digest has no effect.
+	BaseDigest string
 	// Ref is the reference of the new template. It must be a registry
 	// reference with a tag, not a digest, an OCI layout or a Docker archive.
 	Ref string
@@ -89,7 +94,8 @@ type derivation struct {
 //
 // With o.Refresh, Derive looks in the registry for a new base image. When
 // the registry gives an error and the store has no template o.Ref yet,
-// Derive uses the base image that the store has.
+// Derive uses the base image that the store has. It does the same when the
+// registry does not give the image of o.BaseDigest.
 //
 // Concurrent calls with the same references and artefacts share one run. The
 // run stops when the contexts of all callers end.
@@ -104,6 +110,7 @@ func (s *store) derive(ctx context.Context, o DeriveOptions, progress func(strin
 	if o.Title == "" {
 		o.Title = "the last layer"
 	}
+	o.Artefacts.Digest = ""
 	if o.Artefacts.NoRootfs && o.Artefacts.Disk == nil {
 		return nil, errors.New("templates: a derived template with no root file system needs a disk builder")
 	}
@@ -118,7 +125,13 @@ func (s *store) derive(ctx context.Context, o DeriveOptions, progress func(strin
 	if base.kind != kindRegistry {
 		return nil, fmt.Errorf("templates: the base image must be a registry reference, not %q", o.Base)
 	}
-	key := deriveLockPrefix + ref + "\x00" + base.norm + "\x00" + o.Key + o.Artefacts.key()
+	if o.Refresh {
+		o.BaseDigest = ""
+	}
+	if base, err = base.pin(o.BaseDigest); err != nil {
+		return nil, err
+	}
+	key := deriveLockPrefix + ref + "\x00" + base.norm + "\x00" + o.BaseDigest + "\x00" + o.Key + o.Artefacts.key()
 	if o.Refresh {
 		key += "\x00refresh"
 	}
@@ -159,8 +172,8 @@ func (s *store) doDerive(ctx context.Context, ref string, src source, o DeriveOp
 	}
 	base, err := s.deriveBase(ctx, src, o.Refresh, emit)
 	if err != nil {
-		if o.Refresh && ctx.Err() == nil && s.derivedDigest(ref, src.norm, o.Key, "") == "" {
-			base = s.storedBase(ctx, src.norm)
+		if (o.Refresh || o.BaseDigest != "") && ctx.Err() == nil && s.derivedDigest(ref, src.norm, o.Key, "") == "" {
+			base = s.storedBase(ctx, src.norm, "")
 		}
 		if base == nil {
 			return nil, err
@@ -225,7 +238,7 @@ func (s *store) touch(d string) {
 // use of the blobs.
 func (s *store) deriveBase(ctx context.Context, src source, refresh bool, emit func(string)) (*deriveBase, error) {
 	if !refresh {
-		if b := s.storedBase(ctx, src.norm); b != nil {
+		if b := s.storedBase(ctx, src.norm, src.digest); b != nil {
 			emit(fmt.Sprintf("using the base image %s (%s)", src.norm, b.digest.Hex[:12]))
 			return b, nil
 		}
@@ -278,9 +291,9 @@ func (s *store) deriveBase(ctx context.Context, src source, refresh bool, emit f
 
 // storedBase returns the newest base image with the reference ref that the
 // store has with all its blobs: a template that a pull got, or the base of
-// a derived template. It returns nil when there is none. The base holds a
-// lease on its template.
-func (s *store) storedBase(ctx context.Context, ref string) *deriveBase {
+// a derived template. When digest is not empty, the base must have it. It
+// returns nil when there is none. The base holds a lease on its template.
+func (s *store) storedBase(ctx context.Context, ref, digest string) *deriveBase {
 	type candidate struct{ template, manifest string }
 	var cands []candidate
 	s.mu.Lock()
@@ -294,6 +307,9 @@ func (s *store) storedBase(ctx context.Context, ref string) *deriveBase {
 	}
 	s.mu.Unlock()
 	for _, c := range cands {
+		if digest != "" && c.manifest != digest {
+			continue
+		}
 		h, err := v1.NewHash(c.manifest)
 		if err != nil || !validHash(h) {
 			continue

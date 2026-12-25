@@ -79,6 +79,9 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 		return nil, errors.New("templates: a pull with no root file system needs a disk builder")
 	}
 	src, err := parseSource(ref)
+	if err == nil {
+		src, err = src.pin(opts.Digest)
+	}
 	if err != nil {
 		return nil, err
 	}
