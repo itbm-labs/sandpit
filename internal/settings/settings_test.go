@@ -136,6 +136,45 @@ func TestSelectAndFind(t *testing.T) {
 	}
 }
 
+// The settings of a key of an entry have the value of the entry, also from the
+// JSON of the API.
+func TestFindEntryKeys(t *testing.T) {
+	all := list(t, `agents: {claude: {version: 2.0.1}, codex: "reg.example.com/x:1"}
+agent_models: {claude: {provider: ollama, name: qwen3, context_window: 1000000}}
+usage: {prices: {my.model-1: {input: 1.5}}}
+`)
+	b, err := json.Marshal(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remote []api.Setting
+	if err := json.Unmarshal(b, &remote); err != nil {
+		t.Fatal(err)
+	}
+	for _, all := range [][]api.Setting{all, remote} {
+		for name, want := range map[string]string{
+			"agents.claude.version":              "2.0.1",
+			"agents.codex.template":              "reg.example.com/x:1",
+			"agent_models.claude.provider":       "ollama",
+			"agent_models.claude.context_window": "1000000",
+			"usage.prices.my.model-1.input":      "1.5",
+		} {
+			x, err := Find(all, name)
+			if err != nil || x.Text != want || x.Summary != want || x.Value == nil || x.Key != name || x.Source != api.SettingSourceFile {
+				t.Errorf("%s: %+v, %v", name, x, err)
+			}
+			if got, err := Select(all, []string{name}); err != nil || len(got) != 1 || got[0].Text != want {
+				t.Errorf("select %s: %+v, %v", name, got, err)
+			}
+		}
+		for _, name := range []string{"agents.codex.version", "agents.claude.template", "agent_models.claude.base_url", "agent_models.codex.name"} {
+			if x, err := Find(all, name); err != nil || x.Value != nil || x.Source != api.SettingSourceDefault {
+				t.Errorf("%s: %+v, %v", name, x, err)
+			}
+		}
+	}
+}
+
 // absPath makes the slash path p absolute on this system: C:/bin for /bin on
 // Windows.
 func absPath(p string) string { return filepath.ToSlash(hosttest.Path(p)) }

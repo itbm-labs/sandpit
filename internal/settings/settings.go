@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/itbm-labs/sandpit/internal/config"
@@ -84,6 +85,42 @@ func Entry(name string) (x api.Setting, ok bool) {
 		}
 	}
 	return api.Setting{}, false
+}
+
+// entryIn is Entry for the settings all. They have each entry of a map, but
+// not the keys of an entry, for example agent_models.claude.provider. The value
+// of such a key comes from its entry.
+func entryIn(all []api.Setting, name string) (api.Setting, bool) {
+	x, ok := Entry(name)
+	if !ok {
+		return x, false
+	}
+	for _, e := range all {
+		field, ok := strings.CutPrefix(name, e.Key+".")
+		if !ok || e.Parent == nil {
+			continue
+		}
+		v := e.Value
+		if m, ok := v.(map[string]any); ok {
+			v = m[field]
+		} else if field != "template" {
+			continue // Only an entry of agents has a short form: its template.
+		}
+		if v == nil {
+			continue
+		}
+		x.Value, x.Text, x.Source = v, valueText(v), e.Source
+		x.Summary = x.Text
+	}
+	return x, true
+}
+
+// valueText is the text of a value of an entry: a text, a number or a bool.
+func valueText(v any) string {
+	if f, ok := v.(float64); ok { // A number from JSON.
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
 }
 
 // hideValue hides the private parts of a value of a key in a JSON form. A
@@ -232,7 +269,7 @@ func Select(all []api.Setting, names []string) ([]api.Setting, error) {
 		if len(out) > n {
 			continue
 		}
-		x, ok := Entry(name)
+		x, ok := entryIn(all, name)
 		if !ok {
 			return nil, UnknownKey(name)
 		}
@@ -249,7 +286,7 @@ func Find(all []api.Setting, name string) (api.Setting, error) {
 			return x, nil
 		}
 	}
-	if x, ok := Entry(name); ok {
+	if x, ok := entryIn(all, name); ok {
 		return x, nil
 	}
 	return api.Setting{}, UnknownKey(name)
