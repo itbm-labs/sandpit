@@ -78,7 +78,7 @@ func TestShutdownDaemon(t *testing.T) {
 	}
 
 	// The SDK call.
-	if err := serveUnix(t, h).ShutdownDaemon(context.Background()); err != nil {
+	if err := serveLocal(t, h).ShutdownDaemon(context.Background()); err != nil {
 		t.Fatalf("SDK: %v", err)
 	}
 	if n := waitCalls(&calls, 3); n != 3 {

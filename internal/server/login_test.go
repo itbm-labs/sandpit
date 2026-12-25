@@ -1121,7 +1121,7 @@ func TestSecretLoginSDK(t *testing.T) {
 		c     *client.Client
 		state func(id string) string
 	}{
-		{serveUnix(t, h.harness), func(string) string { return fakeState }},
+		{serveLocal(t, h.harness), func(string) string { return fakeState }},
 		{fc, clienttest.LoginState},
 	} {
 		c := tc.c

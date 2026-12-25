@@ -354,7 +354,7 @@ func TestReviewPatchFailsAfterStatus(t *testing.T) {
 	}
 
 	// The SDK gives the error from the read of the stream.
-	c := serveUnix(t, h)
+	c := serveLocal(t, h)
 	rc, err := c.SandboxPatch(context.Background(), "box", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -606,7 +606,7 @@ func TestReviewApplyIdempotency(t *testing.T) {
 
 	// The SDK sends a key, and a repeated call with the key of the
 	// context gets the first answer.
-	c := serveUnix(t, h)
+	c := serveLocal(t, h)
 	ctx := client.WithIdempotencyKey(context.Background(), "sdk-apply-1")
 	m.review.result = &review.ApplyResult{Applied: 1, Items: []review.ApplyItem{{Path: "a.go", Action: review.ActionWrite, Status: review.StatusApplied}}}
 	r1, err := c.ApplySandboxChanges(ctx, "box", api.ReviewApply{Paths: &[]string{"a.go"}})
@@ -630,7 +630,7 @@ func TestReviewSDK(t *testing.T) {
 	reviewBox(m)
 	m.review.diff = sampleDiff()
 	m.review.patch = []byte("diff --git a/a.go b/a.go\n")
-	c := serveUnix(t, h)
+	c := serveLocal(t, h)
 	ctx := context.Background()
 
 	d, err := c.SandboxDiff(ctx, "box", &client.DiffOptions{Paths: []string{"a.go", "docs/"}, Stat: true})
@@ -983,7 +983,7 @@ func TestReviewRealManager(t *testing.T) {
 	}
 
 	// The SDK against the same server.
-	c := serveUnix(t, e.harness)
+	c := serveLocal(t, e.harness)
 	ctx := context.Background()
 	d2, err := c.SandboxDiff(ctx, name, nil)
 	if err != nil {
