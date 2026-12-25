@@ -93,9 +93,10 @@ type derivation struct {
 // LabelBaseName.
 //
 // With o.Refresh, Derive looks in the registry for a new base image. When
-// the registry gives an error and the store has no template o.Ref yet,
-// Derive uses the base image that the store has. It does the same when the
-// registry does not give the image of o.BaseDigest.
+// the registry gives an error and the store has a base image that the
+// template o.Ref does not have yet, Derive uses that one. Thus a base image
+// that a user imported works too, also when no registry has it. Derive does
+// the same when the registry does not give the image of o.BaseDigest.
 //
 // Concurrent calls with the same references and artefacts share one run. The
 // run stops when the contexts of all callers end.
@@ -166,22 +167,27 @@ type deriveBase struct {
 
 func (s *store) doDerive(ctx context.Context, ref string, src source, o DeriveOptions, emit func(string)) (*Template, error) {
 	if !o.Refresh {
-		if d := s.derivedDigest(ref, src.norm, o.Key, ""); d != "" {
+		if d, _ := s.derivedDigest(ref, src.norm, o.Key, ""); d != "" {
 			return s.commitArtefacts(ctx, d, o.Artefacts, emit)
 		}
 	}
 	base, err := s.deriveBase(ctx, src, o.Refresh, emit)
 	if err != nil {
-		if (o.Refresh || o.BaseDigest != "") && ctx.Err() == nil && s.derivedDigest(ref, src.norm, o.Key, "") == "" {
+		if (o.Refresh || o.BaseDigest != "") && ctx.Err() == nil {
 			base = s.storedBase(ctx, src.norm, "")
 		}
 		if base == nil {
 			return nil, err
 		}
+		if _, has := s.derivedDigest(ref, src.norm, o.Key, ""); has == base.digest.String() {
+			// The store has nothing newer than what the template has.
+			base.release()
+			return nil, err
+		}
 		emit(fmt.Sprintf("using the base image of the store (%s), because the registry gave an error: %v", shortID(base.digest.String()), err))
 	}
 	defer base.release()
-	if d := s.derivedDigest(ref, src.norm, o.Key, base.digest.String()); d != "" {
+	if d, _ := s.derivedDigest(ref, src.norm, o.Key, base.digest.String()); d != "" {
 		s.touch(d)
 		emit(fmt.Sprintf("template %s is up to date", shortID(d)))
 		return s.commitArtefacts(ctx, d, o.Artefacts, emit)
@@ -208,17 +214,18 @@ func (s *store) doDerive(ctx context.Context, ref string, src source, o DeriveOp
 }
 
 // derivedDigest returns the digest of the template ref when Derive made it
-// from the base reference base with key. When baseDigest is not empty, the
-// base must have that digest. It returns "" when there is no such template.
-func (s *store) derivedDigest(ref, base, key, baseDigest string) string {
+// from the base reference base with key, and the digest of its base image.
+// When baseDigest is not empty, the base must have that digest. Both results
+// are "" when there is no such template.
+func (s *store) derivedDigest(ref, base, key, baseDigest string) (digest, from string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range s.recs {
 		if d := r.Derived; d != nil && d.Key == key && d.Base == base && (baseDigest == "" || d.BaseDigest == baseDigest) && slices.Contains(r.Refs, ref) {
-			return r.Digest
+			return r.Digest, d.BaseDigest
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // touch sets the time of the template with digest d to now: a check found

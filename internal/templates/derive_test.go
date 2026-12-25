@@ -19,8 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
@@ -340,6 +342,52 @@ func mustManifest(t *testing.T, img v1.Image) *v1.Manifest {
 		t.Fatal(err)
 	}
 	return mf
+}
+
+// A base image that the user imported can have a name that no registry has.
+// A refresh then uses the image that the name has now.
+func TestDeriveLocalBase(t *testing.T) {
+	reg := newDeriveRegistry(t)
+	baseRef := reg.host + "/test/mine:1"
+	s, _, _ := openStore(t)
+	s.SetInUse(func(string) bool { return false })
+	build := func(content string) {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), "base.tar")
+		tag, err := name.NewTag(baseRef)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tarball.WriteToFile(p, tag, testImage(t, runtime.GOARCH, map[string]string{}, map[string]string{"etc/base": content})); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Import(t.Context(), ImportOptions{Source: "docker-archive:" + p, Refs: []string{baseRef}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o, _ := agentLayer(t, baseRef, "sandpit.invalid/one:abc", "one")
+	check := func(refresh bool, want string) {
+		t.Helper()
+		o.Refresh = refresh
+		tp, err := s.Derive(t.Context(), o, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, filepath.Join(tp.RootfsDir, "etc/base")); got != want {
+			t.Errorf("the template has the base %q, want %q", got, want)
+		}
+	}
+	build("one")
+	check(false, "one")
+	build("two")
+	check(false, "one")
+	check(true, "two")
+	// The store has no newer base image, so the error of the registry stays.
+	if _, err := s.Derive(t.Context(), o, nil); !errors.Is(err, ErrNoImage) {
+		t.Errorf("refresh with no new base image: %v", err)
+	}
+	check(false, "two")
+	checkIdle(t, s)
 }
 
 // The store keeps the manifest and the config of the base with the

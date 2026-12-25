@@ -384,6 +384,10 @@ templates:
   `slim`.
 - The image must have the user `agent`, `/bin/bash` and the GNU C library
   (glibc). Codex, Gemini CLI and GitHub Copilot CLI also need Node.js.
+- The image can also be a template that only your computer has, for example
+  one that you made with `sandpit template build -t my-base:1 .`. When you
+  make this image again, also make each agent template again:
+  `sandpit template build --official NAME`.
 - For `sandpit template build`, an image of your own must have Docker Engine
   with Buildx, because the builder sandbox runs from it. With `slim`, the
   builder sandbox uses `docker`.
