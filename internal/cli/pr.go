@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -724,7 +725,8 @@ func (p *prPlan) checkBase() error {
 // checkRemoteBase refuses a base branch that the remote of the pull request
 // does not have. Else only gh refuses it, after the push. It connects to the
 // remote, so pr calls it only after the yes of the user. When there is no
-// answer, it only warns, because the push tells the cause.
+// answer, it only warns, because the push tells the cause. When Git would ask
+// for a login, there is no check, because the push would ask again.
 func (a *app) checkRemoteBase(ctx context.Context, store *workspace.ObjectStore, p prPlan, text io.Writer) error {
 	if p.target.URL != p.remote.URL {
 		// The credentials of the user go only to the host of the push. pr
@@ -739,6 +741,8 @@ func (a *app) checkRemoteBase(ctx context.Context, store *workspace.ObjectStore,
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case errors.Is(err, workspace.ErrRemoteAsks):
+		a.infof("Git asks for your login, so pr does not first check that the remote %s has the branch %s.", clean(p.target.Name), clean(p.base))
 	case err != nil:
 		a.warnf("cannot check that the remote %s has the branch %s: %s", clean(p.target.Name), clean(p.base), clean(err.Error()))
 	case !has:

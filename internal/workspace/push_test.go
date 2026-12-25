@@ -3,10 +3,14 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -40,6 +44,73 @@ func TestParseHosted(t *testing.T) {
 	} {
 		if got, ok := ParseHosted(u); ok != (want != HostedRepo{}) || got != want {
 			t.Errorf("ParseHosted(%q) = %+v, %t", u, got, ok)
+		}
+	}
+}
+
+// The check of a branch asks the user nothing, because the push asks.
+func TestHasRemoteBranchAsksNothing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the askpass program is a shell script")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/gone") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "asked")
+	ask := filepath.Join(dir, "askpass")
+	write(t, ask, "#!/bin/sh\ntouch "+mark+"\necho x\n")
+	if err := os.Chmod(ask, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_ASKPASS", ask)
+	t.Setenv("SSH_ASKPASS", ask)
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	t.Setenv("no_proxy", "127.0.0.1")
+	s, err := OpenObjects(t.Context(), newRepo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var out bytes.Buffer
+	if _, err := s.HasRemoteBranch(t.Context(), srv.URL+"/app.git", "main", &out); !errors.Is(err, ErrRemoteAsks) || out.Len() != 0 {
+		t.Errorf("error %v, output %q", err, out.String())
+	}
+	// Another error shows its text.
+	if _, err := s.HasRemoteBranch(t.Context(), srv.URL+"/gone.git", "main", &out); err == nil || errors.Is(err, ErrRemoteAsks) || !strings.Contains(out.String(), "gone.git") {
+		t.Errorf("error %v, output %q", err, out.String())
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("git asked for a login")
+	}
+}
+
+func TestAskFilter(t *testing.T) {
+	for _, c := range []struct {
+		in, out string
+		asks    bool
+	}{
+		{"a line\nmore", "a line\nmore", false},
+		{"hello\ngit@h: Permission denied (publickey).\r\nfatal: Could not read\n", "hello\n", true},
+		{"Host key verification failed.", "", true},
+		{"fatal: Permission denied\n", "fatal: Permission denied\n", false},
+	} {
+		var out bytes.Buffer
+		f := &askFilter{w: &out}
+		for i := range c.in {
+			if n, err := f.Write([]byte(c.in[i : i+1])); n != 1 || err != nil {
+				t.Fatal(n, err)
+			}
+		}
+		_ = f.flush()
+		if out.String() != c.out || (f.held != nil) != c.asks {
+			t.Errorf("%q: output %q, held %q", c.in, out.String(), f.held)
 		}
 	}
 }
