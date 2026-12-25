@@ -61,7 +61,9 @@ def sync_detailed(
      Removes the templates that have no reference any more and the files
     that a pull left when it stopped. With `all`, it also removes each
     template that no sandbox uses. Kits stay. While a pull or a create
-    runs, the answer is `409 conflict`.
+    runs, the answer is `409 conflict`. The answer is the same when the
+    daemon cannot read the state file of a sandbox, because it does not
+    know the template of that sandbox.
 
     Args:
         body (TemplatePrune):
@@ -95,7 +97,9 @@ def sync(
      Removes the templates that have no reference any more and the files
     that a pull left when it stopped. With `all`, it also removes each
     template that no sandbox uses. Kits stay. While a pull or a create
-    runs, the answer is `409 conflict`.
+    runs, the answer is `409 conflict`. The answer is the same when the
+    daemon cannot read the state file of a sandbox, because it does not
+    know the template of that sandbox.
 
     Args:
         body (TemplatePrune):
@@ -124,7 +128,9 @@ async def asyncio_detailed(
      Removes the templates that have no reference any more and the files
     that a pull left when it stopped. With `all`, it also removes each
     template that no sandbox uses. Kits stay. While a pull or a create
-    runs, the answer is `409 conflict`.
+    runs, the answer is `409 conflict`. The answer is the same when the
+    daemon cannot read the state file of a sandbox, because it does not
+    know the template of that sandbox.
 
     Args:
         body (TemplatePrune):
@@ -156,7 +162,9 @@ async def asyncio(
      Removes the templates that have no reference any more and the files
     that a pull left when it stopped. With `all`, it also removes each
     template that no sandbox uses. Kits stay. While a pull or a create
-    runs, the answer is `409 conflict`.
+    runs, the answer is `409 conflict`. The answer is the same when the
+    daemon cannot read the state file of a sandbox, because it does not
+    know the template of that sandbox.
 
     Args:
         body (TemplatePrune):

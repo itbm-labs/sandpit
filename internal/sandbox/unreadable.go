@@ -233,6 +233,9 @@ func (m *manager) removeUnreadable(ctx context.Context, e *entry, sb *Sandbox) (
 			m.log.Warn("cannot remove a sandbox folder", "id", sb.ID, "backend", name, "err", err)
 		}
 	}
+	if err := m.logBook(e).remove(); err != nil {
+		m.log.Warn("cannot remove the logs of a sandbox", "sandbox", sb.Name, "err", err)
+	}
 	for _, d := range []string{m.paths.SandboxDataDir(sb.ID), m.paths.SandboxRuntimeDir(sb.ID)} {
 		if err := os.RemoveAll(d); err != nil {
 			return fail("cannot remove the folder %s: %s", d, cleanText(err.Error(), maxErrText))

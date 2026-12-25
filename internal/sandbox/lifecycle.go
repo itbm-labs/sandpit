@@ -111,7 +111,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		guard := m.reconnectGuard(sb)
 		booting = needsClone(sb) || m.kitUnfinished(e, sb)
 		m.update(e, func(s *Sandbox) {
-			s.State, s.Error, s.StartAgain = StateRunning, "", false
+			s.State, s.Error, s.StartAgain, s.KeepRunning = StateRunning, "", false, true
 			if booting {
 				s.State = StateStarting
 			}
@@ -238,7 +238,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	}
 	st, _ := drv.Status(ctx, sb.ID)
 	m.update(e, func(s *Sandbox) {
-		s.State, s.Error, s.StartAgain = StateRunning, "", false
+		s.State, s.Error, s.StartAgain, s.KeepRunning = StateRunning, "", false, true
 		if booting {
 			s.State = StateStarting
 		}

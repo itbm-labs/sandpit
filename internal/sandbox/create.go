@@ -683,7 +683,7 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID strin
 			if opCancelled(ctx) {
 				m.update(e, func(s *Sandbox) {
 					if s.State == StateError {
-						s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+						s.State, s.Error, s.StartedAt, s.KeepRunning = StateStopped, "", time.Time{}, false
 					}
 				})
 			}

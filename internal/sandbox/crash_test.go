@@ -522,7 +522,8 @@ func (te *testEnv) settled() {
 	sbs := map[string]*Sandbox{}
 	for _, sb := range te.m.List(bg, ListFilter{}) {
 		sbs[sb.ID] = sb
-		if (sb.State == StateError) != (sb.Error != "") {
+		// A stopped sandbox with a stop reason tells why it stopped.
+		if (sb.State == StateError) != (sb.Error != "") && !(sb.State == StateStopped && sb.StopReason != "") {
 			te.t.Errorf("the sandbox has the state %s and the error %q", sb.State, sb.Error)
 		}
 		if sb.Repair != "" && sb.State != StateError {
@@ -558,7 +559,7 @@ func (te *testEnv) settled() {
 // nothingLeft checks that the manager with no sandbox has no data of one.
 func (te *testEnv) nothingLeft() {
 	te.t.Helper()
-	for _, d := range []string{te.paths.SandboxesDir(), filepath.Dir(te.paths.SandboxRuntimeDir("x")), te.paths.ImportDir()} {
+	for _, d := range []string{te.paths.SandboxesDir(), filepath.Dir(te.paths.SandboxRuntimeDir("x")), te.paths.ImportDir(), te.paths.SandboxLogsDir()} {
 		if got := folderNames(te.t, d); len(got) != 0 {
 			te.t.Errorf("the folder %s has %q", d, got)
 		}
@@ -651,6 +652,28 @@ func TestCrashCreate(t *testing.T) {
 	}).do(t)
 }
 
+// The cancel of a create removes the new sandbox.
+func TestCrashCancelCreate(t *testing.T) {
+	req := func(*testEnv) CreateRequest { return CreateRequest{Agent: "claude", Name: crashName, Start: true} }
+	(&crashTest{
+		run: func(te *testEnv, _ *crashRecorder) {
+			te.drv.mu.Lock()
+			te.drv.startDelay = time.Minute
+			te.drv.mu.Unlock()
+			op, err := te.m.Create(bg, req(te))
+			if err != nil {
+				te.t.Fatal(err)
+			}
+			te.cancelAt(op, "the start", func(o *Operation) bool { return o.Progress == "starting the sandbox" })
+			if sb := te.crashBox(); sb != nil {
+				te.t.Errorf("the cancel left the sandbox %+v", sb)
+			}
+		},
+		again: runAgain(req),
+		want:  StateRunning,
+	}).do(t)
+}
+
 func TestCrashStart(t *testing.T) {
 	(&crashTest{
 		setup:     func(te *testEnv) { te.create(CreateRequest{Agent: "claude", Name: crashName}) },
@@ -673,6 +696,134 @@ func TestCrashStop(t *testing.T) {
 		again:     func(te *testEnv) { te.mustOp(te.m.Stop(bg, crashName, 0)) },
 		want:      StateStopped,
 	}).do(t)
+}
+
+// The stop of the idle timeout. The next daemon finishes the stop, and the
+// sandbox still tells why it stopped.
+func TestCrashIdleStop(t *testing.T) {
+	const why = "nobody used the sandbox"
+	(&crashTest{
+		setup: func(te *testEnv) { te.create(CreateRequest{Agent: "claude", Name: crashName, Start: true}) },
+		run: func(te *testEnv, _ *crashRecorder) {
+			e, _ := te.mi.lookup(crashName)
+			if err := lockEntry(bg, e); err != nil {
+				te.t.Fatal(err)
+			}
+			defer unlockEntry(e)
+			if err := te.mi.doStopFor(bg, e, time.Second, StopReasonIdleTimeout, why); err != nil {
+				te.t.Fatal(err)
+			}
+		},
+		recovered: func(te *testEnv, _ bool) {
+			sb := te.crashBox()
+			if sb.State != StateRunning && (sb.State != StateStopped || sb.StopReason != StopReasonIdleTimeout || sb.Error != why) {
+				te.t.Errorf("the sandbox is %s, stop reason %q, error %q", sb.State, sb.StopReason, sb.Error)
+			}
+		},
+		again: func(te *testEnv) { te.mustOp(te.m.Start(bg, crashName)) },
+		want:  StateRunning,
+	}).do(t)
+}
+
+// The stop of a sandbox with automatic removal.
+func TestCrashStopAutoRemove(t *testing.T) {
+	(&crashTest{
+		setup: func(te *testEnv) {
+			te.create(CreateRequest{Agent: "claude", Name: crashName, AutoRemove: true, Start: true})
+		},
+		run:       func(te *testEnv, _ *crashRecorder) { te.mustOp(te.m.Stop(bg, crashName, time.Second)) },
+		recovered: noneBroken,
+		again: func(te *testEnv) {
+			if te.crashBox() != nil {
+				te.mustOp(te.m.Remove(bg, crashName, true))
+			}
+		},
+	}).do(t)
+}
+
+// guestSettings checks that a sandbox that runs shows the settings of its
+// guest, and not those of an update that waits for a restart.
+func (te *testEnv) guestSettings() {
+	te.t.Helper()
+	sb := te.crashBox()
+	if sb == nil || sb.State != StateRunning {
+		return
+	}
+	spec := te.drv.spec(sb.ID)
+	if sb.Resources != spec.Resources || sb.Env["A"] != spec.Guest.Env["A"] {
+		te.t.Errorf("the guest has the limits %+v and A=%s, and the sandbox shows %+v and A=%s", spec.Resources, spec.Guest.Env["A"], sb.Resources, sb.Env["A"])
+	}
+}
+
+// An update of a running sandbox, and the restart that gives the settings
+// to the guest.
+func TestCrashUpdate(t *testing.T) {
+	const memory = 300 * mib
+	update := func(te *testEnv) {
+		te.t.Helper()
+		idle, keep := time.Hour, RestartUnlessStopped
+		if _, err := te.m.Update(bg, crashName, UpdateRequest{Resources: backend.Resources{MemoryBytes: memory},
+			Env: map[string]string{"A": "2"}, IdleTimeout: &idle, RestartPolicy: &keep}); err != nil {
+			te.t.Fatal(err)
+		}
+		te.mustOp(te.m.Restart(bg, crashName, time.Second))
+	}
+	withRestartDelay(t, time.Millisecond)
+	(&crashTest{
+		setup: func(te *testEnv) {
+			te.create(CreateRequest{Agent: "claude", Name: crashName, Env: map[string]string{"A": "1"}, Start: true})
+		},
+		run: func(te *testEnv, _ *crashRecorder) { update(te) },
+		recovered: func(te *testEnv, _ bool) {
+			te.guestSettings()
+			sb := te.crashBox()
+			if sb.State != StateRunning {
+				te.t.Errorf("the update left the sandbox %+v", sb)
+			}
+			// The sandbox has the whole update, or nothing of it.
+			next := sb.currentSettings()
+			if sb.Pending != nil {
+				next = *sb.Pending
+			}
+			done := next.Resources.MemoryBytes == memory
+			if (next.Env["A"] == "2") != done || (sb.IdleTimeout == time.Hour) != done || (sb.RestartPolicy == RestartUnlessStopped) != done {
+				te.t.Errorf("the sandbox has a part of the update: %+v", sb)
+			}
+		},
+		again: func(te *testEnv) {
+			update(te)
+			te.guestSettings()
+			if sb := te.crashBox(); sb.Resources.MemoryBytes != memory || sb.Pending != nil || sb.IdleTimeout != time.Hour {
+				te.t.Errorf("after the update, the sandbox is %+v", sb)
+			}
+		},
+		want: StateRunning,
+	}).do(t)
+}
+
+func TestCrashRestart(t *testing.T) {
+	withRestartDelay(t, time.Millisecond)
+	for _, policy := range []RestartPolicy{RestartNo, RestartUnlessStopped} {
+		t.Run(string(policy), func(t *testing.T) {
+			(&crashTest{
+				setup: func(te *testEnv) {
+					te.create(CreateRequest{Agent: "claude", Name: crashName, RestartPolicy: policy, Start: true})
+				},
+				run: func(te *testEnv, _ *crashRecorder) { te.mustOp(te.m.Restart(bg, crashName, time.Second)) },
+				recovered: func(te *testEnv, twice bool) {
+					// The sandbox ran before the restart, so it runs again.
+					// With no restart policy, a manager tries the start one
+					// time (startAgain).
+					sb := te.crashBox()
+					if ok := sb.State == StateRunning || twice && policy == RestartNo && sb.State == StateStopped; !ok {
+						te.t.Errorf("the restart left the sandbox %+v", sb)
+					}
+				},
+				again: func(te *testEnv) { te.mustOp(te.m.Restart(bg, crashName, time.Second)) },
+				want:  StateRunning,
+			}).do(t)
+		})
+	}
 }
 
 func TestCrashRemove(t *testing.T) {
