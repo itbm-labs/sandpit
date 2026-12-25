@@ -303,11 +303,21 @@ func (a *app) printLogSummary(records []api.NetworkRecord) error {
 	if slices.ContainsFunc(groups, func(g *logGroup) bool { return g.Host == audit.ManyHosts }) {
 		a.infof("\nThe host %s stands for more than one host. The sandbox made too many records, so the log has only their number.", audit.ManyHosts)
 	}
+	// A denied name and the denied connection to it need one command: the
+	// one of the connection, which has the port.
+	type dest struct{ sandbox, host string }
+	connected := map[dest]bool{}
+	for _, g := range groups {
+		if g.Decision == string(api.NetworkRecordDecisionDeny) && g.rec.PathType != api.PathTypeDns && a.allowHint(g.rec).isCommand {
+			connected[dest{g.Sandbox, g.Host}] = true
+		}
+	}
 	n := 0
 	seen := map[string]bool{}
 	for _, g := range groups {
 		h := a.allowHint(g.rec)
-		if g.Decision != string(api.NetworkRecordDecisionDeny) || !h.isCommand || seen[h.text] || n == maxAllowHints {
+		if g.Decision != string(api.NetworkRecordDecisionDeny) || !h.isCommand || seen[h.text] || n == maxAllowHints ||
+			g.rec.PathType == api.PathTypeDns && connected[dest{g.Sandbox, g.Host}] {
 			continue
 		}
 		if n == 0 {

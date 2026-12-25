@@ -164,7 +164,9 @@ func TestPolicyLogSummary(t *testing.T) {
 	mine.RuleId = "r-7"
 	allowed := deniedRecord(now, "box", "ok.example", 443)
 	allowed.Decision, allowed.RuleId, allowed.BytesSent = api.NetworkRecordDecisionAllow, "r-1", ptr(int64(1024))
-	recs := []api.NetworkRecord{narrowed, bad, mine, allowed, allowed, allowed, allowed}
+	name := deniedRecord(now, "box", "cdn.playwright.dev", 53)
+	name.PathType = api.PathTypeDns
+	recs := []api.NetworkRecord{narrowed, bad, mine, allowed, allowed, allowed, allowed, name}
 	for i := range 3 {
 		recs = append(recs, deniedRecord(now.Add(time.Duration(i)*time.Second), "box", "cdn.playwright.dev", 443))
 	}
@@ -189,12 +191,15 @@ func TestPolicyLogSummary(t *testing.T) {
 	if strings.Contains(h.errs(), "The host *") {
 		t.Errorf("stderr %q tells about a summary record", h.errs())
 	}
+	if strings.Contains(h.errs(), "cdn.playwright.dev --sandbox") {
+		t.Errorf("commands %q have a command for the name and for the connection", h.errs())
+	}
 	if strings.Contains(h.errs(), "$(id)") || strings.Contains(h.out()+h.errs(), "\x1b") || strings.Contains(h.errs(), "ok.example") {
 		t.Errorf("commands %q", h.errs())
 	}
 	h.mustRun(0, "policy", "log", "--summary", "--format", "json")
 	var list []logGroup
-	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != 5 || list[0].Count != 3 || !list[0].First.Equal(now) || !list[0].Last.Equal(now.Add(2*time.Second)) {
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != 6 || list[0].Count != 3 || !list[0].First.Equal(now) || !list[0].Last.Equal(now.Add(2*time.Second)) {
 		t.Errorf("json %q (%v)", h.out(), err)
 	}
 	reqs := h.srv.RequestsTo("GET", "/v1/policy/log")
