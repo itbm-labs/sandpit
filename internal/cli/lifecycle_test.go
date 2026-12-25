@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 	"reflect"
 	"slices"
 	"strings"
@@ -16,6 +17,16 @@ import (
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
+
+// inGuest returns the guest path of a workspace or a mount of the host.
+func inGuest(t *testing.T, host string) string {
+	t.Helper()
+	p, err := guestPath(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
 
 func TestRunCreateBody(t *testing.T) {
 	h := newHarness(t)
@@ -30,19 +41,21 @@ func TestRunCreateBody(t *testing.T) {
 	var got map[string]any
 	h.body("POST", "/v1/sandboxes", &got)
 	want := map[string]any{
-		"agent":      "claude",
-		"name":       "box",
-		"workspace":  ws,
-		"mode":       "direct",
-		"template":   "registry.example.com/team/claude-code:1",
-		"backend":    "gvisor",
-		"worktree":   "feature-x",
-		"shadows":    []any{"node_modules", "dist"},
-		"env":        map[string]any{"A": "1", "B": "x=y"},
-		"agent_args": []any{"--model", "opus"},
-		"start":      true,
+		"agent":     "claude",
+		"name":      "box",
+		"workspace": ws,
+		"mode":      "direct",
+		"template":  "registry.example.com/team/claude-code:1",
+		"backend":   "gvisor",
+		"worktree":  "feature-x",
+		"shadows":   []any{"node_modules", "dist"},
+		"env":       map[string]any{"A": "1", "B": "x=y"},
+		"start":     true,
+		// The arguments after -- are for this run: the agent gets them from
+		// the request of the session.
+		"start_agent": false,
 		"mounts": []any{
-			map[string]any{"source": extra, "destination": extra},
+			map[string]any{"source": extra, "destination": inGuest(t, extra)},
 			map[string]any{"source": ref, "destination": "/ref", "read_only": true},
 		},
 		"resources": map[string]any{"cpus": float64(2), "memory_bytes": float64(4 << 30), "disk_bytes": float64(10 << 30)},
@@ -50,6 +63,11 @@ func TestRunCreateBody(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		gb, _ := json.MarshalIndent(got, "", " ")
 		t.Fatalf("create body:\n%s", gb)
+	}
+	var x api.ExecCreate
+	h.body("POST", "/v1/sandboxes/box/exec", &x)
+	if x.Agent == nil || !*x.Agent || x.AgentArgs == nil || !slices.Equal(*x.AgentArgs, []string{"--model", "opus"}) {
+		t.Errorf("exec body = %+v", x)
 	}
 	if h.out() != "Sandbox box runs (running).\n" {
 		t.Errorf("stdout = %q", h.out())
@@ -81,7 +99,7 @@ func TestRunDefaultsAndMountless(t *testing.T) {
 	if code := h.run("run", "claude", "--mode", "mountless", "/tmp"); code != 125 {
 		t.Fatalf("mountless with a path: exit %d", code)
 	}
-	if code := h.run("run", "claude", "./nope"); code != 1 || !strings.Contains(h.errs(), "workspace") {
+	if code := h.run("run", "claude", "./nope"); code != 125 || !strings.Contains(h.errs(), "workspace") {
 		t.Fatalf("missing workspace: exit %d, %s", code, h.errs())
 	}
 	if code := h.run("run", "claude", "--memory", "lots"); code != 125 {
@@ -90,7 +108,7 @@ func TestRunDefaultsAndMountless(t *testing.T) {
 	if code := h.run("run", "claude", "--mount", "src:relative"); code != 125 {
 		t.Fatalf("bad mount: exit %d", code)
 	}
-	if code := h.run("run", "claude", "--env", "NOVALUE"); code != 125 {
+	if code := h.run("run", "claude", "--env", "NO VALUE"); code != 125 {
 		t.Fatalf("bad env: exit %d", code)
 	}
 }
@@ -116,13 +134,15 @@ func TestRunReusesSandbox(t *testing.T) {
 		t.Fatalf("run with no agent made a sandbox")
 	}
 	h.wd = h.workspace("empty")
-	if code := h.run("run"); code != 1 || !strings.Contains(h.errs(), "sandpit run claude") {
+	if code := h.run("run"); code != 125 || !strings.Contains(h.errs(), "sandpit run claude") {
 		t.Fatalf("run with no agent and no sandbox: exit %d, %s", code, h.errs())
 	}
 }
 
 func TestRunAttachExitCode(t *testing.T) {
 	h := newHarness(t)
+	h.setSecret("anthropic", nil)
+	h.setSecret("openai", nil)
 	ws := h.workspace("app")
 	h.srv.Lock()
 	h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
@@ -154,6 +174,32 @@ func TestRunAttachExitCode(t *testing.T) {
 	h.mustRun(125, "run", "codex", ws)
 	if !strings.Contains(h.errs(), "Error: cannot pull the template\nHint: "+hint) {
 		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
+// TestCreateOldDaemon checks the error of an option of create that an older
+// daemon does not know.
+func TestCreateOldDaemon(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("app")
+	for _, tc := range []struct {
+		field, option string
+		args          []string
+	}{
+		{"include", "--include", []string{"--mode", "clone", "--include", ".env"}},
+		{"include_uncommitted", "--include-uncommitted", []string{"--mode", "clone", "--include-uncommitted"}},
+		{"clone_origin", "--no-origin", []string{"--mode", "clone", "--no-origin"}},
+		{"worktree_from", "--from", []string{"--worktree", "x", "--from", "main"}},
+	} {
+		h.srv.Lock()
+		h.srv.UnknownFields = []string{tc.field}
+		h.srv.Unlock()
+		h.mustRun(125, append([]string{"create", "shell", ws}, tc.args...)...)
+		for _, want := range []string{"the daemon is older than this CLI and cannot use " + tc.option + "\n", "Hint: Restart the daemon"} {
+			if !strings.Contains(h.errs(), want) {
+				t.Errorf("%q: stderr %q has no %q", tc.args, h.errs(), want)
+			}
+		}
 	}
 }
 
@@ -250,11 +296,11 @@ func TestStopRmPrune(t *testing.T) {
 	}
 	// prune asks. With --no-input, or with no terminal, it stops and prints
 	// the command.
-	h.mustRun(1, "prune", "--no-input")
+	h.mustRun(125, "prune", "--no-input")
 	if !strings.Contains(h.errs(), "Hint: Run: sandpit prune -f") {
 		t.Errorf("stderr = %q", h.errs())
 	}
-	h.mustRun(1, "prune")
+	h.mustRun(125, "prune")
 	h.term.isTerm = true
 	h.stdin = strings.NewReader("n\n")
 	h.mustRun(1, "prune")
@@ -280,7 +326,7 @@ func TestRemoveCheckpointsQuestion(t *testing.T) {
 	}
 	h.srv.SetCheckpoints("a", api.Checkpoint{Name: ptr("one")}, api.Checkpoint{Name: ptr("two")}, api.Checkpoint{Name: ptr("auto"), Reason: api.CheckpointReasonRun})
 	h.srv.SetCheckpoints("b", api.Checkpoint{Name: ptr("auto"), Reason: api.CheckpointReasonRun})
-	h.mustRun(1, "rm", "a")
+	h.mustRun(125, "rm", "a")
 	if !strings.Contains(h.errs(), "Run: sandpit rm -f a") {
 		t.Errorf("rm with no terminal: %q", h.errs())
 	}
@@ -431,6 +477,88 @@ func TestExec(t *testing.T) {
 	h.mustRun(125, "exec", "box", "--")
 }
 
+// Exec starts a sandbox that does not run. The notice goes to stderr, so
+// that a script gets only the output of the command on stdout.
+func TestExecStartsSandbox(t *testing.T) {
+	for _, state := range []api.SandboxState{api.SandboxStateStopped, api.SandboxStateError} {
+		h := newHarness(t)
+		h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: state})
+
+		h.mustRun(125, "exec", "--no-start", "box", "--", "echo", "a")
+		if !strings.Contains(h.errs(), "sandbox box is not running") || h.out() != "" {
+			t.Errorf("%s: exec --no-start: stdout %q, stderr %q", state, h.out(), h.errs())
+		}
+		if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/box/start")); n != 0 {
+			t.Fatalf("%s: exec --no-start sent %d start requests", state, n)
+		}
+
+		h.mustRun(0, "exec", "box", "--", "echo", "a")
+		if h.out() != "a\n" || !strings.Contains(h.errs(), "Starting sandbox box...") {
+			t.Errorf("%s: exec: stdout %q, stderr %q", state, h.out(), h.errs())
+		}
+		h.mustRun(3, "exec", "box", "--", "exit", "3")
+		if h.errs() != "" {
+			t.Errorf("%s: exec in a running sandbox: stderr %q", state, h.errs())
+		}
+		if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/box/start")); n != 1 {
+			t.Errorf("%s: %d start requests, want 1", state, n)
+		}
+	}
+}
+
+// The CLI tells why a sandbox stopped when no user stopped it.
+func TestStopReason(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped,
+		StopReason: ptr("memory-limit"), Error: ptr("the sandbox needed more memory"),
+		Resources: api.Resources{MemoryBytes: ptr(int64(256 << 20))}})
+	h.srv.AddSandbox(api.Sandbox{Name: "new", Agent: "shell", State: api.SandboxStateStopped, StopReason: ptr("new-reason\x1b[2J")})
+	h.srv.AddSandbox(api.Sandbox{Name: "plain", Agent: "shell", State: api.SandboxStateStopped})
+	h.mustRun(0, "ls", "-a")
+	for _, w := range []string{"stopped (memory limit)", "stopped (new reason", "stopped  "} {
+		if !strings.Contains(h.out(), w) {
+			t.Errorf("ls -a does not have %q:\n%s", w, h.out())
+		}
+	}
+	if strings.Contains(h.out(), "\x1b") {
+		t.Errorf("ls -a has a control character: %q", h.out())
+	}
+	h.mustRun(0, "inspect", "box")
+	if !strings.Contains(h.out(), "stopped (memory limit)") || !strings.Contains(h.out(), "the sandbox needed more memory") {
+		t.Errorf("inspect:\n%s", h.out())
+	}
+	h.mustRun(0, "exec", "box", "--", "echo", "a")
+	if !strings.Contains(h.errs(), "Sandbox box stopped before, because it needed more than its memory limit of 256 MiB.") || h.out() != "a\n" {
+		t.Errorf("exec: stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "exec", "plain", "--", "echo", "a")
+	if strings.Contains(h.errs(), "stopped before") {
+		t.Errorf("exec in a sandbox that a user stopped: stderr %q", h.errs())
+	}
+}
+
+// The CLI warns about a sandbox that started above its disk limit.
+func TestStartAboveDiskLimit(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped,
+		StopReason: ptr("disk-limit"), Resources: api.Resources{DiskBytes: ptr(int64(1 << 30))},
+		DiskUsageBytes: ptr(int64(2 << 30)), DiskStopBytes: ptr(int64(2<<30 + 64<<20))})
+	want := "the disk of sandbox box uses more than its limit of 1 GiB. The daemon stops the sandbox when the disk uses more than 2112 MiB."
+	h.mustRun(0, "start", "box")
+	if !strings.Contains(h.errs(), want) || !strings.Contains(h.errs(), "sandpit cp box:PATH") {
+		t.Errorf("start: stderr %q", h.errs())
+	}
+	h.mustRun(0, "stop", "box")
+	h.mustRun(0, "exec", "box", "--", "echo", "a")
+	if !strings.Contains(h.errs(), want) || h.out() != "a\n" {
+		t.Errorf("exec: stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "inspect", "box")
+	if !strings.Contains(h.out(), "2.0 GiB (above the limit; the daemon stops the sandbox above 2112 MiB)") {
+		t.Errorf("inspect:\n%s", h.out())
+	}
+}
+
 func TestExecSignal(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})
@@ -542,6 +670,19 @@ func TestInspectClone(t *testing.T) {
 	}
 }
 
+// inspect tells which shadows are files.
+func TestInspectShadows(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "sh", Agent: "claude", Mode: api.Direct, State: api.SandboxStateStopped,
+		Shadows: &[]string{"/work/node_modules", "/work/.env"}, ShadowFiles: &[]string{"/work/.env"}})
+	h.mustRun(0, "inspect", "sh")
+	for _, want := range []string{"/work/node_modules\n", "/work/.env (file)\n"} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("inspect has no %q:\n%s", want, h.out())
+		}
+	}
+}
+
 // TestDoctorGit checks the doctor checks of git and git-remote-sandpit:
 // they warn, and never fail.
 func TestDoctorGit(t *testing.T) {
@@ -572,11 +713,12 @@ func TestDoctorGit(t *testing.T) {
 	}
 	host.mu.Unlock()
 	links := map[string]string{"/usr/bin/" + GitRemoteHelper: "/opt/sandpit/sandpit", "/usr/bin/sandpit": "/opt/sandpit/sandpit"}
+	noLinks := p.evalSymlinks
 	p.evalSymlinks = func(s string) (string, error) {
 		if r, ok := links[s]; ok {
 			return r, nil
 		}
-		return s, nil
+		return noLinks(s)
 	}
 	p.executable = func() (string, error) { return "/usr/bin/sandpit", nil }
 	h.mustRun(0, "doctor")
@@ -599,7 +741,12 @@ func TestDoctorGit(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv(fakeDaemonEnv) == "1" {
+	switch os.Getenv(fakeDaemonEnv) {
+	case "stubborn":
+		signal.Ignore(sigTerm)
+		fmt.Println("ready")
+		fallthrough
+	case "1":
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}

@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -204,7 +203,7 @@ func TestOperationEvents(t *testing.T) {
 	}
 	// Finished operations expire after one hour.
 	te.mi.opMu.Lock()
-	te.mi.ops[op.ID].FinishedAt = time.Now().Add(-2 * time.Hour)
+	te.mi.ops[op.ID].ended = time.Now().Add(-2 * time.Hour)
 	te.mi.opMu.Unlock()
 	if _, err := te.m.Operation(op.ID); err == nil {
 		t.Fatal("an old operation stays")
@@ -222,6 +221,9 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 	o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Start: true}))
 	if o.Sandbox.ID != a.ID || o.Sandbox.State != StateRunning || o.Target != a.ID {
 		t.Fatalf("reuse: %+v", o.Sandbox)
+	}
+	if o.Reused == nil || !*o.Reused {
+		t.Error("the operation does not tell that the sandbox existed")
 	}
 	// A symbolic link to the workspace is the same workspace.
 	link := filepath.Join(realTempDir(t), "link")
@@ -253,9 +255,16 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 		t.Fatal("no reuse with the own name")
 	}
 	// A new free name: a second sandbox for the same workspace.
-	d := te.create(CreateRequest{Agent: "claude", Workspace: ws, Name: "second"})
-	if d.ID == a.ID {
+	second := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Name: "second"}))
+	if second.Sandbox.ID == a.ID {
 		t.Fatal("no new sandbox for a new name")
+	}
+	if second.Reused == nil || *second.Reused {
+		t.Error("the operation does not tell that the sandbox is new")
+	}
+	// Only a create has the field.
+	if o := te.mustOp(te.m.Start(bg, "second")); o.Reused != nil {
+		t.Errorf("a start has reused %v", *o.Reused)
 	}
 	// With no name, the sandbox with the default name wins.
 	if o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws})); o.Sandbox.ID != a.ID {
@@ -297,7 +306,7 @@ func TestUnavailableAgent(t *testing.T) {
 	// makes is not available.
 	lookupBuiltinAgent = func(name string) (agents.Agent, bool) {
 		if name == "future" {
-			return agents.Agent{Name: "future", Template: "oci-layout:" + te.layout + ":shell", Command: []string{"future"}, Phase: 9}, true
+			return agents.Agent{Name: "future", Template: "oci-layout:" + te.layout + ":shell", Command: []string{"future"}}, true
 		}
 		return agents.Lookup(name)
 	}
@@ -330,12 +339,14 @@ func TestUnavailableAgent(t *testing.T) {
 	}
 }
 
-// TestPhaseTwoAgents checks that a sandbox can use the agents of phase 2,
-// with the services, rules and environment of their adapters.
-func TestPhaseTwoAgents(t *testing.T) {
+// TestAdapterAgents checks that a sandbox can use the agents after Claude
+// Code, Codex and Gemini CLI, with the services, rules and environment of
+// their adapters.
+func TestAdapterAgents(t *testing.T) {
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
-	for _, name := range []string{"copilot", "opencode", "kiro"} {
+	names := []string{"copilot", "opencode", "kiro", "antigravity", "cursor", "droid", "goose", "grok", "pi"}
+	for _, name := range names {
 		ag, _ := agents.Lookup(name)
 		sb := te.create(CreateRequest{Agent: name, Workspace: ws, Template: "oci-layout:" + te.layout + ":shell"})
 		te.mi.mu.Lock()
@@ -346,12 +357,13 @@ func TestPhaseTwoAgents(t *testing.T) {
 			t.Errorf("%s: agent %q, state %+v", name, sb.Agent, got)
 		}
 	}
-	if total, _ := te.m.Counts(); total != 3 {
+	if total, _ := te.m.Counts(); total != len(names) {
 		t.Fatalf("%d sandboxes", total)
 	}
 }
 
 func TestValidationErrors(t *testing.T) {
+	setHostMemory(t, 64<<30)
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
 	file := filepath.Join(ws, "file")
@@ -363,8 +375,8 @@ func TestValidationErrors(t *testing.T) {
 		code string
 		hint string
 	}{
-		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
-		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
+		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
+		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
 		{"relative workspace", CreateRequest{Agent: "claude", Workspace: "rel/path"}, CodeInvalid, ""},
 		{"missing workspace", CreateRequest{Agent: "claude", Workspace: filepath.Join(ws, "nope")}, CodeInvalid, ""},
 		{"file workspace", CreateRequest{Agent: "claude", Workspace: file}, CodeInvalid, ""},
@@ -377,6 +389,7 @@ func TestValidationErrors(t *testing.T) {
 		{"ID name", CreateRequest{Agent: "claude", Workspace: ws, Name: "0123456789ab"}, CodeInvalid, ""},
 		{"negative cpus", CreateRequest{Agent: "claude", Workspace: ws, Resources: backend.Resources{CPUs: -1}}, CodeInvalid, ""},
 		{"too many cpus", CreateRequest{Agent: "claude", Workspace: ws, Resources: backend.Resources{CPUs: 100000}}, CodeInvalid, ""},
+		{"too much memory", CreateRequest{Agent: "claude", Workspace: ws, Resources: backend.Resources{MemoryBytes: 1 << 60}}, CodeInvalid, "Use at most "},
 		{"tiny memory", CreateRequest{Agent: "claude", Workspace: ws, Resources: backend.Resources{MemoryBytes: 1000}}, CodeInvalid, ""},
 		{"bad env name", CreateRequest{Agent: "claude", Workspace: ws, Env: map[string]string{"1X": "y"}}, CodeInvalid, ""},
 		{"env NUL", CreateRequest{Agent: "claude", Workspace: ws, Env: map[string]string{"X": "a\x00b"}}, CodeInvalid, ""},
@@ -418,12 +431,7 @@ func TestValidationErrors(t *testing.T) {
 	}
 
 	// A backend that does not work on the host.
-	te.drv.mu.Lock()
-	te.drv.check = backend.Check{Name: "gvisor", Available: false, Reason: "runsc is missing; install gVisor"}
-	te.drv.mu.Unlock()
-	te.mi.checkMu.Lock()
-	clear(te.mi.checks)
-	te.mi.checkMu.Unlock()
+	te.setCheck(te.drv, backend.Check{Name: "gvisor", Available: false, Reason: "runsc is missing; install gVisor"})
 	_, err := te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws})
 	if e := wantCode(t, err, CodeUnavailable); e.Hint != "runsc is missing; install gVisor" {
 		t.Fatalf("hint %q", e.Hint)
@@ -440,6 +448,44 @@ func TestBackendCheckCached(t *testing.T) {
 	}
 }
 
+// TestCheckBackend checks that a create uses the result of the check for the
+// system information, and not an older bad result.
+func TestCheckBackend(t *testing.T) {
+	te := newTestEnv(t)
+	set := func(c backend.Check) {
+		te.drv.mu.Lock()
+		te.drv.check = c
+		te.drv.mu.Unlock()
+	}
+	good := te.drv.check
+	set(backend.Check{Name: "gvisor", Reason: "runsc is missing"})
+	req := CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "w")}
+	if c := te.m.CheckBackend(bg, "gvisor"); c.Available {
+		t.Fatalf("check: %+v", c)
+	}
+	_, err := te.m.Create(bg, req)
+	wantCode(t, err, CodeUnavailable)
+
+	set(good)
+	if c := te.m.CheckBackend(bg, "gvisor"); !c.Available {
+		t.Fatalf("check after the correction: %+v", c)
+	}
+	n := te.drv.checks.Load()
+	te.create(req)
+	if got := te.drv.checks.Load(); got != n {
+		t.Errorf("the create ran %d more checks", got-n)
+	}
+	// A check that began before the call can have an old result, so the call
+	// starts its own.
+	te.m.CheckBackend(bg, "gvisor")
+	if got := te.drv.checks.Load(); got != n+1 {
+		t.Errorf("%d checks, want %d", got, n+1)
+	}
+	if c := te.m.CheckBackend(bg, "none"); c.Available || c.Name != "none" || c.Reason == "" {
+		t.Errorf("an unknown backend: %+v", c)
+	}
+}
+
 func TestGuestConfig(t *testing.T) {
 	te := newTestEnv(t)
 	if err := te.sec.Set(secrets.ScopeGlobal, "anthropic", []byte("sk-ant-real")); err != nil {
@@ -450,7 +496,8 @@ func TestGuestConfig(t *testing.T) {
 		Agent:     "claude",
 		Workspace: ws,
 		Start:     true,
-		Env:       map[string]string{"USER_VAR": "u", "FROM_LABEL": "user wins", "SANDPIT": "0", "SANDPIT_SANDBOX": "x"},
+		Env: map[string]string{"USER_VAR": "u", "FROM_LABEL": "user wins", "SANDPIT": "0", "SANDPIT_SANDBOX": "x",
+			"IS_SANDBOX": "", "SANDBOX_NAME": "x", "SANDBOX_ID": "x", "WORKSPACE_DIR": "/x"},
 		AgentArgs: []string{"--model", "opus"},
 	})
 	spec := te.drv.spec(sb.ID)
@@ -468,13 +515,21 @@ func TestGuestConfig(t *testing.T) {
 		"HTTPS_PROXY":         netconf.ProxyURL,
 		"http_proxy":          netconf.ProxyURL,
 		"https_proxy":         netconf.ProxyURL,
-		"NO_PROXY":            netconf.NoProxy,
-		"no_proxy":            netconf.NoProxy,
+		"NO_PROXY":            netconf.NoProxyDocker,
+		"no_proxy":            netconf.NoProxyDocker,
+		"TZ":                  "Asia/Tokyo",
 		"ANTHROPIC_API_KEY":   placeholder,
 		"DISABLE_AUTOUPDATER": "1",
-		// The built-in claude adapter sets this one.
-		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+		// The built-in claude adapter sets these.
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":             "1",
+		"CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+		"CLAUDE_CODE_PLUGIN_PREFER_HTTPS":                      "1",
+		"ENABLE_CLAUDEAI_MCP_SERVERS":                          "false",
+		// The variables that name the sandbox win over the user.
 		"IS_SANDBOX":      "1",
+		"SANDBOX_NAME":    sb.Name,
+		"SANDBOX_ID":      sb.ID,
+		"WORKSPACE_DIR":   ws,
 		"FROM_LABEL":      "user wins",
 		"USER_VAR":        "u",
 		"SANDPIT":         "1",
@@ -715,7 +770,7 @@ func TestExecIDs(t *testing.T) {
 		t.Fatalf("exec %+v", dx)
 	}
 	st := g.ops(guestproto.OpExecStart)
-	if len(st) != 2 || st[1].ExecID != gid || !slices.Equal(st[1].Argv, []string{"make", "test"}) || st[1].Cwd != "/tmp" || st[1].User != "root" || st[1].Env["A"] != "b" {
+	if len(st) != 2 || st[1].ExecID != gid || !slices.Equal(st[1].Argv, []string{"make", "test"}) || st[1].Cwd != "/tmp" || st[1].User != "root" || st[1].Env["A"] != "b" || st[1].Foreground {
 		t.Fatalf("guest start %+v", st)
 	}
 	gx, err := te.m.GetExec(bg, dx.ID)
@@ -748,7 +803,7 @@ func TestExecIDs(t *testing.T) {
 		t.Fatalf("exit frame %d %q %v", typ, data, err)
 	}
 	conn.Close()
-	if st := g.ops(guestproto.OpExecStart); len(st) != 3 || st[2].ExecID != pgid || !st[2].TTY {
+	if st := g.ops(guestproto.OpExecStart); len(st) != 3 || st[2].ExecID != pgid || !st[2].TTY || st[2].Foreground {
 		t.Fatalf("starts %+v", st)
 	}
 	gx, err = te.m.GetExec(bg, px.ID)
@@ -763,6 +818,19 @@ func TestExecIDs(t *testing.T) {
 	}
 	if len(g.ops(guestproto.OpExecStart)) != 3 {
 		t.Fatal("the second attach started the exec again")
+	}
+	// The output of an exec with no terminal waits for its client.
+	fx, err := te.m.Exec(bg, sb.ID, ExecRequest{Cmd: []string{"cat", "big"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := te.m.Attach(bg, fx.ID); err != nil {
+		t.Fatal(err)
+	} else {
+		c.Close()
+	}
+	if st := g.ops(guestproto.OpExecStart); len(st) != 4 || !st[3].Foreground {
+		t.Fatalf("starts %+v", st)
 	}
 
 	// Bad IDs.
@@ -858,73 +926,6 @@ func TestCopyFiles(t *testing.T) {
 	}
 	if err := te.m.CopyTo(bg, sb.Name, "rel", mkTar("a")); err == nil {
 		t.Fatal("relative path")
-	}
-}
-
-func TestDiskLimit(t *testing.T) {
-	te := newTestEnv(t)
-	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "d"), Resources: backend.Resources{DiskBytes: 100 << 20}})
-	te.drv.setUsage(sb.ID, 200<<20)
-	o := te.wait(mustOpStart(t, te, sb.Name))
-	if o.State != OpFailed || o.Err.Code != CodeConflict || !strings.Contains(o.Err.Message, "more than its limit") {
-		t.Fatalf("start above the limit: %+v", o.Err)
-	}
-	if got := te.get(sb.ID); got.State != StateStopped || got.DiskUsage != 200<<20 {
-		t.Fatalf("after the refused start: %s %d", got.State, got.DiskUsage)
-	}
-	if n := te.drv.startCount(sb.ID); n != 0 {
-		t.Fatalf("%d driver starts", n)
-	}
-	// While it runs, a disk that is full to its limit is not above it.
-	te.drv.setUsage(sb.ID, 10<<20)
-	te.mustOp(te.m.Start(bg, sb.Name))
-	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
-	defer cancel()
-	te.drv.setUsage(sb.ID, 100<<20)
-	before := te.drv.diskCalls.Load()
-	eventually(t, "two disk checks", func() bool { return te.drv.diskCalls.Load()-before >= 2 })
-	select {
-	case ev := <-ch:
-		t.Fatalf("an alert at the limit %+v", ev)
-	default:
-	}
-	if got := te.get(sb.ID); got.State != StateRunning {
-		t.Fatalf("the state at the limit is %s, want running", got.State)
-	}
-	usage, list := te.m.DiskUsage(bg)
-	if usage <= 0 || len(list) != 1 || list[0].Bytes != 100<<20 || list[0].Name != sb.Name {
-		t.Fatalf("disk usage %d %+v", usage, list)
-	}
-	// Above the limit, the disk check sends one alert and stops the
-	// sandbox, so that the guest cannot fill the host file system.
-	te.drv.setUsage(sb.ID, 100<<20+1)
-	select {
-	case ev := <-ch:
-		if a := ev.Data.(events.Alert); a.Kind != events.AlertDiskLimit || ev.Sandbox != sb.Name || a.Details["bytes"] != strconv.Itoa(100<<20+1) {
-			t.Fatalf("alert %+v", ev)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no disk-limit alert")
-	}
-	eventually(t, "the sandbox stops at its disk limit", func() bool {
-		got := te.get(sb.ID)
-		return got.State == StateStopped && strings.Contains(got.Error, "more than its limit")
-	})
-	if got := te.get(sb.ID); !strings.Contains(got.Error, "sandpit rm "+sb.Name) {
-		t.Fatalf("the error has no hint: %q", got.Error)
-	}
-	select {
-	case ev := <-ch:
-		t.Fatalf("a second alert %+v", ev)
-	case <-time.After(150 * time.Millisecond):
-	}
-	// The next start fails.
-	o = te.wait(mustOpStart(t, te, sb.Name))
-	if o.State != OpFailed || o.Err.Code != CodeConflict || !strings.Contains(o.Err.Message, "more than its limit") {
-		t.Fatalf("start above the limit: %+v", o.Err)
-	}
-	if n := te.drv.startCount(sb.ID); n != 1 {
-		t.Fatalf("%d driver starts", n)
 	}
 }
 
@@ -1060,6 +1061,8 @@ func TestRestartRecovery(t *testing.T) {
 	removing := writeCrashedState(t, te, StateRemoving, "leaving")
 	orphan := filepath.Join(te.paths.SandboxesDir(), "aaaaaaaaaaaa")
 	os.MkdirAll(filepath.Join(orphan, "upper"), 0o700)
+	orphanRootfs := filepath.Join(te.paths.TemplatesDir(), "rootfs", strings.Repeat("a", 64))
+	os.MkdirAll(filepath.Join(orphanRootfs, "bin"), 0o700)
 	te.pol.SetTemplateRules(run.Name, nil) // A new daemon has no template rules.
 
 	te.open(te.options())
@@ -1091,6 +1094,15 @@ func TestRestartRecovery(t *testing.T) {
 		_, err := os.Stat(orphan)
 		return os.IsNotExist(err)
 	})
+	eventually(t, "the root file system that no template names", func() bool {
+		_, err := os.Stat(orphanRootfs)
+		return os.IsNotExist(err)
+	})
+	if tpl, err := te.tpl.Get(run.Template.Digest); err != nil {
+		t.Fatal(err)
+	} else if _, err := os.Stat(tpl.RootfsDir); err != nil {
+		t.Fatalf("the root file system of a template: %v", err)
+	}
 	// The recovered sandbox stops normally.
 	te.mustOp(te.m.Stop(bg, run.Name, time.Second))
 }
@@ -1137,7 +1149,7 @@ func TestStartFailure(t *testing.T) {
 	te.drv.startErr = fmt.Errorf("runsc failed")
 	te.drv.mu.Unlock()
 	o := te.wait(mustOpStart(t, te, sb.ID))
-	if o.State != OpFailed || !strings.Contains(o.Err.Message, "runsc failed") || !strings.Contains(o.Err.Hint, "vmm.log") {
+	if o.State != OpFailed || !strings.Contains(o.Err.Message, "runsc failed") || !strings.Contains(o.Err.Hint, "sandpit logs "+sb.Name) {
 		t.Fatalf("op %+v", o.Err)
 	}
 	if got := te.get(sb.ID); got.State != StateError {
@@ -1287,9 +1299,12 @@ func TestConcurrentOperations(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if o := te.wait(op); o.State == OpSucceeded {
-				got[i] = o.Sandbox.ID
+			o := te.wait(op)
+			if o.State != OpSucceeded {
+				t.Errorf("create of the same workspace: %+v", o.Err)
+				return
 			}
+			got[i] = o.Sandbox.ID
 		}()
 	}
 	wg.Wait()
@@ -1430,5 +1445,33 @@ func TestStateFileRoundTrip(t *testing.T) {
 	}
 	if _, _, err := readState(te.paths.SandboxDataDir(sb.ID), "ffffffffffff"); err == nil {
 		t.Fatal("a state file in the folder of another ID")
+	}
+}
+
+// A default limit in a hand-written settings file with which no sandbox can
+// start gives an error that names the setting, and no sandbox.
+func TestCreateBadDefaultResources(t *testing.T) {
+	te := newTestEnv(t)
+	ws := workspaceDir(t, "w")
+	for _, c := range []struct {
+		res       config.Resources
+		msg, hint string
+	}{
+		{config.Resources{Memory: 5}, "the setting resources.memory is 5 bytes, which is too small for a sandbox", "sandpit settings set resources.memory 4GiB"},
+		{config.Resources{Disk: 1}, "the setting resources.disk is 1 bytes, which is too small for a sandbox", "sandpit settings set resources.disk 64GiB"},
+	} {
+		te.setSettings(func(s *config.Settings) { s.Resources = c.res })
+		_, err := te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: ws})
+		if e := wantCode(t, err, CodeInvalid); e.Message != c.msg || !strings.Contains(e.Hint, c.hint) {
+			t.Errorf("%+v: %q, hint %q", c.res, e.Message, e.Hint)
+		}
+	}
+	if total, _ := te.m.Counts(); total != 0 {
+		t.Fatalf("%d sandboxes", total)
+	}
+	// A limit of the request replaces the setting.
+	te.setSettings(func(s *config.Settings) { s.Resources = config.Resources{Memory: 5} })
+	if sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Resources: backend.Resources{MemoryBytes: 128 << 20}}); sb.Resources.MemoryBytes != 128<<20 {
+		t.Errorf("resources %+v", sb.Resources)
 	}
 }

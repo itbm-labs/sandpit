@@ -9,7 +9,7 @@
 
 import { Events } from "@wailsio/runtime";
 import { useEffect, useRef } from "react";
-import { logFailure } from "./errors.ts";
+import { type AppError, logFailure, toAppError } from "./errors.ts";
 
 /** Names of the Wails events of the app. */
 export const EventNames = {
@@ -17,6 +17,10 @@ export const EventNames = {
   events: "sandpit:events",
   /** The state of the daemon connection. */
   daemon: "sandpit:daemon",
+  /** The state of a start of the daemon by the app. */
+  daemonStart: "sandpit:daemon-start",
+  /** The state of a job of the app (lib/jobs.ts). */
+  job: "sandpit:job",
   /** The output of a template build. */
   build: "sandpit:build",
   /** The output of a kit build. */
@@ -32,11 +36,14 @@ export const EventTypes = {
   alert: "alert",
   operation: "operation",
   portState: "port.state",
+  portListen: "port.listen",
   sshSignature: "ssh.signature",
   review: "review",
   oauthBrowser: "oauth.browser",
   oauthLogin: "oauth.login",
   oauthRefresh: "oauth.refresh",
+  agentState: "agent.state",
+  notification: "notification",
 } as const;
 
 /** MaxBatch is the largest number of events that the store takes from one batch. */
@@ -66,6 +73,12 @@ export interface DaemonConnection {
   pid?: number;
   socket?: string;
   error?: string;
+}
+
+/** DaemonStart is the state of a start of the daemon by the app (services.DaemonStart). */
+export interface DaemonStart {
+  running: boolean;
+  error: AppError | null;
 }
 
 type EventListener = { filter: EventFilter; cb: (ev: DaemonEvent) => void };
@@ -134,6 +147,14 @@ export function parseDaemon(data: unknown): DaemonConnection | null {
   };
 }
 
+/** parseDaemonStart reads the data of a "sandpit:daemon-start" event, or the field "start" of the daemon state. */
+export function parseDaemonStart(data: unknown): DaemonStart | null {
+  if (!isRecord(data) || typeof data.running !== "boolean") {
+    return null;
+  }
+  return { running: data.running, error: isRecord(data.error) ? toAppError({ cause: data.error }) : null };
+}
+
 /** matches tells if an event passes a filter. */
 export function matches(filter: EventFilter, ev: DaemonEvent): boolean {
   if (filter.types && filter.types.length > 0 && !filter.types.includes(ev.type)) {
@@ -148,6 +169,7 @@ export function matches(filter: EventFilter, ev: DaemonEvent): boolean {
 const listeners = new Set<EventListener>();
 const dropListeners = new Set<(n: number) => void>();
 const daemonListeners = new Set<(st: DaemonConnection) => void>();
+const daemonStartListeners = new Set<(st: DaemonStart) => void>();
 let offs: Array<() => void> = [];
 
 /** dispatchBatch gives the events of a batch to the listeners. */
@@ -182,6 +204,17 @@ export function dispatchDaemon(data: unknown): void {
   }
 }
 
+/** dispatchDaemonStart gives the state of a start of the daemon to the listeners. */
+export function dispatchDaemonStart(data: unknown): void {
+  const st = parseDaemonStart(data);
+  if (!st) {
+    return;
+  }
+  for (const cb of Array.from(daemonStartListeners)) {
+    cb(st);
+  }
+}
+
 /**
  * startEvents adds the Wails listeners of the store. A second call does
  * nothing.
@@ -193,6 +226,7 @@ export function startEvents(): void {
   offs = [
     Events.On(EventNames.events, (ev) => dispatchBatch(ev.data)),
     Events.On(EventNames.daemon, (ev) => dispatchDaemon(ev.data)),
+    Events.On(EventNames.daemonStart, (ev) => dispatchDaemonStart(ev.data)),
   ];
 }
 
@@ -205,6 +239,7 @@ export function stopEvents(): void {
   listeners.clear();
   dropListeners.clear();
   daemonListeners.clear();
+  daemonStartListeners.clear();
 }
 
 /** subscribe calls cb for each event that passes the filter. */
@@ -232,6 +267,14 @@ export function onDaemonState(cb: (st: DaemonConnection) => void): () => void {
   daemonListeners.add(cb);
   return () => {
     daemonListeners.delete(cb);
+  };
+}
+
+/** onDaemonStart calls cb when the app starts the daemon, and when the start ends. */
+export function onDaemonStart(cb: (st: DaemonStart) => void): () => void {
+  daemonStartListeners.add(cb);
+  return () => {
+    daemonStartListeners.delete(cb);
   };
 }
 

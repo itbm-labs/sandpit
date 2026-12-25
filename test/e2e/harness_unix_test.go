@@ -5,7 +5,10 @@ package e2e
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -53,8 +56,23 @@ func isExecutableFile(fi os.FileInfo) bool {
 // prepareSecretStore prepares the secret store of a new daemon. The
 // harness removes DBUS_SESSION_BUS_ADDRESS from the environment, so a
 // daemon on Linux cannot reach the Secret Service and keeps its secrets in
-// a file in its own folders.
-func prepareSecretStore(string) error { return nil }
+// a file in its own folders. On macOS, the function writes an empty secret
+// file at p. A daemon keeps using a secret file that exists, so the secrets
+// of the test daemons stay out of the login keychain of the user, where all
+// daemons of the user would share them.
+func prepareSecretStore(p string) error {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
 
 // sendStop sends sig to the daemon process p: SIGTERM stops the daemon,
 // and SIGKILL ends it as a crash does.
@@ -84,13 +102,17 @@ func (d *Daemon) reload(t testing.TB) {
 }
 
 // allProcesses returns the host processes with their command lines, from
-// /proc. On a host with no /proc, for example macOS, it returns none.
+// /proc. macOS has no /proc: there, the processes come from ps.
 func allProcesses() []proc {
+	self := os.Getpid()
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil
+		out, err := exec.Command("ps", "-axww", "-o", "pid=,command=").Output()
+		if err != nil {
+			return nil
+		}
+		return slices.DeleteFunc(parsePS(string(out)), func(p proc) bool { return p.pid == self })
 	}
-	self := os.Getpid()
 	var out []proc
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -105,6 +127,20 @@ func allProcesses() []proc {
 		out = append(out, proc{pid: pid, cmdline: cl})
 	}
 	return out
+}
+
+// parsePS reads the output of "ps -o pid=,command=".
+func parsePS(out string) []proc {
+	var ps []proc
+	for line := range strings.Lines(out) {
+		pid, cl, _ := strings.Cut(strings.TrimSpace(line), " ")
+		n, err := strconv.Atoi(pid)
+		if err != nil || strings.TrimSpace(cl) == "" {
+			continue
+		}
+		ps = append(ps, proc{pid: n, cmdline: strings.TrimSpace(cl)})
+	}
+	return ps
 }
 
 // hasPath tells if the command line cl has the path prefix substr.

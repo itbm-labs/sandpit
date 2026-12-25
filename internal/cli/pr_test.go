@@ -310,19 +310,19 @@ func TestPRRefusedRemote(t *testing.T) {
 	e := newPREnv(t)
 	e.git(e.repo, "remote", "set-url", "origin", "../bare.git")
 	for _, args := range [][]string{{}, {"--remote", "origin"}} {
-		e.mustRun(1, append([]string{"pr", "box", "--yes"}, args...)...)
+		e.mustRun(125, append([]string{"pr", "box", "--yes"}, args...)...)
 		wantTexts(t, "pr", e.errs(), "cannot push to the remote origin: the URL is a relative path", "git remote set-url origin URL")
 	}
 	// The push does not go to origin when the user has set another remote.
 	e.git(e.repo, "remote", "set-url", "origin", e.bare)
 	e.git(e.repo, "remote", "add", "fork", "../fork.git")
 	e.git(e.repo, "config", "remote.pushDefault", "fork")
-	e.mustRun(1, "pr", "box", "--yes")
+	e.mustRun(125, "pr", "box", "--yes")
 	wantTexts(t, "pr", e.errs(), "cannot push to the remote fork")
 	e.git(e.repo, "config", "--unset", "remote.pushDefault")
 	e.git(e.repo, "remote", "remove", "fork")
 	e.git(e.repo, "remote", "remove", "origin")
-	e.mustRun(1, "pr", "box", "--yes")
+	e.mustRun(125, "pr", "box", "--yes")
 	wantTexts(t, "pr", e.errs(), "there is no remote for the push", "git remote add origin URL")
 }
 

@@ -259,7 +259,6 @@ func TestPortReverseQueue(t *testing.T) {
 	// The daemon ends the call before a guest program connects.
 	cancelReverse(t, mustReverse(t, g, guestproto.ReverseTCP, port))
 
-	var conns []net.Conn
 	for i := range 2 {
 		c, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {
@@ -267,7 +266,6 @@ func TestPortReverseQueue(t *testing.T) {
 		}
 		defer c.Close()
 		fmt.Fprintf(c, "conn %d", i)
-		conns = append(conns, c)
 	}
 	for i := range 2 {
 		st := mustReverse(t, g, guestproto.ReverseTCP, port)
@@ -399,12 +397,12 @@ func TestPortReverseUDPQueueLimit(t *testing.T) {
 	for range reverseQueue + 4 {
 		sendUDP(t, udpClient(t), port, []byte("x"))
 	}
-	waitFor(t, "the waiting flows", func() bool { return reverseFlows(g, port) == reverseQueue })
-	time.Sleep(50 * time.Millisecond)
+	// The guest agent reads the datagrams in their order, so all the flows
+	// that it takes are there when it refuses the first one.
+	waitFor(t, "the log line", func() bool { return strings.Contains(g.log.String(), "too many flows") })
 	if n := reverseFlows(g, port); n != reverseQueue {
 		t.Fatalf("%d flows, want %d", n, reverseQueue)
 	}
-	waitFor(t, "the log line", func() bool { return strings.Contains(g.log.String(), "too many flows") })
 }
 
 // A Reverser of the daemon and the guest agent together carry TCP

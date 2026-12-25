@@ -37,7 +37,7 @@ func TestClean(t *testing.T) {
 // FuzzClean checks that no control character of the input reaches the
 // terminal. Host names, messages and file names come from a guest.
 func FuzzClean(f *testing.F) {
-	for _, s := range []string{"", "a\x1b[31mred", "\x9b31m", "\xff\xfe", "ok\n", "‮txt.exe"} {
+	for _, s := range []string{"", "a\x1b[31mred", "\x9b31m", "\xff\xfe", "ok\n", "\u202etxt.exe"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

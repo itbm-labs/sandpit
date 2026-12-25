@@ -1,6 +1,6 @@
  [1 Sandboxes] 2 Approvals 3 Network 4 Secrets 5 Templates 6 System 7 Tasks > claude-app       live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-   Info  [Network]  Ports   Checkpoints 
+   Info  [Network]  Ports   Checkpoints   Changes   MCP 
   TIME     DECISION TARGET                 PATH        RULE            DETAILS
   11:59:00 allow    api.anthropic.com:443  transparent preset:balanced
   11:59:01 allow    registry.npmjs.org:443 transparent preset:balanced
@@ -27,4 +27,4 @@
 
 
  3 records. Following the log.
- ←/→ part • a/A allow • d/D deny • f pause • b blocked only • / filter • esc back • ? help • q quit
+ ←/→ part • enter details • a/A allow • d/D deny • f pause • / filter • esc back • ? help • q quit

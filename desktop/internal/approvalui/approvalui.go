@@ -49,6 +49,7 @@ import (
 	"github.com/itbm-labs/sandpit/desktop/internal/notify"
 	"github.com/itbm-labs/sandpit/desktop/internal/security"
 	"github.com/itbm-labs/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -100,6 +101,11 @@ const (
 	maxText = 1024
 	// maxIDLen is the longest ID of an approval.
 	maxIDLen = 256
+	// MinPageHeight and MaxPageHeight limit the height of the page in the
+	// approval window in pixels. A longer request scrolls; its buttons stay
+	// in view.
+	MinPageHeight = 240
+	MaxPageHeight = 620
 )
 
 // Client is the part of the daemon client that the queue uses.
@@ -118,6 +124,9 @@ type Window interface {
 	Show()
 	// Hide hides the window.
 	Hide()
+	// Grow changes the height of the window by a number of pixels. A
+	// negative number makes the window smaller.
+	Grow(by int)
 }
 
 // Options configure a Controller.
@@ -579,6 +588,7 @@ func (c *Controller) Snapshot() services.ApprovalQueue {
 		Tray:          c.o.Tray,
 		Notifications: c.o.Notifier != nil,
 		Shown:         c.shown,
+		Limit:         approvals.DefaultMaxPending,
 	}
 	for _, e := range c.sortedLocked() {
 		out.Items = append(out.Items, e.item)
@@ -669,6 +679,19 @@ func (c *Controller) showWindow() {
 	c.version++
 	c.mu.Unlock()
 	c.o.Window.Show()
+}
+
+// FitWindow gives the page of the approval window the height content, within
+// MinPageHeight and MaxPageHeight (services.ApprovalQueuer). view is the
+// height that the page has now. Only the page knows it: the size of the window
+// also has the title bar on some platforms.
+func (c *Controller) FitWindow(content, view int) {
+	if c.o.Window == nil || view <= 0 {
+		return
+	}
+	if by := min(max(content, MinPageHeight), MaxPageHeight) - view; by != 0 {
+		c.o.Window.Grow(by)
+	}
 }
 
 // WindowHidden tells the controller that the user closed the approval

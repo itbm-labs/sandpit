@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -385,13 +386,8 @@ func TestForkCheckpointRemove(t *testing.T) {
 }
 
 func TestForkCrash(t *testing.T) {
-	for _, tc := range []struct {
-		step string
-		made bool // the new sandbox is there, with an error
-	}{
-		{"fork-staged", false}, {"fork-created", true}, {"fork-workspace", true}, {"fork-placed", true},
-	} {
-		t.Run(tc.step, func(t *testing.T) {
+	for _, step := range []string{"fork-staged", "fork-created", "fork-workspace", "fork-placed"} {
+		t.Run(step, func(t *testing.T) {
 			te := newSnapEnv(t)
 			ws := workspaceDir(t, "proj")
 			writeText(t, filepath.Join(ws, "code.txt"), "one")
@@ -399,25 +395,18 @@ func TestForkCrash(t *testing.T) {
 			te.writeDisk(sb.ID, "notes", "one")
 			cp := te.checkpoint(CheckpointRequest{Sandbox: "box"})
 			dir := realTempDir(t)
-			te.crashAt(tc.step, nil, func() { te.fork(ForkRequest{Sandbox: "box", Name: "new", Workspace: filepath.Join(dir, "a")}) })
+			te.crashAt(step, nil, func() { te.fork(ForkRequest{Sandbox: "box", Name: "new", Workspace: filepath.Join(dir, "a")}) })
 			te.noStage()
 			te.noLeftovers(sb.ID)
 			if te.readDisk(sb.ID, "notes") != "one" || te.get("box").State != StateStopped || len(te.checkpoints("box")) != 1 || te.checkpoints("box")[0].ID != cp.ID {
 				t.Error("the source changed")
 			}
-			_, err := te.m.Get(bg, "new")
-			if (err == nil) != tc.made {
-				t.Fatalf("the new sandbox: %v", err)
-			}
-			if tc.made {
-				// Never a sandbox with an empty disk that looks good.
-				if got := te.get("new"); got.State != StateError || got.Error == "" {
-					t.Errorf("new sandbox = %+v", got)
-				}
-				_, err := te.m.Fork(bg, ForkRequest{Sandbox: "new"})
-				wantCode(t, err, CodeConflict)
-				te.mustOp(te.m.Remove(bg, "new", true))
-			}
+			// Never a sandbox with an empty disk: the daemon removes the new
+			// sandbox, as after an import that did not finish.
+			eventually(t, "no new sandbox", func() bool {
+				_, err := te.m.Get(bg, "new")
+				return err != nil && asError(err, CodeInternal).Code == CodeNotFound
+			})
 			f := te.fork(ForkRequest{Sandbox: "box", Name: "new", Workspace: filepath.Join(dir, "b")})
 			if te.readDisk(f.ID, "notes") != "one" {
 				t.Error("the second fork does not have the disk")
@@ -462,8 +451,8 @@ func TestForkClone(t *testing.T) {
 	te.mi.byID[sb.ID].sb.Clone.Ready = true
 	te.mi.mu.Unlock()
 	f = te.fork(ForkRequest{Sandbox: "box", Name: "later"})
-	want := &CloneState{Source: repo, Remote: "sandpit-later", Path: guestPath(repo), Ready: true}
-	if f.Clone == nil || *f.Clone != *want {
+	want := &CloneState{Source: repo, Remote: "sandpit-later", Path: guestPath(repo), Ready: true, Unchecked: true}
+	if !reflect.DeepEqual(f.Clone, want) {
 		t.Errorf("clone = %+v, want %+v", f.Clone, want)
 	}
 	if got := remoteURL(t, repo, "sandpit-later"); got != "sandpit::later" {

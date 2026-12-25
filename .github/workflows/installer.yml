@@ -1,0 +1,102 @@
+# Tests of the installer script (scripts/install.sh), on the distributions
+# and with the package managers that it supports, and on macOS.
+#
+# The tests use made-up releases from a server of their own
+# (test/installer), so they need no release of Sandpit. The unit test job of
+# ci.yml also runs the tests that change nothing on the computer.
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: Installer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/installer.yml
+      - .goreleaser.yaml
+      - packaging/release/**
+      - scripts/install.sh
+      - scripts/release-key.sh
+      - scripts/sign-checksums.sh
+      - scripts/test-installer.sh
+      - test/installer/**
+  pull_request:
+    paths:
+      - .github/workflows/installer.yml
+      - .goreleaser.yaml
+      - packaging/release/**
+      - scripts/install.sh
+      - scripts/release-key.sh
+      - scripts/sign-checksums.sh
+      - scripts/test-installer.sh
+      - test/installer/**
+  # The distributions change also when Sandpit does not.
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the scripts
+        run: |
+          shellcheck scripts/install.sh scripts/release-key.sh scripts/sign-checksums.sh \
+            scripts/test-installer.sh test/installer/container.sh
+
+  containers:
+    name: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The images are tags and not digests: the installer must work with
+        # the current state of each distribution.
+        image:
+          - debian:12
+          - debian:13
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - fedora:44
+          - almalinux:9
+          - alpine:3.22
+          - archlinux:latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test the installer
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: scripts/test-installer.sh "$IMAGE"
+
+  macos:
+    name: macOS
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test the installer
+        run: go test -count=1 ./test/installer

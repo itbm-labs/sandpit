@@ -285,26 +285,25 @@ mkfifo pipe
 
 	// The diff in JSON.
 	want := map[string]reviewChange{
-		"abs-link":                 {api.ReviewChangeKindAdded, true},
-		"added.txt":                {api.ReviewChangeKindAdded, false},
-		"edit.txt":                 {api.ReviewChangeKindModified, false},
-		"esc.txt":                  {api.ReviewChangeKindAdded, false},
-		"gone.txt":                 {api.ReviewChangeKindDeleted, false},
-		"in-link":                  {api.ReviewChangeKindAdded, false},
-		"newdir":                   {api.ReviewChangeKindAdded, false},
-		"newdir/x.txt":             {api.ReviewChangeKindAdded, false},
-		"newsub":                   {api.ReviewChangeKindAdded, false},
-		"newsub/deep.txt":          {api.ReviewChangeKindAdded, false},
-		"olddir":                   {api.ReviewChangeKindDeleted, false},
-		"olddir/x.txt":             {api.ReviewChangeKindDeleted, false},
-		"rel-link":                 {api.ReviewChangeKindAdded, true},
-		"rootfile":                 {api.ReviewChangeKindAdded, false},
-		"run.sh":                   {api.ReviewChangeKindModified, false},
-		"tree/a.txt":               {api.ReviewChangeKindDeleted, false},
-		"tree/c.txt":               {api.ReviewChangeKindAdded, false},
-		"tree/sub":                 {api.ReviewChangeKindDeleted, false},
-		"tree/sub/b.txt":           {api.ReviewChangeKindDeleted, false},
-		".git/hooks/post-checkout": {api.ReviewChangeKindAdded, true},
+		"abs-link":        {api.ReviewChangeKindAdded, true},
+		"added.txt":       {api.ReviewChangeKindAdded, false},
+		"edit.txt":        {api.ReviewChangeKindModified, false},
+		"esc.txt":         {api.ReviewChangeKindAdded, false},
+		"gone.txt":        {api.ReviewChangeKindDeleted, false},
+		"in-link":         {api.ReviewChangeKindAdded, false},
+		"newdir":          {api.ReviewChangeKindAdded, false},
+		"newdir/x.txt":    {api.ReviewChangeKindAdded, false},
+		"newsub":          {api.ReviewChangeKindAdded, false},
+		"newsub/deep.txt": {api.ReviewChangeKindAdded, false},
+		"olddir":          {api.ReviewChangeKindDeleted, false},
+		"olddir/x.txt":    {api.ReviewChangeKindDeleted, false},
+		"rel-link":        {api.ReviewChangeKindAdded, true},
+		"rootfile":        {api.ReviewChangeKindAdded, false},
+		"run.sh":          {api.ReviewChangeKindModified, false},
+		"tree/a.txt":      {api.ReviewChangeKindDeleted, false},
+		"tree/c.txt":      {api.ReviewChangeKindAdded, false},
+		"tree/sub":        {api.ReviewChangeKindDeleted, false},
+		"tree/sub/b.txt":  {api.ReviewChangeKindDeleted, false},
 	}
 	df := d.reviewDiff(t, name, "--stat")
 	if df.Workspace != ws {
@@ -355,8 +354,16 @@ mkfifo pipe
 	if ch := got["rel-link"]; !strings.Contains(str(ch.Refused), "out of the workspace") {
 		t.Errorf("the reason of rel-link: %q", str(ch.Refused))
 	}
-	if ch := got[".git/hooks/post-checkout"]; !strings.Contains(str(ch.Refused), ".git") {
-		t.Errorf("the reason of the hook: %q", str(ch.Refused))
+	// The .git folder is private to the sandbox: only --git lists its
+	// entries, and apply refuses them.
+	if df.Git == nil || df.Git.Changes == 0 || df.Git.Commits != 0 {
+		t.Errorf("the counts of the Git data: %+v", df.Git)
+	}
+	const hook = ".git/hooks/post-checkout"
+	withGit := d.reviewDiff(t, name, "--git")
+	i := slices.IndexFunc(withGit.Changes, func(ch api.ReviewChange) bool { return ch.Path == hook })
+	if i < 0 || withGit.Changes[i].Kind != api.ReviewChangeKindAdded || !strings.Contains(str(withGit.Changes[i].Refused), ".git") {
+		t.Errorf("the diff with --git has not the hook as refused: %+v", withGit.Changes)
 	}
 	if df.Totals.Refused != len(refusedPaths) {
 		t.Errorf("the totals count %d refused changes, want %d", df.Totals.Refused, len(refusedPaths))
@@ -368,7 +375,7 @@ mkfifo pipe
 	samePaths(t, "diff --name-only", d.nameOnly(t, name), allPaths)
 	samePaths(t, "diff -q", strings.Fields(d.MustRun(t, "-q", "diff", name).Stdout), allPaths)
 	ns := d.MustRun(t, "diff", name, "--name-status")
-	for _, line := range []string{"M  edit.txt", "A  added.txt", "D  gone.txt", "Ax abs-link", "Ax rel-link", "Ax .git/hooks/post-checkout"} {
+	for _, line := range []string{"M  edit.txt", "A  added.txt", "D  gone.txt", "Ax abs-link", "Ax rel-link"} {
 		if !slices.Contains(strings.Split(ns.Stdout, "\n"), line) {
 			t.Errorf("no line %q in the output of diff --name-status:\n%s", line, ns.Stdout)
 		}
@@ -456,10 +463,11 @@ mkfifo pipe
 
 	// Apply of all changes asks first, so it needs a terminal or -f.
 	r = d.Run(t, "apply", name)
-	wantFail(t, r, 1, "this command needs a confirmation", "Run: sandpit apply "+name+" -f")
+	wantFail(t, r, 125, "this command needs a confirmation", "Run: sandpit apply "+name+" -f")
 	unchangedTree(t, ws, before, "after an apply with no confirmation")
 
-	// Apply of some paths. A PATH is relative to the workspace.
+	// Apply of some paths. The current folder is not in the workspace, so a
+	// PATH starts at the workspace.
 	r = d.MustRun(t, "apply", name, "edit.txt", "added.txt", "rootfile")
 	if !regexp.MustCompile(`(?m)^applied +write +edit\.txt$`).MatchString(r.Stdout) || !strings.Contains(r.Stderr, "Applied 3 changes to the workspace of sandbox "+name) {
 		t.Errorf("the output of apply: %s", r)
@@ -530,7 +538,8 @@ mkfifo pipe
 // TestReviewConflict checks a change in conflict with the host: apply of
 // all changes writes nothing, apply of the other paths works, and
 // --overwrite writes over the host version. A host change after an apply
-// is also a conflict.
+// is also a conflict while a program in the sandbox has the file open for
+// writing. Then the sandbox gets the host version.
 func TestReviewConflict(t *testing.T) {
 	d := Shared(t)
 	ws := NewWorkspace(t)
@@ -540,7 +549,9 @@ func TestReviewConflict(t *testing.T) {
 	name := sb.Name
 	d.Sh(t, name, "cd "+ws+" && echo guest >> a.txt && echo new > b.txt")
 
-	// A host change after the change of the guest.
+	// A host change after the change of the guest. The diff before it makes
+	// the daemon record the host versions that the guest changed.
+	samePaths(t, "the changes before the host change", d.nameOnly(t, name), []string{"a.txt", "b.txt"})
 	time.Sleep(conflictWait)
 	writeFile(t, filepath.Join(ws, "a.txt"), "host 2\n")
 	df := d.reviewDiff(t, name)
@@ -565,7 +576,7 @@ func TestReviewConflict(t *testing.T) {
 	// A conflict blocks the whole apply.
 	r := d.Run(t, "apply", name, "-f")
 	wantFail(t, r, 1, "1 change is in conflict with the host, so apply wrote nothing", "add --overwrite")
-	if !regexp.MustCompile(`(?m)^conflict +write +a\.txt \(.*use --overwrite\)$`).MatchString(r.Stdout) ||
+	if !regexp.MustCompile(`(?m)^conflict +write +a\.txt \(.*use --merge or --overwrite\)$`).MatchString(r.Stdout) ||
 		!regexp.MustCompile(`(?m)^skipped +write +b\.txt`).MatchString(r.Stdout) {
 		t.Errorf("the output of an apply with a conflict:\n%s", r.Stdout)
 	}
@@ -582,7 +593,11 @@ func TestReviewConflict(t *testing.T) {
 		t.Errorf("b.txt after its apply: %q", got)
 	}
 
-	// --overwrite writes over the host version.
+	// --overwrite writes over the host version. A program in the sandbox has
+	// the file open for writing, so the sandbox keeps its version after the
+	// apply.
+	d.Sh(t, name, "cd "+ws+" && (exec 3>>a.txt; echo ready >/tmp/writer; exec sleep 600) >/dev/null 2>&1 </dev/null &\n"+
+		"until [ -s /tmp/writer ]; do sleep 0.1; done")
 	r = d.MustRun(t, "apply", name, "a.txt", "--overwrite")
 	if !regexp.MustCompile(`(?m)^applied +write +a\.txt \(overwrite of a conflict: the host file changed after the sandbox read it\)$`).MatchString(r.Stdout) {
 		t.Errorf("the output of apply --overwrite:\n%s", r.Stdout)
@@ -605,6 +620,19 @@ func TestReviewConflict(t *testing.T) {
 	wantFail(t, d.Run(t, "apply", name, "a.txt"), 1, "in conflict with the host")
 	if got := readFile(t, filepath.Join(ws, "a.txt")); got != "host 3\n" {
 		t.Errorf("an apply with a conflict wrote a.txt: %q", got)
+	}
+
+	// When no program writes the file any more, the sandbox gets the host
+	// version, and the change is gone.
+	d.Sh(t, name, "pkill -x sleep")
+	Poll(t, 30*time.Second, "the host version in the sandbox", func() error {
+		if got := d.Sh(t, name, "cat "+ws+"/a.txt"); got != "host 3\n" {
+			return fmt.Errorf("the sandbox has %q", got)
+		}
+		return nil
+	})
+	if got := d.nameOnly(t, name); len(got) != 0 {
+		t.Errorf("changes after the sandbox got the host version: %v", got)
 	}
 }
 
@@ -708,7 +736,7 @@ func TestReviewDiscard(t *testing.T) {
 
 	wantFail(t, d.Run(t, "apply", name, "--discard", "--overwrite", "a.txt"), 125, "--overwrite does not work with --discard")
 	r := d.Run(t, "apply", name, "--discard")
-	wantFail(t, r, 1, "this command needs a confirmation", "Run: sandpit apply "+name+" --discard -f")
+	wantFail(t, r, 125, "this command needs a confirmation", "Run: sandpit apply "+name+" --discard -f")
 
 	// A dry run discards nothing.
 	r = d.MustRun(t, "apply", name, "--discard", "--dry-run", "a.txt")
@@ -737,9 +765,7 @@ func TestReviewDiscard(t *testing.T) {
 	// The sandbox has no copy of a.txt any more, so it sees the host
 	// changes of the file.
 	writeFile(t, filepath.Join(ws, "a.txt"), "host a2\n")
-	if got := d.Sh(t, name, "cat "+ws+"/a.txt"); got != "host a2\n" {
-		t.Errorf("the guest does not see a host change of a discarded file: %q", got)
-	}
+	wantHostWrite(t, d, name, "cat "+ws+"/a.txt", "host a2\n")
 	// The sandbox also sees a file that the host replaces with a rename, and
 	// a new file with a name that the sandbox looked for before.
 	d.Sh(t, name, "cat "+ws+"/keep.txt && test ! -e "+ws+"/later.txt")
@@ -856,8 +882,8 @@ func TestReviewRemove(t *testing.T) {
 
 	// With no terminal, and with --no-input, rm stops with the command
 	// that removes the sandbox with no question.
-	wantFail(t, d.Run(t, "rm", name), 1, "this command needs a confirmation", "Run: sandpit rm -f "+name)
-	wantFail(t, d.Run(t, "--no-input", "rm", name), 1, "Run: sandpit rm -f "+name)
+	wantFail(t, d.Run(t, "rm", name), 125, "this command needs a confirmation", "Run: sandpit rm -f "+name)
+	wantFail(t, d.Run(t, "--no-input", "rm", name), 125, "Run: sandpit rm -f "+name)
 
 	// In a terminal, rm asks. No keeps the sandbox.
 	tm := d.StartTerm(t, "rm", name)

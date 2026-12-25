@@ -9,7 +9,7 @@
 //  1. It makes the sandbox with no agent session. In clone mode it puts the
 //     clone on the base commit of the task, so that all attempts start from
 //     the same commit, also when the user makes a commit in between.
-//  2. It runs the prompt command of the agent (agents.Agent.PromptArgv), and
+//  2. It runs the prompt command of the agent (sandbox.ExecRequest.Prompt), and
 //     writes the output to a log.
 //  3. It saves the work of the sandbox as a Git pack and as a patch
 //     (sandbox.Manager.CollectWork). So a result stays when the sandbox is
@@ -265,6 +265,7 @@ func (t *Task) clone() *Task {
 
 // Sandboxes is the part of sandbox.Manager that the service uses.
 type Sandboxes interface {
+	Agent(name string) (sandbox.AgentInfo, error)
 	Create(ctx context.Context, req sandbox.CreateRequest) (*sandbox.Operation, error)
 	Start(ctx context.Context, key string) (*sandbox.Operation, error)
 	Stop(ctx context.Context, key string, timeout time.Duration) (*sandbox.Operation, error)
@@ -517,8 +518,9 @@ func CheckPrompt(p string) error {
 	return nil
 }
 
-// check checks a spec and sets its defaults.
-func (sp *Spec) check() error {
+// check checks a spec and sets its defaults. agent returns an agent
+// (Sandboxes.Agent).
+func (sp *Spec) check(agent func(name string) (sandbox.AgentInfo, error)) error {
 	if err := CheckPrompt(sp.Prompt); err != nil {
 		return err
 	}
@@ -550,11 +552,14 @@ func (sp *Spec) check() error {
 		return invalid("Use 2 to 40 lower case letters, digits and hyphens, for example fix-login.", "%q is not a valid name for a task", shorten(sp.Name, 80))
 	}
 	for _, name := range sp.Agents {
-		a, ok := agents.Lookup(name)
-		if !ok {
+		a, err := agent(name)
+		if err != nil {
 			return invalid(agentHint(), "unknown agent %q", shorten(name, 80))
 		}
-		if !canPrompt(a) {
+		if a.Err != nil && a.Agent.Name == "" {
+			return a.Err // the agent file is not valid
+		}
+		if !canPrompt(a.Agent) {
 			return invalid(agentHint(), "a task cannot use the agent %s, because it has no prompt mode", name)
 		}
 	}
@@ -564,14 +569,14 @@ func (sp *Spec) check() error {
 // canPrompt tells if a task can use an agent.
 func canPrompt(a agents.Agent) bool {
 	_, ok := a.PromptArgv("x")
-	return ok && a.Available()
+	return ok
 }
 
 // agentHint names the agents that a task can use.
 func agentHint() string {
 	var names []string
 	for _, a := range agents.Builtin() {
-		if canPrompt(a) {
+		if canPrompt(a) && a.Available() {
 			names = append(names, a.Name)
 		}
 	}
@@ -602,7 +607,7 @@ func slug(prompt string) string {
 
 // Create checks a task, saves it and queues its attempts.
 func (s *Service) Create(ctx context.Context, sp Spec) (*Task, error) {
-	if err := sp.check(); err != nil {
+	if err := sp.check(s.o.Sandboxes.Agent); err != nil {
 		return nil, err
 	}
 	info, err := workspace.Inspect(sp.Sandbox.Workspace)

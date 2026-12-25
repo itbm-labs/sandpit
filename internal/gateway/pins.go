@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"sync"
+	"time"
 )
 
 // addrPin is the checked set of addresses of one host name and port, for
@@ -11,6 +12,8 @@ import (
 type addrPin struct {
 	key   string
 	addrs []netip.Addr
+	// proxyCheck is upstream.proxyCheck for addrs.
+	proxyCheck time.Time
 	// refs counts the requests and the upstream connections that use the
 	// set. pins guards it.
 	refs int
@@ -35,12 +38,13 @@ type pins struct {
 }
 
 // take returns the set for key, and resolves it with resolve when there is
-// none. The caller must release it.
-func (ps *pins) take(key string, resolve func() ([]netip.Addr, error)) (*addrPin, error) {
+// none. resolve also gives upstream.proxyCheck. The caller must release the
+// set.
+func (ps *pins) take(key string, resolve func() ([]netip.Addr, time.Time, error)) (*addrPin, error) {
 	if p := ps.use(key); p != nil {
 		return p, nil
 	}
-	addrs, err := resolve()
+	addrs, proxyCheck, err := resolve()
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +58,7 @@ func (ps *pins) take(key string, resolve func() ([]netip.Addr, error)) (*addrPin
 	if ps.m == nil {
 		ps.m = map[string]*addrPin{}
 	}
-	p := &addrPin{key: key, addrs: addrs, refs: 1}
+	p := &addrPin{key: key, addrs: addrs, proxyCheck: proxyCheck, refs: 1}
 	ps.m[key] = p
 	return p, nil
 }
@@ -71,11 +75,12 @@ func (ps *pins) use(key string) *addrPin {
 	return p
 }
 
-// seed keeps addrs as the set for key when there is none, for the first
-// request. An intercepted connection resolved its name for the decision of
+// seed keeps the addresses of u as the set of its host when there is none,
+// for the first request. An intercepted connection resolved its name for the decision of
 // the connection.
-func (ps *pins) seed(key string, addrs []netip.Addr) {
-	if len(addrs) == 0 {
+func (ps *pins) seed(u *upstream) {
+	key := u.hostPort()
+	if len(u.addrs) == 0 {
 		return
 	}
 	ps.mu.Lock()
@@ -84,7 +89,7 @@ func (ps *pins) seed(key string, addrs []netip.Addr) {
 		ps.m = map[string]*addrPin{}
 	}
 	if ps.m[key] == nil {
-		ps.m[key] = &addrPin{key: key, addrs: addrs}
+		ps.m[key] = &addrPin{key: key, addrs: u.addrs, proxyCheck: u.proxyCheck}
 	}
 }
 
@@ -104,7 +109,8 @@ func (ps *pins) release(p *addrPin) {
 // takePin returns the address set of an allowed request that the gateway
 // dials by name. ctx limits the lookup.
 func (p *httpProxy) takePin(ctx context.Context, u *upstream) (*addrPin, error) {
-	return p.pins.take(u.hostPort(), func() ([]netip.Addr, error) {
-		return p.f.g.checkedAddrs(ctx, p.f.sb, u)
+	return p.pins.take(u.hostPort(), func() ([]netip.Addr, time.Time, error) {
+		addrs, err := p.f.g.checkedAddrs(ctx, p.f.sb, u)
+		return addrs, u.proxyCheck, err
 	})
 }

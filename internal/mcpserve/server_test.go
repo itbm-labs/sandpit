@@ -90,7 +90,7 @@ func newHarness(t *testing.T, opts Options) *harness {
 	ctx, cancel := context.WithCancel(context.Background())
 	ct, st := mcp.NewInMemoryTransports()
 	served := make(chan error, 1)
-	go func() { served <- srv.serve(ctx, st) }()
+	go func() { served <- srv.mcp.Run(ctx, st) }()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
 	if err != nil {
 		cancel()
@@ -309,7 +309,7 @@ func TestCheckWorkspaceLocal(t *testing.T) {
 		{filepath.Join(rootA, "escape"), ""},
 		{filepath.Join(rootA, "missing"), ""},
 		{base, ""},
-		{"/", ""},
+		{filepath.VolumeName(base) + string(filepath.Separator), ""},
 		{filepath.Join(base, "a-other"), ""},
 	} {
 		got, err := s.checkWorkspace(tc.ws)

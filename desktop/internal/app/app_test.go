@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -35,9 +36,10 @@ func TestOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := Options(set)
-	if len(o.Services) != 13 {
-		t.Errorf("the app binds %d services, want 13", len(o.Services))
+	if len(o.Services) != 15 {
+		t.Errorf("the app binds %d services, want 15", len(o.Services))
 	}
+	checkMarshalers(t, o.Services)
 	if o.MarshalError == nil || o.Assets.Handler == nil || !o.Assets.DisableLogging {
 		t.Errorf("options = %+v", o)
 	}
@@ -73,6 +75,28 @@ func TestOptions(t *testing.T) {
 	}
 }
 
+// checkMarshalers checks that each service sends its errors with
+// services.MarshalError. Wails does not use the MarshalError function of
+// the application for the methods of a service, and it has no way to read
+// the options of a service, so the test reads the private field.
+func checkMarshalers(t *testing.T, list []application.Service) {
+	t.Helper()
+	for _, s := range list {
+		name := reflect.TypeOf(s.Instance()).String()
+		f := reflect.ValueOf(s).FieldByName("options").FieldByName("MarshalError")
+		if !f.IsValid() {
+			t.Fatal("application.Service has no options.MarshalError: check how Wails marshals the errors of a service")
+		}
+		if f.IsNil() {
+			t.Errorf("the service %s has no MarshalError, so the page shows a generic text for its errors", name)
+			continue
+		}
+		if f.Pointer() != reflect.ValueOf(services.MarshalError).Pointer() {
+			t.Errorf("the service %s has another MarshalError", name)
+		}
+	}
+}
+
 func TestMainWindowOptions(t *testing.T) {
 	w := MainWindowOptions(true)
 	if w.Name != MainWindow || !w.Hidden || w.URL != "/" || w.DevToolsEnabled || w.AllowSimpleEventEmit {
@@ -97,6 +121,24 @@ func TestApprovalWindowOptions(t *testing.T) {
 	for p, v := range MainWindowOptions(false).Permissions {
 		if w.Permissions[p] != v {
 			t.Errorf("permission %v = %v, want %v", p, w.Permissions[p], v)
+		}
+	}
+}
+
+func TestTopOnScreen(t *testing.T) {
+	for _, c := range []struct{ y, height, top, screen, want int }{
+		{100, 340, 0, 800, 100},
+		{460, 340, 0, 800, 460},
+		{515, 461, 0, 800, 339},
+		// A second screen under the first one.
+		{1500, 400, 800, 1000, 1400},
+		// The window is higher than the screen.
+		{50, 700, 30, 600, 30},
+		// The size of the screen is not known.
+		{515, 461, 0, 0, 515},
+	} {
+		if got := topOnScreen(c.y, c.height, c.top, c.screen); got != c.want {
+			t.Errorf("topOnScreen(%d, %d, %d, %d) = %d, want %d", c.y, c.height, c.top, c.screen, got, c.want)
 		}
 	}
 }
@@ -236,14 +278,25 @@ func (n *recordNotifier) Close() error                        { return nil }
 func TestRoutedNotifier(t *testing.T) {
 	inner := &recordNotifier{}
 	updates := 0
-	r := &routedNotifier{Notifier: inner, onUpdate: func() { updates++ }}
+	var agent []string
+	r := &routedNotifier{Notifier: inner, onUpdate: func() { updates++ }, onAgent: func(id, action string) bool {
+		if !strings.HasPrefix(id, "agent-") {
+			return false
+		}
+		agent = append(agent, id+" "+action)
+		return true
+	}}
 	var queue []string
 	r.OnAction(func(id, action string) { queue = append(queue, id+" "+action) })
 	inner.action(updateNotificationID, notify.ActionDefault)
 	inner.action(updateNotificationID, notify.ActionDeny)
 	inner.action("approval-ap-1", notify.ActionAllowOnce)
+	inner.action("agent-box", notify.ActionDefault)
 	if updates != 1 || len(queue) != 1 || queue[0] != "approval-ap-1 "+notify.ActionAllowOnce {
 		t.Errorf("updates %d, queue %q", updates, queue)
+	}
+	if len(agent) != 1 || agent[0] != "agent-box "+notify.ActionDefault {
+		t.Errorf("agent notifications %q", agent)
 	}
 	if err := r.Send(updateNotification(update.Release{Version: "1.5.0"}, r.Markup())); err != nil {
 		t.Fatal(err)

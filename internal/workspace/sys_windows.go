@@ -10,17 +10,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// noBlock is 0, because an open of a file on Windows does not wait (see
+// openNoBlock).
+const noBlock = 0
+
 // openNoBlock opens a file to read. Windows has no FIFOs in the file
 // system, so the open does not wait.
 func openNoBlock(name string) (*os.File, error) { return os.Open(name) }
-
-// linkCount returns 1: the os.FileInfo of Windows has no link count. Use
-// pathLinkCount, which opens the file.
-func linkCount(fs.FileInfo) uint64 { return 1 }
-
-// fileID returns false: the os.FileInfo of Windows has no file ID. Use
-// pathFileID or rootFileID, which open the file.
-func fileID(fs.FileInfo) ([2]uint64, bool) { return [2]uint64{}, false }
 
 // fileOwner returns false: Windows files have an owner SID, not a user ID.
 func fileOwner(fs.FileInfo) (int, int, bool) { return 0, 0, false }

@@ -265,7 +265,7 @@ M a.txt (+1 -1)
 	}
 
 	h.srv.SetCheckpointDiff(api.CheckpointDiff{Workspace: &api.CheckpointChanges{}, Patch: ptr(patch), PatchTruncated: ptr(true)})
-	h.mustRun(1, "checkpoint", "diff", "box", "a", "--patch")
+	h.mustRun(125, "checkpoint", "diff", "box", "a", "--patch")
 	wantTexts(t, "stderr", h.errs(), "Error: the patch is not complete")
 	h.mustRun(0, "checkpoint", "diff", "box", "a", "b")
 	if h.out() != "" || !strings.Contains(h.errs(), "Sandbox box has no changes between checkpoint cp-00000001 and checkpoint cp-00000002.") {
@@ -373,10 +373,10 @@ func TestCheckpointCancel(t *testing.T) {
 				return len(ops) == 1 && ops[0].State == api.OperationStateRunning
 			})
 			waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
-			if code := <-done; code != 1 {
+			if code := <-done; code != 130 {
 				t.Errorf("exit %d", code)
 			}
-			wantTexts(t, "stderr", h.errs(), "Cancelling the "+tc.what+".", "Error: the "+tc.what+" was cancelled")
+			wantTexts(t, "stderr", h.errs(), "Cancelling the "+tc.what+"...", "Error: the "+tc.what+" was cancelled")
 			ops := checkpointOps(h, tc.kind)
 			if len(ops) != 1 || !isCancelled(&ops[0]) || cancels(h, ops[0].Id) != 1 {
 				t.Errorf("operations = %+v", ops)
@@ -410,7 +410,7 @@ func TestCheckpointOldDaemon(t *testing.T) {
 	a := newApp(h.deps())
 	old := &client.Error{Status: http.StatusNotFound, Code: client.CodeNotFound, Message: "no API endpoint GET /v1/sandboxes/box/checkpoints"}
 	_, msg, hint := classify(a.checkpointErr(old))
-	if msg != "the daemon is older than this CLI and has no checkpoints and forks" || !strings.Contains(hint, "sandpit daemon start") {
+	if msg != "the daemon is older than this CLI and cannot make checkpoints and forks" || !strings.Contains(hint, "sandpit daemon restart") {
 		t.Errorf("message %q, hint %q", msg, hint)
 	}
 	gone := &client.Error{Status: http.StatusNotFound, Code: client.CodeNotFound, Message: `sandbox "box" not found`}

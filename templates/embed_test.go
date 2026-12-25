@@ -97,6 +97,23 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+// The template of Codex turns off the refresh of the model list with an API
+// key. Codex sends these requests to chatgpt.com, which gets no API key
+// from Sandpit, and prints an error for each of them.
+func TestCodexModelRefresh(t *testing.T) {
+	tp, _ := Lookup("codex")
+	fl, err := tp.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := fl["templates/codex/config.toml"]; !regexp.MustCompile(`(?m)^\[features\]\napi_key_model_discovery = false$`).Match(d) {
+		t.Errorf("config.toml does not have the option api_key_model_discovery:\n%s", d)
+	}
+	if d := fl[tp.Dockerfile()]; !regexp.MustCompile(`(?m)^COPY --chmod=0644 config\.toml /etc/codex/config\.toml$`).Match(d) {
+		t.Errorf("the Dockerfile does not copy config.toml:\n%s", d)
+	}
+}
+
 var refPattern = regexp.MustCompile(`^sandpit\.invalid/[a-z-]+:[0-9a-f]{12}$`)
 
 // The derived name is stable, has the documented form, and differs for
@@ -108,7 +125,7 @@ func TestRefStable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := RefFor(tp.Name, "  ghcr.io/itbm-labs/sandpit/base:1 ")
+		b, err := RefFor(tp.Name, "  ghcr.io/itbm-labs/sandpit/base:1-docker ")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +139,7 @@ func TestRefStable(t *testing.T) {
 			t.Errorf("%s and %s have the same name %s", tp.Name, o, a)
 		}
 		seen[a] = tp.Name
-		if !IsCurrent(a, DefaultBaseImage()) || !IsCurrent(" "+a+" ", "ghcr.io/itbm-labs/sandpit/base:1") {
+		if !IsCurrent(a, DefaultBaseImage()) || !IsCurrent(" "+a+" ", DefaultBase) || IsCurrent(a, BaseSlim) {
 			t.Errorf("%s: IsCurrent(%q) = false", tp.Name, a)
 		}
 	}
@@ -141,13 +158,19 @@ func TestRefChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "ghcr.io/itbm-labs/sandpit/base:1"
-	orig := derive(tp.Name, base, fl)
+	base := "ghcr.io/itbm-labs/sandpit/base:1-docker"
+	layers, err := layerHash(tp, fl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := derive(tp.Name, base, layers, fl)
 	if want, _ := tp.Ref(DefaultBaseImage()); orig != want {
 		t.Fatalf("derive = %q, Ref = %q", orig, want)
 	}
 	changes := map[string]func(map[string][]byte) (string, string){
 		"base reference": func(m map[string][]byte) (string, string) { return tp.Name, "ghcr.io/itbm-labs/sandpit/base:2" },
+		"slim base":      func(m map[string][]byte) (string, string) { return tp.Name, "slim" },
+		"full base":      func(m map[string][]byte) (string, string) { return tp.Name, "full" },
 		"base digest": func(m map[string][]byte) (string, string) {
 			return tp.Name, "ghcr.io/itbm-labs/sandpit/base@sha256:" + strings.Repeat("a", 64)
 		},
@@ -185,19 +208,23 @@ func TestRefChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := derive(n, nb, m); got == orig || !refPattern.MatchString(got) {
+		if got := derive(n, nb, layers, m); got == orig || !refPattern.MatchString(got) {
 			t.Errorf("%s: name %q, before %q", what, got, orig)
 		}
 	}
+	// The layers are Go code, so they are an input of their own.
+	if got := derive(tp.Name, base, layers+"x", fl); got == orig {
+		t.Errorf("other layers: the name %q did not change", got)
+	}
 	// The hash itself stays the same for the same input, across versions
 	// of the code. A change of the encoding needs a new hashVersion.
-	if got := derive("x", "docker.io/library/a:1", map[string][]byte{"a": []byte("b")}); got != "sandpit.invalid/x:"+goldenHash {
+	if got := derive("x", "docker.io/library/a:1", "layers", map[string][]byte{"a": []byte("b")}); got != "sandpit.invalid/x:"+goldenHash {
 		t.Errorf("derive of the fixed input = %q; change hashVersion when the encoding changes", got)
 	}
 }
 
 // goldenHash is the hash of the fixed input of TestRefChanges.
-const goldenHash = "5898d774b04f"
+const goldenHash = "01f6b1975885"
 
 func TestRefErrors(t *testing.T) {
 	for _, base := range []string{"", "  ", "UPPER/base:1", "oci-layout:/tmp/x", "docker-archive:/tmp/x.tar", "a b", "sandpit.invalid/codex:abc"} {
@@ -246,7 +273,7 @@ func TestParseRef(t *testing.T) {
 }
 
 func TestBaseImage(t *testing.T) {
-	if DefaultBaseImage() != "ghcr.io/itbm-labs/sandpit/base:1" {
+	if DefaultBaseImage() != "ghcr.io/itbm-labs/sandpit/base:1-docker" {
 		t.Errorf("DefaultBaseImage = %q", DefaultBaseImage())
 	}
 	if BaseImage("") != DefaultBaseImage() || BaseImage(" ") != DefaultBaseImage() || BaseImage(" x/y:1 ") != "x/y:1" {
@@ -344,11 +371,23 @@ func TestDockerfiles(t *testing.T) {
 			t.Errorf("%s: the Dockerfile does not start with the syntax line of FrontendHosts", tp.Name)
 		}
 		ins := instructions(df)
-		if !slices.Contains(ins, "ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1") || !slices.Contains(ins, "FROM ${BASE_IMAGE}") {
-			t.Errorf("%s: no ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1 and FROM ${BASE_IMAGE}", tp.Name)
+		if arg := "ARG BASE_IMAGE=" + DefaultBaseImage(); !slices.Contains(ins, arg) || !slices.Contains(ins, "FROM ${BASE_IMAGE}") {
+			t.Errorf("%s: no %s and FROM ${BASE_IMAGE}", tp.Name, arg)
 		}
 		hosts := map[string]bool{}
+		folders := map[string]bool{}
 		for _, in := range ins {
+			// COPY --chmod=0644 also makes a missing folder with the mode
+			// 0644, and the agent user cannot open such a folder.
+			if d, ok := strings.CutPrefix(in, "RUN install -d -m 0755 "); ok {
+				folders[d] = true
+			}
+			if strings.HasPrefix(in, "COPY ") {
+				f := strings.Fields(in)
+				if d := path.Dir(f[len(f)-1]); !folders[d] {
+					t.Errorf("%s: no \"RUN install -d -m 0755 %s\" before %s", tp.Name, d, in)
+				}
+			}
 			if m := versionArg.FindStringSubmatch(in); m != nil {
 				if v := strings.TrimSpace(m[3]); v == "" || v == "latest" || strings.ContainsAny(v, "$*^~ ") {
 					t.Errorf("%s: %s is not pinned", tp.Name, in)
@@ -391,10 +430,20 @@ func TestBakeFile(t *testing.T) {
 		targets[m[1]] = m[2]
 	}
 	agent := targets["_agent"]
-	if !regexp.MustCompile(`contexts = \{\s*sandpit-base = "target:base"\s*\}`).MatchString(agent) ||
+	if !regexp.MustCompile(`contexts = \{\s*sandpit-base = "target:base-`+DefaultBase+`"\s*\}`).MatchString(agent) ||
 		!regexp.MustCompile(`args = \{\s*BASE_IMAGE = "sandpit-base"\s*\}`).MatchString(agent) ||
 		!strings.Contains(agent, `platforms = split(",", PLATFORMS)`) {
 		t.Errorf("target _agent = %q", agent)
+	}
+	// Each base template is a stage of one Dockerfile.
+	for _, b := range Bases() {
+		name := "base"
+		if b.Name != BaseFull {
+			name += "-" + b.Name
+		}
+		if want := "\n  inherits = [\"_base\"]\n  target   = \"" + b.Name + "\""; targets[name] != want {
+			t.Errorf("target %s = %q, want %q", name, targets[name], want)
+		}
 	}
 	g := bakeGroup.FindStringSubmatch(string(bake))
 	if g == nil {
@@ -412,6 +461,55 @@ func TestBakeFile(t *testing.T) {
 		}
 		if !strings.Contains(g[1], `"`+tp.Name+`"`) {
 			t.Errorf("the default group has no %q", tp.Name)
+		}
+	}
+}
+
+func TestChoose(t *testing.T) {
+	base := DefaultBaseImage()
+	other := "registry.example.com/sandpit/base:7"
+	claude, err := RefFor("claude-code", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeOther, err := RefFor("claude-code", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codex, err := RefFor("codex", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slim, _ := LookupBase(BaseSlim)
+	claudeSlim, err := RefFor("claude-code", slim.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, agent, request, setting, base, ref, build string
+	}{
+		{"the official template", "claude", "", "", base, claude, "claude-code"},
+		{"another base image", "claude", "", "", other, claudeOther, "claude-code"},
+		{"the shell uses the base image", "shell", "", "", other, other, ""},
+		{"the setting", "claude", "", " registry.example.com/me/claude:1 ", base, "registry.example.com/me/claude:1", ""},
+		{"the setting for the shell", "shell", "", "debian:13", base, "debian:13", ""},
+		{"the request wins", "claude", "alpine:3.22", "debian:13", base, "alpine:3.22", ""},
+		{"an official request", "shell", codex, "", base, codex, "codex"},
+		{"an official setting", "claude", "", codex, base, codex, "codex"},
+		{"the name of another base image", "claude", claudeOther, "", base, claudeOther, ""},
+		{"the short name in the request", "claude", " slim ", "debian:13", base, claudeSlim, "claude-code"},
+		{"the short name in the setting", "claude", "", "slim", other, claudeSlim, "claude-code"},
+		{"the short name for the shell", "shell", "slim", "", other, slim.Ref, ""},
+		{"the name of a base template that the settings do not have", "claude", claudeSlim, "", other, claudeSlim, "claude-code"},
+		{"a base image that is not valid", "claude", "", "", "Bad Base", "", ""},
+	} {
+		ref, build := Choose(c.agent, c.request, c.setting, c.base)
+		got := ""
+		if build != nil {
+			got = build.Name
+		}
+		if ref != c.ref || got != c.build {
+			t.Errorf("%s: Choose = %q, %q, want %q, %q", c.name, ref, got, c.ref, c.build)
 		}
 	}
 }

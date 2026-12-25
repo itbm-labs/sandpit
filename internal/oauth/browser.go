@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
@@ -342,9 +344,12 @@ type AuthorizeRequest struct {
 	// RedirectPath is the path of a loopback redirect URI. It is one of
 	// the redirect paths of the provider.
 	RedirectPath string
-	// Scopes are the scopes of the URL. Each one is a scope of the
-	// provider.
+	// Scopes are the scopes of the URL.
 	Scopes []string
+	// UnknownScopes are the scopes of the URL that the Provider does not
+	// list. A new version of an agent can ask for a new scope. The daemon
+	// logs them.
+	UnknownScopes []string
 }
 
 // RedirectV6 tells if the redirect forward must also listen on [::1]: the
@@ -377,11 +382,17 @@ func (a AuthorizeRequest) LogValue() slog.Value {
 //   - response_type is "code" and code_challenge_method is "S256";
 //   - code_challenge has the form of an S256 code challenge, and state is
 //     1 to 512 visible ASCII characters;
-//   - scope has 1 or more scopes, and each one is a scope of the provider;
+//   - scope has 1 to maxScopes scopes, and each one is 1 to maxScopeLen
+//     visible ASCII characters;
 //   - redirect_uri is the manual redirect URL of the provider, or
 //     "http://HOST:PORT/PATH" with HOST "localhost", "127.0.0.1" or
 //     "[::1]", PORT from 1024 to 65535 with no leading zero, and PATH a
 //     redirect path of the provider.
+//
+// A scope that the provider does not list (UnknownScopes) breaks no rule.
+// The client ID, the redirect and PKCE already bind the login to the agent,
+// the gateway keeps the tokens, and the user sees the scopes on the page of
+// the provider. Without this, a new scope of an agent stops each login.
 //
 // A URL that breaks a rule is not a login URL. It can still open after a
 // browser approval.
@@ -419,19 +430,24 @@ func (p Provider) MatchAuthorize(u *url.URL) (AuthorizeRequest, bool) {
 		return AuthorizeRequest{}, false
 	}
 	scopes := strings.Fields(q.Get("scope"))
-	if len(scopes) == 0 {
+	if len(scopes) == 0 || len(scopes) > maxScopes {
 		return AuthorizeRequest{}, false
 	}
+	var unknown []string
 	for _, s := range scopes {
-		if !slices.Contains(p.Scopes, s) && !slices.Contains(p.RefreshScopes, s) {
+		if len(s) > maxScopeLen || !visibleASCII(s) {
 			return AuthorizeRequest{}, false
+		}
+		if !p.knowsScope(s) && !slices.Contains(unknown, s) {
+			unknown = append(unknown, s)
 		}
 	}
 	out := AuthorizeRequest{
-		Provider:    p.Name,
-		ClientID:    p.ClientID,
-		RedirectURI: q.Get("redirect_uri"),
-		Scopes:      scopes,
+		Provider:      p.Name,
+		ClientID:      p.ClientID,
+		RedirectURI:   q.Get("redirect_uri"),
+		Scopes:        scopes,
+		UnknownScopes: unknown,
 	}
 	if p.ManualRedirectURL != "" && out.RedirectURI == p.ManualRedirectURL {
 		out.Manual = true
@@ -443,6 +459,11 @@ func (p Provider) MatchAuthorize(u *url.URL) (AuthorizeRequest, bool) {
 	}
 	out.RedirectHost, out.RedirectPort, out.RedirectPath = host, port, path
 	return out, true
+}
+
+// knowsScope tells if s is a scope that the provider lists.
+func (p Provider) knowsScope(s string) bool {
+	return slices.Contains(p.Scopes, s) || slices.Contains(p.GuestScopes, s) || slices.Contains(p.RefreshScopes, s)
 }
 
 // loopbackRedirect checks a loopback redirect URI of the provider, in the
@@ -531,6 +552,11 @@ type BrowserInput struct {
 	// Grants are the hosts that "sandbox" answers of browser approvals
 	// allow. Nil means none.
 	Grants *BrowserGrants
+	// Keys has the settings credentials.only_injected and
+	// credentials.own_key_hosts. When the guest cannot log in at the token
+	// host of a provider (see ProxyOptions.Settings), Decide denies its
+	// login URL.
+	Keys config.Credentials
 }
 
 // BrowserDecision is the result of Decide. No field holds the state value
@@ -554,6 +580,11 @@ type BrowserDecision struct {
 	Login bool
 	// Authorize describes the login URL when Login is true.
 	Authorize AuthorizeRequest
+	// Service is the service, of those that the sandbox binds, whose
+	// provider has the host and the path of the URL as a login page. It is
+	// also set when MatchAuthorize refuses the URL, so that the user can
+	// get the command for a login on the host.
+	Service string
 	// Granted tells that an earlier "sandbox" answer allows the host.
 	Granted bool
 	// RuleID is the ID of the policy rule that decided, when the policy
@@ -613,6 +644,12 @@ const (
 	reasonAsk        = "The URL is not a login URL of a known provider. The user must approve the URL."
 	reasonOff        = "The URL is not a login URL of a known provider, and approvals are off. Sandpit opens other URLs only after an approval."
 	reasonOffPolicy  = "No network rule allows the host of the URL, and approvals are off."
+	// The URL has the login page of a provider, but MatchAuthorize refuses
+	// it, for example because a new version of the agent has a new
+	// parameter.
+	reasonLoginForm    = "The URL is the login page of the provider "
+	reasonLoginFormAsk = ", but it has a part that Sandpit does not know. The user must approve the URL."
+	reasonLoginFormOff = ", but it has a part that Sandpit does not know, and approvals are off."
 )
 
 // internalSuffix ends the names that work only in a sandbox, for example
@@ -628,10 +665,12 @@ const internalSuffix = ".sandpit.internal"
 //  3. The network policy, with policy.Request{Sandbox, Host, Port: 443,
 //     Method: "GET", Path, Phase: policy.PhaseHTTP}. A deny gives
 //     BrowserActionDeny. A host name of the sandbox network
-//     (*.sandpit.internal) also gives BrowserActionDeny.
+//     (*.sandpit.internal, or an alias of host.sandpit.internal) also gives BrowserActionDeny.
 //  4. When the policy allows the URL and MatchAuthorize accepts it for
 //     the provider of a service of in.Request.Services, the result is
-//     BrowserActionOpen with Login set.
+//     BrowserActionOpen with Login set. When in.Keys does not let the
+//     guest log in, it is BrowserActionDeny. After step 2, Service names
+//     the service when only the host and the path are those of its provider.
 //  5. When in.Grants has the host for the sandbox, the result is
 //     BrowserActionOpen with Granted set.
 //  6. Else, with approvals on, the result is BrowserActionAsk; with
@@ -657,8 +696,28 @@ func Decide(ctx context.Context, in BrowserInput) BrowserDecision {
 		d.Reason = reasonRateLimit
 		return d
 	}
+	providers := in.Providers
+	if providers == nil {
+		providers = ProviderList(builtinProviders)
+	}
+	var provider string
+	var authorize AuthorizeRequest
+	var login, loginAllowed bool
+	for _, svc := range req.Services {
+		p, ok := providers.ForService(svc)
+		if !ok || !p.IsAuthorizeURL(u.Hostname(), u.EscapedPath()) {
+			continue
+		}
+		// The URL of a denied host is not a login, so Login waits for the
+		// policy.
+		d.Service, provider = svc, p.Name
+		if authorize, login = p.MatchAuthorize(u); login {
+			loginAllowed = canLogIn(p, in.Keys)
+			break
+		}
+	}
 	host := strings.Trim(u.Host, "[]")
-	if host == internalSuffix[1:] || strings.HasSuffix(host, internalSuffix) {
+	if host == internalSuffix[1:] || strings.HasSuffix(host, internalSuffix) || netconf.IsHostAlias(host) {
 		d.Reason = reasonInternal
 		return d
 	}
@@ -684,19 +743,10 @@ func Decide(ctx context.Context, in BrowserInput) BrowserDecision {
 		}
 		return d
 	}
-	providers := in.Providers
-	if providers == nil {
-		providers = ProviderList(builtinProviders)
-	}
-	for _, svc := range req.Services {
-		p, ok := providers.ForService(svc)
-		if !ok {
-			continue
-		}
-		if a, ok := p.MatchAuthorize(u); ok {
-			d.Login, d.Authorize = true, a
-			break
-		}
+	d.Login, d.Authorize = login, authorize
+	if login && !loginAllowed {
+		d.Reason = noLoginText(d.Service)
+		return d
 	}
 	switch {
 	case pd.Action == policy.Allow && d.Login:
@@ -710,13 +760,28 @@ func Decide(ctx context.Context, in BrowserInput) BrowserDecision {
 		d.Reason = reasonAsk
 		if pd.Action == policy.Ask {
 			d.Reason = reasonPolicyAsk
+		} else if d.Service != "" {
+			d.Reason = reasonLoginForm + provider + reasonLoginFormAsk
 		}
 	case pd.Action == policy.Ask:
 		d.Reason = reasonOffPolicy
+	case d.Service != "":
+		d.Reason = reasonLoginForm + provider + reasonLoginFormOff
 	default:
 		d.Reason = reasonOff
 	}
 	return d
+}
+
+// canLogIn tells if the settings let a guest log in at the token endpoint
+// of p.
+func canLogIn(p Provider, keys config.Credentials) bool {
+	for _, t := range p.TokenURLs {
+		if u, err := url.Parse(t); err == nil && keys.OwnKeys(u.Hostname()) {
+			return true
+		}
+	}
+	return false
 }
 
 // browserErrorReason returns the fixed reason of an ErrBrowserURL.

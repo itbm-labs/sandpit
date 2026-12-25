@@ -26,13 +26,35 @@
 //
 // # Conflicts
 //
-// A change is in conflict with the host when the host changed after the
-// sandbox read the path. For a path that apply wrote before, the host digest
-// must still be the digest that apply wrote. For another path, the change
-// time of the host entry (the modification time on Windows) must not be
-// later than ReviewEntry.Since plus a skew of 2 seconds. Since comes from
-// the guest, so a false value can only hide a conflict. The patch always
-// shows the real host content.
+// A change is in conflict with the host when the host entry is not the
+// version that the sandbox started from. State.Base holds that version for
+// each path: the daemon scans the upper layer while the sandbox runs, and
+// State.Record reads the host entry when a path first appears. After an apply,
+// the base is the entry that apply wrote. When the host changed a path
+// between two scans, nobody knows if the sandbox wrote the path before or
+// after the change, so the change is in conflict.
+//
+// With no record, the change time of the host entry (the modification time on
+// Windows) must not be later than ReviewEntry.Since plus a skew of 2 seconds.
+// Since comes from the guest, and it is the birth time of the last file at the
+// path, so this rule can miss a conflict. Only a caller that keeps no base
+// records gets it. The patch always shows the real host content.
+//
+// # Git data and ignored paths
+//
+// Two kinds of changes are not in Diff.Changes, and Compare only counts them:
+//
+//   - The changes in a .git folder (Diff.Git). They are private to the
+//     sandbox, because apply never copies them. CountCommits counts the
+//     commits of the sandbox.
+//   - The changes of the paths that .gitignore ignores (Diff.Ignored), for
+//     example the packages of a package manager. The rules are those of Git:
+//     a path that the host repository tracks is not ignored. The .gitignore
+//     files of the sandbox count when the sandbox changed them.
+//
+// CompareOptions.Git and CompareOptions.Ignored put them in Diff.Changes. So
+// does a path of CompareOptions.Paths that is in a .git folder or that is
+// ignored. Apply copies only the changes in Diff.Changes.
 //
 // # Refused changes
 //
@@ -131,6 +153,10 @@ const (
 	// NoteHostCode tells that host tools can run the file, for example
 	// "Makefile", ".envrc" or a file in ".vscode".
 	NoteHostCode = "host-code"
+	// NoteHostEdited tells that the host changed the file while the sandbox
+	// ran, before the sandbox wrote it. The sandbox can have read the file
+	// before that change, and the change is then not in the sandbox file.
+	NoteHostEdited = "host-edited"
 	// NoteLarge tells that the sandbox file is larger than
 	// DefaultMaxFileBytes. The patch shows it as a binary file.
 	NoteLarge = "large"
@@ -143,6 +169,12 @@ const (
 	DefaultMaxFileBytes int64 = 8 << 20
 	// DefaultMaxPatchBytes is the largest size of a patch.
 	DefaultMaxPatchBytes int64 = 256 << 20
+	// DefaultMaxBinaryBytes is the largest size of a file of which a patch
+	// with binary content has the content.
+	DefaultMaxBinaryBytes int64 = 64 << 20
+	// DefaultMaxBinaryPatchBytes is the largest size of a patch with
+	// binary content.
+	DefaultMaxBinaryPatchBytes int64 = 1 << 30
 	// BinaryProbeBytes is the number of bytes at the start of a file in
 	// which a NUL byte makes the file binary.
 	BinaryProbeBytes = 8000
@@ -224,6 +256,16 @@ type Change struct {
 	// src is the path of the upper entry that makes the change: Path, or
 	// the parent folder of a removed host entry.
 	src string
+	// extra tells that the change is in a .git folder or ignored, so
+	// State.Pending does not count it.
+	extra bool
+}
+
+// IsFolder tells if the change is only a folder: the host and the sandbox
+// have a folder or nothing at the path. A folder that replaced a file is
+// not only a folder.
+func (c *Change) IsFolder() bool {
+	return (c.Old != nil || c.New != nil) && (c.Old == nil || c.Old.Type == TypeDir) && (c.New == nil || c.New.Type == TypeDir)
 }
 
 // Diff is the result of Compare.
@@ -240,17 +282,52 @@ type Diff struct {
 	Hidden int
 	// Discarded is the number of changes that State.Discarded hides.
 	Discarded int
+	// Git tells what the .git folders of the sandbox have. Changes counts
+	// only the changes that are not in Changes of the Diff.
+	Git GitChanges
+	// Ignored counts the changes of the paths that .gitignore ignores and
+	// that are not in Changes.
+	Ignored IgnoredChanges
+	// Clone is set for a sandbox in clone mode (ParseGitDiff), and nil for a
+	// sandbox in review mode. Git and Ignored are then not used.
+	Clone *CloneRange
 	// Warnings holds messages for the user. They quote paths in an
 	// escaped form.
 	Warnings []string
 
 	// entries holds all upper entries by path, also the entries that the
 	// path filter skipped.
-	entries map[string]guestproto.ReviewEntry
+	entries map[string]*guestproto.ReviewEntry
+	// converged holds the base records that Observe replaces.
+	converged map[string]converged
 	// filtered tells that CompareOptions.Paths was not empty.
 	filtered bool
+	// partial tells that Git or Ignored counts a change that is not in
+	// Changes.
+	partial bool
+	// pending is the number of changes that are not in a .git folder and that
+	// .gitignore does not ignore.
+	pending int
 	// listTruncated is CompareOptions.Truncated.
 	listTruncated bool
+}
+
+// IgnoredChanges counts the changes of ignored paths.
+type IgnoredChanges struct {
+	// Changes is the number of changes.
+	Changes int `json:"changes"`
+	// Paths holds the top ignored paths with the most changes, for example
+	// "node_modules". They come from the guest, so they are untrusted.
+	// MorePaths is the number of the other ones.
+	Paths     []IgnoredPath `json:"paths,omitempty"`
+	MorePaths int           `json:"more_paths,omitempty"`
+}
+
+// IgnoredPath is an ignored folder or file with the number of the changes in
+// it.
+type IgnoredPath struct {
+	Path    string `json:"path"`
+	Changes int    `json:"changes"`
 }
 
 // Totals counts the changes of a Diff.
@@ -312,9 +389,9 @@ func (f FetchFunc) Fetch(ctx context.Context, paths []string) (io.ReadCloser, er
 // than PatchOptions.MaxBytes.
 var ErrPatchLimit = errors.New("the patch is larger than the limit")
 
-// errChanged is the error when the content from the guest is not the
+// ErrChanged is the error when the content from the guest is not the
 // content of the list.
-var errChanged = errors.New("the sandbox changed the file during the diff")
+var ErrChanged = errors.New("the sandbox changed the file during the diff")
 
 // ModeFromUnix converts Unix permission bits (07777) to an fs.FileMode with
 // fs.ModeSetuid, fs.ModeSetgid and fs.ModeSticky.

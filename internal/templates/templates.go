@@ -11,10 +11,14 @@
 //     it. EnsureDisk makes it with a DiskBuilder, only when a caller asks
 //     for it.
 //
+// Templates with the same lower layers share them in both artefacts, so
+// that an agent template on a base image needs only the time and the space
+// of its own layer (layers.go and diskparts.go).
+//
 // All sandboxes of a template share its artefacts read-only. GC removes the
 // templates that no sandbox uses, and PruneDangling removes the templates
 // that lost their last reference and that no sandbox uses. Both remove all
-// artefacts of a template.
+// artefacts of a template, but not the parts that another template has.
 //
 // Commit makes a new template from a template in the store and one more
 // layer, for a template save. Package savelayer checks that layer first.
@@ -25,6 +29,7 @@
 // placeholders the agent needs, and the default network rules:
 //
 //	io.sandpit.agent.name      = "claude"
+//	io.sandpit.agent.version   = "2.1.332"
 //	io.sandpit.agent.command   = ["claude", "--dangerously-skip-permissions"]   (JSON)
 //	io.sandpit.agent.services  = ["anthropic", "github"]                        (JSON)
 //	io.sandpit.agent.rules     = ["api.anthropic.com:443"]                      (JSON host patterns)
@@ -42,12 +47,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/registrymap"
+	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 )
 
 // Labels.
 const (
 	LabelAgentName     = "io.sandpit.agent.name"
+	LabelAgentVersion  = "io.sandpit.agent.version"
 	LabelAgentCommand  = "io.sandpit.agent.command"
 	LabelAgentServices = "io.sandpit.agent.services"
 	LabelAgentRules    = "io.sandpit.agent.rules"
@@ -55,8 +67,23 @@ const (
 	LabelVersion       = "io.sandpit.template.version"
 )
 
+// AgentVersion returns the version of the agent from the labels of a
+// template. An image can have any text in its labels: a text that cannot be
+// a version gives an empty result.
+func AgentVersion(labels map[string]string) string {
+	v := labels[LabelAgentVersion]
+	if len(v) > 64 || strings.ContainsFunc(v, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return ""
+	}
+	return v
+}
+
 // ErrNotFound is returned for an unknown template.
 var ErrNotFound = errors.New("template not found")
+
+// ErrNoImage is returned when the registry answers that it does not have
+// the image of a reference.
+var ErrNoImage = errors.New("the registry does not have this image")
 
 // ErrInUse is returned when a sandbox uses the template.
 var ErrInUse = errors.New("template is in use")
@@ -91,17 +118,72 @@ type Template struct {
 	// store has no unpacked root file system for the template (see
 	// PullOptions.NoRootfs and EnsureRootfs).
 	RootfsDir string `json:"rootfs_dir"`
+	// RootfsDirs are the folders of a root file system that shares its
+	// layers with other templates, the lowest first. Each folder has only
+	// what its layers change, in the format of the layers of overlayfs. A
+	// template can have both RootfsDir and RootfsDirs. Rootfs returns the
+	// folders to use.
+	RootfsDirs []string `json:"rootfs_dirs,omitempty"`
 	// BaseDisk is the base disk of the microVM backends: an ext4 image
 	// file with mode 0444. It is empty when the store has no base disk for
 	// the template (see EnsureDisk).
 	BaseDisk string `json:"base_disk,omitempty"`
-	// BaseDiskBytes is the disk space of the base disk: the allocated
-	// blocks of the sparse file, not its length. It is zero when the
-	// template has no base disk.
+	// LayersDisk is a second disk with the format of BaseDisk, for a
+	// template that shares its base disk with other templates: BaseDisk has
+	// only the lower layers, and LayersDisk has what the other layers
+	// change. It is empty when BaseDisk has all the layers (see
+	// EnsureOneDisk).
+	LayersDisk string `json:"layers_disk,omitempty"`
+	// BaseDiskBytes is the disk space of the disks of the template: the
+	// allocated blocks of the sparse files, not their length. It is zero
+	// when the template has no base disk.
 	BaseDiskBytes int64 `json:"base_disk_bytes,omitempty"`
 	// Kit is set for a kit (PullKit) and for an image that
 	// CommitAssembled made from kits. It is nil for a template.
 	Kit *KitInfo `json:"kit,omitempty"`
+}
+
+// Rootfs returns the folders of the unpacked root file system, the lowest
+// first: the one folder with all the layers, or the folders of RootfsDirs.
+// It is empty when the store has no unpacked root file system for the
+// template.
+func (t *Template) Rootfs() []string {
+	if t.RootfsDir != "" {
+		return []string{t.RootfsDir}
+	}
+	return slices.Clone(t.RootfsDirs)
+}
+
+// hasArtefact reports whether a sandbox can start from the template: it has
+// a root file system or a base disk.
+func (t *Template) hasArtefact() bool {
+	return t.RootfsDir != "" || len(t.RootfsDirs) > 0 || t.BaseDisk != ""
+}
+
+// hasRootfs reports whether the folders of the unpacked root file system
+// exist. With one, it must be one folder.
+func (t *Template) hasRootfs(one bool) bool {
+	if isDir(t.RootfsDir) {
+		return true
+	}
+	if one || len(t.RootfsDirs) == 0 {
+		return false
+	}
+	for _, d := range t.RootfsDirs {
+		if !isDir(d) {
+			return false
+		}
+	}
+	return true
+}
+
+// hasDisk reports whether the base disk exists, and the layers disk when the
+// template has one. With one, the base disk must have all the layers.
+func (t *Template) hasDisk(one bool) bool {
+	if t.LayersDisk != "" && (one || !isDiskFile(t.LayersDisk)) {
+		return false
+	}
+	return isDiskFile(t.BaseDisk)
 }
 
 // Unpacker unpacks layer blobs into a folder. backend.Driver satisfies it.
@@ -109,6 +191,20 @@ type Template struct {
 // order, so that the limits of one call apply to the whole image.
 type Unpacker interface {
 	UnpackLayers(ctx context.Context, layers []string, dst string) error
+}
+
+// StackUnpacker is an optional interface of an Unpacker. With it, the
+// templates share the unpacked root file systems of their lower layers. The
+// gVisor driver implements it.
+type StackUnpacker interface {
+	// UnpackStack unpacks the layers of an image into folders, each above
+	// the ones before it, the lowest first. A folder with no layers is
+	// complete, and UnpackStack must not change it. The other folders are
+	// empty. work is an empty folder on the same file system for the use
+	// of UnpackStack; the store removes it. When the host cannot do it,
+	// the error matches unpack.ErrNoStack, and the store calls
+	// UnpackLayers instead.
+	UnpackStack(ctx context.Context, folders []unpack.Folder, work string) error
 }
 
 // TreeRemover is an optional interface of an Unpacker. The store uses it
@@ -136,10 +232,10 @@ type Layer struct {
 // implement it with a builder VM, so that the host does not read the tar
 // streams of the layers.
 //
-// The store calls BuildDisk one time for each disk, with all layers in
-// order. dst is a sparse file in the folder of the base disks. Its length
-// is the size of the disk: 2 GiB plus 4 times the bytes of the layer
-// blobs, rounded up to a full MiB. BuildDisk writes an ext4 file system
+// The store calls BuildDisk one time for each disk, with the layers of the
+// disk in order. dst is a sparse file in the folder of the base disks. Its length
+// is the size of the disk: 2 GiB plus 4 times the bytes of all layer blobs
+// of the template, rounded up to a full MiB. BuildDisk writes an ext4 file system
 // with the files of the layers into dst. It must not change the length of
 // dst, and it must not replace the file.
 //
@@ -150,6 +246,18 @@ type DiskBuilder interface {
 	BuildDisk(ctx context.Context, layers []Layer, dst string) error
 }
 
+// LayersDiskBuilder is an optional interface of a DiskBuilder. With it, the
+// templates share the base disk of their lower layers. The microVM drivers
+// implement it.
+type LayersDiskBuilder interface {
+	// BuildLayersDisk writes an ext4 file system into dst with only the
+	// changes of the layers to the files of the disk base. BuildDisk or an
+	// earlier version of it made base, and BuildLayersDisk must not change
+	// it. The rules for dst are those of BuildDisk. A sandbox starts from
+	// both disks (backend.DiskStacker).
+	BuildLayersDisk(ctx context.Context, base string, layers []Layer, dst string) error
+}
+
 // PullOptions select the artefacts that PullWith makes. The zero value
 // makes the unpacked root file system, as Pull does.
 type PullOptions struct {
@@ -157,10 +265,33 @@ type PullOptions struct {
 	// Disk, because a template needs at least one artefact. EnsureRootfs
 	// makes the root file system later.
 	NoRootfs bool
+	// OneFolder makes the unpacked root file system in one folder
+	// (Template.RootfsDir), for a backend that cannot start a sandbox from
+	// several folders. The template then does not share its layers.
+	OneFolder bool
 	// Disk makes the base disk with this builder, as EnsureDisk does. When
 	// concurrent pulls of one reference share one pull, the builder of
 	// the first pull makes the disk.
 	Disk DiskBuilder
+	// OneDisk makes one base disk with all the layers, as EnsureOneDisk
+	// does, for a backend that cannot start a sandbox from two disks.
+	OneDisk bool
+	// baseLayers is the number of the lowest layers that come from the
+	// base image of a derived template. Derive sets it.
+	baseLayers int
+	// Digest pins a registry reference with a tag: the pull gets the image
+	// with this digest, whatever image the tag names, and records it with
+	// the reference. It is the digest of an image, not of an index. Empty
+	// means the image of the tag.
+	Digest string
+	// Bytes gets the bytes of the download of the layers: how many the
+	// pull has, and how many it needs. The layers that the store has
+	// already do not count. PullWith calls it some times each second while
+	// it downloads, and with 0, 0 when the download ends. It can be nil. It
+	// does not select an artefact: concurrent pulls share one pull, and
+	// each caller gets the bytes. Derive tells the bytes of the base
+	// image. The other functions that take PullOptions ignore it.
+	Bytes func(done, total int64)
 }
 
 // Store keeps templates in a folder. It is safe for concurrent use.
@@ -170,11 +301,21 @@ type Store struct{ impl *store }
 //
 // The store folder has "index.json" (the templates), "layout" (an OCI image
 // layout with all blobs), "rootfs/<digest hex>" (the unpacked root file
-// systems) and "disks/<digest hex>.ext4" (the base disks). Open removes
-// unfinished files of an earlier process, and base disks that no template
-// has. It drops a template that has no root file system and no base disk,
-// but it keeps a kit, because a kit has only blobs.
+// systems in one folder), "layers/<id>" (the folders of root file systems
+// that templates share), "disks/<digest hex>.ext4" (the base disks with all
+// the layers of a template) and "disks/<id>.ext4" (the base disks that
+// templates share, and the layers disks). Open removes unfinished files of
+// an earlier process, and the folders and disks that no template has. It
+// drops a template that has no root file system and no base disk, but it
+// keeps a kit, because a kit has only blobs.
+//
+// Open also gives a Store when it cannot write the index, for example on a
+// full disk. OpenErr then has the error.
 func Open(dir string, u Unpacker) (*Store, error) { return open(dir, u) }
+
+// OpenErr returns the error of the index write of Open, or nil. The Store
+// works, and its next change writes the index again.
+func (s *Store) OpenErr() error { return s.impl.openErr }
 
 // SetInUse sets the function that tells if a sandbox uses a digest. Pull
 // uses it when a reference moves to a new digest: Pull removes the old
@@ -182,6 +323,16 @@ func Open(dir string, u Unpacker) (*Store, error) { return open(dir, u) }
 // old template stays, with no reference, until GC or PruneDangling. inUse
 // must not call the Store.
 func (s *Store) SetInUse(inUse func(digest string) bool) { s.impl.setInUse(inUse) }
+
+// SetTransport sets the HTTP transport of the pulls of templates and kits
+// from a registry. With none, a pull uses the proxy of the environment and
+// the certificates of the system. Call it before the first pull.
+func (s *Store) SetTransport(rt http.RoundTripper) { s.impl.transport = rt }
+
+// SetUpstreams sets the function that gives the registries that replace
+// others for the pulls of templates and kits (mirror.upstreams). A template
+// keeps the name that the user gave. Call it before the first pull.
+func (s *Store) SetUpstreams(f func() registrymap.Map) { s.impl.upstreams = f }
 
 // NormaliseRef returns the normalised form of a template reference, for
 // example "docker.io/library/ubuntu:latest" for "ubuntu", and
@@ -229,8 +380,19 @@ func (s *Store) PullWith(ctx context.Context, ref string, opts PullOptions, prog
 // a lease, as with Acquire: Remove gives ErrInUse, and GC and
 // PruneDangling keep it. EnsureDisk does not hold the template after it
 // returns.
+//
+// When b is a LayersDiskBuilder, the template can share its base disk with
+// other templates. Then it also has a layers disk (Template.LayersDisk).
 func (s *Store) EnsureDisk(ctx context.Context, key string, b DiskBuilder, progress func(string)) (*Template, error) {
-	return s.impl.ensureDisk(ctx, key, b, progress)
+	return s.impl.ensureDisk(ctx, key, b, false, progress)
+}
+
+// EnsureOneDisk does what EnsureDisk does, but the base disk has all the
+// layers of the template, and the template that it returns has no layers
+// disk. A backend that cannot start a sandbox from two disks needs it. The
+// store keeps the other disks of the template.
+func (s *Store) EnsureOneDisk(ctx context.Context, key string, b DiskBuilder, progress func(string)) (*Template, error) {
+	return s.impl.ensureDisk(ctx, key, b, true, progress)
 }
 
 // EnsureRootfs returns the template with its unpacked root file system.
@@ -239,7 +401,14 @@ func (s *Store) EnsureDisk(ctx context.Context, key string, b DiskBuilder, progr
 // root file system. It does not pull. key is an ID, a digest or a
 // reference, as for Get. progress gets short status lines; it can be nil.
 func (s *Store) EnsureRootfs(ctx context.Context, key string, progress func(string)) (*Template, error) {
-	return s.impl.ensureRootfs(ctx, key, progress)
+	return s.impl.ensureRootfs(ctx, key, false, progress)
+}
+
+// EnsureRootfsDir is EnsureRootfs for a backend that cannot start a sandbox
+// from several folders: the root file system is one folder
+// (Template.RootfsDir).
+func (s *Store) EnsureRootfsDir(ctx context.Context, key string, progress func(string)) (*Template, error) {
+	return s.impl.ensureRootfs(ctx, key, true, progress)
 }
 
 // Get finds a template by ID, digest (with or without "sha256:") or
@@ -276,7 +445,7 @@ func (s *Store) Acquire(ctx context.Context, key string) (t *Template, release f
 // from kits is a template for Get and Acquire, because a sandbox starts
 // from it.
 func kitOnly(t *Template) bool {
-	return t.Kit != nil && !t.Kit.Composed && t.RootfsDir == "" && t.BaseDisk == ""
+	return t.Kit != nil && !t.Kit.Composed && !t.hasArtefact()
 }
 
 // List returns all templates, newest first. It leaves out the kits that
@@ -286,7 +455,7 @@ func (s *Store) List() []*Template {
 	all := s.impl.list()
 	out := all[:0]
 	for _, t := range all {
-		if t.Kit != nil && (t.Kit.Composed || (t.RootfsDir == "" && t.BaseDisk == "")) {
+		if t.Kit != nil && (t.Kit.Composed || !t.hasArtefact()) {
 			continue
 		}
 		out = append(out, t)

@@ -104,3 +104,30 @@ func TestRingMatchesModel(t *testing.T) {
 		t.Fatalf("len %d, want %d", r.len(), len(model))
 	}
 }
+
+// TestRingDropped checks that the output that leaves the ring and the
+// output in the ring are together all the output.
+func TestRingDropped(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	r := newOutputRing(5000)
+	var model, dropped []byte
+	r.dropped = func(p []byte) { dropped = append(dropped, p...) }
+	for range 400 {
+		p := make([]byte, rng.IntN(1000))
+		if rng.IntN(20) == 0 {
+			p = make([]byte, 4990+rng.IntN(5000))
+		}
+		for j := range p {
+			p[j] = byte(rng.Uint32())
+		}
+		r.write(byte(1+rng.IntN(2)), p)
+		model = append(model, p...)
+		all, _ := ringBytes(r)
+		if !bytes.Equal(append(bytes.Clone(dropped), all...), model) {
+			t.Fatalf("after %d bytes: %d bytes left the ring, and %d are in it", len(model), len(dropped), len(all))
+		}
+		if r.lost != (len(dropped) > 0) {
+			t.Fatalf("lost = %v with %d dropped bytes", r.lost, len(dropped))
+		}
+	}
+}

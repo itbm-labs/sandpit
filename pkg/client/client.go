@@ -64,6 +64,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/neterr"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/peercred"
+	"github.com/itbm-labs/sandpit/internal/termenv"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/internal/winsec"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -145,6 +146,19 @@ const (
 	// ReasonDisplayOff comes with the code conflict: the sandbox has no
 	// display. The display is fixed at create.
 	ReasonDisplayOff = "display_off"
+	// ReasonPortClosed comes with the code conflict: no server listens on
+	// the port in the sandbox.
+	ReasonPortClosed = "port_closed"
+	// ReasonHostOnly comes with the code forbidden: only a client on the
+	// computer of the daemon can change the setting.
+	ReasonHostOnly = "host_only"
+	// ReasonSensitiveFolder comes with the code forbidden: the workspace
+	// or a mount is the home folder of the user, holds it, or has keys or
+	// logins. A create with allow_sensitive_folders accepts it.
+	ReasonSensitiveFolder = "sensitive_folder"
+	// ReasonAgentRunning comes with the code conflict: the agent session
+	// runs already, so a request cannot give it arguments.
+	ReasonAgentRunning = "agent_running"
 )
 
 // ErrUnreachable is the error that an UnreachableError matches with
@@ -169,6 +183,18 @@ func (e *UnreachableError) Unwrap() error { return e.Err }
 
 // Is matches ErrUnreachable.
 func (e *UnreachableError) Is(target error) bool { return target == ErrUnreachable }
+
+// NotRunning tells if no daemon runs at the address: the socket or the
+// named pipe does not exist, or it refuses the connection. For a remote
+// daemon that the client reaches with ssh, it is always false.
+func (e *UnreachableError) NotRunning() bool {
+	var start *sshStartError
+	var se *SSHError
+	if errors.As(e.Err, &start) || errors.As(e.Err, &se) {
+		return false
+	}
+	return errors.Is(e.Err, errNoPipe) || errors.Is(e.Err, syscall.ENOENT) || neterr.Is(e.Err, syscall.ECONNREFUSED)
+}
 
 // errNoPipe tells that the named pipe of the daemon does not exist, which
 // means that no daemon listens on it. Only the dial on Windows gives it.
@@ -207,6 +233,48 @@ func causeText(err error) string {
 // IsNotFound tells if err is an API error with the code not_found.
 func IsNotFound(err error) bool { return hasCode(err, CodeNotFound) }
 
+// noEndpoint starts the message of a daemon that does not have a call.
+const noEndpoint = "no API endpoint "
+
+// IsUnknownCall tells if err is the answer of an older daemon that does not
+// have the call.
+func IsUnknownCall(err error) bool {
+	var e *Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Status {
+	case http.StatusMethodNotAllowed:
+		return true
+	case http.StatusNotFound:
+		return strings.HasPrefix(e.Message, noEndpoint)
+	}
+	return false
+}
+
+// unknownField comes before the name of a field that a daemon does not have,
+// at the start of the message of its answer.
+const unknownField = `bad JSON body: unknown field "`
+
+// UnknownField returns the name of the field of the request that an older
+// daemon does not have, for example "auto_remove", when err is the answer of
+// such a daemon. Else it returns "".
+func UnknownField(err error) string {
+	var e *Error
+	if !errors.As(err, &e) || e.Status != http.StatusBadRequest {
+		return ""
+	}
+	name, ok := strings.CutPrefix(e.Message, unknownField)
+	if !ok {
+		return ""
+	}
+	name, _, ok = strings.Cut(name, `"`)
+	if !ok {
+		return ""
+	}
+	return name
+}
+
 // IsConflict tells if err is an API error with the code conflict.
 func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 
@@ -214,6 +282,28 @@ func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 // not_implemented. The daemon sends it for a feature that this version of
 // the daemon does not have.
 func IsNotImplemented(err error) bool { return hasCode(err, CodeNotImplemented) }
+
+// IsOldDaemon tells if err is the answer of a daemon that does not know the
+// call (IsUnknownCall), a field (UnknownField) or the scope of an account,
+// because the daemon is older than this client.
+func IsOldDaemon(err error) bool {
+	if IsUnknownCall(err) || UnknownField(err) != "" {
+		return true
+	}
+	// A sandbox name has no "_", so only an older daemon takes the scope of
+	// an account for the name of a sandbox.
+	var e *Error
+	return errors.As(err, &e) && e.Code == CodeNotFound && strings.HasPrefix(e.Message, `no sandbox "account_`)
+}
+
+// IsNoGroups tells if err is the answer of a daemon that has no groups of
+// hosts to a new rule with the kind group. Such a daemon is older than this
+// client.
+func IsNoGroups(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == CodeInvalid &&
+		(UnknownField(err) == "groups" || strings.HasPrefix(e.Message, "kind must be network or http, not"))
+}
 
 // IsUnauthenticated tells if err is an API error with the code
 // unauthenticated (HTTP 401): the request needs a valid token.
@@ -244,14 +334,17 @@ type Client struct {
 	socket    string
 	base      string
 	userAgent string
-	pollMin   time.Duration
-	pollMax   time.Duration
+	// terminal is the Sandpit-Terminal header, or nil.
+	terminal *string
+	pollMin  time.Duration
+	pollMax  time.Duration
 
 	// The options of the transports and the token. New reads them.
 	token      string
 	tlsBundle  string
 	tlsConfig  *tls.Config
 	sshCommand string
+	sshConns   int
 }
 
 // Option changes a Client.
@@ -266,6 +359,28 @@ func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc
 
 // WithUserAgent sets the User-Agent header.
 func WithUserAgent(ua string) Option { return func(c *Client) { c.userAgent = ua } }
+
+// WithTerminal tells the daemon about the terminal of the user. The agent
+// session and each session with a terminal in a sandbox get the variables, so
+// that their programs find the colours and the features of the terminal. The
+// variables are COLORTERM, TERM_PROGRAM and TERM_PROGRAM_VERSION; the client
+// ignores other names, and values that have other characters than letters,
+// digits, spaces and "._+:/()-". The daemon of an earlier version ignores the
+// variables.
+//
+// A program with its own terminal window gives the values of that terminal,
+// for example {"COLORTERM": "truecolor"}. A command line program gives the
+// values of its environment. An empty map that is not nil tells the daemon
+// that the terminal has none of the variables, so that a sandbox does not use
+// those of an earlier client. Use nil when there is no terminal.
+func WithTerminal(env map[string]string) Option {
+	return func(c *Client) {
+		c.terminal = nil
+		if h := termenv.Format(env); h != "" {
+			c.terminal = &h
+		}
+	}
+}
 
 // WithPollInterval sets the first and the longest interval that Wait uses
 // between two polls.
@@ -341,7 +456,7 @@ func New(host string, opts ...Option) (*Client, error) {
 			return nil, err
 		}
 		if c.hc == nil {
-			c.hc = &http.Client{Transport: sshTransport(h, cmd)}
+			c.hc = &http.Client{Transport: sshTransport(h, cmd, c.sshConns)}
 		}
 	case hostTCP:
 		cfg, bundleToken, err := c.tlsClientConfig()
@@ -1075,20 +1190,20 @@ type idempotencyKeyCtx struct{}
 // WithIdempotencyKey returns a context that sets the Idempotency-Key header
 // of each call with a key that uses this context, or a context made from
 // it. These POST calls send a key: CreateSandbox, StartSandbox,
-// StopSandbox, CreateExec, CreatePolicyRule, PullTemplate,
-// ApplySandboxChanges, StartSecretLogin, SubmitOperationCode, SaveTemplate,
-// ShutdownDaemon, PullKit, InspectKit, RecreateSandbox, CheckImport,
-// ApproveMCPServer, StartMCPLogin, ReloadOrgPolicy, CreateCheckpoint,
-// RestoreCheckpoint, ForkSandbox, CreateBranch, CreateTask, StopTask and
-// PickTaskAttempt. These PUT calls send a key too:
-// PutKitGrant, PutMCPServer, PutEventSinkCredential and SetSecretHelper.
-// ImportTemplate, ImportSandbox, CreateToken and CreateTLSClient send no
-// key. For 24 hours, the daemon answers the same key, method and path again
-// with the first response, and it refuses the key for another request. So
-// make a new context with a new key for each operation, and use the same key
-// only to send the operation again after a network error. With no key in the
-// context, the client makes a random key for each call, and uses it again
-// only for its own retries.
+// StopSandbox, RestartSandbox, CreateExec, CreatePolicyRule, PullTemplate,
+// MakeAgentTemplate, ApplySandboxChanges, StartSecretLogin,
+// SubmitOperationCode, SaveTemplate, ShutdownDaemon, PullKit, InspectKit,
+// RecreateSandbox, CheckImport, ApproveMCPServer, StartMCPLogin,
+// ReloadOrgPolicy, UpdateAgent, CreateCheckpoint, RestoreCheckpoint,
+// ForkSandbox, CreateBranch, CreateTask, StopTask and PickTaskAttempt. These
+// PUT calls send a key too: PutKitGrant, PutMCPServer, PutEventSinkCredential
+// and SetSecretHelper. ImportTemplate, ImportSandbox, CreateToken and
+// CreateTLSClient send no key. For 24 hours, the daemon answers the same key,
+// method and path again with the first response, and it refuses the key for
+// another request. So make a new context with a new key for each operation, and
+// use the same key only to send the operation again after a network error. With
+// no key in the context, the client makes a random key for each call, and uses
+// it again only for its own retries.
 func WithIdempotencyKey(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, idempotencyKeyCtx{}, key)
 }

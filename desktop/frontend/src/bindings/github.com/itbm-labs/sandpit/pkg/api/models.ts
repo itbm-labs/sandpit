@@ -11,6 +11,110 @@ export interface AgentSession {
 }
 
 /**
+ * AgentState What the agent of a sandbox does now:
+ * 
+ *   - `starting`: the agent program started.
+ *   - `working`: the agent works on a task.
+ *   - `waiting-input`: the agent asked a question and waits for the
+ *     answer of the user.
+ *   - `waiting-permission`: the agent waits for the permission of the
+ *     user to use a tool.
+ *   - `finished`: the agent completed its task, or its program ended
+ *     with no error.
+ *   - `failed`: an error stopped the task, or the program of the agent
+ *     ended with an error.
+ *   - `idle`: the agent has no task.
+ */
+export enum AgentState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for AgentState.
+     */
+    AgentStateFailed = "failed",
+    AgentStateFinished = "finished",
+    AgentStateIdle = "idle",
+    AgentStateStarting = "starting",
+    AgentStateWaitingInput = "waiting-input",
+    AgentStateWaitingPermission = "waiting-permission",
+    AgentStateWorking = "working",
+};
+
+/**
+ * AgentStatus The state of the agent of a running sandbox. It comes from programs
+ * in the sandbox, so use it only as information for the user. It is
+ * not set when the sandbox does not run, before the agent starts, and
+ * when the sandbox started with an older version of Sandpit.
+ */
+export interface AgentStatus {
+    /**
+     * Guess True when the state can be wrong, for example because the agent
+     * only stopped its output. For `waiting-permission`, a hook of the
+     * user can still allow the tool call.
+     */
+    "guess": boolean;
+
+    /**
+     * Message A short text of the agent in one line, for example its question or the first line of its answer. Sandpit removed the control characters.
+     */
+    "message"?: string | null;
+
+    /**
+     * Since The start of the state.
+     */
+    "since": string;
+
+    /**
+     * Source How Sandpit knows the state. `hook`: a hook of the agent
+     * program. `terminal`: a notification in the terminal output.
+     * `process`: the end of the program or a command of a shell.
+     * `output`: the terminal output goes on, or it stopped.
+     */
+    "source": AgentStatusSource;
+
+    /**
+     * State What the agent of a sandbox does now:
+     * 
+     * - `starting`: the agent program started.
+     * - `working`: the agent works on a task.
+     * - `waiting-input`: the agent asked a question and waits for the
+     *   answer of the user.
+     * - `waiting-permission`: the agent waits for the permission of the
+     *   user to use a tool.
+     * - `finished`: the agent completed its task, or its program ended
+     *   with no error.
+     * - `failed`: an error stopped the task, or the program of the agent
+     *   ended with an error.
+     * - `idle`: the agent has no task.
+     */
+    "state": AgentState;
+}
+
+/**
+ * AgentStatusSource How Sandpit knows the state. `hook`: a hook of the agent
+ * program. `terminal`: a notification in the terminal output.
+ * `process`: the end of the program or a command of a shell.
+ * `output`: the terminal output goes on, or it stopped.
+ */
+export enum AgentStatusSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for AgentStatusSource.
+     */
+    AgentStatusSourceHook = "hook",
+    AgentStatusSourceOutput = "output",
+    AgentStatusSourceProcess = "process",
+    AgentStatusSourceTerminal = "terminal",
+};
+
+/**
  * Approval defines model for Approval.
  */
 export interface Approval {
@@ -57,7 +161,8 @@ export interface Approval {
      * request to `mcp.sandpit.internal:8811` itself gets no record. A
      * refused one has the path type `tcp` or `forward`. `host-port` is a
      * connection from a guest port to a host port of a kit
-     * (`host-port@1`).
+     * (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+     * `icmp` is dropped ICMP echo requests (`ping`).
      */
     "path_type"?: PathType | null;
 
@@ -183,6 +288,165 @@ export interface BrowserApproval {
      * Url The URL that the daemon opens after an allow.
      */
     "url": string;
+}
+
+/**
+ * Budget A limit for the tokens or the money of a sandbox.
+ */
+export interface Budget {
+    /**
+     * Action `alert` sends an alert when 80% and 100% of the budget are used.
+     * `block` also refuses more requests to the model APIs. Without
+     * it, it is `alert`.
+     */
+    "action"?: BudgetAction | null;
+
+    /**
+     * CostUsd The largest estimated cost in US dollars.
+     */
+    "cost_usd"?: number | null;
+
+    /**
+     * Period The time after which the budget starts again. `total` is the whole life of the sandbox. Without it, it is `total`.
+     */
+    "period"?: BudgetPeriod | null;
+
+    /**
+     * Tokens The largest number of tokens, also those of the cache.
+     */
+    "tokens"?: number | null;
+}
+
+/**
+ * BudgetAction `alert` sends an alert when 80% and 100% of the budget are used.
+ * `block` also refuses more requests to the model APIs. Without
+ * it, it is `alert`.
+ */
+export enum BudgetAction {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for BudgetAction.
+     */
+    BudgetActionAlert = "alert",
+    BudgetActionBlock = "block",
+};
+
+/**
+ * BudgetPeriod The time after which the budget starts again. `total` is the whole life of the sandbox. Without it, it is `total`.
+ */
+export enum BudgetPeriod {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for BudgetPeriod.
+     */
+    BudgetPeriodDay = "day",
+    BudgetPeriodMonth = "month",
+    BudgetPeriodTotal = "total",
+};
+
+/**
+ * BudgetStatus defines model for BudgetStatus.
+ */
+export interface BudgetStatus {
+    /**
+     * Blocked True when the daemon refuses more requests of the sandbox to the model APIs.
+     */
+    "blocked": boolean;
+
+    /**
+     * Budget A limit for the tokens or the money of a sandbox.
+     */
+    "budget": Budget;
+
+    /**
+     * Exceeded True when the sandbox used its budget.
+     */
+    "exceeded": boolean;
+
+    /**
+     * Limited True when the budget has a limit.
+     */
+    "limited": boolean;
+
+    /**
+     * Since The start of the period. It is missing for `total`.
+     */
+    "since"?: string | null;
+
+    /**
+     * Source Where the budget comes from.
+     */
+    "source": BudgetStatusSource;
+
+    /**
+     * UnpricedModels The models that `used_cost_usd` does not count, because Sandpit has no price for them.
+     */
+    "unpriced_models": string[] | null;
+
+    /**
+     * Until The time when the budget starts again. It is missing for `total`.
+     */
+    "until"?: string | null;
+    "used_cost_usd": number;
+    "used_tokens": number;
+}
+
+/**
+ * BudgetStatusSource Where the budget comes from.
+ */
+export enum BudgetStatusSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for BudgetStatusSource.
+     */
+    BudgetStatusSourceSandbox = "sandbox",
+    BudgetStatusSourceSettings = "settings",
+};
+
+/**
+ * BuilderCreate Makes the sandbox a builder sandbox for one build of an image. The
+ * client has a lease on it. When the client does not renew the lease in
+ * time (`renewLease`), the daemon ends the build. End the lease with
+ * `releaseBuilder`.
+ */
+export interface BuilderCreate {
+    /**
+     * Cache The key of the build cache. The builders with the same key,
+     * template and backend share one cache, and a build can change it
+     * for the next build. So use one key for each project. While a
+     * build uses the cache, another build gets a builder with no cache.
+     * With no key, the builder goes at the end of the build.
+     */
+    "cache"?: string | null;
+
+    /**
+     * LeaseId The ID of the lease. Make it from random bytes, and keep it private.
+     */
+    "lease_id": string;
+
+    /**
+     * LeaseSeconds How long the builder stays with no `renewLease`.
+     */
+    "lease_seconds": number;
+
+    /**
+     * LocalImages Let the registry mirror give the builder the images of the
+     * templates on the host. A build that starts from a template then
+     * downloads nothing.
+     */
+    "local_images"?: boolean | null;
 }
 
 /**
@@ -511,9 +775,87 @@ export enum ClientAccessTransport {
 };
 
 /**
+ * CloneBranch defines model for CloneBranch.
+ */
+export interface CloneBranch {
+    /**
+     * Commit The commit ID.
+     */
+    "commit": string;
+
+    /**
+     * Name The name of the branch, for example `main`.
+     */
+    "name": string;
+}
+
+/**
+ * CloneDiff The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode.
+ */
+export interface CloneDiff {
+    /**
+     * Base The newest commit of the clone that the host repository also has outside the remote of the sandbox. Empty when there is none.
+     */
+    "base": string;
+
+    /**
+     * Branch The branch of the clone. Not set for a detached `HEAD`.
+     */
+    "branch"?: string | null;
+
+    /**
+     * Commits The number of commits from `base` to `head`.
+     */
+    "commits": number;
+
+    /**
+     * Head The commit of the `HEAD` of the clone. Empty when the clone has no commits.
+     */
+    "head": string;
+
+    /**
+     * Uncommitted True when the changes have also the files that are not committed. False for a stopped sandbox.
+     */
+    "uncommitted": boolean;
+}
+
+/**
  * CloneInfo The clone of a sandbox in `clone` mode. Set only in `clone` mode.
  */
 export interface CloneInfo {
+    /**
+     * Branch The branch of the clone. Not set when the HEAD of the clone is detached.
+     */
+    "branch"?: string | null;
+
+    /**
+     * Branches The branches of the clone. The commits that no branch has come
+     * under a name that Sandpit makes: `tags/<tag>` for a new tag, and
+     * `detached-HEAD` for a detached HEAD. Not set when the clone has
+     * more than 200 branches.
+     */
+    "branches"?: CloneBranch[] | null;
+
+    /**
+     * CheckedAt The time of the last check of the clone. The numbers of the fields below are from this check.
+     */
+    "checked_at"?: string | null;
+
+    /**
+     * Head The commit ID of the HEAD of the clone.
+     */
+    "head"?: string | null;
+
+    /**
+     * Note Why the last check of the clone, or the last automatic fetch of its commits, did not work.
+     */
+    "note"?: string | null;
+
+    /**
+     * Origin The URL of the remote `origin` in the clone, with no credentials. Not set when the clone got no `origin`.
+     */
+    "origin"?: string | null;
+
     /**
      * Path The path of the clone in the guest.
      */
@@ -533,13 +875,96 @@ export interface CloneInfo {
      * Source The host repository. The guest gets it read-only at `/run/sandbox/source`.
      */
     "source": string;
+
+    /**
+     * Stashes The number of Git stash entries in the clone. They are lost when you remove the sandbox.
+     */
+    "stashes"?: number | null;
+
+    /**
+     * Unchecked True when the clone can have more commits and changes than the
+     * numbers tell: the sandbox runs, or the daemon could not check
+     * the clone before the stop.
+     */
+    "unchecked"?: boolean | null;
+
+    /**
+     * UncommittedFiles The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox. A file that the daemon copied from the host does not count while it has the same content.
+     */
+    "uncommitted_files"?: number | null;
+
+    /**
+     * UnfetchedCommits The number of commits that are only on the disk of the sandbox. They are lost when you remove the sandbox.
+     */
+    "unfetched_commits"?: number | null;
+
+    /**
+     * UnmergedCommits The number of commits that the host repository has only in the branches of `remote`.
+     */
+    "unmerged_commits"?: number | null;
 }
 
 /**
+ * CopiedFiles The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+ */
+export interface CopiedFiles {
+    /**
+     * Count The number of files.
+     */
+    "count": number;
+
+    /**
+     * Names The paths of the first files, relative to the top folder of the repository.
+     */
+    "names": string[] | null;
+}
+
+/**
+ * CredentialSandbox A running sandbox that uses a credential that changed. The gateway
+ * uses a new value at once. A credential that is new for the sandbox
+ * also needs guest variables or credential files. The daemon gives
+ * them to the sandbox, and each process that starts later has them.
+ */
+export interface CredentialSandbox {
+    "name": string;
+
+    /**
+     * Restart `none`: the agent can use the credential now. `agent`: the agent
+     * runs since before the change. End the agent and start it again:
+     * the sandbox can run on. `sandbox`: only the next start of the
+     * sandbox gives the credential to the agent.
+     */
+    "restart": CredentialSandboxRestart;
+}
+
+/**
+ * CredentialSandboxRestart `none`: the agent can use the credential now. `agent`: the agent
+ * runs since before the change. End the agent and start it again:
+ * the sandbox can run on. `sandbox`: only the next start of the
+ * sandbox gives the credential to the agent.
+ */
+export enum CredentialSandboxRestart {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for CredentialSandboxRestart.
+     */
+    CredentialRestartAgent = "agent",
+    CredentialRestartNone = "none",
+    CredentialRestartSandbox = "sandbox",
+};
+
+/**
  * CustomSecretSpec The definition of a custom secret. The daemon replaces the placeholder
- * with the value only in requests to `host`, in headers, in the query
- * and in the body. The placeholder in a request to another host is a
- * credential misuse, and the daemon blocks the request.
+ * with the value only in requests to `hosts`, and only in `places`. The
+ * placeholder in a request to another host is a credential misuse, and
+ * the daemon blocks the request. It also blocks a request to a host of
+ * the secret with the placeholder in another place.
+ * 
+ * Give `hosts`, or `host` for one host.
  */
 export interface CustomSecretSpec {
     /**
@@ -548,11 +973,29 @@ export interface CustomSecretSpec {
     "env"?: string[] | null;
 
     /**
-     * Host The one host that gets the value, for example `api.stripe.com`.
-     * Use a host name or an IP address, with an optional `:port`. Do
-     * not use `*` or `**`.
+     * Host One host that gets the value, as an item of `hosts`.
      */
-    "host": string;
+    "host"?: string | null;
+
+    /**
+     * Hosts The hosts that get the value, for example `api.stripe.com`. Use a
+     * host name or an IP address, with an optional `:port`.
+     * `*.example.com` is for the names with one more label, for
+     * example `api.example.com`. `**.example.com` is for all names
+     * below `example.com`. A wildcard is not for `example.com` itself:
+     * add that host too. The wildcard is the first label only, and the
+     * domain after it must belong to one owner: `*.com` and
+     * `*.github.io` are not valid.
+     */
+    "hosts"?: string[] | null;
+
+    /**
+     * Places The places of a request where the daemon replaces the placeholder.
+     * The default for a new definition is `header` only. A server can
+     * show the query and the body to other people, for example in a log
+     * or in a web page, so add them only when the service needs them.
+     */
+    "places"?: SecretPlace[] | null;
 
     /**
      * Prefix The start of the placeholder, for tools that check the format of a key. The default is `sandpit-cs-`.
@@ -565,7 +1008,14 @@ export interface CustomSecretSpec {
  */
 export interface DaemonSettings {
     /**
-     * Agents The template of each agent that the settings change (`agents`): agent name to template reference.
+     * AgentConfig `share` when the sandboxes get the configuration files of the
+     * user for the agent (`agent_config`), else `off`. Not set when the
+     * settings file has no value, which means `off`.
+     */
+    "agent_config"?: string | null;
+
+    /**
+     * Agents The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference, or to the short name of a base template.
      */
     "agents"?: { [_ in string]?: string } | null;
 
@@ -583,6 +1033,15 @@ export interface DaemonSettings {
      * McpGateway True when new sandboxes get the MCP gateway (`mcp.gateway`).
      */
     "mcp_gateway"?: boolean | null;
+
+    /**
+     * PortsAutoPublish What happens with a port that a program in a sandbox listens on
+     * and that is not published (`ports.auto_publish`). With `off`, a
+     * client can show the port. With `ask`, a client asks the user if
+     * the daemon must publish the port. With `on`, the daemon publishes
+     * the port itself.
+     */
+    "ports_auto_publish"?: DaemonSettingsPortsAutoPublish | null;
     "resources": Resources;
 
     /**
@@ -592,9 +1051,35 @@ export interface DaemonSettings {
 }
 
 /**
+ * DaemonSettingsPortsAutoPublish What happens with a port that a program in a sandbox listens on
+ * and that is not published (`ports.auto_publish`). With `off`, a
+ * client can show the port. With `ask`, a client asks the user if
+ * the daemon must publish the port. With `on`, the daemon publishes
+ * the port itself.
+ */
+export enum DaemonSettingsPortsAutoPublish {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for DaemonSettingsPortsAutoPublish.
+     */
+    PortsAutoPublishAsk = "ask",
+    PortsAutoPublishOff = "off",
+    PortsAutoPublishOn = "on",
+};
+
+/**
  * DaemonSettingsUpdate defines model for DaemonSettingsUpdate.
  */
 export interface DaemonSettingsUpdate {
+    /**
+     * AgentConfig `share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not.
+     */
+    "agent_config"?: DaemonSettingsUpdateAgentConfig | null;
+
     /**
      * Backend The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
      */
@@ -608,9 +1093,39 @@ export interface DaemonSettingsUpdate {
 }
 
 /**
+ * DaemonSettingsUpdateAgentConfig `share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not.
+ */
+export enum DaemonSettingsUpdateAgentConfig {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for DaemonSettingsUpdateAgentConfig.
+     */
+    Off = "off",
+    Share = "share",
+};
+
+/**
  * DiskUsage defines model for DiskUsage.
  */
 export interface DiskUsage {
+    /**
+     * BuildCacheBytes The size of the builder sandboxes, which keep the build cache.
+     * They are not in `sandboxes`. `total_bytes` includes it.
+     */
+    "build_cache_bytes"?: number | null;
+
+    /**
+     * LeftoverBytes The files in the template store that no template uses, for example
+     * from a pull that stopped. `templates_bytes` includes them.
+     * `POST /v1/templates/prune` removes them. Not set while a pull
+     * runs, because the files can be of that pull.
+     */
+    "leftover_bytes"?: number | null;
+
     /**
      * MirrorBytes The size of the cache of the registry mirror. `total_bytes` includes it.
      */
@@ -621,8 +1136,19 @@ export interface DiskUsage {
      */
     "package_cache_bytes"?: number | null;
     "sandboxes": SandboxUsage[] | null;
+
+    /**
+     * Templates The templates, as in `GET /v1/templates`. `templates_bytes` also
+     * includes the downloaded layers and the kits.
+     */
+    "templates"?: Template[] | null;
     "templates_bytes": number;
     "total_bytes": number;
+
+    /**
+     * Volumes The volumes of kits. `total_bytes` includes them.
+     */
+    "volumes"?: VolumeUsage[] | null;
 }
 
 /**
@@ -631,6 +1157,17 @@ export interface DiskUsage {
 export interface DisplaySize {
     "height": number;
     "width": number;
+}
+
+/**
+ * Download The download of the layers of a template image. An operation has it
+ * only while it downloads layers. The layers that the host has already
+ * do not count. The `operation` events never have it: poll the
+ * operation.
+ */
+export interface Download {
+    "done_bytes": number;
+    "total_bytes": number;
 }
 
 /**
@@ -714,6 +1251,16 @@ export interface Error {
      *   the operation needs.
      * - `display_off`: the sandbox has no display. The display is
      *   fixed at create.
+     * - `port_closed`: no server listens on the port in the sandbox.
+     * - `builder_lost`: the builder sandbox with the build cache did
+     *   not start, and the daemon removed it. Try again one time.
+     * - `host_only`: only a client on the computer of the daemon can
+     *   change the setting.
+     * - `sensitive_folder`: the workspace or a mount is the home folder
+     *   of the user, holds it, or has keys or logins. The message
+     *   names what an agent can read there.
+     * - `agent_running`: the agent session runs already, so a request
+     *   cannot give it arguments.
      */
     "reason"?: string | null;
 }
@@ -859,6 +1406,24 @@ export interface GetPolicyLogParams {
     "sandbox"?: string | null;
     "decision"?: GetPolicyLogParamsDecision | null;
     "since"?: string | null;
+
+    /**
+     * Host Show only the records of this host. The value is a host pattern
+     * as in a rule, for example `*.example.com` or `example.com:443`,
+     * or an IP address or range. The value `*` gives the summary
+     * records for more than one host.
+     */
+    "host"?: string | null;
+
+    /**
+     * Rule Show only the records of the rule with this ID, for example `preset:default-deny`.
+     */
+    "rule"?: string | null;
+
+    /**
+     * Limit The largest number of records. The value 0 means the default. A
+     * value above 10000 counts as 10000.
+     */
     "limit"?: number | null;
 }
 
@@ -877,6 +1442,134 @@ export enum GetPolicyLogParamsDecision {
     GetPolicyLogParamsDecisionAllow = "allow",
     GetPolicyLogParamsDecisionDeny = "deny",
 };
+
+/**
+ * GetUsageParams defines parameters for GetUsage.
+ */
+export interface GetUsageParams {
+    /**
+     * Since The start of the time, in whole hours. Without it, the answer has all numbers that the daemon keeps.
+     */
+    "since"?: string | null;
+
+    /**
+     * By What one item stands for. Without it, it is `sandbox`.
+     */
+    "by"?: UsageGroup | null;
+
+    /**
+     * Sandbox Count only the sandbox with this ID or name. The sandbox can be removed already.
+     */
+    "sandbox"?: string | null;
+}
+
+/**
+ * GuardAlert An alert of a workspace guard. The names of files come from the
+ * sandbox, so they are untrusted. No field has a value of the Git
+ * config.
+ */
+export interface GuardAlert {
+    /**
+     * Action What Sandpit did: `removed` (it removed a new file or value),
+     * `restored` (it wrote the earlier file or value again), `moved` (it
+     * moved the file to `moved_to`), `found` (the change is still
+     * there), `failed` (it could not verify the file) or `replaced` (you
+     * restored an alert, and this is the file that was there).
+     */
+    "action": string;
+
+    /**
+     * Command The command that undoes the action of Sandpit or that removes the change, for example `sandpit guard restore g-1a2b3c4d`.
+     */
+    "command"?: string | null;
+
+    /**
+     * Copy The path of the copy on the host. Not set for a symbolic link and for a file that was not there.
+     */
+    "copy"?: string | null;
+
+    /**
+     * Count How often the same change came.
+     */
+    "count": number;
+    "first_at": string;
+
+    /**
+     * Id The ID of the alert, for example `g-1a2b3c4d`.
+     */
+    "id": string;
+
+    /**
+     * Key The key in the Git config.
+     */
+    "key"?: string | null;
+
+    /**
+     * Kind The kind of the alert, as in the `alert` event:
+     * `git-hook-restored`, `git-config` or `host-file`. A later version
+     * can have more.
+     */
+    "kind": string;
+    "last_at": string;
+
+    /**
+     * Message What happened.
+     */
+    "message": string;
+
+    /**
+     * MovedTo The path where Sandpit moved the file because it could not make a copy.
+     */
+    "moved_to"?: string | null;
+
+    /**
+     * Parts The parts of the file that changed, for example `scripts.postinstall`.
+     */
+    "parts"?: string[] | null;
+
+    /**
+     * Path The path of the file on the host.
+     */
+    "path"?: string | null;
+
+    /**
+     * Restorable True when Sandpit has a copy that a restore can write.
+     */
+    "restorable": boolean;
+
+    /**
+     * Sandbox The name of the sandbox. The sandbox can be removed.
+     */
+    "sandbox": string;
+    "sandbox_id": string;
+
+    /**
+     * State `open`, `accepted` or `restored`.
+     */
+    "state": string;
+
+    /**
+     * Writer Who wrote the file: `sandbox` or `host`. Not set when Sandpit does
+     * not know it. A file of the agent has your user ID, as a file of
+     * your own programs.
+     */
+    "writer"?: string | null;
+}
+
+/**
+ * GuardInfo The open alerts of the workspace guards for this sandbox. Not set when there is none.
+ */
+export interface GuardInfo {
+    /**
+     * Alerts The newest open alerts, at most 20, the newest first.
+     */
+    "alerts": GuardAlert[] | null;
+
+    /**
+     * Open The number of the open alerts.
+     */
+    "open": number;
+}
 
 /**
  * HostMount A folder on the host that the daemon keeps for a kit (`host-mount@1`). A kit never names a host path.
@@ -1232,6 +1925,81 @@ export interface KitWidening {
 }
 
 /**
+ * ListeningPort A TCP port that a program in a running sandbox listens on, and that a
+ * published port can reach.
+ */
+export interface ListeningPort {
+    /**
+     * Agent True when the coding agent itself listens on the port, for
+     * example for its login. The daemon never publishes such a port
+     * itself.
+     */
+    "agent"?: boolean | null;
+
+    /**
+     * GuestPort The TCP port in the guest.
+     */
+    "guest_port": number;
+
+    /**
+     * Process The name of the program, for example `node`. Not set when the
+     * guest agent cannot tell it. It has no control character.
+     */
+    "process"?: string | null;
+
+    /**
+     * Published True when the sandbox publishes the guest port.
+     */
+    "published": boolean;
+}
+
+/**
+ * LogLevel defines model for LogLevel.
+ */
+export enum LogLevel {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for LogLevel.
+     */
+    LogLevelDebug = "debug",
+    LogLevelError = "error",
+    LogLevelInfo = "info",
+    LogLevelWarn = "warn",
+};
+
+/**
+ * MemoryKill The processes in a running sandbox that the kernel of the host
+ * stopped because of the memory, since the sandbox started. The sandbox
+ * continues to run. Only the gVisor backend can tell it. Not set when
+ * there is no such process. When the kernel stops the sandbox itself,
+ * see `stop_reason`.
+ */
+export interface MemoryKill {
+    /**
+     * At The time of the last one.
+     */
+    "at": string;
+
+    /**
+     * Count The number of processes.
+     */
+    "count": number;
+
+    /**
+     * Reason Why the kernel stopped the processes. A later version can have
+     * more reasons.
+     * 
+     * - `memory-limit`: the sandbox needed more than its memory limit.
+     * - `host-memory`: the host had no free memory.
+     */
+    "reason": string;
+}
+
+/**
  * MirrorInfo The pull-through registry mirror of the daemon.
  */
 export interface MirrorInfo {
@@ -1262,11 +2030,46 @@ export interface MirrorInfo {
 }
 
 /**
+ * ModelServer A model server for an agent: a server on the daemon host, for example
+ * Ollama, a server on the network, or OpenRouter.
+ */
+export interface ModelServer {
+    /**
+     * BaseUrl The URL of the server, as a program on the daemon host uses it,
+     * for example `http://localhost:11434`. In a create, an empty value
+     * selects the usual address of the provider.
+     */
+    "base_url"?: string | null;
+
+    /**
+     * ContextWindow The context window of the model in tokens. In a create, 0 selects
+     * the value that the server tells. Not set in a sandbox when the
+     * daemon does not know it.
+     */
+    "context_window"?: number | null;
+
+    /**
+     * Name The name of the model on the server. In a create, an empty value
+     * selects the only model of a local server.
+     */
+    "name"?: string | null;
+
+    /**
+     * Provider The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+     * `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+     * create, an empty value selects the provider of the setting
+     * `agent_models`, and `none` selects the model service of the agent.
+     */
+    "provider"?: string | null;
+}
+
+/**
  * Mount defines model for Mount.
  */
 export interface Mount {
     /**
-     * Destination Absolute guest path.
+     * Destination Absolute guest path. In a create request, a path that starts
+     * with `~/` is in the home folder of the sandbox user.
      */
     "destination": string;
     "read_only"?: boolean | null;
@@ -1283,13 +2086,52 @@ export interface Mount {
 }
 
 /**
- * NetworkRecord defines model for NetworkRecord.
+ * NetworkLogInfo The state of the network log. Its file is `paths.audit_log`.
+ */
+export interface NetworkLogInfo {
+    /**
+     * Error The last write error. Not set when no record is lost.
+     */
+    "error"?: string | null;
+
+    /**
+     * Failing True when the daemon could not write the last record.
+     */
+    "failing": boolean;
+
+    /**
+     * LastLostAt The time of the last lost record.
+     */
+    "last_lost_at"?: string | null;
+
+    /**
+     * Lost The number of records that the daemon could not write to the file since it started.
+     */
+    "lost": number;
+}
+
+/**
+ * NetworkRecord A decision about a connection, a request or a DNS query. For a sandbox
+ * that makes the same denied connection again and again, the log has the
+ * first records of each minute, and then one summary record with
+ * `count`. A summary record has `ip`, `method`, `path` and `status`
+ * only when they are the same in all the records that it stands for.
  */
 export interface NetworkRecord {
     "bytes_received"?: number | null;
     "bytes_sent"?: number | null;
+
+    /**
+     * Count The number of records that this summary record stands for. A record
+     * with no `count` is one decision.
+     */
+    "count"?: number | null;
     "decision": NetworkRecordDecision;
     "duration_ms"?: number | null;
+
+    /**
+     * Host The host name. `*` in a summary record for more than one host.
+     */
     "host": string;
     "ip"?: string | null;
 
@@ -1324,13 +2166,19 @@ export interface NetworkRecord {
      * request to `mcp.sandpit.internal:8811` itself gets no record. A
      * refused one has the path type `tcp` or `forward`. `host-port` is a
      * connection from a guest port to a host port of a kit
-     * (`host-port@1`).
+     * (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+     * `icmp` is dropped ICMP echo requests (`ping`).
      */
     "path_type": PathType;
     "port": number;
     "reason"?: string | null;
     "rule_id": string;
     "sandbox": string;
+
+    /**
+     * Since The time of the first record that a summary record stands for.
+     */
+    "since"?: string | null;
     "status"?: number | null;
     "time": string;
 }
@@ -1352,6 +2200,47 @@ export enum NetworkRecordDecision {
 };
 
 /**
+ * NotificationInfo How the daemon shows the notifications about the agents.
+ */
+export interface NotificationInfo {
+    /**
+     * Events The events that cause a notification (`notifications.events` in the settings).
+     */
+    "events": string[] | null;
+
+    /**
+     * Reason Why no desktop shows the notifications, and what to do.
+     */
+    "reason"?: string | null;
+
+    /**
+     * ShownBy The program that shows the next notification. `app`: the desktop
+     * app. `desktop`: the daemon, on the desktop of its host. `none`:
+     * no desktop shows it, so only an attached terminal can.
+     */
+    "shown_by": NotificationInfoShownBy;
+}
+
+/**
+ * NotificationInfoShownBy The program that shows the next notification. `app`: the desktop
+ * app. `desktop`: the daemon, on the desktop of its host. `none`:
+ * no desktop shows it, so only an attached terminal can.
+ */
+export enum NotificationInfoShownBy {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for NotificationInfoShownBy.
+     */
+    NotificationInfoShownByApp = "app",
+    NotificationInfoShownByDesktop = "desktop",
+    NotificationInfoShownByNone = "none",
+};
+
+/**
  * Operation defines model for Operation.
  */
 export interface Operation {
@@ -1367,6 +2256,14 @@ export interface Operation {
      */
     "checkpoint"?: Checkpoint | null;
     "created_at": string;
+
+    /**
+     * Download The download of the layers of a template image. An operation has it
+     * only while it downloads layers. The layers that the host has already
+     * do not count. The `operation` events never have it: poll the
+     * operation.
+     */
+    "download"?: Download | null;
     "error"?: Error | null;
     "finished_at": string | null;
     "id": string;
@@ -1377,17 +2274,41 @@ export interface Operation {
      */
     "login"?: SecretLogin | null;
     "progress"?: string | null;
+
+    /**
+     * Reused Only for `sandbox.create`. `true`: the sandbox existed before the
+     * request, and the operation made no new one. `false`: the
+     * operation makes the sandbox. A daemon of an older version does
+     * not send it.
+     */
+    "reused"?: boolean | null;
+
+    /**
+     * Revision A number that grows with each change of the state, the progress
+     * text or the login. Give it to `getOperation` to wait for the next
+     * change. The operation events do not have it.
+     */
+    "revision"?: number | null;
     "sandbox"?: Sandbox | null;
     "state": OperationState;
 
     /**
-     * Target Sandbox ID, template reference or kit reference. For
+     * Target Sandbox ID, template reference or kit reference. For a
+     * `template.pull` of an agent, it can be the name of the agent. For
      * `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-     * the MCP server as `<scope>/<name>`. For `sandbox.fork`, the name
-     * of the new sandbox.
+     * the MCP server as `<scope>/<name>`. For `agent.update`, the
+     * name of the agent. For `sandbox.fork`, the name of the new
+     * sandbox.
      */
     "target"?: string | null;
     "template"?: Template | null;
+
+    /**
+     * Warnings What is special in the result, for example the reason for
+     * another base image. The warnings of a new sandbox are in
+     * `sandbox.warnings`.
+     */
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -1402,6 +2323,8 @@ export enum OperationKind {
     /**
      * Defines values for OperationKind.
      */
+    OperationKindAgentUpdate = "agent.update",
+    OperationKindBuilderRelease = "builder.release",
     OperationKindCheckpointCreate = "checkpoint.create",
     OperationKindCheckpointRestore = "checkpoint.restore",
     OperationKindKitPull = "kit.pull",
@@ -1412,11 +2335,13 @@ export enum OperationKind {
     OperationKindSandboxImport = "sandbox.import",
     OperationKindSandboxRecreate = "sandbox.recreate",
     OperationKindSandboxRemove = "sandbox.remove",
+    OperationKindSandboxRestart = "sandbox.restart",
     OperationKindSandboxStart = "sandbox.start",
     OperationKindSandboxStop = "sandbox.stop",
     OperationKindSecretLogin = "secret.login",
     OperationKindTemplateImport = "template.import",
     OperationKindTemplatePull = "template.pull",
+    OperationKindTemplatePush = "template.push",
     OperationKindTemplateSave = "template.save",
 };
 
@@ -1669,7 +2594,8 @@ export enum PackageCacheScope {
  * request to `mcp.sandpit.internal:8811` itself gets no record. A
  * refused one has the path type `tcp` or `forward`. `host-port` is a
  * connection from a guest port to a host port of a kit
- * (`host-port@1`).
+ * (`host-port@1`). `udp` is dropped UDP packets other than DNS, and
+ * `icmp` is dropped ICMP echo requests (`ping`).
  */
 export enum PathType {
     /**
@@ -1683,11 +2609,13 @@ export enum PathType {
     PathTypeDns = "dns",
     PathTypeForward = "forward",
     PathTypeHostPort = "host-port",
+    PathTypeIcmp = "icmp",
     PathTypeIntercepted = "intercepted",
     PathTypeMcp = "mcp",
     PathTypeMirror = "mirror",
     PathTypeTcp = "tcp",
     PathTypeTransparent = "transparent",
+    PathTypeUdp = "udp",
 };
 
 /**
@@ -1767,8 +2695,31 @@ export enum PolicyCheckResultDecision {
  */
 export interface PolicyRule {
     "decision": RuleDecision;
+
+    /**
+     * Existed True in the answer of `POST /v1/policy/rules` when the policy had
+     * the same rule already. The daemon then adds no second rule.
+     */
+    "existed"?: boolean | null;
+
+    /**
+     * Groups The names of the groups. Set only for the kind `group`.
+     */
+    "groups"?: string[] | null;
+
+    /**
+     * Hosts The host patterns. For the kind `group`, these are all hosts of
+     * the groups. A group can allow only some downloads from a host:
+     * see `downloads` of `GET /v1/policy/groups`.
+     */
     "hosts": string[] | null;
     "id": string;
+
+    /**
+     * Kind `network` allows or denies connections to hosts. `http` narrows an
+     * allowed host to some methods and paths. `group` allows the hosts of
+     * groups (see `GET /v1/policy/groups`).
+     */
     "kind": RuleKind;
 
     /**
@@ -1797,6 +2748,13 @@ export interface PolicyRule {
      * sandbox.
      */
     "source": PolicyRuleSource;
+
+    /**
+     * Warnings The reasons why the rule has no effect now, or not the effect
+     * that the user expects. Only the answer of
+     * `POST /v1/policy/rules` has them.
+     */
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -1804,7 +2762,23 @@ export interface PolicyRule {
  */
 export interface PolicyRuleCreate {
     "decision": RuleDecision;
+
+    /**
+     * Groups The names of groups, for the kind `group`.
+     */
+    "groups"?: string[] | null;
+
+    /**
+     * Hosts The host patterns. The kinds `network` and `http` need at least
+     * one. For the kind `group`, send an empty list.
+     */
     "hosts": string[] | null;
+
+    /**
+     * Kind `network` allows or denies connections to hosts. `http` narrows an
+     * allowed host to some methods and paths. `group` allows the hosts of
+     * groups (see `GET /v1/policy/groups`).
+     */
     "kind": RuleKind;
     "methods"?: string[] | null;
     "paths"?: string[] | null;
@@ -1882,6 +2856,14 @@ export enum PolicyRuleSource {
  */
 export interface Port {
     /**
+     * Auto True when the daemon published the port itself, because a program
+     * in the sandbox listens on it (`ports.auto_publish`). The daemon
+     * removes the port when the program or the sandbox stops. A publish
+     * of the same port keeps it.
+     */
+    "auto"?: boolean | null;
+
+    /**
      * Connections The number of open connections through the port.
      */
     "connections"?: number | null;
@@ -1899,10 +2881,16 @@ export interface Port {
 
     /**
      * HostIp The host address, an IPv4 or IPv6 address. The default is
-     * `127.0.0.1`, so only programs on the host can connect. An address
-     * that is not a loopback address lets other computers connect.
+     * `127.0.0.1`, so only programs on the host can connect. In a
+     * request, `localhost` is also correct: it is `127.0.0.1`. An
+     * address that is not a loopback address lets other computers
+     * connect.
      */
     "host_ip"?: string | null;
+
+    /**
+     * HostPort The host port. In a request, 0 means that the daemon selects a free host port. It is never 0 in an answer.
+     */
     "host_port": number;
     "protocol"?: PortProtocol | null;
 
@@ -2057,9 +3045,35 @@ export interface Resources {
 }
 
 /**
+ * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+ * example after a restart of the computer. `no`: the sandbox stays
+ * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+ * before and nobody stopped it.
+ */
+export enum RestartPolicy {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for RestartPolicy.
+     */
+    RestartNo = "no",
+    RestartUnlessStopped = "unless-stopped",
+};
+
+/**
  * ReviewApply defines model for ReviewApply.
  */
 export interface ReviewApply {
+    /**
+     * ConflictMarkers Write also the merged files that have changes to the same lines.
+     * Such a file has both versions between conflict markers. It needs
+     * `merge`.
+     */
+    "conflict_markers"?: boolean | null;
+
     /**
      * Discard Discard the selected changes, and do not apply them. They leave
      * the diff at once. The next start of the sandbox removes them, so
@@ -2071,10 +3085,31 @@ export interface ReviewApply {
      * DryRun Check the changes and tell what the daemon would do. Write nothing.
      */
     "dry_run"?: boolean | null;
+
+    /**
+     * Expect The changes that you saw, with their digests. When `expect` has
+     * an item for a folder of `paths`, give an item for each change in
+     * the folder: a change with no item is then in conflict, and
+     * `overwrite` does not apply it.
+     */
     "expect"?: ReviewExpect[] | null;
 
     /**
-     * Overwrite Apply also the changes that are in conflict with the host.
+     * Ignored Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path.
+     */
+    "ignored"?: boolean | null;
+
+    /**
+     * Merge Merge the text files that the host and the sandbox changed, as
+     * `git merge-file` does. The merge starts from the version of the
+     * file that the sandbox started from. When both sides changed the
+     * same lines, or the daemon does not have that version, the change
+     * stays in conflict.
+     */
+    "merge"?: boolean | null;
+
+    /**
+     * Overwrite Apply also the changes that are in conflict with the host. It does not work with `merge` and `skip_conflicts`.
      */
     "overwrite"?: boolean | null;
 
@@ -2082,28 +3117,41 @@ export interface ReviewApply {
      * Paths The changes to apply, as paths or folders relative to the workspace. Empty means all changes.
      */
     "paths"?: string[] | null;
+
+    /**
+     * SkipConflicts Leave out the changes that are in conflict, and the changes that need them, and apply the others.
+     */
+    "skip_conflicts"?: boolean | null;
 }
 
 /**
  * ReviewApplyItem defines model for ReviewApplyItem.
  */
 export interface ReviewApplyItem {
+    /**
+     * Action `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
+     */
     "action": ReviewApplyItemAction;
+
+    /**
+     * MergeConflicts The number of conflicts with markers in the merged file. Set only when the file has conflict markers.
+     */
+    "merge_conflicts"?: number | null;
     "path": string;
 
     /**
-     * Reason Why the change is refused, in conflict or skipped.
+     * Reason Why the change is refused, in conflict or skipped. For an applied change, it can hold a note.
      */
     "reason"?: string | null;
 
     /**
-     * Status `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+     * Status `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
      */
     "status": ReviewApplyItemStatus;
 }
 
 /**
- * ReviewApplyItemAction defines model for ReviewApplyItem.Action.
+ * ReviewApplyItemAction `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
  */
 export enum ReviewApplyItemAction {
     /**
@@ -2117,13 +3165,14 @@ export enum ReviewApplyItemAction {
     ReviewApplyItemActionChmod = "chmod",
     ReviewApplyItemActionDelete = "delete",
     ReviewApplyItemActionDiscard = "discard",
+    ReviewApplyItemActionMerge = "merge",
     ReviewApplyItemActionMkdir = "mkdir",
     ReviewApplyItemActionSymlink = "symlink",
     ReviewApplyItemActionWrite = "write",
 };
 
 /**
- * ReviewApplyItemStatus `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+ * ReviewApplyItemStatus `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
  */
 export enum ReviewApplyItemStatus {
     /**
@@ -2162,6 +3211,18 @@ export interface ReviewApplyResult {
     "checkpoint_warning"?: string | null;
     "conflicts": number;
     "dry_run": boolean;
+
+    /**
+     * Git The changes in the `.git` folders of the sandbox that are not in the
+     * list. They are private to the sandbox, because the daemon never
+     * applies them. The counts come from the guest, so they are untrusted.
+     */
+    "git"?: ReviewGitChanges | null;
+
+    /**
+     * Ignored The changes of the paths that `.gitignore` ignores and that are not in the list.
+     */
+    "ignored"?: ReviewIgnoredChanges | null;
     "items": ReviewApplyItem[] | null;
     "refused": number;
 }
@@ -2262,15 +3323,32 @@ export enum ReviewChangeKind {
 };
 
 /**
- * ReviewDiff The changes of a sandbox in review mode.
+ * ReviewDiff The changes of a sandbox in review or clone mode.
  */
 export interface ReviewDiff {
     "changes": ReviewChange[] | null;
 
     /**
+     * Clone The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode.
+     */
+    "clone"?: CloneDiff | null;
+
+    /**
+     * Git The changes in the `.git` folders of the sandbox that are not in the
+     * list. They are private to the sandbox, because the daemon never
+     * applies them. The counts come from the guest, so they are untrusted.
+     */
+    "git"?: ReviewGitChanges | null;
+
+    /**
      * Hidden The number of sandbox entries that are the same as the host entry, and so are not changes.
      */
     "hidden"?: number | null;
+
+    /**
+     * Ignored The changes of the paths that `.gitignore` ignores and that are not in the list.
+     */
+    "ignored"?: ReviewIgnoredChanges | null;
 
     /**
      * Sandbox The name of the sandbox.
@@ -2300,6 +3378,68 @@ export interface ReviewExpect {
 }
 
 /**
+ * ReviewGitChanges The changes in the `.git` folders of the sandbox that are not in the
+ * list. They are private to the sandbox, because the daemon never
+ * applies them. The counts come from the guest, so they are untrusted.
+ */
+export interface ReviewGitChanges {
+    /**
+     * Changes The number of changes in `.git` folders.
+     */
+    "changes": number;
+
+    /**
+     * Commits The number of commits of the branches and of `HEAD` of the sandbox that the host does not have.
+     */
+    "commits": number;
+
+    /**
+     * CommitsUnknown True when the sandbox can have more commits than `commits`, for example in a pack file.
+     */
+    "commits_unknown": boolean;
+
+    /**
+     * Stash True when the sandbox has a new Git stash.
+     */
+    "stash": boolean;
+}
+
+/**
+ * ReviewIgnoredChanges The changes of the paths that `.gitignore` ignores and that are not in the list.
+ */
+export interface ReviewIgnoredChanges {
+    /**
+     * Changes The number of changes.
+     */
+    "changes": number;
+
+    /**
+     * MorePaths The number of ignored paths that are not in `paths`.
+     */
+    "more_paths": number;
+
+    /**
+     * Paths The ignored paths with the most changes, for example `node_modules`. They come from the guest, so they are untrusted.
+     */
+    "paths": ReviewIgnoredPath[] | null;
+}
+
+/**
+ * ReviewIgnoredPath defines model for ReviewIgnoredPath.
+ */
+export interface ReviewIgnoredPath {
+    /**
+     * Changes The number of changes at the path.
+     */
+    "changes": number;
+
+    /**
+     * Path The path of an ignored folder or file.
+     */
+    "path": string;
+}
+
+/**
  * ReviewInfo The state of a sandbox in review mode. Set only in `review` mode.
  */
 export interface ReviewInfo {
@@ -2314,9 +3454,23 @@ export interface ReviewInfo {
     "checked_at"?: string | null;
 
     /**
-     * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox.
+     * Files The number of the changes in `pending` without the folders that
+     * only hold other changes. A new folder with nothing in it counts.
+     * An older daemon does not send it.
+     */
+    "files"?: number | null;
+
+    /**
+     * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. The changes in `.git` folders and of ignored paths do not count.
      */
     "pending": number;
+
+    /**
+     * Unchecked True when the sandbox can have more changes than `pending` tells:
+     * it ran after the last check, or the daemon could not count the
+     * changes at the stop.
+     */
+    "unchecked"?: boolean | null;
 }
 
 /**
@@ -2400,7 +3554,9 @@ export enum RuleDecision {
 };
 
 /**
- * RuleKind defines model for RuleKind.
+ * RuleKind `network` allows or denies connections to hosts. `http` narrows an
+ * allowed host to some methods and paths. `group` allows the hosts of
+ * groups (see `GET /v1/policy/groups`).
  */
 export enum RuleKind {
     /**
@@ -2411,6 +3567,7 @@ export enum RuleKind {
     /**
      * Defines values for RuleKind.
      */
+    Group = "group",
     Http = "http",
     Network = "network",
 };
@@ -2530,9 +3687,54 @@ export interface SSHSignRequest {
  * Sandbox defines model for Sandbox.
  */
 export interface Sandbox {
+    /**
+     * Accounts The accounts of the sandbox: the name of the account of each
+     * credential service that does not use the global secret.
+     */
+    "accounts"?: { [_ in string]?: string } | null;
     "agent": string;
+
+    /**
+     * AgentArgs The arguments that the sandbox keeps for each start of the agent.
+     */
+    "agent_args"?: string[] | null;
+
+    /**
+     * AgentChanged True when the agent file of the agent changed after this sandbox
+     * was made. The sandbox keeps the earlier values. A new sandbox
+     * gets the new values. Set only in the answer of `getSandbox`.
+     */
+    "agent_changed"?: boolean | null;
+
+    /**
+     * AgentConfig True when the sandbox gets the configuration files of the user for the agent at its next start.
+     */
+    "agent_config"?: boolean | null;
     "agent_session"?: AgentSession | null;
+
+    /**
+     * AgentStatus The state of the agent of a running sandbox. It comes from programs
+     * in the sandbox, so use it only as information for the user. It is
+     * not set when the sandbox does not run, before the agent starts, and
+     * when the sandbox started with an older version of Sandpit.
+     */
+    "agent_status"?: AgentStatus | null;
+
+    /**
+     * Ask True when the agent session keeps the permission prompts of the agent.
+     */
+    "ask"?: boolean | null;
+
+    /**
+     * AutoRemove The daemon removes the sandbox when it stops.
+     */
+    "auto_remove"?: boolean | null;
     "backend": string;
+
+    /**
+     * Builder Set only for a builder sandbox, which builds images and can keep the build cache.
+     */
+    "builder"?: SandboxBuilder | null;
 
     /**
      * Caches The package caches of a sandbox. Not set for none.
@@ -2550,11 +3752,25 @@ export interface Sandbox {
     "clone"?: CloneInfo | null;
 
     /**
-     * CpuUsageNs The CPU time that the sandbox used on the host since it started,
-     * in nanoseconds. Not set when the daemon cannot measure it.
+     * CopiedFiles The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+     */
+    "copied_files"?: CopiedFiles | null;
+
+    /**
+     * CpuUsageNs The CPU time that the sandbox used since it started, in
+     * nanoseconds. On vz and openvmm, the guest reports the time that
+     * its CPUs did work. Not set when the daemon cannot measure it.
      */
     "cpu_usage_ns"?: number | null;
     "created_at": string;
+
+    /**
+     * DiskStopBytes Set only for a running sandbox that started above its disk limit.
+     * The daemon stops the sandbox when the disk uses more than this
+     * number of bytes. Delete files in the sandbox, or copy your work
+     * out of it.
+     */
+    "disk_stop_bytes"?: number | null;
     "disk_usage_bytes"?: number | null;
 
     /**
@@ -2569,10 +3785,29 @@ export interface Sandbox {
     "forked_from"?: ForkSource | null;
 
     /**
-     * Helper Set only for a helper sandbox that the daemon made to run a local MCP server.
+     * Guard The open alerts of the workspace guards for this sandbox. Not set when there is none.
+     */
+    "guard"?: GuardInfo | null;
+
+    /**
+     * Helper Set only for a helper sandbox that the daemon made.
      */
     "helper"?: SandboxHelper | null;
+
+    /**
+     * HistoryGap One sentence that tells why the history can miss conversations of
+     * the agent. A remove of the sandbox then loses them. To copy them,
+     * start the sandbox and stop it again. Only for a sandbox that does
+     * not run. Not set when the history has all conversations, and when
+     * Sandpit keeps no history for the sandbox.
+     */
+    "history_gap"?: string | null;
     "id": string;
+
+    /**
+     * IdleTimeoutSeconds The daemon stops the sandbox when nobody uses it for this time. Not set when the idle timeout is off.
+     */
+    "idle_timeout_seconds"?: number | null;
 
     /**
      * Kit The kits of a sandbox. Set only for a sandbox with kits.
@@ -2589,6 +3824,13 @@ export interface Sandbox {
     "labels"?: { [_ in string]?: string } | null;
 
     /**
+     * LastUsedAt The last time that somebody or the agent used the sandbox. The
+     * daemon measures it about each 30 seconds. Not set for a sandbox
+     * that never ran.
+     */
+    "last_used_at"?: string | null;
+
+    /**
      * Limited Features that work only partly in this sandbox:
      * 
      * - `docker`: the Docker Engine runs with extra settings of the
@@ -2602,7 +3844,29 @@ export interface Sandbox {
     "limited"?: string[] | null;
 
     /**
-     * MemoryUsageBytes The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
+     * ListeningPorts The TCP ports that programs in the running sandbox listen on,
+     * sorted by port, also the ports that are not published. Not set
+     * when no program listens, and when the guest agent of the sandbox
+     * is too old to report them. The data comes from the guest: do not
+     * trust it.
+     */
+    "listening_ports"?: ListeningPort[] | null;
+
+    /**
+     * MemoryKill The processes in a running sandbox that the kernel of the host
+     * stopped because of the memory, since the sandbox started. The sandbox
+     * continues to run. Only the gVisor backend can tell it. Not set when
+     * there is no such process. When the kernel stops the sandbox itself,
+     * see `stop_reason`.
+     */
+    "memory_kill"?: MemoryKill | null;
+
+    /**
+     * MemoryUsageBytes The memory that the sandbox uses while it runs, in bytes. On
+     * gVisor and libkrun, this is the memory on the host. On vz and
+     * openvmm, the guest reports the memory that its programs use, and
+     * the microVM can use more memory on the host. Not set when the
+     * daemon cannot measure it.
      */
     "memory_usage_bytes"?: number | null;
 
@@ -2633,16 +3897,76 @@ export interface Sandbox {
     "mode": WorkspaceMode;
 
     /**
+     * Model The model server of the agent. Not set when the agent uses its own model service.
+     */
+    "model"?: ModelServer | null;
+
+    /**
      * Mounts The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace.
      */
     "mounts": Mount[] | null;
     "name": string;
 
     /**
+     * NetworkReceivedBytes The bytes that the sandbox received from the network since the
+     * daemon connected to this run. Not set for a sandbox that does not
+     * run.
+     */
+    "network_received_bytes"?: number | null;
+
+    /**
+     * NetworkSentBytes The bytes that the sandbox sent, as `network_received_bytes`.
+     */
+    "network_sent_bytes"?: number | null;
+
+    /**
+     * Operation The ID of the operation that works on the sandbox now, for
+     * example the create of another client. Only `GET
+     * /v1/sandboxes/{id}` gives it, and only in the states `creating`,
+     * `starting`, `stopping` and `removing`.
+     */
+    "operation"?: string | null;
+
+    /**
+     * Pending Settings of an update that wait for the next start of the sandbox. A
+     * field that is not set does not change. `resources` has only the limits
+     * that change. `mounts` and `shadows` have the full new lists, and
+     * `shadow_files` has the items of the new `shadows` that are files.
+     */
+    "pending"?: SandboxPending | null;
+
+    /**
      * Ports The published ports of the sandbox, with their live state.
      */
     "ports"?: Port[] | null;
+
+    /**
+     * Repair What a sandbox needs before it can start again. A sandbox gets it
+     * when an operation on it fails half way, or when the daemon or the
+     * host stops during the operation.
+     * 
+     * - `create`: the sandbox is not complete. Create it again with the
+     *   same name, agent and workspace: the daemon then completes the
+     *   sandbox and keeps its ID. Or remove it.
+     * - `recreate`: the disk of the sandbox is not complete. Recreate the
+     *   sandbox, or remove it.
+     * - `remove`: a part of the data of the sandbox is gone. Remove the
+     *   sandbox.
+     * - `state-file`: the daemon cannot read the state file of the
+     *   sandbox, and `error` says why. The other fields of the sandbox can
+     *   be empty. Correct the file and restart the daemon, or remove the
+     *   sandbox with `force`.
+     */
+    "repair"?: SandboxRepair | null;
     "resources": Resources;
+
+    /**
+     * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+     * example after a restart of the computer. `no`: the sandbox stays
+     * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+     * before and nobody stopped it.
+     */
+    "restart_policy"?: RestartPolicy | null;
 
     /**
      * Review The state of a sandbox in review mode. Set only in `review` mode.
@@ -2653,7 +3977,23 @@ export interface Sandbox {
      * Services Credential services with a placeholder in this sandbox.
      */
     "services"?: string[] | null;
+
+    /**
+     * ShadowFiles The items of `shadows` that are files. The others are folders.
+     */
+    "shadow_files"?: string[] | null;
+
+    /**
+     * Shadows The paths in the sandbox that have a sandbox-local folder or file.
+     */
     "shadows"?: string[] | null;
+
+    /**
+     * SharedWith The names of the other running sandboxes that can write files in
+     * the workspace of this sandbox. Not set when there is none. For
+     * parallel agents, use the mode `clone` or `worktree`.
+     */
+    "shared_with"?: string[] | null;
 
     /**
      * SshAgent SSH agent forwarding for a sandbox. The settings are fixed when the
@@ -2662,7 +4002,30 @@ export interface Sandbox {
      */
     "ssh_agent"?: SSHAgentConfig | null;
     "started_at": string | null;
+
+    /**
+     * State A sandbox stays `starting` until the lifecycle commands of its kits
+     * and the clone of its workspace end. In the state `error`, `error` of
+     * the sandbox says why, and `repair` says what the sandbox needs. A
+     * start of a sandbox in this state with no `repair` tries again.
+     */
     "state": SandboxState;
+
+    /**
+     * StopReason Why the sandbox stopped, when no user stopped it. It is also
+     * there while the daemon stops the sandbox. `error` has the text
+     * for the user. A later version can have more reasons.
+     * 
+     * - `disk-limit`: the disk used more than its limit, and the
+     *   daemon stopped the sandbox.
+     * - `memory-limit`: the sandbox needed more than its memory limit,
+     *   and the kernel of the host stopped it.
+     * - `host-memory`: the host had no free memory, and its kernel
+     *   stopped the sandbox.
+     * - `idle-timeout`: nobody used the sandbox for its idle timeout,
+     *   and the daemon stopped it.
+     */
+    "stop_reason"?: string | null;
     "template": TemplateRef;
     "warnings"?: string[] | null;
 
@@ -2675,6 +4038,11 @@ export interface Sandbox {
      * Workspace Empty for a mountless sandbox.
      */
     "workspace"?: string | null;
+
+    /**
+     * Worktree The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace.
+     */
+    "worktree"?: WorktreeInfo | null;
 }
 
 /**
@@ -2700,6 +4068,34 @@ export interface SandboxBranch {
      * Work The work of a sandbox as commits.
      */
     "work": SandboxWork;
+}
+
+/**
+ * SandboxBuilder Set only for a builder sandbox, which builds images and can keep the build cache.
+ */
+export interface SandboxBuilder {
+    /**
+     * Cache The key of the build cache. Not set for a builder with no cache.
+     */
+    "cache"?: string | null;
+
+    /**
+     * CacheLimitBytes The size limit of the build cache of the host
+     * (`templates.build_cache_size`). At the end of a build, make the
+     * cache in the builder smaller than this value: the daemon can only
+     * remove a complete builder. Not set for a builder with no cache.
+     */
+    "cache_limit_bytes"?: number | null;
+
+    /**
+     * InUse True while a build uses the builder.
+     */
+    "in_use": boolean;
+
+    /**
+     * UsedAt The end of the last build, or the start of the first one.
+     */
+    "used_at"?: string | null;
 }
 
 /**
@@ -2731,10 +4127,70 @@ export interface SandboxCaches {
  */
 export interface SandboxCreate {
     /**
-     * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
+     * Accounts The accounts of the sandbox: the key is a credential service, and
+     * the value is the name of an account. The sandbox then uses the
+     * secret of the scope `account_<name>` for the service, and never
+     * the global secret. A secret of the scope of the sandbox still
+     * comes first. The secret must exist. The accounts are fixed at
+     * create.
+     */
+    "accounts"?: { [_ in string]?: string } | null;
+
+    /**
+     * Agent Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`).
      */
     "agent": string;
+
+    /**
+     * AgentArgs Arguments for the command of the agent at each start. The sandbox
+     * keeps them. For the arguments of one run, use `agent_args` of
+     * `createExec`.
+     */
     "agent_args"?: string[] | null;
+
+    /**
+     * AgentConfig Share the configuration files of the user for the agent with the
+     * sandbox, read-only: the instructions, the skills, the commands
+     * and the subagents. Never a login, a hook, a plug-in or an MCP
+     * server. The default comes from the setting `agent_config`.
+     */
+    "agent_config"?: boolean | null;
+
+    /**
+     * AllowNetwork Hosts that the sandbox can connect to, as in a network rule, for
+     * example `api.example.com`, `*.example.com` or
+     * `10.1.2.3:22`. The daemon adds one policy rule for each host,
+     * with the scope of the sandbox and the source `user`, before the
+     * first start. For a sandbox that exists, it adds the rules that
+     * are missing. This field needs the `admin` scope, as a policy
+     * rule does.
+     */
+    "allow_network"?: string[] | null;
+
+    /**
+     * AllowSensitiveFolders Accept a workspace or a mount that is the home folder of the
+     * user, that holds it, or that has keys or logins. Without it,
+     * such a create gives `forbidden` with the reason
+     * `sensitive_folder`. The default is false.
+     */
+    "allow_sensitive_folders"?: boolean | null;
+
+    /**
+     * Ask Keep the permission prompts of the agent in its agent session.
+     * With no `ask`, a new sandbox gets the value of the setting
+     * `agent_ask`, and a sandbox that exists keeps its value. A create
+     * that uses a stopped sandbox changes the value.
+     */
+    "ask"?: boolean | null;
+
+    /**
+     * AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
+     * the idle timeout, and when the agent ends. It stays when it stopped
+     * because of an error, when it has changes of review mode that are
+     * not applied, and when it has work of clone mode that is not on the
+     * host. It does not work with the restart policy `unless-stopped`.
+     */
+    "auto_remove"?: boolean | null;
 
     /**
      * Backend Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
@@ -2744,6 +4200,14 @@ export interface SandboxCreate {
      * host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
      */
     "backend"?: string | null;
+
+    /**
+     * Builder Makes the sandbox a builder sandbox for one build of an image. The
+     * client has a lease on it. When the client does not renew the lease in
+     * time (`renewLease`), the daemon ends the build. End the lease with
+     * `releaseBuilder`.
+     */
+    "builder"?: BuilderCreate | null;
 
     /**
      * CacheScope The sandboxes that share the caches. `all` needs a token with the admin scope.
@@ -2760,10 +4224,57 @@ export interface SandboxCreate {
     "caches"?: PackageCacheName[] | null;
 
     /**
+     * CloneOrigin Give the clone the remote `origin` of the host repository, with no
+     * credentials in the URL. Only for the mode `clone`. The default is
+     * the setting `clone.origin`.
+     */
+    "clone_origin"?: boolean | null;
+
+    /**
+     * Credentials Give the sandbox the credential services of its agent and the
+     * custom secrets. With false, the sandbox gets no placeholder,
+     * and the gateway adds no secret to its requests. This value does
+     * not change after the create. It does not change the credentials
+     * of the kits.
+     */
+    "credentials"?: boolean | null;
+
+    /**
+     * DenyNetwork Hosts that the sandbox cannot connect to. The daemon adds the
+     * policy rules as for `allow_network`. A deny rule needs no
+     * `admin` scope here, because it only takes access away.
+     */
+    "deny_network"?: string[] | null;
+
+    /**
      * Display Turns on the virtual display with this screen size. The display is fixed at create.
      */
     "display"?: DisplaySize | null;
     "env"?: { [_ in string]?: string } | null;
+
+    /**
+     * IdleTimeoutSeconds Stop the sandbox when nobody uses it for this time. 0, the
+     * default, turns it off. The smallest time is 60 seconds.
+     */
+    "idle_timeout_seconds"?: number | null;
+
+    /**
+     * Include Files of the workspace that Git does not track, for the new clone
+     * (mode `clone`) or the new `worktree`. Each item is a pattern in
+     * the syntax of `.gitignore`, for example `.env`. A clone and a new
+     * worktree always get the ignored files that the file
+     * `.worktreeinclude` of the repository selects.
+     */
+    "include"?: string[] | null;
+
+    /**
+     * IncludeUncommitted Copy the changes of the workspace that are not committed into the
+     * new clone or the new `worktree`: the changed files, and the new
+     * files that Git does not ignore. Files that you deleted are also
+     * deleted there. When it is false, a sandbox in the mode `clone`
+     * gets a warning with the names of these files.
+     */
+    "include_uncommitted"?: boolean | null;
 
     /**
      * KitOptions Host values for some kit capabilities. Each host path needs the
@@ -2822,6 +4333,17 @@ export interface SandboxCreate {
      * does not fail.
      */
     "mode"?: WorkspaceMode | null;
+
+    /**
+     * Model The model server that the agent uses, in the place of its own
+     * model service. It is fixed at create. With no `model`, the
+     * setting `agent_models` applies. The provider `none` selects the
+     * model service of the agent. The daemon asks the server for its
+     * models, and the create fails when the server does not answer or
+     * does not have the model. A server that is not OpenRouter with
+     * its usual URL needs a token with the scope `admin`.
+     */
+    "model"?: ModelServer | null;
     "mounts"?: Mount[] | null;
 
     /**
@@ -2830,13 +4352,45 @@ export interface SandboxCreate {
     "name"?: string | null;
 
     /**
+     * Ports Guest ports to publish on the host, as for `POST
+     * /v1/sandboxes/{id}/ports`. The daemon reserves the host ports
+     * before it pulls the template, so a host port that is in use
+     * fails the create at once. With `host_port` 0, the daemon selects
+     * a free host port. When the request finds a sandbox that exists,
+     * the daemon publishes the ports that are missing.
+     */
+    "ports"?: Port[] | null;
+
+    /**
+     * Pull When the daemon pulls the template. `missing` pulls it when the
+     * host does not have it. `always` pulls it each time, and the
+     * create fails when the pull fails. `never` does not pull it: the
+     * create fails with `not_found` when the host does not have it.
+     * The daemon makes an official agent template, so `always` does
+     * not make it again, and `never` needs it on the host. For an
+     * agent file with install lines, the value is for the base image,
+     * when the daemon makes the template. A sandbox with kits has no
+     * pull policy, and a request that finds a sandbox that exists
+     * pulls nothing.
+     */
+    "pull"?: SandboxCreatePull | null;
+
+    /**
      * RejectCapabilities Optional capability types of the kits to turn off, for example `ssh-agent@1`.
      */
     "reject_capabilities"?: string[] | null;
     "resources"?: Resources | null;
 
     /**
-     * Shadows Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
+     * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+     * example after a restart of the computer. `no`: the sandbox stays
+     * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+     * before and nobody stopped it.
+     */
+    "restart_policy"?: RestartPolicy | null;
+
+    /**
+     * Shadows Workspace-relative paths that get a sandbox-local folder or file, for example `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when the host does not have it. An item with `*`, `?` or `[` that is not a path of the host is a pattern with the syntax of `.gitignore`, for example `.env*`. The sandbox gets each path that matches at the create.
      */
     "shadows"?: string[] | null;
 
@@ -2849,9 +4403,33 @@ export interface SandboxCreate {
     "start"?: boolean | null;
 
     /**
-     * Template Template image reference. The default comes from the agent.
+     * StartAgent False starts the sandbox with no agent session. `createExec`
+     * with `agent` starts the session later, for example with
+     * `agent_args` or `resume`. The next start of the sandbox starts
+     * the agent again. The default is true.
+     */
+    "start_agent"?: boolean | null;
+
+    /**
+     * Template Template image reference. The default comes from the agent. The
+     * short names `slim`, `docker` and `full` are the base templates
+     * of Sandpit, when the daemon has the function `base-templates`.
+     * A short name selects the base image of the official template of
+     * the agent. For the agent `shell`, it selects the template. When
+     * the request finds a sandbox that exists and whose base template
+     * has less than the short name asks for, the error is `conflict`.
      */
     "template"?: string | null;
+
+    /**
+     * Workdir The folder where the agent, and the commands with no folder,
+     * start: an absolute path in the sandbox, or a path in the
+     * workspace, for example `packages/api`. The default is the
+     * workspace. A folder of the host must exist. The sandbox makes
+     * another folder that does not exist. This value does not change
+     * after the create.
+     */
+    "workdir"?: string | null;
 
     /**
      * Workspace Absolute host path of the primary workspace. Empty for a mountless sandbox.
@@ -2859,10 +4437,46 @@ export interface SandboxCreate {
     "workspace"?: string | null;
 
     /**
-     * Worktree Make a Git worktree and a branch with this name on the host, and use it as the workspace.
+     * Worktree Make a Git worktree and a branch with this name on the host, and
+     * use it as the workspace. The folder is
+     * `REPOSITORY.worktrees/BRANCH`, next to the main work tree. A
+     * worktree that has the branch is used as it is.
      */
     "worktree"?: string | null;
+
+    /**
+     * WorktreeFrom The commit, the branch or the tag at which the new branch of
+     * `worktree` starts. The default is the `HEAD` of `workspace`. When
+     * the branch exists, it must contain the commit.
+     */
+    "worktree_from"?: string | null;
 }
+
+/**
+ * SandboxCreatePull When the daemon pulls the template. `missing` pulls it when the
+ * host does not have it. `always` pulls it each time, and the
+ * create fails when the pull fails. `never` does not pull it: the
+ * create fails with `not_found` when the host does not have it.
+ * The daemon makes an official agent template, so `always` does
+ * not make it again, and `never` needs it on the host. For an
+ * agent file with install lines, the value is for the base image,
+ * when the daemon makes the template. A sandbox with kits has no
+ * pull policy, and a request that finds a sandbox that exists
+ * pulls nothing.
+ */
+export enum SandboxCreatePull {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SandboxCreatePull.
+     */
+    SandboxCreatePullAlways = "always",
+    SandboxCreatePullMissing = "missing",
+    SandboxCreatePullNever = "never",
+};
 
 /**
  * SandboxDisplay The virtual display of a sandbox.
@@ -2973,9 +4587,12 @@ export interface SandboxFork {
 }
 
 /**
- * SandboxHelper Set only for a helper sandbox that the daemon made to run a local MCP server.
+ * SandboxHelper Set only for a helper sandbox that the daemon made.
  */
 export interface SandboxHelper {
+    /**
+     * Kind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
+     */
     "kind": SandboxHelperKind;
 
     /**
@@ -2984,13 +4601,13 @@ export interface SandboxHelper {
     "parent": string;
 
     /**
-     * Server The MCP server, as `<scope>/<name>`.
+     * Server The MCP server, as `<scope>/<name>`. Empty for the kind `build`.
      */
     "server": string;
 }
 
 /**
- * SandboxHelperKind defines model for SandboxHelper.Kind.
+ * SandboxHelperKind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
  */
 export enum SandboxHelperKind {
     /**
@@ -3001,6 +4618,7 @@ export enum SandboxHelperKind {
     /**
      * Defines values for SandboxHelperKind.
      */
+    SandboxHelperKindBuild = "build",
     SandboxHelperKindMcp = "mcp",
 };
 
@@ -3020,7 +4638,59 @@ export interface SandboxKitSummary {
 }
 
 /**
- * SandboxState defines model for SandboxState.
+ * SandboxPending Settings of an update that wait for the next start of the sandbox. A
+ * field that is not set does not change. `resources` has only the limits
+ * that change. `mounts` and `shadows` have the full new lists, and
+ * `shadow_files` has the items of the new `shadows` that are files.
+ */
+export interface SandboxPending {
+    /**
+     * Env The names of the environment variables that change. The values never show.
+     */
+    "env"?: string[] | null;
+    "mounts"?: Mount[] | null;
+    "resources"?: Resources | null;
+    "shadow_files"?: string[] | null;
+    "shadows"?: string[] | null;
+}
+
+/**
+ * SandboxRepair What a sandbox needs before it can start again. A sandbox gets it
+ * when an operation on it fails half way, or when the daemon or the
+ * host stops during the operation.
+ * 
+ *   - `create`: the sandbox is not complete. Create it again with the
+ *     same name, agent and workspace: the daemon then completes the
+ *     sandbox and keeps its ID. Or remove it.
+ *   - `recreate`: the disk of the sandbox is not complete. Recreate the
+ *     sandbox, or remove it.
+ *   - `remove`: a part of the data of the sandbox is gone. Remove the
+ *     sandbox.
+ *   - `state-file`: the daemon cannot read the state file of the
+ *     sandbox, and `error` says why. The other fields of the sandbox can
+ *     be empty. Correct the file and restart the daemon, or remove the
+ *     sandbox with `force`.
+ */
+export enum SandboxRepair {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SandboxRepair.
+     */
+    SandboxRepairCreate = "create",
+    SandboxRepairRecreate = "recreate",
+    SandboxRepairRemove = "remove",
+    SandboxRepairStateFile = "state-file",
+};
+
+/**
+ * SandboxState A sandbox stays `starting` until the lifecycle commands of its kits
+ * and the clone of its workspace end. In the state `error`, `error` of
+ * the sandbox says why, and `repair` says what the sandbox needs. A
+ * start of a sandbox in this state with no `repair` tries again.
  */
 export enum SandboxState {
     /**
@@ -3056,7 +4726,21 @@ export interface SandboxUsage {
      */
     "checkpoint_bytes"?: number | null;
     "id": string;
+    "last_used_at"?: string | null;
+
+    /**
+     * LimitBytes The disk limit of the sandbox.
+     */
+    "limit_bytes"?: number | null;
     "name": string;
+
+    /**
+     * State A sandbox stays `starting` until the lifecycle commands of its kits
+     * and the clone of its workspace end. In the state `error`, `error` of
+     * the sandbox says why, and `repair` says what the sandbox needs. A
+     * start of a sandbox in this state with no `repair` tries again.
+     */
+    "state"?: SandboxState | null;
 }
 
 /**
@@ -3120,13 +4804,41 @@ export interface Secret {
      * Oauth The OAuth record of a secret. The tokens stay on the host, and no field has a token.
      */
     "oauth"?: SecretOAuth | null;
+
+    /**
+     * Places The places of a request where the value of a custom secret goes. Set only for a custom secret.
+     */
+    "places"?: SecretPlace[] | null;
+
+    /**
+     * Sandboxes The running sandboxes that use the secret, and what each of them needs. The answer of a `PUT` always has it.
+     */
+    "sandboxes"?: CredentialSandbox[] | null;
+
+    /**
+     * Scope `global`: the secret is for all sandboxes. The name of a sandbox:
+     * the secret is only for that sandbox. `account_<name>`: the secret
+     * is only for the sandboxes that use the account (see
+     * `SandboxCreate.accounts`).
+     */
     "scope": string;
+
+    /**
+     * Status What the daemon knows about the value of a secret. It is not set when
+     * the daemon knows nothing. The daemon keeps it in memory only.
+     */
+    "status"?: SecretStatus | null;
 
     /**
      * Store `keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows. `helper:<name>` for a secret that a credential helper gives.
      */
     "store"?: string | null;
     "updated_at"?: string | null;
+
+    /**
+     * Warnings Problems of the new value, for example a value that looks like the key of another service. Only the answer to a change has them.
+     */
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -3223,6 +4935,11 @@ export interface SecretLogin {
     "redirect_uri"?: string | null;
 
     /**
+     * Sandboxes The running sandboxes that use the login, and what each of them needs. Set when the login is complete.
+     */
+    "sandboxes"?: CredentialSandbox[] | null;
+
+    /**
      * Scope `global`, or the name of a sandbox.
      */
     "scope": string;
@@ -3304,6 +5021,75 @@ export enum SecretOAuthOrigin {
 };
 
 /**
+ * SecretPlace A place of a request where the daemon replaces the placeholder of a custom secret: the values of the `header` fields, the `query` of the URL, or the `body`.
+ */
+export enum SecretPlace {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SecretPlace.
+     */
+    SecretPlaceBody = "body",
+    SecretPlaceHeader = "header",
+    SecretPlaceQuery = "query",
+};
+
+/**
+ * SecretStatus What the daemon knows about the value of a secret. It is not set when
+ * the daemon knows nothing. The daemon keeps it in memory only.
+ */
+export interface SecretStatus {
+    /**
+     * Hint What the user can do.
+     */
+    "hint"?: string | null;
+
+    /**
+     * Host The host that refused the value. The name can come from a sandbox.
+     */
+    "host"?: string | null;
+    "http_status"?: number | null;
+    "message": string;
+
+    /**
+     * Sandbox The sandbox that sent the refused request.
+     */
+    "sandbox"?: string | null;
+
+    /**
+     * State `ok`: the credential helper gave the value, or a server accepted
+     * it in a check. `rejected`: a server refused the value, for example
+     * with HTTP 401. `helper_failed`: the credential helper did not give
+     * the value, so requests to the hosts of the secret fail.
+     */
+    "state": SecretStatusState;
+    "time"?: string | null;
+}
+
+/**
+ * SecretStatusState `ok`: the credential helper gave the value, or a server accepted
+ * it in a check. `rejected`: a server refused the value, for example
+ * with HTTP 401. `helper_failed`: the credential helper did not give
+ * the value, so requests to the hosts of the secret fail.
+ */
+export enum SecretStatusState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SecretStatusState.
+     */
+    SecretStateHelperFailed = "helper_failed",
+    SecretStateOk = "ok",
+    SecretStateRejected = "rejected",
+};
+
+/**
  * Service defines model for Service.
  */
 export interface Service {
@@ -3320,11 +5106,6 @@ export interface Service {
      */
     "login_methods"?: SecretLoginMethod[] | null;
     "name": string;
-
-    /**
-     * Phase The phase of the Sandpit plan that added the service.
-     */
-    "phase": number;
 }
 
 /**
@@ -3352,6 +5133,23 @@ export interface SystemInfo {
     "default_backend": string;
 
     /**
+     * Features The names of the functions that a client can look for before it
+     * uses them. A daemon that does not have a function leaves its
+     * name out, and an old daemon does not send the field.
+     * `official-templates`: the daemon makes the official agent
+     * templates. `agent-versions`: the daemon has the operations
+     * `listAgents` and `updateAgent`. `base-templates`: the daemon
+     * knows the short names `slim`, `docker` and `full` of the base
+     * templates.
+     * `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+     * and `headless`, and a create and a start have `start_agent`.
+     * `sensitive-folders`: a create and an update have
+     * `allow_sensitive_folders`.
+     * `agent-config`: a create has `agent_config`.
+     */
+    "features"?: string[] | null;
+
+    /**
      * KitCapabilities The capability types of kits that this daemon supports, for example `network-policy@2`.
      */
     "kit_capabilities"?: string[] | null;
@@ -3360,12 +5158,27 @@ export interface SystemInfo {
      * KitSpecVersion The version of the Kit Specification that the daemon uses, for example `3.0.0-m.14`.
      */
     "kit_spec_version"?: string | null;
+
+    /**
+     * LogLevel The present level of the daemon log (see `setLogLevel`).
+     */
+    "log_level"?: LogLevel | null;
     "mcp"?: SystemMcpInfo | null;
 
     /**
      * Mirror The pull-through registry mirror of the daemon.
      */
     "mirror"?: MirrorInfo | null;
+
+    /**
+     * NetworkLog The state of the network log. Its file is `paths.audit_log`.
+     */
+    "network_log"?: NetworkLogInfo | null;
+
+    /**
+     * Notifications How the daemon shows the notifications about the agents.
+     */
+    "notifications"?: NotificationInfo | null;
     "org_policy"?: SystemOrgPolicyInfo | null;
     "os": string;
     "paths": { [_ in string]?: string } | null;
@@ -3374,6 +5187,17 @@ export interface SystemInfo {
     "sandboxes_running": number;
     "sandboxes_total": number;
     "secret_store": string;
+
+    /**
+     * SettingsError The error in the settings file. The daemon then uses the settings
+     * from before the error. Not set when the file is good.
+     */
+    "settings_error"?: string | null;
+
+    /**
+     * SettingsRestartKeys The settings with a new value that applies only after a restart of the daemon.
+     */
+    "settings_restart_keys"?: string[] | null;
 
     /**
      * SshAgent The SSH agent of the host that the daemon forwards to sandboxes.
@@ -3425,15 +5249,58 @@ export interface Template {
     "agent"?: string | null;
 
     /**
-     * BaseDiskBytes The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+     * AgentVersion The version of the agent. Not set when the template does not tell it.
+     */
+    "agent_version"?: string | null;
+
+    /**
+     * BaseDiskBytes The disk space of the disks that the microVM sandboxes of the
+     * template start from, also of the disk that other templates share.
+     * Not set when the template has no base disk.
      */
     "base_disk_bytes"?: number | null;
     "digest": string;
+
+    /**
+     * DiskBytes All the disk space that the template uses: the downloaded layers,
+     * the unpacked root file system and the base disk. It includes
+     * `shared_bytes`. A removal of the template frees `disk_bytes`
+     * minus `shared_bytes`.
+     */
+    "disk_bytes"?: number | null;
     "id": string;
     "in_use": boolean;
     "labels"?: { [_ in string]?: string } | null;
     "pulled_at": string;
+
+    /**
+     * Ref The newest name of the template, or its digest when it has no name.
+     */
     "ref": string;
+
+    /**
+     * Refs All names of the template, `ref` included.
+     */
+    "refs"?: string[] | null;
+
+    /**
+     * SharedBytes The part of `disk_bytes` that other templates or kits also use.
+     */
+    "shared_bytes"?: number | null;
+
+    /**
+     * Shares The parts of `shared_bytes`. Not set when the template shares
+     * nothing. For the disk space of several templates, add
+     * `disk_bytes` minus `shared_bytes` of each one, and add the share
+     * of each `id` one time.
+     */
+    "shares"?: TemplateShare[] | null;
+
+    /**
+     * SizeBytes The size of the unpacked root file system, also of the parts that
+     * other templates share. It is 0 when the template has only a base
+     * disk.
+     */
     "size_bytes": number;
     "workdir"?: string | null;
 }
@@ -3442,6 +5309,12 @@ export interface Template {
  * TemplateRef defines model for TemplateRef.
  */
 export interface TemplateRef {
+    /**
+     * Base The base template that the template starts from: `slim`,
+     * `docker` or `full`. Each one has all that the ones before it
+     * have. Not set when the template does not tell it.
+     */
+    "base"?: string | null;
     "digest"?: string | null;
     "ref": string;
 }
@@ -3474,6 +5347,18 @@ export interface TemplateSave {
      * Stop Stop a running sandbox first, and start it again after the save.
      */
     "stop"?: boolean | null;
+}
+
+/**
+ * TemplateShare Disk space that several templates use together.
+ */
+export interface TemplateShare {
+    "bytes": number;
+
+    /**
+     * Id The same for all templates that use this space. It is valid only in one answer.
+     */
+    "id": string;
 }
 
 /**
@@ -3523,6 +5408,154 @@ export enum TokenScope {
     TokenScopeRead = "read",
     TokenScopeRun = "run",
 };
+
+/**
+ * UsageGroup What one item of a usage report stands for. A day is a day in the time zone of the daemon.
+ */
+export enum UsageGroup {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for UsageGroup.
+     */
+    UsageGroupAgent = "agent",
+    UsageGroupDay = "day",
+    UsageGroupModel = "model",
+    UsageGroupSandbox = "sandbox",
+};
+
+/**
+ * UsageItem The usage of one sandbox, agent, model or day. It has only the names of its group.
+ */
+export interface UsageItem {
+    "agent"?: string | null;
+
+    /**
+     * CostUsd The estimated cost in US dollars. It is missing when no request has a price.
+     */
+    "cost_usd"?: number | null;
+
+    /**
+     * Day The day, for example `2026-01-31`.
+     */
+    "day"?: string | null;
+
+    /**
+     * IncompleteRequests The part of `requests` with no numbers or not the last ones, for example because the agent stopped the answer.
+     */
+    "incomplete_requests": number;
+
+    /**
+     * Model The name that the API gave. It is untrusted, but it has only the characters of a name. It is missing when the API gave none.
+     */
+    "model"?: string | null;
+
+    /**
+     * Provider The provider of the model, for example `anthropic`, or `other` for a host that Sandpit does not know.
+     */
+    "provider"?: string | null;
+
+    /**
+     * Removed True when the sandbox does not exist now.
+     */
+    "removed"?: boolean | null;
+
+    /**
+     * Requests The requests with an answer.
+     */
+    "requests": number;
+
+    /**
+     * Sandbox The name of the sandbox.
+     */
+    "sandbox"?: string | null;
+    "sandbox_id"?: string | null;
+
+    /**
+     * SubscriptionTokens The part of `tokens.total` that a subscription paid. It has no cost.
+     */
+    "subscription_tokens": number;
+
+    /**
+     * Tokens Numbers of tokens. `total` is `input` + `output` + `cache_read` + `cache_write`.
+     */
+    "tokens": UsageTokens;
+
+    /**
+     * UnpricedModels The models that `cost_usd` does not count, because Sandpit has no price for them.
+     */
+    "unpriced_models"?: string[] | null;
+}
+
+/**
+ * UsageReport defines model for UsageReport.
+ */
+export interface UsageReport {
+    /**
+     * By What one item of a usage report stands for. A day is a day in the time zone of the daemon.
+     */
+    "by": UsageGroup;
+
+    /**
+     * Items The items with the most tokens first. Days are in the order of the time.
+     */
+    "items": UsageItem[] | null;
+
+    /**
+     * PricesDate The date of the price table of Sandpit, for example `2026-01-31`. It is missing when no cost comes from this table.
+     */
+    "prices_date"?: string | null;
+    "since"?: string | null;
+
+    /**
+     * Total The usage of one sandbox, agent, model or day. It has only the names of its group.
+     */
+    "total": UsageItem;
+    "unread": UsageUnread[] | null;
+}
+
+/**
+ * UsageTokens Numbers of tokens. `total` is `input` + `output` + `cache_read` + `cache_write`.
+ */
+export interface UsageTokens {
+    /**
+     * CacheRead The tokens of the prompts from the cache of the provider.
+     */
+    "cache_read": number;
+
+    /**
+     * CacheWrite The tokens of the prompts that went to the cache.
+     */
+    "cache_write": number;
+
+    /**
+     * Input The tokens of the prompts that did not use the cache.
+     */
+    "input": number;
+
+    /**
+     * Output The tokens that the models wrote, with their reasoning.
+     */
+    "output": number;
+
+    /**
+     * Reasoning The part of `output` that is reasoning.
+     */
+    "reasoning": number;
+    "total": number;
+}
+
+/**
+ * UsageUnread A provider whose answers to a sandbox the daemon cannot count.
+ */
+export interface UsageUnread {
+    "provider": string;
+    "sandbox": string;
+    "sandbox_id": string;
+}
 
 /**
  * Volume defines model for Volume.
@@ -3584,6 +5617,15 @@ export enum VolumeStorage {
 };
 
 /**
+ * VolumeUsage defines model for VolumeUsage.
+ */
+export interface VolumeUsage {
+    "bytes": number;
+    "name": string;
+    "sandbox": string;
+}
+
+/**
  * WorkCommit A commit from a sandbox. The texts are untrusted.
  */
 export interface WorkCommit {
@@ -3638,3 +5680,23 @@ export enum WorkspaceMode {
     Mountless = "mountless",
     Review = "review",
 };
+
+/**
+ * WorktreeInfo The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace.
+ */
+export interface WorktreeInfo {
+    /**
+     * Branch The branch of the create. The agent can change to another branch.
+     */
+    "branch": string;
+
+    /**
+     * NewBranch True when Sandpit made the branch.
+     */
+    "new_branch": boolean;
+
+    /**
+     * Repository The folder of the main work tree of the repository. The folder of the worktree is `Sandbox.workspace`.
+     */
+    "repository": string;
+}

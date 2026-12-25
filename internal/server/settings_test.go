@@ -64,6 +64,30 @@ func TestDaemonSettingsDefaults(t *testing.T) {
 	h.checkDaemonSettings(got, "gvisor", def.Resources.CPUs, int64(def.Resources.Memory), 2<<30)
 }
 
+// The settings answer tells what happens with the ports that programs in a
+// sandbox listen on.
+func TestDaemonSettingsAutoPublish(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		file string
+		want api.DaemonSettingsPortsAutoPublish
+	}{
+		{"", api.PortsAutoPublishOff},
+		{"ports:\n  auto_publish: ask\n", api.PortsAutoPublishAsk},
+		{"ports:\n  auto_publish: on\n", api.PortsAutoPublishOn},
+	} {
+		h.writeSettingsFile(tc.file)
+		if err := h.live.Reload(); err != nil {
+			t.Fatal(err)
+		}
+		var got api.DaemonSettings
+		h.expect(http.StatusOK, "GET", "/v1/system/settings", nil, &got)
+		if deref(got.PortsAutoPublish) != tc.want {
+			t.Errorf("ports_auto_publish %q with the file %q, want %q", deref(got.PortsAutoPublish), tc.file, tc.want)
+		}
+	}
+}
+
 // A change writes only the keys of the request, keeps the comments and the
 // other keys of the file, and applies at once to the settings in memory.
 func TestDaemonSettingsUpdate(t *testing.T) {
@@ -280,7 +304,7 @@ func TestDaemonSettingsSDK(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for i, c := range []*client.Client{serveUnix(t, h), fc} {
+	for i, c := range []*client.Client{serveLocal(t, h), fc} {
 		before, err := c.DaemonSettings(ctx)
 		if err != nil || before.Backend != "auto" || before.File == "" || deref(before.Resources.Cpus) < 1 {
 			t.Fatalf("client %d: DaemonSettings = %+v, %v", i, before, err)
@@ -293,6 +317,15 @@ func TestDaemonSettingsSDK(t *testing.T) {
 		}
 		if again, err := c.DaemonSettings(ctx); err != nil || again.Backend != "gvisor" || deref(again.Resources.Cpus) != 3 {
 			t.Errorf("client %d: DaemonSettings after the change = %+v, %v", i, again, err)
+		}
+		// The configuration of the user for the agents has no value at
+		// first: then the command line offers it.
+		share, wrong := api.Share, api.DaemonSettingsUpdateAgentConfig("yes")
+		if before.AgentConfig != nil {
+			t.Errorf("client %d: agent_config is %q at first", i, *before.AgentConfig)
+		}
+		if got, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{AgentConfig: &share}); err != nil || deref(got.AgentConfig) != "share" || got.Backend != "gvisor" {
+			t.Errorf("client %d: agent_config: %+v, %v", i, got, err)
 		}
 		// Zero gives the default back.
 		zero := 0
@@ -311,6 +344,10 @@ func TestDaemonSettingsSDK(t *testing.T) {
 		if _, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{Resources: &api.Resources{DiskBytes: &huge}}); !errors.As(err, &e) ||
 			e.Code != client.CodeInvalid || !strings.Contains(e.Message, "resources.disk_bytes must be at most 1 PiB") {
 			t.Errorf("client %d: a disk size above 1 PiB gives %#v", i, err)
+		}
+		if _, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{AgentConfig: &wrong}); !errors.As(err, &e) || e.Code != client.CodeInvalid ||
+			!strings.Contains(e.Message, "share or off") {
+			t.Errorf("client %d: a bad agent_config gives %#v", i, err)
 		}
 		unknown := "qemu"
 		if _, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{Backend: &unknown}); !errors.As(err, &e) || e.Code != client.CodeInvalid {

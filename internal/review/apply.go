@@ -1,6 +1,7 @@
 package review
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -40,8 +41,24 @@ type ApplyRequest struct {
 	// Overwrite applies also the changes that are in conflict with the
 	// host.
 	Overwrite bool `json:"overwrite,omitempty"`
+	// Merge merges the text files that the host and the sandbox changed, as
+	// "git merge-file" does. A file with changes to the same lines stays in
+	// conflict.
+	Merge bool `json:"merge,omitempty"`
+	// ConflictMarkers writes also the merged files with changes to the same
+	// lines: such a file has both versions, between conflict markers. It
+	// needs Merge.
+	ConflictMarkers bool `json:"conflict_markers,omitempty"`
+	// SkipConflicts leaves out the changes in conflict, and applies the
+	// others.
+	SkipConflicts bool `json:"skip_conflicts,omitempty"`
+	// Ignored selects also the changes of ignored paths. The caller gives it
+	// to Compare (CompareOptions.Ignored).
+	Ignored bool `json:"ignored,omitempty"`
 	// Expect holds the digests of the changes that the client saw, one
-	// item for each path at most.
+	// item for each path at most. An item for a folder of Paths tells that
+	// the client saw the changes in the folder: it must have an item for
+	// each of them.
 	Expect []Expect `json:"expect,omitempty"`
 }
 
@@ -64,6 +81,12 @@ type ApplyOptions struct {
 	MaxBytes int64
 	// Now gives the time of the records. Nil means time.Now.
 	Now func() time.Time
+	// Save keeps the content of the written text files, which are the new
+	// base records. Nil means that Apply saves no content.
+	Save SaveFunc
+	// Load gives the content that Save kept, for ApplyRequest.Merge. Nil
+	// means that Apply knows no base.
+	Load LoadFunc
 }
 
 // ApplyItem is the result of one change of an Apply call.
@@ -79,6 +102,9 @@ type ApplyItem struct {
 	// Reason tells why the change is refused, in conflict or skipped. For
 	// an applied change, it can hold a note.
 	Reason string `json:"reason,omitempty"`
+	// MergeConflicts is the number of conflicts with markers in the merged
+	// file (ApplyRequest.ConflictMarkers).
+	MergeConflicts int `json:"merge_conflicts,omitempty"`
 }
 
 // ApplyResult is the result of Apply.
@@ -101,12 +127,19 @@ type ApplyResult struct {
 	// CheckpointWarning tells which changes a restore of the checkpoint does
 	// not undo, or why there is no checkpoint. The sandbox manager sets it.
 	CheckpointWarning string `json:"checkpoint_warning,omitempty"`
+	// Git and Ignored count the changes that Compare left out of the diff,
+	// so Apply did not look at them (Diff.Git and Diff.Ignored).
+	Git     GitChanges     `json:"git,omitzero"`
+	Ignored IgnoredChanges `json:"ignored,omitzero"`
 }
 
 // The actions of an ApplyItem.
 const (
 	// ActionWrite writes a file.
 	ActionWrite = "write"
+	// ActionMerge writes a file with the changes of the host and of the
+	// sandbox.
+	ActionMerge = "merge"
 	// ActionDelete removes a host entry.
 	ActionDelete = "delete"
 	// ActionMkdir makes a folder.
@@ -165,13 +198,17 @@ var (
 // The reasons of the items. They quote paths with quote.
 const (
 	reasonSkipped        = "another change is in conflict, so apply writes nothing"
+	reasonSkippedKeeps   = "the folder keeps %s, whose change is in conflict"
+	reasonSkippedParent  = "the change of the parent folder %s is in conflict"
 	reasonStopped        = "an error stopped the apply before this change"
 	reasonFailed         = "an error stopped the apply at this change"
 	reasonOverwrite      = "overwrite of a conflict: "
+	reasonHostEdited     = "the host changed the file while the sandbox ran, before the sandbox wrote it; check that the sandbox version has the change of the host"
 	noteRemoved          = "; apply removed the old host entry before this"
 	conflictNewChanged   = "the sandbox entry is not the entry of the diff that you saw"
 	conflictOldChanged   = "the host entry is not the entry of the diff that you saw"
 	conflictGone         = "the change is not in the diff now"
+	conflictUnseen       = "the change is not in the diff that you saw"
 	conflictNotEmpty     = "the host folder has entries that the diff does not show"
 	conflictDuring       = "the host entry changed during the apply"
 	conflictGuestDuring  = "the sandbox changed the file during the apply"
@@ -206,7 +243,9 @@ var errItemChanged = errors.New("the sandbox changed a file during the apply")
 //   - each Expect path passes guestproto.CleanReviewPath, and is in Expect
 //     only one time;
 //   - each digest is empty, DigestAbsent, "dir", "other" or "sha256:"
-//     with 64 lower-case hex digits.
+//     with 64 lower-case hex digits;
+//   - Discard has no option for conflicts, Overwrite does not come with Merge
+//     or SkipConflicts, and ConflictMarkers comes with Merge.
 //
 // The errors wrap ErrInvalidRequest.
 func CheckApplyRequest(req ApplyRequest) error {
@@ -224,6 +263,14 @@ func CheckApplyRequest(req ApplyRequest) error {
 		if _, err := guestproto.CleanReviewPath(p); err != nil {
 			return fmt.Errorf("%w: path %d: %w", ErrInvalidRequest, i, err)
 		}
+	}
+	switch {
+	case req.Discard && (req.Merge || req.ConflictMarkers || req.SkipConflicts):
+		return fmt.Errorf("%w: a discard has no conflicts to merge or to skip", ErrInvalidRequest)
+	case req.Overwrite && (req.Merge || req.SkipConflicts):
+		return fmt.Errorf("%w: overwrite does not work with merge or with skip_conflicts", ErrInvalidRequest)
+	case req.ConflictMarkers && !req.Merge:
+		return fmt.Errorf("%w: conflict_markers needs merge", ErrInvalidRequest)
 	}
 	seen := make(map[string]bool, len(req.Expect))
 	for i, e := range req.Expect {
@@ -321,6 +368,11 @@ func validDigest(s string) bool {
 //     req.Overwrite is false, Apply writes nothing: all other items are
 //     skipped. req.Overwrite applies a conflict with the host, but never a
 //     sandbox entry that is not the entry of Expect.NewDigest.
+//     req.Merge merges the text files in conflict. req.SkipConflicts leaves
+//     out only the changes in conflict, and the changes that need them.
+//   - A change in a selected folder is in conflict when Expect has an item
+//     for the folder and none for the change: the sandbox made the change
+//     after the client read the diff. req.Overwrite does not apply it.
 //   - A change in a new folder needs the change that makes the folder, so
 //     Apply adds that change.
 //   - Each parent of a written path must be a real folder on the host,
@@ -386,6 +438,7 @@ func Apply(ctx context.Context, d *Diff, root *os.Root, f Fetcher, req ApplyRequ
 		d:        d,
 		root:     root,
 		f:        f,
+		load:     o.Load,
 		req:      req,
 		st:       o.State,
 		maxBytes: o.MaxBytes,
@@ -398,6 +451,9 @@ func Apply(ctx context.Context, d *Diff, root *os.Root, f Fetcher, req ApplyRequ
 	}
 	if a.maxBytes <= 0 {
 		a.maxBytes = DefaultMaxApplyBytes
+	}
+	if a.st != nil {
+		a.keep = &keeper{s: a.st, save: o.Save}
 	}
 	a.now = time.Now()
 	if o.Now != nil {
@@ -431,8 +487,12 @@ type item struct {
 	// synth tells that the change is not in the diff: Apply made it for a
 	// parent folder.
 	synth bool
-	// sum is the hex SHA-256 of the written file.
-	sum string
+	// sum is the hex SHA-256 of the written file. saved tells that
+	// ApplyOptions.Save kept its content.
+	sum   string
+	saved bool
+	// merged is the merge of the host file and the sandbox file, or nil.
+	merged *merged
 	// host is the host entry at the path at the end of phase 1, for a
 	// change of a host entry that is not a folder. Phase 2 compares it
 	// with the host entry then, to find a host change during the apply.
@@ -450,9 +510,23 @@ func (it *item) refuse(reason string) {
 	it.status, it.reason, it.hard = StatusRefused, reason, false
 }
 
-// conflict marks the item as in conflict, unless it is refused.
+// out tells that Apply does not do the item, for a reason that is final.
+func (it *item) out() bool { return it.status == StatusRefused || it.status == StatusSkipped }
+
+// blockedBy marks the item as skipped or refused, because it needs the item
+// of the path q, which Apply does not do. A change in conflict only gives a
+// skipped item (ApplyRequest.SkipConflicts).
+func (it *item) blockedBy(q *item, skipped, refused string) {
+	if q.status == StatusConflict || q.status == StatusSkipped {
+		it.status, it.reason, it.hard = StatusSkipped, fmt.Sprintf(skipped, quote(q.path)), false
+		return
+	}
+	it.refuse(fmt.Sprintf(refused, quote(q.path)))
+}
+
+// conflict marks the item as in conflict, unless it is refused or skipped.
 func (it *item) conflict(reason string, hard bool) {
-	if it.status == StatusRefused {
+	if it.out() {
 		return
 	}
 	if it.status == StatusConflict && it.hard && !hard {
@@ -463,8 +537,8 @@ func (it *item) conflict(reason string, hard bool) {
 
 // doable tells if Apply can do the item: it is planned, or in a conflict
 // that Overwrite applies.
-func (it *item) doable() bool {
-	return it.status == StatusPlanned || it.status == StatusConflict && !it.hard
+func (a *applier) doable(it *item) bool {
+	return it.status == StatusPlanned || it.status == StatusConflict && !it.hard && !a.req.SkipConflicts
 }
 
 // writes tells if the item makes or changes an entry at its path.
@@ -483,10 +557,12 @@ type applier struct {
 	d        *Diff
 	root     *os.Root
 	f        Fetcher
+	load     LoadFunc
 	req      ApplyRequest
 	st       *State
 	maxBytes int64
 	now      time.Time
+	keep     *keeper
 	h        *hostFS
 
 	// all tells that the request selects all changes.
@@ -604,7 +680,9 @@ func (a *applier) plan() error {
 		c := &a.d.Changes[i]
 		if m, ok := a.selects(c.Path); ok {
 			matched[m] = true
-			a.add(c, false, false)
+			if it := a.add(c, false, false); a.unseen(c.Path) {
+				it.conflict(conflictUnseen, true)
+			}
 		}
 	}
 	for p := range a.reqPaths {
@@ -625,6 +703,11 @@ func (a *applier) plan() error {
 		a.byPath[e.Path] = it
 	}
 	if !a.req.Discard {
+		if a.req.Merge {
+			if err := a.merge(); err != nil {
+				return err
+			}
+		}
 		if err := a.addParents(); err != nil {
 			return err
 		}
@@ -640,6 +723,9 @@ func (a *applier) plan() error {
 	a.finish()
 	var total int64
 	for _, it := range a.items {
+		if it.status == StatusPlanned && it.merged != nil {
+			total += int64(len(it.merged.data))
+		}
 		if it.status == StatusPlanned && it.c != nil && it.c.New != nil && it.c.New.Type == TypeFile &&
 			(it.action == ActionWrite || it.action == ActionChmod) {
 			total += it.c.New.Size
@@ -660,7 +746,7 @@ func (a *applier) plan() error {
 // stays the same.
 func (a *applier) stampHost() error {
 	for _, it := range a.items {
-		if it.status != StatusPlanned || it.c == nil || it.c.Old == nil || it.c.Old.Type == TypeDir {
+		if it.status != StatusPlanned || it.c == nil || it.c.Old == nil || it.c.Old.Type == TypeDir || it.host != nil {
 			continue
 		}
 		fi, err := a.h.lstat(it.path)
@@ -686,6 +772,20 @@ func (a *applier) selects(p string) (string, bool) {
 			return "", false
 		}
 	}
+}
+
+// unseen tells if Expect has no item for the change at p, but has one for a
+// folder of the request that selects p.
+func (a *applier) unseen(p string) bool {
+	if _, ok := a.expect[p]; ok {
+		return false
+	}
+	for q := parentPath(p); q != ""; q = parentPath(q) {
+		if _, ok := a.expect[q]; ok && a.reqPaths[q] {
+			return true
+		}
+	}
+	return false
 }
 
 // add adds an item for the change c, and sets its status.
@@ -761,7 +861,7 @@ func (a *applier) discardStatus(it *item) {
 		return
 	}
 	e, ok := a.d.entries[src]
-	if !ok || entryDigest(&e) == "" {
+	if !ok || entryDigest(e) == "" {
 		it.refuse(refusedDiscardHash)
 		return
 	}
@@ -786,7 +886,7 @@ func (a *applier) keepReason(src string) string {
 			break
 		}
 	}
-	if e := a.d.entries[src]; e.RawName {
+	if e, ok := a.d.entries[src]; ok && e.RawName {
 		return keepRawName
 	}
 	return ""
@@ -798,7 +898,7 @@ func (a *applier) keepReason(src string) string {
 // host.
 func (a *applier) addParents() error {
 	for _, it := range slices.Clone(a.items) {
-		if !it.writes() || it.status == StatusRefused {
+		if !it.writes() || it.out() {
 			continue
 		}
 		for q := parentPath(it.path); q != ""; q = parentPath(q) {
@@ -811,7 +911,7 @@ func (a *applier) addParents() error {
 				}
 				continue
 			}
-			if !a.d.filtered {
+			if !a.d.filtered && !a.d.partial {
 				continue
 			}
 			pc, err := a.parentChange(q)
@@ -841,7 +941,7 @@ func (a *applier) parentChange(q string) (*Change, error) {
 	if fi != nil && fi.IsDir() {
 		return nil, nil
 	}
-	c := &Change{Path: q, Kind: KindAdded, New: entrySide(&e), entry: &e, src: q}
+	c := &Change{Path: q, Kind: KindAdded, New: entrySide(e), entry: e, src: q}
 	if fi != nil {
 		c.Kind = KindTypeChanged
 		if c.Old, err = a.hostSide(q, fi); err != nil {
@@ -851,17 +951,7 @@ func (a *applier) parentChange(q string) (*Change, error) {
 	c.OldDigest = sideDigest(c.Old)
 	c.NewDigest = sideDigest(c.New)
 	c.Notes = notes(c)
-	if r, ok := a.st.applied(q); ok {
-		switch {
-		case c.OldDigest == r.Host:
-		case r.Host == DigestAbsent:
-			c.Conflict = conflictHostNew
-		default:
-			c.Conflict = conflictAfterApply
-		}
-	} else if fi != nil && changeTime(fi).After(time.Unix(0, e.Since).Add(DefaultSkew)) {
-		c.Conflict = conflictHostChanged
-	}
+	c.Conflict = a.st.conflictOf(c, fi, e.Since, DefaultSkew)
 	return c, nil
 }
 
@@ -907,7 +997,7 @@ func (a *applier) madeByApply(q string) (*item, bool) {
 // not a real folder and Apply does not make it.
 func (a *applier) checkParents() error {
 	for _, it := range a.items {
-		if !it.writes() || it.status == StatusRefused {
+		if !it.writes() || it.out() {
 			continue
 		}
 		for q := parentPath(it.path); q != ""; q = parentPath(q) {
@@ -944,7 +1034,7 @@ func (a *applier) checkNames() error {
 	stopped := func() int {
 		n := 0
 		for _, it := range a.items {
-			if it.status == StatusRefused {
+			if it.out() {
 				n++
 			}
 			if it.keeps {
@@ -981,7 +1071,7 @@ func (a *applier) checkNames() error {
 func (a *applier) checkCase() error {
 	groups := map[string][]*item{}
 	for _, it := range a.items {
-		if it.writes() && it.status != StatusRefused {
+		if it.writes() && !it.out() {
 			k := foldKey(it.path)
 			groups[k] = append(groups[k], it)
 		}
@@ -1013,7 +1103,7 @@ func (a *applier) checkCase() error {
 	for changed := true; changed; {
 		changed = false
 		for _, it := range a.items {
-			if it.status == StatusRefused {
+			if it.out() {
 				continue
 			}
 			var reason string
@@ -1052,7 +1142,7 @@ func (a *applier) caseHost(it *item) (string, error) {
 	}
 	for _, n := range same {
 		q := joinPath(parent, n)
-		if r, ok := a.byPath[q]; ok && r.deletes() && r.doable() && !r.keeps {
+		if r, ok := a.byPath[q]; ok && r.deletes() && a.doable(r) && !r.keeps {
 			continue
 		}
 		return fmt.Sprintf(refusedCaseHost, quote(q)), nil
@@ -1067,7 +1157,7 @@ func (a *applier) caseUpper(it *item, same []string) string {
 		if q == it.path {
 			continue
 		}
-		if w, ok := a.byPath[q]; ok && w.writes() && w.doable() {
+		if w, ok := a.byPath[q]; ok && w.writes() && a.doable(w) {
 			continue
 		}
 		return fmt.Sprintf(refusedCaseUpper, quote(q))
@@ -1132,7 +1222,7 @@ func sameName(x, y string) bool {
 func (a *applier) checkFolders() error {
 	var dirs []*item
 	for _, it := range a.items {
-		if it.c != nil && removesDir(it.c) && it.status != StatusRefused {
+		if it.c != nil && removesDir(it.c) && !it.out() {
 			dirs = append(dirs, it)
 		}
 	}
@@ -1159,12 +1249,12 @@ func (a *applier) checkFolders() error {
 			q := joinPath(it.path, n)
 			ci, ok := a.byPath[q]
 			if ok && ci.deletes() {
-				if ci.doable() {
+				if a.doable(ci) {
 					// A folder that stays also keeps its parent folder.
 					it.keeps = it.keeps || ci.keeps
 					continue
 				}
-				it.refuse(fmt.Sprintf(refusedKeeps, quote(q)))
+				it.blockedBy(ci, reasonSkippedKeeps, refusedKeeps)
 				break
 			}
 			if _, known := a.changeAt[q]; known || ok {
@@ -1184,12 +1274,12 @@ func (a *applier) checkMkdirs() {
 	order := slices.Clone(a.items)
 	slices.SortFunc(order, func(x, y *item) int { return -deeperFirst(x.path, y.path) })
 	for _, it := range order {
-		if !it.writes() || it.status == StatusRefused {
+		if !it.writes() || it.out() {
 			continue
 		}
 		for q := parentPath(it.path); q != ""; q = parentPath(q) {
-			if p, ok := a.madeByApply(q); ok && !p.doable() {
-				it.refuse(fmt.Sprintf(refusedParent, quote(q)))
+			if p, ok := a.madeByApply(q); ok && !a.doable(p) {
+				it.blockedBy(p, reasonSkippedParent, refusedParent)
 				break
 			}
 		}
@@ -1201,7 +1291,7 @@ func (a *applier) checkMkdirs() {
 func (a *applier) dropAuto() {
 	need := map[string]bool{}
 	for _, it := range a.items {
-		if it.auto || !it.doable() {
+		if it.auto || !a.doable(it) {
 			continue
 		}
 		for q := parentPath(it.path); q != "" && !need[q]; q = parentPath(q) {
@@ -1226,8 +1316,8 @@ func deeperFirst(x, y string) int {
 	return strings.Compare(x, y)
 }
 
-// finish applies Overwrite, and skips all items when a change is in
-// conflict and Overwrite is false.
+// finish applies Overwrite. When a change is in conflict, and Overwrite and
+// SkipConflicts are false, it skips all items.
 func (a *applier) finish() {
 	blocked := false
 	for _, it := range a.items {
@@ -1239,17 +1329,23 @@ func (a *applier) finish() {
 		switch {
 		case it.status == StatusConflict && a.req.Overwrite && !it.hard:
 			it.status, it.reason = StatusPlanned, reasonOverwrite+it.reason
-		case it.status == StatusPlanned && blocked && !a.req.Overwrite:
+		case it.status == StatusPlanned && blocked && !a.req.Overwrite && !a.req.SkipConflicts:
 			it.status, it.reason = StatusSkipped, reasonSkipped
+		case it.status == StatusPlanned && !a.req.Discard && it.c != nil && it.merged == nil && slices.Contains(it.c.Notes, NoteHostEdited):
+			it.reason = reasonHostEdited
 		}
 	}
 }
 
 // result gives the ApplyResult.
 func (a *applier) result() *ApplyResult {
-	res := &ApplyResult{DryRun: a.req.DryRun, Items: make([]ApplyItem, 0, len(a.items))}
+	res := &ApplyResult{DryRun: a.req.DryRun, Items: make([]ApplyItem, 0, len(a.items)), Git: a.d.Git, Ignored: a.d.Ignored}
 	for _, it := range a.items {
-		res.Items = append(res.Items, ApplyItem{Path: it.path, Action: it.action, Status: it.status, Reason: it.reason})
+		ai := ApplyItem{Path: it.path, Action: it.action, Status: it.status, Reason: it.reason}
+		if it.merged != nil && (it.status == StatusApplied || it.status == StatusPlanned) {
+			ai.MergeConflicts = it.merged.conflicts
+		}
+		res.Items = append(res.Items, ai)
 		switch it.status {
 		case StatusApplied, StatusPlanned:
 			res.Applied++
@@ -1322,6 +1418,12 @@ func (a *applier) run() error {
 	// files.
 	var files []*item
 	for _, it := range planned(func(it *item) bool { return it.c.New != nil && it.c.New.Type == TypeFile }) {
+		if it.merged != nil {
+			if err := a.step(it, a.writeMerged); err != nil {
+				return err
+			}
+			continue
+		}
 		if it.action == ActionChmod {
 			rewrite := false
 			if err := a.step(it, func(it *item) error {
@@ -1725,61 +1827,13 @@ func (a *applier) checkTarget(it *item, r *os.Root, name string, fi fs.FileInfo)
 	return sameHost(it, fi, a.req.Overwrite)
 }
 
-// writeFiles writes the files of the items (step 4), in batches of at most
-// guestproto.MaxReviewGetPaths files. When the sandbox changes a file
-// during the apply, the item is in conflict, and writeFiles gets the
-// remaining files again.
+// writeFiles writes the files of the items (step 4).
 func (a *applier) writeFiles(files []*item) error {
-	if len(files) > 0 && a.f == nil {
-		err := errors.New("the apply needs the content of sandbox files, but there is no fetcher")
-		a.stop(files[0])
-		return err
+	at, err := a.eachFile(files, a.maxBytes, a.writeFile)
+	if err != nil {
+		a.stop(at)
 	}
-	for len(files) > 0 {
-		batch := files[:min(len(files), guestproto.MaxReviewGetPaths)]
-		want := make([]guestproto.ReviewEntry, len(batch))
-		paths := make([]string, len(batch))
-		for i, it := range batch {
-			want[i] = *it.c.entry
-			paths[i] = it.path
-		}
-		if err := a.ctx.Err(); err != nil {
-			a.stop(batch[0])
-			return err
-		}
-		rc, err := a.f.Fetch(a.ctx, paths)
-		if err != nil {
-			err = cleanErr("get the files of the sandbox", err)
-			a.stop(batch[0])
-			return err
-		}
-		pos := 0
-		err = readGuestTar(a.ctx, rc, want, a.maxBytes, func(e *guestproto.ReviewEntry, data io.Reader) error {
-			it := batch[pos]
-			pos++
-			return a.writeFile(it, data)
-		})
-		rc.Close()
-		switch {
-		case err == nil:
-			files = files[len(batch):]
-		case errors.Is(err, errItemChanged):
-			files = files[pos:]
-		case errors.Is(err, errChanged) && pos < len(batch):
-			// The tar header of the next file is not the header of the
-			// list.
-			a.changed(batch[pos], conflictGuestDuring)
-			files = files[pos+1:]
-		default:
-			at := batch[min(pos, len(batch)-1)]
-			if pos > 0 && batch[pos-1].status == StatusPlanned {
-				at = batch[pos-1]
-			}
-			a.stop(at)
-			return err
-		}
-	}
-	return nil
+	return err
 }
 
 // writeFile writes one file from the tar stream to a temporary name, checks
@@ -1798,7 +1852,7 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 			a.changed(it, conflictDuring)
 		}
 		if _, err := io.Copy(io.Discard, data); err != nil {
-			if errors.Is(err, errChanged) {
+			if errors.Is(err, ErrChanged) {
 				return errItemChanged
 			}
 			return err
@@ -1810,12 +1864,20 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 		return hostError("make a file in", parentPath(it.path), err)
 	}
 	h := sha256.New()
+	var text bytes.Buffer
+	keep, mode := a.keep != nil && it.c.New.Size <= MaxBaseFileBytes, a.fileMode(it.c)
+	if it.merged != nil {
+		keep, mode = false, it.merged.mode
+	}
+	if keep {
+		data = io.TeeReader(data, &text)
+	}
 	readErr, err := copyTo(a.ctx, f, h, data)
 	if err != nil {
 		err = hostError("write", it.path, err)
 	}
 	if readErr == nil && err == nil {
-		if e := f.Chmod(a.fileMode(it.c)); e != nil {
+		if e := f.Chmod(mode); e != nil {
 			err = hostError("change the mode of", it.path, e)
 		}
 	}
@@ -1834,7 +1896,7 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 	}
 	if readErr != nil || err != nil {
 		_ = r.Remove(tmp)
-		if errors.Is(readErr, errChanged) {
+		if errors.Is(readErr, ErrChanged) {
 			a.changed(it, conflictGuestDuring)
 			return errItemChanged
 		}
@@ -1844,6 +1906,9 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 		return err
 	}
 	it.sum = hex.EncodeToString(h.Sum(nil))
+	if keep {
+		it.saved = a.keep.content(it.sum, text.Bytes())
+	}
 	a.done(it)
 	return nil
 }
@@ -1971,7 +2036,40 @@ func (a *applier) recordApply(it *item) {
 		a.st.Applied = map[string]Record{}
 	}
 	a.st.Applied[it.c.Path] = r
+	a.st.rev++
 	delete(a.st.Discarded, it.c.Path)
+	a.recordBase(it)
+}
+
+// recordBase makes the version that apply wrote the base of the path of the
+// item. The host and the sandbox have the same version now, but not after a
+// merge (recordMerge).
+func (a *applier) recordBase(it *item) {
+	c := it.c
+	old, own, _ := a.st.base(c.Path)
+	b := Base{Digest: DigestAbsent, After: nanos(a.now)}
+	if n := c.New; n != nil {
+		b.Type, b.Mode, b.Size = n.Type, UnixMode(n.Mode.Perm()), n.Size
+		if !hostModes && c.Old != nil {
+			b.Mode = UnixMode(c.Old.Mode)
+		}
+		switch n.Type {
+		case TypeFile:
+			b.Digest = a.st.Applied[c.Path].Host
+			b.Saved = it.saved || own && old.Saved && old.Digest == b.Digest
+		default:
+			b.Digest = sideDigest(n)
+		}
+		b.Made = n.Type == TypeDir && (makesDir(c) || old.made())
+		b.Hides = n.Type == TypeDir && c.entry.Opaque
+		if it.merged != nil {
+			a.recordMerge(it, &b)
+		}
+	}
+	if a.st.Base == nil {
+		a.st.Base = map[string]Base{}
+	}
+	a.st.Base[c.Path] = b
 }
 
 // recordDiscard records the upper entry of a discarded item in
@@ -1979,7 +2077,7 @@ func (a *applier) recordApply(it *item) {
 func (a *applier) recordDiscard(it *item) {
 	src := it.c.src
 	e := a.d.entries[src]
-	r := Record{Type: e.Type, Guest: entryDigest(&e), RawName: e.RawName, At: a.now}
+	r := Record{Type: e.Type, Guest: entryDigest(e), RawName: e.RawName, At: a.now}
 	if e.Type == guestproto.ReviewSymlink {
 		r.Link = e.Link
 	}
@@ -1987,28 +2085,44 @@ func (a *applier) recordDiscard(it *item) {
 		a.st.Discarded = map[string]Record{}
 	}
 	a.st.Discarded[src] = r
+	a.st.rev++
 }
 
-// updateState updates Pending and AppliedAt of the state after phase 2.
+// updateState updates Pending, Folders and AppliedAt of the state after
+// phase 2.
 func (a *applier) updateState() {
 	if a.st == nil {
 		return
 	}
-	n := 0
+	// The Git data and the ignored paths do not count.
+	var applied []Change
+	done := make(map[string]bool)
 	for _, it := range a.items {
 		if it.status == StatusApplied && it.c != nil && !it.synth {
-			n++
+			done[it.path] = true
+			if !it.c.extra {
+				applied = append(applied, *it.c)
+			}
 		}
 	}
-	if n == 0 {
+	if len(done) == 0 {
 		return
 	}
 	a.st.AppliedAt = a.now
 	if a.d.filtered {
-		a.st.Pending = max(0, a.st.Pending-n)
-	} else {
-		a.st.Pending = max(0, len(a.d.Changes)-n)
+		// The other changes are not known here. The next check gives the
+		// right numbers.
+		a.st.Pending = max(0, a.st.Pending-len(applied))
+		a.st.Folders = max(0, a.st.Folders-countFolders(applied))
+		return
 	}
+	left := make([]Change, 0, len(a.d.Changes))
+	for _, c := range a.d.Changes {
+		if !done[c.Path] {
+			left = append(left, c)
+		}
+	}
+	a.st.Pending, a.st.Folders = max(0, a.d.pending-len(applied)), countFolders(left)
 }
 
 // dirCache opens host folders of the workspace for phase 2. It keeps the

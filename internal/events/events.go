@@ -30,6 +30,10 @@ const (
 	// "state", "error"}. The state is "listening", "stopped", "failed" or
 	// "removed".
 	TypePortState = "port.state"
+	// TypePortListen is sent when a program in a sandbox starts or stops to
+	// listen on a TCP port that a published port can reach. Data: a
+	// PortListenEvent as JSON.
+	TypePortListen = "port.listen"
 	// TypeSSHSignature is sent for each signature request to the SSH agent
 	// of a sandbox. Data: {"sandbox", "fingerprint", "comment", "purpose",
 	// "decision", "scope"}. The data never contains the data to sign or
@@ -76,6 +80,12 @@ const (
 	// display of a sandbox ends. Data: a DisplayEvent as JSON, with the
 	// byte counts.
 	TypeDisplayDisconnected = "display.disconnected"
+	// TypeAgentState is sent when the state of the agent of a sandbox
+	// changes. Data: an AgentStateEvent as JSON.
+	TypeAgentState = "agent.state"
+	// TypeNotification is sent when the user must know something about an
+	// agent, for example that it waits. Data: a NotificationEvent as JSON.
+	TypeNotification = "notification"
 )
 
 // Alert kinds.
@@ -83,9 +93,25 @@ const (
 	AlertCredentialMisuse = "credential-misuse"
 	AlertGitHookRestored  = "git-hook-restored"
 	AlertGitConfig        = "git-config"
-	AlertHardLink         = "hard-link"
-	AlertNetworkFolder    = "network-folder"
-	AlertDiskLimit        = "disk-limit"
+	// AlertHostFile tells that a file of a workspace changed that programs
+	// of the host run commands from, for example .vscode/tasks.json.
+	AlertHostFile      = "host-file"
+	AlertHardLink      = "hard-link"
+	AlertNetworkFolder = "network-folder"
+	AlertDiskLimit     = "disk-limit"
+	// AlertDiskUsage tells that the disk of a sandbox nears its limit, or
+	// that a sandbox starts above its limit.
+	AlertDiskUsage = "disk-usage"
+	// AlertHostDisk tells that the disk of the host, with the sandboxes and
+	// the templates, has little free space.
+	AlertHostDisk = "host-disk"
+	// AlertMemoryUsage tells that a sandbox nears its memory limit.
+	AlertMemoryUsage = "memory-usage"
+	// AlertMemoryLimit tells that the kernel of the host stopped a sandbox
+	// or processes in it because of the memory: the sandbox needed more than
+	// its limit, or the host had no free memory. With processes in the
+	// details, the sandbox continues to run.
+	AlertMemoryLimit = "memory-limit"
 	// AlertOAuthNeedsLogin tells that an OAuth login expired, and that the
 	// user must log in again.
 	AlertOAuthNeedsLogin = "oauth-needs-login"
@@ -106,7 +132,89 @@ const (
 	// AlertCredentialRate tells that a credential binding of a sandbox is
 	// over its rate limit.
 	AlertCredentialRate = "credential-rate"
+	// AlertUsageBudget tells that a sandbox used most or all of its budget
+	// for the model APIs, or that its budget cannot count a model.
+	AlertUsageBudget = "usage-budget"
+	// AlertCredentialRejected tells that a server refused a secret that
+	// the gateway wrote into a request, for example with HTTP 401.
+	AlertCredentialRejected = "credential-rejected"
+	// AlertOwnCredential tells that a sandbox used a credential that is not
+	// from the gateway for a model API or a code host, while the
+	// setting credentials.only_injected is on. The gateway blocked the
+	// request.
+	AlertOwnCredential = "own-credential"
+	// AlertAutoRemove tells that the daemon did not remove a sandbox with
+	// automatic removal after its stop, for example because the user did
+	// not apply the changes of review mode.
+	AlertAutoRemove = "auto-remove"
 )
+
+// AgentStateEvent is the data of a TypeAgentState event.
+type AgentStateEvent struct {
+	Sandbox string `json:"sandbox"`
+	Agent   string `json:"agent"`
+	// State and Previous are states of package agentstate. Previous is
+	// empty for the first state after a start of the sandbox.
+	State    string    `json:"state"`
+	Previous string    `json:"previous,omitempty"`
+	Since    time.Time `json:"since"`
+	// Source is a source of package agentstate. Guess tells that the state
+	// can be wrong.
+	Source string `json:"source"`
+	Guess  bool   `json:"guess"`
+	// Message is a short clean text of the agent. It is guest data.
+	Message string `json:"message,omitempty"`
+}
+
+// Places that show a notification (NotificationEvent.ShownBy).
+const (
+	// ShownByApp: the desktop app shows it.
+	ShownByApp = "app"
+	// ShownByDesktop: the daemon showed it on the desktop of the user.
+	ShownByDesktop = "desktop"
+	// ShownByNone: no desktop shows it. A terminal can show it.
+	ShownByNone = "none"
+)
+
+// NotificationEvent is the data of a TypeNotification event.
+type NotificationEvent struct {
+	Sandbox string `json:"sandbox"`
+	Agent   string `json:"agent,omitempty"`
+	// Event is one of the events of the settings key notifications.events.
+	Event string `json:"event"`
+	// Title and Message are the text of the notification. Message can hold
+	// clean guest data.
+	Title   string `json:"title"`
+	Message string `json:"message,omitempty"`
+	// ShownBy tells which program shows the notification: ShownByApp,
+	// ShownByDesktop or ShownByNone.
+	ShownBy string `json:"shown_by"`
+	// Terminal tells that a terminal that is attached to the agent must
+	// show the notification.
+	Terminal bool `json:"terminal"`
+}
+
+// States of the PortListenEvent.
+const (
+	PortListenOpen   = "open"
+	PortListenClosed = "closed"
+)
+
+// PortListenEvent is the data of a TypePortListen event. The port and the
+// process come from the guest and are untrusted. The process has no control
+// character.
+type PortListenEvent struct {
+	Sandbox string `json:"sandbox"`
+	// GuestPort is the TCP port in the guest.
+	GuestPort uint16 `json:"guest_port"`
+	// State is PortListenOpen or PortListenClosed.
+	State string `json:"state"`
+	// Process is the name of the program, or empty when the guest cannot
+	// tell it.
+	Process string `json:"process,omitempty"`
+	// Agent tells that the coding agent itself listens on the port.
+	Agent bool `json:"agent,omitempty"`
+}
 
 // Review actions of the Review event.
 const (

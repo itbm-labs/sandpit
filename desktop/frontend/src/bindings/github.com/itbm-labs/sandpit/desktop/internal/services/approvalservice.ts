@@ -54,6 +54,16 @@ export function Dismiss(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * FitWindow gives the approval window the height of its content, so that the
+ * user sees the request and the buttons with no scrolling. content is the
+ * height that the page needs, and view is the height that it has now, in
+ * pixels. The queue keeps the height between a smallest and a largest value.
+ */
+export function FitWindow(content: number, view: number): $CancellablePromise<void> {
+    return $Call.ByID(2035722794, content, view);
+}
+
+/**
  * List returns the approvals that wait.
  */
 export function List(): $CancellablePromise<api$0.Approval[] | null> {

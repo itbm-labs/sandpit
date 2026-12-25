@@ -128,7 +128,7 @@ func TestCacheOldDaemon(t *testing.T) {
 	a := newApp(h.deps())
 	old := &client.Error{Status: http.StatusNotFound, Code: client.CodeNotFound, Message: "no API endpoint GET /v1/caches"}
 	_, msg, hint := classify(a.cacheErr(old))
-	if msg != "the daemon is older than this CLI and has no package caches" || !strings.Contains(hint, "sandpit daemon start") {
+	if msg != "the daemon is older than this CLI and cannot keep package caches" || !strings.Contains(hint, "sandpit daemon restart") {
 		t.Errorf("message %q, hint %q", msg, hint)
 	}
 	gone := &client.Error{Status: http.StatusNotFound, Code: client.CodeNotFound, Message: "no package cache x"}
@@ -142,18 +142,18 @@ func TestCreateCachesOldDaemon(t *testing.T) {
 	ws := t.TempDir()
 	for _, args := range [][]string{{"--cache", "npm"}, {"--cache", "npm", "--cache-scope", "all"}} {
 		h := newHarness(t)
-		h.srv.OldCreate = []string{"cache_scope", "caches"}
+		h.srv.UnknownFields = []string{"cache_scope", "caches"}
 		h.mustRun(125, append([]string{"create", "shell", ws, "--name", "box"}, args...)...)
-		wantTexts(t, "create", h.errs(), "the daemon is older than this CLI and has no package caches", "sandpit daemon stop, then sandpit daemon start")
+		wantTexts(t, "create", h.errs(), "the daemon is older than this CLI and cannot use --cache", "sandpit daemon restart")
 		if strings.Contains(h.errs(), "unknown field") {
 			t.Errorf("errors = %s", h.errs())
 		}
 	}
 	// Another refused field is not the package caches.
 	h := newHarness(t)
-	h.srv.OldCreate = []string{"workspace"}
+	h.srv.UnknownFields = []string{"workspace"}
 	h.mustRun(125, "create", "shell", ws, "--name", "box", "--cache", "npm")
-	wantTexts(t, "create", h.errs(), `unknown field "workspace"`)
+	wantTexts(t, "create", h.errs(), `cannot use the setting "workspace"`)
 }
 
 func TestKitVolumesPrune(t *testing.T) {

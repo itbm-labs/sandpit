@@ -35,17 +35,6 @@ func loginOp(h *harness) *api.Operation {
 	return last
 }
 
-// waitLoginOp waits until the fake has a login operation, and returns it.
-func waitLoginOp(t *testing.T, h *harness) *api.Operation {
-	t.Helper()
-	var op *api.Operation
-	waitUntil(t, "the login operation", func() bool {
-		op = loginOp(h)
-		return op != nil
-	})
-	return op
-}
-
 // goodCode returns the code that completes the manual login of the
 // operation id.
 func goodCode(id string) string { return "AUTHCODE-0123456789#" + clienttest.LoginState(id) }
@@ -337,7 +326,7 @@ func TestSecretLoginManualStdin(t *testing.T) {
 
 	// No code on stdin.
 	h.stdin = strings.NewReader("")
-	if code := h.run("secret", "login", "anthropic", "--method", "manual"); code != 1 || !strings.Contains(h.errs(), "stdin has no code") {
+	if code := h.run("secret", "login", "anthropic", "--method", "manual"); code != 125 || !strings.Contains(h.errs(), "stdin has no code") {
 		t.Errorf("empty stdin: exit %d, %q", code, h.errs())
 	}
 	if n := cancels(h, loginOp(h).Id); n != 1 {
@@ -346,7 +335,7 @@ func TestSecretLoginManualStdin(t *testing.T) {
 
 	// A line that is too long.
 	h.stdin = strings.NewReader(strings.Repeat("a", maxLoginCode+10) + "\n")
-	if code := h.run("secret", "login", "anthropic", "--method", "manual"); code != 1 || !strings.Contains(h.errs(), "longer than 4096 bytes") {
+	if code := h.run("secret", "login", "anthropic", "--method", "manual"); code != 125 || !strings.Contains(h.errs(), "longer than 4096 bytes") {
 		t.Errorf("long code: exit %d, %q", code, h.errs())
 	}
 }
@@ -383,7 +372,7 @@ func TestSecretLoginManualPrompt(t *testing.T) {
 
 	// --no-input in a terminal: no login starts.
 	before := len(h.srv.RequestsTo("POST", "/v1/secrets/global/anthropic/login"))
-	if code := h.runWithTerm(&codeTerm{fakeTerm: fakeTerm{isTerm: true}, h: h, code: goodCode}, "--no-input", "secret", "login", "anthropic"); code != 1 ||
+	if code := h.runWithTerm(&codeTerm{fakeTerm: fakeTerm{isTerm: true}, h: h, code: goodCode}, "--no-input", "secret", "login", "anthropic"); code != 125 ||
 		!strings.Contains(h.errs(), "--no-input does not let the CLI ask") || !strings.Contains(h.errs(), "Hint: Run the command without --no-input") {
 		t.Errorf("--no-input: exit %d, %q", code, h.errs())
 	}
@@ -401,7 +390,7 @@ func TestSecretLoginCancelAtPrompt(t *testing.T) {
 	go func() { done <- h.runWithTerm(term, "secret", "login", "anthropic") }()
 	waitUntil(t, "the prompt", func() bool { return term.readCount() == 1 })
 	waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
-	if code := <-done; code != 1 || !strings.Contains(h.errs(), "Error: the login was cancelled") {
+	if code := <-done; code != 130 || !strings.Contains(h.errs(), "Error: the login was cancelled") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
 	op := loginOp(h)
@@ -451,6 +440,24 @@ func TestSecretLoginDevice(t *testing.T) {
 	}
 }
 
+// The CLI tells the condition of a Google login before the URL. The other
+// services have none.
+func TestSecretLoginCondition(t *testing.T) {
+	h := newHarness(t)
+	h.allServices()
+	withDisplay(h)
+	h.mustRun(0, "secret", "login", "google", "--no-browser")
+	const want = "The login of the service google has a condition: it needs a Gemini Code Assist Standard or Enterprise licence. With another account, set a paid API key: sandpit secret set google\n"
+	i, j := strings.Index(h.errs(), want), strings.Index(h.errs(), "To log in to google")
+	if i < 0 || j < i {
+		t.Errorf("stderr %q", h.errs())
+	}
+	h.mustRun(0, "secret", "login", "anthropic", "--no-browser")
+	if strings.Contains(h.errs(), "has a condition") {
+		t.Errorf("a condition for anthropic: %q", h.errs())
+	}
+}
+
 func TestSecretLoginBrowserOverSSH(t *testing.T) {
 	h := newHarness(t)
 	overSSH(h)
@@ -476,7 +483,7 @@ func TestSecretLoginCancel(t *testing.T) {
 		return op != nil && len(h.srv.RequestsTo("GET", "/v1/operations/"+op.Id)) > 0
 	})
 	waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
-	if code := <-done; code != 1 || !strings.Contains(h.errs(), "Error: the login was cancelled") {
+	if code := <-done; code != 130 || !strings.Contains(h.errs(), "Error: the login was cancelled") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
 	op := loginOp(h)
@@ -497,7 +504,7 @@ func TestSecretLoginTimeout(t *testing.T) {
 	h.srv.Lock()
 	h.srv.OpPolls = 1 << 30
 	h.srv.Unlock()
-	if code := h.run("secret", "login", "anthropic", "--no-browser", "--timeout", "150ms"); code != 1 ||
+	if code := h.run("secret", "login", "anthropic", "--no-browser", "--timeout", "150ms"); code != 125 ||
 		!strings.Contains(h.errs(), "Error: the login did not complete in 150ms") || !strings.Contains(h.errs(), "Hint: Start the login again: sandpit secret login anthropic") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}

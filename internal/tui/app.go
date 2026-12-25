@@ -75,17 +75,21 @@ type Options struct {
 	// dashboard reads NO_COLOR and TERM. Run also gives these two values
 	// to Bubble Tea, which selects the colours of the terminal with them.
 	Getenv func(string) string
-	// Attach attaches the terminal to the agent session of a sandbox, or
-	// to a new shell when shell is true. The dashboard gives the terminal
-	// to Attach, and takes it back when Attach returns. Nil turns off the
-	// keys that attach.
-	Attach func(ctx context.Context, sandbox string, shell bool) error
+	// Attach attaches the terminal to a session of a sandbox. The dashboard
+	// gives the terminal to Attach, and takes it back when Attach returns.
+	// Nil turns off the keys that attach.
+	Attach func(ctx context.Context, sandbox string, s Session) error
 	// OpenEditor opens a sandbox in an editor. As for Attach, the
 	// dashboard gives the terminal to OpenEditor, and takes it back when
 	// OpenEditor returns. An error that wraps ErrQuit or ErrInterrupted
 	// stops the dashboard, as for Attach. Nil turns off the key that opens
 	// an editor.
 	OpenEditor func(ctx context.Context, sandbox string) error
+	// Create turns on the key that creates a sandbox. Nil turns it off.
+	Create *CreateOptions
+	// DetachKeys names the keys that end an attach, for example "Ctrl-P
+	// Ctrl-Q". Empty means that no keys do.
+	DetachKeys string
 	// Sandbox, when it is not empty, is the sandbox that the dashboard
 	// shows first.
 	Sandbox string
@@ -243,7 +247,7 @@ var openDetail func(e *env, sandbox string) tab
 // attachSandbox, when it is not nil, returns the command that attaches the
 // terminal to a sandbox with Options.Attach. The file of the attach sets it
 // in an init function.
-var attachSandbox func(e *env, sandbox string, shell bool) tea.Cmd
+var attachSandbox func(e *env, sandbox string, s Session) tea.Cmd
 
 // Messages of the app.
 type (
@@ -304,7 +308,10 @@ func newModel(ctx context.Context, o Options) *model {
 	sort.SliceStable(specs, func(i, j int) bool { return specs[i].order < specs[j].order })
 	m := &model{e: e, keys: newGlobalKeys(), help: help.New(), filters: map[tab]string{}}
 	m.help.Styles = e.st.help
-	e.bodyHeight = m.bodyHeight()
+	e.bodyHeight, e.bodyWidth = m.bodyHeight(), defaultWidth
+	e.idle = func(t tab) bool {
+		return m.top() == t && !capturing(t) && !m.filtering && !m.showHelp && e.prompt == nil
+	}
 	for _, s := range specs {
 		m.tabs = append(m.tabs, s.make(e))
 	}
@@ -362,6 +369,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.e.bodyHeight = m.bodyHeight()
+		m.e.bodyWidth, _ = m.size()
 		m.help.SetWidth(msg.Width)
 		return m, m.broadcast(msg)
 	case tea.KeyPressMsg:
@@ -392,6 +400,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			relist = relist || msg.state.up && !wasUp
 		}
 		if len(msg.events) > 0 {
+			m.e.noteAlerts(msg.events)
 			if m.e.applyEvents(msg.events) {
 				relist = true
 			}
@@ -424,9 +433,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case errorMsg:
 		m.e.setError(msg.what, msg.err)
-		return m, nil
-	case askMsg:
-		m.e.prompt = msg.p
 		return m, nil
 	case openViewMsg:
 		m.views = append(m.views, msg.v)

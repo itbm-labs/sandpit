@@ -110,7 +110,7 @@ the four results, takes the best one, and opens a pull request.
 | `--timeout` | The time limit of the agent, and also of the check. The default is 2 hours, and the maximum is 24 hours. |
 | `--mode` | `clone` (the default) or `review`. See [What an attempt sees](#what-an-attempt-sees). |
 | `--keep-running` | Does not stop the sandboxes after the end. |
-| `--wait` | Waits for the end, then prints the comparison. The command fails when no agent succeeded, or when no attempt passed the check. |
+| `--wait` | Waits for the end, then prints the comparison. The command has the exit code 1 when no agent succeeded, or when no attempt passed the check. |
 
 To read a long prompt from a file, use `-` as the prompt:
 

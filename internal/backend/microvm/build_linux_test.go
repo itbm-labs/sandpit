@@ -143,6 +143,45 @@ func TestBuildDisk(t *testing.T) {
 	checkBuildCleanup(t, d)
 }
 
+// A layers disk gets the base disk below it, read-only. The fake helper
+// checks the disks and the boot configuration of the VM.
+func TestBuildLayersDisk(t *testing.T) {
+	shortTimeouts(t)
+	setMode(t, modeBuild)
+	d := testDriver(t)
+	layers, sum := testLayers(t, "third layer")
+	base, dst := testTarget(t, 64<<20), testTarget(t, 64<<20)
+	if err := os.Chmod(base, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.BuildLayersDisk(context.Background(), base, layers, dst); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{dst: sum, base: strings.Repeat("\x00", len(sum))} {
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, len(want))
+		if _, err := f.ReadAt(got, 0); err != nil || string(got) != want {
+			t.Errorf("%s starts with %q, %v; want %q", p, got, err, want)
+		}
+		f.Close()
+	}
+	checkBuildCleanup(t, d)
+
+	for name, base := range map[string]string{"no base": "", "a missing base": filepath.Join(t.TempDir(), "x.ext4"), "a folder": t.TempDir()} {
+		if err := d.BuildLayersDisk(context.Background(), base, layers, testTarget(t, 64<<20)); err == nil || !strings.Contains(err.Error(), "base disk") {
+			t.Errorf("%s: got %v, want an error of the base disk", name, err)
+		}
+	}
+	// One file cannot be the base disk and the new disk.
+	if err := d.BuildLayersDisk(context.Background(), dst, layers, dst); err == nil {
+		t.Error("a build of a disk above itself worked")
+	}
+	checkBuildCleanup(t, d)
+}
+
 func TestBuildDiskGuestError(t *testing.T) {
 	shortTimeouts(t)
 	setMode(t, modeBuildFail)
@@ -152,7 +191,7 @@ func TestBuildDiskGuestError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "the builder VM could not build the disk: unpack:  [2Jbad  layer   end") {
 		t.Fatalf("BuildDisk = %v", err)
 	}
-	for _, bad := range []string{"\x1b", "\x07", "\x00", "‮"} {
+	for _, bad := range []string{"\x1b", "\x07", "\x00", "\u202e"} {
 		if strings.Contains(err.Error(), bad) {
 			t.Errorf("the error has the guest character %q: %q", bad, err)
 		}
@@ -160,6 +199,29 @@ func TestBuildDiskGuestError(t *testing.T) {
 	// The error has the cleaned end of the log of the builder VM.
 	if !strings.Contains(err.Error(), "console: fake guest ready") {
 		t.Errorf("the error has no log tail: %q", err)
+	}
+	checkBuildCleanup(t, d)
+}
+
+// TestBuildDiskFull checks that a build that fails on a full disk of the
+// host has the error of a full disk: the guest cannot tell the reason.
+func TestBuildDiskFull(t *testing.T) {
+	shortTimeouts(t)
+	setMode(t, modeBuildFail)
+	d := testDriver(t)
+	layers, _ := testLayers(t, "layer")
+	old := hostFree
+	t.Cleanup(func() { hostFree = old })
+	for free, full := range map[int64]bool{0: true, minFreeAfterBuild - 1: true, minFreeAfterBuild: false} {
+		hostFree = func(string) (int64, error) { return free, nil }
+		err := d.BuildDisk(context.Background(), layers, testTarget(t, 64<<20))
+		if err == nil || errors.Is(err, syscall.ENOSPC) != full || !strings.Contains(err.Error(), "the builder VM could not build the disk") {
+			t.Errorf("BuildDisk with %d free bytes = %v", free, err)
+		}
+	}
+	hostFree = func(string) (int64, error) { return 0, errors.New("not known") }
+	if err := d.BuildDisk(context.Background(), layers, testTarget(t, 64<<20)); err == nil || errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("BuildDisk with an unknown free space = %v", err)
 	}
 	checkBuildCleanup(t, d)
 }

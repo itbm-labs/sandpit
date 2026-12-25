@@ -129,6 +129,8 @@ type helper struct {
 	hv   hypervisor
 	jail func(profile string) error
 	opts runOptions
+	// lock is the lock of the data folder.
+	lock *vmmconf.DataLock
 
 	startedAt time.Time
 	// root is the runtime folder. The helper works in it only through
@@ -173,6 +175,18 @@ func newHelper(cfg *vmmconf.Config, log *slog.Logger, out io.Writer, hv hypervis
 // code of the helper: 0 when the guest powered off or the daemon stopped
 // the VM, 1 on an error.
 func (h *helper) run() int {
+	// The lock stays until the process ends. With no lock, there is no
+	// cleanup: the files in the runtime folder are of the other helper.
+	lock, err := vmmconf.LockData(h.cfg.DataDir)
+	if err != nil {
+		h.log.Error("cannot start the helper", "err", err)
+		return 1
+	}
+	defer lock.Close()
+	h.lock = lock
+	if lock.Unsupported != nil {
+		h.log.Warn("the file system of the data folder has no file locks; nothing keeps a second helper from the disk of this sandbox", "err", lock.Unsupported)
+	}
 	if err := h.start(); err != nil {
 		h.log.Error("helper stopped with an error", "err", err)
 		h.cleanup()
@@ -382,8 +396,11 @@ func (h *helper) prepareDirs() error {
 }
 
 // cleanup closes the listeners, which removes helper.sock and the agent
-// socket, and removes helper.pid.
+// socket, and removes helper.pid. First it removes the PID from the lock:
+// without helper.pid, the driver reads the PID from the lock, and this
+// process still needs time to end.
 func (h *helper) cleanup() {
+	h.lock.Clear()
 	for _, ln := range []net.Listener{h.ln, h.agentLn} {
 		if ln != nil {
 			ln.Close()

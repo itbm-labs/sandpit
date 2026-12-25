@@ -60,6 +60,9 @@ func diskState(t *testing.T, d *driver, text string) string {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(data, vmmconf.ShadowDir, "1"), []byte(text), 0o600); err != nil {
+		t.Fatal(err) // A shadow file.
+	}
 	return data
 }
 
@@ -96,6 +99,9 @@ func TestSnapshotAndPlace(t *testing.T) {
 				t.Errorf("the snapshot has %s: %v", p, err)
 			}
 		}
+		if got := fileText(t, filepath.Join(snap, "shadow/1")); got != "first" {
+			t.Errorf("the shadow file of the snapshot has %q", got)
+		}
 		if n, err := d.SnapshotUsage(ctx, snap); err != nil || n <= 0 {
 			t.Errorf("SnapshotUsage = %d, %v", n, err)
 		}
@@ -117,6 +123,13 @@ func TestSnapshotAndPlace(t *testing.T) {
 			if got := fileText(t, filepath.Join(old, p, "state")); got != "second" {
 				t.Errorf("%s of the old disk has %q", p, got)
 			}
+		}
+
+		if got := fileText(t, filepath.Join(data, "shadow/1")); got != "first" {
+			t.Errorf("the shadow file has %q after the restore", got)
+		}
+		if got := fileText(t, filepath.Join(old, "shadow/1")); got != "second" {
+			t.Errorf("the shadow file of the old disk has %q", got)
 		}
 
 		// Another sandbox gets the disk, and only one time.

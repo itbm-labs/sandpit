@@ -4,8 +4,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SandboxService, SystemService } from "../lib/services.ts";
-import { mockCalls, resetMock, servicesPkg } from "./index.ts";
+import { DisplayService, SandboxService, SystemService } from "../lib/services.ts";
+import { mockCalls, mockState, resetMock, servicesPkg } from "./index.ts";
 import { fnv32a, registeredMethods } from "./runtime.ts";
 
 const bindings = join(__dirname, "..", "bindings", "github.com", "itbm-labs", "sandpit", "desktop", "internal", "services");
@@ -87,6 +87,15 @@ describe("mock services", () => {
     expect(fork!.checkpoints).toBeUndefined();
     await SandboxService.RemoveCheckpoint(id, "before");
     await expect(SandboxService.RestoreCheckpoint(id, "before", {})).rejects.toMatchObject({ cause: { code: "not_found" } });
+  });
+
+  it("gives no ID again after a reset", async () => {
+    const before = await DisplayService.Open("sb-7f3a9c");
+    resetMock("demo", { opDelay: 0 });
+    const after = await DisplayService.Open("sb-7f3a9c");
+    // The Close of the display of an earlier test comes late.
+    await DisplayService.Close(before!.session_id);
+    expect(Object.keys(mockState().displays)).toEqual([after!.session_id]);
   });
 
   it("runs operations to their end", async () => {

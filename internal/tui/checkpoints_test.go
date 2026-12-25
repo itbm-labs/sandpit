@@ -19,7 +19,7 @@ func openCheckpoints(t *testing.T, sb api.Sandbox, list ...api.Checkpoint) *harn
 	h.start(func(o *Options) { o.Sandbox = sb.Name })
 	h.waitReady()
 	h.waitText("[Info]")
-	h.press("left")
+	h.press("left", "left", "left")
 	h.waitText("[Checkpoints]")
 	h.waitFor("the list of the checkpoints", func(m *model) bool { p := detailOf(m).cps; return p.loaded && !p.loading })
 	return h
@@ -87,7 +87,7 @@ func TestCheckpoints(t *testing.T) {
 	}
 
 	// The Info part shows the number.
-	h.press("right")
+	h.press("right", "right", "right")
 	h.waitText("[Info]")
 	h.waitText("  Checkpoints 3")
 }

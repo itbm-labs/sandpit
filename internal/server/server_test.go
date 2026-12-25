@@ -8,12 +8,15 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -105,6 +108,7 @@ func TestErrorMapping(t *testing.T) {
 		{secrets.ErrNotFound, 404, "not_found"},
 		{backend.ErrNotRunning, 409, "conflict"},
 		{context.Canceled, 503, "unavailable"},
+		{fmt.Errorf("write policy file: %w", syscall.ENOSPC), 503, "unavailable"},
 		{errors.New("boom"), 500, "internal"},
 	}
 	for _, tt := range tests {
@@ -112,6 +116,9 @@ func TestErrorMapping(t *testing.T) {
 		if e.Status != tt.status || e.Code != tt.code || e.Message == "" {
 			t.Errorf("%v: got %d %s %q, want %d %s", tt.err, e.Status, e.Code, e.Message, tt.status, tt.code)
 		}
+	}
+	if e := toAPIError(fmt.Errorf("write policy file: %w", syscall.ENOSPC)); e.Hint != diskspace.Hint || !strings.HasPrefix(e.Message, diskspace.Message) {
+		t.Errorf("a full disk: %+v", e)
 	}
 	e := toAPIError(&sandbox.Error{Code: sandbox.CodeNotFound, Message: "m", Hint: "h"})
 	if e.Hint != "h" {
@@ -128,6 +135,10 @@ func TestNoManager(t *testing.T) {
 		{"DELETE", "/v1/sandboxes/x"},
 		{"POST", "/v1/sandboxes/x/start"},
 		{"POST", "/v1/sandboxes/x/stop"},
+		{"POST", "/v1/sandboxes/x/restart"},
+		{"GET", "/v1/sandboxes/x/logs"},
+		{"POST", "/v1/templates/prune"},
+		{"PATCH", "/v1/sandboxes/x"},
 		{"POST", "/v1/sandboxes/x/exec"},
 		{"GET", "/v1/execs/x.y"},
 		{"GET", "/v1/execs/x.y/attach"},
@@ -281,6 +292,37 @@ func TestPolicyCheck(t *testing.T) {
 	}
 }
 
+// TestPolicyCheckOnlyInjected checks that a check tells about
+// credentials.only_injected.
+func TestPolicyCheckOnlyInjected(t *testing.T) {
+	h := newHarness(t)
+	check := func(host string) (out api.PolicyCheckResult) {
+		t.Helper()
+		h.expect(http.StatusOK, "POST", "/v1/policy/check", map[string]any{"host": host}, &out)
+		return out
+	}
+	if res := check("api.deepseek.com"); res.Decision != "allow" || res.Intercept || strings.Contains(res.Reason, "only_injected") {
+		t.Errorf("the setting is off: %+v", res)
+	}
+	if err := os.WriteFile(h.paths.SettingsFile(), []byte("credentials:\n  only_injected: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.live.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{
+		"api.deepseek.com": "only with a credential that it writes.",
+		"github.com":       "blocks a request to this host with a credential that it does not write.",
+	} {
+		if res := check(host); res.Decision != "allow" || !res.Intercept || !strings.HasSuffix(res.Reason, want) {
+			t.Errorf("%s: %+v", host, res)
+		}
+	}
+	if res := check("registry.npmjs.org"); res.Intercept || strings.Contains(res.Reason, "only_injected") {
+		t.Errorf("another host: %+v", res)
+	}
+}
+
 func TestPolicyLog(t *testing.T) {
 	h := newHarness(t)
 	h.withFakeManager().add(&sandbox.Sandbox{ID: "0123456789ab", Name: "sb1"})
@@ -398,10 +440,10 @@ func TestServices(t *testing.T) {
 		found[s.Name] = s
 	}
 	a, ok := found["anthropic"]
-	if !ok || a.Phase != 1 || len(a.Env) == 0 || a.Env[0] != "ANTHROPIC_API_KEY" || len(a.Hosts) == 0 || a.Injection == nil {
+	if !ok || len(a.Env) == 0 || a.Env[0] != "ANTHROPIC_API_KEY" || len(a.Hosts) == 0 || a.Injection == nil {
 		t.Errorf("anthropic %+v", a)
 	}
-	if aws, ok := found["aws"]; !ok || aws.Phase != 2 {
+	if aws, ok := found["aws"]; !ok || aws.Available == nil || !*aws.Available {
 		t.Errorf("aws %+v", aws)
 	}
 	if gh := found["github"]; gh.Injection == nil || !strings.Contains(*gh.Injection, "bearer") {
@@ -516,6 +558,36 @@ func TestSystemInfo(t *testing.T) {
 	h.expect(http.StatusOK, "GET", "/v1/system/df", nil, &du)
 	if du.TemplatesBytes != 5000 || len(du.Sandboxes) != 2 || du.TotalBytes != 7000 {
 		t.Errorf("df %+v", du)
+	}
+	if deref(du.LeftoverBytes) != 7 || du.Templates == nil || du.Volumes != nil {
+		t.Errorf("df of the templates %+v", du)
+	}
+	if u := du.Sandboxes[1]; deref(u.LimitBytes) != 9000 || deref(u.State) != api.SandboxStateStopped {
+		t.Errorf("df of a sandbox %+v", u)
+	}
+}
+
+// TestSystemInfoCheckBackend checks that the default backend comes after the
+// new checks of the manager.
+func TestSystemInfoCheckBackend(t *testing.T) {
+	var checked atomic.Bool
+	h := newHarness(t, func(o *Options) {
+		o.Drivers = map[string]backend.Driver{"libkrun": fakeDriver{check: backend.Check{Name: "libkrun", Reason: "from the driver"}}}
+		o.CheckBackend = func(_ context.Context, n string) backend.Check {
+			checked.Store(true)
+			return backend.Check{Name: n, Available: true}
+		}
+		o.DefaultBackend = func() string {
+			if !checked.Load() {
+				return "gvisor"
+			}
+			return "libkrun"
+		}
+	})
+	var info api.SystemInfo
+	h.expect(http.StatusOK, "GET", "/v1/system/info", nil, &info)
+	if info.DefaultBackend != "libkrun" || len(info.Backends) != 1 || !info.Backends[0].Available {
+		t.Errorf("info %+v", info)
 	}
 }
 

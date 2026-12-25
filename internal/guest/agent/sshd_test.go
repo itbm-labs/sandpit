@@ -4,6 +4,7 @@ package agent
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -204,6 +205,44 @@ func TestSSHExec(t *testing.T) {
 	}
 }
 
+// The last output of a command waits in its pipe for a slow SSH client when
+// the command exits, and a background process keeps the pipe open. The
+// client gets the output before the end of the channel.
+func TestSSHExecSlowClientGetsAllOutput(t *testing.T) {
+	const drain = 50 * time.Millisecond
+	g := startGuest(t, guestproto.Config{}, func(o *options) { o.drainTimeout = drain })
+	c := sshDial(t, g, cmp.Or(execUser(), "agent"))
+	s, err := c.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var out countWriter
+	slow, fast := io.Pipe()
+	s.Stdout = fast
+	var errOut testWriter
+	s.Stderr = &errOut
+	cmd, record := fillPipeCommand(t)
+	if err := s.Start(cmd); err != nil {
+		t.Fatal(err)
+	}
+	want := filledBytes(t, record)
+	time.Sleep(10 * drain) // the command exits, and nobody reads
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		_, _ = io.Copy(&out, slow)
+	}()
+	if err := s.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	_ = fast.Close()
+	<-read
+	if out.n != want {
+		t.Fatalf("got %d bytes, want %d; error output %q", out.n, want, errOut.String())
+	}
+}
+
 // The users of the request can log in. Another name gets a banner with
 // the valid names, and the server closes the connection.
 func TestSSHUsers(t *testing.T) {
@@ -308,7 +347,12 @@ func TestSSHPTYAndShell(t *testing.T) {
 	}
 	out := &testWriter{}
 	s.Stdout = out
-	if err := s.Start(`stty size; echo "T=$TERM"; echo "Y=$SSH_TTY"; tty; read x; stty size; echo "got:$x"`); err != nil {
+	// The size and the input are different messages of the client. On a busy
+	// host, the input can come to the terminal first, so the command waits
+	// for the new size.
+	if err := s.Start(`stty size; echo "T=$TERM"; echo "Y=$SSH_TTY"; tty; read x
+		n=0; while [ "$(stty size)" = "33 101" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
+		stty size; echo "got:$x"`); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the first size", func() bool { return strings.Contains(out.String(), "33 101") })

@@ -7,12 +7,14 @@
 //   - Folder opens only an absolute, clean path of a folder that exists.
 //   - Editor runs only an editor of a fixed list (Editors), or an absolute
 //     path whose file name is in that list. The folder is its one argument.
-//   - EditorURI runs only VS Code (code) or Cursor (cursor), the editors of
-//     SSHEditors. It gives them a folder URI of package editor
+//   - EditorURI runs only an editor of SSHEditors, for example VS Code
+//     (code) or Cursor (cursor). It gives it a folder URI of package editor
 //     (vscode-remote://ssh-remote+NAME.sandpit/PATH), in the exact form that
 //     editor.FolderURI makes, as one argument after --folder-uri.
 //   - URL opens only an https URL with a host, with no user information and
 //     no control or non-ASCII characters.
+//   - Port opens http://IP:PORT/ of a published port. The caller gives an
+//     address and a port, not a URL.
 //
 // The package never runs a shell. Each program gets its arguments as
 // separate items, so no character of a path or a URL has a special meaning.
@@ -26,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -43,18 +46,18 @@ import (
 
 // Editors are the editors that the app can run, by the name of their
 // command. The order is the order of the automatic choice: the app uses the
-// first editor of this list that is in PATH. The automatic choice uses only
-// the first four.
-var Editors = []string{"code", "cursor", "zed", "subl", "idea", "goland"}
+// first editor of this list that is in PATH. The automatic choice does not
+// use the last two.
+var Editors = append(slices.Clone(SSHEditors), "zed", "subl", "idea", "goland")
 
 // autoEditors is the number of editors at the start of Editors that the
 // automatic choice tries.
-const autoEditors = 4
+var autoEditors = len(Editors) - 2
 
 // SSHEditors are the editors of Editors that can open a folder in a
-// sandbox over SSH (package editor): VS Code (code) and Cursor (cursor).
-// The order is the order of the automatic choice.
-var SSHEditors = []string{"code", "cursor"}
+// sandbox over SSH (package editor), for example VS Code (code) and Cursor
+// (cursor). The order is the order of the automatic choice.
+var SSHEditors = editor.Names()
 
 // MaxPath is the longest path in bytes that the package takes.
 const MaxPath = 4096
@@ -69,6 +72,8 @@ var (
 	ErrEditor = errors.New("the editor must be one of " + strings.Join(Editors, ", ") + ", or the absolute path of one of these programs, with no arguments")
 	// ErrURL tells that a URL is not an https URL that the app can open.
 	ErrURL = errors.New("the app opens only https URLs with a host, with no user name, no password and no spaces, of at most 8192 bytes")
+	// ErrPort tells that a browser cannot open the address of a port.
+	ErrPort = errors.New("a browser cannot open the host address of the port")
 	// ErrNoProgram tells that no program could open the folder.
 	ErrNoProgram = errors.New("no program on this computer could open the folder")
 	// ErrEditorURI tells that a folder URI is not a URI of package editor.
@@ -76,7 +81,7 @@ var (
 	// ErrNoSSHEditor tells that the editor setting names an editor that
 	// cannot open a folder over SSH, or that the automatic choice finds no
 	// such editor.
-	ErrNoSSHEditor = errors.New("only VS Code (code) and Cursor (cursor) can open a sandbox over SSH, and the app cannot find either of them on this computer")
+	ErrNoSSHEditor = errors.New("only " + editor.TitleList() + " can open a sandbox over SSH, and the app cannot find one of them on this computer")
 )
 
 // Runner starts a program. It does not wait for the end of the program.
@@ -210,7 +215,12 @@ func (o *Opener) program(name string) (string, error) {
 	p := name
 	if !isAbs(name, o.goos()) {
 		var err error
-		if p, err = o.lookPath(name); err != nil {
+		for _, c := range commands(name) {
+			if p, err = o.lookPath(c); err == nil {
+				break
+			}
+		}
+		if err != nil {
 			return "", fmt.Errorf("%s is not in PATH", name)
 		}
 	}
@@ -222,6 +232,15 @@ func (o *Opener) program(name string) (string, error) {
 		}
 	}
 	return p, nil
+}
+
+// commands returns the names of the program of an editor in PATH. Most
+// editors have one name, which is the name of the editor.
+func commands(name string) []string {
+	if ed, ok := editor.Lookup(name); ok {
+		return ed.Commands()
+	}
+	return []string{name}
 }
 
 // Available tells if an editor of Editors is in PATH. It returns false for
@@ -259,15 +278,23 @@ func checkEditor(editor, goos string) error {
 	return nil
 }
 
-// editorBase returns the command name of an editor path: the file name, and
-// on Windows with no ".exe" and in lower case.
+// editorBase returns the name of the editor of an editor path. It is the
+// name in the table of package editor. For another program, it is the file
+// name, and on Windows with no ".exe" and in lower case.
 func editorBase(p, goos string) string {
 	if goos == "windows" {
 		b := p[strings.LastIndexAny(p, `\/`)+1:]
+		if ed, ok := editor.ByProgram(b); ok {
+			return ed.Name
+		}
 		b = strings.ToLower(b)
 		return strings.TrimSuffix(b, ".exe")
 	}
-	return p[strings.LastIndex(p, "/")+1:]
+	b := p[strings.LastIndex(p, "/")+1:]
+	if ed, ok := editor.ByProgram(b); ok && slices.Contains(ed.Commands(), b) {
+		return ed.Name
+	}
+	return b
 }
 
 // Editor opens folder in an editor. editor is the editor setting (see
@@ -329,10 +356,10 @@ func (o *Opener) findEditor(editor string) (string, error) {
 //
 //   - The empty setting selects the first editor of SSHEditors that is in
 //     PATH or in the usual install folder of the editor. ok is false when
-//     neither is on this computer.
-//   - The setting code or cursor selects that editor. It is an error when
-//     the editor is not on this computer.
-//   - An absolute path whose file name is code or cursor selects that
+//     none is on this computer.
+//   - A setting of SSHEditors, for example code or cursor, selects that
+//     editor. It is an error when the editor is not on this computer.
+//   - An absolute path whose file name is a name of SSHEditors selects that
 //     program. It must be an executable file.
 //   - Any other editor gives ok false: it cannot open a folder over SSH.
 //
@@ -398,7 +425,8 @@ func CheckEditorURI(uri string) error {
 	return nil
 }
 
-// EditorURI opens a folder in a sandbox over SSH in VS Code or Cursor:
+// EditorURI opens a folder in a sandbox over SSH in an editor of
+// SSHEditors:
 //
 //	PROG --folder-uri URI
 //
@@ -456,6 +484,40 @@ func (o *Opener) URL(ctx context.Context, raw string) error {
 		return o.OpenURL(ctx, u)
 	}
 	return hostopen.Open(ctx, u, nil)
+}
+
+// PortURL returns the URL of a port that a sandbox publishes on the host:
+// http://IP:PORT/. The URL never has a host name, a path or a query. An
+// address for all interfaces (0.0.0.0 or ::) gives the loopback address,
+// because not every browser can connect to it.
+func PortURL(addr netip.AddrPort) (*url.URL, error) {
+	ip := addr.Addr().Unmap()
+	if !ip.IsValid() || ip.Zone() != "" || ip.IsMulticast() || addr.Port() == 0 {
+		return nil, ErrPort
+	}
+	if ip.IsUnspecified() {
+		if ip.Is4() {
+			ip = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+		} else {
+			ip = netip.IPv6Loopback()
+		}
+	}
+	return &url.URL{Scheme: "http", Host: netip.AddrPortFrom(ip, addr.Port()).String(), Path: "/"}, nil
+}
+
+// Port opens a port that a sandbox publishes on the host in the browser of
+// the host. See PortURL.
+func (o *Opener) Port(ctx context.Context, addr netip.AddrPort) error {
+	u, err := PortURL(addr)
+	if err != nil {
+		return err
+	}
+	if o.OpenURL != nil {
+		return o.OpenURL(ctx, u)
+	}
+	// Open takes only https URLs. OpenKit takes also http URLs, and checks
+	// the URL again.
+	return hostopen.Opener{}.OpenKit(ctx, u)
 }
 
 // checkPath checks that p is an absolute, clean path with no control

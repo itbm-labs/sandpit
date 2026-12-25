@@ -1,0 +1,65 @@
+// Each screen at 800 pixels, the smallest width of the window: nothing is
+// wider than the window, and each button of a row is in view.
+
+import { expect, test } from "@playwright/test";
+import { openScreen, screenCases } from "./screens.ts";
+
+for (const width of [800, 1000]) {
+  test.describe(`${width} pixels`, () => {
+    test.use({ viewport: { width, height: 700 } });
+    for (const c of screenCases.filter((x) => x.name !== "approval window")) {
+      test(`${c.name} fits the window`, async ({ page }) => {
+        await openScreen(page, c);
+        const problems = await page.evaluate(() => {
+          const out: string[] = [];
+          const root = document.scrollingElement!;
+          if (root.scrollWidth > root.clientWidth) {
+            out.push(`the page is ${root.scrollWidth - root.clientWidth} pixels too wide`);
+          }
+          for (const el of document.querySelectorAll<HTMLElement>("main button, main a.btn, [role=dialog] button")) {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0) {
+              continue;
+            }
+            const name = el.getAttribute("aria-label") ?? el.textContent;
+            if (r.left < 0 || r.right > window.innerWidth + 0.5) {
+              out.push(`"${name}" is outside the window`);
+              continue;
+            }
+            // The button is on top of the other cells of its row.
+            const box = el.closest(".table-wrap")?.getBoundingClientRect();
+            if (box && (r.left < box.left || r.right > box.right + 0.5)) {
+              out.push(`"${name}" is outside its table`);
+            }
+          }
+          return out;
+        });
+        expect(problems).toEqual([]);
+      });
+    }
+  });
+}
+
+test("the sidebar has only icons in a narrow window, and each one has a name", async ({ page }) => {
+  await page.setViewportSize({ width: 999, height: 700 });
+  await page.goto("/#/sandboxes");
+  const nav = page.getByRole("navigation", { name: "Screens" });
+  const box = await nav.boundingBox();
+  expect(box!.width).toBeLessThan(60);
+  for (const name of ["Sandboxes", "Network policy", "Approvals", "Secrets", "MCP servers", "Templates", "Kits", "Settings"]) {
+    await expect(nav.getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
+  }
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await expect(nav.getByText("Network policy")).toBeVisible();
+  expect((await nav.boundingBox())!.width).toBeGreaterThan(150);
+});
+
+test("the columns with the least value go away in a narrow window", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.goto("/#/sandboxes");
+  const heads = page.getByTestId("sandboxes-table").getByRole("columnheader");
+  await expect(heads).toHaveText(["Name", "Agent", "Workspace", "State", "Actions"]);
+  await expect(page.getByRole("button", { name: "More actions for claude-sandpit" })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1400, height: 600 });
+  await expect(heads).toHaveText(["Name", "Agent", "Workspace", "Backend", "State", "CPU", "Memory", "Actions"]);
+});

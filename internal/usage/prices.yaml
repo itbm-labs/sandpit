@@ -1,0 +1,20 @@
+# The prices of the models: US dollars for one million tokens.
+#
+# A key is the name of a model as the answer of its API gives it, or the start
+# of the name and "*". The longest key that matches wins. Leave out a price of
+# the cache when it is the same as the input price.
+#
+#   models:
+#     example-large*:
+#       input: 4
+#       output: 20
+#       cache_read: 0.4
+#       cache_write: 5
+#       cache_write_1h: 8
+#
+# date is the day when somebody last compared the table with the pages of the
+# providers. Change it with each change of a price. The setting usage.prices
+# wins over this table. A model with no price here and there shows tokens and
+# no cost.
+date: 2026-12-25
+models: {}

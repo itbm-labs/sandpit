@@ -360,12 +360,13 @@ func TestRemoteSecretFromFile(t *testing.T) {
 	if got := secretValue(mh.harness, "global/github"); got != value {
 		t.Fatalf("stored %q", got)
 	}
+	// The first request only checks the name, and has no value.
 	puts := mh.srv.RequestsTo("PUT", "/v1/secrets/global/github")
-	if len(puts) != 1 {
-		t.Fatalf("%d PUT requests", len(puts))
+	if len(puts) != 2 || puts[0].Query != "dry_run=true" || strings.Contains(string(puts[0].Body), value) || puts[1].Query != "" {
+		t.Fatalf("PUT requests %+v", puts)
 	}
 	var body api.SecretValue
-	if err := json.Unmarshal(puts[0].Body, &body); err != nil || body.Value != value {
+	if err := json.Unmarshal(puts[1].Body, &body); err != nil || body.Value != value {
 		t.Errorf("body %v", err)
 	}
 	noValue(t, mh.harness, value)
@@ -392,10 +393,10 @@ func TestRemoteSecretFromFile(t *testing.T) {
 		code int
 		want string
 	}{
-		{[]string{"secret", "set", "github", "--from-file", big}, 1, "the secret in " + big + " is longer than"},
-		{[]string{"secret", "set", "github", "--from-file", empty}, 1, "the secret is empty"},
-		{[]string{"secret", "set", "github", "--from-file", filepath.Join(dir, "nosuch")}, 1, "read the secret file " + filepath.Join(dir, "nosuch")},
-		{[]string{"secret", "set", "github", "--from-file", dir}, 1, "is not a file"},
+		{[]string{"secret", "set", "github", "--from-file", big}, exitSandpit, "the secret in " + big + " is longer than"},
+		{[]string{"secret", "set", "github", "--from-file", empty}, exitSandpit, "the secret is empty"},
+		{[]string{"secret", "set", "github", "--from-file", filepath.Join(dir, "nosuch")}, exitSandpit, "read the secret file " + filepath.Join(dir, "nosuch")},
+		{[]string{"secret", "set", "github", "--from-file", dir}, exitSandpit, "is not a file"},
 		{[]string{"secret", "set", "github", "--from-file", file, "--value-stdin"}, exitSandpit, "not both"},
 		{[]string{"secret", "set", "github", "--from-file", ""}, exitSandpit, "--from-file needs the path of a file"},
 		{[]string{"secret", "set", "anthropic", "--oauth", "--from-file", file}, exitSandpit, "--oauth runs a login and takes no value"},
@@ -405,8 +406,14 @@ func TestRemoteSecretFromFile(t *testing.T) {
 		}
 		noValue(t, mh.harness, value)
 	}
-	if n := len(mh.srv.RequestsTo("PUT", "/v1/secrets/global/github")); n != 1 {
-		t.Errorf("%d PUT requests after the errors", n)
+	n := 0
+	for _, r := range mh.srv.RequestsTo("PUT", "/v1/secrets/global/github") {
+		if r.Query == "" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d PUT requests with a value after the errors", n)
 	}
 }
 
@@ -461,10 +468,10 @@ func TestRemoteTemplatePullUpload(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(layout, "index.json"), []byte(index), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code := mh.run("template", "pull", "oci-layout:"+layout); code != 1 || !strings.Contains(mh.errs(), "the layout has 2 images") || !strings.Contains(mh.errs(), "oci-layout:"+layout+":<tag>") {
+	if code := mh.run("template", "pull", "oci-layout:"+layout); code != 125 || !strings.Contains(mh.errs(), "the layout has 2 images") || !strings.Contains(mh.errs(), "oci-layout:"+layout+":<tag>") {
 		t.Errorf("two images: exit %d, stderr %q", code, mh.errs())
 	}
-	if code := mh.run("template", "pull", "oci-layout:"+layout+":c"); code != 1 || !strings.Contains(mh.errs(), `no image with the tag "c" (tags: a, b)`) {
+	if code := mh.run("template", "pull", "oci-layout:"+layout+":c"); code != 125 || !strings.Contains(mh.errs(), `no image with the tag "c" (tags: a, b)`) {
 		t.Errorf("no such tag: exit %d, stderr %q", code, mh.errs())
 	}
 	mh.mustRun(0, "template", "pull", "oci-layout:"+layout+":b")
@@ -497,7 +504,7 @@ func TestRemoteTemplatePullUpload(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(layout, "index.json"), []byte(`{"schemaVersion":2,"manifests":[`+entry("", "1")+`]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code := mh.run("template", "pull", "oci-layout:"+layout); code != 1 || !strings.Contains(mh.errs(), "has no name") || !strings.Contains(mh.errs(), "--tag NAME") {
+	if code := mh.run("template", "pull", "oci-layout:"+layout); code != 125 || !strings.Contains(mh.errs(), "has no name") || !strings.Contains(mh.errs(), "--tag NAME") {
 		t.Errorf("no name: exit %d, stderr %q", code, mh.errs())
 	}
 	mh.mustRun(0, "template", "pull", "--tag", "my-layout:1", "oci-layout:"+layout)

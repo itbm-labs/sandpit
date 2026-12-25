@@ -6,10 +6,12 @@
 //
 //	update_channel: stable   # stable, beta or off
 //	editor: code             # empty: the first editor in PATH
-//	editor_remote: true      # open VS Code and Cursor in the sandbox over SSH
+//	editor_remote: true      # open the editor in the sandbox over SSH
 //	notifications: true
 //	start_at_login: false
+//	start_daemon: true       # start the daemon when the app starts
 //	close_to_tray: true
+//	theme: system            # system, light or dark
 //
 // A key that is not in the file gets its default. Load refuses a file with
 // a bad value, and Save refuses bad values, so that a bad editor setting
@@ -38,6 +40,13 @@ const (
 	ChannelOff    = "off"
 )
 
+// The themes of the app. ThemeSystem follows the setting of the desktop.
+const (
+	ThemeSystem = "system"
+	ThemeLight  = "light"
+	ThemeDark   = "dark"
+)
+
 // MaxFile is the largest preferences file in bytes that Load reads.
 const MaxFile = 64 << 10
 
@@ -47,24 +56,31 @@ type Prefs struct {
 	// off.
 	UpdateChannel string `json:"update_channel"`
 	// Editor is the editor that "Open in an editor" uses. Empty selects
-	// the first of code, cursor, zed and subl in PATH.
+	// the first of code, cursor, code-insiders, codium, windsurf, zed and
+	// subl in PATH.
 	Editor string `json:"editor"`
-	// EditorRemote opens VS Code (code) and Cursor (cursor) in the sandbox
-	// over SSH, with package editor, in place of the host folder. The
-	// other editors always open the host folder.
+	// EditorRemote opens VS Code (code), Cursor (cursor), code-insiders,
+	// codium and windsurf in the sandbox over SSH, with package editor, in
+	// place of the host folder. The other editors always open the host
+	// folder.
 	EditorRemote bool `json:"editor_remote"`
 	// Notifications turns the native notifications on.
 	Notifications bool `json:"notifications"`
 	// StartAtLogin starts the app when the user logs in.
 	StartAtLogin bool `json:"start_at_login"`
+	// StartDaemon starts the daemon of the user when the app starts and
+	// the daemon does not run.
+	StartDaemon bool `json:"start_daemon"`
 	// CloseToTray hides the main window when the user closes it, so that
 	// the app keeps running in the tray.
 	CloseToTray bool `json:"close_to_tray"`
+	// Theme selects the colours of the app: system, light or dark.
+	Theme string `json:"theme"`
 }
 
 // Default returns the default preferences.
 func Default() Prefs {
-	return Prefs{UpdateChannel: ChannelStable, EditorRemote: true, Notifications: true, CloseToTray: true}
+	return Prefs{UpdateChannel: ChannelStable, EditorRemote: true, Notifications: true, StartDaemon: true, CloseToTray: true, Theme: ThemeSystem}
 }
 
 // Validate checks the preferences.
@@ -73,6 +89,11 @@ func (p Prefs) Validate() error {
 	case ChannelStable, ChannelBeta, ChannelOff:
 	default:
 		return fmt.Errorf("the update channel must be stable, beta or off")
+	}
+	switch p.Theme {
+	case ThemeSystem, ThemeLight, ThemeDark:
+	default:
+		return fmt.Errorf("the theme must be system, light or dark")
 	}
 	if err := opener.CheckEditor(p.Editor); err != nil {
 		return err
@@ -87,7 +108,9 @@ type file struct {
 	EditorRemote  *bool   `yaml:"editor_remote,omitempty"`
 	Notifications *bool   `yaml:"notifications,omitempty"`
 	StartAtLogin  *bool   `yaml:"start_at_login,omitempty"`
+	StartDaemon   *bool   `yaml:"start_daemon,omitempty"`
 	CloseToTray   *bool   `yaml:"close_to_tray,omitempty"`
+	Theme         *string `yaml:"theme,omitempty"`
 }
 
 // Store reads and writes the preferences file. It is safe for concurrent
@@ -156,8 +179,14 @@ func (s *Store) load() (Prefs, error) {
 	if v.StartAtLogin != nil {
 		p.StartAtLogin = *v.StartAtLogin
 	}
+	if v.StartDaemon != nil {
+		p.StartDaemon = *v.StartDaemon
+	}
 	if v.CloseToTray != nil {
 		p.CloseToTray = *v.CloseToTray
+	}
+	if v.Theme != nil {
+		p.Theme = *v.Theme
 	}
 	if err := p.Validate(); err != nil {
 		return Default(), fmt.Errorf("the preferences file %s has a bad value: %w", s.path, err)
@@ -181,7 +210,9 @@ func (s *Store) Save(p Prefs) error {
 		EditorRemote:  &p.EditorRemote,
 		Notifications: &p.Notifications,
 		StartAtLogin:  &p.StartAtLogin,
+		StartDaemon:   &p.StartDaemon,
 		CloseToTray:   &p.CloseToTray,
+		Theme:         &p.Theme,
 	})
 	if err != nil {
 		return err

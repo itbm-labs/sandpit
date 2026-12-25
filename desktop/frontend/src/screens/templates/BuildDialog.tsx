@@ -11,7 +11,7 @@ import { attempt } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
 import { AppService, type BuildRequest, TemplateService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
-import { MaxRef, OfficialTemplates, parseBuildArgs, refProblem, suggestTag } from "./model.ts";
+import { DefaultOfficialTemplate, MaxRef, OfficialTemplates, parseBuildArgs, refProblem, suggestTag } from "./model.ts";
 
 export interface BuildDialogProps {
   onClose: () => void;
@@ -24,7 +24,7 @@ type Source = "official" | "folder";
 export function BuildDialog({ onClose, onStarted }: BuildDialogProps) {
   const ids = useId();
   const [source, setSource] = useState<Source>("official");
-  const [official, setOfficial] = useState<string>(OfficialTemplates[0]);
+  const [official, setOfficial] = useState<string>(DefaultOfficialTemplate);
   const [context, setContext] = useState("");
   const [dockerfile, setDockerfile] = useState("");
   const [tag, setTag] = useState("");

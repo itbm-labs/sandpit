@@ -437,7 +437,7 @@ func TestReadImageSkills(t *testing.T) {
 	if err := os.Symlink("skills", filepath.Join(rootfs, "home/agent/inside")); err != nil {
 		t.Fatal(err)
 	}
-	got := te.mi.readImageSkills("sb", rootfs, []spec.AgentSkillsCapability{
+	got := te.mi.readImageSkills("sb", []string{rootfs}, []spec.AgentSkillsCapability{
 		skillsDest("/home/agent/skills", "readonly"),
 		skillsDest("/home/agent/inside", "readwrite"),
 		skillsDest("/home/agent/off", "off"),
@@ -460,7 +460,7 @@ func TestReadImageSkills(t *testing.T) {
 			t.Errorf("folder %s: names %v, want %v", d, got[d], names)
 		}
 	}
-	if got := te.mi.readImageSkills("sb", filepath.Join(rootfs, "none"), []spec.AgentSkillsCapability{skillsDest("/home/agent/skills", "readonly")}); got != nil {
+	if got := te.mi.readImageSkills("sb", []string{filepath.Join(rootfs, "none")}, []spec.AgentSkillsCapability{skillsDest("/home/agent/skills", "readonly")}); got != nil {
 		t.Errorf("a missing root file system gives %v, want nil", got)
 	}
 }
@@ -683,6 +683,12 @@ func TestKitContextStart(t *testing.T) {
 			want := path.Join(path.Dir(sb.Workdir), "AGENTS.md")
 			if len(kc.Profiles) != 1 || kc.Profiles[0].Path != want {
 				t.Fatalf("profiles %+v, want one at %s", kc.Profiles, want)
+			}
+			if !strings.HasPrefix(kc.Profiles[0].Section, kitContextGuidance+"\n"+agentContextFacts(sb)+"\n") {
+				t.Errorf("section %q has no facts about the sandbox", kc.Profiles[0].Section)
+			}
+			if sp.Guest.Context != nil {
+				t.Errorf("a kit sandbox has the context files %+v", sp.Guest.Context)
 			}
 			if !strings.Contains(kc.Profiles[0].Section, "\nUse the tool.\n") {
 				t.Errorf("section %q has no root guidance", kc.Profiles[0].Section)

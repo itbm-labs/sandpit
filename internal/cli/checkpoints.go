@@ -2,10 +2,8 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -15,18 +13,6 @@ import (
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
-)
-
-// The time limits of a checkpoint, a restore or a fork after Ctrl-C.
-const (
-	// cpStartTimeout limits the call that starts the operation. The daemon
-	// only checks the request before it answers.
-	cpStartTimeout = 30 * time.Second
-	// cpCancelTimeout limits the call that cancels the operation.
-	cpCancelTimeout = 10 * time.Second
-	// cpCancelWait limits the wait for the end of a cancelled operation.
-	// The end of a restore can include the start of the sandbox.
-	cpCancelWait = 2 * time.Minute
 )
 
 func (a *app) checkpointCmd() *cobra.Command {
@@ -562,92 +548,34 @@ func checkpointChangeSize(ch api.CheckpointChange) string {
 	return ""
 }
 
-// runCheckpointOp starts an operation of a checkpoint, a restore or a fork,
-// and waits for its end. what is "checkpoint", "restore" or "fork", and name
-// is the sandbox that the user gave. Ctrl-C cancels the operation on the
-// daemon. The operation in the result can be set also with an error.
+// runCheckpointOp starts an operation of a checkpoint, a restore, a fork or a
+// branch, and waits for its end. what is "checkpoint", "restore", "fork" or
+// "branch", and name is the sandbox that the user gave. Ctrl-C cancels the
+// operation on the daemon. The operation in the result can be set also with an
+// error.
 func (a *app) runCheckpointOp(ctx context.Context, c *client.Client, what, name string, start func(context.Context) (*api.Operation, error)) (*api.Operation, error) {
 	ctx, cancel := a.signalContext(ctx)
 	defer cancel()
-	// Ctrl-C does not stop the call that starts the operation: the CLI needs
-	// the ID to cancel it on the daemon.
-	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), cpStartTimeout)
+	sctx, scancel := startContext(ctx)
 	op, err := start(sctx)
 	scancel()
 	if err != nil {
 		return nil, a.checkpointErr(err)
 	}
-	if ctx.Err() == nil {
-		final, err := a.waitOp(ctx, c, op.Id, what)
-		if ctx.Err() == nil {
-			return final, err
-		}
-	}
-	return a.cancelCheckpointOp(ctx, c, what, name, op.Id)
-}
-
-// cancelCheckpointOp cancels an operation of runCheckpointOp after Ctrl-C,
-// and waits for its end. A second Ctrl-C stops the wait. The error is nil
-// only when the operation completed before the cancel.
-func (a *app) cancelCheckpointOp(ctx context.Context, c *client.Client, what, name, opID string) (*api.Operation, error) {
 	see := "See the state of the sandbox with: sandpit inspect " + name
 	if what == "fork" {
 		see = "Look for the new sandbox with: sandpit ls -a"
 	}
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cpCancelTimeout)
-	_, err := c.CancelOperation(cctx, opID)
-	cancel()
-	if err != nil && !client.IsConflict(err) {
-		// A conflict tells that the operation has ended. The wait below then
-		// gets its result.
-		return nil, &cmdError{
-			msg:  fmt.Sprintf("cannot cancel the %s: %s", what, oneLine(apiMessage(err))),
-			hint: fmt.Sprintf("The %s continues on the daemon. %s", what, see),
-		}
-	}
-	a.infof("Cancelling the %s. Press Ctrl-C again to stop the wait.", what)
-	cancelled := "the " + what + " was cancelled"
-	wctx, wcancel := a.signalContext(context.WithoutCancel(ctx))
-	defer wcancel()
-	wctx, tcancel := context.WithTimeout(wctx, cpCancelWait)
-	defer tcancel()
-	final, err := a.waitOp(wctx, c, opID, what)
-	switch {
-	case err == nil:
-		a.infof("The %s completed before the cancel.", what)
-		return final, nil
-	case wctx.Err() != nil:
-		return final, &cmdError{msg: cancelled, hint: fmt.Sprintf("The daemon still stops the %s. %s", what, see)}
-	case isCancelled(final):
-		return final, &cmdError{msg: cancelled}
-	}
-	return final, err
+	return a.waitCancel(ctx, c, op.Id, what, cancelTexts{
+		what: what, done: see,
+		goesOn: fmt.Sprintf("The %s continues on the daemon. %s", what, see),
+	})
 }
 
 // checkpointErr explains the answer of an older daemon, which has no
 // endpoints for checkpoints and forks. It returns another error as it is.
 func (a *app) checkpointErr(err error) error {
-	return a.oldDaemonErr(err, "no checkpoints and forks")
-}
-
-// oldDaemonErr explains the answer of a daemon that has no endpoint for a
-// call. lacks tells what it does not have. It returns another error as it is.
-func (a *app) oldDaemonErr(err error, lacks string) error {
-	var e *client.Error
-	if !errors.As(err, &e) || e.Status != http.StatusNotFound || !strings.HasPrefix(e.Message, "no API endpoint") {
-		return err
-	}
-	return a.oldDaemon(lacks)
-}
-
-// oldDaemon is the error for a daemon that is older than this CLI. lacks tells
-// what the daemon does not have.
-func (a *app) oldDaemon(lacks string) error {
-	hint := "Restart the daemon, so that it runs the installed version: sandpit daemon stop, then sandpit daemon start"
-	if a.remote() {
-		hint = "Update Sandpit on the server, then restart its daemon: sandpit daemon stop, then sandpit daemon start"
-	}
-	return &sandpitError{msg: "the daemon is older than this CLI and has " + lacks, hint: hint}
+	return a.oldDaemonErr(err, "make checkpoints and forks")
 }
 
 // completeCheckpoints completes a sandbox for the first argument, and its

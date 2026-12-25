@@ -82,6 +82,11 @@ type Forwarder struct {
 	// DefaultMaxBackoff. Change these fields only before Run.
 	MinBackoff time.Duration
 	MaxBackoff time.Duration
+	// ShowsNotifications tells if the app can show the notification events
+	// on the desktop. While it is true, the daemon shows no notifications
+	// itself. Run calls it for each connection. Nil: false. Change this
+	// field only before Run.
+	ShowsNotifications func() bool
 
 	mu       sync.Mutex
 	subs     map[int]func(api.Event)
@@ -92,6 +97,10 @@ type Forwarder struct {
 	pending  []api.Event
 	bytes    int
 	dropped  int
+	// stream is the open event stream, or nil. again tells that Refresh
+	// wants a new one.
+	stream *client.EventStream
+	again  bool
 }
 
 // NewForwarder returns a forwarder that sends events with emit. log can be
@@ -200,15 +209,20 @@ func (f *Forwarder) Run(ctx context.Context) {
 
 	backoff := f.minBackoff()
 	for ctx.Err() == nil {
-		s, err := f.client.Events(ctx, client.EventFilter{LastEventID: f.LastEventID(), NoReconnect: true})
+		shows := f.ShowsNotifications != nil && f.ShowsNotifications()
+		s, err := f.client.Events(ctx, client.EventFilter{LastEventID: f.LastEventID(), NoReconnect: true, ShowsNotifications: shows})
 		if err == nil {
 			backoff = f.minBackoff()
+			f.setStream(s)
 			f.setState(true, f.version(ctx), nil)
 			err = f.read(s)
 			s.Close()
 		}
 		if ctx.Err() != nil {
 			return
+		}
+		if f.setStream(nil) {
+			continue
 		}
 		f.setState(false, "", err)
 		t := time.NewTimer(backoff)
@@ -219,6 +233,33 @@ func (f *Forwarder) Run(ctx context.Context) {
 		case <-t.C:
 		}
 		backoff = nextBackoff(backoff, f.maxBackoff())
+	}
+}
+
+// setStream keeps the open event stream. With nil, it tells if Refresh
+// closed the last one.
+func (f *Forwarder) setStream(s *client.EventStream) (again bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stream = s
+	if s == nil {
+		again, f.again = f.again, false
+	} else if f.again {
+		// Refresh came while the stream opened.
+		s.Close()
+	}
+	return again
+}
+
+// Refresh connects to the event stream again, for example after the result
+// of ShowsNotifications changed. No event is lost, and the connection
+// state does not change.
+func (f *Forwarder) Refresh() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.again = true
+	if f.stream != nil {
+		f.stream.Close()
 	}
 }
 

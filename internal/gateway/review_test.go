@@ -26,17 +26,18 @@ import (
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // Regression tests for the findings of the security and conformance
 // reviews of the gateway.
 
-// slowFirst writes the first byte of the first write, waits, then writes
-// the rest.
+// slowFirst writes the first byte of the first write, calls wait, then
+// writes the rest.
 type slowFirst struct {
 	net.Conn
 	once sync.Once
-	wait time.Duration
+	wait func()
 }
 
 func (c *slowFirst) Write(p []byte) (int, error) {
@@ -48,7 +49,7 @@ func (c *slowFirst) Write(p []byte) (int, error) {
 		if _, err = c.Conn.Write(p[:1]); err != nil {
 			return
 		}
-		time.Sleep(c.wait)
+		c.wait()
 		n, err = c.Conn.Write(p[1:])
 		n++
 	})
@@ -58,10 +59,15 @@ func (c *slowFirst) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-func shortSniff(t *testing.T) {
-	old := sniffTimeout
-	sniffTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { sniffTimeout = old })
+// shortSniff is for the tests that wait for the end of the sniff time. It
+// makes the waits for the bytes of the guest short, so that a silent stream
+// goes raw soon. Call it before newHarness.
+func shortSniff(t *testing.T) { setSniff(t, 300*time.Millisecond) }
+
+func setSniff(t *testing.T, d time.Duration) {
+	oldSniff, oldFirst := sniffTimeout, firstByteTimeout
+	sniffTimeout, firstByteTimeout = d, d
+	t.Cleanup(func() { sniffTimeout, firstByteTimeout = oldSniff, oldFirst })
 }
 
 // bigProtos returns ALPN values that make a ClientHello larger than one
@@ -78,29 +84,46 @@ func bigProtos() []string {
 // slow or large is never handled as raw TCP (review finding: the sniffer
 // failed open).
 func TestSniffFailsClosed(t *testing.T) {
-	shortSniff(t)
-	h := newHarness(t, testPolicy)
-	h.upstreamTLS(ipAllowed, http.HandlerFunc(echo), "allowed.example")
-	h.upstreamHTTP(ipPlain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "host="+r.Host) }), "plain.example")
-	for _, name := range []string{"allowed.example", "plain.example"} {
-		if _, ok := h.guestLookup(name); !ok {
-			t.Fatalf("lookup %s", name)
+	const (
+		short = 300 * time.Millisecond
+		// long never ends in a test, also not on a busy host. It is for
+		// the guests that must reach their upstream.
+		long = time.Minute
+	)
+	start := func(t *testing.T, sniff time.Duration) *harness {
+		t.Helper()
+		setSniff(t, sniff)
+		h := newHarness(t, testPolicy)
+		h.upstreamTLS(ipAllowed, http.HandlerFunc(echo), "allowed.example")
+		h.upstreamHTTP(ipPlain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "host="+r.Host) }), "plain.example")
+		for _, name := range []string{"allowed.example", "plain.example"} {
+			if _, ok := h.guestLookup(name); !ok {
+				t.Fatalf("lookup %s", name)
+			}
 		}
+		return h
 	}
 
+	// The slow guests of these tests send the rest of the data only after
+	// the record that tells that the gateway gave up, or when the gateway
+	// uses the stream in the way that it has for a slow guest.
 	t.Run("transparent slow ClientHello", func(t *testing.T) {
+		h := start(t, short)
 		conn := h.open(ipAllowed + ":443")
-		tc := tls.Client(&slowFirst{Conn: conn, wait: time.Second}, &tls.Config{ServerName: "denied.example", RootCAs: h.roots})
+		denied := func() {
+			h.waitRecord("slow hello deny", func(r audit.Record) bool {
+				return r.PathType == audit.PathTransparent && r.IP == ipAllowed && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest
+			})
+		}
+		tc := tls.Client(&slowFirst{Conn: conn, wait: denied}, &tls.Config{ServerName: "denied.example", RootCAs: h.roots})
 		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
 		if err := tc.Handshake(); err == nil {
 			t.Fatal("a slow ClientHello for a denied SNI reached the upstream")
 		}
-		h.waitRecord("slow hello deny", func(r audit.Record) bool {
-			return r.PathType == audit.PathTransparent && r.IP == ipAllowed && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest
-		})
 	})
 
 	t.Run("transparent big ClientHello", func(t *testing.T) {
+		h := start(t, long)
 		// A large ClientHello still parses, so the SNI decides.
 		conn := h.open(ipAllowed + ":443")
 		tc := tls.Client(conn, &tls.Config{ServerName: "denied.example", RootCAs: h.roots, NextProtos: bigProtos()})
@@ -122,11 +145,12 @@ func TestSniffFailsClosed(t *testing.T) {
 	})
 
 	t.Run("transparent slow HTTP", func(t *testing.T) {
+		h := start(t, short)
 		conn := h.open(ipPlain + ":80")
 		br := bufio.NewReader(conn)
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 		_, _ = io.WriteString(conn, "G")
-		time.Sleep(time.Second)
+		waittest.Blocked(t, 1, "gateway.(*flow).servePlain")
 		resp, body := rawRequest(t, conn, br, "ET / HTTP/1.1\r\nHost: denied.example\r\n\r\n")
 		if resp.StatusCode != 403 || strings.Contains(body, "host=") {
 			t.Fatalf("slow request for a denied host: %d %q", resp.StatusCode, body)
@@ -134,6 +158,7 @@ func TestSniffFailsClosed(t *testing.T) {
 	})
 
 	t.Run("transparent lenient HTTP", func(t *testing.T) {
+		h := start(t, short)
 		// Request heads that the strict parser refuses, but that a lenient
 		// server can read, must not go to the raw path.
 		for _, req := range []string{
@@ -155,6 +180,7 @@ func TestSniffFailsClosed(t *testing.T) {
 	})
 
 	t.Run("connect slow ClientHello", func(t *testing.T) {
+		h := start(t, short)
 		conn := h.open("192.168.127.1:3128")
 		br := bufio.NewReader(conn)
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
@@ -163,16 +189,19 @@ func TestSniffFailsClosed(t *testing.T) {
 		if err != nil || resp.StatusCode != 200 {
 			t.Fatalf("CONNECT: %v %v", resp, err)
 		}
-		tc := tls.Client(&slowFirst{Conn: &bufConn{Conn: conn, r: br}, wait: time.Second}, &tls.Config{ServerName: "denied.example", RootCAs: h.roots})
+		denied := func() {
+			h.waitRecord("connect slow hello", func(r audit.Record) bool {
+				return r.PathType == audit.PathForward && r.Host == "allowed.example" && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest
+			})
+		}
+		tc := tls.Client(&slowFirst{Conn: &bufConn{Conn: conn, r: br}, wait: denied}, &tls.Config{ServerName: "denied.example", RootCAs: h.roots})
 		if err := tc.Handshake(); err == nil {
 			t.Fatal("a slow ClientHello for a denied SNI went through an allowed tunnel")
 		}
-		h.waitRecord("connect slow hello", func(r audit.Record) bool {
-			return r.PathType == audit.PathForward && r.Host == "allowed.example" && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest
-		})
 	})
 
 	t.Run("raw TCP still works", func(t *testing.T) {
+		h := start(t, long)
 		// Data that cannot start TLS or HTTP keeps the raw path.
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -253,8 +282,8 @@ func TestConnectPlainHostHeader(t *testing.T) {
 	}
 }
 
-// TestSilentGuest checks that a guest that sends nothing in the sniff time
-// cannot then send TLS or HTTP on the raw path, and that a protocol where
+// TestSilentGuest checks that a guest that sends nothing until the stream
+// goes raw cannot then send TLS or HTTP on the raw path, and that a protocol where
 // the server speaks first still works.
 func TestSilentGuest(t *testing.T) {
 	shortSniff(t)
@@ -266,9 +295,19 @@ func TestSilentGuest(t *testing.T) {
 			t.Fatalf("lookup %s", name)
 		}
 	}
+	// silent waits until the sniff time is over: then the gateway copies
+	// the stream.
 	silent := func(conn net.Conn) {
+		waittest.Blocked(t, 1, "gateway.(*flow).splice")
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-		time.Sleep(time.Second)
+	}
+
+	// waitDenied waits for the record of a late guest. Its stream then has
+	// ended.
+	waitDenied := func(desc string, pt audit.PathType, host string) {
+		h.waitRecord(desc, func(r audit.Record) bool {
+			return r.PathType == pt && r.Host == host && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest
+		})
 	}
 
 	t.Run("transparent HTTP", func(t *testing.T) {
@@ -279,7 +318,8 @@ func TestSilentGuest(t *testing.T) {
 			t.Fatalf("the request reached the upstream: %q", b)
 		}
 		h.waitRecord("late http", func(r audit.Record) bool {
-			return r.PathType == audit.PathTCP && r.Host == "plain.example" && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest
+			return r.PathType == audit.PathTCP && r.Host == "plain.example" && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest &&
+				strings.Contains(r.Reason, "because the guest sent nothing for 300ms")
 		})
 	})
 
@@ -290,6 +330,7 @@ func TestSilentGuest(t *testing.T) {
 		if err := tc.Handshake(); err == nil {
 			t.Fatal("a late ClientHello for a denied SNI reached the upstream")
 		}
+		waitDenied("late hello", audit.PathTCP, "allowed.example")
 	})
 
 	t.Run("connect TLS", func(t *testing.T) {
@@ -299,6 +340,7 @@ func TestSilentGuest(t *testing.T) {
 		if err := tc.Handshake(); err == nil {
 			t.Fatal("a late ClientHello for a denied SNI went through an allowed tunnel")
 		}
+		waitDenied("connect late hello", audit.PathForward, "allowed.example")
 	})
 
 	t.Run("connect HTTP", func(t *testing.T) {
@@ -978,15 +1020,18 @@ func TestTransportFanout(t *testing.T) {
 // TestStreamLimitCount checks that each closed stream is counted in a
 // record (review finding: the count of the last second was lost).
 func TestStreamLimitCount(t *testing.T) {
-	old := streamLimit
-	streamLimit = 1
-	defer func() { streamLimit = old }()
+	old, oldGap := streamLimit, dropGap
+	streamLimit, dropGap = 1, time.Second
+	defer func() { streamLimit, dropGap = old, oldGap }()
 	h := newHarness(t, testPolicy)
-	first := h.open(ipSSH + ":22") // waits in the sniffer
-	_ = first
-	time.Sleep(100 * time.Millisecond)
+	h.open(ipSSH + ":22") // waits in the sniffer
+	h.waitStreams(1)
 	for i := 0; i < 5; i++ {
-		c := h.open(ipSSH + ":22")
+		dst := ipSSH + ":22"
+		if i == 4 {
+			dst = ipAllowed + ":443"
+		}
+		c := h.open(dst)
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 		_, _ = c.Read(make([]byte, 1))
 	}
@@ -999,6 +1044,16 @@ func TestStreamLimitCount(t *testing.T) {
 				t.Fatalf("reason %q", r.Reason)
 			}
 			total += n
+			// The first record is for one stream, and the next one for the
+			// others: they have more than one destination.
+			switch {
+			case n == 1 && (r.Count != 0 || r.IP != ipSSH):
+				t.Fatalf("record %+v", r)
+			case n > 1 && (r.Count != n || r.Since.IsZero()):
+				t.Fatalf("summary %+v", r)
+			case n == 4 && (r.Host != audit.ManyHosts || r.IP != "" || r.Port != 0):
+				t.Fatalf("summary %+v", r)
+			}
 		}
 		if total == 5 {
 			return
@@ -1184,33 +1239,58 @@ func TestDNSLocalhost(t *testing.T) {
 	}
 }
 
+// setAuditLimits sets the limits of the audit records for one test. Call it
+// before newHarness.
+func setAuditLimits(t *testing.T, repeats int, rate, burst float64) {
+	old := auditLimits
+	auditLimits = audit.Limits{Repeats: repeats, Window: 500 * time.Millisecond, Rate: rate, Burst: burst}
+	t.Cleanup(func() { auditLimits = old })
+}
+
+// countRecords returns the number of full records, and the number of records
+// that the summaries stand for.
+func countRecords(recs []audit.Record) (written, summarised int) {
+	for _, r := range recs {
+		if r.Count > 0 {
+			summarised += r.Count
+		} else {
+			written++
+		}
+	}
+	return written, summarised
+}
+
+// waitCounted waits until the records that match stand for n connections or
+// queries, and returns the number of full records.
+func waitCounted(t *testing.T, h *harness, n int, match func(audit.Record) bool) int {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		written, summarised := countRecords(h.records(match))
+		if written+summarised == n {
+			return written
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d records and %d in summaries, want %d", written, summarised, n)
+		}
+	}
+}
+
 // TestAuditRateLimit checks that a flood of DNS queries does not flood
 // the audit log, and that a summary counts the records that the gateway
 // did not write (review finding).
 func TestAuditRateLimit(t *testing.T) {
-	oldRate, oldBurst := auditRate, auditBurst
-	auditRate, auditBurst = 5, 5
-	defer func() { auditRate, auditBurst = oldRate, oldBurst }()
+	setAuditLimits(t, 10, 5, 5)
 	h := newHarness(t, testPolicy)
 	for i := 0; i < 40; i++ {
 		h.query(question(fmt.Sprintf("n%d.flood.example", i), dns.TypeA), "udp")
 	}
-	r := h.waitRecord("summary", func(r audit.Record) bool { return strings.Contains(r.Reason, "did not write") })
-	if r.PathType != audit.PathDNS || r.Decision != "deny" || r.RuleID != policy.RulePresetDefault {
+	r := h.waitRecord("summary", func(r audit.Record) bool { return r.Count > 0 })
+	if r.PathType != audit.PathDNS || r.Decision != "deny" || r.RuleID != policy.RulePresetDefault || r.Host != audit.ManyHosts {
 		t.Fatalf("summary %+v", r)
 	}
-	var written, summarised int
-	for _, r := range h.records(func(r audit.Record) bool { return r.PathType == audit.PathDNS }) {
-		if strings.Contains(r.Reason, "did not write") {
-			var n int
-			_, _ = fmt.Sscanf(r.Reason[strings.Index(r.Reason, "did not write "):], "did not write %d", &n)
-			summarised += n
-			continue
-		}
-		written++
-	}
-	if written+summarised != 40 || written > 10 {
-		t.Fatalf("%d records and %d in summaries", written, summarised)
+	isDNS := func(r audit.Record) bool { return r.PathType == audit.PathDNS }
+	if n := waitCounted(t, h, 40, isDNS); n > 15 {
+		t.Fatalf("%d full records", n)
 	}
 	// Allowed connections are never limited.
 	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
@@ -1219,6 +1299,45 @@ func TestAuditRateLimit(t *testing.T) {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	h.waitRecord("allowed after flood", func(r audit.Record) bool { return r.Path == "/after" && r.Decision == "allow" })
+}
+
+// TestAuditRepeats checks that the same query again and again gives some full
+// records, and one summary for this name.
+func TestAuditRepeats(t *testing.T) {
+	setAuditLimits(t, 3, 1, 100)
+	h := newHarness(t, testPolicy)
+	for range 20 {
+		h.query(question("again.example", dns.TypeA), "udp")
+	}
+	again := func(r audit.Record) bool { return r.Host == "again.example" }
+	r := h.waitRecord("repeats", func(r audit.Record) bool { return again(r) && r.Count > 0 })
+	if r.Decision != "deny" || !strings.Contains(r.Reason, " like this in the last ") || !strings.Contains(r.Reason, "no allow rule can match") {
+		t.Fatalf("summary %+v", r)
+	}
+	waitCounted(t, h, 20, again)
+}
+
+// TestUpstreamLimitRecords checks that the connections over the upstream
+// connection limit do not flood the audit log.
+func TestUpstreamLimitRecords(t *testing.T) {
+	setAuditLimits(t, 5, 1, 100)
+	oldLimit := upstreamLimit
+	upstreamLimit = 0
+	defer func() { upstreamLimit = oldLimit }()
+	h := newHarness(t, testPolicy)
+	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
+	c := h.proxyClient()
+	for i := range 40 {
+		if resp, _ := get(t, c, "GET", fmt.Sprintf("http://plain.example/%d", i), nil, nil); resp.StatusCode == 200 {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+	}
+	h.waitRecord("summary", func(r audit.Record) bool {
+		return r.RuleID == ruleStreamLimit && r.Host == "plain.example" && r.Count > 0
+	})
+	if n := len(h.records(func(r audit.Record) bool { return r.RuleID == ruleStreamLimit })); n > 15 {
+		t.Fatalf("%d records", n)
+	}
 }
 
 // TestScrubInformational checks that 1xx answers of a bound host do not

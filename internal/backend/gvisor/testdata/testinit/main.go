@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/connpass"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
@@ -42,8 +44,9 @@ func main() {
 		os.Exit(0)
 	}()
 	go reap()
-	_ = os.Remove(guestproto.ListenPath)
-	ln, err := net.Listen("unix", guestproto.ListenPath)
+	connsFD := flag.Int(guestproto.ConnsFDFlag, -1, "the file descriptor that gives the connections of the daemon")
+	flag.Parse()
+	ln, err := connpass.NewListener(*connsFD)
 	if err != nil {
 		logf("listen: %v", err)
 		os.Exit(1)

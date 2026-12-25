@@ -63,6 +63,29 @@ func TestReviewDiff(t *testing.T) {
 	}
 }
 
+func TestReviewDiffClone(t *testing.T) {
+	h := newHarness(t, Options{})
+	h.fake.AddSandbox(api.Sandbox{Name: "cl", Agent: "shell", Mode: api.Clone, Workspace: ptr("/home/u/proj"),
+		Clone: &api.CloneInfo{Remote: "sandpit-cl", Ready: true}, SharedWith: &[]string{"other\x1b"}})
+	h.fake.SetReview("cl", api.ReviewDiff{
+		Clone:   &api.CloneDiff{Base: "aa", Head: "bb", Branch: ptr("main\x1b[2J"), Commits: 2, Uncommitted: true},
+		Changes: []api.ReviewChange{{Path: "a.txt", Kind: "modified"}},
+	}, reviewPatch)
+	var out reviewDiffOut
+	h.call("review_diff", map[string]any{"name": "cl"}, &out)
+	if c := out.Clone; c == nil || c.Base != "aa" || c.Head != "bb" || c.Commits != 2 || !c.Uncommitted || strings.Contains(c.Branch, "\x1b") {
+		t.Errorf("clone = %+v", out.Clone)
+	}
+	if out.Git != nil || out.Ignored != nil || len(out.Changes) != 1 {
+		t.Errorf("diff = %+v", out)
+	}
+	var sb sandboxDetail
+	h.call("sandbox_get", map[string]any{"name": "cl"}, &sb)
+	if len(sb.SharedWith) != 1 || strings.Contains(sb.SharedWith[0], "\x1b") {
+		t.Errorf("shared with %q", sb.SharedWith)
+	}
+}
+
 func TestReviewDiffLimits(t *testing.T) {
 	h := newHarness(t, Options{})
 	h.fake.AddSandbox(api.Sandbox{Name: "rv", Agent: "shell", Mode: api.Review, Workspace: ptr("/w"), Review: &api.ReviewInfo{}})
@@ -152,5 +175,64 @@ func TestReviewDiscard(t *testing.T) {
 	applies := h.fake.ReviewApplies("rv")
 	if len(applies) != 1 || !deref(applies[0].Discard) {
 		t.Errorf("applies = %+v", applies)
+	}
+}
+
+// TestReviewHiddenChanges checks the counts of the changes that are not in
+// the list, and the arguments that show them.
+func TestReviewHiddenChanges(t *testing.T) {
+	h := reviewHarness(t, Options{})
+	var out reviewDiffOut
+	h.call("review_diff", map[string]any{"name": "rv"}, &out)
+	if out.Git != nil || out.Ignored != nil {
+		t.Errorf("counts of no changes: %+v, %+v", out.Git, out.Ignored)
+	}
+	h.fake.SetReview("rv", api.ReviewDiff{
+		Changes: []api.ReviewChange{{Path: "a.txt", Kind: "added"}},
+		Git:     &api.ReviewGitChanges{Changes: 9, Commits: 2, CommitsUnknown: true, Stash: true},
+		Ignored: &api.ReviewIgnoredChanges{Changes: 7, Paths: []api.ReviewIgnoredPath{{Path: "out\u202e", Changes: 6}}, MorePaths: 1},
+	}, reviewPatch)
+	h.call("review_diff", map[string]any{"name": "rv"}, &out)
+	if out.Git == nil || *out.Git != (reviewGit{Changes: 9, Commits: 2, CommitsUnknown: true, Stash: true}) {
+		t.Errorf("git = %+v", out.Git)
+	}
+	if ig := out.Ignored; ig == nil || ig.Changes != 7 || ig.MorePaths != 1 || len(ig.Paths) != 1 ||
+		!strings.HasPrefix(ig.Paths[0], "out") || strings.ContainsRune(ig.Paths[0], '\u202e') {
+		t.Errorf("ignored = %+v", out.Ignored)
+	}
+	h.call("review_diff", map[string]any{"name": "rv", "git": true, "ignored": true, "patch": true}, &out)
+	if n := len(h.fake.RequestsTo("GET", "/v1/sandboxes/rv/diff")); n != 3 {
+		t.Fatalf("%d diff requests", n)
+	}
+	if q := h.fake.RequestsTo("GET", "/v1/sandboxes/rv/diff")[2].Query; !strings.Contains(q, "git=true") || !strings.Contains(q, "ignored=true") {
+		t.Errorf("diff query %q", q)
+	}
+	if r := h.fake.RequestsTo("GET", "/v1/sandboxes/rv/diff/patch"); len(r) != 1 || !strings.Contains(r[0].Query, "ignored=true") {
+		t.Errorf("patch requests %+v", r)
+	}
+	var res reviewApplyOut
+	h.call("review_apply", map[string]any{"name": "rv", "dry_run": true}, &res)
+	if res.Git == nil || res.Git.Commits != 2 || res.Ignored == nil || res.Ignored.Changes != 7 {
+		t.Errorf("apply = %+v", res)
+	}
+	h.call("review_apply", map[string]any{"name": "rv", "dry_run": true, "ignored": true}, &res)
+	if a := h.fake.ReviewApplies("rv"); len(a) != 2 || a[0].Ignored != nil || !deref(a[1].Ignored) {
+		t.Errorf("applies = %+v", a)
+	}
+}
+
+func TestReviewMerge(t *testing.T) {
+	h := reviewHarness(t, Options{})
+	h.fake.SetReview("rv", api.ReviewDiff{Changes: []api.ReviewChange{
+		{Path: "a.txt", Kind: "modified", Conflict: ptr("the host file changed after the sandbox read it")},
+		{Path: "b.bin", Kind: "modified", Conflict: ptr("the host file changed after the sandbox read it"), Binary: ptr(true)},
+	}}, reviewPatch)
+	var out reviewApplyOut
+	h.call("review_apply", map[string]any{"name": "rv", "merge": true, "skip_conflicts": true}, &out)
+	if out.Applied != 1 || out.Conflicts != 1 || len(out.Items) != 2 || out.Items[0].Action != "merge" || out.Items[0].Status != "applied" || out.Items[1].Status != "conflict" {
+		t.Errorf("apply = %+v", out)
+	}
+	if a := h.fake.ReviewApplies("rv"); len(a) != 1 || !deref(a[0].Merge) || !deref(a[0].SkipConflicts) || a[0].ConflictMarkers != nil || a[0].Overwrite != nil {
+		t.Errorf("applies = %+v", a)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -268,7 +269,7 @@ func (a *app) prBranch(cmd *cobra.Command, c *client.Client, sb *api.Sandbox, o 
 	}
 	op, err := a.runCheckpointOp(ctx, c, "branch", sb.Name, func(ctx context.Context) (*api.Operation, error) {
 		op, err := c.CreateBranch(ctx, sb.Id, req)
-		return op, a.oldDaemonErr(err, "no branches from a sandbox")
+		return op, a.oldDaemonErr(err, "make a branch from a sandbox")
 	})
 	if err != nil {
 		return nil, false, err
@@ -389,11 +390,11 @@ func againCommand(cmd *cobra.Command, args []string) string {
 		case f.Value.Type() == "bool" && f.Value.String() == "true":
 			words = append(words, "--"+f.Name)
 		default:
-			words = append(words, "--"+f.Name+"="+shellWord(f.Value.String()))
+			words = append(words, "--"+f.Name+"="+shellquote.Word(f.Value.String()))
 		}
 	})
-	for _, arg := range args {
-		words = append(words, shellWord(arg))
+	if len(args) > 0 {
+		words = append(words, shellquote.Command(args...))
 	}
 	s := strings.Join(words, " ")
 	if len(s) > maxAgainCommand || clean(s) != s || strings.Contains(s, "\n") {
@@ -577,7 +578,7 @@ func (a *app) confirmPR(ctx context.Context, store *workspace.ObjectStore, b *ap
 				return err
 			}
 		default:
-			return &cmdError{msg: "cancelled", hint: local}
+			return &stopError{code: exitFailed, msg: "cancelled", hint: local}
 		}
 	}
 }
@@ -603,7 +604,7 @@ func (a *app) prRemote(ctx context.Context, repo string, o prOpts) (push, target
 			return nil
 		}
 		return &cmdError{msg: fmt.Sprintf("Sandpit cannot push to the remote %s: %s", clean(name), why),
-			hint: "Give it an HTTPS or SSH URL, or an absolute path: git remote set-url " + shellWord(name) + " URL"}
+			hint: "Give it an HTTPS or SSH URL, or an absolute path: git remote set-url " + shellquote.Word(name) + " URL"}
 	}
 	ok := false
 	if o.remote != "" {

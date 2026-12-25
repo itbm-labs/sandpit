@@ -22,10 +22,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/backend/mountpoint"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/nsexec"
 	"github.com/itbm-labs/sandpit/internal/userns"
 )
 
@@ -38,8 +41,8 @@ const Version = 1
 // driver writes the byte after it wrote the user namespace maps. A child
 // with no capabilities then executes itself again with EnvStage=2.
 const (
-	EnvSync  = "SANDPIT_VMM_SYNC"
-	EnvStage = "SANDPIT_VMM_STAGE"
+	EnvSync  = nsexec.EnvSync
+	EnvStage = nsexec.EnvStage
 )
 
 // EnvExitWithParent=1 tells a vz helper to stop its VM and end when the
@@ -78,7 +81,21 @@ const (
 	DockerDir     = "docker"
 	ShadowDir     = "shadow"
 	GuestFilesDir = "guest-files"
+	// LockFile is the lock of the running helper (LockData). It has the
+	// PID of the helper.
+	LockFile = "helper.lock"
 )
+
+// StageDir is the folder in the data folder with the stage mounts of a
+// gVisor sandbox. StageDir/<i> is the mount point of the stage of Mounts[i]
+// (Config.StagePath). It is not in the runtime folder, because the helper
+// keeps its access to that folder after its jail.
+const StageDir = "stage"
+
+// ExitDiskFull is the exit code of a sandpit-vmm command that failed because
+// the disk has no free space. The driver cannot see the kind of an error in
+// the error text, and the user needs another hint for this one.
+const ExitDiskFull = 5
 
 // ReviewDir is the folder of the review overlay of a gVisor sandbox. In
 // the data folder, ReviewDir/UpperDir is the upper layer and
@@ -139,8 +156,9 @@ type Config struct {
 	RuntimeDir string `json:"runtime_dir"`
 	// DataDir is <data>/sandboxes/<id>.
 	DataDir string `json:"data_dir"`
-	// LowerDir is the template root file system, the lower overlay layer.
-	LowerDir string `json:"lower_dir"`
+	// LowerDirs are the folders of the template root file system, the lower
+	// overlay layers. The lowest folder comes first.
+	LowerDirs []string `json:"lower_dirs"`
 	// InitPath is the host sandpit-init binary.
 	InitPath string `json:"init_path"`
 	Runsc    Runsc  `json:"runsc"`
@@ -159,13 +177,13 @@ type Config struct {
 	// Env is the image environment, KEY=VALUE.
 	Env []string `json:"env,omitempty"`
 	// AgentUID and AgentGID are the guest IDs of the agent user. The shadow
-	// folders belong to this user.
+	// folders and the shadow files belong to this user.
 	AgentUID int `json:"agent_uid"`
 	AgentGID int `json:"agent_gid"`
 	// MTU is the MTU of the guest link. 0 means netconf.MTU.
 	MTU int `json:"mtu,omitempty"`
 	// Kind is the kind of helper: KindGVisor, KindLibkrun, KindVZ or
-	// KindOpenVMM. Empty means KindGVisor, so that a vmm.json of phase 1
+	// KindOpenVMM. Empty means KindGVisor, so that an old vmm.json
 	// stays valid.
 	Kind string `json:"kind,omitempty"`
 	// VM is the microVM of a KindLibkrun, KindVZ or KindOpenVMM helper. A
@@ -216,6 +234,31 @@ func ValidID(id string) bool {
 	return true
 }
 
+// StagePath returns the stage of Mounts[i], or "" when no shadow is in that
+// mount. The stage is a shared mount of the source folder. The helper puts
+// the shadows on it before runsc binds it, and the shadow keeper puts them
+// there again when the host replaces their paths (internal/cover).
+func (c *Config) StagePath(i int) string {
+	for _, s := range c.Shadows {
+		if c.ShadowMount(s.GuestPath) == i {
+			return c.DataPath(filepath.Join(StageDir, strconv.Itoa(i)))
+		}
+	}
+	return ""
+}
+
+// ShadowMount returns the index of the mount that the guest path p of a
+// shadow is in, or -1. A shadow in the merged view of the review overlay
+// has none: the overlay keeps a file while something is mounted on it, so a
+// change of the host does not remove the mount.
+func (c *Config) ShadowMount(p string) int {
+	i := mountpoint.Find(c.Mounts, p)
+	if r := c.Review; r != nil && strings.HasPrefix(p, r.Target+"/") && (i < 0 || len(r.Target) > len(c.Mounts[i].Destination)) {
+		return -1
+	}
+	return i
+}
+
 func absClean(what, p string) error {
 	if p == "" {
 		return fmt.Errorf("%s is empty", what)
@@ -260,15 +303,23 @@ func (c *Config) validateGVisor() error {
 		return fmt.Errorf("bad host name %q", c.Hostname)
 	}
 	for _, p := range []struct{ what, path string }{
-		{"runtime_dir", c.RuntimeDir}, {"data_dir", c.DataDir}, {"lower_dir", c.LowerDir},
+		{"runtime_dir", c.RuntimeDir}, {"data_dir", c.DataDir},
 		{"init_path", c.InitPath}, {"runsc.path", c.Runsc.Path},
 	} {
 		if err := absClean(p.what, p.path); err != nil {
 			return err
 		}
 	}
+	if len(c.LowerDirs) == 0 || len(c.LowerDirs) > MaxLowerDirs {
+		return fmt.Errorf("lower_dirs has %d folders; the limit is 1 to %d", len(c.LowerDirs), MaxLowerDirs)
+	}
+	for i, p := range c.LowerDirs {
+		if err := absClean(fmt.Sprintf("lower_dirs[%d]", i), p); err != nil {
+			return err
+		}
+	}
 	// The overlay mount options cannot carry these characters.
-	for _, p := range []string{c.LowerDir, c.DataDir} {
+	for _, p := range append([]string{c.DataDir}, c.LowerDirs...) {
 		if strings.ContainsAny(p, ",:\\") {
 			return fmt.Errorf("the path %q has a comma, a colon or a backslash; overlayfs cannot use it", p)
 		}
@@ -294,8 +345,8 @@ func (c *Config) validateGVisor() error {
 		if err := absClean(fmt.Sprintf("shadows[%d].host_dir", i), s.HostDir); err != nil {
 			return err
 		}
-		// The helper changes the owner of the shadow folder, so it must
-		// be a folder of the sandbox.
+		// The helper changes the owner of the shadow, so it must be in the
+		// data folder of the sandbox.
 		if !strings.HasPrefix(s.HostDir, c.DataDir+"/") {
 			return fmt.Errorf("shadows[%d].host_dir %q is not inside the data folder", i, s.HostDir)
 		}
@@ -365,19 +416,30 @@ func (c *Config) validateReview() error {
 }
 
 // Load reads and checks a configuration file.
+//
+// After an update of Sandpit, the daemon of the version before runs until
+// the user starts it again. It starts the new helper, but it writes the one
+// folder of the template as lower_dir. So Load reads that key too.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var c Config
-	if err := json.Unmarshal(data, &c); err != nil {
+	var f struct {
+		Config
+		LowerDir string `json:"lower_dir"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	c := &f.Config
+	if len(c.LowerDirs) == 0 && f.LowerDir != "" {
+		c.LowerDirs = []string{f.LowerDir}
 	}
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	return &c, nil
+	return c, nil
 }
 
 // Write checks c and writes it to path with mode 0600. It replaces the file

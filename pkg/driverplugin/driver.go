@@ -33,8 +33,8 @@ type Capability string
 
 // Capabilities. The daemon uses an optional feature only when Info lists
 // its capability. The SDK adds the capability of each optional interface
-// that the driver implements. A driver lists CapBaseDisk and
-// CapDeviceDiskLimit itself.
+// that the driver implements. A driver lists CapBaseDisk,
+// CapDeviceDiskLimit and CapShadowFile itself.
 const (
 	// CapBaseDisk: the guest boots from the read-only base disk of the
 	// template (Image.BaseDisk), not from an unpacked root file system.
@@ -54,6 +54,9 @@ const (
 	CapTreeRemove Capability = "tree_remove"
 	// CapDiskFile: the driver implements DiskMover.
 	CapDiskFile Capability = "disk_file"
+	// CapShadowFile: the driver can put a file over a guest path
+	// (Shadow.File).
+	CapShadowFile Capability = "shadow_file"
 )
 
 // Host tells a plug-in about the daemon that runs it. The daemon gives it
@@ -141,7 +144,9 @@ type Driver interface {
 	// plug-in or the daemon stops.
 	Start(ctx context.Context, spec *Spec) error
 	// Stop asks the guest to stop, waits up to timeout, then kills the
-	// guest and the helper.
+	// guest and the helper. With a timeout of 0, the processes in the guest
+	// get no time to stop. In a shutdown request to a helper or to the
+	// guest agent, 0 means the default time, so send 1 millisecond.
 	Stop(ctx context.Context, id string, timeout time.Duration) error
 	// Remove deletes the disk of a stopped sandbox.
 	Remove(ctx context.Context, id string) error

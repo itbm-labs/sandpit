@@ -330,6 +330,10 @@ func checkCheckpointState(sb *Sandbox) *Error {
 		return newError(CodeConflict, "Wait for the create, then try again.", "sandbox %s is not created yet", sb.Name)
 	case sb.State == StateRemoving:
 		return newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
+	case sb.Repair != "":
+		return checkRepair(sb)
+	case sb.Builder != nil:
+		return newError(CodeConflict, "", "sandbox %s keeps the build cache, so it has no checkpoints and no forks", sb.Name)
 	case isRunningState(sb.State) && needsClone(sb):
 		return newError(CodeConflict, "Wait for the first start, then try again.", "the clone of sandbox %s is not complete", sb.Name)
 	}
@@ -458,7 +462,7 @@ func (m *manager) makeCheckpoint(ctx context.Context, e *entry, p checkpointPlan
 	if xerr := checkCheckpointState(sb); xerr != nil {
 		return nil, xerr
 	}
-	f, stage, err := m.newCheckpoint(e, sb, p.name, p.reason)
+	f, stage, err := m.newCheckpoint(ctx, e, sb, p.name, p.reason)
 	if err != nil {
 		return nil, err
 	}
@@ -563,7 +567,7 @@ func (m *manager) sharedCheckpoints(ctx context.Context, e *entry) (_ context.Co
 
 // newCheckpoint makes the record and the folder of a new checkpoint. The
 // caller holds the checkpoint lock.
-func (m *manager) newCheckpoint(e *entry, sb *Sandbox, name string, reason CheckpointReason) (*checkpointFile, string, error) {
+func (m *manager) newCheckpoint(ctx context.Context, e *entry, sb *Sandbox, name string, reason CheckpointReason) (*checkpointFile, string, error) {
 	dir := m.paths.SandboxCheckpointsDir(sb.ID)
 	fail := func(err error) (*checkpointFile, string, error) {
 		return nil, "", newError(CodeInternal, "", "cannot make the folder of a checkpoint of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
@@ -595,12 +599,11 @@ func (m *manager) newCheckpoint(e *entry, sb *Sandbox, name string, reason Check
 	if e.kit != nil {
 		f.KitPhase = e.kit.Phase
 	}
-	st := e.review
 	m.mu.Unlock()
-	if sb.Mode == ModeReview && st != nil {
+	if sb.Mode == ModeReview {
 		// Before the copy of the disk: a record of an entry that changes
 		// later does no harm, because a prune compares the content.
-		if err := writeReviewState(stage, st); err != nil {
+		if _, err := m.copyReview(ctx, e, stage); err != nil {
 			m.dropCheckpoint(sb, f.Checkpoint, stage)
 			return fail(err)
 		}

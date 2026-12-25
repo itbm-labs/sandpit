@@ -1,5 +1,5 @@
 # The configuration of openapi-python-client for make sdk-generate. The
-# generator writes the package sandpit._generated from api/openapi.yaml.
+# generator writes the package sandpit_sdk._generated from api/openapi.yaml.
 #
 # The generator knows only some content types. The overrides tell it how to
 # treat the other types of the API (decision 21):
@@ -7,7 +7,11 @@
 #     The generated code sends or reads them as bytes, and the Client
 #     helpers stream them with no limit on the size.
 #   - text/x-diff and text/event-stream are text.
+#
+# The first hook adds a property with the JSON name to each model that has a
+# field with a name such as type_. The hooks run in the output folder.
 post_hooks:
+  - "python ../../../scripts/json_names.py ."
   - "ruff check . --fix-only --quiet"
   - "ruff format . --quiet"
 project_name_override: sandpit-sdk

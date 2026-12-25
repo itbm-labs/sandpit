@@ -1,7 +1,6 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -60,7 +60,9 @@ type AttachOptions struct {
 	Stderr io.Writer
 	// DetachKeys is a key sequence in Stdin that ends the attach and leaves
 	// the session running. Nil turns detach off. Use DefaultDetachKeys for
-	// Ctrl-P Ctrl-Q.
+	// Ctrl-P Ctrl-Q. A key also counts in the form of the kitty keyboard
+	// protocol and of modifyOtherKeys, which a program in the session can
+	// turn on in the terminal.
 	DetachKeys []byte
 	// CloseStdin sends a close-stdin frame when Stdin reaches EOF.
 	CloseStdin bool
@@ -101,10 +103,10 @@ func (c *Client) Attach(ctx context.Context, execID string, opts AttachOptions) 
 	sctx, cancel := context.WithCancel(ctx)
 	s := &Session{conn: conn, ctx: sctx, cancel: cancel, done: make(chan struct{})}
 	if opts.Cols > 0 && opts.Rows > 0 {
-		if err := s.Resize(opts.Cols, opts.Rows); err != nil {
-			s.finish(-1, fmt.Errorf("send the terminal size: %w", err))
-			return nil, err
-		}
+		// An error means that the connection closed already, for example
+		// because the daemon stops. The read loop tells it: Wait returns
+		// ErrNoExitCode.
+		_ = s.Resize(opts.Cols, opts.Rows)
 	}
 	go s.readLoop(opts.Stdout, opts.Stderr)
 	if opts.Stdin != nil {
@@ -118,9 +120,7 @@ func (c *Client) Attach(ctx context.Context, execID string, opts AttachOptions) 
 }
 
 func (s *Session) send(typ byte, payload []byte) error {
-	msg := make([]byte, 1+len(payload))
-	msg[0] = typ
-	copy(msg[1:], payload)
+	msg := append([]byte{typ}, payload...)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.conn.Write(s.ctx, websocket.MessageBinary, msg)
@@ -233,23 +233,49 @@ func (s *Session) readLoop(stdout, stderr io.Writer) {
 
 func (s *Session) stdinLoop(r io.Reader, keys []byte, closeOnEOF bool) {
 	buf := make([]byte, 32<<10)
+	// mu guards d, and keeps the order of the frames.
+	var mu sync.Mutex
 	d := detacher{keys: keys}
-	for {
-		n, err := r.Read(buf)
-		if n > 0 {
-			out, detach := d.feed(buf[:n])
-			if len(out) > 0 {
-				if werr := s.send(FrameStdin, out); werr != nil {
-					return
-				}
-			}
-			if detach {
-				s.finish(-1, ErrDetached)
-				return
+	// pass sends the bytes that the detacher gives. It returns false at the
+	// end of the attach.
+	pass := func(out []byte, detach bool) bool {
+		if len(out) > 0 {
+			if err := s.send(FrameStdin, out); err != nil {
+				return false
 			}
 		}
+		if detach {
+			s.finish(-1, ErrDetached)
+		}
+		return !detach
+	}
+	feed := func(p []byte) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if !pass(d.feed(p)) {
+			return false
+		}
+		if n := d.feeds; d.waits() {
+			time.AfterFunc(escapeWait, func() {
+				mu.Lock()
+				defer mu.Unlock()
+				if d.feeds == n {
+					pass(d.endEscape())
+				}
+			})
+		}
+		return true
+	}
+	for {
+		n, err := r.Read(buf)
+		if n > 0 && !feed(buf[:n]) {
+			return
+		}
 		if err != nil {
-			if rest := d.flush(); len(rest) > 0 {
+			mu.Lock()
+			rest := d.flush()
+			mu.Unlock()
+			if len(rest) > 0 {
 				_ = s.send(FrameStdin, rest)
 			}
 			if closeOnEOF && errors.Is(err, io.EOF) {
@@ -263,49 +289,4 @@ func (s *Session) stdinLoop(r io.Reader, keys []byte, closeOnEOF bool) {
 		default:
 		}
 	}
-}
-
-// detacher finds the detach key sequence in a byte stream. It holds back a
-// partial match until the next bytes show if the sequence is complete.
-type detacher struct {
-	keys    []byte
-	matched int
-}
-
-// feed returns the bytes to send, and true when the full sequence came. The
-// sequence itself is never sent.
-func (d *detacher) feed(p []byte) ([]byte, bool) {
-	if len(d.keys) == 0 {
-		return p, false
-	}
-	var out bytes.Buffer
-	for _, b := range p {
-		if b == d.keys[d.matched] {
-			d.matched++
-			if d.matched == len(d.keys) {
-				return out.Bytes(), true
-			}
-			continue
-		}
-		if d.matched > 0 {
-			out.Write(d.keys[:d.matched])
-			d.matched = 0
-			if b == d.keys[0] {
-				d.matched = 1
-				continue
-			}
-		}
-		out.WriteByte(b)
-	}
-	return out.Bytes(), false
-}
-
-// flush returns the bytes of a partial match.
-func (d *detacher) flush() []byte {
-	if d.matched == 0 {
-		return nil
-	}
-	b := append([]byte(nil), d.keys[:d.matched]...)
-	d.matched = 0
-	return b
 }

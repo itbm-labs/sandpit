@@ -10,6 +10,7 @@ import datetime
 import json
 import os
 import re
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -17,7 +18,8 @@ import httpx2
 import pytest
 
 from conftest import DROP, Answer, Raw, Recorded, TestServer, error_text, json_answer
-from sandpit import (
+from sandpit_sdk import (
+    AsyncClient,
     Client,
     DaemonTransport,
     RequestError,
@@ -25,7 +27,7 @@ from sandpit import (
     is_browser_header,
     parse_host,
 )
-from sandpit._generated.api.system import get_health
+from sandpit_sdk._generated.api.system import get_health
 
 OPERATION = {"id": "op-1", "kind": "sandbox.create", "state": "running", "created_at": "2026-01-01T00:00:00Z"}
 
@@ -209,6 +211,56 @@ def test_failed_operation_in_wait(sp: Client, server: TestServer) -> None:
     assert err.operation is not None and err.operation.id == "op-1"
     assert seen == [("running", "pull"), ("running", "unpack"), ("failed", "")]
     assert [r.path for r in server.requests] == ["/v1/operations/op-1"] * 4
+
+
+def wait_answers(server: TestServer, answers: list[dict[str, Any]]) -> None:
+    server.handler = lambda r: json_answer(200, {**OPERATION, **answers[min(len(server.requests), len(answers)) - 1]})
+
+
+FOLLOW = [
+    {"revision": 2},
+    {"revision": 4, "progress": "unpack"},
+    {"revision": 5, "state": "succeeded"},
+]
+FOLLOW_QUERIES = ["wait=30&revision=0", "wait=30&revision=2", "wait=30&revision=4"]
+
+
+def test_wait_follows_the_revision(server: TestServer) -> None:
+    wait_answers(server, FOLLOW)
+    # The poll interval of an hour would stop the test.
+    with Client(server.host, poll_interval=(3600, 3600)) as c:
+        assert c.wait("op-1").state == "succeeded"
+    assert [r.query for r in server.requests] == FOLLOW_QUERIES
+
+
+@pytest.mark.anyio
+async def test_async_wait_follows_the_revision(server: TestServer) -> None:
+    wait_answers(server, FOLLOW)
+    async with AsyncClient(server.host, poll_interval=(3600, 3600)) as c:
+        assert (await c.wait("op-1")).state == "succeeded"
+    assert [r.query for r in server.requests] == FOLLOW_QUERIES
+
+
+def test_wait_polls_a_daemon_that_does_not_wait(server: TestServer) -> None:
+    # An older daemon gives no revision. A daemon that stops answers at once
+    # with the same revision.
+    for answer in ({}, {"revision": 1}):
+        server.requests.clear()
+        wait_answers(server, [answer, answer, answer, {**answer, "state": "succeeded"}])
+        start = time.monotonic()
+        with Client(server.host, poll_interval=(0.05, 0.05)) as c:
+            assert c.wait("op-1").state == "succeeded"
+        assert time.monotonic() - start >= 0.09
+        assert len(server.requests) == 4
+
+
+def test_wait_is_shorter_than_the_timeout(server: TestServer) -> None:
+    for timeout, want in ((10, 5), (0.5, 0), (600, 30)):
+        server.requests.clear()
+        wait_answers(server, [{"revision": 1, "state": "succeeded"}])
+        with Client(server.host, timeout=timeout) as c:
+            c.wait("op-1")
+        assert server.requests[0].query == f"wait={want}&revision=0"
 
 
 def test_wait_for_an_operation_with_no_error(sp: Client, server: TestServer) -> None:

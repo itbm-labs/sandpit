@@ -30,6 +30,8 @@ func defaultSettings() api.DaemonSettings {
 		Backend:   "auto",
 		Resources: api.Resources{Cpus: ptr(fakeCPUs), MemoryBytes: ptr(int64(fakeMemory)), DiskBytes: ptr(int64(fakeDisk))},
 		File:      fakeSettingsFile,
+
+		PortsAutoPublish: ptr(api.PortsAutoPublishOff),
 	}
 }
 
@@ -76,6 +78,9 @@ func (s *Server) UpdateDaemonSettings(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, e)
 		return
 	}
+	if u.AgentConfig != nil {
+		s.Settings.AgentConfig = ptr(string(*u.AgentConfig))
+	}
 	def := defaultSettings().Resources
 	if u.Backend != nil {
 		s.Settings.Backend = *u.Backend
@@ -108,6 +113,9 @@ func (s *Server) UpdateDaemonSettings(w http.ResponseWriter, r *http.Request) {
 func checkSettings(u api.DaemonSettingsUpdate) string {
 	if u.Backend != nil && !slices.Contains([]string{"auto", "gvisor", "libkrun", "vz", "microvm", "openvmm"}, *u.Backend) {
 		return fmt.Sprintf("backend must be auto, gvisor, libkrun, vz, microvm or openvmm, not %q", *u.Backend)
+	}
+	if v := u.AgentConfig; v != nil && !v.Valid() {
+		return fmt.Sprintf("agent_config must be share or off, not %q", string(*v))
 	}
 	r := u.Resources
 	if r == nil {

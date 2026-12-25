@@ -94,8 +94,8 @@ func TestTaskFailed(t *testing.T) {
 		"check with error": {&check, []api.TaskAttempt{attempt(1, api.TaskStateSucceeded, &api.TaskCheck{Error: ptr("x")})}, "no attempt passed the check", "sandpit task logs --check fix 1"},
 	} {
 		err := taskFailed(&api.Task{Name: "fix", Check: c.check, Attempts: c.attempts})
-		var ce *cmdError
-		if c.text == "" && err != nil || c.text != "" && (!errors.As(err, &ce) || ce.msg != c.text || !strings.HasSuffix(ce.hint, c.hint)) {
+		var ce *stopError
+		if c.text == "" && err != nil || c.text != "" && (!errors.As(err, &ce) || ce.msg != c.text || ce.code != exitFailed || !strings.HasSuffix(ce.hint, c.hint)) {
 			t.Errorf("%s: %+v", name, err)
 		}
 	}

@@ -19,6 +19,15 @@ import * as api$0 from "../../../pkg/api/models.js";
 import * as $models from "./models.js";
 
 /**
+ * Agents tells for each agent which template a new sandbox uses, and if the
+ * host has it: the built-in agents, and the agents with an agent file of the
+ * user.
+ */
+export function Agents(): $CancellablePromise<$models.AgentTemplates | null> {
+    return $Call.ByID(2156302756);
+}
+
+/**
  * Build starts a template build with the CLI ("sandpit template build").
  * It returns the ID of the build. The output comes as "sandpit:build"
  * events.

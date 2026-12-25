@@ -12,8 +12,10 @@
 // connections to all destinations. For each guest TCP connection it opens a
 // "tcp" stream to the daemon with the source and destination. UDP to port 53
 // (any destination) and TCP to port 53 go to the daemon as "dns" streams. It
-// drops all other UDP and all ICMP, and counts them. The stack does not parse
-// any application data.
+// drops all other UDP and all ICMP, and counts them. The guest gets an ICMP
+// port unreachable message for a UDP packet, and the daemon gets a "drop"
+// stream for each destination of UDP and of ICMP echo requests, with a rate
+// limit. The stack does not parse any application data.
 //
 // When the daemon is not connected, new TCP connections get a reset and DNS
 // queries get no answer.

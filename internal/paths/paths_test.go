@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -154,8 +155,64 @@ func TestEnsureRuntimeDir(t *testing.T) {
 	wantUnsafe(t, testPaths(t, open).Ensure(), "can be changed by other users")
 }
 
+func TestMacRuntimeDir(t *testing.T) {
+	// The longest home folder: the socket paths of a sandbox have 103
+	// bytes.
+	longest := "/Users/" + strings.Repeat("a", 42)
+	for home, want := range map[string]string{
+		"/Users/me":   "/Users/me/.sandpit/run",
+		longest:       longest + "/.sandpit/run",
+		longest + "a": "",
+	} {
+		if got := macRuntimeDir(home); got != want {
+			t.Errorf("macRuntimeDir(%q) = %q, want %q", home, got, want)
+		}
+	}
+}
+
+// On macOS, an earlier version had the runtime folder in the temporary
+// folder. A daemon or a sandbox of that version can still run after an
+// update.
+func TestEarlierRuntimeDirs(t *testing.T) {
+	t.Setenv("SANDPIT_RUNTIME_DIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("HOME", "/Users/me")
+	oldBase, oldMac := userRuntimeBase, isMac
+	userRuntimeBase, isMac = t.TempDir(), true
+	defer func() { userRuntimeBase, isMac = oldBase, oldMac }()
+	name := "sandpit-" + strconv.Itoa(os.Getuid())
+
+	t.Setenv("TMPDIR", "/var/folders/ab/T")
+	p, err := Default()
+	if err != nil || p.RuntimeDir != "/Users/me/.sandpit/run" {
+		t.Fatalf("runtime folder %q, %v", p.RuntimeDir, err)
+	}
+	if want := []string{"/var/folders/ab/T/" + name, "/tmp/" + name}; !slices.Equal(p.Earlier, want) {
+		t.Errorf("earlier folders %q, want %q", p.Earlier, want)
+	}
+	if got, want := p.EarlierSandboxRuntimeDirs("ab12"), []string{"/var/folders/ab/T/" + name + "/sb/ab12", "/tmp/" + name + "/sb/ab12"}; !slices.Equal(got, want) {
+		t.Errorf("earlier folders of a sandbox %q, want %q", got, want)
+	}
+	// A login with SSH can have no TMPDIR.
+	t.Setenv("TMPDIR", "")
+	if p, _ := Default(); !slices.Equal(p.Earlier, []string{"/tmp/" + name}) {
+		t.Errorf("no TMPDIR: earlier folders %q", p.Earlier)
+	}
+	// The user chose the folder, or the default did not change.
+	t.Setenv("SANDPIT_RUNTIME_DIR", "/r")
+	if p, _ := Default(); p.Earlier != nil {
+		t.Errorf("SANDPIT_RUNTIME_DIR: earlier folders %q", p.Earlier)
+	}
+	t.Setenv("SANDPIT_RUNTIME_DIR", "")
+	isMac = false
+	if p, _ := Default(); p.Earlier != nil || p.RuntimeDir != "/tmp/"+name {
+		t.Errorf("Linux: runtime folder %q, earlier folders %q", p.RuntimeDir, p.Earlier)
+	}
+}
+
 // With no XDG_RUNTIME_DIR, the runtime folder is in /run/user/<uid> when
-// that folder is safe, else in the temp folder.
+// that folder is safe, else in the home folder on macOS, else in the temp
+// folder.
 func TestDefaultRuntimeFallback(t *testing.T) {
 	t.Setenv("SANDPIT_RUNTIME_DIR", "")
 	t.Setenv("XDG_RUNTIME_DIR", "")
@@ -164,6 +221,9 @@ func TestDefaultRuntimeFallback(t *testing.T) {
 	userRuntimeBase = t.TempDir()
 	defer func() { userRuntimeBase = old }()
 	tmp := filepath.Join(os.TempDir(), "sandpit-"+strconv.Itoa(os.Getuid()))
+	if d := macRuntimeDir(os.Getenv("HOME")); runtime.GOOS == "darwin" && d != "" {
+		tmp = d
+	}
 
 	p, err := Default()
 	if err != nil || p.RuntimeDir != tmp {
@@ -201,7 +261,7 @@ func TestLockFiles(t *testing.T) {
 	}
 }
 
-func TestPhase2Paths(t *testing.T) {
+func TestCustomSecretsAndDisksPaths(t *testing.T) {
 	p := Paths{ConfigDir: "/c", DataDir: "/d/", StateDir: "/s", RuntimeDir: "/r"}
 	for _, tc := range []struct{ name, got, want string }{
 		{"CustomSecretsFile", p.CustomSecretsFile(), "/c/custom-secrets.json"},
@@ -215,7 +275,7 @@ func TestPhase2Paths(t *testing.T) {
 
 // The new files follow the folders of Default: the XDG variables, then
 // the SANDPIT_*_DIR overrides.
-func TestPhase2PathsDefault(t *testing.T) {
+func TestCustomSecretsAndDisksPathsDefault(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	for _, k := range []string{"SANDPIT_CONFIG_DIR", "SANDPIT_DATA_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
@@ -252,6 +312,7 @@ func TestOAuthMirrorEnvDesktopPaths(t *testing.T) {
 	p := Paths{ConfigDir: "/c", DataDir: "/d/", StateDir: "/s/", RuntimeDir: "/r"}
 	for _, tc := range []struct{ name, got, want string }{
 		{"OAuthStateFile", p.OAuthStateFile(), "/s/oauth-placeholders.json"},
+		{"NotificationsFile", p.NotificationsFile(), "/s/notifications.json"},
 		{"MirrorDir", p.MirrorDir(), "/d/mirror"},
 		{"EnvTrustFile", p.EnvTrustFile(), "/c/env-trust.json"},
 		{"DesktopSettingsFile", p.DesktopSettingsFile(), "/c/desktop.yaml"},
@@ -320,6 +381,8 @@ func TestRemoteKitOrgPaths(t *testing.T) {
 		{"MCPFile", p.MCPFile(), "/c/mcp.yaml"},
 		{"KitGrantsFile", p.KitGrantsFile(), "/c/kit-grants.json"},
 		{"KitBuildsFile", p.KitBuildsFile(), "/d/kit-builds.json"},
+		{"AgentVersionsFile", p.AgentVersionsFile(), "/d/agent-versions.json"},
+		{"BuildsDir", p.BuildsDir(), "/d/builds"},
 		{"VolumesDir", p.VolumesDir(), "/d/volumes"},
 		{"HostMountsDir", p.HostMountsDir(), "/d/host-mounts"},
 		{"OrgPolicyStateFile", p.OrgPolicyStateFile(), "/s/org-policy.json"},

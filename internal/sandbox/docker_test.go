@@ -2,8 +2,11 @@ package sandbox
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +53,46 @@ func TestDockerSettingFixedAtCreate(t *testing.T) {
 		t.Fatal("a sandbox got Docker when the setting changed")
 	}
 	te.mustOp(te.m.Stop(bg, off.ID, time.Second))
+}
+
+// With Docker, NO_PROXY has the addresses of the Docker networks: a client in
+// the sandbox reaches a container directly, and the gateway cannot.
+func TestDockerNoProxy(t *testing.T) {
+	te := newTestEnv(t)
+	for _, on := range []bool{true, false} {
+		setDocker(te, on)
+		sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, fmt.Sprint("docker-", on)), Start: true})
+		env := te.drv.spec(sb.ID).Guest.Env
+		for _, k := range []string{"NO_PROXY", "no_proxy"} {
+			if got := slices.Contains(strings.Split(env[k], ","), "172.16.0.0/12"); got != on {
+				t.Errorf("docker %v: %s=%s", on, k, env[k])
+			}
+		}
+	}
+}
+
+// The setting docker_container_ca applies at the next start of a sandbox
+// that has Docker.
+func TestDockerContainerCASetting(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "ca"), Start: true})
+	if !te.drv.spec(sb.ID).Guest.DockerContainerCA {
+		t.Error("the containers get no CA with the default setting")
+	}
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+	off := false
+	te.setSettings(func(s *config.Settings) { s.DockerContainerCA = &off })
+	te.mustOp(te.m.Start(bg, sb.ID))
+	if te.drv.spec(sb.ID).Guest.DockerContainerCA {
+		t.Error("the containers get the CA with the setting off")
+	}
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+	te.setSettings(func(s *config.Settings) { s.DockerContainerCA = nil })
+	setDocker(te, false)
+	no := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "no"), Start: true})
+	if te.drv.spec(no.ID).Guest.DockerContainerCA {
+		t.Error("a sandbox with no Docker has docker_container_ca")
+	}
 }
 
 // A state file of an older daemon has no Docker value. The manager sets

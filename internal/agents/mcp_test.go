@@ -47,7 +47,9 @@ func renderMCPGolden(t *testing.T, files []agents.GuestFile) []byte {
 }
 
 // mcpAgents are the built-in agents with an MCP adapter.
-var mcpAgents = []string{"claude", "codex", "copilot", "gemini", "kiro", "opencode"}
+var mcpAgents = []string{
+	"antigravity", "claude", "codex", "copilot", "cursor", "droid", "gemini", "goose", "grok", "kiro", "opencode", "pi",
+}
 
 // TestMCPGolden checks the MCP files of each adapter against the golden
 // files in testdata/mcp. Run the test with -update after a deliberate

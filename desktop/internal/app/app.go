@@ -4,12 +4,13 @@
 // and the security parts of package security (the asset middleware and
 // the log filter).
 // It also wires the tray icon (package tray), the approval window and
-// the approval queue (package approvalui), and the notifications
-// (package notify on Linux, the Wails notifications service on macOS and
-// Windows). It connects the updater of package update to the Wails
-// updater, and asks to restart the daemon after an update on macOS.
-// With package main, it is the only package that imports Wails. The other
-// packages take small interfaces, so that their tests need no GTK.
+// the approval queue (package approvalui), the notifications about the
+// agents (package agentui), and the native notifications (package notify
+// on Linux, the Wails notifications service on macOS and Windows). It
+// connects the updater of package update to the Wails updater, and asks to
+// restart the daemon after an update on macOS. With package main, it is the
+// only package that imports Wails. The other packages take small
+// interfaces, so that their tests need no GTK.
 package app
 
 import (
@@ -20,6 +21,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -33,6 +35,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"github.com/itbm-labs/sandpit/desktop/frontend"
+	"github.com/itbm-labs/sandpit/desktop/internal/agentui"
 	"github.com/itbm-labs/sandpit/desktop/internal/approvalui"
 	"github.com/itbm-labs/sandpit/desktop/internal/bridge"
 	"github.com/itbm-labs/sandpit/desktop/internal/notify"
@@ -84,6 +87,10 @@ const daemonWait = 30 * time.Second
 // start.
 const trayWait = 5 * time.Second
 
+// openAgentWait is the longest time that a click on a notification waits
+// for the daemon.
+const openAgentWait = 5 * time.Second
+
 // approvalOffset is the space in pixels between the tray icon and the
 // approval window on macOS and Windows.
 const approvalOffset = 8
@@ -115,6 +122,8 @@ func init() {
 	application.RegisterEvent[services.BuildEvent](services.EventKitBuild)
 	application.RegisterEvent[bridge.EventBatch](bridge.EventEvents)
 	application.RegisterEvent[services.DaemonState](bridge.EventDaemon)
+	application.RegisterEvent[services.DaemonStart](services.EventDaemonStart)
+	application.RegisterEvent[services.Job](services.EventJob)
 	application.RegisterEvent[services.ApprovalQueue](services.EventApprovals)
 }
 
@@ -155,7 +164,10 @@ func Run(cfg Config) error {
 	if strings.TrimSpace(cfg.Host) == editor.LocalHost {
 		cfg.Host = ""
 	}
-	c, err := client.New(cfg.Host, client.WithUserAgent("sandpit-desktop/"+cfg.Version))
+	c, err := client.New(cfg.Host,
+		client.WithUserAgent("sandpit-desktop/"+cfg.Version),
+		// The terminal of the app (xterm.js) shows 24-bit colours.
+		client.WithTerminal(map[string]string{"COLORTERM": "truecolor"}))
 	if err != nil {
 		return fmt.Errorf("cannot use the daemon host: %w", err)
 	}
@@ -164,6 +176,7 @@ func Run(cfg Config) error {
 		Client:    c,
 		Host:      cfg.Host,
 		Dialogs:   w,
+		Clipboard: w,
 		Windows:   w,
 		Emitter:   w,
 		Autostart: w,
@@ -234,11 +247,19 @@ func Run(cfg Config) error {
 		wn = &wailsNotifier{svc: notifications.New()}
 		notifier = wn
 	}
-	// A click on the update notification shows the Updates part of the
-	// Settings screen. The actions of the other notifications go to the
-	// approval queue.
+	// The notifications about the agents. A click on one shows the terminal
+	// of its sandbox. A click on the update notification shows the Updates
+	// part of the Settings screen. The actions of the other notifications
+	// go to the approval queue.
+	var agents *agentui.Controller
 	if notifier != nil {
-		notifier = &routedNotifier{Notifier: notifier, onUpdate: func() {
+		agents = agentui.New(agentui.Options{
+			Notifier: notifier,
+			Enabled:  func() bool { return set.Prefs.Get(ctx).Prefs.Notifications },
+			Open:     func(name string) { openAgent(ctx, c, w, name) },
+			Logger:   logger,
+		})
+		notifier = &routedNotifier{Notifier: notifier, onAgent: agents.HandleAction, onUpdate: func() {
 			go func() { _ = w.ShowMain(updatesRoute) }()
 		}}
 	}
@@ -252,7 +273,7 @@ func Run(cfg Config) error {
 	var trayIcon *application.SystemTray
 	if hasTray {
 		trayIcon = app.SystemTray.New()
-		trayIcon.SetTooltip(tray.Tooltip(false, 0, 0))
+		trayIcon.SetTooltip(tray.Tooltip(false, 0, 0, 0))
 		if runtime.GOOS == "darwin" {
 			// macOS shows the label next to the icon in the menu bar. The
 			// tray controller sets it to the number of running sandboxes.
@@ -330,11 +351,19 @@ func Run(cfg Config) error {
 	}
 
 	// The forwarder sends the events of the daemon to the page, the
-	// approval queue and the tray. It starts with the app and stops at
-	// shutdown. Its callbacks run on its goroutine and never block.
+	// approval queue, the tray and the notifications about the agents. It
+	// starts with the app and stops at shutdown. Its callbacks run on its
+	// goroutine and never block.
 	fwd := bridge.NewForwarder(c, w, logger)
+	// While the app can send notifications, the daemon sends none. The app
+	// tells it so also when the user turned the notifications of the app
+	// off: then the user wants none on this desktop.
+	fwd.ShowsNotifications = func() bool { return agents != nil && (wn == nil || wn.ready.Load()) }
 	fwd.Subscribe(func(ev api.Event) {
 		queue.HandleEvent(ev)
+		if agents != nil {
+			agents.HandleEvent(ev)
+		}
 		if trayCtl != nil {
 			trayCtl.HandleEvent(ev)
 		}
@@ -354,8 +383,24 @@ func Run(cfg Config) error {
 				fwd.Run(ctx)
 			}()
 			go queue.Run(ctx)
+			if agents != nil {
+				go agents.Run(ctx)
+			}
+			go services.SampleUsage(ctx, set.Sandbox)
+			go func() {
+				if err := services.AutoStartDaemon(ctx, set.System); err != nil && ctx.Err() == nil {
+					logger.Warn("The app cannot start the daemon.", "error", security.CleanText(err.Error(), 300))
+				}
+			}()
 			if wn != nil {
-				go wn.start(logger)
+				go func() {
+					wn.start(logger)
+					if wn.ready.Load() {
+						// Tell the daemon that the app shows the
+						// notifications from now.
+						fwd.Refresh()
+					}
+				}()
 			}
 			if trayCtl != nil {
 				go startTray(ctx, app, trayCtl, logger)
@@ -457,11 +502,27 @@ func updateNotification(r update.Release, markup bool) notify.Notification {
 	}
 }
 
-// routedNotifier sends a click on the update notification to onUpdate,
-// and the other actions to the function of OnAction.
+// openAgent shows the terminal of the sandbox name in the main window. The
+// routes of the page have the ID of a sandbox. When the sandbox is not
+// there any more, the window shows the list of the sandboxes.
+func openAgent(ctx context.Context, c *client.Client, windows services.Windows, name string) {
+	ctx, cancel := context.WithTimeout(ctx, openAgentWait)
+	defer cancel()
+	route := "/sandboxes"
+	if sb, err := c.GetSandbox(ctx, name); err == nil {
+		route = "/sandboxes/" + url.PathEscape(sb.Id) + "/terminal"
+	}
+	_ = windows.ShowMain(route)
+}
+
+// routedNotifier sends a click on the update notification to onUpdate, the
+// actions of the notifications about the agents to onAgent, and the other
+// actions to the function of OnAction.
 type routedNotifier struct {
 	notify.Notifier
 	onUpdate func()
+	// onAgent returns false for a notification that is not about an agent.
+	onAgent func(id, action string) bool
 }
 
 // OnAction sets the function that gets the actions of the other
@@ -472,6 +533,9 @@ func (r *routedNotifier) OnAction(fn func(id, action string)) {
 			if action == notify.ActionDefault {
 				r.onUpdate()
 			}
+			return
+		}
+		if r.onAgent != nil && r.onAgent(id, action) {
 			return
 		}
 		if fn != nil {
@@ -548,27 +612,42 @@ func logAction(logger *slog.Logger, err error) {
 	}
 }
 
+// boundServices returns the services that the app binds: every service of
+// the set, and nothing else. Wails v3.1 uses only the MarshalError function
+// of each service for the errors of its methods, not the one of the
+// application. A service with no such function sends its errors with the
+// field names of the Go type, and the front end then shows a generic text
+// in place of the message and the hint.
+func boundServices(set *services.Set) []application.Service {
+	o := application.ServiceOptions{MarshalError: services.MarshalError}
+	// The binding generator reads these calls, so each service has its own
+	// call.
+	return []application.Service{
+		application.NewServiceWithOptions(set.Sandbox, o),
+		application.NewServiceWithOptions(set.Terminal, o),
+		application.NewServiceWithOptions(set.Network, o),
+		application.NewServiceWithOptions(set.Approval, o),
+		application.NewServiceWithOptions(set.Secret, o),
+		application.NewServiceWithOptions(set.Template, o),
+		application.NewServiceWithOptions(set.System, o),
+		application.NewServiceWithOptions(set.Prefs, o),
+		application.NewServiceWithOptions(set.App, o),
+		application.NewServiceWithOptions(set.Update, o),
+		application.NewServiceWithOptions(set.Kit, o),
+		application.NewServiceWithOptions(set.Mcp, o),
+		application.NewServiceWithOptions(set.Display, o),
+		application.NewServiceWithOptions(set.Job, o),
+		application.NewServiceWithOptions(set.Usage, o),
+	}
+}
+
 // Options returns the options of the Wails application for a set of
 // services. Every service of the set is bound, and nothing else.
 func Options(set *services.Set) application.Options {
 	return application.Options{
-		Name:        "Sandpit",
-		Description: "Run AI coding agents in sandboxes",
-		Services: []application.Service{
-			application.NewService(set.Sandbox),
-			application.NewService(set.Terminal),
-			application.NewService(set.Network),
-			application.NewService(set.Approval),
-			application.NewService(set.Secret),
-			application.NewService(set.Template),
-			application.NewService(set.System),
-			application.NewService(set.Prefs),
-			application.NewService(set.App),
-			application.NewService(set.Update),
-			application.NewService(set.Kit),
-			application.NewService(set.Mcp),
-			application.NewService(set.Display),
-		},
+		Name:         "Sandpit",
+		Description:  "Run AI coding agents in sandboxes",
+		Services:     boundServices(set),
 		MarshalError: services.MarshalError,
 		// Info and higher only: Wails logs the arguments of each call at
 		// the debug level, and an argument can be a secret value. The log
@@ -625,7 +704,8 @@ func MainWindowOptions(hidden bool) application.WebviewWindowOptions {
 
 // ApprovalWindowOptions returns the options of the approval window. It
 // starts hidden, stays on top of the other windows, and refuses the same
-// permissions as the main window.
+// permissions as the main window. The page changes the height to fit its
+// content (approvalWindow.Grow).
 func ApprovalWindowOptions() application.WebviewWindowOptions {
 	return application.WebviewWindowOptions{
 		Name:        ApprovalWindow,
@@ -633,7 +713,7 @@ func ApprovalWindowOptions() application.WebviewWindowOptions {
 		Width:       420,
 		Height:      340,
 		MinWidth:    360,
-		MinHeight:   300,
+		MinHeight:   approvalui.MinPageHeight,
 		URL:         "/#/approval",
 		Hidden:      true,
 		AlwaysOnTop: true,
@@ -666,18 +746,53 @@ type approvalWindow struct {
 // buttons stay disabled for a short time, so a key that the user meant
 // for another window cannot allow a request.
 func (a *approvalWindow) Show() {
-	placed := false
-	if a.tray != nil && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
-		placed = a.tray.PositionWindow(a.win, approvalOffset) == nil
-	}
-	if !placed {
+	if !a.atTray() {
 		a.win.Center()
 	}
 	a.win.Show()
 }
 
+// atTray puts the window next to the tray icon. It returns false when the
+// app does not know the place of the icon.
+func (a *approvalWindow) atTray() bool {
+	return a.tray != nil && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") &&
+		a.tray.PositionWindow(a.win, approvalOffset) == nil
+}
+
 // Hide hides the window.
 func (a *approvalWindow) Hide() { a.win.Hide() }
+
+// Grow changes the height of the window and keeps all of it on the screen,
+// because the buttons are at its lower edge.
+func (a *approvalWindow) Grow(by int) {
+	width, height := a.win.Size()
+	if width <= 0 || height <= 0 {
+		return
+	}
+	height = max(height+by, approvalui.MinPageHeight)
+	a.win.SetSize(width, height)
+	if a.atTray() || !a.win.IsVisible() {
+		return
+	}
+	screen, err := a.win.GetScreen()
+	if err != nil || screen == nil {
+		return
+	}
+	x, y := a.win.Position()
+	if top := topOnScreen(y, height, screen.WorkArea.Y, screen.WorkArea.Height); top != y {
+		a.win.SetPosition(x, top)
+	}
+}
+
+// topOnScreen returns the top edge of a window that has its place at y, so
+// that the lower edge is on the screen. A window that is higher than the
+// screen starts at the top edge of the screen.
+func topOnScreen(y, height, screenTop, screenHeight int) int {
+	if screenHeight <= 0 || y+height <= screenTop+screenHeight {
+		return y
+	}
+	return max(screenTop, screenTop+screenHeight-height)
+}
 
 // trayUI is the tray icon of package tray, on the Wails system tray. Each
 // call waits for the main thread, so the tray controller calls it from its
@@ -921,6 +1036,16 @@ func (w *wiring) Confirm(ctx context.Context, title, message, okLabel string) (b
 	case <-t.C:
 		return false, context.DeadlineExceeded
 	}
+}
+
+// Text returns the text of the clipboard, for TerminalService.Paste. The
+// page has no other way to read the clipboard: see package security.
+func (w *wiring) Text() (string, bool) {
+	app, _ := w.get()
+	if app == nil {
+		return "", false
+	}
+	return app.Clipboard.Text()
 }
 
 // PickFolder shows a native dialog that selects one folder.

@@ -25,8 +25,10 @@ const (
 	// DialTimeout is the time limit to open a guest stream for a
 	// connection. A connection has no idle time limit, because a
 	// connection of a development server (for example a WebSocket) can
-	// stay open for a long time without data.
-	DialTimeout = 10 * time.Second
+	// stay open for a long time without data. The guest agent answers in
+	// some seconds, but it can wait longer for a container that the Docker
+	// Engine of the sandbox is about to start.
+	DialTimeout = 30 * time.Second
 )
 
 // warnEvery is the shortest time between two warnings about refused

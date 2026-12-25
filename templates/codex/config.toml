@@ -1,0 +1,9 @@
+# System configuration of Codex: no refresh of the model list with an API
+# key. With an API key, Codex asks chatgpt.com for its models several times
+# in each session. Sandpit sends the API key only to api.openai.com, so the
+# gateway blocks these requests and Codex prints an error for each of them.
+# With this setting, Codex uses the model list of its version. The setting
+# has no effect on a ChatGPT login. The user can change the value in
+# ~/.codex/config.toml.
+[features]
+api_key_model_discovery = false

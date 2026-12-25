@@ -15,6 +15,23 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * CheckFolder looks at a folder that the user typed: "~" can stand for the
+ * home folder. It returns an error only for a path that no sandbox can use,
+ * for example a relative path. The state tells every other problem, because
+ * the daemon has the last word.
+ */
+export function CheckFolder(path: string): $CancellablePromise<$models.Folder | null> {
+    return $Call.ByID(252700495, path);
+}
+
+/**
+ * Computer returns what the app knows about the computer of the daemon.
+ */
+export function Computer(): $CancellablePromise<$models.Computer> {
+    return $Call.ByID(490374900);
+}
+
+/**
  * OpenURL opens an https URL in the browser of the host. A link can come
  * from a terminal or from the daemon, so OpenURL first shows the URL in a
  * native dialog. It opens the URL only when the user selects Open. It
@@ -39,6 +56,15 @@ export function PickFile(title: string): $CancellablePromise<string> {
  */
 export function PickFolder(title: string): $CancellablePromise<string> {
     return $Call.ByID(882940328, title);
+}
+
+/**
+ * RecentFolders returns folders for a new sandbox: the folders of the last
+ * new sandboxes of this app, and then the folders of the sandboxes of the
+ * daemon, the newest first. It returns only folders that exist.
+ */
+export function RecentFolders(): $CancellablePromise<string[] | null> {
+    return $Call.ByID(3660611227);
 }
 
 /**

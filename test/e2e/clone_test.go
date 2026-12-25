@@ -5,6 +5,8 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,9 +95,10 @@ func (g *hostGit) must(args ...string) string {
 // TestClone checks clone mode with a template that has git: the create
 // adds the remote sandpit-NAME to the host repository, the first start
 // clones the read-only source into the guest, git fetch gets the commits
-// of the sandbox and no tags, a push is refused, a stopped sandbox gives
-// the start hint, and rm removes the remote only when its URL did not
-// change.
+// of the sandbox and no tags, a push is refused, a stop gets the commits
+// into the host repository, a fetch from the stopped sandbox works, and rm
+// keeps the commits that no other branch has. rm removes the remote only
+// when its URL did not change.
 func TestClone(t *testing.T) {
 	d := Shared(t)
 	tpl := GitTemplate()
@@ -164,12 +167,39 @@ func TestClone(t *testing.T) {
 		t.Errorf("push: %v\n%s", err, errOut)
 	}
 
-	// A stopped sandbox gives the start hint. The next start keeps the
-	// clone.
-	d.MustRun(t, "stop", "-t", "1", name)
-	if _, errOut, err := git.run("fetch", remote); err == nil || !strings.Contains(errOut, "Start it with: sandpit start "+name) {
-		t.Errorf("fetch from a stopped sandbox: %v\n%s", err, errOut)
+	// The diff has the commits and the files that are not committed.
+	guestHead = strings.TrimSpace(d.Sh(t, name, "cd "+ws+" && echo third >> a.txt && git -c user.name=Agent -c user.email=agent@example.com commit -q -am third && echo new > new.txt && git rev-parse HEAD"))
+	if r := d.MustRun(t, "diff", name); !strings.Contains(r.Stdout, "+more\n+third\n") || !strings.Contains(r.Stdout, "+++ b/new.txt") ||
+		!strings.Contains(r.Stderr, "The clone has 2 commits of the branch main") {
+		t.Errorf("diff of the clone: %s", r)
 	}
+
+	// A stop gets the commit into the host repository with no git fetch, and
+	// counts the file that is not committed. A fetch from the stopped
+	// sandbox works.
+	git.must("update-ref", "-d", "refs/remotes/"+remote+"/main")
+	d.MustRun(t, "stop", "-t", "1", name)
+	if got := git.must("rev-parse", "refs/remotes/"+remote+"/main"); got != guestHead {
+		t.Errorf("after the stop, the host has %s, want %s", got, guestHead)
+	}
+	if r := d.MustRun(t, "ls", "-a"); !strings.Contains(r.Stdout, "2 commits, 1 file") {
+		t.Errorf("ls after the stop:\n%s", r.Stdout)
+	}
+	git.must("update-ref", "refs/heads/keep", guestHead)
+	git.must("update-ref", "-d", "refs/remotes/"+remote+"/main")
+	if _, errOut, err := git.run("fetch", remote); err != nil {
+		t.Errorf("fetch from a stopped sandbox: %v\n%s", err, errOut)
+	} else if got := git.must("rev-parse", "refs/remotes/"+remote+"/main"); got != guestHead {
+		t.Errorf("fetched %s from the stopped sandbox, want %s", got, guestHead)
+	}
+	git.must("branch", "-q", "-D", "keep")
+
+	// rm does not delete the file that is not committed with no question.
+	if r := d.Run(t, "rm", name); r.Code == 0 || !strings.Contains(r.Stderr, "1 file that is not committed") || !strings.Contains(r.Stderr, "sandpit rm -f "+name) {
+		t.Errorf("rm of a clone with a file that is not committed: %s", r)
+	}
+
+	// The next start keeps the clone.
 	d.MustRun(t, "start", name)
 	if got := strings.TrimSpace(d.Sh(t, name, "cd "+ws+" && git rev-parse HEAD")); got != guestHead {
 		t.Errorf("after a restart, the clone has HEAD %s, want %s", got, guestHead)
@@ -180,13 +210,17 @@ func TestClone(t *testing.T) {
 		t.Errorf("inspect:\n%s", r.Stdout)
 	}
 
-	// rm removes the remote and the refs of the remote.
-	d.MustRun(t, "rm", "-f", name)
+	// rm removes the remote. The host did not merge the branch, so its ref
+	// stays, and rm tells it.
+	r := d.MustRun(t, "rm", "-f", name)
+	if !strings.Contains(r.Stderr, remote+"/main") || !strings.Contains(r.Stderr, "1 file that") {
+		t.Errorf("rm -f of a clone with work: %s", r)
+	}
 	if out, _, err := git.run("config", "--get", "remote."+remote+".url"); err == nil {
 		t.Errorf("the remote stays after rm: %q", out)
 	}
-	if got := git.must("for-each-ref", "refs/remotes/"+remote+"/"); got != "" {
-		t.Errorf("refs of the remote stay: %q", got)
+	if got := git.must("for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/"+remote+"/"); got != "refs/remotes/"+remote+"/main "+guestHead {
+		t.Errorf("refs of the remote after rm: %q", got)
 	}
 
 	// A remote whose URL the user changed stays, with a warning.
@@ -194,7 +228,7 @@ func TestClone(t *testing.T) {
 	d.Create(t, "shell", ws, "--name", name2, "--mode", "clone", "--template", tpl, "--no-start")
 	remote2 := "sandpit-" + name2
 	git.must("remote", "set-url", remote2, "https://example.invalid/mine.git")
-	r := d.MustRun(t, "rm", "-f", name2)
+	r = d.MustRun(t, "rm", "-f", name2)
 	if !strings.Contains(r.Stderr, "The Git remote "+remote2) || strings.Contains(r.Stderr, "example.invalid") {
 		t.Errorf("rm with a changed remote: %s", r)
 	}
@@ -225,6 +259,9 @@ func TestClone(t *testing.T) {
 	if out, _, err := git.run("config", "--get", "remote.sandpit-"+name3+".url"); err == nil {
 		t.Errorf("the remote of the worktree sandbox stays after rm: %q", out)
 	}
+	if got := git.must("for-each-ref", "refs/remotes/sandpit-"+name3+"/"); got != "" {
+		t.Errorf("refs with no commit of their own stay: %q", got)
+	}
 
 	// Clone mode refuses a folder that is not the top of a repository,
 	// and a repository in /tmp.
@@ -240,5 +277,120 @@ func TestClone(t *testing.T) {
 		if r := d.Run(t, "create", "shell", tmp, "--mode", "clone", "--template", tpl, "--no-start"); r.Code == 0 || !strings.Contains(r.Stderr, "tmpfs") {
 			t.Errorf("create in /tmp: %s", r)
 		}
+	}
+}
+
+// TestCloneHostFiles checks the files and the remote that a clone gets from
+// the host: a warning for the files that Git does not have, the files of
+// --include and .worktreeinclude, --include-uncommitted, and the remote
+// origin with no credentials.
+func TestCloneHostFiles(t *testing.T) {
+	d := Shared(t)
+	tpl := GitTemplate()
+	d.PullTemplateRef(t, tpl)
+	ws := newCloneWorkspace(t)
+	git := newHostGit(t, d, ws)
+	git.must("init", "-q", "-b", "main")
+	writeFile(t, filepath.Join(ws, "a.txt"), "hello\n")
+	writeFile(t, filepath.Join(ws, ".gitignore"), "*.env\n*.key\n*.log\n")
+	writeFile(t, filepath.Join(ws, ".worktreeinclude"), "*.env\n")
+	git.must("add", ".")
+	git.must("-c", "user.name=Host", "-c", "user.email=host@example.com", "commit", "-q", "-m", "first")
+	git.must("remote", "add", "origin", "https://user:not-a-secret@example.invalid/team/app.git")
+	writeFile(t, filepath.Join(ws, "a.txt"), "changed\n")
+	for _, f := range []string{"new.txt", "dev.env", "tls.key", "build.log"} {
+		writeFile(t, filepath.Join(ws, f), f+"\n")
+	}
+	list := "cd " + ws + " && cat a.txt && ls"
+
+	name := UniqueName("cl")
+	r := d.MustRun(t, "create", "shell", ws, "--name", name, "--mode", "clone", "--template", tpl, "--include", "*.key")
+	d.CleanupSandbox(t, name)
+	if !strings.Contains(r.Stderr, "a.txt") || !strings.Contains(r.Stderr, "new.txt") || !strings.Contains(r.Stderr, "--include-uncommitted") ||
+		!strings.Contains(r.Stderr, "Sandpit copied 2 host files into the clone: dev.env and tls.key.") {
+		t.Errorf("create with files that are not committed: %s", r)
+	}
+	if got := strings.TrimSpace(d.Sh(t, name, list)); got != "hello\na.txt\ndev.env\ntls.key" {
+		t.Errorf("the files of the clone:\n%s", got)
+	}
+	if got := strings.TrimSpace(d.Sh(t, name, "cd "+ws+" && git remote get-url origin")); got != "https://example.invalid/team/app.git" {
+		t.Errorf("the remote origin of the clone: %q", got)
+	}
+
+	name2 := UniqueName("cl")
+	r = d.MustRun(t, "create", "shell", ws, "--name", name2, "--mode", "clone", "--template", tpl, "--include-uncommitted", "--no-origin")
+	d.CleanupSandbox(t, name2)
+	if strings.Contains(r.Stderr, "--include-uncommitted") {
+		t.Errorf("create with --include-uncommitted: %s", r)
+	}
+	if got := strings.TrimSpace(d.Sh(t, name2, list)); got != "changed\na.txt\ndev.env\nnew.txt" {
+		t.Errorf("the files of the clone with --include-uncommitted:\n%s", got)
+	}
+	if got := strings.TrimSpace(d.Sh(t, name2, "cd "+ws+" && git remote")); got != "source" {
+		t.Errorf("the remotes of the clone with --no-origin: %q", got)
+	}
+}
+
+// TestWorktree checks the worktree flow: the name from the whole branch
+// name, --from, the note about a shared folder, rm with the command that
+// removes the worktree, and rm --worktree, which refuses to delete work.
+func TestWorktree(t *testing.T) {
+	d := Shared(t)
+	ws := filepath.Join(NewWorkspace(t), "app")
+	mkdir(t, ws)
+	git := newHostGit(t, d, ws)
+	git.must("init", "-q", "-b", "main")
+	create := func(args ...string) Result {
+		t.Helper()
+		return d.Run(t, append([]string{"create", "shell", ws, "--no-start", "--template", Template()}, args...)...)
+	}
+	if r := create("--worktree", "x"); r.Code == 0 || !strings.Contains(r.Stderr, "has no commits") {
+		t.Errorf("a worktree of a repository with no commits: %s", r)
+	}
+	commit := func(text string) string {
+		t.Helper()
+		git.must("-c", "user.name=Host", "-c", "user.email=host@example.com", "commit", "-q", "--allow-empty", "-m", text)
+		return git.must("rev-parse", "HEAD")
+	}
+	first := commit("first")
+	commit("second")
+
+	branch := "feat/" + UniqueName("wt")
+	name := "shell-" + strings.ReplaceAll(branch, "/", "-")
+	wt := filepath.Join(filepath.Dir(ws), "app.worktrees", filepath.FromSlash(branch))
+	if r := create("--worktree", branch, "--from", first); r.Code != 0 {
+		t.Fatalf("create with --worktree: %s", r)
+	}
+	d.CleanupSandbox(t, name)
+	if got := git.must("rev-parse", "refs/heads/"+branch); got != first {
+		t.Errorf("the branch starts at %s, want %s", got, first)
+	}
+
+	// The worktree has a new file, so rm --worktree removes nothing.
+	writeFile(t, filepath.Join(wt, "new.txt"), "x\n")
+	if r := d.Run(t, "rm", "-f", "--worktree", name); r.Code == 0 || !strings.Contains(r.Stderr, "new.txt") {
+		t.Errorf("rm --worktree with a file that is not committed: %s", r)
+	}
+	d.MustRun(t, "inspect", name)
+	if err := os.Remove(filepath.Join(wt, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	r := d.MustRun(t, "rm", "-f", "--worktree", name)
+	if _, err := os.Lstat(wt); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(r.Stderr, "Removed the worktree") {
+		t.Errorf("rm --worktree: %v, %s", err, r)
+	}
+	if got := git.must("branch", "--list", branch); got != "" {
+		t.Errorf("the branch stays after rm --worktree: %q", got)
+	}
+
+	// With no --worktree, rm keeps the worktree and shows the command.
+	if r := create("--worktree", branch); r.Code != 0 {
+		t.Fatalf("create with --worktree again: %s", r)
+	}
+	if r := d.MustRun(t, "rm", "-f", name); !strings.Contains(r.Stderr, "worktree remove "+wt) || !strings.Contains(r.Stderr, "branch -d "+branch) {
+		t.Errorf("rm of a sandbox in a worktree: %s", r)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Errorf("rm removed the worktree: %v", err)
 	}
 }

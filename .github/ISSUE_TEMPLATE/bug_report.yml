@@ -5,13 +5,16 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for the report. Do not put secrets, API keys or tokens in this form.
-        For a security vulnerability, use private vulnerability reporting (see SECURITY.md).
+        Thank you for the report. [Troubleshooting](https://github.com/itbm-labs/sandpit/blob/main/docs/troubleshooting.md) has the solution of common problems.
+
+        Run `sandpit doctor --format markdown`. It prints the text for most of the fields below, with no secrets and no private paths. Look at the text before you copy it.
+
+        Do not put secrets, API keys or tokens in this form. For a security vulnerability, do not use this form. See [SECURITY.md](https://github.com/itbm-labs/sandpit/blob/main/SECURITY.md).
   - type: textarea
     id: what-happened
     attributes:
       label: What happened?
-      description: Tell us what you did, what you expected and what happened.
+      description: Tell us what you did, what you expected and what happened. Copy the error message.
     validations:
       required: true
   - type: textarea
@@ -23,23 +26,128 @@ body:
         2. ...
     validations:
       required: true
-  - type: textarea
-    id: version
+  - type: dropdown
+    id: area
     attributes:
-      label: Output of "sandpit version" and "sandpit doctor"
-      render: text
+      label: Part of Sandpit
+      options:
+        - CLI
+        - Daemon or API
+        - Sandbox (create, start, stop, exec)
+        - Workspaces, clone mode or review mode
+        - Network policy or gateway
+        - Credentials or logins
+        - Templates or Docker in the sandbox
+        - Kits
+        - MCP servers
+        - Remote daemons
+        - Editors or display
+        - Terminal dashboard
+        - Desktop app
+        - SDKs
+        - Install or packages
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      description: '"sandpit ls" and "sandpit inspect NAME" show the backend of a sandbox.'
+      options:
+        - libkrun
+        - gvisor
+        - vz
+        - openvmm
+        - A driver plug-in
+        - Not sure, or no sandbox
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options:
+        - claude
+        - codex
+        - gemini
+        - antigravity
+        - copilot
+        - cursor
+        - droid
+        - goose
+        - grok
+        - kiro
+        - opencode
+        - pi
+        - docker-agent
+        - shell
+        - A kit or an agent of my own
+        - No agent
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Host operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
     validations:
       required: true
   - type: input
-    id: os
+    id: os-version
     attributes:
-      label: Host operating system and kernel
+      label: Version of the operating system, and architecture
       placeholder: Ubuntu 24.04, kernel 6.8, x86-64
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install Sandpit?
+      options:
+        - .deb package
+        - .rpm package
+        - Tarball
+        - From source
+        - Another way
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Output of "sandpit version"
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of "sandpit doctor"
+      description: Remove private data first, for example the names of your SSH keys.
+      render: text
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Relevant log lines
-      description: For example from "sandpit daemon logs --tail 200" or "journalctl --user -u sandpitd". Remove private data first.
+      label: Log lines about the problem
+      description: For example from "sandpit doctor --format markdown", "sandpit daemon logs --tail 200" or "journalctl --user -u sandpitd". Remove private data first, for example the names of hosts and folders.
       render: text
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Diagnostics bundle
+      description: Optional. Run "sandpit doctor --bundle sandpit.tar.gz", look at its files, and drop the archive here. It has the logs and the states of the sandboxes, with no secrets and no names.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send the report
+      options:
+        - label: I looked for an open issue about the same problem.
+          required: true
+        - label: I removed secrets and private data from the texts above.
+          required: true

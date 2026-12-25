@@ -2,8 +2,29 @@
 
 import type { components } from "./schema.js";
 
+/** The schema AgentAdd of the API. */
+export type AgentAdd = components["schemas"]["AgentAdd"];
+
+/** The schema AgentBuild of the API. */
+export type AgentBuild = components["schemas"]["AgentBuild"];
+
+/** The schema AgentInfo of the API. */
+export type AgentInfo = components["schemas"]["AgentInfo"];
+
+/** The schema AgentInstall of the API. */
+export type AgentInstall = components["schemas"]["AgentInstall"];
+
 /** The schema AgentSession of the API. */
 export type AgentSession = components["schemas"]["AgentSession"];
+
+/** The schema AgentState of the API. */
+export type AgentState = components["schemas"]["AgentState"];
+
+/** The schema AgentStatus of the API. */
+export type AgentStatus = components["schemas"]["AgentStatus"];
+
+/** The schema AgentUpdate of the API. */
+export type AgentUpdate = components["schemas"]["AgentUpdate"];
 
 /** The schema Approval of the API. */
 export type Approval = components["schemas"]["Approval"];
@@ -22,6 +43,30 @@ export type BackendInfo = components["schemas"]["BackendInfo"];
 
 /** The schema BrowserApproval of the API. */
 export type BrowserApproval = components["schemas"]["BrowserApproval"];
+
+/** The schema Budget of the API. */
+export type Budget = components["schemas"]["Budget"];
+
+/** The schema BudgetStatus of the API. */
+export type BudgetStatus = components["schemas"]["BudgetStatus"];
+
+/** The schema BuildCacheClear of the API. */
+export type BuildCacheClear = components["schemas"]["BuildCacheClear"];
+
+/** The schema BuilderCreate of the API. */
+export type BuilderCreate = components["schemas"]["BuilderCreate"];
+
+/** The schema BuilderLease of the API. */
+export type BuilderLease = components["schemas"]["BuilderLease"];
+
+/** The schema BuilderRelease of the API. */
+export type BuilderRelease = components["schemas"]["BuilderRelease"];
+
+/** The schema BundleAccessExtension of the API. */
+export type BundleAccessExtension = components["schemas"]["BundleAccessExtension"];
+
+/** The schema BundleAgentExtension of the API. */
+export type BundleAgentExtension = components["schemas"]["BundleAgentExtension"];
 
 /** The schema BundleDisk of the API. */
 export type BundleDisk = components["schemas"]["BundleDisk"];
@@ -77,8 +122,20 @@ export type CheckpointWorkspace = components["schemas"]["CheckpointWorkspace"];
 /** The schema ClientAccess of the API. */
 export type ClientAccess = components["schemas"]["ClientAccess"];
 
+/** The schema CloneBranch of the API. */
+export type CloneBranch = components["schemas"]["CloneBranch"];
+
+/** The schema CloneDiff of the API. */
+export type CloneDiff = components["schemas"]["CloneDiff"];
+
 /** The schema CloneInfo of the API. */
 export type CloneInfo = components["schemas"]["CloneInfo"];
+
+/** The schema CopiedFiles of the API. */
+export type CopiedFiles = components["schemas"]["CopiedFiles"];
+
+/** The schema CredentialSandbox of the API. */
+export type CredentialSandbox = components["schemas"]["CredentialSandbox"];
 
 /** The schema CustomSecretSpec of the API. */
 export type CustomSecretSpec = components["schemas"]["CustomSecretSpec"];
@@ -94,6 +151,9 @@ export type DiskUsage = components["schemas"]["DiskUsage"];
 
 /** The schema DisplaySize of the API. */
 export type DisplaySize = components["schemas"]["DisplaySize"];
+
+/** The schema Download of the API. */
+export type Download = components["schemas"]["Download"];
 
 /** The schema DriverPlugin of the API. */
 export type DriverPlugin = components["schemas"]["DriverPlugin"];
@@ -125,8 +185,26 @@ export type ExecCreate = components["schemas"]["ExecCreate"];
 /** The schema ForkSource of the API. */
 export type ForkSource = components["schemas"]["ForkSource"];
 
+/** The schema GuardAlert of the API. */
+export type GuardAlert = components["schemas"]["GuardAlert"];
+
+/** The schema GuardChange of the API. */
+export type GuardChange = components["schemas"]["GuardChange"];
+
+/** The schema GuardInfo of the API. */
+export type GuardInfo = components["schemas"]["GuardInfo"];
+
 /** The schema Health of the API. */
 export type Health = components["schemas"]["Health"];
+
+/** The schema HistoryEntry of the API. */
+export type HistoryEntry = components["schemas"]["HistoryEntry"];
+
+/** The schema HistoryList of the API. */
+export type HistoryList = components["schemas"]["HistoryList"];
+
+/** The schema HistoryRestore of the API. */
+export type HistoryRestore = components["schemas"]["HistoryRestore"];
 
 /** The schema HostMount of the API. */
 export type HostMount = components["schemas"]["HostMount"];
@@ -191,6 +269,15 @@ export type KitSelection = components["schemas"]["KitSelection"];
 /** The schema KitWidening of the API. */
 export type KitWidening = components["schemas"]["KitWidening"];
 
+/** The schema ListeningPort of the API. */
+export type ListeningPort = components["schemas"]["ListeningPort"];
+
+/** The schema LogLevel of the API. */
+export type LogLevel = components["schemas"]["LogLevel"];
+
+/** The schema LogLevelSettings of the API. */
+export type LogLevelSettings = components["schemas"]["LogLevelSettings"];
+
 /** The schema LoginCode of the API. */
 export type LoginCode = components["schemas"]["LoginCode"];
 
@@ -209,6 +296,9 @@ export type McpServer = components["schemas"]["McpServer"];
 /** The schema McpServerList of the API. */
 export type McpServerList = components["schemas"]["McpServerList"];
 
+/** The schema McpServerResult of the API. */
+export type McpServerResult = components["schemas"]["McpServerResult"];
+
 /** The schema McpServerSource of the API. */
 export type McpServerSource = components["schemas"]["McpServerSource"];
 
@@ -224,17 +314,41 @@ export type McpTool = components["schemas"]["McpTool"];
 /** The schema McpTransport of the API. */
 export type McpTransport = components["schemas"]["McpTransport"];
 
+/** The schema MemoryKill of the API. */
+export type MemoryKill = components["schemas"]["MemoryKill"];
+
 /** The schema MirrorClear of the API. */
 export type MirrorClear = components["schemas"]["MirrorClear"];
 
 /** The schema MirrorInfo of the API. */
 export type MirrorInfo = components["schemas"]["MirrorInfo"];
 
+/** The schema ModelCheck of the API. */
+export type ModelCheck = components["schemas"]["ModelCheck"];
+
+/** The schema ModelCheckResult of the API. */
+export type ModelCheckResult = components["schemas"]["ModelCheckResult"];
+
+/** The schema ModelInfo of the API. */
+export type ModelInfo = components["schemas"]["ModelInfo"];
+
+/** The schema ModelServer of the API. */
+export type ModelServer = components["schemas"]["ModelServer"];
+
 /** The schema Mount of the API. */
 export type Mount = components["schemas"]["Mount"];
 
+/** The schema NetworkConnection of the API. */
+export type NetworkConnection = components["schemas"]["NetworkConnection"];
+
+/** The schema NetworkLogInfo of the API. */
+export type NetworkLogInfo = components["schemas"]["NetworkLogInfo"];
+
 /** The schema NetworkRecord of the API. */
 export type NetworkRecord = components["schemas"]["NetworkRecord"];
+
+/** The schema NotificationInfo of the API. */
+export type NotificationInfo = components["schemas"]["NotificationInfo"];
 
 /** The schema Operation of the API. */
 export type Operation = components["schemas"]["Operation"];
@@ -278,6 +392,12 @@ export type PolicyCheckRequest = components["schemas"]["PolicyCheckRequest"];
 /** The schema PolicyCheckResult of the API. */
 export type PolicyCheckResult = components["schemas"]["PolicyCheckResult"];
 
+/** The schema PolicyGroup of the API. */
+export type PolicyGroup = components["schemas"]["PolicyGroup"];
+
+/** The schema PolicyGroupDownload of the API. */
+export type PolicyGroupDownload = components["schemas"]["PolicyGroupDownload"];
+
 /** The schema PolicyRule of the API. */
 export type PolicyRule = components["schemas"]["PolicyRule"];
 
@@ -299,6 +419,12 @@ export type Preset = components["schemas"]["Preset"];
 /** The schema ProcessInfo of the API. */
 export type ProcessInfo = components["schemas"]["ProcessInfo"];
 
+/** The schema ReloadPart of the API. */
+export type ReloadPart = components["schemas"]["ReloadPart"];
+
+/** The schema ReloadResult of the API. */
+export type ReloadResult = components["schemas"]["ReloadResult"];
+
 /** The schema RemoteAccess of the API. */
 export type RemoteAccess = components["schemas"]["RemoteAccess"];
 
@@ -310,6 +436,9 @@ export type RemoteTLSAccess = components["schemas"]["RemoteTLSAccess"];
 
 /** The schema Resources of the API. */
 export type Resources = components["schemas"]["Resources"];
+
+/** The schema RestartPolicy of the API. */
+export type RestartPolicy = components["schemas"]["RestartPolicy"];
 
 /** The schema ReviewApply of the API. */
 export type ReviewApply = components["schemas"]["ReviewApply"];
@@ -331,6 +460,15 @@ export type ReviewDiff = components["schemas"]["ReviewDiff"];
 
 /** The schema ReviewExpect of the API. */
 export type ReviewExpect = components["schemas"]["ReviewExpect"];
+
+/** The schema ReviewGitChanges of the API. */
+export type ReviewGitChanges = components["schemas"]["ReviewGitChanges"];
+
+/** The schema ReviewIgnoredChanges of the API. */
+export type ReviewIgnoredChanges = components["schemas"]["ReviewIgnoredChanges"];
+
+/** The schema ReviewIgnoredPath of the API. */
+export type ReviewIgnoredPath = components["schemas"]["ReviewIgnoredPath"];
 
 /** The schema ReviewInfo of the API. */
 export type ReviewInfo = components["schemas"]["ReviewInfo"];
@@ -374,6 +512,9 @@ export type SandboxBranch = components["schemas"]["SandboxBranch"];
 /** The schema SandboxBranchCreate of the API. */
 export type SandboxBranchCreate = components["schemas"]["SandboxBranchCreate"];
 
+/** The schema SandboxBuilder of the API. */
+export type SandboxBuilder = components["schemas"]["SandboxBuilder"];
+
 /** The schema SandboxBundleManifest of the API. */
 export type SandboxBundleManifest = components["schemas"]["SandboxBundleManifest"];
 
@@ -404,14 +545,29 @@ export type SandboxKit = components["schemas"]["SandboxKit"];
 /** The schema SandboxKitSummary of the API. */
 export type SandboxKitSummary = components["schemas"]["SandboxKitSummary"];
 
+/** The schema SandboxLogEntry of the API. */
+export type SandboxLogEntry = components["schemas"]["SandboxLogEntry"];
+
+/** The schema SandboxLogSource of the API. */
+export type SandboxLogSource = components["schemas"]["SandboxLogSource"];
+
 /** The schema SandboxMcp of the API. */
 export type SandboxMcp = components["schemas"]["SandboxMcp"];
+
+/** The schema SandboxPending of the API. */
+export type SandboxPending = components["schemas"]["SandboxPending"];
 
 /** The schema SandboxRecreate of the API. */
 export type SandboxRecreate = components["schemas"]["SandboxRecreate"];
 
+/** The schema SandboxRepair of the API. */
+export type SandboxRepair = components["schemas"]["SandboxRepair"];
+
 /** The schema SandboxState of the API. */
 export type SandboxState = components["schemas"]["SandboxState"];
+
+/** The schema SandboxUpdate of the API. */
+export type SandboxUpdate = components["schemas"]["SandboxUpdate"];
 
 /** The schema SandboxUsage of the API. */
 export type SandboxUsage = components["schemas"]["SandboxUsage"];
@@ -449,11 +605,35 @@ export type SecretLoginRequest = components["schemas"]["SecretLoginRequest"];
 /** The schema SecretOAuth of the API. */
 export type SecretOAuth = components["schemas"]["SecretOAuth"];
 
+/** The schema SecretPlace of the API. */
+export type SecretPlace = components["schemas"]["SecretPlace"];
+
+/** The schema SecretStatus of the API. */
+export type SecretStatus = components["schemas"]["SecretStatus"];
+
 /** The schema SecretValue of the API. */
 export type SecretValue = components["schemas"]["SecretValue"];
 
+/** The schema SecretVerification of the API. */
+export type SecretVerification = components["schemas"]["SecretVerification"];
+
 /** The schema Service of the API. */
 export type Service = components["schemas"]["Service"];
+
+/** The schema Setting of the API. */
+export type Setting = components["schemas"]["Setting"];
+
+/** The schema SettingValue of the API. */
+export type SettingValue = components["schemas"]["SettingValue"];
+
+/** The schema SettingsChange of the API. */
+export type SettingsChange = components["schemas"]["SettingsChange"];
+
+/** The schema SettingsChangeResult of the API. */
+export type SettingsChangeResult = components["schemas"]["SettingsChangeResult"];
+
+/** The schema SettingsList of the API. */
+export type SettingsList = components["schemas"]["SettingsList"];
 
 /** The schema ShutdownResult of the API. */
 export type ShutdownResult = components["schemas"]["ShutdownResult"];
@@ -500,14 +680,26 @@ export type TaskState = components["schemas"]["TaskState"];
 /** The schema Template of the API. */
 export type Template = components["schemas"]["Template"];
 
+/** The schema TemplatePrune of the API. */
+export type TemplatePrune = components["schemas"]["TemplatePrune"];
+
+/** The schema TemplatePruneResult of the API. */
+export type TemplatePruneResult = components["schemas"]["TemplatePruneResult"];
+
 /** The schema TemplatePull of the API. */
 export type TemplatePull = components["schemas"]["TemplatePull"];
+
+/** The schema TemplatePush of the API. */
+export type TemplatePush = components["schemas"]["TemplatePush"];
 
 /** The schema TemplateRef of the API. */
 export type TemplateRef = components["schemas"]["TemplateRef"];
 
 /** The schema TemplateSave of the API. */
 export type TemplateSave = components["schemas"]["TemplateSave"];
+
+/** The schema TemplateShare of the API. */
+export type TemplateShare = components["schemas"]["TemplateShare"];
 
 /** The schema Token of the API. */
 export type Token = components["schemas"]["Token"];
@@ -524,6 +716,21 @@ export type TokenList = components["schemas"]["TokenList"];
 /** The schema TokenScope of the API. */
 export type TokenScope = components["schemas"]["TokenScope"];
 
+/** The schema UsageGroup of the API. */
+export type UsageGroup = components["schemas"]["UsageGroup"];
+
+/** The schema UsageItem of the API. */
+export type UsageItem = components["schemas"]["UsageItem"];
+
+/** The schema UsageReport of the API. */
+export type UsageReport = components["schemas"]["UsageReport"];
+
+/** The schema UsageTokens of the API. */
+export type UsageTokens = components["schemas"]["UsageTokens"];
+
+/** The schema UsageUnread of the API. */
+export type UsageUnread = components["schemas"]["UsageUnread"];
+
 /** The schema Volume of the API. */
 export type Volume = components["schemas"]["Volume"];
 
@@ -533,8 +740,14 @@ export type VolumeList = components["schemas"]["VolumeList"];
 /** The schema VolumeStorage of the API. */
 export type VolumeStorage = components["schemas"]["VolumeStorage"];
 
+/** The schema VolumeUsage of the API. */
+export type VolumeUsage = components["schemas"]["VolumeUsage"];
+
 /** The schema WorkCommit of the API. */
 export type WorkCommit = components["schemas"]["WorkCommit"];
 
 /** The schema WorkspaceMode of the API. */
 export type WorkspaceMode = components["schemas"]["WorkspaceMode"];
+
+/** The schema WorktreeInfo of the API. */
+export type WorktreeInfo = components["schemas"]["WorktreeInfo"];

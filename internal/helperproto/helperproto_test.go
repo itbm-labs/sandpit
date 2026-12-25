@@ -124,7 +124,7 @@ func TestHelloFeatures(t *testing.T) {
 	if err := <-errc; err != nil {
 		t.Fatal(err)
 	}
-	if h.Backend != "libkrun" || !slices.Equal(h.Features, []string{FeatureHalfClose, FeatureVM}) {
+	if h.Backend != "libkrun" || !slices.Equal(h.Features, []string{FeatureHalfClose, FeatureDropReport, FeatureVM}) {
 		t.Errorf("hello %+v", h)
 	}
 }
@@ -165,5 +165,21 @@ func TestControlResponseCPU(t *testing.T) {
 		if c.got != c.want {
 			t.Errorf("got %q, want %q", c.got, c.want)
 		}
+	}
+}
+
+// The fields of the killed processes have snake_case keys, and the reasons
+// do not change: an older or a newer daemon reads them.
+func TestControlResponseMemoryKills(t *testing.T) {
+	var buf bytes.Buffer
+	if err := WriteJSON(&buf, ControlResponse{OK: true, MemoryKills: 2, MemoryKilledAt: 1700000000123, MemoryKillReason: MemoryKillLimit}); err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"ok":true,"memory_kills":2,"memory_killed_at":1700000000123,"memory_kill_reason":"memory-limit"}`
+	if got := string(buf.Bytes()[4:]); got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if MemoryKillHost != "host-memory" {
+		t.Errorf("the reason of the host memory is %q", MemoryKillHost)
 	}
 }

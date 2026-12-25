@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAge, formatBytes, formatPercent, formatTime, plural } from "./format.ts";
+import { formatAgo, formatBytes, formatPercent, formatTime, plural } from "./format.ts";
 
 describe("format", () => {
   it("formats bytes", () => {
@@ -24,16 +24,18 @@ describe("format", () => {
 
   it("formats ages", () => {
     const now = Date.parse("2026-12-13T10:00:00Z");
-    expect(formatAge("2026-12-13T09:59:30Z", now)).toBe("30 s");
-    expect(formatAge("2026-12-13T09:55:00Z", now)).toBe("5 min");
-    expect(formatAge("2026-12-13T07:00:00Z", now)).toBe("3 h");
-    expect(formatAge("2026-12-10T10:00:00Z", now)).toBe("3 d");
-    expect(formatAge("not a time", now)).toBe("");
-    expect(formatAge(null, now)).toBe("");
+    expect(formatAgo("2026-12-13T09:59:30Z", now)).toBe("30 s ago");
+    expect(formatAgo("2026-12-13T09:55:00Z", now)).toBe("5 min ago");
+    expect(formatAgo("2026-12-13T07:00:00Z", now)).toBe("3 h ago");
+    expect(formatAgo("2026-12-10T10:00:00Z", now)).toBe("3 d ago");
+    expect(formatAgo("not a time", now)).toBe("");
+    expect(formatAgo(null, now)).toBe("");
   });
 
   it("formats times", () => {
     expect(formatTime("2026-12-13T10:00:00Z")).toMatch(/2026/);
+    expect(formatTime("2026-12-13T10:00:07Z")).not.toContain(":07");
+    expect(formatTime("2026-12-13T10:00:07Z", true)).toMatch(/:00:07$/);
     expect(formatTime("bad")).toBe("");
   });
 

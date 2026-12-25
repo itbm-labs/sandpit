@@ -2,11 +2,8 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -197,7 +194,7 @@ Remove a cache when you think that a sandbox put a bad package in it.`,
 
 func (a *app) cachePruneCmd() *cobra.Command {
 	var all, dryRun, force bool
-	var filters []string
+	var filter pruneFilter
 	cmd := &cobra.Command{
 		Use:   "prune",
 		Short: "Remove the package caches that no sandbox has",
@@ -211,9 +208,8 @@ is an age such as 24h or 7d, or a date such as 2026-05-01.`,
   sandpit cache prune --all --filter until=30d`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			before, err := cacheUntil(filters, time.Now())
-			if err != nil {
-				return usagef(cmd, "%s", err)
+			if len(filter.labels) > 0 {
+				return usagef(cmd, "cache prune has only the filter until=TIME")
 			}
 			c, err := a.client()
 			if err != nil {
@@ -228,7 +224,7 @@ is an age such as 24h or 7d, or a date such as 2026-05-01.`,
 			var names []string
 			total := int64(0)
 			for _, pc := range list {
-				if pc.InUse || !all && len(pc.Sandboxes) > 0 || !before.IsZero() && !pc.UsedAt.Before(before) {
+				if pc.InUse || !all && len(pc.Sandboxes) > 0 || !filter.until.IsZero() && !pc.UsedAt.Before(filter.until) {
 					continue
 				}
 				old = append(old, pc)
@@ -283,77 +279,21 @@ is an age such as 24h or 7d, or a date such as 2026-05-01.`,
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "also remove the caches of stopped sandboxes")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show what prune would remove, and remove nothing")
-	cmd.Flags().StringArrayVar(&filters, "filter", nil, "select caches: until=TIME (repeatable)")
+	cmd.Flags().Var(&filter, "filter", "remove only the caches with a last use before a time: until=TIME")
+	_ = cmd.RegisterFlagCompletionFunc("filter", cobra.FixedCompletions([]string{"until="}, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveNoSpace))
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
 	return cmd
 }
 
-// cacheUntil reads the filters of cache prune. It returns the earliest time
-// of the filters until, or the zero time.
-func cacheUntil(filters []string, now time.Time) (time.Time, error) {
-	var out time.Time
-	for _, f := range filters {
-		k, v, ok := strings.Cut(f, "=")
-		if !ok || k != "until" {
-			return out, fmt.Errorf("unknown --filter %q: use until=TIME", f)
-		}
-		t, ok := timeBefore(v, now)
-		if !ok {
-			return out, fmt.Errorf("bad --filter %q: until needs an age such as 24h or 7d, or a date such as 2026-05-01", f)
-		}
-		if out.IsZero() || t.Before(out) {
-			out = t
-		}
-	}
-	return out, nil
-}
-
-// timeBefore reads an age before now, or a date.
-func timeBefore(s string, now time.Time) (time.Time, bool) {
-	if d, err := time.ParseDuration(s); err == nil {
-		return now.Add(-d), d >= 0
-	}
-	if n, ok := strings.CutSuffix(s, "d"); ok {
-		if days, err := strconv.ParseUint(n, 10, 16); err == nil {
-			return now.AddDate(0, 0, -int(days)), true
-		}
-	}
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t, true
-	}
-	t, err := time.ParseInLocation(time.DateOnly, s, time.Local)
-	return t, err == nil
-}
-
 // cacheErr explains the answer of an older daemon, which has no endpoints
 // for package caches. It returns another error as it is.
-func (a *app) cacheErr(err error) error { return a.oldDaemonErr(err, noCaches) }
-
-// noCaches tells what an older daemon does not have.
-const noCaches = "no package caches"
-
-// createErr explains the answer of an older daemon to a create request with
-// package caches: it does not know the fields of the request. It returns
-// another error as it is.
-func (a *app) createErr(err error, req api.SandboxCreate) error {
-	var e *client.Error
-	if req.Caches == nil || !errors.As(err, &e) || e.Status != http.StatusBadRequest {
-		return err
-	}
-	for _, field := range []string{"caches", "cache_scope"} {
-		if strings.Contains(e.Message, fmt.Sprintf("unknown field %q", field)) {
-			return a.oldDaemon(noCaches)
-		}
-	}
-	return err
-}
+func (a *app) cacheErr(err error) error { return a.oldDaemonErr(err, "keep package caches") }
 
 // clearCaches removes all package caches for sandpit reset. It returns the
 // number of the caches that it removed. An older daemon has none.
 func clearCaches(ctx context.Context, c *client.Client) (int, error) {
 	list, err := c.ListPackageCaches(ctx)
-	var e *client.Error
-	if errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusNotImplemented) {
+	if client.IsUnknownCall(err) || client.IsNotImplemented(err) {
 		return 0, nil
 	}
 	if err != nil {
@@ -399,7 +339,7 @@ same name and kit gets the data again. After prune, that data is lost.`,
 			}
 			// Read the sandboxes after the volumes: the volume of a new
 			// sandbox then has its sandbox in the list.
-			have, err := sandboxNames(ctx, c)
+			have, err := takenNames(ctx, c)
 			if err != nil {
 				return err
 			}
@@ -447,7 +387,7 @@ same name and kit gets the data again. After prune, that data is lost.`,
 			}
 			// The question can take long. Look again for a new sandbox with
 			// the name of a volume.
-			if have, err = sandboxNames(ctx, c); err != nil {
+			if have, err = takenNames(ctx, c); err != nil {
 				return err
 			}
 			gone := []api.Volume{}
@@ -484,9 +424,10 @@ same name and kit gets the data again. After prune, that data is lost.`,
 	return cmd
 }
 
-// sandboxNames returns the names of all sandboxes.
-func sandboxNames(ctx context.Context, c *client.Client) (map[string]bool, error) {
-	list, err := c.ListSandboxes(ctx, nil)
+// takenNames returns the names of all sandboxes, also of the helper and the
+// builder sandboxes.
+func takenNames(ctx context.Context, c *client.Client) (map[string]bool, error) {
+	list, err := c.ListSandboxes(ctx, &api.ListSandboxesParams{Helpers: ptr(true)})
 	if err != nil {
 		return nil, err
 	}

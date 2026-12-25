@@ -14,6 +14,8 @@ import (
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fakeBuilder is a DiskBuilder for the tests. It writes a marker into the
@@ -263,13 +265,14 @@ func TestEnsureDiskShared(t *testing.T) {
 		}()
 	}
 	<-b.started
+	waittest.Blocked(t, 5, "templates.(*store).ensureDisk")
 	// A caller that leaves does not stop the build.
 	cctx, cancel := context.WithCancel(ctx)
 	go func() {
 		_, err := s.EnsureDisk(cctx, a.ID, b, nil)
 		errs <- err
 	}()
-	time.Sleep(50 * time.Millisecond)
+	waittest.Blocked(t, 6, "templates.(*store).ensureDisk")
 	cancel()
 	if err := <-errs; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the canceled caller got %v", err)
@@ -853,27 +856,28 @@ func TestDiskSize(t *testing.T) {
 func TestParseDiskName(t *testing.T) {
 	h := strings.Repeat("a", 64)
 	tests := []struct {
-		name  string
-		hex   string
-		final bool
-		ok    bool
+		name string
+		disk string
+		kind diskKind
 	}{
-		{h + ".ext4", h, true, true},
-		{h + ".ext4.tmp-123", h, false, true},
-		{strings.Repeat("b", 128) + ".ext4", strings.Repeat("b", 128), true, true},
-		{h + ".ext4.tmp-", "", false, false},
-		{h + ".ext4x", "", false, false},
-		{h + ".img", "", false, false},
-		{h, "", false, false},
-		{strings.Repeat("A", 64) + ".ext4", "", false, false},
-		{strings.Repeat("a", 63) + ".ext4", "", false, false},
-		{"../" + h + ".ext4", "", false, false},
-		{"notes.txt", "", false, false},
+		{h + ".ext4", h + ".ext4", diskFinal},
+		{h + ".ext4.tmp-123", h + ".ext4", diskTmp},
+		{h + ".ext4.trash-12ab", h + ".ext4", diskTrash},
+		{strings.Repeat("b", 128) + ".ext4", strings.Repeat("b", 128) + ".ext4", diskFinal},
+		{h + ".ext4.tmp-", "", diskNone},
+		{h + ".ext4.trash-", "", diskNone},
+		{h + ".ext4x", "", diskNone},
+		{h + ".img", "", diskNone},
+		{h, "", diskNone},
+		{strings.Repeat("A", 64) + ".ext4", "", diskNone},
+		{strings.Repeat("a", 63) + ".ext4", "", diskNone},
+		{"../" + h + ".ext4", "", diskNone},
+		{"notes.txt", "", diskNone},
 	}
 	for _, tc := range tests {
-		hx, final, ok := parseDiskName(tc.name)
-		if hx != tc.hex || final != tc.final || ok != tc.ok {
-			t.Errorf("parseDiskName(%q) = %q, %v, %v", tc.name, hx, final, ok)
+		disk, kind := parseDiskName(tc.name)
+		if disk != tc.disk || kind != tc.kind {
+			t.Errorf("parseDiskName(%q) = %q, %v", tc.name, disk, kind)
 		}
 	}
 }

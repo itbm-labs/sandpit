@@ -40,10 +40,10 @@ copy of them to another place, also when no client is connected.
 2. Tell the daemon to read the settings again:
 
    ```sh
-   systemctl --user reload sandpitd
+   sandpit daemon reload
    ```
 
-   With no systemd user service, restart the daemon.
+   When the entry of the sink has an error, the command shows it.
 
 3. Make sure that the sink works:
 
@@ -220,6 +220,7 @@ The `types` key selects the event types that a sink gets. With no
 | `alert` | The daemon found a problem, for example a credential that went to the wrong host. |
 | `operation` | A long operation, such as a create, started or ended. |
 | `port.state` | A published port changed its state. |
+| `port.listen` | A program in a sandbox started or stopped to listen on a TCP port. |
 | `ssh.signature` | A sandbox asked the SSH agent for a signature. |
 | `ssh.session` | An SSH session to a sandbox opened or closed. |
 | `display.connected`, `display.disconnected` | A viewer connected to the display of a sandbox, or disconnected. |
@@ -229,6 +230,8 @@ The `types` key selects the event types that a sink gets. With no
 | `token` | An API token was made or revoked, or the daemon refused a token. |
 | `kit.phase`, `mcp.server` | A kit or an MCP server of a sandbox changed its state. |
 | `org.policy` | The daemon loaded the organisation policy, or its state changed. |
+| `agent.state` | The agent of a sandbox works, waits for the user, finished or failed. The record does not have the message of the agent. |
+| `notification` | The daemon told the user about an agent or an approval. The record has the title, but not the message. |
 
 A sink never gets an event of another type.
 
@@ -274,7 +277,8 @@ once when 512 events wait.
 
 A sink is `disabled` when its entry is not valid, or when this version of
 Sandpit does not have its type or format. A disabled sink gets no events.
-The daemon log also tells why.
+The other sinks and the other settings continue to work. The daemon log and
+`sandpit daemon reload` also tell why.
 
 ## Credentials of a sink
 
@@ -388,7 +392,7 @@ event_sinks:
 | --- | --- |
 | `STATE` is `failing` and `ERROR` tells that the daemon cannot connect. | Make sure that the host can reach the endpoint or the address. For `https://`, make sure that `tls_ca_file` holds the CA of the server, or that the system trusts it. |
 | `ERROR` tells HTTP status 401 or 403, or tells that the collector refused the credential. | Set the credential of the sink again. See [Credentials of a sink](#credentials-of-a-sink). |
-| `STATE` is `disabled`. | Read `ERROR`. Correct the entry in the settings, then reload the settings. |
+| `STATE` is `disabled`. | Read `ERROR`. Correct the entry with `sandpit settings edit`. |
 | `DROPPED` grows. | The sink is too slow, or it failed for a long time. Make the `queue` larger, or select fewer `types`. |
 | The daemon log says that the daemon lost events for all sinks. | The daemon made events faster than the sinks could take them. Select fewer `types`. |
 | The file of a `jsonl` sink stays empty. | Make sure that the daemon user can write to the folder of `path`. |

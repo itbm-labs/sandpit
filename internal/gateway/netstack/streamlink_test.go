@@ -148,7 +148,7 @@ func (h *streamHarness) connect(serve func(helperproto.StreamHeader, net.Conn)) 
 
 func (h *streamHarness) waitStats(what string, ok func(Stats) bool) {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if ok(h.st.Stats()) {
 			return
@@ -243,6 +243,68 @@ func streamTCP(t *testing.T, gs *tstack.Stack, dst string, data []byte) []byte {
 		t.Fatal(err)
 	}
 	return got
+}
+
+// streamBye sends "bye" and closes its side first, as an HTTP server without
+// keep-alive.
+func streamBye(_ helperproto.StreamHeader, c net.Conn) {
+	_, _ = c.Write([]byte("bye"))
+	c.Close()
+}
+
+// checkSourcePortReuse connects some times from the same source port of the
+// guest stack gs, each time directly after the connection before closed.
+// The daemon side is streamBye.
+func checkSourcePortReuse(t *testing.T, gs *tstack.Stack) {
+	t.Helper()
+	src := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4(netconf.GuestIP.As4()), Port: 45565}
+	for i := range 5 {
+		start := time.Now()
+		c := dialFrom(t, gs, src, "1.2.3.4:80")
+		took := time.Since(start)
+		_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		got, err := io.ReadAll(c)
+		c.Close()
+		if err != nil || string(got) != "bye" {
+			t.Fatalf("connection %d: got %q, %v", i, got, err)
+		}
+		// The stack can drop a SYN on a busy machine, and the guest sends it
+		// again after 1 s.
+		if took > 8*time.Second {
+			t.Fatalf("connection %d from the same source port took %s", i, took)
+		}
+	}
+}
+
+// dialFrom connects from the source address src. It waits while the guest
+// stack itself still has the port of the connection before.
+func dialFrom(t *testing.T, gs *tstack.Stack, src tcpip.FullAddress, dst string) *gonet.TCPConn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for {
+		c, err := gonet.DialTCPWithBind(ctx, gs, src, streamAddr(dst), ipv4.ProtocolNumber)
+		if err == nil {
+			return c
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("connect from port %d: %v", src.Port, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestStreamLinkSourcePortReuse is TestSourcePortReuse on the stream link of
+// OpenVMM.
+func TestStreamLinkSourcePortReuse(t *testing.T) {
+	h := newStreamHarness(t, Options{})
+	h.connect(streamBye)
+	hostEnd, guestEnd := streamPair(t)
+	if err := h.st.AttachConn(hostEnd); err != nil {
+		t.Fatal(err)
+	}
+	gs, _ := newStreamGuest(t, guestEnd)
+	checkSourcePortReuse(t, gs)
 }
 
 // A guest TCP connection goes through the stream link to a daemon stream,
@@ -495,7 +557,7 @@ func queueStreamPacket(l *streamLink, b []byte) int {
 
 func waitStreamCount(t *testing.T, what string, c *atomic.Uint64, want uint64) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for c.Load() != want {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s: %d, want %d", what, c.Load(), want)

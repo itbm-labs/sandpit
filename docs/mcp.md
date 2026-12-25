@@ -106,7 +106,13 @@ host. The template of the helper sandbox must have the program.
    ```
 
 The state is `stopped` until the first request. The gateway makes the
-helper sandbox at the first request, so that request can take time.
+helper sandbox at the first request, so that request can take time. To
+connect now, add `--check`.
+
+The gateway first asks the server for its protocol version with the
+request `server/discover`. A server that ignores this request gets the
+request `initialize` after 4 seconds, on the same process. The gateway
+remembers this until the definition changes or the daemon stops.
 
 `--secret VAR=NAME` gives the server the placeholder of the secret NAME in
 the variable VAR. The gateway of the helper sandbox writes the real value
@@ -196,11 +202,11 @@ These rules apply:
 
 ### Edit the file by hand
 
-The daemon reads `mcp.yaml` at the start, on `SIGHUP` and at the next
-change through the API. For example, reload the daemon with this command:
+The daemon reads `mcp.yaml` at the start, at a reload and at the next
+change through the API. After you change the file, reload the daemon:
 
 ```console
-$ systemctl --user reload sandpitd
+$ sandpit daemon reload
 ```
 
 A file that is not valid stops each change until you correct or remove
@@ -221,10 +227,18 @@ configuration file of the agent at each start of the sandbox:
 | `copilot` | `~/.copilot/mcp-config.json` | `mcpServers` |
 | `opencode` | `~/.config/opencode/opencode.json` | `mcp` |
 | `kiro` | `~/.kiro/settings/mcp.json` | `mcpServers` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | `mcpServers` |
+| `cursor` | `~/.cursor/mcp.json` | `mcpServers` |
+| `droid` | `~/.factory/mcp.json` | `mcpServers` |
+| `goose` | `~/.config/goose/sandpit.json` | `extensions` |
+| `grok` | `~/.grok/config.toml` | `[mcp_servers.mcp-gateway]` |
+| `pi` | `~/.pi/agent/mcp.json` | `mcpServers` |
 
 The entry has the URL of the gateway and the header `Authorization: Bearer
-TOKEN`. The guest agent writes the file with mode 0600. The `shell` agent
-has no entry. A program in a shell sandbox reads these variables:
+TOKEN`. The guest agent writes the file with mode 0600. Goose reads its file
+with the variable `GOOSE_ADDITIONAL_CONFIG_FILES`, which the command `goose`
+of the official template sets. The `shell` agent has no entry. A program in a
+shell sandbox reads these variables:
 
 - `MCP_GATEWAY_URL`: the URL of the gateway.
 - `MCP_SENTINEL_TOKEN_NAME`: the token of the sandbox.
@@ -238,6 +252,13 @@ entry has `allow_private_ips: true`. An agent file of your own must also
 have this field. When the variables are not set,
 Docker Agent shows a warning for the entry and continues with its other
 tools.
+
+Gemini CLI shows an error for an MCP server that has no tools. So the
+`gemini` agent gets the entry only when the gateway has a server for it: a
+definition that is approved and enabled. When you add the first server while
+the sandbox runs, the sandbox gets the entry at once. Then restart Gemini
+CLI in the sandbox, because it reads the file only at its start. The other
+agents always have the entry.
 
 The entries of the user in the file stay. Sandpit changes only its own
 entry. In `config.toml`, Sandpit changes only the block between
@@ -273,7 +294,9 @@ shows the call with the rule `mcp:tool-denied`.
 
 `sandpit mcp tools SANDBOX` lists the tools that the agent sees. ALLOWED
 is `no` for a blocked tool. The command cuts descriptions at 100
-characters. Use `--format json` to see the full descriptions.
+characters. Use `--format json` to see the full descriptions. When a
+server gives no tools, the command writes its state and its error to
+standard error.
 
 The names, the descriptions and the error texts come from the servers.
 The commands show them as escaped text, because they are untrusted.
@@ -306,6 +329,10 @@ the call:
 - The policy log shows a `credential-misuse` record with the rule
   `builtin:credential-misuse`.
 - The daemon sends an alert.
+
+After the first 20 such calls of a sandbox in a minute, one summary record
+and one alert count the others. See
+[Misuse blocks](credentials.md#misuse-blocks).
 
 The server never gets the placeholder or the value.
 
@@ -410,7 +437,8 @@ request of a sandbox. These rules apply:
 - A helper is mountless. It uses the `shell` agent, and it has no MCP
   gateway.
 - The image is the `--image` of the definition, or the setting
-  `templates.base_image`.
+  `templates.base_image`. The default is the base template `docker`, which has
+  Node.js and Python with uv. A helper never starts a Docker Engine.
 - The limits are those of the definition, else `mcp.helper.resources`,
   else `resources`.
 - A helper stops when its parent stops. It also stops when it gets no
@@ -498,6 +526,19 @@ of each server:
 | `denied` | The network policy denies the server. |
 | `disabled` | The definition is off. |
 
+When no agent uses the gateway, `sandpit mcp tools` connects to the
+servers for a short time only. The state is then `stopped` again, and
+LAST RESULT shows the last known state and its time. TOOLS and ERROR are
+of that time too. In the JSON, the field `last_result` has these values.
+The daemon forgets them when the sandbox stops, when the definition
+changes and when the daemon stops.
+
+To connect to each server now, use `--check`. The sandbox must run:
+
+```console
+$ sandpit mcp status claude-my-app --check
+```
+
 `sandpit inspect` has the row `MCP gateway:` with the state of each
 server. `sandpit system info` has the row `MCP gateway:` with the setting
 `mcp.gateway` and the number of definitions.
@@ -527,8 +568,8 @@ the rules of the records:
 | `builtin:credential-rate-limit` | A credential of the call is over its rate limit. The gateway did not send the call. The agent gets the MCP error `-32003`. |
 
 A record never has the arguments, the result or a header value of a call.
-The records of refused calls are limited to 50 a second for each sandbox,
-after a burst of 500.
+The records of refused calls have limits for each sandbox. See
+[Many records](network-policy.md#many-records).
 
 The OCSF export has the MCP calls too. See
 [OCSF export](network-policy.md#ocsf-export). The event sinks get an
@@ -582,6 +623,10 @@ A client that reads a JSON file has an entry like this one:
 ```
 
 The server stops when the client closes stdin, or at SIGINT or SIGTERM.
+
+Each message is one line. For a line that is not JSON, the server answers
+with the JSON-RPC error -32700 and the ID `null`, and goes on. It writes
+one warning to stderr. After 20 such lines in a row, the server stops.
 
 ### Use HTTP
 
@@ -656,6 +701,8 @@ or a header value of an MCP server.
 | The state is `needs_login`. | The server needs an OAuth login, or it refused the OAuth token. | Run `sandpit mcp login NAME`. |
 | The state is `failed` for a remote server. | The server refused the secret (HTTP 401), or it gave an error. | Examine ERROR. Set the secret again. |
 | The state is `failed` for a local server. | The program is not in the image, or it stops. | Examine ERROR. Use an image with the program. |
+| ERROR tells that the server did not answer the request `initialize`. | The program does not speak MCP on its standard input and output, or it starts too slowly. | Run the program in a sandbox with `sandpit exec`. Examine its output. |
+| The state is `stopped`, and you do not know why the server gives no tools. | The gateway has no connection now. | Run `sandpit mcp status SANDBOX --check`. |
 | A tool call gets the error -32602. | The tool filter blocks the tool, or the arguments have a secret for another host. | Examine `sandpit policy log`. |
 | The agent does not see a new tool. | The agent keeps its old list of tools. | Ask the agent to list the tools again, or start a new session. |
 | The MCP commands fail with 503. | `mcp.yaml` did not open at the start of the daemon. | Correct or remove the file. Then restart the daemon. |

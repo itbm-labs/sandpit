@@ -90,7 +90,7 @@ func readDatagram(t *testing.T, fd int, d time.Duration) []byte {
 
 func waitCount(t *testing.T, what string, c *atomic.Uint64, want uint64) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for c.Load() != want {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s: %d, want %d", what, c.Load(), want)

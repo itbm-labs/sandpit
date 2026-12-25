@@ -16,11 +16,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Tree is one folder to copy.
+// Tree is one folder to copy, or one regular file (a shadow file).
 type Tree struct {
-	// Src is the folder to copy.
+	// Src is the folder or the file to copy.
 	Src string `json:"src"`
-	// Dst is the new folder. Its parent folder must exist.
+	// Dst is the new folder or file. Its parent folder must exist.
 	Dst string `json:"dst"`
 }
 
@@ -155,6 +155,9 @@ func gone(err error) bool {
 // root copies the tree t. old is the folder of the first pass, or nil.
 func (c *treeCopy) root(t Tree, old *folder) (*folder, error) {
 	src, err := unix.Open(t.Src, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOTDIR) {
+		return c.rootFile(t, old)
+	}
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: t.Src, Err: err}
 	}
@@ -171,6 +174,33 @@ func (c *treeCopy) root(t Tree, old *folder) (*folder, error) {
 	defer unix.Close(dst)
 	c.dst, c.links = dst, map[[2]uint64]string{}
 	return c.dir(src, dst, ".", old, 0)
+}
+
+// rootFile copies the regular file t.Src. The result only tells the second
+// pass that the first one copied it.
+func (c *treeCopy) rootFile(t Tree, old *folder) (*folder, error) {
+	var st unix.Stat_t
+	if err := unix.Lstat(t.Src, &st); err != nil {
+		return nil, &os.PathError{Op: "lstat", Path: t.Src, Err: err}
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || filepath.Base(t.Src) != filepath.Base(t.Dst) {
+		return nil, fmt.Errorf("copy the disk: %s is not a folder or a file with the same name as its copy", t.Src)
+	}
+	src, err := unix.Open(filepath.Dir(t.Src), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: filepath.Dir(t.Src), Err: err}
+	}
+	defer unix.Close(src)
+	dst, err := unix.Open(filepath.Dir(t.Dst), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: filepath.Dir(t.Dst), Err: err}
+	}
+	defer unix.Close(dst)
+	c.dst, c.links = dst, map[[2]uint64]string{}
+	if _, err := c.entry(src, dst, ".", filepath.Base(t.Src), old, 0); err != nil {
+		return nil, err
+	}
+	return &folder{}, nil
 }
 
 // dir copies the entries of the folder src into the folder dst, and then

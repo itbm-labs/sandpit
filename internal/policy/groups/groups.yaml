@@ -1,0 +1,333 @@
+# The groups of the Sandpit network policy.
+#
+# A group is a named list of the hosts that a common tool needs. The user
+# allows a group with one command:
+#
+#   sandpit policy allow group playwright
+#
+# The policy file stores the name of the group, not its hosts. So a new
+# version of Sandpit can correct the hosts, and the rules of the user stay as
+# they are. This file is embedded in sandpitd.
+#
+# Rules for this file:
+#   - Never remove or rename a group. A policy file can name it, and Sandpit
+#     refuses a policy file with an unknown group.
+#   - Check each host in the documentation or the source code of the tool, and
+#     give the page in "docs".
+#   - Port 443 is the default. Port 80 is only for package mirrors with signed
+#     indexes.
+#   - A host where each person can have a bucket, such as
+#     storage.googleapis.com or S3, never goes into "hosts". Put it into
+#     "downloads" with the paths of the bucket of the tool. The gateway then
+#     allows only GET and HEAD requests for these paths.
+#   - When a host takes uploads from each person with an account, the "note"
+#     says so. The user can then decide.
+#   - A group can have a host that the balanced preset also has. The group then
+#     also works with the deny-all preset.
+#
+# Checked on 2026-12-25.
+groups:
+  # ---------------------------------------------------------------------------
+  # Browsers and browser tests.
+  # ---------------------------------------------------------------------------
+  - name: playwright
+    description: The browsers of Playwright
+    docs: https://playwright.dev/docs/browsers
+    hosts: [cdn.playwright.dev, playwright.download.prss.microsoft.com]
+  - name: cypress
+    description: The Cypress binary
+    docs: https://docs.cypress.io/app/references/advanced-installation
+    hosts: [download.cypress.io, cdn.cypress.io]
+  - name: puppeteer
+    description: Chrome for Testing, for Puppeteer and Selenium
+    docs: https://pptr.dev/troubleshooting
+    hosts: [googlechromelabs.github.io]
+    downloads:
+      - host: storage.googleapis.com
+        paths: [/chrome-for-testing-public/**]
+
+  # ---------------------------------------------------------------------------
+  # Languages and their package registries.
+  # ---------------------------------------------------------------------------
+  - name: go
+    description: Go modules and Go toolchains
+    docs: https://go.dev/ref/mod
+    hosts: [proxy.golang.org, sum.golang.org, go.dev, dl.google.com]
+    downloads:
+      # proxy.golang.org sends the downloads of toolchains and of large
+      # modules to this bucket.
+      - host: storage.googleapis.com
+        paths: [/proxy-golang-org-prod/**]
+  - name: rust
+    description: rustup, the Rust toolchains and crates
+    docs: https://rust-lang.github.io/rustup/installation/other.html
+    hosts:
+      - sh.rustup.rs
+      - static.rust-lang.org
+      - crates.io
+      - index.crates.io
+      - static.crates.io
+  - name: python
+    description: PyPI, the uv installer and Python builds
+    docs: https://docs.astral.sh/uv/reference/environment/
+    # The Python builds of uv come from releases.astral.sh or from the
+    # releases on GitHub.
+    hosts:
+      - pypi.org
+      - files.pythonhosted.org
+      - bootstrap.pypa.io
+      - www.python.org
+      - astral.sh
+      - releases.astral.sh
+      - github.com
+      - release-assets.githubusercontent.com
+  - name: pytorch
+    description: The package index of PyTorch
+    docs: https://pytorch.org/get-started/locally/
+    hosts: [download.pytorch.org, download-r2.pytorch.org]
+  - name: huggingface
+    description: Models and datasets of Hugging Face
+    docs: https://huggingface.co/docs/hub/models-downloading
+    note: Each person with an account can upload data to these hosts.
+    hosts:
+      - huggingface.co
+      - cas-server.xethub.hf.co
+      - cas-server.xethub-eu.hf.co
+      - transfer.xethub.hf.co
+      - transfer.xethub-eu.hf.co
+      - us.aws.cdn.hf.co
+      - us.gcp.cdn.hf.co
+      - cdn-lfs-us-1.hf.co
+      - cdn-lfs-eu-1.hf.co
+  - name: python-ml
+    description: PyPI, PyTorch and Hugging Face
+    docs: https://huggingface.co/docs/hub/models-downloading
+    note: Each person with an account can upload data to the Hugging Face hosts.
+    include: [pytorch, huggingface]
+    hosts: [pypi.org, files.pythonhosted.org]
+  - name: java
+    description: Maven Central, Gradle, SDKMAN and builds of the JDK
+    docs: https://adoptium.net/installation/linux/
+    hosts:
+      - repo.maven.apache.org
+      - repo1.maven.org
+      - plugins.gradle.org
+      - plugins-artifacts.gradle.org
+      - services.gradle.org
+      - downloads.gradle.org
+      - api.adoptium.net
+      - packages.adoptium.net
+      - corretto.aws
+      - apt.corretto.aws
+      - yum.corretto.aws
+      - apk.corretto.aws
+      - get.sdkman.io
+      - api.sdkman.io
+      # The Temurin builds and the Gradle distributions are GitHub releases.
+      - github.com
+      - release-assets.githubusercontent.com
+  - name: android
+    description: The Android SDK and the Maven repository of Google
+    docs: https://developer.android.com/tools/sdkmanager
+    hosts: [dl.google.com, maven.google.com]
+  - name: dotnet
+    description: The .NET SDK, NuGet and the Linux packages of Microsoft
+    docs: https://learn.microsoft.com/dotnet/core/tools/dotnet-install-script
+    hosts:
+      - api.nuget.org
+      - www.nuget.org
+      - dot.net
+      - dotnet.microsoft.com
+      - builds.dotnet.microsoft.com
+      - ci.dot.net
+      - aka.ms
+      - download.visualstudio.microsoft.com
+      - packages.microsoft.com
+  - name: php
+    description: Composer and Packagist
+    docs: https://getcomposer.org/doc/00-intro.md
+    # Composer gets most packages from GitHub.
+    hosts:
+      - getcomposer.org
+      - repo.packagist.org
+      - packagist.org
+      - api.github.com
+      - codeload.github.com
+      - github.com
+  - name: ruby
+    description: RubyGems and the Ruby source code
+    docs: https://github.com/rbenv/ruby-build
+    hosts: [rubygems.org, index.rubygems.org, cache.ruby-lang.org]
+  - name: dart
+    description: The Dart SDK, Flutter and pub.dev
+    docs: https://docs.flutter.dev/install/archive
+    hosts: [pub.dev, dart.dev, dl-ssl.google.com]
+    downloads:
+      - host: storage.googleapis.com
+        paths:
+          - /flutter_infra_release/**
+          - /dart-archive/**
+          - /download.dartlang.org/**
+          - /download.flutter.io/**
+  - name: deno
+    description: Deno, deno.land and JSR
+    docs: https://docs.deno.com/runtime/getting_started/installation/
+    hosts: [deno.land, dl.deno.land, jsr.io, npm.jsr.io]
+  - name: bun
+    description: The Bun installer and the npm registry
+    docs: https://bun.com/docs/installation
+    hosts:
+      - bun.sh
+      - bun.com
+      - registry.npmjs.org
+      - github.com
+      - release-assets.githubusercontent.com
+  - name: nodesource
+    description: The Node.js packages of NodeSource
+    docs: https://github.com/nodesource/distributions
+    hosts: [deb.nodesource.com, rpm.nodesource.com]
+  - name: prisma
+    description: The engines of Prisma
+    docs: https://www.prisma.io/docs/orm/more/under-the-hood/engines
+    hosts: [binaries.prisma.sh]
+
+  # ---------------------------------------------------------------------------
+  # Infrastructure tools.
+  # ---------------------------------------------------------------------------
+  - name: terraform
+    description: Terraform, its registry and the releases of HashiCorp
+    docs: https://developer.hashicorp.com/terraform/registry/api-docs
+    # Most providers of other vendors are GitHub releases.
+    hosts:
+      - registry.terraform.io
+      - releases.hashicorp.com
+      - apt.releases.hashicorp.com
+      - rpm.releases.hashicorp.com
+      - github.com
+      - release-assets.githubusercontent.com
+  - name: opentofu
+    description: OpenTofu and its registry
+    docs: https://opentofu.org/docs/intro/install/
+    hosts:
+      - get.opentofu.org
+      - packages.opentofu.org
+      - registry.opentofu.org
+      - github.com
+      - release-assets.githubusercontent.com
+  - name: kubernetes
+    description: kubectl, the Kubernetes packages, the images and Helm
+    docs: https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/
+    note: pkgs.k8s.io can send a download to a mirror. Allow the host of the mirror when the policy log shows it.
+    hosts:
+      - dl.k8s.io
+      - cdn.dl.k8s.io
+      - pkgs.k8s.io
+      - registry.k8s.io
+      - get.helm.sh
+
+  # ---------------------------------------------------------------------------
+  # Code hosts and documentation.
+  # ---------------------------------------------------------------------------
+  - name: github-extra
+    description: Git LFS, GitHub Packages, release uploads and GitHub Actions
+    docs: https://docs.github.com/actions/reference/runners/self-hosted-runners
+    note: Each person with a GitHub account can upload data to some of these hosts.
+    hosts:
+      - github-cloud.githubusercontent.com
+      - media.githubusercontent.com
+      - objects-origin.githubusercontent.com
+      - uploads.github.com
+      - "*.pkg.github.com"
+      - github-registry-files.githubusercontent.com
+      - "*.actions.githubusercontent.com"
+    downloads:
+      # The Git LFS objects. The bucket is part of the host name.
+      - host: github-cloud.s3.amazonaws.com
+        paths: [/**]
+  - name: docs
+    description: Documentation of common languages and tools
+    docs: https://developer.mozilla.org/
+    hosts:
+      - developer.mozilla.org
+      - docs.python.org
+      - packaging.python.org
+      - docs.rs
+      - doc.rust-lang.org
+      - go.dev
+      - pkg.go.dev
+      - nodejs.org
+      - docs.npmjs.com
+      - www.typescriptlang.org
+      - react.dev
+      - nextjs.org
+      - vite.dev
+      - docs.docker.com
+      - kubernetes.io
+      - docs.github.com
+      - docs.gitlab.com
+      - learn.microsoft.com
+      - docs.aws.amazon.com
+      - docs.cloud.google.com
+      - developer.android.com
+      - docs.oracle.com
+      - docs.spring.io
+      - docs.ruby-lang.org
+      - www.php.net
+      - www.postgresql.org
+      - sqlite.org
+      - git-scm.com
+
+  # ---------------------------------------------------------------------------
+  # Operating system packages.
+  # ---------------------------------------------------------------------------
+  - name: linux-distros
+    description: The packages of Debian, Ubuntu, Alpine, Fedora, Rocky Linux, AlmaLinux and Arch Linux
+    docs: https://docs.fedoraproject.org/en-US/infra/
+    note: The mirror lists of some distributions send the package manager to other mirrors. Allow the host of the mirror when the policy log shows it.
+    hosts:
+      - deb.debian.org:80
+      - deb.debian.org:443
+      - security.debian.org:80
+      - security.debian.org:443
+      - archive.debian.org:80
+      - archive.debian.org:443
+      - archive.ubuntu.com:80
+      - archive.ubuntu.com:443
+      - "*.archive.ubuntu.com:80"
+      - "*.archive.ubuntu.com:443"
+      - security.ubuntu.com:80
+      - security.ubuntu.com:443
+      - ports.ubuntu.com:80
+      - ports.ubuntu.com:443
+      - cdn.alpinelinux.org:80
+      - cdn.alpinelinux.org:443
+      - dl-cdn.alpinelinux.org:80
+      - dl-cdn.alpinelinux.org:443
+      - mirrors.fedoraproject.org
+      - dl.fedoraproject.org
+      - mirrors.rockylinux.org
+      - dl.rockylinux.org
+      - mirrors.almalinux.org
+      - repo.almalinux.org
+      - geo.mirror.pkgbuild.com
+  - name: nix
+    description: The Nix installer, the channels and the binary cache
+    docs: https://nix.dev/manual/nix/stable/installation/
+    hosts:
+      - nixos.org
+      - cache.nixos.org
+      - channels.nixos.org
+      - releases.nixos.org
+      - tarballs.nixos.org
+  - name: postgresql
+    description: The apt and yum packages of the PostgreSQL project
+    docs: https://www.postgresql.org/download/linux/
+    hosts:
+      - apt.postgresql.org:80
+      - apt.postgresql.org:443
+      - download.postgresql.org
+      - www.postgresql.org
+  - name: llvm
+    description: The apt packages of LLVM
+    docs: https://apt.llvm.org/
+    hosts: [apt.llvm.org:80, apt.llvm.org:443]

@@ -13,14 +13,16 @@ export interface Prefs {
 
     /**
      * Editor is the editor that "Open in an editor" uses. Empty selects
-     * the first of code, cursor, zed and subl in PATH.
+     * the first of code, cursor, code-insiders, codium, windsurf, zed and
+     * subl in PATH.
      */
     "editor": string;
 
     /**
-     * EditorRemote opens VS Code (code) and Cursor (cursor) in the sandbox
-     * over SSH, with package editor, in place of the host folder. The
-     * other editors always open the host folder.
+     * EditorRemote opens VS Code (code), Cursor (cursor), code-insiders,
+     * codium and windsurf in the sandbox over SSH, with package editor, in
+     * place of the host folder. The other editors always open the host
+     * folder.
      */
     "editor_remote": boolean;
 
@@ -35,8 +37,19 @@ export interface Prefs {
     "start_at_login": boolean;
 
     /**
+     * StartDaemon starts the daemon of the user when the app starts and
+     * the daemon does not run.
+     */
+    "start_daemon": boolean;
+
+    /**
      * CloseToTray hides the main window when the user closes it, so that
      * the app keeps running in the tray.
      */
     "close_to_tray": boolean;
+
+    /**
+     * Theme selects the colours of the app: system, light or dark.
+     */
+    "theme": string;
 }

@@ -1,0 +1,30 @@
+ Sandpit  1 Sandboxes  2 Approvals  [3 Network]  4 Secrets  5 Templates  6 System  7 Tasks     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  TIME     SANDBOX    DECISION TARGET                                   PATH        DETAILS
+  11:59:00 claude-app allow    api.anthropic.com:443                    transparent
+> 11:59:05 claude-app deny     a-long-name.a-long-name.a-long-name.a-l… transparent POST /upload/\… 
+  11:59:06 claude-app deny     cdn.playwright.dev:443                   transparent
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Target       a-long-name.a-long-name.a-long-name.a-long-name.a-long-name.a-long-name.a-long-name.a-
+              long-name.example.com:443
+ Decision     deny
+ Reason       No rule allows the host, and the balanced preset denies all other destinations.
+              \x1b[31mred
+ Rule         preset:default-deny
+ Request      POST /upload/\u202efile (status 403)
+ Bytes        sent 2.0 KiB, received 10 B
+ Time         2026-12-14 11:59:05, took 1.5s
+ Sandbox      claude-app
+ Connection   transparent, address 203.0.113.9
+
+ 3 records. Following the log.
+ enter hide details • a/A allow • d/D deny • f pause • b blocked only • / filter • ? help • q quit

@@ -82,7 +82,7 @@ func TestPutCustomSecret(t *testing.T) {
 		t.Errorf("secret %+v", s)
 	}
 	def, ok := custom.Get("global", "stripe")
-	if !ok || def.Host != "api.stripe.com" || def.Prefix != "sk_test_" {
+	if !ok || !slices.Equal(def.Hosts, []string{"api.stripe.com"}) || !slices.Equal(def.Places, []string{credentials.PlaceHeader}) || def.Prefix != "sk_test_" {
 		t.Errorf("definition %+v, %v", def, ok)
 	}
 	if v, err := h.sec.Get("global", "stripe"); err != nil || string(v) != value {
@@ -91,7 +91,7 @@ func TestPutCustomSecret(t *testing.T) {
 
 	// The defaults: the variable from the name, and the default prefix.
 	h.expect(http.StatusOK, "PUT", "/v1/secrets/global/my-token.v2", map[string]any{"value": value, "custom": map[string]any{"host": "10.1.2.3:8443"}}, &s)
-	if def, _ := custom.Get("global", "my-token.v2"); !slices.Equal(def.Env, []string{"MY_TOKEN_V2"}) || def.Prefix != credentials.DefaultCustomPrefix || def.Host != "10.1.2.3:8443" {
+	if def, _ := custom.Get("global", "my-token.v2"); !slices.Equal(def.Env, []string{"MY_TOKEN_V2"}) || def.Prefix != credentials.DefaultCustomPrefix || !slices.Equal(def.Hosts, []string{"10.1.2.3:8443"}) {
 		t.Errorf("default definition %+v", def)
 	}
 	// An empty prefix is valid.
@@ -114,7 +114,7 @@ func TestPutCustomSecret(t *testing.T) {
 	// A value with no definition changes only the value.
 	before, _ := custom.Get("global", "stripe")
 	h.expect(http.StatusOK, "PUT", "/v1/secrets/global/stripe", map[string]any{"value": value + "-new"}, &s)
-	if after, _ := custom.Get("global", "stripe"); after.Host != before.Host || !after.UpdatedAt.Equal(before.UpdatedAt) || !slices.Equal(after.Env, before.Env) {
+	if after, _ := custom.Get("global", "stripe"); !slices.Equal(after.Hosts, before.Hosts) || !after.UpdatedAt.Equal(before.UpdatedAt) || !slices.Equal(after.Env, before.Env) {
 		t.Errorf("a new value changed the definition: %+v, was %+v", after, before)
 	}
 	if s.Kind != secretKindCustom || s.Hosts == nil || (*s.Hosts)[0] != "api.stripe.com" {
@@ -126,14 +126,14 @@ func TestPutCustomSecret(t *testing.T) {
 
 	// A new host: the definition and the value change.
 	h.expect(http.StatusOK, "PUT", "/v1/secrets/global/stripe", map[string]any{"value": value + "-moved", "custom": map[string]any{"host": "files.stripe.com", "env": []string{"STRIPE_API_KEY"}, "prefix": "sk_test_"}}, nil)
-	if def, _ := custom.Get("global", "stripe"); def.Host != "files.stripe.com" {
+	if def, _ := custom.Get("global", "stripe"); !slices.Equal(def.Hosts, []string{"files.stripe.com"}) {
 		t.Errorf("moved definition %+v", def)
 	}
 	// When the value cannot be stored, the old definition stays.
 	fs.setFail(true)
 	h.expectError(http.StatusInternalServerError, "internal", "PUT", "/v1/secrets/global/stripe", map[string]any{"value": value + "-x", "custom": map[string]any{"host": "evil.example.com", "env": []string{"STRIPE_API_KEY"}, "prefix": "sk_test_"}})
 	fs.setFail(false)
-	if def, ok := custom.Get("global", "stripe"); !ok || def.Host != "files.stripe.com" {
+	if def, ok := custom.Get("global", "stripe"); !ok || !slices.Equal(def.Hosts, []string{"files.stripe.com"}) {
 		t.Errorf("definition after a failed change: %+v, %v", def, ok)
 	}
 	if v, _ := h.sec.Get("global", "stripe"); string(v) != value+"-moved" {
@@ -150,7 +150,14 @@ func TestPutCustomSecret(t *testing.T) {
 		{"service name", "/v1/secrets/global/anthropic", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com"}}},
 		{"no host", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{}}},
 		{"empty host", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": ""}}},
-		{"wildcard host", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "*.example.com"}}},
+		{"wildcard of a public suffix", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "*.github.io"}}},
+		{"wildcard in a name", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"hosts": []string{"a.example.com", "api-*.example.com"}}}},
+		{"unknown place", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com", "places": []string{"path"}}}},
+		{"no place", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com", "places": []string{}}}},
+		{"account", "/v1/secrets/account_work/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com"}}},
+		{"keep with a value", "/v1/secrets/global/stripe", 400, "invalid_argument", map[string]any{"value": value, "keep_value": true, "custom": map[string]any{"host": "a.example.com"}}},
+		{"keep with no definition", "/v1/secrets/global/stripe", 400, "invalid_argument", map[string]any{"value": "", "keep_value": true}},
+		{"keep of an unknown secret", "/v1/secrets/global/x1", 404, "not_found", map[string]any{"value": "", "keep_value": true, "custom": map[string]any{"host": "a.example.com"}}},
 		{"two hosts", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com,b.example.com"}}},
 		{"host with a path", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com/x"}}},
 		{"lower-case variable", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com", "env": []string{"token"}}}},
@@ -159,7 +166,7 @@ func TestPutCustomSecret(t *testing.T) {
 		{"bad prefix", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com", "prefix": "sk live"}}},
 		{"long prefix", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com", "prefix": strings.Repeat("p", 33)}}},
 		{"short value", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": "  1234567  ", "custom": map[string]any{"host": "a.example.com"}}},
-		{"unknown field", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com", "hosts": []string{"b"}}}},
+		{"unknown field", "/v1/secrets/global/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com", "hostz": []string{"b"}}}},
 		{"bad name", "/v1/secrets/global/bad%20name", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com"}}},
 		{"system scope", "/v1/secrets/system/x1", 400, "invalid_argument", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com"}}},
 		{"unknown sandbox", "/v1/secrets/nosuchbox/x1", 404, "not_found", map[string]any{"value": value, "custom": map[string]any{"host": "a.example.com"}}},
@@ -205,7 +212,7 @@ func TestListAndDeleteCustomSecrets(t *testing.T) {
 	h.expect(http.StatusOK, "PUT", "/v1/secrets/global/anthropic", map[string]any{"value": "sk-ant-" + value}, nil)
 	h.expect(http.StatusOK, "PUT", "/v1/secrets/global/stripe", map[string]any{"value": value, "custom": map[string]any{"host": "api.stripe.com", "env": []string{"STRIPE_API_KEY"}}}, nil)
 	// A definition with no value, for example after a failed change.
-	if _, err := custom.Put(credentials.Custom{Scope: "global", Name: "orphan", Host: "orphan.example.com"}); err != nil {
+	if _, err := custom.Put(credentials.Custom{Scope: "global", Name: "orphan", Hosts: []string{"orphan.example.com"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -289,6 +296,14 @@ func TestCustomSecretPolicyCheck(t *testing.T) {
 	}
 	if !checkAll("api.stripe.com") {
 		t.Error("no intercept for the host of a global custom secret in a check with no sandbox")
+	}
+	// A host with a port gets the value on this port only.
+	h.expect(http.StatusOK, "PUT", "/v1/secrets/global/registry", map[string]any{"value": "VERYSECRETVALUE", "custom": map[string]any{"host": "npm.example.com:8443"}}, nil)
+	if !checkAll("npm.example.com:8443") {
+		t.Error("no intercept for the port of a custom secret")
+	}
+	if checkAll("npm.example.com") {
+		t.Error("intercept for another port than the one of the custom secret")
 	}
 	// A custom secret of a sandbox scope does not count with no sandbox.
 	h.expect(http.StatusOK, "PUT", "/v1/secrets/claude-app/jira", map[string]any{"value": "VERYSECRETVALUE", "custom": map[string]any{"host": "jira.example.com"}}, nil)

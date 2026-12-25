@@ -549,6 +549,48 @@ func TestCheckpointReview(t *testing.T) {
 	}
 }
 
+// TestCheckpointReviewBase checks that a checkpoint, a restore and a fork have
+// the host versions that the sandbox started from.
+func TestCheckpointReviewBase(t *testing.T) {
+	te := newSnapEnv(t)
+	sb, ws, u := reviewBox(te, "proj", append(slices.Clone(reviewFeatures), guestproto.FeatureDiskFreeze)...)
+	u.file("a.txt", "agent\n")
+	te.waitBase(sb.ID, "a.txt")
+	check := func(what, dir string) {
+		t.Helper()
+		st, err := readReviewState(dir)
+		if err != nil || st.Base["a.txt"].Digest != "sha256:"+hexSum("hello\n") {
+			t.Errorf("%s: review state %+v, %v", what, st, err)
+		}
+		if got := readOr(filepath.Join(dir, reviewBaseDir, hexSum("hello\n"))); got != "hello\n" {
+			t.Errorf("%s: the saved host file = %q", what, got)
+		}
+	}
+	cp := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	check("checkpoint", filepath.Join(te.paths.SandboxCheckpointsDir(sb.ID), cp.ID))
+	if _, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOr(filepath.Join(te.paths.SandboxDataDir(sb.ID), reviewBaseDir, hexSum("hello\n"))); got != "" {
+		t.Fatal("the apply kept the old host version")
+	}
+
+	f := te.fork(ForkRequest{Sandbox: sb.Name, Checkpoint: cp.ID, Workspace: filepath.Join(realTempDir(t), "copy")})
+	check("fork", te.paths.SandboxDataDir(f.ID))
+	if got := readOr(filepath.Join(f.Workspace, "a.txt")); got != "hello\n" {
+		t.Errorf("the file of the fork = %q", got)
+	}
+
+	te.restore(sb.Name, cp.ID)
+	check("restore", te.paths.SandboxDataDir(sb.ID))
+	// The sandbox did not see this version.
+	writeText(t, filepath.Join(ws, "a.txt"), "user\n")
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil || findChange(d, "a.txt").Conflict == "" {
+		t.Errorf("the change after the restore = %+v, %v; want a conflict", d, err)
+	}
+}
+
 // TestCheckpointUndoIgnored applies changes to files that Git ignores. The
 // checkpoint before the apply has them, so a restore undoes all changes.
 func TestCheckpointUndoIgnored(t *testing.T) {
@@ -571,7 +613,7 @@ func TestCheckpointUndoIgnored(t *testing.T) {
 	u.file(".cache/new", "new")
 	u.file("fresh.txt", "fresh")
 
-	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Overwrite: true})
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Overwrite: true, Ignored: true})
 	if err != nil || res.Applied != 4 || res.Checkpoint == "" || res.CheckpointWarning != "" {
 		t.Fatalf("apply = %+v, %v", res, err)
 	}
@@ -600,7 +642,7 @@ func TestCheckpointUndoIgnored(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
-	diff, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	diff, err := te.m.Diff(bg, sb.Name, DiffOptions{Ignored: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +668,7 @@ func TestCheckpointApplyWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.file("disk.img", "agent")
-	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Overwrite: true})
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Overwrite: true, Ignored: true})
 	if err != nil || res.Applied != 1 || res.Checkpoint == "" || !strings.Contains(res.CheckpointWarning, "1 path: disk.img (a file that is too large)") {
 		t.Fatalf("apply = %+v, %v", res, err)
 	}

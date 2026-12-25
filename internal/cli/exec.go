@@ -15,31 +15,38 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func (a *app) execCmd() *cobra.Command {
 	var (
-		interactive, tty, detachFlag bool
-		env                          []string
-		workdir, user                string
+		interactive, tty, detachFlag, noStart bool
+		env                                   envOptions
+		workdir, user                         string
 	)
 	cmd := &cobra.Command{
-		Use:   "exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME [--] CMD [ARGS...]",
+		Use:   "exec [-i] [-t] [-d] [-e K[=V]] [-w DIR] [-u USER] NAME [--] CMD [ARGS...]",
 		Short: "Run a command in a sandbox",
-		Long: `Exec runs a command in a running sandbox and returns its exit code. Put the
-options before NAME.
+		Long: `Exec runs a command in a sandbox and returns its exit code. Put the options
+before NAME.
+
+If the sandbox does not run, exec starts it first and tells you so on
+stderr. The sandbox then keeps running. With --no-start, exec fails for a
+sandbox that does not run.
 
 With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. A
 signal to the CLI, for example when the terminal closes, also detaches: the
-command keeps running. Without -t, the CLI sends signals (for example
-Ctrl-C) to the command.`,
+command keeps running. To detach with other keys, use --detach-keys or the
+setting detach_keys. Without -t, the CLI sends signals (for example Ctrl-C)
+to the command.`,
 		Example: `  sandpit exec -it claude-my-app -- bash
   sandpit exec claude-my-app -- git status
-  echo data | sandpit exec -i claude-my-app -- wc -c`,
+  echo data | sandpit exec -i claude-my-app -- wc -c
+  sandpit exec --no-start claude-my-app -- git status`,
 		Args:              minArgs(2, "a sandbox NAME and a command"),
-		ValidArgsFunction: a.completeSandboxes,
+		ValidArgsFunction: a.completeFirstSandbox,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name, command := args[0], args[1:]
 			if len(command) > 0 && command[0] == "--" {
@@ -52,17 +59,11 @@ Ctrl-C) to the command.`,
 				return usagef(cmd, "the input is not a terminal: remove -t, or run the command in a terminal")
 			}
 			req := api.ExecCreate{Cmd: &command}
-			if len(env) > 0 {
-				m := map[string]string{}
-				for _, kv := range env {
-					k, v, ok := strings.Cut(kv, "=")
-					if !ok || k == "" {
-						return usagef(cmd, "bad --env %q: use K=V", kv)
-					}
-					m[k] = v
-				}
-				req.Env = &m
+			vars, err := a.readEnv(cmd, env)
+			if err != nil {
+				return err
 			}
+			req.Env = vars.request()
 			if workdir != "" {
 				req.Workdir = &workdir
 			}
@@ -86,7 +87,13 @@ Ctrl-C) to the command.`,
 				return err
 			}
 			ctx := cmd.Context()
+			if err := a.checkCopiedEnv(ctx, c, vars, name); err != nil {
+				return err
+			}
 			x, err := c.CreateExec(ctx, name, req)
+			if !noStart && client.IsConflict(err) {
+				x, err = a.startAndExec(ctx, c, name, req, err)
+			}
 			if err != nil {
 				// With -d, the guest starts the command now.
 				return startErr(err)
@@ -108,10 +115,28 @@ Ctrl-C) to the command.`,
 	cmd.Flags().BoolVarP(&interactive, "interactive", "i", false, "send stdin to the command")
 	cmd.Flags().BoolVarP(&tty, "tty", "t", false, "give the command a terminal")
 	cmd.Flags().BoolVarP(&detachFlag, "detach", "d", false, "start the command and do not attach; print the exec ID")
-	cmd.Flags().StringArrayVarP(&env, "env", "e", nil, "environment variable K=V (repeatable)")
+	env.register(cmd.Flags(), "the command")
 	cmd.Flags().StringVarP(&workdir, "workdir", "w", "", "working folder in the sandbox")
 	cmd.Flags().StringVarP(&user, "user", "u", "", "user name or UID in the sandbox (default: the agent user)")
+	a.addDetachKeys(cmd)
+	cmd.Flags().BoolVar(&noStart, "no-start", false, "fail when the sandbox is not running; do not start it")
 	return cmd
+}
+
+// startAndExec starts a sandbox that does not run and creates the exec
+// again. execErr is the error of the first try.
+func (a *app) startAndExec(ctx context.Context, c *client.Client, name string, req api.ExecCreate, execErr error) (*api.Exec, error) {
+	sb, err := c.GetSandbox(ctx, name)
+	if err != nil {
+		return nil, execErr
+	}
+	// The sandbox can run now, for example after a start by another client.
+	if sb.State != api.SandboxStateRunning {
+		if _, err := a.ensureRunning(ctx, c, sb); err != nil {
+			return nil, err
+		}
+	}
+	return c.CreateExec(ctx, name, req)
 }
 
 // cpArg is one side of sandpit cp.
@@ -134,7 +159,7 @@ func parseCpArg(s string) cpArg {
 }
 
 func (a *app) cpCmd() *cobra.Command {
-	var follow bool
+	var follow, noStart bool
 	cmd := &cobra.Command{
 		Use:   "cp [-L] SRC DST",
 		Short: "Copy files between a sandbox and the host",
@@ -142,16 +167,22 @@ func (a *app) cpCmd() *cobra.Command {
 does. One side is NAME:PATH. A relative PATH in the sandbox starts at the
 workdir of the sandbox.
 
+If the sandbox does not run, cp starts it first and tells you so on stderr.
+The sandbox then keeps running. With --no-start, cp fails for a sandbox that
+does not run.
+
   - SRC is a folder and DST is a folder that exists: cp copies SRC into DST.
   - SRC ends with "/.": cp copies the contents of SRC.
   - DST does not exist: cp makes DST with the contents of SRC.
   - "-" as SRC reads a tar stream from stdin. "-" as DST writes a tar
     stream to stdout.
 
-A tar stream from a sandbox is untrusted. Cp refuses entries that go out of
-the target folder, links that point out of it, device files and setuid
-bits. It writes only one name in DST: the name of SRC (or the new name),
-and it does not change the mode of a folder that exists.
+A tar stream from a sandbox is untrusted. In a folder, cp skips each link
+that points out of the target folder, for example a link to an absolute
+path, and each device file. It shows a warning for them and copies the rest.
+Cp removes setuid bits. It writes only one name in DST: the name of SRC (or
+the new name), and it does not change the mode of a folder that exists. When
+a copy fails, cp removes the folder that it made.
 
 A sandbox can make symbolic links in its workspace and in the mounts that
 are not read-only. In these folders, cp does not write through a link at
@@ -160,7 +191,8 @@ the folder.`,
 		Example: `  sandpit cp claude-my-app:/home/agent/workspace/out ./out
   sandpit cp ./fixtures claude-my-app:/tmp/
   sandpit cp claude-my-app:/var/log - > logs.tar`,
-		Args: exactArgs(2, "SRC and DST"),
+		Args:              exactArgs(2, "SRC and DST"),
+		ValidArgsFunction: a.completeCp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			src, dst := parseCpArg(args[0]), parseCpArg(args[1])
 			switch {
@@ -178,16 +210,45 @@ the folder.`,
 				if src.path, err = a.guestPath(ctx, c, src); err != nil {
 					return err
 				}
-				return a.copyOut(ctx, c, src, dst.path, follow)
+				return a.startAndCopy(ctx, c, src.sandbox, noStart, false, func() error {
+					return a.copyOut(ctx, c, src, dst.path, follow)
+				})
 			}
 			if dst.path, err = a.guestPath(ctx, c, dst); err != nil {
 				return err
 			}
-			return a.copyIn(ctx, c, src.path, dst, follow)
+			return a.startAndCopy(ctx, c, dst.sandbox, noStart, src.path == "-", func() error {
+				return a.copyIn(ctx, c, src.path, dst, follow)
+			})
 		},
 	}
 	cmd.Flags().BoolVarP(&follow, "follow-link", "L", false, "follow a symbolic link at SRC")
+	cmd.Flags().BoolVar(&noStart, "no-start", false, "fail when the sandbox is not running; do not start it")
 	return cmd
+}
+
+// startAndCopy runs copy, and starts the sandbox when it does not run. copy
+// runs first, so that a wrong path on the host does not start the sandbox. A
+// copy from stdin can run only once: it runs after the start.
+func (a *app) startAndCopy(ctx context.Context, c *client.Client, name string, noStart, once bool, copy func() error) error {
+	if noStart {
+		return copy()
+	}
+	if !once {
+		if err := copy(); !client.IsConflict(err) {
+			return err
+		}
+	}
+	sb, err := c.GetSandbox(ctx, name)
+	if err != nil {
+		return err
+	}
+	if sb.State != api.SandboxStateRunning {
+		if _, err := a.ensureRunning(ctx, c, sb); err != nil {
+			return err
+		}
+	}
+	return copy()
 }
 
 // guestPath makes a sandbox path absolute: a relative path starts at the
@@ -311,12 +372,58 @@ func (a *app) copyOut(ctx context.Context, c *client.Client, src cpArg, dst stri
 		return err
 	}
 	defer rc.Close()
-	err = client.ExtractTarRoot(rc, into, client.ExtractOptions{Rename: rename})
+	skipped := &skippedEntries{}
+	err = client.ExtractTarRoot(rc, into, client.ExtractOptions{Rename: rename, Cleanup: true, OnRefused: skipped.add})
 	if err != nil {
 		return fmt.Errorf("copy %s:%s: %w", src.sandbox, srcPath, err)
 	}
+	skipped.warn(a)
 	a.infof("Copied %s:%s to %s", clean(src.sandbox), clean(srcPath), hostDst)
 	return nil
+}
+
+// maxSkippedShown is the largest number of skipped entries that cp names.
+const maxSkippedShown = 10
+
+// skippedEntries are the links and the special files that a copy out of a
+// sandbox leaves out.
+type skippedEntries struct {
+	shown []*client.UnsafeEntryError
+	more  int
+}
+
+// add is client.ExtractOptions.OnRefused. It skips a link and a special file
+// in the copied folder. Each other entry stops the copy: an entry with a bad
+// name is no part of a usual folder, and when SRC itself is the refused
+// entry, there is nothing to copy.
+func (s *skippedEntries) add(e *client.UnsafeEntryError) error {
+	if e.Kind == client.UnsafeName || !strings.Contains(strings.Trim(e.Name, "/"), "/") {
+		return e
+	}
+	if len(s.shown) < maxSkippedShown {
+		s.shown = append(s.shown, e)
+	} else {
+		s.more++
+	}
+	return nil
+}
+
+// warn shows the skipped entries. Their names and link targets come from the
+// sandbox.
+func (s *skippedEntries) warn(a *app) {
+	for _, e := range s.shown {
+		what := review.QuotePath(e.Name)
+		if e.Kind == client.UnsafeLink {
+			what = fmt.Sprintf("the link %s -> %s", what, review.QuotePath(truncate(e.Link, 256)))
+		}
+		a.warnf("cp skipped %s: %s", what, clean(e.Reason))
+	}
+	switch {
+	case s.more == 1:
+		a.warnf("cp skipped 1 more link or special file")
+	case s.more > 1:
+		a.warnf("cp skipped %d more links or special files", s.more)
+	}
 }
 
 // writableFolders returns the host folders that a sandbox can write: the

@@ -64,6 +64,20 @@ func (l *limitedSet) add(name string) {
 	}
 }
 
+// remove removes a name from the set.
+func (l *limitedSet) remove(name string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.names = slices.DeleteFunc(l.names, func(n string) bool { return n == name })
+}
+
+// has tells if the set has the name.
+func (l *limitedSet) has(name string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Contains(l.names, name)
+}
+
 // list returns the names, sorted. It returns nil when the set is empty.
 func (l *limitedSet) list() []string {
 	l.mu.Lock()

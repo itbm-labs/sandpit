@@ -170,8 +170,9 @@ always go back from a restore.
 - **Workspace.** The daemon writes the files of the checkpoint and removes
   the files that came after it. It does not touch your branches and your
   index. It also does not touch the files that Git ignored at the time of
-  the checkpoint, also when `.gitignore` is different now. When you made commits after the checkpoint, the
-  commits stay, and `git status` shows the difference.
+  the checkpoint, also when `.gitignore` is different now. When you made
+  commits after the checkpoint, the commits stay, and `git status` shows the
+  difference.
 
 The parts that a restore puts back:
 
@@ -309,11 +310,17 @@ each path, so the agent of the fork can start with no earlier conversation.
 | The fork gets | The fork does not get |
 | --- | --- |
 | The agent, its arguments and the environment variables | The published ports |
-| The mode, the backend, the template and the resources | The kit volumes |
+| The mode, the backend, the template, the resources and the working folder | The kit volumes |
 | The extra mounts, the shadow folders and the [package caches](package-caches.md) | The secrets that only the source has (`--sandbox`) |
 | The network rules of the source | The MCP servers that only the source has |
 | The kits, with their options and approvals | The checkpoints of the source |
 | The settings of the SSH agent, of the display and of the MCP gateway | The labels of an environment file |
+| The accounts, the model and the setting `--ask` | The [conversation history](history.md) on the host, and the [token counts and the budget](usage.md) |
+| The restart policy and the idle timeout | The automatic removal (`--rm`) |
+
+The conversations on the disk of the source are also on the disk of the fork.
+So `sandpit run --continue` in the fork goes on with the last conversation, when
+the path of the workspace is the same.
 
 A global secret works in the fork, as in each sandbox. The fork gets its own
 credential placeholders. A file on the disk with a placeholder of the source
@@ -325,12 +332,12 @@ secrets and the MCP servers that the fork does not get.
 ### Remove a fork
 
 ```console
-$ sandpit rm try-sqlite
-$ git worktree remove ~/src/my-app.worktrees/try-sqlite
+$ sandpit rm --worktree try-sqlite
 ```
 
-`sandpit rm` does not remove the worktree or the new folder of a fork. A
-worktree also stays when the fork fails after it made the worktree.
+With no `--worktree`, `sandpit rm` keeps the worktree. It never removes the
+new folder of `--workspace`. A worktree also stays when the fork fails after
+it made the worktree.
 
 To run one prompt more than one time and compare the results, a
 [task](parallel-agents.md) is easier than forks.
@@ -346,7 +353,7 @@ stops the operation on the daemon.
 | A restore, before it changes the sandbox | The sandbox as before. |
 | A restore, during the change of the disk | The next start of the daemon or of the sandbox completes the change. |
 | A restore, during the change of the workspace | Files of the two states. `sandpit inspect` shows the command that completes the restore, and the command that goes back. |
-| A fork | The source as before. A new sandbox with the state `error` can stay. Remove it with `sandpit rm`. |
+| A fork | The source as before. When the daemon stops, the next daemon removes the new sandbox. The new folder or worktree stays. |
 
 ## Use checkpoints from a program
 

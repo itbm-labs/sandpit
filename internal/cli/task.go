@@ -48,7 +48,7 @@ you remove the task.`
 }
 
 // taskErr explains the answer of an older daemon.
-func (a *app) taskErr(err error) error { return a.oldDaemonErr(err, "no tasks") }
+func (a *app) taskErr(err error) error { return a.oldDaemonErr(err, "run tasks") }
 
 type taskRunOpts struct {
 	agents      []string
@@ -114,10 +114,10 @@ tools in the sandbox, and the network policy applies.`,
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
 	fs.StringVar(&f.backend, "backend", "", "backend (default from the settings)")
-	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs of each sandbox (default from the settings)")
+	fs.Var(&f.cpus, "cpus", "number of CPUs of each sandbox (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit of each sandbox, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit of each sandbox, for example 64GiB")
-	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
+	f.env.register(fs, "the agents")
 	fs.BoolVar(&f.noMCP, "no-mcp", false, "turn the MCP gateway off for the sandboxes")
 	f.cache.register(fs)
 	return cmd
@@ -226,9 +226,9 @@ func taskFailed(t *api.Task) error {
 		}
 	}
 	if first != 0 {
-		return &cmdError{msg: "no attempt passed the check", hint: fmt.Sprintf("Read the output of a check with: sandpit task logs --check %s %d", clean(t.Name), first)}
+		return &stopError{code: exitFailed, msg: "no attempt passed the check", hint: fmt.Sprintf("Read the output of a check with: sandpit task logs --check %s %d", clean(t.Name), first)}
 	}
-	return &cmdError{msg: "no attempt succeeded", hint: "Read a log with: sandpit task logs " + clean(t.Name) + " 1"}
+	return &stopError{code: exitFailed, msg: "no attempt succeeded", hint: "Read a log with: sandpit task logs " + clean(t.Name) + " 1"}
 }
 
 // waitTask waits for the end of all attempts, and tells each change.
@@ -248,7 +248,7 @@ func (a *app) waitTask(ctx context.Context, c *client.Client, t *api.Task) (*api
 		}
 		select {
 		case <-ctx.Done():
-			return nil, &cmdError{msg: "stopped the wait", hint: "The task runs on. See it with: sandpit task ls " + clean(t.Name)}
+			return nil, &stopError{code: exitInterrupted, msg: "stopped the wait", hint: "The task runs on. See it with: sandpit task ls " + clean(t.Name)}
 		case <-time.After(taskPoll):
 		}
 		next, err := c.GetTask(ctx, t.Id)

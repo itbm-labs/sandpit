@@ -1,0 +1,146 @@
+[
+  {
+    "name": "only a folder",
+    "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/src/api" },
+    "commands": ["sandpit create claude /home/dev/src/api"]
+  },
+  {
+    "name": "the home folder in the path",
+    "request": { "agent": "codex", "mode": "clone", "start": true, "workspace": "~/src/api", "name": "api-2" },
+    "commands": ["sandpit create codex ~/src/api --mode clone --name api-2"],
+    "sent": { "agent": "codex", "mode": "clone", "start": true, "workspace": "/home/dev/src/api", "name": "api-2" }
+  },
+  {
+    "name": "characters of the shell",
+    "request": {
+      "agent": "claude",
+      "mode": "direct",
+      "start": true,
+      "workspace": "/home/dev/my project's $HOME",
+      "env": { "EMPTY": "", "GREETING": "it's \"me\" & $(id) `x` \\", "HOME_LIKE": "~/x", "PATH_LIKE": "/a:/b" },
+      "agent_args": ["--resume", "", "fix the bug", "=ls", "~/notes", "*.go", "-p"]
+    },
+    "commands": [
+      "sandpit create claude '/home/dev/my project'\\''s $HOME' --env EMPTY= --env 'GREETING=it'\\''s \"me\" & $(id) `x` \\' --env 'HOME_LIKE=~/x' --env PATH_LIKE=/a:/b -- --resume '' 'fix the bug' '=ls' '~/notes' '*.go' -p"
+    ]
+  },
+  {
+    "name": "a home folder path with a space",
+    "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "~/my project" },
+    "commands": ["sandpit create claude '~/my project'"],
+    "sent": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/my project" }
+  },
+  {
+    "name": "no folder and no start",
+    "request": { "agent": "shell", "mode": "mountless", "start": false, "backend": "gvisor", "display": { "width": 1280, "height": 800 } },
+    "commands": ["sandpit create shell --mode mountless --backend gvisor --display=1280x800 --no-start"]
+  },
+  {
+    "name": "resources and a template",
+    "request": {
+      "agent": "claude",
+      "mode": "direct",
+      "start": true,
+      "workspace": "/home/dev/src/api",
+      "template": "ghcr.io/acme/agent:1.2",
+      "resources": { "cpus": 2, "memory_bytes": 1610612736, "disk_bytes": 68719476737 }
+    },
+    "commands": ["sandpit create claude /home/dev/src/api --template ghcr.io/acme/agent:1.2 --cpus 2 --memory 1536MiB --disk 68719476737"]
+  },
+  {
+    "name": "a base template",
+    "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/src/api", "template": "slim" },
+    "commands": ["sandpit create claude /home/dev/src/api --template slim"]
+  },
+  {
+    "name": "the configuration of the user for the agent",
+    "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/src/api", "agent_config": true },
+    "commands": ["sandpit create claude /home/dev/src/api --agent-config"]
+  },
+  {
+    "name": "no configuration of the user for the agent",
+    "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/src/api", "agent_config": false },
+    "commands": ["sandpit create claude /home/dev/src/api --agent-config=false"]
+  },
+  {
+    "name": "more folders in review mode",
+    "request": {
+      "agent": "claude",
+      "mode": "review",
+      "start": true,
+      "workspace": "/home/dev/src/api",
+      "mounts": [
+        { "source": "/home/dev/docs", "destination": "", "read_only": true },
+        { "source": "~/lib", "destination": "/opt/lib", "read_only": true }
+      ],
+      "shadows": ["node_modules", "web/dist files"]
+    },
+    "commands": [
+      "sandpit create claude /home/dev/src/api --mode review --mount /home/dev/docs:ro --mount ~/lib:/opt/lib:ro --shadow node_modules --shadow 'web/dist files'"
+    ],
+    "sent": {
+      "agent": "claude",
+      "mode": "review",
+      "start": true,
+      "workspace": "/home/dev/src/api",
+      "mounts": [
+        { "source": "/home/dev/docs", "destination": "/home/dev/docs", "read_only": true },
+        { "source": "/home/dev/lib", "destination": "/opt/lib", "read_only": true }
+      ],
+      "shadows": ["node_modules", "web/dist files"]
+    }
+  },
+  {
+    "name": "a worktree, SSH keys and no MCP gateway",
+    "request": {
+      "agent": "claude",
+      "mode": "direct",
+      "start": true,
+      "workspace": "/home/dev/src/api",
+      "worktree": "feature/login",
+      "ssh_agent": { "enabled": true, "keys": ["SHA256:AbC+/0123456789012345678901234567890123456=", "me@laptop key"], "confirm": true },
+      "mcp": false
+    },
+    "commands": [
+      "sandpit create claude /home/dev/src/api --worktree feature/login --ssh-agent --ssh-key SHA256:AbC+/0123456789012345678901234567890123456= --ssh-key 'me@laptop key' --no-mcp"
+    ]
+  },
+  {
+    "name": "SSH keys with no approval",
+    "request": {
+      "agent": "claude",
+      "mode": "mountless",
+      "start": true,
+      "ssh_agent": { "enabled": true, "keys": ["me@laptop"], "confirm": false }
+    },
+    "commands": ["sandpit create claude --mode mountless --ssh-agent --ssh-key me@laptop --ssh-confirm=false"]
+  },
+  {
+    "name": "kits with arguments",
+    "request": {
+      "agent": "claude",
+      "mode": "direct",
+      "start": true,
+      "workspace": "/home/dev/src/api",
+      "kits": [{ "ref": "ghcr.io/acme/kits/claude:1" }, { "ref": "ghcr.io/acme/kits/node:2", "args": { "PORTS": "80,443", "VERSION": "22" } }]
+    },
+    "commands": ["sandpit create claude /home/dev/src/api --kit ghcr.io/acme/kits/claude:1 --kit ghcr.io/acme/kits/node:2,PORTS=80,443,VERSION=22"]
+  },
+  {
+    "name": "all hosts for the sandbox",
+    "network": "allow-all",
+    "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/src/My App" },
+    "commands": [
+      "sandpit create claude '/home/dev/src/My App' --name claude-my-app --no-start &&",
+      "sandpit policy allow network '**' --sandbox claude-my-app &&",
+      "sandpit start claude-my-app"
+    ],
+    "sent": { "agent": "claude", "mode": "direct", "start": false, "workspace": "/home/dev/src/My App", "name": "claude-my-app" }
+  },
+  {
+    "name": "no host for a sandbox that does not start",
+    "network": "deny-all",
+    "request": { "agent": "shell", "mode": "mountless", "start": false, "name": "box" },
+    "commands": ["sandpit create shell --mode mountless --name box --no-start &&", "sandpit policy deny network '**' --sandbox box"]
+  }
+]

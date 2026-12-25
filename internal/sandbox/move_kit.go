@@ -416,10 +416,10 @@ func (m *manager) planKitGrant(ctx context.Context, pl *planner, ks *moveKitSpec
 	switch {
 	case !plan.NeedsApproval():
 	case m.kitApprovalsOn():
-		pl.warn("The kits ask for %d permissions that no grant on this host covers. The import asks you to approve them.", len(plan.Widenings))
+		pl.warn("The kits ask for %s that no grant on this host covers. The import asks you to approve them.", permissionCount(len(plan.Widenings)))
 	default:
 		pl.problem(ProblemKitApprovalRequired, kitGrantHint(c),
-			"the kits ask for %d permissions that no grant on this host covers, and approvals are off", len(plan.Widenings))
+			"the kits ask for %s that no grant on this host covers, and approvals are off", permissionCount(len(plan.Widenings)))
 	}
 	return nil
 }

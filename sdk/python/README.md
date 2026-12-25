@@ -1,7 +1,8 @@
 # sandpit-sdk
 
 The Python SDK of the Sandpit daemon API. It works with Python 3.11 or
-later. The import name is `sandpit`.
+later. The name of the package is `sandpit-sdk`, and the import name is
+`sandpit_sdk`.
 
 The models and the calls come from `api/openapi.yaml`. The SDK adds the
 transports, the token, the errors and a helper for each operation. It has
@@ -9,14 +10,31 @@ a sync client and an async client (asyncio, or trio through AnyIO).
 
 ## Install
 
+This package is not on PyPI yet. Do not run `pip install sandpit-sdk`
+before the project says that the package is there. The package `sandpit` on
+PyPI is another project.
+
+Install the SDK from the repository. You need Git and Python 3.11 or later:
+
 ```sh
-pip install sandpit-sdk
+git clone https://github.com/itbm-labs/sandpit.git
+pip install ./sandpit/sdk/python
 ```
+
+To make a wheel for another computer, build it in the clone:
+
+```sh
+cd sandpit/sdk/python
+python -m pip install build
+python -m build --wheel
+```
+
+The wheel is then in the folder `dist`.
 
 ## Connect
 
 ```python
-from sandpit import Client
+from sandpit_sdk import Client
 
 with Client.from_env() as sp:
     info = sp.system_info()
@@ -27,7 +45,7 @@ with Client.from_env() as sp:
 The async client has the same helpers:
 
 ```python
-from sandpit import AsyncClient
+from sandpit_sdk import AsyncClient
 
 async with AsyncClient.from_env() as sp:
     op = await sp.create_sandbox({"agent": "claude", "workspace": "/home/me/project"})
@@ -47,7 +65,7 @@ Use `Client(host, token=..., tls_bundle=..., ssh_command=...)` to give the
 values in code.
 A keyword argument of `Client.from_env` has priority over its variable.
 
-A helper takes a model object of `sandpit.models`, or a mapping with its
+A helper takes a model object of `sandpit_sdk.models`, or a mapping with its
 JSON fields. It returns model objects. The client does not connect until
 the first call. Close it at the end, or use it in a `with` statement.
 
@@ -107,19 +125,23 @@ computer over a safe channel. Then give its path in `SANDPIT_TLS_BUNDLE`
 or in the `tls_bundle` argument. The SDK refuses a bundle that other
 users can read, and a bundle that has expired. The bundle has a token:
 the SDK uses it when you give no other token. You can also give the
-certificates yourself with the `tls` argument (`sandpit.TLSOptions`).
+certificates yourself with the `tls` argument (`sandpit_sdk.TLSOptions`).
 
 ## Streams
 
-Some helpers send or return a tar stream or a stream of lines:
+Some helpers send or return a tar stream, a file or a stream of lines:
 
 | Helper | Stream |
 | --- | --- |
+| `daemon_profile` | Returns a performance profile of the daemon (only on the local socket). |
 | `export_sandbox` | Returns the move bundle of a stopped sandbox. |
+| `export_template` | Returns a template as an image archive. |
+| `history_files` | Returns the files of a conversation in the history as a tar stream. |
+| `history_transcript` | Returns a conversation in the history as Markdown. |
 | `import_sandbox` | Sends a move bundle, and returns the operation. |
 | `import_template` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
 | `policy_log_ocsf` | Returns the network log as OCSF records, one JSON object on each line. |
-| `sandbox_patch` | Returns the patch of a sandbox in review mode. |
+| `sandbox_patch` | Returns the patch of a sandbox in review or clone mode. |
 
 A returned stream is a `ByteStream` (`AsyncByteStream` for the async
 client). Read it with `iter_bytes` or `read`, and close it, or use it in
@@ -137,10 +159,15 @@ answer has a limit of 64 MiB (see `max_response_bytes`).
 models. `ocsf_events` returns the same events as OCSF records (dicts).
 
 ```python
-with sp.events(types=["sandbox.state"], sandbox="my-box") as stream:
+with sp.events(types=["network.decision"], sandbox="my-box") as stream:
     for event in stream:
         print(event.type, stream.last_event_id)
 ```
+
+Some JSON names are also names of Python, for example `type` and `format`.
+The field of the model then ends with `_`, for example `type_`. To read the
+value, you can use both names. To make a model or to change the value, use
+the name with `_`.
 
 When the connection breaks, the stream connects again after a short wait
 (200 ms, doubled up to 5 s). It sends the ID of the last event, so the
@@ -150,10 +177,42 @@ called before each new connection. Give `last_event_id` to start after a
 known event. The first connection is made in the call, so an error of the
 daemon, for example a missing scope, raises there.
 
+To know what an agent does now, read `agent_status` of a sandbox. It is not
+set when the daemon does not know the state. An `agent.state` event tells
+each change:
+
+```python
+with sp.events(types=["agent.state"], sandbox="my-box") as stream:
+    for event in stream:
+        if event.data["state"] in ("finished", "failed", "waiting-input", "waiting-permission"):
+            break
+```
+
 The stream has no read time limit. A line of the stream can have at most
 1 MiB, an event at most 4 MiB, and an OCSF record at most 4 MiB. Close the
 stream from any thread to stop a loop that waits. The events hold data
 from sandboxes, for example host names: do not trust them.
+
+## Logs of a sandbox
+
+`sandbox_logs` returns the output of the agent and the log of the helper
+process as an iterator of `SandboxLogEntry` models:
+
+```python
+with sp.sandbox_logs("my-box", tail=100) as logs:
+    for entry in logs:
+        print(entry.source, entry.message)
+```
+
+The daemon keeps the logs after the sandbox stops, and removes them with
+the sandbox. Set `source` to `"agent"` or `"helper"` to get one of the two
+logs. With `follow=True`, the stream waits for new entries until the
+sandbox stops, and it has no read time limit. Close the stream from any
+thread to stop a loop that waits. The stream does not connect again when
+the connection breaks. A line of the stream can have at most 1 MiB.
+
+The messages come from the sandbox. The daemon removes the control
+characters from them. Do not trust the text.
 
 ## Attach
 
@@ -162,12 +221,27 @@ from sandboxes, for example host names: do not trust them.
 ```python
 import sys
 
-import sandpit
+import sandpit_sdk
 
 ex = sp.create_exec("my-box", {"cmd": ["bash"], "tty": True, "stdin": True})
 with sp.attach(ex.id, cols=80, rows=24) as session:
-    code = session.run(stdin=sys.stdin.buffer, stdout=sys.stdout.buffer, detach_keys=sandpit.DEFAULT_DETACH_KEYS)
+    code = session.run(stdin=sys.stdin.buffer, stdout=sys.stdout.buffer, detach_keys=sandpit_sdk.DEFAULT_DETACH_KEYS)
 ```
+
+The async client runs a command and reads its output like this:
+
+```python
+import io
+
+ex = await sp.create_exec("my-box", {"cmd": ["npm", "test"]})
+async with sp.attach(ex.id) as session:
+    output = io.BytesIO()
+    code = await session.run(stdout=output)
+```
+
+You can also await the call: `session = await sp.attach(ex.id)`. Then close
+the session with `aclose`. The other calls that open a stream or a session
+work in the same way, for example `events` and `copy_from`.
 
 `run` copies stdin and the output until the command exits, and returns
 the exit code. The detach keys (Ctrl-P Ctrl-Q) end the attach and leave
@@ -185,6 +259,15 @@ an SSH client needs (`recv`, `send`, `sendall`, `settimeout`, `close`),
 for example for `paramiko.Transport(conn)`. The async form is an AnyIO
 byte stream. A message of the stream can have at most 1 MiB.
 
+## Connect to a port of a sandbox
+
+`dial_port` opens a byte stream to a TCP port on the loopback address of a
+running sandbox. The port needs no published port. The sync form has the
+methods `recv`, `send`, `sendall`, `settimeout` and `close`, and the async
+form is an AnyIO byte stream. `send_eof` tells the server that no more data
+comes, and the stream still gives the answer. A port with no server gives
+the reason `port_closed`.
+
 ## Files
 
 `copy_from` returns a tar stream of a path in a sandbox. `copy_to` sends
@@ -193,13 +276,14 @@ tar header of a path, with no file data.
 
 The stream of `copy_from` comes from the guest, so do not trust it. Write
 it to the host only with `extract_tar` (`extract_tar_async` for the async
-client), and set `rename` to the expected top name:
+client), and set `rename` to the expected top name. The target folder must
+exist:
 
 ```python
-import sandpit
+import sandpit_sdk
 
 with sp.copy_from("my-box", "/home/agent/project/out") as stream:
-    sandpit.extract_tar(stream, "/home/me/results", rename="out")
+    sandpit_sdk.extract_tar(stream, "/home/me/results", rename="out")
 ```
 
 `extract_tar` keeps to the rules of the Go SDK:
@@ -234,7 +318,7 @@ the stream again when the connection breaks.
 ## Calls with no helper
 
 `Client.raw` is the client that `openapi-python-client` generated. Use it
-with the functions of `sandpit._generated.api`. It uses the connections,
+with the functions of `sandpit_sdk._generated.api`. It uses the connections,
 the token and the limits of the `Client`. `Client.request` and
 `Client.stream` send a request to a path of the API.
 
@@ -279,7 +363,7 @@ client raises a `ValueError` and sends nothing.
 
 A newer daemon can send a value that this SDK does not know, for example
 a new state. The SDK keeps the value: the member has the name `UNKNOWN`
-and the value of the daemon. Use `sandpit.is_known(member)` to find these
+and the value of the daemon. Use `sandpit_sdk.is_known(member)` to find these
 values.
 
 ## Text from a sandbox
@@ -287,14 +371,14 @@ values.
 Some text comes from a guest, for example the output of a command, a
 patch or the name of a file. Do not trust it. Remove the control
 characters before you show it on a terminal, for example with
-`sandpit.clean_text`. The SDK removes them from the messages of its
+`sandpit_sdk.clean_text`. The SDK removes them from the messages of its
 errors.
 
 ## Development
 
 ```sh
 make sdk-fake        # builds bin/sandpit-sdk-fake, a fake daemon for the tests
-make sdk-generate    # writes src/sandpit/_generated from api/openapi.yaml
+make sdk-generate    # writes src/sandpit_sdk/_generated from api/openapi.yaml
 make sdk-check       # generates the code and runs ruff, mypy and pytest
 make sdk-test        # runs pytest against the fake daemon
 python -m pytest e2e # runs the e2e tests against the daemon of SANDPIT_HOST
@@ -308,5 +392,5 @@ not set. With `SANDPIT_E2E_REQUIRE=1`, a missing `SANDPIT_HOST` is a
 failure. `make sdk-test` does not run them.
 
 The Makefile installs the tools of `requirements-dev.txt` in
-`.cache/sdk-venv`. Commit the files in `src/sandpit/_generated`.
+`.cache/sdk-venv`. Commit the files in `src/sandpit_sdk/_generated`.
 `make sdk-check` fails when they are not up to date.

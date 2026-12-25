@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -67,9 +68,11 @@ type editorEnv struct {
 	// code and cursor are the paths of the fake editor programs; "" for
 	// none.
 	code, cursor string
-	cli          string
-	files        editor.Files
-	userConfig   string
+	// other are the paths of more fake editor programs, by their names.
+	other      map[string]string
+	cli        string
+	files      editor.Files
+	userConfig string
 	// proxyIn and proxyOut replace stdin and stdout when they are not nil.
 	proxyIn  io.Reader
 	proxyOut io.Writer
@@ -101,6 +104,19 @@ func newEditorEnv(t *testing.T) *editorEnv {
 	return e
 }
 
+// addPath adds a folder or a file to the sandboxes of the fake daemon.
+func (e *editorEnv) addPath(path string, typ byte) {
+	e.t.Helper()
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	if err := errors.Join(w.WriteHeader(&tar.Header{Name: filepath.Base(path), Typeflag: typ, Mode: 0o755}), w.Close()); err != nil {
+		e.t.Fatal(err)
+	}
+	e.srv.Lock()
+	defer e.srv.Unlock()
+	e.srv.Files["*:"+path] = b.Bytes()
+}
+
 // fakeProgram writes a program that does nothing, and returns its path.
 func fakeProgram(t *testing.T, dir, name string) string {
 	t.Helper()
@@ -120,6 +136,8 @@ func (e *editorEnv) deps() Deps {
 			return e.code, nil
 		case name == "cursor" && e.cursor != "":
 			return e.cursor, nil
+		case e.other[name] != "":
+			return e.other[name], nil
 		}
 		return "", exec.ErrNotFound
 	}
@@ -226,6 +244,7 @@ func TestEditorOpen(t *testing.T) {
 	}
 
 	// A second open asks no question: the Include line is there.
+	e.addPath("/srv/data", tar.TypeDir)
 	e.mustRun(0, "editor", "open", "box", "--path", "/srv/My App/../data", "--format", "json")
 	var out map[string]string
 	if err := json.Unmarshal([]byte(e.out()), &out); err != nil {
@@ -244,7 +263,7 @@ func TestEditorOpenInclude(t *testing.T) {
 	e.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", Workdir: ptr("/home/agent/workspace")})
 
 	// No terminal: open stops before the editor starts.
-	e.mustRun(1, "editor", "open", "box")
+	e.mustRun(125, "editor", "open", "box")
 	line := editor.IncludeLine(e.files.Config)
 	if !strings.Contains(e.errs(), "Hint: Run: sandpit editor setup --yes. Or add this line at the top of "+e.userConfig+": "+line) {
 		t.Errorf("stderr: %s", e.errs())
@@ -254,7 +273,7 @@ func TestEditorOpenInclude(t *testing.T) {
 	}
 	// --no-input stops too, also with a terminal.
 	e.term.isTerm = true
-	e.mustRun(1, "editor", "open", "box", "--no-input")
+	e.mustRun(125, "editor", "open", "box", "--no-input")
 
 	// No: the file does not change, and the editor starts.
 	e.harness.stdin = strings.NewReader("n\n")
@@ -380,6 +399,7 @@ func TestEditorOpenCursor(t *testing.T) {
 	e.srv.Rules = append(e.srv.Rules, api.PolicyRule{Id: "r1", Decision: api.RuleDecisionAllow, Hosts: []string{"downloads.cursor.com"}})
 
 	// With no --editor, open finds Cursor.
+	e.addPath("/srv/My App", tar.TypeDir)
 	e.mustRun(0, "editor", "open", "box", "--yes", "--path", "/srv/My App")
 	want := []string{e.cursor, "--folder-uri", "vscode-remote://ssh-remote+box.sandpit/srv/My%20App"}
 	if got := e.runner.starts(); len(got) != 1 || !slices.Equal(got[0], want) {
@@ -398,11 +418,66 @@ func TestEditorOpenCursor(t *testing.T) {
 	}
 	e.cursor = ""
 	e.mustRun(125, "editor", "open", "box")
-	if !strings.Contains(e.errs(), "Hint: Install VS Code or Cursor") {
+	if !strings.Contains(e.errs(), "Hint: Install one of the editors, for example VS Code or Cursor") {
 		t.Errorf("stderr: %s", e.errs())
 	}
 	if len(e.runner.starts()) != 1 {
 		t.Error("an editor started after an error")
+	}
+}
+
+// TestEditorOpenPath checks the folder of --path in the sandbox before the
+// editor starts.
+func TestEditorOpenPath(t *testing.T) {
+	e := newEditorEnv(t)
+	e.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", Workdir: ptr("/w")})
+	e.addPath("/w/docs", tar.TypeDir)
+	e.addPath("/w/README.md", tar.TypeReg)
+	for _, tc := range []struct{ path, want, hint string }{
+		{"/w/dosc", "the folder /w/dosc does not exist in sandbox box", "sandpit exec box -- mkdir -p FOLDER"},
+		{"/w/README.md", "/w/README.md in sandbox box is not a folder", "Give the folder of the file with --path."},
+	} {
+		e.mustRun(125, "editor", "open", "box", "--yes", "--path", tc.path)
+		if !strings.Contains(e.errs(), tc.want) || !strings.Contains(e.errs(), tc.hint) {
+			t.Errorf("--path %s: stderr %s", tc.path, e.errs())
+		}
+	}
+	if len(e.runner.starts()) != 0 {
+		t.Fatal("an editor started after an error")
+	}
+	e.mustRun(0, "editor", "open", "box", "--yes", "--path", "/w/docs")
+	if got := e.runner.starts(); len(got) != 1 || got[0][2] != "vscode-remote://ssh-remote+box.sandpit/w/docs" {
+		t.Errorf("started %q", got)
+	}
+}
+
+// TestEditorOpenOtherEditors opens a sandbox in each editor that is not VS
+// Code or Cursor, with a fake program.
+func TestEditorOpenOtherEditors(t *testing.T) {
+	for _, tc := range []struct{ name, title, program, exts, warn string }{
+		{"code-insiders", "VS Code Insiders", "code-insiders", "ms-vscode-remote.remote-ssh\n", ""},
+		{"codium", "VSCodium", "codium", "ms-vscode-remote.remote-ssh\n", "jeanp413.open-remote-ssh"},
+		{"codium", "VSCodium", "codium", "jeanp413.open-remote-ssh\n", ""},
+		{"windsurf", "Windsurf (Devin Desktop)", "devin-desktop", "", ""},
+		{"windsurf", "Windsurf (Devin Desktop)", "windsurf", "", ""},
+	} {
+		t.Run(tc.program, func(t *testing.T) {
+			e := newEditorEnv(t)
+			e.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", Workdir: ptr("/w")})
+			e.runner.exts = tc.exts
+			e.other = map[string]string{tc.program: fakeProgram(t, filepath.Dir(e.code), tc.program)}
+			e.mustRun(0, "editor", "open", "box", "--yes", "--editor", tc.name)
+			want := []string{e.other[tc.program], "--folder-uri", "vscode-remote://ssh-remote+box.sandpit/w"}
+			if got := e.runner.starts(); len(got) != 1 || !slices.Equal(got[0], want) {
+				t.Errorf("started %q, want %q", got, want)
+			}
+			if !strings.Contains(e.errs(), "Opened box in "+tc.title+".") {
+				t.Errorf("stderr: %s", e.errs())
+			}
+			if warned := strings.Contains(e.errs(), "Warning"); warned != (tc.warn != "") || !strings.Contains(e.errs(), tc.warn) {
+				t.Errorf("want a warning with %q, stderr: %s", tc.warn, e.errs())
+			}
+		})
 	}
 }
 
@@ -415,7 +490,7 @@ func TestEditorOpenErrors(t *testing.T) {
 		code int
 		want string
 	}{
-		{[]string{"editor", "open", "box", "--editor", "vim"}, 125, `unknown editor "vim": use code or cursor`},
+		{[]string{"editor", "open", "box", "--editor", "vim"}, 125, `unknown editor "vim": use code, cursor, code-insiders, codium or windsurf`},
 		{[]string{"editor", "open", "box", "--path", "work"}, 125, `--path "work" is not an absolute folder`},
 		{[]string{"editor", "open", "box", "--yes"}, 125, "sandbox box has no working folder"},
 		{[]string{"editor", "open", "box-mcp", "--yes"}, 125, "box-mcp is a helper sandbox"},
@@ -522,7 +597,7 @@ func TestEditorSetup(t *testing.T) {
 	if err := os.Remove(e.userConfig); err != nil {
 		t.Fatal(err)
 	}
-	e.mustRun(1, "editor", "setup")
+	e.mustRun(125, "editor", "setup")
 	if !strings.Contains(e.errs(), "Hint: Run: sandpit editor setup --yes.") {
 		t.Errorf("stderr: %s", e.errs())
 	}
@@ -619,7 +694,7 @@ func TestEditorRemove(t *testing.T) {
 	e.mustRun(0, "editor", "setup", "--yes")
 
 	// No terminal: remove asks, so it stops.
-	e.mustRun(1, "editor", "remove")
+	e.mustRun(125, "editor", "remove")
 	if !strings.Contains(e.errs(), "Hint: Run: sandpit editor remove --yes") || e.read(e.files.Config) == "" {
 		t.Errorf("stderr: %s", e.errs())
 	}

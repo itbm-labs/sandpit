@@ -27,6 +27,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
@@ -58,20 +59,50 @@ type Options struct {
 	Drivers   map[string]backend.Driver
 	// DefaultBackend returns the backend that a new sandbox gets.
 	DefaultBackend func() string
-	Logger         *slog.Logger
+	// CheckBackend checks a backend of Drivers now, and keeps the result
+	// for the next create. Nil means the check of the driver.
+	CheckBackend func(ctx context.Context, name string) backend.Check
+	Logger       *slog.Logger
 	// CustomSecrets holds the definitions of the custom secrets. The
 	// gateway and the sandbox manager must use the same store. With nil,
 	// the API refuses to make a custom secret.
 	CustomSecrets *credentials.CustomStore
+	// Rejections keeps the secrets that a server refused. The injector of
+	// the gateway must use the same value. Nil means that the API shows no
+	// refused secret.
+	Rejections *credentials.Rejections
+	// VerifyClient sends the request that checks a secret (POST
+	// /v1/secrets/{scope}/{name}/verify). With nil, the endpoint answers
+	// 501 not_implemented.
+	VerifyClient *http.Client
 	// Shutdown stops the daemon, as SIGTERM does. POST
 	// /v1/system/shutdown calls it after it writes the answer. It must
 	// not block. With nil, the endpoint answers 503 unavailable.
 	Shutdown func()
+	// Reload reads the settings and the policy again, as SIGHUP does. POST
+	// /v1/system/reload calls it. With nil, the endpoint answers 503
+	// unavailable.
+	Reload func() ReloadReport
+	// SystemProxy returns the proxy of the settings of the operating system
+	// that the daemon uses when nothing else gives one, or "", and tells if
+	// these settings have a proxy script. It can be nil.
+	SystemProxy func() (proxy string, script bool)
+	// RestartKeys returns the settings with a new value that applies only
+	// after a restart of the daemon. Nil means none.
+	RestartKeys func() []string
+	// LogLevel returns the level of the daemon log. PUT
+	// /v1/system/log-level changes it. With nil, or a nil result, the
+	// endpoint answers 503 unavailable.
+	LogLevel func() *slog.LevelVar
 	// OAuth runs the OAuth logins on the host (POST
 	// /v1/secrets/{scope}/{name}/login), and revokes an OAuth record that
 	// DELETE /v1/secrets/{scope}/{name} removes. With nil, the login
 	// endpoints answer 503 unavailable.
 	OAuth *oauth.Manager
+	// Connections gives the open connections of the sandboxes. The gateway
+	// implements it. With nil, GET /v1/policy/connections answers 503
+	// unavailable.
+	Connections ConnectionLister
 	// Mirror is the registry mirror of the daemon: GET /v1/system/info
 	// and GET /v1/system/df give the size of its cache, and DELETE
 	// /v1/system/mirror empties it. With nil, the system info has no
@@ -95,6 +126,12 @@ type Options struct {
 	Org OrgPolicy
 	// Sinks are the event sinks.
 	Sinks SinkService
+	// Notifications makes the notifications about the agents. With nil,
+	// SystemInfo has no notifications.
+	Notifications NotificationService
+	// Usage has the tokens of the agents and the budgets. With nil, its
+	// endpoints give not_implemented.
+	Usage UsageService
 	// Plugins lists the driver plug-ins.
 	Plugins PluginLister
 	// Tasks runs the tasks (tasks.go). With nil, their endpoints answer

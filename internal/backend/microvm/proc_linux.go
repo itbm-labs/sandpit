@@ -54,10 +54,12 @@ func startProcess(vmmPath string, args []string, logf *os.File, dieWithDaemon bo
 	return cmd, nil
 }
 
-// namespaceHint adds advice to an error of a start in new namespaces.
+// namespaceHint adds advice to an error of a start in new namespaces. Here
+// ENOSPC is the limit of the user for namespaces, and not a full disk, so
+// the error does not keep its kind.
 func namespaceHint(err error) error {
 	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EUSERS) {
-		return fmt.Errorf("%w; the host does not allow new user and network namespaces for this user", err)
+		return fmt.Errorf("%v; the host does not allow new user and network namespaces for this user", err)
 	}
 	return err
 }
@@ -111,6 +113,13 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 
 // isHelper tells if pid is a running "sandpit-vmm krun --config cfg".
 func isHelper(pid int, cfg string) bool { return helperproc.IsHelper(pid, helperCommand, cfg) }
+
+// helperRunDir returns the runtime folder of the running helper pid of
+// sandbox id, or "" when pid is no such helper. An earlier daemon can have
+// started it with another runtime folder than run.
+func helperRunDir(pid int, id, _ string) string {
+	return helperproc.RuntimeDirOf(pid, helperCommand, id)
+}
 
 // dialSocket connects to the Unix socket p. It does not follow a link.
 func dialSocket(ctx context.Context, p string) (net.Conn, error) {

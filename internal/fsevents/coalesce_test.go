@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -70,7 +71,8 @@ func TestCoalesceMerge(t *testing.T) {
 
 func TestCoalesceWindow(t *testing.T) {
 	w := newWatch(1, nil, nil)
-	w.window = 30 * time.Millisecond
+	const window = 30 * time.Millisecond
+	w.window = window
 	start := time.Now()
 	go func() {
 		w.add(ev(0, "f", guestproto.FSWrite, false), false)
@@ -78,8 +80,8 @@ func TestCoalesceWindow(t *testing.T) {
 		w.add(ev(0, "f", guestproto.FSWrite, false), false)
 	}()
 	b := take(t, w)
-	if d := time.Since(start); d < w.window {
-		t.Errorf("Next returned after %v, before the window of %v", d, w.window)
+	if d := time.Since(start); d < window {
+		t.Errorf("Next returned after %v, before the window of %v", d, window)
 	}
 	if len(b) != 1 || b[0].Path != "f" {
 		t.Errorf("batch %v, want one event of f", b)
@@ -90,6 +92,70 @@ func TestCoalesceWindow(t *testing.T) {
 	defer cancel()
 	if _, err := w.Next(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Next with no events: %v", err)
+	}
+}
+
+// In a burst, the window grows, so that one batch has more changes of a path.
+// A small batch ends the burst.
+func TestCoalesceBurst(t *testing.T) {
+	w, c := testWatch(1)
+	burst := func(n int) {
+		for i := range n {
+			w.add(ev(0, fmt.Sprintf("f%d", i), guestproto.FSCreate, false), false)
+		}
+	}
+	ready := func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		_, err := w.Next(ctx)
+		return err == nil
+	}
+	want := Window
+	for range 8 {
+		burst(burstEvents)
+		if c.add(want - 1); ready() {
+			t.Fatalf("a batch before the window of %v", want)
+		}
+		c.add(1)
+		if b := take(t, w); len(b) != burstEvents {
+			t.Fatalf("%d events", len(b))
+		}
+		want = min(2*want, MaxWindow)
+	}
+	// Many events do not wait, also when Next already waits.
+	got := make(chan int, 1)
+	go func() {
+		b, _ := w.Next(context.Background())
+		got <- len(b)
+	}()
+	w.add(ev(0, "first", guestproto.FSCreate, false), false)
+	time.Sleep(20 * time.Millisecond)
+	burst(burstFull)
+	select {
+	case n := <-got:
+		if n != MaxBatch {
+			t.Errorf("%d events", n)
+		}
+	case <-time.After(MaxWindow / 2):
+		t.Error("the events of a burst wait for the window")
+	}
+	n := MaxBatch
+	for n < burstFull+1 {
+		n += len(take(t, w))
+	}
+	if n != burstFull+1 || len(w.events) != 0 {
+		t.Errorf("%d events in the batches, %d wait", n, len(w.events))
+	}
+	// The first small batch ends the burst.
+	burst(1)
+	if c.add(Window); ready() {
+		t.Error("the rest of a batch ends the burst")
+	}
+	c.add(MaxWindow)
+	take(t, w)
+	burst(1)
+	if c.add(Window); !ready() {
+		t.Error("the window stays long after the burst")
 	}
 }
 
@@ -111,9 +177,9 @@ func TestCoalesceOverflow(t *testing.T) {
 	if len(got) != 1 || got[0] != (guestproto.FSEvent{Kind: guestproto.FSOverflow}) {
 		t.Fatalf("batch %v, want one overflow event", got)
 	}
-	// After the overflow, events wait again.
+	// After the overflow, events wait again. The overflow is a burst.
 	w.add(ev(1, "x", guestproto.FSCreate, false), false)
-	c.add(Window)
+	c.add(2 * Window)
 	if got := take(t, w); len(got) != 1 || got[0].Path != "x" {
 		t.Errorf("batch after the overflow %v", got)
 	}
@@ -129,18 +195,18 @@ func TestCoalesceOverflow(t *testing.T) {
 
 func TestCoalesceBatchLimits(t *testing.T) {
 	w, c := testWatch(1)
-	n := guestproto.MaxFSBatch + 10
+	n := MaxBatch + 10
 	for i := 0; i < n; i++ {
 		w.add(ev(0, fmt.Sprintf("f%d", i), guestproto.FSCreate, false), false)
 	}
 	c.add(Window)
 	b1 := take(t, w)
-	if len(b1) != guestproto.MaxFSBatch {
-		t.Fatalf("first batch has %d events, want %d", len(b1), guestproto.MaxFSBatch)
+	if len(b1) != MaxBatch {
+		t.Fatalf("first batch has %d events, want %d", len(b1), MaxBatch)
 	}
 	// The rest is ready at once.
 	b2 := take(t, w)
-	if len(b2) != 10 || b2[0].Path != fmt.Sprintf("f%d", guestproto.MaxFSBatch) {
+	if len(b2) != 10 || b2[0].Path != fmt.Sprintf("f%d", MaxBatch) {
 		t.Fatalf("second batch %d events, first %v", len(b2), b2[0])
 	}
 
@@ -149,7 +215,7 @@ func TestCoalesceBatchLimits(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		w.add(ev(0, fmt.Sprintf("%s%04d", long, i), guestproto.FSWrite, false), false)
 	}
-	c.add(Window)
+	c.add(MaxWindow)
 	total := 0
 	for total < 200 {
 		b := take(t, w)
@@ -213,6 +279,37 @@ func TestCoalesceEcho(t *testing.T) {
 	}
 }
 
+// A busy guest needs a long time for a batch. The time for the echo starts
+// again when the guest is ready.
+func TestCoalesceEchoAcked(t *testing.T) {
+	w, c := testWatch(1)
+	batch := []guestproto.FSEvent{ev(0, "a/f", guestproto.FSWrite, false)}
+	start := c.now()
+	w.Replayed(batch)
+	c.add(EchoWindow + time.Second)
+	w.Acked(batch)
+	c.add(EchoWindow)
+	w.add(ev(0, "a/f", guestproto.FSAttrib, false), true)
+	w.add(ev(0, "a", guestproto.FSAttrib, true), true)
+	if len(w.events) != 0 {
+		t.Errorf("an echo after the ack is an event: %v", w.events)
+	}
+	// A host write during the replay is not an echo on macOS and Windows.
+	if at, ok := w.replayTime(key{0, "a/f"}); !ok || !at.Equal(start) {
+		t.Errorf("the time of the replay is %v, %v, want %v", at, ok, start)
+	}
+	c.add(time.Millisecond)
+	w.add(ev(0, "a/f", guestproto.FSAttrib, false), true)
+	if len(w.events) != 1 {
+		t.Error("an event after the window is an echo")
+	}
+	// An ack of a path with no replay marks nothing.
+	w.Acked([]guestproto.FSEvent{ev(0, "other", guestproto.FSWrite, false)})
+	if _, ok := w.echo[key{0, "other"}]; ok {
+		t.Error("an ack marks a path with no replay")
+	}
+}
+
 func TestEchoBounded(t *testing.T) {
 	w, c := testWatch(1)
 	for i := 0; i < 3*maxEcho; i++ {
@@ -228,7 +325,9 @@ func TestEchoBounded(t *testing.T) {
 	}
 }
 
-func TestWatchCloseAndLimit(t *testing.T) {
+func TestWatchCloseAndLimit(t *testing.T) { synctest.Test(t, testWatchCloseAndLimit) }
+
+func testWatchCloseAndLimit(t *testing.T) {
 	called := make(chan struct{}, 4)
 	released := 0
 	w := newWatch(1, func() { called <- struct{}{} }, func() { released++ })
@@ -254,7 +353,7 @@ func TestWatchCloseAndLimit(t *testing.T) {
 		_, err := w.Next(context.Background())
 		errc <- err
 	}()
-	time.Sleep(5 * time.Millisecond)
+	synctest.Wait() // Next waits for the end of the window.
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +378,7 @@ func TestWatchCloseAndLimit(t *testing.T) {
 }
 
 func TestJSONStringLen(t *testing.T) {
-	cases := []string{"", "a/b", `"\`, "\n\r\t\b\f", "\x01\x1f", "<>&", "  ", "é漢字🙂", "‧‪"}
+	cases := []string{"", "a/b", `"\`, "\n\r\t\b\f", "\x01\x1f", "<>&", "  ", "é漢字🙂", "‧\u202a"}
 	r := rand.New(rand.NewPCG(1, 2))
 	alphabet := []rune{'a', '/', '"', '\\', '\n', 0x01, '<', '&', 'é', 0x2028, 0x2029, '🙂', 0x7f}
 	for i := 0; i < 500; i++ {

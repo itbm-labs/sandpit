@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -18,6 +19,7 @@ import (
 type moveOpts struct {
 	name, workspace, backend string
 	dropMounts, keep         bool
+	allowSensitive           bool
 	start, noStart, force    bool
 }
 
@@ -83,6 +85,7 @@ SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.`,
 	fs.StringVar(&o.name, "name", "", "name of the sandbox on the target (default: the same name)")
 	fs.StringVar(&o.workspace, "workspace", "", "workspace on the target host for direct and review mode: an absolute path of a folder that exists there (default: the same path)")
 	fs.BoolVar(&o.dropMounts, "drop-mounts", false, "leave out the extra mounts of the sandbox")
+	fs.BoolVar(&o.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount on the target that is the home folder of the user, that holds it, or that has keys or logins")
 	fs.StringVar(&o.backend, "backend", "", "backend of the sandbox on the target (default: the backend of the sandbox)")
 	fs.BoolVar(&o.keep, "keep", false, "keep the sandbox on the source, stopped")
 	fs.BoolVar(&o.start, "start", false, "start the sandbox on the target (default: when it ran on the source)")
@@ -107,7 +110,7 @@ func (a *app) moveSandbox(cmd *cobra.Command, name, host string, o moveOpts) err
 	if err != nil {
 		return err
 	}
-	mo := client.MoveOptions{Name: o.name, DropMounts: o.dropMounts, Backend: o.backend, Keep: o.keep, Force: o.force}
+	mo := client.MoveOptions{Name: o.name, DropMounts: o.dropMounts, Backend: o.backend, Keep: o.keep, Force: o.force, AllowSensitive: o.allowSensitive}
 	if o.workspace != "" {
 		if dst.Remote() {
 			mo.Workspace, err = serverPath(cmd, "--workspace", o.workspace)
@@ -242,18 +245,18 @@ func (a *app) moveTarget(v string) (*client.Client, error) {
 func (a *app) moveCommand(name, host string, o moveOpts) string {
 	parts := []string{"sandpit"}
 	if a.host != "" {
-		parts = append(parts, "--host", shellWord(a.host))
+		parts = append(parts, "--host", shellquote.Word(a.host))
 	}
-	parts = append(parts, "move", shellWord(name), shellWord(host))
+	parts = append(parts, "move", shellquote.Word(name), shellquote.Word(host))
 	for _, f := range []struct{ flag, val string }{{"--name", o.name}, {"--workspace", o.workspace}, {"--backend", o.backend}} {
 		if f.val != "" {
-			parts = append(parts, f.flag, shellWord(f.val))
+			parts = append(parts, f.flag, shellquote.Word(f.val))
 		}
 	}
 	for _, f := range []struct {
 		flag string
 		on   bool
-	}{{"--drop-mounts", o.dropMounts}, {"--keep", o.keep}, {"--start", o.start}, {"--no-start", o.noStart}} {
+	}{{"--drop-mounts", o.dropMounts}, {"--allow-sensitive-folders", o.allowSensitive}, {"--keep", o.keep}, {"--start", o.start}, {"--no-start", o.noStart}} {
 		if f.on {
 			parts = append(parts, f.flag)
 		}
@@ -283,18 +286,52 @@ func (a *app) moveError(err error, name, host string) error {
 			hint: "Give another HOST. List the saved hosts with: sandpit host ls",
 		}
 	case errors.Is(err, context.Canceled):
-		hint := "When the move stopped the sandbox, it started it again on the source. See the sandbox with: sandpit ps"
-		if strings.Contains(err.Error(), "did not start again") {
-			// client.Move could not start the source sandbox again.
-			start := "sandpit start " + shellWord(name)
-			if a.host != "" {
-				start = "sandpit --host " + shellWord(a.host) + " start " + shellWord(name)
-			}
-			hint = "The sandbox did not start again on the source. Start it with: " + start
+		hint := "When the move stopped the sandbox, it started it again on the source. See the sandbox with: " + a.sourceCommand("ps", "")
+		if notRestarted(err) {
+			hint = "The sandbox did not start again on the source. Start it with: " + a.sourceCommand("start", name)
 		}
-		return &cmdError{msg: "the move was cancelled", hint: hint}
+		return &stopError{code: exitInterrupted, msg: "the move was cancelled", hint: hint}
+	case notRestarted(err):
+		return &sandpitError{msg: err.Error(), hint: "Start the sandbox on the source with: " + a.sourceCommand("start", name)}
 	}
 	return err
+}
+
+// notRestarted tells if client.Move stopped the source sandbox and could not
+// start it again.
+func notRestarted(err error) bool {
+	return strings.Contains(err.Error(), "did not start again on the source daemon")
+}
+
+// sourceCommand returns a command line for the source daemon of a move, for
+// a hint. The words are quoted for a shell.
+func (a *app) sourceCommand(command, name string) string {
+	parts := []string{"sandpit"}
+	if a.host != "" {
+		parts = append(parts, "--host", shellquote.Word(a.host))
+	}
+	parts = append(parts, command)
+	if name != "" {
+		parts = append(parts, shellquote.Word(name))
+	}
+	return strings.Join(parts, " ")
+}
+
+// moveWarnings returns the warnings of a move. A warning about the source
+// sandbox gets the command that corrects it.
+func (a *app) moveWarnings(res *client.MoveResult) []string {
+	out := make([]string, 0, len(res.WarningDetails))
+	for _, w := range res.WarningDetails {
+		text := w.Message
+		switch w.Kind {
+		case client.MoveWarningSourceStopped:
+			text += " Start it with: " + a.sourceCommand("start", w.Sandbox)
+		case client.MoveWarningSourceStays:
+			text += " Remove it there with: " + a.sourceCommand("rm", w.Sandbox)
+		}
+		out = append(out, text)
+	}
+	return out
 }
 
 // movedJSON is the JSON output of sandpit move.
@@ -307,14 +344,11 @@ type movedJSON struct {
 
 // printMoved shows the result of a move.
 func (a *app) printMoved(res *client.MoveResult, host string) error {
+	warnings := a.moveWarnings(res)
 	if a.jsonOut() {
-		w := res.Warnings
-		if w == nil {
-			w = []string{}
-		}
-		return a.printJSON(movedJSON{Sandbox: res.Sandbox, Target: host, Warnings: w, SourceRemoved: res.SourceRemoved})
+		return a.printJSON(movedJSON{Sandbox: res.Sandbox, Target: host, Warnings: warnings, SourceRemoved: res.SourceRemoved})
 	}
-	for _, w := range res.Warnings {
+	for _, w := range warnings {
 		a.warnf("%s", oneLine(w))
 	}
 	if a.quiet {

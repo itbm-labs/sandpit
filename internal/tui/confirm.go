@@ -25,14 +25,6 @@ type prompt struct {
 	no tea.Cmd
 }
 
-// askMsg opens a prompt.
-type askMsg struct{ p *prompt }
-
-// ask returns a command that asks a question. Use it when the question
-// comes from a command. To ask a question when the user pushes a key, use
-// env.ask: then the next key goes to the question.
-func ask(p prompt) tea.Cmd { return func() tea.Msg { return askMsg{p: &p} } }
-
 // ask shows a question now. Keys go to the question until the user
 // answers it.
 func (e *env) ask(p prompt) { e.prompt = &p }
@@ -74,9 +66,7 @@ func (p *prompt) view(st *styles, w, h int) string {
 		lines = append(lines, "")
 	}
 	for _, l := range p.lines {
-		for _, wrapped := range wrap(l, inner) {
-			lines = append(lines, wrapped)
-		}
+		lines = append(lines, wrap(l, inner)...)
 	}
 	yes := "yes"
 	if p.yesLabel != "" {

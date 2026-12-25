@@ -27,7 +27,7 @@ func TestSecretSetCustom(t *testing.T) {
 	}
 	var body api.SecretValue
 	h.body("PUT", "/v1/secrets/global/stripe", &body)
-	if body.Value != value || body.Custom == nil || body.Custom.Host != "api.stripe.com" || body.Custom.Env == nil ||
+	if body.Value != value || body.Custom == nil || str(body.Custom.Host) != "api.stripe.com" || body.Custom.Env == nil ||
 		strings.Join(*body.Custom.Env, ",") != "STRIPE_API_KEY,STRIPE_KEY" || body.Custom.Prefix == nil || *body.Custom.Prefix != "sk_test_" {
 		t.Errorf("body = %+v", body)
 	}
@@ -140,17 +140,17 @@ func TestSecretSetCustomErrors(t *testing.T) {
 	}
 	// An empty value.
 	h.stdin = strings.NewReader("\n")
-	if code := h.run("secret", "set-custom", "stripe", "--host", "api.stripe.com"); code != 1 || !strings.Contains(h.errs(), "the secret is empty") {
+	if code := h.run("secret", "set-custom", "stripe", "--host", "api.stripe.com"); code != 125 || !strings.Contains(h.errs(), "the secret is empty") {
 		t.Errorf("empty: exit %d, %q", code, h.errs())
 	}
-	// The daemon refuses a short value and a host with a wildcard.
+	// The daemon refuses a short value and a host with a path.
 	h.stdin = strings.NewReader("short")
 	if code := h.run("secret", "set-custom", "stripe", "--host", "api.stripe.com"); code == 0 || !strings.Contains(h.errs(), "at least 8 bytes") {
 		t.Errorf("short: exit %d, %q", code, h.errs())
 	}
 	h.stdin = strings.NewReader(value)
-	if code := h.run("secret", "set-custom", "stripe", "--host", "*.stripe.com"); code == 0 || !strings.Contains(h.errs(), "one host") {
-		t.Errorf("wildcard: exit %d, %q", code, h.errs())
+	if code := h.run("secret", "set-custom", "stripe", "--host", "api.stripe.com/v1"); code == 0 || !strings.Contains(h.errs(), "must be a host name") {
+		t.Errorf("a path: exit %d, %q", code, h.errs())
 	}
 	// The prompt in a terminal, and --no-input.
 	h.term.isTerm = true
@@ -162,13 +162,13 @@ func TestSecretSetCustomErrors(t *testing.T) {
 	if !strings.HasPrefix(h.errs(), "Value for stripe (no echo): \n") {
 		t.Errorf("prompt = %q", h.errs())
 	}
-	if code := h.run("--no-input", "secret", "set-custom", "stripe", "--host", "api.stripe.com"); code != 1 ||
+	if code := h.run("--no-input", "secret", "set-custom", "stripe", "--host", "api.stripe.com"); code != 125 ||
 		!strings.Contains(h.errs(), "secret set-custom needs a value") ||
 		!strings.Contains(h.errs(), "Hint: Give the value on stdin: sandpit secret set-custom stripe --host api.stripe.com --value-stdin < FILE") {
 		t.Errorf("--no-input: exit %d, %q", code, h.errs())
 	}
 	// The hint keeps the variables, the prefix and the scope.
-	if code := h.run("--no-input", "secret", "set-custom", "jira", "--host", "jira.example.com", "--env", "JIRA_TOKEN", "--env", "JIRA_KEY", "--prefix", "", "--sandbox", "box"); code != 1 ||
+	if code := h.run("--no-input", "secret", "set-custom", "jira", "--host", "jira.example.com", "--env", "JIRA_TOKEN", "--env", "JIRA_KEY", "--prefix", "", "--sandbox", "box"); code != 125 ||
 		!strings.Contains(h.errs(), `Hint: Give the value on stdin: sandpit secret set-custom jira --host jira.example.com --env JIRA_TOKEN,JIRA_KEY --prefix "" --sandbox box --value-stdin < FILE`) {
 		t.Errorf("--no-input with a sandbox: exit %d, %q", code, h.errs())
 	}

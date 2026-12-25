@@ -335,6 +335,9 @@ func TestNewRuleIDs(t *testing.T) {
 		{RuleMCPToolDenied, "mcp:tool-denied"},
 		{RuleMCPNotApproved, "mcp:not-approved"},
 		{RuleCredentialRateLimit, "builtin:credential-rate-limit"},
+		{RuleCredentialPlace, "builtin:credential-place"},
+		{RuleCredentialHost, "builtin:credential-host"},
+		{RuleUsageBudget, "builtin:usage-budget"},
 		{ErrLocked.Error(), "locked by the organisation policy"},
 	} {
 		if c.got != c.want {

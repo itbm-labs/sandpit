@@ -25,8 +25,10 @@ import (
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // probeKitType is the capability type of the kit handler of the tests
@@ -154,22 +156,18 @@ func (te *testEnv) setKitGuest(id string, f func(op string) guestproto.Response)
 func (te *testEnv) kitSteps(ch <-chan events.Event) []string {
 	te.t.Helper()
 	var out []string
-	for {
-		select {
-		case ev := <-ch:
-			d, ok := ev.Data.(events.KitPhaseEvent)
-			if !ok {
-				te.t.Fatalf("kit.phase event with the data %T", ev.Data)
-			}
-			s := d.Phase + " " + d.Step + " " + d.State
-			if d.Error != "" {
-				s += ": " + d.Error
-			}
-			out = append(out, s)
-		case <-time.After(100 * time.Millisecond):
-			return out
+	for _, ev := range waittest.Drain(ch, 100*time.Millisecond) {
+		d, ok := ev.Data.(events.KitPhaseEvent)
+		if !ok {
+			te.t.Fatalf("kit.phase event with the data %T", ev.Data)
 		}
+		s := d.Phase + " " + d.Step + " " + d.State
+		if d.Error != "" {
+			s += ": " + d.Error
+		}
+		out = append(out, s)
 	}
+	return out
 }
 
 func subscribeKitSteps(te *testEnv) <-chan events.Event {
@@ -588,17 +586,11 @@ func TestKitArgumentsStayPrivate(t *testing.T) {
 		t.Errorf("the error repeats the argument value: %+v", e)
 	}
 
-	for {
-		select {
-		case ev := <-all:
-			b, _ := json.Marshal(ev)
-			if strings.Contains(string(b), secret) || strings.Contains(string(b), bad) {
-				t.Fatalf("an event holds an argument value: %s", b)
-			}
-			continue
-		case <-time.After(100 * time.Millisecond):
+	for _, ev := range waittest.Drain(all, 100*time.Millisecond) {
+		b, _ := json.Marshal(ev)
+		if strings.Contains(string(b), secret) || strings.Contains(string(b), bad) {
+			t.Fatalf("an event holds an argument value: %s", b)
 		}
-		break
 	}
 }
 
@@ -757,6 +749,12 @@ func TestKitStepFailures(t *testing.T) {
 		if got := te.get(sb.ID); got.State != StateError {
 			t.Errorf("state %s", got.State)
 		}
+		// The logs of the run end, so a client does not follow them for ever.
+		follow, cancel := context.WithTimeout(bg, 10*time.Second)
+		if err := te.m.Logs(follow, sb.ID, LogRequest{Tail: -1, Follow: true}, func([]LogEntry) error { return nil }); err != nil {
+			t.Errorf("the logs after a failed start: %v", err)
+		}
+		cancel()
 		probe.failOn(t, "started", nil)
 		te.mustOp(te.m.Start(bg, sb.ID))
 	})
@@ -1029,8 +1027,8 @@ func TestCheckRecreateData(t *testing.T) {
 	if xerr := checkRecreateData(sb, dm); xerr == nil || xerr.Code != CodeConflict {
 		t.Errorf("review mode on a disk image backend: %v", xerr)
 	}
-	sb = &Sandbox{Name: "box", Mode: ModeClone, Clone: &CloneState{Ready: true}}
-	if xerr := checkRecreateData(sb, drv); xerr == nil || !strings.Contains(xerr.Hint, "Push the changes") {
+	sb = &Sandbox{Name: "box", Mode: ModeClone, Clone: &CloneState{Ready: true, Remote: "sandpit-box", Source: "/my src/app"}}
+	if xerr := checkRecreateData(sb, drv); xerr == nil || !strings.Contains(xerr.Hint, shellquote.Command("git", "-C", "/my src/app", "fetch", "sandpit-box")+". ") {
 		t.Errorf("a ready clone: %v", xerr)
 	}
 	sb.Clone.Ready = false

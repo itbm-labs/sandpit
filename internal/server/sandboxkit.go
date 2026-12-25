@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/docker/sandbox-kit-spec/v3/spec"
+
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
@@ -105,7 +107,7 @@ func apiSandboxRetained(vols []sandbox.RetainedVolume) *[]api.KitRetainedVolume 
 }
 
 // RecreateSandbox implements api.ServerInterface.
-func (s *server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, _ api.RecreateSandboxParams) {
+func (s *server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.RecreateSandboxParams) {
 	m, ok := s.sandboxKitManager(w, r)
 	if !ok {
 		return
@@ -142,7 +144,7 @@ func (s *server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.
 		s.writeError(w, r, e)
 		return
 	}
-	op, err := m.Recreate(background(r), id, req)
+	op, err := m.Recreate(withTerminal(background(r), params.SandpitTerminal), id, req)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -257,7 +259,8 @@ func sandboxKitOptions(o *api.KitOptions) *sandbox.KitOptions {
 }
 
 // apiSandboxKit converts a kit state that the manager redacted. Each
-// selection record gets the field "kit" with the reference of its kit.
+// selection record gets the field "kit" with the reference of its kit,
+// and the field "types" with the capability types of its members.
 // The records come from the kits: a client shows them only as escaped
 // text.
 func apiSandboxKit(st *kits.KitState) api.SandboxKit {
@@ -279,18 +282,21 @@ func apiSandboxKit(st *kits.KitState) api.SandboxKit {
 	}
 	var selected, skipped []map[string]any
 	for _, sel := range st.Selections {
-		for _, rec := range sel.Selected {
-			if m := jsonObject(rec); m != nil {
+		add := func(list *[]map[string]any, records []spec.SelectionRecord) {
+			for _, rec := range records {
+				m := jsonObject(rec)
+				if m == nil {
+					continue
+				}
 				m["kit"] = sel.Reference
-				selected = append(selected, m)
+				if types := sel.MemberTypes(rec); len(types) > 0 {
+					m["types"] = types
+				}
+				*list = append(*list, m)
 			}
 		}
-		for _, rec := range sel.Skipped {
-			if m := jsonObject(rec); m != nil {
-				m["kit"] = sel.Reference
-				skipped = append(skipped, m)
-			}
-		}
+		add(&selected, sel.Selected)
+		add(&skipped, sel.Skipped)
 	}
 	if selected != nil || skipped != nil {
 		out.Selection = &api.KitSelection{}

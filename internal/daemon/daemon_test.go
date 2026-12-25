@@ -69,11 +69,12 @@ func useFileSecrets(t *testing.T) {
 	t.Cleanup(func() { openSecrets = old })
 }
 
+// unixClient is a client for the API socket of a daemon. On Windows, sock is
+// a named pipe.
 func unixClient(sock string) *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
+			return dialAPI(ctx, sock)
 		},
 	}, Timeout: 10 * time.Second}
 }
@@ -287,7 +288,7 @@ func TestSIGHUPReloads(t *testing.T) {
 	if err := os.WriteFile(p.PolicyFile(), []byte("default: deny-all\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.SettingsFile(), []byte("approvals:\n  enabled: true\n  timeout: 12s\n"), 0o600); err != nil {
+	if err := os.WriteFile(p.SettingsFile(), []byte("approvals:\n  enabled: true\n  timeout: 12s\nresources:\n  memroy: 8GiB\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	raise(t, syscall.SIGHUP)
@@ -314,6 +315,13 @@ func TestSIGHUPReloads(t *testing.T) {
 			t.Fatalf("no reload: %+v", pol)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	log, err := os.ReadFile(p.DaemonLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `line 5 has the unknown key \"resources.memroy\", which has no effect. Did you mean \"resources.memory\"?`; !strings.Contains(string(log), want) {
+		t.Errorf("the log has no warning %s:\n%s", want, log)
 	}
 	if err := stop(); err != nil {
 		t.Fatal(err)
@@ -393,7 +401,7 @@ func TestHelpers(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	s := config.Settings{}
-	fn, err := upstreamProxy(func() config.Settings { return s })
+	fn, err := upstreamProxy(func() config.Settings { return s }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +415,7 @@ func TestHelpers(t *testing.T) {
 	}
 	if _, err := upstreamProxy(func() config.Settings {
 		return config.Settings{Network: config.Network{UpstreamProxy: "ftp://x"}}
-	}); err == nil {
+	}, nil); err == nil {
 		t.Error("no error for a bad proxy URL")
 	}
 

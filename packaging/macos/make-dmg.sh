@@ -11,11 +11,13 @@
 #       [-k KEYCHAIN] OUTDIR
 #
 # "app" makes OUTDIR/Sandpit.app and signs it. BINDIR holds the macOS
-# programs sandpit-desktop, sandpit, sandpitd and sandpit-vmm, and the
-# Linux guest agent sandpit-init. GUESTDIR holds the guest kernel (Image)
-# and the guest tools (mke2fs) of the guest artefacts. Without GUESTDIR,
-# the app has no guest files, and the vz backend does not work. The
-# release always gives GUESTDIR.
+# programs and the Linux guest agent sandpit-init of build-tarball.sh, and
+# sandpit-desktop. GUESTDIR holds the guest kernel (Image, or bzImage on
+# amd64) and the guest tools (mke2fs) of the guest artefacts. Without
+# GUESTDIR, the app has no guest files, and the vz backend does not work.
+# The release always gives GUESTDIR.
+#
+# ARCH is arm64 or amd64. The default is the architecture of this Mac.
 #
 # "dmg" makes these files from OUTDIR/Sandpit.app:
 #   OUTDIR/Sandpit_<VERSION>_darwin_<ARCH>.app.zip  the update archive
@@ -24,17 +26,20 @@
 # archive and the disk image hold the stapled app.
 #
 # The layout of the app bundle:
-#   Contents/MacOS/sandpit-desktop   the app (CFBundleExecutable)
-#   Contents/MacOS/sandpit           the CLI
-#   Contents/MacOS/sandpitd          the daemon
-#   Contents/MacOS/sandpit-vmm       the sandbox helper (vz.entitlements)
-#   Contents/Resources/lib/sandpit/  Image, sandpit-init and
-#                                    guest/<ARCH>/mke2fs
-#   Contents/lib                     a link to Resources/lib
-#   Contents/Resources/Sandpit.icns  the icon
+#   Contents/MacOS/sandpit-desktop       the app (CFBundleExecutable)
+#   Contents/MacOS/sandpit               the CLI
+#   Contents/MacOS/sandpitd              the daemon
+#   Contents/MacOS/sandpit-vmm           the sandbox helper (vz.entitlements)
+#   Contents/MacOS/sandpit-credential-*  the credential helpers
+#   Contents/MacOS/git-remote-sandpit    a link to sandpit
+#   Contents/Resources/lib/sandpit/      Image or bzImage, sandpit-init and
+#                                        guest/<ARCH>/mke2fs
+#   Contents/lib                         a link to Resources/lib
+#   Contents/Resources/Sandpit.icns      the icon
 # The app finds the CLI and the daemon next to its program. The daemon
-# finds the files of the vz backend in ../lib/sandpit from its folder,
-# which is the link Contents/lib.
+# finds the credential helpers next to its program, and the files of the vz
+# backend in ../lib/sandpit from its folder, which is the link Contents/lib.
+# codesign takes the link git-remote-sandpit as a resource of the bundle.
 #
 # With IDENTITY (a Developer ID Application certificate in KEYCHAIN, or in
 # the default keychains), the programs get a signature with the hardened
@@ -45,6 +50,8 @@ set -eu
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$script_dir/../.." && pwd)"
+# shellcheck source-path=SCRIPTDIR source=common.sh
+. "$script_dir/common.sh"
 
 usage() {
 	cat >&2 <<'USAGE'
@@ -55,11 +62,6 @@ Usage:
       [-k KEYCHAIN] OUTDIR
 USAGE
 	exit 2
-}
-
-fail() {
-	echo "error: $*" >&2
-	exit 1
 }
 
 [ $# -ge 1 ] || usage
@@ -73,7 +75,7 @@ esac
 version=
 bindir=
 guestdir=
-arch=arm64
+arch=
 identity=
 keychain=
 while getopts 'v:b:g:a:s:k:' opt; do
@@ -92,52 +94,18 @@ shift $((OPTIND - 1))
 out="$1"
 
 [ "$(uname -s)" = Darwin ] || fail "make-dmg.sh runs only on macOS"
-# The version of the release, with no "v" in front: 1.4.0 or 1.4.0-rc.1.
-printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$' ||
-	fail "-v must be a version such as 1.4.0, with no v in front"
-case "$arch" in
-arm64 | amd64) ;;
-*) fail "-a must be arm64 or amd64" ;;
-esac
-# The architecture name of lipo.
-case "$arch" in
-arm64) macho=arm64 ;;
-amd64) macho=x86_64 ;;
-esac
+check_version "$version"
+[ -n "$arch" ] || arch="$(host_arch)"
+macho_arch "$arch" >/dev/null
 # The version keys of Info.plist take three numbers only.
 short="$(printf '%s\n' "$version" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
 app="$out/Sandpit.app"
 name="Sandpit_${version}_darwin_${arch}"
 
-# sign signs the files $3... with the entitlements file $1 ("" for none)
-# and the options $2 ("" for none).
-sign() {
-	ent="$1"
-	opts="$2"
-	shift 2
-	set -- --force "$@"
-	if [ -n "$ent" ]; then
-		set -- --entitlements "$ent" "$@"
-	fi
-	if [ -n "$identity" ]; then
-		if [ -n "$keychain" ]; then
-			set -- --keychain "$keychain" "$@"
-		fi
-		# shellcheck disable=SC2086
-		codesign --timestamp $opts --sign "$identity" "$@"
-	else
-		codesign --sign - "$@"
-	fi
-}
-
 make_app() {
 	[ -n "$bindir" ] || fail "app needs -b BINDIR"
-	for f in sandpit-desktop sandpit sandpitd sandpit-vmm; do
-		if [ ! -f "$bindir/$f" ] || [ ! -x "$bindir/$f" ]; then
-			fail "$bindir/$f does not exist or is not a program"
-		fi
-		lipo -archs "$bindir/$f" 2>/dev/null | tr ' ' '\n' | grep -qx "$macho" ||
-			fail "$bindir/$f is not a macOS program for $arch"
+	for f in sandpit-desktop $MACOS_PROGRAMS; do
+		check_program "$bindir/$f" "$arch"
 	done
 
 	rm -rf "$app"
@@ -147,26 +115,19 @@ make_app() {
 	plutil -replace CFBundleVersion -string "$short" "$app/Contents/Info.plist"
 	plutil -lint "$app/Contents/Info.plist" >/dev/null
 	printf 'APPL????' >"$app/Contents/PkgInfo"
-	for f in sandpit-desktop sandpit sandpitd sandpit-vmm; do
+	for f in sandpit-desktop $MACOS_PROGRAMS; do
 		install -m 0755 "$bindir/$f" "$app/Contents/MacOS/$f"
 	done
+	# The Git remote helper of clone mode.
+	ln -s sandpit "$app/Contents/MacOS/$GIT_REMOTE_LINK"
 
 	# The files of the vz backend. sandpit-init and mke2fs are Linux
 	# programs for the guest, so they stay out of Contents/MacOS.
 	lib="$app/Contents/Resources/lib/sandpit"
-	if [ -f "$bindir/sandpit-init" ]; then
-		[ "$(head -c 4 "$bindir/sandpit-init" | od -An -c | tr -d ' ')" = '177ELF' ] ||
-			fail "$bindir/sandpit-init is not a Linux program"
-		install -m 0755 "$bindir/sandpit-init" "$lib/sandpit-init"
-	fi
+	check_elf "$bindir/$GUEST_AGENT"
+	install -m 0755 "$bindir/$GUEST_AGENT" "$lib/$GUEST_AGENT"
 	if [ -n "$guestdir" ]; then
-		for f in Image mke2fs; do
-			[ -s "$guestdir/$f" ] || fail "$guestdir/$f does not exist or is empty"
-		done
-		[ -f "$lib/sandpit-init" ] || fail "$bindir/sandpit-init does not exist; the vz backend needs it"
-		install -m 0644 "$guestdir/Image" "$lib/Image"
-		mkdir -p "$lib/guest/$arch"
-		install -m 0755 "$guestdir/mke2fs" "$lib/guest/$arch/mke2fs"
+		install_guest_files "$guestdir" "$lib" "$arch"
 	else
 		echo "warning: no -g GUESTDIR, so Sandpit.app has no guest files and the vz backend does not work" >&2
 	fi
@@ -194,18 +155,11 @@ make_app() {
 	else
 		echo "warning: no -s IDENTITY, so Sandpit.app gets an ad hoc signature" >&2
 	fi
-	sign "$script_dir/vz.entitlements" "$runtime" "$app/Contents/MacOS/sandpit-vmm"
-	sign "" "$runtime" "$app/Contents/MacOS/sandpit" "$app/Contents/MacOS/sandpitd"
+	sign_programs "$app/Contents/MacOS"
 	sign "$script_dir/app.entitlements" "$runtime" "$app"
 
 	codesign --verify --deep --strict --verbose=2 "$app"
-	# Keep the output in a variable: "grep -q" in a pipe can stop codesign
-	# with SIGPIPE.
-	entitlements="$(codesign -d --entitlements - "$app/Contents/MacOS/sandpit-vmm" 2>/dev/null)"
-	case "$entitlements" in
-	*com.apple.security.virtualization*) ;;
-	*) fail "sandpit-vmm does not have the virtualisation entitlement" ;;
-	esac
+	check_signatures "$app/Contents/MacOS"
 	"$app/Contents/MacOS/sandpit-desktop" --version
 	echo "$app"
 }

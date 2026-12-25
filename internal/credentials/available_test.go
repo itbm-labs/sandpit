@@ -15,6 +15,8 @@ func TestAvailable(t *testing.T) {
 		"anthropic":  true,
 		"aws":        true,
 		"copilot":    true,
+		"cursor":     true,
+		"factory":    true,
 		"github":     true,
 		"google":     true,
 		"groq":       true,
@@ -38,11 +40,6 @@ func TestAvailable(t *testing.T) {
 		if s.Available() != w {
 			t.Errorf("%s: available %v, want %v", s.Name, s.Available(), w)
 		}
-		// The services of phase 1 are always available, so a service that
-		// is not available has a phase of 2 or more.
-		if !s.Available() && s.Phase < 2 {
-			t.Errorf("%s: not available, but phase %d", s.Name, s.Phase)
-		}
 		if l, ok := LookupService(s.Name); !ok || l.Available() != s.Available() {
 			t.Errorf("LookupService(%s): available %v, want %v", s.Name, l.Available(), s.Available())
 		}
@@ -50,12 +47,11 @@ func TestAvailable(t *testing.T) {
 			avail = append(avail, s.Name)
 		}
 	}
-	// Phase 2 adds aws, copilot and kiro to the services of phase 1.
-	allAvailable := []string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
+	allAvailable := []string{"anthropic", "aws", "copilot", "cursor", "factory", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
 	if !slices.Equal(avail, allAvailable) {
 		t.Errorf("available services %v, want %v", avail, allAvailable)
 	}
-	if (Service{Name: "anthropic", Phase: 1}).Available() {
+	if (Service{Name: "anthropic"}).Available() {
 		t.Error("a Service that a caller makes is available")
 	}
 }
@@ -73,7 +69,6 @@ func withLaterService(t *testing.T) Service {
 		Inject:            []InjectRule{{Kind: InjectBearer}},
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "later-sandpit-%s",
-		Phase:             9,
 	}
 	if _, ok := compiled[svc.Name]; ok {
 		t.Fatalf("the table has a service %s", svc.Name)

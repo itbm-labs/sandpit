@@ -64,8 +64,8 @@ and puts the downloads on its own disk. `sandpit inspect NAME` shows a warning
 with the reason. Stop the other sandbox, then stop and start this one to get
 the cache.
 
-You cannot change the caches of a sandbox later. Make a new sandbox to change
-them. A [fork](checkpoints.md#fork-a-sandbox) has the same caches as its
+You cannot change the caches of a sandbox later: `sandpit update` has no flags
+for them. Make a new sandbox to change them. A [fork](checkpoints.md#fork-a-sandbox) has the same caches as its
 source. A sandbox with [kits](kits.md) cannot have package caches.
 
 In [`sandpit.yaml`](environment-files.md), use the key `caches`:

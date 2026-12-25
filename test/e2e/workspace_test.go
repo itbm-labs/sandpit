@@ -60,6 +60,22 @@ func waitGuest(t testing.TB, d *Daemon, name, script, want string) {
 	t.Logf("the guest saw the host change after %v", time.Since(start).Round(time.Millisecond))
 }
 
+// wantHostWrite checks that script prints want in the sandbox name after a
+// host program wrote to a file, with no change of a name. The guest must
+// see the new data at once with gVisor and libkrun. The file server of
+// macOS lets the guest keep the size of a file for a short time, so a read
+// can give the new data with the old size. docs/workspaces.md tells it.
+func wantHostWrite(t testing.TB, d *Daemon, name, script, want string) {
+	t.Helper()
+	if Backend() == backendVZ {
+		waitGuest(t, d, name, script, want)
+		return
+	}
+	if out := d.Sh(t, name, script); out != want {
+		t.Errorf("%s after a host change: %q, want %q", script, out, want)
+	}
+}
+
 func TestWorkspaceDirect(t *testing.T) {
 	d := Shared(t)
 	ws := NewWorkspace(t)
@@ -80,11 +96,9 @@ func TestWorkspaceDirect(t *testing.T) {
 			t.Errorf("%s belongs to %d:%d on the host, want %d:%d", p, uid, gid, suite.uid, suite.gid)
 		}
 	}
-	// A host change shows at once in the guest.
+	// A host change shows in the guest.
 	writeFile(t, filepath.Join(ws, "from-host", "h.txt"), "changed\n")
-	if out := d.Sh(t, sb.Name, "cat "+ws+"/from-host/h.txt"); out != "changed\n" {
-		t.Errorf("guest read %q after a host change", out)
-	}
+	wantHostWrite(t, d, sb.Name, "cat "+ws+"/from-host/h.txt", "changed\n")
 	if err := os.Rename(filepath.Join(ws, "from-host", "h.txt"), filepath.Join(ws, "from-host", "moved.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +177,31 @@ func TestWorkspaceOwnerAsRoot(t *testing.T) {
 	}
 }
 
+// TestWorkspaceFilesOfGuestRoot checks that the user can delete the files that
+// root in the sandbox made. With a rootless daemon on gVisor, they belong to a
+// subordinate ID until the sandbox stops.
+func TestWorkspaceFilesOfGuestRoot(t *testing.T) {
+	if IsRoot() {
+		t.Skip("the test needs a rootless daemon")
+	}
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	sb := d.CreateShell(t, ws)
+	script := `set -e; cd "$1"; mkdir -p build/sub; echo o > build/sub/o; ln -s /etc/passwd build/link; chmod 700 build`
+	if r := d.Run(t, "exec", "--user", "root", sb.Name, "--", "sh", "-c", script, "sh", ws); r.Code != 0 {
+		t.Fatalf("make files as guest root: %s", r)
+	}
+	d.MustRun(t, "stop", "-t", "1", sb.Name)
+	for _, p := range []string{"build", "build/sub", "build/sub/o"} {
+		if u, g := fileOwner(t, filepath.Join(ws, p)); u != os.Getuid() || g != os.Getgid() {
+			t.Errorf("%s belongs to %d:%d after the stop, want %d:%d", p, u, g, os.Getuid(), os.Getgid())
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(ws, "build")); err != nil {
+		t.Errorf("the user cannot delete the files: %v", err)
+	}
+}
+
 func TestWorkspaceMountless(t *testing.T) {
 	d := Shared(t)
 	sb := d.CreateShell(t, "")
@@ -237,5 +276,83 @@ func TestWorkspaceShadow(t *testing.T) {
 	d.MustRun(t, "start", sb.Name)
 	if out := d.Sh(t, sb.Name, "cat "+ws+"/node_modules/guest-only"); out != "guest\n" {
 		t.Errorf("after a restart, the shadow file has %q", out)
+	}
+}
+
+// TestWorkspaceShadowFile checks that --shadow hides a file such as .env,
+// also after a host program replaces the file, as many editors do.
+func TestWorkspaceShadowFile(t *testing.T) {
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	env, key := filepath.Join(ws, ".env"), filepath.Join(ws, "config", "key.pem")
+	writeFile(t, env, "SECRET=1\n")
+	writeFile(t, key, "SECRET=1\n")
+	writeFile(t, filepath.Join(ws, "node_modules", "host-only"), "host\n")
+	sb := d.CreateShell(t, ws, "--shadow", ".env", "--shadow", "config/key.pem", "--shadow", "node_modules", "--shadow", "later.env:file")
+
+	see := func(when, want string) {
+		t.Helper()
+		out := d.Sh(t, sb.Name, "cd "+ws+" && cat .env config/key.pem later.env && ls -A node_modules")
+		if out != want {
+			t.Errorf("%s: the sandbox sees %q, want %q", when, out, want)
+		}
+	}
+	see("at the start", "")
+	d.Sh(t, sb.Name, "echo OWN=1 > "+ws+"/.env")
+	see("after a write", "OWN=1\n")
+	// The sandbox cannot replace or delete the file of the host.
+	d.Sh(t, sb.Name, "cd "+ws+" && echo x > new && ! mv -f new .env && ! rm -f .env")
+	if got := readFile(t, env); got != "SECRET=1\n" {
+		t.Errorf("the file of the host is %q", got)
+	}
+
+	replace := func(p, content string) {
+		t.Helper()
+		writeFile(t, p+".tmp", content)
+		if err := os.Rename(p+".tmp", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace(env, "SECRET=2\n")
+	replace(key, "SECRET=2\n")
+	replace(filepath.Join(ws, "later.env"), "SECRET=2\n")
+	if err := os.RemoveAll(filepath.Join(ws, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(ws, "node_modules", "host-only"), "host\n")
+	// In a microVM, the guest kernel keeps a name for some seconds, so look
+	// for longer than that.
+	for range 8 {
+		time.Sleep(time.Second)
+		see("after a change on the host", "OWN=1\n")
+	}
+
+	d.MustRun(t, "stop", "-t", "1", sb.Name)
+	d.MustRun(t, "start", sb.Name)
+	see("after a restart", "OWN=1\n")
+	if got := readFile(t, env); got != "SECRET=2\n" {
+		t.Errorf("the file of the host is %q", got)
+	}
+}
+
+// TestWorkspaceShadowPattern checks that --shadow with a pattern hides each
+// file that matches, and that the first create tells about the files with
+// secrets.
+func TestWorkspaceShadowPattern(t *testing.T) {
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	for _, f := range []string{".env", ".env.local", ".env.example", "web/.env", "web/tls.pem"} {
+		writeFile(t, filepath.Join(ws, filepath.FromSlash(f)), f+"\n")
+	}
+	r := d.MustRun(t, "create", "shell", "--template", suite.template, ws, "--name", UniqueName("sh"), "--no-start")
+	if !strings.Contains(r.Stderr, "Tip: the agent can read 4 files that can have secrets") || !strings.Contains(r.Stderr, "--shadow web/tls.pem") {
+		t.Errorf("stderr %q", r.Stderr)
+	}
+	d.CleanupSandbox(t, strings.TrimSpace(r.Stdout))
+
+	sb := d.CreateShell(t, ws, "--shadow", ".env*", "--shadow", "web/*.pem")
+	const want = ".env.example\n"
+	if out := d.Sh(t, sb.Name, "cd "+ws+" && cat .env .env.local .env.example web/.env web/tls.pem"); out != want {
+		t.Errorf("the sandbox sees %q, want %q", out, want)
 	}
 }

@@ -35,6 +35,14 @@
 // exist, and secrets.custom defines custom secrets of the sandbox. Apply
 // asks for their values with Prompter.Secret.
 //
+// # The local file
+//
+// A file sandpit.local.yaml in the folder of sandpit.yaml holds the values
+// of one person. Load merges it with the shared file before the decode, so
+// all checks, the plan and the digest are of the merged file. An error
+// names the file that has the bad value. See LocalFileName for the merge
+// rules.
+//
 // # Plan and apply
 //
 // NewPlan compares the file with the daemon. It finds each sandbox by its
@@ -126,12 +134,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // FileName is the name of an environment file.
@@ -151,7 +162,8 @@ const (
 	// MaxSetupLine is the longest setup line, in bytes.
 	MaxSetupLine = 4 << 10
 	// MaxRules is the largest number of network rules of an entry: the
-	// allow, deny and http items together.
+	// allow, deny and http items together, with the rules of each
+	// repository of github_repos.
 	MaxRules = 256
 	// MaxEnv is the largest number of env variables of an entry.
 	MaxEnv = 64
@@ -179,6 +191,9 @@ type File struct {
 	// Dir is the folder of the file. Relative paths in the file are
 	// relative to it.
 	Dir string `json:"-"`
+	// Local is the absolute path of the local file (LocalFileName) that
+	// Load merged. Empty means that there is none.
+	Local string `json:"-"`
 	// Version is the schema version. It must be 1.
 	Version int `json:"version"`
 	// Sandboxes are the entries, in the order of the file.
@@ -214,8 +229,9 @@ type Spec struct {
 	Backend   string    `json:"backend,omitempty"`
 	Resources Resources `json:"resources,omitzero"`
 	Mounts    []Mount   `json:"mounts,omitempty"`
-	// Shadows are workspace paths that get a sandbox-local folder, for
-	// example node_modules.
+	// Shadows are workspace paths that get a sandbox-local folder or file,
+	// for example node_modules or .env. With the suffix ":file", the path is
+	// a file, also when the workspace does not have it.
 	Shadows []string `json:"shadows,omitempty"`
 	// Caches are the package caches that the sandbox shares with the
 	// other sandboxes of its project, for example npm. A file cannot ask
@@ -242,6 +258,12 @@ type Spec struct {
 	// WIDTHxHEIGHT. Empty means no display. "display: true" in the file
 	// gives the default size.
 	Display string `json:"display,omitempty"`
+	// Model is the model server of the agent. Nil means the setting
+	// agent_models of the user.
+	Model *ModelServer `json:"model,omitempty"`
+	// Ask keeps the permission prompts of the agent. Nil means the setting
+	// agent_ask of the user.
+	Ask *bool `json:"ask,omitempty"`
 }
 
 // Resources are the resource limits of an entry. Zero values mean the
@@ -258,7 +280,8 @@ type Mount struct {
 	// Source is the host path, relative to the folder of the file or
 	// absolute.
 	Source string `json:"source"`
-	// Target is the absolute guest path.
+	// Target is the absolute guest path, or a path that starts with "~/" for
+	// the home folder of the sandbox.
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"read_only,omitempty"`
 }
@@ -271,6 +294,27 @@ type Network struct {
 	Allow []string   `json:"allow,omitempty"`
 	Deny  []string   `json:"deny,omitempty"`
 	HTTP  []HTTPRule `json:"http,omitempty"`
+	// Groups are the names of groups of hosts, for example "playwright".
+	// Each one becomes one group rule.
+	Groups []string `json:"groups,omitempty"`
+	// GitHubRepos are repositories on github.com, each as OWNER/NAME, or
+	// OWNER/NAME:ro when the sandbox must not push. The sandbox can use no
+	// other repository there. Each one becomes the rules of
+	// policy.GitHubRepo.
+	GitHubRepos []string `json:"github_repos,omitempty"`
+}
+
+// ParseGitHubRepo reads an item of Network.GitHubRepos.
+func ParseGitHubRepo(s string) (policy.GitHubRepo, error) {
+	name, readOnly := strings.CutSuffix(s, ":ro")
+	if name == "origin" {
+		// An agent can change the remote in the .git folder of the
+		// workspace, and the user approves only the text of the file.
+		return policy.GitHubRepo{}, errors.New("the word origin has no meaning in this file; give the repository as OWNER/NAME")
+	}
+	r, err := policy.ParseGitHubRepo(name)
+	r.ReadOnly = readOnly
+	return r, err
 }
 
 // HTTPRule is an HTTP rule of an entry.
@@ -293,14 +337,28 @@ type Secrets struct {
 
 // CustomSecret is the definition of a custom secret, with no value.
 type CustomSecret struct {
-	// Host is the one host that gets the value, with an optional :port.
-	Host string `json:"host"`
+	// Host is a host that gets the value, with an optional :port. "*." or
+	// "**." at the start makes it a wildcard.
+	Host string `json:"host,omitempty"`
+	// Hosts are more hosts that get the value.
+	Hosts []string `json:"hosts,omitempty"`
+	// In are the places of a request where the value goes: header, query
+	// and body. The default is the header only.
+	In []string `json:"in,omitempty"`
 	// Env are the guest variables that get the placeholder. The default
 	// is the name in upper case, with "_" for each "-" and ".".
 	Env []string `json:"env,omitempty"`
 	// Prefix is the start of the placeholder. Nil means the default of
 	// the daemon.
 	Prefix *string `json:"prefix,omitempty"`
+}
+
+// AllHosts returns Host and Hosts, in the order of the file.
+func (c CustomSecret) AllHosts() []string {
+	if c.Host == "" {
+		return slices.Clone(c.Hosts)
+	}
+	return append([]string{c.Host}, c.Hosts...)
 }
 
 // SSHAgent is the SSH agent forwarding of an entry.
@@ -402,6 +460,18 @@ type MCPTools struct {
 type Pos struct {
 	Line int
 	Col  int
+	// File is the path of the local file (File.Local) when the position is
+	// in that file. Empty means the environment file itself.
+	File string
+}
+
+// newError returns an Error of the environment file, or of the local file
+// when p is in that file.
+func newError(file string, p Pos, field, format string, args ...any) *Error {
+	if p.File != "" {
+		file, p.File = p.File, ""
+	}
+	return &Error{File: file, Pos: p, Field: field, Msg: fmt.Sprintf(format, args...)}
 }
 
 // Error is an error of a file, at a position.

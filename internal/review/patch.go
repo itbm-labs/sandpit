@@ -20,20 +20,41 @@ type PatchOptions struct {
 	// text. Zero or less means DefaultMaxFileBytes.
 	MaxFileBytes int64
 	// MaxBytes is the largest size of the patch. Zero or less means
-	// DefaultMaxPatchBytes.
+	// DefaultMaxPatchBytes, or DefaultMaxBinaryPatchBytes with Binary.
 	MaxBytes int64
+	// Binary puts the content of the binary files in the patch, as "git
+	// diff --binary" does. Stat does not use it.
+	Binary bool
+	// MaxBinaryBytes is the largest size of a file of which the patch has
+	// the content with Binary. Zero or less means DefaultMaxBinaryBytes.
+	MaxBinaryBytes int64
+	// SHA256 tells that the Git repository of the workspace uses SHA-256
+	// object IDs, and not SHA-1.
+	SHA256 bool
 }
 
-// limits gives the limits of o, with the defaults.
-func (o PatchOptions) limits() (maxFile, maxPatch int64) {
+// limits gives the limits of o, with the defaults. maxRead is the largest
+// size of a file that WritePatch reads.
+func (o PatchOptions) limits() (maxFile, maxRead, maxPatch int64) {
 	maxFile, maxPatch = o.MaxFileBytes, o.MaxBytes
 	if maxFile <= 0 {
 		maxFile = DefaultMaxFileBytes
 	}
 	if maxPatch <= 0 {
 		maxPatch = DefaultMaxPatchBytes
+		if o.Binary {
+			maxPatch = DefaultMaxBinaryPatchBytes
+		}
 	}
-	return maxFile, maxPatch
+	maxRead = maxFile
+	if o.Binary {
+		maxRead = o.MaxBinaryBytes
+		if maxRead <= 0 {
+			maxRead = DefaultMaxBinaryBytes
+		}
+		maxRead = max(maxRead, maxFile)
+	}
+	return maxFile, maxRead, maxPatch
 }
 
 // WritePatch writes the changes of d to w as a patch in the format of "git
@@ -47,14 +68,22 @@ func (o PatchOptions) limits() (maxFile, maxPatch int64) {
 // change between a file and a symbolic link has two parts: a deletion and
 // an addition. A file is binary when it is larger than o.MaxFileBytes, or
 // has a NUL byte in its first BinaryProbeBytes bytes. The patch then shows
-// "Binary files ... differ". It quotes the names with QuotePath, so a name
-// from the guest cannot add a line to the patch.
+// "Binary files ... differ", or the content of both sides with o.Binary. It
+// quotes the names with QuotePath, so a name from the guest cannot add a
+// line to the patch.
 //
-// The patch has no "index" lines, because Sandpit has no Git object IDs of
-// the files. When the text of a file does not fit in o.MaxBytes, the patch
-// shows the file as binary. When even that does not fit, WritePatch stops
-// and returns ErrPatchLimit. The lines of a file come from the guest as
-// they are: show them on a terminal only in an escaped form.
+// Each part has an "index" line with the full Git object IDs of both sides.
+// "git apply" needs it for a binary file. It refuses a patch that shows a
+// binary file with no content, and does not leave the file out silently.
+// For a file that is too large to read, the patch has no index line: it
+// then has a mode line in its place, because "git apply" does not see a
+// part with neither of them.
+//
+// When the text or the binary content of a file does not fit in
+// o.MaxBytes, the patch shows only that the file is different. When even
+// that does not fit, WritePatch stops and returns ErrPatchLimit. The lines
+// of a file come from the guest as they are: show them on a terminal only
+// in an escaped form.
 func WritePatch(ctx context.Context, w io.Writer, d *Diff, root *os.Root, f Fetcher, o PatchOptions) error {
 	if o.Context < 0 || o.Context > MaxContext {
 		return fmt.Errorf("the number of context lines must be from 0 to %d", MaxContext)
@@ -65,16 +94,19 @@ func WritePatch(ctx context.Context, w io.Writer, d *Diff, root *os.Root, f Fetc
 	if root == nil {
 		return errors.New("the patch needs the host workspace")
 	}
-	maxFile, maxPatch := o.limits()
+	maxFile, maxRead, maxPatch := o.limits()
 	pw := &patchWriter{
 		w:       w,
 		h:       newHostFS(ctx, root),
 		context: o.Context,
 		maxFile: maxFile,
+		maxRead: maxRead,
 		left:    maxPatch,
+		full:    o.Binary,
+		sha256:  o.SHA256,
 	}
 	changes := textChanges(d)
-	return forEachContent(ctx, changes, f, maxFile, pw.needs, pw.write)
+	return forEachContent(ctx, changes, f, maxRead, pw.needs, pw.write)
 }
 
 // Stat reads the content of the changes of d, like WritePatch, and sets
@@ -89,8 +121,9 @@ func Stat(ctx context.Context, d *Diff, root *os.Root, f Fetcher, o PatchOptions
 	if root == nil {
 		return errors.New("the line count needs the host workspace")
 	}
-	maxFile, _ := o.limits()
-	pw := &patchWriter{h: newHostFS(ctx, root), maxFile: maxFile}
+	o.Binary = false
+	maxFile, _, _ := o.limits()
+	pw := &patchWriter{h: newHostFS(ctx, root), maxFile: maxFile, maxRead: maxFile}
 	return forEachContent(ctx, textChanges(d), f, maxFile, pw.needs, func(c *Change, guest []byte) error {
 		t, err := pw.texts(c, guest)
 		if err != nil {
@@ -157,20 +190,26 @@ type patchWriter struct {
 	w       io.Writer
 	h       *hostFS
 	context int
-	maxFile int64
+	// maxFile is the largest size of a file that the patch shows as text,
+	// and maxRead the largest size of a file that the patchWriter reads.
+	maxFile, maxRead int64
 	// left is the number of bytes that the patch can still have.
 	left int64
+	// full puts the content of the binary files in the patch.
+	full bool
+	// sha256 tells the hash of the object IDs.
+	sha256 bool
 }
 
 // needs tells if the change c needs the content of the sandbox file.
 func (pw *patchWriter) needs(c *Change) bool {
 	n, o := c.New, c.Old
-	if n == nil || n.Type != TypeFile || n.Size == 0 || n.Size > pw.maxFile || c.entry == nil {
+	if n == nil || n.Type != TypeFile || n.Size == 0 || n.Size > pw.maxRead || c.entry == nil {
 		return false
 	}
 	if o != nil && o.Type == TypeFile {
-		if o.Size > pw.maxFile {
-			// The change is binary in any case.
+		if o.Size > pw.maxRead {
+			// The patch shows no content in any case.
 			return false
 		}
 		if n.SHA256 != "" && n.SHA256 == o.SHA256 && n.Size == o.Size {
@@ -188,6 +227,9 @@ type texts struct {
 	// oldBinary and newBinary tell that the patch shows no line diff of
 	// the side.
 	oldBinary, newBinary bool
+	// oldLost and newLost tell that old or new is not the content of the
+	// side, because the file is too large or the daemon cannot read it.
+	oldLost, newLost bool
 	// same tells that the content of both sides is the same.
 	same bool
 }
@@ -201,41 +243,41 @@ func (pw *patchWriter) texts(c *Change, guest []byte) (texts, error) {
 	t := texts{oldType: textType(c.Old), newType: textType(c.New)}
 	switch t.oldType {
 	case TypeFile:
-		if c.Old.Size > pw.maxFile {
-			t.oldBinary = true
+		if c.Old.Size > pw.maxRead {
+			t.oldBinary, t.oldLost = true, true
 			break
 		}
-		data, ok, err := pw.h.readHost(c.Path, pw.maxFile)
+		data, ok, err := pw.h.readHost(c.Path, pw.maxRead)
 		if err != nil {
 			return t, err
 		}
 		if !ok {
 			// The host file changed into a large file or another type,
 			// or the daemon cannot read it.
-			t.oldBinary = true
+			t.oldBinary, t.oldLost = true, true
 			break
 		}
 		t.old = data
-		t.oldBinary = hasNUL(data)
+		t.oldBinary = pw.isBinary(data)
 	case TypeSymlink:
 		t.old = []byte(c.Old.Link)
 	}
 	switch t.newType {
 	case TypeFile:
 		switch {
-		case c.New.Size > pw.maxFile:
-			t.newBinary = true
+		case c.New.Size > pw.maxRead:
+			t.newBinary, t.newLost = true, true
 		case c.New.Size == 0:
 			t.new = []byte{}
 		case guest != nil:
 			t.new = guest
-			t.newBinary = hasNUL(guest)
+			t.newBinary = pw.isBinary(guest)
 		case t.oldType == TypeFile && c.New.SHA256 != "" && c.New.SHA256 == c.Old.SHA256:
 			// The content is the same, so the sandbox side is binary
 			// when the host side is.
-			t.newBinary = t.oldBinary
+			t.newBinary, t.newLost = t.oldBinary, true
 		default:
-			t.newBinary = true
+			t.newBinary, t.newLost = true, true
 		}
 	case TypeSymlink:
 		t.new = []byte(c.New.Link)
@@ -244,10 +286,16 @@ func (pw *patchWriter) texts(c *Change, guest []byte) (texts, error) {
 	case t.oldType != t.newType:
 	case t.oldType == TypeFile && c.Old.SHA256 != "" && c.Old.SHA256 == c.New.SHA256 && c.Old.Size == c.New.Size:
 		t.same = true
-	case !t.binary() && bytes.Equal(t.old, t.new):
+	case !t.oldLost && !t.newLost && bytes.Equal(t.old, t.new):
 		t.same = true
 	}
 	return t, nil
+}
+
+// isBinary tells if the patch shows no line diff for a file with the
+// content data.
+func (pw *patchWriter) isBinary(data []byte) bool {
+	return int64(len(data)) > pw.maxFile || hasNUL(data)
 }
 
 // hasNUL tells if the first BinaryProbeBytes bytes of b have a NUL byte.
@@ -268,9 +316,9 @@ func (pw *patchWriter) write(c *Change, guest []byte) error {
 		// Git shows a change between a file and a symbolic link as a
 		// deletion and an addition.
 		del := t
-		del.newType, del.new, del.newBinary, del.same = "", nil, false, false
+		del.newType, del.new, del.newBinary, del.newLost, del.same = "", nil, false, false, false
 		add := t
-		add.oldType, add.old, add.oldBinary, add.same = "", nil, false, false
+		add.oldType, add.old, add.oldBinary, add.oldLost, add.same = "", nil, false, false, false
 		if err := pw.part(c.Path, c.Old, nil, del); err != nil {
 			return err
 		}
@@ -301,6 +349,27 @@ func (pw *patchWriter) part(p string, old, new *Side, t texts) error {
 	case oldMode != newMode:
 		fmt.Fprintf(&head, "old mode %s\nnew mode %s\n", oldMode, newMode)
 	}
+	if !t.same {
+		switch {
+		case t.oldLost || t.newLost:
+			if old != nil && new != nil && oldMode == newMode {
+				fmt.Fprintf(&head, "old mode %s\nnew mode %s\n", oldMode, newMode)
+			}
+		default:
+			oldID, newID := zeroID(pw.sha256), zeroID(pw.sha256)
+			if old != nil {
+				oldID = blobID(t.old, pw.sha256)
+			}
+			if new != nil {
+				newID = blobID(t.new, pw.sha256)
+			}
+			fmt.Fprintf(&head, "index %s..%s", oldID, newID)
+			if oldMode == newMode {
+				fmt.Fprintf(&head, " %s", oldMode)
+			}
+			head.WriteByte('\n')
+		}
+	}
 	la, lb := a, b
 	if old == nil {
 		la = "/dev/null"
@@ -314,6 +383,10 @@ func (pw *patchWriter) part(p string, old, new *Side, t texts) error {
 	case t.same:
 	case t.binary():
 		body = []byte(binary)
+		if pw.full && !t.oldLost && !t.newLost &&
+			int64(head.Len())+binaryPatchSize(int64(len(t.old)), int64(len(t.new))) <= pw.left {
+			return pw.writeOut(head.Bytes(), func(w io.Writer) error { return writeBinaryPatch(w, t.old, t.new) })
+		}
 	default:
 		hunks, _, _ := unified(t.old, t.new, pw.context)
 		if len(hunks) > 0 {
@@ -330,16 +403,36 @@ func (pw *patchWriter) part(p string, old, new *Side, t texts) error {
 	if int64(head.Len()+len(body)) > pw.left {
 		return ErrPatchLimit
 	}
-	pw.left -= int64(head.Len() + len(body))
-	if _, err := pw.w.Write(head.Bytes()); err != nil {
+	return pw.writeOut(head.Bytes(), func(w io.Writer) error {
+		_, err := w.Write(body)
+		return err
+	})
+}
+
+// writeOut writes the header of a part, and then its body with the
+// function body. It counts the bytes.
+func (pw *patchWriter) writeOut(head []byte, body func(io.Writer) error) error {
+	cw := &countWriter{w: pw.w}
+	defer func() { pw.left -= cw.n }()
+	if _, err := cw.Write(head); err != nil {
 		return err
 	}
-	if len(body) > 0 {
-		if _, err := pw.w.Write(body); err != nil {
-			return err
-		}
+	return body(cw)
+}
+
+// countWriter counts the bytes that it writes to w.
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
 	}
-	return nil
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // labelTab gives the tab that Git writes after a "---" or "+++" label with

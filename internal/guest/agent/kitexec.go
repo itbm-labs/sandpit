@@ -293,6 +293,8 @@ type kitHookProc struct {
 	read   chan struct{} // closed when the output pipe is read to the end
 	out    *tailBuffer
 	pipe   *os.File
+	// drainTimeout limits the wait for the rest of the output (drain).
+	drainTimeout time.Duration
 }
 
 // startKitHook starts the process of a hook. The guest agent keeps the
@@ -322,7 +324,7 @@ func (a *agent) startKitHook(h guestproto.KitHook, keep int) (*kitHookProc, erro
 		w.Close()
 		return nil, err
 	}
-	p := &kitHookProc{exited: make(chan int, 1), read: make(chan struct{}), out: newTailBuffer(keep), pipe: r}
+	p := &kitHookProc{exited: make(chan int, 1), read: make(chan struct{}), out: newTailBuffer(keep), pipe: r, drainTimeout: a.drainTimeout()}
 	attr := &syscall.ProcAttr{
 		Dir:   dir,
 		Env:   env,
@@ -382,7 +384,7 @@ func (p *kitHookProc) wait(r *reaper, limit time.Duration) (int, bool) {
 func (p *kitHookProc) drain() {
 	select {
 	case <-p.read:
-	case <-time.After(drainTimeout):
+	case <-time.After(p.drainTimeout):
 	}
 	_ = p.pipe.Close()
 	<-p.read
@@ -448,19 +450,12 @@ func (a *agent) startBackgroundHook(i int, h guestproto.KitHook) error {
 
 // kitLaunch returns the command of the workload for the agent session:
 // Launch with the Interactive tail, because the agent session is a TTY
-// session. With sbx@1, bash starts the command, so that bash reads the file
-// of BASH_ENV first. It returns nil when the kits have no workload.
+// session. It returns nil when the kits have no workload.
 func kitLaunch(kc *guestproto.KitConfig) []string {
 	if kc == nil || len(kc.Launch) == 0 {
 		return nil
 	}
-	argv := append(slices.Clone(kc.Launch), kc.Interactive...)
-	if kc.ImageUser {
-		// bash -c with no terminal is not interactive, so it reads
-		// BASH_ENV. Then exec gives the process to the workload.
-		argv = append([]string{"/bin/bash", "-c", `exec "$@"`, "bash"}, argv...)
-	}
-	return argv
+	return kc.WorkloadCommand(append(slices.Clone(kc.Launch), kc.Interactive...))
 }
 
 // sbxEnvNames are the variables of sbx@1 that only the runtime sets.

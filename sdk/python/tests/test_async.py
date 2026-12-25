@@ -12,7 +12,7 @@ import anyio
 import pytest
 
 from conftest import DROP, Answer, Fake, Recorded, TestServer, error_text, json_answer, start_fake
-from sandpit import (
+from sandpit_sdk import (
     AsyncClient,
     HostError,
     RequestError,
@@ -22,7 +22,7 @@ from sandpit import (
     is_conflict,
     is_not_found,
 )
-from sandpit._generated.api.system import get_health
+from sandpit_sdk._generated.api.system import get_health
 
 pytestmark = [
     pytest.mark.anyio,

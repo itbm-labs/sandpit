@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/muesli/cancelreader"
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/detachkeys"
 	"github.com/itbm-labs/sandpit/internal/editor"
 	"github.com/itbm-labs/sandpit/internal/tui"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -46,21 +46,35 @@ The events of the daemon update the dashboard live. Each list keeps at most
 
 Keys in the Sandboxes tab:
   - Up and Down, or k and j: select a sandbox.
+  - n: create a sandbox. A form asks for the agent, the folder, the mode,
+    the name and the template. The tab shows the progress, and then offers
+    to attach. C cancels the create.
   - Enter: show the details of the selected sandbox.
   - a: attach to the agent session of the selected sandbox.
+  - c: attach too, but an agent that does not run goes on with its last
+    conversation, as sandpit run --continue does.
   - t: open a shell in the selected sandbox.
-  - e: open the selected sandbox in VS Code or Cursor, as sandpit editor
-    open does.
+  - e: open the selected sandbox in an editor, as sandpit editor open does.
   - s: start the selected sandbox.
   - S: stop the selected sandbox.
   - x: remove the selected sandbox. The dashboard asks first.
 
-The details of a sandbox have three parts: Info, Network and Ports. Left
-and Right, or h and l, go to the previous or the next part. In the Info
-part, the keys a, t, s and S work as in the Sandboxes tab. The Network part
-shows the network log of the sandbox, and has the keys of the Network tab.
-Esc closes the details. With --sandbox, the dashboard shows the details of
-that sandbox first.
+The details of a sandbox have these parts: Info, Network, Ports, Changes
+and MCP. Left and Right, or h and l, go to the previous or the next part.
+In the Info part, the keys a, c, t, s and S work as in the Sandboxes tab. The
+Network part shows the network log of the sandbox, and has the keys of the
+Network tab. In the Ports part, p publishes a port and x removes one. Esc
+closes the details. With --sandbox, the dashboard shows the details of that
+sandbox first.
+
+The Changes part lists the changes of a sandbox in review mode:
+  - Enter: show the patch of the selected change.
+  - Space: select the change for apply and discard. * selects all or none.
+  - a: apply the selected changes to the host. The dashboard asks first.
+  - d: discard the selected changes. The dashboard asks first.
+The MCP part lists the MCP servers with their state and their last error,
+and shows the command that approves or logs in to a server. Enter connects
+to the servers and checks them.
 
 Keys in the Approvals tab:
   - Enter or o: allow the selected request once.
@@ -103,7 +117,7 @@ press r. Up and Down, or k and j, scroll the text.
 
 An attach or a shell gives the terminal to the session. Press Ctrl-P Ctrl-Q
 to go back to the dashboard. The session keeps running. A stopped sandbox
-starts first.
+starts first. The setting detach_keys changes these keys.
 
 The key e gives the terminal to sandpit editor open for a short time. It
 can ask to add the Include line to ~/.ssh/config. It waits for Enter after
@@ -140,7 +154,7 @@ dashboard with no colours.`,
 			}
 			if edName != "" {
 				if _, ok := editor.Lookup(edName); !ok {
-					return usagef(cmd, "unknown editor %q: use %s", edName, strings.Join(editor.Names(), " or "))
+					return usagef(cmd, "unknown editor %q: use %s", edName, editor.NameList())
 				}
 			}
 			c, err := a.client()
@@ -164,14 +178,16 @@ dashboard with no colours.`,
 			// the dashboard, for the exit code.
 			ended := make(chan os.Signal, 1)
 			err = tui.Run(cmd.Context(), tui.Options{
-				Client:  c,
-				Stdin:   a.stdin,
-				Stdout:  a.out,
-				Getenv:  a.d.Getenv,
-				Sandbox: sandbox,
-				Refresh: refresh,
-				Attach: func(ctx context.Context, name string, shell bool) error {
-					return a.tuiAttach(ctx, c, name, shell, ended)
+				Client:     c,
+				Stdin:      a.stdin,
+				Stdout:     a.out,
+				Getenv:     a.d.Getenv,
+				Sandbox:    sandbox,
+				Refresh:    refresh,
+				Create:     a.tuiCreate(cmd, c),
+				DetachKeys: detachkeys.Text(a.detachKeys()),
+				Attach: func(ctx context.Context, name string, s tui.Session) error {
+					return a.tuiAttach(ctx, c, name, s, ended)
 				},
 				OpenEditor: func(ctx context.Context, name string) error {
 					return a.tuiHandover(ctx, ended, func(ctx context.Context) error {
@@ -193,11 +209,9 @@ dashboard with no colours.`,
 	f := cmd.Flags()
 	f.StringVar(&sandbox, "sandbox", "", "show this sandbox first")
 	f.DurationVar(&refresh, "refresh", tui.DefaultRefresh, "time between two reads of the CPU and memory use (at least 500ms)")
-	f.StringVar(&edName, "editor", "", "the editor of the key e: code (VS Code) or cursor (Cursor); the default is the first of these on this computer")
+	f.StringVar(&edName, "editor", "", "the editor of the key e: "+editor.NameList()+"; the default is the first of these on this computer")
 	_ = cmd.RegisterFlagCompletionFunc("sandbox", a.completeSandboxes)
-	_ = cmd.RegisterFlagCompletionFunc("editor", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-		return editor.Names(), cobra.ShellCompDirectiveNoFileComp
-	})
+	_ = cmd.RegisterFlagCompletionFunc("editor", completeEditors)
 	return cmd
 }
 
@@ -210,17 +224,16 @@ var tuiShell = []string{"/bin/sh", "-c", "if command -v bash >/dev/null 2>&1; th
 const tuiInputWait = time.Second
 
 // tuiAttach attaches the terminal to the agent session of a sandbox, or to
-// a new login shell when shell is true. The dashboard stops its input and
-// its screen before it calls tuiAttach, and takes them back after. It
-// starts a stopped sandbox first. A detach (Ctrl-P Ctrl-Q) and the end of
-// the session return nil.
+// a new login shell. The dashboard stops its input and its screen before it
+// calls tuiAttach, and takes them back after. It starts a stopped sandbox
+// first. A detach (Ctrl-P Ctrl-Q) and the end of the session return nil.
 //
 // An end signal (endSignals) stops the attach and then the dashboard: SIGINT
 // returns tui.ErrInterrupted, and another end signal returns tui.ErrQuit.
 // ended then receives the signal, for the exit code of the CLI.
-func (a *app) tuiAttach(ctx context.Context, c *client.Client, name string, shell bool, ended chan<- os.Signal) error {
+func (a *app) tuiAttach(ctx context.Context, c *client.Client, name string, s tui.Session, ended chan<- os.Signal) error {
 	return a.tuiHandover(ctx, ended, func(ctx context.Context) error {
-		return a.tuiSession(ctx, c, name, shell)
+		return a.tuiSession(ctx, c, name, s)
 	})
 }
 
@@ -272,27 +285,45 @@ func (a *app) tuiHandover(ctx context.Context, ended chan<- os.Signal, fn func(c
 
 // tuiSession starts the sandbox when it is stopped, makes the session and
 // attaches the terminal to it.
-func (a *app) tuiSession(ctx context.Context, c *client.Client, name string, shell bool) error {
+func (a *app) tuiSession(ctx context.Context, c *client.Client, name string, s tui.Session) error {
+	shell, r := s == tui.SessionShell, agentRun{resume: s == tui.SessionContinue}
 	sb, err := c.GetSandbox(ctx, name)
 	if err != nil {
 		return err
 	}
-	if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
+	start := c.StartSandbox
+	if !shell {
+		// As for sandpit run, the exec call below starts the agent.
+		ok, err := a.hasFeature(ctx, c, api.FeatureAgentRun)
+		switch {
+		case err != nil:
+			return err
+		case ok:
+			start = c.StartSandboxNoAgent
+		case r.resume:
+			return a.oldDaemon("continue a conversation of the agent")
+		}
+	}
+	if sb, err = a.ensureRunningWith(ctx, c, sb, start); err != nil {
 		return err
 	}
-	req := api.ExecCreate{Tty: ptr(true), Stdin: ptr(true)}
+	req := a.sessionRequest(r)
 	if shell {
 		cmd := append([]string(nil), tuiShell...)
-		req.Cmd = &cmd
-	} else {
-		req.Agent = ptr(true)
-	}
-	if cols, rows, err := a.term.Size(); err == nil {
-		req.Cols, req.Rows = &cols, &rows
+		req.Agent, req.Cmd = nil, &cmd
 	}
 	x, err := c.CreateExec(ctx, sb.Name, req)
+	var ae *client.Error
+	if r.resume && errors.As(err, &ae) && ae.Reason == client.ReasonAgentRunning {
+		a.infof("The agent of sandbox %s runs already, so it goes on with its current conversation.", clean(sb.Name))
+		r = agentRun{}
+		x, err = c.CreateExec(ctx, sb.Name, a.sessionRequest(r))
+	}
 	if err != nil {
 		return err
+	}
+	if !shell {
+		a.tellRun(sb, x, r, "press c")
 	}
 	in, err := newAttachInput(a.stdin)
 	if err != nil {
@@ -300,16 +331,16 @@ func (a *app) tuiSession(ctx context.Context, c *client.Client, name string, she
 	}
 	defer in.stop(tuiInputWait)
 	if shell {
-		a.infof("Opened a shell in %s. Exit the shell, or press Ctrl-P Ctrl-Q, to go back to the dashboard.", clean(sb.Name))
+		a.infof("Opened a shell in %s. Exit the shell to go back to the dashboard.%s", clean(sb.Name), a.detachHint("to go back while it runs"))
 	} else {
-		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to go back to the dashboard.", clean(sb.Name))
+		a.infof("Attached to %s.%s", clean(sb.Name), a.detachHint("to go back to the dashboard"))
 	}
 	// The dashboard shows the result. The message of a detach tells how to
 	// attach again from the shell, so it does not go to the terminal.
 	b := *a
 	b.stdin = in
 	b.errOut = io.Discard
-	err = b.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: !shell, tty: true, stdin: true, detachKeys: true})
+	err = b.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: !shell, tty: true, stdin: true, detachKeys: true, notes: a.errOut})
 	var ex *exitError
 	if errors.As(err, &ex) {
 		// The session ended with an exit code that is not 0, or a signal

@@ -15,7 +15,6 @@ import (
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/diskcopy"
 	"github.com/itbm-labs/sandpit/internal/gitsnap"
-	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
@@ -270,6 +269,7 @@ type restore struct {
 func (r *restore) run(ctx context.Context) error {
 	m, e := r.m, r.e
 	err := r.locked(ctx)
+	defer m.dropStartAgain(e)
 	m.mu.Lock()
 	removing := e.removeWanted
 	m.mu.Unlock()
@@ -327,8 +327,10 @@ func (r *restore) locked(ctx context.Context) error {
 		if m.saveRunning(ctx, e, sb) {
 			r.progress("stopping the sandbox")
 			// The context of the daemon: a cancel during the stop does not
-			// leave the sandbox half stopped.
-			m.reviewAtStop(m.ctx, e)
+			// leave the sandbox half stopped. When the daemon stops before
+			// the end of the restore, the next one starts the sandbox again.
+			m.update(e, func(s *Sandbox) { s.StartAgain = true })
+			m.checkAtStop(m.ctx, e, defaultStopTimeout, cloneStopTimeout, r.progress)
 			if err := m.doStop(m.ctx, e, defaultStopTimeout); err != nil {
 				return err
 			}
@@ -336,7 +338,7 @@ func (r *restore) locked(ctx context.Context) error {
 			sb, _ = m.snapshot(e)
 		}
 	}
-	safety, stage, err := m.newCheckpoint(e, sb, "", CheckpointRestore)
+	safety, stage, err := m.newCheckpoint(ctx, e, sb, "", CheckpointRestore)
 	if err != nil {
 		return err
 	}
@@ -436,15 +438,11 @@ func (r *restore) stage(ctx context.Context, sb *Sandbox, f *checkpointFile, dir
 	if sb.Mode != ModeReview {
 		return nil
 	}
-	st, err := readReviewState(src)
-	if err != nil {
-		m.log.Warn("cannot read the review state of a checkpoint; the records of the applied and the discarded changes are lost",
-			"sandbox", sb.Name, "checkpoint", r.id, "err", err)
-		st = &review.State{}
-	}
+	st := m.readCopiedReview(src, sb.Name)
 	if err := writeReviewState(stage, st); err != nil {
 		return newError(CodeInternal, "", "cannot write the review state of the checkpoint: %s", cleanText(err.Error(), maxErrText))
 	}
+	m.copyBase(src, stage, st)
 	return nil
 }
 
@@ -467,6 +465,14 @@ func checkStaged(sb *Sandbox, dir string) *Error {
 func (r *restore) workspace(ctx context.Context, sb *Sandbox, f *checkpointFile, saved *workspaceSave, now *gitsnap.Snapshot) error {
 	m := r.m
 	r.progress("restoring the workspace")
+	if sb.Mode == ModeReview {
+		// Until undoApplied, no scan may send the older files to a running
+		// sandbox as new host versions (reviewsync.go).
+		if err := lockReview(ctx, r.e); err != nil {
+			return asError(err, CodeUnavailable)
+		}
+		defer unlockReview(r.e)
+	}
 	next := 1000
 	res, err := saved.store.Restore(ctx, saved.dir, now, r.id, gitsnap.RestoreOptions{Progress: func(done, total int) {
 		if done >= next {
@@ -481,7 +487,7 @@ func (r *restore) workspace(ctx context.Context, sb *Sandbox, f *checkpointFile,
 		r.warnings = append(r.warnings, fmt.Sprintf("The checkpoint is from the commit %s, and the workspace is now on another commit. "+
 			"The restore changed only files. It did not change your branches or the Git index.", want.Head[:min(len(want.Head), 12)]))
 	}
-	m.undoApplied(ctx, r.e, sb, res.Changed)
+	m.undoApplied(ctx, r.e, sb, filepath.Join(m.paths.SandboxCheckpointsDir(sb.ID), r.id), res.Changed)
 	if err != nil {
 		back := "sandpit checkpoint restore " + sb.Name + " " + r.safety.ID + " --only workspace"
 		return newError(CodeInternal, "Try again, or go back to the files of before with: "+back,
@@ -499,28 +505,32 @@ func countFiles(n int) string {
 
 // undoApplied makes the changes of review mode that an apply copied to the
 // workspace wait for an apply again, after a restore of the workspace put
-// older files back at the paths changed.
-func (m *manager) undoApplied(ctx context.Context, e *entry, sb *Sandbox, changed []string) {
+// older files back at the paths changed. dir is the folder of the checkpoint,
+// whose review state has the base records of these files. The caller holds the
+// review lock.
+func (m *manager) undoApplied(ctx context.Context, e *entry, sb *Sandbox, dir string, changed []string) {
 	mt, ok := reviewMount(sb)
 	if !ok || len(changed) == 0 {
 		return
 	}
-	if err := lockReview(ctx, e); err != nil {
-		return
-	}
-	defer unlockReview(e)
 	root, err := os.OpenRoot(mt.Source)
 	if err != nil {
 		m.log.Warn("cannot read the workspace after a restore", "sandbox", sb.Name, "err", err)
 		return
 	}
 	defer root.Close()
-	st, n, err := m.reviewState(e).Undo(ctx, root, changed)
+	was, err := readReviewState(dir)
+	if err != nil {
+		m.log.Info("cannot read the review state of a checkpoint; the undone changes start from the files of now", "sandbox", sb.Name, "err", err)
+		was = nil
+	}
+	st, n, err := m.reviewState(e).Undo(ctx, root, changed, was)
 	if err != nil {
 		m.log.Warn("cannot find the changes that a restore of the workspace undid", "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
 		return
 	}
 	if n > 0 {
+		m.copyBase(dir, m.paths.SandboxDataDir(sb.ID), st)
 		m.updateReview(e, nil, st)
 	}
 }
@@ -597,15 +607,17 @@ func (m *manager) setRestored(ctx context.Context, e *entry, sb *Sandbox, staged
 		if err := lockReview(ctx, e); err != nil {
 			return err
 		}
+		m.copyBase(staged, m.paths.SandboxDataDir(sb.ID), st)
 		m.updateReview(e, nil, st)
 		unlockReview(e)
 	}
 	m.mu.Lock()
 	kit := e.kit != nil && e.kit.Phase != j.KitPhase
-	clone := e.sb.Clone != nil && e.sb.Clone.Ready != j.CloneReady
+	clone := e.sb.Clone != nil
 	if clone {
+		// The numbers of the last check are for the clone of before.
 		c := *e.sb.Clone
-		c.Ready = j.CloneReady
+		c.Ready, c.Unchecked = j.CloneReady, j.CloneReady
 		e.sb.Clone = &c
 	}
 	m.mu.Unlock()
@@ -707,6 +719,10 @@ func (m *manager) checkRestoring(sb *Sandbox) *Error {
 // start of a sandbox. It returns a warning when it cannot. The caller holds
 // the operation lock.
 func (m *manager) checkpointAtStart(ctx context.Context, e *entry, opID string) string {
+	if IsWithoutAgent(ctx) {
+		// The agent starts later, and checkpointAtAgent makes the checkpoint.
+		return ""
+	}
 	sb, _ := m.snapshot(e)
 	if !slices.Contains([]State{StateStopped, StateError}, sb.State) || !m.settings().Checkpoints.BeforeRun || m.saveRunning(ctx, e, sb) {
 		return ""
@@ -720,8 +736,8 @@ func (m *manager) checkpointAtAgent(ctx context.Context, e *entry) {
 	if !m.settings().Checkpoints.BeforeRun {
 		return
 	}
-	sb, ag := m.snapshot(e)
-	if s := m.agentStatus(ctx, e, sb, ag); s == nil || s.Running {
+	sb, _ := m.snapshot(e)
+	if s := m.agentStatus(ctx, e, sb); s == nil || s.Running {
 		return
 	}
 	if lockEntry(ctx, e) != nil {

@@ -105,8 +105,13 @@ type StdioOptions struct {
 	// function of the transport. Nil means NewSessionUpstream.
 	NewSession func(connect func(ctx context.Context) (mcp.Transport, error)) Upstream
 
+	// handshakes remembers how the sessions with the servers start. Nil
+	// gives the upstream a memory of its own.
+	handshakes *handshakes
+
 	// Values that tests change. Zero means the default.
 	backoffMin, backoffMax time.Duration
+	discoverWait           time.Duration
 	now                    func() time.Time
 }
 
@@ -223,6 +228,12 @@ func newStdioRunner(sb Sandbox, srv mcpdef.Server, opts StdioOptions) *stdioRunn
 	if r.opts.backoffMax <= 0 {
 		r.opts.backoffMax = stdioBackoffMax
 	}
+	if r.opts.discoverWait <= 0 {
+		r.opts.discoverWait = discoverWait
+	}
+	if r.opts.handshakes == nil {
+		r.opts.handshakes = &handshakes{}
+	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	return r
 }
@@ -292,10 +303,15 @@ func (r *stdioRunner) connect(ctx context.Context) (mcp.Transport, error) {
 		r.stale = false
 		r.mu.Unlock()
 		src := info.proc.Stdout()
-		return &mcp.IOTransport{
-			Reader:        &stdioReader{r: r, info: info, src: src, f: newLineFilter(src, MaxStdioLine)},
-			Writer:        info.proc.Stdin(),
-			MaxLineLength: MaxStdioLine,
+		return &discoverTransport{
+			Transport: &mcp.IOTransport{
+				Reader:        &stdioReader{r: r, info: info, src: src, f: newLineFilter(src, MaxStdioLine)},
+				Writer:        info.proc.Stdin(),
+				MaxLineLength: MaxStdioLine,
+			},
+			known: r.opts.handshakes.get(r.srv),
+			wait:  r.opts.discoverWait,
+			learn: func(h handshake) { r.opts.handshakes.set(r.srv, h) },
 		}, nil
 	}
 }

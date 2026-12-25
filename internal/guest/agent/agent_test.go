@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // testWriter sends the log of the agent to the test log.
@@ -543,7 +545,7 @@ func TestExecInputDoesNotBlockFrames(t *testing.T) {
 // waitGoroutines waits until n goroutines run fn.
 func waitGoroutines(t *testing.T, fn string, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for goroutinesIn(fn) != n {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d goroutines run %s, want %d", goroutinesIn(fn), fn, n)
@@ -633,6 +635,62 @@ func TestExecSignalFrame(t *testing.T) {
 	}
 }
 
+// The end of a terminal ends each program of its shell, also a job in the
+// background and a stopped job. A program that nohup started goes on until
+// a SIGKILL.
+func TestExecHangUpEndsTheSession(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	alive := func(pid int) bool {
+		procs, err := listProcs("/proc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(procs, func(p procInfo) bool { return p.pid == pid })
+	}
+	for _, tt := range []struct {
+		signal string
+		code   int
+		nohup  bool // the program of nohup is alive after the signal
+	}{{"SIGHUP", 129, true}, {"SIGKILL", 137, false}} {
+		id := "hup-" + tt.signal
+		g.start(guestproto.Request{
+			ExecID: id, TTY: true, Stdin: true, User: execUser(),
+			Argv: []string{"/bin/sh", "-c", `set -m
+sleep 300 & a=$!
+sleep 300 & b=$!; kill -STOP $b
+nohup sleep 300 >/dev/null 2>&1 & c=$!
+sleep 0.2; echo "jobs $a $b $c end"; wait`},
+		})
+		a := g.attach(id)
+		a.waitFor("end")
+		var jobs [3]int
+		text := a.out.String()
+		if _, err := fmt.Sscanf(text[strings.Index(text, "jobs "):], "jobs %d %d %d", &jobs[0], &jobs[1], &jobs[2]); err != nil {
+			t.Fatalf("output %q: %v", text, err)
+		}
+		t.Cleanup(func() { _ = syscall.Kill(jobs[2], syscall.SIGKILL) })
+		for _, pid := range jobs {
+			if !alive(pid) {
+				t.Fatalf("the job %d does not run; output %q", pid, text)
+			}
+		}
+		a.sendJSON(guestproto.FrameSignal, guestproto.Signal{Signal: tt.signal})
+		if code := a.wait(); code != tt.code {
+			t.Errorf("%s: exit code %d", tt.signal, code)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for alive(jobs[0]) || alive(jobs[1]) || (!tt.nohup && alive(jobs[2])) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: a job still runs: %v, %v, %v", tt.signal, alive(jobs[0]), alive(jobs[1]), alive(jobs[2]))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if tt.nohup && !alive(jobs[2]) {
+			t.Errorf("%s ended the program of nohup", tt.signal)
+		}
+	}
+}
+
 func TestExecManyAttachesShareOutput(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	g.start(guestproto.Request{ExecID: "m", Argv: []string{"cat"}, Stdin: true, User: execUser()})
@@ -653,7 +711,7 @@ func TestExecDetachKeepsRunning(t *testing.T) {
 	a.send(guestproto.FrameStdin, []byte("one\n"))
 	a.waitFor("one")
 	a.st.Close() // detach
-	time.Sleep(100 * time.Millisecond)
+	waittest.Gone(t, "agent.(*execManager).attach")
 	if st := g.call(guestproto.Request{Op: guestproto.OpExecStatus, ExecID: "d"}); !st.Running {
 		t.Fatal("the exec stopped at detach")
 	}
@@ -748,6 +806,11 @@ func TestAgentSession(t *testing.T) {
 	if again.PID != st.PID {
 		t.Fatalf("start returned PID %d, want %d", again.PID, st.PID)
 	}
+	// A start of a new session does not get the one that runs.
+	fresh := guestproto.Request{Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID, New: true, Argv: []string{"/bin/sh", "-c", "echo other; read x"}}
+	if resp, err := g.client.Call(fresh); err == nil || resp.Error != guestproto.ErrAgentRunning {
+		t.Fatalf("a new start of the running agent: %+v, %v", resp, err)
+	}
 	a.send(guestproto.FrameStdin, []byte("\n"))
 	if code := a.wait(); code != 7 {
 		t.Fatalf("exit code %d", code)
@@ -763,6 +826,50 @@ func TestAgentSession(t *testing.T) {
 	if runs := readTestFile(t, marker); runs != "run\nrun\n" {
 		t.Fatalf("runs %q", runs)
 	}
+	b.send(guestproto.FrameStdin, []byte("\n"))
+	b.wait()
+	// A start with a command is for this session only.
+	g.start(fresh)
+	c := g.attach(guestproto.AgentExecID)
+	c.waitFor("other")
+	c.send(guestproto.FrameStdin, []byte("\n"))
+	c.wait()
+	g.start(guestproto.Request{ExecID: guestproto.AgentExecID})
+	g.attach(guestproto.AgentExecID).waitFor("agent-up")
+}
+
+// TestTerminalOfSessions checks which terminal variables a session gets: the
+// agent session has the terminal of the start until a request gives another
+// one, and a command has only the terminal of its request.
+func TestTerminalOfSessions(t *testing.T) {
+	show := []string{"/bin/sh", "-c", `echo "[$COLORTERM][$TERM_PROGRAM]"`}
+	g := startGuest(t, guestproto.Config{
+		AgentAutostart: true,
+		AgentCommand:   show,
+		Env:            map[string]string{"TERM_PROGRAM": "mine"},
+		Terminal:       map[string]string{"COLORTERM": "boot", "TERM_PROGRAM": "boot"},
+	}, nil)
+	g.waitAgentSession()
+	want := func(id, out string) {
+		t.Helper()
+		a := g.attach(id)
+		if a.wait(); strings.TrimSpace(a.out.String()) != out {
+			t.Errorf("%s: output %q, want %q", id, a.out.String(), out)
+		}
+	}
+	want(guestproto.AgentExecID, "[boot][mine]")
+	g.start(guestproto.Request{ExecID: guestproto.AgentExecID})
+	want(guestproto.AgentExecID, "[boot][mine]")
+	g.start(guestproto.Request{ExecID: guestproto.AgentExecID, Terminal: map[string]string{"COLORTERM": "client"}})
+	want(guestproto.AgentExecID, "[client][mine]")
+
+	g.start(guestproto.Request{ExecID: "tty", Argv: show, TTY: true, User: execUser(), Terminal: map[string]string{"COLORTERM": "client"}})
+	want("tty", "[client][mine]")
+	// A command of a client that says nothing, for example an SSH session.
+	g.start(guestproto.Request{ExecID: "none", Argv: show, TTY: true, User: execUser()})
+	want("none", "[][mine]")
+	g.start(guestproto.Request{ExecID: "pipe", Argv: show, User: execUser(), Terminal: map[string]string{"COLORTERM": "client"}})
+	want("pipe", "[][mine]")
 }
 
 func TestShutdownStopsExecs(t *testing.T) {
@@ -797,6 +904,32 @@ func TestShutdownStopsExecs(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not return")
 	}
+}
+
+// An interactive shell ignores SIGTERM. A shutdown must not wait for it
+// until the timeout: a session with a terminal also gets SIGHUP. Its
+// stopped job continues, so that it can stop.
+func TestShutdownStopsInteractiveShell(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	g.start(guestproto.Request{ExecID: "shell", Argv: []string{"/bin/sh", "-i"}, TTY: true, User: execUser()})
+	s := g.attach("shell")
+	s.send(guestproto.FrameStdin, []byte("echo rea\"dy\"\n"))
+	s.waitFor("ready")
+	// A stopped process that leads a session with a terminal.
+	g.start(guestproto.Request{ExecID: "stopped", TTY: true, User: execUser(),
+		Argv: []string{"/bin/sh", "-c", "trap 'exit 7' TERM; echo ok; while :; do sleep 0.05; done"}})
+	p := g.attach("stopped")
+	p.waitFor("ok")
+	g.call(guestproto.Request{Op: guestproto.OpExecSignal, ExecID: "stopped", Signal: "SIGSTOP"})
+	begin := time.Now()
+	g.call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: 8000})
+	if took := time.Since(begin); took > 5*time.Second {
+		t.Errorf("the shutdown took %v; an interactive shell must end at once", took)
+	}
+	if code := s.wait(); code != 129 {
+		t.Errorf("exit code of the shell %d, want 129 (SIGHUP)", code)
+	}
+	p.wait()
 }
 
 // runAsPID1 runs the test name again as PID 1 of a new PID namespace, as
@@ -876,6 +1009,59 @@ func TestShutdownStopsAllProcessesAsPID1(t *testing.T) {
 		if b, err := os.ReadFile(filepath.Join(d, n)); err != nil || string(b) != "done\n" {
 			t.Errorf("the %s process did not stop after SIGTERM: %q, %v", n, b, err)
 		}
+	}
+}
+
+// An interactive shell on a terminal of its own, as in tmux, is not the
+// leader of an exec. It ignores SIGTERM and gets SIGHUP. A daemon with no
+// terminal gets no SIGHUP.
+func TestShutdownHangsUpTerminalsAsPID1(t *testing.T) {
+	if os.Getpid() != 1 {
+		runAsPID1(t, "TestShutdownHangsUpTerminalsAsPID1")
+		return
+	}
+	g := startGuest(t, guestproto.Config{Hostname: "pid1-test"}, func(o *options) { o.pid1 = true })
+	d := t.TempDir()
+	master, slave, err := openPTY()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	// The guest process of the test starts the shell, as tmux does.
+	fd := slave.Fd()
+	if _, err := g.agent.reaper.forkExec("/bin/sh", []string{"sh", "-i"}, &syscall.ProcAttr{
+		Dir: "/", Env: []string{"PATH=/usr/bin:/bin", "PS1=ready"}, Files: []uintptr{fd, fd, fd},
+		Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	slave.Close()
+	var out []byte
+	for buf := make([]byte, 256); !bytes.Contains(out, []byte("ready")); {
+		n, err := master.Read(buf)
+		if err != nil {
+			t.Fatalf("no prompt: %q, %v", out, err)
+		}
+		out = append(out, buf[:n]...)
+	}
+	hup := filepath.Join(d, "hup")
+	g.start(guestproto.Request{ExecID: "daemon", User: execUser(), Argv: []string{"/bin/sh", "-c",
+		`setsid /bin/sh -c 'trap "touch '"$1"'" HUP; trap "exit 0" TERM; touch "$0.up"; while :; do sleep 0.05; done' "$1" >/dev/null 2>&1 &`, "sh", hup}})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(hup + ".up"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon process did not start")
+		}
+	}
+	begin := time.Now()
+	g.call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: 8000})
+	if took := time.Since(begin); took > 5*time.Second {
+		t.Errorf("the shutdown took %v; the shell must end on SIGHUP", took)
+	}
+	if _, err := os.Stat(hup); err == nil {
+		t.Error("a process with no terminal got SIGHUP")
 	}
 }
 

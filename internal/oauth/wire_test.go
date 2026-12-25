@@ -155,7 +155,7 @@ func TestParseTokenRequestErrors(t *testing.T) {
 		{"JSON expires_in negative", ContentTypeJSON, `{"grant_type":"refresh_token","expires_in":-1}`, ErrInvalidValue},
 		{"JSON expires_in huge", ContentTypeJSON, `{"grant_type":"refresh_token","expires_in":99999999999}`, ErrInvalidValue},
 		{"JSON control character", ContentTypeJSON, `{"grant_type":"refresh_token","x":"a\u0000b"}`, ErrInvalidValue},
-		{"JSON bidi control", ContentTypeJSON, `{"grant_type":"refresh_token","x":"a‮b"}`, ErrInvalidValue},
+		{"JSON bidi control", ContentTypeJSON, `{"grant_type":"refresh_token","x":"a` + "\u202e" + `b"}`, ErrInvalidValue},
 		{"JSON code with space", ContentTypeJSON, `{"grant_type":"authorization_code","code":"a b"}`, ErrInvalidValue},
 		{"JSON refresh too long", ContentTypeJSON, `{"grant_type":"refresh_token","refresh_token":"` + strings.Repeat("r", MaxRefreshToken+1) + `"}`, ErrInvalidValue},
 		{"JSON other value too long", ContentTypeJSON, `{"grant_type":"refresh_token","x":"` + strings.Repeat("r", maxParamValue+1) + `"}`, ErrInvalidValue},

@@ -83,7 +83,10 @@ func (d *Driver) specToPlugin(s *backend.Spec) (*driverplugin.Spec, error) {
 		ps.Mounts = append(ps.Mounts, driverplugin.Mount{Source: m.Source, Destination: m.Destination, ReadOnly: m.ReadOnly, Review: m.Review})
 	}
 	for _, sh := range s.Shadows {
-		ps.Shadows = append(ps.Shadows, driverplugin.Shadow{GuestPath: sh.GuestPath, HostDir: sh.HostDir})
+		if sh.File && !d.has(driverplugin.CapShadowFile) {
+			return nil, d.errorf(driverplugin.ErrUnsupported, "the plug-in cannot hide the file %s; remove its shadow, or use another backend", sh.GuestPath)
+		}
+		ps.Shadows = append(ps.Shadows, driverplugin.Shadow{GuestPath: sh.GuestPath, HostDir: sh.HostDir, File: sh.File})
 	}
 	for _, r := range s.ReviewPrune {
 		ps.ReviewPrune = append(ps.ReviewPrune, driverplugin.ReviewPrune{Path: r.Path, Type: r.Type, SHA256: r.SHA256, Link: r.Link})

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,12 +66,15 @@ const maxQuietSandboxes = 1024
 const (
 	msgOpenedLogin  = "Sandpit opened the login page in the browser of the host."
 	msgOpened       = "Sandpit opened the URL in the browser of the host."
-	msgNotOpened    = "Sandpit could not open a browser on the host. Open this URL in a browser on the host."
+	msgNotOpened    = "Sandpit could not open a browser on the host. Open the URL of the page in a browser on the host."
 	msgUserDenied   = "The user did not allow the URL, or did not answer in time."
 	msgTooMany      = "Too many approvals wait for this sandbox. Try again later."
 	msgAskFailed    = "Sandpit could not ask the user about the URL."
 	msgRedirect     = "Sandpit did not open the login URL, because it could not forward the login redirect to the sandbox: "
 	msgInvalidInput = "Sandpit did not open the URL, because the request is not valid."
+	// msgHostLogin and the command are the end of a message for a login page
+	// that did not open.
+	msgHostLogin = " Log in on the host instead, then exit the agent and start it again. Command for the host: "
 )
 
 // BrowserApprover asks the user before the daemon opens a URL from a
@@ -104,8 +108,9 @@ type Options struct {
 	// Approvals asks the user about a URL that is not a login URL. Nil
 	// means that approvals are off for BROWSER URLs.
 	Approvals BrowserApprover
-	// Settings gives the current settings: approvals.enabled and
-	// oauth.open_command. Nil means the default settings.
+	// Settings gives the current settings: approvals.enabled,
+	// oauth.open_command, credentials.only_injected and
+	// credentials.own_key_hosts. Nil means the default settings.
 	Settings func() config.Settings
 	// Opener opens a canonical URL on the host. Nil means package
 	// hostopen with the setting oauth.open_command. Tests give a fake.
@@ -262,6 +267,7 @@ func NewManager(o Options) (*Manager, error) {
 		Bus:          o.Bus,
 		Logger:       o.Logger,
 		OnGuestLogin: m.guestLoginDone,
+		Settings:     m.settings,
 	})
 	if err != nil {
 		return nil, err
@@ -304,16 +310,24 @@ func (m *Manager) HandleBrowser(ctx context.Context, r BrowserRequest) BrowserRe
 		Approvals: m.approver != nil && s.Approvals.Enabled,
 		Limiter:   m.limiter,
 		Grants:    &m.grants,
+		Keys:      s.Credentials,
 	})
+	if d.Login && len(d.Authorize.UnknownScopes) > 0 {
+		// A new version of the agent asks for a new scope. The login goes
+		// on. The provider table needs the scope (scripts/oauth-drift.sh).
+		m.log.Warn("oauth: the login URL of the sandbox asks for scopes that Sandpit does not know", "sandbox", r.Sandbox,
+			"provider", d.Authorize.Provider, "scopes", cleanText(strings.Join(d.Authorize.UnknownScopes, " "), maxBrowserText))
+	}
 	switch d.Action {
 	case BrowserActionOpen:
 	case BrowserActionAsk:
 		if res, ok := m.ask(ctx, r, &d); !ok {
+			res.Message += m.hostLoginHint(r.Sandbox, d)
 			return res
 		}
 	default:
 		m.finish(r.Sandbox, d, events.OAuthBrowserDenied)
-		return BrowserResult{Message: d.Reason}
+		return BrowserResult{Message: d.Reason + m.hostLoginHint(r.Sandbox, d)}
 	}
 	if d.Login && !d.Authorize.Manual {
 		if err := m.startGuestLogin(ctx, r.Sandbox, d.Authorize); err != nil {
@@ -321,7 +335,7 @@ func (m *Manager) HandleBrowser(ctx context.Context, r BrowserRequest) BrowserRe
 			// sandbox, so the guest gets a short reason only.
 			d.Reason = msgRedirect + cleanText(err.Error(), maxBrowserText)
 			m.finish(r.Sandbox, d, events.OAuthBrowserDenied)
-			return BrowserResult{Message: msgRedirect + redirectReason(ctx, err, d.Authorize.RedirectPort)}
+			return BrowserResult{Message: msgRedirect + redirectReason(ctx, err, d.Authorize.RedirectPort) + "." + m.hostLoginHint(r.Sandbox, d)}
 		}
 	}
 	octx, cancel := context.WithTimeout(ctx, openTimeout)
@@ -341,6 +355,23 @@ func (m *Manager) HandleBrowser(ctx context.Context, r BrowserRequest) BrowserRe
 	}
 	m.finish(r.Sandbox, d, events.OAuthBrowserOpened)
 	return BrowserResult{Opened: true, Message: msg}
+}
+
+// hostLoginHint returns the end of a message to the guest for a login page
+// that did not open: the command for a login on the host. It is empty when
+// the URL is not a login page of a service of the sandbox, and when the
+// sandbox sends too many URLs. The command has the sandbox name when the
+// sandbox has its own secret for the service, because a global login has
+// no effect then.
+func (m *Manager) hostLoginHint(sandbox string, d BrowserDecision) string {
+	if d.Service == "" || d.Reason == reasonRateLimit {
+		return ""
+	}
+	hint := msgHostLogin + "sandpit secret login " + d.Service
+	if scope, err := m.proxy.recordScope(sandbox, d.Service); scope == sandbox && (err == nil || errors.Is(err, ErrNotOAuth)) {
+		hint += " --sandbox " + sandbox
+	}
+	return hint
 }
 
 // redirectReason returns the reason for the guest when the redirect

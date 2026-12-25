@@ -11,12 +11,16 @@ export {
   Sandpit,
   type CallOptions,
   type CheckpointDiffOptions,
+  type DaemonProfileOptions,
   type DeletePolicyRulesParams,
   type DiffOptions,
   type ExportSandboxOptions,
   type IdempotentCallOptions,
   type ImportSandboxOptions,
   type ImportTemplateOptions,
+  type ListAgentsParams,
+  type ListGuardAlertsParams,
+  type ListHistoryParams,
   type ListHostMountsParams,
   type ListMCPServersParams,
   type ListPolicyRulesParams,
@@ -25,15 +29,23 @@ export {
   type OCSFEventFilter,
   type PatchOptions,
   type PatchTextOptions,
+  type PolicyConnectionsParams,
   type PolicyLogOCSFParams,
   type PolicyLogParams,
+  type PruneTemplatesOptions,
+  type ReleaseBuilderOptions,
   type RemoveSandboxOptions,
   type RemoveVolumeOptions,
+  type RestartSandboxOptions,
+  type SandboxLogsOptions,
   type SandboxMCPOptions,
   type SandpitOptions,
+  type StartSandboxOptions,
   type StopSandboxOptions,
   type TarBody,
   type UnpublishPortOptions,
+  type UpdateAgentOptions,
+  type UsageParams,
   type WaitOptions,
 } from "./client.js";
 export {
@@ -85,6 +97,7 @@ export {
   type SSEMessage,
 } from "./events.js";
 export { filesPath, type CopyFromOptions } from "./files.js";
+export { LogStream, MAX_LOG_LINE, decodeLogLine } from "./logs.js";
 export {
   PIPE_PREFIX,
   dialStdioArgs,
@@ -100,6 +113,7 @@ export {
 } from "./host.js";
 export { checkRuntimeDir, defaultSocket, pipeName, runtimeDir, windowsRuntimeDir, type PathEnv } from "./paths.js";
 export { DisplayStream, MAX_DISPLAY_MESSAGE, MAX_DISPLAY_VIEWERS } from "./display.js";
+export { MAX_PORT_MESSAGE, PortStream } from "./port.js";
 export { MAX_SSH_MESSAGE, SSHStream } from "./ssh.js";
 export { cleanLines, cleanText } from "./text.js";
 export {

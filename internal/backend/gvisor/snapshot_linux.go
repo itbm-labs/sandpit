@@ -26,10 +26,10 @@ import (
 // Snapshots of the disk of a sandbox.
 //
 // The disk state is in folders of the data folder: the upper layer, the
-// upper layer of the review overlay, the Docker storage and the shadow
-// folders. A snapshot folder has the same folders with the same names. It
-// does not have the work folders of the overlays and the guest files, which
-// each start makes again.
+// upper layer of the review overlay, the Docker storage, and the shadow
+// folders and files. A snapshot folder has the same entries with the same
+// names. It does not have the work folders of the overlays and the guest
+// files, which each start makes again.
 //
 // With no root, the files belong to subordinate IDs. So "sandpit-vmm
 // disk-copy" and "sandpit-vmm disk-place" do the work in the outer user
@@ -58,7 +58,8 @@ func diskParts(dir string, layersOnly bool) ([]string, error) {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
 			return nil, err
-		case !fi.IsDir():
+		case !fi.IsDir() && (!fi.Mode().IsRegular() || path.Dir(n) != vmmconf.ShadowDir):
+			// Only a shadow can be a file (backend.Shadow.File).
 			return nil, fmt.Errorf("%s is not a folder", n)
 		default:
 			out = append(out, n)

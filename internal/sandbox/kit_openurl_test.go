@@ -338,16 +338,26 @@ func TestKitURLLimiter(t *testing.T) {
 	now := time.Unix(1000, 0)
 	clock := func() time.Time { return now }
 	l := newKitURLLimiter(2, clock)
-	if !l.allow() || !l.allow() || l.allow() {
-		t.Fatal("a full limiter of 2")
+	// allowed asks for 5 URLs and returns how many the limiter allows.
+	allowed := func() int {
+		n := 0
+		for range 5 {
+			if l.allow() {
+				n++
+			}
+		}
+		return n
+	}
+	if n := allowed(); n != 2 {
+		t.Fatalf("a full limiter of 2 allows %d URLs", n)
 	}
 	now = now.Add(kitOpenURLRefill)
-	if !l.allow() || l.allow() {
-		t.Fatal("one URL after one refill time")
+	if n := allowed(); n != 1 {
+		t.Fatalf("%d URLs after one refill time, want 1", n)
 	}
 	now = now.Add(time.Hour)
-	if !l.allow() || !l.allow() || l.allow() {
-		t.Fatal("the limiter holds more than its size")
+	if n := allowed(); n != 2 {
+		t.Fatalf("a limiter of 2 allows %d URLs after an hour", n)
 	}
 	// A clock that goes back adds nothing.
 	now = now.Add(-time.Hour)

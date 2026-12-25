@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -19,9 +18,7 @@ func hostPortRec(port uint16, decision, rule, reason string) audit.Record {
 // type, the time, the clean reason, the rate limit of denied and failed
 // connections, and no limit for allowed connections.
 func TestAuditHostPort(t *testing.T) {
-	oldRate, oldBurst := auditRate, auditBurst
-	auditRate, auditBurst = 5, 5
-	defer func() { auditRate, auditBurst = oldRate, oldBurst }()
+	setAuditLimits(t, 5, 1, 100)
 	h := newHarness(t, testPolicy)
 	// The gateway limits the records of a sandbox that it knows. The
 	// harness connects the sandbox in the background.
@@ -52,23 +49,13 @@ func TestAuditHostPort(t *testing.T) {
 		h.gw.AuditHostPort(h.sb.ID, hostPortRec(6000, "deny", "kit:host-port-removed", "removed"), false)
 	}
 	sum := h.waitRecord("summary", func(r audit.Record) bool {
-		return r.PathType == audit.PathHostPort && strings.Contains(r.Reason, "did not write")
+		return r.PathType == audit.PathHostPort && r.Count > 0
 	})
-	if sum.Decision != "deny" || sum.RuleID != "kit:host-port-removed" {
+	if sum.Decision != "deny" || sum.RuleID != "kit:host-port-removed" || sum.Host != "127.0.0.1" || sum.Port != 6000 {
 		t.Fatalf("summary %+v", sum)
 	}
-	var written, summarised int
-	for _, r := range h.records(func(r audit.Record) bool { return r.PathType == audit.PathHostPort && r.Decision == "deny" }) {
-		if strings.Contains(r.Reason, "did not write") {
-			var n int
-			_, _ = fmt.Sscanf(r.Reason[strings.Index(r.Reason, "did not write "):], "did not write %d", &n)
-			summarised += n
-			continue
-		}
-		written++
-	}
-	if written+summarised != 40 || written > 10 {
-		t.Fatalf("%d denied records and %d in summaries", written, summarised)
+	if n := waitCounted(t, h, 40, func(r audit.Record) bool { return r.PathType == audit.PathHostPort && r.Decision == "deny" }); n > 10 {
+		t.Fatalf("%d full records", n)
 	}
 
 	// The connections that could not start have the limit too. The
@@ -81,7 +68,7 @@ func TestAuditHostPort(t *testing.T) {
 	if n := len(h.records(func(r audit.Record) bool { return r.Port == 6002 })); n != 20 {
 		t.Errorf("%d records of allowed connections, want 20", n)
 	}
-	if n := len(h.records(func(r audit.Record) bool { return r.Port == 6001 && !strings.Contains(r.Reason, "did not write") })); n > 10 {
+	if n := len(h.records(func(r audit.Record) bool { return r.Port == 6001 && r.Count == 0 })); n > 10 {
 		t.Errorf("%d records of connections that could not start, want the limit", n)
 	}
 

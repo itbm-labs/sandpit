@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/review"
@@ -125,6 +126,14 @@ func (f *fakeBoxes) Lookup(key string) (*sandbox.Sandbox, error) {
 	return nil, &sandbox.Error{Code: sandbox.CodeNotFound, Message: "no sandbox"}
 }
 
+func (f *fakeBoxes) Agent(name string) (sandbox.AgentInfo, error) {
+	a, ok := agents.Lookup(name)
+	if !ok {
+		return sandbox.AgentInfo{}, &sandbox.Error{Code: sandbox.CodeNotFound}
+	}
+	return sandbox.AgentInfo{Name: name, Agent: a}, nil
+}
+
 func (f *fakeBoxes) Operation(id string) (*sandbox.Operation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -136,6 +145,12 @@ func (f *fakeBoxes) Exec(_ context.Context, key string, req sandbox.ExecRequest)
 	defer f.mu.Unlock()
 	f.next++
 	id := fmt.Sprintf("%s.%d", key, f.next)
+	if req.Agent {
+		// As the manager: the prompt command, then the arguments of the run.
+		a, _ := agents.Lookup(f.byID(key).Agent)
+		argv, _ := a.PromptArgv(req.Prompt)
+		req.Cmd = append(argv, *req.AgentArgs...)
+	}
 	x := &fakeExec{argv: req.Cmd, dir: req.Workdir, end: make(chan int, 1)}
 	f.execs[id] = x
 	if len(req.Cmd) > 2 && req.Cmd[2] == baseScript {
@@ -399,7 +414,7 @@ func TestTaskAgentHint(t *testing.T) {
 	for _, name := range []string{"nobody", "shell"} {
 		sp := Spec{Prompt: "x", Agents: []string{name}, Sandbox: SandboxSpec{Workspace: "/w"}}
 		var e *sandbox.Error
-		if err := sp.check(); !errors.As(err, &e) || e.Hint != hint {
+		if err := sp.check(newBoxes().Agent); !errors.As(err, &e) || e.Hint != hint {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

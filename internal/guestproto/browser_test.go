@@ -293,6 +293,78 @@ func TestValidateAgentFiles(t *testing.T) {
 	}
 }
 
+// The files with a rule and the owned values.
+func TestAgentFileRule(t *testing.T) {
+	defaults := AgentFile{
+		Path:  ".claude.json",
+		Merge: map[string]json.RawMessage{"projects": json.RawMessage(`{"/w":{"trusted":true}}`)},
+		Rule:  AgentFileRuleDefaults,
+		Owned: []string{"sk-placeholder"},
+	}
+	toml := AgentFile{
+		Path:   ".codex/config.toml",
+		Merge:  map[string]json.RawMessage{"/home/me/my \"app\" é": json.RawMessage(`{"trust_level":"trusted"}`)},
+		Format: AgentFileFormatTOMLTable,
+		Under:  "projects",
+		Rule:   AgentFileRuleDefaults,
+	}
+	create := AgentFile{Path: "a.yaml", Merge: map[string]json.RawMessage{"k": json.RawMessage(`true`)}, Rule: AgentFileRuleCreate}
+	account := AgentFile{Path: ".claude.json", Merge: map[string]json.RawMessage{"a": json.RawMessage(`{}`)}, Marker: "m", Owned: []string{"x"}}
+	if err := ValidateAgentFiles([]AgentFile{defaults, account, toml, create}); err != nil {
+		t.Fatalf("good files: %v", err)
+	}
+	for _, f := range []AgentFile{defaults, toml, create} {
+		if !f.NeedsFiles3() {
+			t.Errorf("%s: no need of the feature", f.Path)
+		}
+	}
+	if account.NeedsFiles3() {
+		t.Error("a file with no rule needs the feature")
+	}
+	if err := ValidateAgentFiles([]AgentFile{defaults, defaults}); err == nil {
+		t.Error("two files with the same path and the same rule")
+	}
+	deep := func(n int) json.RawMessage {
+		return json.RawMessage(strings.Repeat(`[`, n) + `"[{\"["` + strings.Repeat(`]`, n))
+	}
+	if f := defaults; true {
+		f.Merge = map[string]json.RawMessage{"k": deep(maxAgentFileDepth)}
+		if err := f.Validate(); err != nil {
+			t.Errorf("a value with %d levels: %v", maxAgentFileDepth, err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		base AgentFile
+		mod  func(f *AgentFile)
+	}{
+		{"unknown rule", defaults, func(f *AgentFile) { f.Rule = "other" }},
+		{"defaults with keep", defaults, func(f *AgentFile) { f.KeepIfSet = true }},
+		{"defaults with a marker", defaults, func(f *AgentFile) { f.Marker = "m" }},
+		{"defaults with an owned prefix", defaults, func(f *AgentFile) { f.OwnedPrefix = "p" }},
+		{"null", defaults, func(f *AgentFile) { f.Merge["k"] = json.RawMessage(` null `) }},
+		{"deep value", defaults, func(f *AgentFile) { f.Merge["k"] = deep(maxAgentFileDepth + 1) }},
+		{"empty owned value", defaults, func(f *AgentFile) { f.Owned = []string{""} }},
+		{"long owned value", defaults, func(f *AgentFile) { f.Owned = []string{strings.Repeat("o", 513)} }},
+		{"owned value with a control character", defaults, func(f *AgentFile) { f.Owned = []string{"a\nb"} }},
+		{"many owned values", defaults, func(f *AgentFile) { f.Owned = slices.Repeat([]string{"o"}, MaxAgentFileOwned+1) }},
+		{"owned values with no marker", account, func(f *AgentFile) { f.Marker = "" }},
+		{"owned values of a TOML file", toml, func(f *AgentFile) { f.Owned = []string{"o"} }},
+		{"TOML key with a control character", toml, func(f *AgentFile) { f.Merge["a\nb"] = json.RawMessage(`{}`) }},
+		{"long TOML key", toml, func(f *AgentFile) { f.Merge[strings.Repeat("k", 4097)] = json.RawMessage(`{}`) }},
+		{"TOML path with no rule", toml, func(f *AgentFile) { f.Rule = "" }},
+		{"create with under", create, func(f *AgentFile) { f.Format, f.Under = AgentFileFormatJSON, "a" }},
+		{"create a TOML file", create, func(f *AgentFile) { f.Format, f.Under = AgentFileFormatTOMLTable, "a" }},
+	} {
+		f := tc.base
+		f.Merge = maps.Clone(f.Merge)
+		tc.mod(&f)
+		if err := f.Validate(); err == nil {
+			t.Errorf("%s: Validate took the file", tc.name)
+		}
+	}
+}
+
 // The agent files go in Config.Files and Request.Files with the JSON names
 // of the protocol.
 func TestAgentFileJSON(t *testing.T) {

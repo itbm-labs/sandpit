@@ -158,6 +158,7 @@ func FuzzManifest(f *testing.F) {
 		`"sandbox":{"name":"n","agent":"a","mode":"review","template":{"ref":"t"},"resources":{},"created_at":"2026-01-02T03:04:05.123+01:00"},` +
 		`"disk":{"formats":["disk-image"],"layer_bytes":0,"image_bytes":8192},"extensions":{"kit":{"refs":[{"ref":"k"}],"lock":"{}"},"zeta":{}}}`))
 	f.Add([]byte(`{"format":"sandpit-move/1","extensions":[]}`))
+	f.Add([]byte(`{"format":"sandpit-move/1","extensions":{"agent":{"model":{"provider":"ollama","name":"coder","base_url":"http://localhost:1"},"ask":true}}}`))
 	f.Add([]byte(`{}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {

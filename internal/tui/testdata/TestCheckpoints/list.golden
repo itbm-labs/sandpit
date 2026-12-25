@@ -1,6 +1,6 @@
  [1 Sandboxes] 2 Approvals 3 Network 4 Secrets 5 Templates 6 System 7 Tasks > claude-app       live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-   Info   Network   Ports  [Checkpoints]
+   Info   Network   Ports  [Checkpoints]  Changes   MCP 
   CREATED          ID          NAME          REASON        DISK     WORKSPACE
 > 2026-12-01 10:00 cp-aaaa0002               apply            -        1 file                       
   2026-12-01 09:30 cp-aaaa0001 before\x1b[2J manual     5.0 MiB      12 files

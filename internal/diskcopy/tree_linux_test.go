@@ -242,6 +242,34 @@ func TestCopyTreeLive(t *testing.T) {
 	}
 }
 
+// TestCopyTreeFile copies a tree that is one regular file, as a shadow file
+// is, and that changes between the two passes.
+func TestCopyTreeFile(t *testing.T) {
+	src, dst := filepath.Join(t.TempDir(), "0"), filepath.Join(t.TempDir(), "0")
+	write(t, src, "first")
+	pause := func(context.Context) (func(), error) {
+		write(t, src, "second")
+		return func() {}, os.Chmod(src, 0o400)
+	}
+	if _, err := CopyTrees(t.Context(), []Tree{{src, dst}}, Options{Pause: pause}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(dst); err != nil || fi.Mode() != 0o400 || string(data) != "second" {
+		t.Errorf("the copy has %q, %v %v", data, fi.Mode(), err)
+	}
+	link := filepath.Join(t.TempDir(), "0")
+	if err := os.Symlink(src, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CopyTrees(t.Context(), []Tree{{link, filepath.Join(t.TempDir(), "0")}}, Options{}); err == nil {
+		t.Error("the copy of a symbolic link gives no error")
+	}
+}
+
 // TestCopyTreeErrors checks that the copy lets the sandbox continue after
 // each error.
 func TestCopyTreeErrors(t *testing.T) {

@@ -261,6 +261,63 @@ func TestImportPackRefusesBadObjects(t *testing.T) {
 	}
 }
 
+func TestRemoveRemoteKeepsCommits(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	ctx := context.Background()
+	repo := newRepo(t)
+	if err := AddRemote(ctx, repo, "sandpit-x", "sandpit::x"); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "switch", "-q", "-c", "tmp")
+	one := commitFile(t, repo, "one", "1")
+	two := commitFile(t, repo, "two", "2")
+	git(t, repo, "switch", "-q", "main")
+	git(t, repo, "update-ref", "refs/remotes/sandpit-x/work", two)
+	git(t, repo, "update-ref", "refs/remotes/sandpit-x/main", "main")
+	git(t, repo, "symbolic-ref", "refs/remotes/sandpit-x/HEAD", "refs/remotes/sandpit-x/work")
+	git(t, repo, "branch", "-q", "-D", "tmp")
+
+	removed, kept, err := RemoveRemote(ctx, repo, "sandpit-x", "sandpit::x")
+	if err != nil || !removed {
+		t.Fatalf("RemoveRemote = %v, %v", removed, err)
+	}
+	if !slices.Equal(kept, []RemoteRef{{Branch: "work", Object: two, Commits: 2}}) {
+		t.Errorf("kept %+v", kept)
+	}
+	if got := refNames(t, repo, "refs/remotes"); !slices.Equal(got, []string{"refs/remotes/sandpit-x/work"}) {
+		t.Errorf("refs after the remove: %v", got)
+	}
+	if got := git(t, repo, "remote"); got != "" {
+		t.Errorf("remotes after the remove: %q", got)
+	}
+
+	// A new remote with the name: the kept branch moves out of its way.
+	name, moved, err := KeepRemoteRefs(ctx, repo, "sandpit-x")
+	if err != nil || name != "sandpit-x_1" || len(moved) != 1 || moved[0].Branch != "work" {
+		t.Fatalf("KeepRemoteRefs = %q, %+v, %v", name, moved, err)
+	}
+	git(t, repo, "update-ref", "refs/remotes/sandpit-x/work", one)
+	git(t, repo, "update-ref", "refs/remotes/sandpit-x/main", "main")
+	git(t, repo, "update-ref", "-d", "refs/remotes/sandpit-x_1/work")
+	git(t, repo, "update-ref", "refs/remotes/sandpit-x_1/other", two)
+	if name, _, err = KeepRemoteRefs(ctx, repo, "sandpit-x"); err != nil || name != "" {
+		t.Fatalf("KeepRemoteRefs of refs with no commits of their own = %q, %v", name, err)
+	}
+	if got := refNames(t, repo, "refs/remotes"); !slices.Equal(got, []string{"refs/remotes/sandpit-x_1/other"}) {
+		t.Errorf("refs %v", got)
+	}
+	// Merged: the next remove deletes the branch.
+	git(t, repo, "update-ref", "refs/remotes/sandpit-x/work", two)
+	if err := AddRemote(ctx, repo, "sandpit-x", "sandpit::x"); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "merge", "-q", "sandpit-x/work")
+	if _, kept, err := RemoveRemote(ctx, repo, "sandpit-x", "sandpit::x"); err != nil || len(kept) != 0 {
+		t.Errorf("RemoveRemote after a merge kept %+v, %v", kept, err)
+	}
+}
+
 // TestObjectStoreShallow counts in a repository that misses old commits.
 func TestObjectStoreShallow(t *testing.T) {
 	needGit(t)

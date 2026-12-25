@@ -117,14 +117,21 @@ func OpenGitDir(dir string, roots []string) (*os.Root, error) {
 }
 
 // FindGitDirs returns the Git directories in roots that are not in known:
-// each ".git" folder, the target of each ".git" file or link, each bare
-// repository, and the submodule (modules/) and linked worktree
-// (worktrees/) Git directories under these and under known. Each path is
-// a real path in a root. skip are folders that the walk leaves out. The
-// walk has a bound; complete is false when it stopped at the bound.
+// each ".git" folder (also ".GIT" and so on, when the file system reads it as
+// ".git"), the target of each ".git" file or link, each bare repository, and
+// the submodule (modules/) and linked worktree (worktrees/) Git directories
+// under these and under known. Each path is a real path in a root. skip are
+// folders that the walk leaves out. The walk has a bound; complete is false
+// when it stopped at the bound.
 func FindGitDirs(known, roots, skip []string) (dirs []string, complete bool) {
 	rs := openRoots(roots)
 	defer closeRoots(rs)
+	return findGitDirs(newWalker(rs, cleanPaths(skip)), known)
+}
+
+// findGitDirs is FindGitDirs with the walker w.
+func findGitDirs(w *walker, known []string) (dirs []string, complete bool) {
+	rs := w.roots
 	have := map[string]bool{}
 	for _, d := range known {
 		if real, err := realpath.Eval(d); err == nil {
@@ -132,7 +139,6 @@ func FindGitDirs(known, roots, skip []string) (dirs []string, complete bool) {
 		}
 		have[filepath.Clean(d)] = true
 	}
-	w := &walker{roots: rs, skip: cleanPaths(skip)}
 	cands := w.walk()
 	queue := slices.Clone(known)
 	add := func(p string) {
@@ -235,20 +241,68 @@ func readDirIn(root *os.Root, rel string, n int) []fs.DirEntry {
 	return ents
 }
 
+// lstatIn is the Lstat of the search. Tests on a file system that keeps the
+// letter case change it.
+var lstatIn = func(root *os.Root, rel string) (fs.FileInfo, error) { return root.Lstat(rel) }
+
+// gitEntry returns the entry of the folder rel that a program gets for name.
+// ents are the entries of the folder. The file systems of macOS and Windows,
+// and some folders on Linux, ignore the letter case, so Git opens ".GIT" for
+// ".git". When no entry has the exact name and one can be the same name,
+// gitEntry asks the file system. actual is the name of the entry on disk.
+func gitEntry(root *os.Root, rel string, ents []fs.DirEntry, name string) (e fs.DirEntry, actual string) {
+	var like []fs.DirEntry
+	for _, e := range ents {
+		n := e.Name()
+		if n == name {
+			return e, n
+		}
+		// A file system can also leave out or fold other characters.
+		if strings.EqualFold(n, name) || strings.IndexFunc(n, func(r rune) bool { return r >= 0x80 }) >= 0 {
+			like = append(like, e)
+		}
+	}
+	if len(like) == 0 {
+		return nil, ""
+	}
+	fi, err := lstatIn(root, path.Join(rel, name))
+	if err != nil {
+		return nil, ""
+	}
+	actual = name
+	for _, e := range like {
+		if li, err := root.Lstat(path.Join(rel, e.Name())); err == nil && os.SameFile(li, fi) {
+			actual = e.Name()
+		}
+	}
+	return fs.FileInfoToDirEntry(fi), actual
+}
+
 // hasHead tells if the folder rel in root has a HEAD file, as each Git
 // directory has.
 func hasHead(root *os.Root, rel string) bool {
-	fi, err := root.Lstat(path.Join(rel, "HEAD"))
+	fi, err := lstatIn(root, path.Join(rel, "HEAD"))
 	return err == nil && fi.Mode().IsRegular()
 }
 
 // walker walks the roots for Git directories.
 type walker struct {
-	roots    []searchRoot
-	skip     []string
+	roots []searchRoot
+	skip  []string
+	// maxDirs and maxEntries are the bounds, and an end of done stops the walk
+	// too. done can be nil.
+	maxDirs    int
+	maxEntries int
+	done       <-chan struct{}
+
 	dirs     int
 	entries  int
 	complete bool
+}
+
+// newWalker returns a walker with the bounds of the guard.
+func newWalker(roots []searchRoot, skip []string) *walker {
+	return &walker{roots: roots, skip: skip, maxDirs: maxSearchDirs, maxEntries: maxSearchEntries}
 }
 
 // walk returns the candidate Git directories in the roots, as absolute
@@ -272,12 +326,18 @@ func (w *walker) walkRoot(r searchRoot) []string {
 	for len(stack) > 0 {
 		rel := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if w.dirs >= maxSearchDirs || w.entries >= maxSearchEntries {
+		select {
+		case <-w.done:
+			w.complete = false
+			return out
+		default:
+		}
+		if w.dirs >= w.maxDirs || w.entries >= w.maxEntries {
 			w.complete = false
 			return out
 		}
 		w.dirs++
-		left := maxSearchEntries - w.entries
+		left := w.maxEntries - w.entries
 		ents := readDirIn(r.root, rel, left+1)
 		if len(ents) > left {
 			w.complete = false
@@ -285,24 +345,24 @@ func (w *walker) walkRoot(r searchRoot) []string {
 		}
 		w.entries += len(ents)
 		abs := filepath.Join(r.path, filepath.FromSlash(rel))
-		if isBareEntries(ents) {
+		if isBare(r.root, rel, ents) {
 			// A bare repository, or the main Git directory of a
 			// worktree: its submodules and worktrees come from
 			// subGitDirs.
 			out = append(out, abs)
 			continue
 		}
+		dotGit, dotGitName := gitEntry(r.root, rel, ents, ".git")
+		if dotGit != nil {
+			if p, ok := dotGitTarget(r.root, path.Join(rel, dotGitName), abs, dotGit); ok {
+				out = append(out, p)
+			}
+		}
 		for _, e := range ents {
+			if !e.IsDir() || dotGit != nil && e.Name() == dotGitName {
+				continue
+			}
 			child := path.Join(rel, e.Name())
-			if e.Name() == ".git" {
-				if p, ok := dotGitTarget(r.root, child, abs, e); ok {
-					out = append(out, p)
-				}
-				continue
-			}
-			if !e.IsDir() {
-				continue
-			}
 			if w.skipped(filepath.Join(r.path, filepath.FromSlash(child))) {
 				continue
 			}
@@ -321,20 +381,19 @@ func (w *walker) skipped(p string) bool {
 	return false
 }
 
-// isBareEntries tells if a folder has HEAD, objects/ and refs/.
-func isBareEntries(ents []fs.DirEntry) bool {
-	var head, objects, refs bool
-	for _, e := range ents {
-		switch e.Name() {
-		case "HEAD":
-			head = e.Type().IsRegular()
-		case "objects":
-			objects = e.IsDir()
-		case "refs":
-			refs = e.IsDir()
+// isBare tells if the folder rel with the entries ents has HEAD, objects/ and
+// refs/.
+func isBare(root *os.Root, rel string, ents []fs.DirEntry) bool {
+	head, _ := gitEntry(root, rel, ents, "HEAD")
+	if head == nil || !head.Type().IsRegular() {
+		return false
+	}
+	for _, name := range []string{"objects", "refs"} {
+		if e, _ := gitEntry(root, rel, ents, name); e == nil || !e.IsDir() {
+			return false
 		}
 	}
-	return head && objects && refs
+	return true
 }
 
 // dotGitTarget returns the Git directory that a ".git" entry names: the

@@ -9,7 +9,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
@@ -196,9 +195,7 @@ func (m *manager) askKit(ctx context.Context, req Request) (KitAnswer, error) {
 		m.mu.Unlock()
 		return denyKit, err
 	}
-	p := copyPending(e.p)
 	m.mu.Unlock()
-	m.publish(events.TypeApprovalRequested, p)
 
 	select {
 	case <-e.done:
@@ -206,13 +203,11 @@ func (m *manager) askKit(ctx context.Context, req Request) (KitAnswer, error) {
 	case <-ctx.Done():
 		m.mu.Lock()
 		ok := m.finish(e, policy.Deny, "", StateExpired)
-		p := copyPending(e.p)
 		m.mu.Unlock()
 		if !ok {
 			// An answer came first. Keep it.
 			return kitResult(e), nil
 		}
-		m.publish(events.TypeApprovalResolved, p)
 		return denyKit, ctx.Err()
 	}
 }
@@ -276,22 +271,15 @@ func (m *manager) answerKit(id string, a KitAnswer) (Pending, error) {
 		return Pending{}, err
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	e := m.byID[id]
 	if e == nil {
-		m.mu.Unlock()
 		return Pending{}, ErrNotFound
 	}
 	if e.p.Kind != KindKit {
-		m.mu.Unlock()
 		return Pending{}, fmt.Errorf("%w: only a kit approval takes a reject list", ErrInvalidAnswer)
 	}
-	p, err := m.answerKitLocked(e, a.Decision, scope, a.Reject)
-	m.mu.Unlock()
-	if err != nil {
-		return Pending{}, err
-	}
-	m.publish(events.TypeApprovalResolved, p)
-	return p, nil
+	return m.answerKitLocked(e, a.Decision, scope, a.Reject)
 }
 
 // answerKitAlone answers a kit approval with no reject list, for Answer.

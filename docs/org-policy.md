@@ -240,7 +240,7 @@ A decision hook has the keys of the setting `decision_hooks`:
 | Key | Value |
 | --- | --- |
 | `helpers` | The credential helpers that a secret can use. Empty: all. |
-| `import_env` | `sandpit secret import-env`. |
+| `import_env` | `sandpit secret import-env` and `sandpit secret import`. |
 
 ### kits
 
@@ -371,7 +371,7 @@ The daemon reads the bundle:
 - when a file in the folder changes,
 - every 30 seconds, because file events can miss a change of a device
   management system,
-- on SIGHUP, for example `systemctl --user reload sandpitd`,
+- when a user runs `sandpit daemon reload`, or on the signal `SIGHUP`,
 - when a user runs `sandpit policy org reload`. This needs the `admin`
   scope.
 
@@ -542,7 +542,7 @@ sandboxes get their network back at once.
 | `display: off` | `--display` fails with `org_locked`. The start of a sandbox with a display, a move of it to this host and each new viewer connection also fail with `org_locked`. |
 | `plugins: off` | The daemon does not start driver plug-ins. After you allow them again, restart the daemon. A sandbox on a plug-in backend fails with `org_locked`. |
 | `helpers` | `sandpit secret set --helper H` fails when H is not in the list. |
-| `import_env: off` | `sandpit secret import-env` fails. The CLI checks this, because the daemon cannot tell where a secret value comes from. |
+| `import_env: off` | `sandpit secret import-env` and `sandpit secret import` fail, and `sandpit setup` skips the import. The CLI checks this, because the daemon cannot tell where a secret value comes from. |
 | `kits.allowed`, `kits.denied_capabilities` | A kit or a capability that is not allowed fails with `org_locked`. When the policy denies `host-port@1`, a running sandbox cannot open new connections of its kit host ports. |
 | `mirror.host_credentials: off` | The registry mirror does not use the registry credentials of the host. |
 

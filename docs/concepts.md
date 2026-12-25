@@ -64,27 +64,156 @@ A sandbox is an isolated Linux environment for one agent and one workspace.
   [Parallel agents and pull requests](parallel-agents.md).
 - **Limits.** Each sandbox has CPU, memory and disk limits. The defaults
   come from [settings.yaml](configuration.md). `sandpit run --cpus
-  --memory --disk` changes them for a new sandbox.
+  --memory --disk` changes them for a new sandbox, and
+  [`sandpit update`](#change-a-sandbox) changes them for a sandbox that
+  exists.
 
 The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
 `stopping`, `removing` and `error`.
+
+In the state `error`, `sandpit inspect` shows the cause. Most errors need no
+repair: the next `sandpit start` tries again. An operation that stopped half
+way, for example because the computer lost its power, can leave a sandbox
+that is not complete. Sandpit does not start such a sandbox. It tells you
+how to repair it. See
+[A sandbox needs a repair](troubleshooting.md#a-sandbox-needs-a-repair).
+
+`sandpit stop NAME` ends the programs in the sandbox, and then the sandbox:
+
+1. Each program gets `SIGTERM`. A program with a terminal also gets
+   `SIGHUP`, because an interactive shell ignores `SIGTERM`.
+2. The programs get up to 10 seconds to end. `--timeout` changes this time.
+   With `--timeout 0`, the programs get no time.
+3. The programs that still run get `SIGKILL`.
+
+`sandpit rm -f NAME` does the same with a time of 1 second, and then removes
+the disk. `sandpit restart NAME` stops a sandbox and starts it again.
+`start`, `stop`, `restart`, `rm`, `prune` and `reset` work on up to 8
+sandboxes at the same time. `start`, `stop`, `restart` and `rm` take `--all`
+in place of names.
+
+### Change a sandbox
+
+`sandpit update NAME` changes the settings of a sandbox and keeps its disk:
+
+```console
+$ sandpit update claude-my-app --memory 8GiB --mount ~/src/shared:/src/shared:ro
+Sandbox claude-my-app is updated (running).
+Sandbox claude-my-app runs, and it gets these settings at its next start: ...
+$ sandpit restart claude-my-app
+```
+
+| Setting | Options | Applies |
+| --- | --- | --- |
+| CPUs and memory | `--cpus`, `--memory` | At the next start. |
+| Disk | `--disk` | At once on the gVisor backend. At the next start of a microVM, and the disk can only grow. |
+| Environment | `--env`, `--rm-env` | At the next start. |
+| Extra mounts | `--mount`, `--rm-mount` | At the next start. |
+| Shadow folders and files | `--shadow`, `--rm-shadow` | At the next start. |
+| Restart policy, idle timeout and automatic removal | `--restart`, `--idle-timeout`, `--rm` | At once. |
+
+While a sandbox runs, `sandpit inspect NAME` shows the settings that wait for
+the next start in the row `After a restart`.
+
+The agent, the workspace, the mode, the template and the backend are fixed
+when Sandpit makes the sandbox. `sandpit create` with the options of another
+sandbox stops, and tells which options are not the same.
+
+### Restart policy
+
+`--restart unless-stopped` starts a sandbox when the daemon starts, for
+example after a restart of the computer. The daemon starts only a sandbox
+that ran before and that nobody stopped. After `sandpit stop`, and after the
+idle timeout, the sandbox stays stopped. The default is `--restart no`.
+
+The daemon must start with the computer or with your login. See
+[Start the daemon](install.md#start-the-daemon). The daemon does not start a
+sandbox again when the sandbox stops while the daemon runs, for example at its
+memory limit.
+
+### Idle timeout
+
+`--idle-timeout 2h` stops a sandbox when nobody uses it for 2 hours. The
+disk stays. The idle timeout is off by default. The shortest time is 1
+minute.
+
+These uses keep a sandbox running:
+
+- A connected client: `sandpit run`, `sandpit attach`, `sandpit exec`,
+  `sandpit cp`, an SSH connection of an editor, a viewer of the display, or
+  an open connection to a published port.
+- Work in the sandbox. Each 30 seconds, the daemon measures the sandbox. The
+  sandbox works when it uses more than 10 percent of one CPU, or sends and
+  receives more than 512 bytes each second, or when the agent writes more
+  than 64 bytes each second to its terminal. When the daemon cannot measure
+  the CPU time, it does not stop the sandbox. Restart the sandbox after an
+  update of Sandpit to get a guest that tells its CPU time.
+
+An agent that waits for your answer is not work, and a server that waits for
+connections is not work. A long task that only waits, for example `sleep
+3600`, is also not work: detach from the sandbox only when its idle timeout is
+longer than the task.
+
+`sandpit ls` shows the last use of each sandbox. `sandpit ls --all` shows the
+state `stopped (idle timeout)` for a sandbox that the daemon stopped.
+
+### Automatic removal
+
+`--rm` removes a sandbox and its disk when the sandbox stops. It is for short
+tasks:
+
+```console
+$ sandpit run claude --rm --mode mountless
+```
+
+The daemon removes the sandbox after `sandpit stop`, after the idle timeout,
+and when the agent ends and nobody uses the sandbox. A connected client and
+work in the sandbox are uses, as for the [idle timeout](#idle-timeout). So a
+build that you started with `sandpit exec -d` can end first. The daemon keeps
+the sandbox in these cases:
+
+- It is in review mode and has changes that you did not apply. The daemon
+  tells how many. Apply them with `sandpit apply NAME`.
+- It is in clone mode and has work that is not on the host: files that are not
+  committed, Git stash entries, or commits that Sandpit could not get into your
+  repository. Sandpit usually gets the commits at the stop. See
+  [Get the commits of the agent](workspaces.md#get-the-commits-of-the-agent).
+- It stopped because of an error or a limit, or because the computer stopped.
+  Its files can be useful to you. `sandpit stop` does not remove a sandbox
+  that stopped before.
+
+To remove a sandbox that the daemon kept, run `sandpit rm NAME`.
+
+`--rm` does not work with `--restart unless-stopped`.
 
 ### Default limits
 
 | Limit | Default |
 | --- | --- |
 | CPUs | Half of the host CPUs, at least 1. |
-| Memory | Half of the host memory, at least 512 MiB and at most 32 GiB. |
+| Memory | Half of the host memory, at least 512 MiB and at most 32 GiB. On macOS, a quarter of it, but at least 4 GiB. |
 | Disk | 64 GiB. |
 
 On the gVisor backend, the daemon checks the disk use of each running
 sandbox every 30 seconds, and more often when the disk grows near its
-limit. When the disk uses more than its limit, the daemon sends a
-`disk-limit` alert and stops the sandbox. A sandbox above its disk limit
-cannot start: remove it with `sandpit rm` and make a new one with a larger
-`--disk`. A sandbox can go above its limit by what it writes between two
-checks, before the daemon stops it. The workspace is a host folder, so its
-files do not count.
+limit. It sends a `disk-usage` alert when the disk uses 80 percent and 90
+percent of the limit. When the disk uses more than its limit, the daemon
+sends a `disk-limit` alert and stops the sandbox. A sandbox can go above
+its limit by what it writes between two checks, before the daemon stops
+it. The workspace is a host folder, so its files do not count.
+
+The disk limits together can be larger than the free space of the host. While
+a sandbox runs, the daemon checks the free space each minute. It also checks
+before a create and a start. When less than 10 GiB is free, it sends one
+`host-disk` alert. The alert names the largest sandboxes and the commands
+that free space. See
+[The disk of the host is full](troubleshooting.md#the-disk-of-the-host-is-full).
+
+You can start a sandbox above its disk limit again, to delete files or to
+copy your work out. It can then write a small margin: 5 percent of the
+limit, at least 64 MiB and at most 1 GiB. When the disk use is not above
+the limit any more, the limit applies again. See
+[A sandbox stops at its disk limit](troubleshooting.md#a-sandbox-stops-at-its-disk-limit).
 
 On the microVM backends, the disk of the sandbox has the size of the disk
 limit. When the disk is full, programs in the sandbox get the error "No
@@ -99,6 +228,26 @@ When you delete files in a sandbox, the host gets the disk space back:
   sandbox stops. This needs a virtual machine monitor that supports the
   discard of disk blocks. libkrun supports it.
 
+On the gVisor backend, the memory limit applies to the whole sandbox. The
+daemon sends a `memory-usage` alert when the sandbox uses 90 percent of the
+limit. The file cache that the kernel can free does not count. When
+the sandbox needs more memory than its limit, the kernel of the host stops a
+process of the sandbox:
+
+- Most often, it stops one program. The program ends with the exit code 137,
+  and the sandbox continues to run. `sandpit exec` and `sandpit inspect` tell
+  the reason.
+- It can also stop the sandbox with all its processes. `sandpit ls --all`
+  then shows the state `stopped (memory limit)`, and `sandpit inspect` shows
+  the limit and the next step.
+
+In both cases, the daemon sends a `memory-limit` alert. For a stopped
+program, the alert can come 30 seconds later, and the daemon sends at most
+one alert in 10 minutes. In a microVM, the kernel of the guest stops one
+process, and the sandbox continues to run. The daemon does not know about it,
+so there is no alert. See
+[A sandbox stops at its memory limit](troubleshooting.md#a-sandbox-stops-at-its-memory-limit).
+
 On the gVisor backend with no root, runsc cannot use cgroups, so it does
 not apply the limits.
 The daemon then puts each sandbox in a systemd user scope with the CPU,
@@ -109,6 +258,49 @@ does not have these, the sandbox has no CPU, memory or process limits, and
 feature. See
 [A rootless sandbox has no resource limits](troubleshooting.md#a-rootless-sandbox-has-no-resource-limits).
 
+To change the limits of a sandbox that exists, see
+[Change a sandbox](#change-a-sandbox).
+
+### Resource use
+
+`sandpit stats` shows the CPU, memory, disk and network use of the sandboxes
+that run, and measures them again each 2 seconds:
+
+```console
+$ sandpit stats --no-stream
+NAME            STATE     CPU              MEMORY             DISK                NET IN     NET OUT
+claude-my-app   running   12.4% of 4 CPUs  1.2 GiB / 8.0 GiB  3.1 GiB / 64.0 GiB  48.0 MiB   2.1 MiB
+```
+
+- 100% in `CPU` means that the sandbox uses all its CPUs.
+- `NET IN` and `NET OUT` count the data that goes through the gateway: the
+  requests to the internet, DNS and the published ports. They start at 0 when
+  the sandbox starts and when the daemon starts.
+- A `-` is a value that the daemon cannot measure.
+- `--no-stream` shows one table and ends. `--json` gives the numbers for a
+  script.
+
+`sandpit df` shows the disk use of all sandboxes and templates. With
+`--verbose`, it also shows each template, the volumes of kits, and the last use
+of each sandbox.
+
+### Remove what you do not use
+
+| Command | What it removes |
+| --- | --- |
+| `sandpit prune` | All stopped sandboxes, with their disks. |
+| `sandpit prune --filter until=7d` | The stopped sandboxes that nobody used for 7 days. |
+| `sandpit prune --filter label=KEY=VALUE` | The stopped sandboxes with a label. |
+| `sandpit template prune` | The files of pulls that stopped, and the old templates that have no reference. |
+| `sandpit template prune --all` | Also each template that no sandbox uses. |
+| `sandpit template cache prune` | The build cache of `template build` and `kit build`. |
+| `sandpit reset` | All sandboxes, the build cache, the rules of the network policy and the cache of the registry mirror. |
+| `sandpit uninstall` | All data of Sandpit: also the templates, the secrets and the settings. See [Remove Sandpit](install.md#remove-sandpit). |
+
+With `prune`, `template prune` and `uninstall`, `--dry-run` shows what goes,
+and removes nothing. Each command asks before it removes a sandbox or a
+template. `-f` does not ask.
+
 ## Backend
 
 The backend gives the isolation boundary.
@@ -117,7 +309,7 @@ The backend gives the isolation boundary.
 | --- | --- | --- |
 | gVisor (`gvisor`) | Linux with or without KVM | In the Linux packages. |
 | MicroVM with libkrun (`libkrun`) | Linux with KVM | In the Linux packages. |
-| MicroVM with Virtualization.framework (`vz`) | macOS 13 or later on Apple silicon | Not yet. See [macOS](install.md#macos). |
+| MicroVM with Virtualization.framework (`vz`) | macOS 13 or later on an Intel Mac, or on Apple silicon as a preview | Not yet. See [macOS](install.md#macos). |
 | MicroVM with OpenVMM (`openvmm`) | Windows 10 version 2004 or later, or Windows 11, with the Windows Hypervisor Platform | Not yet. See [Windows](install.md#windows). |
 
 A microVM is a small virtual machine with its own Linux kernel. The guest
@@ -169,6 +361,9 @@ for each agent. The adapter gives:
 - the credential services whose placeholders the agent gets,
 - the hosts that the sandbox allows by default,
 - extra environment variables,
+- the commands that give the agent one task and that continue its last
+  conversation,
+- the list of your own files that you can share with the agent,
 - the guest paths of the agent state, which a template save leaves out,
 - for an agent with an OAuth login, the agent files that get the
   placeholder tokens of the login.
@@ -178,21 +373,88 @@ for each agent. The adapter gives:
 | `claude` | Claude Code | The official template `claude-code` |
 | `codex` | OpenAI Codex CLI | The official template `codex` |
 | `gemini` | Gemini CLI | The official template `gemini` |
-| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/itbm-labs/sandpit/base:1` |
+| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | The base template `docker` |
 | `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` |
 | `docker-agent` | Docker Agent | The official template `docker-agent` |
+| `antigravity`, `cursor`, `droid`, `goose`, `grok`, `pi` | Antigravity CLI, Cursor CLI, Factory Droid, Goose, Grok Build, Pi | The official template with the name of the agent |
+
+[Agents](agents.md) tells how to log in to each agent, and what is special
+for it.
+
+An **agent file** adds an agent of your own, or changes a built-in agent. It
+is one YAML file with the values of the adapter, and the install lines that
+make the template. See [Your own agents](agents.md#your-own-agents).
 
 Claude Code, Codex and Gemini CLI can use an account in place of an API
 key. With an OAuth login, the real tokens stay on the host, and the
-sandbox gets only placeholder tokens. See
+sandbox gets only placeholder tokens. Gemini CLI needs an account with a
+Gemini Code Assist Standard or Enterprise licence. See
 [OAuth logins](credentials.md#oauth-logins).
 
-The official agent templates are not published. The CLI builds the
+The official agent templates are not published. The daemon makes the
 template of an agent on your computer the first time that you use the
-agent, from the published base template. See
+agent, from a published base template. See
 [Agent templates on first use](templates.md#agent-templates-on-first-use).
 The labels of a template can change the values of the adapter. See
 [Templates](templates.md#labels).
+
+[Agents](agents.md) shows how to start an agent, how to give it a task and
+how a sandbox gets your own instructions and skills.
+
+### The text for the agent
+
+An agent that does not know its sandbox wastes time: it repeats a request
+that the policy blocks, or it asks you for a key that the gateway already
+has. At each start, Sandpit puts a short text in the instruction file of
+the agent:
+
+| Agent | File in the sandbox |
+| --- | --- |
+| `claude` | `~/.claude/CLAUDE.md` |
+| `codex` | `~/.codex/AGENTS.md` |
+| `gemini` | `~/.gemini/GEMINI.md` |
+| `copilot` | `~/.copilot/copilot-instructions.md` |
+| `opencode` | `~/.config/opencode/AGENTS.md` |
+| `kiro` | `~/.kiro/steering/sandpit.md` |
+| `antigravity` | `~/.gemini/GEMINI.md` |
+| `pi` | `~/.pi/agent/AGENTS.md` |
+| `goose` | `~/.config/goose/.goosehints` |
+| `grok` | `~/.grok/AGENTS.md` |
+| `droid` | `~/.factory/AGENTS.md` |
+| `docker-agent` | `~/AGENTS.md` |
+
+Cursor CLI reads no instruction file in the home folder, so the `cursor`
+agent does not get the text. An [agent file](agents.md) with `extends` uses
+the file of its built-in agent.
+
+The text tells the agent:
+
+- that it runs in a sandbox, and the name of the sandbox,
+- how a policy block looks, and the command that you run to allow a host,
+- that `ping`, UDP and HTTP/3 do not work,
+- how to connect to a service on the host,
+- that its keys are placeholders,
+- what the [workspace mode](#workspace) means for its files and its
+  commits.
+
+The text is between two comment lines with `sandpit:kit-context`. Sandpit
+replaces it at each start and keeps the other text of the file. Put your
+own instructions outside the two lines. Sandpit never writes the text in
+the workspace or in a folder that you mount from the host.
+
+The text has approximately 250 tokens, and the agent sends it to its model
+with each request. To turn it off, run:
+
+```console
+$ sandpit settings set agent_context false
+```
+
+The next start of each sandbox then removes the text. A sandbox with
+[kits](kits.md) gets the same text in the profile files of its kits.
+
+OpenCode reads `~/.claude/CLAUDE.md` only when
+`~/.config/opencode/AGENTS.md` does not exist. If you use a custom template
+with instructions for OpenCode, put them in `~/.config/opencode/AGENTS.md`.
 
 ### Agent session
 
@@ -203,11 +465,70 @@ in the workspace folder.
   terminal or SSH connection closes. The CLI sends no signals to a terminal
   session.
 - The session keeps the last 256 KiB of output. When you attach again, you
-  see this output first.
+  see this output first. Then a full-screen program draws its screen again.
+- At the end of an attach, the CLI sets back the modes that the session set
+  on your terminal, for example the alternate screen, the mouse and a hidden
+  cursor.
 - `sandpit attach NAME` attaches your terminal to the agent session. To
-  detach, press Ctrl-P, then Ctrl-Q.
+  detach, press Ctrl-P, then Ctrl-Q. To use other keys, change the setting
+  `detach_keys` or use `--detach-keys`.
+- `sandpit run AGENT` also starts the agent again when it has ended. The
+  arguments after `--` belong to that run only. With `--continue`, the agent
+  goes on with its last conversation. See
+  [Continue the last conversation](agents.md#continue-the-last-conversation).
+- `sandpit run AGENT --prompt TEXT` runs one task beside the agent session,
+  with no terminal. See
+  [Give an agent one task](agents.md#give-an-agent-one-task).
+- When the connection to the daemon closes, for example because the daemon
+  restarts, `sandpit run`, `sandpit attach` and `sandpit exec -t` connect to
+  the session again. They try for up to 30 seconds. To stop, press Ctrl-C.
+  What you type in this time goes to the session.
 - `sandpit exec -it NAME -- bash` opens another session in the same
   sandbox.
+- `sandpit run`, `sandpit attach` and `sandpit exec` start a sandbox that
+  does not run. With `sandpit exec --no-start`, the command fails instead.
+
+### Logs
+
+`sandpit logs NAME` shows the logs of a sandbox without a connection to its
+terminal:
+
+```console
+$ sandpit logs claude-my-app --tail 50
+$ sandpit logs claude-my-app --follow
+```
+
+The logs have two sources:
+
+- `agent` is the output of the agent session. The daemon makes lines of text
+  from the terminal of the session. It removes the colours and the control
+  characters. For a full-screen agent, the logs have the lines that stay on
+  the terminal, and not each picture.
+- `helper` is the log of the helper process of the sandbox. Its lines start
+  with `[helper]`. It helps when a sandbox does not start.
+
+`--source agent` and `--source helper` show only one source. `--follow` waits
+for new lines until the sandbox stops.
+
+The daemon records the logs while the sandbox runs. The logs stay after a stop,
+and `sandpit rm` removes them. For each sandbox, the daemon keeps at most
+12 MiB of the agent and 3 MiB of the helper. It removes the oldest lines first.
+The output of `sandpit exec` and of other sessions is not in the logs.
+
+The logs can hold private data: all that the agent shows, and what you type in
+the session. The files have mode 0600. The output is untrusted data of the
+sandbox. A program in the sandbox can write a line that looks like a line of
+the helper. To be sure, use `--source` or `--format json`.
+- Sandpit follows what the agent does in this session: it works, it waits
+  for you, or it finished. `sandpit ls` shows it, and you get a
+  notification when the agent needs you. See
+  [Agent status and notifications](agent-status.md).
+- When the sandbox stops, Sandpit copies the conversations of the agent to
+  a history on the host. You can read them and continue them after you
+  remove the sandbox. See [Conversation history](history.md).
+- The gateway counts the tokens of the agent. `sandpit usage` shows them and
+  an estimate of the cost, and you can give a sandbox a budget. See
+  [Tokens, cost and budgets](usage.md).
 
 ## Template
 
@@ -221,21 +542,27 @@ build it with any OCI tool, for example Docker Buildx, Podman or Buildah.
    disk. All sandboxes of the template share the result, read-only.
 3. Each sandbox writes its changes to its own disk, over the template files.
 
-The base template `ghcr.io/itbm-labs/sandpit/base:1` is published and signed. It has
-Docker Engine with Buildx and Compose, Git, GitHub CLI, Node.js, Python
-with uv, Go, PHP, Ruby, Java, Rust, the database servers PostgreSQL,
-MariaDB and Valkey (the BSD-licensed fork of Redis), SQLite, and Playwright
-with Chromium. The Redis names `redis-server` and `redis-cli` start Valkey.
-For `linux/amd64`, it is 1.47 GB compressed (the download) and 5.72 GB
-unpacked. See [Contents of the base template](templates.md#contents-of-the-base-template).
+The project publishes and signs three base templates. Each one has all that
+the ones before it have:
+
+| Name | Contents | Download |
+| --- | --- | --- |
+| `slim` | Git, GitHub CLI, Node.js, Python with uv | 152 MB |
+| `docker` (the default) | `slim`, and Docker Engine with Buildx and Compose | 256 MB |
+| `full` | `docker`, and Go, PHP, Ruby, Java, Rust, PostgreSQL, MariaDB, Valkey, SQLite, Playwright with Chromium, and a display | Less than 1.5 GB |
+
+To select one, use `--template`, for example
+`sandpit run claude --template full`. See
+[Base templates](templates.md#base-templates).
 
 The official agent templates, for example `claude-code`, are Dockerfiles in
-the Sandpit binaries. Each one starts from the base template. The CLI builds
-an agent template on your computer the first time that you use the agent,
-once for each Sandpit version. The daemon never pulls or builds an official
-agent template.
+the Sandpit binaries. Each one starts from a base template. The daemon
+makes an agent template on your computer the first time that you use the
+agent, once for each Sandpit version. It downloads the pinned packages of
+the agent from the vendor, checks their checksums, and adds them to the base
+template as one layer. It never pulls an official agent template.
 
-`sandpit template ls`, `pull`, `build`, `save` and `rm` manage the
+`sandpit template ls`, `pull`, `build`, `save`, `rm` and `prune` manage the
 templates on the host. `sandpit template save` makes a template from a
 sandbox. See [Templates](templates.md) and
 [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
@@ -277,6 +604,8 @@ it in the folder of the project, and add it to version control.
   rules, published ports, secret names and setup commands.
 - The file holds no secret values, and it cannot run a command on the
   host.
+- `sandpit.local.yaml` in the same folder has your own values. Do not add
+  it to version control.
 - `env up` shows a plan and asks before it applies a file that is new or
   that changed. An agent in direct mode can change the file, so examine
   the plan.
@@ -347,12 +676,27 @@ root.
 - It applies the [organisation policy](#organisation-policy), runs the
   [credential helpers](#credential-helpers) and starts the
   [driver plug-ins](#driver-plug-ins).
-- It reads `policy.yaml` and `settings.yaml` again on `SIGHUP`. Windows has
-  no `SIGHUP`, so restart the daemon there.
+- It reads `policy.yaml` and `settings.yaml` again when you run
+  `sandpit daemon reload`, or on the signal `SIGHUP`.
 - It sends no telemetry.
 
 The sandboxes keep running when the daemon stops or restarts. A new daemon
 finds the running sandboxes again and connects to them.
+
+A CLI command that needs the local daemon starts it when it does not run,
+and shows the line `Starting the Sandpit daemon...`. It uses the installed
+service, or else it runs `sandpitd` in the background.
+
+- To turn this off, set the variable `SANDPIT_AUTOSTART=0`.
+- The CLI never starts the daemon of a remote host.
+- With `sudo`, the CLI does not start a daemon, because the new daemon would
+  belong to `root` and would not have your sandboxes.
+- `sandpit daemon`, `sandpit settings`, `sandpit doctor` and
+  `sandpit version` do not start the daemon.
+
+After an update, the old daemon runs until you restart it. When the CLI and
+the local daemon have different versions, the CLI shows a warning at most
+one time each day. To restart the daemon, use `sandpit daemon restart`.
 
 ## Helper
 
@@ -406,7 +750,9 @@ PID 1 of the guest, a static Go binary. At start, it:
 - gives the `agent` user the UID of your host user, so that file ownership
   stays correct in the workspace (UID and GID 1000 on Windows),
 - writes the Git `user.name` and `user.email` of your host,
-- writes the agent files with the placeholder tokens of an OAuth login,
+- writes the agent files: the placeholder tokens of an OAuth login, the entry
+  of the [MCP gateway](mcp.md) and the answers to the
+  [first questions of the agent](configuration.md#first-start-of-an-agent),
 - starts the agent in a terminal session,
 - starts `dockerd` on the first use of the Docker socket.
 
@@ -424,12 +770,30 @@ The guest gets these environment variables:
 | `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1,registry.sandpit.internal,mcp.sandpit.internal` |
 | `SANDPIT` | `1` |
 | `SANDPIT_SANDBOX` | The sandbox name. |
+| `IS_SANDBOX` | `1` |
+| `SANDBOX_NAME`, `SANDBOX_ID` | The name and the ID of the sandbox. |
+| `WORKSPACE_DIR` | The folder in which the agent starts: the workspace, or the working folder of the template for a sandbox with no workspace. |
 | `NODE_EXTRA_CA_CERTS` | `/.sandpit/ca.pem` |
 | `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` | The system CA bundle, with the Sandpit CA added. |
 | Credential variables, for example `ANTHROPIC_API_KEY` | A placeholder. See [Credentials](credentials.md). |
 | The variables of your custom secrets | A placeholder, when the secret has a value. See [Custom secrets](credentials.md#custom-secrets). |
 | `SSH_AUTH_SOCK` | `/run/sandpit-ssh/agent.sock`. Only a sandbox with SSH agent forwarding gets it. |
+| `TZ` | The name of the time zone of the host, for example `Europe/London`, when the setting `host_time_zone` is on. It is on by default. A `TZ` value of `sandpit run --env` or of the template has priority. See [Time zone](configuration.md#time-zone). |
+| `COLORTERM`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION` | The values of your terminal, so that a program finds its colours and features. Only a session with a terminal gets them. See below. |
 | `BROWSER` | `/run/sandpit-browser/sandpit-browser`, the browser shim, when the setting `oauth.browser_shim` is on. It is on by default. A `BROWSER` value of the agent adapter, or of the `env` of the sandbox (`sandpit run --env`), has priority. See [Log in in the sandbox](credentials.md#log-in-in-the-sandbox). |
+
+The terminal variables come from the client:
+
+- The agent session gets the values of the client that starts the agent. The
+  agent keeps them when you attach from another terminal. When a script with
+  no terminal starts the agent, the agent gets the values of the last
+  terminal.
+- `sandpit exec --tty` and the shell of the dashboard get the values of
+  their own terminal.
+- A value of `sandpit run --env` or `sandpit exec --env` has priority.
+- `TERM` is always `xterm-256color`, unless you give another value. The
+  template can be without the data of a special terminal, for example
+  `xterm-kitty`, and programs such as `vim` then fail.
 
 ## Gateway
 
@@ -483,7 +847,10 @@ $ sandpit port publish claude-my-app 8080:3000
 127.0.0.1:8080 -> 3000/tcp
 ```
 
-- The daemon listens on the host port, by default on `127.0.0.1`.
+- The daemon listens on the host port, by default on `127.0.0.1`. With a
+  guest port alone (`3000`), the daemon selects a free host port.
+- `sandpit port ls` also shows the ports that programs in the sandbox listen
+  on and that are not published.
 - For each connection, the daemon opens a stream to the guest agent. The
   guest agent connects to the guest port on `127.0.0.1`, or on `::1`.
 - The connections do not go through the gateway, so they need no network
@@ -495,9 +862,25 @@ See [Published ports](ports.md).
 
 ## Docker in the sandbox
 
-Each sandbox can run its own Docker Engine. `sandpit-init` starts `dockerd`
-on the first use of `/var/run/docker.sock`. Docker data stays on the sandbox
-disk, and sandboxes do not share images.
+Each sandbox can run its own private Docker Engine. The template must have
+it, as the default base template `docker` and the base template `full` do.
+The base template `slim` does not have Docker Engine. To add it to a sandbox
+of that template, see
+[Docker in a sandbox of the slim template](templates.md#docker-in-a-sandbox-of-the-slim-template).
+
+`sandpit-init` starts `dockerd` on the first use of `/var/run/docker.sock`.
+Docker data stays on the sandbox disk, and sandboxes do not share images.
+
+A container with a restart policy (`always`, `unless-stopped` or
+`on-failure`) comes back after `sandpit start`, by the rules of Docker
+Engine. `sandpit-init` then starts `dockerd` in the background when the
+sandbox starts. A connection to a [published port](ports.md) of such a
+container waits for the container for up to 25 seconds. Other containers do
+not start again.
+
+You can also install Docker Engine in a sandbox that runs, for example with
+the package manager of the template. You do not have to restart the sandbox.
+See [Install Docker in a sandbox](troubleshooting.md#install-docker-in-a-sandbox).
 
 In a microVM, the guest runs the full Docker Engine with its own network
 rules.
@@ -510,29 +893,53 @@ create.
 
 On gVisor, containers on a Docker bridge network can connect out of the
 sandbox, and Compose service names resolve. `sandpit-init` uses the
-`iptables-legacy` programs of the template for this. The base template has
-them. With a template that does not have them, the sandbox gets the limited
+`iptables-legacy` programs of the template for this. The base templates
+`docker` and `full` have them. With a template that does not have them, the sandbox gets the limited
 feature `docker-network`: containers on a bridge network cannot connect
 out, and containers with `--network=host` still work. See
-[Docker in the sandbox fails](troubleshooting.md#docker-in-the-sandbox-fails).
+[Containers on a bridge network cannot connect out](troubleshooting.md#containers-on-a-bridge-network-cannot-connect-out).
+
+A program in the sandbox reaches a container at a published port on
+`localhost`, or directly at the address of the container. For this, the
+variable `NO_PROXY` of the sandbox has the range `172.16.0.0/12` of the
+Docker networks. The other connections of the sandbox to this range still
+go through the policy.
 
 The containers use the same network path as the sandbox. The policy log
-shows their connections as connections of the sandbox. The containers do
-not trust the Sandpit CA, so HTTPS from a container to a host that the
-gateway decrypts fails. See
-[TLS errors on intercepted hosts](troubleshooting.md#tls-errors-on-intercepted-hosts).
+shows their connections as connections of the sandbox.
+
+The gateway decrypts HTTPS to some hosts, for example to a host with a
+credential. Thus each container needs the Sandpit CA. When a container or a
+`RUN` step of an image build starts, Sandpit adds these items to it:
+
+- the read-only folder `/dev/.sandpit`, with a CA bundle
+  (`ca-certificates.crt`) and the Sandpit CA (`sandpit-ca.crt`). The bundle
+  has the CA certificates of the image and the Sandpit CA. For an image
+  with no CA certificates, the bundle has the ones of the sandbox.
+- the variables `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and
+  `REQUESTS_CA_BUNDLE` with the path of the bundle, and
+  `NODE_EXTRA_CA_CERTS` with the path of the Sandpit CA. A variable that
+  the container sets itself keeps its value. The only exception is the path
+  of a system CA bundle, which some images set.
+
+Sandpit does not change the images: an image that you build in the sandbox
+has none of these items. `docker inspect` does not show them. To turn this
+function off, set `docker_container_ca: false`. When a container still
+gives a certificate error, see
+[HTTPS fails in a container](troubleshooting.md#https-fails-in-a-container).
 
 ## Desktop app
 
 The desktop app is a client of the daemon, as the CLI is. It uses only the
 API of the daemon. It shows the sandboxes, a terminal in a sandbox, the
 changes of a review sandbox, the network policy, the secrets, the
-templates and the settings. Its tray icon shows the approvals that wait.
+templates and the settings. Its tray icon shows the approvals and the
+agents that wait for you.
 The sandboxes keep running when you close the app.
 
 The app opens no network port. It can start the daemon, and it can install
-a per-user service that starts the daemon at login. The releases do not
-contain the app yet. See [The desktop app](desktop.md).
+a per-user service that starts the daemon at login. There is no package of
+the app yet: build it from source. See [The desktop app](desktop.md).
 
 The program of the app is `sandpit-desktop`. It has these options:
 
@@ -626,7 +1033,7 @@ The daemon reads it from a fixed folder:
   the credential helpers, the driver plug-ins and other features.
 - It can add event sinks.
 - The daemon checks the minisign signature of the policy. It reads the
-  folder again when a file changes, every 30 seconds and on `SIGHUP`.
+  folder again when a file changes, every 30 seconds and at a reload.
 - When the policy is not valid or has expired, Sandpit fails closed. It
   refuses new sandboxes and denies all network traffic.
 

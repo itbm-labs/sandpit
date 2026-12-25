@@ -126,6 +126,26 @@ func TestHelperResources(t *testing.T) {
 	}
 }
 
+func TestCheckHelperDefaults(t *testing.T) {
+	s := config.Defaults()
+	s.MCP.Helper.Resources = config.Resources{Memory: 5, Disk: 64 << 30}
+	if e := checkHelperDefaults(mcpdef.Resources{}, helperResources(mcpdef.Resources{}, s)); e == nil || e.Code != CodeInvalid ||
+		!strings.Contains(e.Message, "the setting mcp.helper.resources.memory is 5 bytes") || !strings.Contains(e.Hint, "sandpit settings set mcp.helper.resources.memory 512MiB") {
+		t.Errorf("memory: %+v", e)
+	}
+	def := mcpdef.Resources{MemoryBytes: 1 << 30}
+	if e := checkHelperDefaults(def, helperResources(def, s)); e != nil {
+		t.Errorf("the definition has its own memory: %+v", e)
+	}
+	s.MCP.Helper.Resources = config.Resources{Disk: 1}
+	if e := checkHelperDefaults(def, helperResources(def, s)); e == nil || !strings.Contains(e.Message, "mcp.helper.resources.disk") {
+		t.Errorf("disk: %+v", e)
+	}
+	if e := checkHelperDefaults(mcpdef.Resources{}, helperResources(mcpdef.Resources{}, config.Defaults())); e != nil {
+		t.Errorf("defaults: %+v", e)
+	}
+}
+
 // TestHelperLifecycle checks that a helper follows its parent: it starts
 // at the first use, stops with the parent, starts again at the next use,
 // and goes with the parent.
@@ -240,6 +260,23 @@ func TestHelperRefusals(t *testing.T) {
 	_, err = te.m.EnsureHelper(context.Background(), parent.Name, image)
 	wantCode(t, err, CodeInvalid)
 
+	// A parent whose guest does not run yet.
+	te.drv.mu.Lock()
+	te.drv.startDelay = 200 * time.Millisecond
+	te.drv.mu.Unlock()
+	late := te.create(CreateRequest{Agent: "claude", Name: "late", Workspace: workspaceDir(t, "late")})
+	op, err := te.m.Start(context.Background(), late.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the start", func() bool { return te.get(late.ID).State == StateStarting })
+	_, err = te.m.EnsureHelper(context.Background(), late.Name, stdioServer("fs"))
+	wantCode(t, err, CodeConflict)
+	if xerr := asError(err, CodeInternal); !strings.Contains(xerr.Hint, "Wait for the start") {
+		t.Errorf("the hint for a sandbox that starts: %q", xerr.Hint)
+	}
+	te.mustOp(op, nil)
+
 	// StartHelperProcess runs only in a helper.
 	_, err = te.m.StartHelperProcess(context.Background(), parent.Name, []string{"true"}, nil)
 	wantCode(t, err, CodeInvalid)
@@ -273,8 +310,8 @@ func TestHelperSecretEnv(t *testing.T) {
 	}
 	te := newTestEnv(t, func(_ *testEnv, o *Options) { o.CustomSecrets = store })
 	for _, c := range []credentials.Custom{
-		{Scope: secrets.ScopeGlobal, Name: "mykey", Host: "api.example.com", Env: []string{"MYKEY_TOKEN"}, Prefix: "mk_"},
-		{Scope: secrets.ScopeGlobal, Name: "other", Host: "other.example.com", Prefix: credentials.DefaultCustomPrefix},
+		{Scope: secrets.ScopeGlobal, Name: "mykey", Hosts: []string{"api.example.com"}, Env: []string{"MYKEY_TOKEN"}, Prefix: "mk_"},
+		{Scope: secrets.ScopeGlobal, Name: "other", Hosts: []string{"other.example.com"}, Prefix: credentials.DefaultCustomPrefix},
 	} {
 		if _, err := store.Put(c); err != nil {
 			t.Fatal(err)
@@ -316,7 +353,7 @@ func TestHelperSecretEnv(t *testing.T) {
 	}
 
 	// A custom secret that is defined later binds at the next start.
-	if _, err := store.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "later", Host: "later.example.com", Prefix: "lt_"}); err != nil {
+	if _, err := store.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "later", Hosts: []string{"later.example.com"}, Prefix: "lt_"}); err != nil {
 		t.Fatal(err)
 	}
 	te.mustOp(te.m.Stop(context.Background(), h.ID, 0))
@@ -522,6 +559,14 @@ func TestCheckHelperState(t *testing.T) {
 		if err := checkHelperState(sb); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+	builder := &Sandbox{Mode: ModeMountless, Helper: &HelperInfo{Kind: HelperKindBuild, Parent: "mine-app", ParentID: "0123456789ab"}}
+	if err := checkHelperState(builder); err != nil {
+		t.Errorf("a builder: %v", err)
+	}
+	builder.Helper.Server = "global/fs"
+	if err := checkHelperState(builder); err == nil {
+		t.Error("a builder with an MCP server: no error")
 	}
 	// A bad token goes, and a helper has no token.
 	sb := &Sandbox{MCPToken: "sandpit-mcp-short"}

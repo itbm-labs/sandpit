@@ -17,9 +17,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/overlay"
@@ -148,6 +148,9 @@ func (m *manager) saveRef(ref string) (string, *Error) {
 	if r == "" {
 		return "", errInvalid(hint, "no template reference; name the new template")
 	}
+	if xerr := checkShortName(r); xerr != nil {
+		return "", xerr
+	}
 	if strings.HasPrefix(r, "oci-layout:") || strings.HasPrefix(r, "docker-archive:") {
 		return "", errInvalid(hint, "a saved template needs a registry reference, not %q", cleanText(r, 256))
 	}
@@ -159,10 +162,13 @@ func (m *manager) saveRef(ref string) (string, *Error) {
 		return "", errInvalid(hint, "the reference of a saved template must not have a digest: %q", cleanText(r, 256))
 	}
 	if _, _, ok := officialtemplates.ParseRef(norm); ok || strings.HasPrefix(norm, officialtemplates.Registry+"/") {
-		return "", errInvalid("The CLI builds the official templates. Give another name, such as my-template:1.",
+		return "", errInvalid("The daemon makes the official templates. Give another name, such as my-template:1.",
 			"%q is the name of an official template", cleanText(r, 256))
 	}
-	if base, err := templates.NormaliseRef(m.settings().BaseImage()); err == nil && norm == base {
+	if slices.ContainsFunc(baseImages(m.settings()), func(b string) bool {
+		n, err := templates.NormaliseRef(b)
+		return err == nil && n == norm
+	}) {
 		return "", errInvalid("The official templates are built on the base image. Give another name, such as my-template:1.",
 			"%q is the base image of the official templates", cleanText(r, 256))
 	}
@@ -183,7 +189,7 @@ func checkSave(sb *Sandbox, req SaveRequest, running bool) *Error {
 	case running && !req.Stop:
 		return newError(CodeConflict, "Stop it first, or use --stop.", "sandbox %s is running", sb.Name)
 	}
-	return nil
+	return checkRepair(sb)
 }
 
 // isRunningState tells if a sandbox in the state s runs, or is about to
@@ -298,7 +304,10 @@ func (m *manager) runSave(ctx context.Context, opID string, e *entry, ref string
 		// The context of the daemon, not of the operation: a cancel
 		// during the stop does not leave the sandbox half stopped. The
 		// save then stops, and the sandbox starts again.
-		m.reviewAtStop(m.ctx, e)
+		// Also when the daemon stops before the save ends (startAgain).
+		m.update(e, func(s *Sandbox) { s.StartAgain = true })
+		defer m.dropStartAgain(e)
+		m.checkAtStop(m.ctx, e, defaultStopTimeout, cloneStopTimeout, progress)
 		if err := m.doStop(m.ctx, e, defaultStopTimeout); err != nil {
 			out, _ := m.snapshot(e)
 			return out, nil, err
@@ -375,10 +384,7 @@ func (m *manager) saveLayer(ctx context.Context, e *entry, exp backend.ChangeExp
 	}
 	exclude := m.saveExcludes(sb, base, req, extra)
 	scanner := m.saveScanner(sb)
-	maxBytes := savelayer.DefaultMaxBytes
-	if d := sb.Resources.DiskBytes; d > 0 && d < maxBytes {
-		maxBytes = d
-	}
+	maxBytes := m.saveMaxBytes(ctx, e, sb, savelayer.DefaultMaxBytes)
 	fo := savelayer.Options{
 		Exclude:    exclude,
 		Scrubbers:  m.saveScrubbers(ctx, sb),
@@ -489,7 +495,7 @@ func (m *manager) saveExcludes(sb *Sandbox, base *templates.Template, req SaveRe
 			add(sb.Clone.Path)
 		}
 	}
-	if ag, ok := agents.Lookup(sb.Agent); ok {
+	if ag, ok := sb.adapter(nil); ok {
 		for _, p := range ag.StatePaths {
 			add(p)
 		}
@@ -508,7 +514,8 @@ func (m *manager) saveExcludes(sb *Sandbox, base *templates.Template, req SaveRe
 
 // saveScrubbers returns the scrubbers of the files that sandpit-init
 // writes: the Sandpit CA in the CA bundles, the host Git identity in the
-// .gitconfig files, and the registry mirror file.
+// .gitconfig files, the configuration of the user for the agent, and the
+// registry mirror file.
 func (m *manager) saveScrubbers(ctx context.Context, sb *Sandbox) []savelayer.Scrubber {
 	var der [][]byte
 	for rest := m.caPEM; ; {
@@ -532,7 +539,7 @@ func (m *manager) saveScrubbers(ctx context.Context, sb *Sandbox) []savelayer.Sc
 			}
 		}
 	}
-	return append(out, savelayer.MarkerFileScrubber(mirrorHostsFile, mirrorHostsMarker))
+	return append(out, agentConfigScrub(m.saveHomes(sb)), savelayer.MarkerFileScrubber(mirrorHostsFile, mirrorHostsMarker))
 }
 
 // saveScanner returns the scanner of the save of a sandbox. Its patterns
@@ -553,15 +560,8 @@ func (m *manager) saveScrubbers(ctx context.Context, sb *Sandbox) []savelayer.Sc
 // in memory only: the bytes that the store gave are cleared after the
 // scanner copied them.
 func (m *manager) saveScanner(sb *Sandbox) *savelayer.Scanner {
-	var pats []savelayer.Pattern
-	seen := map[string]bool{}
-	add := func(name, v string, alnum int) {
-		if v == "" || seen[v] {
-			return
-		}
-		seen[v] = true
-		pats = append(pats, savelayer.Pattern{Name: name, Value: []byte(v), Alnum: alnum})
-	}
+	var ps scanPatterns
+	add := ps.add
 	addPlaceholder := func(what, p string) {
 		add("placeholder of "+what, p, 0)
 		if len(p) > placeholderTail {
@@ -586,11 +586,15 @@ func (m *manager) saveScanner(sb *Sandbox) *savelayer.Scanner {
 		}
 	}
 	// 2. The secret values that the sandbox binds.
-	var raw [][]byte
 	if m.sec != nil {
 		scopes := []string{secrets.ScopeGlobal}
-		if sb.Name != "" && sb.Name != secrets.ScopeGlobal && sb.Name != secrets.ScopeSystem {
+		if secrets.ScopeSandbox(sb.Name) != "" {
 			scopes = []string{sb.Name, secrets.ScopeGlobal}
+		}
+		for _, a := range sb.Accounts {
+			if s := secrets.AccountScope(a); !slices.Contains(scopes, s) {
+				scopes = append(scopes, s)
+			}
 		}
 		for _, b := range bindings {
 			what := bindingName(b)
@@ -605,41 +609,77 @@ func (m *manager) saveScanner(sb *Sandbox) *savelayer.Scanner {
 				if err != nil || len(v) == 0 {
 					continue
 				}
-				raw = append(raw, v)
-				for _, s := range secretParts(v) {
-					if len(s) >= minSecretLen {
-						add("secret value of "+what, s, 0)
-					}
-				}
+				ps.addSecret(what, v)
 			}
 		}
 	}
 	// 3. The placeholders of all sandboxes.
-	for _, p := range placeholderPrefixes(m.custom) {
-		add("placeholder of a sandbox", p, placeholderAlnum)
-	}
 	// 4. The OAuth placeholders.
+	m.addPlaceholders(&ps, sb.Name)
+	return ps.scanner()
+}
+
+// scanPatterns collects the patterns of a scanner. It keeps each value one
+// time.
+type scanPatterns struct {
+	pats []savelayer.Pattern
+	seen map[string]bool
+	raw  [][]byte
+}
+
+func (ps *scanPatterns) add(name, v string, alnum int) {
+	if v == "" || ps.seen[v] {
+		return
+	}
+	if ps.seen == nil {
+		ps.seen = map[string]bool{}
+	}
+	ps.seen[v] = true
+	ps.pats = append(ps.pats, savelayer.Pattern{Name: name, Value: []byte(v), Alnum: alnum})
+}
+
+// addSecret adds the parts of a stored secret. what names the secret.
+// scanner clears v.
+func (ps *scanPatterns) addSecret(what string, v []byte) {
+	ps.raw = append(ps.raw, v)
+	for _, s := range secretParts(v) {
+		if len(s) >= minSecretLen {
+			ps.add("secret value of "+what, s, 0)
+		}
+	}
+}
+
+// scanner makes the scanner, and clears the values.
+func (ps *scanPatterns) scanner() *savelayer.Scanner {
+	s := savelayer.NewScanner(ps.pats)
+	for i := range ps.pats {
+		clear(ps.pats[i].Value)
+	}
+	for _, v := range ps.raw {
+		clear(v)
+	}
+	return s
+}
+
+// addPlaceholders adds the forms of the placeholders of all sandboxes, and
+// the OAuth placeholders. sandbox is the sandbox of a save, or "".
+func (m *manager) addPlaceholders(ps *scanPatterns, sandbox string) {
+	for _, p := range placeholderPrefixes(m.custom) {
+		ps.add("placeholder of a sandbox", p, placeholderAlnum)
+	}
 	var known []string
 	if m.oauthAll != nil {
 		known = append(known, m.oauthAll()...)
 	}
-	if m.oauth != nil {
-		known = append(known, m.oauth.Placeholders(sb.Name)...)
+	if m.oauth != nil && sandbox != "" {
+		known = append(known, m.oauth.Placeholders(sandbox)...)
 	}
 	for _, p := range known {
-		add("OAuth placeholder", p, 0)
+		ps.add("OAuth placeholder", p, 0)
 		if len(p) > placeholderTail {
-			add("end of an OAuth placeholder", p[len(p)-placeholderTail:], 0)
+			ps.add("end of an OAuth placeholder", p[len(p)-placeholderTail:], 0)
 		}
 	}
-	s := savelayer.NewScanner(pats)
-	for i := range pats {
-		clear(pats[i].Value)
-	}
-	for _, v := range raw {
-		clear(v)
-	}
-	return s
 }
 
 // bindingName names the service or the custom secret of a binding for a
@@ -824,6 +864,8 @@ func saveResultError(ctx context.Context, name string, sc *savelayer.Scanner, r 
 			return newError(CodeConflict, limitHint, "cannot save sandbox %s: %s", name, msg)
 		case errors.Is(r.filterErr, savelayer.ErrInvalid):
 			return newError(CodeConflict, "", "cannot save sandbox %s: %s", name, msg)
+		case isDiskFull(r.filterErr):
+			return newError(CodeUnavailable, diskspace.Hint, "cannot save sandbox %s: %s: %s", name, diskspace.Message, msg)
 		}
 		return newError(CodeInternal, "", "cannot save sandbox %s: %s", name, msg)
 	}
@@ -832,7 +874,11 @@ func saveResultError(ctx context.Context, name string, sc *savelayer.Scanner, r 
 		if errors.As(r.commitErr, &xerr) {
 			return xerr
 		}
-		return newError(CodeInternal, "", "cannot save sandbox %s: %s", name, saveText(sc, r.commitErr.Error()))
+		msg := saveText(sc, r.commitErr.Error())
+		if isDiskFull(r.commitErr) {
+			return newError(CodeUnavailable, diskspace.Hint, "cannot save sandbox %s: %s: %s", name, diskspace.Message, msg)
+		}
+		return newError(CodeInternal, "", "cannot save sandbox %s: %s", name, msg)
 	}
 	return nil
 }
@@ -870,22 +916,25 @@ func saveText(sc *savelayer.Scanner, s string) string {
 // before the cut to maxShownSavePath, so that a cut never shows a part of
 // a value.
 func savePath(sc *savelayer.Scanner, p string) string {
-	if sc == nil || len(sc.Find([]byte(p))) == 0 {
+	dir, hidden := savelayer.HidePath(sc, p)
+	if !hidden {
 		return cleanText(p, maxShownSavePath)
 	}
-	parts := strings.Split(p, "/")
-	// The first k names hold a pattern for each k from some point on, so
-	// a binary search finds the first name with the pattern.
-	k := sort.Search(len(parts), func(i int) bool {
-		return len(sc.Find([]byte(strings.Join(parts[:i+1], "/")))) > 0
-	})
-	return cleanText(strings.Join(parts[:k], "/"), maxShownSavePath) + "/(a name with secret material)"
+	return cleanText(dir, maxShownSavePath) + "/" + savelayer.HiddenName
 }
 
 // findingsError returns the error of a save whose layer has secret
-// material. It names at most maxShownFindings paths, each with the names
-// of its patterns, and never a value.
+// material.
 func findingsError(name string, sc *savelayer.Scanner, res savelayer.Result) *Error {
+	return newError(CodeConflict, "Remove these files in the sandbox, or exclude them with --exclude PATH.",
+		"%s", findingsText("the disk of sandbox "+name, sc, res))
+}
+
+// findingsText tells which files of an image or a disk have secret
+// material. what names the image or the disk. It names at most
+// maxShownFindings paths, each with the names of its patterns, and never a
+// value.
+func findingsText(what string, sc *savelayer.Scanner, res savelayer.Result) string {
 	type item struct {
 		path   string
 		kinds  []string // in the order of the findings
@@ -910,7 +959,7 @@ func findingsError(name string, sc *savelayer.Scanner, res savelayer.Result) *Er
 	}
 	n := max(res.FindingFiles, int64(len(items)))
 	var b strings.Builder
-	fmt.Fprintf(&b, "the disk of sandbox %s has secret material in %d %s: ", name, n, plural(n, "file", "files"))
+	fmt.Fprintf(&b, "%s has secret material in %d %s: ", what, n, plural(n, "file", "files"))
 	shown := min(len(items), maxShownFindings)
 	for i, it := range items[:shown] {
 		if i > 0 {
@@ -927,8 +976,7 @@ func findingsError(name string, sc *savelayer.Scanner, res savelayer.Result) *Er
 	if rest := n - int64(shown); rest > 0 {
 		fmt.Fprintf(&b, ", and %d more", rest)
 	}
-	return newError(CodeConflict, "Remove these files in the sandbox, or exclude them with --exclude PATH.",
-		"%s", cleanText(b.String(), maxFindingsText))
+	return cleanText(b.String(), maxFindingsText)
 }
 
 // simplifyFindings removes the pattern names that a more exact name of the

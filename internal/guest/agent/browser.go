@@ -50,6 +50,10 @@ import (
 // guestproto.BrowserResult frame, and gives the result to the shim. The
 // guest agent never opens the URL itself.
 //
+// An agent with a full-screen display often keeps the output of the shim
+// and shows nothing. So when the host did not open the URL, the guest agent
+// also writes the message to the terminal of the program (notice.go).
+//
 // The queue holds at most browserQueue connections. A URL waits at most
 // browserMaxWait for an accept call, and the shim gets an answer at most
 // browserWait after it connects.
@@ -139,9 +143,10 @@ func (a *agent) startBrowser() {
 		a.log.printf("make the BROWSER shim %s: %v", guestproto.BrowserShim, err)
 	}
 	shim := a.sys.path(guestproto.BrowserShim)
-	l := newBrowserListener(ln, a.log, func(c *net.UnixConn) guestproto.BrowserOpen {
+	l := newBrowserListener(ln, a.log, func(c *net.UnixConn) (guestproto.BrowserOpen, processTerminal) {
 		return browserConnInfo(a.opts.procRoot, a.sys, shim, c)
 	})
+	l.notice = a.notices.send
 	browsers.mu.Lock()
 	browsers.m[a] = l
 	browsers.mu.Unlock()
@@ -168,12 +173,18 @@ func openDirNoFollow(dir string) (int, error) {
 	return fd, nil
 }
 
-// listenBrowser makes the socket folder dir with mode 0755, and listens on
-// the socket in it with mode 0666. The folder can exist, for example as a
-// tmpfs mount, but it must not be a symbolic link. The folder belongs to
-// the user of sandpit-init, so that no other user can change the socket
-// or the shim.
+// listenBrowser listens on the socket of the BROWSER shim in the folder
+// dir.
 func listenBrowser(dir string) (*net.UnixListener, error) {
+	return listenSocketDir(dir, filepath.Base(guestproto.BrowserSocket))
+}
+
+// listenSocketDir makes the socket folder dir with mode 0755, and listens
+// on the socket name in it with mode 0666. The folder can exist, for
+// example as a tmpfs mount, but it must not be a symbolic link. The folder
+// belongs to the user of sandpit-init, so that no other user can change the
+// socket or the shim.
+func listenSocketDir(dir, name string) (*net.UnixListener, error) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, err
 	}
@@ -197,7 +208,6 @@ func listenBrowser(dir string) (*net.UnixListener, error) {
 	if err := unix.Fchmod(fd, 0o755); err != nil {
 		return nil, fmt.Errorf("set the mode of %s: %w", dir, err)
 	}
-	name := filepath.Base(guestproto.BrowserSocket)
 	sock := filepath.Join(dir, name)
 	// An earlier boot can leave a socket. Remove only a socket.
 	switch err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); {
@@ -306,21 +316,25 @@ func copyShim(fd int, name, src string) error {
 }
 
 // browserConnInfo returns the BrowserOpen data of the guest connection c,
-// with no URL. The PID and the UID come from the peer credentials of c.
-// With no peer credentials, all fields are empty.
-func browserConnInfo(procRoot string, sys sysRoot, shim string, c *net.UnixConn) guestproto.BrowserOpen {
+// with no URL, and the terminal for a notice. The PID and the UID come from
+// the peer credentials of c. With no peer credentials, all fields are empty.
+func browserConnInfo(procRoot string, sys sysRoot, shim string, c *net.UnixConn) (guestproto.BrowserOpen, processTerminal) {
 	raw, err := c.SyscallConn()
 	if err != nil {
-		return guestproto.BrowserOpen{}
+		return guestproto.BrowserOpen{}, processTerminal{}
 	}
 	var cred *unix.Ucred
 	cerr := raw.Control(func(fd uintptr) {
 		cred, err = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	})
 	if cerr != nil || err != nil || cred == nil {
-		return guestproto.BrowserOpen{}
+		return guestproto.BrowserOpen{}, processTerminal{}
 	}
-	return browserPeerInfo(procRoot, sys, shim, cred.Pid, cred.Uid)
+	var term processTerminal
+	if !stderrIsTerminal(procRoot, int(cred.Pid)) {
+		term = terminalOf(procRoot, int(cred.Pid))
+	}
+	return browserPeerInfo(procRoot, sys, shim, cred.Pid, cred.Uid), term
 }
 
 // browserPeerInfo returns the BrowserOpen data of the guest process pid
@@ -361,25 +375,37 @@ func isShimProcess(procRoot, shim string, pid int) bool {
 
 // parentPID returns the parent PID of the process pid, or 0.
 func parentPID(procRoot string, pid int) int {
+	return max(procStat(procRoot, pid).parent, 0)
+}
+
+// procStatFields has some fields of /proc/PID/stat.
+type procStatFields struct {
+	parent  int // the parent PID
+	session int // the PID of the session leader
+	tty     int // the device number of the controlling terminal
+}
+
+// procStat reads the stat file of the process pid. The fields are 0 when
+// the file has no such fields.
+func procStat(procRoot string, pid int) procStatFields {
 	data, err := readLimited(filepath.Join(procRoot, strconv.Itoa(pid), "stat"), 4096)
 	if err != nil {
-		return 0
+		return procStatFields{}
 	}
 	// The command name can hold any byte, so the fields start after the
-	// last ')': state ppid pgrp ...
-	i := bytes.LastIndexByte(data, ')')
-	if i < 0 {
-		return 0
+	// last ')': state ppid pgrp session tty_nr ...
+	f := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	field := func(i int) int {
+		if i >= len(f) {
+			return 0
+		}
+		n, err := strconv.Atoi(f[i])
+		if err != nil {
+			return 0
+		}
+		return n
 	}
-	f := strings.Fields(string(data[i+1:]))
-	if len(f) < 2 {
-		return 0
-	}
-	pp, err := strconv.Atoi(f[1])
-	if err != nil || pp < 0 {
-		return 0
-	}
-	return pp
+	return procStatFields{parent: field(1), session: field(3), tty: field(4)}
 }
 
 // browserAccept handles guestproto.OpBrowserAccept. It answers OK at once.
@@ -424,7 +450,7 @@ func (a *agent) browserAccept(_ guestproto.Request, st net.Conn) {
 	default:
 	}
 	if !time.Now().Before(w.deadline) {
-		l.answer(w.conn, guestproto.BrowserResult{Message: msgBrowserNotTaken})
+		l.reply(w, guestproto.BrowserResult{Message: msgBrowserNotTaken})
 		return
 	}
 	// Make the frame first. A frame that is not valid must not go back to
@@ -432,7 +458,7 @@ func (a *agent) browserAccept(_ guestproto.Request, st net.Conn) {
 	var frame bytes.Buffer
 	if err := guestproto.WriteBrowserOpen(&frame, w.open); err != nil {
 		l.failed.printf(l.log, "BROWSER socket: %v", err)
-		l.answer(w.conn, guestproto.BrowserResult{Message: msgBrowserBadFrame})
+		l.reply(w, guestproto.BrowserResult{Message: msgBrowserBadFrame})
 		return
 	}
 	if _, err := st.Write(frame.Bytes()); err != nil {
@@ -462,7 +488,7 @@ func (a *agent) browserAccept(_ guestproto.Request, st net.Conn) {
 		l.failed.printf(l.log, "BROWSER socket: the daemon gave no result: %v", err)
 		res = guestproto.BrowserResult{Message: msg}
 	}
-	l.answer(w.conn, res)
+	l.reply(w, res)
 }
 
 // isTimeout tells if err is the timeout of a read or a write.
@@ -483,6 +509,8 @@ func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 type browserWaiting struct {
 	conn *net.UnixConn
 	open guestproto.BrowserOpen
+	// term is the terminal for a notice when the URL does not open.
+	term processTerminal
 	// deadline is the time of the last answer to the shim.
 	deadline time.Time
 	timer    *time.Timer
@@ -493,7 +521,10 @@ type browserWaiting struct {
 type browserListener struct {
 	ln   *net.UnixListener
 	log  *logger
-	info func(*net.UnixConn) guestproto.BrowserOpen
+	info func(*net.UnixConn) (guestproto.BrowserOpen, processTerminal)
+	// notice writes a message to a terminal of the guest. Nil means no
+	// notice.
+	notice func(processTerminal, string)
 	// The rate limits of the log lines.
 	refused, expired, badLine, failed, acceptErr rateLog
 
@@ -508,7 +539,7 @@ type browserListener struct {
 	closed bool
 }
 
-func newBrowserListener(ln *net.UnixListener, lg *logger, info func(*net.UnixConn) guestproto.BrowserOpen) *browserListener {
+func newBrowserListener(ln *net.UnixListener, lg *logger, info func(*net.UnixConn) (guestproto.BrowserOpen, processTerminal)) *browserListener {
 	return &browserListener{ln: ln, log: lg, info: info, wake: make(chan struct{})}
 }
 
@@ -566,9 +597,9 @@ func (l *browserListener) serveShim(c *net.UnixConn) {
 		l.answer(c, guestproto.BrowserResult{Message: sentence(err)})
 		return
 	}
-	open := l.info(c)
+	open, term := l.info(c)
 	open.URL = u
-	l.push(&browserWaiting{conn: c, open: open, deadline: deadline}, false)
+	l.push(&browserWaiting{conn: c, open: open, term: term, deadline: deadline}, false)
 }
 
 // push adds w to the queue: at the start when front is set, otherwise at
@@ -601,7 +632,7 @@ func (l *browserListener) requeue(w *browserWaiting) {
 	l.pending++
 	l.mu.Unlock()
 	// Use a new item, so that the timer of the old item cannot remove it.
-	l.push(&browserWaiting{conn: w.conn, open: w.open, deadline: w.deadline}, true)
+	l.push(&browserWaiting{conn: w.conn, open: w.open, term: w.term, deadline: w.deadline}, true)
 }
 
 // take removes the first URL from the queue and returns it. It waits
@@ -648,7 +679,16 @@ func (l *browserListener) expire(w *browserWaiting) {
 	l.pending--
 	l.mu.Unlock()
 	l.expired.printf(l.log, "BROWSER socket: no accept call of the daemon took a URL in time")
-	l.answer(w.conn, guestproto.BrowserResult{Message: msgBrowserNotTaken})
+	l.reply(w, guestproto.BrowserResult{Message: msgBrowserNotTaken})
+}
+
+// reply answers the shim of w. When the host did not open the URL, it also
+// writes the message to the terminal of the program.
+func (l *browserListener) reply(w *browserWaiting, res guestproto.BrowserResult) {
+	l.answer(w.conn, res)
+	if msg := cleanShimMessage(res.Message); !res.Opened && msg != "" && l.notice != nil {
+		l.notice(w.term, msg)
+	}
 }
 
 // answer writes res to the shim as one JSON line, and closes the
@@ -803,14 +843,15 @@ func runShim(o shimOptions, args []string) int {
 		return 1
 	}
 	res, err := askBrowser(o, u)
-	if err != nil {
-		fmt.Fprintf(o.stderr, "%s: %s\n%s\n", shimName, sentence(err), u)
-		return 1
-	}
-	if res.Opened {
+	var msg string
+	switch {
+	case err != nil:
+		msg = sentence(err)
+	case res.Opened:
 		return 0
+	default:
+		msg = cleanShimMessage(res.Message)
 	}
-	msg := cleanShimMessage(res.Message)
 	if msg == "" {
 		msg = "Sandpit did not open the URL."
 	}

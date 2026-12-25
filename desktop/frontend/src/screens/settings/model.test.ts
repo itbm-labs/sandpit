@@ -73,8 +73,12 @@ describe("sizes", () => {
 describe("defaultsUpdate", () => {
   it("sends only the changed fields", () => {
     const f = defaultsForm(settings);
-    expect(f).toEqual({ backend: "auto", cpus: "4", memory: "8", disk: "64" });
+    expect(f).toEqual({ backend: "auto", cpus: "4", memory: "8", disk: "64", agentConfig: false });
     expect(defaultsUpdate(settings, f)).toEqual({ update: null, problem: "" });
+    expect(defaultsUpdate(settings, { ...f, agentConfig: true }).update).toEqual({ agent_config: "share" });
+    const shared = { ...settings, agent_config: "share" };
+    expect(defaultsUpdate(shared, defaultsForm(shared)).update).toBeNull();
+    expect(defaultsUpdate(shared, f).update).toEqual({ agent_config: "off" });
     expect(defaultsUpdate(settings, { ...f, backend: "libkrun" }).update).toEqual({ backend: "libkrun" });
     expect(defaultsUpdate(settings, { ...f, memory: "16" }).update).toEqual({ resources: { memory_bytes: 16 * GiB } });
     expect(defaultsUpdate(settings, { ...f, cpus: "", disk: "" }).update).toEqual({ resources: { cpus: 0, disk_bytes: 0 } });
@@ -125,6 +129,9 @@ describe("editor", () => {
   it("finds the command name of a path", () => {
     expect(editorBase("/usr/local/bin/code")).toBe("code");
     expect(editorBase("C:\\Tools\\Cursor.EXE")).toBe("cursor");
+    expect(editorBase("C:\\Tools\\Code - Insiders.exe")).toBe("code-insiders");
+    expect(editorBase("C:\\Tools\\VSCodium.exe")).toBe("codium");
+    expect(editorBase("/usr/bin/devin-desktop")).toBe("windsurf");
   });
   it("checks a program file", () => {
     expect(editorProblem("/usr/local/bin/zed", names)).toBe("");

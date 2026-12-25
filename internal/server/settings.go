@@ -18,21 +18,6 @@ import (
 // through config.Live, so a change keeps the comments and the other keys
 // of the file. A change applies to the sandboxes that are made after it.
 
-// Limits of the daemon settings. The value 0 means the default of the
-// host.
-const (
-	// maxSettingsCPUs is the largest number of CPUs.
-	maxSettingsCPUs = 256
-	// minSettingsMemory is the smallest memory size that is not 0.
-	minSettingsMemory = 256 << 20
-	// minSettingsDisk is the smallest disk size that is not 0.
-	minSettingsDisk = 1 << 30
-	// maxSettingsSize is the largest memory or disk size, 1 PiB. A larger
-	// value is not real. Also, the settings file reads a size through a
-	// float64, so a larger value can come back changed.
-	maxSettingsSize = 1 << 50
-)
-
 // settingsBackends are the backend names that the settings accept, as
 // config.Settings.Validate does.
 var settingsBackends = []string{"auto", "gvisor", "libkrun", "vz", "microvm", "openvmm"}
@@ -68,6 +53,13 @@ func (s *server) UpdateDaemonSettings(w http.ResponseWriter, r *http.Request) {
 	if e := s.updateSettingsMCP(body, &attrs); e != nil {
 		s.writeError(w, r, e)
 		return
+	}
+	if v := body.AgentConfig; v != nil {
+		if err := s.opts.Settings.SetAgentConfig(string(*v)); err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		attrs = append(attrs, "agent_config", string(*v))
 	}
 	backend := deref(body.Backend)
 	u := body.Resources
@@ -142,11 +134,14 @@ func (s *server) daemonSettings() api.DaemonSettings {
 		Backend:   backend,
 		Resources: api.Resources{Cpus: &cpus, MemoryBytes: &mem, DiskBytes: &disk},
 		File:      s.opts.Paths.SettingsFile(),
+
+		PortsAutoPublish: ptr(api.DaemonSettingsPortsAutoPublish(cur.AutoPublishPorts())),
 	}
 	// The template settings are in templateimport.go, and the MCP
 	// gateway settings in mcp.go.
 	s.fillSettingsImport(&out)
 	s.fillSettingsMCP(&out)
+	out.AgentConfig = ptrIf(cur.AgentConfig)
 	return out
 }
 
@@ -156,28 +151,32 @@ func checkSettingsUpdate(b api.DaemonSettingsUpdate) error {
 		return invalid("backend must be auto, gvisor, libkrun, vz, microvm or openvmm, not %q", *b.Backend).
 			withHint(`Give a backend name, for example {"backend": "gvisor"}.`)
 	}
+	if v := b.AgentConfig; v != nil && !v.Valid() {
+		return invalid("agent_config must be share or off, not %q", string(*v)).
+			withHint(`Give a value, for example {"agent_config": "share"}.`)
+	}
 	u := b.Resources
 	if u == nil {
 		return nil
 	}
-	if u.Cpus != nil && (*u.Cpus < 0 || *u.Cpus > maxSettingsCPUs) {
-		return invalid("resources.cpus must be from 0 to %d, not %d", maxSettingsCPUs, *u.Cpus).
+	if u.Cpus != nil && (*u.Cpus < 0 || *u.Cpus > config.MaxCPUs) {
+		return invalid("resources.cpus must be from 0 to %d, not %d", config.MaxCPUs, *u.Cpus).
 			withHint("Use 0 for the default of the host.")
 	}
-	if u.MemoryBytes != nil && (*u.MemoryBytes < 0 || *u.MemoryBytes > 0 && *u.MemoryBytes < minSettingsMemory) {
-		return invalid("resources.memory_bytes must be 0 or at least 256 MiB (%d bytes), not %d", minSettingsMemory, *u.MemoryBytes).
+	if u.MemoryBytes != nil && (*u.MemoryBytes < 0 || *u.MemoryBytes > 0 && *u.MemoryBytes < config.MinMemory) {
+		return invalid("resources.memory_bytes must be 0 or at least 256 MiB (%d bytes), not %d", int64(config.MinMemory), *u.MemoryBytes).
 			withHint("Use 0 for the default of the host.")
 	}
-	if u.DiskBytes != nil && (*u.DiskBytes < 0 || *u.DiskBytes > 0 && *u.DiskBytes < minSettingsDisk) {
-		return invalid("resources.disk_bytes must be 0 or at least 1 GiB (%d bytes), not %d", minSettingsDisk, *u.DiskBytes).
+	if u.DiskBytes != nil && (*u.DiskBytes < 0 || *u.DiskBytes > 0 && *u.DiskBytes < config.MinDisk) {
+		return invalid("resources.disk_bytes must be 0 or at least 1 GiB (%d bytes), not %d", int64(config.MinDisk), *u.DiskBytes).
 			withHint("Use 0 for the default of the host.")
 	}
 	for _, f := range []struct {
 		key string
 		v   *int64
 	}{{"memory_bytes", u.MemoryBytes}, {"disk_bytes", u.DiskBytes}} {
-		if f.v != nil && *f.v > maxSettingsSize {
-			return invalid("resources.%s must be at most 1 PiB (%d bytes), not %d", f.key, int64(maxSettingsSize), *f.v)
+		if f.v != nil && *f.v > config.MaxSize {
+			return invalid("resources.%s must be at most 1 PiB (%d bytes), not %d", f.key, int64(config.MaxSize), *f.v)
 		}
 	}
 	return nil

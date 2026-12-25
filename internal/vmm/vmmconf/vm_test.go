@@ -66,7 +66,7 @@ func TestKrunRoundTrip(t *testing.T) {
 			t.Errorf("vmm.json has no %s:\n%s", want, data)
 		}
 	}
-	// A gVisor file of phase 1 has no kind and no vm section.
+	// An old gVisor file has no kind and no vm section.
 	g := sample(dir)
 	if err := g.Write(p); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestValidateKind(t *testing.T) {
 		{"no init", func(c *Config) { c.InitPath = "" }, "init_path"},
 		{"relative libkrun", func(c *Config) { c.VM.Libkrun = "libkrun.so.1" }, "vm.libkrun"},
 		{"no libkrunfw", func(c *Config) { c.VM.Libkrunfw = "" }, "vm.libkrunfw"},
-		{"lower dir", func(c *Config) { c.LowerDir = "/a" }, "gVisor helper"},
+		{"lower dir", func(c *Config) { c.LowerDirs = []string{"/a"} }, "gVisor helper"},
 		{"runsc", func(c *Config) { c.Runsc.Path = "/usr/bin/runsc" }, "gVisor helper"},
 		{"runsc flags", func(c *Config) { c.Runsc.ExtraFlags = []string{"--debug"} }, "gVisor helper"},
 		{"no cgroups", func(c *Config) { c.NoCgroups = true }, "gVisor helper"},
@@ -361,7 +361,7 @@ func TestValidateOpenVMM(t *testing.T) {
 		{"libkrunfw", func(c *Config) { c.VM.Libkrunfw = c.InitPath }, "libkrun helper"},
 		{"seccomp log", func(c *Config) { c.VM.SeccompLog = true }, "seccomp"},
 		{"runsc", func(c *Config) { c.Runsc.Platform = "systrap" }, "gVisor helper"},
-		{"lower dir", func(c *Config) { c.LowerDir = c.DataDir }, "gVisor helper"},
+		{"lower dir", func(c *Config) { c.LowerDirs = []string{c.DataDir} }, "gVisor helper"},
 		{"mounts", func(c *Config) { c.Mounts = sample(dir).Mounts }, "vm.shares"},
 		{"small mtu", func(c *Config) { c.MTU = 500 }, "MTU"},
 		{"large mtu", func(c *Config) { c.MTU = 9000 }, "MTU"},

@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -159,6 +160,47 @@ func TestObserve(t *testing.T) {
 	st.Observe(nil, at)
 }
 
+// Folders is the part of Pending that is only folders with other changes in
+// them, after a check and after an apply, with all changes and with a path
+// filter.
+func TestStateFolders(t *testing.T) {
+	needUnix(t)
+	at := time.Date(2026, 12, 6, 10, 42, 0, 0, time.UTC)
+	u := newUpper().dir("a", 0o755).dir("a/b", 0o755).file("a/b/c.txt", "c\n", 0o644).file("a/d.txt", "d\n", 0o644).
+		dir("empty", 0o755).dir("was-file", 0o755).file("top.txt", "t\n", 0o644)
+	for _, filtered := range []bool{false, true} {
+		h := newHost(t).file("was-file", "x", 0o644)
+		st := &State{}
+		st.Observe(compare(t, h, u, CompareOptions{State: st}), at)
+		// The folders are a and a/b. The empty folder is a change that the
+		// user sees. A folder that replaced a file is not only a folder.
+		if st.Pending != 7 || st.Folders != 2 || st.Files() != 5 {
+			t.Fatalf("after the check: %d changes, %d folders, %d files", st.Pending, st.Folders, st.Files())
+		}
+		o := CompareOptions{State: st}
+		paths := []string{"a/b", "empty"}
+		if filtered {
+			o.Paths = paths
+		}
+		d := compare(t, h, u, o)
+		if _, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, ApplyRequest{Paths: paths}, applyOpts(st)); err != nil {
+			t.Fatal(err)
+		}
+		left := &State{}
+		left.Observe(compare(t, h, u, CompareOptions{State: st}), at)
+		if st.Files() != left.Files() || st.Files() != 3 || st.Folders < 0 || st.Folders > st.Pending {
+			t.Errorf("filtered %v: %d of %d changes are files after the apply, want %d", filtered, st.Files(), st.Pending, left.Files())
+		}
+	}
+	if n := (*State)(nil).Files(); n != 0 {
+		t.Errorf("a nil state has %d files", n)
+	}
+	// A state file of an older daemon has no number of folders.
+	if n := (&State{Pending: 5}).Files(); n != 5 {
+		t.Errorf("Files = %d, want 5", n)
+	}
+}
+
 func TestStateJSON(t *testing.T) {
 	at := time.Date(2026, 12, 6, 10, 42, 0, 0, time.UTC)
 	st := &State{
@@ -226,7 +268,9 @@ func TestUndo(t *testing.T) {
 		"same":  file("x"),
 		"other": file("applied"),
 	}}
-	got, n, err := st.Undo(t.Context(), root, []string{"sub/a", "new/b", "same"})
+	st.Base = map[string]Base{"sub/a": {Type: TypeFile, Digest: digest("new")}, "new": {Type: TypeDir, Digest: "dir", Made: true}}
+	was := &State{Base: map[string]Base{"new/b": {Digest: DigestAbsent, After: 7}}}
+	got, n, err := st.Undo(t.Context(), root, []string{"sub/a", "new/b", "same"}, was)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,10 +289,30 @@ func TestUndo(t *testing.T) {
 			t.Errorf("the next start removes %s", it.Path)
 		}
 	}
-	if st.Applied["sub/a"].Undone {
+	if st.Applied["sub/a"].Undone || st.Base["sub/a"].Digest != digest("new") {
 		t.Error("Undo changed its receiver")
 	}
-	if got, n, err := (*State)(nil).Undo(t.Context(), root, []string{"a"}); got != nil || n != 0 || err != nil {
+	// The base is the record of before the apply, or the host version now.
+	if b := got.Base["sub/a"]; b.Type != TypeFile || b.Digest != digest("old") || b.Size != 3 {
+		t.Errorf("the base of a changed file is %+v", b)
+	}
+	if b := got.Base["new"]; b.Type != "" || b.Digest != DigestAbsent || !b.Made {
+		t.Errorf("the base of a removed folder is %+v", b)
+	}
+	if b := got.Base["new/b"]; b != was.Base["new/b"] {
+		t.Errorf("the base with a record of the older state is %+v", b)
+	}
+	if e := (guestproto.ReviewEntry{Path: "sub/a", Type: guestproto.ReviewFile}); got.Applied["sub/a"].syncable(&e) || !got.Applied["same"].syncable(&e) {
+		t.Error("the host version of an undone change replaces the file of the sandbox, or no version does")
+	}
+	// The way back: the host has the applied version again.
+	if err := os.WriteFile(filepath.Join(dir, "sub/a"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if back, n, err := got.Undo(t.Context(), root, []string{"sub/a"}, nil); err != nil || n != 1 || back.Applied["sub/a"].Undone || back.Base["sub/a"].Digest != digest("new") {
+		t.Errorf("the way back gives %+v, %d, %v", back.Applied["sub/a"], n, err)
+	}
+	if got, n, err := (*State)(nil).Undo(t.Context(), root, []string{"a"}, nil); got != nil || n != 0 || err != nil {
 		t.Errorf("Undo of no state gives %v, %d, %v", got, n, err)
 	}
 }

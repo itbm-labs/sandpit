@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,8 +16,10 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/resolve"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/gitsnap"
+	"github.com/itbm-labs/sandpit/internal/modelserver"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/review"
@@ -29,9 +32,12 @@ import (
 // A fork is a new sandbox that starts from the disk of another sandbox: the
 // state of now, or the state of a checkpoint. It has the settings of its
 // source: the agent, the mode, the backend, the template, the limits, the
-// mounts, the environment, the kits and the policy rules. It gets its own
-// credential placeholders, and no published port, no kit volume and no
-// secret of the scope of its source.
+// mounts, the environment, the model server, the kits, the policy rules, the
+// restart policy and the idle timeout. It gets its own credential
+// placeholders, and no published port, no kit volume, no secret of the scope of
+// its source, no conversations in the history (history.go), no usage counters
+// and no AutoRemove. The conversations on the disk are a part of the copy, so
+// the agent of the fork can go on with them.
 //
 // The steps:
 //
@@ -101,6 +107,9 @@ type ForkSource struct {
 type forkCreate struct {
 	// docker is the Docker Engine setting of the source.
 	docker bool
+	// def is the definition of the agent of the source, or nil for a
+	// built-in agent. The agent file can have changed since then.
+	def *agentdef.Definition
 	// place moves the copy of the disk to its place. runCreate calls it.
 	place func(context.Context) error
 }
@@ -248,8 +257,15 @@ func (m *manager) checkForkWorkspace(sb *Sandbox, req ForkRequest) *Error {
 	if req.Worktree != "" {
 		return m.checkForkWorktree(src, req.Worktree)
 	}
-	_, _, xerr = m.forkFolder(src, req.Workspace)
-	return xerr
+	dir, _, xerr := m.forkFolder(src, req.Workspace)
+	if xerr != nil {
+		return xerr
+	}
+	if xerr := m.checkSensitive(CreateRequest{}, dir, nil); xerr != nil {
+		xerr.Hint = "Give another folder."
+		return xerr
+	}
+	return nil
 }
 
 // checkForkWorktree checks the branch of a new worktree for a fork. The fork
@@ -513,13 +529,8 @@ func (r *forkRun) copy(ctx context.Context) error {
 		dir := filepath.Join(m.paths.SandboxCheckpointsDir(sb.ID), f.Checkpoint.ID)
 		r.cloneReady, phase = f.CloneReady, f.KitPhase
 		if sb.Mode == ModeReview {
-			st, err := readReviewState(dir)
-			if err != nil {
-				m.log.Warn("cannot read the review state of a checkpoint; the fork has no records of the applied and the discarded changes",
-					"sandbox", sb.Name, "checkpoint", f.Checkpoint.ID, "err", err)
-				st = &review.State{}
-			}
-			r.review = st
+			r.review = m.readCopiedReview(dir, sb.Name)
+			m.copyBase(dir, r.stage, r.review)
 		}
 		if xerr := m.checkpointSpace(sb, r.stage, func() int64 { return f.Checkpoint.Disk.Bytes }); xerr != nil {
 			return xerr
@@ -538,7 +549,11 @@ func (r *forkRun) copy(ctx context.Context) error {
 		m.mu.Unlock()
 		if sb.Mode == ModeReview {
 			// Before the copy, as in newCheckpoint.
-			r.review = m.reviewState(src)
+			st, err := m.copyReview(ctx, src, r.stage)
+			if err != nil {
+				return newError(CodeInternal, "", "cannot copy the review state of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+			}
+			r.review = st
 		}
 		if xerr := m.checkpointSpace(sb, r.stage, func() int64 { return m.diskEstimate(ctx, src, sb) }); xerr != nil {
 			return xerr
@@ -651,8 +666,8 @@ func (r *forkRun) create(ctx, opctx context.Context) (*moveCreate, error) {
 	if err != nil {
 		return nil, err
 	}
-	fc := &forkCreate{docker: sb.Docker != nil && *sb.Docker}
-	mv := &moveCreate{id: r.id, tplRef: sb.Template.Ref, digest: sb.Template.Digest, kits: r.kits != nil, fork: fc}
+	fc := &forkCreate{docker: sb.Docker != nil && *sb.Docker, def: sb.Definition}
+	mv := &moveCreate{id: r.id, tplRef: sb.Template.Ref, digest: sb.Template.Digest, kits: r.kits != nil, fork: fc, shadowDirs: r.shadowDirs()}
 	if sb.Mode == ModeMountless {
 		mv.workdir = sb.Workdir
 	}
@@ -681,7 +696,8 @@ func (r *forkRun) create(ctx, opctx context.Context) (*moveCreate, error) {
 	if e.sb.Clone != nil {
 		e.sb.Clone.Ready = r.cloneReady
 		if sb.Clone != nil && r.cloneReady {
-			e.sb.Clone.Start = sb.Clone.Start
+			e.sb.Clone.Start, e.sb.Clone.Origin, e.sb.Clone.Unchecked = sb.Clone.Start, sb.Clone.Origin, true
+			e.sb.CopiedFiles = r.src().CopiedFiles
 		}
 	}
 	if r.review != nil {
@@ -691,6 +707,7 @@ func (r *forkRun) create(ctx, opctx context.Context) (*moveCreate, error) {
 	m.mu.Unlock()
 	err = m.save(e) // makes the data folder
 	if err == nil && r.review != nil {
+		m.copyBase(r.stage, m.paths.SandboxDataDir(r.id), r.review)
 		err = m.saveReview(r.id, r.review)
 	}
 	if err != nil {
@@ -708,6 +725,9 @@ func (r *forkRun) create(ctx, opctx context.Context) (*moveCreate, error) {
 			return fail(err)
 		}
 		m.step("fork-workspace")
+		if err := r.setStartDir(e); err != nil {
+			return fail(newError(CodeInternal, "", "cannot write the state of sandbox %s: %s", r.p.name, cleanText(err.Error(), maxErrText)))
+		}
 	}
 	warnings, err := m.addMovedRules(r.p.name, rules)
 	if err != nil {
@@ -734,7 +754,8 @@ func (r *forkRun) create(ctx, opctx context.Context) (*moveCreate, error) {
 // request returns the create request of the fork, and the rules of its
 // scope. It makes the new folder of the workspace.
 func (r *forkRun) request() (CreateRequest, []policy.Rule, error) {
-	m, sb := r.m, r.sb
+	m, sb := r.m, r.src()
+	own := r.p.req.Workspace != "" || r.p.req.Worktree != ""
 	req := CreateRequest{
 		Agent:     sb.Agent,
 		Name:      r.p.name,
@@ -747,9 +768,33 @@ func (r *forkRun) request() (CreateRequest, []policy.Rule, error) {
 		Start:     r.p.req.Start,
 		Display:   sb.Display,
 		NoMCP:     sb.NoMCP,
+		Accounts:  maps.Clone(sb.Accounts),
+
+		NoCredentials: sb.NoCredentials,
+		AgentConfig:   copyBool(sb.AgentConfig),
+		RestartPolicy: sb.RestartPolicy,
+		IdleTimeout:   sb.IdleTimeout,
+		Ask:           &sb.Ask,
+		Model:         &ModelRequest{Provider: modelserver.None},
+		// The user accepted the folders for the source, and checkFork checked
+		// the new folder.
+		AllowSensitive: true,
+	}
+	if c := sb.Model; c != nil {
+		req.Model = &ModelRequest{Provider: c.Provider, Name: c.Name, BaseURL: c.BaseURL, Context: c.Context}
 	}
 	if sb.Mode == ModeMountless {
 		req.Workspace = ""
+	}
+	if _, ok := r.startDir(); !own || !ok {
+		req.Workdir = sb.StartDir
+	}
+	if c := sb.Clone; c != nil {
+		origin := !c.NoOrigin
+		req.CloneOrigin = &origin
+		if !r.cloneReady {
+			req.Include, req.IncludeUncommitted = slices.Clone(c.Include), c.IncludeUncommitted
+		}
 	}
 	if sb.SSHAgent != nil {
 		c := *sb.SSHAgent
@@ -768,7 +813,13 @@ func (r *forkRun) request() (CreateRequest, []policy.Rule, error) {
 		req.Caches, req.CacheScope = slices.Clone(sb.Caches.Names), sb.Caches.Scope
 	}
 	if hostWorkspace(sb) {
-		req.Shadows = workspaceExclude(sb)
+		for _, s := range sb.Shadows {
+			name := strings.TrimPrefix(s, sb.Workdir+"/")
+			if sb.isShadowFile(s) {
+				name += shadowFileSuffix
+			}
+			req.Shadows = append(req.Shadows, name)
+		}
 	}
 	for _, mt := range extraMounts(sb) {
 		req.Mounts = append(req.Mounts, backend.Mount{Source: mt.Source, Destination: mt.Destination, ReadOnly: mt.ReadOnly, Review: mt.Review})
@@ -813,6 +864,60 @@ func (r *forkRun) request() (CreateRequest, []policy.Rule, error) {
 		req.Workspace = dir
 	}
 	return req, rules, nil
+}
+
+// src returns the source with the settings that wait for its next start: the
+// fork gets them at its first start.
+func (r *forkRun) src() *Sandbox {
+	sb := cloneSandbox(r.sb)
+	sb.applyPending()
+	return sb
+}
+
+// shadowDirs returns moveCreate.shadowDirs: the copy of the disk has the
+// folders and files shadow/<n> of the source.
+func (r *forkRun) shadowDirs() []string {
+	sb := r.src()
+	if !hostWorkspace(sb) {
+		return nil
+	}
+	dirs := exportShadowDirs(sb)
+	if dirs == nil {
+		dirs = slices.Clone(sb.Shadows)
+	}
+	for i, d := range dirs {
+		dirs[i] = strings.TrimPrefix(d, sb.Workdir+"/")
+	}
+	return dirs
+}
+
+// startDir returns the start folder of the source relative to its workspace. ok
+// is false when it is not in the workspace.
+func (r *forkRun) startDir() (rel string, ok bool) {
+	if r.sb.StartDir == r.sb.Workdir {
+		return "", true
+	}
+	return strings.CutPrefix(r.sb.StartDir, r.sb.Workdir+"/")
+}
+
+// setStartDir gives the new sandbox e, which has a folder of its own, the start
+// folder of the source. The folder is there only after fillWorkspace.
+func (r *forkRun) setStartDir(e *entry) error {
+	rel, ok := r.startDir()
+	if !ok || rel == "" || r.sb.StartDir == "" {
+		return nil
+	}
+	nsb, _ := r.m.snapshot(e)
+	guest := path.Join(nsb.Workdir, rel)
+	shadow := slices.ContainsFunc(nsb.Shadows, func(s string) bool { return !nsb.isShadowFile(s) && guestWithin(guest, s) })
+	if !shadow && !isHostFolder(nsb.Mounts[0].Source, rel) {
+		r.warnings = append(r.warnings, fmt.Sprintf("The fork does not have the folder %s, so the agent starts in the workspace.", cleanText(rel, 256)))
+		return nil
+	}
+	r.m.mu.Lock()
+	e.sb.StartDir = guest
+	r.m.mu.Unlock()
+	return r.m.save(e)
 }
 
 // removeFolder removes the folder that a fork made before it failed. A

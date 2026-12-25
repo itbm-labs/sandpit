@@ -41,6 +41,9 @@ type AppOptions struct {
 	Hidden bool
 	// Env holds more variables for the app.
 	Env []string
+	// CLI is a shell script that the app runs as "sandpit". Empty: the
+	// sandpit program that the app finds.
+	CLI string
 }
 
 // App is a run of the desktop app.
@@ -83,6 +86,9 @@ func StartApp(t testing.TB, o AppOptions) *App {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if o.CLI != "" {
+		bin = withCLI(t, bin, filepath.Join(dir, "bin"), o.CLI)
 	}
 	a := &App{t: t, Dir: dir, log: filepath.Join(dir, "app.log"), exited: make(chan struct{})}
 	env := []string{
@@ -143,6 +149,29 @@ func StartApp(t testing.TB, o AppOptions) *App {
 		}
 	}
 	return a
+}
+
+// withCLI makes a folder with a copy of the app and the script cli as the
+// program sandpit, and returns the path of the copy. The app looks for the
+// CLI first in its own folder, with links resolved, so a link to the app is
+// not enough.
+func withCLI(t testing.TB, bin, dir, cli string) string {
+	t.Helper()
+	b, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(dir, filepath.Base(bin))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(app, b, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sandpit"), []byte(cli), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return app
 }
 
 // waitHook waits until the test hook answers.

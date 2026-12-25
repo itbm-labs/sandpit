@@ -1,0 +1,191 @@
+# Looks for security problems in the code and in its dependencies.
+#
+# The jobs:
+#
+#   codeql             CodeQL on the Go, TypeScript and Python code and on
+#                      the workflows. The alerts are on the Security tab of
+#                      the repository, and on the pull request that adds
+#                      them.
+#   govulncheck        make vulncheck: a known vulnerability in a Go module
+#                      or in the standard library fails the job when the
+#                      code can call it.
+#   dependency-review  Pull requests only. A new or changed dependency with
+#                      a known vulnerability fails the job. It reads the
+#                      dependency graph of GitHub, so it also covers the
+#                      npm and Python packages and the actions.
+#   scorecard          Weekly and manual runs only: the OpenSSF Scorecard of the
+#                      repository. The alerts are on the Security tab. The
+#                      job does not publish the result.
+#
+# A change that has only documentation, templates or packaging files starts
+# no job (see "paths"). The weekly run finds the vulnerabilities that become
+# known when the code does not change.
+#
+# The CodeQL job needs the "advanced" setup of code scanning. GitHub refuses
+# its results when the "default" setup is on in the settings of the
+# repository.
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: Security
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**.go"
+      - "**.js"
+      - "**.mjs"
+      - "**.py"
+      - "**.ts"
+      - "**.tsx"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "sdk/python/pyproject.toml"
+      - "sdk/python/requirements-dev.txt"
+      - "Makefile"
+      - ".github/workflows/**"
+  pull_request:
+    paths:
+      - "**.go"
+      - "**.js"
+      - "**.mjs"
+      - "**.py"
+      - "**.ts"
+      - "**.tsx"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "sdk/python/pyproject.toml"
+      - "sdk/python/requirements-dev.txt"
+      - "Makefile"
+      - ".github/workflows/**"
+  schedule:
+    # Each Tuesday at 04:41 UTC.
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # To send the results to code scanning.
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: ${{ matrix.language == 'go' }}
+        with:
+          go-version-file: go.mod
+      # The Wails packages of the desktop app are cgo packages with GTK 4 and
+      # WebKitGTK 6.0.
+      - name: Install GTK 4 and WebKitGTK 6.0
+        if: ${{ matrix.language == 'go' }}
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libgtk-4-dev libwebkitgtk-6.0-dev
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      # CodeQL reads the Go code while the go command builds it. The
+      # automatic build would run make, which builds only the programs of the
+      # root module.
+      - name: Build the Go code
+        if: ${{ matrix.language == 'go' }}
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go build ./...
+          # CodeQL does not read the code of "go -C desktop build".
+          cd desktop
+          go build ./...
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+
+  govulncheck:
+    name: Known vulnerabilities (govulncheck)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install GTK 4 and WebKitGTK 6.0
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: make vulncheck
+        run: make vulncheck
+
+  dependency-review:
+    name: Dependency review
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+
+  scorecard:
+    name: OpenSSF Scorecard
+    # The action supports only the default branch. A scheduled run is always
+    # on that branch.
+    if: >-
+      ${{ github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref_name == github.event.repository.default_branch) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # To send the results to code scanning.
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: scorecard.sarif
+          results_format: sarif
+          publish_results: false
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: scorecard.sarif
+          category: scorecard

@@ -22,6 +22,12 @@ type DiffOptions struct {
 	Paths []string
 	// Stat counts the added and deleted lines of each text file.
 	Stat bool
+	// Git and Ignored also list the changes in the .git folders and the
+	// changes of the paths that .gitignore ignores. Without them, the
+	// ReviewDiff only counts these changes (Git and Ignored). An older
+	// daemon always lists them, and its ReviewDiff has no Git and no
+	// Ignored.
+	Git, Ignored bool
 }
 
 // PatchOptions select the changes that SandboxPatch writes.
@@ -32,6 +38,13 @@ type PatchOptions struct {
 	// Context is the number of context lines around each change, from 0
 	// to 100. Nil means the default of the daemon, 3 lines.
 	Context *int
+	// Binary puts the content of the binary files in the patch, so that
+	// "git apply" can apply them. An older daemon ignores it: the patch then
+	// has a "Binary files ... differ" line for each binary file.
+	Binary bool
+	// Git and Ignored select the changes, as for DiffOptions. Give the
+	// options of the diff that you took Expect from.
+	Git, Ignored bool
 	// Expect holds the digests of the changes that you saw, from the
 	// ReviewDiff of SandboxDiff. With items, the call uses POST, and the
 	// daemon gives a conflict when the changes of the patch are not
@@ -51,10 +64,8 @@ func (c *Client) SandboxDiff(ctx context.Context, sandbox string, opts *DiffOpti
 			p := slices.Clone(opts.Paths)
 			params.Path = &p
 		}
-		if opts.Stat {
-			stat := true
-			params.Stat = &stat
-		}
+		params.Stat = ptrIfTrue(opts.Stat)
+		params.Git, params.Ignored = ptrIfTrue(opts.Git), ptrIfTrue(opts.Ignored)
 	}
 	resp, err := c.api.GetSandboxDiffWithResponse(ctx, sandbox, params)
 	if err != nil {
@@ -90,6 +101,8 @@ func (c *Client) SandboxPatch(ctx context.Context, sandbox string, opts *PatchOp
 			n := *opts.Context
 			body.Context = &n
 		}
+		body.Binary = ptrIfTrue(opts.Binary)
+		body.Git, body.Ignored = ptrIfTrue(opts.Git), ptrIfTrue(opts.Ignored)
 		resp, err = c.api.PostSandboxPatch(ctx, sandbox, body)
 	} else {
 		params := &api.GetSandboxPatchParams{}
@@ -102,6 +115,8 @@ func (c *Client) SandboxPatch(ctx context.Context, sandbox string, opts *PatchOp
 				n := *opts.Context
 				params.Context = &n
 			}
+			params.Binary = ptrIfTrue(opts.Binary)
+			params.Git, params.Ignored = ptrIfTrue(opts.Git), ptrIfTrue(opts.Ignored)
 		}
 		resp, err = c.api.GetSandboxPatch(ctx, sandbox, params)
 	}
@@ -119,8 +134,8 @@ func (c *Client) SandboxPatch(ctx context.Context, sandbox string, opts *PatchOp
 // mode to the host workspace, or discards them (req.Discard). The answer
 // tells the status of each change. A refused change or a change in
 // conflict with the host is not an error: see the Refused and Conflicts
-// counts. When any change is in conflict and req.Overwrite is false, the
-// daemon writes nothing.
+// counts. When any change is in conflict, the daemon writes nothing, unless
+// req.Overwrite, req.Merge or req.SkipConflicts is true.
 func (c *Client) ApplySandboxChanges(ctx context.Context, sandbox string, req api.ReviewApply) (*api.ReviewApplyResult, error) {
 	return withRetry(ctx, func(key string) (*api.ReviewApplyResult, error) {
 		resp, err := c.api.ApplySandboxChangesWithResponse(ctx, sandbox, &api.ApplySandboxChangesParams{IdempotencyKey: &key}, req)

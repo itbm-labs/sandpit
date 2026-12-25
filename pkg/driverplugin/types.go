@@ -149,12 +149,18 @@ type Mount struct {
 	Review bool
 }
 
-// Shadow puts a sandbox-local folder over a guest path.
+// Shadow puts a sandbox-local folder or file over a guest path.
 type Shadow struct {
 	// GuestPath is the absolute guest path.
 	GuestPath string
-	// HostDir is the sandbox-local host folder that holds the data.
+	// HostDir is the sandbox-local host folder that holds the data. With
+	// File, it is the file with the data.
 	HostDir string
+	// File tells that the shadow is a file, for example over a .env file
+	// that holds a secret. Only a plug-in with CapShadowFile gets it. When
+	// a host program replaces the file, the driver must put the shadow over
+	// the new file at once. When it cannot cover the path, Start must fail.
+	File bool
 }
 
 // Resources are the limits of a sandbox. Zero means no limit.
@@ -386,7 +392,7 @@ func (s *Spec) Validate() error {
 		}
 	}
 	if len(s.Shadows) > MaxShadows {
-		return invalidf("the spec has %d shadow folders; the limit is %d", len(s.Shadows), MaxShadows)
+		return invalidf("the spec has %d shadows; the limit is %d", len(s.Shadows), MaxShadows)
 	}
 	for i, sh := range s.Shadows {
 		if err := checkGuestPath(fmt.Sprintf("the guest path of shadow folder %d", i), sh.GuestPath); err != nil {

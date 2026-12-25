@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -19,6 +20,15 @@ func TestInspectMemory(t *testing.T) {
 	h.mustRun(0, "inspect", "mem")
 	if !strings.Contains(h.out(), "Memory:") || !strings.Contains(h.out(), "300.0 MiB in use") {
 		t.Errorf("inspect has no memory row:\n%s", h.out())
+	}
+	if strings.Contains(h.out(), "Memory stops:") {
+		t.Errorf("inspect tells about killed processes:\n%s", h.out())
+	}
+	h.srv.AddSandbox(api.Sandbox{Name: "killed", Agent: "claude", Workspace: &ws, Mode: api.Direct, State: api.SandboxStateRunning,
+		MemoryKill: &api.MemoryKill{Reason: "memory-limit", Count: 2, At: time.Now().Add(-3 * time.Minute)}})
+	h.mustRun(0, "inspect", "killed")
+	if !strings.Contains(h.out(), "the kernel of the host stopped 2 processes because of the memory limit, the last one 3 minutes ago") {
+		t.Errorf("inspect does not tell about killed processes:\n%s", h.out())
 	}
 	h.mustRun(0, "inspect", "nomem")
 	if strings.Contains(h.out(), "Memory:") {
@@ -53,8 +63,8 @@ func TestDoctorLibkrun(t *testing.T) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
 		}
 	}
-	if strings.Contains(h.out(), "phase 2") {
-		t.Errorf("doctor output names phase 2:\n%s", h.out())
+	if strings.Contains(strings.ToLower(h.out()), "phase") {
+		t.Errorf("the doctor output names a phase:\n%s", h.out())
 	}
 
 	// The default backend fails.
@@ -66,7 +76,7 @@ func TestDoctorLibkrun(t *testing.T) {
 	}
 	for _, want := range []string{
 		"fail  backend libkrun  not available: " + reason,
-		"Hint: Correct the problems, or set backend: auto in settings.yaml to use another backend.",
+		"Hint: Correct the problems, or use another backend: sandpit settings set backend auto",
 	} {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
@@ -161,7 +171,7 @@ func TestDoctorDefaultBackendMissing(t *testing.T) {
 	for _, want := range []string{
 		"fail  default backend",
 		"the daemon has no backend vz on this host",
-		"Hint: Set backend: auto in settings.yaml",
+		"Hint: Run: sandpit settings set backend auto.",
 	} {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
@@ -188,17 +198,19 @@ func TestDoctorMacOS(t *testing.T) {
 	host.files = map[string]string{}
 	host.stats = map[string]bool{"/usr/bin/git": true}
 	host.mu.Unlock()
+
+	// The same host gives failures with the checks of Linux: the fake
+	// daemon has the gVisor backend.
+	h.probes = host.probes(t)
+	if code := h.run("doctor"); code != 1 {
+		t.Errorf("linux checks on a host with no runsc: exit %d\n%s", code, h.out())
+	}
+
 	microvm := api.BackendInfoKindMicrovm
 	h.srv.Lock()
 	h.srv.Info.DefaultBackend = "vz"
 	h.srv.Info.Backends = []api.BackendInfo{{Name: "vz", Kind: &microvm, Available: true}}
 	h.srv.Unlock()
-
-	// The same host gives failures with the checks of Linux.
-	h.probes = host.probes(t)
-	if code := h.run("doctor"); code != 1 {
-		t.Errorf("linux checks on a host with no runsc: exit %d\n%s", code, h.out())
-	}
 
 	h.probes = host.probes(t)
 	h.probes.goos = "darwin"

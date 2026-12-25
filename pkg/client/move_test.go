@@ -229,9 +229,10 @@ func TestMoveKeep(t *testing.T) {
 		t.Errorf("source state %q", got)
 	}
 	w := strings.Join(res.Warnings, "\n")
-	if !strings.Contains(w, "sandpit start box") || !strings.Contains(w, "TOKEN") {
+	if !strings.Contains(w, "Sandbox box on the source daemon is stopped.") || !strings.Contains(w, "TOKEN") {
 		t.Errorf("warnings %q", w)
 	}
+	checkWarnings(t, res, MoveWarningSourceStopped)
 	for _, c := range calls(srcSrv) {
 		if strings.HasPrefix(c, "DELETE ") {
 			t.Errorf("source call %s", c)
@@ -497,8 +498,29 @@ func TestMoveRemoveFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := strings.Join(res.Warnings, "\n")
-	if res.SourceRemoved || !strings.Contains(w, "sandpit rm box") || res.Sandbox.Name != "box" {
+	if res.SourceRemoved || !strings.Contains(w, "Sandbox box is still on the source daemon") || res.Sandbox.Name != "box" {
 		t.Errorf("result %+v", res)
+	}
+	checkWarnings(t, res, MoveWarningSourceStays)
+}
+
+// checkWarnings checks that the result has a warning of the kind about the
+// source sandbox box, that Warnings has the same texts, and that no text
+// names a command: Move does not know the --host of the source.
+func checkWarnings(t *testing.T, res *MoveResult, kind MoveWarningKind) {
+	t.Helper()
+	found := false
+	if len(res.Warnings) != len(res.WarningDetails) {
+		t.Fatalf("%d warnings and %d details", len(res.Warnings), len(res.WarningDetails))
+	}
+	for i, w := range res.WarningDetails {
+		found = found || w.Kind == kind && w.Sandbox == "box"
+		if w.Message != res.Warnings[i] || w.Kind != MoveWarningTarget && strings.Contains(w.Message, "sandpit ") {
+			t.Errorf("detail %+v, warning %q", w, res.Warnings[i])
+		}
+	}
+	if !found {
+		t.Errorf("no warning of the kind %s: %+v", kind, res.WarningDetails)
 	}
 }
 

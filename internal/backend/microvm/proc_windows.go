@@ -182,6 +182,15 @@ func isHelper(pid int, cfg string) bool {
 	return winjail.IsHelper(pid, winjail.HelperProgram, helperCommand, cfg)
 }
 
+// helperRunDir returns run, the runtime folder of sandbox id, when pid is
+// its running helper, else "".
+func helperRunDir(pid int, _, run string) string {
+	if !isHelper(pid, filepath.Join(run, vmmconf.ConfigFile)) {
+		return ""
+	}
+	return run
+}
+
 // dialSocket connects to the Unix socket p. It refuses a reparse point at
 // p, and a peer of another user.
 func dialSocket(ctx context.Context, p string) (net.Conn, error) {

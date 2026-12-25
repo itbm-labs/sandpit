@@ -1,7 +1,9 @@
 // The App part of the Settings screen: the preferences of the desktop app.
 // The editor is one of a fixed list of editors, or the program file of one
-// of them. With editor_remote, VS Code and Cursor open the sandbox over
-// SSH. The Go side checks the preferences again before it saves them.
+// of them. With editor_remote, the editors with SSH open the sandbox over
+// SSH. The Go side checks the preferences again before it saves them. The
+// colours change as soon as the user selects them: that choice has no Save
+// button, and it does not save the other changes of the form.
 
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
@@ -10,6 +12,7 @@ import { attempt } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
 import { type AppInfo, AppService, type EditorInfo, type prefs, PrefsService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
+import { currentTheme, setTheme, type Theme, Themes, toTheme } from "../../lib/theme.ts";
 import { editorProblem, UpdateChannels } from "./model.ts";
 import { registerSection } from "./sections.ts";
 
@@ -23,7 +26,8 @@ function same(a: prefs.Prefs, b: prefs.Prefs): boolean {
     a.editor_remote === b.editor_remote &&
     a.notifications === b.notifications &&
     a.start_at_login === b.start_at_login &&
-    a.close_to_tray === b.close_to_tray
+    a.close_to_tray === b.close_to_tray &&
+    a.start_daemon === b.start_daemon
   );
 }
 
@@ -37,6 +41,7 @@ export function AppSection() {
   const [version, setVersion] = useState<AppInfo | null>(null);
   const [pickProblem, setPickProblem] = useState("");
   const [error, setError] = useState<AppError | null>(null);
+  const [themeError, setThemeError] = useState<AppError | null>(null);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState("");
   const live = useRef(true);
@@ -119,6 +124,32 @@ export function AppSection() {
     setNote("Saved the preferences.");
   };
 
+  const saveTheme = async (theme: Theme) => {
+    if (!saved || saving) {
+      return;
+    }
+    const before = currentTheme();
+    setTheme(theme);
+    setSaving(true);
+    setThemeError(null);
+    const r = await attempt(PrefsService.Set({ ...saved, theme }));
+    if (r.error || !r.value) {
+      setTheme(before);
+    }
+    if (!live.current) {
+      return;
+    }
+    setSaving(false);
+    if (r.error || !r.value) {
+      setThemeError(r.error ?? { code: "internal", message: "The app did not save the preferences.", hint: "" });
+      return;
+    }
+    const prefs = r.value.prefs;
+    setSaved(prefs);
+    setForm((f) => (f ? { ...f, theme: prefs.theme } : prefs));
+    setFileProblem(r.value.problem ?? "");
+  };
+
   const isPath = form ? form.editor !== "" && !names.includes(form.editor) : false;
   const choice = !form ? "" : isPath ? pathChoice : form.editor;
   const changed = form && saved ? !same(form, saved) : false;
@@ -145,6 +176,28 @@ export function AppSection() {
             <Untrusted value={fileProblem} max={Limits.message} />
           </p>
         </div>
+      ) : null}
+      {saved ? (
+        <>
+          <fieldset className="settings-choice settings-theme">
+            <legend>Colours</legend>
+            {Themes.map((t) => (
+              <label key={t.value}>
+                <input
+                  type="radio"
+                  name={`${ids}-theme`}
+                  value={t.value}
+                  checked={toTheme(saved.theme) === t.value}
+                  disabled={saving}
+                  onChange={() => void saveTheme(t.value)}
+                  data-testid={`app-theme-${t.value}`}
+                />{" "}
+                {t.label}
+              </label>
+            ))}
+          </fieldset>
+          <ErrorNote error={themeError} title="Cannot save the colours" />
+        </>
       ) : null}
       {form ? (
         <form className="settings-form" onSubmit={(e) => void save(e)}>
@@ -181,7 +234,7 @@ export function AppSection() {
                 <Untrusted value={form.editor} max={Limits.path} />
               </p>
             ) : null}
-            <p className="help">Automatic uses the first of {names.slice(0, 4).join(", ")} that the app finds.</p>
+            <p className="help">Automatic uses the first of {names.slice(0, -2).join(", ")} that the app finds.</p>
             {pickProblem ? (
               <p className="settings-problem" role="alert">
                 {pickProblem}
@@ -194,11 +247,12 @@ export function AppSection() {
                 onChange={(e) => change({ editor_remote: e.target.checked })}
                 data-testid="app-editor-remote"
               />{" "}
-              Open VS Code and Cursor in the sandbox (SSH)
+              Open the editor in the sandbox (SSH)
             </label>
             <p className="help" data-testid="app-editor-remote-help">
-              VS Code and Cursor then open the files in the sandbox over SSH, also when the sandbox has no folder on the host. The editor
-              needs its Remote - SSH extension. The other editors always open the host folder of the sandbox.
+              VS Code, Cursor, VS Code Insiders, VSCodium and Windsurf then open the files in the sandbox over SSH, also when the sandbox
+              has no folder on the host. The editor needs its SSH extension. Windsurf has it built in. The other editors always open the
+              host folder of the sandbox.
             </p>
           </div>
 
@@ -224,11 +278,20 @@ export function AppSection() {
             <label>
               <input
                 type="checkbox"
+                checked={form.start_daemon}
+                onChange={(e) => change({ start_daemon: e.target.checked })}
+                data-testid="app-start-daemon"
+              />{" "}
+              Start the daemon when the app starts
+            </label>
+            <label>
+              <input
+                type="checkbox"
                 checked={form.notifications}
                 onChange={(e) => change({ notifications: e.target.checked })}
                 data-testid="app-notifications"
               />{" "}
-              Show notifications for approvals and alerts
+              Show notifications for approvals, alerts and agents
             </label>
             <label>
               <input

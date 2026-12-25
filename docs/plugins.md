@@ -231,11 +231,17 @@ from the plug-in is at most 1 MiB.
   recreate of a kit sandbox removes this file. The data on the disk, for
   example the Docker storage of `dockerd@1`, is then lost. The built-in
   microVM backends keep the Docker storage.
+- **Shadow files.** Only a plug-in with the capability `shadow_file` gets
+  a [shadow file](workspaces.md#shadow-files). With another plug-in, a
+  create with a shadow file fails, because the sandbox would see the file of
+  the host.
 - **Guest agent.** At each start, the daemon sends agent files to the
   guest agent, for example the MCP gateway entry. A plug-in that boots an
   older guest agent than the one of the daemon can refuse these files, or
   write them at the wrong place. The daemon then writes a warning to its
-  log. Use the guest agent (`sandpit-init`) of the same Sandpit version.
+  log. The answers to the first questions of an agent go to the guest agent
+  only when it can write them (the feature `agent-files-3`), after the start
+  of the sandbox. Use the guest agent (`sandpit-init`) of the same Sandpit version.
 
 ### The test plug-in
 

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
@@ -92,6 +93,60 @@ sandboxes:
         stripe-key: {host: api.stripe.com}
     setup: ["npm ci"]
 `
+
+// TestPlanPorts checks the forms of a port: a free host port, localhost and
+// a range. A sandbox that has the ports has no changes.
+func TestPlanPorts(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, `version: 1
+sandboxes:
+  web:
+    agent: claude
+    ports: [3000, "localhost:8000-8001:9000-9001", "0.0.0.0::4000"]
+`)
+	it := e.plan(t, f).Item("web")
+	var got []string
+	for _, p := range it.AddPorts {
+		got = append(got, portText(p))
+	}
+	want := []string{"127.0.0.1:8000 -> 9000/tcp", "127.0.0.1:8001 -> 9001/tcp",
+		"127.0.0.1:(free port) -> 3000/tcp", "0.0.0.0:(free port) -> 4000/tcp"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ports %q, want %q", got, want)
+	}
+	if !hasText(it.Sensitive, "publishes the port 0.0.0.0:(free port) -> 4000/tcp") || hasText(it.Sensitive, "127.0.0.1") {
+		t.Fatalf("Sensitive %q", it.Sensitive)
+	}
+
+	port := func(ip string, host, guest int) api.Port {
+		return api.Port{HostIp: ptr(ip), HostPort: host, GuestPort: guest, Protocol: ptr(api.PortProtocolTcp)}
+	}
+	e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), State: api.SandboxStateRunning, Labels: labels(f, "web"),
+		Ports: &[]api.Port{port("127.0.0.1", 49152, 3000), port("127.0.0.1", 8000, 9000), port("127.0.0.1", 8001, 9001), port("127.0.0.1", 4000, 4000)}})
+	it = e.plan(t, f).Item("web")
+	// The guest port 4000 has a host port only on the loopback address.
+	if len(it.AddPorts) != 1 || portText(it.AddPorts[0]) != "0.0.0.0:(free port) -> 4000/tcp" || len(it.RemovePorts) != 0 {
+		t.Fatalf("ports add %+v remove %+v", it.AddPorts, it.RemovePorts)
+	}
+
+	// A port that the daemon published itself goes away with its program,
+	// so up publishes it. It does not remove the port first.
+	e.srv.Lock()
+	for _, sb := range e.srv.Sandboxes {
+		ports := *sb.Ports
+		ports[0].Auto, ports[1].Auto = ptr(true), ptr(true)
+	}
+	e.srv.Unlock()
+	it = e.plan(t, f).Item("web")
+	got = nil
+	for _, p := range it.AddPorts {
+		got = append(got, portText(p))
+	}
+	want = []string{"127.0.0.1:8000 -> 9000/tcp", "127.0.0.1:(free port) -> 3000/tcp", "0.0.0.0:(free port) -> 4000/tcp"}
+	if !slices.Equal(got, want) || len(it.RemovePorts) != 0 {
+		t.Fatalf("ports add %q remove %+v", got, it.RemovePorts)
+	}
+}
 
 func TestPlanNew(t *testing.T) {
 	e := newTestEnv(t)
@@ -323,7 +378,7 @@ sandboxes:
     template: sandpit/claude:2
     backend: microvm
     mounts: [{source: data, target: /data}]
-    shadows: [node_modules]
+    shadows: [node_modules, "later.env:file"]
     caches: [npm, go]
     ssh_agent: {keys: ["SHA256:abc"], confirm: false}
 `)
@@ -331,12 +386,63 @@ sandboxes:
 		Labels: labels(f2, "web"), Backend: "libkrun",
 		Template: api.TemplateRef{Ref: "docker.io/sandpit/claude:2"},
 		Mounts:   []api.Mount{{Source: data2, Destination: "/data"}},
-		Shadows:  &[]string{"/workspace/node_modules"},
+		Shadows:  &[]string{"/workspace/node_modules", "/workspace/later.env"},
 		Caches:   &api.SandboxCaches{Names: []api.PackageCacheName{"go", "npm"}, Scope: api.PackageCacheScopeProject},
 		SshAgent: &api.SSHAgentConfig{Enabled: ptr(true), Keys: &[]string{"SHA256:abc"}, Confirm: ptr(false)},
 	})
 	if it := e2.plan(t, f2).Item("web"); len(it.Drift) != 0 {
 		t.Fatalf("drift %+v", it.Drift)
+	}
+}
+
+func TestSameShadows(t *testing.T) {
+	const ws = "/home/me/app"
+	for _, tc := range []struct {
+		want, have []string
+		same       bool
+	}{
+		{nil, nil, true},
+		{[]string{"node_modules", ".env:file"}, []string{ws + "/.env", ws + "/node_modules"}, true},
+		{[]string{"node_modules"}, nil, false},
+		{nil, []string{ws + "/.env"}, false},
+		{[]string{".env"}, []string{ws + "/.env", ws + "/web/.env"}, false},
+		// The sandbox has the paths that a pattern gave.
+		{[]string{".env*"}, []string{ws + "/.env.local", ws + "/web/.env"}, true},
+		{[]string{".env*"}, nil, true},
+		{[]string{".env*", "node_modules"}, []string{ws + "/.env"}, false},
+		{[]string{".env*"}, []string{ws + "/.env", ws + "/node_modules"}, false},
+		{[]string{"config/*.pem"}, []string{ws + "/config/a.pem"}, true},
+		{[]string{"config/*.pem"}, []string{ws + "/a.pem"}, false},
+		{[]string{"app/[id]"}, []string{ws + "/app/[id]"}, true},
+	} {
+		if got := sameShadows(tc.want, tc.have); got != tc.same {
+			t.Errorf("%q and %q: %v", tc.want, tc.have, got)
+		}
+	}
+}
+
+// A short name of a base template is no drift when the sandbox starts from a
+// base template that has all that it has.
+func TestPlanDriftBase(t *testing.T) {
+	for _, tc := range []struct{ want, ref, have, drift string }{
+		{"docker", "sandpit.invalid/claude-code:0123456789ab", "docker", ""},
+		{"docker", "sandpit.invalid/claude-code:0123456789ab", "full", ""},
+		{"docker", "sandpit.invalid/claude-code:0123456789ab", "", ""},
+		{"docker", "sandpit.invalid/claude-code:0123456789ab", "slim", "template"},
+		{"ghcr.io/me/claude:1", "ghcr.io/me/claude:1", "slim", ""},
+	} {
+		e := newTestEnv(t)
+		f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, template: \""+tc.want+"\"}\n")
+		var have *string
+		if tc.have != "" {
+			have = &tc.have
+		}
+		e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), Labels: labels(f, "web"),
+			Template: api.TemplateRef{Ref: tc.ref, Base: have}})
+		d := e.plan(t, f).Item("web").Drift
+		if len(d) > 1 || (len(d) == 1) != (tc.drift != "") || len(d) == 1 && (d[0].Field != tc.drift || d[0].File != tc.want || d[0].Sandbox != tc.have) {
+			t.Errorf("%+v: drift %+v", tc, d)
+		}
 	}
 }
 
@@ -399,6 +505,22 @@ func TestPlanFind(t *testing.T) {
 		e.srv.AddSandbox(api.Sandbox{Name: "b", Agent: "claude", Labels: labels(f, "web")})
 		if _, err := NewPlan(context.Background(), e.c, f, nil); err == nil || !strings.Contains(err.Error(), "more than one sandbox has the labels") {
 			t.Fatalf("NewPlan: %v", err)
+		}
+	})
+	t.Run("create that did not end", func(t *testing.T) {
+		for _, sb := range []api.Sandbox{{Name: "dev"}, {Name: "dev", Labels: &map[string]string{}}} {
+			e := newTestEnv(t)
+			f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, name: dev}\n")
+			r := api.SandboxRepairCreate
+			sb.Agent, sb.Workspace, sb.State, sb.Repair = "claude", ptr(e.dir), api.SandboxStateError, &r
+			if sb.Labels != nil {
+				sb.Labels = labels(f, "web")
+			}
+			e.srv.AddSandbox(sb)
+			it := e.plan(t, f).Item("web")
+			if it.Sandbox != nil || it.Action() != ActionCreate || it.FoundBy != "" || !hasText(it.Warnings, "did not end") || hasText(it.Warnings, "no labels") {
+				t.Fatalf("item %+v", it)
+			}
 		}
 	})
 	t.Run("mountless", func(t *testing.T) {
@@ -525,6 +647,56 @@ sandboxes:
 	}
 }
 
+func TestPlanGroups(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, `version: 1
+sandboxes:
+  web:
+    agent: claude
+    name: web-dev
+    network:
+      groups: [playwright, rust, rust]
+`)
+	it := e.plan(t, f).Item("web")
+	if len(it.AddRules) != 2 || it.AddRules[0].Kind != api.Group || !slices.Equal(strs(it.AddRules[0].Groups), []string{"playwright"}) || it.AddRules[0].Hosts == nil || len(it.AddRules[0].Hosts) != 0 {
+		t.Fatalf("add rules %+v", it.AddRules)
+	}
+	// The user sees what the group opens.
+	if !hasText(it.Sensitive, `network rule: allow group "playwright" (`) || !hasText(it.Sensitive, "cdn.playwright.dev") {
+		t.Errorf("Sensitive %q", it.Sensitive)
+	}
+	e.srv.AddSandbox(api.Sandbox{Name: "web-dev", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		State: api.SandboxStateRunning, Labels: labels(f, "web")})
+	group := func(name string) api.PolicyRule {
+		// The daemon gives the hosts of the group. They can change with a
+		// new version of the daemon.
+		return api.PolicyRule{Id: "r-" + name, Decision: api.RuleDecisionAllow, Kind: api.Group, Groups: &[]string{name}, Hosts: []string{"old.example"},
+			Sandbox: ptr("web-dev"), Source: api.PolicyRuleSourceEnv}
+	}
+	e.srv.Lock()
+	e.srv.Rules = []api.PolicyRule{group("rust"), group("go")}
+	e.srv.Unlock()
+	it = e.plan(t, f).Item("web")
+	if len(it.AddRules) != 1 || strs(it.AddRules[0].Groups)[0] != "playwright" || len(it.RemoveRules) != 1 || it.RemoveRules[0].Id != "r-go" {
+		t.Errorf("add %+v remove %+v", it.AddRules, it.RemoveRules)
+	}
+}
+
+func TestPlanGitHubRepos(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: web-dev\n    network:\n      github_repos: [\"octo/app:ro\", octo/lib]\n")
+	it := e.plan(t, f).Item("web")
+	// The rule for the hosts is the same for the two repositories, and it
+	// comes after the HTTP rules of the first one.
+	want := len(policy.GitHubRepo{Owner: "octo", Name: "app", ReadOnly: true}.Rules()) + len(policy.GitHubRepo{Owner: "octo", Name: "lib"}.Rules()) - 1
+	if len(it.AddRules) != want || it.AddRules[0].Kind != api.Http || !slices.Contains(strs(it.AddRules[0].Paths), "/octo/app.git/**") || str(it.AddRules[0].Sandbox) != "web-dev" {
+		t.Errorf("%d rules, want %d: %+v", len(it.AddRules), want, it.AddRules)
+	}
+	if !hasText(it.Sensitive, "network rules: read the repository octo/app on GitHub") || !hasText(it.Sensitive, "network rules: read and change the repository octo/lib on GitHub") {
+		t.Errorf("Sensitive %q", it.Sensitive)
+	}
+}
+
 func TestPlanCustomServiceName(t *testing.T) {
 	e := newTestEnv(t)
 	e.srv.Lock()
@@ -585,7 +757,7 @@ func TestPlanDigestLinks(t *testing.T) {
 		t.Fatalf("sensitive %q", after.Item("web").Sensitive)
 	}
 	creates := 0
-	res, err := Apply(context.Background(), e.c, before, ApplyOptions{BeforeCreate: func(context.Context, api.SandboxCreate) error {
+	res, err := Apply(context.Background(), e.c, before, ApplyOptions{beforeCreate: func(context.Context, api.SandboxCreate) error {
 		creates++
 		return nil
 	}})
@@ -629,7 +801,7 @@ func TestApplyLinkDuringCreate(t *testing.T) {
 				return os.Symlink(outside, dir)
 			}
 			out := &fakeOutput{}
-			res, err := Apply(context.Background(), e.c, p, ApplyOptions{BeforeCreate: swap, Output: out})
+			res, err := Apply(context.Background(), e.c, p, ApplyOptions{beforeCreate: swap, Output: out})
 			if err == nil || !strings.Contains(err.Error(), "a symbolic link changed during the create") {
 				t.Fatalf("Apply: %v", err)
 			}
@@ -961,6 +1133,48 @@ func TestPlanDisplay(t *testing.T) {
 		}
 		if strings.Join(got, " ") != want {
 			t.Errorf("%s: display drift %q, want %q (all: %+v)", key, got, want, p.Item(key).Drift)
+		}
+	}
+}
+
+// TestCustomSecretHosts checks a custom secret with more than one host, a
+// wildcard and places: the validation, the text of the plan and the
+// definition for the daemon.
+func TestCustomSecretHosts(t *testing.T) {
+	c := CustomSecret{Host: "api.example.com", Hosts: []string{"*.example.net:8443"}, In: []string{"header", "body"}}
+	spec := customSpec(c)
+	if spec.Host != nil || !slices.Equal(*spec.Hosts, []string{"api.example.com", "*.example.net:8443"}) || !slices.Equal(*spec.Places, []api.SecretPlace{"header", "body"}) {
+		t.Errorf("spec = %+v", spec)
+	}
+	if got, want := customText(specHosts(spec), specPlaces(spec)), `the hosts "api.example.com", "*.example.net:8443" in the header and the body`; strings.ReplaceAll(got, `"`, "") != strings.ReplaceAll(want, `"`, "") {
+		t.Errorf("text = %s, want %s", got, want)
+	}
+	// An older daemon knows only host.
+	if spec := customSpec(CustomSecret{Host: "api.example.com"}); spec.Host == nil || spec.Hosts != nil || spec.Places != nil {
+		t.Errorf("one host: %+v", spec)
+	}
+	if spec := customSpec(CustomSecret{Host: "*.example.com"}); spec.Host != nil {
+		t.Errorf("a wildcard in host: %+v", spec)
+	}
+
+	have := func(hosts []string, places ...api.SecretPlace) []api.Secret {
+		return []api.Secret{{Scope: "web", Name: "tok", Kind: api.SecretKindCustom, Hosts: &hosts, Places: &places, Env: &[]string{"TOK"}, Store: ptr("file")}}
+	}
+	for _, tt := range []struct {
+		name    string
+		want    CustomSecret
+		have    []api.Secret
+		changed bool
+	}{
+		{"same hosts in another order", CustomSecret{Hosts: []string{"b.example", "A.example."}}, have([]string{"a.example", "b.example"}, "header"), false},
+		{"other host", CustomSecret{Hosts: []string{"b.example", "c.example"}}, have([]string{"a.example", "b.example"}, "header"), true},
+		{"no places in the file", CustomSecret{Host: "a.example"}, have([]string{"a.example"}, "header", "query", "body"), false},
+		{"same places", CustomSecret{Host: "a.example", In: []string{"body", "header"}}, have([]string{"a.example"}, "header", "body"), false},
+		{"other places", CustomSecret{Host: "a.example", In: []string{"body"}}, have([]string{"a.example"}, "header"), true},
+	} {
+		s := &Spec{Secrets: Secrets{Custom: map[string]CustomSecret{"tok": tt.want}}}
+		if got := len(diffSecrets(s, "web", tt.have)) > 0; got != tt.changed {
+			t.Errorf("%s: changed %v, want %v", tt.name, got, tt.changed)
 		}
 	}
 }

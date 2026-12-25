@@ -11,13 +11,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 )
@@ -145,10 +145,6 @@ func (s *Service) steps(ctx context.Context, t *Task, a *Attempt) error {
 // start makes the sandbox and starts the agent.
 func (s *Service) start(ctx context.Context, t *Task, a *Attempt) error {
 	s.update(t, a, func(a *Attempt) { a.State = StateStarting })
-	argv, err := agentCommand(t, a)
-	if err != nil {
-		return err
-	}
 	// The agent session of the sandbox would work in the same files.
 	cctx := sandbox.WithoutAgent(ctx)
 	op, err := s.o.Sandboxes.Create(cctx, t.Sandbox.request(t, a))
@@ -177,7 +173,10 @@ func (s *Service) start(ctx context.Context, t *Task, a *Attempt) error {
 			return err
 		}
 	}
-	x, err := s.o.Sandboxes.Exec(ctx, a.SandboxID, sandbox.ExecRequest{Cmd: argv, Workdir: workdir(t, sb), Detach: true})
+	// The manager knows the prompt command of the agent, also of an agent file
+	// and with the model server of the sandbox.
+	args := slices.Clone(t.Sandbox.AgentArgs)
+	x, err := s.o.Sandboxes.Exec(ctx, a.SandboxID, sandbox.ExecRequest{Agent: true, Prompt: t.Prompt, AgentArgs: &args, Workdir: workdir(t, sb), Detach: true})
 	if err != nil {
 		return err
 	}
@@ -192,18 +191,6 @@ func workdir(t *Task, sb *sandbox.Sandbox) string {
 		return ""
 	}
 	return path.Join(sb.Clone.Path, t.Folder)
-}
-
-// agentCommand returns the prompt command of the agent. The agent arguments
-// of the user come after it.
-func agentCommand(t *Task, a *Attempt) ([]string, error) {
-	ag, ok := agents.Lookup(a.Agent)
-	if ok {
-		if argv, ok := ag.PromptArgv(t.Prompt); ok {
-			return append(argv, t.Sandbox.AgentArgs...), nil
-		}
-	}
-	return nil, invalid("", "the agent %s has no prompt mode", a.Agent)
 }
 
 func (s *Service) setBase(ctx context.Context, t *Task, a *Attempt, sb *sandbox.Sandbox) error {

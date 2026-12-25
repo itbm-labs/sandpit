@@ -40,6 +40,7 @@ var (
 		"cert.pem":            true, // Alpine, busybox
 		"tls-ca-bundle.pem":   true, // RHEL, Fedora
 		"ca-bundle.trust.crt": true, // RHEL, Fedora
+		"ca-bundle.pem":       true, // openSUSE
 	}
 	caBundleDirs = []string{
 		"/etc/ssl/certs/",
@@ -54,7 +55,9 @@ var (
 	}
 	// caFileNames are the names of the Sandpit CA files that
 	// sandpit-init writes, and that a template save excludes.
-	caFileNames = map[string]bool{"sandpit.pem": true, "sandpit.crt": true}
+	// ca-cert-sandpit.pem is the name that update-ca-certificates of
+	// Alpine gives to its link to sandpit.crt.
+	caFileNames = map[string]bool{"sandpit.pem": true, "sandpit.crt": true, "ca-cert-sandpit.pem": true}
 )
 
 // The marker lines of the section that sandpit-init adds to a CA bundle.
@@ -68,10 +71,10 @@ const (
 // that the guest trusts, for example the Sandpit CA.
 //
 // The scrubber reads the files with the usual bundle names
-// (ca-certificates.crt, ca-bundle.crt, cert.pem, tls-ca-bundle.pem and
-// ca-bundle.trust.crt) in each folder, and each regular file in
-// /etc/ssl/certs, /etc/pki/ca-trust/extracted and /etc/pki/tls/certs. It
-// does these steps:
+// (ca-certificates.crt, ca-bundle.crt, cert.pem, tls-ca-bundle.pem,
+// ca-bundle.trust.crt and ca-bundle.pem) in each folder, and each regular
+// file in /etc/ssl/certs, /etc/pki/ca-trust/extracted and
+// /etc/pki/tls/certs. It does these steps:
 //
 //  1. It removes the section between the "# BEGIN Sandpit CA" and the
 //     "# END Sandpit CA" lines.
@@ -84,9 +87,10 @@ const (
 //     space after a change.
 //
 // The scrubber also drops a symbolic link in /etc/ssl/certs or /etc/pki
-// whose target has the name sandpit.pem or sandpit.crt, for example the
-// hash link that update-ca-certificates makes. sandpit-init adds the CA
-// again at the next start.
+// whose target has the name sandpit.pem, sandpit.crt or
+// ca-cert-sandpit.pem, for example the hash link that sandpit-init or
+// update-ca-certificates makes. sandpit-init adds the CA again at the next
+// start.
 func CABundleScrubber(caDER [][]byte) Scrubber {
 	c := caScrubber{}
 	for _, der := range caDER {

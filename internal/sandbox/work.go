@@ -311,14 +311,14 @@ func (m *manager) runForWork(ctx context.Context, e *entry, progress func(string
 	stop = func() {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		now, ag := m.snapshot(e)
+		now, _ := m.snapshot(e)
 		m.mu.Lock()
 		used := len(e.execs) > 0
 		m.mu.Unlock()
 		if now.State != StateRunning || !now.StartedAt.Equal(began.StartedAt) || used {
 			return
 		}
-		if x := m.agentStatus(sctx, e, now, ag); x != nil && x.Running {
+		if x := m.agentStatus(sctx, e, now); x != nil && x.Running {
 			return
 		}
 		op, err := m.stop(sctx, now.ID, workStopTimeout)
@@ -932,24 +932,23 @@ func (m *manager) reviewFiles(ctx context.Context, e *entry, sb *Sandbox, r *wor
 		return xerr
 	}
 	defer run.close()
-	d, xerr := run.compare(ctx, nil)
+	d, xerr := run.compare(ctx, compareOptions{})
 	if xerr != nil {
 		return xerr
 	}
-	m.observeReview(e, d, run.base)
+	run.observeDiff(ctx, d)
 	if d.Truncated {
 		return newError(CodeConflict, "Remove the files that you do not need in the sandbox, or keep them out with --shadow.",
 			"sandbox %s has too many changes for a commit", sb.Name)
 	}
 	var files []workFile
-	var refused, inGit []string
+	var refused []string
 	for i := range d.Changes {
 		c := &d.Changes[i]
 		p := path.Join(sub, c.Path)
 		f := workFile{path: p, change: c}
 		switch {
 		case review.IsGitPath(c.Path):
-			inGit = append(inGit, p)
 			continue
 		case c.New != nil && c.New.Type == review.TypeDir && (c.Old == nil || c.Old.Type == review.TypeDir):
 			// Git has no folders.
@@ -971,7 +970,10 @@ func (m *manager) reviewFiles(ctx context.Context, e *entry, sb *Sandbox, r *wor
 	if len(refused) > 0 {
 		r.work.Warnings = append(r.work.Warnings, "The branch does not have "+namePaths(refused)+", because apply refuses these changes. See the reasons with: sandpit diff "+sb.Name+" --stat")
 	}
-	if len(inGit) > 0 {
+	if err := review.CountCommits(ctx, d, run.src); err != nil {
+		return run.fail(ctx, "count the commits", err)
+	}
+	if d.Git.Commits > 0 || d.Git.CommitsUnknown {
 		r.work.Warnings = append(r.work.Warnings, "The commits that the agent made in review mode are not in the branch. The branch has the files. To get the commits of an agent, use clone mode.")
 	}
 	n, xerr := m.writeWork(ctx, r, tree, files, func(list []*workFile, write func(f *workFile, data io.Reader) error) error {

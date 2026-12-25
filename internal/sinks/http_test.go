@@ -533,6 +533,7 @@ func FuzzSinkEndpoint(f *testing.F) {
 		"https://host:65536", "ftp://host", "https://host:4317/path", "https://host?x", "https://unix:4317", "https://%zz",
 		"https:///path", "", "http://[fe80::1%25lo]:80", "HTTPS://Example.COM:443", "http://127.0.0.1:4318/v1/logs?a=b",
 		"https://host:", "http://LOCALHOST:1/", "https://h/%2Fv1", "https://host?", "https://]", "https://a!b",
+		"http://[::1%25\x97]", "http://[::1%25a%20b]", "http://[::1%25eth0.100]:80",
 	} {
 		for k := uint8(0); k < 3; k++ {
 			f.Add(s, k)

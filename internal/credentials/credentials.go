@@ -35,6 +35,10 @@
 // The limits are 32 MiB for one body and 128 MiB for the bodies that one
 // sandbox has in the proxy at the same time. A larger body gets HTTP 413.
 //
+// The cursor service has an exchange endpoint: the agent sends its API key
+// one time, and gets session tokens. The guest gets placeholders for these
+// tokens also (see SessionExchange).
+//
 // The services anthropic, openai and google also take an OAuth record
 // (ValueOAuth) in place of an API key: the tokens of an agent login, which
 // the daemon keeps on the host (see package oauth). The guest never gets a
@@ -49,16 +53,17 @@
 // with no secret, so that the gateway decrypts the first login of an
 // agent.
 //
-// A custom secret is a secret of the user for one host. Its definition
-// (Custom) gives the host, the guest variables and the start of the
-// placeholder. A CustomStore keeps the definitions in a file with no
-// values; the values stay in the secret store. EnsureCustom gives a
-// sandbox a binding for each custom secret of the global scope and of the
-// sandbox scope. For a TLS request to the host, the proxy replaces the
-// placeholder with the value in the header values, in the query and in the
-// body (injection kind InjectReplace). It does not change the path, the
-// trailers or a compressed body. The placeholder or the value in a request
-// to another host is a misuse, and the proxy blocks the request.
+// A custom secret is a secret of the user for one or more hosts. Its
+// definition (Custom) gives the hosts, the places in a request, the guest
+// variables and the start of the placeholder. A CustomStore keeps the
+// definitions in a file with no values; the values stay in the secret store.
+// EnsureCustom gives a sandbox a binding for each custom secret of the
+// global scope and of the sandbox scope. For a TLS request to one of the
+// hosts, the proxy replaces the placeholder with the value in the places of
+// the definition: the header values, the query and the body (injection kind
+// InjectReplace). It does not change the path, the trailers or a compressed
+// body. The placeholder or the value in a request to another host is a
+// misuse, and the proxy blocks the request.
 package credentials
 
 import (
@@ -66,7 +71,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
@@ -98,6 +105,12 @@ const (
 	// types. It does not change the path, the trailers or a body with a
 	// content coding.
 	InjectReplace = "replace"
+	// InjectSession writes Authorization: Bearer <value> only for the
+	// exchange endpoint of the service (Service.Session). The endpoint
+	// gives session tokens for the value. For the other requests, it
+	// changes the placeholder of a session token to the token. See
+	// SessionExchange.
+	InjectSession = "session"
 )
 
 // Value formats of a service (Service.ValueFormat).
@@ -165,8 +178,9 @@ type Service struct {
 	// record (ValueOAuth) in place of an API key. The API hosts and the
 	// token hosts of the provider are then the hosts of the value.
 	OAuth string `json:"oauth,omitempty"`
-	// Phase is the phase of the Sandpit plan that added the service.
-	Phase int `json:"phase"`
+	// Session is the exchange endpoint of a service with the injection
+	// kind InjectSession, or nil.
+	Session *SessionExchange `json:"session,omitempty"`
 
 	// available is true when this version of Sandpit supports the service.
 	// Only the built-in table sets it.
@@ -181,10 +195,9 @@ type Service struct {
 // Service that a caller makes is not available.
 func (s Service) Available() bool { return s.available }
 
-// Services returns the built-in services, sorted by name. Phase 1 has
-// anthropic, openai, google, github, mistral, groq, xai and openrouter.
-// Phase 2 adds aws, copilot and kiro. The list can also have services that
-// this version of Sandpit does not support. See Service.Available.
+// Services returns the built-in services, sorted by name. The list can also
+// have services that this version of Sandpit does not support. See
+// Service.Available.
 func Services() []Service { return services() }
 
 // LookupService returns a built-in service.
@@ -212,6 +225,10 @@ type Binding struct {
 	// CustomLookup at request time. The binding has no Vars: all guest
 	// variables of the custom secret get Placeholder.
 	Custom bool `json:"custom,omitempty"`
+	// KeyOnly is true when the agent of the sandbox can use only an API
+	// key of the service, and not the OAuth login of the service (see
+	// SetKeyOnly).
+	KeyOnly bool `json:"key_only,omitempty"`
 	// Kit is set for the binding of a kit credential (see ServiceFromKit).
 	// Service is then KitBindingName of the secret. Copies of a Sandbox
 	// share the KitBinding, so that a phase change reaches each copy.
@@ -250,6 +267,16 @@ func (s *Sandbox) Services(store secrets.Store) []string { return s.servicesWith
 // or changes a copy.
 func (s *Sandbox) EnsureServices(services []string) bool { return s.ensureServices(services) }
 
+// SetKeyOnly sets KeyOnly of each binding: true for the services in
+// services, and false for the others. The binding of such a service uses
+// only an API key. The gateway does not give the OAuth login of the
+// service to the sandbox, and it does not change a request to the login
+// hosts of the OAuth provider. So a login that the agent makes itself in
+// the sandbox does not get the token of another account. It returns true
+// when it changed a binding. The rules of EnsureServices for concurrent
+// changes apply.
+func (s *Sandbox) SetKeyOnly(services []string) bool { return s.setKeyOnly(services) }
+
 // EnsureCustom adds a binding with a new placeholder for each custom
 // secret of the global scope and of the sandbox scope that the sandbox has
 // no binding for. A definition of the sandbox scope wins over a
@@ -283,6 +310,13 @@ type Misuse struct {
 	Real bool `json:"real"`
 	// Custom is true when Service is the name of a custom secret.
 	Custom bool `json:"custom,omitempty"`
+	// SameProvider is true when a placeholder of a built-in service went
+	// to another host of its own provider in the URL or a header, for
+	// example the placeholder of an OpenAI API key to chatgpt.com. An
+	// agent does this with no bad intent, so it is a normal deny and not
+	// a security alert. The proxy blocks the request in both cases. It is
+	// never true for a real value or for a value in the body.
+	SameProvider bool `json:"same_provider,omitempty"`
 }
 
 // Injector changes requests and responses. It is safe for concurrent use.
@@ -305,6 +339,10 @@ type Injector struct {
 	providers map[string]*oauthProvider
 	// limits are the rate limits of the bindings. Nil means no limit.
 	limits *RateLimiter
+	// rejections keeps the secrets that a server refused, or is nil.
+	rejections *Rejections
+	// settings gives the settings in force, or is nil (see HostKeys).
+	settings func() config.Settings
 }
 
 // NewInjector returns an injector that reads values from store. Its
@@ -408,8 +446,9 @@ func (i *Injector) Load(sb *Sandbox) (*Values, error) {
 func (i *Injector) Redact(sb *Sandbox, s string) string { return i.redact(sb, s) }
 
 // Values are the secret values of the bindings of one sandbox, read once
-// with Load. They are safe for concurrent use. A nil *Values knows no
-// binding.
+// with Load. A nil *Values knows no binding. Prepare, Answered,
+// GitReadRetry and DropForGitRead are for the one request of the values.
+// The other methods are safe for concurrent use.
 type Values struct {
 	vals []value
 	// err is the store error, when the values are not known.
@@ -422,6 +461,19 @@ type Values struct {
 	sandbox string
 	// limits are the rate limits of the bindings, or nil.
 	limits *RateLimiter
+	// rejections gets the answers of the servers (Answered), or is nil.
+	// loaded is the time at which the injector read the values.
+	rejections *Rejections
+	loaded     time.Time
+	// used are the secrets that prepare wrote into the request.
+	used []Use
+	// inj is the injector of the values. guest is true for a request of a
+	// guest, and ownRemoved tells that the request lost a credential of the
+	// sandbox (see PrepareGuest).
+	inj               *Injector
+	guest, ownRemoved bool
+	// session has the session tokens of the request (see session.go).
+	session sessionState
 }
 
 // Prepare is Injector.Prepare with these values.

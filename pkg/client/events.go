@@ -33,6 +33,11 @@ type EventFilter struct {
 	// OnReconnect, if set, is called before each new connection, with the
 	// error that ended the last one.
 	OnReconnect func(err error)
+	// ShowsNotifications tells the daemon that this program shows the
+	// "notification" events to the user. While the stream is open, the
+	// daemon does not show desktop notifications itself. An older daemon
+	// ignores it.
+	ShowsNotifications bool
 }
 
 // ErrStreamClosed is returned by EventStream.Next after Close.
@@ -85,6 +90,10 @@ func (s *EventStream) connect() error {
 	if s.filter.Sandbox != "" {
 		sb := s.filter.Sandbox
 		params.Sandbox = &sb
+	}
+	if s.filter.ShowsNotifications {
+		shows := true
+		params.ShowsNotifications = &shows
 	}
 	s.mu.Lock()
 	if s.lastID != "" {

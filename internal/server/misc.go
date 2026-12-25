@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/version"
@@ -164,8 +166,17 @@ func (s *server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 		return
 	}
 	ref := strings.TrimSpace(body.Ref)
+	if agent := strings.TrimSpace(deref(body.Agent)); agent != "" {
+		op, err := m.MakeAgentTemplate(background(r), agent, ref)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		s.writeOperation(w, op)
+		return
+	}
 	if ref == "" {
-		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/itbm-labs/sandpit/base:1"}.`))
+		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/itbm-labs/sandpit/base:1-docker"}.`))
 		return
 	}
 	if _, err := templates.NormaliseRef(ref); err != nil {
@@ -195,6 +206,29 @@ func (s *server) DeleteTemplate(w http.ResponseWriter, r *http.Request, id strin
 	}
 	s.log.Info("template removed", "template", id)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// PruneTemplates implements api.ServerInterface.
+func (s *server) PruneTemplates(w http.ResponseWriter, r *http.Request) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	var body api.TemplatePrune
+	if err := decodeJSON(w, r, &body); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	res, err := m.PruneTemplates(r.Context(), sandbox.TemplatePrune{All: deref(body.All), DryRun: deref(body.DryRun)})
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	out := api.TemplatePruneResult{Templates: make([]api.Template, 0, len(res.Templates)), LeftoverBytes: res.LeftoverBytes, FreedBytes: res.FreedBytes}
+	for _, t := range res.Templates {
+		out.Templates = append(out.Templates, apiTemplate(t))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // Events.
@@ -259,6 +293,11 @@ func (s *server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 		if t = strings.TrimSpace(t); t != "" && !slices.Contains(types, t) {
 			types = append(types, t)
 		}
+	}
+	// A client on another computer does not show the notifications on this
+	// desktop, and a token must not turn them off here.
+	if deref(params.ShowsNotifications) && s.opts.Notifications != nil && transportOf(r) == TransportLocal {
+		defer s.opts.Notifications.AddApp()()
 	}
 	ctx := r.Context()
 	f := events.Filter{Types: types, Sandbox: s.sandboxName(ctx, deref(params.Sandbox)), AfterSeq: after}
@@ -337,6 +376,10 @@ func (s *server) GetHealth(w http.ResponseWriter, _ *http.Request) {
 
 // backendChecks runs the availability check of each backend.
 func (s *server) backendChecks(ctx context.Context) []api.BackendInfo {
+	check := s.opts.CheckBackend
+	if check == nil {
+		check = func(ctx context.Context, n string) backend.Check { return s.opts.Drivers[n].Check(ctx) }
+	}
 	names := make([]string, 0, len(s.opts.Drivers))
 	for n, d := range s.opts.Drivers {
 		if d != nil {
@@ -352,7 +395,7 @@ func (s *server) backendChecks(ctx context.Context) []api.BackendInfo {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c := s.opts.Drivers[n].Check(ctx)
+			c := check(ctx, n)
 			bi := api.BackendInfo{Name: n, Kind: apiBackendKind(n), Available: c.Available, Reason: ptrIf(c.Reason), Limited: slicePtr(c.Limited)}
 			if len(c.Details) > 0 {
 				d := make(map[string]string, len(c.Details))
@@ -414,16 +457,6 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	// The probe runs while the backends are checked.
 	sshInfo := make(chan sshagent.Info, 1)
 	go func() { sshInfo <- s.sshAgentInfo(r.Context()) }()
-	// The default backend can need a backend check that is not in the
-	// cache of the manager. It also runs while the backends are checked.
-	defBackend := make(chan string, 1)
-	go func() {
-		if s.opts.DefaultBackend == nil {
-			defBackend <- ""
-			return
-		}
-		defBackend <- s.opts.DefaultBackend()
-	}()
 	info := api.SystemInfo{
 		Version:        version.Version,
 		Commit:         ptrIf(version.Commit),
@@ -456,17 +489,29 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	} else {
 		info.Uid = ptr(os.Getuid())
 	}
+	info.Features = ptr([]string{
+		api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates,
+		api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig,
+	})
 	info.ApiAddress = ptr(apiAddress(p.Socket()))
-	info.DefaultBackend = <-defBackend
+	// The backend auto uses the checks above, which the manager keeps.
+	if s.opts.DefaultBackend != nil {
+		info.DefaultBackend = s.opts.DefaultBackend()
+	}
 	if s.mgr != nil {
 		info.SandboxesTotal, info.SandboxesRunning = s.mgr.Counts()
 	}
 	info.SshAgent = apiSSHAgentInfo(<-sshInfo)
 	info.Mirror = s.mirrorInfo()
+	info.NetworkLog = apiNetworkLogInfo(s.opts.Audit.Status())
 	s.fillSystemInfoRemote(&info, r)
 	s.fillSystemInfoKits(&info)
 	s.fillSystemInfoMCP(&info)
 	s.fillSystemInfoOrg(&info)
+	s.fillSystemInfoNotifications(&info, r)
+	info.LogLevel = ptrIf(s.logLevel())
+	info.SettingsError = ptrIf(s.settingsFileError())
+	info.SettingsRestartKeys = slicePtr(s.restartKeys())
 	writeJSON(w, http.StatusOK, info)
 }
 
@@ -478,8 +523,36 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 	tb, usage := m.DiskUsage(r.Context())
 	out := api.DiskUsage{TemplatesBytes: tb, Sandboxes: make([]api.SandboxUsage, 0, len(usage)), TotalBytes: tb}
 	for _, u := range usage {
-		out.Sandboxes = append(out.Sandboxes, api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes, CheckpointBytes: ptrIf(u.CheckpointBytes)})
+		su := api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes, LimitBytes: ptrIf(u.Limit), LastUsedAt: timePtr(u.LastUsedAt), CheckpointBytes: ptrIf(u.CheckpointBytes)}
+		if u.State != "" {
+			su.State = ptr(api.SandboxState(u.State))
+		}
+		out.Sandboxes = append(out.Sandboxes, su)
 		out.TotalBytes += u.Bytes + u.CheckpointBytes
+	}
+	tpls := []api.Template{}
+	for _, t := range m.Templates() {
+		tpls = append(tpls, apiTemplate(t))
+	}
+	out.Templates = &tpls
+	if n, ok := m.TemplateLeftovers(); ok {
+		out.LeftoverBytes = &n
+	}
+	if vm, ok := m.(volumeManager); ok {
+		list, err := vm.Volumes(r.Context(), sandbox.VolumeFilter{})
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		vols := []api.VolumeUsage{}
+		for _, v := range list {
+			// A tmpfs volume uses no disk, and -1 is not known.
+			if !v.Tmpfs && v.UsedBytes >= 0 {
+				vols = append(vols, api.VolumeUsage{Name: v.Name, Sandbox: v.Sandbox, Bytes: v.UsedBytes})
+				out.TotalBytes += v.UsedBytes
+			}
+		}
+		out.Volumes = &vols
 	}
 	// The cache of the registry mirror is in the data folder too.
 	if mb := s.mirrorBytes(); mb != nil {
@@ -490,6 +563,10 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 		n := cm.PackageCacheUsage(r.Context())
 		out.PackageCacheBytes = ptrIf(n)
 		out.TotalBytes += n
+	}
+	if bb := s.buildCacheBytes(r.Context()); bb != nil {
+		out.BuildCacheBytes = bb
+		out.TotalBytes += *bb
 	}
 	writeJSON(w, http.StatusOK, out)
 }

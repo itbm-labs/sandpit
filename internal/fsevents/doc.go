@@ -93,11 +93,12 @@
 // # Coalescing
 //
 // Next waits Window (50 ms) after the first event, and then returns the
-// waiting events as one batch. A path has one event in a batch. When a
-// path gets more events, the last FSRemove wins. Otherwise the order is
-// FSCreate, FSRename, FSWrite, FSAttrib. A batch has at most
-// guestproto.MaxFSBatch events, and its JSON frame is smaller than
-// guestproto.MaxFrame.
+// waiting events as one batch. In a burst, for example of an install of
+// packages, it waits up to MaxWindow (1 s), or until 1024 events wait. A path
+// has one event in a batch. When a path gets more events, the last FSRemove
+// wins. Otherwise the order is FSCreate, FSRename, FSWrite, FSAttrib. A batch
+// has at most MaxBatch (256) events, and its JSON frame is smaller than
+// guestproto.MaxFrame. The next calls return the other events at once.
 //
 // At most MaxPending (4096) paths wait. One more path replaces all
 // waiting events with one FSOverflow event with no path. The Watch then
@@ -109,9 +110,12 @@
 // The guest replays an event with a change of the file mode to the same
 // mode. The host then sees an IN_ATTRIB event, which would come back to
 // the guest again. Call Watch.Replayed before you send a batch to the
-// guest. For EchoWindow (2 s), the Watch then drops a host IN_ATTRIB event
-// on each path of the batch and on its parent folder. For an FSOverflow
-// event, it drops the IN_ATTRIB event of each root.
+// guest, and Watch.Acked when the guest replayed it. For EchoWindow (2 s)
+// after each call, the Watch then drops a host IN_ATTRIB event on each path of
+// the batch and on its parent folder. For an FSOverflow event, it drops the
+// IN_ATTRIB event of each root. The guest agent also finds the echoes that come
+// later, and the changes that the guest made itself
+// (internal/guest/agent/fsseen.go).
 //
 // # Watch cap
 //

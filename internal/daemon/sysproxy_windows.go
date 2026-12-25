@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"net/url"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -25,8 +24,7 @@ type ieProxyConfig struct {
 	proxyBypass   *uint16
 }
 
-// upstreamProxyOS returns the proxy function of the proxy settings of the
-// user on Windows (WinHttpGetIEProxyConfigForCurrentUser). The gateway
+// upstreamProxyOS returns the proxy settings of the user on Windows (WinHttpGetIEProxyConfigForCurrentUser). The gateway
 // uses it when network.upstream_proxy and the proxy variables are empty,
 // because the start-up entry starts the daemon with no proxy variables.
 //
@@ -39,17 +37,16 @@ type ieProxyConfig struct {
 // network.
 //
 // It returns nil only when the system has no WinHTTP.
-func upstreamProxyOS() func(*url.URL) (*url.URL, error) {
+func upstreamProxyOS() *sysProxyCache {
 	if procIEProxyConfig.Find() != nil || procGlobalFree.Find() != nil {
 		return nil
 	}
-	c := &sysProxyCache{read: readSystemProxy}
-	return c.proxyFor
+	return &sysProxyCache{read: readSystemProxy}
 }
 
 // readSystemProxy reads the proxy settings of the user. Settings that
-// cannot be read give the zero winProxy (no proxy).
-func readSystemProxy() winProxy {
+// cannot be read give the zero sysProxy (no proxy).
+func readSystemProxy() sysProxy {
 	var cfg ieProxyConfig
 	r, _, _ := procIEProxyConfig.Call(uintptr(unsafe.Pointer(&cfg)))
 	defer func() {
@@ -60,17 +57,19 @@ func readSystemProxy() winProxy {
 		}
 	}()
 	if r == 0 {
-		return winProxy{}
+		return sysProxy{}
 	}
 	proxy, ok := boundedUTF16(cfg.proxy, maxWinProxyText)
 	if !ok {
-		return winProxy{}
+		return sysProxy{}
 	}
 	bypass, ok := boundedUTF16(cfg.proxyBypass, maxWinProxyText)
 	if !ok {
-		return winProxy{}
+		return sysProxy{}
 	}
-	return parseWinProxy(proxy, bypass)
+	// autoDetect does not count: it is on by default, also in a network with
+	// no proxy.
+	return sysProxy{proxy: parseWinProxy(proxy, bypass), script: cfg.autoConfigURL != nil}
 }
 
 // boundedUTF16 returns the NUL-terminated UTF-16 text at p. It reads at

@@ -15,6 +15,8 @@
 //	    hosts: ["api.github.com"]
 //	    methods: [GET]
 //	    sandbox: my-sandbox
+//	  - allow: group               # the hosts of common tools
+//	    groups: [playwright, rust]
 //
 // The engine evaluates rules in this sequence:
 //
@@ -29,6 +31,9 @@
 //  3. The private address block, unless an IP or CIDR rule allows the address.
 //  4. Network allow rules. HTTP rules can then narrow an allowed host to some
 //     methods and paths. They cannot open a host that no network rule allows.
+//     A group and the preset can allow only some downloads from a shared
+//     storage host; such a bounded rule never narrows the access that
+//     another network rule gives (see groups.go).
 //     For an allow that the gateway dials by name (not ByAddress), only the
 //     HTTP rules of the name apply here: the gateway applies the rules of
 //     the addresses that it dials with DecideAddrs.
@@ -46,6 +51,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -66,6 +72,9 @@ type Kind string
 const (
 	KindNetwork Kind = "network"
 	KindHTTP    Kind = "http"
+	// KindGroup is a rule that allows the hosts of named groups. See
+	// groups.go.
+	KindGroup Kind = "group"
 )
 
 // Action is a decision.
@@ -162,6 +171,17 @@ func clipText(s string) string {
 // organisation policy locks. Use errors.Is.
 var ErrLocked = errors.New("locked by the organisation policy")
 
+// AllowRuleHelps tells if a new allow rule for the destination changes a deny
+// with this rule ID: the default of the preset or of the kits, an approval
+// that no person gave, or a hook.
+func AllowRuleHelps(ruleID string) bool {
+	switch ruleID {
+	case RulePresetDefault, RuleKitDefaultDeny, RuleApprovalDenied, RuleApprovalTimeout, RuleApprovalLimit:
+		return true
+	}
+	return strings.HasPrefix(ruleID, RuleHookPrefix)
+}
+
 // Built-in rule IDs for decisions that no explicit rule made.
 const (
 	RulePrivateAddress = "builtin:private-address"
@@ -171,8 +191,14 @@ const (
 	RulePresetDefault  = "preset:default-deny"
 	RuleApprovalOnce   = "approval:once"
 	RuleApprovalDenied = "approval:denied"
-	RuleHookPrefix     = "hook:"
-	RuleHTTPNarrowed   = "builtin:http-not-allowed"
+	// RuleApprovalTimeout is the rule ID of an approval that no person
+	// answered in time.
+	RuleApprovalTimeout = "approval:timeout"
+	// RuleApprovalLimit is the rule ID of a request that the gateway did
+	// not ask about, because too many approvals wait for the sandbox.
+	RuleApprovalLimit = "approval:limit"
+	RuleHookPrefix    = "hook:"
+	RuleHTTPNarrowed  = "builtin:http-not-allowed"
 	// RulePublishedPort denies a connection from a sandbox to the host
 	// address of a published port.
 	RulePublishedPort = "builtin:published-port"
@@ -180,6 +206,9 @@ const (
 	// that the gateway blocks, for example an endpoint that makes an API
 	// key or a token exchange that the host does.
 	RuleOAuthBlocked = "builtin:oauth-blocked"
+	// RuleDNSLimit is the rule ID of a DNS query for records other than
+	// addresses that is over the rate limit of the sandbox.
+	RuleDNSLimit = "builtin:dns-limit"
 	// RuleDaemonAPI denies sandbox traffic to the TLS listener of the
 	// daemon.
 	RuleDaemonAPI = "builtin:daemon-api"
@@ -208,6 +237,22 @@ const (
 	// RuleCredentialRateLimit denies a request after a credential binding
 	// of the sandbox is over its rate limit.
 	RuleCredentialRateLimit = "builtin:credential-rate-limit"
+	// RuleCredentialPlace denies a request that has the placeholder of a
+	// custom secret only in a place where the gateway does not write the
+	// value, for example in the body.
+	RuleCredentialPlace = "builtin:credential-place"
+	// RuleOnlyInjected denies a request to a model API or a code host that
+	// does not have the credential of the gateway, while the setting
+	// credentials.only_injected is on.
+	RuleOnlyInjected = "builtin:only-injected"
+	// RuleCredentialHost denies a request that sends the placeholder of a
+	// credential to another host of its provider. The gateway makes this
+	// decision after the policy.
+	RuleCredentialHost = "builtin:credential-host"
+	// RuleUsageBudget denies a request to a model API of a sandbox that
+	// used its budget (usage.budget in the settings, or the budget of the
+	// sandbox).
+	RuleUsageBudget = "builtin:usage-budget"
 )
 
 // Rule is one policy rule.
@@ -217,8 +262,11 @@ type Rule struct {
 	ID     string `json:"id"`
 	Action Action `json:"decision"`
 	Kind   Kind   `json:"kind"`
-	// Hosts are host patterns. See ParsePattern.
+	// Hosts are host patterns. See ParsePattern. For KindGroup, the engine
+	// sets them to the hosts of the groups.
 	Hosts []string `json:"hosts"`
+	// Groups are the names of groups, for KindGroup only. See Groups.
+	Groups []string `json:"groups,omitempty"`
 	// Methods are HTTP methods, for KindHTTP only. Empty or "ANY" means all.
 	Methods []string `json:"methods,omitempty"`
 	// Paths are HTTP path patterns that start with "/", for KindHTTP only.
@@ -232,6 +280,11 @@ type Rule struct {
 	// KitPhase is the kit phase of a rule with SourceKit, and
 	// KitPhaseNone for each other rule.
 	KitPhase KitPhase `json:"kit_phase,omitempty"`
+	// Bounded marks an allow rule of a group or of a preset for a host of
+	// which only some HTTP requests are allowed. Such a rule never narrows
+	// the access that another rule gives (see groups.go). Only the engine
+	// sets it.
+	Bounded bool `json:"-"`
 }
 
 // File is the policy file. Its YAML form is the format in the package
@@ -299,6 +352,9 @@ type Decision struct {
 	// name. The proxy must then dial that address, and not the addresses of
 	// the host name.
 	ByAddress bool
+	// bounded is true for an allow that a bounded network rule made. The
+	// HTTP rules for the host name then already allowed the request.
+	bounded bool
 }
 
 // DecisionHook is called when no explicit rule matches, before approvals
@@ -388,6 +444,11 @@ func (e *Engine) Preset() Preset { return e.impl.preset() }
 // preset, or when p is wider than its maximum preset.
 func (e *Engine) SetPreset(p Preset) error { return e.impl.setPreset(p) }
 
+// PresetSaved tells if the policy file has a preset. With no preset in the
+// file, the engine uses balanced, and SetPreset(PresetBalanced) writes the
+// choice of the user.
+func (e *Engine) PresetSaved() bool { return e.impl.presetSaved() }
+
 // PresetVersion is the version of the balanced preset file.
 func (e *Engine) PresetVersion() string { return presetVersion() }
 
@@ -406,8 +467,16 @@ func (e *Engine) Rules(sandbox string, includePreset bool) []Rule {
 // organisation rule and a locked rule with ErrInvalid. It refuses a user or
 // approval allow rule that the organisation policy makes useless with
 // ErrLocked: an organisation deny rule covers one of its hosts, or, in the
-// closed mode, no organisation allow rule can match one of its hosts.
-func (e *Engine) AddRule(r Rule) (Rule, error) { return e.impl.addRule(r) }
+// closed mode, no organisation allow rule can match one of its hosts. It
+// refuses an allow rule for localhost with ErrInvalid.
+func (e *Engine) AddRule(r Rule) (Rule, error) {
+	r, _, err := e.impl.addRule(r)
+	return r, err
+}
+
+// PutRule is AddRule, and also tells if the policy had the same rule
+// already. The policy then does not change.
+func (e *Engine) PutRule(r Rule) (_ Rule, existed bool, _ error) { return e.impl.addRule(r) }
 
 // RemoveRule removes a user, approval or env rule by ID. It refuses a template
 // rule and a preset rule with ErrInvalid: the sandbox manager sets the
@@ -438,6 +507,14 @@ func (e *Engine) Reload() error { return e.impl.reload() }
 // and cloud metadata addresses such as 169.254.169.254 and fd00:ec2::254.
 // An invalid address counts as private, so that a check fails closed.
 func IsPrivate(ip netip.Addr) bool { return isPrivate(ip) }
+
+// PathPattern returns a path pattern for an HTTP rule that matches the
+// request path. It is the path itself, with "*" in the place of each segment
+// that has a percent escape or a special character. For a very long path, it
+// is "/**". It returns "" when no pattern can match the path. A guest
+// chooses the path: the pattern has no quote, no space and no other
+// character that ends a quoted argument in a shell.
+func PathPattern(path string) string { return pathPattern(path) }
 
 // HookOutput is the JSON that a decision hook returns. Decision is "allow",
 // "deny" or "" (abstain).

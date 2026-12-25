@@ -19,6 +19,12 @@ func TestAvailable(t *testing.T) {
 		"opencode":     true,
 		"kiro":         true,
 		"docker-agent": true,
+		"antigravity":  true,
+		"cursor":       true,
+		"droid":        true,
+		"goose":        true,
+		"grok":         true,
+		"pi":           true,
 	}
 	all := Builtin()
 	if len(all) != len(want) {
@@ -32,11 +38,6 @@ func TestAvailable(t *testing.T) {
 		}
 		if a.Available() != w {
 			t.Errorf("%s: available %v, want %v", a.Name, a.Available(), w)
-		}
-		// The agents of phase 1 are always available, so an agent that is
-		// not available has a phase of 2 or more.
-		if !a.Available() && a.Phase < 2 {
-			t.Errorf("%s: not available, but phase %d", a.Name, a.Phase)
 		}
 		if a.Available() && a.Template == "" {
 			t.Errorf("%s: available, but no template", a.Name)
@@ -53,7 +54,7 @@ func TestAvailable(t *testing.T) {
 }
 
 func TestAvailableOnlyFromTable(t *testing.T) {
-	if (Agent{Name: "claude", Phase: 1}).Available() {
+	if (Agent{Name: "claude"}).Available() {
 		t.Error("an Agent that a caller makes is available")
 	}
 	// The flag is not data of the JSON form, so the JSON form stays the

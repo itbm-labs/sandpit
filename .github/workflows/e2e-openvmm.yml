@@ -186,7 +186,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $bin, $guestDir, $unpack | Out-Null
 
           $env:CGO_ENABLED = '0'
-          go build -trimpath -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+          go build -trimpath -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm './cmd/sandpit-credential-...'
           Copy-Item -LiteralPath (Join-Path $bin 'sandpit.exe') -Destination (Join-Path $bin 'git-remote-sandpit.exe')
           $env:GOOS = 'linux'
           $env:GOARCH = 'amd64'

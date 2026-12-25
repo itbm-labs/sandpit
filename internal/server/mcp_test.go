@@ -610,6 +610,22 @@ func TestMCPHooks(t *testing.T) {
 			t.Errorf("mcp %v: NoMCP %v, want %v", c.mcp, got, c.noMCP)
 		}
 	}
+	for _, c := range []struct {
+		credentials any
+		none        bool
+	}{{false, true}, {true, false}, {nil, false}} {
+		body := map[string]any{"agent": "shell", "workspace": "/home/u/proj"}
+		if c.credentials != nil {
+			body["credentials"] = c.credentials
+		}
+		h.expect(http.StatusAccepted, "POST", "/v1/sandboxes", body, nil)
+		mgr.mu.Lock()
+		got := mgr.lastReq.NoCredentials
+		mgr.mu.Unlock()
+		if got != c.none {
+			t.Errorf("credentials %v: NoCredentials %v, want %v", c.credentials, got, c.none)
+		}
+	}
 	rec.expect(t, "filterHelpers", func() {
 		var list []api.Sandbox
 		h.expect(http.StatusOK, "GET", "/v1/sandboxes", nil, &list)
@@ -740,7 +756,7 @@ func TestMCPSDK(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	for i, c := range []*client.Client{serveUnix(t, h), fc} {
+	for i, c := range []*client.Client{serveLocal(t, h), fc} {
 		spec := api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://mcp.example.com/mcp"),
 			Auth: &api.McpAuth{Secret: ptr("gh-token")}, Forward: &[]api.McpForward{api.McpForwardSampling}}
 		got, err := c.PutMCPServer(ctx, "global", "github", spec)

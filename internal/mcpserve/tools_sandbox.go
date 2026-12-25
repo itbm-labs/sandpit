@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // The sandbox tools: sandbox_list, sandbox_get, sandbox_create,
@@ -72,7 +73,7 @@ func init() {
 	register("sandbox_remove", ScopeRun, func(s *Server, m *mcp.Server) {
 		addTool(s, m, &mcp.Tool{
 			Name: "sandbox_remove",
-			Description: "Remove a sandbox and its disk. The changes in the sandbox that are not on the host are lost. " +
+			Description: "Remove a sandbox and its disk. The changes in the sandbox that are not on the host are lost: see review and clone of sandbox_get first. " +
 				"A running sandbox needs force.",
 			Annotations: changes("Remove a sandbox", true, true),
 		}, s.sandboxRemove)
@@ -97,16 +98,19 @@ type sandboxSummary struct {
 // sandboxDetail is the result of sandbox_get.
 type sandboxDetail struct {
 	sandboxSummary
-	Workdir   string        `json:"workdir,omitempty" jsonschema:"The folder in the sandbox where commands start."`
-	StartedAt string        `json:"started_at,omitempty"`
-	Mounts    []mountInfo   `json:"mounts"`
-	Resources resourceInfo  `json:"resources"`
-	Ports     []portInfo    `json:"ports,omitempty"`
-	Review    *reviewState  `json:"review,omitempty" jsonschema:"The state of a sandbox in review mode."`
-	Warnings  []string      `json:"warnings,omitempty"`
-	Services  []string      `json:"services,omitempty" jsonschema:"The credential services with a placeholder in the sandbox."`
-	Limited   []string      `json:"limited,omitempty" jsonschema:"The features that work only partly in the sandbox."`
-	Helper    *helperDetail `json:"helper,omitempty" jsonschema:"Set for a helper sandbox that runs a local MCP server."`
+	Workdir    string        `json:"workdir,omitempty" jsonschema:"The folder in the sandbox where commands start."`
+	StartedAt  string        `json:"started_at,omitempty"`
+	Mounts     []mountInfo   `json:"mounts"`
+	Resources  resourceInfo  `json:"resources"`
+	Ports      []portInfo    `json:"ports,omitempty"`
+	Review     *reviewState  `json:"review,omitempty" jsonschema:"The state of a sandbox in review mode."`
+	Clone      *cloneState   `json:"clone,omitempty" jsonschema:"The clone of a sandbox in clone mode, at the last check."`
+	SharedWith []string      `json:"shared_with,omitempty" jsonschema:"The other running sandboxes that write to the same host folder."`
+	Alerts     []string      `json:"alerts,omitempty" jsonschema:"Changes in the workspace that can run code on the host, for example a new Git hook. Tell the user. Only the user can restore or accept them."`
+	Warnings   []string      `json:"warnings,omitempty"`
+	Services   []string      `json:"services,omitempty" jsonschema:"The credential services with a placeholder in the sandbox."`
+	Limited    []string      `json:"limited,omitempty" jsonschema:"The features that work only partly in the sandbox."`
+	Helper     *helperDetail `json:"helper,omitempty" jsonschema:"Set for a helper sandbox that runs a local MCP server."`
 }
 
 type mountInfo struct {
@@ -131,8 +135,19 @@ type portInfo struct {
 
 type reviewState struct {
 	Pending   int    `json:"pending" jsonschema:"The number of changes that are not applied to the host, at the last check."`
+	Unchecked bool   `json:"unchecked,omitempty" jsonschema:"True when the number can be too small."`
 	CheckedAt string `json:"checked_at,omitempty"`
 	AppliedAt string `json:"applied_at,omitempty"`
+}
+
+type cloneState struct {
+	Remote           string `json:"remote" jsonschema:"The name of the Git remote of the sandbox in the host repository."`
+	Branch           string `json:"branch,omitempty"`
+	UnfetchedCommits int    `json:"unfetched_commits" jsonschema:"The number of commits that are only in the sandbox."`
+	UnmergedCommits  int    `json:"unmerged_commits" jsonschema:"The number of commits that the host repository has only in the branches of the remote."`
+	UncommittedFiles int    `json:"uncommitted_files" jsonschema:"The number of files with changes that are not committed."`
+	Unchecked        bool   `json:"unchecked,omitempty" jsonschema:"True when the numbers can be too small."`
+	CheckedAt        string `json:"checked_at,omitempty"`
 }
 
 type helperDetail struct {
@@ -177,9 +192,10 @@ func detail(sb *api.Sandbox) sandboxDetail {
 			MemoryBytes: deref(sb.Resources.MemoryBytes),
 			DiskBytes:   deref(sb.Resources.DiskBytes),
 		},
-		Warnings: cleanList(deref(sb.Warnings), 2048),
-		Services: cleanList(deref(sb.Services), 128),
-		Limited:  cleanList(deref(sb.Limited), 128),
+		SharedWith: cleanList(deref(sb.SharedWith), maxName),
+		Warnings:   cleanList(deref(sb.Warnings), 2048),
+		Services:   cleanList(deref(sb.Services), 128),
+		Limited:    cleanList(deref(sb.Limited), 128),
 	}
 	for _, mt := range sb.Mounts {
 		out.Mounts = append(out.Mounts, mountInfo{
@@ -198,7 +214,23 @@ func detail(sb *api.Sandbox) sandboxDetail {
 		})
 	}
 	if r := sb.Review; r != nil {
-		out.Review = &reviewState{Pending: r.Pending, CheckedAt: timeText(r.CheckedAt), AppliedAt: timeText(r.AppliedAt)}
+		out.Review = &reviewState{Pending: r.Pending, Unchecked: deref(r.Unchecked), CheckedAt: timeText(r.CheckedAt), AppliedAt: timeText(r.AppliedAt)}
+	}
+	if c := sb.Clone; c != nil {
+		out.Clone = &cloneState{
+			Remote:           cleanText(c.Remote, maxName),
+			Branch:           cleanText(deref(c.Branch), 256),
+			UnfetchedCommits: deref(c.UnfetchedCommits),
+			UnmergedCommits:  deref(c.UnmergedCommits),
+			UncommittedFiles: deref(c.UncommittedFiles),
+			Unchecked:        deref(c.Unchecked),
+			CheckedAt:        timeText(c.CheckedAt),
+		}
+	}
+	if g := sb.Guard; g != nil {
+		for i := range g.Alerts {
+			out.Alerts = append(out.Alerts, cleanText(g.Alerts[i].Id, 64)+": "+cleanText(g.Alerts[i].Message, 2048))
+		}
 	}
 	if h := sb.Helper; h != nil {
 		out.Helper = &helperDetail{Parent: cleanText(h.Parent, maxName), Server: cleanText(h.Server, 128)}
@@ -264,7 +296,7 @@ func (s *Server) sandboxGet(ctx context.Context, in nameIn) (sandboxDetail, erro
 }
 
 type sandboxCreateIn struct {
-	Agent     string            `json:"agent" jsonschema:"The agent of the sandbox, for example claude, codex, gemini, copilot, opencode, kiro or shell."`
+	Agent     string            `json:"agent" jsonschema:"The agent of the sandbox, for example claude, codex, gemini, antigravity, copilot, cursor, opencode, pi, goose, grok, droid, kiro or shell. The user can also have agents of their own."`
 	Name      string            `json:"name,omitempty" jsonschema:"The name of the new sandbox. When it is empty, the daemon makes a name from the agent and the workspace."`
 	Workspace string            `json:"workspace,omitempty" jsonschema:"The host folder that the sandbox mounts as its workspace. It must be in a workspace root of this server. A relative path is relative to the first root. Leave it empty for a sandbox with no workspace."`
 	Mode      string            `json:"mode,omitempty" jsonschema:"The workspace mode: direct (the sandbox writes to the host folder), review (the changes stay in the sandbox until review_apply), clone (the sandbox works on a private clone of a Git repository) or mountless (no workspace). The default is direct with a workspace and mountless with no workspace."`
@@ -276,12 +308,13 @@ type sandboxCreateIn struct {
 }
 
 type sandboxCreateOut struct {
-	Name      string   `json:"name"`
-	ID        string   `json:"id"`
-	State     string   `json:"state"`
-	Mode      string   `json:"mode"`
-	Workspace string   `json:"workspace,omitempty"`
-	Warnings  []string `json:"warnings,omitempty"`
+	Name       string   `json:"name"`
+	ID         string   `json:"id"`
+	State      string   `json:"state"`
+	Mode       string   `json:"mode"`
+	Workspace  string   `json:"workspace,omitempty"`
+	SharedWith []string `json:"shared_with,omitempty" jsonschema:"The other running sandboxes that write to the same host folder. For parallel work, use the mode clone."`
+	Warnings   []string `json:"warnings,omitempty"`
 }
 
 func (s *Server) sandboxCreate(ctx context.Context, in sandboxCreateIn) (sandboxCreateOut, error) {
@@ -306,12 +339,13 @@ func (s *Server) sandboxCreate(ctx context.Context, in sandboxCreateIn) (sandbox
 	}
 	sum := summary(sb)
 	return sandboxCreateOut{
-		Name:      sum.Name,
-		ID:        sum.ID,
-		State:     sum.State,
-		Mode:      sum.Mode,
-		Workspace: sum.Workspace,
-		Warnings:  cleanList(deref(sb.Warnings), 2048),
+		Name:       sum.Name,
+		ID:         sum.ID,
+		State:      sum.State,
+		Mode:       sum.Mode,
+		Workspace:  sum.Workspace,
+		SharedWith: cleanList(deref(sb.SharedWith), maxName),
+		Warnings:   cleanList(deref(sb.Warnings), 2048),
 	}, nil
 }
 
@@ -425,7 +459,7 @@ func parseSize(s string) (int64, error) {
 
 type stateOut struct {
 	Name  string `json:"name"`
-	State string `json:"state" jsonschema:"The state after the call. removed for a sandbox that sandbox_remove removed."`
+	State string `json:"state" jsonschema:"The state after the call. removed for a sandbox that sandbox_remove removed, and for a sandbox that the daemon removes when it stops."`
 }
 
 func (s *Server) sandboxStart(ctx context.Context, in nameIn) (stateOut, error) {
@@ -459,7 +493,12 @@ func (s *Server) sandboxStop(ctx context.Context, in sandboxStopIn) (stateOut, e
 	if err != nil {
 		return stateOut{}, err
 	}
-	return s.waitState(ctx, in.Name, op)
+	out, err := s.waitState(ctx, in.Name, op)
+	if client.IsNotFound(err) {
+		// The daemon removes a sandbox with auto_remove after its stop.
+		return stateOut{Name: cleanText(in.Name, maxName), State: "removed"}, nil
+	}
+	return out, err
 }
 
 type sandboxRemoveIn struct {

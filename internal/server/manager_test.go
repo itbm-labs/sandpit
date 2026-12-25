@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -396,7 +397,7 @@ func newRealEnv(t *testing.T) *realEnv {
 			Paths: o.Paths,
 			Settings: func() config.Settings {
 				s := live.Get()
-				s.Agents = map[string]string{"claude": "oci-layout:" + lay + ":claude"}
+				s.Agents = map[string]config.Agent{"claude": {Template: "oci-layout:" + lay + ":claude"}}
 				s.Resources = config.Resources{CPUs: 1, Memory: 512 << 20, Disk: 1 << 30}
 				return s
 			},
@@ -582,6 +583,13 @@ func TestRealManagerFlow(t *testing.T) {
 	e.expect(http.StatusOK, http.MethodGet, "/v1/system/info", nil, &info)
 	if info.SandboxesTotal != 1 || info.SandboxesRunning != 1 {
 		t.Errorf("info counts %d/%d", info.SandboxesRunning, info.SandboxesTotal)
+	}
+	features := []string{
+		api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates,
+		api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig,
+	}
+	if got := deref(info.Features); !slices.Equal(got, features) {
+		t.Errorf("info features %v, want %v", got, features)
 	}
 	var df api.DiskUsage
 	e.expect(http.StatusOK, http.MethodGet, "/v1/system/df", nil, &df)
