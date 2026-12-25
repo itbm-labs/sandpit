@@ -13,10 +13,12 @@ TestAWSSigV4 2 13
 TestAgentOAuth 0 0
 TestAgentSmoke 0 0
 TestAgents 12 48
+TestAllAndRestartPolicy 20 35
 TestApprovals 8 16
 TestAttach 5 13
 TestAttachStartsStoppedSandbox 5 6
 TestAttachTerminalCloses 7 8
+TestAutostart 2 3
 TestClone 12 23
 TestCopyFromSandbox 4 5
 TestCopyFromSandboxDestinationLinks 5 6
@@ -33,7 +35,7 @@ TestDNSFiltering 5 7
 TestDaemonRestart 9 19
 TestDaemonSettings 1 7
 TestDaemonShutdownAPI 0 1
-TestDiskLimitCountsHiddenFolders 32 0
+TestDiskLimitCountsHiddenFolders 45 0
 TestDisplay 28 31
 TestDocker 59 47
 TestDoctor 0 0
@@ -48,6 +50,7 @@ TestExecCommandNotFound 5 6
 TestExecDetach 6 7
 TestExecEnvWorkdirUser 5 6
 TestExecExitCodes 5 6
+TestExecLargeOutputToSlowReader 12 15
 TestExecSDK 5 7
 TestExecSignal 5 6
 TestExecSignalAfterUnreadInput 6 7
@@ -91,8 +94,9 @@ TestKitSessions 19 37
 TestKitTCK 0 0
 TestKitVolumes 23 48
 TestKitWidening 15 31
-TestLifecycle 9 12
+TestLifecycle 12 15
 TestLocalToken 0 1
+TestLogs 8 10
 TestMCPGatewayFilterAndAuth 9 18
 TestMCPGatewayRemote 6 19
 TestMCPGatewayStateful 5 13
@@ -100,6 +104,8 @@ TestMCPGatewayStdio 6 24
 TestMCPPolicyMisuse 4 12
 TestMCPServe 4 12
 TestMCPServeHTTP 1 7
+TestMemoryLimitStopsAProgram 8 0
+TestMemoryLimitTellsTheReason 10 0
 TestMicroVMBaseDiskShared 0 17
 TestMicroVMDaemonRestart 0 24
 TestMicroVMDiskLimit 0 47
@@ -164,6 +170,7 @@ TestSandboxLabels 6 14
 TestSandboxNames 1 1
 TestSetuidInGuest 4 5
 TestStats 2 4
+TestStatsCommand 7 8
 TestStopStartKeepsDisk 18 23
 TestStopTermsAllProcesses 7 8
 TestSystemEventsOCSF 17 19
@@ -177,6 +184,7 @@ TestTemplateSaveRunning 4 5
 TestToken - 1
 TestTokenScopes - 13
 TestUnavailableBackends 0 0
+TestUpdateAndRestart 10 13
 TestVersion 0 0
 TestVersionWithoutDaemon 0 0
 TestWorkspaceDirect 5 6

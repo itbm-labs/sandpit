@@ -3,6 +3,7 @@ package sandbox
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,10 +44,12 @@ import (
 type fakeDriver struct {
 	name string
 
-	mu         sync.Mutex
-	boxes      map[string]*fakeBox
-	check      backend.Check
-	startErr   error
+	mu       sync.Mutex
+	boxes    map[string]*fakeBox
+	check    backend.Check
+	startErr error
+	// onStart, when it is not nil, runs in each Start.
+	onStart    func(id string)
 	startDelay time.Duration
 	usage      map[string]int64
 	prepares   map[string]int
@@ -56,6 +59,8 @@ type fakeDriver struct {
 	checks     atomic.Int32
 	// specs are the specs of the last Start for each sandbox.
 	specs map[string]backend.Spec
+	// stopReason is the StopReason of the status of a stopped sandbox.
+	stopReason string
 	// stopErrs is the number of Stop calls that fail and leave the sandbox
 	// running.
 	stopErrs int
@@ -133,8 +138,11 @@ func (d *fakeDriver) Prepare(_ context.Context, spec *backend.Spec) error {
 
 func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 	d.mu.Lock()
-	delay, err := d.startDelay, d.startErr
+	delay, err, hook := d.startDelay, d.startErr, d.onStart
 	d.mu.Unlock()
+	if hook != nil {
+		hook(spec.ID)
+	}
 	if delay > 0 {
 		select {
 		case <-time.After(delay):
@@ -203,6 +211,14 @@ func (d *fakeDriver) dropConns(id string) {
 	b.conns = nil
 }
 
+// crashFor is crash with a StopReason.
+func (d *fakeDriver) crashFor(id, reason string) {
+	d.mu.Lock()
+	d.stopReason = reason
+	d.mu.Unlock()
+	d.crash(id)
+}
+
 // crash stops a sandbox as if its helper died.
 func (d *fakeDriver) crash(id string) {
 	d.mu.Lock()
@@ -240,7 +256,7 @@ func (d *fakeDriver) Status(_ context.Context, id string) (backend.Status, error
 	defer d.mu.Unlock()
 	b := d.boxes[id]
 	if b == nil || !b.running {
-		return backend.Status{State: backend.StateStopped}, nil
+		return backend.Status{State: backend.StateStopped, StopReason: d.stopReason}, nil
 	}
 	return backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt}, nil
 }
@@ -384,6 +400,8 @@ type fakeGuest struct {
 	put    []string
 	// shutdowns counts the shutdown requests since the last start.
 	shutdowns int
+	// cpu is the CPUNanos of the hello and health answers.
+	cpu atomic.Int64
 	// limited is the Limited of the hello and health answers.
 	limited []string
 	// features is the Features of the hello and health answers. An
@@ -411,6 +429,8 @@ type fakeGuest struct {
 	// call after the answer (mcphelper_test.go). Nil writes one output
 	// frame and the exit code 3.
 	attach func(req guestproto.Request, st net.Conn)
+	// agentPID, when it is not 0, is the process ID of the agent session.
+	agentPID int
 	// kit, when it is not nil, gives the answer of each OpKitInstall and
 	// OpKitStart call (kits_test.go). Nil answers OK with no hook result.
 	// The calls need guestproto.FeatureKit in features.
@@ -554,7 +574,7 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		limited := slices.Clone(g.limited)
 		features := slices.Clone(g.features)
 		g.mu.Unlock()
-		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features})
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features, CPUNanos: g.cpu.Load()})
 	case guestproto.OpPortForward:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeaturePortForward)
@@ -596,6 +616,7 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		g.mu.Lock()
 		_, found := g.execs[req.ExecID]
 		code, exited := g.exited[req.ExecID]
+		pid := cmp.Or(g.agentPID, 100)
 		g.mu.Unlock()
 		switch {
 		case !found && req.ExecID == guestproto.AgentExecID:
@@ -603,9 +624,9 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		case !found:
 			fail("no exec %s", req.ExecID)
 		case exited:
-			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, ExitCode: &code})
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, ExitCode: &code, PID: pid})
 		default:
-			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: 100})
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: pid})
 		}
 	case guestproto.OpExecAttach:
 		g.mu.Lock()
@@ -791,6 +812,9 @@ type testEnv struct {
 	// that open makes.
 	stateWrite func(file string, data []byte) error
 
+	// useInterval, when it is not 0, is the useInterval of the manager.
+	useInterval time.Duration
+
 	smu      sync.Mutex
 	settings config.Settings
 }
@@ -933,6 +957,9 @@ func (te *testEnv) open(o Options) {
 	m, err := newManagerWith(context.Background(), o, func(mi *manager) {
 		mi.gw = te.gw
 		mi.diskInterval = 20 * time.Millisecond
+		if te.useInterval > 0 {
+			mi.useInterval = te.useInterval
+		}
 		mi.backoffMin = 10 * time.Millisecond
 		mi.backoffMax = 50 * time.Millisecond
 		mi.startTimeout = 5 * time.Second

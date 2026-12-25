@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -23,12 +24,15 @@ import (
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -142,6 +146,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 	labels, xerr := checkLabels(req.Labels)
 	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := checkLifecycle(req.RestartPolicy, req.IdleTimeout, req.AutoRemove); xerr != nil {
 		return nil, xerr
 	}
 	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
@@ -391,11 +398,17 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Display:   disp,
 		Labels:    labels,
 		NoMCP:     req.NoMCP,
+
+		BaseMounts:    len(mounts) - len(extra),
+		RestartPolicy: normalPolicy(req.RestartPolicy),
+		IdleTimeout:   req.IdleTimeout,
+		AutoRemove:    req.AutoRemove,
 	}
 	if mv != nil {
 		// The bundle of an import is gone after a stop of the daemon.
 		sb.Repair = RepairRemove
 	}
+	mv.moveShadowDirs(sb)
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
@@ -487,6 +500,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	}
 	fail := func(err error) (*Sandbox, *templates.Template, error) {
 		failed = true
+		if opCancelled(ctx) {
+			err = cancelledError()
+		}
 		m.rollback(e, p.drv, err)
 		return nil, nil, err
 	}
@@ -615,11 +631,17 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if err := p.drv.Prepare(ctx, m.buildSpec(ctx, sb, ags, tpl)); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
 	}
+	if p.start && opCancelled(ctx) {
+		return fail(cancelledError())
+	}
 	if err := m.createDone(e); err != nil {
 		return fail(err)
 	}
 	if p.start {
 		if err := m.doStart(ctx, e, opID); err != nil {
+			if p.move == nil && opCancelled(ctx) {
+				return m.removeCancelled(e)
+			}
 			sb, _ := m.snapshot(e)
 			return sb, nil, err
 		}
@@ -628,7 +650,23 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	return sb, nil, nil
 }
 
-// runReuse is the create operation for a sandbox that exists.
+// removeCancelled removes the new sandbox of a create that CancelOperation
+// cancelled during the first start. The caller holds the operation lock of
+// e. When the remove fails, the sandbox stays in the state error, and the
+// result shows it.
+func (m *manager) removeCancelled(e *entry) (*Sandbox, *templates.Template, error) {
+	ctx, cancel := context.WithTimeout(m.ctx, time.Minute)
+	defer cancel()
+	if _, err := m.doRemove(ctx, e, true); err != nil {
+		sb, _ := m.snapshot(e)
+		m.log.Warn("cannot remove the sandbox of a cancelled create", "sandbox", sb.Name, "err", err)
+		return sb, nil, err
+	}
+	return nil, nil, cancelledError()
+}
+
+// runReuse is the create operation for a sandbox that exists. A cancel
+// stops the start, and the sandbox stays.
 func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
@@ -642,6 +680,13 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID strin
 	}
 	if start {
 		if err := m.doStart(ctx, e, opID); err != nil {
+			if opCancelled(ctx) {
+				m.update(e, func(s *Sandbox) {
+					if s.State == StateError {
+						s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+					}
+				})
+			}
 			sb, _ := m.snapshot(e)
 			return sb, nil, err
 		}
@@ -724,6 +769,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	}
 	_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 	_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
+	_ = m.logBook(e).remove()
 	m.gw.Forget(id)
 	msg := ""
 	if cause != nil {
@@ -802,6 +848,10 @@ func pullError(ref string, err error) *Error {
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return asError(err, CodeUnavailable)
+	}
+	if isDiskFull(err) || strings.Contains(err.Error(), syscall.ENOSPC.Error()) {
+		// The unpack runs in a helper process, whose error is only text.
+		return newError(CodeUnavailable, diskspace.Hint, "cannot pull the template %s: %s: %s", ref, diskspace.Message, cleanText(err.Error(), maxErrText))
 	}
 	msg := fmt.Sprintf("cannot pull the template %s: %s", ref, cleanText(err.Error(), maxErrText))
 	hint := "Check the reference and the network, then try: sandpit template pull " + ref
@@ -1008,6 +1058,9 @@ func lookupAgent(name string) (agents.Agent, *Error) {
 	}
 	ag, ok := lookupBuiltinAgent(name)
 	if !ok {
+		if near := nearest.Matches(name, availableAgents()); len(near) > 0 {
+			hint = "Did you mean " + strings.Join(near, " or ") + "? " + hint
+		}
 		return agents.Agent{}, errInvalid(hint, "unknown agent %q", cleanText(name, 64))
 	}
 	if !ag.Available() {
@@ -1189,6 +1242,10 @@ func (m *manager) resolveBackend(ctx context.Context, name string, s config.Sett
 	}
 	chk := m.checkDriver(ctx, drv)
 	if !chk.Available {
+		if m.noDiskSpace() {
+			// The test of the backend writes files too.
+			return "", nil, chk, newError(CodeUnavailable, diskspace.Hint, "cannot use the %s backend: %s", name, diskspace.Message)
+		}
 		hint := cleanText(chk.Reason, maxErrText)
 		if hint == "" {
 			hint = "Run: sandpit doctor"
@@ -1198,6 +1255,10 @@ func (m *manager) resolveBackend(ctx context.Context, name string, s config.Sett
 	return name, drv, chk, nil
 }
 
+// hostMemory returns the memory of the host in bytes, or 0 when it is not
+// known. Then no check compares a memory limit with it. Tests replace it.
+var hostMemory = config.HostMemory
+
 func resolveResources(r backend.Resources, s config.Settings) (backend.Resources, *Error) {
 	if r.CPUs < 0 || r.MemoryBytes < 0 || r.DiskBytes < 0 {
 		return r, errInvalid("Use 0 for the default value.", "resource limits must not be negative")
@@ -1206,10 +1267,13 @@ func resolveResources(r backend.Resources, s config.Settings) (backend.Resources
 		return r, errInvalid(fmt.Sprintf("Use at most %d CPUs.", n), "the sandbox cannot have %d CPUs; the host has %d", r.CPUs, n)
 	}
 	if r.MemoryBytes != 0 && r.MemoryBytes < minMemory {
-		return r, errInvalid("Give at least 64 MiB.", "the memory limit %d bytes is too small", r.MemoryBytes)
+		return r, errInvalid("Give at least 64 MiB.", "the memory limit %s is too small", termtext.Size(r.MemoryBytes))
+	}
+	if host := hostMemory(); host > 0 && r.MemoryBytes > host {
+		return r, errInvalid(fmt.Sprintf("Use at most %s.", termtext.Size(host)), "the sandbox cannot have %s of memory; the host has %s", termtext.Size(r.MemoryBytes), termtext.Size(host))
 	}
 	if r.DiskBytes != 0 && r.DiskBytes < minDisk {
-		return r, errInvalid("Give at least 64 MiB.", "the disk limit %d bytes is too small", r.DiskBytes)
+		return r, errInvalid("Give at least 64 MiB.", "the disk limit %s is too small", termtext.Size(r.DiskBytes))
 	}
 	def := config.Defaults().Resources
 	if r.CPUs == 0 {
@@ -1708,40 +1772,43 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 	}
 
 	var gitDirs []string
-	add := func(d string) {
-		if d == "" {
-			return
-		}
-		real, err := realpath.Eval(d)
-		if err != nil || slices.Contains(gitDirs, real) {
-			return
-		}
-		for _, mt := range mounts {
-			if within(real, mt.Source) {
-				gitDirs = append(gitDirs, real)
-				return
-			}
-		}
-	}
 	if mode == ModeReview {
 		// All mounts are read-only, so the guest cannot change a host
 		// Git directory.
 		return mounts, nil, warnings, nil
 	}
 	if mode == ModeDirect {
-		add(ws.GitDir)
-		add(common)
+		gitDirs = addGitDir(gitDirs, mounts, ws.GitDir)
+		gitDirs = addGitDir(gitDirs, mounts, common)
 	}
+	return mounts, extraGitDirs(gitDirs, mounts, extra), warnings, nil
+}
+
+// addGitDir adds the real path of the Git folder d to dirs when it is in one
+// of mounts and not in dirs.
+func addGitDir(dirs []string, mounts []backend.Mount, d string) []string {
+	if d == "" {
+		return dirs
+	}
+	real, err := realpath.Eval(d)
+	if err != nil || slices.Contains(dirs, real) || !inMounts(real, mounts) {
+		return dirs
+	}
+	return append(dirs, real)
+}
+
+// extraGitDirs adds the Git folders of the extra mounts to dirs.
+func extraGitDirs(dirs []string, mounts, extra []backend.Mount) []string {
 	for _, mt := range extra {
 		if fi, err := os.Stat(mt.Source); err != nil || !fi.IsDir() {
 			continue
 		}
 		if info, err := workspace.Inspect(mt.Source); err == nil {
-			add(info.GitDir)
-			add(info.CommonDir)
+			dirs = addGitDir(dirs, mounts, info.GitDir)
+			dirs = addGitDir(dirs, mounts, info.CommonDir)
 		}
 	}
-	return mounts, gitDirs, warnings, nil
+	return dirs
 }
 
 // resolveShadows returns the guest paths of the shadow folders, sorted, so

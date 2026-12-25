@@ -137,4 +137,14 @@ func TestRunIncompleteSandbox(t *testing.T) {
 	if n := creates(); n != 2 {
 		t.Fatalf("run made a new sandbox (%d creates)", n)
 	}
+
+	// Create does not compare the options with a sandbox that is not
+	// complete: the daemon makes it again with the options of the request.
+	lib := h.workspace("lib")
+	h.srv.AddSandbox(api.Sandbox{Name: "claude-lib", Agent: "claude", Workspace: &lib, State: api.SandboxStateError, Repair: &r,
+		Resources: api.Resources{Cpus: ptr(2)}})
+	h.mustRun(0, "create", "claude", lib, "--cpus", "4")
+	if n := creates(); n != 3 || strings.Contains(h.errs(), "exists") {
+		t.Errorf("create: %d create requests, want 3; %q", n, h.errs())
+	}
 }

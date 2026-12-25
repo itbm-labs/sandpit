@@ -221,7 +221,7 @@ func TestFakeUnixSocket(t *testing.T) {
 	if err != nil || len(log) != 3 {
 		t.Errorf("log %d records, %v", len(log), err)
 	}
-	rc, err := c.CopyFrom(ctx, nameCodex, fixtureFilePath, false)
+	rc, err := c.CopyFrom(ctx, nameClaude, fixtureFilePath, false)
 	if err != nil {
 		t.Fatalf("copy the test file: %v", err)
 	}
@@ -234,6 +234,10 @@ func TestFakeUnixSocket(t *testing.T) {
 	rc.Close()
 	if string(data) != fixtureFileText {
 		t.Errorf("test file %q", data)
+	}
+	// As in the daemon, a sandbox that does not run gives no files.
+	if _, err := c.CopyFrom(ctx, nameCodex, fixtureFilePath, false); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("copy from a stopped sandbox: %v", err)
 	}
 	if out, code := execOutput(t, c, "echo", "hello", "sdk"); out != "hello sdk\n" || code != 0 {
 		t.Errorf("exec: %q, exit %d", out, code)

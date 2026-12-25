@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"runtime/debug"
@@ -65,7 +64,7 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 			o.Sandbox = publicSandbox(sb)
 			o.Template = cloneTemplate(tpl)
 			switch {
-			case err != nil && errors.Is(context.Cause(ctx), errOpCancelled):
+			case err != nil && opCancelled(ctx):
 				o.State = OpFailed
 				o.Err = cancelledError()
 				m.log.Info("operation cancelled", "op", o.ID, "kind", o.Kind, "target", o.Target)

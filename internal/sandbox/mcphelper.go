@@ -225,7 +225,7 @@ func hashedHelperName(parent, server string) string {
 // helperResources returns the resources of a new helper sandbox: the
 // resources of the server definition, else mcp.helper.resources. A zero
 // value that is left gets the value of the resources setting at create.
-// The number of CPUs is at most the number of CPUs of the host.
+// The CPUs and the memory are at most those of the host.
 func helperResources(r mcpdef.Resources, s config.Settings) backend.Resources {
 	out := backend.Resources{CPUs: r.CPUs, MemoryBytes: r.MemoryBytes, DiskBytes: r.DiskBytes}
 	h := s.MCP.Helper.Resources
@@ -240,6 +240,9 @@ func helperResources(r mcpdef.Resources, s config.Settings) backend.Resources {
 	}
 	out.CPUs = min(max(out.CPUs, 0), goruntime.NumCPU())
 	out.MemoryBytes = max(out.MemoryBytes, 0)
+	if host := hostMemory(); host > 0 {
+		out.MemoryBytes = min(out.MemoryBytes, host)
+	}
 	out.DiskBytes = max(out.DiskBytes, 0)
 	return out
 }

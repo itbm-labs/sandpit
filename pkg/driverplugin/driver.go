@@ -141,7 +141,9 @@ type Driver interface {
 	// plug-in or the daemon stops.
 	Start(ctx context.Context, spec *Spec) error
 	// Stop asks the guest to stop, waits up to timeout, then kills the
-	// guest and the helper.
+	// guest and the helper. With a timeout of 0, the processes in the guest
+	// get no time to stop. In a shutdown request to a helper or to the
+	// guest agent, 0 means the default time, so send 1 millisecond.
 	Stop(ctx context.Context, id string, timeout time.Duration) error
 	// Remove deletes the disk of a stopped sandbox.
 	Remove(ctx context.Context, id string) error

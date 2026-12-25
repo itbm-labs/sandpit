@@ -249,10 +249,12 @@ func TestKitAutoRestart(t *testing.T) {
 	// The daemon writes the message after the start, and the guest can run
 	// its hook before that.
 	Poll(t, 10*time.Second, "the message about the start in the daemon log", func() error {
-		if !strings.Contains(d.Log(), "auto-restart@1: started the sandbox again") {
-			return errors.New("the daemon log does not tell about the start")
+		for line := range strings.Lines(d.Log()) {
+			if strings.Contains(line, "started the sandbox again") && strings.Contains(line, names["auto"]) {
+				return nil
+			}
 		}
-		return nil
+		return errors.New("the daemon log does not tell about the start")
 	})
 	for _, k := range []string{"plain", "stopped"} {
 		if s := d.Inspect(t, names[k]); s.State != api.SandboxStateStopped {

@@ -19,6 +19,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/version"
@@ -195,6 +196,29 @@ func (s *server) DeleteTemplate(w http.ResponseWriter, r *http.Request, id strin
 	}
 	s.log.Info("template removed", "template", id)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// PruneTemplates implements api.ServerInterface.
+func (s *server) PruneTemplates(w http.ResponseWriter, r *http.Request) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	var body api.TemplatePrune
+	if err := decodeJSON(w, r, &body); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	res, err := m.PruneTemplates(r.Context(), sandbox.TemplatePrune{All: deref(body.All), DryRun: deref(body.DryRun)})
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	out := api.TemplatePruneResult{Templates: make([]api.Template, 0, len(res.Templates)), LeftoverBytes: res.LeftoverBytes, FreedBytes: res.FreedBytes}
+	for _, t := range res.Templates {
+		out.Templates = append(out.Templates, apiTemplate(t))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // Events.
@@ -479,8 +503,36 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 	tb, usage := m.DiskUsage(r.Context())
 	out := api.DiskUsage{TemplatesBytes: tb, Sandboxes: make([]api.SandboxUsage, 0, len(usage)), TotalBytes: tb}
 	for _, u := range usage {
-		out.Sandboxes = append(out.Sandboxes, api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes})
+		su := api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes, LimitBytes: ptrIf(u.Limit), LastUsedAt: timePtr(u.LastUsedAt)}
+		if u.State != "" {
+			su.State = ptr(api.SandboxState(u.State))
+		}
+		out.Sandboxes = append(out.Sandboxes, su)
 		out.TotalBytes += u.Bytes
+	}
+	tpls := []api.Template{}
+	for _, t := range m.Templates() {
+		tpls = append(tpls, apiTemplate(t))
+	}
+	out.Templates = &tpls
+	if n, ok := m.TemplateLeftovers(); ok {
+		out.LeftoverBytes = &n
+	}
+	if vm, ok := m.(volumeManager); ok {
+		list, err := vm.Volumes(r.Context(), sandbox.VolumeFilter{})
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		vols := []api.VolumeUsage{}
+		for _, v := range list {
+			// A tmpfs volume uses no disk, and -1 is not known.
+			if !v.Tmpfs && v.UsedBytes >= 0 {
+				vols = append(vols, api.VolumeUsage{Name: v.Name, Sandbox: v.Sandbox, Bytes: v.UsedBytes})
+				out.TotalBytes += v.UsedBytes
+			}
+		}
+		out.Volumes = &vols
 	}
 	// The cache of the registry mirror is in the data folder too.
 	if mb := s.mirrorBytes(); mb != nil {

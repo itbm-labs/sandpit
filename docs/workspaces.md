@@ -681,6 +681,10 @@ What the daemon does:
   after a crash, the daemon restores the snapshot when it starts again. A
   sandbox that stopped while the daemon watched it gets a new snapshot at
   its next start, so a hook that you add between two sessions stays.
+- When a shared folder is not there at that time, for example because a disk
+  is not connected, the daemon sends an alert with the action `failed`. It
+  keeps the snapshot, and restores the hooks before the next start of the
+  sandbox. Do not run Git in that repository before.
 
 The keys that cause an alert are:
 
@@ -767,8 +771,9 @@ $ sandpit run claude --shadow node_modules --shadow .venv
 
 ## Copy files
 
-`sandpit cp` copies files and folders between the host and a running
-sandbox. The sandbox name and a colon come before a sandbox path:
+`sandpit cp` copies files and folders between the host and a sandbox. If the
+sandbox does not run, `cp` starts it first, and the sandbox then keeps
+running. The sandbox name and a colon come before a sandbox path:
 
 ```console
 $ sandpit cp claude-my-app:/home/agent/workspace/report.txt ./report.txt

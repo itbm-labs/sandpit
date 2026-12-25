@@ -170,7 +170,7 @@ func newHarness(t *testing.T, policyYAML string, opts ...harnessOpt) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.sb = &Sandbox{ID: "abcdef012345", Name: sandboxName, Creds: creds}
+	h.sb = &Sandbox{ID: "abcdef012345", Name: sandboxName, Creds: creds, Traffic: &Traffic{}}
 	o := Options{
 		Policy:          h.engine,
 		Approvals:       h.appr,

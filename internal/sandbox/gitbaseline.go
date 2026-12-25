@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/workspace"
@@ -35,6 +36,10 @@ import (
 // comes from a session that no guard watched to its end: the manager first
 // restores it, and guards each Git directory that the baseline does not
 // have as new (only its sample hooks stay).
+//
+// The restore looks only at the folders that the sandbox could write in that
+// session. An update can change the mounts before the restore, so the
+// baseline has the mounts of its session (baselineRun).
 
 const (
 	// guardBaselineFile is the baseline file in the data folder.
@@ -64,6 +69,22 @@ const (
 type guardBaseline struct {
 	Version int           `json:"version"`
 	Dirs    []dirBaseline `json:"dirs"`
+	// Run are the settings of the run that the baseline is for. They are
+	// nil in a baseline of an older daemon (addBaselineRun).
+	Run *baselineRun `json:"run,omitempty"`
+	// Partial is true when a restore verified the other Git directories of
+	// the run, and only those in Dirs are left. The user can have new hooks
+	// in the others, so they are not new Git directories of the agent.
+	Partial bool `json:"partial,omitempty"`
+}
+
+// baselineRun are the settings that tell which Git directories a sandbox
+// could write during a run. The settings of the sandbox can be others at
+// the restore, because an update applies when the sandbox stopped.
+type baselineRun struct {
+	Mounts  []backend.Mount `json:"mounts"`
+	GitDirs []string        `json:"git_dirs,omitempty"`
+	Shadows []string        `json:"shadows,omitempty"`
 }
 
 // dirBaseline is the baseline of one Git directory.
@@ -98,6 +119,55 @@ type baselineConfig struct {
 	SHA256 string `json:"sha256,omitempty"`
 }
 
+// runOf returns the settings of a run of sb.
+func runOf(sb *Sandbox) *baselineRun {
+	return &baselineRun{Mounts: slices.Clone(sb.Mounts), GitDirs: slices.Clone(sb.GitDirs), Shadows: slices.Clone(sb.Shadows)}
+}
+
+// ofRun returns sb with the settings of the run that b is for.
+func (b *guardBaseline) ofRun(sb *Sandbox) *Sandbox {
+	r := b.Run
+	if r == nil || slices.Equal(r.Mounts, sb.Mounts) && slices.Equal(r.GitDirs, sb.GitDirs) && slices.Equal(r.Shadows, sb.Shadows) {
+		return sb
+	}
+	c := *sb
+	c.Mounts, c.GitDirs, c.Shadows = r.Mounts, r.GitDirs, r.Shadows
+	return &c
+}
+
+// fresh returns the Git directories of gs that the agent can have made
+// after b, so that no guard trusts them. A baseline of version 1 has only
+// Sandbox.GitDirs, so it cannot tell.
+func (b *guardBaseline) fresh(gs guardSet) []string {
+	if b.Version < 2 || b.Partial {
+		return nil
+	}
+	return gs.notIn(b)
+}
+
+// addBaselineRun gives the baseline of an older daemon the settings of its
+// run. recover calls it before the settings of sb can change.
+func (m *manager) addBaselineRun(sb *Sandbox) {
+	file := m.baselinePath(sb.ID)
+	b, err := readBaseline(file)
+	if err != nil || b.Run != nil {
+		// The users of the baseline report an error.
+		return
+	}
+	b.Run = runOf(sb)
+	if err := writeBaseline(file, b); err != nil {
+		m.log.Warn("cannot write the Git guard baseline of a sandbox", "sandbox", sb.Name, "err", err)
+	}
+}
+
+func writeBaseline(file string, b *guardBaseline) error {
+	data, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(file, data)
+}
+
 func (m *manager) baselinePath(id string) string {
 	return filepath.Join(m.paths.SandboxDataDir(id), guardBaselineFile)
 }
@@ -115,6 +185,9 @@ type guardSet struct {
 	// roots are the folders that the sandbox can write, and skip the
 	// shadow folders in them.
 	roots, skip []string
+	// linked are the Git directories of the sandbox that are a symbolic
+	// link now. guardSet sent an alert for each one.
+	linked []string
 }
 
 func (gs guardSet) all() []string { return append(slices.Clone(gs.primary), gs.found...) }
@@ -165,6 +238,7 @@ func (m *manager) guardSet(sb *Sandbox) guardSet {
 			m.alert(sb.Name, events.AlertGitConfig, fmt.Sprintf("The Git directory %s is now a symbolic link to %s, so Sandpit does not watch it. "+
 				"Git on the host can run hooks and commands from there. Examine it before you use Git in this repository.", d, real),
 				map[string]string{"sandbox": sb.Name, "git_dir": d, "change": "symlink"})
+			gs.linked = append(gs.linked, d)
 			continue
 		}
 		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
@@ -210,21 +284,21 @@ func (m *manager) startGuard(sb *Sandbox) *guardRun {
 	file := m.baselinePath(sb.ID)
 	m.clearGuardWarnings(sb.Name)
 	gs := m.guardSet(sb)
+	if old, err := readBaseline(file); err == nil && old.Version >= 2 {
+		m.log.Warn("the last session of a sandbox did not end with a guarded stop; restoring its Git baseline", "sandbox", sb.Name)
+		run, rgs := old.ofRun(sb), gs
+		if run != sb {
+			rgs = m.guardSet(run)
+		}
+		m.applyBaseline(run, old, rgs)
+	}
 	if gs.empty() {
 		_ = os.Remove(file)
 		return nil
 	}
-	alert := m.guardAlert(sb.Name)
-	if old, err := readBaseline(file); err == nil && old.Version >= 2 {
-		m.log.Warn("the last session of a sandbox did not end with a guarded stop; restoring its Git baseline", "sandbox", sb.Name)
-		m.applyBaseline(sb, old, gs)
-	}
-	b := takeBaseline(gs.all(), gs.roots, alert)
-	data, err := json.Marshal(b)
-	if err == nil {
-		err = writeFileAtomic(file, data)
-	}
-	if err != nil {
+	b := takeBaseline(gs.all(), gs.roots, m.guardAlert(sb.Name))
+	b.Run = runOf(sb)
+	if err := writeBaseline(file, b); err != nil {
 		m.log.Warn("cannot write the Git guard baseline of a sandbox", "sandbox", sb.Name, "err", err)
 		_ = os.Remove(file)
 	}
@@ -246,31 +320,32 @@ func (m *manager) reconnectGuard(sb *Sandbox) *guardRun {
 		m.log.Warn("the Git guard has no baseline for a sandbox that runs; it takes a new snapshot", "sandbox", sb.Name, "err", err)
 		return m.newGuardFor(sb, gs, nil)
 	}
-	restoreBaseline(b, gs.all(), gs.roots, m.guardAlert(sb.Name))
-	var fresh []string
-	if b.Version >= 2 {
-		// A baseline of an older daemon has only Sandbox.GitDirs.
-		fresh = gs.notIn(b)
-	}
-	return m.newGuardFor(sb, gs, fresh)
+	restoreBaseline(b, gs, sb.Mounts, m.guardAlert(sb.Name))
+	return m.newGuardFor(sb, gs, b.fresh(gs))
 }
 
 // applyBaseline restores a baseline of a sandbox that no guard watches,
 // and checks once each Git directory that the baseline does not have as
-// new. It tells if it verified each Git directory.
-func (m *manager) applyBaseline(sb *Sandbox, b *guardBaseline, gs guardSet) bool {
+// new. sb has the settings of the run of b (guardBaseline.ofRun), and gs is
+// its guard set. applyBaseline returns the part of b that a later restore
+// must do again: nil when it verified each Git directory.
+func (m *manager) applyBaseline(sb *Sandbox, b *guardBaseline, gs guardSet) *guardBaseline {
 	alert := m.guardAlert(sb.Name)
-	ok := restoreBaseline(b, gs.all(), gs.roots, alert)
-	var fresh []string
-	if b.Version >= 2 {
-		fresh = gs.notIn(b)
+	left := restoreBaseline(b, gs, sb.Mounts, alert)
+	switch {
+	case !workspace.NewGuard(gs.config(b.fresh(gs), alert)).CheckOnce():
+		return b
+	case len(left) == 0:
+		return nil
 	}
-	return workspace.NewGuard(gs.config(fresh, alert)).CheckOnce() && ok
+	return &guardBaseline{Version: b.Version, Dirs: left, Run: b.Run, Partial: true}
 }
 
 // restoreAfterOutage restores the Git baseline of a sandbox that stopped
 // while no daemon ran, so that a hook that the agent wrote then does not
-// stay. It removes the baseline when it verified each Git directory.
+// stay. It removes the baseline when it verified each Git directory, and
+// else keeps the part that it could not verify for the next start. sb has
+// the settings of the run that ended.
 func (m *manager) restoreAfterOutage(sb *Sandbox) {
 	file := m.baselinePath(sb.ID)
 	b, err := readBaseline(file)
@@ -290,8 +365,15 @@ func (m *manager) restoreAfterOutage(sb *Sandbox) {
 		return
 	}
 	m.clearGuardWarnings(sb.Name)
-	if m.applyBaseline(sb, b, m.guardSet(sb)) {
+	sb = b.ofRun(sb)
+	switch left := m.applyBaseline(sb, b, m.guardSet(sb)); left {
+	case nil:
 		_ = os.Remove(file)
+	case b:
+	default:
+		if err := writeBaseline(file, left); err != nil {
+			m.log.Warn("cannot write the Git guard baseline of a sandbox", "sandbox", sb.Name, "err", err)
+		}
 	}
 }
 
@@ -611,39 +693,84 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// restoreBaseline restores the hooks of the baseline in each Git directory
-// of dirs, and sends an alert for each config file that changed. It opens
-// a Git directory in roots through its root. It tells if it verified each
-// hooks folder.
-func restoreBaseline(b *guardBaseline, dirs, roots []string, alert func(workspace.Alert)) bool {
-	ok := true
+// restoreBaseline restores the hooks of the baseline in each of its Git
+// directories, and sends an alert for each config file that changed. gs is
+// the guard set and mounts are the mounts of the run of the baseline.
+// restoreBaseline opens a Git directory in a root of gs through that root. A
+// Git directory of the baseline can be missing in gs, for example because
+// the search stopped at its limit: restoreBaseline restores it too. It
+// returns the Git directories whose hooks folder it could not verify, and
+// sends an alert for each one.
+func restoreBaseline(b *guardBaseline, gs guardSet, mounts []backend.Mount, alert func(workspace.Alert)) []dirBaseline {
+	var left []dirBaseline
 	for _, db := range b.Dirs {
-		if !slices.Contains(dirs, db.Path) {
-			continue
-		}
-		fi, err := os.Lstat(db.Path)
-		if err != nil || !fi.IsDir() {
-			alert(workspace.Alert{
-				Kind: events.AlertGitConfig,
-				Message: fmt.Sprintf("The Git directory %s was removed or replaced while the daemon was not running. Git on the host can run "+
-					"hooks and commands from a new directory there. Examine it before you use Git in this repository.", db.Path),
-				Details: map[string]string{"git_dir": db.Path, "change": "replaced"},
-			})
-			continue
-		}
-		root, err := workspace.OpenGitDir(db.Path, roots)
+		root, there, err := openBaselineDir(db.Path, gs, mounts, alert)
 		if err != nil {
 			alert(workspace.HooksFailedAlert(db.Path, err))
-			ok = false
+			left = append(left, db)
+			continue
+		}
+		if !there {
 			continue
 		}
 		if !restoreHooks(root, db, alert) {
-			ok = false
+			left = append(left, db)
 		}
 		checkBaselineConfigs(root, db, alert)
 		root.Close()
 	}
-	return ok
+	return left
+}
+
+// openBaselineDir opens the Git directory dir of a baseline. It returns an
+// error when it cannot tell what dir has now. there is false when dir is not
+// a folder any more, so that it has no hooks. openBaselineDir then sends an
+// alert when something else is at the path.
+func openBaselineDir(dir string, gs guardSet, mounts []backend.Mount, alert func(workspace.Alert)) (root *os.Root, there bool, err error) {
+	if slices.Contains(gs.linked, dir) {
+		return nil, false, nil
+	}
+	known := slices.Contains(gs.all(), dir)
+	fi, err := os.Lstat(dir)
+	if err == nil && fi.IsDir() {
+		// The guard set has only real paths.
+		real := dir
+		if !known {
+			real, err = realpath.Eval(dir)
+		}
+		if err == nil && real == dir {
+			root, err = workspace.OpenGitDir(dir, gs.roots)
+			return root, err == nil, err
+		}
+	}
+	if errors.Is(err, fs.ErrNotExist) && !known {
+		if sourceMissing(dir, mounts) {
+			// For example a disk that is not connected. The folder can
+			// come back with the hooks of the agent.
+			return nil, false, errors.New("the shared folder of the repository is not there")
+		}
+		// The agent or the user removed the repository.
+		return nil, false, nil
+	}
+	alert(workspace.Alert{
+		Kind: events.AlertGitConfig,
+		Message: fmt.Sprintf("The Git directory %s was removed or replaced while the daemon was not running. Git on the host can run "+
+			"hooks and commands from a new directory there. Examine it before you use Git in this repository.", dir),
+		Details: map[string]string{"git_dir": dir, "change": "replaced"},
+	})
+	return nil, false, nil
+}
+
+// sourceMissing tells if a folder that the sandbox could write and that has
+// p is not on the host.
+func sourceMissing(p string, mounts []backend.Mount) bool {
+	return slices.ContainsFunc(mounts, func(mt backend.Mount) bool {
+		if mt.ReadOnly || !within(p, mt.Source) {
+			return false
+		}
+		_, err := os.Stat(mt.Source)
+		return err != nil
+	})
 }
 
 func depthOf(rel string) int { return strings.Count(rel, "/") }
@@ -989,11 +1116,7 @@ func (m *manager) retakeBaseline(e *entry, dir string, before, changed map[strin
 	if !edited {
 		return
 	}
-	data, err := json.Marshal(b)
-	if err == nil {
-		err = writeFileAtomic(file, data)
-	}
-	if err != nil {
+	if err := writeBaseline(file, b); err != nil {
 		m.log.Warn("cannot write the Git guard baseline of a sandbox", "sandbox", name, "err", err)
 		return
 	}

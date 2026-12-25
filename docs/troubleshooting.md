@@ -12,9 +12,10 @@ $ sandpit doctor
 
 | Log | Command or path |
 | --- | --- |
-| Daemon log | `sandpit daemon logs`, or `~/.local/state/sandpit/sandpitd.log` |
+| Daemon log | `sandpit daemon logs`, or `~/.local/state/sandpit/sandpitd.log` (the older lines are in `sandpitd.log.1` and `sandpitd.log.2`) |
 | Start errors of the daemon | `journalctl --user -u sandpitd` |
-| Helper log of a sandbox | `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log` |
+| Output of the agent of a sandbox | `sandpit logs NAME --source agent` |
+| Helper log of a sandbox | `sandpit logs NAME --source helper` |
 | Policy log | `sandpit policy log`, or `~/.local/state/sandpit/audit.jsonl` |
 | Daemon log on Windows | `sandpit daemon logs`, or `%LOCALAPPDATA%\sandpit\state\sandpitd.log` |
 
@@ -40,10 +41,15 @@ For more detail, start the daemon with debug logs:
 3. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
-The logs never contain secret values, header values or request bodies.
+The logs of the daemon and the helper never contain secret values, header
+values or request bodies. The output of the agent is the text of its terminal.
+It has all that the agent shows, and what you type in the session.
+
+`sandpit logs NAME` also works after the sandbox stopped. See
+[Logs](concepts.md#logs).
 
 ## The sandpit command is another program
 
@@ -91,16 +97,20 @@ virtual environment with the other package.
 
 ## The CLI cannot connect to the daemon
 
-1. Check that the daemon runs:
+The CLI starts the daemon when a command needs it. When the CLI still
+cannot connect:
+
+1. Start the daemon, to see the error that stops it:
 
    ```console
-   $ systemctl --user status sandpitd
+   $ sandpit daemon start
    ```
 
-2. Start it if it does not run:
+2. With systemd, check that the unit is enabled and runs:
 
    ```console
    $ systemctl --user enable --now sandpitd
+   $ systemctl --user status sandpitd
    ```
 
 3. Check that `XDG_RUNTIME_DIR` is set in your shell:
@@ -120,6 +130,25 @@ virtual environment with the other package.
 
 4. If you set `SANDPIT_RUNTIME_DIR`, set the same value for the daemon and
    for the CLI.
+
+If the CLI says that the path of the runtime folder is too long, the sockets
+in it would have a longer path than the system allows. Set
+`SANDPIT_RUNTIME_DIR` to a folder with a shorter path, for the daemon and
+for the CLI.
+
+If the CLI says that no daemon of `root` runs, you used `sudo`. Run the
+command without `sudo`: your sandboxes belong to the daemon of your user.
+
+If the CLI says that the daemon runs but did not answer, the daemon hangs.
+Restart it:
+
+```console
+$ sandpit daemon restart
+```
+
+The sandboxes keep running. A daemon that does not answer gets 5 seconds
+to stop, and then `SIGKILL`. Before the restart, save the end of the log for
+a [bug report](#information-for-a-bug-report).
 
 If Sandpit says that the runtime folder belongs to another user, is a
 symbolic link, or can be changed by other users, remove that folder or set
@@ -154,6 +183,23 @@ it. Do one of these steps:
 - Give the earlier version its own folders. Set `XDG_DATA_HOME`,
   `XDG_CONFIG_HOME` and `XDG_STATE_HOME` for the daemon and for the CLI. The
   sandboxes of the newer version stay in the old folder.
+
+## A setting has no effect
+
+1. Look for a key that Sandpit does not know:
+
+   ```console
+   $ sandpit doctor
+   ```
+
+   A `settings` line shows the line number of the key and the name of the
+   nearest key. The daemon log shows the same warning.
+
+2. Tell the daemon to read the file again. See
+   [The settings file](configuration.md#the-settings-file).
+3. Read when a change of the key applies. Some keys apply only to new
+   sandboxes, or at the next start of a sandbox or of the daemon. See
+   [Keys](configuration.md#keys).
 
 ## The sandboxes stop when I log out
 
@@ -196,16 +242,19 @@ your user, in `/etc/subuid` and in `/etc/subgid`. Smaller ranges do not add
 up, and a range that holds your own user or group ID does not count. The
 error message and `sandpit doctor` tell you what is wrong.
 
-1. Add a range:
+1. Run `sandpit doctor`. The hint has a command with a range that no other
+   user has.
+
+2. Run the command of the hint, for example:
 
    ```console
    $ sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
    ```
 
-2. Restart the daemon:
+3. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 See [Add subordinate IDs](install.md#add-subordinate-ids).
@@ -268,15 +317,14 @@ The error is often "operation not permitted" when the sandbox starts.
    $ sandpit inspect NAME
    ```
 
-2. Read the helper log in `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log`.
+2. Read the logs of the sandbox:
+
+   ```console
+   $ sandpit logs NAME
+   ```
+
 3. Read the daemon log.
-4. On the gVisor backend, if the disk of the sandbox is above its limit,
-   the sandbox cannot start. `sandpit inspect` shows the error, and the
-   daemon also stops a running sandbox when its disk goes above the limit.
-   Remove the sandbox with `sandpit rm`, and make a new sandbox with a
-   larger `--disk`. To keep a sandbox below its limit, remove files in it
-   while it runs. `sandpit df` shows the disk use.
-5. On the microVM backends, the first start of a template can build its
+4. On the microVM backends, the first start of a template can build its
    base disk. The progress shows "building the base disk". See
    [The libkrun backend does not work](#the-libkrun-backend-does-not-work).
 
@@ -354,7 +402,7 @@ does not work. `sandpit inspect NAME` shows the backend of a sandbox.
 6. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 The daemon keeps the result of the check of a backend for 15 seconds when
@@ -368,8 +416,8 @@ also removes the disk of the sandbox.
 ### The disk of a microVM is full
 
 Programs in the sandbox get the error "No space left on device", and the
-sandbox continues to run. The disk of a microVM sandbox has the size of the
-disk limit of its create.
+sandbox continues to run. The disk of a microVM sandbox has the size of its
+disk limit.
 
 1. Remove files in the sandbox, for example Docker images:
 
@@ -377,8 +425,13 @@ disk limit of its create.
    $ sandpit exec NAME -- docker system prune
    ```
 
-2. To get a larger disk, remove the sandbox with `sandpit rm NAME`, and
-   make a new sandbox with a larger `--disk`.
+2. To get a larger disk, change the limit, and restart the sandbox. The
+   files stay:
+
+   ```console
+   $ sandpit update NAME --disk 128GiB
+   $ sandpit restart NAME
+   ```
 
 ## The openvmm backend does not work on Windows
 
@@ -428,8 +481,7 @@ The default runtime folder is `%LOCALAPPDATA%\sandpit\run`, or the shorter
 3. Open a new terminal, then restart the daemon:
 
    ```console
-   > sandpit daemon stop
-   > sandpit daemon start
+   > sandpit daemon restart
    ```
 
 The CLI must use the same runtime folder as the daemon, because the name of
@@ -817,9 +869,19 @@ workspace with `find PATH -perm /6000`. Run the daemon as your user; see
 ## I cannot remove the Sandpit data folder
 
 On the gVisor backend, files that the guest made as root belong to your
-subordinate IDs, so your user cannot remove them. Use `sandpit rm NAME` and
-`sandpit template rm REF`. They remove the files with the correct IDs. If a
-folder stays, remove it with `sudo rm -rf`.
+subordinate IDs, so `rm` shows "Permission denied" for them. The commands of
+Sandpit remove them with the correct IDs:
+
+- To remove everything, run `sandpit uninstall`. See
+  [Remove Sandpit](install.md#remove-sandpit).
+- To remove one sandbox or one template, run `sandpit rm NAME` or
+  `sandpit template rm REF`.
+- When you removed a part of the folder with `rm`, start the daemon with
+  `sandpit daemon start`. At its start, the daemon removes the files of
+  sandboxes and templates that it does not know.
+
+If a folder stays, for example because the range of your subordinate IDs
+changed, remove it with `sudo rm -rf`.
 
 ## Docker in the sandbox fails
 
@@ -879,6 +941,20 @@ For new sandboxes, add the package to your template.
   directory". Start the container again. `docker compose up` starts only
   the services that do not run.
 
+## A sandbox stops when I do not use it
+
+`sandpit ls --all` shows the state `stopped (idle timeout)`. The sandbox has an
+idle timeout, and nobody used it for that time. The disk stays. Start the
+sandbox again with `sandpit start NAME`. To change the time, or to turn it off:
+
+```console
+$ sandpit update NAME --idle-timeout 8h
+$ sandpit update NAME --idle-timeout off
+```
+
+See [Idle timeout](concepts.md#idle-timeout) for how the daemon measures the
+use.
+
 ## A sandbox uses more CPU or memory than its limits
 
 On the gVisor backend, the CPU, memory and process limits of a sandbox need
@@ -901,6 +977,153 @@ limits do not apply:
 
 The microVM backends apply the CPU and memory limits in the virtual
 machine, and need no cgroups.
+
+## The disk of the host is full
+
+The templates, the disks of the sandboxes and the cache of the registry
+mirror are in the data folder of Sandpit. When its disk has no free space, a
+sandbox cannot start, and a command that writes a file shows this error:
+
+```text
+Error: sandbox NAME did not start: the disk of the host is full: ...
+```
+
+The daemon also starts and works with a full disk, so that you can remove
+sandboxes and templates. `sandpit doctor` shows the free space in the line
+`disk space`: `warn` below 10 GiB, and `fail` when the disk is full.
+
+1. See what Sandpit uses:
+
+   ```console
+   $ sandpit df --verbose
+   ```
+
+2. Free some space. These commands do not remove your work:
+
+   - `sandpit template prune` removes the files that a pull left when it
+     stopped. With `--all`, it also removes each template that no sandbox uses.
+     The next sandbox that needs such a template pulls or builds it again.
+   - `sandpit template rm REF` removes one template that no sandbox uses.
+
+   These commands remove data that you cannot get back:
+
+   - `sandpit rm NAME` removes a sandbox with its disk.
+   - `sandpit prune` removes all stopped sandboxes with their disks. It
+     shows their names and asks first. `sandpit prune --filter until=7d`
+     removes only the sandboxes that nobody used for 7 days. `--dry-run` shows
+     what goes, and removes nothing.
+
+   You can also delete files in a sandbox that runs, or free space outside
+   Sandpit.
+
+3. Start the sandbox again:
+
+   ```console
+   $ sandpit start NAME
+   ```
+
+While the disk is full, the daemon cannot write its state and its log. It
+writes the state again at the next change. When the first start of a new
+install finds a full disk, the daemon stops: free some space, then run
+`sandpit daemon start` again.
+
+The disk limit of a sandbox does not look at the free space of the host. If
+the disk of the host is small, set a smaller `resources.disk` in
+[settings.yaml](configuration.md).
+
+## A sandbox stops at its disk limit
+
+On the gVisor backend, the daemon stops a sandbox whose disk uses more than
+its limit. `sandpit ls --all` then shows the state `stopped (disk limit)`.
+The daemon sends a `disk-usage` alert at 80 and 90 percent of the limit, and
+a `disk-limit` alert when it stops the sandbox. The sandbox keeps its disk.
+
+1. Start the sandbox again:
+
+   ```console
+   $ sandpit start NAME
+   ```
+
+   The sandbox can now write a small margin: 5 percent of the limit, at
+   least 64 MiB and at most 1 GiB. The daemon stops the sandbox again when
+   it writes more. `sandpit inspect NAME` shows the disk use and that value.
+
+2. Delete files in the sandbox, for example Docker images:
+
+   ```console
+   $ sandpit exec NAME -- docker system prune
+   ```
+
+   When the disk use is not above the limit any more, the limit applies
+   again. The daemon can need 30 seconds to see it.
+
+3. If you need the files, copy them to the host:
+
+   ```console
+   $ sandpit cp NAME:/home/agent/results .
+   ```
+
+4. If the work needs a larger disk, set a larger limit. It applies at once:
+
+   ```console
+   $ sandpit update NAME --disk 128GiB
+   ```
+
+`sandpit df` shows the disk use of all sandboxes. On the microVM backends,
+see [The disk of a microVM is full](#the-disk-of-a-microvm-is-full).
+
+## A sandbox stops at its memory limit
+
+On the gVisor backend, the kernel of the host stops a process of the sandbox
+when the sandbox needs more memory than its limit.
+
+Most often, it stops one program, and the sandbox continues to run. The
+program ends with the exit code 137. `sandpit exec` then shows this message:
+
+```text
+Warning: the kernel of the host stopped a process in sandbox NAME while the command ran, because the sandbox needed more than its memory limit of 4 GiB. ...
+```
+
+`sandpit inspect NAME` shows the number of the stopped processes in the row
+`Memory stops`. Use less memory, or set a larger limit (steps 2 and 3).
+
+The kernel can also stop the sandbox, with all its processes.
+`sandpit ls --all` then shows the state `stopped (memory limit)`, and a
+running `sandpit exec` or `sandpit attach` ends with this message:
+
+```text
+Error: sandbox NAME stopped before the command exited: the sandbox needed more than its memory limit of 4 GiB, so the kernel of the host stopped it; ...
+```
+
+The sandbox keeps its disk. The files outside the workspace stay.
+
+1. Start the sandbox again:
+
+   ```console
+   $ sandpit start NAME
+   ```
+
+2. Use less memory. For example, run fewer build jobs or fewer tests at the
+   same time.
+
+3. If the work needs more memory, set a larger limit. A sandbox that runs
+   gets it at its next start:
+
+   ```console
+   $ sandpit update NAME --memory 8GiB
+   $ sandpit restart NAME
+   ```
+
+   To set the limit for all new sandboxes, change `resources.memory` in
+   [settings.yaml](configuration.md).
+
+The state `stopped (host memory)` has another cause: the sandbox was below
+its limit, but the host had no free memory. Close other programs or stop
+other sandboxes, then start the sandbox again.
+
+In a microVM, the kernel of the guest stops one process, and the sandbox
+continues to run. The process then ends with the exit code 137. Sandpit does
+not show the reason.
 
 ## The kernel has no Landlock
 
