@@ -71,6 +71,23 @@ func TestClassifyExitCodes(t *testing.T) {
 	}
 }
 
+// Each error of errors.Join has its own hint. An error of fmt.Errorf with more
+// than one cause stays one error.
+func TestReportJoined(t *testing.T) {
+	h := newHarness(t)
+	a := newApp(h.deps())
+	one, two := &cmdError{msg: "one", hint: "First."}, &sandpitError{msg: "two", hint: "Second."}
+	if code := a.report(errors.Join(one, errDeclined, two)); code != exitSandpit {
+		t.Errorf("exit code %d", code)
+	}
+	if got, want := h.errs(), "Error: one\nHint: First.\nError: cancelled\nError: two\nHint: Second.\n"; got != want {
+		t.Errorf("stderr %q, want %q", got, want)
+	}
+	if list := joinedErrors(fmt.Errorf("a: %w, %w", one, two)); len(list) != 1 {
+		t.Errorf("%d errors", len(list))
+	}
+}
+
 // The exit code of a command that a signal stopped is that of the signal.
 func TestReportSignal(t *testing.T) {
 	a := newApp(newHarness(t).deps())

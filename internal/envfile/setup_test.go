@@ -219,3 +219,21 @@ func TestPlanAgentAndPorts(t *testing.T) {
 		t.Errorf("error of a URL: %v", err)
 	}
 }
+
+// TestSetupText checks the text of a setup line in a message: one line, of at
+// most 80 characters, with no value of an argument.
+func TestSetupText(t *testing.T) {
+	e := newTestEnv(t)
+	long := strings.Repeat("ä", 80)
+	f := e.load(t, "version: 1\nargs: {key: s3cret-value}\nsandboxes:\n  web:\n    agent: claude\n    setup:\n"+
+		"      - npm ci\n      - login ${args.key}\n      - "+long+"\n      - "+long+"x\n      - \"a\\tb\"\n")
+	s := f.Lookup("web")
+	if s.Setup[1] != "login s3cret-value" {
+		t.Fatalf("setup %q", s.Setup)
+	}
+	for i, want := range []string{"npm ci", "login ${args.key}", long, long[:2*77] + "...", "a b"} {
+		if got := s.setupText(i); got != want {
+			t.Errorf("line %d: %q, want %q", i+1, got, want)
+		}
+	}
+}

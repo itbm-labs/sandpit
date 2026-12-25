@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -336,6 +337,155 @@ func TestApplyFreePort(t *testing.T) {
 	if it := e.plan(t, f).Item("web"); it.Action() != ActionNone {
 		t.Fatalf("second plan: %+v, action %s", it, it.Action())
 	}
+}
+
+// TestApplyChangedPort checks that Apply removes a port that an earlier Apply
+// published and that the file no longer has, and that it keeps the ports of the
+// user.
+func TestApplyChangedPort(t *testing.T) {
+	ctx := context.Background()
+	const file = "version: 1\nsandboxes:\n  web: {agent: claude, name: web, ports: [%s]}\n"
+	setup := func(t *testing.T) (e *testEnv, up func(ports string) []string, user func(host, guest int)) {
+		e = newTestEnv(t)
+		e.recorder(t)
+		up = func(ports string) []string {
+			t.Helper()
+			res, err := Apply(ctx, e.c, e.plan(t, e.load(t, fmt.Sprintf(file, ports))), ApplyOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.Items[0].Warnings
+		}
+		user = func(host, guest int) {
+			t.Helper()
+			if _, err := e.c.PublishPort(ctx, "web", api.Port{HostPort: host, GuestPort: guest}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return e, up, user
+	}
+	check := func(t *testing.T, e *testEnv, want ...int) {
+		t.Helper()
+		list, err := e.c.ListPorts(ctx, "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int
+		for _, p := range list {
+			got = append(got, p.HostPort)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("host ports %v, want %v", got, want)
+		}
+	}
+	t.Run("changed", func(t *testing.T) {
+		e, up, user := setup(t)
+		up(`"18080:3000", "18081:3001"`)
+		user(19000, 3000)
+		if w := up(`"18090:3000", "18081:3001"`); len(w) != 0 {
+			t.Errorf("warnings %q", w)
+		}
+		check(t, e, 18081, 18090, 19000)
+		up("")
+		check(t, e, 19000)
+	})
+	t.Run("in the plan", func(t *testing.T) {
+		e, up, _ := setup(t)
+		up(`"18080:3000"`)
+		it := e.plan(t, e.load(t, fmt.Sprintf(file, `"18090:3000"`))).Item("web")
+		if !hasText(changeTexts(it), "remove the published port 127.0.0.1:18080 -> 3000/tcp") {
+			t.Errorf("plan %q", changeTexts(it))
+		}
+	})
+	t.Run("free host port", func(t *testing.T) {
+		e, up, _ := setup(t)
+		up(`"18080:3000"`)
+		up("3000")
+		check(t, e, 18080)
+		up(`"18090:3000"`)
+		check(t, e, 18090)
+	})
+	t.Run("a port of the user that the file has too", func(t *testing.T) {
+		e, up, user := setup(t)
+		up("")
+		user(18080, 3000)
+		up(`"18080:3000"`)
+		up(`"18090:3000"`)
+		check(t, e, 18080, 18090)
+	})
+	t.Run("the user published the port again", func(t *testing.T) {
+		e, up, user := setup(t)
+		up(`"18080:3000"`)
+		if err := e.c.UnpublishPort(ctx, "web", 18080); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond) // for a clock with coarse steps
+		user(18080, 3000)
+		up(`"18090:3000"`)
+		check(t, e, 18080, 18090)
+	})
+	t.Run("no record", func(t *testing.T) {
+		e, up, user := setup(t)
+		up(`"18080:3000"`)
+		e.srv.Lock()
+		for _, sb := range e.srv.Sandboxes {
+			delete(*sb.Labels, LabelPorts)
+		}
+		e.srv.Unlock()
+		user(19000, 4000)
+		want := "the published port 127.0.0.1:18080 -> 3000/tcp stays, and the file does not have it. To remove it, run: sandpit port rm web 127.0.0.1:18080"
+		if w := up(`"18090:3000"`); !slices.Equal(w, []string{want}) {
+			t.Errorf("warnings %q", w)
+		}
+		check(t, e, 18080, 18090, 19000)
+		// The port that this Apply published has a record.
+		up(`"18091:3000"`)
+		check(t, e, 18080, 18091, 19000)
+	})
+	t.Run("a new port before the change of an old one", func(t *testing.T) {
+		e, up, _ := setup(t)
+		up(`"18080:3000"`)
+		e.srv.Lock()
+		for _, sb := range e.srv.Sandboxes {
+			delete(*sb.Labels, LabelPorts)
+		}
+		e.srv.Unlock()
+		if w := up(`"18080:3000", "18081:3001"`); len(w) != 0 {
+			t.Errorf("warnings %q", w)
+		}
+		want := "the published port 127.0.0.1:18080 -> 3000/tcp stays, and the file does not have it. To remove it, run: sandpit port rm web 127.0.0.1:18080"
+		if w := up(`"18090:3000", "18091:3001"`); !slices.Equal(w, []string{want}) {
+			t.Errorf("warnings %q", w)
+		}
+		check(t, e, 18080, 18090, 18091)
+		// With no old port, the record is complete.
+		if err := e.c.UnpublishPort(ctx, "web", 18080); err != nil {
+			t.Fatal(err)
+		}
+		up(`"18090:3000", "18092:3001"`)
+		if _, err := e.c.PublishPort(ctx, "web", api.Port{HostPort: 19000, GuestPort: 3000}); err != nil {
+			t.Fatal(err)
+		}
+		if w := up(`"18093:3000", "18092:3001"`); len(w) != 0 {
+			t.Errorf("warnings %q", w)
+		}
+		check(t, e, 18092, 18093, 19000)
+	})
+	t.Run("a publish that fails", func(t *testing.T) {
+		e, up, _ := setup(t)
+		up("")
+		other := e.srv.AddSandbox(api.Sandbox{Name: "other", Agent: "claude"})
+		if _, err := e.c.PublishPort(ctx, other.Name, api.Port{HostPort: 18081, GuestPort: 3001}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Apply(ctx, e.c, e.plan(t, e.load(t, fmt.Sprintf(file, `"18080:3000", "18081:3001"`))), ApplyOptions{}); err == nil {
+			t.Fatal("no error for a host port that is in use")
+		}
+		check(t, e, 18080)
+		up(`"18090:3000"`)
+		check(t, e, 18090)
+	})
 }
 
 // TestApplyFailedPort checks that a second Apply tries a failed port again,

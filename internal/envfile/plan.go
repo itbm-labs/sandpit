@@ -106,7 +106,8 @@ type Item struct {
 	AddRules    []api.PolicyRuleCreate
 	RemoveRules []api.PolicyRule
 	// AddPorts and RemovePorts are the changes of the published ports.
-	// RemovePorts are ports that overlap a port of the file.
+	// RemovePorts are ports that overlap a port of the file, and ports that
+	// an earlier Apply published and that the file does not have (LabelPorts).
 	AddPorts    []api.Port
 	RemovePorts []api.Port
 	// RetryPorts are published ports of the file that the daemon could not
@@ -151,6 +152,14 @@ type Item struct {
 	// in the scope of the sandbox that wait for approval and that Apply
 	// does not change.
 	mcpWaiting []string
+	// updates tells that the daemon has api.FeatureUpdateLabels.
+	updates bool
+	// madePorts are the IDs (portID) of the ports of the file that an
+	// earlier Apply published and that stay.
+	madePorts []string
+	// oldPorts tells that the sandbox has ports from before its first record
+	// (partialPorts).
+	oldPorts bool
 }
 
 // The reasons of an MCPChange.
@@ -327,7 +336,7 @@ func (it *Item) Changes() []Change {
 		}
 	} else if it.RunSetup {
 		for i, line := range s.Setup[it.SetupFrom:] {
-			add(false, "run the setup line %d in the guest: %s", it.SetupFrom+i+1, planQuote(line, maxPlanLine))
+			add(false, "run the %s in the guest: %s", s.setupAt(it.SetupFrom+i), planQuote(line, maxPlanLine))
 		}
 	}
 	return out
@@ -413,10 +422,13 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 	if err != nil {
 		return nil, err
 	}
-	if updates && len(s.Setup) > 0 {
-		(*req.Labels)[LabelSetup] = newSetupState(s.Setup, 0).String()
+	if updates {
+		(*req.Labels)[LabelPorts] = noPorts
+		if len(s.Setup) > 0 {
+			(*req.Labels)[LabelSetup] = newSetupState(s.Setup, 0).String()
+		}
 	}
-	it := &Item{Key: s.Key, Spec: s, Request: req, Sensitive: f.sensitive(s, req, real), realPaths: real, mcp: f.mcpDefs(s)}
+	it := &Item{Key: s.Key, Spec: s, Request: req, updates: updates, Sensitive: f.sensitive(s, req, real), realPaths: real, mcp: f.mcpDefs(s)}
 	it.Settings = settings(s, req, it.Sensitive)
 	if s.Mode == "mountless" && s.Workspace != "" {
 		it.Warnings = append(it.Warnings, "a mountless sandbox has no workspace, so env up ignores the workspace of the entry")
@@ -498,7 +510,7 @@ func (it *Item) diffLive(ctx context.Context, c *client.Client, secrets []api.Se
 	if err != nil {
 		return err
 	}
-	it.AddPorts, it.RemovePorts, it.RetryPorts = diffPorts(desiredPorts(it.Spec), ports)
+	it.diffLivePorts(ports)
 	it.Secrets = diffSecrets(it.Spec, name, secrets)
 	it.MissingSecrets = missingSecrets(it.Spec, name, secrets)
 	return it.diffScopeMCP(ctx, c, name)
@@ -1543,6 +1555,66 @@ func apiMapping(p api.Port) portfwd.Mapping {
 		m.Protocol = string(*p.Protocol)
 	}
 	return m
+}
+
+// noPorts is the value of LabelPorts when Apply published no port.
+const noPorts = "none"
+
+// partialPorts is the first word of LabelPorts when the sandbox had ports
+// before Apply made the first record. Apply cannot tell who published them.
+const partialPorts = "partial"
+
+// portID identifies a published port in LabelPorts: 8 hex digits of a digest
+// of its addresses and the time of its publish. So a port that the user
+// published again after sandpit port rm is another port. It returns "" for a
+// port with no time.
+func portID(p api.Port) string {
+	if p.CreatedAt == nil || p.CreatedAt.IsZero() {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(portText(p) + " " + p.CreatedAt.UTC().Format(time.RFC3339Nano)))
+	return hex.EncodeToString(sum[:4])
+}
+
+// diffLivePorts sets the changes of the published ports from the ports have of
+// the sandbox. A port that an earlier Apply published and that is no longer in
+// the file goes away. A sandbox with no record of these ports gets a warning
+// for each port that a new port of the file can replace: the user can also
+// have published it.
+func (it *Item) diffLivePorts(have []api.Port) {
+	want := desiredPorts(it.Spec)
+	it.AddPorts, it.RemovePorts, it.RetryPorts = diffPorts(want, have)
+	record, known := "", false
+	if l := it.Sandbox.Labels; l != nil && (*l)[LabelFile] != "" {
+		record, known = (*l)[LabelPorts]
+	}
+	made := strings.Fields(record)
+	known = known && !slices.Contains(made, partialPorts)
+	it.madePorts, it.oldPorts = nil, false
+	for _, h := range have {
+		m := apiMapping(h)
+		id := portID(h)
+		mine := id != "" && slices.Contains(made, id)
+		switch {
+		case slices.ContainsFunc(it.RemovePorts, func(p api.Port) bool { return apiMapping(p).SameAs(m) }):
+		case slices.ContainsFunc(want, func(w portfwd.Spec) bool {
+			return w.HostPort == 0 && w.Mapping().SameGuest(m) || w.Mapping().SameAs(m)
+		}):
+			if mine {
+				it.madePorts = append(it.madePorts, id)
+			} else if !known {
+				it.oldPorts = true
+			}
+		case mine:
+			it.RemovePorts = append(it.RemovePorts, h)
+		case !known && (h.Auto == nil || !*h.Auto):
+			it.oldPorts = true
+			if slices.ContainsFunc(it.AddPorts, func(p api.Port) bool { return p.GuestPort == h.GuestPort }) {
+				it.Warnings = append(it.Warnings, fmt.Sprintf("the published port %s stays, and the file does not have it. To remove it, run: sandpit port rm %s %s",
+					portText(h), cleanText(it.Sandbox.Name, 128), m.HostAddr()))
+			}
+		}
+	}
 }
 
 // diffPorts returns the ports of want that are not published, and the

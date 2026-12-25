@@ -138,6 +138,31 @@ func TestDraftNoVenvShadow(t *testing.T) {
 	}
 }
 
+// The create refuses a shadow of a symbolic link, so node_modules gets a shadow
+// only when it is a folder, or when it is not there.
+func TestDraftNoNodeModulesShadow(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	modules := filepath.Join(dir, "node_modules")
+	if err := os.Mkdir(modules, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if text := string(Look(dir).Draft("claude")); !strings.Contains(text, "shadows: [node_modules]") {
+		t.Errorf("no shadow for a folder:\n%s", text)
+	}
+	if err := os.Remove(modules); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), modules); err != nil {
+		t.Skipf("no symbolic link: %v", err)
+	}
+	if text := string(Look(dir).Draft("claude")); strings.Contains(text, "shadows:") {
+		t.Errorf("a shadow for a symbolic link:\n%s", text)
+	}
+}
+
 // The schema has exactly the keys of the loader.
 func TestSchema(t *testing.T) {
 	noTwiceKeys(t, json.NewDecoder(bytes.NewReader(Schema)), "")

@@ -328,6 +328,9 @@ ports:
   [free host port](ports.md#free-host-ports). `env up` shows the port that
   the daemon selected, and the next `env up` keeps it.
 - An entry has at most 32 ports. Each port of a range counts.
+- When you change or remove a port in the file, the next `env up` removes the
+  old port. It removes only a port that an earlier `env up` published. A port
+  that you published with `sandpit port publish` stays.
 - A port on an address that is not a loopback address is a
   [sensitive item](#sensitive-items).
 
@@ -562,8 +565,11 @@ A line that ran does not run again after a stop, a start or a change of the
 file.
 
 The first line that fails stops the setup, and `env up` exits with code
-1. The sandbox stays. Correct the line, and run `env up` again. It continues
-with the line that failed. Ctrl-C stops the line that runs, and the next
+1. The message has the number and the start of the line, as it is in the
+file. It does not have the value of an [argument](#arguments). With
+`devcontainer`, the commands of `devcontainer.json` run first, and the message
+tells when such a command failed. The sandbox stays. Correct the line, and run
+`env up` again. It continues with the line that failed. Ctrl-C stops the line that runs, and the next
 `env up` runs it again. When you changed a line that ran before, `env up`
 runs all lines again.
 
@@ -682,6 +688,7 @@ These are the sensitive items:
 | `io.sandpit.env.vars` | The version of `env`: 4 hex digits of its digest. |
 | `io.sandpit.env.kit-args` | The version of the `args` of the `kits`: 4 hex digits of their digest, for an entry with kits. |
 | `io.sandpit.env.setup` | How many setup lines ran, for an entry with setup lines. |
+| `io.sandpit.env.ports` | The published ports that `env up` published: 8 hex digits of a digest for each port, or `none`. The word `partial` comes first when the sandbox also has ports from before the first record. |
 
 `sandpit inspect --format json NAME` shows them. `env up` and `env down`
 find each sandbox by these labels first. A sandbox that has no labels is
@@ -697,9 +704,13 @@ For a sandbox that exists, `env up` does these steps:
    no value.
 2. It removes the `env` rules that the file does not have, and adds the
    missing ones.
-3. It removes a published port only when it overlaps a port of the file,
-   and publishes the missing ports. It also tries again to open a port of
-   the file with the state [`failed`](ports.md). It keeps the other ports.
+3. It removes a published port that overlaps a port of the file, and a port
+   that an earlier `env up` published and that the file does not have now. It
+   publishes the missing ports. It also tries again to open a port of the file
+   with the state [`failed`](ports.md). It keeps the other ports. A sandbox of
+   an earlier version has no record of the ports of `env up`. There, `env up`
+   keeps the old port. When the file has a new host port for the same guest
+   port, a warning shows the command that removes the old one.
 4. It removes the MCP server definitions with the source `env` that the
    file does not have, and puts each server that is new or that changed.
    See [MCP servers](#mcp-servers).
@@ -815,7 +826,8 @@ sandbox that wait for an approval), and `error` when the work for the
 entry stopped. With `--quiet`, the output has only the sandbox names.
 
 When one entry fails, `env up` continues with the next entry. At the end
-it shows the table and the errors.
+it shows the table and the errors. The hint of an error comes directly after
+it.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -926,7 +938,8 @@ A script cannot give the value of a custom secret. For a new sandbox,
 | `the file has no MCP server NAME in mcp.servers` | Add the server to `mcp.servers`, or remove the name from the `mcp` key of the entry. |
 | `sandbox SANDBOX already has the MCP server NAME, which did not come from an environment file` | Remove your definition with `sandpit mcp rm NAME --sandbox SANDBOX`, and run `env up` again. Or keep your definition. |
 | `the MCP server NAME uses the secret SECRET, which does not exist` | Set the secret with `sandpit secret set SECRET`. |
-| `setup line N exited with code C` | Correct the line, and run `env up` again. It continues with this line. |
+| `setup line N exited with code C (LINE)` | Correct the line, and run `env up` again. It continues with this line. |
+| `the devcontainer.json command N (KEY) exited with code C` | Correct the command in `devcontainer.json`, and run `env up` again. It continues with this command. |
 | `the setup lines changed after they ran` | Run them again with `sandpit env up --setup KEY`. |
 | `there is no agent NAME` | Correct `agent`. `sandpit agent ls` lists the agents. |
 | `the argument NAME has no value` | Give it with `--arg NAME=VALUE`, or put a default value in `args`. |

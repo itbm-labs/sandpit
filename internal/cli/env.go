@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -302,7 +303,13 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 		if !o.yes && o.recreate {
 			hint = "Run the command in a terminal, so that it can ask. Or add --yes to answer yes to the questions; --yes does not give secret values."
 		}
-		return &sandpitError{msg: err.Error(), hint: hint}
+		list := slices.Clone(joinedErrors(err))
+		for i, e := range list {
+			if errors.Is(e, envfile.ErrNeedInput) {
+				list[i] = &sandpitError{msg: e.Error(), hint: hint}
+			}
+		}
+		return errors.Join(list...)
 	}
 	return err
 }

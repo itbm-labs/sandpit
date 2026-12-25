@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -95,6 +96,30 @@ func TestCreateKitGrantQuestion(t *testing.T) {
 	h.mustRun(0, "create", "claude", "--name", "box2", "--kit", "acme/kit:1", "--reject-capability", "port@1")
 	if strings.Contains(h.errs(), "new permissions") {
 		t.Errorf("the second create asks: %q", h.errs())
+	}
+}
+
+// TestInspectionApprovalNames checks that the question shows the name of each
+// kit, and the reference of a kit with no name.
+func TestInspectionApprovalNames(t *testing.T) {
+	long := strings.Repeat("x", 4*maxKitLine)
+	for _, tt := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"Hello"}, "Hello"},
+		{[]string{"Hello", "Tools"}, "Hello, Tools"},
+		{[]string{"", "Tools"}, "acme/kit:0, Tools"},
+		{[]string{long, "Tools"}, kitCell(long) + ", Tools"},
+		{[]string{"", ""}, ""},
+	} {
+		ins := &api.KitInspection{}
+		for i, n := range tt.names {
+			ins.Kits = append(ins.Kits, api.Kit{Ref: fmt.Sprintf("acme/kit:%d", i), DisplayName: ptr(n)})
+		}
+		if got := str(inspectionApproval(nil, ins).DisplayName); got != tt.want {
+			t.Errorf("%q: %q, want %q", tt.names, got, tt.want)
+		}
 	}
 }
 

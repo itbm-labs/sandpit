@@ -210,6 +210,10 @@ func (d *decoder) expandScalar(n *yaml.Node, field string) error {
 	if d.expanded += len(out); d.expanded > maxExpanded {
 		return d.errAt(n, field, "the arguments make the file too large")
 	}
+	if d.raw == nil {
+		d.raw = map[*yaml.Node]string{}
+	}
+	d.raw[n] = n.Value
 	n.Value = out
 	if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0 {
 		// A value with no quotes gets its type from the new text, for

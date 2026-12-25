@@ -166,14 +166,18 @@ func (a *app) report(err error) int {
 	if err == nil {
 		return exitOK
 	}
-	code, msg, hint := classify(err)
-	hint = a.firstContact(err, hint)
+	code, _, _ := classify(err)
 	if code == exitInterrupted && a.stopSignal != nil {
 		if sig := a.stopSignal.Load(); sig != nil {
 			code = signalExit(*sig)
 		}
 	}
-	if msg != "" {
+	for _, e := range joinedErrors(err) {
+		_, msg, hint := classify(e)
+		hint = a.firstContact(e, hint)
+		if msg == "" {
+			continue
+		}
 		fmt.Fprintf(a.errOut, "Error: %s\n", clean(strings.TrimSuffix(msg, "\n")))
 		if hint != "" {
 			fmt.Fprintf(a.errOut, "Hint: %s\n", clean(hint))
@@ -185,6 +189,22 @@ func (a *app) report(err error) int {
 // daemonLogCommand is the command that shows the last lines of the log of the
 // daemon.
 const daemonLogCommand = "sandpit daemon logs --tail 20"
+
+// joinedErrors returns the errors of errors.Join, for example those of the
+// entries of an environment file, so that each hint comes after its error.
+// Any other error is one error.
+func joinedErrors(err error) []error {
+	j, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return []error{err}
+	}
+	// fmt.Errorf with more than one %w has the same method.
+	list := j.Unwrap()
+	if len(list) == 0 || errors.Join(list...).Error() != err.Error() {
+		return []error{err}
+	}
+	return list
+}
 
 // classify maps an error to the exit code, the message and the hint.
 func classify(err error) (code int, msg, hint string) {
@@ -254,7 +274,7 @@ func classify(err error) (code int, msg, hint string) {
 	case errors.As(err, &sp):
 		return sp.code, err.Error(), sp.hint
 	case errors.As(err, &sl):
-		return exitFailed, err.Error(), ""
+		return exitFailed, strings.Replace(err.Error(), sl.Error(), sl.Message(), 1), ""
 	case errors.As(err, &ref):
 		hint := "The tar stream from the sandbox has an unsafe entry. Nothing was written out of the target folder."
 		if ref.Kind == client.UnsafeLink {

@@ -252,7 +252,7 @@ func RunLines(ctx context.Context, c *client.Client, sb *api.Sandbox, lines []st
 		bare.Labels = nil
 		sb = &bare
 	}
-	n, err := a.setup(ctx, sb.Name, sb, lines, it.SetupFrom, &ResultItem{Key: sb.Name})
+	n, err := a.setup(ctx, sb.Name, sb, it.Spec, it.SetupFrom, &ResultItem{Key: sb.Name})
 	return n > 0, err
 }
 
