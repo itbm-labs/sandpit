@@ -441,12 +441,12 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           Set-StrictMode -Version 3.0
-          go build -trimpath -o bin/ ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+          go build -trimpath -o bin/ ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm './cmd/sandpit-credential-...'
           Copy-Item -LiteralPath bin\sandpit.exe -Destination bin\git-remote-sandpit.exe
-          foreach ($exe in 'sandpit.exe', 'sandpitd.exe', 'sandpit-vmm.exe') {
-            $info = go version -m (Join-Path bin $exe)
+          foreach ($exe in Get-ChildItem bin -Filter *.exe) {
+            $info = go version -m $exe.FullName
             if (-not ($info -match "^\s*build\s+GOARCH=$env:ARCH$")) {
-              throw "bin\$exe is not a Windows $env:ARCH program"
+              throw "bin\$($exe.Name) is not a Windows $env:ARCH program"
             }
           }
           Get-ChildItem bin

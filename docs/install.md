@@ -204,7 +204,7 @@ The installer puts the files in `%ProgramFiles%\Sandpit`:
 
 | Folder | Contents |
 | --- | --- |
-| `bin` | `sandpit.exe`, `git-remote-sandpit.exe` (a copy of `sandpit.exe`), `sandpitd.exe`, `sandpit-vmm.exe`, `openvmm.exe` and `sandpit-desktop.exe`. The installer adds this folder to the system `PATH`. |
+| `bin` | `sandpit.exe`, `git-remote-sandpit.exe` (a copy of `sandpit.exe`), `sandpitd.exe`, `sandpit-vmm.exe`, `openvmm.exe`, `sandpit-desktop.exe` and the built-in credential helpers (`sandpit-credential-1password.exe`, `-vault`, `-aws`, `-gcp` and `-azure`). The installer adds this folder to the system `PATH`. |
 | `lib\guest\<arch>` | The guest kernel (`vmlinux` on x64, `Image` on Arm64), `sandpit-init` and `mke2fs`. |
 | `licenses` | The licences, and the note about the source code of the guest files. |
 
