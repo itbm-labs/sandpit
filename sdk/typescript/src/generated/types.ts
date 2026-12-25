@@ -29,6 +29,12 @@ export type BackendInfo = components["schemas"]["BackendInfo"];
 /** The schema BrowserApproval of the API. */
 export type BrowserApproval = components["schemas"]["BrowserApproval"];
 
+/** The schema Budget of the API. */
+export type Budget = components["schemas"]["Budget"];
+
+/** The schema BudgetStatus of the API. */
+export type BudgetStatus = components["schemas"]["BudgetStatus"];
+
 /** The schema BundleDisk of the API. */
 export type BundleDisk = components["schemas"]["BundleDisk"];
 
@@ -451,6 +457,21 @@ export type TokenList = components["schemas"]["TokenList"];
 
 /** The schema TokenScope of the API. */
 export type TokenScope = components["schemas"]["TokenScope"];
+
+/** The schema UsageGroup of the API. */
+export type UsageGroup = components["schemas"]["UsageGroup"];
+
+/** The schema UsageItem of the API. */
+export type UsageItem = components["schemas"]["UsageItem"];
+
+/** The schema UsageReport of the API. */
+export type UsageReport = components["schemas"]["UsageReport"];
+
+/** The schema UsageTokens of the API. */
+export type UsageTokens = components["schemas"]["UsageTokens"];
+
+/** The schema UsageUnread of the API. */
+export type UsageUnread = components["schemas"]["UsageUnread"];
 
 /** The schema Volume of the API. */
 export type Volume = components["schemas"]["Volume"];

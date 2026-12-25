@@ -103,9 +103,15 @@ from ._generated.api.templates import import_template as _import_template
 from ._generated.api.templates import list_templates as _list_templates
 from ._generated.api.templates import pull_template as _pull_template
 from ._generated.api.templates import save_template as _save_template
+from ._generated.api.usage import delete_sandbox_budget as _delete_sandbox_budget
+from ._generated.api.usage import get_sandbox_budget as _get_sandbox_budget
+from ._generated.api.usage import get_usage as _get_usage
+from ._generated.api.usage import put_sandbox_budget as _put_sandbox_budget
 from ._generated.models import (
     Approval,
     ApprovalAnswer,
+    Budget,
+    BudgetStatus,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -187,6 +193,8 @@ from ._generated.models import (
     TokenCreate,
     TokenCreated,
     TokenList,
+    UsageGroup,
+    UsageReport,
     Volume,
     VolumeList,
 )
@@ -709,6 +717,27 @@ def history_files(id: str) -> dict[str, Any]:
 
 def restore_history(id: str, sandbox: str) -> Call[None]:
     return _empty(_restore_history._get_kwargs(id, body=HistoryRestore(sandbox=sandbox)))
+
+
+# The tokens and the cost of the agents.
+
+
+def usage(since: datetime.datetime | None, by: str | None, sandbox: str | None) -> Call[UsageReport]:
+    _check_time("since", since)
+    kw = _get_usage._get_kwargs(since=_u(since), by=UNSET if by is None else UsageGroup(by), sandbox=_u(sandbox))
+    return _json(kw, 200, UsageReport.from_dict)
+
+
+def sandbox_budget(id: str) -> Call[BudgetStatus]:
+    return _json(_get_sandbox_budget._get_kwargs(id), 200, BudgetStatus.from_dict)
+
+
+def put_sandbox_budget(id: str, budget: Budget | Mapping[str, Any]) -> Call[BudgetStatus]:
+    return _json(_put_sandbox_budget._get_kwargs(id, body=model(Budget, budget)), 200, BudgetStatus.from_dict)
+
+
+def delete_sandbox_budget(id: str) -> Call[BudgetStatus]:
+    return _json(_delete_sandbox_budget._get_kwargs(id), 200, BudgetStatus.from_dict)
 
 
 # API tokens.

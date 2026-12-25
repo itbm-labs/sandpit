@@ -34,6 +34,7 @@ export {
   type StopSandboxOptions,
   type TarBody,
   type UnpublishPortOptions,
+  type UsageParams,
   type WaitOptions,
 } from "./client.js";
 export {

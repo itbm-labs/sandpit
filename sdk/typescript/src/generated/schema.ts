@@ -2053,6 +2053,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes/{id}/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        /** Get the budget of a sandbox and its use. */
+        get: operations["getSandboxBudget"];
+        /**
+         * Give a sandbox its own budget.
+         * @description The budget wins over `usage.budget` of the settings. A budget with
+         *     no `tokens` and no `cost_usd` means no limit for the sandbox. It
+         *     applies to the next request to a model API. Usage from before the
+         *     change counts too.
+         */
+        put: operations["putSandboxBudget"];
+        post?: never;
+        /**
+         * Remove the budget of a sandbox itself.
+         * @description Then `usage.budget` of the settings applies to the sandbox.
+         */
+        delete: operations["deleteSandboxBudget"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the tokens and the estimated cost of the agents.
+         * @description The gateway counts the tokens in the answers of the model APIs that
+         *     it decrypts. The numbers stay after a sandbox is removed. The daemon
+         *     keeps only numbers and names, no text of a request or an answer.
+         *
+         *     A cost is an estimate, from a price table and the setting
+         *     `usage.prices`. A request with the login of a subscription has
+         *     tokens and no cost.
+         */
+        get: operations["getUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4115,6 +4172,151 @@ export interface components {
         HistoryRestore: {
             /** @description The ID or the name of the sandbox that gets the conversation. */
             sandbox: string;
+        };
+        /**
+         * @description What one item of a usage report stands for. A day is a day in the time zone of the daemon.
+         * @enum {string}
+         */
+        UsageGroup: "sandbox" | "agent" | "model" | "day";
+        /** @description Numbers of tokens. `total` is `input` + `output` + `cache_read` + `cache_write`. */
+        UsageTokens: {
+            /**
+             * Format: int64
+             * @description The tokens of the prompts that did not use the cache.
+             */
+            input: number;
+            /**
+             * Format: int64
+             * @description The tokens that the models wrote, with their reasoning.
+             */
+            output: number;
+            /**
+             * Format: int64
+             * @description The tokens of the prompts from the cache of the provider.
+             */
+            cache_read: number;
+            /**
+             * Format: int64
+             * @description The tokens of the prompts that went to the cache.
+             */
+            cache_write: number;
+            /**
+             * Format: int64
+             * @description The part of `output` that is reasoning.
+             */
+            reasoning: number;
+            /** Format: int64 */
+            total: number;
+        };
+        /** @description The usage of one sandbox, agent, model or day. It has only the names of its group. */
+        UsageItem: {
+            sandbox_id?: string;
+            /** @description The name of the sandbox. */
+            sandbox?: string;
+            /** @description True when the sandbox does not exist now. */
+            removed?: boolean;
+            agent?: string;
+            /** @description The provider of the model, for example `anthropic`, or `other` for a host that Sandpit does not know. */
+            provider?: string;
+            /** @description The name that the API gave. It is untrusted, but it has only the characters of a name. It is missing when the API gave none. */
+            model?: string;
+            /** @description The day, for example `2026-01-31`. */
+            day?: string;
+            /**
+             * Format: int64
+             * @description The requests with an answer.
+             */
+            requests: number;
+            /**
+             * Format: int64
+             * @description The part of `requests` with no numbers or not the last ones, for example because the agent stopped the answer.
+             */
+            incomplete_requests: number;
+            tokens: components["schemas"]["UsageTokens"];
+            /**
+             * Format: int64
+             * @description The part of `tokens.total` that a subscription paid. It has no cost.
+             */
+            subscription_tokens: number;
+            /**
+             * Format: double
+             * @description The estimated cost in US dollars. It is missing when no request has a price.
+             */
+            cost_usd?: number;
+            /** @description The models that `cost_usd` does not count, because Sandpit has no price for them. */
+            unpriced_models?: string[];
+        };
+        /** @description A provider whose answers to a sandbox the daemon cannot count. */
+        UsageUnread: {
+            sandbox_id: string;
+            sandbox: string;
+            provider: string;
+        };
+        UsageReport: {
+            /** Format: date-time */
+            since?: string;
+            by: components["schemas"]["UsageGroup"];
+            /** @description The items with the most tokens first. Days are in the order of the time. */
+            items: components["schemas"]["UsageItem"][];
+            total: components["schemas"]["UsageItem"];
+            /** @description The date of the price table of Sandpit, for example `2026-01-31`. It is missing when no cost comes from this table. */
+            prices_date?: string;
+            unread: components["schemas"]["UsageUnread"][];
+        };
+        /** @description A limit for the tokens or the money of a sandbox. */
+        Budget: {
+            /**
+             * Format: int64
+             * @description The largest number of tokens, also those of the cache.
+             */
+            tokens?: number;
+            /**
+             * Format: double
+             * @description The largest estimated cost in US dollars.
+             */
+            cost_usd?: number;
+            /**
+             * @description The time after which the budget starts again. `total` is the whole life of the sandbox. Without it, it is `total`.
+             * @enum {string}
+             */
+            period?: "day" | "month" | "total";
+            /**
+             * @description `alert` sends an alert when 80% and 100% of the budget are used.
+             *     `block` also refuses more requests to the model APIs. Without
+             *     it, it is `alert`.
+             * @enum {string}
+             */
+            action?: "alert" | "block";
+        };
+        BudgetStatus: {
+            budget: components["schemas"]["Budget"];
+            /** @description True when the budget has a limit. */
+            limited: boolean;
+            /**
+             * @description Where the budget comes from.
+             * @enum {string}
+             */
+            source: "sandbox" | "settings";
+            /**
+             * Format: date-time
+             * @description The start of the period. It is missing for `total`.
+             */
+            since?: string;
+            /**
+             * Format: date-time
+             * @description The time when the budget starts again. It is missing for `total`.
+             */
+            until?: string;
+            /** Format: int64 */
+            used_tokens: number;
+            /** Format: double */
+            used_cost_usd: number;
+            /** @description True when the sandbox used its budget. */
+            exceeded: boolean;
+            /** @description True when the daemon refuses more requests of the sandbox to the model APIs. */
+            blocked: boolean;
+            /** @description The models that `used_cost_usd` does not count, because Sandpit has no price for them. */
+            unpriced_models: string[];
         };
     };
     responses: {
@@ -6804,6 +7006,110 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSandboxBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The budget. With no limit, only the use. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putSandboxBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Budget"];
+            };
+        };
+        responses: {
+            /** @description The budget and its use. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSandboxBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The budget that applies now, and its use. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BudgetStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getUsage: {
+        parameters: {
+            query?: {
+                /** @description The start of the time, in whole hours. Without it, the answer has all numbers that the daemon keeps. */
+                since?: string;
+                /** @description What one item stands for. Without it, it is `sandbox`. */
+                by?: components["schemas"]["UsageGroup"];
+                /** @description Count only the sandbox with this ID or name. The sandbox can be removed already. */
+                sandbox?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The usage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageReport"];
+                };
             };
             default: components["responses"]["Error"];
         };

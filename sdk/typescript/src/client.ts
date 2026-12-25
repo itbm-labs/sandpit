@@ -17,6 +17,8 @@ import type { operations as Operations, paths } from "./generated/schema.js";
 import type {
   Approval,
   ApprovalAnswer,
+  Budget,
+  BudgetStatus,
   CustomSecretSpec,
   DaemonSettings,
   DaemonSettingsUpdate,
@@ -77,6 +79,7 @@ import type {
   Token,
   TokenCreate,
   TokenCreated,
+  UsageReport,
   Volume,
 } from "./generated/types.js";
 import type { Duplex } from "node:stream";
@@ -220,6 +223,8 @@ export type PolicyLogParams = Query<"getPolicyLog">;
 export type ListHostMountsParams = Query<"listHostMounts">;
 /** The filters of listHistory. */
 export type ListHistoryParams = Query<"listHistory">;
+/** The filters of usage. */
+export type UsageParams = Query<"getUsage">;
 /** The filters of listVolumes. */
 export type ListVolumesParams = Query<"listVolumes">;
 /** The filters of listMCPServers. */
@@ -1455,6 +1460,38 @@ export class Sandpit {
     return this.#empty(
       this.api.POST("/v1/history/{id}/restore", { params: { path: { id } }, body: { sandbox }, signal: o.signal }),
     );
+  }
+
+  // The tokens and the cost of the agents.
+
+  /**
+   * usage returns the tokens and the estimated cost of the agents. The
+   * default is one item for each sandbox, for all days. since is a time as
+   * an RFC 3339 text. A cost is an estimate and not an invoice.
+   */
+  async usage(params: UsageParams = {}, o: CallOptions = {}): Promise<UsageReport> {
+    return this.#json(200, this.api.GET("/v1/usage", { params: { query: params }, signal: o.signal }));
+  }
+
+  /** sandboxBudget returns the budget of a sandbox and its use. */
+  async sandboxBudget(id: string, o: CallOptions = {}): Promise<BudgetStatus> {
+    return this.#json(200, this.api.GET("/v1/sandboxes/{id}/budget", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * putSandboxBudget gives a sandbox its own budget. A budget with no limit
+   * turns the budget of the settings off for the sandbox.
+   */
+  async putSandboxBudget(id: string, budget: Budget, o: CallOptions = {}): Promise<BudgetStatus> {
+    return this.#json(
+      200,
+      this.api.PUT("/v1/sandboxes/{id}/budget", { params: { path: { id } }, body: budget, signal: o.signal }),
+    );
+  }
+
+  /** deleteSandboxBudget removes the budget of a sandbox itself. The budget of the settings applies again. */
+  async deleteSandboxBudget(id: string, o: CallOptions = {}): Promise<BudgetStatus> {
+    return this.#json(200, this.api.DELETE("/v1/sandboxes/{id}/budget", { params: { path: { id } }, signal: o.signal }));
   }
 
   // API tokens.

@@ -30,6 +30,8 @@ from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
     Approval,
     ApprovalAnswer,
+    Budget,
+    BudgetStatus,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -89,6 +91,7 @@ from ._generated.models import (
     Token,
     TokenCreate,
     TokenCreated,
+    UsageReport,
     Volume,
 )
 from ._generated.types import Unset
@@ -1381,6 +1384,34 @@ class Client(_Common):
         """
         self._execute(_ops.restore_history(id, sandbox))
 
+    # The tokens and the cost of the agents.
+
+    def usage(
+        self, *, since: datetime.datetime | None = None, by: str | None = None, sandbox: str | None = None
+    ) -> UsageReport:
+        """Return the tokens and the estimated cost of the agents.
+
+        by is sandbox (the default), agent, model or day. The default of
+        since is all days. A cost is an estimate and not an invoice.
+        """
+        return self._execute(_ops.usage(since, by, sandbox))
+
+    def sandbox_budget(self, id: str) -> BudgetStatus:
+        """Return the budget of a sandbox and its use."""
+        return self._execute(_ops.sandbox_budget(id))
+
+    def put_sandbox_budget(self, id: str, budget: Budget | Mapping[str, Any]) -> BudgetStatus:
+        """Give a sandbox its own budget.
+
+        A budget with no limit turns the budget of the settings off for the
+        sandbox.
+        """
+        return self._execute(_ops.put_sandbox_budget(id, budget))
+
+    def delete_sandbox_budget(self, id: str) -> BudgetStatus:
+        """Remove the budget of a sandbox itself. The budget of the settings applies again."""
+        return self._execute(_ops.delete_sandbox_budget(id))
+
     # API tokens.
 
     def list_tokens(self) -> list[Token]:
@@ -2106,6 +2137,24 @@ class AsyncClient(_Common):
     async def restore_history(self, id: str, sandbox: str) -> None:
         """Copy a conversation to a running sandbox with the same agent. See Client.restore_history."""
         await self._execute(_ops.restore_history(id, sandbox))
+
+    async def usage(
+        self, *, since: datetime.datetime | None = None, by: str | None = None, sandbox: str | None = None
+    ) -> UsageReport:
+        """Return the tokens and the estimated cost of the agents. See Client.usage."""
+        return await self._execute(_ops.usage(since, by, sandbox))
+
+    async def sandbox_budget(self, id: str) -> BudgetStatus:
+        """Return the budget of a sandbox and its use."""
+        return await self._execute(_ops.sandbox_budget(id))
+
+    async def put_sandbox_budget(self, id: str, budget: Budget | Mapping[str, Any]) -> BudgetStatus:
+        """Give a sandbox its own budget. See Client.put_sandbox_budget."""
+        return await self._execute(_ops.put_sandbox_budget(id, budget))
+
+    async def delete_sandbox_budget(self, id: str) -> BudgetStatus:
+        """Remove the budget of a sandbox itself. The budget of the settings applies again."""
+        return await self._execute(_ops.delete_sandbox_budget(id))
 
     async def list_tokens(self) -> list[Token]:
         """List the API tokens, with no values."""

@@ -361,6 +361,22 @@ CASES = [
         "/v1/history/h1/restore",
         body={"sandbox": "sb1"},
     ),
+    Case(
+        "get_usage",
+        200,
+        lambda s: s.usage(by="model", sandbox="sb1"),
+        "/v1/usage",
+        [("by", "model"), ("sandbox", "sb1")],
+    ),
+    Case("get_sandbox_budget", 200, lambda s: s.sandbox_budget("sb1"), "/v1/sandboxes/sb1/budget"),
+    Case(
+        "put_sandbox_budget",
+        200,
+        lambda s: s.put_sandbox_budget("sb1", {"tokens": 1000, "action": "block"}),
+        "/v1/sandboxes/sb1/budget",
+        body={"tokens": 1000, "action": "block"},
+    ),
+    Case("delete_sandbox_budget", 200, lambda s: s.delete_sandbox_budget("sb1"), "/v1/sandboxes/sb1/budget"),
     Case("list_tokens", 200, lambda s: s.list_tokens(), "/v1/tokens"),
     Case(
         "create_token",
