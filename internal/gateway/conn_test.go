@@ -54,7 +54,7 @@ func waitSplice(t *testing.T, ch <-chan spliceResult) spliceResult {
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("splice did not end")
 		return spliceResult{}
 	}

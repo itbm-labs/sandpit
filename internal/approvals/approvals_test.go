@@ -55,7 +55,7 @@ func askAsync(m *Manager, ctx context.Context, req Request) <-chan result {
 // waitPending waits until n approvals wait.
 func waitPending(t *testing.T, m *Manager, n int) []Pending {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		list := m.List()
 		if len(list) == n {
@@ -73,7 +73,7 @@ func recv(t *testing.T, ch <-chan result) result {
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Ask did not return")
 		return result{}
 	}

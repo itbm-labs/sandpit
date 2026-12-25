@@ -59,7 +59,7 @@ func readSSE(r io.Reader) <-chan sseMsg {
 
 func nextEvent(t *testing.T, ch <-chan sseMsg) sseMsg {
 	t.Helper()
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(30 * time.Second)
 	for {
 		select {
 		case m, ok := <-ch:

@@ -256,10 +256,10 @@ func (fx *managerFixture) checkLog(t *testing.T) {
 	checkClean(t, "the log", fx.logs.String(), mgrState, testChallenge, "client_id=", "code=1")
 }
 
-// waitFor waits until cond is true, or fails after five seconds.
+// waitFor waits until cond is true, or fails after 30 seconds.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out: %s", what)

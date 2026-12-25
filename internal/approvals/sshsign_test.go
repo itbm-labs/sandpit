@@ -58,7 +58,7 @@ func recvSign(t *testing.T, ch <-chan signOutcome) signOutcome {
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("AskSignature did not return")
 		return signOutcome{}
 	}

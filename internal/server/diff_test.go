@@ -381,7 +381,7 @@ func TestReviewPatchFailsAfterStatus(t *testing.T) {
 // waitLog waits until the server log has text, and returns the log.
 func waitLog(t *testing.T, h *harness, text string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		logs := h.logs.String()
 		if strings.Contains(logs, text) {

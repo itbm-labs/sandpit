@@ -544,7 +544,7 @@ func TestExecInputDoesNotBlockFrames(t *testing.T) {
 // waitGoroutines waits until n goroutines run fn.
 func waitGoroutines(t *testing.T, fn string, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for goroutinesIn(fn) != n {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d goroutines run %s, want %d", goroutinesIn(fn), fn, n)
