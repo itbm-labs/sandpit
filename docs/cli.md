@@ -921,6 +921,7 @@ $ sandpit run claude --provider ollama --model MODEL
 $ sandpit run claude --ask
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 $ sandpit run claude --account work
+$ sandpit run shell -- -c "npm test"
 $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 ```
 
