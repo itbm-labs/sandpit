@@ -270,6 +270,8 @@ their job object, and Windows ends the job when the daemon ends.
   oauth-placeholders.json
                         placeholders of OAuth logins (no tokens), mode 0600
   org-policy.json       digest and serial of the last valid organisation bundle
+  notifications.json    states of the agents with a notification in the last minute,
+                        with no text, mode 0600 (package notifier)
 <data>/history/<id>/     a kept conversation of an agent: entry.json and numbered files,
                         mode 0600 (package history)
 <data>/usage/           tokens of the agents: YYYY-MM-DD.json with one row for each hour,
@@ -2785,6 +2787,9 @@ The user guide is [Agent status and notifications](../agent-status.md).
   decides if the user gets a notification, and who shows it: the desktop
   app, the daemon or an attached terminal. It publishes one
   `notification` event and runs the programs of `hooks.notify`.
+- After a start of the daemon, a state of the last minute gives a
+  notification, but not when `<state>/notifications.json` has it. The state
+  can have started while no daemon ran.
 - The desktop app opens its event stream with `shows_notifications=true`.
   The daemon counts these streams. It ignores the parameter on the remote
   socket and on the TLS listener.

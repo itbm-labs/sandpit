@@ -21,6 +21,7 @@ func (d *daemon) startNotifier() {
 		Sandboxes: d.manager,
 		Settings:  func() config.Notifications { return d.live.Get().Notifications },
 		Desktop:   desktop,
+		File:      d.paths.NotificationsFile(),
 		Logger:    d.log.With("part", "notifications"),
 	})
 	ctx, cancel := context.WithCancel(context.Background())

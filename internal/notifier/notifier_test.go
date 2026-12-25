@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -76,15 +79,21 @@ func (w *world) Remove(_ context.Context, id string) error {
 func (w *world) Check(context.Context) error { return w.err }
 func (w *world) Close() error                { return nil }
 
+// newWorld returns a daemon with a Notifier that does not run yet.
+func newWorld(t *testing.T, file string) *world {
+	w := &world{t: t, bus: events.NewBus(0), status: map[string]agentstate.Status{}, inUse: map[string]bool{}, desktop: map[string]string{}}
+	w.n = New(Options{Bus: w.bus, Sandboxes: w, Desktop: w, File: file, Settings: func() config.Notifications {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.set
+	}})
+	return w
+}
+
 // run runs a test with a Notifier on a fake clock.
 func run(t *testing.T, fn func(w *world)) {
 	synctest.Test(t, func(t *testing.T) {
-		w := &world{t: t, bus: events.NewBus(0), status: map[string]agentstate.Status{}, inUse: map[string]bool{}, desktop: map[string]string{}}
-		w.n = New(Options{Bus: w.bus, Sandboxes: w, Desktop: w, Settings: func() config.Notifications {
-			w.mu.Lock()
-			defer w.mu.Unlock()
-			return w.set
-		}})
+		w := newWorld(t, "")
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { defer close(done); w.n.Run(ctx) }()
@@ -303,6 +312,94 @@ func TestOldState(t *testing.T) {
 		w.wait(5 * time.Second)
 		w.want([]string{"new waits for your answer: Agent: claude"}, "agent.new")
 	})
+}
+
+// A restart of the daemon does not repeat a notification. A state that
+// started while no daemon ran gives one.
+func TestRestart(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "notifications.json")
+	synctest.Test(t, func(t *testing.T) {
+		status := map[string]agentstate.Status{}
+		daemon := func(fn func(w *world)) {
+			w := newWorld(t, file)
+			maps.Copy(w.status, status)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); w.n.Run(ctx) }()
+			synctest.Wait()
+			fn(w)
+			cancel()
+			<-done
+			maps.Copy(status, w.status)
+		}
+		// again gives the states as a new daemon gets them: the time has a
+		// small error.
+		again := func(w *world, name string) {
+			st := status[name]
+			w.stateSince(name, st.Seq, st.State, st.Message, st.Since.Add(20*time.Millisecond))
+		}
+		daemon(func(w *world) {
+			w.state("told", 4, agentstate.WaitingInput, "secret")
+			w.state("used", 5, agentstate.Finished, "")
+			w.use("used", true)
+			w.wait(2 * time.Second)
+			w.want([]string{"told waits for your answer: secret"}, "agent.told")
+			w.state("down", 7, agentstate.Working, "")
+		})
+		time.Sleep(10 * time.Second)
+		status["down"] = agentstate.Status{State: agentstate.Finished, Source: agentstate.SourceHook, Since: time.Now(), Seq: 8}
+		time.Sleep(10 * time.Second)
+		daemon(func(w *world) {
+			for _, name := range []string{"told", "used", "down"} {
+				again(w, name)
+			}
+			w.wait(5 * time.Second)
+			w.want([]string{"down finished: Agent: claude"}, "agent.down")
+			w.state("told", 5, agentstate.Working, "")
+			w.state("told", 6, agentstate.WaitingInput, "")
+			w.wait(2 * time.Second)
+			w.want([]string{"told waits for your answer: Agent: claude"}, "agent.down", "agent.told")
+		})
+		b, err := os.ReadFile(file)
+		if err != nil || strings.Contains(string(b), "secret") {
+			t.Errorf("the file has %q, %v", b, err)
+		}
+		// The file has only the states of the last minute.
+		time.Sleep(time.Hour)
+		daemon(func(w *world) {
+			w.state("last", 1, agentstate.Finished, "")
+			w.wait(2 * time.Second)
+		})
+		if known, err := readKnown(file); err != nil || len(known) != 1 || known["last"].Seq != 1 {
+			t.Errorf("the file has %+v, %v", known, err)
+		}
+	})
+}
+
+// A file that is not good stops no notification.
+func TestDamagedFile(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte(`{"agents":[`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{bad, filepath.Join(dir, "none", "x.json")} {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorld(t, file)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); w.n.Run(ctx) }()
+			synctest.Wait()
+			w.state("box", 1, agentstate.Finished, "")
+			w.wait(2 * time.Second)
+			w.want([]string{"box finished: Agent: claude"}, "agent.box")
+			cancel()
+			<-done
+		})
+	}
+	if known, err := readKnown(bad); err != nil || len(known) != 1 {
+		t.Errorf("the damaged file has %+v, %v after a notification", known, err)
+	}
 }
 
 func TestSettings(t *testing.T) {

@@ -252,6 +252,7 @@ func TestOAuthMirrorEnvDesktopPaths(t *testing.T) {
 	p := Paths{ConfigDir: "/c", DataDir: "/d/", StateDir: "/s/", RuntimeDir: "/r"}
 	for _, tc := range []struct{ name, got, want string }{
 		{"OAuthStateFile", p.OAuthStateFile(), "/s/oauth-placeholders.json"},
+		{"NotificationsFile", p.NotificationsFile(), "/s/notifications.json"},
 		{"MirrorDir", p.MirrorDir(), "/d/mirror"},
 		{"EnvTrustFile", p.EnvTrustFile(), "/c/env-trust.json"},
 		{"DesktopSettingsFile", p.DesktopSettingsFile(), "/c/desktop.yaml"},

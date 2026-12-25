@@ -10,7 +10,7 @@
 //   - A permission request gives no notification while a hook of the user can
 //     still allow the tool call (agentstate.Status.Pending).
 //   - One occurrence of a state (agentstate.Status.Seq) gives at most one
-//     notification.
+//     notification, also after a restart of the daemon.
 //   - When the user is at the terminal of the agent, the end of a task
 //     gives no notification, and a wait gives one only after the user went
 //     away.
@@ -85,7 +85,10 @@ type Options struct {
 	Settings func() config.Notifications
 	// Desktop shows notifications on the desktop of the host.
 	Desktop hostnotify.Notifier
-	Logger  *slog.Logger
+	// File keeps the last notifications over a restart of the daemon
+	// (known.go). Empty means no file.
+	File   string
+	Logger *slog.Logger
 
 	// Tests change these times.
 	delay, recheck time.Duration
@@ -101,6 +104,8 @@ type Notifier struct {
 	times     []time.Time // the notifications of the last limitWindow
 	retryAt   time.Time   // the next use of a desktop that failed
 	toldNoGUI bool
+	known     map[string]knownState
+	toldFile  bool // the log has an error of the file
 }
 
 // box is what the Notifier knows about one sandbox.
@@ -135,7 +140,13 @@ func New(o Options) *Notifier {
 	if o.recheck <= 0 {
 		o.recheck = defaultRecheck
 	}
-	return &Notifier{o: o, boxes: map[string]*box{}}
+	n := &Notifier{o: o, boxes: map[string]*box{}}
+	if o.File != "" {
+		var err error
+		n.known, err = readKnown(o.File)
+		n.fileError(err)
+	}
+	return n
 }
 
 // AddApp tells that a client shows the notifications on the desktop of the
@@ -225,6 +236,7 @@ func (n *Notifier) clear(ctx context.Context, name string, b *box) {
 	}
 	b.seen, b.due = false, time.Time{}
 	b.last, b.next, b.shown = agentstate.Status{}, agentstate.Status{}, agentstate.Status{}
+	delete(n.known, name)
 }
 
 // look reads the state of the agent, and plans a notification when it is
@@ -247,9 +259,14 @@ func (n *Notifier) look(ctx context.Context, name string, b *box, now time.Time)
 		b.shown = agentstate.Status{}
 	}
 	b.due = time.Time{}
-	if first && now.Sub(st.Since) > oldState {
-		b.last = st
-		return
+	if first {
+		if k, ok := n.known[name]; ok {
+			b.last = agentstate.Status{State: k.State, Since: k.Since, Seq: k.Seq}
+		}
+		if now.Sub(st.Since) > oldState {
+			b.last = st
+			return
+		}
 	}
 	if st.Pending() || !isNew(b.last, st) || !n.o.Settings().Wants(string(st.State)) {
 		return
@@ -347,11 +364,11 @@ func (n *Notifier) agentDue(ctx context.Context, name string, b *box, now time.T
 		if st.State.Waiting() {
 			b.due = now.Add(n.o.recheck)
 		} else {
-			b.last = st
+			n.know(name, b, st, now)
 		}
 		return
 	}
-	b.last = st
+	n.know(name, b, st, now)
 	title, body := agentText(name, b.agent, st)
 	if n.tell(ctx, b, agentID(name), events.NotificationEvent{Sandbox: name, Agent: b.agent, Event: string(st.State), Title: title, Message: body}, now) {
 		b.shown = st

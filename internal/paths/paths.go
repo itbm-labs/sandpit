@@ -270,6 +270,11 @@ func (p Paths) HostMountsDir() string { return filepath.Join(p.DataDir, "host-mo
 // serial checks.
 func (p Paths) OrgPolicyStateFile() string { return filepath.Join(p.StateDir, "org-policy.json") }
 
+// NotificationsFile holds the last notifications about the agents, so that
+// a restart of the daemon does not repeat them. It has no text of an agent.
+// The file has mode 0600.
+func (p Paths) NotificationsFile() string { return filepath.Join(p.StateDir, "notifications.json") }
+
 // SecretHelpersFile holds the credential helper references of the
 // secrets: the helper and the key of each secret that a helper gives. It
 // holds no values. The file has mode 0600.
