@@ -41,6 +41,7 @@ func TestBuiltinProviders(t *testing.T) {
 				"user:sessions:claude_code", "user:mcp_servers", "user:file_upload",
 				"user:plugins", "user:privacy_consents:write",
 			},
+			GuestScopes: []string{"org:desktop_config", "user:projects:read", "user:projects:write"},
 			RefreshScopes: []string{
 				"user:profile", "user:inference", "user:sessions:claude_code",
 				"user:mcp_servers", "user:file_upload", "user:plugins",

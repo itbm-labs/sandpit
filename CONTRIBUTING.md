@@ -940,8 +940,9 @@ Sandpit copies some OAuth values from the agents: the client IDs, the
 endpoints, the authorize parameters, the redirect forms and the names of
 the agent files. A new agent version can change them.
 `scripts/oauth-drift.sh` checks the values against the npm packages of
-the agents. It downloads the packages with `npm pack`. It never installs
-or runs a package.
+the agents. It also checks the keys of the files for the first start of an
+agent (`internal/agents/setup.go`). It downloads the packages with
+`npm pack`. It never installs or runs a package.
 
 ```console
 $ scripts/oauth-drift.sh
@@ -952,7 +953,10 @@ $ scripts/oauth-drift.sh gemini@0.71.1
 With no agent, the script checks `claude-code`, `codex` and `gemini`.
 Without `--latest`, it checks the pinned version of the Dockerfile of the
 official template. The exit code is 0 when the packages have all values,
-1 when a value is missing or a download fails, and 2 for a usage error.
+1 when a value is missing, a login scope is new or a download fails, and 2
+for a usage error. Add a new scope to `Scopes` or `GuestScopes` of the
+provider in `internal/oauth/provider.go`. A new scope does not stop a login
+in a sandbox.
 Run the script before you change the pinned version of one of these
 agents. It needs `npm` and `node`.
 

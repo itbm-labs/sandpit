@@ -440,7 +440,7 @@ browser only when all these rules pass:
 4. The URL is the login URL of a service of the sandbox, or you approve
    it. A login URL must have the exact host and path of the provider, its
    client ID, `response_type=code`, a PKCE challenge with the method
-   `S256`, a state value and the known scopes. It can have no other
+   `S256`, a state value and 1 to 64 scopes. It can have no other
    parameters, and its redirect URI must follow the rules of the provider.
 5. The sandbox sent at most 5 URLs in the last minute, and at most 2 URLs
    at the same time.
@@ -454,6 +454,11 @@ hosts. With approvals off, a URL that needs an approval does not open. See
   of the host to the sandbox before the URL opens. A sandbox has at most 2
   such forwards. A forward closes 60 seconds after the login, after
   10 minutes with no login, or when the sandbox stops.
+- The daemon does not refuse a login URL with a scope that it does not
+  know, because a new version of an agent can add a scope. It writes a
+  warning with the scope to its log. The client ID, the redirect and the
+  PKCE challenge bind the login to the agent. The tokens stay on the host,
+  and the page of the provider shows the permissions before you allow them.
 - The daemon starts the browser with the URL as one argument, with no
   shell. With `oauth.open_command`, the URL is the last argument.
 - Logs and the policy log record only the host and the path of a URL. The
