@@ -330,8 +330,9 @@ kits.
 The sandbox has the state `starting` until the kit phases end. Then it has
 the state `running`, and the agent session starts. While the sandbox has
 the state `starting`, you can run a command in it with `sandpit exec`, for
-example to look at a hook that hangs. `sandpit stop` ends the phases and
-stops the sandbox. The next start then runs the open phases again.
+example to look at a hook that hangs. The MCP servers of the sandbox also
+work in this state, so a hook can use them. `sandpit stop` ends the phases
+and stops the sandbox. The next start then runs the open phases again.
 
 When the daemon stops during a phase, the sandbox keeps running. The next
 daemon goes on with the phase. No hook runs two times in one start of the
