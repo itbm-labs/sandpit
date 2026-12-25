@@ -404,7 +404,9 @@ func errWorktreeRoots() *apiError {
 //
 // Below the admin scope, a request cannot forward the SSH agent of the
 // host, use a template or a kit from host files, or give the host paths
-// of the kit options. Each host folder (the workspace, the mount sources
+// of the kit options. It also cannot share the package caches of all
+// projects: a sandbox that it makes could then change the packages of
+// projects that are not in its roots. Each host folder (the workspace, the mount sources
 // and the folder of a new worktree) must be in the roots of the token.
 func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiError {
 	traceHook("authorizeCreate")
@@ -419,6 +421,10 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 	if isHostTemplate(deref(body.Template)) {
 		return insufficientScope(tokens.ScopeAdmin, have).
 			withHint("A token below admin can use only registry templates. Push the template to a registry, or use a token with the admin scope.")
+	}
+	if deref(body.CacheScope) == api.PackageCacheScopeAll {
+		return insufficientScope(tokens.ScopeAdmin, have).
+			withHint("The cache scope all shares the package caches with the sandboxes of all projects. Leave cache_scope out, or use a token with the admin scope.")
 	}
 	for _, k := range deref(body.Kits) {
 		if e := needAdminForLayout(r, k.Ref); e != nil {

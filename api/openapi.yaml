@@ -2705,6 +2705,7 @@ components:
           items: {$ref: "#/components/schemas/PackageCacheName"}
         cache_scope:
           $ref: "#/components/schemas/PackageCacheScope"
+          description: The sandboxes that share the caches. `all` needs a token with the admin scope.
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
         display:
           $ref: "#/components/schemas/DisplaySize"
