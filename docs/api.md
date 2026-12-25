@@ -360,12 +360,13 @@ $ curl --unix-socket "$SOCK" -X POST \
 
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
-`resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `ports`, `workdir`, `pull`, `allow_network`,
-`deny_network`, `labels`, `kits`, `reject_capabilities`, `kit_options`,
-`mcp`, `credentials`, `accounts`, `restart_policy`, `idle_timeout_seconds`,
-`auto_remove`, `model`, `ask` and `start` (default `true`). If a sandbox
-for the same workspace, agent and mode exists, the operation returns it.
+`resources`, `mounts`, `shadows`, `worktree`, `worktree_from`, `include`,
+`include_uncommitted`, `clone_origin`, `ssh_agent`, `env`, `agent_args`,
+`ports`, `workdir`, `pull`, `allow_network`, `deny_network`, `labels`,
+`kits`, `reject_capabilities`, `kit_options`, `mcp`, `credentials`,
+`accounts`, `restart_policy`, `idle_timeout_seconds`, `auto_remove`, `model`,
+`ask` and `start` (default `true`). If a sandbox for the same workspace,
+agent and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `antigravity`, `copilot`,
   `cursor`, `droid`, `goose`, `grok`, `kiro`, `opencode`, `pi`,
@@ -425,8 +426,18 @@ for the same workspace, agent and mode exists, the operation returns it.
 - `mode: "clone"` needs a `workspace` that is the top folder of a Git
   repository, and no `shadows` and no `worktree`. Otherwise the request
   gives `400 invalid_argument`. When the host repository has a remote
-  `sandpit-<name>` with another URL, the request gives `409 conflict`. See
+  `sandpit-<name>` with another URL, the request gives `409 conflict`. The
+  clone gets the remote `origin` of the host repository, unless
+  `clone_origin` is `false` or the setting `clone.origin` is off. See
   [Clone mode](workspaces.md#clone-mode).
+- `worktree` makes a Git worktree with this branch on the host. The new branch
+  starts at `worktree_from` (a commit, a branch or a tag), or at the current
+  commit of the workspace.
+- `include` and `include_uncommitted` copy host files that Git does not have
+  into the clone or the new worktree. `include` has at most 100 patterns in
+  the syntax of `.gitignore`. A request with one of them needs
+  `mode: "clone"` or `worktree`, else it gives `400 invalid_argument`. See
+  [Copy files that Git does not have](workspaces.md#copy-files-that-git-does-not-have).
 - `ssh_agent` turns on SSH agent forwarding, for example
   `{"enabled": true, "keys": ["SHA256:..."], "confirm": true}`. With
   `enabled`, `keys` must have at least one key. `confirm` (an approval for
@@ -478,7 +489,8 @@ Other calls:
 | Restart | `POST /v1/sandboxes/{id}/restart?timeout=10` |
 | Change the settings | `PATCH /v1/sandboxes/{id}`. See [Change a sandbox](#change-a-sandbox). |
 | Read the logs | `GET /v1/sandboxes/{id}/logs?tail=100&follow=true`. See [Logs of a sandbox](#logs-of-a-sandbox). |
-| Remove | `DELETE /v1/sandboxes/{id}?force=true` |
+| Remove | `DELETE /v1/sandboxes/{id}?force=true`. With `worktree=true`, also the Git worktree that is the workspace: a worktree with work that is lost gives `409 conflict`, also with `force`. |
+| Check the clone of a sandbox in clone mode | `POST /v1/sandboxes/{id}/clone/check` |
 | Make a kit sandbox again from its kits | `POST /v1/sandboxes/{id}/recreate`. See [Kits](#kits). |
 
 ```console
@@ -556,7 +568,10 @@ The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
   `400 invalid_argument`.
 - `add_mounts` replaces the extra mount with the same `destination`.
   `remove_mounts` lists guest paths. Neither can change the workspace.
-- The mounts and the shadow folders of a sandbox with kits cannot change.
+- `add_shadows` takes the same paths and patterns as `shadows` of a create. A
+  pattern gives a shadow to each path that matches at the update.
+  `remove_shadows` takes paths only.
+- The mounts and the shadows of a sandbox with kits cannot change.
 
 ### The sandbox object
 
@@ -571,15 +586,19 @@ A sandbox object has these fields, and others:
 | `limited` | The features that work only partly: for example `docker`, `docker-network`, `file-events`, `resource-limits`, `helper-jail` and `file-ownership`. |
 | `ports` | The [published ports](#published-ports), with their live state. The field is not there when the sandbox has no published ports. |
 | `listening_ports` | The TCP ports that programs in the running sandbox listen on, also the ports that are not published. See [Published ports](#published-ports). |
-| `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest) and `ready` (true when the clone is complete). |
+| `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest), `ready` (true when the clone is complete) and `origin` (the URL of the remote `origin`). After the first check of the clone, also the time (`checked_at`), the number of commits that only the sandbox has (`unfetched_commits`), the number of commits that you did not merge (`unmerged_commits`), `uncommitted_files`, `stashes`, `branch`, `head` and `branches`. `unchecked` is true when the clone can have more work than these numbers tell. `note` tells why a check or an automatic fetch did not work. To check a running sandbox, use `POST /v1/sandboxes/{id}/clone/check`. |
+| `worktree` | Only for a sandbox that made its workspace with `worktree`: `repository` (the main work tree), `branch` and `new_branch` (true when Sandpit made the branch). |
+| `copied_files` | The host files that Sandpit copied into the clone or the worktree: `count`, and the first 20 `names`. |
+| `shared_with` | The names of the other running sandboxes that write to the workspace, for a sandbox in direct mode. |
 | `ssh_agent` | `{"enabled": false}` with no forwarding. Else `enabled`, `keys` and `confirm`. |
 | `services` | The credential services with a placeholder in the sandbox. |
 | `accounts` | The name of the account of each service that does not use the global secret. |
 | `mode` | `direct`, `mountless`, `clone` or `review`. |
 | `mounts` | The folders of the host in the sandbox. Each `source` is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
 | `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `files` is the number of these changes without the folders that only hold other changes. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
+| `guard` | The open [workspace alerts](#workspace-alerts): `open` (the number) and `alerts` (the newest 20). The field is not there when the sandbox has no open alert. |
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
-| `pending` | The settings of an update that wait for the next start: `resources`, `mounts`, `shadows` and `env` (only names). |
+| `pending` | The settings of an update that wait for the next start: `resources`, `mounts`, `shadows`, `shadow_files` (the items of `shadows` that are files) and `env` (only names). |
 | `restart_policy`, `idle_timeout_seconds`, `auto_remove` | See [Restart policy](concepts.md#restart-policy), [Idle timeout](concepts.md#idle-timeout) and [Automatic removal](concepts.md#automatic-removal). |
 | `last_used_at` | The last use of the sandbox. The daemon measures it about each 30 seconds. |
 | `network_received_bytes`, `network_sent_bytes` | The network data of the sandbox since the daemon connected to this run. |
@@ -636,8 +655,8 @@ workspace changes only when you apply the changes. See
 
 | Task | Request |
 | --- | --- |
-| List the changes | `GET /v1/sandboxes/{id}/diff` (filters: `path`; and `stat`) |
-| Get the changes as a patch | `GET /v1/sandboxes/{id}/diff/patch` (filters: `path`; and `context`) |
+| List the changes | `GET /v1/sandboxes/{id}/diff` (filters: `path`, `git` and `ignored`; and `stat`) |
+| Get the changes as a patch | `GET /v1/sandboxes/{id}/diff/patch` (filters: `path` and `ignored`; and `context` and `binary`) |
 | Get the patch of the changes that you saw | `POST /v1/sandboxes/{id}/diff/patch` |
 | Apply or discard changes | `POST /v1/sandboxes/{id}/apply` |
 
@@ -662,10 +681,28 @@ $ curl --unix-socket "$SOCK" -X POST \
     http://sandpitd/v1/sandboxes/claude-review/apply
 ```
 
+The diff and the patch also work in clone mode. They compare the clone with the
+newest commit that the host repository also has. The diff then has the field
+`clone`: `base` and `head` (the commits), `branch`, `commits` (the number of
+commits from `base` to `head`) and `uncommitted` (true when `changes` also has
+the files that are not committed; false for a stopped sandbox). It has no `git`
+and no `ignored`, the changes have no digests and no sizes, and an apply gives
+`400 invalid_argument`. A diff gets no commits into the host repository: for
+this, use `POST /v1/sandboxes/{id}/clone/check`.
+
 - `path` selects the changes at a path, or in a folder. A path is relative
   to the workspace, or absolute in the workspace. Repeat the parameter for
   more paths. With no `path`, the request selects all changes.
-- The diff has `changes`, `totals`, `truncated`, `hidden` and `warnings`.
+- The changes in `.git` folders and of the paths that `.gitignore` ignores
+  are not in `changes`. The diff and the answer of an apply count them in
+  `git` and `ignored`. `git` also has `commits`, the number of commits that
+  the host does not have. With `git=true` or `ignored=true`, or with a `path`
+  that is in a `.git` folder or that is ignored, the changes are in
+  `changes`. See [Git data and ignored
+  paths](workspaces.md#git-data-and-ignored-paths). An older daemon has no
+  `git` and no `ignored` in its answers, and lists all changes.
+- The diff has `changes`, `totals`, `truncated`, `hidden`, `git`, `ignored`
+  and `warnings`.
   Each change has `path`, `kind` (`added`, `modified`, `deleted` or
   `type_changed`), `old` (the host entry), `new` (the sandbox entry),
   `binary`, `conflict`, `refused`, `notes`, `old_digest` and `new_digest`.
@@ -673,8 +710,8 @@ $ curl --unix-socket "$SOCK" -X POST \
 - A digest is `sha256:<hex>`, of the content of a file or of the target
   of a symbolic link. It is `dir` for a folder, `other` for another type of
   entry, and `absent` when the entry does not exist.
-- The notes are `mode`, `executable`, `setuid-dropped`, `host-code` and
-  `large`. Examine a change with notes before you apply it.
+- The notes are `mode`, `executable`, `setuid-dropped`, `host-code`,
+  `host-edited` and `large`. Examine a change with notes before you apply it.
 - The paths, the link targets and the patch come from the guest. They are
   untrusted data. Show them only as escaped text.
 - The patch has the format of `git diff`, with the content type
@@ -687,16 +724,27 @@ $ curl --unix-socket "$SOCK" -X POST \
   breaks the connection. Do not use a patch that you could not read to
   the end.
 - `POST /v1/sandboxes/{id}/apply` takes `paths` (empty means all changes,
-  at most 100000), `discard`, `dry_run`, `overwrite` and `expect`. Its
+  at most 100000), `discard`, `dry_run`, `overwrite`, `merge`,
+  `conflict_markers`, `skip_conflicts`, `ignored` and `expect`. Its
   request body can have at most 8 MiB. The body of the other JSON requests
   can have at most 1 MiB.
 - The answer of an apply is `200` also when changes are refused or in
-  conflict. Each item has `path`, `action` (`write`, `delete`, `mkdir`,
-  `symlink`, `chmod` or `discard`), `status` (`applied`, `planned`,
+  conflict. Each item has `path`, `action` (`write`, `merge`, `delete`,
+  `mkdir`, `symlink`, `chmod` or `discard`), `status` (`applied`, `planned`,
   `skipped`, `refused` or `conflict`) and `reason`. The answer also has
   the counts `applied`, `refused` and `conflicts`.
-- With no `overwrite`, one change in conflict stops the apply: the daemon
-  writes nothing, and the other items have the status `skipped`.
+- One change in conflict stops the apply: the daemon writes nothing, and the
+  other items have the status `skipped`. These options change this rule:
+  - `overwrite` writes the sandbox version over the host version.
+  - `merge` merges the text files that the host and the sandbox changed. Such
+    an item has the action `merge`. A file with changes to the same lines
+    stays in conflict.
+  - `conflict_markers`, with `merge`, writes also such a file, with conflict
+    markers. The item then has the number of conflicts in `merge_conflicts`.
+  - `skip_conflicts` leaves out only the changes in conflict and the changes
+    that need them.
+  `overwrite` does not work with `merge` and `skip_conflicts`. See [Conflicts
+  with the host](workspaces.md#conflicts-with-the-host).
 - `dry_run` checks the changes and writes nothing. The items then have the
   status `planned`.
 - One apply writes at most 64 GiB of file data.
@@ -729,6 +777,32 @@ Errors:
 | A stopped sandbox on a microVM backend. A stopped gVisor sandbox works. | `409 conflict`, with the hint "Start the sandbox: sandpit start NAME" |
 | A patch with `expect`, and the changes are not the changes of `expect`. | `409 conflict`. Get the diff again. |
 | The guest agent of the sandbox does not have review mode. | `503 unavailable`. Stop and start the sandbox. |
+
+## Workspace alerts
+
+The daemon makes an alert when a sandbox changes something that can run code
+on the host. See [Protected Git paths](workspaces.md#protected-git-paths).
+
+| Method and path | Task |
+| --- | --- |
+| `GET /v1/guard/alerts` | List the alerts, the newest first. `sandbox` selects a sandbox by ID or name, also a removed one. `closed=true` adds the closed alerts. |
+| `GET /v1/guard/alerts/{id}` | Get an alert with its change as a unified diff. |
+| `POST /v1/guard/alerts/{id}/restore` | Put the copy back. |
+| `POST /v1/guard/alerts/{id}/accept` | Close the alert, and change no file. |
+| `DELETE /v1/guard/alerts/{id}` | Delete the alert and its copy. |
+| `POST /v1/sandboxes/{id}/guard/check` | Compare the files with the start of the session. Get the open alerts that no earlier call of this operation returned. |
+
+- The list needs the scope `read`. The diff and the check need `run`, because
+  they have text of the workspace. The other calls need `admin`: a hook that you
+  restore runs on the host.
+- `kind` is `git-hook-restored`, `git-config` or `host-file`. `action` tells
+  what Sandpit did. `command` is the command line that undoes it.
+- The paths, the messages and the diff have text of the sandbox. They are
+  untrusted data. Show them only as escaped text.
+- A restore of an alert with no copy gives `409 conflict`. `restorable` tells if
+  there is one.
+- A restore never deletes a file. When another file is in the place, the daemon
+  keeps it as a closed alert with the action `replaced`.
 
 ## Published ports
 
@@ -1347,7 +1421,7 @@ reference, and the files that a pull left when it stopped. With `"all": true`,
 it also removes each template that no sandbox uses. Kits stay. The answer has
 `templates`, `freed_bytes` and `leftover_bytes`, the part of `freed_bytes` that
 no template used. With `"dry_run": true`, the daemon removes nothing. While a
-pull, a create or a recreate runs, the answer is `409 conflict`.
+pull, a create, a recreate or an import runs, the answer is `409 conflict`.
 
 `GET /v1/system/info` gives `backends` and `default_backend`:
 
@@ -1901,8 +1975,9 @@ These are the alert kinds:
 | Kind | Meaning |
 | --- | --- |
 | `credential-misuse` | Sandpit blocked a request that sent a credential to a host outside its binding. |
-| `git-hook-restored` | Sandpit put back a Git hook that changed. |
-| `git-config` | The Git guard found a dangerous Git setting, or it cannot watch a Git folder. |
+| `git-hook-restored` | Sandpit removed or restored a Git hook. |
+| `git-config` | The Git guard found or removed a dangerous Git setting, or it cannot watch a Git folder. |
+| `host-file` | A file in the workspace changed that can run code on the host, for example `.vscode/tasks.json`. |
 | `hard-link` | A file in the workspace has more than one hard link. |
 | `network-folder` | The workspace is on network storage or in a cloud-synced folder. |
 | `disk-usage` | The disk of a sandbox uses 80 or 90 percent of its limit, or a sandbox above its limit starts. `details` has `sandbox`, `bytes`, `limit` and `percent`. |
@@ -1913,7 +1988,7 @@ These are the alert kinds:
 | `event-sink` | An event sink failed for 5 minutes. |
 | `credential-helper` | A credential helper failed or did not answer in time. |
 | `driver-plugin` | A driver plug-in stopped or failed its health check. |
-| `auto-remove` | The daemon did not remove a sandbox with `auto_remove` after its stop, because of changes of review mode that are not applied, or because of an error. |
+| `auto-remove` | The daemon did not remove a sandbox with `auto_remove` after its stop, because of changes of review mode that are not applied, because of work of clone mode that is not on the host, or because of an error. |
 | `auth-blocked` | The daemon blocks a source after 20 failed authentications in one minute. |
 | `credential-rate` | A credential binding of a sandbox is over its rate limit. See [Rate limits](credentials.md#rate-limits). |
 | `credential-rejected` | A server refused a credential that Sandpit wrote into a request. See [When a server refuses a secret](credentials.md#when-a-server-refuses-a-secret). |
@@ -2064,6 +2139,8 @@ endpoints:
 | List the changes of a review sandbox | `SandboxDiff(ctx, sandbox, &client.DiffOptions{Paths: ..., Stat: true})` |
 | Get the patch of a review sandbox | `SandboxPatch(ctx, sandbox, &client.PatchOptions{Paths: ..., Context: ...})` |
 | Apply or discard changes | `ApplySandboxChanges(ctx, sandbox, api.ReviewApply{...})` |
+| List the workspace alerts, show, restore, accept or delete one | `GuardAlerts(ctx, sandbox, closed)`, `GuardChange(ctx, id)`, `RestoreGuardAlert(ctx, id)`, `AcceptGuardAlert(ctx, id)`, `DeleteGuardAlert(ctx, id)` |
+| Get the new workspace alerts of a sandbox | `CheckGuards(ctx, sandbox)` |
 | Start an OAuth login | `StartSecretLogin(ctx, scope, name, api.SecretLoginRequest{Method: api.SecretLoginMethodManual})` |
 | Give the code of a manual login | `SubmitOperationCode(ctx, operationID, code)` |
 | Cancel a create, a login, a template save, an import or a kit pull | `CancelOperation(ctx, operationID)` |

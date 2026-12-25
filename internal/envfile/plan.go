@@ -27,6 +27,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -1043,15 +1044,15 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	return out
 }
 
-// sameShadows tells if the shadow folders of the file (workspace paths)
-// are the shadow folders of the sandbox (guest paths).
+// sameShadows tells if the shadows of the file (workspace paths) are the
+// shadows of the sandbox (guest paths). The suffix ":file" gives the type of
+// a path, and the sandbox does not show it. The sandbox has the paths that a
+// pattern gave at the create, which can be none, and not the pattern.
 func sameShadows(want, have []string) bool {
-	if len(want) != len(have) {
-		return false
-	}
 	used := make([]bool, len(have))
+	var patterns []review.Pattern
 	for _, w := range want {
-		w = path.Clean(filepath.ToSlash(w))
+		w = path.Clean(filepath.ToSlash(strings.TrimSuffix(w, ":file")))
 		found := false
 		for i, h := range have {
 			if !used[i] && (h == w || strings.HasSuffix(h, "/"+w)) {
@@ -1059,11 +1060,32 @@ func sameShadows(want, have []string) bool {
 				break
 			}
 		}
-		if !found {
+		if found {
+			continue
+		}
+		p, err := review.ParsePattern(w)
+		if err != nil || !review.IsPattern(w) {
+			return false
+		}
+		patterns = append(patterns, p)
+	}
+	for i, h := range have {
+		if !used[i] && !slices.ContainsFunc(patterns, func(p review.Pattern) bool { return matchEnd(p, h) }) {
 			return false
 		}
 	}
 	return true
+}
+
+// matchEnd tells if the pattern p matches the guest path h, for some
+// workspace folder in h.
+func matchEnd(p review.Pattern, h string) bool {
+	for ok := true; ok; _, h, ok = strings.Cut(h, "/") {
+		if h != "" && (p.Match(h, false) || p.Match(h, true)) {
+			return true
+		}
+	}
+	return false
 }
 
 func mountText(m api.Mount) string {

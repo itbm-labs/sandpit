@@ -137,7 +137,7 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 			AgentArgs: slices.Clone(sb.AgentArgs),
 			CreatedAt: sb.CreatedAt,
 
-			ShadowDirs:         slices.Clone(sb.ShadowDirs),
+			ShadowDirs:         exportShadowDirs(sb),
 			RestartPolicy:      string(sb.RestartPolicy),
 			IdleTimeoutSeconds: int64(sb.IdleTimeout / time.Second),
 		},
@@ -153,6 +153,7 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 		TemplateBytes: tplBytes,
 		DockerData:    sb.Docker != nil && *sb.Docker,
 	}
+	man.Sandbox.ShadowFiles = sb.currentSettings().shadowFiles()
 	if hasWorkspace(sb.Mode) {
 		man.Sandbox.Workspace = sb.Workspace
 	}
@@ -430,11 +431,13 @@ func (m *manager) reviewChanges(ctx context.Context, e *entry, locked bool) int 
 		return last
 	}
 	defer r.close()
-	d, xerr := r.compare(ctx, nil)
+	// The Git data and the ignored files of the sandbox move with its disk, so
+	// they do not count.
+	d, xerr := r.compare(ctx, compareOptions{})
 	if xerr != nil {
 		return last
 	}
-	m.observeReview(e, d, r.base)
+	r.observeDiff(ctx, d)
 	n := len(d.Changes)
 	if d.Truncated && n == 0 {
 		n = 1
@@ -575,7 +578,7 @@ func (m *manager) exportError(ctx context.Context, name string, err error) error
 }
 
 // moveExcludes returns the guest paths that a move in layer mode leaves
-// out: the Sandpit guest files, the mounts and the shadow folders. The
+// out: the Sandpit guest files, the mounts and the shadow paths. The
 // workspace on the sandbox disk and the history stay in.
 func moveExcludes(sb *Sandbox) []string {
 	var out []string

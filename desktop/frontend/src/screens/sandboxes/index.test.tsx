@@ -83,6 +83,60 @@ describe("Sandboxes screen", () => {
     expect(mockCalls("SandboxService.Remove").map((c) => c.args)).toEqual([["sb-7f3a9c", true]]);
   });
 
+  it("tells which work of a clone goes away with the sandbox", async () => {
+    renderScreen();
+    await rows();
+    fireEvent.click(within(row("sb-c4e512")).getByRole("button", { name: "More actions for gemini-docs" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
+    expect(screen.getAllByTestId("remove-clone").map((p) => p.textContent)).toEqual([
+      "The clone has 1 file that is not committed. This work is lost.",
+    ]);
+    expect(screen.queryByTestId("remove-worktree")).toBeNull();
+  });
+
+  it("removes the Git worktree only when the user selects it", async () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-7f3a9c");
+    if (!sb) {
+      throw new Error("no sandbox");
+    }
+    sb.worktree = { branch: "feat/x", new_branch: true, repository: "/home/dev/src/app" };
+    renderScreen();
+    await rows();
+    const open = () => {
+      fireEvent.click(within(row("sb-7f3a9c")).getByRole("button", { name: "More actions for claude-sandpit" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Remove…" }));
+      return screen.getByTestId("confirm-dialog");
+    };
+    let dialog = open();
+    expect(dialog.textContent).toContain("The worktree and its branch stay on the host.");
+    fireEvent.click(within(dialog).getByTestId("remove-worktree"));
+    expect(dialog.textContent).toContain("Sandpit refuses this when the worktree has work that is lost");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    // A new question starts with the box off.
+    dialog = open();
+    expect((within(dialog).getByTestId("remove-worktree") as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(within(dialog).getByTestId("remove-worktree"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-row").length).toBe(3));
+    expect(mockCalls("SandboxService.RemoveWithWorktree").map((c) => c.args)).toEqual([["sb-7f3a9c", true]]);
+    expect(mockCalls("SandboxService.Remove")).toEqual([]);
+  });
+
+  it("names the sandboxes with work in a clone first in a long question", async () => {
+    const docs = mockState().sandboxes.find((s) => s.id === "sb-c4e512")!;
+    docs.name = "zz-docs";
+    for (let i = 0; i < 10; i++) {
+      mockState().sandboxes.push({ ...docs, id: `sb-0000${i}`, name: `a${i}`, mode: "mountless" as typeof docs.mode, clone: undefined });
+    }
+    renderScreen();
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-row").length).toBe(14));
+    fireEvent.click(all());
+    fireEvent.click(screen.getByTestId("bulk-remove"));
+    const items = Array.from(screen.getByTestId("remove-names").querySelectorAll("li")).map((e) => e.textContent);
+    expect(items[0]).toBe("zz-docsThe clone has 1 file that is not committed. This work is lost.");
+    expect(items.at(-1)).toBe("and 4 more");
+  });
+
   it("does not remove when the user cancels", async () => {
     renderScreen();
     await rows();
@@ -362,7 +416,7 @@ describe("the list of the Sandboxes screen", () => {
     const dialog = screen.getByRole("dialog", { name: "Remove 3 sandboxes?" });
     expect(Array.from(dialog.querySelectorAll("li")).map((e) => e.textContent)).toEqual([
       "codex-webapp (runs now) (review mode)",
-      "gemini-docs",
+      "gemini-docsThe clone has 1 file that is not committed. This work is lost.",
       "shell-scratch",
     ]);
     expect(dialog.textContent).toContain("One of them runs now. Sandpit stops it first.");

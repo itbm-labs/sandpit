@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -462,6 +463,8 @@ func TestGVisorReplayProbe(t *testing.T) {
 		switch {
 		case line == "probe-ready":
 			writeTestFile(t, filepath.Join(ws, "hostdir", "host.txt"), "from the host", 0o644)
+		case line == "probe-write":
+			writeTestFile(t, filepath.Join(ws, "hostdir", "guest.txt"), "from the host", 0o644)
 		case strings.HasPrefix(line, "probe-host "):
 			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "probe-host ")), &hostEvents); err != nil {
 				t.Fatalf("bad line %q: %v", line, err)
@@ -529,5 +532,44 @@ func guestReplayProbe(t *testing.T) {
 	for _, r := range runReplayProbe(t, "/ws", "/ro") {
 		b, _ := json.Marshal(r)
 		fmt.Println("probe-result " + string(b))
+	}
+
+	// One change gives the events one time: the events of the guest kernel for
+	// a write in the guest, and the events of the replay for a host write.
+	r, err := openFSReplay("", []string{"/ws"}, newLogger(io.Discard))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.close()
+	startFSSeen(t, r, "hostdir")
+	const file = "/ws/hostdir/guest.txt"
+	events := func(want ...string) {
+		t.Helper()
+		if got := quietEvents(t, w); !slices.Equal(got, want) {
+			t.Errorf("guest events %q, want %q", got, want)
+		}
+	}
+	quietEvents(t, w)
+	for _, kind := range []string{guestproto.FSCreate, guestproto.FSWrite} {
+		writeTestFile(t, file, "from the guest: "+kind, 0o644)
+		if got := quietEvents(t, w); !slices.Contains(got, "guest.txt:MODIFY") {
+			t.Fatalf("the guest events of a guest write are %q", got)
+		}
+		r.replay([]guestproto.FSEvent{fsEv(kind, "hostdir/guest.txt")})
+		events()
+	}
+	fmt.Println("probe-write")
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if b, _ := os.ReadFile(file); string(b) == "from the host" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the guest does not see the second host write")
+		}
+	}
+	quietEvents(t, w)
+	for _, want := range [][]string{replayFileEvents("guest.txt"), nil} {
+		r.replay([]guestproto.FSEvent{fsEv(guestproto.FSWrite, "hostdir/guest.txt")})
+		events(want...)
 	}
 }

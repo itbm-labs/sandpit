@@ -61,7 +61,7 @@ func TestRemovePrunesDanglingTemplate(t *testing.T) {
 }
 
 // The composed image of the kits goes when the last sandbox that uses it
-// goes. The kit stays. While a recreate runs, the images stay.
+// goes. The kit stays. While a recreate or an import runs, the images stay.
 func TestRemovePrunesKitImage(t *testing.T) {
 	te := newTestEnv(t)
 	ref := writeGrantKitLayout(t)
@@ -83,18 +83,22 @@ func TestRemovePrunesKitImage(t *testing.T) {
 		t.Fatalf("the image went while a sandbox uses it: %v", err)
 	}
 
-	// A recreate holds the images.
-	te.mi.opMu.Lock()
-	te.mi.ops["op-recreate"] = &Operation{ID: "op-recreate", Kind: OpRecreate, State: OpRunning}
-	te.mi.opMu.Unlock()
-	te.mustOp(te.m.Remove(bg, b.Name, false))
-	te.mi.pruneTemplates()
-	if _, err := te.tpl.Get(img.Digest); err != nil {
-		t.Fatalf("the image went while a recreate runs: %v", err)
+	// A recreate and an import hold the images.
+	setOp := func(kind string, state OpState) {
+		te.mi.opMu.Lock()
+		defer te.mi.opMu.Unlock()
+		te.mi.ops["op-image"] = &Operation{ID: "op-image", Kind: kind, State: state}
 	}
-	te.mi.opMu.Lock()
-	te.mi.ops["op-recreate"].State = OpSucceeded
-	te.mi.opMu.Unlock()
+	setOp(OpRecreate, OpRunning)
+	te.mustOp(te.m.Remove(bg, b.Name, false))
+	for _, kind := range []string{OpRecreate, OpSandboxImport} {
+		setOp(kind, OpRunning)
+		te.mi.pruneTemplates()
+		if _, err := te.tpl.Get(img.Digest); err != nil {
+			t.Fatalf("the image went while %s runs: %v", kind, err)
+		}
+	}
+	setOp(OpSandboxImport, OpSucceeded)
 
 	te.mi.pruneTemplates()
 	if _, err := te.tpl.Get(img.Digest); !errors.Is(err, templates.ErrNotFound) {

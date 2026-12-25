@@ -14,11 +14,14 @@ def _get_kwargs(
     id: str,
     *,
     force: bool | Unset = False,
+    worktree: bool | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["force"] = force
+
+    params["worktree"] = worktree
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -58,12 +61,14 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     force: bool | Unset = False,
+    worktree: bool | Unset = UNSET,
 ) -> Response[Error | Operation]:
     """Stop and remove a sandbox and its disk.
 
     Args:
         id (str):
         force (bool | Unset):  Default: False.
+        worktree (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -76,6 +81,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         id=id,
         force=force,
+        worktree=worktree,
     )
 
     response = client.get_httpx_client().request(
@@ -90,12 +96,14 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     force: bool | Unset = False,
+    worktree: bool | Unset = UNSET,
 ) -> Error | Operation | None:
     """Stop and remove a sandbox and its disk.
 
     Args:
         id (str):
         force (bool | Unset):  Default: False.
+        worktree (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -109,6 +117,7 @@ def sync(
         id=id,
         client=client,
         force=force,
+        worktree=worktree,
     ).parsed
 
 
@@ -117,12 +126,14 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     force: bool | Unset = False,
+    worktree: bool | Unset = UNSET,
 ) -> Response[Error | Operation]:
     """Stop and remove a sandbox and its disk.
 
     Args:
         id (str):
         force (bool | Unset):  Default: False.
+        worktree (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -135,6 +146,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         id=id,
         force=force,
+        worktree=worktree,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -147,12 +159,14 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     force: bool | Unset = False,
+    worktree: bool | Unset = UNSET,
 ) -> Error | Operation | None:
     """Stop and remove a sandbox and its disk.
 
     Args:
         id (str):
         force (bool | Unset):  Default: False.
+        worktree (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -167,5 +181,6 @@ async def asyncio(
             id=id,
             client=client,
             force=force,
+            worktree=worktree,
         )
     ).parsed

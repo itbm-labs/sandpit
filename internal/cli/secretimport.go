@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -188,7 +189,7 @@ func (a *app) importSecrets(cmd *cobra.Command, c *client.Client, scope string, 
 	case !o.yes:
 		again := strings.TrimSpace(cmd.CommandPath() + " " + strings.Join(names, " "))
 		for _, f := range o.files {
-			again += " --env-file " + shellWord(f)
+			again += " --env-file " + shellquote.Word(f)
 		}
 		for _, f := range []struct {
 			set  bool

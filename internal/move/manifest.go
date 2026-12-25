@@ -86,6 +86,9 @@ type Sandbox struct {
 	SSHAgent  *SSHAgent         `json:"ssh_agent,omitempty"`
 	Ports     []Port            `json:"ports,omitempty"`
 	CreatedAt time.Time         `json:"created_at"`
+	// ShadowFiles are the items of Shadows that are files. The others are
+	// folders. An old daemon does not know this field.
+	ShadowFiles []string `json:"shadow_files,omitempty"`
 	// Display is the screen size of the virtual display, or nil for a
 	// sandbox with no display. The manager checks the size.
 	Display *Display `json:"display,omitempty"`
@@ -567,6 +570,7 @@ func (m *Manifest) checkText() error {
 		str("sandbox.mounts", mt.Source+mt.Destination)
 	}
 	list("sandbox.shadows", sb.Shadows)
+	list("sandbox.shadow_files", sb.ShadowFiles)
 	list("sandbox.shadow_dirs", sb.ShadowDirs)
 	dict("sandbox.labels", sb.Labels)
 	dict("sandbox.accounts", sb.Accounts)

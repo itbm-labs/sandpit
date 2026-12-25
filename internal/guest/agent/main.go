@@ -148,6 +148,10 @@ type agent struct {
 	quit     chan struct{}
 	quitOnce sync.Once
 	shutOnce sync.Once
+	// stopMu makes a quiesce and a shutdown run one at a time. gate refuses
+	// new processes after them (quiesce.go).
+	stopMu sync.Mutex
+	gate   quietGate
 }
 
 func run(o options) int {
@@ -587,8 +591,12 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.diskBuild(req, st)
 	case guestproto.OpReviewList:
 		a.reviewList(req, st)
+	case guestproto.OpReviewBoot:
+		a.reviewBoot(st)
 	case guestproto.OpReviewGet:
 		a.reviewGet(req, st)
+	case guestproto.OpReviewSync:
+		a.reviewSync(st)
 	case guestproto.OpBrowserAccept:
 		a.browserAccept(req, st)
 	case guestproto.OpAgentFiles:
@@ -607,6 +615,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.opDisplayStatus(st)
 	case guestproto.OpDisplayConnect:
 		a.opDisplayConnect(st)
+	case guestproto.OpQuiesce:
+		a.opQuiesce(req, st)
 	default:
 		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
 	}
@@ -629,11 +639,7 @@ func (a *agent) processLookup(port uint16) guestproto.Response {
 }
 
 func (a *agent) opShutdown(req guestproto.Request, st net.Conn) {
-	timeout := defaultShutdownTimeout
-	if req.TimeoutMS > 0 {
-		timeout = min(time.Duration(req.TimeoutMS)*time.Millisecond, maxShutdownTimeout)
-	}
-	a.shutdown(timeout)
+	a.shutdown(stopTimeout(req))
 	_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
 	if a.opts.vm {
 		// The VM powers off when run ends. Wait until the daemon closes
@@ -645,56 +651,32 @@ func (a *agent) opShutdown(req guestproto.Request, st net.Conn) {
 	a.requestQuit()
 }
 
-// shutdown stops all processes: SIGTERM to each exec process group and to
-// dockerd, a wait of up to timeout, then SIGKILL to the rest. As PID 1, it
-// also gives SIGTERM and the same wait to all other processes. Then it
-// writes the file system caches to disk. A second call waits for the first.
+// stopTimeout returns the timeout of a request that stops the processes.
+func stopTimeout(req guestproto.Request) time.Duration {
+	if req.TimeoutMS > 0 {
+		return min(time.Duration(req.TimeoutMS)*time.Millisecond, maxShutdownTimeout)
+	}
+	return defaultShutdownTimeout
+}
+
+// shutdown stops all processes (endProcesses). Then it writes the data of the
+// file systems to the disks.
+//
 // In a microVM, the VM powers off after the shutdown, when run ends (see
 // bootVM). The answer of the shutdown call thus gets to the daemon first.
 func (a *agent) shutdown(timeout time.Duration) {
+	a.stopMu.Lock()
+	defer a.stopMu.Unlock()
 	a.shutOnce.Do(func() {
 		a.log.printf("shutdown: stopping all processes (timeout %v)", timeout)
-		deadline := time.Now().Add(timeout)
-		waits, groups := a.execs.terminate()
-		var dockerExited <-chan struct{}
-		docker := a.dockerSup()
-		if docker != nil {
-			if ch := docker.terminate(); ch != nil {
-				waits = append(waits, ch)
-				dockerExited = ch
-			}
-		}
-		disp := a.displaySupervisor()
-		if disp != nil {
-			waits = append(waits, disp.terminate())
-		}
-		var left int
-		if a.opts.pid1 {
-			left = a.terminateOthers(groups, dockerExited, deadline)
-		} else {
-			left = waitAll(waits, deadline)
-		}
-		if left > 0 {
-			a.log.printf("shutdown: %d processes did not stop in time; sending SIGKILL", left)
-		}
-		a.execs.kill()
-		if docker != nil {
-			docker.kill()
-		}
-		if disp != nil {
-			disp.kill()
-		}
-		if a.opts.pid1 {
-			// As PID 1, a signal to -1 goes to all other processes.
-			_ = syscall.Kill(-1, syscall.SIGKILL)
-		}
-		waitAll(waits, time.Now().Add(2*time.Second))
+		a.gate.close()
+		a.endProcesses("shutdown", timeout, a.execs.terminate, 0)
 		unix.Sync()
 		a.log.printf("shutdown: done")
 	})
 }
 
-// terminateOthers is the part of a shutdown that only PID 1 can do. The
+// terminateOthers is the part of endProcesses that only PID 1 can do. The
 // exec leaders are not the only processes: an exec can leave background
 // processes when it exits, a daemon or a nohup server calls setsid, and an
 // interactive shell puts each job in its own process group. Each process
@@ -704,18 +686,18 @@ func (a *agent) shutdown(timeout time.Duration) {
 // terminal and gets no SIGHUP: for many daemons, this signal means that
 // they must read their settings again. dockerd stops first, because it stops its containers with
 // their own stop signals. Then terminateOthers waits until no process
-// other than PID 1 runs, or until the deadline. It returns the number of
-// processes that still run.
-func (a *agent) terminateOthers(groups map[int]bool, dockerExited <-chan struct{}, deadline time.Time) int {
+// other than PID 1 and keep runs, or until the deadline. It returns the number
+// of processes that still run.
+func (a *agent) terminateOthers(what string, groups map[int]bool, dockerExited <-chan struct{}, deadline time.Time, keep int) int {
 	if dockerExited != nil {
 		select {
 		case <-dockerExited:
 		case <-time.After(time.Until(deadline)):
 		}
 	}
-	procs, err := listProcs(a.opts.procRoot)
+	procs, err := a.otherProcs(keep)
 	if err != nil {
-		a.log.printf("shutdown: list the processes: %v", err)
+		a.log.printf("%s: list the processes: %v", what, err)
 		return 1
 	}
 	for _, p := range procs {
@@ -729,7 +711,7 @@ func (a *agent) terminateOthers(groups map[int]bool, dockerExited <-chan struct{
 		_ = syscall.Kill(p.pid, syscall.SIGCONT)
 	}
 	for {
-		procs, err := listProcs(a.opts.procRoot)
+		procs, err := a.otherProcs(keep)
 		if err != nil {
 			return 1
 		}

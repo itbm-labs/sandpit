@@ -527,12 +527,34 @@ func worktreeCheck(r *http.Request) func(workspace.Info) bool {
 	}
 }
 
+// authorizeWorktreeRemove checks the removal of the worktree of the sandbox
+// key with the token of r. The removal deletes a host folder and an entry in
+// the main Git directory, so a run token needs both in its roots, as for the
+// create of the worktree. The manager checks the rest, and a sandbox that is
+// not there.
+func (s *server) authorizeWorktreeRemove(r *http.Request, m sandboxManager, key string) *apiError {
+	allowed := worktreeCheck(r)
+	if allowed == nil {
+		return nil
+	}
+	sb, err := m.Lookup(key)
+	if err != nil || sb.Workspace == "" {
+		return nil
+	}
+	ws, err := workspace.Inspect(sb.Workspace)
+	if err == nil && !allowed(ws) {
+		return forbidden("the worktree of the sandbox is not in the roots of the token").
+			withHint("Remove only the sandbox, or use a token with a root that holds the worktree and the main Git directory.")
+	}
+	return nil
+}
+
 // worktreeInRoots tells if a worktree of branch for the workspace ws stays
 // in roots. workspace.CreateWorktree uses a linked worktree that has the
-// branch, or makes "<work tree>.worktrees/<branch>". So the work tree, the
-// folder "<work tree>.worktrees", the new folder in it and each linked
-// worktree of the branch must be in roots. It reads the Git files of the repository with size
-// limits, and gives false when it cannot read them.
+// branch, or makes "<main work tree>.worktrees/<branch>". So the work tree, the
+// folder "<main work tree>.worktrees", the new folder in it and each linked
+// worktree of the branch must be in roots. It reads the Git files of the
+// repository with size limits, and gives false when it cannot read them.
 //
 // The workspace must be in roots as the request gives it. The other
 // folders come from its real path, so they must be in the real path of a
@@ -547,11 +569,16 @@ func worktreeInRoots(roots []string, ws, branch string) bool {
 	}
 	roots = realRoots(roots)
 	top, ok := findWorkTree(real)
-	if !ok || !insideRoots(roots, top) || !insideRoots(roots, top+".worktrees") {
+	if !ok || !insideRoots(roots, top) {
+		return false
+	}
+	info, err := workspace.Inspect(top)
+	if err != nil {
 		return false
 	}
 	// A part of the branch name can be a symbolic link in the folder.
-	if !insideRoots(roots, filepath.Join(top+".worktrees", filepath.FromSlash(branch))) {
+	folder := workspace.WorktreeFolder(info, branch)
+	if !insideRoots(roots, filepath.Dir(workspace.WorktreeFolder(info, "x"))) || !insideRoots(roots, folder) {
 		return false
 	}
 	common, ok := gitCommonDir(top)

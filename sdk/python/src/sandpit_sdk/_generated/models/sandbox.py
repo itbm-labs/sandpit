@@ -16,7 +16,9 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
     from ..models.clone_info import CloneInfo
+    from ..models.copied_files import CopiedFiles
     from ..models.display_size import DisplaySize
+    from ..models.guard_info import GuardInfo
     from ..models.listening_port import ListeningPort
     from ..models.memory_kill import MemoryKill
     from ..models.model_server import ModelServer
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
     from ..models.sandbox_pending import SandboxPending
     from ..models.ssh_agent_config import SSHAgentConfig
     from ..models.template_ref import TemplateRef
+    from ..models.worktree_info import WorktreeInfo
 
 
 T = TypeVar("T", bound="Sandbox")
@@ -108,7 +111,8 @@ class Sandbox:
               stopped the sandbox.
             - `idle-timeout`: nobody used the sandbox for its idle timeout,
               and the daemon stopped it.
-        shadows (list[str] | Unset):
+        shadows (list[str] | Unset): The paths in the sandbox that have a sandbox-local folder or file.
+        shadow_files (list[str] | Unset): The items of `shadows` that are files. The others are folders.
         workdir (str | Unset): The folder where the agent starts.
         started_at (datetime.datetime | None | Unset):
         limited (list[str] | Unset): Features that work only partly in this sandbox:
@@ -147,6 +151,14 @@ class Sandbox:
             is too old to report them. The data comes from the guest: do not
             trust it.
         clone (CloneInfo | Unset): The clone of a sandbox in `clone` mode. Set only in `clone` mode.
+        worktree (WorktreeInfo | Unset): The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the
+            workspace.
+        copied_files (CopiedFiles | Unset): The files that Git does not have, or that were not committed, and that the
+            daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+        shared_with (list[str] | Unset): The names of the other running sandboxes that can write files in
+            the workspace of this sandbox. Not set when there is none. For
+            parallel agents, use the mode `clone` or `worktree`.
+        guard (GuardInfo | Unset): The open alerts of the workspace guards for this sandbox. Not set when there is none.
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.
@@ -180,7 +192,8 @@ class Sandbox:
         auto_remove (bool | Unset): The daemon removes the sandbox when it stops.
         pending (SandboxPending | Unset): Settings of an update that wait for the next start of the sandbox. A
             field that is not set does not change. `resources` has only the limits
-            that change. `mounts` and `shadows` have the full new lists.
+            that change. `mounts` and `shadows` have the full new lists, and
+            `shadow_files` has the items of the new `shadows` that are files.
         model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
             Ollama, a server on the network, or OpenRouter.
         ask (bool | Unset): True when the agent session keeps the permission prompts of the agent.
@@ -202,6 +215,7 @@ class Sandbox:
     repair: SandboxRepair | Unset = UNSET
     stop_reason: str | Unset = UNSET
     shadows: list[str] | Unset = UNSET
+    shadow_files: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     limited: list[str] | Unset = UNSET
@@ -216,6 +230,10 @@ class Sandbox:
     accounts: SandboxAccounts | Unset = UNSET
     listening_ports: list[ListeningPort] | Unset = UNSET
     clone: CloneInfo | Unset = UNSET
+    worktree: WorktreeInfo | Unset = UNSET
+    copied_files: CopiedFiles | Unset = UNSET
+    shared_with: list[str] | Unset = UNSET
+    guard: GuardInfo | Unset = UNSET
     ssh_agent: SSHAgentConfig | Unset = UNSET
     display: DisplaySize | Unset = UNSET
     labels: SandboxLabels | Unset = UNSET
@@ -275,6 +293,10 @@ class Sandbox:
         if not isinstance(self.shadows, Unset):
             shadows = self.shadows
 
+        shadow_files: list[str] | Unset = UNSET
+        if not isinstance(self.shadow_files, Unset):
+            shadow_files = self.shadow_files
+
         workdir = self.workdir
 
         started_at: None | str | Unset
@@ -332,6 +354,22 @@ class Sandbox:
         clone: dict[str, Any] | Unset = UNSET
         if not isinstance(self.clone, Unset):
             clone = self.clone.to_dict()
+
+        worktree: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.worktree, Unset):
+            worktree = self.worktree.to_dict()
+
+        copied_files: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.copied_files, Unset):
+            copied_files = self.copied_files.to_dict()
+
+        shared_with: list[str] | Unset = UNSET
+        if not isinstance(self.shared_with, Unset):
+            shared_with = self.shared_with
+
+        guard: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.guard, Unset):
+            guard = self.guard.to_dict()
 
         ssh_agent: dict[str, Any] | Unset = UNSET
         if not isinstance(self.ssh_agent, Unset):
@@ -417,6 +455,8 @@ class Sandbox:
             field_dict["stop_reason"] = stop_reason
         if shadows is not UNSET:
             field_dict["shadows"] = shadows
+        if shadow_files is not UNSET:
+            field_dict["shadow_files"] = shadow_files
         if workdir is not UNSET:
             field_dict["workdir"] = workdir
         if started_at is not UNSET:
@@ -445,6 +485,14 @@ class Sandbox:
             field_dict["listening_ports"] = listening_ports
         if clone is not UNSET:
             field_dict["clone"] = clone
+        if worktree is not UNSET:
+            field_dict["worktree"] = worktree
+        if copied_files is not UNSET:
+            field_dict["copied_files"] = copied_files
+        if shared_with is not UNSET:
+            field_dict["shared_with"] = shared_with
+        if guard is not UNSET:
+            field_dict["guard"] = guard
         if ssh_agent is not UNSET:
             field_dict["ssh_agent"] = ssh_agent
         if display is not UNSET:
@@ -486,7 +534,9 @@ class Sandbox:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
+        from ..models.copied_files import CopiedFiles  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
+        from ..models.guard_info import GuardInfo  # noqa: PLC0415
         from ..models.listening_port import ListeningPort  # noqa: PLC0415
         from ..models.memory_kill import MemoryKill  # noqa: PLC0415
         from ..models.model_server import ModelServer  # noqa: PLC0415
@@ -502,6 +552,7 @@ class Sandbox:
         from ..models.sandbox_pending import SandboxPending  # noqa: PLC0415
         from ..models.ssh_agent_config import SSHAgentConfig  # noqa: PLC0415
         from ..models.template_ref import TemplateRef  # noqa: PLC0415
+        from ..models.worktree_info import WorktreeInfo  # noqa: PLC0415
 
         d = dict(src_dict)
         id = d.pop("id")
@@ -545,6 +596,8 @@ class Sandbox:
         stop_reason = d.pop("stop_reason", UNSET)
 
         shadows = cast(list[str], d.pop("shadows", UNSET))
+
+        shadow_files = cast(list[str], d.pop("shadow_files", UNSET))
 
         workdir = d.pop("workdir", UNSET)
 
@@ -622,6 +675,29 @@ class Sandbox:
             clone = UNSET
         else:
             clone = CloneInfo.from_dict(_clone)
+
+        _worktree = d.pop("worktree", UNSET)
+        worktree: WorktreeInfo | Unset
+        if isinstance(_worktree, Unset):
+            worktree = UNSET
+        else:
+            worktree = WorktreeInfo.from_dict(_worktree)
+
+        _copied_files = d.pop("copied_files", UNSET)
+        copied_files: CopiedFiles | Unset
+        if isinstance(_copied_files, Unset):
+            copied_files = UNSET
+        else:
+            copied_files = CopiedFiles.from_dict(_copied_files)
+
+        shared_with = cast(list[str], d.pop("shared_with", UNSET))
+
+        _guard = d.pop("guard", UNSET)
+        guard: GuardInfo | Unset
+        if isinstance(_guard, Unset):
+            guard = UNSET
+        else:
+            guard = GuardInfo.from_dict(_guard)
 
         _ssh_agent = d.pop("ssh_agent", UNSET)
         ssh_agent: SSHAgentConfig | Unset
@@ -729,6 +805,7 @@ class Sandbox:
             repair=repair,
             stop_reason=stop_reason,
             shadows=shadows,
+            shadow_files=shadow_files,
             workdir=workdir,
             started_at=started_at,
             limited=limited,
@@ -743,6 +820,10 @@ class Sandbox:
             accounts=accounts,
             listening_ports=listening_ports,
             clone=clone,
+            worktree=worktree,
+            copied_files=copied_files,
+            shared_with=shared_with,
+            guard=guard,
             ssh_agent=ssh_agent,
             display=display,
             labels=labels,

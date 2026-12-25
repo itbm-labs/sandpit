@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"maps"
 	"net"
 	"slices"
 	"sync"
@@ -13,7 +12,6 @@ import (
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
-	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
@@ -118,6 +116,15 @@ type runtime struct {
 	sessOnce sync.Once
 	stopOnce sync.Once
 
+	// hostEvents tells the reviewLoop of a change of the host workspace
+	// (reviewbase.go). hostWatched is true while the fsLoop watches the
+	// workspace of a sandbox in review mode.
+	hostEvents  chan struct{}
+	hostWatched atomic.Bool
+	// hostSync keeps the results of the host versions that the daemon sent
+	// to the guest agent (reviewsync.go).
+	hostSync hostSync
+
 	// started is the time at which the runtime started. output is the
 	// number of bytes that the agent session wrote in this runtime, when
 	// hasOutput is true (activity.go).
@@ -147,34 +154,15 @@ type guardRun struct {
 	done   chan struct{}
 }
 
-// guardAlert returns the alert function of the Git guard of a sandbox.
-func (m *manager) guardAlert(name string) func(workspace.Alert) {
-	return func(a workspace.Alert) {
-		details := maps.Clone(a.Details)
-		if details == nil {
-			details = map[string]string{}
-		}
-		details["sandbox"] = name
-		kind := a.Kind
-		if kind == "" {
-			kind = events.AlertGitConfig
-		}
-		m.log.Warn("git guard alert", "sandbox", name, "kind", kind, "message", a.Message)
-		m.alert(name, kind, a.Message, details)
-		if a.Details["action"] == "failed" {
-			m.markGuardFailed(name, a.Details["git_dir"])
-		}
-	}
-}
-
 // newGuardFor makes the Git guard of a sandbox for the Git directories of
 // gs, or returns nil when there is nothing to guard. The Git directories
-// in fresh are not trusted. The guard takes its snapshot now.
-func (m *manager) newGuardFor(sb *Sandbox, gs guardSet, fresh []string) *guardRun {
+// in fresh are not trusted, and known are the config values that the guard
+// trusts (GuardConfig.Known). The guard takes its snapshot now.
+func (m *manager) newGuardFor(sb *Sandbox, gs guardSet, known map[string]map[string]workspace.KnownConfig, fresh []string) *guardRun {
 	if gs.empty() {
 		return nil
 	}
-	g := workspace.NewGuard(gs.config(fresh, m.guardAlert(sb.Name)))
+	g := workspace.NewGuard(m.guardConfig(sb, gs, known, fresh))
 	ctx, cancel := context.WithCancel(m.ctx)
 	return &guardRun{g: g, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 }
@@ -259,7 +247,7 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) {
 		return
 	}
 	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1), started: time.Now(),
-		run: sb.StartedAt, helper: sb.Helper != nil, agentStarted: make(chan struct{}, 1)}
+		run: sb.StartedAt, helper: sb.Helper != nil, agentStarted: make(chan struct{}, 1), hostEvents: make(chan struct{}, 1)}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
 	rt.fwd = rt.newForwarder()
 	var creds *credentials.Sandbox
@@ -302,6 +290,10 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) {
 	if watchDisk {
 		n++
 	}
+	_, inReview := reviewMount(sb)
+	if inReview {
+		n++
+	}
 	if sb.Helper == nil {
 		n++ // useLoop
 	}
@@ -339,6 +331,9 @@ func (m *manager) openRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
+	if inReview {
+		rt.goRun(rt.reviewLoop)
+	}
 	rt.goRun(rt.clockLoop)
 	if watchPorts {
 		rt.goRun(rt.portWatchLoop)
@@ -625,6 +620,8 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, ended backend.Status) {
 	})
 	m.alertEnded(sb, reason, msg)
 	m.consumeBaseline(rt.id, rt)
+	m.endHostFiles(e)
+	m.giveBackAtStop(m.ctx, e)
 	m.kitStopped(e)
 	m.runHooks(hookStop, e)
 }
@@ -833,6 +830,9 @@ func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
 		// An operation stopped or removed the sandbox first.
 		return
 	}
+	// The user must make the limit larger before the next start, so the daemon
+	// gets the commits of a clone now.
+	m.checkAtStopFor(m.ctx, e, diskStopTimeout, cloneDiskStopTimeout, StopReasonDiskLimit, msg, nil)
 	if err := m.doStopFor(m.ctx, e, diskStopTimeout, StopReasonDiskLimit, msg); err != nil {
 		m.log.Warn("cannot stop a sandbox above its disk limit", "sandbox", rt.name, "err", err)
 	}

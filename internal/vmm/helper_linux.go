@@ -99,6 +99,9 @@ type helper struct {
 	// refresher refreshes the review overlay (see refresh_linux.go). It is
 	// nil with no review overlay, and when it did not start.
 	refresher *reviewRefresher
+	// keeper keeps the shadows over their paths (see shadow_linux.go). It
+	// is nil when no shadow is in a mount of the host.
+	keeper *shadowKeeper
 
 	mu   sync.Mutex
 	sess *helperproto.Session
@@ -194,6 +197,12 @@ func (h *helper) run() error {
 	h.startRefresher()
 	if h.refresher != nil {
 		defer h.refresher.close()
+	}
+	if err := h.startShadowKeeper(); err != nil {
+		return err
+	}
+	if h.keeper != nil {
+		defer h.keeper.close()
 	}
 	spec := buildSpec(c, "/proc/"+strconv.Itoa(os.Getpid())+"/ns/net")
 	data, err := json.MarshalIndent(spec, "", "  ")
@@ -374,6 +383,12 @@ func (h *helper) mountRootfs() error {
 			return err
 		}
 		for _, s := range c.Shadows {
+			if s.File {
+				if err := ensureOwnedFile(s.HostDir, agentUID, agentGID, 0o644); err != nil {
+					return fmt.Errorf("prepare the shadow file %s: %w", s.HostDir, err)
+				}
+				continue
+			}
 			if err := ensureOwnedDir(s.HostDir, agentUID, agentGID, 0o755); err != nil {
 				return fmt.Errorf("prepare the shadow folder %s: %w", s.HostDir, err)
 			}
@@ -400,7 +415,10 @@ func (h *helper) mountRootfs() error {
 //     (guest-files/review-prune.json). A bad list or a failed prune does
 //     not stop the start: the helper logs it, and the guest then sees the
 //     old entries.
-//  4. Mount the overlay with overlay.MountOptions and nodev and nosuid.
+//  4. Write the list of the entries that the upper layer has now
+//     (guestproto.ReviewBootName in the review folder). The daemon reads it
+//     after the start (backend.LiveReviewReader).
+//  5. Mount the overlay with overlay.MountOptions and nodev and nosuid.
 //
 // The overlay always keeps its attributes in the "user.overlay." namespace
 // (userxattr), also with root: gVisor shows these attributes to the guest
@@ -431,7 +449,15 @@ func (h *helper) mountReview() error {
 	if err := ensureDir(work, 0o700); err != nil {
 		return fmt.Errorf("prepare %s: %w", work, err)
 	}
+	if err := overlay.RemoveBootList(dir, guestproto.ReviewBootName); err != nil {
+		return fmt.Errorf("remove the old list of the review overlay: %w", err)
+	}
 	h.pruneReview(upper, lower)
+	if err := overlay.WriteBootList(context.Background(), upper, dir, guestproto.ReviewBootName, true); err != nil {
+		// Without the list, the daemon keeps the records of the entries
+		// that the prune removed. This can only give a conflict too many.
+		h.log.Warn("cannot write the list of the review overlay", "err", err)
+	}
 	opts := overlay.MountOptions(lower, upper, work, true)
 	target := c.Path(vmmconf.ReviewDir)
 	if err := unix.Mount("overlay", target, "overlay", unix.MS_NODEV|unix.MS_NOSUID, opts); err != nil {

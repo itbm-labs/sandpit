@@ -112,6 +112,14 @@ func createOption(f string) string {
 		return "--provider and --model"
 	case "ask":
 		return "--ask"
+	case "include":
+		return "--include"
+	case "include_uncommitted":
+		return "--include-uncommitted"
+	case "clone_origin":
+		return "--no-origin"
+	case "worktree_from":
+		return "--from"
 	}
 	return fmt.Sprintf("the setting %q", clean(f))
 }

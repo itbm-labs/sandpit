@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/itbm-labs/sandpit/internal/cloneinfo"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -364,6 +365,12 @@ func (v *detailView) infoView(w, h int) string {
 	if sb.Workspace != nil && *sb.Workspace != "" {
 		add("Workspace", truncateLeft(termtext.OneLine(*sb.Workspace, maxText), max(w-14, 10)))
 	}
+	if wt := sb.Worktree; wt != nil {
+		add("Worktree", "branch "+termtext.OneLine(wt.Branch, maxText)+" of "+termtext.OneLine(wt.Repository, maxText))
+	}
+	if sb.SharedWith != nil && len(*sb.SharedWith) > 0 {
+		add("Shared", "with "+termtext.OneLine(strings.Join(*sb.SharedWith, ", "), maxErrorText)+" (the same folder)")
+	}
 	add("Created", localTime(sb.CreatedAt).Format("2006-01-02 15:04"))
 	if sb.StartedAt != nil && sb.State == api.SandboxStateRunning {
 		add("Started", localTime(*sb.StartedAt).Format("2006-01-02 15:04"))
@@ -389,6 +396,22 @@ func (v *detailView) infoView(w, h int) string {
 	if sb.Review != nil && sb.Review.Pending > 0 {
 		add("Review", count(sb.Review.Pending, "change waits", "changes wait"))
 	}
+	if cl := sb.Clone; cl != nil {
+		if s := cloneinfo.Short(derefInt(cl.UnfetchedCommits)+derefInt(cl.UnmergedCommits), derefInt(cl.UncommittedFiles), derefInt(cl.Stashes)); s != "" {
+			add("Clone", s+" to take")
+		}
+	}
+	if g := sb.Guard; g != nil && g.Open > 0 {
+		for i := range g.Alerts {
+			if i == maxAlertRows {
+				break
+			}
+			add("Alert", alertText(&g.Alerts[i]))
+		}
+		if more := g.Open - min(len(g.Alerts), maxAlertRows); more > 0 {
+			add("Alert", count(more, "more alert", "more alerts")+", see: sandpit guard ls "+termtext.OneLine(sb.Name, maxText))
+		}
+	}
 	if sb.Kit != nil && len(sb.Kit.Refs) > 0 {
 		add("Kits", termtext.OneLine(strings.Join(sb.Kit.Refs, ", "), maxErrorText))
 	}
@@ -409,6 +432,30 @@ func (v *detailView) infoView(w, h int) string {
 		add("Error", termtext.OneLine(*sb.Error, maxErrorText))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// maxAlertRows limits the alerts of the guards that the Info part shows.
+const maxAlertRows = 3
+
+// alertText names the file or the value of an alert, what happened, and the
+// command that shows the change. The command comes first, because a narrow
+// terminal cuts the end of the row.
+func alertText(al *api.GuardAlert) string {
+	what := ""
+	if al.Path != nil {
+		what = *al.Path
+	}
+	if al.Key != nil && *al.Key != "" {
+		what = *al.Key + " in " + what
+	}
+	action := "changed"
+	switch al.Action {
+	case "removed", "restored", "moved":
+		action = al.Action
+	case "failed":
+		action = "not checked"
+	}
+	return "sandpit guard show " + termtext.OneLine(al.Id, maxText) + ": " + action + " " + termtext.OneLine(what, maxErrorText)
 }
 
 // displayText tells the screen size and the state of the display of a

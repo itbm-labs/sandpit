@@ -268,6 +268,18 @@ function rows() {
   }));
 }
 
+/** removeSandbox starts the operation that removes a sandbox. */
+function removeSandbox(sb: api.Sandbox, force: boolean): api.Operation {
+  if (sb.state === "running" && !force) {
+    throw new MockError("conflict", `the sandbox "${sb.name}" is running`, "Stop it first, or remove it with force.");
+  }
+  setSandboxState(sb, "removing");
+  return runOp("sandbox.remove", sb.id, () => {
+    state.sandboxes = state.sandboxes.filter((s) => s !== sb);
+    sendEvents([{ type: "sandbox.state", sandbox: sb.id, data: { name: sb.name, state: "removed" } }]);
+  });
+}
+
 service("SandboxService", {
   List: () => {
     needDaemon();
@@ -318,15 +330,15 @@ service("SandboxService", {
   },
   Remove: (id: string, force: boolean) => {
     needDaemon();
+    return removeSandbox(findSandbox(id), force);
+  },
+  RemoveWithWorktree: (id: string, force: boolean) => {
+    needDaemon();
     const sb = findSandbox(id);
-    if (sb.state === "running" && !force) {
-      throw new MockError("conflict", `the sandbox "${sb.name}" is running`, "Stop it first, or remove it with force.");
+    if (!sb.worktree) {
+      throw new MockError("invalid_argument", `the workspace of the sandbox "${sb.name}" is not a linked Git worktree`, "Remove it without its worktree.");
     }
-    setSandboxState(sb, "removing");
-    return runOp("sandbox.remove", sb.id, () => {
-      state.sandboxes = state.sandboxes.filter((s) => s !== sb);
-      sendEvents([{ type: "sandbox.state", sandbox: sb.id, data: { name: sb.name, state: "removed" } }]);
-    });
+    return removeSandbox(sb, force);
   },
   Wait: (opID: string) => {
     needDaemon();

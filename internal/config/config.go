@@ -44,6 +44,9 @@
 //	  max_watches: 65536
 //	ports:
 //	  auto_publish: "off"     # off | ask | on
+//	clone:
+//	  auto_fetch: true        # get the commits of clone mode sandboxes
+//	  origin: true            # give clones the remote origin of the host
 //	templates:
 //	  base_image: ghcr.io/itbm-labs/sandpit/base:1
 //	  build_cache_size: 20GiB # 0 or at least 1GiB; 0 keeps no builder
@@ -168,6 +171,10 @@ type Settings struct {
 	FileEvents FileEvents `yaml:"file_events" json:"file_events"`
 	// Ports configures the ports that programs in a sandbox listen on.
 	Ports Ports `yaml:"ports" json:"ports"`
+	// Clone configures clone mode.
+	Clone Clone `yaml:"clone" json:"clone"`
+	// Guard configures the guards of the files that run on the host.
+	Guard Guard `yaml:"guard" json:"guard"`
 	// Templates configures the official templates.
 	Templates Templates `yaml:"templates" json:"templates"`
 	// OAuth configures the OAuth logins of agents.
@@ -839,6 +846,51 @@ const (
 	// MaxWatchesLimit is the highest value of file_events.max_watches.
 	MaxWatchesLimit = 1 << 20
 )
+
+// Clone configures clone mode, in which the agent works in a Git clone on the
+// disk of the sandbox.
+type Clone struct {
+	// AutoFetch gets the commits of a sandbox into the host repository when
+	// the sandbox stops and when an agent session ends. Nil means on. Use
+	// CloneAutoFetch to read it.
+	AutoFetch *bool `yaml:"auto_fetch,omitempty" json:"auto_fetch,omitempty"`
+	// Origin gives the clone the remote origin of the host repository, with
+	// no credentials in the URL. Nil means on. Use CloneOrigin to read it.
+	Origin *bool `yaml:"origin,omitempty" json:"origin,omitempty"`
+}
+
+// CloneAutoFetch tells if the daemon fetches the commits of the sandboxes in
+// clone mode.
+func (s Settings) CloneAutoFetch() bool { return s.Clone.AutoFetch == nil || *s.Clone.AutoFetch }
+
+// CloneOrigin tells if a new sandbox in clone mode gets the remote origin of
+// the host repository.
+func (s Settings) CloneOrigin() bool { return s.Clone.Origin == nil || *s.Clone.Origin }
+
+// Guard configures the guards of the workspace: a sandbox must not get code to
+// run on the host while the user does not know it.
+type Guard struct {
+	// RevertGitConfig removes the values that run a program from a Git config
+	// file when they are new, and keeps a copy. When false, the daemon only
+	// sends an alert. Nil means on: a shell prompt and an editor run Git
+	// without the user, so an alert can come too late. Use
+	// GuardRevertGitConfig to read it.
+	RevertGitConfig *bool `yaml:"revert_git_config,omitempty" json:"revert_git_config,omitempty"`
+	// HostFiles compares the other files of the workspace that run programs
+	// on the host, for example .vscode/tasks.json, with the start of the
+	// session. Nil means on. Use GuardHostFiles to read it.
+	HostFiles *bool `yaml:"host_files,omitempty" json:"host_files,omitempty"`
+}
+
+// GuardRevertGitConfig tells if the Git guard removes new values that run a
+// program from the Git config files.
+func (s Settings) GuardRevertGitConfig() bool {
+	return s.Guard.RevertGitConfig == nil || *s.Guard.RevertGitConfig
+}
+
+// GuardHostFiles tells if the daemon compares the files of the workspace that
+// run programs on the host.
+func (s Settings) GuardHostFiles() bool { return s.Guard.HostFiles == nil || *s.Guard.HostFiles }
 
 // DockerEnabled tells if the Docker Engine is on in new sandboxes.
 func (s Settings) DockerEnabled() bool { return s.Docker == nil || *s.Docker }

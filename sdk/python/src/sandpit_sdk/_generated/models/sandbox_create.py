@@ -68,14 +68,34 @@ class SandboxCreate:
             host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
         resources (Resources | Unset):
         mounts (list[Mount] | Unset):
-        shadows (list[str] | Unset): Workspace-relative paths that get a sandbox-local folder, for example
-            `node_modules`.
+        shadows (list[str] | Unset): Workspace-relative paths that get a sandbox-local folder or file, for example
+            `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when
+            the host does not have it. An item with `*`, `?` or `[` that is not a path of the host is a pattern with the
+            syntax of `.gitignore`, for example `.env*`. The sandbox gets each path that matches at the create.
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.
         display (DisplaySize | Unset): The screen size of a virtual display, from 640x480 to 3840x2160.
-        worktree (str | Unset): Make a Git worktree and a branch with this name on the host, and use it as the
-            workspace.
+        worktree (str | Unset): Make a Git worktree and a branch with this name on the host, and
+            use it as the workspace. The folder is
+            `REPOSITORY.worktrees/BRANCH`, next to the main work tree. A
+            worktree that has the branch is used as it is.
+        worktree_from (str | Unset): The commit, the branch or the tag at which the new branch of
+            `worktree` starts. The default is the `HEAD` of `workspace`. When
+            the branch exists, it must contain the commit.
+        include (list[str] | Unset): Files of the workspace that Git does not track, for the new clone
+            (mode `clone`) or the new `worktree`. Each item is a pattern in
+            the syntax of `.gitignore`, for example `.env`. A clone and a new
+            worktree always get the ignored files that the file
+            `.worktreeinclude` of the repository selects.
+        include_uncommitted (bool | Unset): Copy the changes of the workspace that are not committed into the
+            new clone or the new `worktree`: the changed files, and the new
+            files that Git does not ignore. Files that you deleted are also
+            deleted there. When it is false, a sandbox in the mode `clone`
+            gets a warning with the names of these files.
+        clone_origin (bool | Unset): Give the clone the remote `origin` of the host repository, with no
+            credentials in the URL. Only for the mode `clone`. The default is
+            the setting `clone.origin`.
         env (SandboxCreateEnv | Unset):
         agent_args (list[str] | Unset):
         ports (list[Port] | Unset): Guest ports to publish on the host, as for `POST
@@ -154,9 +174,9 @@ class SandboxCreate:
             default, turns it off. The smallest time is 60 seconds.
         auto_remove (bool | Unset): Remove the sandbox and its disk when it stops: after a stop, after
             the idle timeout, and when the agent ends. It stays when it stopped
-            because of an error, and when it has changes of review mode that
-            are not applied. It does not work with the restart policy
-            `unless-stopped`.
+            because of an error, when it has changes of review mode that are
+            not applied, and when it has work of clone mode that is not on the
+            host. It does not work with the restart policy `unless-stopped`.
              Default: False.
         model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
             Ollama, a server on the network, or OpenRouter.
@@ -178,6 +198,10 @@ class SandboxCreate:
     ssh_agent: SSHAgentConfig | Unset = UNSET
     display: DisplaySize | Unset = UNSET
     worktree: str | Unset = UNSET
+    worktree_from: str | Unset = UNSET
+    include: list[str] | Unset = UNSET
+    include_uncommitted: bool | Unset = UNSET
+    clone_origin: bool | Unset = UNSET
     env: SandboxCreateEnv | Unset = UNSET
     agent_args: list[str] | Unset = UNSET
     ports: list[Port] | Unset = UNSET
@@ -240,6 +264,16 @@ class SandboxCreate:
             display = self.display.to_dict()
 
         worktree = self.worktree
+
+        worktree_from = self.worktree_from
+
+        include: list[str] | Unset = UNSET
+        if not isinstance(self.include, Unset):
+            include = self.include
+
+        include_uncommitted = self.include_uncommitted
+
+        clone_origin = self.clone_origin
 
         env: dict[str, Any] | Unset = UNSET
         if not isinstance(self.env, Unset):
@@ -346,6 +380,14 @@ class SandboxCreate:
             field_dict["display"] = display
         if worktree is not UNSET:
             field_dict["worktree"] = worktree
+        if worktree_from is not UNSET:
+            field_dict["worktree_from"] = worktree_from
+        if include is not UNSET:
+            field_dict["include"] = include
+        if include_uncommitted is not UNSET:
+            field_dict["include_uncommitted"] = include_uncommitted
+        if clone_origin is not UNSET:
+            field_dict["clone_origin"] = clone_origin
         if env is not UNSET:
             field_dict["env"] = env
         if agent_args is not UNSET:
@@ -458,6 +500,14 @@ class SandboxCreate:
 
         worktree = d.pop("worktree", UNSET)
 
+        worktree_from = d.pop("worktree_from", UNSET)
+
+        include = cast(list[str], d.pop("include", UNSET))
+
+        include_uncommitted = d.pop("include_uncommitted", UNSET)
+
+        clone_origin = d.pop("clone_origin", UNSET)
+
         _env = d.pop("env", UNSET)
         env: SandboxCreateEnv | Unset
         if isinstance(_env, Unset):
@@ -567,6 +617,10 @@ class SandboxCreate:
             ssh_agent=ssh_agent,
             display=display,
             worktree=worktree,
+            worktree_from=worktree_from,
+            include=include,
+            include_uncommitted=include_uncommitted,
+            clone_origin=clone_origin,
             env=env,
             agent_args=agent_args,
             ports=ports,

@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/cloneinfo"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
@@ -35,7 +37,8 @@ const (
 	// cloneURLPrefix starts the URL of that remote. Git runs
 	// git-remote-sandpit for it.
 	cloneURLPrefix = "sandpit::"
-	// cloneOrigin is the name of the remote of the clone in the guest.
+	// cloneOrigin is the name of the remote of the clone in the guest for
+	// the host repository. The remote origin is in cloneorigin.go.
 	cloneOrigin = "source"
 	// cloneTimeout limits the clone at the first start.
 	cloneTimeout = 10 * time.Minute
@@ -97,7 +100,7 @@ func checkCloneState(sb *Sandbox) error {
 	case c.Remote != cloneRemote(sb.Name):
 		return errors.New("the clone remote does not have the name of the sandbox")
 	}
-	return nil
+	return checkCloneCounts(c)
 }
 
 // checkCloneWorkspace checks that the workspace is the top folder of a Git
@@ -238,78 +241,137 @@ func (m *manager) changeRepoConfig(repo string, change func(ctx context.Context)
 // addCloneRemote adds the remote of a sandbox in clone mode to the host
 // repository: "git remote add --no-tags sandpit-<name> sandpit::<name>".
 // A remote with that name and URL is used as it is.
-func (m *manager) addCloneRemote(ctx context.Context, sb *Sandbox) *Error {
+//
+// The repository can have branches of an earlier sandbox with the name, which
+// removeCloneRemote kept. A fetch from the new sandbox would overwrite them,
+// so they first get the name of another remote. addCloneRemote then returns a
+// warning.
+func (m *manager) addCloneRemote(ctx context.Context, sb *Sandbox) (string, *Error) {
 	c := sb.Clone
 	if c == nil {
-		return nil
+		return "", nil
 	}
 	if strings.HasSuffix(c.Remote, ".lock") {
-		return errInvalid("Give the sandbox another name with --name.", "the sandbox name %s cannot be part of the name of a Git remote", sb.Name)
+		return "", errInvalid("Give the sandbox another name with --name.", "the sandbox name %s cannot be part of the name of a Git remote", sb.Name)
 	}
 	if err := ctx.Err(); err != nil {
-		return asError(err, CodeUnavailable)
+		return "", asError(err, CodeUnavailable)
 	}
 	// The change does not stop with the create: a rollback after it
 	// removes the remote.
+	warning := ""
 	err := m.changeRepoConfig(c.Source, func(rctx context.Context) error {
-		return workspace.AddRemote(rctx, c.Source, c.Remote, cloneURL(sb.Name))
-	})
-	var conflict *workspace.RemoteConflictError
-	switch {
-	case errors.As(err, &conflict):
-		return newError(CodeConflict,
-			fmt.Sprintf("Give the sandbox another name with --name. Or, if you do not use the remote, remove it: git -C %s remote remove %s", c.Source, c.Remote),
-			"the Git repository %s has a remote %s with another URL", c.Source, c.Remote)
-	case err != nil:
-		return newError(CodeInternal, "Check the repository with: git -C "+c.Source+" remote -v",
-			"cannot add the Git remote %s to %s: %s", c.Remote, c.Source, cleanText(err.Error(), maxErrText))
-	}
-	m.log.Info("added the Git remote of a sandbox in clone mode", "sandbox", sb.Name, "repo", c.Source, "remote", c.Remote)
-	return nil
-}
-
-// removeCloneRemote removes the remote of a sandbox in clone mode from the
-// host repository, but only when the remote still has the URL of the
-// sandbox. It returns a warning when the remote stays, or "".
-func (m *manager) removeCloneRemote(sb *Sandbox) string {
-	c := sb.Clone
-	if c == nil {
-		return ""
-	}
-	removed := false
-	err := m.changeRepoConfig(c.Source, func(ctx context.Context) error {
-		var err error
-		removed, err = workspace.RemoveRemote(ctx, c.Source, c.Remote, cloneURL(sb.Name))
+		if err := workspace.AddRemote(rctx, c.Source, c.Remote, cloneURL(sb.Name)); err != nil {
+			return err
+		}
+		name, moved, err := workspace.KeepRemoteRefs(rctx, c.Source, c.Remote)
+		if err == nil && len(moved) > 0 {
+			warning = fmt.Sprintf("The Git repository %s has commits of an earlier sandbox with the name %s that no branch of yours has. They are now in %s. %s",
+				c.Source, sb.Name, branchList(name, moved), keptBranchHelp(c.Source, name, moved))
+		}
 		return err
 	})
 	var conflict *workspace.RemoteConflictError
 	switch {
 	case errors.As(err, &conflict):
-		return fmt.Sprintf("The Git remote %s of %s stays, because its URL is not %s now. If you do not use it, remove it: git -C %s remote remove %s",
-			c.Remote, c.Source, cloneURL(sb.Name), c.Source, c.Remote)
+		return "", newError(CodeConflict,
+			fmt.Sprintf("Give the sandbox another name with --name. Or, if you do not use the remote, remove it: %s", gitCommand(c.Source, "remote", "remove", c.Remote)),
+			"the Git repository %s has a remote %s with another URL", c.Source, c.Remote)
 	case err != nil:
-		return fmt.Sprintf("Sandpit cannot remove the Git remote %s of %s: %s. Remove it yourself: git -C %s remote remove %s",
-			c.Remote, c.Source, cleanText(err.Error(), maxErrText), c.Source, c.Remote)
+		return "", newError(CodeInternal, "Check the repository with: "+gitCommand(c.Source, "remote", "-v"),
+			"cannot add the Git remote %s to %s: %s", c.Remote, c.Source, cleanText(err.Error(), maxErrText))
+	}
+	m.log.Info("added the Git remote of a sandbox in clone mode", "sandbox", sb.Name, "repo", c.Source, "remote", c.Remote)
+	return warning, nil
+}
+
+// maxNamedBranches is the number of branches that branchList names.
+const maxNamedBranches = 5
+
+// branchList names the branches of a remote, for example "sandpit-x/main (2
+// commits) and sandpit-x/fix (1 commit)".
+func branchList(remote string, refs []workspace.RemoteRef) string {
+	var parts []string
+	for _, r := range refs[:min(len(refs), maxNamedBranches)] {
+		parts = append(parts, fmt.Sprintf("%s/%s (%s)", remote, cleanText(r.Branch, 100), cloneinfo.Count(r.Commits, "commit", "commits")))
+	}
+	if n := len(refs) - len(parts); n > 0 {
+		parts = append(parts, cloneinfo.Count(n, "more branch", "more branches"))
+	}
+	return cloneinfo.List(parts)
+}
+
+// keptBranchHelp tells how to use and how to delete the branches refs of
+// remote, whose remote is gone.
+func keptBranchHelp(repo, remote string, refs []workspace.RemoteRef) string {
+	b := remote + "/" + refs[0].Branch
+	return fmt.Sprintf("To merge a branch, run: %s. To delete it, run: %s", gitCommand(repo, "merge", b), gitCommand(repo, "branch", "-D", "-r", b))
+}
+
+// gitCommand returns a Git command in the repository repo for a message. The
+// agent chooses the names of the branches, so each argument has quotes when it
+// needs them.
+func gitCommand(repo string, args ...string) string {
+	return shellquote.Command(append([]string{"git", "-C", repo}, args...)...)
+}
+
+// removeCloneRemote removes the remote of a sandbox in clone mode from the
+// host repository, but only when the remote still has the URL of the
+// sandbox. It returns a warning when the remote stays, or "". It keeps the
+// branches of the remote with commits that no other ref of the repository
+// has, and kept tells it.
+func (m *manager) removeCloneRemote(sb *Sandbox) (warning, kept string) {
+	c := sb.Clone
+	if c == nil {
+		return "", ""
+	}
+	removed := false
+	var refs []workspace.RemoteRef
+	err := m.changeRepoConfig(c.Source, func(ctx context.Context) error {
+		var err error
+		removed, refs, err = workspace.RemoveRemote(ctx, c.Source, c.Remote, cloneURL(sb.Name))
+		return err
+	})
+	if err == nil && len(refs) > 0 {
+		kept = fmt.Sprintf("The commits of sandbox %s that you did not merge stay in %s, in %s. %s",
+			sb.Name, c.Source, branchList(c.Remote, refs), keptBranchHelp(c.Source, c.Remote, refs))
+	}
+	var conflict *workspace.RemoteConflictError
+	switch {
+	case errors.As(err, &conflict):
+		return fmt.Sprintf("The Git remote %s of %s stays, because its URL is not %s now. If you do not use it, remove it: %s",
+			c.Remote, c.Source, cloneURL(sb.Name), gitCommand(c.Source, "remote", "remove", c.Remote)), ""
+	case err != nil:
+		return fmt.Sprintf("Sandpit cannot remove the Git remote %s of %s: %s. Remove it yourself: %s",
+			c.Remote, c.Source, cleanText(err.Error(), maxErrText), gitCommand(c.Source, "remote", "remove", c.Remote)), ""
 	}
 	if removed {
-		m.log.Info("removed the Git remote of a sandbox in clone mode", "sandbox", sb.Name, "repo", c.Source, "remote", c.Remote)
+		m.log.Info("removed the Git remote of a sandbox in clone mode", "sandbox", sb.Name, "repo", c.Source, "remote", c.Remote, "kept", len(refs))
 	}
-	return ""
+	return "", kept
 }
 
 // removeRemoteWarnings removes the remote of a sandbox in clone mode for
 // Remove. It returns the warning of a remote that stays, and sends it as
-// an alert.
+// an alert. It also returns the texts of the work that the remove kept, and
+// of the work that it deletes (cloneRemoveWarning).
 func (m *manager) removeRemoteWarnings(sb *Sandbox) []string {
-	w := m.removeCloneRemote(sb)
+	var out []string
+	if w := cloneRemoveWarning(sb); w != "" {
+		out = append(out, w)
+	}
+	w, kept := m.removeCloneRemote(sb)
+	if kept != "" {
+		out = append(out, kept)
+	}
 	if w == "" {
-		return nil
+		return out
 	}
 	m.log.Warn("the Git remote of a removed sandbox stays", "sandbox", sb.Name, "repo", sb.Clone.Source, "remote", sb.Clone.Remote)
 	m.alert(sb.Name, events.AlertGitConfig, w, map[string]string{
 		"sandbox": sb.Name, "repo": sb.Clone.Source, "remote": sb.Clone.Remote, "change": "remote-kept",
 	})
-	return []string{w}
+	return append(out, w)
 }
 
 // cloneCommand returns the argv of the clone in the guest.
@@ -382,7 +444,11 @@ func (m *manager) finishClone(ctx context.Context, e *entry, progress func(strin
 	cctx, done := m.bootContext(ctx, e)
 	defer done()
 	progress("cloning the repository")
+	var finish func(*Sandbox)
 	xerr := m.makeClone(cctx, rt, sb)
+	if xerr == nil {
+		finish, xerr = m.setupClone(cctx, rt, sb, progress)
+	}
 	if xerr != nil {
 		if m.ctx.Err() != nil {
 			return xerr
@@ -410,9 +476,10 @@ func (m *manager) finishClone(ctx context.Context, e *entry, progress func(strin
 	m.update(e, func(s *Sandbox) {
 		if s.Clone != nil {
 			c := *s.Clone
-			c.Ready = true
+			c.Ready, c.Unchecked = true, true
 			// A copy, so that a snapshot of before does not change.
 			s.Clone = &c
+			finish(s)
 		}
 		s.State, s.Error = StateRunning, ""
 	})
@@ -465,7 +532,7 @@ func cloneResult(sb *Sandbox, code int, out []byte, xerr *Error) *Error {
 	case code == 0:
 		return nil
 	case bytes.Contains(out, []byte("already exists and is not an empty directory")):
-		return newError(CodeConflict, "Remove the sandbox (sandpit rm -f "+name+") and make it again.",
+		return newError(CodeConflict, "Remove the sandbox (sandpit rm "+name+") and make it again.",
 			"the folder %s of sandbox %s has files of a clone that did not finish", sb.Clone.Path, name)
 	case code == 126 || code == 127:
 		return noGitError(sb, fmt.Sprintf("exit code %d", code))
@@ -659,6 +726,7 @@ func (m *manager) stopAfterClone(ctx context.Context, e *entry, rt *runtime) {
 	m.mu.Unlock()
 	m.logBook(e).endRun()
 	m.consumeBaseline(sb.ID, rt)
+	m.endHostFiles(e)
 }
 
 // resumeStart finishes the start of a sandbox that runs after a restart of

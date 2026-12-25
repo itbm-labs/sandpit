@@ -32,7 +32,9 @@ type sandboxManager interface {
 	Logs(ctx context.Context, key string, req sandbox.LogRequest, emit func([]sandbox.LogEntry) error) error
 	Update(ctx context.Context, key string, req sandbox.UpdateRequest) (*sandbox.Sandbox, error)
 	Remove(ctx context.Context, key string, force bool) (*sandbox.Operation, error)
+	RemoveWithWorktree(ctx context.Context, key string, force bool) (*sandbox.Operation, error)
 	Get(ctx context.Context, key string) (*sandbox.Sandbox, error)
+	CheckClone(ctx context.Context, key string) (*sandbox.Sandbox, error)
 	Lookup(key string) (*sandbox.Sandbox, error)
 	List(ctx context.Context, f sandbox.ListFilter) []*sandbox.Sandbox
 	Operation(id string) (*sandbox.Operation, error)
@@ -58,6 +60,12 @@ type sandboxManager interface {
 	Apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error)
 	RunHostOp(kind, target string, fn func(ctx context.Context, op *sandbox.Operation) error) (*sandbox.Operation, error)
 	CancelOperation(id string) (*sandbox.Operation, error)
+	GuardAlerts(key string, closed bool) ([]sandbox.GuardAlert, error)
+	GuardChange(id string) (*sandbox.GuardChange, error)
+	RestoreGuardAlert(ctx context.Context, id string) (*sandbox.GuardAlert, error)
+	AcceptGuardAlert(id string) (*sandbox.GuardAlert, error)
+	RemoveGuardAlert(id string) error
+	CheckGuards(ctx context.Context, key string) ([]sandbox.GuardAlert, error)
 	SetOperationLogin(id string, l *oauth.HostLogin) error
 	PushOAuthFiles(ctx context.Context, scope, service string) error
 }

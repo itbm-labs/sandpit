@@ -156,6 +156,15 @@ export function Remove(id: string, force: boolean): $CancellablePromise<api$0.Op
 }
 
 /**
+ * RemoveWithWorktree removes a sandbox and the Git worktree that is its
+ * workspace. The daemon refuses it when the removal of the worktree loses
+ * work, also with force.
+ */
+export function RemoveWithWorktree(id: string, force: boolean): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(2591105840, id, force);
+}
+
+/**
  * Start starts a sandbox.
  */
 export function Start(id: string): $CancellablePromise<api$0.Operation | null> {

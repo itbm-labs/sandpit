@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -194,4 +195,39 @@ func TestValidateReview(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Errorf("a mount in the review workspace: %v", err)
 	}
+}
+
+// The stage of a mount is there only when a shadow is in the mount. A shadow
+// belongs to the deepest mount that has its path.
+func TestStagePath(t *testing.T) {
+	c := sample(t.TempDir())
+	c.Mounts = []backend.Mount{
+		{Source: "/home/me/app", Destination: "/home/me/app"},
+		{Source: "/ref", Destination: "/ref", ReadOnly: true},
+		{Source: "/data", Destination: "/home/me/app/data"},
+	}
+	stage := func(i int) string { return filepath.Join(c.DataDir, "stage", strconv.Itoa(i)) }
+	want := func(paths ...string) {
+		t.Helper()
+		for i, w := range paths {
+			if got := c.StagePath(i); got != w {
+				t.Errorf("StagePath(%d) = %q, want %q", i, got, w)
+			}
+		}
+	}
+	want(stage(0), "", "")
+	c.Shadows = []backend.Shadow{{GuestPath: "/home/me/app/data/.env", File: true}, {GuestPath: "/home/me/application/x"}}
+	want("", "", stage(2))
+	if i := c.ShadowMount("/home/me/application/x"); i != -1 {
+		t.Errorf("a path in no mount: %d", i)
+	}
+	// The merged view of the review overlay needs no stage, but a mount in
+	// it does.
+	c.Mounts = []backend.Mount{{Source: "/data", Destination: "/home/me/app/data"}}
+	c.Review = &Review{Lower: "/home/me/app", Target: "/home/me/app"}
+	want(stage(0))
+	c.Shadows = []backend.Shadow{{GuestPath: "/home/me/app/.env", File: true}}
+	want("")
+	c.Shadows = nil
+	want("")
 }

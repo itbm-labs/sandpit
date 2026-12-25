@@ -73,61 +73,105 @@ func sandboxNames(list []api.Sandbox) []string {
 	return names
 }
 
-// losses is what the remove of some sandboxes takes away.
+// losses is what the remove of some sandboxes takes away. Each list is sorted
+// by the names of the sandboxes, and safe for a terminal.
 type losses struct {
-	// running and clones are the names of the sandboxes that run, and of the
-	// ones with clone mode.
-	running, clones []string
-	// pending is the number of the changes of review mode that are not
-	// applied. changes has the number for each sandbox.
-	pending int
-	changes []string
+	// running are the names of the sandboxes that run.
+	running []string
+	// changes is the number of the changes of review mode that are not
+	// applied, for example "3 changes", or "changes" when a number can be too
+	// small. review has the number for each sandbox, for example "web: 3".
+	changes string
+	review  []string
+	// work is the work of the sandboxes in clone mode that is not on the host,
+	// for example "api: 1 commit that is not on the host".
+	work []string
+	// clones are the names of the sandboxes in clone mode of an older daemon,
+	// which does not tell their work.
+	clones []string
 }
 
-// lossesOf returns the losses for list, sorted by name.
+// lossesOf returns the losses for list.
 func lossesOf(list []api.Sandbox) losses {
 	list = slices.Clone(list)
 	slices.SortFunc(list, func(x, y api.Sandbox) int { return strings.Compare(x.Name, y.Name) })
 	var l losses
-	for _, sb := range list {
+	pending, exact := 0, true
+	for i := range list {
+		sb := &list[i]
+		name := clean(sb.Name)
 		if sb.State == api.SandboxStateRunning {
-			l.running = append(l.running, sb.Name)
+			l.running = append(l.running, name)
 		}
-		if sb.Mode == api.Clone {
-			l.clones = append(l.clones, sb.Name)
+		if text := clonePruneText(sb); text != "" {
+			l.work = append(l.work, text)
+		} else if sb.Mode == api.Clone && (sb.Clone == nil || sb.Clone.Ready && sb.Clone.Unchecked == nil) {
+			l.clones = append(l.clones, name)
 		}
-		if sb.Review != nil && sb.Review.Pending > 0 {
-			l.pending += sb.Review.Pending
-			l.changes = append(l.changes, fmt.Sprintf("%s: %d", sb.Name, sb.Review.Pending))
+		r := sb.Review
+		if r == nil || r.Pending == 0 && !isTrue(r.Unchecked) {
+			continue
 		}
+		pending += r.Pending
+		text := strconv.Itoa(r.Pending)
+		if isTrue(r.Unchecked) {
+			exact = false
+			text += " or more"
+			if r.Pending == 0 {
+				text = "not checked"
+			}
+		}
+		l.review = append(l.review, name+": "+text)
+	}
+	l.changes = "changes"
+	if exact {
+		l.changes = plural(pending, "change")
 	}
 	return l
+}
+
+// before is the sentence about the work in clone mode that comes before a
+// question, or "".
+func (l losses) before() string {
+	if len(l.work) == 0 {
+		return ""
+	}
+	return "These sandboxes in clone mode have work that is lost with their disks (" + strings.Join(l.work, "; ") + "). "
+}
+
+// after are the sentences that come after a question, or "".
+func (l losses) after() string {
+	s := ""
+	if len(l.clones) > 0 {
+		s += " The commits of clone mode that you did not fetch are lost (" + strings.Join(l.clones, ", ") + ")."
+	}
+	if len(l.running) > 0 {
+		s += " Running now: " + strings.Join(l.running, ", ") + "."
+	}
+	return s
+}
+
+// lose is the part of a question about the changes of review mode, or "". lead
+// comes before it.
+func (l losses) lose(lead string) string {
+	if len(l.review) == 0 {
+		return ""
+	}
+	return lead + l.changes + " of review mode that you did not apply (" + strings.Join(l.review, ", ") + ")"
 }
 
 // removeQuestion returns the question before the remove of the sandboxes of
 // list. what is their number, for example "3 stopped sandboxes". The
 // question tells what goes: the names, the sandboxes that run, the changes
-// of review mode that are not applied, and the commits of clone mode.
+// of review mode that are not applied, and the work of clone mode that is not
+// on the host.
 func removeQuestion(what string, list []api.Sandbox) string {
-	names := sandboxNames(list)
 	l := lossesOf(list)
-	join := func(l []string) string { return clean(strings.Join(l, ", ")) }
 	disks := "their disks"
 	if len(list) == 1 {
 		disks = "its disk"
 	}
-	q := fmt.Sprintf("Remove %s and %s (%s)", what, disks, join(names))
-	if len(l.changes) > 0 {
-		q += fmt.Sprintf(", and lose %s of review mode that you did not apply (%s)", plural(l.pending, "change"), join(l.changes))
-	}
-	q += "?"
-	if len(l.clones) > 0 {
-		q += fmt.Sprintf(" The commits of clone mode that you did not fetch are lost (%s).", join(l.clones))
-	}
-	if len(l.running) > 0 {
-		q += fmt.Sprintf(" Running now: %s.", join(l.running))
-	}
-	return q
+	return l.before() + fmt.Sprintf("Remove %s and %s (%s)", what, disks, clean(strings.Join(sandboxNames(list), ", "))) + l.lose(", and lose ") + "?" + l.after()
 }
 
 // cpuCount is the value of --cpus. Its errors tell what a user can give:

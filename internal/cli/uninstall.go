@@ -261,8 +261,11 @@ func (p *uninstallPlan) lines() []string {
 		if len(l.running) > 0 {
 			more("Running now: %s.", someNames(l.running))
 		}
-		if l.pending > 0 {
-			more("%s of review mode that you did not apply are lost (%s).", plural(l.pending, "change"), someNames(l.changes))
+		if len(l.review) > 0 {
+			more("%s of review mode that you did not apply are lost (%s).", l.changes, someNames(l.review))
+		}
+		if len(l.work) > 0 {
+			more("Work of clone mode that is not on the host is lost (%s).", someNames(l.work))
 		}
 		if len(l.clones) > 0 {
 			more("The commits of clone mode that you did not fetch are lost (%s).", someNames(l.clones))
@@ -425,7 +428,7 @@ func (a *app) removeEach(ctx context.Context, c *client.Client, list []api.Sandb
 	}
 	a.infof("Removing %s...", plural(len(names), "sandbox"))
 	rmErr := eachParallel(a, names, func(name string) (struct{}, error) {
-		_, err := a.removeSandbox(ctx, c, name, true)
+		_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
 		if client.IsNotFound(err) {
 			err = nil
 		}
@@ -454,7 +457,7 @@ func (a *app) removeBuilders(ctx context.Context, c *client.Client, list []api.S
 	}
 	a.infof("Removing the build cache...")
 	return eachParallel(a, sandboxNames(list), func(name string) (struct{}, error) {
-		_, err := a.removeSandbox(ctx, c, name, true)
+		_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
 		if client.IsNotFound(err) {
 			err = nil
 		}

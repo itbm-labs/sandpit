@@ -516,7 +516,7 @@ code.
 | `internal/gateway/sniff` | `FuzzParseClientHello`, `FuzzParseHTTPHead`, `FuzzSniff` |
 | `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzConfineConfig`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzRestartInfo`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzSetTOMLKeys`, `FuzzTOMLTableGuard` |
 | `internal/guest/runcwrap` | `FuzzEditSpec`, `FuzzParseArgs` |
-| `internal/guestproto` | `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadPortList`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzRemoveKitProfile`, `FuzzSSHServe`, `FuzzSpliceKitProfile`, `FuzzValidateSeeds` |
+| `internal/guestproto` | `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadPortList`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzRemoveKitProfile`, `FuzzReviewSync`, `FuzzSSHServe`, `FuzzSpliceKitProfile`, `FuzzValidateSeeds` |
 | `internal/helperproto` | `FuzzReadJSON` |
 | `internal/hostcreds` | `FuzzParseHostsFile` |
 | `internal/hostopen` | `FuzzParseKitURL` |
@@ -535,11 +535,12 @@ code.
 | `internal/portfwd` | `FuzzMappingJSON`, `FuzzParseHostIP`, `FuzzParseSpec`, `FuzzReverseFrame` |
 | `internal/recordrule` | `FuzzRule` |
 | `internal/remotetls` | `FuzzParseClientBundle` |
-| `internal/review` | `FuzzApplyRequest`, `FuzzCompare`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzUnified` |
-| `internal/sandbox` | `FuzzBuildOutput`, `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzReadLoose`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzValidateName`, `FuzzVolumeName` |
+| `internal/review` | `FuzzApplyRequest`, `FuzzBinaryPatch`, `FuzzCommitParents`, `FuzzCompare`, `FuzzIgnore`, `FuzzIndexPaths`, `FuzzMergeText`, `FuzzParseGitDiff`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzRecord`, `FuzzUnified` |
+| `internal/sandbox` | `FuzzBuildOutput`, `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseCloneRange`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzProbeParser`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzReadLoose`, `FuzzReadScriptOutput`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzTagsParser`, `FuzzValidateName`, `FuzzVolumeName` |
 | `internal/secrets` | `FuzzChunkHeader`, `FuzzHelperRefs` |
 | `internal/server` | `FuzzBearer`, `FuzzCheckClientFrame`, `FuzzDecodeJSON`, `FuzzParseCheck`, `FuzzParseExit`, `FuzzPutCustomSecret` |
 | `internal/service` | `FuzzSystemdUnit` |
+| `internal/shellquote` | `FuzzPosixWord` |
 | `internal/sinks` | `FuzzOTLPRecord`, `FuzzSinkEndpoint`, `FuzzSyslogFrame` |
 | `internal/sshagent` | `FuzzAgentFrame`, `FuzzBoundedSign`, `FuzzKnownHosts`, `FuzzParseSignData`, `FuzzSessionBind` |
 | `internal/templates` | `FuzzKitManifest` |
@@ -555,7 +556,7 @@ code.
 | `internal/vmm/vmmconf` | `FuzzParseStopInfo` |
 | `internal/vmm/vmspec` | `FuzzParse` |
 | `internal/vmm/vz` | `FuzzLineLog` |
-| `internal/workspace` | `FuzzDangerousKeys`, `FuzzParserMatchesGit` |
+| `internal/workspace` | `FuzzCompareHostFile`, `FuzzDangerousKeys`, `FuzzEditGitConfig`, `FuzzParserMatchesGit`, `FuzzPublicRemoteURL`, `FuzzReadBundle` |
 | `pkg/client` | `FuzzCheckWindowsName`, `FuzzExtractTar`, `FuzzExtractTarEntries`, `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle`, `FuzzSSEReader` |
 | `pkg/driverplugin` | `FuzzReplyFromProto`, `FuzzSpecFromProto` |
 | `test/kittck/adapter` | `FuzzAdapterArgs` |

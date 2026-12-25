@@ -18,6 +18,8 @@
 //     to its root file system as one OCI layer.
 //   - ReviewReader: the driver reads the upper layer of the review
 //     overlay of a stopped sandbox.
+//   - LiveReviewReader: a ReviewReader that also reads the upper layer of
+//     a running sandbox on the host.
 //   - DiskMover: the driver keeps the read-write disk of a sandbox in
 //     one file, so that a move to another host can copy the disk image.
 //
@@ -25,7 +27,7 @@
 // and openvmm) implements DiskImager, DeviceDiskLimit, DiskGrower and
 // ChangeExporter (with an export VM). It also implements
 // templates.DiskBuilder: it makes the base disks of the templates. The
-// gVisor driver implements ChangeExporter and ReviewReader.
+// gVisor driver implements ChangeExporter and LiveReviewReader.
 package backend
 
 import (
@@ -36,6 +38,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 )
 
 // ErrNotRunning is returned when the sandbox does not run.
@@ -52,7 +55,7 @@ type Mount struct {
 	Review bool `json:"review,omitempty"`
 }
 
-// Shadow puts a sandbox-local folder over a guest path.
+// Shadow puts a sandbox-local folder or file over a guest path.
 type Shadow struct {
 	// Index is the number of the folder of the sandbox: HostDir ends with
 	// it. A folder keeps its number for the life of the sandbox.
@@ -60,8 +63,11 @@ type Shadow struct {
 	// GuestPath is the absolute guest path, for example
 	// /home/me/src/app/node_modules.
 	GuestPath string `json:"guest_path"`
-	// HostDir is the sandbox-local host folder that holds the data.
+	// HostDir is the sandbox-local host folder that holds the data. With
+	// File, it is the file with the data.
 	HostDir string `json:"host_dir"`
+	// File tells that the shadow is a file, for example over a .env file.
+	File bool `json:"file,omitempty"`
 }
 
 // Resources are the limits of a sandbox.
@@ -262,6 +268,24 @@ type ReviewReader interface {
 	ReviewGet(ctx context.Context, id string, paths []string, w io.Writer) error
 }
 
+// LiveReviewReader is a ReviewReader that keeps the upper layer of the
+// review overlay in a host folder. Its ReviewList and ReviewGet also read
+// the upper layer of a running sandbox. A read on the host is much faster
+// than a read through the guest agent, and works also when the guest does
+// not answer. The sandbox can change the upper layer during the read, so
+// the caller checks the content against the SHA-256 of the list.
+type LiveReviewReader interface {
+	ReviewReader
+	// ReviewScan writes the entries of the upper layer to w as ReviewList
+	// does, but the files have no SHA-256.
+	ReviewScan(ctx context.Context, id string, w io.Writer) error
+	// ReviewBoot writes the entries that the upper layer had at the last
+	// start, after the prune and before the mount of the overlay, as the
+	// guest agent does for guestproto.OpReviewBoot. It gives an error
+	// that wraps fs.ErrNotExist when the last start made no list.
+	ReviewBoot(ctx context.Context, id string, w io.Writer) error
+}
+
 // DeviceDiskLimit is an optional interface of a Driver. A driver that
 // implements it applies the disk limit itself: the read-write disk of the
 // sandbox is a device of Resources.DiskBytes. When the disk is full, the
@@ -272,6 +296,15 @@ type DeviceDiskLimit interface {
 	// DeviceDiskLimit tells that the disk limit is the size of the disk
 	// device. A DeviceDiskLimit driver returns true.
 	DeviceDiskLimit() bool
+}
+
+// OwnerFixer is an optional interface of a Driver. A driver that implements it
+// can leave files on the host that belong to subordinate IDs of the user, for
+// example files of guest root. GiveBack changes their owner to the user, at
+// and under each path. It never follows a symbolic link. With a host that has
+// no such files, the report is empty.
+type OwnerFixer interface {
+	GiveBack(ctx context.Context, paths []string, o ownership.Options) (ownership.Report, error)
 }
 
 // DiskGrower is an optional interface of a DeviceDiskLimit driver. Prepare

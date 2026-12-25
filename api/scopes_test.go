@@ -34,16 +34,17 @@ var wantScopes = map[string][]string{
 		"listKits", "inspectKit", "listKitGrants", "listHostMounts", "listVolumes", "getSandboxKit",
 		"getRemoteAccess", "listMcpServers", "getMcpServer", "getSandboxMcp", "getSandboxSSH",
 		"getOrgPolicy", "getPolicyLogOCSF", "listEventSinks", "listSecretHelpers", "listDriverPlugins",
-		"getSandboxDisplay", "listPolicyConnections", "listPolicyGroups", "listAgents", "getAgent",
+		"getSandboxDisplay", "listGuardAlerts", "listPolicyConnections", "listPolicyGroups", "listAgents", "getAgent",
 	},
 	"run": {
-		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "restartSandbox", "updateSandbox", "getSandboxLogs", "pruneTemplates", "createExec", "attachExec",
+		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "restartSandbox", "updateSandbox", "checkSandboxClone", "getSandboxLogs", "pruneTemplates", "createExec", "attachExec",
 		"getFiles", "putFiles", "getSandboxPatch", "postSandboxPatch", "applySandboxChanges",
 		"publishPort", "unpublishPort", "cancelOperation", "pullTemplate", "saveTemplate",
 		"deleteTemplate",
 		"pullKit", "removeKit", "removeHostMount", "removeVolume", "recreateSandbox", "importTemplate",
 		"connectSandboxSSH",
 		"connectSandboxDisplay", "renewLease", "releaseBuilder", "checkModel",
+		"checkSandboxGuards", "getGuardAlert",
 	},
 	"admin": {
 		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret", "verifySecret",
@@ -55,6 +56,7 @@ var wantScopes = map[string][]string{
 		"reloadOrgPolicy", "putEventSinkCredential", "putSecretHelper", "listSecretHelperKeys",
 		"getDaemonProfile", "clearBuildCache", "exportTemplate", "pushTemplate",
 		"addAgent", "removeAgent",
+		"restoreGuardAlert", "acceptGuardAlert", "deleteGuardAlert",
 	},
 }
 

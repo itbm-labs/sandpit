@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -222,16 +223,16 @@ func (a *app) noRuleKind(cmd *cobra.Command, verb string, args []string, sandbox
 		} else if strings.Contains(n, "@") {
 			n = "HOST"
 		}
-		fix = append(fix, shellWord(n))
+		fix = append(fix, shellquote.Word(n))
 	}
 	for _, m := range methods {
-		fix = append(fix, "--method", shellWord(m))
+		fix = append(fix, "--method", shellquote.Word(m))
 	}
 	for _, p := range paths {
-		fix = append(fix, "--path", shellWord(p))
+		fix = append(fix, "--path", shellquote.Word(p))
 	}
 	if sandbox != "" {
-		fix = append(fix, "--sandbox", shellWord(sandbox))
+		fix = append(fix, "--sandbox", shellquote.Word(sandbox))
 	}
 	return &sandpitError{msg: fmt.Sprintf("policy %s needs a rule kind before the names", verb), hint: "Run: " + a.sandpitCmd(strings.Join(fix, " "))}
 }
@@ -298,7 +299,7 @@ func (a *app) ruleTargets(kind api.RuleKind, verb string, args []string) (hosts,
 			also = "use in its place"
 		}
 		a.infof("The rule is for all paths of %s. For one path only, %s an http rule: %s", host, also,
-			a.sandpitCmd("policy "+verb+" http "+shellWord(host)+" --path "+shellWord(path)))
+			a.sandpitCmd("policy "+verb+" http "+shellquote.Word(host)+" --path "+shellquote.Word(path)))
 	}
 	if len(paths) > 0 && len(hosts) > 1 {
 		return nil, nil, fmt.Errorf("a URL with a path must be the only host of an http rule; add one rule for each URL, or use --path")

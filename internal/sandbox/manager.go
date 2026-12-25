@@ -26,6 +26,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/fsevents"
 	"github.com/itbm-labs/sandpit/internal/gateway"
+	"github.com/itbm-labs/sandpit/internal/guardstore"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
@@ -39,6 +40,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
@@ -147,6 +149,22 @@ type entry struct {
 	// and before manager.mu.
 	reviewLock chan struct{}
 
+	// cloneLock serialises the checks of the clone of a sandbox in clone
+	// mode (clonesync.go). It has a capacity of one. Take it after the
+	// operation lock. cloneHost is the last count of the commits on the
+	// host. It is guarded by manager.mu.
+	cloneLock chan struct{}
+	cloneHost cloneHostCounts
+
+	// hostMu serialises the checks of the host files (hostfiles.go), and
+	// guards hostChecked, the time of the last one.
+	hostMu      sync.Mutex
+	hostChecked time.Time
+	// guardNotes are the warnings for the alerts that the guard store has no
+	// room for, and that no client showed yet (noteUnkept). It is guarded by
+	// manager.mu.
+	guardNotes []string
+
 	// helper is the use of a helper sandbox (mcphelper.go), or nil. It is
 	// guarded by manager.mu.
 	helper *helperUse
@@ -170,7 +188,7 @@ type entry struct {
 var _ kitGrantSource = (*manager)(nil)
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
-	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
+	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), cloneLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
 }
 
 type manager struct {
@@ -228,6 +246,17 @@ type manager struct {
 	// repository at the same time could fail.
 	repoMu sync.Mutex
 
+	// guards keeps the alerts of the workspace guards (guard.go). guardMu
+	// serialises the restores, and baselineMu the changes of the baseline
+	// files of the Git guard (gitbaseline.go).
+	guards     *guardstore.Store
+	guardMu    sync.Mutex
+	baselineMu sync.Mutex
+	// subIDPlan has the subordinate IDs of the user (subIDs).
+	subIDOnce sync.Once
+	subIDPlan userns.Plan
+	subIDErr  error
+
 	opMu sync.Mutex
 	ops  map[string]*Operation
 	// opCancels holds the cancel function of the context of each
@@ -270,7 +299,7 @@ type manager struct {
 	portPace       time.Duration
 	uid, gid       int
 	gitIdentity    func(context.Context) (string, string)
-	createWorktree func(ctx context.Context, repo, branch string) (string, error)
+	createWorktree func(ctx context.Context, repo string, o workspace.WorktreeOptions) (*workspace.Worktree, error)
 	// protected are the real paths of the Sandpit folders. No mount may
 	// hold them or be in them.
 	protected []string
@@ -394,6 +423,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		}
 	}
 	m.ctx, m.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	m.openGuards()
 	if setup != nil {
 		setup(m)
 	}
@@ -427,6 +457,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	m.goBackground(m.helperLoop)
 	// The limit of the build cache can be smaller than at the last run.
 	m.goBackground(m.trimBuildCache)
+	m.goBackground(m.guardPruneLoop)
 	return &Manager{impl: m}, nil
 }
 
@@ -582,7 +613,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	}
 	if sb.State == StateRemoving {
 		m.log.Info("finishing the removal of a sandbox", "sandbox", sb.Name)
-		if _, err := m.startRemove(e, true); err != nil {
+		if _, err := m.startRemove(e, true, nil); err != nil {
 			m.log.Warn("cannot finish the removal of a sandbox", "sandbox", sb.Name, "err", err)
 		}
 		return
@@ -590,7 +621,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	if sb.State == StateCreating && sb.Repair == RepairRemove {
 		// The bundle is gone, so nothing can finish the import.
 		m.log.Info("removing a sandbox whose import did not finish; import it again", "sandbox", sb.Name)
-		if _, err := m.startRemove(e, true); err != nil {
+		if _, err := m.startRemove(e, true, nil); err != nil {
 			m.log.Warn("cannot remove a sandbox whose import did not finish", "sandbox", sb.Name, "err", err)
 		}
 		return
@@ -676,6 +707,9 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		// the host, and not only at the next start. sb has the mounts of
 		// the run that ended, and e.sb can have those of an update.
 		m.restoreAfterOutage(sb)
+		m.endHostFiles(e)
+		// In the background: a walk of a large folder can take some seconds.
+		m.goBackground(func() { m.giveBackAtStop(m.ctx, e) })
 	}
 	switch {
 	case reconnect || repair != "":
@@ -747,6 +781,8 @@ func (m *manager) recoverUnreachable(e *entry, drv backend.Driver, sb *Sandbox) 
 		if ran {
 			m.logBook(e).endRun()
 			m.restoreAfterOutage(sb)
+			m.endHostFiles(e)
+			m.giveBackAtStop(m.ctx, e)
 		}
 		if state == StateStopped && sb.StartAgain {
 			// It gets the operation lock after this function.
@@ -900,6 +936,7 @@ func (m *manager) close() error {
 		m.stopLeaseLocked(e)
 	}
 	m.mu.Unlock()
+	m.lastScans()
 	m.cancel()
 
 	done := make(chan struct{})
@@ -927,6 +964,9 @@ func (m *manager) close() error {
 	m.rtWG.Wait()
 	for _, rt := range rts {
 		rt.saveUse()
+	}
+	if err := m.guards.Flush(); err != nil {
+		m.log.Warn("cannot write the alerts of the workspace guards", "err", err)
 	}
 	return nil
 }
@@ -1136,10 +1176,10 @@ func (m *manager) pruneTemplatesAfter(opID string) {
 	}
 	// The composed image of the kits of a removed sandbox, of a sandbox
 	// that a recreate gave new kits, or of a kit create that failed. Each
-	// one holds a full root file system. A recreate makes its image before
-	// it holds the image with a lease (composeKits), so the images stay
-	// while another recreate runs.
-	if m.recreating(opID) {
+	// one holds a full root file system. A recreate and an import make their
+	// image before they hold it with a lease (composeKits, importTemplates),
+	// so the images stay while another one runs.
+	if m.makesImage(opID) {
 		return
 	}
 	freed, err = m.tpl.PruneComposed(m.digestInUse)
@@ -1151,13 +1191,13 @@ func (m *manager) pruneTemplatesAfter(opID string) {
 	}
 }
 
-// recreating reports whether a recreate (OpRecreate) other than the
-// operation except is pending or runs.
-func (m *manager) recreating(except string) bool {
+// makesImage reports whether a recreate (OpRecreate) or an import
+// (OpSandboxImport) other than the operation except is pending or runs.
+func (m *manager) makesImage(except string) bool {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	for _, o := range m.ops {
-		if o.ID != except && o.Kind == OpRecreate && (o.State == OpPending || o.State == OpRunning) {
+		if o.ID != except && (o.Kind == OpRecreate || o.Kind == OpSandboxImport) && (o.State == OpPending || o.State == OpRunning) {
 			return true
 		}
 	}
@@ -1197,6 +1237,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	sb, ag := m.snapshot(e)
 	sb.DiskUsage = m.usageFor(ctx, e, true)
 	sb.AgentChanged = m.agentChanged(e)
+	m.refreshClone(ctx, e, sb)
 	if sb.Creds != nil && m.sec != nil {
 		sb.Services = sb.Creds.Services(m.sec)
 	}
@@ -1209,6 +1250,9 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 		sb.setHostUse(<-u)
 	}
 	m.fillPorts(e, sb)
+	sb.SharedWith = m.sharedWith(sb)
+	m.refreshHostFiles(e, sb)
+	sb.Guard = m.guardInfo(sb.ID)
 	return sb, nil
 }
 
@@ -1336,10 +1380,13 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 	for _, e := range es {
 		sb, _ := m.snapshot(e)
 		sb.DiskUsage = m.usageFor(ctx, e, false)
+		m.refreshClone(ctx, e, sb)
 		if sb.Creds != nil && m.sec != nil {
 			sb.Services = sb.Creds.Services(m.sec)
 		}
 		m.fillPorts(e, sb)
+		sb.SharedWith = m.sharedWith(sb)
+		sb.Guard = m.guardInfo(sb.ID)
 		out = append(out, sb)
 	}
 	if f.Usage {

@@ -960,10 +960,19 @@ record never contains the value.
 ## Files in the workspace belong to another user
 
 On the gVisor backend, files that root makes in the sandbox belong to a
-subordinate ID of your user on the host.
+subordinate ID of your user on the host. When the sandbox stops, Sandpit makes
+you the owner of the files of root. Files of other users of the sandbox stay as
+they are.
 
-- In the sandbox, change the owner: `sudo chown -R agent: PATH`.
-- On the host, change the owner: `sudo chown -R "$(id -un):" PATH`.
+To take all files of a folder, run this command on the host. It also works when
+the sandbox is gone:
+
+```console
+$ sandpit fix-ownership PATH
+```
+
+While the sandbox runs, you can also change the owner in the sandbox:
+`sudo chown -R agent: PATH`.
 
 Use the `agent` user in the sandbox for work in the workspace. Use `sudo`
 only to install packages.
@@ -1594,7 +1603,8 @@ to the local daemon of your user.
 | Error | What to do |
 | --- | --- |
 | `git: 'remote-sandpit' is not a git command` | Put `git-remote-sandpit` in the `PATH` of your shell. It is a link to `sandpit`. `sandpit doctor` checks it. See [Install](install.md). |
-| "sandbox NAME is not running" | Start the sandbox with `sandpit start NAME`, then fetch again. |
+| "sandbox NAME is not running, and its clone can have commits that are not on the host" | Sandpit could not get the commits when the sandbox stopped. `sandpit inspect NAME` shows why. Start the sandbox with `sandpit start NAME`, then fetch again. |
+| "this repository does not have its commit" | The sandbox is stopped, and you fetch into another repository than the one of the sandbox. Start the sandbox with `sandpit start NAME`, or fetch from the repository of the sandbox. |
 | "the clone of sandbox NAME is not ready" | The sandbox makes its clone at the first start. Wait for the start to end. If the clone failed, `sandpit inspect NAME` shows the error. |
 | "pushing to a sandbox is not supported" | This is correct. Fetch the commits of the agent with `git fetch sandpit-NAME`. |
 | The sandbox does not exist | Remove the old remote with `git remote remove sandpit-NAME`. |

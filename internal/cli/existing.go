@@ -3,12 +3,17 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -101,7 +106,7 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 		if val(m.ReadOnly) {
 			v += ":ro"
 		}
-		o := otherOption{flag: "--mount " + v, update: "--mount " + quoteArgs([]string{v})}
+		o := otherOption{flag: "--mount " + v, update: "--mount " + shellquote.Word(v)}
 		if sb.Kit != nil {
 			// The kits set the mounts. The daemon refuses another mount.
 			o.update = ""
@@ -109,10 +114,14 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 		add(o)
 	}
 	for _, s := range deref(req.Shadows) {
-		if slices.ContainsFunc(strs(now.Shadows), func(h string) bool { return sameShadow(sb, h, s) }) {
+		if hasShadow(&now, s) {
 			continue
 		}
-		o := otherOption{flag: "--shadow " + s, update: "--shadow " + quoteArgs([]string{s})}
+		hidden, known := a.patternHidden(cmd.Context(), &now, s)
+		if hidden {
+			continue
+		}
+		o := otherOption{flag: "--shadow " + s, update: "--shadow " + shellquote.Word(s), unknown: !known}
 		if sb.Kit != nil {
 			o.update = ""
 		}
@@ -183,12 +192,45 @@ func sameFolder(a, b string, remote bool) bool {
 	return sameHostFolder(a, b)
 }
 
-// sameShadow tells if the shadow folder has of the sandbox sb is the
-// workspace path want of --shadow. The daemon shows the path in the sandbox.
-func sameShadow(sb *api.Sandbox, has, want string) bool {
+// hasShadow tells if the sandbox sb has a shadow at the workspace path want of
+// --shadow. The daemon shows the path in the sandbox. With ":file", the shadow
+// must be a file.
+func hasShadow(sb *api.Sandbox, want string) bool {
+	want, file := strings.CutSuffix(want, ":file")
 	want = strings.Trim(strings.TrimPrefix(strings.ReplaceAll(want, `\`, "/"), "./"), "/")
-	has = strings.TrimPrefix(has, workspaceDir(sb)+"/")
-	return strings.Trim(has, "/") == want
+	return slices.ContainsFunc(strs(sb.Shadows), func(has string) bool {
+		return strings.Trim(strings.TrimPrefix(has, workspaceDir(sb)+"/"), "/") == want && (!file || slices.Contains(strs(sb.ShadowFiles), has))
+	})
+}
+
+// patternHidden tells if want is a pattern of --shadow, and the sandbox sb has
+// a shadow for each path of its workspace that the pattern matches now. known
+// is false when the CLI cannot tell, for example on a remote host.
+func (a *app) patternHidden(ctx context.Context, sb *api.Sandbox, want string) (hidden, known bool) {
+	if !review.IsPattern(want) {
+		return false, true
+	}
+	ws := str(sb.Workspace)
+	guest, err := guestPath(ws)
+	if a.remote() || err != nil || ws == "" || filepath.IsAbs(want) {
+		return false, false
+	}
+	if _, err := os.Lstat(filepath.Join(ws, want)); err == nil {
+		// A path with the characters of a pattern.
+		return false, true
+	}
+	p, err := workspace.ShadowPattern(want, path.Clean(filepath.ToSlash(want)))
+	if err != nil {
+		return false, false
+	}
+	has := make([]string, 0, len(strs(sb.Shadows)))
+	for _, s := range strs(sb.Shadows) {
+		has = append(has, strings.TrimPrefix(s, guest+"/"))
+	}
+	ctx, cancel := context.WithTimeout(ctx, secretFind)
+	defer cancel()
+	found, err := workspace.FindShadows(ctx, ws, []review.Pattern{p}, has)
+	return err == nil && len(found) == 0, err == nil
 }
 
 // workspaceDir returns the folder in the sandbox sb that the relative paths of

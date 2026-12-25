@@ -10,6 +10,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -177,7 +178,7 @@ func (a *app) printBlocks(sandbox string, list []blockedDest) {
 	a.infof("Sandpit blocked %s in this session:", hosts)
 	for i, d := range list {
 		if i == maxBlockLines {
-			a.infof("  and %d more. See them with: %s", len(list)-i, a.sandpitCmd("policy log --summary --decision deny --sandbox "+shellWord(sandbox)))
+			a.infof("  and %d more. See them with: %s", len(list)-i, a.sandpitCmd("policy log --summary --decision deny --sandbox "+shellquote.Word(sandbox)))
 			break
 		}
 		h := a.allowHint(d.rec)

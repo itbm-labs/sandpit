@@ -1194,7 +1194,7 @@ To remove only the package and keep your data, stop the daemon with
 `sandpit uninstall` removes:
 
 - the sandboxes and their disks, also the changes of review mode that you did
-  not apply, and the commits of clone mode that you did not fetch
+  not apply, and the work of clone mode that is not on the host
 - the templates, the kits and their volumes, and the cache of the registry
   mirror
 - the secrets of the daemon and the credentials of the saved hosts, also the

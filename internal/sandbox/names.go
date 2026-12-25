@@ -5,8 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
+
+	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
 // Name limits.
@@ -80,13 +81,15 @@ func validateName(name string) error {
 }
 
 // defaultName returns the default name of a sandbox: "<agent>-<workspace
-// base name>", changed to a valid name. A mountless sandbox gets
+// base name>", changed to a valid name. In the folder of a worktree that
+// Sandpit makes, the branch replaces the base name, so that feat/x and fix/x
+// get different names. A mountless sandbox gets
 // "<agent>-mountless". The result leaves space for the suffix of
 // uniqueName.
-func defaultName(agent, workspace string) string {
+func defaultName(agent, dir string) string {
 	base := "mountless"
-	if workspace != "" {
-		base = filepath.Base(filepath.Clean(workspace))
+	if dir != "" {
+		base = workspace.WorktreeName(dir)
 	}
 	name := sanitizeName(agent+"-"+base, maxNameLen-suffixLen)
 	if validateName(name) != nil {

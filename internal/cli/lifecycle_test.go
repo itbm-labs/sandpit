@@ -168,6 +168,32 @@ func TestRunAttachExitCode(t *testing.T) {
 	}
 }
 
+// TestCreateOldDaemon checks the error of an option of create that an older
+// daemon does not know.
+func TestCreateOldDaemon(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("app")
+	for _, tc := range []struct {
+		field, option string
+		args          []string
+	}{
+		{"include", "--include", []string{"--mode", "clone", "--include", ".env"}},
+		{"include_uncommitted", "--include-uncommitted", []string{"--mode", "clone", "--include-uncommitted"}},
+		{"clone_origin", "--no-origin", []string{"--mode", "clone", "--no-origin"}},
+		{"worktree_from", "--from", []string{"--worktree", "x", "--from", "main"}},
+	} {
+		h.srv.Lock()
+		h.srv.UnknownFields = []string{tc.field}
+		h.srv.Unlock()
+		h.mustRun(125, append([]string{"create", "shell", ws}, tc.args...)...)
+		for _, want := range []string{"the daemon is older than this CLI and cannot use " + tc.option + "\n", "Hint: Restart the daemon"} {
+			if !strings.Contains(h.errs(), want) {
+				t.Errorf("%q: stderr %q has no %q", tc.args, h.errs(), want)
+			}
+		}
+	}
+}
+
 func TestAttachDetach(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
@@ -563,6 +589,19 @@ func TestInspectClone(t *testing.T) {
 		"Clone:", ws + ", not made yet",
 		"Clone source:", "Git remote:", "sandpit-cl (fetch with: git -C " + ws + " fetch sandpit-cl)",
 	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("inspect has no %q:\n%s", want, h.out())
+		}
+	}
+}
+
+// inspect tells which shadows are files.
+func TestInspectShadows(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "sh", Agent: "claude", Mode: api.Direct, State: api.SandboxStateStopped,
+		Shadows: &[]string{"/work/node_modules", "/work/.env"}, ShadowFiles: &[]string{"/work/.env"}})
+	h.mustRun(0, "inspect", "sh")
+	for _, want := range []string{"/work/node_modules\n", "/work/.env (file)\n"} {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("inspect has no %q:\n%s", want, h.out())
 		}

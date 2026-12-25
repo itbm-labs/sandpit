@@ -3,6 +3,7 @@ package sandbox
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,8 +130,8 @@ func TestGuestPathWindows(t *testing.T) {
 	}
 	ws := workspace.Info{Path: `C:\Users\me\src`, RealPath: `C:\Users\me\src`}
 	got, xerr := resolveShadows([]string{"node_modules", "/c/Users/me/src/dist"}, ws)
-	if xerr != nil || len(got) != 2 || got[0] != "/c/Users/me/src/dist" || got[1] != "/c/Users/me/src/node_modules" {
-		t.Errorf("shadows %q %+v", got, xerr)
+	if xerr != nil || !slices.Equal(got.paths, []string{"/c/Users/me/src/dist", "/c/Users/me/src/node_modules"}) || len(got.files) != 0 {
+		t.Errorf("shadows %+v %+v", got, xerr)
 	}
 	// The guest is Linux: a guest path with another case is not in the
 	// workspace, also on Windows.

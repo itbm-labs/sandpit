@@ -33,6 +33,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -76,6 +77,9 @@ type fakeDriver struct {
 	lastWork func()
 	// stopTimeouts are the timeouts of the Stop calls.
 	stopTimeouts []time.Duration
+	// giveBacks are the calls of GiveBack, and owned is its answer.
+	giveBacks []giveBackCall
+	owned     ownership.Report
 	// diskDelay makes DiskUsage slow. diskCalls counts the calls.
 	diskDelay time.Duration
 	diskCalls atomic.Int32
@@ -117,6 +121,18 @@ func newFakeDriver() *fakeDriver {
 	}
 }
 
+type giveBackCall struct {
+	paths []string
+	o     ownership.Options
+}
+
+func (d *fakeDriver) GiveBack(_ context.Context, paths []string, o ownership.Options) (ownership.Report, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.giveBacks = append(d.giveBacks, giveBackCall{paths, o})
+	return d.owned, nil
+}
+
 func (d *fakeDriver) Name() string { return d.name }
 
 func (d *fakeDriver) Check(context.Context) backend.Check {
@@ -148,6 +164,15 @@ func (d *fakeDriver) Prepare(_ context.Context, spec *backend.Spec) error {
 	defer d.mu.Unlock()
 	d.prepares[spec.ID]++
 	for _, s := range spec.Shadows {
+		if s.File {
+			if err := os.MkdirAll(filepath.Dir(s.HostDir), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(s.HostDir, nil, 0o644); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := os.MkdirAll(s.HostDir, 0o755); err != nil {
 			return err
 		}
@@ -482,6 +507,9 @@ type fakeGuest struct {
 	// busy, when it is not nil, tells if the guest refuses a request
 	// because its boot steps still run.
 	busy func(req guestproto.Request) bool
+	// quiesce, when it is not nil, runs in each OpQuiesce call, and tells if
+	// all processes ended. The calls need guestproto.FeatureQuiesce in features.
+	quiesce func() bool
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -558,7 +586,7 @@ const refusedGuestPort = 1
 
 func newFakeGuest() *fakeGuest {
 	g := &fakeGuest{
-		features: []string{guestproto.FeaturePortForward},
+		features: []string{guestproto.FeaturePortForward, guestproto.FeatureQuiesce},
 		browser:  &fakeBrowser{frames: make(chan []byte, 64), results: make(chan browserAnswer, 64)},
 		upper:    newFakeUpper(),
 	}
@@ -768,7 +796,7 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		g.browser.serve(st)
-	case guestproto.OpReviewList, guestproto.OpReviewGet:
+	case guestproto.OpReviewList, guestproto.OpReviewGet, guestproto.OpReviewBoot, guestproto.OpReviewSync:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeatureReview)
 		g.mu.Unlock()
@@ -817,6 +845,15 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		watch(st)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
+	case guestproto.OpQuiesce:
+		g.mu.Lock()
+		supported, end := slices.Contains(g.features, guestproto.FeatureQuiesce), g.quiesce
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: end != nil && !end()})
 	case guestproto.OpShutdown:
 		g.mu.Lock()
 		g.shutdowns++

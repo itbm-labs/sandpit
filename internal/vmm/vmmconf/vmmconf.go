@@ -22,10 +22,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/backend/mountpoint"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/nsexec"
 	"github.com/itbm-labs/sandpit/internal/userns"
 )
 
@@ -38,8 +41,8 @@ const Version = 1
 // driver writes the byte after it wrote the user namespace maps. A child
 // with no capabilities then executes itself again with EnvStage=2.
 const (
-	EnvSync  = "SANDPIT_VMM_SYNC"
-	EnvStage = "SANDPIT_VMM_STAGE"
+	EnvSync  = nsexec.EnvSync
+	EnvStage = nsexec.EnvStage
 )
 
 // EnvExitWithParent=1 tells a vz helper to stop its VM and end when the
@@ -82,6 +85,12 @@ const (
 	// PID of the helper.
 	LockFile = "helper.lock"
 )
+
+// StageDir is the folder in the data folder with the stage mounts of a
+// gVisor sandbox. StageDir/<i> is the mount point of the stage of Mounts[i]
+// (Config.StagePath). It is not in the runtime folder, because the helper
+// keeps its access to that folder after its jail.
+const StageDir = "stage"
 
 // ReviewDir is the folder of the review overlay of a gVisor sandbox. In
 // the data folder, ReviewDir/UpperDir is the upper layer and
@@ -162,7 +171,7 @@ type Config struct {
 	// Env is the image environment, KEY=VALUE.
 	Env []string `json:"env,omitempty"`
 	// AgentUID and AgentGID are the guest IDs of the agent user. The shadow
-	// folders belong to this user.
+	// folders and the shadow files belong to this user.
 	AgentUID int `json:"agent_uid"`
 	AgentGID int `json:"agent_gid"`
 	// MTU is the MTU of the guest link. 0 means netconf.MTU.
@@ -217,6 +226,31 @@ func ValidID(id string) bool {
 		}
 	}
 	return true
+}
+
+// StagePath returns the stage of Mounts[i], or "" when no shadow is in that
+// mount. The stage is a shared mount of the source folder. The helper puts
+// the shadows on it before runsc binds it, and the shadow keeper puts them
+// there again when the host replaces their paths (internal/cover).
+func (c *Config) StagePath(i int) string {
+	for _, s := range c.Shadows {
+		if c.ShadowMount(s.GuestPath) == i {
+			return c.DataPath(filepath.Join(StageDir, strconv.Itoa(i)))
+		}
+	}
+	return ""
+}
+
+// ShadowMount returns the index of the mount that the guest path p of a
+// shadow is in, or -1. A shadow in the merged view of the review overlay
+// has none: the overlay keeps a file while something is mounted on it, so a
+// change of the host does not remove the mount.
+func (c *Config) ShadowMount(p string) int {
+	i := mountpoint.Find(c.Mounts, p)
+	if r := c.Review; r != nil && strings.HasPrefix(p, r.Target+"/") && (i < 0 || len(r.Target) > len(c.Mounts[i].Destination)) {
+		return -1
+	}
+	return i
 }
 
 func absClean(what, p string) error {
@@ -297,8 +331,8 @@ func (c *Config) validateGVisor() error {
 		if err := absClean(fmt.Sprintf("shadows[%d].host_dir", i), s.HostDir); err != nil {
 			return err
 		}
-		// The helper changes the owner of the shadow folder, so it must
-		// be a folder of the sandbox.
+		// The helper changes the owner of the shadow, so it must be in the
+		// data folder of the sandbox.
 		if !strings.HasPrefix(s.HostDir, c.DataDir+"/") {
 			return fmt.Errorf("shadows[%d].host_dir %q is not inside the data folder", i, s.HostDir)
 		}

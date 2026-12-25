@@ -401,7 +401,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		}
 	}
 
-	// The shadow folders: paths in the workspace of the source become
+	// The shadows: paths in the workspace of the source become
 	// paths in the workspace of this host.
 	var shadows, shadowDirs []string
 	if mode == ModeDirect || mode == ModeReview {
@@ -412,6 +412,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			if base == "" || !ok || rel == "" {
 				dropped++
 				continue
+			}
+			if slices.Contains(man.Sandbox.ShadowFiles, sh) {
+				rel += shadowFileSuffix
 			}
 			shadows = append(shadows, rel)
 		}
@@ -425,7 +428,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			shadowDirs = append(shadowDirs, sh)
 		}
 		if dropped > 0 {
-			pl.warn("%d shadow folders are not in the workspace, so they are left out.", dropped)
+			pl.warn("%d shadow paths are not in the workspace, so they are left out.", dropped)
 		}
 		if ws.Path != "" {
 			if _, xerr := resolveShadows(shadows, ws); xerr != nil {
@@ -440,7 +443,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if man.Sandbox.StartDir != "" {
 		var guestShadows []string
 		for _, sh := range shadows {
-			guestShadows = append(guestShadows, path.Join(guestPath(ws.Path), sh))
+			if !strings.HasSuffix(sh, shadowFileSuffix) {
+				guestShadows = append(guestShadows, path.Join(guestPath(ws.Path), sh))
+			}
 		}
 		xerr := checkStartDir(startDir)
 		if xerr == nil && startDir != "" && (mode == ModeMountless || ws.Path != "") {
@@ -560,7 +565,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			pl.warn("The Docker data of the sandbox does not move. Docker in the sandbox starts with no images and no containers.")
 		}
 		if len(shadows) > 0 {
-			pl.warn("The shadow folders start empty.")
+			pl.warn("The shadow folders and files start empty.")
 		}
 	}
 

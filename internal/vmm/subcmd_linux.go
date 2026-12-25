@@ -20,6 +20,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/diskusage"
@@ -178,8 +179,10 @@ const reviewBuffer = 256 << 10
 const maxReviewGetInput = guestproto.MaxReviewGetPaths*(6*guestproto.MaxReviewPath+3) + 3
 
 // runReviewList writes the entries of the upper layer of the review
-// overlay of a stopped gVisor sandbox to standard output, as
+// overlay of a gVisor sandbox to standard output, as
 // guestproto.ReviewBatch frames: the stream of guestproto.OpReviewList.
+// With --no-hash, the files have no SHA-256. The sandbox can run: the walk
+// of the overlay package reads a changing folder safely.
 // The driver starts it in the outer user namespace when the daemon has no
 // root: there it has the rights of root over the files of all the IDs of
 // the sandbox. The plan is the user namespace plan of the driver; the
@@ -190,11 +193,12 @@ func runReviewList(args []string) int {
 	fs := flag.NewFlagSet("review-list", flag.ContinueOnError)
 	src := fs.String("src", "", "the upper layer folder of the review overlay")
 	planJSON := fs.String("plan", "", "the user namespace plan as JSON")
+	noHash := fs.Bool("no-hash", false, "write no SHA-256 of the files")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if *src == "" || *planJSON == "" || fs.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm review-list --src <dir> --plan <json>")
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm review-list --src <dir> --plan <json> [--no-hash]")
 		return 2
 	}
 	if err := enterNamespace(); err != nil {
@@ -206,7 +210,11 @@ func runReviewList(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	out := bufio.NewWriterSize(os.Stdout, reviewBuffer)
-	err := writeReviewList(ctx, *src, out)
+	o := overlay.ReviewOptions{UserXattr: true}
+	if *noHash {
+		o.HashBudget = -1
+	}
+	_, err := overlay.WriteReviewList(ctx, *src, o, out)
 	if err == nil {
 		err = out.Flush()
 	}
@@ -218,7 +226,7 @@ func runReviewList(args []string) int {
 
 // runReviewGet reads a JSON array of paths on standard input, and writes a
 // tar stream of these entries of the upper layer of the review overlay of
-// a stopped gVisor sandbox to standard output: the stream of
+// a gVisor sandbox to standard output: the stream of
 // guestproto.OpReviewGet (overlay.ReviewTar). The path list has at most
 // guestproto.MaxReviewGetPaths paths, and each path must pass
 // guestproto.CleanReviewPath. The command runs as runReviewList does, and
@@ -276,42 +284,6 @@ func checkReviewSource(src, planJSON string) error {
 		return fmt.Errorf("the upper layer %s is not a folder", src)
 	}
 	return nil
-}
-
-// writeReviewList writes the entries of the upper layer at upper to w as
-// guestproto.ReviewBatch frames (overlay.ReviewList with the
-// "user.overlay." attributes). The list stops at
-// guestproto.MaxReviewEntries entries, and the last batch then has
-// Truncated set. The last batch has Done set. After an error, the stream
-// has no last batch.
-func writeReviewList(ctx context.Context, upper string, w io.Writer) error {
-	var pending []guestproto.ReviewEntry
-	flush := func(done, truncated bool) error {
-		rest := pending
-		for len(rest) > 0 || done {
-			n, err := guestproto.WriteReviewBatch(w, rest, done, truncated)
-			if err != nil {
-				return err
-			}
-			rest = rest[n:]
-			if len(rest) == 0 {
-				break
-			}
-		}
-		pending = pending[:0]
-		return nil
-	}
-	truncated, err := overlay.ReviewList(ctx, upper, overlay.ReviewOptions{UserXattr: true}, func(e guestproto.ReviewEntry) error {
-		pending = append(pending, e)
-		if len(pending) < guestproto.MaxReviewBatch {
-			return nil
-		}
-		return flush(false, false)
-	})
-	if err != nil {
-		return err
-	}
-	return flush(true, truncated)
 }
 
 // errBadPathList is the error of a path list that is not a JSON array of
@@ -435,6 +407,21 @@ func runDiskUsage(args []string) int {
 		return fail(err)
 	}
 	fmt.Println(n)
+	return 0
+}
+
+// runGiveBack gives the files of subordinate IDs under some folders back to
+// the user, and prints an ownership.Report as JSON. The driver and the command
+// line start it in the outer user namespace, with no root.
+func runGiveBack(args []string) int {
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	if err := ownership.Main(ctx, args); err != nil {
+		return fail(err)
+	}
 	return 0
 }
 

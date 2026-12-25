@@ -207,6 +207,26 @@ func (r CreateRequest) with(mode Mode, workspace string) CreateRequest {
 	return r
 }
 
+// The create that makes a sandbox complete uses the worktree of the first
+// create, and still knows that Sandpit made its branch and copied files into it.
+func TestCreateRepairWorktree(t *testing.T) {
+	te, gd := newGitEnv(t)
+	repo := gd.repo
+	put(t, repo, "u.txt", "untracked")
+	req := CreateRequest{Agent: "shell", Workspace: repo, Worktree: "feat/y", Include: []string{"u.txt"}}
+	sb := te.halfCreate(req)
+	got := te.create(req)
+	if got.ID != sb.ID || got.Repair != "" || got.Workspace != repo+".worktrees/feat/y" {
+		t.Fatalf("after the create: %s %q %s, want sandbox %s", got.ID, got.Repair, got.Workspace, sb.ID)
+	}
+	if got.Worktree == nil || !got.Worktree.NewBranch {
+		t.Errorf("worktree %+v", got.Worktree)
+	}
+	if c := got.CopiedFiles; c == nil || !slices.Equal(c.Names, []string{"u.txt"}) || sbWarns(got, "copied no files into it") {
+		t.Errorf("copied files %+v, warnings %q", c, got.Warnings)
+	}
+}
+
 // A create that completes a sandbox can use other kits, or none: the first
 // create perhaps stopped before the kits were in the state file.
 func TestCreateRepairKits(t *testing.T) {

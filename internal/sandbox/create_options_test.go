@@ -156,10 +156,11 @@ func TestStartDir(t *testing.T) {
 		{"/lib-src/nope", "nope does not exist in " + extra},
 		{"out/etc", "does not exist"},
 		{"../other", "is not in the workspace"},
+		{"later.env", "later.env does not exist"}, // a shadow file
 		{"a\nb", "is not valid"},
 		{strings.Repeat("a", maxGuestPath+1), "is not valid"},
 	} {
-		_, err := te.m.Create(ctx, CreateRequest{Agent: "claude", Workspace: ws, Workdir: tt.dir,
+		_, err := te.m.Create(ctx, CreateRequest{Agent: "claude", Workspace: ws, Workdir: tt.dir, Shadows: []string{"later.env:file"},
 			Mounts: []backend.Mount{{Source: extra, Destination: "/lib-src"}}})
 		if xerr := wantCode(t, err, CodeInvalid); !strings.Contains(xerr.Message, tt.text) || xerr.Hint == "" {
 			t.Errorf("%.40q: %q, hint %q", tt.dir, xerr.Message, xerr.Hint)

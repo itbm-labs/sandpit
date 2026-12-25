@@ -521,6 +521,10 @@ approval rules and the env rules, and sets the balanced preset. It also
 empties the cache of the registry mirror and removes the build cache.
 Secrets and templates stay.
 
+Reset asks first. The question gives the changes of review mode that are not
+applied, and the work in clone mode that is not on the host. This work is lost
+with the disks.
+
 With --all, it removes everything: also the templates, the secrets, the
 settings, the user service of the daemon and the folders of Sandpit, as
 sandpit uninstall does.`,
@@ -539,7 +543,10 @@ sandpit uninstall does.`,
 				return err
 			}
 			if !force {
-				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy and empty the registry mirror?", len(list))
+				l := lossesOf(list)
+				// The question is about all sandboxes, so it does not list them.
+				l.running = nil
+				q := l.before() + fmt.Sprintf("Remove all %d sandboxes and their disks", len(list)) + l.lose(", lose ") + ", reset the policy and empty the registry mirror?" + l.after()
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
 					return err
 				}
@@ -553,7 +560,7 @@ sandpit uninstall does.`,
 			if len(names) > 0 {
 				a.working("Removing", names)
 				rmErr = eachParallel(a, names, func(name string) (struct{}, error) {
-					_, err := a.removeSandbox(ctx, c, name, true)
+					_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
 					if client.IsNotFound(err) {
 						err = nil
 					}

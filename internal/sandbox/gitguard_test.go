@@ -212,7 +212,7 @@ func TestGitGuardFailureMarksSandbox(t *testing.T) {
 	ws, gitDir := makeFakeRepo(t, "marked")
 	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
 	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
-	te.mi.guardAlert(sb.Name)(workspace.HooksFailedAlert(gitDir, errors.New("test")))
+	te.mi.guardAlert(sb)(workspace.HooksFailedAlert(gitDir, errors.New("test")))
 	got := te.get(sb.ID)
 	if !slices.ContainsFunc(got.Warnings, func(w string) bool { return strings.Contains(w, gitDir) && isGuardWarning(w) }) {
 		t.Fatalf("warnings %q", got.Warnings)

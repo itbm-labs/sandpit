@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
@@ -687,7 +688,7 @@ func TestEnvCommandHint(t *testing.T) {
 	if got := envCommand("down", f, false, nil, "--rm --yes", false); got != "sandpit env down --rm --yes" {
 		t.Errorf("got %s", got)
 	}
-	if got := shellWord("it's"); got != `'it'\''s'` {
+	if got := shellquote.Word("it's"); got != `'it'\''s'` {
 		t.Errorf("got %s", got)
 	}
 }
