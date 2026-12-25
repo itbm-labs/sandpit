@@ -682,7 +682,7 @@ func (r *RateLimit) UnmarshalYAML(n *yaml.Node) error {
 	if err := n.Decode(&s); err != nil {
 		return err
 	}
-	return r.UnmarshalText([]byte(s))
+	return atLine(n, r.UnmarshalText([]byte(s)))
 }
 
 // MarshalYAML writes the rate limit as text.
@@ -2165,14 +2165,14 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 		// wrap around to another value, which can be in the range of the
 		// key.
 		if v > maxDurationSeconds || v < -maxDurationSeconds {
-			return fmt.Errorf("bad duration %q: use at most %d seconds", shortText(s), maxDurationSeconds)
+			return atLine(n, fmt.Errorf("bad duration %q: use at most %d seconds", shortText(s), maxDurationSeconds))
 		}
 		*d = Duration(time.Duration(v) * time.Second)
 		return nil
 	}
 	v, err := time.ParseDuration(s)
 	if err != nil {
-		return fmt.Errorf("bad duration %q", shortText(s))
+		return atLine(n, fmt.Errorf("bad duration %q; use for example 30s, 2m or 1h", shortText(s)))
 	}
 	*d = Duration(v)
 	return nil
@@ -2193,10 +2193,19 @@ func (b *ByteSize) UnmarshalYAML(n *yaml.Node) error {
 	}
 	v, err := ParseByteSize(s)
 	if err != nil {
-		return err
+		return atLine(n, fmt.Errorf("%w; use for example 512MiB or 4GiB", err))
 	}
 	*b = ByteSize(v)
 	return nil
+}
+
+// atLine adds the line of a value to its error, because the YAML package adds
+// it only to its own errors.
+func atLine(n *yaml.Node, err error) error {
+	if err == nil || n.Line == 0 {
+		return err
+	}
+	return fmt.Errorf("line %d: %w", n.Line, err)
 }
 
 // MarshalYAML writes the size in bytes.
