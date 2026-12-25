@@ -194,3 +194,70 @@ func TestSecretLsRmServices(t *testing.T) {
 		t.Errorf("services -q = %q", h.out())
 	}
 }
+
+// TestSecretSandboxes checks the messages for the running sandboxes after a
+// change of a secret.
+func TestSecretSandboxes(t *testing.T) {
+	list := []api.CredentialSandbox{
+		{Name: "a", Restart: api.CredentialRestartNone},
+		{Name: "b", Restart: api.CredentialRestartAgent},
+		{Name: "c", Restart: api.CredentialRestartSandbox},
+	}
+	const (
+		agent   = "The agent of sandbox b runs since before the change. To use the credential, exit the agent, then run: sandpit attach b"
+		restart = "Sandbox c gets the credential at its next start. Run: sandpit stop c && sandpit start c"
+	)
+	custom := []string{"secret", "set-custom", "stripe", "--host", "api.stripe.com", "--value-stdin"}
+	commands := [][]string{
+		{"secret", "set", "anthropic", "--value-stdin"},
+		{"secret", "login", "anthropic", "--no-browser"},
+		custom,
+	}
+	for _, args := range commands {
+		h := newHarness(t)
+		withDisplay(h)
+		h.srv.CredentialSandboxes = list
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		for _, want := range []string{agent, restart} {
+			if strings.Count(h.errs(), want) != 1 {
+				t.Errorf("%v: stderr has no %q: %q", args, want, h.errs())
+			}
+		}
+		if strings.Contains(h.errs(), "sandpit attach a") {
+			t.Errorf("%v: a message for a sandbox that needs nothing: %q", args, h.errs())
+		}
+
+		// More than one sandbox of a kind.
+		h.srv.CredentialSandboxes = append(list, api.CredentialSandbox{Name: "d", Restart: api.CredentialRestartAgent}, api.CredentialSandbox{Name: "e", Restart: api.CredentialRestartSandbox})
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		for _, want := range []string{"The agents of these sandboxes run since before the change: b, d.", "These sandboxes get the credential at their next start: c, e."} {
+			if !strings.Contains(h.errs(), want) {
+				t.Errorf("%v: stderr has no %q: %q", args, want, h.errs())
+			}
+		}
+
+		// No running sandbox needs a restart.
+		h.srv.CredentialSandboxes = list[:1]
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		if strings.Contains(h.errs(), "sandpit attach") || strings.Contains(h.errs(), "sandpit stop") || strings.Contains(h.errs(), "Restart") {
+			t.Errorf("%v: %q", args, h.errs())
+		}
+	}
+
+	// A daemon of an earlier version has no list.
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", State: api.SandboxStateRunning})
+	h.stdin = strings.NewReader("VERYSECRETVALUE")
+	h.mustRun(0, "secret", "set", "anthropic", "--sandbox", "box", "--value-stdin")
+	if !strings.Contains(h.errs(), "Restart it if the service is new") {
+		t.Errorf("stderr with an old daemon: %q", h.errs())
+	}
+	h.stdin = strings.NewReader("VERYSECRETVALUE")
+	h.mustRun(0, custom...)
+	if !strings.Contains(h.errs(), "Restart a running sandbox to use a new custom secret.") {
+		t.Errorf("stderr with an old daemon: %q", h.errs())
+	}
+}

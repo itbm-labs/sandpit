@@ -244,6 +244,7 @@ func (s *Server) PutSecretHelper(w http.ResponseWriter, r *http.Request, scope s
 	s.Secrets[k] = sec
 	delete(s.SecretValues, k)
 	s.helperState().refs[k] = ref
+	sec.Sandboxes = s.credentialSandboxes()
 	writeJSON(w, http.StatusOK, sec)
 }
 

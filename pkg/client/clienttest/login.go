@@ -173,6 +173,7 @@ func (s *Server) StartSecretLogin(w http.ResponseWriter, r *http.Request, scope,
 			return
 		}
 		op.Login.AccountEmail = ptr(fakeLoginEmail)
+		op.Login.Sandboxes = s.credentialSandboxes()
 		now := time.Now().UTC()
 		s.Secrets[k] = api.Secret{
 			Scope: scope, Name: name, Kind: api.SecretKindService,

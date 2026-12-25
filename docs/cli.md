@@ -1318,8 +1318,9 @@ default is the manual or the device method. The tokens stay on the server.
 
 The scope is global, or one sandbox with --sandbox. A login replaces the
 secret of the service in that scope, also an API key. Running sandboxes
-that use the login get its agent files at once. Other sandboxes get them at
-their next start.
+that use the login get its agent files at once. Login names the sandboxes
+where you must start the agent again. Other sandboxes get the files at their
+next start.
 
 Login waits until the login is complete, at most for the time of
 --timeout. With --timeout 0, only the time limit of the daemon applies.
@@ -1431,6 +1432,9 @@ server.
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
 
+A running sandbox gets a new secret at once. A process that runs keeps its
+variables, so set names the sandboxes where you must start the agent again.
+
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
 reads the key as JSON in the credential_process format of the AWS CLI.
@@ -1512,9 +1516,11 @@ one sandbox with --sandbox. Set-custom warns when a variable is also a
 variable of a built-in service, and when the network policy does not allow
 HOST.
 
-A sandbox gets the placeholder at its next start. A new value or a new host
-has an effect at once. Run set-custom again to replace the definition. To
-change only the value, run "sandpit secret set NAME".
+A running sandbox gets the placeholder at once. A process that runs keeps
+its variables, so start the agent again: set-custom names the sandboxes. A
+stopped sandbox gets the placeholder at its next start. A new value or a new
+host has an effect at once. Run set-custom again to replace the definition.
+To change only the value, run "sandpit secret set NAME".
 
 With --helper, set-custom takes no value. The new custom secret gets its
 value from the credential helper HELPER, with the key KEY, as with

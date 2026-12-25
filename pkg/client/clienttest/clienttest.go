@@ -77,6 +77,8 @@ type Server struct {
 	opDone  map[string]func(*api.Operation)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// CreateWarnings are more warnings of each new sandbox.
+	CreateWarnings []string
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error
@@ -106,12 +108,19 @@ type Server struct {
 	SecretValues map[string]string
 	// Secrets hold the secret entries by "<scope>/<name>".
 	Secrets map[string]api.Secret
+	// FailSecrets, if set, makes GET /v1/secrets fail with this error. The
+	// HTTP status comes from the code, as in the daemon.
+	FailSecrets *api.Error
 	// CustomSecrets hold the definitions of the custom secrets by
 	// "<scope>/<name>", in the form that the fake keeps: the guest
 	// variables and the prefix are always set.
 	CustomSecrets map[string]api.CustomSecretSpec
 	// Services are the built-in services.
 	Services []api.Service
+	// CredentialSandboxes are the running sandboxes that use each secret
+	// that a client sets. Nil makes the fake a daemon of an earlier version,
+	// whose answers have no list.
+	CredentialSandboxes []api.CredentialSandbox
 	// Approvals are the approvals that wait.
 	Approvals []api.Approval
 	// Answers records the answers of approvals by ID.
@@ -666,6 +675,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if req.Workspace != nil && strings.Contains(*req.Workspace, "warn") {
 		sb.Warnings = &[]string{"the workspace has a file with more than one hard link"}
 	}
+	*sb.Warnings = append(*sb.Warnings, s.CreateWarnings...)
 	// The kits are in sandboxkit.go, and the MCP gateway in mcp.go.
 	if e := s.createKitOptions(&req, &sb); e != nil {
 		writeAPIError(w, e)
@@ -1056,6 +1066,10 @@ func (s *Server) GetPolicyLog(w http.ResponseWriter, _ *http.Request, params api
 func (s *Server) ListSecrets(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.FailSecrets != nil {
+		writeAPIError(w, s.FailSecrets)
+		return
+	}
 	out := []api.Secret{}
 	for _, sec := range s.Secrets {
 		out = append(out, sec)
@@ -1147,7 +1161,16 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 	}
 	s.Secrets[k] = sec
 	s.SecretValues[k] = v.Value
+	sec.Sandboxes = s.credentialSandboxes()
 	writeJSON(w, http.StatusOK, sec)
+}
+
+// credentialSandboxes returns a copy of CredentialSandboxes for an answer.
+func (s *Server) credentialSandboxes() *[]api.CredentialSandbox {
+	if s.CredentialSandboxes == nil {
+		return nil
+	}
+	return ptr(slices.Clone(s.CredentialSandboxes))
 }
 
 // customEnv returns a copy of the guest variables of a definition. A test

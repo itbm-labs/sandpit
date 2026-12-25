@@ -168,6 +168,9 @@ server.
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
 
+A running sandbox gets a new secret at once. A process that runs keeps its
+variables, so set names the sandboxes where you must start the agent again.
+
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
 reads the key as JSON in the credential_process format of the AWS CLI.
@@ -233,7 +236,7 @@ a helper with "sandpit secret helpers keys HELPER".`,
 				if fromStdin || fromFile != "" {
 					return usagef(cmd, "--oauth runs a login and takes no value, so do not give --value-stdin or --from-file with it")
 				}
-				return a.oauthLogin(cmd, name, loginOpts{sandbox: sandbox, timeout: defaultLoginTimeout})
+				return a.oauthLogin(cmd.Context(), cmd.CommandPath(), name, loginOpts{sandbox: sandbox, timeout: defaultLoginTimeout})
 			}
 			c, err := a.client()
 			if err != nil {
@@ -345,11 +348,11 @@ func (a *app) putSecret(ctx context.Context, c *client.Client, scope, name, valu
 	if store != "" {
 		store = " in the " + store + " store"
 	}
-	_, err = fmt.Fprintf(a.out, "Secret %s is set for %s%s.\n", clean(s.Name), clean(s.Scope), clean(store))
-	if err == nil && s.Scope != "global" && s.Kind != api.SecretKindCustom {
-		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
+	if _, err := fmt.Fprintf(a.out, "Secret %s is set for %s%s.\n", clean(s.Name), clean(s.Scope), clean(store)); err != nil {
+		return err
 	}
-	return err
+	a.secretSandboxes(s)
+	return nil
 }
 
 func (a *app) secretSetCustomCmd() *cobra.Command {
@@ -385,9 +388,11 @@ one sandbox with --sandbox. Set-custom warns when a variable is also a
 variable of a built-in service, and when the network policy does not allow
 HOST.
 
-A sandbox gets the placeholder at its next start. A new value or a new host
-has an effect at once. Run set-custom again to replace the definition. To
-change only the value, run "sandpit secret set NAME".
+A running sandbox gets the placeholder at once. A process that runs keeps
+its variables, so start the agent again: set-custom names the sandboxes. A
+stopped sandbox gets the placeholder at its next start. A new value or a new
+host has an effect at once. Run set-custom again to replace the definition.
+To change only the value, run "sandpit secret set NAME".
 
 With --helper, set-custom takes no value. The new custom secret gets its
 value from the credential helper HELPER, with the key KEY, as with
@@ -500,7 +505,13 @@ func (a *app) customDone(ctx context.Context, c *client.Client, s *api.Secret, s
 		}
 	}
 	a.customWarnings(ctx, c, s, sandbox)
-	a.infof("A sandbox gets the placeholder at its next start. Restart a running sandbox to use a new custom secret.")
+	if s.Sandboxes == nil {
+		// A daemon of an earlier version.
+		a.infof("A sandbox gets the placeholder at its next start. Restart a running sandbox to use a new custom secret.")
+		return nil
+	}
+	a.infof("A stopped sandbox gets the placeholder at its next start.")
+	a.tellSandboxes(*s.Sandboxes)
 	return nil
 }
 
@@ -613,8 +624,9 @@ default is the manual or the device method. The tokens stay on the server.
 
 The scope is global, or one sandbox with --sandbox. A login replaces the
 secret of the service in that scope, also an API key. Running sandboxes
-that use the login get its agent files at once. Other sandboxes get them at
-their next start.
+that use the login get its agent files at once. Login names the sandboxes
+where you must start the agent again. Other sandboxes get the files at their
+next start.
 
 Login waits until the login is complete, at most for the time of
 --timeout. With --timeout 0, only the time limit of the daemon applies.
@@ -627,7 +639,7 @@ login is complete.`,
   sandpit secret login google --method manual`,
 		Args: exactArgs(1, "one SERVICE name"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.oauthLogin(cmd, args[0], o)
+			return a.oauthLogin(cmd.Context(), cmd.CommandPath(), args[0], o)
 		},
 	}
 	cmd.Flags().StringVar(&o.sandbox, "sandbox", "", "scope: one sandbox (default: global)")
@@ -641,19 +653,19 @@ login is complete.`,
 // login operation, tells the user what to do, gives the code of a manual
 // login to the daemon, and waits for the end of the login. Ctrl-C and the
 // timeout cancel the login on the daemon. No output and no error has the
-// code.
-func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error {
+// code. path is the command path for a usage error.
+func (a *app) oauthLogin(parent context.Context, path, service string, o loginOpts) error {
 	if o.method != "" && !api.SecretLoginMethod(o.method).Valid() {
-		return usagef(cmd, "unknown --method %q: use browser, manual or device", o.method)
+		return &usageError{msg: fmt.Sprintf("unknown --method %q: use browser, manual or device", o.method), cmd: path}
 	}
 	if o.timeout < 0 {
-		return usagef(cmd, "--timeout must be 0 or more")
+		return &usageError{msg: "--timeout must be 0 or more", cmd: path}
 	}
 	c, err := a.client()
 	if err != nil {
 		return err
 	}
-	ctx, stop := a.signalContext(cmd.Context())
+	ctx, stop := a.signalContext(parent)
 	defer stop()
 
 	noDisplay := headless(a.d.Getenv, runtime.GOOS)
@@ -670,7 +682,7 @@ func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error 
 		}
 		return &usageError{
 			msg: "a browser login does not work with a remote host: after the sign-in, the browser must open a loopback address of the daemon on the server. " + hint,
-			cmd: cmd.CommandPath(),
+			cmd: path,
 		}
 	}
 	if method == api.SecretLoginMethodManual && a.noInput && a.term.StdinIsTerminal() {
@@ -742,6 +754,9 @@ func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error 
 		return err
 	}
 	a.infof("The tokens stay on the host. Running sandboxes that use the login get its agent files now. Other sandboxes get them at their next start.")
+	if l := final.Login; l != nil && l.Sandboxes != nil {
+		a.tellSandboxes(*l.Sandboxes)
+	}
 	return nil
 }
 
@@ -1373,11 +1388,11 @@ func (a *app) setHelperSecret(ctx context.Context, c *client.Client, scope, name
 	if a.jsonOut() {
 		return a.printJSON(s)
 	}
-	_, err = fmt.Fprintf(a.out, "Secret %s is set for %s: %s.\n", clean(s.Name), clean(s.Scope), helperText(s))
-	if err == nil && s.Scope != "global" && s.Kind != api.SecretKindCustom {
-		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
+	if _, err := fmt.Fprintf(a.out, "Secret %s is set for %s: %s.\n", clean(s.Name), clean(s.Scope), helperText(s)); err != nil {
+		return err
 	}
-	return err
+	a.secretSandboxes(s)
+	return nil
 }
 
 // setCustomHelper makes a new custom secret that gets its value from a
@@ -1542,5 +1557,46 @@ admin scope.`,
 			}
 			return t.flush()
 		},
+	}
+}
+
+// secretSandboxes tells what the running sandboxes need for the secret s of a
+// built-in service that the user set.
+func (a *app) secretSandboxes(s *api.Secret) {
+	switch {
+	case s.Sandboxes != nil:
+		a.tellSandboxes(*s.Sandboxes)
+	case s.Scope != "global" && s.Kind != api.SecretKindCustom:
+		// A daemon of an earlier version.
+		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
+	}
+}
+
+// tellSandboxes names the running sandboxes whose agent does not have a new
+// credential, with the commands that give it. The other sandboxes need
+// nothing.
+func (a *app) tellSandboxes(list []api.CredentialSandbox) {
+	var agent, restart []string
+	for _, s := range list {
+		switch s.Restart {
+		case api.CredentialRestartAgent:
+			agent = append(agent, clean(s.Name))
+		case api.CredentialRestartSandbox:
+			restart = append(restart, clean(s.Name))
+		}
+	}
+	switch len(agent) {
+	case 0:
+	case 1:
+		a.infof("The agent of sandbox %s runs since before the change. To use the credential, exit the agent, then run: sandpit attach %s", agent[0], agent[0])
+	default:
+		a.infof("The agents of these sandboxes run since before the change: %s. To use the credential, exit each agent, then run: sandpit attach NAME", strings.Join(agent, ", "))
+	}
+	switch len(restart) {
+	case 0:
+	case 1:
+		a.infof("Sandbox %s gets the credential at its next start. Run: sandpit stop %s && sandpit start %s", restart[0], restart[0], restart[0])
+	default:
+		a.infof("These sandboxes get the credential at their next start: %s. Run for each: sandpit stop NAME && sandpit start NAME", strings.Join(restart, ", "))
 	}
 }
