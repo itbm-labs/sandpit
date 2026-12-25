@@ -44,6 +44,8 @@ export interface MockState {
   diffs: Record<string, api.ReviewDiff>;
   patches: Record<string, string>;
   ports: Record<string, api.Port[]>;
+  /** checkpoints are the checkpoints of each sandbox, by sandbox ID, the oldest first. */
+  checkpoints: Record<string, api.Checkpoint[]>;
   execs: Record<string, { sandbox: string; kind: string }>;
   /** displays are the open display sessions (DisplayService.Open), by session ID. */
   displays: Record<string, { sandbox: string; claimed: boolean }>;
@@ -545,6 +547,7 @@ export function demoState(now: number): MockState {
         "",
       ].join("\n"),
     },
+    checkpoints: {},
     ports: {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },

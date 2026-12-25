@@ -101,6 +101,39 @@ export function sendEvents(events: Array<{ type: string; sandbox?: string; data?
   );
 }
 
+function checkpointsOf(sb: api.Sandbox): api.Checkpoint[] {
+  return (state.checkpoints[sb.id] ??= []);
+}
+
+/** findCheckpoint finds a checkpoint by its ID, its name or "latest". */
+function findCheckpoint(sb: api.Sandbox, key: string): api.Checkpoint {
+  const list = checkpointsOf(sb);
+  const cp = key === "latest" ? list.at(-1) : list.find((c) => c.id === key || c.name === key);
+  if (!cp) {
+    throw new MockError("not_found", `sandbox "${sb.name}" has no checkpoint "${key}"`);
+  }
+  return cp;
+}
+
+function addCheckpoint(sb: api.Sandbox, reason: string, name?: string | null): api.Checkpoint {
+  const cp: api.Checkpoint = {
+    id: nextID("cp"),
+    created_at: now(),
+    disk: { bytes: 64 << 20 },
+    reason: reason as api.CheckpointReason,
+    sandbox: sb.name,
+    sandbox_id: sb.id,
+  };
+  if (name) {
+    cp.name = name;
+  }
+  if (sb.workspace && sb.mode !== "clone") {
+    cp.workspace = { path: sb.workspace, files: 12, bytes: 48 << 10 };
+  }
+  sb.checkpoints = checkpointsOf(sb).push(cp);
+  return cp;
+}
+
 function setSandboxState(sb: api.Sandbox, st: string): void {
   sb.state = st as api.SandboxState;
   sendEvents([{ type: "sandbox.state", sandbox: sb.id, data: { name: sb.name, state: st } }]);
@@ -279,6 +312,80 @@ service("SandboxService", {
   Wait: (opID: string) => {
     needDaemon();
     return waitOp(opID);
+  },
+  Checkpoints: (id: string) => {
+    needDaemon();
+    return checkpointsOf(findSandbox(id));
+  },
+  CreateCheckpoint: (id: string, req: api.CheckpointCreate) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    if (req.name && checkpointsOf(sb).some((c) => c.name === req.name)) {
+      throw new MockError("conflict", `sandbox "${sb.name}" has a checkpoint with the name "${req.name}"`, "Give another name.");
+    }
+    return runOp("checkpoint.create", sb.id, () => void addCheckpoint(sb, "manual", req.name));
+  },
+  RestoreCheckpoint: (id: string, checkpoint: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    findCheckpoint(sb, checkpoint);
+    // As the daemon: the state of now stays in a new checkpoint.
+    return runOp("checkpoint.restore", sb.id, () => void addCheckpoint(sb, "restore"));
+  },
+  RemoveCheckpoint: (id: string, checkpoint: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const cp = findCheckpoint(sb, checkpoint);
+    state.checkpoints[sb.id] = checkpointsOf(sb).filter((c) => c !== cp);
+    sb.checkpoints = checkpointsOf(sb).length || undefined;
+    return cp;
+  },
+  DiffCheckpoint: (id: string, checkpoint: string, to: string, patch: boolean) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const from = findCheckpoint(sb, checkpoint);
+    const d: api.CheckpointDiff = {
+      from: from.id,
+      to: to && to !== "current" ? findCheckpoint(sb, to).id : "current",
+      disk: { changes: [{ kind: "added" as api.CheckpointChangeKind, path: "/home/agent/.cache/build.log", new_size: 512 }] },
+    };
+    if (from.workspace) {
+      d.workspace = { changes: [{ kind: "modified" as api.CheckpointChangeKind, path: "src/app.ts", old_size: 120, new_size: 131, lines_added: 1, lines_deleted: 1 }] };
+      if (patch) {
+        d.patch = "diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-old\n+new line\n";
+      }
+    }
+    return d;
+  },
+  Fork: (id: string, req: api.SandboxFork) => {
+    needDaemon();
+    const src = findSandbox(id);
+    const cp = req.checkpoint ? findCheckpoint(src, req.checkpoint) : undefined;
+    const name = req.name || `${src.name}-fork`;
+    if (state.sandboxes.some((s) => s.name === name)) {
+      throw new MockError("conflict", `a sandbox with the name "${name}" exists`);
+    }
+    const sb: api.Sandbox = {
+      ...src,
+      id: nextID("sb"),
+      name,
+      checkpoints: undefined,
+      created_at: now(),
+      error: undefined,
+      forked_from: { id: src.id, name: src.name, checkpoint: cp?.id },
+      memory_usage_bytes: undefined,
+      ports: undefined,
+      started_at: null,
+      state: "creating" as api.SandboxState,
+      workspace: req.workspace || src.workspace,
+    };
+    state.sandboxes.push(sb);
+    return runOp("sandbox.fork", sb.id, () => {
+      if (req.start) {
+        sb.started_at = now();
+      }
+      setSandboxState(sb, req.start ? "running" : "stopped");
+    });
   },
   OpenFolder: (id: string) => {
     needDaemon();
