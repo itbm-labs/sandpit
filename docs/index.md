@@ -13,6 +13,15 @@ part in their order.
 3. [Concepts](concepts.md): the parts of Sandpit, and how they work
    together.
 
+Move to Sandpit:
+
+- [Comparison with other products](comparison.md): Sandpit, Docker
+  Sandboxes, microsandbox, Lima, dev containers and the sandbox of an agent.
+- [Move from Docker Sandboxes](migrate-from-docker-sandboxes.md): the
+  commands, the policy, the secrets and the environment file.
+- [Move your agent into a sandbox](migrate-to-a-sandbox.md): from the host,
+  from a Git worktree or from a dev container.
+
 The [examples](../examples/README.md) are small projects that you can copy:
 an environment file, a template, a program with an SDK and a CI job.
 

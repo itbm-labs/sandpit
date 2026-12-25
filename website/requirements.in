@@ -1,0 +1,3 @@
+# The generator of the documentation site. After a change, run in this folder:
+#   uv pip compile requirements.in --universal --generate-hashes --python-version 3.11 -o requirements.txt
+zensical

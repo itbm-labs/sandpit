@@ -45,3 +45,16 @@ ASD-STE100 Simplified Technical English:
 
 `make docs` writes `docs/cli.md` and `docs/api-scopes.md`. Change the help
 text in the code, and not in these two pages.
+
+## The documentation site
+
+`website/` makes a static site from the same pages. The pages are for GitHub
+first, so write them as GitHub Markdown. Then check the site:
+
+```console
+$ make docs-site
+```
+
+The navigation of the site comes from [the index](../index.md): a heading is a
+section, and a short line that ends with a colon is a part of it. See
+[website/README.md](../../website/README.md).
