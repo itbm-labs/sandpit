@@ -77,6 +77,9 @@ type createPlan struct {
 	// version is the version of the agent that the create asks the vendor
 	// for, or nil (agentversions.go). tplRef is then empty until the answer.
 	version *agentVersion
+	// personal selects the template again on an image with the personal setup
+	// of the user, or nil (personal.go).
+	personal *personalRequest
 	// move is the move import that makes the sandbox, or nil
 	// (move_import.go).
 	move *moveCreate
@@ -162,6 +165,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
 		return nil, xerr
+	}
+	if _, has := labels[LabelPersonal]; has && req.setup == nil {
+		return nil, errInvalid("Use another label.", "the label %s is for the personal setup of Sandpit", LabelPersonal)
 	}
 	// The settings that select the template of the agent.
 	ts, xerr := m.withBaseImage(s, ag.Name, req.BaseImage, req.Template)
@@ -270,7 +276,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// The Docker Engine is on when the setting and the organisation
 	// policy allow it. A helper sandbox has none. A kit sandbox gets it
 	// only from dockerd@1 (kit_dockerd.go).
-	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && kitReq == nil && !mv.hasKits()
+	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && req.setup == nil && kitReq == nil && !mv.hasKits()
 	limited := slices.Clone(chk.Limited)
 	if kitReq != nil {
 		kitReq.dockerLimited = slices.Contains(limited, featureDocker)
@@ -280,6 +286,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 
 	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq, version: version, move: mv}
+	if kitReq == nil && mv == nil {
+		plan.personal = &personalRequest{agent: ag, settings: ts, template: req.Template}
+	}
 	// An official agent template that the daemon cannot make stops a new
 	// sandbox, not the reuse of an existing one.
 	var missing *Error
@@ -420,6 +429,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		IdleTimeout:   req.IdleTimeout,
 		AutoRemove:    req.AutoRemove,
 		AgentConfig:   copyBool(req.AgentConfig),
+		NoPersonal:    req.NoPersonal,
+		Setup:         req.setup,
 	}
 	mv.moveShadowDirs(sb)
 	setHelperFields(sb, req.helper)
@@ -560,9 +571,19 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		tpl     *templates.Template
 		release func()
 		cp      *composed
-		err     error
 	)
 	var warnings []string
+	pr, notes, ok, err := m.personalTemplate(ctx, e, p.personal, progress)
+	if err != nil {
+		return fail(err)
+	}
+	warnings = append(warnings, notes...)
+	if ok {
+		var xerr *Error
+		if p.tplRef, _, p.version, xerr = m.createTemplate(pr.agent, pr.settings, pr.template, snap.Display); xerr != nil {
+			return fail(xerr)
+		}
+	}
 	if p.version != nil {
 		var warning string
 		if p.tplRef, warning, err = m.resolveVersion(ctx, e, p.version, progress); err != nil {

@@ -451,6 +451,12 @@ type Sandbox struct {
 	Warnings  []string          `json:"warnings,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
 	AgentArgs []string          `json:"agent_args,omitempty"`
+	// NoPersonal tells that the sandbox gets no part of the personal setup of
+	// the user (personal.go). It is fixed at create.
+	NoPersonal bool `json:"no_personal,omitempty"`
+	// Setup tells that the sandbox makes a personal image (personal.go). The
+	// manager removes it after that, and also when a daemon starts.
+	Setup *SetupInfo `json:"setup,omitempty"`
 	// AgentConfig tells if the sandbox gets the configuration of the user
 	// for the agent at each start (agentconfig.go). Nil means the setting
 	// agent_config. Get and List give the value for the next start.
@@ -674,6 +680,12 @@ type CreateRequest struct {
 	IdleTimeout   time.Duration
 	AutoRemove    bool
 
+	// NoPersonal makes the sandbox with no part of the personal setup of the
+	// user (personal.go).
+	NoPersonal bool
+
+	// setup makes the request the create of a setup sandbox (personal.go).
+	setup *SetupInfo
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).
 	helper *helperPlan
@@ -1205,6 +1217,10 @@ type SaveRequest struct {
 	// path is absolute or starts with "~/", the home folder of the agent
 	// user. At most 64 paths.
 	Exclude []string
+
+	// labels and createdBy go into the config of the image (personal.go).
+	labels    map[string]string
+	createdBy string
 }
 
 // SaveTemplate starts an operation of the kind OpTemplateSave, which saves

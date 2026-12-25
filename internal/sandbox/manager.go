@@ -544,7 +544,8 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			st = s
 		}
 	}
-	if sb.State == StateRemoving {
+	if sb.State == StateRemoving || sb.Setup != nil {
+		// A setup sandbox is of no use after the end of its daemon.
 		m.log.Info("finishing the removal of a sandbox", "sandbox", sb.Name)
 		if _, err := m.startRemove(e, true); err != nil {
 			m.log.Warn("cannot finish the removal of a sandbox", "sandbox", sb.Name, "err", err)

@@ -83,6 +83,8 @@ type kitBaseRequest struct {
 	// template is the template that the user gave, or "", and image is the
 	// base image (CreateRequest.BaseImage).
 	template, image string
+	// settings are the settings with the base image of the request.
+	settings config.Settings
 	// ref is the template, or "" when version gives it.
 	ref     string
 	version *agentVersion
@@ -105,7 +107,7 @@ func (m *manager) newKitBaseRequest(ag agents.Agent, s config.Settings, template
 	if xerr == nil && version == nil {
 		xerr = m.checkOfficial(ref)
 	}
-	return &kitBaseRequest{agent: ag, template: template, ref: ref, version: version, err: xerr}
+	return &kitBaseRequest{agent: ag, template: template, settings: s, ref: ref, version: version, err: xerr}
 }
 
 // kitBaseOf returns the agent template for the kits of kr, or nil when a
@@ -138,8 +140,18 @@ func (m *manager) kitBaseOf(ctx context.Context, e *entry, kr *kitRequest, rec k
 	if kr.base.err != nil {
 		return nil, kr.base.err
 	}
-	b := &kitBase{ref: kr.base.ref}
-	if v := kr.base.version; v != nil {
+	req := kr.base
+	p, notes, ok, err := m.personalTemplate(ctx, e, &personalRequest{agent: req.agent, settings: req.settings, template: req.template}, progress)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		if req = m.newKitBaseRequest(p.agent, p.settings, p.template, sb.Display); req.err != nil {
+			return nil, req.err
+		}
+	}
+	b := &kitBase{ref: req.ref, warnings: notes}
+	if v := req.version; v != nil {
 		var warning string
 		if b.ref, warning, err = m.resolveVersion(ctx, e, v, progress); err != nil {
 			return nil, err

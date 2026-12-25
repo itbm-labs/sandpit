@@ -235,6 +235,7 @@ func (m *manager) pushCredentialTo(ctx context.Context, e *entry, c CredentialCh
 	if err != nil {
 		return "", guestError(sb.Name, err)
 	}
+	ag.Env = m.personalEnv(sb, ag.Env)
 	env := guestEnv(sb, ag, m.sec, m.custom, "", m.browserShim(), m.mcpGuestEnv(sb))
 	changed := false
 	hasEnv := slices.Contains(features, guestproto.FeatureAgentEnv)

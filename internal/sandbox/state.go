@@ -127,6 +127,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if err := sb.Kit.check(); err != nil {
 		return nil, agentState{}, err
 	}
+	if err := sb.Setup.check(); err != nil {
+		return nil, agentState{}, err
+	}
 	if sb.Kit != nil && sb.Helper != nil {
 		return nil, agentState{}, errors.New("an MCP helper sandbox has kits")
 	}

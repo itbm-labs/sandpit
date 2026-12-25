@@ -404,6 +404,8 @@ func (m *manager) saveLayer(ctx context.Context, e *entry, exp backend.ChangeExp
 				Base:      base.Digest,
 				Ref:       ref,
 				Layer:     layer,
+				Labels:    req.labels,
+				CreatedBy: req.createdBy,
 				Artefacts: m.pullOptions(ctx, e),
 			}, progress)
 		},
@@ -527,11 +529,9 @@ func (m *manager) saveScrubbers(ctx context.Context, sb *Sandbox) []savelayer.Sc
 		}
 	}
 	out := []savelayer.Scrubber{savelayer.CABundleScrubber(der)}
-	if m.gitIdentity != nil {
-		if name, email := m.gitIdentity(ctx); name != "" || email != "" {
-			for _, h := range m.saveHomes(sb) {
-				out = append(out, savelayer.GitIdentityScrubber(h, name, email))
-			}
+	if name, email := m.gitIdentityFor(ctx, sb); name != "" || email != "" {
+		for _, h := range m.saveHomes(sb) {
+			out = append(out, savelayer.GitIdentityScrubber(h, name, email))
 		}
 	}
 	return append(out, agentConfigScrub(m.saveHomes(sb)), savelayer.MarkerFileScrubber(mirrorHostsFile, mirrorHostsMarker))
