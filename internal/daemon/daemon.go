@@ -33,8 +33,10 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"os"
 
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
@@ -57,4 +59,12 @@ type Options struct {
 }
 
 // Run runs the daemon until ctx ends or a stop signal comes.
-func Run(ctx context.Context, opts Options) error { return run(ctx, opts) }
+func Run(ctx context.Context, opts Options) error {
+	err := run(ctx, opts)
+	if diskspace.IsFull(err) {
+		// A daemon with its files starts with a full disk. This one could
+		// not make a file that it must have, for example at its first start.
+		return fmt.Errorf("%s: %w; free some disk space, then start the daemon again", diskspace.Message, err)
+	}
+	return err
+}

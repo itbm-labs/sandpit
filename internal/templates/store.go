@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,6 +62,8 @@ type store struct {
 	rootfsPath string
 	disksPath  string
 	u          Unpacker
+	// openErr is the error of the index write of open (Store.OpenErr).
+	openErr error
 
 	// blobMu protects the blobs and root file systems: a pull and
 	// EnsureRootfs hold it for reading while they write, Remove and GC
@@ -124,22 +127,17 @@ func open(dir string, u Unpacker) (*Store, error) {
 			return nil, fmt.Errorf("templates: %w", err)
 		}
 	}
-	layoutFile := filepath.Join(s.layoutPath, "oci-layout")
-	if _, err := os.Stat(layoutFile); errors.Is(err, fs.ErrNotExist) {
-		if err := writeFileAtomic(layoutFile, []byte(`{"imageLayoutVersion":"1.0.0"}`+"\n"), 0o600); err != nil {
-			return nil, fmt.Errorf("templates: %w", err)
-		}
-	}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
 	s.cleanStale(context.Background())
+	// A write that fails here does not stop the caller. On a full disk, the
+	// daemon must start, because the user removes sandboxes and templates
+	// with it. The records are right in memory, load makes the same records
+	// from the old index, and each later change writes the files again.
 	s.mu.Lock()
-	err = s.saveLocked()
+	s.openErr = s.saveLocked()
 	s.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
 	return &Store{impl: s}, nil
 }
 
@@ -192,8 +190,9 @@ func (s *store) load() error {
 	return nil
 }
 
-// saveLocked writes index.json and the index of the OCI layout. s.mu must
-// be held.
+// saveLocked writes index.json and the files of the OCI layout. It writes
+// only a file with a new content, so that an open with no change needs no
+// free disk space. s.mu must be held.
 func (s *store) saveLocked() error {
 	recs := s.sortedLocked()
 	doc := indexDoc{Version: indexVersion, Templates: recs}
@@ -201,8 +200,11 @@ func (s *store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(s.dir, indexName), append(b, '\n'), 0o600); err != nil {
+	if err := writeFileChanged(filepath.Join(s.dir, indexName), append(b, '\n'), 0o600); err != nil {
 		return fmt.Errorf("templates: write index: %w", err)
+	}
+	if err := writeFileChanged(filepath.Join(s.layoutPath, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`+"\n"), 0o600); err != nil {
+		return fmt.Errorf("templates: write oci-layout: %w", err)
 	}
 
 	idx := v1.IndexManifest{SchemaVersion: 2, MediaType: types.OCIImageIndex, Manifests: []v1.Descriptor{}}
@@ -228,7 +230,7 @@ func (s *store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(s.layoutPath, "index.json"), append(b, '\n'), 0o600); err != nil {
+	if err := writeFileChanged(filepath.Join(s.layoutPath, "index.json"), append(b, '\n'), 0o600); err != nil {
 		return fmt.Errorf("templates: write layout index: %w", err)
 	}
 	return nil
@@ -574,9 +576,6 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 
 	var freed int64
 	var errs []error
-	if err != nil {
-		errs = append(errs, err)
-	}
 	for i, r := range gone {
 		size, rerr := s.removeRootfs(ctx, trash[i])
 		if rerr != nil {
@@ -605,6 +604,15 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 				}
 			}
 		}
+	}
+	if err != nil {
+		// On a full disk, the index has room only after the removal.
+		s.mu.Lock()
+		err = s.saveLocked()
+		s.mu.Unlock()
+	}
+	if err != nil {
+		errs = append([]error{err}, errs...)
 	}
 	return freed, errors.Join(errs...)
 }
@@ -821,6 +829,15 @@ func writeFileAtomic(name string, data []byte, perm fs.FileMode) error {
 	}
 	syncDir(dir)
 	return nil
+}
+
+// writeFileChanged is writeFileAtomic for a file that already has another
+// content or does not exist.
+func writeFileChanged(name string, data []byte, perm fs.FileMode) error {
+	if old, err := os.ReadFile(name); err == nil && bytes.Equal(old, data) {
+		return nil
+	}
+	return writeFileAtomic(name, data, perm)
 }
 
 func syncDir(dir string) {

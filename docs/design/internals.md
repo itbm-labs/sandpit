@@ -343,6 +343,27 @@ daemon (`Ensure`) and the SDK (for the local daemon) call it. The SDK also
 reads `SO_PEERCRED` of the socket and refuses a server of another user
 (root passes).
 
+The daemon starts with a full disk, because the user frees space with it
+(`ls`, `df`, `rm`, `prune` and `template rm`). The rules for a file write at
+the start:
+
+- A start with no change writes no file that must have a new block, except
+  the PID file. The PID file can stay empty: the lock holds, and `sandpit
+  daemon stop` uses the API.
+- The template store writes its index only when the content changed. A write
+  error is a warning (`templates.Store.OpenErr`). `deleteLocked` tries the
+  index again after it removed the files.
+- The manager keeps the state of a sandbox in memory when it cannot write
+  the state file, and logs a warning.
+- A new install must make its CA key and its folders, so there a full disk
+  stops the daemon with a clear error.
+
+`internal/diskspace` has the free space of a folder, the test for the error
+of a full disk (`IsFull`: `ENOSPC`, `EDQUOT` and the Windows errors) and the
+text for the user. The error of a helper process is only text, and other
+limits of the host also give `ENOSPC`. So for such an error the manager and
+the gVisor check also look at the free space.
+
 The helper can write to `<runtime>/sb/<id>`, so the daemon and the helper do
 not trust its entries. They work in an `os.Root` of that folder
 (`vmmconf.MakeDir`, `ClearDir`, `CreateLog`), so they never follow a symbolic

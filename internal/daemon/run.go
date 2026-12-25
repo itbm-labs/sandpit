@@ -360,6 +360,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("open the template store: %w", err)
 	}
+	if err := tmpl.OpenErr(); err != nil {
+		log.Warn("cannot write the index of the templates; the daemon goes on with the templates that it found", "error", err)
+	}
 	// The driver plug-ins of drivers.plugins: one more backend for each
 	// plug-in. The daemon starts them only when the organisation policy
 	// allows plug-ins.
