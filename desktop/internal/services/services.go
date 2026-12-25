@@ -21,8 +21,13 @@
 //     clipboard. The page gives only the ID of the conversation.
 //   - SystemService.ChangeSettings changes only the keys of a fixed list. No
 //     key of the list names a program, a file or a host.
-//   - SandboxService.Create and JobService.CreateSandbox ask in a native
-//     dialog before a sandbox gets the home folder or a folder with keys.
+//   - SandboxService.Create, JobService.CreateSandbox and TaskService.Create
+//     ask in a native dialog before a sandbox gets the home folder or a folder
+//     with keys.
+//   - SandboxService.OpenPullRequest pushes only the commit of a preview of
+//     this app run, only to the remote of the preview, and only after the user
+//     agrees in a native dialog. The dialog shows the branch and the URL of
+//     the remote.
 //   - SandboxService.OpenPort takes a sandbox ID and a host port, not a
 //     URL. It opens http://IP:PORT/ only for a port that the daemon reports
 //     for that sandbox.
@@ -185,6 +190,7 @@ type Set struct {
 	Job      *JobService
 	Usage    *UsageService
 	History  *HistoryService
+	Task     *TaskService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
@@ -221,6 +227,7 @@ func New(d Deps) (*Set, error) {
 		Job:      &JobService{d: &d, jobs: jobs},
 		Usage:    &UsageService{d: &d},
 		History:  &HistoryService{d: &d, jobs: jobs},
+		Task:     &TaskService{d: &d},
 		Execs:    d.Execs,
 		Displays: d.Displays,
 	}, nil

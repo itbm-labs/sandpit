@@ -1,0 +1,42 @@
+/* The dialog for a pull request: the lists of the commits and the files. */
+
+.pr-form > p {
+  margin: 0;
+}
+
+.pr-head {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.pr-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 190px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
+.pr-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+}
+
+.pr-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.pr-list .grow {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wrap-any {
+  overflow-wrap: anywhere;
+}

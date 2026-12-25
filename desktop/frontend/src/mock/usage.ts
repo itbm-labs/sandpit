@@ -68,6 +68,10 @@ export function demoUsageRows(now: number): UsageRow[] {
       add(d, week * 0.3, { sandboxID: "sb-c4e512", sandbox: "gemini-docs", agent: "gemini", provider: "google", model: "example-fast", subscription: false });
     }
   }
+  // The attempts of the task fix-login (tasks.ts).
+  add(0, 0.11, { sandboxID: "sb-task01", sandbox: "fix-login-1", agent: "claude", provider: "anthropic", model: "example-large", subscription: true });
+  add(0, 0.06, { sandboxID: "sb-task02", sandbox: "fix-login-2", agent: "codex", provider: "openai", model: "example-code", subscription: false });
+  add(0, 0.34, { sandboxID: "sb-task03", sandbox: "fix-login-3", agent: "claude", provider: "anthropic", model: "example-large", subscription: true });
   return rows;
 }
 

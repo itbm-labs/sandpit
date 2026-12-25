@@ -1193,6 +1193,162 @@ export interface PrefsState {
 }
 
 /**
+ * PullRequestCommit is a commit that the pull request gets.
+ */
+export interface PullRequestCommit {
+    "id": string;
+    "subject": string;
+    "author": string;
+
+    /**
+     * Local tells that the commit is not from the sandbox. The push publishes
+     * it too.
+     */
+    "local"?: boolean;
+}
+
+/**
+ * PullRequestFile is a file that the pull request changes.
+ */
+export interface PullRequestFile {
+    "path": string;
+
+    /**
+     * Change is added, modified, deleted and so on (api.ReviewChangeKind).
+     */
+    "change": string;
+    "binary"?: boolean;
+    "lines_added": number;
+    "lines_deleted": number;
+}
+
+/**
+ * PullRequestPreview is a pull request before the push. The commits and the
+ * paths come from the sandbox: show them only as text.
+ */
+export interface PullRequestPreview {
+    /**
+     * ID is for OpenPullRequest.
+     */
+    "id": string;
+    "repository": string;
+    "branch": string;
+    "base"?: string;
+
+    /**
+     * Commit is the newest commit of the branch.
+     */
+    "commit": string;
+
+    /**
+     * Title and Body are the texts of the CLI for the user to change.
+     */
+    "title": string;
+
+    /**
+     * TitleIsDefault tells that the agent made no commit, so Title does not
+     * describe the work.
+     */
+    "title_is_default": boolean;
+    "body": string;
+
+    /**
+     * Remote and RemoteURL tell where the push goes.
+     */
+    "remote"?: string;
+    "remote_url"?: string;
+
+    /**
+     * Target and TargetURL tell which repository gets the pull request, when
+     * it is not the one of the push: the remote upstream of a fork.
+     */
+    "target"?: string;
+    "target_url"?: string;
+
+    /**
+     * Problem and ProblemHint tell why the branch cannot go to a remote.
+     * OpenPullRequest then fails.
+     */
+    "problem"?: string;
+    "problem_hint"?: string;
+    "commit_count": number;
+    "commits": PullRequestCommit[] | null;
+    "file_count": number;
+    "lines_added": number;
+    "lines_deleted": number;
+    "files": PullRequestFile[] | null;
+    "warnings": string[] | null;
+}
+
+/**
+ * PullRequestResult is the result of OpenPullRequest.
+ */
+export interface PullRequestResult {
+    /**
+     * Pushed is false when the user did not agree to the push.
+     */
+    "pushed": boolean;
+
+    /**
+     * Opened tells that there is a pull request. Else the user opens it on the
+     * page of URL.
+     */
+    "opened": boolean;
+
+    /**
+     * URL is the page of the pull request, or the page for a new one, or "".
+     */
+    "url"?: string;
+
+    /**
+     * Note tells why the app did not open the pull request.
+     */
+    "note"?: string;
+}
+
+/**
+ * PullRequestSource selects the work of a pull request.
+ */
+export interface PullRequestSource {
+    /**
+     * Branch is the name of the branch. Empty: the default of the CLI.
+     */
+    "branch"?: string;
+
+    /**
+     * Base is the branch that gets the changes. Empty: the default branch of
+     * the remote.
+     */
+    "base"?: string;
+
+    /**
+     * Message is the message of the commit with the files that are not in a
+     * commit. Empty: a standard text.
+     */
+    "message"?: string;
+
+    /**
+     * From is for the sandbox of a task: "result" (the saved result),
+     * "sandbox" (the files that the sandbox has now) or "" (the result when
+     * there is one).
+     */
+    "from"?: string;
+}
+
+/**
+ * PullRequestText are the texts of the user.
+ */
+export interface PullRequestText {
+    "title": string;
+    "body"?: string;
+
+    /**
+     * Draft opens the pull request as a draft.
+     */
+    "draft"?: boolean;
+}
+
+/**
  * RecordRule asks for a rule from a row of the network log.
  */
 export interface RecordRule {
@@ -1394,6 +1550,26 @@ export interface SinkHeader {
      * Value is the secret value of the header.
      */
     "value": string;
+}
+
+/**
+ * TaskLog is a part of the output of an attempt.
+ */
+export interface TaskLog {
+    /**
+     * Text has no control characters except line feeds and tabs.
+     */
+    "text": string;
+
+    /**
+     * Next is the offset for the next call.
+     */
+    "next": number;
+
+    /**
+     * Skipped is the number of the bytes before Text that the app left out.
+     */
+    "skipped": number;
 }
 
 /**

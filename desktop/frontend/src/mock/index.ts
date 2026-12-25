@@ -19,6 +19,7 @@ import { filesOf, isFolder, totalsOf } from "./review.ts";
 import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 import { changeSettingKeys } from "./settingkeys.ts";
+import { pullRequests, taskService } from "./tasks.ts";
 import { usageService } from "./usage.ts";
 
 /** Full name of the services package, for the method IDs. */
@@ -2250,6 +2251,8 @@ function updateRules(): void {
   }
 }
 
+const taskHost = { state: mockState, needDaemon, findSandbox, nextID, expandHome, later };
+
 function installStep(steps: Array<() => void>): void {
   const next = steps.shift();
   if (!next) {
@@ -2260,6 +2263,9 @@ function installStep(steps: Array<() => void>): void {
     installStep(steps);
   });
 }
+
+service("TaskService", taskService(taskHost));
+service("SandboxService", pullRequests(taskHost));
 
 service("UsageService", usageService({ state: mockState, needDaemon, findSandbox }));
 

@@ -53,6 +53,7 @@ type SandboxService struct {
 	d     *Deps
 	cpu   *cpuSamples
 	usage *usageLog
+	pulls pullRequests
 }
 
 // List returns all sandboxes with their CPU and memory use.
@@ -576,7 +577,12 @@ func (s *SandboxService) patch(ctx context.Context, id string, paths []string, e
 		return nil, err
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, MaxPatch+1))
+	return readPatch(rc)
+}
+
+// readPatch reads a patch of at most MaxPatch bytes.
+func readPatch(r io.Reader) (*PatchText, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxPatch+1))
 	if err != nil {
 		return nil, errorf(CodeUnavailable, "read the patch: %v", err)
 	}

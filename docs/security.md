@@ -806,6 +806,9 @@ data.
   the repository, it takes only the URL of the remote, and shows this URL
   before the question. It accepts only the transports `https`, `http`, `ssh`,
   `git` and `file`. It never pushes with force.
+- The desktop app asks in a native dialog. The CLI then pushes only the commit
+  that the app showed, and only when the remotes still have the URLs that the
+  app showed.
 - The sandbox gets no Git credential and no answer of the remote repository.
 - A task sandbox has the same protection as each other sandbox. The check
   command of a task runs in the sandbox, not on the host.

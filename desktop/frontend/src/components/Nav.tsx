@@ -26,6 +26,7 @@ export interface NavProps {
 
 const icons: Partial<Record<ScreenName, IconName>> = {
   sandboxes: "box",
+  tasks: "tasks",
   history: "clock",
   usage: "chart",
   policy: "globe",

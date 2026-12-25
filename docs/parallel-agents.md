@@ -190,8 +190,10 @@ can be missing.
   daemon keeps at most 32 MiB of each output: the start and the end.
 - `sandpit task diff TASK ATTEMPT` shows the changes as a patch.
   `sandpit task diff TASK ATTEMPT OTHER` compares the results of two attempts.
-- The **Tasks** tab of [`sandpit tui`](tui.md#the-tasks-tab) shows the
-  comparison while the attempts run.
+- The **Tasks** tab of [`sandpit tui`](tui.md#the-tasks-tab) and the
+  [**Tasks** screen of the desktop app](desktop.md#tasks) show the comparison
+  while the attempts run. In the app, you can also start a task and pick an
+  attempt.
 
 The daemon takes the result before it runs the check. So the files that a
 check makes, for example a build folder, are not in the result. They stay in
@@ -293,8 +295,25 @@ These options are useful:
 | `--remote` | Selects the Git remote for the push, for example your fork. The URL of the remote must be HTTPS, SSH or an absolute path. |
 | `--committed` | Leaves out the files that are not in a commit. |
 | `--from` | For the sandbox of a task: `result` (the saved result) or `sandbox` (the files that the sandbox has now). |
-| `--no-push` | Only makes the branch. |
+| `--no-push` | Only makes the branch. With `--json`, the output also has the commits, the files, the remote and the warnings of the pull request. |
+| `--expect` | Pushes only when the branch has this commit. |
+| `--expect-remote` | Pushes only when the remote for the push has this URL. |
+| `--expect-target` | Pushes only when the remote for the pull request has this URL. |
 | `--yes` | Asks no question. Use it only when you trust the work. |
+
+To let a program ask the question:
+
+1. Run `sandpit --json pr` with `--no-push`.
+2. Show the preview to the user. The preview is in the field `pull_request`.
+3. After a yes, run the command again with `--yes` and with these values of the
+   preview:
+   - `--expect` with `work.commit`
+   - `--expect-remote` with `pull_request.remote.url`
+   - `--expect-target` with `pull_request.target.url`
+
+Always give the three values. The agent can make new commits after the preview,
+and in direct mode it can also change the remotes of the repository. The
+[desktop app](desktop.md#pull-requests) works in this way.
 
 `sandpit pr` works only with the daemon on your own computer, because your Git
 credentials are there.
@@ -335,7 +354,6 @@ contributor. See also [Security model](security.md#tasks-and-pull-requests).
   LFS, and their content stays in the sandbox. A warning names these files. Copy
   them with `sandpit cp` before you remove the sandbox.
 - The kits and the worktrees of `sandpit run` do not work in a task.
-- The desktop app does not show the tasks.
 
 ## Use tasks from a program
 

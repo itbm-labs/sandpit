@@ -291,6 +291,11 @@ describe("parsePatch", () => {
     expect(files[0].hunks[1].lines.at(-1)).toMatchObject({ old: 36, new: 43, text: "server.listen(port);" });
   });
 
+  it("reads the binary patch of a task", () => {
+    const { files } = parsePatch("diff --git a/logo.png b/logo.png\nindex 1..2 100644\nGIT binary patch\nliteral 3\nKcmZQzWcvTlC^!KC\n\nliteral 0\nHcmV?d00001\n\n");
+    expect(files.map((f) => [f.title, f.binary, f.hunks.length])).toEqual([["a/logo.png b/logo.png", true, 0]]);
+  });
+
   it("reads a binary file, the modes and more than one entry", () => {
     const { files } = parsePatch(
       "diff --git a/x b/x\nold mode 100644\nnew mode 100755\nBinary files a/x and b/x differ\ndiff --git a/y b/y\ndeleted file mode 120000\n--- a/y\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-target\n\\ No newline at end of file\n",

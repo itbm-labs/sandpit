@@ -602,7 +602,7 @@ $ go test -C desktop -run '^$' -fuzz '^FuzzParseOpen$' -fuzztime 30s ./internal/
 | `desktop/internal/opener` | `FuzzEditorURI` |
 | `desktop/internal/recent` | `FuzzParse` |
 | `desktop/internal/security` | `FuzzParseRuntimeCall` |
-| `desktop/internal/services` | `FuzzCLIError`, `FuzzKitApprovalText`, `FuzzMcpText`, `FuzzOrgSinkText`, `FuzzReadTranscript`, `FuzzSinkHeaders` |
+| `desktop/internal/services` | `FuzzCLIError`, `FuzzKitApprovalText`, `FuzzMcpText`, `FuzzOrgSinkText`, `FuzzPlainLog`, `FuzzReadTranscript`, `FuzzSinkHeaders` |
 | `desktop/internal/update` | `FuzzCheckRelease`, `FuzzParseManifest` |
 
 ## The kit conformance suites
