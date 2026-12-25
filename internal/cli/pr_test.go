@@ -178,7 +178,9 @@ func TestPRWithoutGH(t *testing.T) {
 }
 
 func TestNewPRPage(t *testing.T) {
-	gh := func(owner string) workspace.HostedRepo { return workspace.HostedRepo{Host: "github.com", Owner: owner, Name: "app"} }
+	gh := func(owner string) workspace.HostedRepo {
+		return workspace.HostedRepo{Host: "github.com", Owner: owner, Name: "app"}
+	}
 	gl := workspace.HostedRepo{Host: "gitlab.example.com", Owner: "a/b", Name: "app"}
 	for _, c := range []struct {
 		p        prPlan
