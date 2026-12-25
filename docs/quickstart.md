@@ -144,6 +144,10 @@ To detach your terminal, press Ctrl-P, then Ctrl-Q. The agent continues to
 run. When the agent exits, `sandpit run` stops with the exit code of the
 agent.
 
+While the agent works, you can do other work. When the agent waits for you
+or finishes, Sandpit shows a notification. `sandpit ls` shows what each
+agent does now. See [Agent status and notifications](agent-status.md).
+
 ## Watch the network traffic
 
 1. Open a second terminal.
@@ -555,6 +559,8 @@ the PowerShell prompt.
   protection, worktrees and file watchers.
 - [Credentials](credentials.md) explains the services, OAuth logins, custom
   secrets and SSH agent forwarding.
+- [Agent status and notifications](agent-status.md) explains how you know
+  which agent needs you.
 - [Environment files](environment-files.md) explains `sandpit.yaml`.
 - [The desktop app](desktop.md) explains the app for your desktop.
 - [Published ports](ports.md) explains how to reach a server in a sandbox.

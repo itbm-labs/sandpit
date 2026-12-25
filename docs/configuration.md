@@ -86,6 +86,12 @@ hooks:
   create: []
   start: ["/home/me/bin/notify-start"]
   stop: []
+  notify: []
+agent_hooks: true
+notifications:
+  desktop: auto          # auto | off
+  terminal: auto         # auto | on | off
+  events: [waiting-permission, waiting-input, finished, failed, approval]
 decision_hooks:
   - exec: /home/me/bin/opa-check
     timeout: 2s
@@ -153,6 +159,11 @@ drivers:
 | `hooks.create` | empty | Programs that run when a sandbox is made. Give absolute paths. See [Lifecycle hooks](#lifecycle-hooks). |
 | `hooks.start` | empty | Programs that run when a sandbox starts. Give absolute paths. |
 | `hooks.stop` | empty | Programs that run when a sandbox stops. Give absolute paths. |
+| `hooks.notify` | empty | Programs that run for each notification. Give absolute paths. See [Lifecycle hooks](#lifecycle-hooks). |
+| `agent_hooks` | `true` | Add a hook of Sandpit to each agent program in a sandbox, so that the agent tells when it works, waits or finished. `false` removes the hooks. The state of an agent is then more often a guess. A change applies at the next start of a sandbox. See [How Sandpit finds the state](agent-status.md#how-sandpit-finds-the-state). |
+| `notifications.desktop` | `auto` | With `auto`, the desktop app shows the notifications while it runs, else the daemon shows them on the desktop. `off` shows no notification on a desktop. A change has an effect at once. See [Notifications](agent-status.md#notifications). |
+| `notifications.terminal` | `auto` | With `auto`, a terminal that is attached to the agent shows a notification only when no desktop shows it. `on` shows each notification also in the terminal. `off` shows no notification of Sandpit in a terminal. A change has an effect at once. |
+| `notifications.events` | see description | The events that cause a notification: `waiting-permission`, `waiting-input`, `finished`, `failed`, `idle` and `approval`. The default is all of them except `idle`. An empty list turns the notifications off. A change has an effect at once. |
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` (the absolute path of a program) or `url` (an `http` or `https` URL), and an optional `timeout` (default 2 seconds). A change applies at the next start of the daemon. See [Decision hooks](#decision-hooks) and [Decision hooks](network-policy.md#decision-hooks) in the page about the network policy. |
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
@@ -443,7 +454,9 @@ The other keys of `settings.yaml` change only in the file.
 
 A lifecycle hook is a program on the host. The daemon runs it when a
 sandbox is made (`hooks.create`), when a sandbox starts (`hooks.start`)
-and when a sandbox stops (`hooks.stop`).
+and when a sandbox stops (`hooks.stop`). It also runs the programs of
+`hooks.notify` for each [notification](agent-status.md#notifications), for
+example when an agent waits for you.
 
 - Only the settings file can add hooks. A template, a kit or an
   environment file cannot add them.
@@ -471,12 +484,20 @@ A hook gets these variables:
 | Variable | Value |
 | --- | --- |
 | `SANDPIT_HOOK` | `lifecycle`. |
-| `SANDPIT_EVENT` | `create`, `start` or `stop`. |
+| `SANDPIT_EVENT` | `create`, `start`, `stop` or `notify`. |
 | `SANDPIT_SANDBOX_ID` | The sandbox ID. |
 | `SANDPIT_SANDBOX_NAME` | The sandbox name. |
 | `SANDPIT_AGENT` | The agent name. |
 | `SANDPIT_WORKSPACE` | The workspace path. It is empty for a mountless sandbox. |
 | `SANDPIT_BACKEND` | The backend of the sandbox, for example `gvisor`. |
+
+A `hooks.notify` program also gets these variables:
+
+| Variable | Value |
+| --- | --- |
+| `SANDPIT_NOTIFICATION` | The event: a value of `notifications.events`. |
+| `SANDPIT_TITLE` | The title, for example `claude-my-app waits for your permission`. |
+| `SANDPIT_MESSAGE` | The message, or an empty value. It can be a text of the agent, so do not use it as a command. It has one line with no control characters, and it does not start with a hyphen. |
 
 A hook also gets these variables of the daemon environment, when the
 daemon has them: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ`,
@@ -708,7 +729,7 @@ close_to_tray: true
 | `update_channel` | `stable` | The releases that the app looks for: `stable`, `beta` or `off`. See [Updates](desktop.md#updates). |
 | `editor` | empty | The editor of **Open in an editor**: `code`, `cursor`, `zed`, `subl`, `idea` or `goland`, or the absolute path of one of these programs, with no arguments. Empty means the first of `code`, `cursor`, `zed` and `subl` in `PATH`. In the app, this is **Editor for “Open in an editor”**. |
 | `editor_remote` | `true` | Open a sandbox in VS Code (`code`) and Cursor (`cursor`) over SSH, in the sandbox. `false` opens the host folder of the sandbox. The other editors always open the host folder. In the app, this is **Open VS Code and Cursor in the sandbox (SSH)**. See [Open a sandbox in an editor](desktop.md#open-a-sandbox-in-an-editor). |
-| `notifications` | `true` | Show native notifications for approvals and alerts. In the app, this is **Show notifications for approvals and alerts**. |
+| `notifications` | `true` | Show native notifications for approvals, alerts and agents. In the app, this is **Show notifications for approvals, alerts and agents**. |
 | `start_at_login` | `false` | Start the app when you log in. In the app, this is **Start the app when I log in**. This key does not start the daemon. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |
 | `close_to_tray` | `true` | Keep the app running in the tray when you close the main window. In the app, this is **Keep the app in the tray when I close the window**. |
 

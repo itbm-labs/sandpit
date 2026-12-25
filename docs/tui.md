@@ -100,10 +100,18 @@ nothing.
 
 ## The Sandboxes tab
 
-The Sandboxes tab shows the name, the agent, the state, the backend, the
-CPU use, the memory use and the workspace of each sandbox. On a narrow
-terminal, the dashboard removes the backend column first, then the memory
-column.
+The Sandboxes tab shows the name, the agent, the state, the activity, the
+backend, the CPU use, the memory use and the workspace of each sandbox. On
+a narrow terminal, the dashboard removes the backend column first, then
+the memory column.
+
+The activity is what the agent does now, for example `working (40s)` or
+`waits for input (3m)`. A question mark, as in `idle?`, tells that Sandpit
+guesses the state. See [Agent status and notifications](agent-status.md).
+
+The agents that wait for you are at the top of the list, with the longest
+wait first. The info line shows their number. The other sandboxes are in
+the sequence of their names.
 
 The CPU use is a percentage of the CPUs of the sandbox. The dashboard
 calculates it from two lists, so it shows `-` until the second list.

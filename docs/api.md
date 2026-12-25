@@ -439,6 +439,7 @@ A sandbox object has these fields, and others:
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
 | `helper` | Only for a helper sandbox of a local MCP server: `kind` (`mcp`), `parent` (the sandbox that uses the server) and `server`. |
+| `agent_status` | What the agent of a running sandbox does now. See [The state of the agent](#the-state-of-the-agent). |
 
 The helper of the sandbox measures `memory_usage_bytes` and
 `cpu_usage_ns`. On libkrun, the memory is the resident memory (RSS) of the
@@ -458,6 +459,42 @@ The value includes the page cache of the guest. On gVisor, the CPU time
 comes from the cgroup of the sandbox, or else from the runsc processes.
 The daemon waits at most 2 seconds for the helper. When the helper does
 not answer in time, the fields are not there.
+
+### The state of the agent
+
+`agent_status` tells what the agent of a running sandbox does now:
+
+```json
+{
+  "state": "waiting-permission",
+  "since": "2026-11-28T10:15:02Z",
+  "source": "hook",
+  "guess": false,
+  "message": "Permission to use Bash"
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `state` | `starting`, `working`, `waiting-input`, `waiting-permission`, `finished`, `failed` or `idle`. See [The states](agent-status.md#the-states). |
+| `since` | The start of the state. |
+| `source` | How Sandpit knows the state: `hook`, `terminal`, `process` or `output`. See [How Sandpit finds the state](agent-status.md#how-sandpit-finds-the-state). |
+| `guess` | True when the state can be wrong. |
+| `message` | A short text of the agent in one line, at most 200 characters. The field is not there when there is no text. |
+
+- The field is not there for a sandbox that does not run, before the agent
+  starts, for a helper sandbox, and for a sandbox that started with an
+  older version of Sandpit.
+- A later version can add states. Treat a state that your client does not
+  know as no state.
+- The data comes from programs in the sandbox. Do not trust it, and escape
+  the message before you show it as HTML.
+- To follow the changes, read the events `agent.state`. Read the sandbox
+  first, or after you open the stream: the stream does not send the present
+  state.
+
+`agent.state` also comes when only the source, the guess or the message of
+a state changed. `previous` is then the same as `state`.
 
 ## Review mode
 
@@ -1084,6 +1121,11 @@ base disk of the microVM backends. A template with no base disk has no
   `servers` (the number of MCP server definitions).
 - `org_policy`: the `state` (`none`, `active`, `invalid` or `expired`) and
   the `name` of the organisation policy.
+- `notifications`: how you hear about the agents. `shown_by` tells which
+  program shows the next notification: `app` (the desktop app), `desktop`
+  (the daemon) or `none`. For `none`, `reason` tells why. `events` has the
+  events that cause a notification. An older daemon does not send this
+  field.
 
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
@@ -1490,6 +1532,8 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `display.disconnected` | A VNC viewer connection closed: the fields of `display.connected`, and `bytes_in`, `bytes_out`, `duration_ms` and `error`. It never has the data of the connection. |
 | `mcp.server` | An MCP server of a sandbox changed its state: `sandbox`, `server`, `state` and `error`. |
 | `org.policy` | The daemon loaded the organisation policy, or its state changed: `state` (`none`, `active`, `invalid` or `expired`), `name`, `serial` and `error`. |
+| `agent.state` | The state of the agent of a sandbox changed: `sandbox`, `agent`, `previous` (the state before it), and the fields of `agent_status`. See [The state of the agent](#the-state-of-the-agent). |
+| `notification` | The daemon tells the user about an agent or an approval: `sandbox`, `agent`, `event` (a value of the setting `notifications.events`), `title`, `message`, `shown_by` (`app`, `desktop` or `none`) and `terminal` (true when a terminal that is attached to the agent must show it). See [Notifications](agent-status.md#notifications). |
 
 The `approval.requested` and `approval.resolved` events have the `kind` of
 the approval: `network`, `ssh-sign`, `browser` or `kit`.
@@ -1519,6 +1563,12 @@ value of a login or the content of a file. The `operation` events of a
 
 - The `types` parameter selects event types (comma-separated). The
   `sandbox` parameter selects the events of one sandbox.
+- With `shows_notifications=true`, your client tells the daemon that it
+  shows the notifications to the user. While the stream is open, the
+  daemon shows none on the desktop, and the `notification` events have
+  `shown_by` `app`. Show only the events with this value. The parameter
+  has an effect only on the local socket or named pipe: a client on
+  another computer cannot turn off the notifications of this computer.
 - To continue after a lost connection, send the `Last-Event-ID` header with
   the last `id` that you received. The daemon sends the events that you
   missed from its history.

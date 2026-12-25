@@ -1039,6 +1039,30 @@ Risks that stay:
   copies stay in the memory of the process until the Go runtime uses the
   memory again.
 
+## Agent status and notifications
+
+The state of an agent and its message come from programs in the sandbox.
+See [Agent status and notifications](agent-status.md).
+
+- The daemon accepts only the states that it knows. It uses the state only
+  to inform you, and never for a security decision.
+- A message has one line with at most 200 characters. It has no control
+  characters, no bidirectional controls and no invisible characters.
+- The CLI takes the notification sequences of the agent out of its output.
+  It writes a new sequence with clean text and with the name of the sandbox.
+- The daemon limits the notifications of each sandbox and of all sandboxes.
+- The event sinks do not get the message.
+- A client on another computer cannot turn off the notifications of this
+  computer.
+
+Risks that stay:
+
+- A program in the sandbox can tell a wrong state or a misleading message.
+  Look at the terminal of the agent before you act on a message.
+- The message can have a part of your conversation with the agent. Your
+  desktop can show it on the lock screen. A `hooks.notify` program gets it
+  too.
+
 ## What Sandpit protects against
 
 - The agent deletes or changes files outside the workspace and the mounts.

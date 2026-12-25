@@ -261,6 +261,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
 | [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, kits, the daemon, the gateway, remote daemons and the other parts of Sandpit. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
+| [Agent status and notifications](docs/agent-status.md) | See what each agent does, wait for an agent in a script, and get a notification when an agent needs you. |
 | [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
 | [Editors](docs/editors.md) | Open a sandbox in VS Code or Cursor over SSH. |
 | [Network policy](docs/network-policy.md) | Presets, rules, DNS, host services, the registry mirror, approvals and the policy log. |

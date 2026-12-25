@@ -195,6 +195,10 @@ in the workspace folder.
   detach, press Ctrl-P, then Ctrl-Q.
 - `sandpit exec -it NAME -- bash` opens another session in the same
   sandbox.
+- Sandpit follows what the agent does in this session: it works, it waits
+  for you, or it finished. `sandpit ls` shows it, and you get a
+  notification when the agent needs you. See
+  [Agent status and notifications](agent-status.md).
 
 ## Template
 
@@ -514,7 +518,8 @@ gateway decrypts fails. See
 The desktop app is a client of the daemon, as the CLI is. It uses only the
 API of the daemon. It shows the sandboxes, a terminal in a sandbox, the
 changes of a review sandbox, the network policy, the secrets, the
-templates and the settings. Its tray icon shows the approvals that wait.
+templates and the settings. Its tray icon shows the approvals and the
+agents that wait for you.
 The sandboxes keep running when you close the app.
 
 The app opens no network port. It can start the daemon, and it can install
