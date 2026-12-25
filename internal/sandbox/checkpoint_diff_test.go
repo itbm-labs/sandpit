@@ -124,8 +124,16 @@ func TestCompareManifests(t *testing.T) {
 	// The rights count, the times do not.
 	a, b := manifestOf(t, "a=1"), manifestOf(t, "a=1")
 	b["a"].mode = 0o755
-	if got := showChanges(compareManifests(a, b, nil, "/")); !slices.Equal(got, []string{"M /a"}) {
+	c := compareManifests(a, b, nil, "/")
+	if got := showChanges(c); !slices.Equal(got, []string{"M /a"}) {
 		t.Errorf("other mode: %q", got)
+	}
+	if m := c.Changes[0].Mode; m == nil || *m != (ModeChange{Old: 0o644, New: 0o755}) {
+		t.Errorf("other mode: %+v", m)
+	}
+	b["a"].mode, b["a"].uid = 0o644, 7
+	if c := compareManifests(a, b, nil, "/"); len(c.Changes) != 1 || c.Changes[0].Mode != nil {
+		t.Errorf("other owner: %+v", c.Changes)
 	}
 }
 
@@ -311,6 +319,32 @@ func TestCheckpointDiff(t *testing.T) {
 		t.Errorf("notes = %q", d.Notes)
 	}
 	te.noLeftovers(sb.ID)
+}
+
+// A change of only the mode of a file of the workspace tells the two modes.
+func TestCheckpointDiffMode(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Windows has no executable bit")
+	}
+	te := newSnapEnv(t)
+	ws := gitRepo(t, "proj")
+	script := filepath.Join(ws, "run.sh")
+	writeText(t, script, "#!/bin/sh\n")
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws})
+	te.snapGuest(sb.ID)
+	te.checkpoint(CheckpointRequest{Sandbox: sb.Name, Name: "first"})
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, filepath.Join(ws, "new.sh"), "x\n")
+	d, err := te.m.DiffCheckpoint(bg, CheckpointDiffRequest{Sandbox: sb.Name, From: "first", Parts: []CheckpointPart{CheckpointWorkspace}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := d.Workspace.Changes
+	if !slices.Equal(showChanges(d.Workspace), []string{"A new.sh", "M run.sh"}) || c[0].Mode != nil || c[1].Mode == nil || *c[1].Mode != (ModeChange{Old: 0o644, New: 0o755}) {
+		t.Errorf("changes = %+v", c)
+	}
 }
 
 func TestCheckpointDiffReview(t *testing.T) {

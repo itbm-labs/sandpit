@@ -525,7 +525,7 @@ func (a *app) printCheckpointChange(w io.Writer, ch api.CheckpointChange) error 
 		_, err := fmt.Fprintln(w, p)
 		return err
 	}
-	_, err := fmt.Fprintf(w, "%s %s%s\n", checkpointLetter(ch.Kind), p, checkpointChangeSize(ch))
+	_, err := fmt.Fprintf(w, "%s %s%s\n", checkpointLetter(ch.Kind), p, checkpointChangeDetails(ch))
 	return err
 }
 
@@ -543,19 +543,26 @@ func checkpointLetter(k api.CheckpointChangeKind) string {
 	return "?"
 }
 
-// checkpointChangeSize returns the size of a change for its line: the lines
-// of a text file of the workspace, else the sizes of the file.
-func checkpointChangeSize(ch api.CheckpointChange) string {
-	if ch.LinesAdded != nil || ch.LinesDeleted != nil {
-		return fmt.Sprintf(" (+%d -%d)", max(derefInt(ch.LinesAdded), 0), max(derefInt(ch.LinesDeleted), 0))
-	}
+// checkpointChangeDetails returns the details of a change for its line: the
+// lines of a text file of the workspace, else the sizes of the file, and the
+// permission bits when they changed.
+func checkpointChangeDetails(ch api.CheckpointChange) string {
+	var out []string
 	switch {
+	case ch.LinesAdded != nil || ch.LinesDeleted != nil:
+		out = append(out, fmt.Sprintf("+%d -%d", max(derefInt(ch.LinesAdded), 0), max(derefInt(ch.LinesDeleted), 0)))
 	case ch.OldSize != nil && ch.NewSize != nil && *ch.OldSize != *ch.NewSize:
-		return fmt.Sprintf(" (%s -> %s)", humanSize(*ch.OldSize), humanSize(*ch.NewSize))
+		out = append(out, humanSize(*ch.OldSize)+" -> "+humanSize(*ch.NewSize))
 	case ch.NewSize != nil:
-		return fmt.Sprintf(" (%s)", humanSize(*ch.NewSize))
+		out = append(out, humanSize(*ch.NewSize))
 	}
-	return ""
+	if ch.OldMode != nil && ch.NewMode != nil {
+		out = append(out, fmt.Sprintf("mode %04o -> %04o", *ch.OldMode&0o7777, *ch.NewMode&0o7777))
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(out, ", ") + ")"
 }
 
 // runCheckpointOp starts an operation of a checkpoint, a restore, a fork or a

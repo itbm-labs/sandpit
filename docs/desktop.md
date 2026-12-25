@@ -561,8 +561,9 @@ To make a checkpoint:
 
 To see what changed after a checkpoint, select **Compare**. The view has a
 list for the workspace, for the disk and, in review mode, for the changes that
-wait for a review. It shows the lines only for the workspace files. Press J for
-the next file and K for the previous file. In **Compare with**, select another
+wait for a review. It shows the lines only for the workspace files, and the
+permissions of a file when they changed. Press J for the next file and K for the
+previous file. In **Compare with**, select another
 checkpoint to compare the two.
 
 To go back to a checkpoint:

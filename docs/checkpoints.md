@@ -138,14 +138,18 @@ M /etc/motd (3 B)
 A /opt/pkg/a (0 B)
 A /opt/pkg/b (0 B)
 
-Workspace (3 changes):
+Workspace (4 changes):
 M a.txt (+1 -1)
 A b.txt (+12 -0)
 D old.txt (+0 -3)
+M run.sh (mode 0644 -> 0755)
 ```
 
 `A` is an added file, `M` is a changed file and `D` is a deleted file. In
 review mode, a third section shows the changes that wait for a review.
+
+`mode` shows a change of the permissions of a file. For the workspace, Sandpit
+knows only if a file is executable (0755) or not (0644).
 
 Compare two checkpoints, or print the changes of the workspace as a patch:
 

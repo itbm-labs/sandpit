@@ -20,7 +20,7 @@ import { ChangeList, openTo } from "./ChangeList.tsx";
 import { changesOf, nameOf, newestFirst, Now, type Part, partLabels, partsWith, patchesOf } from "./checkpoints.ts";
 import { storedView, storeView } from "./DiffTab.tsx";
 import { Lines, type View } from "./FileDiff.tsx";
-import { changeTree, closedAtStart, type DiffLine, filesOf, isFolder, kindOf, moreOfLine, parsePatch, PatchPage } from "./review.ts";
+import { changeTree, closedAtStart, type DiffLine, filesOf, isFolder, kindOf, modeChange, moreOfLine, parsePatch, PatchPage } from "./review.ts";
 import "./changes.css";
 import "./checkpoints.css";
 
@@ -209,6 +209,7 @@ function PartView({ sandbox: sb, checkpoint: cp, to, part, list, patches, patchC
                   <span className="add-count">+{change.lines_added ?? 0}</span> <span className="del-count">-{change.lines_deleted ?? 0}</span>
                 </span>
               )}
+              {modeChange(change) ? <span className="muted nowrap">Permissions {modeChange(change)}</span> : null}
             </div>
             <div className="review-tools">
               <button type="button" className="btn small icon-btn" disabled={at <= 0} onClick={() => step(-1)} aria-label="Previous file" title="Previous file (k)" aria-keyshortcuts="k">

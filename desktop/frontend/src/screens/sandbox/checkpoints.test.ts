@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { api } from "../../lib/services.ts";
 import { demoCheckpointDiff } from "../../mock/checkpoints.ts";
 import { allOf, changesOf, checkpointNameProblem, lastRestore, partsOf, partsWith, patchesOf, reasonOf, restoreChoices, unquote } from "./checkpoints.ts";
+import { modeChange } from "./review.ts";
 
 const cp = (over: Partial<api.Checkpoint> = {}): api.Checkpoint => ({
   id: "cp-1",
@@ -65,6 +66,12 @@ describe("the changes", () => {
     expect(changesOf(d.disk)[0]).toMatchObject({ path: "home/agent/.cache/go-build/trim.txt", kind: "added", old: null, new: { size: 11, type: "file" } });
     expect(changesOf(d.disk).at(-1)).toMatchObject({ path: "var/tmp/build", old: { type: "dir" }, new: null });
     expect(changesOf(null)).toEqual([]);
+  });
+
+  it("tell a change of the permissions", () => {
+    const run = { path: "run.sh", kind: "modified" as api.CheckpointChangeKind };
+    const list = changesOf({ changes: [{ ...run, old_mode: 0o644, new_mode: 0o755 }, run] });
+    expect(list.map(modeChange)).toEqual(["from 0644 to 0755", ""]);
   });
 });
 

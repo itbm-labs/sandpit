@@ -123,13 +123,13 @@ const maxChanges = 5000;
  */
 export function changesOf(list: api.CheckpointChanges | null | undefined): api.ReviewChange[] {
   return (list?.changes ?? []).slice(0, maxChanges).map((c) => {
-    const side = (size: number | null | undefined, there: boolean): api.ReviewSide | null =>
-      there ? { type: (c.dir ? "dir" : "file") as api.ReviewSideType, size } : null;
+    const side = (size: number | null | undefined, mode: number | null | undefined, there: boolean): api.ReviewSide | null =>
+      there ? { type: (c.dir ? "dir" : "file") as api.ReviewSideType, size, mode } : null;
     return {
       path: c.path.replace(/^\/+/, "") || c.path,
       kind: String(c.kind) as api.ReviewChangeKind,
-      old: side(c.old_size, String(c.kind) !== "added"),
-      new: side(c.new_size, String(c.kind) !== "deleted"),
+      old: side(c.old_size, c.old_mode, String(c.kind) !== "added"),
+      new: side(c.new_size, c.new_mode, String(c.kind) !== "deleted"),
       binary: c.binary,
       lines_added: c.lines_added,
       lines_deleted: c.lines_deleted,

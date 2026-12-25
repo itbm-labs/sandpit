@@ -58,7 +58,8 @@ Sandboxes and workspaces:
   host files into the clone.
 - Checkpoints of the disk and of the workspace of a sandbox. `sandpit
   checkpoint` makes, compares and restores them, and `sandpit fork` makes a new
-  sandbox from the state of another one. A checkpoint before each
+  sandbox from the state of another one. The comparison also shows a change of
+  the permissions of a file. A checkpoint before each
   `sandpit apply` lets you undo the apply. See
   [Checkpoints and forks](docs/checkpoints.md).
 - `sandpit task`, which runs one prompt in more than one sandbox and compares
