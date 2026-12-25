@@ -58,13 +58,18 @@ var fakeNames = []string{
 	"auth.openai.com", "chatgpt.com",
 	"accounts.google.com", "oauth2.googleapis.com", "cloudcode-pa.googleapis.com",
 	// The registry hosts of Docker Hub and of the GitHub container
-	// registry. A test serves them with Handle.
+	// registry. A test serves them with Handle. Before that, the proxy
+	// connects to the real registries: the daemon pulls its templates
+	// through the proxy too.
 	"index.docker.io", "registry-1.docker.io", "auth.docker.io", "ghcr.io",
 	// The fake MCP server, kit token endpoint, event collectors and Vault
 	// server. A test serves them with Handle.
 	fakeMCPName, fakeKitOAuthName, fakeOTLPName, fakeSinkName, fakeVaultName,
 	untrustedName,
 }
+
+// registryNames are the registries of fakeNames (see serves).
+var registryNames = []string{"index.docker.io", "registry-1.docker.io", "auth.docker.io", "ghcr.io"}
 
 // untrustedName is a name of fakeNames whose certificate comes from a CA
 // that neither the gateway nor the guests trust.
@@ -383,6 +388,17 @@ func (f *FakeNet) Handle(host string, h http.Handler) {
 	f.handlers[host] = h
 }
 
+// serves tells if the FakeNet is the server of host: a name of fakeNames,
+// and for a registry only when Handle set its handler.
+func (f *FakeNet) serves(host string) bool {
+	if !slices.Contains(registryNames, host) {
+		return f.names[host]
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.handlers[host] != nil
+}
+
 // route sends a request to the handler of its host (see Handle), or to the
 // echo handler.
 func (f *FakeNet) route(w http.ResponseWriter, r *http.Request) {
@@ -540,7 +556,7 @@ func (f *FakeNet) serveProxy(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.connects = append(f.connects, "GET-ABS "+r.URL.Host)
 	f.mu.Unlock()
-	if f.names[host] {
+	if f.serves(host) {
 		f.handler.ServeHTTP(w, r)
 		return
 	}
@@ -575,7 +591,7 @@ func (f *FakeNet) serveConnect(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	var up net.Conn
-	if f.names[host] {
+	if f.serves(host) {
 		addr := f.echoAddr
 		switch port {
 		case "443":

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -112,7 +113,7 @@ func TestUserAgent(t *testing.T) {
 	if ag := d.agent(t, "mine"); ag.Source != api.AgentSourceUser || ag.TemplateReady || ag.Error != nil {
 		t.Fatalf("agent %+v", ag)
 	}
-	if r := d.MustRun(t, "agent", "ls"); !strings.Contains(r.Stdout, "The agent of the e2e tests") || !strings.Contains(r.Stdout, "claude") {
+	if r := d.MustRun(t, "agent", "ls"); !regexp.MustCompile(`(?m)^mine +agent file `).MatchString(r.Stdout) || !strings.Contains(r.Stdout, "claude") {
 		t.Errorf("agent ls: %s", r)
 	}
 
