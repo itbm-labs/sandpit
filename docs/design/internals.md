@@ -2960,6 +2960,13 @@ a React front end in `desktop/frontend`. The user guide is
   method checks its own input. `OpenURL` opens only `https` URLs, after a
   native dialogue. `OpenFolder` and `OpenInEditor` take a sandbox ID, not
   a path. A secret value goes to the daemon only.
+- `HistoryService` (`services/history.go`) reads the original files of a
+  conversation, not the Markdown, and gives the page a list of messages and
+  tool calls with limits. The page gets no path. An export goes to the path
+  that the user selects in a native dialogue.
+- `SystemService.ChangeSettings` (`services/settingkeys.go`) changes only the
+  keys of a fixed list. Do not add a key that names a program, a file or a
+  host, because a page can call the method.
 - `JobService` (`services/job.go`) runs the long work of the app as jobs:
   make a sandbox, build an official agent template, and pull a template.
   A job runs in the app, not in a page, so it goes on when the user opens
