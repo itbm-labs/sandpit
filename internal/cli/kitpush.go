@@ -23,6 +23,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/signing"
+	"github.com/itbm-labs/sandpit/internal/signing/imagesig"
 )
 
 // sandpit kit push publishes a kit. The CLI reads the kit from an OCI layout on
@@ -176,7 +177,7 @@ func (a *app) pushKit(cmd *cobra.Command, src, to string, o kitPushOpts) (*pushe
 	if err != nil {
 		return nil, fmt.Errorf("sign the kit: %w", err)
 	}
-	if err := signing.Push(ctx, d, *sig, opts...); err != nil {
+	if err := imagesig.Push(ctx, d, *sig, opts...); err != nil {
 		return nil, pushError(ctx, "push the signature of the kit", ref, err)
 	}
 	res.SignedBy = key.ID

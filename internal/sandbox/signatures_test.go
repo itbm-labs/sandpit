@@ -22,6 +22,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/signing"
+	"github.com/itbm-labs/sandpit/internal/signing/imagesig"
 )
 
 // signKey is a key pair for signature rules.
@@ -67,7 +68,7 @@ func (k signKey) sign(t *testing.T, d name.Digest) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := signing.Push(context.Background(), d, *s); err != nil {
+	if err := imagesig.Push(context.Background(), d, *s); err != nil {
 		t.Fatal(err)
 	}
 }

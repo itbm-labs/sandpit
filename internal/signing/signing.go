@@ -1,5 +1,5 @@
-// Package signing checks the signatures of container images, for kits and for
-// templates.
+// Package signing has the rules and the keys for the signatures of container
+// images, for kits and for templates.
 //
 // A Rule of the settings or of the organisation policy names images and the
 // public keys that can sign them. An image that a rule names must have a
@@ -7,7 +7,8 @@
 // knows nothing about kits or templates: the caller gives the reference and the
 // digest that it resolved.
 //
-// Check reads the two formats of the cosign program:
+// The package imagesig finds the signatures in a registry. It reads the two
+// formats of the cosign program:
 //
 //   - The tag "sha256-DIGEST.sig" with "simple signing" payloads (cosign 1 and
 //     2).
@@ -55,11 +56,11 @@ const (
 	maxPattern  = 512
 	maxKeys     = 32
 	maxKeyText  = 16 << 10
-	// maxPayload is the largest payload or bundle.
-	maxPayload = 1 << 20
-	// maxSignatures is the largest number of signatures that Check reads for
+	// MaxPayload is the largest payload or bundle.
+	MaxPayload = 1 << 20
+	// MaxSignatures is the largest number of signatures that a check reads for
 	// one digest.
-	maxSignatures = 50
+	MaxSignatures = 50
 )
 
 // Rule says that the images need a signature.
@@ -232,7 +233,7 @@ const payloadType = "cosign container image signature"
 
 // verifySimple returns the IDs of the keys that made the signature sig
 // (base64) of the simple signing payload for digest.
-func verifySimple(payload []byte, sig, digest string, keys []Key) []string {
+func VerifySimple(payload []byte, sig, digest string, keys []Key) []string {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sig))
 	if err != nil || len(raw) == 0 {
 		return nil
@@ -260,12 +261,12 @@ func signers(data, sig []byte, keys []Key) []string {
 
 // The types of a Sigstore bundle for an image signature.
 const (
-	bundleType    = "application/vnd.dev.sigstore.bundle"
+	BundleType    = "application/vnd.dev.sigstore.bundle"
 	inTotoType    = "application/vnd.in-toto+json"
 	signPredicate = "https://sigstore.dev/cosign/sign/v1"
 )
 
-// bundle is the part of a Sigstore bundle that Check reads.
+// bundle is the part of a Sigstore bundle that VerifyBundle reads.
 type bundle struct {
 	MediaType    string `json:"mediaType"`
 	DSSEEnvelope *struct {
@@ -280,13 +281,13 @@ type bundle struct {
 // verifyBundle returns the IDs of the keys that signed the bundle for digest.
 // The statement in it must be an image signature: an attestation, for example of
 // a build, is not one.
-func verifyBundle(data []byte, digest string, keys []Key) []string {
+func VerifyBundle(data []byte, digest string, keys []Key) []string {
 	var b bundle
-	if json.Unmarshal(data, &b) != nil || !strings.HasPrefix(b.MediaType, bundleType) || b.DSSEEnvelope == nil {
+	if json.Unmarshal(data, &b) != nil || !strings.HasPrefix(b.MediaType, BundleType) || b.DSSEEnvelope == nil {
 		return nil
 	}
 	e := b.DSSEEnvelope
-	if e.PayloadType != inTotoType || len(e.Signatures) == 0 || len(e.Signatures) > maxSignatures {
+	if e.PayloadType != inTotoType || len(e.Signatures) == 0 || len(e.Signatures) > MaxSignatures {
 		return nil
 	}
 	var ids []string
@@ -385,7 +386,7 @@ func Sign(s crypto.Signer, repo, digest string) (*Signature, error) {
 // a simple signing payload for it, with a signature. The key is not known.
 func CheckSignature(s Signature, digest string) error {
 	var p simplePayload
-	if len(s.Payload) > maxPayload || len(s.Sig) == 0 || len(s.Sig) > 2048 || json.Unmarshal(s.Payload, &p) != nil ||
+	if len(s.Payload) > MaxPayload || len(s.Sig) == 0 || len(s.Sig) > 2048 || json.Unmarshal(s.Payload, &p) != nil ||
 		p.Critical.Type != payloadType || p.Critical.Image.DockerManifestDigest != digest {
 		return errors.New("the signature is not for this image")
 	}

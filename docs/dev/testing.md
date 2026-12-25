@@ -431,6 +431,7 @@ code.
 | `internal/gateway` | `FuzzDNS`, `FuzzNarrowOnce` |
 | `internal/gateway/netstack` | `FuzzClassify`, `FuzzDgramFrame`, `FuzzReadDNSTCPMessage`, `FuzzStreamLink` |
 | `internal/gateway/sniff` | `FuzzParseClientHello`, `FuzzParseHTTPHead`, `FuzzSniff` |
+| `internal/gitsource` | `FuzzParse` |
 | `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzBundle`, `FuzzConfineConfig`, `FuzzConversationContains`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
 | `internal/guestproto` | `FuzzAgentConfig`, `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
 | `internal/helperproto` | `FuzzReadJSON` |
@@ -455,7 +456,9 @@ code.
 | `internal/secrets` | `FuzzChunkHeader`, `FuzzHelperRefs` |
 | `internal/server` | `FuzzBearer`, `FuzzCheckClientFrame`, `FuzzDecodeJSON`, `FuzzParseCheck`, `FuzzParseExit`, `FuzzPutCustomSecret` |
 | `internal/service` | `FuzzSystemdUnit` |
+| `internal/signing` | `FuzzVerify` |
 | `internal/sinks` | `FuzzOTLPRecord`, `FuzzSinkEndpoint`, `FuzzSyslogFrame` |
+| `internal/skills` | `FuzzParseHead`, `FuzzPut` |
 | `internal/sshagent` | `FuzzAgentFrame`, `FuzzBoundedSign`, `FuzzKnownHosts`, `FuzzParseSignData`, `FuzzSessionBind` |
 | `internal/templates` | `FuzzKitManifest` |
 | `internal/templates/agentlayer` | `FuzzArchive` |

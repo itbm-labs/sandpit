@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/itbm-labs/sandpit/internal/signing"
+	"github.com/itbm-labs/sandpit/internal/signing/imagesig"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
@@ -47,8 +48,8 @@ func (m *manager) checkPullSignature(ctx context.Context, ref, digest string) ([
 	if err != nil {
 		return nil, err
 	}
-	signed, err := signing.Check(ctx, r, digest, needs, remote.WithAuthFromKeychain(authn.DefaultKeychain), remote.WithUserAgent("sandpit"))
-	if errors.Is(err, signing.ErrUnsigned) {
+	signed, err := imagesig.Check(ctx, r, digest, needs, remote.WithAuthFromKeychain(authn.DefaultKeychain), remote.WithUserAgent("sandpit"))
+	if errors.Is(err, imagesig.ErrUnsigned) {
 		m.log.Warn("an image has no signature of an allowed key; the pull is refused", "ref", ref, "digest", digest)
 		return nil, errUnsigned(ref)
 	}

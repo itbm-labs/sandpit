@@ -23,6 +23,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/itbm-labs/sandpit/internal/signing"
+	"github.com/itbm-labs/sandpit/internal/signing/imagesig"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -64,7 +65,7 @@ func TestKitPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	needs := signing.Needs([]signing.Rule{{Images: []string{host + "/acme/**"}, Keys: []string{string(ssh.MarshalAuthorizedKey(line))}}}, got.Ref)
-	if by, err := signing.Check(context.Background(), ref, got.Digest, needs); err != nil || !slices.Equal(by, []string{got.SignedBy}) {
+	if by, err := imagesig.Check(context.Background(), ref, got.Digest, needs); err != nil || !slices.Equal(by, []string{got.SignedBy}) {
 		t.Errorf("signed by %v, %v", by, err)
 	}
 

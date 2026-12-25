@@ -1,4 +1,8 @@
-package signing
+// Package imagesig finds the signatures of a container image in its registry,
+// and adds one. The rules and the keys are in package signing. The two packages
+// are separate, so that a program that only reads the settings does not need the
+// client of the registry.
+package imagesig
 
 import (
 	"bytes"
@@ -19,6 +23,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/static"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+
+	"github.com/itbm-labs/sandpit/internal/signing"
 )
 
 const (
@@ -35,11 +41,11 @@ var ErrUnsigned = errors.New("the image has no signature of an allowed key")
 // of an image for more than one platform. Check returns the IDs of the keys that
 // signed. It returns an error that matches ErrUnsigned when they are not
 // enough, and another error when it cannot read the signatures.
-func Check(ctx context.Context, ref name.Reference, digest string, needs []Need, opts ...remote.Option) ([]string, error) {
-	var keys []Key
+func Check(ctx context.Context, ref name.Reference, digest string, needs []signing.Need, opts ...remote.Option) ([]string, error) {
+	var keys []signing.Key
 	for _, n := range needs {
 		for _, k := range n {
-			if !slices.ContainsFunc(keys, func(o Key) bool { return o.ID == k.ID }) {
+			if !slices.ContainsFunc(keys, func(o signing.Key) bool { return o.ID == k.ID }) {
 				keys = append(keys, k)
 			}
 		}
@@ -57,14 +63,14 @@ func Check(ctx context.Context, ref name.Reference, digest string, needs []Need,
 	}
 	var signed []string
 	for _, d := range digests {
-		for _, find := range []func(name.Digest, []Key, []remote.Option) ([]string, error){simpleSignatures, bundleSignatures} {
+		for _, find := range []func(name.Digest, []signing.Key, []remote.Option) ([]string, error){simpleSignatures, bundleSignatures} {
 			ids, err := find(repo.Digest(d), keys, opts)
 			if err != nil {
 				return nil, fmt.Errorf("cannot read the signatures of %s: %w", ref, err)
 			}
 			signed = append(signed, ids...)
 			slices.Sort(signed)
-			if signed = slices.Compact(signed); Met(needs, signed) {
+			if signed = slices.Compact(signed); signing.Met(needs, signed) {
 				return signed, nil
 			}
 		}
@@ -111,7 +117,7 @@ func notFound(err error) bool {
 }
 
 // simpleSignatures reads the signatures at the tag of cosign.
-func simpleSignatures(d name.Digest, keys []Key, opts []remote.Option) ([]string, error) {
+func simpleSignatures(d name.Digest, keys []signing.Key, opts []remote.Option) ([]string, error) {
 	img, err := remote.Image(signatureTag(d), opts...)
 	if notFound(err) {
 		return nil, nil
@@ -125,23 +131,23 @@ func simpleSignatures(d name.Digest, keys []Key, opts []remote.Option) ([]string
 	}
 	var ids []string
 	for i, l := range m.Layers {
-		if i == maxSignatures {
+		if i == signing.MaxSignatures {
 			break
 		}
-		if l.MediaType != simpleType || l.Size > maxPayload {
+		if l.MediaType != simpleType || l.Size > signing.MaxPayload {
 			continue
 		}
 		payload, err := readLayer(img, l)
 		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, verifySimple(payload, l.Annotations[signatureAnnotation], d.DigestStr(), keys)...)
+		ids = append(ids, signing.VerifySimple(payload, l.Annotations[signatureAnnotation], d.DigestStr(), keys)...)
 	}
 	return ids, nil
 }
 
 // bundleSignatures reads the Sigstore bundles that refer to the image.
-func bundleSignatures(d name.Digest, keys []Key, opts []remote.Option) ([]string, error) {
+func bundleSignatures(d name.Digest, keys []signing.Key, opts []remote.Option) ([]string, error) {
 	idx, err := remote.Referrers(d, opts...)
 	if notFound(err) {
 		return nil, nil
@@ -156,10 +162,10 @@ func bundleSignatures(d name.Digest, keys []Key, opts []remote.Option) ([]string
 	var ids []string
 	n := 0
 	for _, r := range im.Manifests {
-		if !strings.HasPrefix(r.ArtifactType, bundleType) {
+		if !strings.HasPrefix(r.ArtifactType, signing.BundleType) {
 			continue
 		}
-		if n++; n > maxSignatures {
+		if n++; n > signing.MaxSignatures {
 			break
 		}
 		img, err := remote.Image(d.Context().Digest(r.Digest.String()), opts...)
@@ -170,14 +176,14 @@ func bundleSignatures(d name.Digest, keys []Key, opts []remote.Option) ([]string
 		if err != nil {
 			return nil, err
 		}
-		if len(m.Layers) != 1 || m.Layers[0].Size > maxPayload || !strings.HasPrefix(string(m.Layers[0].MediaType), bundleType) {
+		if len(m.Layers) != 1 || m.Layers[0].Size > signing.MaxPayload || !strings.HasPrefix(string(m.Layers[0].MediaType), signing.BundleType) {
 			continue
 		}
 		data, err := readLayer(img, m.Layers[0])
 		if err != nil {
 			return nil, err
 		}
-		ids = append(ids, verifyBundle(data, d.DigestStr(), keys)...)
+		ids = append(ids, signing.VerifyBundle(data, d.DigestStr(), keys)...)
 	}
 	return ids, nil
 }
@@ -193,8 +199,8 @@ func readLayer(img v1.Image, d v1.Descriptor) ([]byte, error) {
 		return nil, err
 	}
 	defer rc.Close()
-	b, err := io.ReadAll(io.LimitReader(rc, maxPayload+1))
-	if err == nil && len(b) > maxPayload {
+	b, err := io.ReadAll(io.LimitReader(rc, signing.MaxPayload+1))
+	if err == nil && len(b) > signing.MaxPayload {
 		err = errors.New("a signature is too large")
 	}
 	return b, err
@@ -202,7 +208,7 @@ func readLayer(img v1.Image, d v1.Descriptor) ([]byte, error) {
 
 // Push adds the signature s of the image d to its repository, at the tag that
 // cosign uses. The other signatures of the image stay.
-func Push(ctx context.Context, d name.Digest, s Signature, opts ...remote.Option) error {
+func Push(ctx context.Context, d name.Digest, s signing.Signature, opts ...remote.Option) error {
 	opts = append(slices.Clone(opts), remote.WithContext(ctx))
 	tag := signatureTag(d)
 	img, err := remote.Image(tag, opts...)
