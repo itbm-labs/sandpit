@@ -57,6 +57,18 @@ func TestParseBootConfig(t *testing.T) {
 	if _, err := ParseBootConfig(data); err != nil {
 		t.Fatalf("builder VM: %v", err)
 	}
+	// A builder VM of a layers disk has the base disk below it.
+	data, _ = json.Marshal(buildBootConfig())
+	if _, err := ParseBootConfig(data); err != nil {
+		t.Fatalf("builder VM of a layers disk: %v", err)
+	}
+	// A sandbox can have a layers disk above the base disk.
+	split := testBootConfig()
+	split.LayersSerial = DiskSerialLayers
+	data, _ = json.Marshal(split)
+	if got, err := ParseBootConfig(data); err != nil || got.LayersSerial != DiskSerialLayers {
+		t.Fatalf("sandbox with a layers disk: %+v, %v", got, err)
+	}
 	// A sandbox with no network card, shares or Docker folder is valid.
 	min := BootConfig{Mode: BootModeSandbox, BaseSerial: "a", RWSerial: "b"}
 	data, _ = json.Marshal(min)
@@ -159,6 +171,11 @@ func TestParseBootConfigRefusesNewModes(t *testing.T) {
 			c.Mode, c.BaseSerial, c.Shares, c.Shadows, c.DockerDir, c.Net = BootModeBuild, "", nil, nil, "", NetConfig{}
 		}, "review overlay"},
 
+		{"build with the same disks", buildBootConfig, func(c *BootConfig) { c.BaseSerial = c.RWSerial }, "the same"},
+		{"build with a bad base", buildBootConfig, func(c *BootConfig) { c.BaseSerial = "A" }, "base_serial"},
+		{"build with layers", buildBootConfig, func(c *BootConfig) { c.LayersSerial = DiskSerialLayers }, "a builder VM has no layers_serial"},
+
+		{"export with layers", exportBootConfig, func(c *BootConfig) { c.LayersSerial = DiskSerialLayers }, "an export VM has no layers_serial"},
 		{"export with base", exportBootConfig, func(c *BootConfig) { c.BaseSerial = DiskSerialBase }, "an export VM has no base_serial"},
 		{"export with no disk", exportBootConfig, func(c *BootConfig) { c.RWSerial = "" }, "rw_serial"},
 		{"export with shares", exportBootConfig, func(c *BootConfig) { c.Shares = []Share{{Tag: "m0", Path: "/w"}} }, "an export VM has no shares"},
@@ -191,6 +208,10 @@ func TestParseBootConfigRefusesNewModes(t *testing.T) {
 	}
 }
 
+func buildBootConfig() BootConfig {
+	return BootConfig{Mode: BootModeBuild, BaseSerial: DiskSerialBase, RWSerial: DiskSerialRW}
+}
+
 func exportBootConfig() BootConfig {
 	return BootConfig{Mode: BootModeExport, RWSerial: DiskSerialRW}
 }
@@ -207,8 +228,11 @@ func TestParseBootConfigRefuses(t *testing.T) {
 		{"long serial", func(c *BootConfig) { c.RWSerial = strings.Repeat("a", 21) }, "rw_serial"},
 		{"upper-case serial", func(c *BootConfig) { c.RWSerial = "RW" }, "rw_serial"},
 		{"same serials", func(c *BootConfig) { c.RWSerial = c.BaseSerial }, "the same"},
-		{"build with base", func(c *BootConfig) { c.Mode = BootModeBuild }, "no base_serial"},
+		{"same layers and base serials", func(c *BootConfig) { c.LayersSerial = c.BaseSerial }, "layers_serial and another serial are the same"},
+		{"same layers and rw serials", func(c *BootConfig) { c.LayersSerial = c.RWSerial }, "layers_serial and another serial are the same"},
+		{"bad layers serial", func(c *BootConfig) { c.LayersSerial = "a b" }, "layers_serial"},
 		{"build with shares", func(c *BootConfig) { c.Mode, c.BaseSerial = BootModeBuild, "" }, "a builder VM has no shares"},
+		{"build above a base with shares", func(c *BootConfig) { c.Mode = BootModeBuild }, "a builder VM has no shares"},
 		{"bad tag", func(c *BootConfig) { c.Shares[0].Tag = "a/b" }, "shares[0].tag"},
 		{"long tag", func(c *BootConfig) { c.Shares[0].Tag = strings.Repeat("t", 37) }, "shares[0].tag"},
 		{"same tags", func(c *BootConfig) { c.Shares[1].Tag = "m0" }, "not unique"},
@@ -361,6 +385,9 @@ func FuzzBootConfig(f *testing.F) {
 		}
 		if c.Review != nil && (c.Mode != BootModeSandbox || pathWithin(c.Review.Path, ReviewDir)) {
 			t.Fatalf("review overlay %+v in mode %s", c.Review, c.Mode)
+		}
+		if c.LayersSerial != "" && (c.Mode != BootModeSandbox || c.LayersSerial == c.BaseSerial || c.LayersSerial == c.RWSerial) {
+			t.Fatalf("layers disk %s in mode %s with the disks %s and %s", c.LayersSerial, c.Mode, c.BaseSerial, c.RWSerial)
 		}
 		if c.Mode == BootModeExport && (c.BaseSerial != "" || len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{})) {
 			t.Fatalf("export VM with more than one disk: %s", again)

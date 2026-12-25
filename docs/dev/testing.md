@@ -165,7 +165,8 @@ These variables change the end-to-end tests:
 | `SANDPIT_E2E_<NAME>` | A built copy of a test program in `test/e2e/testdata/<name>`. The variable has the name in upper case, with `_` for `-`. See [The test programs](#the-test-programs). |
 | `SANDPIT_E2E_DOCKER_TEMPLATE` | The template of the Docker Engine tests. The default is `docker:29.10.1-dind`, pinned by digest. |
 | `SANDPIT_E2E_GIT_TEMPLATE` | The template of the clone mode tests. It must have Git. The default is `alpine/git:v2.54.1`, pinned by digest. |
-| `SANDPIT_E2E_AGENT_TEMPLATES` | The templates of the agent smoke tests, as `AGENT=REF` items with commas between them. For example: `copilot=docker-archive:/tmp/copilot.tar,kiro=docker-archive:/tmp/kiro.tar`. The smoke test of an agent that is not in the list skips. |
+| `SANDPIT_E2E_AGENT_TEMPLATES` | The templates of the agent smoke tests, as `AGENT=REF` items with commas between them. For example: `copilot=docker-archive:/tmp/copilot.tar,kiro=docker-archive:/tmp/kiro.tar`. The smoke test of an agent that is not in the list skips. `TestAgentSmokeTerminal` also needs a pseudo terminal, so it skips on Windows. |
+| `SANDPIT_E2E_BASE_TEMPLATES` | The base templates of `TestBaseTemplates`, as `NAME=REF` items with commas between them. The names are `slim`, `docker` and `full`. For example: `slim=docker-archive:/tmp/base-slim.tar`. The test of a name that is not in the list skips. |
 | `SANDPIT_E2E_SSHD` | The `sshd` program of the tests over SSH, for example `/usr/sbin/sshd`. Each test starts its own `sshd` as the test user on 127.0.0.1, with its own keys and configuration. The tests also need `ssh` in `PATH`. Without the variable, they skip. |
 | `SANDPIT_E2E_MOTO` | `1` or the URL of a moto server, for `TestCredentialHelperAWS`. With `1`, the test starts `moto_server` from `PATH`. The test also needs the AWS CLI (`aws`) in `PATH`. Without the variable, the test skips. |
 | `SANDPIT_E2E_ORG` | Set it to `1` to run the tests of the organisation policy. They need a test build of `bin/` (`GOFLAGS=-tags=e2e make build`), because only a test build reads `SANDPIT_ORG_POLICY_DIR`. As a normal user, they also need `SANDPIT_E2E_ORG_BUNDLES`. |
@@ -318,6 +319,7 @@ the whole end-to-end suite on gVisor and on libkrun.
 | --- | --- | --- |
 | Copilot CLI, OpenCode and Kiro CLI | `internal/agents`, `internal/credentials`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | Docker Agent template | `internal/agents`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Base templates | `templates`, `internal/templates`, `internal/templates/basedigests`, `internal/sandbox`, `internal/config`, `internal/cli` | `TestBaseTemplates` with `SANDPIT_E2E_BASE_TEMPLATES` |
 | Kits | `internal/kits`, `internal/templates`, `internal/templates/layoutstage`, `internal/approvals`, `internal/credentials`, `internal/oauth`, `internal/portfwd`, `internal/sshagent`, `internal/hostopen`, `internal/guestproto`, `internal/guest/agent`, `internal/gateway`, `internal/sandbox`, `internal/server`, `internal/cli`, `test/kittck/adapter` | `TestKitPull`, `TestKitBuild`, `TestKitCreate`, `TestKitLifecycle`, `TestKitApproval`, `TestKitWidening`, `TestKitNetworkV1`, `TestKitNetworkV2`, `TestKitNetworkPhases`, `TestKitNetworkApproval`, `TestKitCredential`, `TestKitOAuth`, `TestKitDockerAuth`, `TestKitRegistry`, `TestKitClipboard`, `TestKitDockerd`, `TestKitDockerdNoEngine`, `TestKitConfine`, `TestKitHostPort`, `TestKitSSH`, `TestKitOpenURL`, `TestKitAutoRestart`, `TestKitSessions`, `TestKitSbx`, `TestKitContext`, `TestKitVolumes`; `TestKitTCK` with `SANDPIT_E2E_KIT_TCK=1` (see [The kit conformance suites](#the-kit-conformance-suites)) |
 | MCP gateway | `internal/mcpdef`, `internal/mcpgw`, `internal/gateway`, `internal/credentials`, `internal/agents`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestMCPGatewayRemote`, `TestMCPGatewayFilterAndAuth`, `TestMCPGatewayStateful`, `TestMCPGatewayStdio`, `TestMCPPolicyMisuse`; `scripts/mcp-config-check.sh` (see [The MCP configuration check](ci.md#the-mcp-configuration-check)) |
 | MCP server (`sandpit mcp serve`) | `internal/mcpserve`, `internal/agents`, `internal/cli` | `TestMCPServe`, `TestMCPServeHTTP` |
@@ -331,8 +333,9 @@ the whole end-to-end suite on gVisor and on libkrun.
 | Remote daemons, API tokens and scopes | `internal/tokens`, `internal/remotetls`, `internal/hostcreds`, `internal/daemon`, `internal/server`, `api`, `pkg/client`, `internal/cli` | `TestRemoteSSH`, `TestRemoteTLS`, `TestRemoteSocketNeedsToken`, `TestHostAddOverSSH`, `TestToken`, `TestTokenScopes`, `TestLocalToken`. The tests over SSH need `SANDPIT_E2E_SSHD`. |
 | SSH endpoint and editors | `internal/editor`, `internal/guest/agent`, `internal/guestproto`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli` | `TestSSHEndpoint`, `TestEditorOpenSSH`, `TestEditorVSCodeServer` (needs `SANDPIT_E2E_VSCODE=1`) |
 | Display | `internal/display`, `internal/guest/agent`, `internal/guestproto`, `internal/sandbox`, `internal/server`, `internal/orgpolicy`, `pkg/client`, `internal/cli`, `desktop/internal/bridge`, `desktop/internal/services` | `TestDisplay` (installs TigerVNC, so it needs a network); `TestDesktopDisplay`, `TestDesktopRealDisplay` (see [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app)) |
-| Terminal user interface | `internal/tui`, `internal/termtext`, `internal/recordrule`, `internal/cli` | `TestTUI` |
+| Terminal user interface | `internal/tui`, `internal/termmode`, `internal/termtext`, `internal/recordrule`, `internal/cli` | `TestTUI` |
 | SDKs for TypeScript and Python | `sdk/typescript` and `sdk/python` (`make sdk-test`), `test/sdkfake` | `TestSDKTypeScript`, `TestSDKPython`, `TestSDKTypeScriptSSH`, `TestSDKPythonSSH`. They need npm and Python, and the tests over SSH need `SANDPIT_E2E_SSHD`. |
+| First session with an agent: arguments of one run, `--prompt`, `--continue` and the agent configuration of the user | `internal/agents`, `internal/agentconfig`, `internal/guestproto`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli`, `internal/tui` | `TestAgentSmokeTerminal` with `SANDPIT_E2E_AGENT_TEMPLATES` for `claude`, `codex`, `gemini` or `opencode` |
 | Desktop app | All packages of `desktop/`, and the front end in `desktop/frontend` (Vitest and Playwright) | `TestDesktopNoSockets`, `TestDesktopTray`, `TestDesktopApproval`, `TestDesktopTerminal`, `TestDesktopNoFrames`, `TestDesktopScreens`, `TestDesktopKits`, `TestDesktopOrgPolicy`, `TestDesktopRealDaemon` (see [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app)) |
 
 ### Run the end-to-end tests of a feature
@@ -486,6 +489,7 @@ code.
 
 | Package | Fuzz targets |
 | --- | --- |
+| `internal/agentconfig` | `FuzzResolve` |
 | `internal/agents` | `FuzzWithLabels` |
 | `internal/approvals` | `FuzzKitText`, `FuzzSignatureText` |
 | `internal/audit` | `FuzzQuery` |
@@ -508,8 +512,8 @@ code.
 | `internal/gateway` | `FuzzDNS`, `FuzzNarrowOnce` |
 | `internal/gateway/netstack` | `FuzzClassify`, `FuzzDgramFrame`, `FuzzEchoRequest`, `FuzzReadDNSTCPMessage`, `FuzzStreamLink` |
 | `internal/gateway/sniff` | `FuzzParseClientHello`, `FuzzParseHTTPHead`, `FuzzSniff` |
-| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzConfineConfig`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzTOMLTableGuard` |
-| `internal/guestproto` | `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzRemoveKitProfile`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
+| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzBundle`, `FuzzConfineConfig`, `FuzzConversationContains`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
+| `internal/guestproto` | `FuzzAgentConfig`, `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzRemoveKitProfile`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
 | `internal/helperproto` | `FuzzReadJSON` |
 | `internal/hostcreds` | `FuzzParseHostsFile` |
 | `internal/hostopen` | `FuzzParseKitURL` |
@@ -536,10 +540,14 @@ code.
 | `internal/sinks` | `FuzzOTLPRecord`, `FuzzSinkEndpoint`, `FuzzSyslogFrame` |
 | `internal/sshagent` | `FuzzAgentFrame`, `FuzzBoundedSign`, `FuzzKnownHosts`, `FuzzParseSignData`, `FuzzSessionBind` |
 | `internal/templates` | `FuzzKitManifest` |
+| `internal/templates/agentlayer` | `FuzzArchive` |
+| `internal/templates/agentversions` | `FuzzChecksum`, `FuzzGitHubRelease`, `FuzzManifest`, `FuzzRecord` |
 | `internal/templates/layoutstage` | `FuzzStageLayout` |
 | `internal/templates/savelayer` | `FuzzFilter`, `FuzzScanner` |
 | `internal/templates/unpack` | `FuzzCleanName`, `FuzzTar` |
+| `internal/termenv` | `FuzzParse` |
 | `internal/termlog` | `FuzzRecorder` |
+| `internal/termmode` | `FuzzTracker` |
 | `internal/termtext` | `FuzzClean` |
 | `internal/tokens` | `FuzzLoadTokens`, `FuzzParseToken` |
 | `internal/update` | `FuzzParseChecksums`, `FuzzParseVersion`, `FuzzUnpack`, `FuzzVerifySignature` |
@@ -550,7 +558,7 @@ code.
 | `internal/vmm/vmspec` | `FuzzParse` |
 | `internal/vmm/vz` | `FuzzLineLog` |
 | `internal/workspace` | `FuzzDangerousKeys`, `FuzzParserMatchesGit` |
-| `pkg/client` | `FuzzCheckWindowsName`, `FuzzExtractTar`, `FuzzExtractTarEntries`, `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle`, `FuzzSSEReader` |
+| `pkg/client` | `FuzzCheckWindowsName`, `FuzzDetacher`, `FuzzExtractTar`, `FuzzExtractTarEntries`, `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle`, `FuzzSSEReader` |
 | `pkg/driverplugin` | `FuzzReplyFromProto`, `FuzzSpecFromProto` |
 | `test/kittck/adapter` | `FuzzAdapterArgs` |
 

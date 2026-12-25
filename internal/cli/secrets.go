@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/hostopen"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -68,13 +69,13 @@ func wipe(b []byte) {
 
 // readSecret reads a secret value from stdin or from a prompt with no
 // echo. It never takes the value from the command line.
-func (a *app) readSecret(name string, fromStdin bool) ([]byte, error) {
-	return a.readSecretFor("secret set", fmt.Sprintf("sandpit secret set %s --value-stdin < FILE", name), name, fromStdin)
+func (a *app) readSecret(ctx context.Context, name string, fromStdin bool) ([]byte, error) {
+	return a.readSecretFor(ctx, "secret set", fmt.Sprintf("sandpit secret set %s --value-stdin < FILE", name), name, fromStdin)
 }
 
 // readSecretFor is readSecret for the command use, for example "secret
 // set-custom". retry is the command line in the hint for --no-input.
-func (a *app) readSecretFor(use, retry, name string, fromStdin bool) ([]byte, error) {
+func (a *app) readSecretFor(ctx context.Context, use, retry, name string, fromStdin bool) ([]byte, error) {
 	if fromStdin || !a.term.StdinIsTerminal() {
 		b, err := io.ReadAll(io.LimitReader(a.stdin, maxSecret+1))
 		if err != nil {
@@ -93,11 +94,9 @@ func (a *app) readSecretFor(use, retry, name string, fromStdin bool) ([]byte, er
 			hint: "Give the value on stdin: " + clean(retry),
 		}
 	}
-	fmt.Fprintf(a.errOut, "Value for %s (no echo): ", clean(name))
-	b, err := a.term.ReadPassword()
-	fmt.Fprintln(a.errOut)
+	b, err := a.readKey(ctx, fmt.Sprintf("Value for %s (no echo): ", name))
 	if err != nil {
-		return nil, &cmdError{msg: "read the secret: " + err.Error()}
+		return nil, err
 	}
 	return bytes.TrimSpace(b), nil
 }
@@ -179,6 +178,9 @@ With --account NAME, the secret is for the account NAME. Only a sandbox that
 you make with "sandpit run --account NAME" uses it. This sandbox does not
 use the global secret of the service.
 
+A running sandbox gets a new secret at once. A process that runs keeps its
+variables, so set names the sandboxes where you must start the agent again.
+
 Set warns when the value does not look like a value of the service. With
 --verify, the daemon then asks the server of the service if it accepts the
 value. Set returns exit code 1 when the server refuses it. The secret stays
@@ -259,7 +261,7 @@ secret helpers keys HELPER".`,
 				if fromStdin || fromFile != "" {
 					return usagef(cmd, "--oauth runs a login and takes no value, so do not give --value-stdin or --from-file with it")
 				}
-				return a.oauthLogin(cmd, name, loginOpts{scope: scope, timeout: defaultLoginTimeout})
+				return a.oauthLogin(cmd.Context(), cmd.CommandPath(), name, loginOpts{scope: scope, timeout: defaultLoginTimeout})
 			}
 			c, err := a.client()
 			if err != nil {
@@ -274,9 +276,9 @@ secret helpers keys HELPER".`,
 			case fromFile != "":
 				v, err = a.readSecretFile(fromFile)
 			case name == awsService && !fromStdin && a.term.StdinIsTerminal():
-				v, err = a.readAWSKey()
+				v, err = a.readAWSKey(cmd.Context())
 			default:
-				v, err = a.readSecret(name, fromStdin)
+				v, err = a.readSecret(cmd.Context(), name, fromStdin)
 			}
 			if err != nil {
 				return err
@@ -324,7 +326,7 @@ func awsKeyJSON(id, secret, token []byte) ([]byte, error) {
 
 // readAWSKey asks for the parts of an AWS key with no echo. It returns the
 // key in the credential_process format.
-func (a *app) readAWSKey() ([]byte, error) {
+func (a *app) readAWSKey(ctx context.Context) ([]byte, error) {
 	if a.noInput {
 		return nil, &cmdError{
 			msg:  "secret set needs a value, and --no-input does not let it ask",
@@ -332,11 +334,9 @@ func (a *app) readAWSKey() ([]byte, error) {
 		}
 	}
 	ask := func(prompt string) ([]byte, error) {
-		fmt.Fprint(a.errOut, prompt)
-		b, err := a.term.ReadPassword()
-		fmt.Fprintln(a.errOut)
+		b, err := a.readKey(ctx, prompt)
 		if err != nil {
-			return nil, &cmdError{msg: "read the secret: " + err.Error()}
+			return nil, err
 		}
 		return bytes.TrimSpace(b), nil
 	}
@@ -470,11 +470,13 @@ The value must have at least 8 bytes. The scope is global, or one sandbox with
 service, and when the network policy does not allow a host. With --allow,
 set-custom adds an allow rule for these hosts, in the same scope.
 
-A sandbox gets the placeholder at its next start. A new value or a new host
-has an effect at once. Run set-custom again to replace the definition. With
---keep-value, set-custom asks for no value: it changes only the parts of the
-definition that you give, and keeps the value and the other parts. To change
-only the value, run "sandpit secret set NAME".
+A running sandbox gets the placeholder at once. A process that runs keeps
+its variables, so start the agent again: set-custom names the sandboxes. A
+stopped sandbox gets the placeholder at its next start. A new value or a new
+host has an effect at once. Run set-custom again to replace the definition.
+With --keep-value, set-custom asks for no value: it changes only the parts of
+the definition that you give, and keeps the value and the other parts. To
+change only the value, run "sandpit secret set NAME".
 
 With --helper, set-custom takes no value. The new custom secret gets its
 value from the credential helper HELPER, with the key KEY, as with
@@ -549,7 +551,7 @@ the helper of a custom secret that exists, run "sandpit secret set NAME
 			if fromFile != "" {
 				v, err = a.readSecretFile(fromFile)
 			} else {
-				v, err = a.readSecretFor("secret set-custom", retry, name, fromStdin)
+				v, err = a.readSecretFor(cmd.Context(), "secret set-custom", retry, name, fromStdin)
 			}
 			if err != nil {
 				return err
@@ -610,7 +612,13 @@ func (a *app) customDone(ctx context.Context, c *client.Client, s *api.Secret, s
 	if err := a.customPolicy(ctx, c, s, sandbox, allow); err != nil {
 		return err
 	}
-	a.infof("A sandbox gets the placeholder at its next start. Restart a running sandbox to use a new custom secret.")
+	if s.Sandboxes == nil {
+		// A daemon of an earlier version.
+		a.infof("A sandbox gets the placeholder at its next start. Restart a running sandbox to use a new custom secret.")
+		return nil
+	}
+	a.infof("A stopped sandbox gets the placeholder at its next start.")
+	a.tellSandboxes(ctx, c, *s.Sandboxes)
 	return nil
 }
 
@@ -785,6 +793,10 @@ tokens in the secret store. A sandbox gets only placeholder tokens. The
 daemon refreshes the tokens on the host. The LOGIN column of "sandpit
 services" shows the services that have a login, and their methods.
 
+Gemini CLI works with a login of google only when the account has a Gemini
+Code Assist Standard or Enterprise licence. With another account, set a paid
+API key: sandpit secret set google.
+
 The methods are:
 
   - browser: login opens the page of the provider in a browser on this
@@ -806,9 +818,9 @@ default is the manual or the device method. The tokens stay on the server.
 
 The scope is global, one sandbox with --sandbox, or an account with
 --account. A login replaces the secret of the service in that scope, also an
-API key. Running sandboxes
-that use the login get its agent files at once. Other sandboxes get them at
-their next start.
+API key. Running sandboxes that use the login get its agent files at once.
+Login names the sandboxes where you must start the agent again. Other
+sandboxes get the files at their next start.
 
 Login waits until the login is complete, at most for the time of
 --timeout. With --timeout 0, only the time limit of the daemon applies.
@@ -826,7 +838,7 @@ login is complete.`,
 				return err
 			}
 			o.scope = scope
-			return a.oauthLogin(cmd, args[0], o)
+			return a.oauthLogin(cmd.Context(), cmd.CommandPath(), args[0], o)
 		},
 	}
 	sf.add(cmd, a)
@@ -840,19 +852,19 @@ login is complete.`,
 // login operation, tells the user what to do, gives the code of a manual
 // login to the daemon, and waits for the end of the login. Ctrl-C and the
 // timeout cancel the login on the daemon. No output and no error has the
-// code.
-func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error {
+// code. path is the command path for a usage error.
+func (a *app) oauthLogin(parent context.Context, path, service string, o loginOpts) error {
 	if o.method != "" && !api.SecretLoginMethod(o.method).Valid() {
-		return usagef(cmd, "unknown --method %q: use browser, manual or device", o.method)
+		return &usageError{msg: fmt.Sprintf("unknown --method %q: use browser, manual or device", o.method), cmd: path}
 	}
 	if o.timeout < 0 {
-		return usagef(cmd, "--timeout must be 0 or more")
+		return &usageError{msg: "--timeout must be 0 or more", cmd: path}
 	}
 	c, err := a.client()
 	if err != nil {
 		return err
 	}
-	ctx, stop := a.signalContext(cmd.Context())
+	ctx, stop := a.signalContext(parent)
 	defer stop()
 
 	noDisplay := headless(a.d.Getenv, runtime.GOOS)
@@ -869,7 +881,7 @@ func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error 
 		}
 		return &usageError{
 			msg: "a browser login does not work with a remote host: after the sign-in, the browser must open a loopback address of the daemon on the server. " + hint,
-			cmd: cmd.CommandPath(),
+			cmd: path,
 		}
 	}
 	if method == api.SecretLoginMethodManual && a.noInput && a.term.StdinIsTerminal() {
@@ -914,6 +926,9 @@ func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error 
 	if e := op.Login.ExpiresAt; e != nil && (deadline.IsZero() || e.Before(deadline)) {
 		deadline = *e
 	}
+	if need, ok := agents.LoginCredential(service); ok && need.LoginNote != "" {
+		a.infof("The login of the service %s has a condition: %s. With another account, set %s: %s", service, need.LoginNote, need.KeyName, setSecretCommand(service))
+	}
 	final, err := a.runLogin(wctx, c, op, service, deadline, !o.noBrowser && !noDisplay)
 	if err != nil {
 		if final == nil || final.FinishedAt == nil {
@@ -941,11 +956,14 @@ func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error 
 		return err
 	}
 	a.infof("The tokens stay on the host. Running sandboxes that use the login get its agent files now. Other sandboxes get them at their next start.")
+	if l := final.Login; l != nil && l.Sandboxes != nil {
+		a.tellSandboxes(ctx, c, *l.Sandboxes)
+	}
 	return nil
 }
 
 // errLoginCancelled is the error of a login that Ctrl-C cancelled.
-var errLoginCancelled = &cmdError{msg: "the login was cancelled"}
+var errLoginCancelled = &stopError{code: exitInterrupted, msg: "the login was cancelled"}
 
 // runLogin tells the user what to do for a login that started, gives the
 // code of a manual login and waits for the end of the login. With open,
@@ -1627,7 +1645,7 @@ func (a *app) setHelperSecret(ctx context.Context, c *client.Client, scope, name
 		if _, err := fmt.Fprintf(a.out, "Secret %s is set for %s: %s.\n", clean(s.Name), clean(scopeName(s.Scope)), helperText(s)); err != nil {
 			return err
 		}
-		a.newSecretNote(s)
+		a.newSecretNote(ctx, c, s)
 	}
 	if err := a.helperNote(s); err != nil || !verify {
 		return err
@@ -1803,5 +1821,71 @@ admin scope.`,
 			}
 			return t.flush()
 		},
+	}
+}
+
+// secretSandboxes tells what the running sandboxes need for the secret s of a
+// built-in service that the user set.
+func (a *app) secretSandboxes(ctx context.Context, c *client.Client, s *api.Secret) {
+	switch {
+	case s.Sandboxes != nil:
+		a.tellSandboxes(ctx, c, *s.Sandboxes)
+	case s.Scope != "global" && s.Kind != api.SecretKindCustom:
+		// A daemon of an earlier version.
+		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
+	}
+}
+
+// tellSandboxes names the running sandboxes whose agent does not have a new
+// credential, with the commands that give it. The other sandboxes need
+// nothing. The commands go on with the conversation of the agent, when the
+// agent can do it: a plain attach would show an empty one.
+func (a *app) tellSandboxes(ctx context.Context, c *client.Client, list []api.CredentialSandbox) {
+	var agent, restart []string
+	for _, s := range list {
+		switch s.Restart {
+		case api.CredentialRestartAgent:
+			agent = append(agent, clean(s.Name))
+		case api.CredentialRestartSandbox:
+			restart = append(restart, clean(s.Name))
+		}
+	}
+	if len(agent)+len(restart) == 0 {
+		return
+	}
+	resume := map[string]string{}
+	// With no list, the commands do not continue the conversation.
+	if boxes, err := c.ListSandboxes(ctx, nil); err == nil {
+		for _, sb := range boxes {
+			if canResume(&sb) {
+				resume[clean(sb.Name)] = namedRun(&sb) + " --continue"
+			}
+		}
+	}
+	command := func(name, plain string) string {
+		if s := resume[name]; s != "" {
+			return s
+		}
+		return "sandpit " + plain + " " + name
+	}
+	switch len(agent) {
+	case 0:
+	case 1:
+		a.infof("The agent of sandbox %s runs since before the change. To use the credential, exit the agent, then run: %s", agent[0], command(agent[0], "attach"))
+	default:
+		a.infof("The agents of these sandboxes run since before the change: %s. To use the credential, exit each agent, then run its command:", strings.Join(agent, ", "))
+		for _, name := range agent {
+			a.infof("  %s", command(name, "attach"))
+		}
+	}
+	switch len(restart) {
+	case 0:
+	case 1:
+		a.infof("Sandbox %s gets the credential at its next start. Run: sandpit stop %s && %s", restart[0], restart[0], command(restart[0], "start"))
+	default:
+		a.infof("These sandboxes get the credential at their next start: %s. Run for each sandbox:", strings.Join(restart, ", "))
+		for _, name := range restart {
+			a.infof("  sandpit stop %s && %s", name, command(name, "start"))
+		}
 	}
 }

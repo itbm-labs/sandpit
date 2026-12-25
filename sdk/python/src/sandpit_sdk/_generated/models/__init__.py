@@ -1,6 +1,8 @@
 """Contains all the data models used in inputs/outputs"""
 
+from .agent_info import AgentInfo
 from .agent_session import AgentSession
+from .agent_update import AgentUpdate
 from .approval import Approval
 from .approval_answer import ApprovalAnswer
 from .approval_answer_decision import ApprovalAnswerDecision
@@ -22,10 +24,13 @@ from .bundle_source import BundleSource
 from .client_access import ClientAccess
 from .client_access_transport import ClientAccessTransport
 from .clone_info import CloneInfo
+from .credential_sandbox import CredentialSandbox
+from .credential_sandbox_restart import CredentialSandboxRestart
 from .custom_secret_spec import CustomSecretSpec
 from .daemon_settings import DaemonSettings
 from .daemon_settings_agents import DaemonSettingsAgents
 from .daemon_settings_update import DaemonSettingsUpdate
+from .daemon_settings_update_agent_config import DaemonSettingsUpdateAgentConfig
 from .disk_usage import DiskUsage
 from .display_size import DisplaySize
 from .driver_plugin import DriverPlugin
@@ -227,6 +232,7 @@ from .template_prune_result import TemplatePruneResult
 from .template_pull import TemplatePull
 from .template_ref import TemplateRef
 from .template_save import TemplateSave
+from .template_share import TemplateShare
 from .tls_client_bundle import TLSClientBundle
 from .tls_client_bundle_format import TLSClientBundleFormat
 from .tls_client_create import TLSClientCreate
@@ -242,7 +248,9 @@ from .volume_usage import VolumeUsage
 from .workspace_mode import WorkspaceMode
 
 __all__ = (
+    "AgentInfo",
     "AgentSession",
+    "AgentUpdate",
     "Approval",
     "ApprovalAnswer",
     "ApprovalAnswerDecision",
@@ -264,10 +272,13 @@ __all__ = (
     "ClientAccess",
     "ClientAccessTransport",
     "CloneInfo",
+    "CredentialSandbox",
+    "CredentialSandboxRestart",
     "CustomSecretSpec",
     "DaemonSettings",
     "DaemonSettingsAgents",
     "DaemonSettingsUpdate",
+    "DaemonSettingsUpdateAgentConfig",
     "DiskUsage",
     "DisplaySize",
     "DriverPlugin",
@@ -469,6 +480,7 @@ __all__ = (
     "TemplatePull",
     "TemplateRef",
     "TemplateSave",
+    "TemplateShare",
     "TLSClientBundle",
     "TLSClientBundleFormat",
     "TLSClientCreate",

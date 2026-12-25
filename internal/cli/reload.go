@@ -74,7 +74,7 @@ the result.`,
 						bad = append(bad, reloadPart(p.Name))
 					}
 				}
-				return &cmdError{msg: "the reload has an error: " + strings.Join(bad, ", "),
+				return &stopError{code: exitFailed, msg: "the reload has an error: " + strings.Join(bad, ", "),
 					hint: "Correct the file, then run the command again: " + a.sandpitCmd("daemon reload")}
 			}
 			return nil

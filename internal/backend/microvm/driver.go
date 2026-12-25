@@ -17,11 +17,15 @@
 // of the guest is attached to that network stack, so all guest traffic goes
 // to the gateway of the daemon. The TSI network of libkrun is always off.
 //
-// A sandbox has two disks:
+// A sandbox has two or three disks:
 //
 //   - The base disk of the template (Image.BaseDisk). It is read-only, and
 //     all sandboxes of the template share it. The template store makes it
 //     with a builder VM of this driver (BuildDisk).
+//   - The layers disk of the template (Image.LayersDisk), when the base
+//     disk has only the lower layers of the template. It is also read-only
+//     and shared, and it has the changes of the other layers. A builder VM
+//     makes it too (BuildLayersDisk).
 //   - disk.img in the data folder of the sandbox. It is read-write.
 //     Prepare makes it as a sparse, all-zero file of Resources.DiskBytes.
 //     The guest makes the ext4 file system on the first boot. The size of
@@ -130,16 +134,19 @@ type Options struct {
 }
 
 // New returns the microVM driver. The driver also implements
-// backend.DiskImager, backend.DeviceDiskLimit, backend.DiskGrower,
-// backend.ChangeExporter and templates.DiskBuilder.
+// backend.DiskImager, backend.DiskStacker, backend.DeviceDiskLimit,
+// backend.DiskGrower, backend.ChangeExporter, templates.DiskBuilder and
+// templates.LayersDiskBuilder.
 func New(opts Options) (backend.Driver, error) { return newDriver(opts) }
 
 var (
-	_ backend.Driver          = (*driver)(nil)
-	_ backend.DiskImager      = (*driver)(nil)
-	_ backend.DeviceDiskLimit = (*driver)(nil)
-	_ backend.DiskGrower      = (*driver)(nil)
-	_ templates.DiskBuilder   = (*driver)(nil)
+	_ backend.Driver              = (*driver)(nil)
+	_ backend.DiskImager          = (*driver)(nil)
+	_ backend.DiskStacker         = (*driver)(nil)
+	_ backend.DeviceDiskLimit     = (*driver)(nil)
+	_ backend.DiskGrower          = (*driver)(nil)
+	_ templates.DiskBuilder       = (*driver)(nil)
+	_ templates.LayersDiskBuilder = (*driver)(nil)
 )
 
 // Timeouts of the driver. Variables, so that tests can change them.
@@ -280,6 +287,25 @@ func (d *driver) Name() string { return backendName }
 
 // UsesBaseDisk implements backend.DiskImager.
 func (d *driver) UsesBaseDisk() bool { return true }
+
+// StacksDisks implements backend.DiskStacker.
+func (d *driver) StacksDisks(mounts int) bool { return stacksDisks(helperKind, runtime.GOARCH, mounts) }
+
+const (
+	// krunX86Devices is the number of virtio devices of a libkrun VM on
+	// x86-64: libkrun gives each one an interrupt from 5 to 15.
+	krunX86Devices = 11
+	// krunFixedDevices are the devices of each sandbox with a layers disk:
+	// the boot share, the vsock, the random numbers, the balloon, the
+	// console, the network card and three disks.
+	krunFixedDevices = 9
+)
+
+// stacksDisks tells if a VM of the helper kind on arch has a device for the
+// layers disk when it has mounts shares.
+func stacksDisks(kind, arch string, mounts int) bool {
+	return kind != vmmconf.KindLibkrun || arch != "amd64" || krunFixedDevices+mounts <= krunX86Devices
+}
 
 // DeviceDiskLimit implements backend.DeviceDiskLimit: the disk limit is
 // the size of disk.img.
@@ -543,6 +569,9 @@ func bootConfigFor(spec *backend.Spec, kind string) *guestproto.BootConfig {
 		},
 		Env: slices.Clone(spec.Image.Env),
 	}
+	if spec.Image.LayersDisk != "" {
+		b.LayersSerial = guestproto.DiskSerialLayers
+	}
 	if kind == vmmconf.KindOpenVMM {
 		b.Net.Transport = guestproto.NetTransportVsock
 	}
@@ -769,17 +798,41 @@ func checkBaseDisk(p string) error {
 	if p == "" {
 		return errors.New("the sandbox has no base disk; the daemon must make the base disk of the template first")
 	}
+	return checkTemplateDisk("base disk", p)
+}
+
+// checkTemplateDisk checks a disk file of a template.
+func checkTemplateDisk(what, p string) error {
 	if !isAbsClean(p) {
-		return fmt.Errorf("the base disk %q is not an absolute clean path", p)
+		return fmt.Errorf("the %s %q is not an absolute clean path", what, p)
 	}
 	fi, err := os.Stat(p)
 	if err != nil {
-		return fmt.Errorf("the base disk: %w", err)
+		return fmt.Errorf("the %s: %w", what, err)
 	}
 	if !fi.Mode().IsRegular() || fi.Size() == 0 {
-		return fmt.Errorf("the base disk %s is not a disk image file", p)
+		return fmt.Errorf("the %s %s is not a disk image file", what, p)
 	}
 	return nil
+}
+
+// sandboxDisks returns the disks of the VM of spec: the base disk, the
+// read-write disk rw, and the layers disk when the template has one.
+func sandboxDisks(spec *backend.Spec, rw string) ([]vmspec.Disk, error) {
+	if err := checkBaseDisk(spec.Image.BaseDisk); err != nil {
+		return nil, err
+	}
+	disks := []vmspec.Disk{
+		{ID: guestproto.DiskSerialBase, Path: spec.Image.BaseDisk, ReadOnly: true},
+		{ID: guestproto.DiskSerialRW, Path: rw},
+	}
+	if p := spec.Image.LayersDisk; p != "" {
+		if err := checkTemplateDisk("layers disk", p); err != nil {
+			return nil, err
+		}
+		disks = append(disks, vmspec.Disk{ID: guestproto.DiskSerialLayers, Path: p, ReadOnly: true})
+	}
+	return disks, nil
 }
 
 // tools are the host files that a VM needs.
@@ -914,7 +967,8 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	if err := d.waitUnlocked(ctx, data); err != nil {
 		return err
 	}
-	if err := checkBaseDisk(spec.Image.BaseDisk); err != nil {
+	disks, err := sandboxDisks(spec, filepath.Join(data, diskFile))
+	if err != nil {
 		return err
 	}
 	for _, m := range spec.Mounts {
@@ -939,12 +993,9 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		CPUs:      cpus(spec.Resources.CPUs),
 		MemoryMiB: memoryMiB(spec.Resources.MemoryBytes),
 		BootDir:   bootDir,
-		Disks: []vmspec.Disk{
-			{ID: guestproto.DiskSerialBase, Path: spec.Image.BaseDisk, ReadOnly: true},
-			{ID: guestproto.DiskSerialRW, Path: filepath.Join(data, diskFile)},
-		},
-		Shares: shares,
-		MAC:    guestMAC,
+		Disks:     disks,
+		Shares:    shares,
+		MAC:       guestMAC,
 	}
 	if err := d.setVMM(vm); err != nil {
 		return err

@@ -504,6 +504,7 @@ func TestGuestConfig(t *testing.T) {
 		"https_proxy":         netconf.ProxyURL,
 		"NO_PROXY":            netconf.NoProxy,
 		"no_proxy":            netconf.NoProxy,
+		"TZ":                  "Asia/Tokyo",
 		"ANTHROPIC_API_KEY":   placeholder,
 		"DISABLE_AUTOUPDATER": "1",
 		// The built-in claude adapter sets this one.

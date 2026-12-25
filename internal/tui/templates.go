@@ -377,7 +377,7 @@ func (t *templatesTab) setPull(msg pullMsg) tea.Cmd {
 	done := "Pulled " + ref + "."
 	if msg.op != nil && msg.op.Template != nil {
 		tp := msg.op.Template
-		done = fmt.Sprintf("Pulled %s (%s, %s).", termtext.OneLine(tp.Ref, maxText), termtext.OneLine(shortDigest(tp.Digest), maxText), humanSize(tp.SizeBytes))
+		done = fmt.Sprintf("Pulled %s (%s, %s).", termtext.OneLine(tp.Ref, maxText), termtext.OneLine(shortDigest(tp.Digest), maxText), humanSize(templateDisk(tp)))
 	}
 	t.e.status = done
 	return t.load()
@@ -646,17 +646,25 @@ func templateName(tp api.Template) string {
 	return termtext.OneLine(tp.Id, maxText)
 }
 
+// templateDisk returns the disk space of a template.
+func templateDisk(tp *api.Template) int64 {
+	disk, _ := tp.Space()
+	return disk
+}
+
 // removePrompt returns the question before the remove of a template.
 func (t *templatesTab) removePrompt(tp api.Template) prompt {
 	id := tp.Id
 	name := templateName(tp)
 	c, ctx := t.e.c, t.e.ctx
+	disk, shared := tp.Space()
+	lines := []string{"Sandpit removes the template from this host and frees " + humanSize(disk-shared) + "."}
+	if shared > 0 {
+		lines = append(lines, "It keeps "+humanSize(shared)+" that other templates also use.")
+	}
 	return prompt{
 		question: "Remove the template " + name + "?",
-		lines: []string{
-			"Sandpit removes the template from this host and frees " + humanSize(tp.SizeBytes) + ".",
-			"To use it again, pull it again.",
-		},
+		lines:    append(lines, "To use it again, pull it again."),
 		yesLabel: "remove",
 		yes: func() tea.Msg {
 			ctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -743,7 +751,7 @@ func (t *templatesTab) view(w, h int) string {
 			inUse = "yes"
 		}
 		line := cells(marker, templateName(tp), termtext.OneLine(tp.Id, maxText), termtext.OneLine(orEmpty(tp.Agent), maxText),
-			humanSize(tp.SizeBytes), localTime(tp.PulledAt).Format("2006-01-02 15:04"), inUse)
+			humanSize(templateDisk(&tp)), localTime(tp.PulledAt).Format("2006-01-02 15:04"), inUse)
 		if i == sel {
 			lines = append(lines, st.selected.Render(pad(truncate(line, w), w)))
 		} else {
@@ -780,7 +788,12 @@ func (t *templatesTab) detailLines(tp api.Template, w int) []string {
 	add("ID", termtext.OneLine(tp.Id, maxText))
 	add("Digest", termtext.OneLine(tp.Digest, maxText))
 	add("Agent", termtext.OneLine(orEmpty(tp.Agent), maxText))
-	add("Size", humanSize(tp.SizeBytes))
+	disk, shared := tp.Space()
+	size := humanSize(disk)
+	if shared > 0 {
+		size += ", of which other templates share " + humanSize(shared)
+	}
+	add("Size", size)
 	if tp.BaseDiskBytes != nil {
 		add("Base disk", humanSize(*tp.BaseDiskBytes))
 	}

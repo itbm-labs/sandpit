@@ -10,7 +10,8 @@
 // save) run in the background. They return an Operation at once.
 // RunHostOp runs a long operation that belongs to no sandbox, for example
 // an OAuth login on the host (OpSecretLogin). CancelOperation cancels an
-// operation that has not ended, for example a create or a template save.
+// operation that has not ended, for example a create, a login or a template
+// pull (hostops.go).
 //
 // # Backends
 //
@@ -31,11 +32,15 @@
 //
 // # Official agent templates
 //
-// The CLI builds an official agent template on the host at its first use.
-// The manager never pulls a reference with an official name, because the
-// registry host of the name does not resolve. A create for an official
-// name that the template store does not have gives CodeNotFound with a
-// build hint.
+// The manager makes an official agent template on the host at its first
+// use, with no Docker: a create or PullTemplate downloads the base image
+// and the pinned files of the agent, and adds one layer to the base image
+// (official.go). PullTemplate also looks for a new base image, and
+// MakeAgentTemplate does this for the template that the settings of an agent
+// select. The manager never pulls a reference with an official name, because
+// the registry host of the name does not resolve. An official name of
+// another Sandpit version or of another base image that the template store
+// does not have gives CodeNotFound with a hint.
 //
 // # Published ports
 //
@@ -116,8 +121,9 @@
 // data of an agent file.
 //
 // The API server runs an OAuth login on the host in a host operation
-// (RunHostOp with OpSecretLogin). After a login, PushOAuthFiles sends the
-// new agent files to the running sandboxes that use the login.
+// (RunHostOp with OpSecretLogin). After a login, and after each other
+// change of a secret, PushCredential gives the credential to the running
+// sandboxes that use it (credpush.go).
 //
 // # Review mode
 //
@@ -329,6 +335,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"time"
 
@@ -418,6 +425,10 @@ const (
 type TemplateRef struct {
 	Ref    string `json:"ref"`
 	Digest string `json:"digest,omitempty"`
+	// Base is the short name of the base template that the template starts
+	// from (officialtemplates.BaseSlim, BaseDocker or BaseFull). It is
+	// empty when the template does not tell it.
+	Base string `json:"base,omitempty"`
 }
 
 // Sandbox is the state of one sandbox.
@@ -440,17 +451,21 @@ type Sandbox struct {
 	// daemon starts the sandbox (startAgain). A start and a stop clear it.
 	StartAgain bool `json:"start_again,omitempty"`
 
-	Resources backend.Resources    `json:"resources"`
-	Mounts    []backend.Mount      `json:"mounts"`
-	Shadows   []string             `json:"shadows,omitempty"`
-	Workdir   string               `json:"workdir"`
-	CreatedAt time.Time            `json:"created_at"`
-	StartedAt time.Time            `json:"started_at,omitzero"`
-	Limited   []string             `json:"limited,omitempty"`
-	Warnings  []string             `json:"warnings,omitempty"`
-	Env       map[string]string    `json:"env,omitempty"`
-	AgentArgs []string             `json:"agent_args,omitempty"`
-	Creds     *credentials.Sandbox `json:"creds,omitempty"`
+	Resources backend.Resources `json:"resources"`
+	Mounts    []backend.Mount   `json:"mounts"`
+	Shadows   []string          `json:"shadows,omitempty"`
+	Workdir   string            `json:"workdir"`
+	CreatedAt time.Time         `json:"created_at"`
+	StartedAt time.Time         `json:"started_at,omitzero"`
+	Limited   []string          `json:"limited,omitempty"`
+	Warnings  []string          `json:"warnings,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	AgentArgs []string          `json:"agent_args,omitempty"`
+	// AgentConfig tells if the sandbox gets the configuration of the user
+	// for the agent at each start (agentconfig.go). Nil means the setting
+	// agent_config. Get and List give the value for the next start.
+	AgentConfig *bool                `json:"agent_config,omitempty"`
+	Creds       *credentials.Sandbox `json:"creds,omitempty"`
 	// StopReason tells why a sandbox stopped or stops when no user stopped
 	// it, for example StopReasonMemoryLimit. It is empty when the manager
 	// does not know. Error has the text for the user.
@@ -661,6 +676,14 @@ type CreateRequest struct {
 	KitOptions *KitOptions
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
+	// AgentConfig shares the configuration of the user for the agent with
+	// the sandbox, or not (agentconfig.go). Nil means the setting
+	// agent_config at each start.
+	AgentConfig *bool
+	// AllowSensitive accepts a workspace or a mount that is the home folder
+	// of the user, that holds it, or that has keys or logins
+	// (sensitive.go).
+	AllowSensitive bool
 
 	// RestartPolicy, IdleTimeout and AutoRemove are the settings of the new
 	// sandbox (Sandbox).
@@ -739,15 +762,20 @@ const (
 	OpRecreate = "sandbox.recreate"
 	// OpMCPLogin is an OAuth login on the host for an MCP server.
 	OpMCPLogin = "mcp.login"
+	// OpAgentUpdate makes the template with another version of an agent.
+	OpAgentUpdate = "agent.update"
 )
 
 // Operation is a long operation.
 type Operation struct {
-	ID         string              `json:"id"`
-	Kind       string              `json:"kind"`
-	Target     string              `json:"target"`
-	State      OpState             `json:"state"`
-	Progress   string              `json:"progress,omitempty"`
+	ID       string  `json:"id"`
+	Kind     string  `json:"kind"`
+	Target   string  `json:"target"`
+	State    OpState `json:"state"`
+	Progress string  `json:"progress,omitempty"`
+	// Warnings tell the user what is special in the result. The warnings of
+	// a sandbox are in Sandbox.Warnings.
+	Warnings   []string            `json:"warnings,omitempty"`
 	Err        *Error              `json:"error,omitempty"`
 	Sandbox    *Sandbox            `json:"sandbox,omitempty"`
 	Template   *templates.Template `json:"template,omitempty"`
@@ -760,6 +788,11 @@ type Operation struct {
 	// not in the JSON form of the operation, and an operation event never
 	// shows it. Only the API answers of the operation show it.
 	Login *oauth.HostLogin `json:"-"`
+	// Sandboxes are the running sandboxes that got the login of an
+	// operation of the kind OpSecretLogin, with what each of them needs.
+	// It is set when the login is complete (SetOperationSandboxes). Only
+	// the API answers of the operation show it.
+	Sandboxes []CredentialSandbox `json:"-"`
 
 	// ended is FinishedAt with the reading of the monotonic clock, for the
 	// age of the operation (pruneOpsLocked).
@@ -769,7 +802,20 @@ type Operation struct {
 // ExecRequest is the input of Exec.
 type ExecRequest struct {
 	// Agent returns the agent session, and starts the agent if it does not run.
-	Agent   bool
+	Agent bool
+	// AgentArgs are the arguments of the agent for this run, in the place
+	// of those that the sandbox keeps (CreateRequest.AgentArgs). Nil means
+	// the arguments of the sandbox. Only with Agent.
+	AgentArgs *[]string
+	// Resume goes on with the last conversation of the agent. An agent
+	// with no conversation starts a new one. Only with Agent.
+	Resume bool
+	// Headless runs the command of the agent as a command of its own, with
+	// no terminal, beside the agent session. Only with Agent.
+	Headless bool
+	// Prompt is one task that the agent does with no terminal. It includes
+	// Headless. Only with Agent.
+	Prompt  string
 	Cmd     []string
 	Env     map[string]string
 	Workdir string
@@ -791,6 +837,21 @@ type Exec struct {
 	Running   bool      `json:"running"`
 	ExitCode  *int      `json:"exit_code,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+
+	// Agent tells that this is the answer to a request with
+	// ExecRequest.Agent. Only then the next fields have a value.
+	Agent bool `json:"-"`
+	// Started tells that the request started the agent. It is false when
+	// the agent session ran already.
+	Started bool `json:"-"`
+	// Resumed tells that the agent goes on with its last conversation.
+	Resumed bool `json:"-"`
+	// Conversation tells that the agent had a conversation before this
+	// start.
+	Conversation bool `json:"-"`
+	// PromptConversation tells that a request with ExecRequest.Resume and
+	// no prompt found only a conversation that needs a prompt.
+	PromptConversation bool `json:"-"`
 }
 
 // TemplateInfo is a template and its use.
@@ -799,6 +860,8 @@ type TemplateInfo struct {
 	InUse bool
 	// Agent is the agent label of the template.
 	Agent string
+	// Space is the disk space of the template.
+	Space templates.Space
 }
 
 // Usage is the disk usage of one sandbox.
@@ -841,6 +904,10 @@ type Options struct {
 	Secrets   secrets.Store
 	Bus       *events.Bus
 	Gateway   *gateway.Gateway
+	// Transport sends the requests for the files and the versions of the
+	// agents of the official templates. Nil means the proxy of the
+	// environment and the certificates of the system.
+	Transport http.RoundTripper
 	// CACertPEM is installed in each guest.
 	CACertPEM []byte
 	Logger    *slog.Logger
@@ -882,6 +949,11 @@ type Options struct {
 	// placeholders to forget at Remove. Nil means no OAuth logins: no
 	// sandbox gets agent files or the BROWSER shim.
 	OAuth OAuthHooks
+	// MCPServers tells if the MCP gateway has a server that a sandbox with
+	// the agent can use: a definition that is approved and enabled. Some
+	// agents get the gateway entry only then (agents.MCPAdapter). Nil means
+	// yes. Call Manager.MCPServersChanged after a change.
+	MCPServers func(sandbox, agent string) bool
 	// OAuthPlaceholders returns each OAuth placeholder that the daemon
 	// gave to a sandbox, of all sandboxes (oauth.State.KnownAll). A
 	// template save refuses a layer that holds one of them. Nil means
@@ -904,6 +976,9 @@ type Options struct {
 	// it only when approvals are on. With nil, such kits need a grant
 	// first.
 	AskKit KitAsker
+	// SetAgentVersion writes the setting agents.<name>.version
+	// (config.Live.SetAgentVersion). With nil, UpdateAgent gives an error.
+	SetAgentVersion func(agent, version string) error
 	// Org returns the limits of the organisation policy. The manager
 	// reads them at each create and at each start (see the package
 	// documentation). The kit code reads Constraints.KitAllowed and
@@ -1118,6 +1193,26 @@ func (m *Manager) PullTemplate(ctx context.Context, ref string) (*Operation, err
 	return m.impl.pullTemplate(ctx, ref)
 }
 
+// MakeAgentTemplate starts an operation of the kind OpTemplatePull that makes
+// the official template of an agent again, on the newest base image. The
+// template has the version of the agent that the settings select. base is
+// slim, docker, full or the base image of the settings. When it is empty, the
+// settings select the base image, as for a new sandbox.
+//
+// The error codes before the operation starts: CodeInvalid for an unknown
+// agent, an agent with no official template and another base image, and
+// CodeUnavailable with no template store.
+func (m *Manager) MakeAgentTemplate(ctx context.Context, agent, base string) (*Operation, error) {
+	return m.impl.makeAgentTemplate(agent, base)
+}
+
+// SandboxOperation returns the ID of the operation that works on the sandbox
+// with the ID id, or "" when there is none. With several operations, it is
+// the oldest one, because the other ones wait for it.
+func (m *Manager) SandboxOperation(id string) string {
+	return m.impl.sandboxOperation(id)
+}
+
 // SaveRequest is the request of SaveTemplate.
 type SaveRequest struct {
 	// Sandbox is the name or the ID of the sandbox.
@@ -1155,6 +1250,32 @@ type SaveRequest struct {
 // fails with CodeUnavailable when the disk has too little free space.
 func (m *Manager) SaveTemplate(ctx context.Context, req SaveRequest) (*Operation, error) {
 	return m.impl.saveTemplate(ctx, req)
+}
+
+// Agents returns the agents of this Sandpit version, with the version that
+// a new sandbox gets. With check, it first asks the vendor of each agent
+// for the newest version; a failed check is in AgentInfo.CheckError.
+func (m *Manager) Agents(ctx context.Context, check bool) []AgentInfo {
+	return m.impl.agentList(ctx, check)
+}
+
+// UpdateAgent starts an operation of the kind OpAgentUpdate, which gives
+// the new sandboxes of an agent another version of the agent: it makes the
+// template with this version, and then writes the setting
+// agents.<name>.version. The sandboxes that exist keep their template. Its
+// Target is the name of the agent, and Operation.Template is the template.
+//
+// version is a value of the setting: config.VersionPinned,
+// config.VersionLatest or a version number. An empty version is the newest
+// version, and the setting then stays config.VersionLatest, or gets the
+// number of this version. It never gives an older version.
+//
+// The error codes before the operation starts: CodeInvalid for an unknown
+// agent, an agent with no version and a bad version, CodeConflict for an
+// agent with a template in the settings, and CodeUnavailable with no
+// template store.
+func (m *Manager) UpdateAgent(ctx context.Context, name, version string) (*Operation, error) {
+	return m.impl.updateAgent(name, version)
 }
 
 // Templates returns the templates and their use.

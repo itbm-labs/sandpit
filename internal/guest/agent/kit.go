@@ -156,6 +156,9 @@ func (a *agent) runKitInstall(req guestproto.Request) guestproto.Response {
 		a.log.printf("kit install: %v", err)
 		return errResp("%v", err)
 	}
+	// The trust store hooks of Debian use dpkg, and so do most install
+	// hooks. dpkg refuses a second process, so the hooks go first.
+	a.waitTrust(trustToolTimeout)
 	a.kit.mu.Lock()
 	defer a.kit.mu.Unlock()
 	// The SSH agent of an install grant of ssh-agent@1 ends with the

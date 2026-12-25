@@ -133,7 +133,7 @@ func (u *upgradeHost) result() upgradeResult {
 
 func TestUpgradeCheck(t *testing.T) {
 	u := newUpgradeHost(t)
-	u.mustRun(1, "upgrade", "--check")
+	u.mustRun(125, "upgrade", "--check")
 	has(t, u.errs(), "there is no release of Sandpit yet", "docs/install.md#install-from-source")
 
 	u.rel.Add(t, "0.2.0")
@@ -233,7 +233,7 @@ func TestUpgradeBadDaemon(t *testing.T) {
 	u.rel.Add(t, "0.2.0")
 	u.startDaemon()
 	u.broken = "0.2.0"
-	u.mustRun(1, "upgrade", "--restart")
+	u.mustRun(125, "upgrade", "--restart")
 	has(t, u.errs(), "Warning: The daemon of version 0.2.0 does not start: the unit failed", "The daemon runs.",
 		"so version 0.1.0 is back, and its daemon runs")
 	if v := u.installed(); v != "0.1.0" {
@@ -254,7 +254,7 @@ func TestUpgradeBadDaemon(t *testing.T) {
 func TestUpgradeErrors(t *testing.T) {
 	u := newUpgradeHost(t)
 	u.rel.Add(t, "0.2.0")
-	u.mustRun(1, "upgrade", "--rollback")
+	u.mustRun(125, "upgrade", "--rollback")
 	has(t, u.errs(), "there is no older version in "+u.dir+".old", "| sh -s -- --version VERSION")
 
 	// A release that another key signed.
@@ -387,7 +387,7 @@ func TestUpgradePackage(t *testing.T) {
 
 			// The package manager did nothing.
 			u.answers("")
-			u.mustRun(1, "upgrade")
+			u.mustRun(125, "upgrade")
 			has(t, u.errs(), "/usr/bin/sandpit does not have the version 0.2.0")
 
 			now = "0.2.0"
@@ -402,10 +402,10 @@ func TestUpgradePackage(t *testing.T) {
 			}
 			u.probes.terminal = func(context.Context, []string, io.Reader, io.Writer) error { return errors.New("exit status 100") }
 			u.answers("y")
-			u.mustRun(1, "upgrade")
+			u.mustRun(125, "upgrade")
 			has(t, u.errs(), "the command failed (exit status 100): "+line)
 
-			u.mustRun(1, "upgrade", "--rollback")
+			u.mustRun(125, "upgrade", "--rollback")
 			has(t, u.errs(), "only an install from the tarball")
 		})
 	}

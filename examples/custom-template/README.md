@@ -1,9 +1,9 @@
 # A template with more tools
 
-A template is the image of a sandbox. The base template has compilers,
-languages, databases and a browser. This example adds two tools to it:
-Graphviz and ShellCheck. Change the `Dockerfile` to add the tools of your
-project.
+A template is the image of a sandbox. This example starts from the default
+base template, which has the tools that each agent needs and Docker Engine. It
+adds two tools: Graphviz and ShellCheck. Change the `Dockerfile` to add the
+tools of your project.
 
 [Templates](../../docs/templates.md) explains the rules for a custom template,
 and the labels that tell Sandpit how to start an agent.
@@ -38,8 +38,8 @@ The file `sandpit.yaml` in this folder makes the same sandbox with
 
 ## Use the tools with each agent
 
-The template of Claude Code, Codex and the other agents starts from the base
-template. Sandpit builds it on your computer. To give the tools to all agents,
+The template of Claude Code, Codex and the other agents starts from a base
+template. Sandpit makes it on your computer. To give the tools to all agents,
 use your template as the base:
 
 1. Push the image to a registry that your computer can read:
@@ -56,7 +56,7 @@ use your template as the base:
      base_image: registry.example.com/team/tools:1
    ```
 
-3. Start an agent. Sandpit builds the template of the agent again, on your
+3. Start an agent. Sandpit makes the template of the agent again, on your
    image:
 
    ```console

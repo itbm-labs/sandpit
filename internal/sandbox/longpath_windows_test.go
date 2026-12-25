@@ -88,7 +88,7 @@ func TestWindowsProtectedMount(t *testing.T) {
 			t.Logf("skip %s: %v", p, err)
 			continue
 		}
-		_, err := te.mi.checkMounts([]backend.Mount{{Source: p, Destination: "/data"}})
+		_, err := te.mi.checkMounts([]backend.Mount{{Source: p, Destination: "/data"}}, "/home/agent")
 		if err == nil || err.Code != CodeForbidden {
 			t.Errorf("%s: error %v, want %s", p, err, CodeForbidden)
 		}
@@ -97,7 +97,7 @@ func TestWindowsProtectedMount(t *testing.T) {
 	if err := os.Mkdir(ok, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	got, err := te.mi.checkMounts([]backend.Mount{{Source: `\\?\` + ok, Destination: "/data"}})
+	got, err := te.mi.checkMounts([]backend.Mount{{Source: `\\?\` + ok, Destination: "/data"}}, "/home/agent")
 	if err != nil || len(got) != 1 || got[0].Source != ok {
 		t.Errorf("a good folder: %+v, %v", got, err)
 	}

@@ -1,38 +1,56 @@
 # Builds the official Sandpit templates for linux/amd64 and linux/arm64.
 #
-# Only the base template is published. The workflow pushes it to
-# ghcr.io/itbm-labs/sandpit and signs it with cosign (keyless, Sigstore). The agent
-# templates are not published: each user builds them from the Dockerfiles
-# in templates/, FROM the published base image. This workflow builds the
-# agent templates only to check the Dockerfiles. It does not push or sign
-# them.
+# Only the base templates are published: base:1-slim, base:1-docker and
+# base:1, which templates/base/Dockerfile makes. They share their lower
+# layers. The workflow pushes them to ghcr.io/itbm-labs/sandpit with zstd
+# layers, and signs them with cosign (keyless, Sigstore). The agent templates
+# are not published: the daemon of each user makes them from a published base
+# image and the pinned files of the agents, with no Docker
+# (templates/layer.go). The Dockerfiles in templates/ define what the agent
+# templates have. This workflow builds them to check them, and compares the
+# image of each Dockerfile with the layer that the daemon makes. It does not
+# push or sign the agent templates.
 #
-# The workflow runs each week, so that the base template gets security
-# fixes and the agents job checks the agent Dockerfiles on the new base
-# image. It also runs on changes in templates/.
+# The workflow runs each week, so that the base templates get security
+# fixes and the agents job checks the agent Dockerfiles on the new docker
+# image, the default base template. It also runs on changes in templates/.
 #   - A pull request builds all the templates with templates/docker-bake.hcl,
-#     each agent template on the base target of the same run. It does not
-#     push or sign an image.
-#   - On main, on the schedule and on a manual run, the base job builds,
-#     pushes and signs the base image. The agents job then builds each agent
-#     template with templates/docker-bake.hcl on the exact digest of the new
-#     base image, as a first use of Sandpit does.
+#     each agent template on the base-docker target of the same run. It does
+#     not push or sign an image.
+#   - On all events, the base-test job builds the three base templates for
+#     linux/amd64 and runs TestBaseTemplates (test/e2e) on them: the
+#     commands of each one, the message of the docker command in slim, a
+#     container in docker and full, and the display in full.
+#   - On main, on the schedule and on a manual run, the base job then
+#     builds, pushes and signs the base images. The agents job builds each
+#     agent template with templates/docker-bake.hcl on the exact digest of
+#     the new docker image.
 #     When this repository cannot push to the registry (see Set-up), the
-#     base job only builds the base image and shows a warning. The agents
-#     job then builds each agent template on the base target of the bake
-#     file. So the checks of the Dockerfiles also run before the registry
-#     is ready.
-#   - On all events, the smoke job builds the base template and each agent
-#     template for linux/amd64 with templates/docker-bake.hcl. It writes the
-#     agent image to a Docker archive and runs the agent smoke test
+#     base job only builds the base images and shows a warning. The agents
+#     job then builds each agent template on the base-docker target of the
+#     bake file. So the checks of the Dockerfiles also run before the
+#     registry is ready.
+#   - On all events, the smoke job builds each agent template for
+#     linux/amd64 with templates/docker-bake.hcl. It writes the
+#     agent image to a Docker archive. It compares the files and the config
+#     of the image with the layer of the daemon (TestDockerfileImage in
+#     internal/templates/agentlayer), and runs the agent smoke test
 #     (TestAgentSmoke in test/e2e) on it: the agent starts, shows its
 #     version and sends a prompt with a fake secret to a fake API host.
+#     For claude-code, codex, gemini and opencode, the job also runs the
+#     terminal test (TestAgentSmokeTerminal in test/e2e): sandpit run opens
+#     the agent at its input prompt with no key press, a detach leaves the
+#     terminal as it was, and the agent continues its last conversation
+#     after a stop of the sandbox. A fake of the model APIs answers.
 #     For claude-code and codex, the job also runs the agent OAuth test
 #     (TestAgentOAuth in test/e2e): the host logs in to a fake OAuth
 #     provider, the agent gets placeholder tokens, and the call of the
 #     agent gets to the fake API host with the token of the login. The job
 #     does not push or sign an image, and the tests do not connect to the
 #     real API hosts or OAuth providers.
+#   - A pull request also checks the pinned checksums of the agents for all
+#     platforms against the npm registry and the files of the vendors
+#     (make agent-pins).
 #
 # Set-up:
 #   - The push to ghcr.io/<owner of this repository> uses the token of the
@@ -41,7 +59,7 @@
 #   - For another registry on ghcr.io, add a token with the write:packages
 #     scope as the secret GHCR_TOKEN, and its user name as the variable
 #     GHCR_USER. Without the secret, the workflow does not publish the base
-#     image there.
+#     images there.
 #   - The variable TEMPLATE_REGISTRY changes the registry, for example for a
 #     fork.
 #
@@ -56,10 +74,22 @@ on:
     branches: [main]
     paths:
       - "templates/**"
+      - "internal/templates/agentlayer/**"
+      - "internal/templates/agentpins/**"
+      - "internal/templates/agentversions/**"
+      - "test/e2e/basetemplates_test.go"
       - ".github/workflows/templates.yml"
+  # The smoke job also tests the adapters of the agents, with the real
+  # agents.
   pull_request:
     paths:
       - "templates/**"
+      - "internal/templates/agentlayer/**"
+      - "internal/templates/agentpins/**"
+      - "internal/templates/agentversions/**"
+      - "test/e2e/basetemplates_test.go"
+      - "internal/agents/**"
+      - "test/e2e/agent*_test.go"
       - ".github/workflows/templates.yml"
   workflow_dispatch:
 
@@ -93,19 +123,109 @@ jobs:
       - name: Build
         run: docker buildx bake --progress plain --file templates/docker-bake.hcl
 
+  pins:
+    name: Check the pinned checksums
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check the pinned checksums
+        run: make agent-pins AGENT_PINS_FLAGS=-check
+
+  # Builds the three base templates for linux/amd64 and tests them in
+  # sandboxes, before the base job publishes them. The job does not push or
+  # sign an image.
+  base-test:
+    name: Test the base templates
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # The runner is linux/amd64. Bake reads PLATFORMS from the environment.
+      PLATFORMS: linux/amd64
+    steps:
+      # The full image is large. Remove tools that the job does not use, to
+      # get disk space for the build cache, the archives and the test daemon.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The docker output writes each image to a Docker archive (see the
+      # smoke job). The prune removes the build cache, because the test needs
+      # the disk space.
+      - name: Build
+        run: |
+          set --
+          for target in base-slim base-docker base; do
+            set -- "$@" --set "${target}.output=type=docker,name=sandpit-smoke/${target}:ci,dest=${RUNNER_TEMP}/${target}.tar"
+          done
+          docker buildx bake --allow "fs.write=${RUNNER_TEMP}" --progress plain --pull --provenance=false --file templates/docker-bake.hcl \
+            "$@" base-slim base-docker base
+          ls -l "${RUNNER_TEMP}"/base*.tar
+          docker buildx prune --all --force
+          df -h /
+      # The next steps prepare the host for rootless sandboxes, as the e2e
+      # job in ci.yml does.
+      - name: Install newuidmap and newgidmap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends uidmap
+      - name: Give the runner user subordinate IDs
+        run: |
+          user="$(id -un)"
+          grep -q "^${user}:" /etc/subuid || echo "${user}:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^${user}:" /etc/subgid || echo "${user}:100000:65536" | sudo tee -a /etc/subgid
+      - name: Permit unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Install gVisor runsc
+        run: |
+          sh scripts/fetch-runsc.sh -a host "$RUNNER_TEMP/gvisor"
+          arch="$(go env GOARCH)"
+          echo "$RUNNER_TEMP/gvisor/$arch" >> "$GITHUB_PATH"
+          echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
+      - name: Test the base templates
+        env:
+          # A missing runsc fails the run. Without it, the tests skip.
+          SANDPIT_E2E_REQUIRE: "1"
+        run: |
+          dir="docker-archive:${RUNNER_TEMP}"
+          export SANDPIT_E2E_BASE_TEMPLATES="slim=${dir}/base-slim.tar,docker=${dir}/base-docker.tar,full=${dir}/base.tar"
+          make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run TestBaseTemplates"
+
+  # Builds the three base templates for all platforms. When the repository
+  # can push to the registry, the job pushes them with zstd layers,
+  # provenance and an SBOM (templates/base/publish.hcl), and signs them.
   base:
     name: Build base
+    needs: base-test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: write
       id-token: write
     outputs:
-      # "true" when the job pushed and signed the image.
+      # "true" when the job pushed and signed the images.
       published: ${{ steps.publish.outputs.publish }}
-      digest: ${{ steps.build.outputs.digest }}
+      # The digest of the docker image, the base of the agent templates.
+      digest: ${{ steps.build.outputs.docker }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,14 +244,9 @@ jobs:
           if [ "$OWN_REGISTRY" = true ] || [ "$HAS_TOKEN" = true ]; then
             publish=true
           else
-            echo "::warning title=Base image not published::This repository cannot push to ${REGISTRY}. The job only builds the base image. Set the secret GHCR_TOKEN or the variable TEMPLATE_REGISTRY (see templates.yml)."
+            echo "::warning title=Base images not published::This repository cannot push to ${REGISTRY}. The job only builds the base images. Set the secret GHCR_TOKEN or the variable TEMPLATE_REGISTRY (see templates.yml)."
           fi
           echo "publish=${publish}" >> "$GITHUB_OUTPUT"
-      - name: Image tags
-        id: tags
-        run: |
-          date="$(date -u +%Y%m%d)"
-          echo "tags=${REGISTRY}/base:${TEMPLATE_VERSION},${REGISTRY}/base:${TEMPLATE_VERSION}-${date}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to the registry
@@ -141,20 +256,32 @@ jobs:
           registry: ghcr.io
           username: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && vars.GHCR_USER || github.actor }}
           password: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+      # Bake reads PLATFORMS, REGISTRY, TEMPLATE_VERSION, DATE and REVISION
+      # from the environment. Each target pushes two tags: one with the
+      # template version, and one with the date of the build. The scheduled
+      # run uses no cache, so that it gets the security fixes.
       - name: Build, and push if possible
         id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: templates/base
-          platforms: ${{ env.PLATFORMS }}
-          push: ${{ steps.publish.outputs.publish == 'true' }}
-          pull: true
-          no-cache: ${{ github.event_name == 'schedule' }}
-          tags: ${{ steps.tags.outputs.tags }}
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-          provenance: mode=max
-          sbom: true
+        env:
+          PUSH: ${{ steps.publish.outputs.publish }}
+          NO_CACHE: ${{ github.event_name == 'schedule' }}
+          REVISION: ${{ github.sha }}
+        run: |
+          DATE="$(date -u +%Y%m%d)"
+          export DATE
+          set --
+          if [ "$PUSH" = true ]; then set -- "$@" --push; fi
+          if [ "$NO_CACHE" = true ]; then set -- "$@" --no-cache; fi
+          metadata="${RUNNER_TEMP}/base-metadata.json"
+          docker buildx bake --progress plain --pull --metadata-file "$metadata" \
+            --file templates/docker-bake.hcl --file templates/base/publish.hcl "$@" base-slim base-docker base
+          if [ "$PUSH" != true ]; then exit 0; fi
+          for name in slim docker full; do
+            target="base-${name}"
+            if [ "$name" = full ]; then target=base; fi
+            digest="$(jq -er --arg target "$target" '.[$target]["containerimage.digest"]' "$metadata")"
+            echo "${name}=${digest}" >> "$GITHUB_OUTPUT"
+          done
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: steps.publish.outputs.publish == 'true'
         with:
@@ -162,13 +289,39 @@ jobs:
       - name: Sign
         if: steps.publish.outputs.publish == 'true'
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes --recursive "${REGISTRY}/base@${DIGEST}"
+          SLIM: ${{ steps.build.outputs.slim }}
+          DOCKER: ${{ steps.build.outputs.docker }}
+          FULL: ${{ steps.build.outputs.full }}
+        run: cosign sign --yes --recursive "${REGISTRY}/base@${SLIM}" "${REGISTRY}/base@${DOCKER}" "${REGISTRY}/base@${FULL}"
+      # The size is the sum of the compressed layers: what a user downloads.
+      # docs/templates.md has these numbers. The images are published and
+      # signed at this point, so an error here does not fail the job.
+      - name: Show the sizes
+        if: steps.publish.outputs.publish == 'true'
+        continue-on-error: true
+        env:
+          SLIM: ${{ steps.build.outputs.slim }}
+          DOCKER: ${{ steps.build.outputs.docker }}
+          FULL: ${{ steps.build.outputs.full }}
+        run: |
+          {
+            echo "| Base template | Platform | Compressed size | Digest |"
+            echo "| --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for image in "slim ${SLIM}" "docker ${DOCKER}" "full ${FULL}"; do
+            name="${image%% *}"
+            docker buildx imagetools inspect --raw "${REGISTRY}/base@${image#* }" |
+              jq -r '.manifests[] | select(.platform.os == "linux") | "\(.platform.architecture) \(.digest)"' |
+              while read -r arch digest; do
+                size="$(docker buildx imagetools inspect --raw "${REGISTRY}/base@${digest}" | jq '[.layers[].size] | add / 1e6 | round')"
+                echo "| ${name} | linux/${arch} | ${size} MB | \`${digest}\` |" >> "$GITHUB_STEP_SUMMARY"
+              done
+          done
 
-  # Builds each agent template FROM the base image that the base job
+  # Builds each agent template FROM the docker image that the base job
   # pushed, and does not push it. When the base job did not push the image,
-  # the job builds the base target of the bake file first. The matrix lists
-  # all the agent templates in templates/docker-bake.hcl (a test in
+  # the job builds the base-docker target of the bake file first. The matrix
+  # lists all the agent templates in templates/docker-bake.hcl (a test in
   # internal/agents checks this).
   agents:
     name: Check ${{ matrix.template }}
@@ -208,10 +361,11 @@ jobs:
           registry: ghcr.io
           username: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && vars.GHCR_USER || github.actor }}
           password: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
-      # The context "sandpit-base" replaces the base target of the bake
+      # The context "sandpit-base" replaces the base-docker target of the bake
       # file, so the job does not build the base again. With no published
-      # base image, BASE is empty and bake builds the base target. Bake reads
-      # PLATFORMS from the environment. The image stays in the build cache.
+      # base image, BASE is empty and bake builds the base-docker target. Bake
+      # reads PLATFORMS from the environment. The image stays in the build
+      # cache.
       - name: Build
         env:
           TEMPLATE: ${{ matrix.template }}
@@ -223,11 +377,13 @@ jobs:
           fi
           docker buildx bake --progress plain --pull --file templates/docker-bake.hcl "$@" "${TEMPLATE}"
 
-  # Builds the base template and one agent template, and runs the agent
-  # smoke test and the agent OAuth test on the agent image. The OAuth test
-  # skips for an agent that has no OAuth login in Sandpit. The matrix lists
-  # all the agent templates in templates/docker-bake.hcl (a test in
-  # internal/agents checks this).
+  # Builds the docker base template and one agent template, compares the image
+  # with the layer that the daemon makes, and runs the agent smoke tests and
+  # the agent OAuth test on the agent image. "TestAgentSmoke" in the command
+  # also selects TestAgentSmokeTerminal. A test skips for an agent that it
+  # does not cover, for example the OAuth test for an agent with no OAuth
+  # login in Sandpit. The matrix lists all the agent templates in
+  # templates/docker-bake.hcl (a test in internal/agents checks this).
   # "agent" is the agent name when it is not the name of the template
   # folder. The job does not push or sign an image.
   smoke:
@@ -245,7 +401,7 @@ jobs:
       # The runner is linux/amd64. Bake reads PLATFORMS from the environment.
       PLATFORMS: linux/amd64
     steps:
-      # The base image is large. Remove tools that the job does not use, to
+      # The images are large. Remove tools that the job does not use, to
       # get disk space for the build cache, the archive and the test daemon.
       - name: Free disk space
         run: |
@@ -259,7 +415,7 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Bake builds the base target and then the agent target on it. The
+      # Bake builds the base-docker target and then the agent target on it. The
       # docker output writes the agent image to a Docker archive, and does
       # not load it into Docker. The image name gives the archive a tag, as
       # docker save does. Bake writes outside the current folder only to a
@@ -274,6 +430,15 @@ jobs:
           ls -l "${RUNNER_TEMP}/${TEMPLATE}.tar"
           docker buildx prune --all --force
           df -h /
+      # The daemon makes the agent template with no Dockerfile, so the layer
+      # must have the same files as the image. The test downloads the pinned
+      # files of the agent.
+      - name: Compare the image with the layer of the daemon
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: |
+          SANDPIT_AGENT_IMAGES="${TEMPLATE}=${RUNNER_TEMP}/${TEMPLATE}.tar" \
+            go test -count=1 -v -run '^TestDockerfileImage$' ./internal/templates/agentlayer
       # The next steps prepare the host for rootless sandboxes, as the e2e
       # job in ci.yml does.
       - name: Install newuidmap and newgidmap
@@ -299,7 +464,7 @@ jobs:
       # The tests give the agent fake secrets and fake OAuth tokens. A test
       # proxy answers the requests to the API hosts and the OAuth
       # providers, so the agent makes no real API call.
-      - name: Smoke test
+      - name: Smoke tests and OAuth test
         env:
           TEMPLATE: ${{ matrix.template }}
           AGENT: ${{ matrix.agent || matrix.template }}

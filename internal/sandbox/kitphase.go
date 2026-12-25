@@ -124,7 +124,7 @@ func (m *manager) kitRunFor(e *entry, sb *Sandbox, tpl *templates.Template) (*ki
 	}
 	kr := &kitRun{m: m, e: e, sb: sb, state: st, comp: comp, tr: tr, opts: opts}
 	if tpl != nil {
-		kr.rootfs = tpl.RootfsDir
+		kr.rootfs = tpl.Rootfs()
 	}
 	return kr, nil
 }
@@ -308,9 +308,12 @@ func (m *manager) runKitPhases(ctx context.Context, e *entry, kr *kitRun, progre
 		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = state, msg, time.Time{} })
 		return xerr
 	}
+	m.sendKitSetup(ctx, rt, kr)
 	cur, _ := m.snapshot(e)
 	if !needsClone(cur) {
 		m.update(e, func(s *Sandbox) { s.State, s.Error = StateRunning, "" })
+	}
+	if !needsClone(cur) && !IsWithoutAgent(ctx) {
 		resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
 		if err != nil {
 			m.log.Warn("cannot start the agent session after the kits", "sandbox", sb.Name, "err", guestCallError(sb.Name, resp, err).Message)

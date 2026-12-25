@@ -269,12 +269,14 @@ func newFakeVM(t *testing.T, bc guestproto.BootConfig, cfg guestproto.Config) *f
 	writeTestFile(t, filepath.Join(boot, bootCAFile), "CA PEM\n", 0o644)
 	writeTestFile(t, filepath.Join(boot, bootResolvFile), "nameserver 192.168.127.1\n", 0o644)
 	writeTestFile(t, filepath.Join(boot, bootHostsFile), "127.0.0.1\tlocalhost\n", 0o644)
-	// The disks: vda is the base disk, vdb the new read-write disk.
+	// The disks: vda is the base disk, vdb the new read-write disk, and vdd
+	// the layers disk.
 	writeTestFile(t, filepath.Join(boot, "dev/vda"), "", 0o644)
+	writeTestFile(t, filepath.Join(boot, "dev/vdd"), "", 0o644)
 	if err := os.WriteFile(filepath.Join(boot, "dev/vdb"), make([]byte, 128<<10), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sysBlock := fakeSysfs(t, map[string]string{"vda": "sandpit-base\n", "vdb": "sandpit-rw\n", "vdc": "other\n"})
+	sysBlock := fakeSysfs(t, map[string]string{"vda": "sandpit-base\n", "vdb": "sandpit-rw\n", "vdc": "other\n", "vdd": "sandpit-layers\n"})
 	// The image: /etc/resolv.conf is a link into /run.
 	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
 		t.Fatal(err)
@@ -385,6 +387,54 @@ func TestStage0SandboxPlan(t *testing.T) {
 		if got, err := os.Readlink(filepath.Join(v.root, "dev", l[0])); err != nil || got != l[1] {
 			t.Errorf("/dev/%s: %q, %v; want a link to %s", l[0], got, err, l[1])
 		}
+	}
+}
+
+// With a layers disk, its upper folder is a second lower folder above the
+// base disk, and it gives the owner of the root folder.
+func TestStage0SandboxLayersPlan(t *testing.T) {
+	bc := sandboxBootConfig()
+	bc.LayersSerial = guestproto.DiskSerialLayers
+	v := newFakeVM(t, bc, guestproto.Config{AgentUser: "agent", AgentUID: 4321})
+	// The fake mount shows no files: make upper/ of the layers disk at the
+	// mount.
+	mount, layers := v.s.sys.mount, filepath.Join(v.boot, "mnt/layers")
+	v.s.sys.mount = func(source, target, fstype string, flags uintptr, data string) error {
+		if target == layers {
+			if err := os.Mkdir(filepath.Join(layers, "upper"), 0o700); err != nil {
+				t.Error(err)
+			}
+			if os.Geteuid() == 0 {
+				if err := os.Chown(filepath.Join(layers, "upper"), 12, 34); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		return mount(source, target, fstype, flags, strings.ReplaceAll(data, v.boot, "B"))
+	}
+	if _, err := v.s.stage0(); err != nil {
+		t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+	}
+	fi, err := os.Stat(filepath.Join(layers, "upper"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	want := []string{
+		"mount tmpfs tmpfs B/mnt nosuid,nodev mode=0700",
+		"mount ext4 B/dev/vda B/mnt/base ro -",
+		"mount ext4 B/dev/vdd B/mnt/layers ro -",
+		"mount ext4 B/dev/vdb B/mnt/rw - -",
+		fmt.Sprintf("chown B/mnt/rw/upper %d:%d", st.Uid, st.Gid),
+		"mount overlay overlay B/mnt/root - lowerdir=B/mnt/layers/upper:B/mnt/base,upperdir=B/mnt/rw/upper,workdir=B/mnt/rw/work",
+		"switch-root B/mnt/root",
+	}
+	i := slices.Index(v.rec.calls, want[0])
+	if i < 0 || len(v.rec.calls) < i+len(want) || !slices.Equal(v.rec.calls[i:i+len(want)], want) {
+		t.Fatalf("calls:\n%s\nwant in them:\n%s", strings.Join(v.rec.calls, "\n"), strings.Join(want, "\n"))
+	}
+	if fi, err := os.Stat(filepath.Join(v.boot, "mnt/rw/upper")); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the upper folder: %v, %v; want the mode of the layers disk", fi, err)
 	}
 }
 
@@ -1107,6 +1157,57 @@ func TestStage0BuildPlan(t *testing.T) {
 	}
 }
 
+// The plan of a builder VM for a layers disk: the layers go into an overlay
+// with the base disk below upper/ of the new disk. At the end, only upper/
+// stays on the disk.
+func TestStage0BuildLayersPlan(t *testing.T) {
+	bc := guestproto.BootConfig{Mode: guestproto.BootModeBuild, BaseSerial: guestproto.DiskSerialBase, RWSerial: guestproto.DiskSerialRW}
+	v := newFakeVM(t, bc, guestproto.Config{})
+	r, err := v.s.stage0()
+	if err != nil {
+		t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+	}
+	if r.build == nil || r.build.dir != filepath.Join(v.boot, "mnt/merged") {
+		t.Fatalf("result %+v", r)
+	}
+	fi, err := os.Stat(filepath.Join(v.boot, "mnt/base"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.build.finish(); err != nil {
+		t.Fatal(err)
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	want := []string{
+		"mount proc proc B/proc nosuid,nodev,noexec -",
+		"mount sysfs sysfs B/sys nosuid,nodev,noexec -",
+		"mount devtmpfs devtmpfs B/dev nosuid mode=0755",
+		"run B/bin/mke2fs -q -F -t ext4 -m 0 -L sandpit-layers -E nodiscard,assume_storage_prezeroed=1 -O ^has_journal -i 8192 B/dev/vdb",
+		"mount tmpfs tmpfs B/mnt nosuid,nodev mode=0755",
+		"mount ext4 B/dev/vdb B/mnt/target - -",
+		"mount ext4 B/dev/vda B/mnt/base ro -",
+		fmt.Sprintf("chown B/mnt/target/upper %d:%d", st.Uid, st.Gid),
+		"mount overlay overlay B/mnt/merged - lowerdir=B/mnt/base,upperdir=B/mnt/target/upper,workdir=B/mnt/target/work,redirect_dir=nofollow,metacopy=off,index=off",
+		"unmount B/mnt/merged",
+		"mount - - B/mnt/target remount,ro -",
+	}
+	if !slices.Equal(v.rec.calls, want) {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(v.rec.calls, "\n"), strings.Join(want, "\n"))
+	}
+	entries, err := os.ReadDir(filepath.Join(v.boot, "mnt/target"))
+	if err != nil || len(entries) != 1 || entries[0].Name() != "upper" {
+		t.Errorf("the layers disk has %v, %v; want only upper", entries, err)
+	}
+	// A failed mount ends the boot, so the daemon gets an error.
+	for _, target := range []string{"B/mnt/base", "B/mnt/merged"} {
+		v := newFakeVM(t, bc, guestproto.Config{})
+		v.rec.mountErr = map[string]error{target: unix.EINVAL}
+		if _, err := v.s.stage0(); err == nil || !errors.Is(err, unix.EINVAL) {
+			t.Errorf("%s: got %v, want the error of the mount", target, err)
+		}
+	}
+}
+
 // A build disk that is not all zero gets a file system with no
 // assumption about its contents.
 func TestStage0BuildOldData(t *testing.T) {
@@ -1340,11 +1441,129 @@ const stage0ChildEnv = "SANDPIT_TEST_STAGE0_CHILD"
 
 // stage0Child is the job of a child process of TestStage0Loop.
 type stage0Child struct {
-	Mode     string `json:"mode"` // "build", "sandbox", "again", "review" or "review-again"
+	Mode     string `json:"mode"` // "build", "sandbox", "again", "review", "review-again" or "tree"
 	Boot     string `json:"boot"`
 	SysBlock string `json:"sys_block"`
-	Layer    string `json:"layer,omitempty"`
-	RWDev    string `json:"rw_dev,omitempty"`
+	// Layers are the files of the layers for "build".
+	Layers []string `json:"layers,omitempty"`
+	RWDev  string   `json:"rw_dev,omitempty"`
+}
+
+// stage0Lab has the disks and the boot shares of the tests that run stage 0
+// with loop devices.
+type stage0Lab struct {
+	t                        *testing.T
+	dir                      string
+	unshare, losetup, mke2fs string
+}
+
+// newStage0Lab returns the lab of the test t. In a child process, it runs
+// the job of the child and does not return.
+func newStage0Lab(t *testing.T) *stage0Lab {
+	t.Helper()
+	if spec := os.Getenv(stage0ChildEnv); spec != "" {
+		runStage0Child(spec)
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("loop devices, mounts and pivot_root need root")
+	}
+	l := &stage0Lab{t: t, dir: t.TempDir()}
+	var err error
+	if l.unshare, err = exec.LookPath("unshare"); err != nil {
+		t.Skip("no unshare program")
+	}
+	if l.losetup, err = exec.LookPath("losetup"); err != nil {
+		t.Skip("no losetup program")
+	}
+	// SANDPIT_TEST_MKE2FS can give the static mke2fs of the guest tools.
+	// Else the test uses the mke2fs of the release, or the one of the host.
+	l.mke2fs = os.Getenv("SANDPIT_TEST_MKE2FS")
+	if l.mke2fs == "" {
+		l.mke2fs = filepath.Join("/usr/lib/sandpit/guest", runtime.GOARCH, "mke2fs")
+	}
+	if _, err := os.Stat(l.mke2fs); err != nil {
+		if l.mke2fs, err = exec.LookPath("mke2fs"); err != nil {
+			t.Skip("no mke2fs program")
+		}
+	}
+	return l
+}
+
+// image makes a new sparse disk image.
+func (l *stage0Lab) image(name string) string {
+	l.t.Helper()
+	p := filepath.Join(l.dir, name)
+	f, err := os.Create(p)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(256 << 20); err != nil {
+		l.t.Fatal(err)
+	}
+	return p
+}
+
+// attach makes a loop device of a disk image.
+func (l *stage0Lab) attach(img string, ro bool) string {
+	l.t.Helper()
+	args := []string{"--find", "--show"}
+	if ro {
+		args = append(args, "--read-only")
+	}
+	out, err := exec.Command(l.losetup, append(args, img)...).CombinedOutput()
+	if err != nil {
+		l.t.Skipf("loop devices do not work here: losetup: %v: %s", err, out)
+	}
+	dev := strings.TrimSpace(string(out))
+	l.t.Cleanup(func() { l.detach(dev) })
+	return dev
+}
+
+func (l *stage0Lab) detach(dev string) { _ = exec.Command(l.losetup, "-d", dev).Run() }
+
+// makeBoot makes a boot share with a boot configuration.
+func (l *stage0Lab) makeBoot(name string, bc guestproto.BootConfig) string {
+	l.t.Helper()
+	boot := filepath.Join(l.dir, name)
+	for _, d := range guestproto.BootShareDirs() {
+		if err := os.MkdirAll(filepath.Join(boot, d), 0o755); err != nil {
+			l.t.Fatal(err)
+		}
+	}
+	data, _ := json.Marshal(bc)
+	writeTestFile(l.t, filepath.Join(boot, guestproto.BootConfigPath), string(data), 0o644)
+	prog, err := os.ReadFile(l.mke2fs)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	writeTestFile(l.t, filepath.Join(boot, guestproto.BootMke2fsPath), string(prog), 0o755)
+	return boot
+}
+
+// sysBlock makes a sysfs folder with the serials of the devices.
+func (l *stage0Lab) sysBlock(name string, serials map[string]string) string {
+	l.t.Helper()
+	d := filepath.Join(l.dir, name)
+	for dev, sn := range serials {
+		writeTestFile(l.t, filepath.Join(d, filepath.Base(dev), "serial"), sn+"\n", 0o444)
+	}
+	return d
+}
+
+// runChild runs a job in a child process with its own mount namespace, and
+// returns its output.
+func (l *stage0Lab) runChild(job stage0Child) string {
+	l.t.Helper()
+	data, _ := json.Marshal(job)
+	cmd := exec.Command(l.unshare, "--mount", "--propagation", "private", "--",
+		os.Args[0], "-test.run=^"+l.t.Name()+"$", "-test.count=1")
+	cmd.Env = append(os.Environ(), stage0ChildEnv+"="+string(data))
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "STAGE0-CHILD-OK") {
+		l.t.Fatalf("the %s child: %v\n%s", job.Mode, err, out)
+	}
+	return string(out)
 }
 
 // TestStage0Loop runs stage 0 as root with loop devices, ext4 and overlay,
@@ -1355,93 +1574,9 @@ type stage0Child struct {
 // fourth child boots a sandbox in review mode on another new read-write
 // disk, and the fifth child boots it again with a prune list.
 func TestStage0Loop(t *testing.T) {
-	if spec := os.Getenv(stage0ChildEnv); spec != "" {
-		runStage0Child(spec)
-		return
-	}
-	if os.Geteuid() != 0 {
-		t.Skip("loop devices, mounts and pivot_root need root")
-	}
-	unshare, err := exec.LookPath("unshare")
-	if err != nil {
-		t.Skip("no unshare program")
-	}
-	losetup, err := exec.LookPath("losetup")
-	if err != nil {
-		t.Skip("no losetup program")
-	}
-	// SANDPIT_TEST_MKE2FS can give the static mke2fs of the guest tools.
-	// Else the test uses the mke2fs of the release, or the one of the host.
-	mke2fs := os.Getenv("SANDPIT_TEST_MKE2FS")
-	if mke2fs == "" {
-		mke2fs = filepath.Join("/usr/lib/sandpit/guest", runtime.GOARCH, "mke2fs")
-	}
-	if _, err := os.Stat(mke2fs); err != nil {
-		if mke2fs, err = exec.LookPath("mke2fs"); err != nil {
-			t.Skip("no mke2fs program")
-		}
-	}
-	dir := t.TempDir()
-	baseImg, rwImg := filepath.Join(dir, "base.img"), filepath.Join(dir, "rw.img")
-	for _, p := range []string{baseImg, rwImg} {
-		f, err := os.Create(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := f.Truncate(256 << 20); err != nil {
-			t.Fatal(err)
-		}
-		f.Close()
-	}
-	attach := func(img string, ro bool) string {
-		args := []string{"--find", "--show"}
-		if ro {
-			args = append(args, "--read-only")
-		}
-		out, err := exec.Command(losetup, append(args, img)...).CombinedOutput()
-		if err != nil {
-			t.Skipf("loop devices do not work here: losetup: %v: %s", err, out)
-		}
-		dev := strings.TrimSpace(string(out))
-		t.Cleanup(func() { _ = exec.Command(losetup, "-d", dev).Run() })
-		return dev
-	}
-	// makeBoot makes a boot share with a boot configuration.
-	makeBoot := func(name string, bc guestproto.BootConfig) string {
-		boot := filepath.Join(dir, name)
-		for _, d := range guestproto.BootShareDirs() {
-			if err := os.MkdirAll(filepath.Join(boot, d), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		data, _ := json.Marshal(bc)
-		writeTestFile(t, filepath.Join(boot, guestproto.BootConfigPath), string(data), 0o644)
-		prog, err := os.ReadFile(mke2fs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeTestFile(t, filepath.Join(boot, guestproto.BootMke2fsPath), string(prog), 0o755)
-		return boot
-	}
-	sysBlock := func(name string, serials map[string]string) string {
-		d := filepath.Join(dir, name)
-		for dev, sn := range serials {
-			writeTestFile(t, filepath.Join(d, filepath.Base(dev), "serial"), sn+"\n", 0o444)
-		}
-		return d
-	}
-	runChild := func(job stage0Child) string {
-		t.Helper()
-		data, _ := json.Marshal(job)
-		cmd := exec.Command(unshare, "--mount", "--propagation", "private", "--",
-			os.Args[0], "-test.run=^TestStage0Loop$", "-test.count=1")
-		cmd.Env = append(os.Environ(), stage0ChildEnv+"="+string(data))
-		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "STAGE0-CHILD-OK") {
-			t.Fatalf("the %s child: %v\n%s", job.Mode, err, out)
-		}
-		return string(out)
-	}
+	lab := newStage0Lab(t)
+	dir, attach, makeBoot, sysBlock, runChild := lab.dir, lab.attach, lab.makeBoot, lab.sysBlock, lab.runChild
+	baseImg, rwImg := lab.image("base.img"), lab.image("rw.img")
 
 	// 1. Build the base disk.
 	layer := makeTar(t, []tarEntry{
@@ -1463,10 +1598,10 @@ func TestStage0Loop(t *testing.T) {
 		Mode:     "build",
 		Boot:     makeBoot("build-boot", guestproto.BootConfig{Mode: guestproto.BootModeBuild, RWSerial: guestproto.DiskSerialBase}),
 		SysBlock: sysBlock("build-sys", map[string]string{baseDev: guestproto.DiskSerialBase}),
-		Layer:    layerPath,
+		Layers:   []string{layerPath},
 	})
 	t.Logf("build child:\n%s", out)
-	_ = exec.Command(losetup, "-d", baseDev).Run()
+	lab.detach(baseDev)
 
 	// 2. Boot a sandbox on the base disk, read-only, and a new rw disk.
 	baseDev = attach(baseImg, true)
@@ -1514,16 +1649,7 @@ func TestStage0Loop(t *testing.T) {
 
 	// 4. Boot a sandbox in review mode on a new rw disk. The workspace is
 	// an overlay with the read-only share as its lower layer.
-	rw2Img := filepath.Join(dir, "rw2.img")
-	if f, err := os.Create(rw2Img); err != nil {
-		t.Fatal(err)
-	} else {
-		if err := f.Truncate(256 << 20); err != nil {
-			t.Fatal(err)
-		}
-		f.Close()
-	}
-	rw2Dev := attach(rw2Img, false)
+	rw2Dev := attach(lab.image("rw2.img"), false)
 	rbc := bc
 	rbc.Shares = []guestproto.Share{
 		{Tag: "source", Path: "/run/sandbox/source", ReadOnly: true},
@@ -1599,20 +1725,30 @@ func runStage0Child(spec string) {
 		fail("stage 0: %v", err)
 	}
 	if job.Mode == "build" {
-		layer, err := os.ReadFile(job.Layer)
-		if err != nil {
-			fail("%v", err)
+		var blobs [][]byte
+		for _, p := range job.Layers {
+			blob, err := os.ReadFile(p)
+			if err != nil {
+				fail("%v", err)
+			}
+			blobs = append(blobs, blob)
 		}
-		layers := []guestproto.Layer{{MediaType: "application/vnd.oci.image.layer.v1.tar+gzip", Size: int64(len(layer))}}
-		if err := unpackStream(context.Background(), layers, bytes.NewReader(layer), r.build.dir, 1<<30); err != nil {
+		layers := layersOf("application/vnd.oci.image.layer.v1.tar+gzip", blobs...)
+		if err := unpackStream(context.Background(), layers, bytes.NewReader(slices.Concat(blobs...)), r.build.dir, 1<<30); err != nil {
 			fail("unpack: %v", err)
 		}
 		if err := r.build.finish(); err != nil {
 			fail("finish: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(r.build.dir, "x"), nil, 0o644); !errors.Is(err, unix.EROFS) {
+		target := filepath.Join(job.Boot, "mnt/target")
+		if err := os.WriteFile(filepath.Join(target, "x"), nil, 0o644); !errors.Is(err, unix.EROFS) {
 			fail("the built disk is not read-only: %v", err)
 		}
+		fmt.Println("STAGE0-CHILD-OK")
+		os.Exit(0)
+	}
+	if job.Mode == "tree" {
+		printStage0Tree(fail)
 		fmt.Println("STAGE0-CHILD-OK")
 		os.Exit(0)
 	}

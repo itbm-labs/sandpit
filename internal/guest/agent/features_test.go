@@ -29,6 +29,8 @@ var optionalOps = []optionalOp{
 	{guestproto.OpReviewGet, guestproto.FeatureReview, guestproto.Request{Paths: []string{"a"}}},
 	{guestproto.OpBrowserAccept, guestproto.FeatureBrowser, guestproto.Request{}},
 	{guestproto.OpAgentFiles, guestproto.FeatureAgentFiles, guestproto.Request{Files: []guestproto.AgentFile{{Path: "f"}}}},
+	{guestproto.OpAgentEnv, guestproto.FeatureAgentEnv, guestproto.Request{}},
+	{guestproto.OpAgentConversation, guestproto.FeatureAgentConversation, guestproto.Request{Find: []guestproto.ConversationFind{{Glob: ".claude/*"}}}},
 	{guestproto.OpLayerExport, guestproto.FeatureLayerExport, guestproto.Request{Exclude: []string{"/w"}}},
 	{guestproto.OpKitInstall, guestproto.FeatureKit, guestproto.Request{}},
 	{guestproto.OpKitStart, guestproto.FeatureKit, guestproto.Request{}},
@@ -40,7 +42,7 @@ var optionalOps = []optionalOp{
 
 // flagFeatures are the features of guestproto that have no operation of
 // their own. They tell the daemon that the guest agent reads a field.
-var flagFeatures = []string{guestproto.FeatureKitConfine, guestproto.FeatureAgentFiles2, guestproto.FeatureKitDockerd, guestproto.FeatureKitContext,
+var flagFeatures = []string{guestproto.FeatureKitConfine, guestproto.FeatureAgentFiles2, guestproto.FeatureAgentFiles3, guestproto.FeatureAgentConfig, guestproto.FeatureKitDockerd, guestproto.FeatureKitContext,
 	guestproto.FeatureKitGitIdentity, guestproto.FeatureKitSSHAgent, guestproto.FeatureKitOpenURL, guestproto.FeatureKitSessions, guestproto.FeatureKitClipboard, guestproto.FeatureKitDockerAuth}
 
 // The hello and health answers list the registered features, and only

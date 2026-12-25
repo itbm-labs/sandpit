@@ -173,8 +173,7 @@ func (s *Server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.
 		if cur.Kit != nil {
 			cur.Kit.Phase = nil
 		}
-		c := *cur
-		op.Sandbox = &c
+		op.Sandbox = opSandbox(cur)
 	})
 	writeJSON(w, http.StatusAccepted, op)
 }

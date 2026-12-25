@@ -70,11 +70,11 @@ func TestSecretSetFromStdin(t *testing.T) {
 	}
 
 	h.stdin = strings.NewReader("\n")
-	if code := h.run("secret", "set", "anthropic"); code != 1 || !strings.Contains(h.errs(), "the secret is empty") {
+	if code := h.run("secret", "set", "anthropic"); code != 125 || !strings.Contains(h.errs(), "the secret is empty") {
 		t.Errorf("empty: exit %d, %q", code, h.errs())
 	}
 	h.stdin = strings.NewReader(strings.Repeat("x", maxSecret+1))
-	if code := h.run("secret", "set", "anthropic"); code != 1 || !strings.Contains(h.errs(), "longer than") {
+	if code := h.run("secret", "set", "anthropic"); code != 125 || !strings.Contains(h.errs(), "longer than") {
 		t.Errorf("too long: exit %d, %q", code, h.errs())
 	}
 	h.stdin = strings.NewReader(value)
@@ -99,7 +99,7 @@ func TestSecretSetPrompt(t *testing.T) {
 	noValue(t, h, value)
 
 	// --no-input in a terminal: no prompt, and a hint with --value-stdin.
-	if code := h.run("--no-input", "secret", "set", "github"); code != 1 || !strings.Contains(h.errs(), "Hint: Give the value on stdin: sandpit secret set github --value-stdin < FILE") {
+	if code := h.run("--no-input", "secret", "set", "github"); code != 125 || !strings.Contains(h.errs(), "Hint: Give the value on stdin: sandpit secret set github --value-stdin < FILE") {
 		t.Errorf("--no-input: exit %d, %q", code, h.errs())
 	}
 }
@@ -141,11 +141,11 @@ func TestSecretImportEnv(t *testing.T) {
 	}
 	noValue(t, h, "tok-123456")
 
-	if code := h.run("secret", "import-env", "UNSET_VAR"); code != 1 || !strings.Contains(h.errs(), "UNSET_VAR is not set") {
+	if code := h.run("secret", "import-env", "UNSET_VAR"); code != 125 || !strings.Contains(h.errs(), "UNSET_VAR is not set") {
 		t.Errorf("unset: exit %d, %q", code, h.errs())
 	}
 	h.env["OTHER"] = "x"
-	if code := h.run("secret", "import-env", "OTHER"); code != 1 || !strings.Contains(h.errs(), "no built-in service uses OTHER") || !strings.Contains(h.errs(), "--service SERVICE") {
+	if code := h.run("secret", "import-env", "OTHER"); code != 125 || !strings.Contains(h.errs(), "no built-in service uses OTHER") || !strings.Contains(h.errs(), "--service SERVICE") {
 		t.Errorf("no service: exit %d, %q", code, h.errs())
 	}
 	if code := h.run("secret", "import-env", "ANTHROPIC_API_KEY=sk-x"); code != 125 || strings.Contains(h.errs(), "sk-x") {
@@ -192,5 +192,90 @@ func TestSecretLsRmServices(t *testing.T) {
 	h.mustRun(0, "secret", "services", "-q")
 	if h.out() != "anthropic\nopenai\ngithub\n" {
 		t.Errorf("services -q = %q", h.out())
+	}
+}
+
+// TestSecretSandboxes checks the messages for the running sandboxes after a
+// change of a secret.
+func TestSecretSandboxes(t *testing.T) {
+	list := []api.CredentialSandbox{
+		{Name: "a", Restart: api.CredentialRestartNone},
+		{Name: "b", Restart: api.CredentialRestartAgent},
+		{Name: "c", Restart: api.CredentialRestartSandbox},
+	}
+	const (
+		agent   = "The agent of sandbox b runs since before the change. To use the credential, exit the agent, then run: sandpit attach b"
+		restart = "Sandbox c gets the credential at its next start. Run: sandpit stop c && sandpit start c"
+	)
+	custom := []string{"secret", "set-custom", "stripe", "--host", "api.stripe.com", "--value-stdin"}
+	commands := [][]string{
+		{"secret", "set", "anthropic", "--value-stdin"},
+		{"secret", "login", "anthropic", "--no-browser"},
+		custom,
+	}
+	for _, args := range commands {
+		h := newHarness(t)
+		withDisplay(h)
+		h.srv.CredentialSandboxes = list
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		for _, want := range []string{agent, restart} {
+			if strings.Count(h.errs(), want) != 1 {
+				t.Errorf("%v: stderr has no %q: %q", args, want, h.errs())
+			}
+		}
+		if strings.Contains(h.errs(), "sandpit attach a") {
+			t.Errorf("%v: a message for a sandbox that needs nothing: %q", args, h.errs())
+		}
+
+		// More than one sandbox of a kind.
+		h.srv.CredentialSandboxes = append(list, api.CredentialSandbox{Name: "d", Restart: api.CredentialRestartAgent}, api.CredentialSandbox{Name: "e", Restart: api.CredentialRestartSandbox})
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		for _, want := range []string{"The agents of these sandboxes run since before the change: b, d.", "These sandboxes get the credential at their next start: c, e."} {
+			if !strings.Contains(h.errs(), want) {
+				t.Errorf("%v: stderr has no %q: %q", args, want, h.errs())
+			}
+		}
+
+		// The agent goes on with its conversation, when it can.
+		h.srv.AddSandbox(api.Sandbox{Name: "b", Agent: "claude"})
+		h.srv.AddSandbox(api.Sandbox{Name: "d", Agent: "shell"})
+		h.srv.AddSandbox(api.Sandbox{Name: "e", Agent: "codex"})
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		for _, want := range []string{"\n  sandpit run claude --name b --continue\n", "\n  sandpit attach d\n", "\n  sandpit stop c && sandpit start c\n", "\n  sandpit stop e && sandpit run codex --name e --continue\n"} {
+			if !strings.Contains(h.errs(), want) {
+				t.Errorf("%v: stderr has no %q: %q", args, want, h.errs())
+			}
+		}
+		h.srv.CredentialSandboxes = list
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		if want := "exit the agent, then run: sandpit run claude --name b --continue\n"; !strings.Contains(h.errs(), want) {
+			t.Errorf("%v: stderr has no %q: %q", args, want, h.errs())
+		}
+
+		// No running sandbox needs a restart.
+		h.srv.CredentialSandboxes = list[:1]
+		h.stdin = strings.NewReader("VERYSECRETVALUE")
+		h.mustRun(0, args...)
+		if strings.Contains(h.errs(), "sandpit attach") || strings.Contains(h.errs(), "sandpit stop") || strings.Contains(h.errs(), "Restart") {
+			t.Errorf("%v: %q", args, h.errs())
+		}
+	}
+
+	// A daemon of an earlier version has no list.
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", State: api.SandboxStateRunning})
+	h.stdin = strings.NewReader("VERYSECRETVALUE")
+	h.mustRun(0, "secret", "set", "anthropic", "--sandbox", "box", "--value-stdin")
+	if !strings.Contains(h.errs(), "Restart it if the service is new") {
+		t.Errorf("stderr with an old daemon: %q", h.errs())
+	}
+	h.stdin = strings.NewReader("VERYSECRETVALUE")
+	h.mustRun(0, custom...)
+	if !strings.Contains(h.errs(), "Restart a running sandbox to use a new custom secret.") {
+		t.Errorf("stderr with an old daemon: %q", h.errs())
 	}
 }

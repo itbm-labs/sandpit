@@ -460,7 +460,7 @@ func TestIsolationErrors(t *testing.T) {
 	g.srv.Lock()
 	g.srv.FailCreate = &api.Error{Code: "internal", Message: "the helper does not start"}
 	g.srv.Unlock()
-	if code := g.run("doctor", "--isolation"); code != 1 {
+	if code := g.run("doctor", "--isolation"); code != 125 {
 		t.Errorf("exit %d", code)
 	}
 	has(t, g.errs(), "the isolation checks did not run", "the helper does not start", "sandpit doctor")

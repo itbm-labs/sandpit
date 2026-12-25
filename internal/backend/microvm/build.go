@@ -12,10 +12,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
@@ -25,13 +28,16 @@ import (
 // The builder VM.
 //
 // BuildDisk makes the base disk of a template in a small VM with the guest
-// kernel of the sandboxes. The VM has 1 vCPU, 512 MiB of memory, no network
-// card and one disk: the target file of the template store. The TSI
+// kernel of the sandboxes. The VM has up to 4 vCPUs, 1 GiB of memory, no
+// network card and one disk: the target file of the template store. The TSI
 // network of libkrun is off, as in each VM. On macOS, the builder VM is a
 // vz helper too, and on Windows an openvmm helper in a job object that
 // ends with the daemon. The guest agent makes the file system on the disk,
 // receives the layer blobs over vsock (guestproto.OpDiskBuild) and unpacks
 // them. The host thus never parses the tar streams of an image.
+//
+// BuildLayersDisk makes the layers disk of a template in the same way. Its
+// VM has the base disk below it as a second disk, read-only.
 //
 // The work folder of a builder VM is <runtime>/build/<id>. It holds the
 // runtime folder of the helper (run) and the boot share (boot). BuildDisk
@@ -39,11 +45,17 @@ import (
 
 // Settings of the builder VM.
 const (
-	builderCPUs      = 1
-	builderMemoryMiB = 512
+	// maxBuilderCPUs is the largest number of vCPUs. The guest agent
+	// decompresses up to 4 layers at the same time (unpack.ReadAhead).
+	maxBuilderCPUs   = 4
+	builderMemoryMiB = 1024
 	// buildDirName is the folder of the builder VMs in the runtime folder.
 	buildDirName = "build"
 )
+
+// builderCPUs returns the number of vCPUs of a builder VM: maxBuilderCPUs,
+// but not more than the host has.
+func builderCPUs() int { return max(1, min(runtime.NumCPU(), maxBuilderCPUs)) }
 
 // Timeouts of a disk build. Variables, so that tests can change them.
 var (
@@ -66,7 +78,23 @@ const copyChunk = 256 << 10
 // the length of dst and does not replace the file. When BuildDisk returns,
 // the helper of the builder VM has ended, so nothing writes to dst any
 // more.
-func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst string) (err error) {
+func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst string) error {
+	return d.buildDisk(ctx, "", layers, dst)
+}
+
+// BuildLayersDisk implements templates.LayersDiskBuilder: it writes an ext4
+// file system with the changes of the layers to the files of base into dst,
+// as BuildDisk does. The VM cannot write to base.
+func (d *driver) BuildLayersDisk(ctx context.Context, base string, layers []templates.Layer, dst string) error {
+	if err := checkBaseDisk(base); err != nil {
+		return err
+	}
+	return d.buildDisk(ctx, base, layers, dst)
+}
+
+// buildDisk makes a base disk, or the layers disk above base when it is not
+// empty.
+func (d *driver) buildDisk(ctx context.Context, base string, layers []templates.Layer, dst string) (err error) {
 	if _, err := checkBuildTarget(dst); err != nil {
 		return err
 	}
@@ -80,9 +108,16 @@ func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst st
 		return err
 	}
 	vm := &vmmconf.VM{
-		CPUs:      builderCPUs,
+		CPUs:      builderCPUs(),
 		MemoryMiB: builderMemoryMiB,
 		Disks:     []vmspec.Disk{{ID: guestproto.DiskSerialRW, Path: dst}},
+	}
+	bc := &guestproto.BootConfig{Mode: guestproto.BootModeBuild, RWSerial: guestproto.DiskSerialRW}
+	if base != "" {
+		// A guest agent of an earlier release refuses a builder VM with a
+		// base disk, so it never makes a disk with only some of the files.
+		bc.BaseSerial = guestproto.DiskSerialBase
+		vm.Disks = append(vm.Disks, vmspec.Disk{ID: bc.BaseSerial, Path: base, ReadOnly: true})
 	}
 	if err := d.setVMM(vm); err != nil {
 		return err
@@ -99,7 +134,6 @@ func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst st
 	if err := os.Mkdir(run, 0o700); err != nil {
 		return err
 	}
-	bc := &guestproto.BootConfig{Mode: guestproto.BootModeBuild, RWSerial: guestproto.DiskSerialRW}
 	if err := bc.Validate(); err != nil {
 		return err
 	}
@@ -137,7 +171,7 @@ func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst st
 			err = fmt.Errorf("the builder VM (process %d) did not stop", c.pid)
 		}
 		if err != nil {
-			err = fmt.Errorf("%w%s", err, logTail(logPath))
+			err = fmt.Errorf("%w%s", diskFullError(ctx, dst, err), logTail(logPath))
 		}
 	}()
 
@@ -173,6 +207,27 @@ func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst st
 		return ctx.Err()
 	}
 	return nil
+}
+
+// minFreeAfterBuild is the free disk space of the host below which a failed
+// disk build is the error of a full disk.
+const minFreeAfterBuild = 16 << 20
+
+// hostFree tells the free disk space of the host. Tests change it.
+var hostFree = diskspace.Free
+
+// diskFullError adds the error of a full disk to the error err of a disk
+// build into dst. dst has no blocks at the start of the build. When the disk
+// of the host becomes full, the guest sees only an input/output error, so the
+// driver looks at the free disk space.
+func diskFullError(ctx context.Context, dst string, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	if n, ferr := hostFree(filepath.Dir(dst)); ferr != nil || n >= minFreeAfterBuild {
+		return err
+	}
+	return fmt.Errorf("%w: %w", syscall.ENOSPC, err)
 }
 
 // answer is the second Response of a disk build.

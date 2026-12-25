@@ -29,10 +29,15 @@ class Operation:
         kind (OperationKind):
         state (OperationState):
         created_at (datetime.datetime):
-        target (str | Unset): Sandbox ID, template reference or kit reference. For
+        target (str | Unset): Sandbox ID, template reference or kit reference. For a
+            `template.pull` of an agent, it can be the name of the agent. For
             `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-            the MCP server as `<scope>/<name>`.
+            the MCP server as `<scope>/<name>`. For `agent.update`, the
+            name of the agent.
         progress (str | Unset):
+        warnings (list[str] | Unset): What is special in the result, for example the reason for
+            another base image. The warnings of a new sandbox are in
+            `sandbox.warnings`.
         error (Error | Unset):
         sandbox (Sandbox | Unset):
         template (Template | Unset):
@@ -46,6 +51,7 @@ class Operation:
     created_at: datetime.datetime
     target: str | Unset = UNSET
     progress: str | Unset = UNSET
+    warnings: list[str] | Unset = UNSET
     error: Error | Unset = UNSET
     sandbox: Sandbox | Unset = UNSET
     template: Template | Unset = UNSET
@@ -65,6 +71,10 @@ class Operation:
         target = self.target
 
         progress = self.progress
+
+        warnings: list[str] | Unset = UNSET
+        if not isinstance(self.warnings, Unset):
+            warnings = self.warnings
 
         error: dict[str, Any] | Unset = UNSET
         if not isinstance(self.error, Unset):
@@ -104,6 +114,8 @@ class Operation:
             field_dict["target"] = target
         if progress is not UNSET:
             field_dict["progress"] = progress
+        if warnings is not UNSET:
+            field_dict["warnings"] = warnings
         if error is not UNSET:
             field_dict["error"] = error
         if sandbox is not UNSET:
@@ -136,6 +148,8 @@ class Operation:
         target = d.pop("target", UNSET)
 
         progress = d.pop("progress", UNSET)
+
+        warnings = cast(list[str], d.pop("warnings", UNSET))
 
         _error = d.pop("error", UNSET)
         error: Error | Unset
@@ -189,6 +203,7 @@ class Operation:
             created_at=created_at,
             target=target,
             progress=progress,
+            warnings=warnings,
             error=error,
             sandbox=sandbox,
             template=template,

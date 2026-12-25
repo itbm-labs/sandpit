@@ -95,6 +95,10 @@ func TestKeys(t *testing.T) {
 		if strings.Contains(name, "[]") {
 			continue // A key of an entry.
 		}
+		if strings.Contains(name, "<name>") {
+			mustKey(t, strings.ReplaceAll(name, "<name>", "claude"))
+			continue
+		}
 		if !names[name] {
 			t.Errorf("docs/configuration.md has %s, but Settings does not have it", name)
 			continue
@@ -133,6 +137,15 @@ func TestFindKey(t *testing.T) {
 	if k := mustKey(t, "agents.claude"); k.Type != TypeText || k.Applies != AppliesNew {
 		t.Errorf("agents.claude = %+v", k)
 	}
+	if k := mustKey(t, "agents.my.agent"); !slices.Equal(k.path, []string{"agents", "my.agent"}) {
+		t.Errorf("agents.my.agent = %+v", k)
+	}
+	if k := mustKey(t, "agents.my.agent.version"); !slices.Equal(k.path, []string{"agents", "my.agent", "version"}) {
+		t.Errorf("agents.my.agent.version = %+v", k)
+	}
+	if k := mustKey(t, "agents.claude.version"); k.Type != TypeText || !slices.Equal(k.path, []string{"agents", "claude", "version"}) {
+		t.Errorf("agents.claude.version = %+v", k)
+	}
 	if k := mustKey(t, "credentials.rate_limits.my.secret"); k.Type != TypeRate || k.path[2] != "my.secret" {
 		t.Errorf("credentials.rate_limits.my.secret = %+v", k)
 	}
@@ -146,6 +159,8 @@ func TestFindKey(t *testing.T) {
 		{"docekr", false, []string{"docker"}},
 		{"upstream-proxy", false, []string{"network.upstream_proxy", "network.upstream_proxy_resolves"}},
 		{"agents.", false, nil},
+		{"agents.claude.verson", false, []string{"agents.claude.template", "agents.claude.version"}},
+		{"agents.claude.version.x", false, []string{"agents.claude.template", "agents.claude.version"}},
 		{"", false, nil},
 		{"zzzzzzzzzzzz", false, nil},
 	} {
@@ -295,7 +310,7 @@ mcp:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(s.Hooks.Start, []string{"/bin/a b", "/bin/c"}) || s.Agents["claude"] != "true" || s.MCPHelperIdleTimeout() != 0 {
+	if !slices.Equal(s.Hooks.Start, []string{"/bin/a b", "/bin/c"}) || s.Agents["claude"].Template != "true" || s.MCPHelperIdleTimeout() != 0 {
 		t.Errorf("settings: %+v", s)
 	}
 }
@@ -419,6 +434,55 @@ agents:
 	p = writeSettings(t, "backend: mine\ndrivers:\n  plugins:\n    - {name: mine, path: /x, sha256: "+sum+"}\n")
 	if _, err := UnsetKey(p, "drivers.plugins"); err == nil {
 		t.Error("UnsetKey wrote a file that the daemon cannot read")
+	}
+}
+
+// An entry of agents can be only the text of the template. The keys of the
+// entry work with both forms.
+func TestAgentKeys(t *testing.T) {
+	p := writeSettings(t, "agents:\n  claude: slim # Small.\n")
+	value := func(name string) string {
+		t.Helper()
+		s, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := mustKey(t, name).Value(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Text
+	}
+	if got := value("agents.claude"); got != "slim" {
+		t.Errorf("the short form is %q", got)
+	}
+	if got := value("agents.claude.template"); got != "slim" {
+		t.Errorf("the template of the short form is %q", got)
+	}
+	if err := SetKey(p, mustKey(t, "agents.claude.version"), []string{"latest"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readText(t, p), "agents:\n  claude:\n    template: slim # Small.\n    version: latest\n"; got != want {
+		t.Errorf("the file is:\n%s\nwant:\n%s", got, want)
+	}
+	if got := value("agents.claude"); got != "template: slim\nversion: latest" {
+		t.Errorf("the long form is %q", got)
+	}
+	if err := SetKey(p, mustKey(t, "agents.claude.template"), []string{"reg/a:1"}); err == nil {
+		t.Error("SetKey accepted a template reference and a version")
+	}
+	if had, err := UnsetKey(p, "agents.claude.version"); !had || err != nil {
+		t.Errorf("unset the version: %v, %v", had, err)
+	}
+	if got := value("agents.claude"); got != "slim" {
+		t.Errorf("with no version: %q", got)
+	}
+	p = writeSettings(t, "agents:\n  claude: slim\n  codex: docker\n")
+	if had, err := UnsetKey(p, "agents.claude.template"); !had || err != nil {
+		t.Errorf("unset the template of the short form: %v, %v", had, err)
+	}
+	if got, want := readText(t, p), "agents:\n  codex: docker\n"; got != want {
+		t.Errorf("the file is:\n%s\nwant:\n%s", got, want)
 	}
 }
 

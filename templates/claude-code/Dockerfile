@@ -7,19 +7,27 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 # The npm version of Claude Code (the package @anthropic-ai/claude-code).
 # Change it only when you upgrade Sandpit.
 ARG CLAUDE_CODE_VERSION=2.1.332
+# The integrity values of the npm packages (the "dist.integrity" field of the
+# registry). Sandpit makes this template from the packages with no Docker,
+# and checks each download against these values (templates/layer.go). This
+# Dockerfile does not read them: npm checks its downloads against the
+# registry. After a change of the version, run "make agent-pins".
+ARG CLAUDE_CODE_INTEGRITY=sha512-tvSh6bLvEbd97APD31AnojOrRC3AmcRj5R8sF8QIQitu3x2ucOb1kKmTkGDw41kjva+CGJfpkt+wYouk6yv56Q==
+ARG CLAUDE_CODE_INTEGRITY_AMD64=sha512-f4JWhzwYutJIHScC7/dYOPX6s28tt7ZADhsOi8zwOHq5fFPEuUeChh2NMfinSg0GrUckYxaeebC4h0DqiKzLcw==
+ARG CLAUDE_CODE_INTEGRITY_ARM64=sha512-BlHNEtK38KBPWU31F4lUSS9sHclCyfWbThT1CErvxxH8+XcljYLZlQwdyXBkTD62rw1TgfE1u1a+quMWS0NSJg==
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -41,6 +49,7 @@ RUN set -eux; \
 # platform.claude.com and console.anthropic.com. The daemon keeps the real
 # tokens of a login on the host.
 LABEL io.sandpit.agent.name="claude" \
+      io.sandpit.agent.version="${CLAUDE_CODE_VERSION}" \
       io.sandpit.agent.command='["claude","--dangerously-skip-permissions"]' \
       io.sandpit.agent.services='["anthropic","aws","github"]' \
       io.sandpit.agent.rules='["api.anthropic.com:443","claude.com:443","platform.claude.com:443","console.anthropic.com:443"]' \

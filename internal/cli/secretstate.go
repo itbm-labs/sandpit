@@ -108,7 +108,7 @@ func (a *app) secretDone(ctx context.Context, c *client.Client, s *api.Secret, v
 			return err
 		}
 		a.secretWarnings(s)
-		a.newSecretNote(s)
+		a.newSecretNote(ctx, c, s)
 	}
 	if res == nil {
 		return nil
@@ -116,16 +116,16 @@ func (a *app) secretDone(ctx context.Context, c *client.Client, s *api.Secret, v
 	return a.verified(s.Name, res, false)
 }
 
-// newSecretNote tells when a running agent sees a new secret, or how a
-// sandbox gets the secret of an account.
-func (a *app) newSecretNote(s *api.Secret) {
+// newSecretNote tells how a sandbox gets the secret of an account, and which
+// running sandboxes need a restart for a new secret.
+func (a *app) newSecretNote(ctx context.Context, c *client.Client, s *api.Secret) {
 	if account, ok := secrets.ScopeAccount(s.Scope); ok {
 		a.infof("A sandbox uses it only when you make the sandbox with this account. For example, run: sandpit run AGENT --account %s=%s", clean(s.Name), account)
-		return
+		if s.Sandboxes == nil {
+			return
+		}
 	}
-	if s.Scope != "global" && s.Kind != api.SecretKindCustom {
-		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
-	}
+	a.secretSandboxes(ctx, c, s)
 }
 
 // verificationStatus returns the result of a check as the state of the
@@ -151,9 +151,9 @@ func (a *app) verified(name string, v *api.SecretVerification, must bool) error 
 		a.infof("%s", oneLine(v.Message))
 		return nil
 	case v.Result == api.SecretVerificationRefused:
-		return &cmdError{msg: fmt.Sprintf("the secret %s does not work: %s", clean(name), oneLine(v.Message)), hint: str(v.Hint)}
+		return &stopError{code: exitFailed, msg: fmt.Sprintf("the secret %s does not work: %s", clean(name), oneLine(v.Message)), hint: str(v.Hint)}
 	case must:
-		return &cmdError{msg: fmt.Sprintf("Sandpit cannot tell if the secret %s works: %s", clean(name), oneLine(v.Message)), hint: str(v.Hint)}
+		return &stopError{code: exitFailed, msg: fmt.Sprintf("Sandpit cannot tell if the secret %s works: %s", clean(name), oneLine(v.Message)), hint: str(v.Hint)}
 	}
 	a.warnf("Sandpit cannot tell if the secret %s works: %s", clean(name), oneLine(v.Message))
 	return nil
@@ -170,8 +170,8 @@ the list of models. The value goes only to the host of the service. A secret
 of a credential helper runs the helper.
 
 Verify returns exit code 0 when the server accepts the value, and exit code 1
-in each other case. Some services have no such request. For these services,
-verify gives an error.
+when the server refuses it or gives no clear answer. Some services have no
+such request. For these services, verify gives an error, with exit code 125.
 
 "sandpit secret ls" shows the result in the STATE column until the daemon
 stops or the value changes.`,
@@ -267,7 +267,7 @@ func (a *app) helperNote(s *api.Secret) error {
 		return nil
 	}
 	hint := strings.TrimSpace(str(s.Status.Hint) + " The secret is set, and the daemon runs the helper again when a sandbox needs the value.")
-	return &cmdError{msg: fmt.Sprintf("the secret %s has no value: %s", clean(s.Name), oneLine(strings.TrimSuffix(s.Status.Message, "."))), hint: hint}
+	return &stopError{code: exitFailed, msg: fmt.Sprintf("the secret %s has no value: %s", clean(s.Name), oneLine(strings.TrimSuffix(s.Status.Message, "."))), hint: hint}
 }
 
 // secretPlaces are the values of --in.

@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.secret_login_method import SecretLoginMethod
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.credential_sandbox import CredentialSandbox
+
 
 T = TypeVar("T", bound="SecretLogin")
 
@@ -30,6 +34,8 @@ class SecretLogin:
         verification_uri (str | Unset): The page where you type `user_code` (`device`).
         expires_at (datetime.datetime | Unset): The time when the login stops if it is not complete.
         account_email (str | Unset): The email address of the account. Set when the login is complete.
+        sandboxes (list[CredentialSandbox] | Unset): The running sandboxes that use the login, and what each of them
+            needs. Set when the login is complete.
     """
 
     method: SecretLoginMethod
@@ -41,6 +47,7 @@ class SecretLogin:
     verification_uri: str | Unset = UNSET
     expires_at: datetime.datetime | Unset = UNSET
     account_email: str | Unset = UNSET
+    sandboxes: list[CredentialSandbox] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +71,13 @@ class SecretLogin:
 
         account_email = self.account_email
 
+        sandboxes: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.sandboxes, Unset):
+            sandboxes = []
+            for sandboxes_item_data in self.sandboxes:
+                sandboxes_item = sandboxes_item_data.to_dict()
+                sandboxes.append(sandboxes_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -85,11 +99,15 @@ class SecretLogin:
             field_dict["expires_at"] = expires_at
         if account_email is not UNSET:
             field_dict["account_email"] = account_email
+        if sandboxes is not UNSET:
+            field_dict["sandboxes"] = sandboxes
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.credential_sandbox import CredentialSandbox  # noqa: PLC0415
+
         d = dict(src_dict)
         method = SecretLoginMethod(d.pop("method"))
 
@@ -114,6 +132,15 @@ class SecretLogin:
 
         account_email = d.pop("account_email", UNSET)
 
+        _sandboxes = d.pop("sandboxes", UNSET)
+        sandboxes: list[CredentialSandbox] | Unset = UNSET
+        if _sandboxes is not UNSET:
+            sandboxes = []
+            for sandboxes_item_data in _sandboxes:
+                sandboxes_item = CredentialSandbox.from_dict(sandboxes_item_data)
+
+                sandboxes.append(sandboxes_item)
+
         secret_login = cls(
             method=method,
             scope=scope,
@@ -124,6 +151,7 @@ class SecretLogin:
             verification_uri=verification_uri,
             expires_at=expires_at,
             account_email=account_email,
+            sandboxes=sandboxes,
         )
 
         secret_login.additional_properties = d

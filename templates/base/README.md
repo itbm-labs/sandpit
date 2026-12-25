@@ -1,29 +1,53 @@
-# Sandpit base template
+# Sandpit base templates
 
-`ghcr.io/itbm-labs/sandpit/base:1` is the base image of all official Sandpit
-templates. Use it as the base image of your own templates.
+The base templates are the base images of all official Sandpit templates. Use
+one of them as the base image of your own templates. The `Dockerfile` in this
+folder makes them all. Each one has all that the ones before it have:
+
+| Name | Image | Target | Contents |
+| --- | --- | --- | --- |
+| `slim` | `ghcr.io/itbm-labs/sandpit/base:1-slim` | `slim` | The tools that each agent needs. The smallest download. |
+| `docker` | `ghcr.io/itbm-labs/sandpit/base:1-docker` | `docker` | `slim` and Docker Engine. Sandpit uses it when you do not select another one. |
+| `full` | `ghcr.io/itbm-labs/sandpit/base:1` | `full` | `docker`, languages, databases, a browser and a display. |
+
+To select one for a sandbox, use its name, for example
+`sandpit run claude --template full`. See
+[Base templates](../../docs/templates.md#base-templates).
 
 ## Contents
 
+All base templates have:
+
 - Debian stable (Debian 13 "trixie", slim image).
-- Docker Engine with the Buildx and Compose plugins. `sandpit-init` starts
-  `dockerd` on the first use of the Docker socket.
 - Git, GitHub CLI (`gh`), `make`, `jq`, `ripgrep`, `curl`, CA certificates
   and the OpenSSH client.
-- The C compiler and linker (`build-essential`) and `pkg-config`. Rust
-  needs them to link programs. Native modules of Node.js, Ruby and Python
-  need them to build.
-- The languages, the database servers and the browser in the tables below.
+- Node.js and Python 3 (see the table of languages).
 - The non-root user `agent` with the home folder `/home/agent` and
   password-less `sudo`. The user is in the `docker` group.
 - The working folder `/home/agent/workspace`. A mountless sandbox uses this
   folder.
-- The label `io.sandpit.template.version="1"`.
+- The command `sandpit-add-docker`, which installs Docker Engine. In `slim`,
+  the `docker` command only tells how to get Docker Engine.
+- The labels `io.sandpit.template.version="1"` and
+  `io.sandpit.template.base` with the name of the base template.
+
+`docker` and `full` also have Docker Engine with the Buildx and Compose
+plugins. `sandpit-init` starts `dockerd` on the first use of the Docker
+socket.
+
+`full` also has:
+
+- The C compiler and linker (`build-essential`) and `pkg-config`. Rust
+  needs them to link programs. Native modules of Node.js, Ruby and Python
+  need them to build. In `slim` and `docker`, install them with
+  `sudo apt-get install build-essential`.
+- The other languages, the database servers, the browser and the display
+  below.
 
 At sandbox start, `sandpit-init` gives the `agent` user the UID of your host
 user. File ownership in the workspace then stays correct on the host.
 
-Languages:
+Languages. `slim` and `docker` have only Node.js and Python 3:
 
 | Language | Tools | Source |
 | --- | --- | --- |
@@ -35,7 +59,7 @@ Languages:
 | Java | OpenJDK 21 (the Debian default JDK, headless) with Maven 3.9 | Debian |
 | Rust | The stable toolchain (minimal profile) with `cargo`, `clippy` and `rustfmt`; rustup 1.29.3 | static.rust-lang.org |
 
-Databases:
+Databases, only in `full`:
 
 | Database | Server | Start command | Client |
 | --- | --- | --- | --- |
@@ -44,7 +68,7 @@ Databases:
 | Valkey 8.1 (a fork of Redis) | Yes | `sudo service valkey-server start` | `valkey-cli` or `redis-cli` |
 | SQLite 3.46 | No, SQLite is a library | None | `sqlite3` |
 
-Browser:
+Browser, only in `full`:
 
 - Playwright 1.65.1 from npm, installed globally. The `playwright`
   command is in the `PATH`.
@@ -52,7 +76,7 @@ Browser:
   Shell 159, with FFmpeg. The browsers are in `/opt/ms-playwright`.
 - The system libraries and fonts that Chromium needs, from Debian.
 
-Display:
+Display, only in `full`:
 
 - TigerVNC `Xvnc`, a virtual X server with a VNC server. The guest agent
   starts it only in a sandbox that has a display. See
@@ -62,16 +86,27 @@ Display:
 
 ## Size
 
-For `linux/amd64`, the image is 1.47 GB compressed (the download) and
-5.72 GB unpacked. The image with only the earlier tool set (Docker Engine,
-Git, GitHub CLI, Node.js, Python and Go) was 0.39 GB compressed and 1.65 GB
-unpacked. The biggest parts are the Playwright browsers (0.7 GB), Rust
-(0.6 GB) and Java (0.3 GB).
+For `linux/amd64`:
+
+| Name | Compressed (the download) | Unpacked |
+| --- | --- | --- |
+| `slim` | 152 MB | 0.6 GB |
+| `docker` | 256 MB | 1 GB |
+| `full` | Less than 1.5 GB | 4.3 GB |
+
+The daemon keeps the download and the unpacked files, so a base template
+uses the sum of the two sizes on the disk of the host.
+
+The biggest parts of `slim` are the Debian packages (55 MB compressed),
+Node.js (45 MB), the Debian image (23 MB), uv (15 MB) and GitHub CLI (14 MB).
+The biggest parts of `full` are the Playwright browsers (0.7 GB unpacked),
+Rust (0.6 GB) and Java (0.3 GB). The summary of each run of
+`.github/workflows/templates.yml` on `main` shows the compressed sizes.
 
 ## Use the databases
 
-The database servers do not start with the sandbox. Start a server when you
-need it:
+The base template `full` has the database servers. They do not start with the
+sandbox. Start a server when you need it:
 
 ```console
 $ sudo service postgresql start
@@ -96,8 +131,8 @@ $ psql -c 'SELECT version()'
 
 ## Use Playwright
 
-A Node.js script can use the global Playwright package, because `NODE_PATH`
-contains `/usr/local/lib/node_modules`:
+The base template `full` has Playwright. A Node.js script can use the global
+package, because `NODE_PATH` contains `/usr/local/lib/node_modules`:
 
 ```console
 $ node -e "const { chromium } = require('playwright');
@@ -126,6 +161,9 @@ them, use `sudo`, for example `sudo npx playwright install-deps firefox`.
 
 ## Environment variables
 
+All base templates set `LANG` and `PATH`. Only `full` sets the other
+variables.
+
 | Variable | Value | Use |
 | --- | --- | --- |
 | `LANG` | `C.UTF-8` | The locale. |
@@ -137,31 +175,42 @@ them, use `sudo`, for example `sudo npx playwright install-deps firefox`.
 | `NODE_PATH` | `/usr/local/lib/node_modules` | Lets `require("playwright")` find the global package. |
 | `PLAYWRIGHT_BROWSERS_PATH` | `/opt/ms-playwright` | The Playwright browsers. All users can write to it. |
 
-The `PATH` also contains the program folders of npm, Go, Ruby gems,
-Composer and Cargo.
+The `PATH` also contains the program folder of npm in the home folder. In
+`full`, it also contains the program folders of Go, Ruby gems, Composer and
+Cargo.
 
 ## Build
 
-The image needs BuildKit, because it uses `TARGETARCH` and a bind mount in
-a `RUN` step.
+The images need BuildKit, because the Dockerfile uses `TARGETARCH` and a bind
+mount in a `RUN` step. With no `--target`, the build makes `full`.
 
 ```console
-$ docker buildx build --platform linux/amd64,linux/arm64 -t my-registry/base:1 templates/base
+$ docker buildx build --platform linux/amd64,linux/arm64 --target slim -t my-registry/base:1-slim templates/base
+```
+
+To build and push all three in the way of CI, with zstd layers, provenance
+and an SBOM, run this command from the root of the repository:
+
+```console
+$ REGISTRY=my-registry docker buildx bake --push \
+    --file templates/docker-bake.hcl --file templates/base/publish.hcl base-slim base-docker base
 ```
 
 The build needs these hosts on port 443:
 
 - Docker Hub, for `debian:trixie-slim` and `docker/dockerfile:1`.
 - `ghcr.io` and `pkg-containers.githubusercontent.com`, for the uv image.
-- `deb.debian.org`, `download.docker.com` and `cli.github.com`, for the
-  Debian packages.
-- `nodejs.org`, `go.dev`, `dl.google.com`, `getcomposer.org` and
+- `deb.debian.org` (also on port 80) and `cli.github.com`, for the Debian
+  packages.
+- `nodejs.org`.
+- For `docker` and `full`: `download.docker.com`.
+- For `full`: `go.dev`, `dl.google.com`, `getcomposer.org` and
   `static.rust-lang.org`.
-- `registry.npmjs.org`, `cdn.playwright.dev` and `storage.googleapis.com`,
-  for Playwright and its browsers.
+- For `full`: `registry.npmjs.org`, `cdn.playwright.dev` and
+  `storage.googleapis.com`, for Playwright and its browsers.
 
 On a `linux/amd64` computer with four processors and a fast network, the
-build of one platform takes about 5 minutes.
+build of `full` for one platform takes about 5 minutes.
 
 Build arguments:
 
@@ -188,11 +237,11 @@ The build checks each download:
   `playwright-browsers.sha256`. Then it gives the archives to
   `playwright install` from a local web server on `127.0.0.1`.
 
-CI builds the image again each week, so that it gets the security fixes of
+CI builds the images again each week, so that they get the security fixes of
 Debian, Node.js, Go and Rust. See `.github/workflows/templates.yml`.
 
-To build all the official templates, each agent template on this base
-image, run this command from the root of the repository:
+To build all the official templates, each agent template on the image `docker`,
+run this command from the root of the repository:
 
 ```console
 $ docker buildx bake --file templates/docker-bake.hcl
@@ -222,16 +271,17 @@ $ docker buildx bake --file templates/docker-bake.hcl
 
 ## Custom templates
 
-Start your Dockerfile with this line:
+Start your Dockerfile with one of the base templates. The image
+`base:1-slim` is smaller, but it has no Docker Engine:
 
 ```dockerfile
-FROM ghcr.io/itbm-labs/sandpit/base:1
+FROM ghcr.io/itbm-labs/sandpit/base:1-docker
 ```
 
 Change to `root` to install packages, and change back to `agent` at the end:
 
 ```dockerfile
-FROM ghcr.io/itbm-labs/sandpit/base:1
+FROM ghcr.io/itbm-labs/sandpit/base:1-docker
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends libpq-dev \
  && rm -rf /var/lib/apt/lists/*

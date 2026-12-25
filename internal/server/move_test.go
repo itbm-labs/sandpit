@@ -342,9 +342,9 @@ func TestMoveImportCheck(t *testing.T) {
 	}
 	plan = api.SandboxImportPlan{}
 	h.expect(http.StatusOK, "POST", "/v1/sandboxes/import/check", map[string]any{
-		"manifest": testManifest(), "name": "copy", "workspace": "/dst/box", "drop_mounts": true, "backend": "libkrun",
+		"manifest": testManifest(), "name": "copy", "workspace": "/dst/box", "drop_mounts": true, "allow_sensitive_folders": true, "backend": "libkrun",
 	}, &plan)
-	wantOs := sandbox.ImportOptions{Name: "copy", Workspace: "/dst/box", DropMounts: true, Backend: "libkrun"}
+	wantOs := sandbox.ImportOptions{Name: "copy", Workspace: "/dst/box", DropMounts: true, AllowSensitive: true, Backend: "libkrun"}
 	if m.checkOs[1] != wantOs {
 		t.Errorf("options %+v, want %+v", m.checkOs[1], wantOs)
 	}
@@ -450,12 +450,12 @@ func TestMoveImport(t *testing.T) {
 	m := h.withMoveManager()
 	bundle := []byte("bundle " + moveMarker)
 	var op api.Operation
-	resp := h.expect(http.StatusAccepted, "POST", "/v1/sandboxes/import?name=copy&workspace=%2Fdst%2Fbox&drop_mounts=true&backend=libkrun&start=true",
+	resp := h.expect(http.StatusAccepted, "POST", "/v1/sandboxes/import?name=copy&workspace=%2Fdst%2Fbox&drop_mounts=true&allow_sensitive_folders=true&backend=libkrun&start=true",
 		bundle, &op, "Content-Type", "application/x-tar")
 	if op.Kind != api.OperationKindSandboxImport || deref(op.Target) != "copy" || resp.Header.Get("Location") != "/v1/operations/"+op.Id {
 		t.Errorf("operation %+v, Location %q", op, resp.Header.Get("Location"))
 	}
-	want := sandbox.ImportOptions{Name: "copy", Workspace: "/dst/box", DropMounts: true, Backend: "libkrun", Start: true}
+	want := sandbox.ImportOptions{Name: "copy", Workspace: "/dst/box", DropMounts: true, AllowSensitive: true, Backend: "libkrun", Start: true}
 	if len(m.imports) != 1 || !bytes.Equal(m.imports[0], bundle) || m.importOs[0] != want {
 		t.Fatalf("imports %q %+v", m.imports, m.importOs)
 	}

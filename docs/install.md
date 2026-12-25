@@ -796,21 +796,38 @@ SDK, see [Go SDK](api.md#go-sdk).
 
 ### Change the default base template
 
-The official agent templates build on the base template
-`ghcr.io/itbm-labs/sandpit/base:1` (see [Templates](templates.md#agent-templates-on-first-use)).
-A packager or a mirror can change this default at build time. Add this
-flag to the `-ldflags` of the Go build of `sandpit` and of `sandpitd`, with
-the same value for both:
+The [base templates](templates.md#base-templates) of the agents are in
+`ghcr.io/itbm-labs/sandpit/base`. A packager or a mirror can change this at
+build time. Add this flag to the `-ldflags` of the Go build of `sandpit` and
+of `sandpitd`, with the same value for both:
 
 ```text
 -X github.com/itbm-labs/sandpit/templates.defaultBaseImage=registry.example.com/mirror/sandpit-base:1
 ```
 
-- The value must be a registry reference. The image must have Docker
-  Engine with Buildx, as the base template has.
+- The value is the reference of the `full` base template. The other two have
+  the same reference with `-slim` and `-docker` at the end, for example
+  `registry.example.com/mirror/sandpit-base:1-docker`. When the registry does
+  not have one of them, the daemon uses the full one.
+- A value with a digest names one image. Sandpit then uses it for `slim`,
+  `docker` and `full`.
+- Each image must have the parts that
+  [Use another base template](templates.md#use-another-base-template) tells.
 - A binary with a value that is not valid stops at start with an error.
 - The setting `templates.base_image` changes the base template at run time
   (see [Configuration](configuration.md)).
+
+The releases of the project also pin the digests of the base templates. To do
+the same in your build, give `make` the digests of the images that the
+registry has now:
+
+```console
+$ make build BASE_DIGESTS="$(make -s base-digests)"
+```
+
+This sets the flag
+`-X github.com/itbm-labs/sandpit/templates.defaultBaseDigests=...`. A build with
+no pins uses the images that the tags name.
 
 ## Set up Sandpit
 
@@ -834,7 +851,7 @@ it again at any time.
 | `preset` | Asks which hosts the sandboxes can open. See [Presets](network-policy.md#presets). |
 | `credentials` | Finds the API keys of this computer, and offers to import each one. It shows the names of the keys, never their values. See [Import the keys of this computer](credentials.md#import-the-keys-of-this-computer). |
 | `agent` | Asks which agent you want to use. When the agent has no credential, you can log in with your account or type a key. |
-| `template` | Offers to prepare the template of the agent. If you say no, the first run of the agent does it. If the network policy blocks the hosts of the build, for example with `deny-all`, setup shows the command that allows them. See [The first run of an agent](#the-first-run-of-an-agent). |
+| `template` | Offers to prepare the template of the agent. The daemon downloads its files on the host, so the network policy of the sandboxes does not matter. If you say no, the first run of the agent does it. See [The first run of an agent](#the-first-run-of-an-agent). |
 | `completion` | Offers to complete the `sandpit` commands with the Tab key in Bash, Zsh or fish. Bash also needs the package `bash-completion`. When it is not installed, setup shows the command that installs it. |
 | `updates` | Asks if you want a hint when there is a new version. The default is no. See [Look for a new version each day](#look-for-a-new-version-each-day). |
 | `test` | Starts a small sandbox, runs a command in it, and removes it. |
@@ -1205,19 +1222,20 @@ problems that stop the sandboxes. For the lines on Windows, see
 
 ## The first run of an agent
 
-The base template `ghcr.io/itbm-labs/sandpit/base:1` is published and signed. The
-agent templates are not published. The first `sandpit run AGENT` builds
-the template of the agent on your computer, from the base template. This
-happens once for each Sandpit version.
+The [base templates](templates.md#base-templates) are published and signed.
+The agent templates are not published. At the first `sandpit run AGENT`, the
+daemon makes the template of the agent on your computer, from the base
+template `docker` and the packages of the vendor. This happens once for each
+Sandpit version.
 
-- The first build downloads the base template: 1.47 GB for `linux/amd64`,
-  and 5.72 GB on the disk when it is unpacked.
-- A build takes some minutes. The builder sandbox needs about 9 GB of free
-  disk until the build ends.
-- The network policy must allow the hosts of the build: Docker Hub, and
-  `registry.npmjs.org` or `prod.download.cli.kiro.dev`. The `balanced`
-  preset does not allow `prod.download.cli.kiro.dev`. See
-  [Network hosts of the build](templates.md#network-hosts-of-the-build).
+- The first agent downloads the base template: 256 MB for `linux/amd64`. It
+  uses 1.3 GB on the disk. Claude Code adds a download of 186 MB, and 0.6 GB
+  on the disk.
+- The next agents download only their own packages.
+- For a smaller download, see [Base templates](templates.md#base-templates).
+- The host must be able to connect to the registry of the base template
+  and to the hosts of the packages, for example `registry.npmjs.org`. See
+  [Hosts of the agent packages](templates.md#hosts-of-the-agent-packages).
 
 To change an agent template, see
 [Customise an agent template](templates.md#customise-an-agent-template).
@@ -1383,7 +1401,7 @@ files from the temporary folder. After such an update:
   folder. A sandbox uses the new folder after its next start.
 
 A new Sandpit version can change the official agent templates. The first
-`sandpit run` or `sandpit create` of each agent after the update then builds
+`sandpit run` or `sandpit create` of each agent after the update then makes
 the new template once. Existing sandboxes keep their template. See
 [Names of the official templates](templates.md#names-of-the-official-templates).
 

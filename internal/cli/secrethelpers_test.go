@@ -141,7 +141,7 @@ func TestSecretSetCustomHelper(t *testing.T) {
 	}
 
 	// A secret that exists stays as it is.
-	if code := h.run("secret", "set-custom", "jira", "--host", "other.example.com", "--helper", "vault", "--key", "kv/jira"); code != 1 ||
+	if code := h.run("secret", "set-custom", "jira", "--host", "other.example.com", "--helper", "vault", "--key", "kv/jira"); code != 125 ||
 		!strings.Contains(h.errs(), "already has a secret jira") || !strings.Contains(h.errs(), "sandpit secret set jira --helper vault --key KEY") {
 		t.Errorf("exists: exit %d, %q", code, h.errs())
 	}
@@ -153,7 +153,7 @@ func TestSecretSetCustomHelper(t *testing.T) {
 	}
 
 	// An unknown helper makes nothing.
-	if code := h.run("secret", "set-custom", "wiki", "--host", "wiki.example.com", "--helper", "none", "--key", "k"); code != 1 || !strings.Contains(h.errs(), "no credential helper none") {
+	if code := h.run("secret", "set-custom", "wiki", "--host", "wiki.example.com", "--helper", "none", "--key", "k"); code != 125 || !strings.Contains(h.errs(), "no credential helper none") {
 		t.Errorf("unknown helper: exit %d, %q", code, h.errs())
 	}
 	// When the daemon refuses the reference, the CLI removes the new

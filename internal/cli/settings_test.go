@@ -197,7 +197,7 @@ func TestSettingsSetErrors(t *testing.T) {
 	h.srv.Lock()
 	h.srv.ReloadResult = &api.ReloadResult{Parts: []api.ReloadPart{{Name: "settings", Error: ptr("unknown backend")}}}
 	h.srv.Unlock()
-	h.mustRun(1, "settings", "set", "docker", "false")
+	h.mustRun(125, "settings", "set", "docker", "false")
 	has(t, h.errs(), "Warning: settings: unknown backend. The old state stays in use.", "the daemon did not accept the settings file")
 }
 
@@ -250,7 +250,7 @@ func TestSettingsSetStdin(t *testing.T) {
 	h.mustRun(125, "settings", "set", "--value-stdin", "dokcer")
 	has(t, h.errs(), `the settings have no key "dokcer"`)
 	h.stdin = strings.NewReader(strings.Repeat("x", 300<<10))
-	h.mustRun(1, "settings", "set", "backend", "--value-stdin")
+	h.mustRun(125, "settings", "set", "backend", "--value-stdin")
 	has(t, h.errs(), "the value is longer than")
 
 	h = localHarness(t)
@@ -262,7 +262,7 @@ func TestSettingsSetStdin(t *testing.T) {
 		t.Errorf("the output has the password:\n%s%s", h.out(), h.errs())
 	}
 	h.term.password = ""
-	h.mustRun(1, "settings", "set", "docker", "--value-stdin")
+	h.mustRun(125, "settings", "set", "docker", "--value-stdin")
 	has(t, h.errs(), "no value: the settings file did not change")
 }
 
@@ -283,14 +283,14 @@ func TestSettingsNoDaemon(t *testing.T) {
 	if got := h.settingsText(); got != "approvals:\n  timeout: 2m\n" {
 		t.Errorf("the file is %q", got)
 	}
-	h.mustRun(1, "settings", "get", "agents.claude")
+	h.mustRun(125, "settings", "get", "agents.claude")
 	has(t, h.errs(), "the settings file does not set agents.claude")
 	h.mustRun(125, "settings", "get", "approvals")
 	has(t, h.errs(), "sandpit settings ls approvals")
 
 	// An old daemon has no reload call: the file is good, and the error says so.
 	shutdownServer(t, h.paths.Socket(), 404)
-	h.mustRun(1, "settings", "set", "docker", "false")
+	h.mustRun(125, "settings", "set", "docker", "false")
 	has(t, h.errs(), "the new settings are in "+h.paths.SettingsFile()+", but the daemon did not read them", "older than this CLI")
 	has(t, h.settingsText(), "docker: false")
 }
@@ -621,7 +621,7 @@ func TestSettingsEdit(t *testing.T) {
 
 	// An editor that fails.
 	h.env["VISUAL"] = "exit 3;"
-	h.mustRun(1, "settings", "edit")
+	h.mustRun(125, "settings", "edit")
 	has(t, h.errs(), "failed: exit status 3")
 
 	// No editor on the computer.
@@ -663,7 +663,7 @@ func TestSettingsEditNewFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.fakeEditor("resources:\n  memory: 5\n")
-	h.mustRun(1, "settings", "edit")
+	h.mustRun(125, "settings", "edit")
 	has(t, h.errs(), "The new text has an error: resources.memory must be 0, or from 256MiB")
 	os.RemoveAll(filepath.Dir(h.edited("name")))
 	has(t, h.settingsText(), "docker: false")

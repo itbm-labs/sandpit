@@ -12,7 +12,8 @@
 //   - Data: $XDG_DATA_HOME/sandpit (templates, template base disks, sandbox
 //     disks, the cache of the registry mirror, the certificates of the TLS
 //     listener, the import staging folder, the daemon ID, the kit build
-//     cache, kit volumes and host mounts, driver plug-in files).
+//     cache, the image archives of the builds, kit volumes and host mounts,
+//     driver plug-in files).
 //   - State: $XDG_STATE_HOME/sandpit (audit log, daemon log, OAuth
 //     placeholders, the state of the organisation policy).
 //   - Runtime: $XDG_RUNTIME_DIR/sandpit (API socket, remote socket, helper and
@@ -232,6 +233,10 @@ func (p Paths) MirrorDir() string { return filepath.Join(p.DataDir, "mirror") }
 // has mode 0600.
 func (p Paths) EnvTrustFile() string { return filepath.Join(p.ConfigDir, "env-trust.json") }
 
+// CLIShownFile holds the names of the warnings that the CLI shows one time
+// and that it showed already.
+func (p Paths) CLIShownFile() string { return filepath.Join(p.StateDir, "cli-shown.json") }
+
 // DesktopSettingsFile holds the settings of the desktop app. The daemon
 // does not read it.
 func (p Paths) DesktopSettingsFile() string { return filepath.Join(p.ConfigDir, "desktop.yaml") }
@@ -280,6 +285,15 @@ func (p Paths) KitGrantsFile() string { return filepath.Join(p.ConfigDir, "kit-g
 
 // KitBuildsFile is the index of the local cache of "sandpit kit build".
 func (p Paths) KitBuildsFile() string { return filepath.Join(p.DataDir, "kit-builds.json") }
+
+// AgentVersionsFile is the record of the agent versions: the newest version
+// of each agent, and the checksums of the versions that this computer used.
+func (p Paths) AgentVersionsFile() string { return filepath.Join(p.DataDir, "agent-versions.json") }
+
+// BuildsDir holds the image archives of the builds that run: "sandpit
+// template build" and "sandpit kit build" copy the image of the builder
+// sandbox there. An archive can be larger than a /tmp in memory.
+func (p Paths) BuildsDir() string { return filepath.Join(p.DataDir, "builds") }
 
 // VolumesDir holds the kit volumes. A volume stays when its sandbox is
 // removed.

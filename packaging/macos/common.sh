@@ -100,8 +100,9 @@ check_elf() {
 }
 
 # build_programs builds the macOS programs and the guest agent for this Mac
-# into the folder $1, with the version $2 and the commit $3. The flags are
-# the flags of .goreleaser.yaml.
+# into the folder $1, with the version $2, the commit $3 and the digests $4
+# of the base templates ("" for none). The flags are the flags of
+# .goreleaser.yaml.
 #
 # Go does not know that MACOSX_DEPLOYMENT_TARGET changes the result of the C
 # compiler, so it could take an object for another macOS version from its
@@ -109,8 +110,9 @@ check_elf() {
 build_programs() {
 	go="${GO:-go}"
 	goarch="$(host_arch)"
-	module=github.com/itbm-labs/sandpit/internal/version
-	ldflags="-s -w -buildid= -X $module.Version=$2 -X $module.Commit=$3"
+	module=github.com/itbm-labs/sandpit
+	BASE_DIGESTS="$4"
+	ldflags="-s -w -buildid= -X $module/internal/version.Version=$2 -X $module/internal/version.Commit=$3 -X github.com/itbm-labs/sandpit/templates.defaultBaseDigests=$BASE_DIGESTS"
 	mkdir -p "$1"
 	bin="$(cd "$1" && pwd)"
 	for p in $STATIC_PROGRAMS; do

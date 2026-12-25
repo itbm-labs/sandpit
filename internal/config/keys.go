@@ -82,6 +82,9 @@ var keyInfo = map[string]struct {
 	"approvals.timeout":               {AppliesNow, "The time to wait for an answer. With no answer, the decision is deny."},
 	"docker":                          {AppliesNew, "Turn on Docker Engine in the sandbox."},
 	"agent_context":                   {AppliesStart, "Tell the agent about its sandbox in its instruction file."},
+	"host_time_zone":                  {AppliesStart, "Give the name of the time zone of the host to the sandbox, in the variable TZ."},
+	"agent_setup":                     {AppliesStart, "Answer the questions of the first start of each agent. The name * is for all other agents."},
+	"agent_config":                    {AppliesStart, "share gives the sandbox a read-only copy of your own instructions, skills and commands for its agent. off gives no copy."},
 	"runsc.path":                      {AppliesStart, "The runsc binary of gVisor. Empty means the binary of the package."},
 	"runsc.platform":                  {AppliesStart, "The gVisor platform."},
 	"runsc.extra_flags":               {AppliesStart, "Extra flags of each runsc command."},
@@ -92,7 +95,7 @@ var keyInfo = map[string]struct {
 	"network.upstream_ca_file":        {AppliesRestart, "A PEM file with more trusted CA certificates for upstream TLS."},
 	"network.upstream_proxy":          {AppliesNow, "The HTTP or HTTPS proxy for outbound connections. Empty means the proxy variables of the daemon."},
 	"network.upstream_proxy_resolves": {AppliesNow, "Let the upstream proxy resolve the names that the host cannot resolve."},
-	"agents":                          {AppliesNew, "The template of each agent, in place of its default template."},
+	"agents":                          {AppliesNew, "The template or the version of each agent. The text of an entry is the template."},
 	"microvm.libkrun_path":            {AppliesStart, "The libkrun library, for development builds."},
 	"microvm.kernel_path":             {AppliesStart, "The guest kernel, for development builds."},
 	"microvm.openvmm_path":            {AppliesStart, "The openvmm.exe program on Windows."},
@@ -188,6 +191,8 @@ func keyType(t reflect.Type) (typ, elem KeyType) {
 		return TypeDuration, ""
 	case reflect.TypeFor[RateLimit]():
 		return TypeRate, ""
+	case reflect.TypeFor[Agent]():
+		return TypeText, "" // The short form: only the template.
 	}
 	switch t.Kind() {
 	case reflect.Bool:
@@ -222,21 +227,38 @@ func KeysBelow(name string) []Key {
 
 // FindKey returns the key with the name, for example approvals.timeout. For
 // an entry of a map, for example agents.claude, it returns a key with the
-// type of the values of the map. The error of an unknown name gives the
-// keys with a like name.
+// type of the values of the map. An entry of agents has the keys template
+// and version. The error of an unknown name gives the keys with a like name.
 func FindKey(name string) (Key, error) {
 	for _, k := range settingsKeys {
 		if k.Name == name {
 			return k, nil
 		}
 		if entry, ok := strings.CutPrefix(name, k.Name+"."); ok && k.Type == TypeMap && entry != "" {
-			return Key{Name: name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, HostOnly: k.HostOnly, path: append(slices.Clone(k.path), entry)}, nil
+			if k.Name != agentsKey {
+				return k.Entry(entry), nil
+			}
+			agent, field, near := cutAgentField(entry)
+			if near != nil {
+				return Key{}, &KeyError{Name: name, Near: near}
+			}
+			key := k.Entry(agent)
+			if field != "" {
+				key.Name, key.path = name, append(key.path, field)
+			}
+			return key, nil
 		}
 	}
 	if sub := KeysBelow(name); len(sub) > 0 {
 		return Key{}, &KeyError{Name: name, Group: true, Near: keyNames(sub)}
 	}
 	return Key{}, &KeyError{Name: name, Near: nearKeys(name)}
+}
+
+// Entry returns the key of an entry of the map k. The name of the entry can
+// have dots.
+func (k Key) Entry(name string) Key {
+	return Key{Name: k.Name + "." + name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, HostOnly: k.HostOnly, path: append(slices.Clone(k.path), name)}
 }
 
 // KeyError is the error for a name that is not a key.
@@ -293,6 +315,7 @@ func nearKeys(name string) []string {
 func (s Settings) Resolved() Settings {
 	s.Docker = ptrTo(s.DockerEnabled())
 	s.AgentContext = ptrTo(s.AgentContextEnabled())
+	s.HostTimeZone = ptrTo(s.HostTimeZoneEnabled())
 	s.FileEvents.Enabled = ptrTo(s.FileEventsEnabled())
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
 	s.OAuth.BrowserShim = ptrTo(s.BrowserShimEnabled())
@@ -306,7 +329,9 @@ func (s Settings) Resolved() Settings {
 	s.MCP.Helper.IdleTimeout = ptrTo(Duration(s.MCPHelperIdleTimeout()))
 	s.CredentialHelpers.Timeout = Duration(s.CredentialHelperTimeout())
 	s.CredentialHelpers.CacheTTL = ptrTo(Duration(s.CredentialHelperCacheTTL()))
-	s.Templates.BaseImage = s.BaseImage()
+	if s.Templates.BaseImage == "" {
+		s.Templates.BaseImage = s.BaseImage()
+	}
 	if s.Backend == "" {
 		s.Backend = "auto"
 	}
@@ -410,7 +435,14 @@ func (k Key) nodeValue(n *yaml.Node) (Value, error) {
 		if err := n.Decode(&out.Any); err != nil {
 			return Value{}, err
 		}
-		out.Text = n.Value
+		if out.Text = n.Value; n.Kind != yaml.ScalarNode {
+			// An entry of agents with a version.
+			b, err := marshalYAML(n)
+			if err != nil {
+				return Value{}, err
+			}
+			out.Text = strings.TrimSuffix(string(b), "\n")
+		}
 	}
 	return out, nil
 }
@@ -483,8 +515,11 @@ func FormatDuration(d time.Duration) string {
 
 // nodeAt returns the value at path in the map n, or nil.
 func nodeAt(n *yaml.Node, path []string) *yaml.Node {
-	for _, p := range path {
+	for i, p := range path {
 		if n.Kind != yaml.MappingNode {
+			if i == 2 && isAgentTemplate(path) && n.Kind == yaml.ScalarNode {
+				return n // The short form.
+			}
 			return nil
 		}
 		i := slices.IndexFunc(everySecond(n.Content), func(k *yaml.Node) bool { return k.Value == p })
@@ -574,6 +609,8 @@ func (k Key) setIn(root, val *yaml.Node) error {
 			}
 		case isNull(v):
 			*v = emptyMap(v)
+		case i == 1 && k.path[0] == agentsKey && v.Kind == yaml.ScalarNode:
+			expandAgent(v)
 		default:
 			return fmt.Errorf("line %d: %s is not a map of keys", v.Line, strings.Join(k.path[:i+1], "."))
 		}
@@ -611,6 +648,9 @@ func keyOrGroup(name string) (Key, error) {
 func (k Key) unsetIn(root *yaml.Node) bool {
 	if nodeAt(root, k.path) == nil {
 		return false
+	}
+	if isAgentTemplate(k.path) && nodeAt(root, k.path[:2]).Kind == yaml.ScalarNode {
+		k.path = k.path[:2] // The short form.
 	}
 	maps := []*yaml.Node{root}
 	for i := range k.path[:len(k.path)-1] {

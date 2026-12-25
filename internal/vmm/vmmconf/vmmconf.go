@@ -83,6 +83,11 @@ const (
 	LockFile = "helper.lock"
 )
 
+// ExitDiskFull is the exit code of a sandpit-vmm command that failed because
+// the disk has no free space. The driver cannot see the kind of an error in
+// the error text, and the user needs another hint for this one.
+const ExitDiskFull = 5
+
 // ReviewDir is the folder of the review overlay of a gVisor sandbox. In
 // the data folder, ReviewDir/UpperDir is the upper layer and
 // ReviewDir/WorkDir is the work folder of overlayfs. In the runtime folder,
@@ -142,8 +147,9 @@ type Config struct {
 	RuntimeDir string `json:"runtime_dir"`
 	// DataDir is <data>/sandboxes/<id>.
 	DataDir string `json:"data_dir"`
-	// LowerDir is the template root file system, the lower overlay layer.
-	LowerDir string `json:"lower_dir"`
+	// LowerDirs are the folders of the template root file system, the lower
+	// overlay layers. The lowest folder comes first.
+	LowerDirs []string `json:"lower_dirs"`
 	// InitPath is the host sandpit-init binary.
 	InitPath string `json:"init_path"`
 	Runsc    Runsc  `json:"runsc"`
@@ -263,15 +269,23 @@ func (c *Config) validateGVisor() error {
 		return fmt.Errorf("bad host name %q", c.Hostname)
 	}
 	for _, p := range []struct{ what, path string }{
-		{"runtime_dir", c.RuntimeDir}, {"data_dir", c.DataDir}, {"lower_dir", c.LowerDir},
+		{"runtime_dir", c.RuntimeDir}, {"data_dir", c.DataDir},
 		{"init_path", c.InitPath}, {"runsc.path", c.Runsc.Path},
 	} {
 		if err := absClean(p.what, p.path); err != nil {
 			return err
 		}
 	}
+	if len(c.LowerDirs) == 0 || len(c.LowerDirs) > MaxLowerDirs {
+		return fmt.Errorf("lower_dirs has %d folders; the limit is 1 to %d", len(c.LowerDirs), MaxLowerDirs)
+	}
+	for i, p := range c.LowerDirs {
+		if err := absClean(fmt.Sprintf("lower_dirs[%d]", i), p); err != nil {
+			return err
+		}
+	}
 	// The overlay mount options cannot carry these characters.
-	for _, p := range []string{c.LowerDir, c.DataDir} {
+	for _, p := range append([]string{c.DataDir}, c.LowerDirs...) {
 		if strings.ContainsAny(p, ",:\\") {
 			return fmt.Errorf("the path %q has a comma, a colon or a backslash; overlayfs cannot use it", p)
 		}
@@ -368,19 +382,30 @@ func (c *Config) validateReview() error {
 }
 
 // Load reads and checks a configuration file.
+//
+// After an update of Sandpit, the daemon of the version before runs until
+// the user starts it again. It starts the new helper, but it writes the one
+// folder of the template as lower_dir. So Load reads that key too.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var c Config
-	if err := json.Unmarshal(data, &c); err != nil {
+	var f struct {
+		Config
+		LowerDir string `json:"lower_dir"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	c := &f.Config
+	if len(c.LowerDirs) == 0 && f.LowerDir != "" {
+		c.LowerDirs = []string{f.LowerDir}
 	}
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	return &c, nil
+	return c, nil
 }
 
 // Write checks c and writes it to path with mode 0600. It replaces the file

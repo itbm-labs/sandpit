@@ -583,6 +583,15 @@ func TestCheckImportProblems(t *testing.T) {
 			edit: func(t *testing.T, man *move.Manifest) {
 				man.Sandbox.Mounts = []move.Mount{{Source: filepath.Join(t.TempDir(), "gone"), Destination: "/data"}}
 			}},
+		{name: "sensitive workspace", code: ProblemSensitiveFolder, errCode: CodeForbidden,
+			edit: func(t *testing.T, man *move.Manifest) {
+				man.Sandbox.Mode = "direct"
+				man.Sandbox.Workspace = testHome(t)
+			}},
+		{name: "sensitive mount", code: ProblemSensitiveFolder, errCode: CodeForbidden,
+			edit: func(t *testing.T, man *move.Manifest) {
+				man.Sandbox.Mounts = []move.Mount{{Source: filepath.Join(testHome(t), ".ssh"), Destination: "/data"}}
+			}},
 		{name: "agent unknown", code: ProblemAgentUnknown, errCode: CodeInvalid,
 			edit: func(t *testing.T, man *move.Manifest) { man.Sandbox.Agent = "nosuch" }},
 		{name: "backend unavailable", code: ProblemBackendUnavailable, errCode: CodeUnavailable,

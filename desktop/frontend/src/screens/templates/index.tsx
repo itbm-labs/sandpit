@@ -42,8 +42,10 @@ import {
   type OpView,
   parseBuildEvent,
   progressOf,
+  pullWarnings,
   saveWarnings,
   shortDigest,
+  spaceOf,
   splitTemplates,
 } from "./model.ts";
 import { PullDialog } from "./PullDialog.tsx";
@@ -228,7 +230,7 @@ function TemplatesTab() {
       setNote(view.kind === "pull" ? `Pulled ${view.ref}.` : `Saved the sandbox ${view.sandbox} as ${view.ref}.`);
       // A save tells in the warnings of its sandbox what the template
       // does not have, or that the sandbox did not start again.
-      setWarnings(view.kind === "save" ? saveWarnings(done?.sandbox, view.known) : []);
+      setWarnings(view.kind === "save" ? saveWarnings(done?.sandbox, view.known) : pullWarnings(done));
     } catch (err) {
       if (!live.current) {
         return;
@@ -452,7 +454,7 @@ function TemplatesTab() {
                       <Untrusted value={baseOf(t)} max={Limits.path} />
                     </span>
                   </td>
-                  <td className="num nowrap">{formatBytes(t.size_bytes)}</td>
+                  <SizeCell t={t} />
                   <td className="nowrap" title={formatTime(t.pulled_at)}>
                     {formatAge(t.pulled_at) || <span className="muted">-</span>}
                   </td>
@@ -610,6 +612,7 @@ function TemplatesTab() {
             </span>{" "}
             from this computer? You can pull or build it again later.
           </p>
+          <p data-testid="remove-space">{removeSpace(dialog.template)}</p>
         </ConfirmDialog>
       ) : null}
     </Page>
@@ -632,6 +635,25 @@ function RemoveButton({ t, offline, onRemove }: { t: api.Template; offline: bool
   );
 }
 
+// SizeCell shows the disk space of a template, and the part of it that other
+// templates also use.
+function SizeCell({ t }: { t: api.Template }) {
+  const { disk, shared } = spaceOf(t);
+  return (
+    <td className="num nowrap" data-testid="template-size">
+      {formatBytes(disk)}
+      {shared > 0 ? <div className="muted">{formatBytes(shared)} shared</div> : null}
+    </td>
+  );
+}
+
+// removeSpace tells what the removal of a template does to the disk.
+function removeSpace(t: api.Template): string {
+  const { disk, shared } = spaceOf(t);
+  const frees = `This frees ${formatBytes(disk - shared)}.`;
+  return shared > 0 ? `${frees} Other templates use the other ${formatBytes(shared)}.` : frees;
+}
+
 function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boolean; onRemove: () => void }) {
   return (
     <tr data-testid="template-row" data-ref={cleanText(t.ref, Limits.path)}>
@@ -646,7 +668,7 @@ function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boole
       <td className="mono nowrap" title={cleanText(t.digest, 200)}>
         <Untrusted value={shortDigest(t.digest)} max={12} empty="-" />
       </td>
-      <td className="num nowrap">{formatBytes(t.size_bytes)}</td>
+      <SizeCell t={t} />
       <td className="nowrap" title={formatTime(t.pulled_at)}>
         {formatAge(t.pulled_at) || <span className="muted">-</span>}
       </td>

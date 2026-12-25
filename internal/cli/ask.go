@@ -16,30 +16,21 @@ import (
 // valid.
 const maxAsk = 5
 
-// readAnswer reads one line of the terminal. The read runs in a goroutine,
-// so that Ctrl-C stops the wait. After Ctrl-C, the goroutine still waits
-// for a line, so the command must end and ask no other question.
-func (a *app) readAnswer(ctx context.Context) (string, error) {
-	type result struct {
-		ans string
-		err error
+// readChoice reads the answer to a question of this file. After Ctrl-C, the
+// goroutine of readAnswer still waits for a line, so the command must end and
+// ask no other question.
+func (a *app) readChoice(ctx context.Context) (string, error) {
+	ans, err := a.readAnswer(ctx)
+	switch {
+	case err == nil:
+		return ans, nil
+	case ctx.Err() != nil:
+		err = ctx.Err()
+	default:
+		err = &cmdError{msg: "no answer: " + err.Error()}
 	}
-	ch := make(chan result, 1)
-	go func() {
-		ans, err := a.readLine()
-		ch <- result{ans, err}
-	}()
-	select {
-	case r := <-ch:
-		if r.err != nil {
-			fmt.Fprintln(a.errOut)
-			return "", &cmdError{msg: "no answer: " + r.err.Error()}
-		}
-		return r.ans, nil
-	case <-ctx.Done():
-		fmt.Fprintln(a.errOut)
-		return "", ctx.Err()
-	}
+	fmt.Fprintln(a.errOut)
+	return "", err
 }
 
 // askDefault asks a yes or no question in the terminal. def is the answer of
@@ -51,7 +42,7 @@ func (a *app) askDefault(ctx context.Context, question string, def bool) (bool, 
 	}
 	for range maxAsk {
 		fmt.Fprintf(a.errOut, "%s %s ", clean(question), keys)
-		ans, err := a.readAnswer(ctx)
+		ans, err := a.readChoice(ctx)
 		if err != nil {
 			return false, err
 		}
@@ -92,7 +83,7 @@ func (a *app) askOption(ctx context.Context, title string, opts []option, def in
 	}
 	for range maxAsk {
 		fmt.Fprintf(a.errOut, "Number [%d]: ", def+1)
-		ans, err := a.readAnswer(ctx)
+		ans, err := a.readChoice(ctx)
 		if err != nil {
 			return 0, err
 		}

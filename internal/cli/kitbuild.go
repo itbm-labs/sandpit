@@ -102,10 +102,9 @@ type kitBuildOpts struct {
 	args map[string]string
 	// layout is the folder for a copy of the kit as an OCI layout, or "".
 	layout string
-	// base is the template of the builder sandbox. baseSet tells that the
-	// user gave it.
+	// base is the template of the builder sandbox, or "" for the default
+	// (builderTemplate).
 	base    string
-	baseSet bool
 	keep    bool
 	noCache bool
 }
@@ -169,7 +168,6 @@ to kit inspect and kit grant. The command then builds the folder first.`,
 		Args: exactArgs(1, "one kit folder DIR"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.dir = args[0]
-			o.baseSet = flagChanged(cmd.Flags(), "base")
 			parsed, err := parseKitBuildArgs(cmd, argList)
 			if err != nil {
 				return err
@@ -186,7 +184,7 @@ to kit inspect and kit grant. The command then builds the folder first.`,
 	fs.StringVarP(&o.tag, "tag", "t", "", "reference of the kit, for example my-kit:1 (default sandpit.invalid/kit/NAME:HASH)")
 	fs.StringArrayVar(&argList, "arg", nil, "build argument of the kit NAME=VALUE (repeatable)")
 	fs.StringVar(&o.layout, "layout", "", "also write the kit as an OCI layout to the folder OUT on this computer")
-	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default")
+	fs.StringVar(&o.base, "base", "", baseFlagHelp)
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
 	fs.BoolVar(&o.noCache, "no-cache", false, "build again, also when the kit store has the kit of an earlier build")
 	return cmd
@@ -306,8 +304,12 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 	}
 	ctx, cancel := a.signalContext(cmd.Context())
 	defer cancel()
-	if !o.baseSet {
-		o.base = a.settingsFor(ctx, c).BaseImage()
+	setting := ""
+	if o.base == "" {
+		setting = a.settingsFor(ctx, c).BaseImage()
+	}
+	if o.base, err = builderTemplate(cmd, o.base, setting); err != nil {
+		return nil, err
 	}
 	unlock, err := a.lockKitBuild(ctx, cacheKey, src.Dir)
 	if err != nil {

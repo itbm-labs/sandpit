@@ -163,7 +163,7 @@ func (m *manager) dialSSH(ctx context.Context, key string) (net.Conn, *Error) {
 	if xerr != nil {
 		return nil, xerr
 	}
-	rt, xerr := m.guestRuntime(e)
+	rt, xerr := m.readyRuntime(ctx, e)
 	if xerr != nil {
 		return nil, xerr
 	}

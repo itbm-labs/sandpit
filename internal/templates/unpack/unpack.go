@@ -27,6 +27,7 @@ package unpack
 
 import (
 	"context"
+	"errors"
 	"io"
 )
 
@@ -48,9 +49,34 @@ type Options struct {
 
 // Layers extracts each layer blob file into dst, in order. A blob is a tar,
 // a gzip tar or a zstd tar; Layers detects the compression from the magic
-// bytes.
+// bytes. It decompresses the next layers while it writes one (ReadAhead).
 func Layers(ctx context.Context, blobs []string, dst string, opts Options) error {
-	return extractLayers(ctx, blobs, dst, opts)
+	return extractFolders(ctx, []Folder{{Dir: dst, Layers: blobs}}, opts, nil)
+}
+
+// Folder is one folder of a root file system that several folders give
+// together, each above the one before it, as the layers of overlayfs.
+type Folder struct {
+	// Dir is the folder.
+	Dir string `json:"dir"`
+	// Layers are the blob files to extract into the folder, in order. A
+	// folder with no layers is complete: it is only below the next ones.
+	Layers []string `json:"layers,omitempty"`
+}
+
+// ErrNoStack is returned when the host cannot unpack an image into several
+// folders, for example because overlayfs does not work there. Then the
+// layers can go into one folder.
+var ErrNoStack = errors.New("this host cannot unpack the layers into separate folders")
+
+// Folders extracts the layers of each folder, in order. Before the first
+// layer of the folder i, it calls target, which gives the folder to write
+// to and a function that runs after the last layer. target puts the folder
+// above the folders before it, so that the whiteouts and the hard links of
+// a layer find the files of the lower layers. The limits of opts apply to
+// all the folders together.
+func Folders(ctx context.Context, folders []Folder, opts Options, target func(i int) (dir string, done func() error, err error)) error {
+	return extractFolders(ctx, folders, opts, target)
 }
 
 // Tar extracts one uncompressed tar stream into dst.

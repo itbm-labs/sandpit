@@ -155,7 +155,10 @@ func Run(cfg Config) error {
 	if strings.TrimSpace(cfg.Host) == editor.LocalHost {
 		cfg.Host = ""
 	}
-	c, err := client.New(cfg.Host, client.WithUserAgent("sandpit-desktop/"+cfg.Version))
+	c, err := client.New(cfg.Host,
+		client.WithUserAgent("sandpit-desktop/"+cfg.Version),
+		// The terminal of the app (xterm.js) shows 24-bit colours.
+		client.WithTerminal(map[string]string{"COLORTERM": "truecolor"}))
 	if err != nil {
 		return fmt.Errorf("cannot use the daemon host: %w", err)
 	}

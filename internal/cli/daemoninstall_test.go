@@ -130,7 +130,7 @@ func TestDaemonInstall(t *testing.T) {
 	}
 
 	f.on, f.lingerErr = false, errors.New("turn on lingering: Interactive authentication required.")
-	if code := h.run("daemon", "install", "--linger"); code != 1 || !strings.Contains(h.errs(), "authentication required") || !strings.Contains(h.errs(), "Hint: Run: sudo loginctl enable-linger user") {
+	if code := h.run("daemon", "install", "--linger"); code != 125 || !strings.Contains(h.errs(), "authentication required") || !strings.Contains(h.errs(), "Hint: Run: sudo loginctl enable-linger user") {
 		t.Errorf("--linger with no rights: exit %d, %q", code, h.errs())
 	}
 }

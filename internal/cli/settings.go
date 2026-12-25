@@ -362,8 +362,9 @@ with a password, for example the URL of a proxy, use --value-stdin: the
 command then reads the VALUE from stdin. In a terminal, it asks for the VALUE
 with no echo.
 
-An entry of a map has its name after the key: agents.claude, or
-credentials.rate_limits.anthropic.`,
+An entry of a map has its name after the key, for example
+credentials.rate_limits.anthropic. An entry of agents has the keys template
+and version: agents.claude.version. The key agents.claude is the template.`,
 		Example: `  sandpit settings set approvals.enabled true
   sandpit settings set resources.memory 8GiB
   sandpit settings set hooks.start /usr/local/bin/one /usr/local/bin/two
@@ -424,6 +425,7 @@ func unknownEntry(ctx context.Context, f *settingsFile, key string) string {
 		return clean(" Did you mean " + key + strings.Join(near, " or "+key) + "?")
 	}
 	if name, ok := strings.CutPrefix(key, "agents."); ok {
+		name, _, _ = strings.Cut(name, ".") // Without .template and .version.
 		if _, known := agents.Lookup(name); known {
 			return ""
 		}
@@ -435,7 +437,7 @@ func unknownEntry(ctx context.Context, f *settingsFile, key string) string {
 		if hint == "" {
 			hint = " The agents are " + strings.Join(names, ", ") + "."
 		}
-		return fmt.Sprintf("No agent has the name %q, so %s has no effect.%s", name, clean(key), hint)
+		return fmt.Sprintf("No agent has the name %q, so %s has no effect.%s", name, clean("agents."+name), hint)
 	}
 	name, ok := strings.CutPrefix(key, "credentials.rate_limits.")
 	if !ok || !f.running || name == config.AnyBinding || strings.HasPrefix(name, "kit:") || strings.HasPrefix(name, "mcp:") {
@@ -796,9 +798,16 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 		}
 		if err := config.CheckChange(old, data); err != nil {
 			fmt.Fprintf(a.errOut, "The new text has an error: %s\n", clean(err.Error()))
+			// The answer no gives the exit code 1. With no question, the
+			// wrong text is an error.
+			ask := a.canAsk()
 			if again, aerr := a.askAgain(); aerr != nil || !again {
 				keep = true
-				return &cmdError{msg: "the settings file did not change", hint: "Your text is in " + tmp}
+				msg, hint := "the settings file did not change", "Your text is in "+tmp
+				if ask && aerr == nil {
+					return &stopError{code: exitFailed, msg: msg, hint: hint}
+				}
+				return &cmdError{msg: msg, hint: hint}
 			}
 			continue
 		}

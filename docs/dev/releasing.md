@@ -112,7 +112,12 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 13. Changelog and documentation (`check`): this job runs before all other
     jobs. It runs `scripts/release-check.sh` for the tag, with `--sdk` when
     the SDK jobs are on.
-14. Homebrew formula (`homebrew`): after a release with the macOS tarballs,
+14. Digests of the base templates (`base-digests`): before the builds, the
+    job runs `make base-digests` and checks the cosign signature of each
+    image. The builds pin the base templates to these digests with
+    `-ldflags -X`. When the registry does not have all the base templates,
+    the job shows a warning, and the release has no pins.
+15. Homebrew formula (`homebrew`): after a release with the macOS tarballs,
     `scripts/homebrew-formula.sh` writes the formula `sandpit.rb` from the
     template `packaging/homebrew/sandpit.rb` and from `checksums.txt`. The
     job installs and tests the formula on an Apple silicon runner, and adds
@@ -271,8 +276,11 @@ releases of `internal/update/updatetest`.
 
 ## The templates
 
-The base template in `templates/base` goes to `ghcr.io/itbm-labs/sandpit`. CI
-builds it again each week and signs it with cosign. CI builds the agent
+`templates/base` makes the three base templates `base:1-slim`,
+`base:1-docker` and `base:1` in `ghcr.io/itbm-labs/sandpit`. CI builds them
+again each week and signs them with cosign. Each build also has a tag with
+its date, for example `base:1-20261224-slim`. Do not delete these images from
+the registry: the releases pin them by digest. CI builds the agent
 templates only to check their Dockerfiles. The Sandpit binaries embed the
 agent folders and `templates/docker-bake.hcl` (the Go package in
 `templates/`), and Sandpit builds each agent template on the computer of

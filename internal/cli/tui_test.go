@@ -217,6 +217,59 @@ func TestTUIAttach(t *testing.T) {
 	}
 }
 
+// TestTUIContinue checks the c key: a stopped sandbox starts with no agent
+// session, and then the agent goes on with its last conversation. An agent
+// that runs keeps its conversation, and the CLI says so.
+func TestTUIContinue(t *testing.T) {
+	h, w, done := tuiAttachHarness(t, api.SandboxStateStopped)
+	h.srv.Lock()
+	h.srv.Conversation = true
+	h.srv.Unlock()
+	back := func(n int) {
+		t.Helper()
+		waitUntil(t, "the attach starts", func() bool {
+			return strings.Count(h.errs(), "Attached to box.") == n
+		})
+		typeKeys(t, w, "\x10\x11")
+		waitUntil(t, "the dashboard comes back", func() bool {
+			h.term.mu.Lock()
+			defer h.term.mu.Unlock()
+			return h.term.restored == n
+		})
+	}
+	typeKeys(t, w, "c")
+	back(1)
+	reqs := h.srv.RequestsTo("POST", "/v1/sandboxes/box/start")
+	if len(reqs) != 1 || !strings.Contains(reqs[0].Query, "start_agent=false") {
+		t.Errorf("start requests %+v, want one with no agent session", reqs)
+	}
+	if strings.Contains(h.errs(), "runs already") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	typeKeys(t, w, "c")
+	back(2)
+	if !strings.Contains(h.errs(), "The agent of sandbox box runs already, so it goes on with its current conversation.") {
+		t.Errorf("stderr = %q, want that the agent runs", h.errs())
+	}
+	typeKeys(t, w, "q")
+	waitExit(t, h, done, 0)
+
+	h.srv.Lock()
+	defer h.srv.Unlock()
+	resumed := 0
+	for _, x := range h.srv.Execs {
+		if x.Request.Agent == nil || !*x.Request.Agent || x.Request.Cmd != nil {
+			t.Errorf("exec request = %+v, want the agent session", x.Request)
+		}
+		if x.Request.Resume != nil && *x.Request.Resume {
+			resumed++
+		}
+	}
+	if resumed != 1 {
+		t.Errorf("%d execs continued the conversation, want 1", resumed)
+	}
+}
+
 // TestTUIShell checks the t key: it starts a stopped sandbox, opens a login
 // shell, and the end of the shell goes back to the dashboard.
 func TestTUIShell(t *testing.T) {

@@ -50,8 +50,8 @@ func TestCreateAccount(t *testing.T) {
 		code int
 		want string
 	}{
-		{"nosuch", 1, "the account nosuch has no secret"},
-		{"work,home", 1, "the accounts work and home both have a secret github"},
+		{"nosuch", 125, "the account nosuch has no secret"},
+		{"work,home", 125, "the accounts work and home both have a secret github"},
 		{"Work", 125, "bad --account"},
 		{"=work", 125, "bad --account"},
 		{"github=", 125, "bad --account"},
@@ -79,11 +79,11 @@ func TestRunAccountExisting(t *testing.T) {
 		t.Errorf("stderr %q", h.errs())
 	}
 	h.mustRun(0, "run", "claude", ws, "--detach")
-	if code := h.run("run", "claude", ws, "--detach", "--account", "work"); code != 1 ||
+	if code := h.run("run", "claude", ws, "--detach", "--account", "work"); code != 125 ||
 		!strings.Contains(h.errs(), "sandbox claude-app exists, and it does not use the account work for anthropic") || !strings.Contains(h.errs(), "give another --name") {
 		t.Errorf("another account: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("create", "claude", ws, "--account", "work"); code != 1 ||
+	if code := h.run("create", "claude", ws, "--account", "work"); code != 125 ||
 		!strings.Contains(h.errs(), "sandbox claude-app exists with other options: --account anthropic=work, github=work (it has github=home)") || strings.Contains(h.errs(), "sandpit update") {
 		t.Errorf("create with another account: exit %d, %q", code, h.errs())
 	}
@@ -100,6 +100,8 @@ func TestRunAccountExisting(t *testing.T) {
 // host at create.
 func TestCreateSSHAgentWarnings(t *testing.T) {
 	h := newHarness(t)
+	// With a credential, create gives no warning about a missing one.
+	h.srv.Secrets["global/anthropic"] = api.Secret{Scope: "global", Name: "anthropic", Kind: api.SecretKindService}
 	create := func(name string, key string) string {
 		t.Helper()
 		h.mustRun(0, "create", "claude", h.workspace(name), "--ssh-agent", "--ssh-key", key)

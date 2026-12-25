@@ -8,8 +8,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The options of run and create for a sandbox that exists. Most options are
@@ -28,6 +30,9 @@ type otherOption struct {
 	// update is the option of sandpit update that gives the sandbox the new
 	// value, or "" when only a new sandbox can have it.
 	update string
+	// add tells how to give the sandbox the option with another command than
+	// sandpit update, or is "".
+	add string
 	// unknown tells that the daemon does not show the value of the sandbox.
 	// So the CLI cannot tell if the value is another one.
 	unknown bool
@@ -60,7 +65,19 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 		add(otherOption{flag: "the PATH " + *req.Workspace, now: orNone(str(sb.Workspace))})
 	}
 	if req.Template != nil && normalKitRef(sb.Template.Ref) != normalKitRef(*req.Template) {
-		add(otherOption{flag: "--template " + *req.Template, now: orNone(sb.Template.Ref)})
+		o := otherOption{flag: "--template " + *req.Template, now: orNone(sb.Template.Ref)}
+		base, short := officialtemplates.LookupBase(*req.Template)
+		short = short && sb.Template.Base != nil
+		if short {
+			o.now = "the base template " + *sb.Template.Base
+			if base.Name == officialtemplates.BaseDocker {
+				o.add = "To add Docker to the sandbox, run: sandpit exec -u root " + sb.Name + " -- sandpit-add-docker"
+			}
+		}
+		// A base template with more than the option asks for is no change.
+		if !short || !officialtemplates.BaseCovers(*sb.Template.Base, base.Name) {
+			add(o)
+		}
 	}
 	if b := str(req.Backend); b != "" && b != "auto" && b != sb.Backend && !(b == "microvm" && slices.Contains(microVMs, sb.Backend)) {
 		add(otherOption{flag: "--backend " + b, now: orNone(sb.Backend)})
@@ -92,7 +109,7 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 		add(otherOption{flag: "--account " + accountsText(*req.Accounts), now: orNone(accountsText(val(sb.Accounts))), daemon: true})
 	}
 	for _, m := range deref(req.Mounts) {
-		i := slices.IndexFunc(now.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination })
+		i := envfile.MountAt(now.Mounts, m.Destination)
 		if i >= 0 && sameFolder(now.Mounts[i].Source, m.Source, remote) && val(now.Mounts[i].ReadOnly) == val(m.ReadOnly) {
 			continue
 		}
@@ -158,8 +175,13 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 	if req.Kits != nil && kitArgsGiven(*req.Kits) {
 		add(otherOption{flag: "the arguments of --kit", unknown: true, daemon: true})
 	}
-	if req.AgentArgs != nil {
-		add(otherOption{flag: "the agent arguments", unknown: true})
+	if v := req.AgentConfig; v != nil && *v != val(sb.AgentConfig) {
+		add(otherOption{flag: fmt.Sprintf("--%s=%t", agentConfigFlag, *v), daemon: true})
+	}
+	// A daemon of an earlier version does not show the agent arguments.
+	if req.AgentArgs != nil && !slices.Equal(*req.AgentArgs, strs(sb.AgentArgs)) {
+		add(otherOption{flag: "the agent arguments", unknown: true,
+			add: fmt.Sprintf("For the arguments of one run, use: sandpit run --name %s %s -- ARGS", sb.Name, sb.Agent)})
 	}
 	return out
 }
@@ -205,11 +227,13 @@ func orNone(s string) string {
 // optionsHint tells how to get the options: with sandpit update, or with
 // another sandbox.
 func optionsHint(sb *api.Sandbox, opts []otherOption) string {
-	var update, fixed, kit []string
+	var update, fixed, kit, more []string
 	for _, o := range opts {
 		switch {
 		case o.update != "":
 			update = append(update, o.update)
+		case o.add != "":
+			more = append(more, clean(o.add))
 		case sb.Kit != nil:
 			kit = append(kit, o.flag)
 		default:
@@ -221,12 +245,13 @@ func optionsHint(sb *api.Sandbox, opts []otherOption) string {
 	if len(update) > 0 {
 		out = append(out, fmt.Sprintf("To change the sandbox, run: sandpit update %s %s", name, clean(strings.Join(update, " "))))
 	}
+	out = append(out, more...)
 	if len(kit) > 0 {
 		out = append(out, fmt.Sprintf("To change its kits, run: sandpit recreate %s --kit REF", name))
 	}
 	if len(fixed) > 0 {
 		what := "these options"
-		if len(update) > 0 {
+		if len(update)+len(more) > 0 {
 			what = clean(strings.Join(fixed, ", "))
 		}
 		out = append(out, fmt.Sprintf("Only a new sandbox can have %s: give it another --name, or remove this sandbox first with: sandpit rm %s", what, name))

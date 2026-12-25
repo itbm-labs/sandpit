@@ -5,6 +5,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 )
@@ -15,6 +16,9 @@ type envSpec struct {
 	// the OCI spec gives to PID 1.
 	Image []string
 	User  userInfo
+	// Terminal are the variables of the terminal of the client. Only a
+	// session with TTY gets them.
+	Terminal map[string]string
 	// Config is guestproto.Config.Env.
 	Config map[string]string
 	// CA are the CA variables of the boot step. They do not replace a value
@@ -26,9 +30,10 @@ type envSpec struct {
 }
 
 // buildEnv returns the session environment, sorted by name. The layers are,
-// in order: the image environment, the user variables, Config.Env, the CA
-// variables (only when Config.Env does not set them), and the request
-// environment. TERM and LANG get a default when no layer sets them.
+// in order: the image environment, the user variables, the variables of the
+// terminal, Config.Env, the CA variables (only when Config.Env does not set
+// them), and the request environment. So a value that the user gives wins over
+// the value of the terminal. TERM and LANG get a default when no layer sets them.
 func buildEnv(s envSpec) []string {
 	m := map[string]string{}
 	for _, kv := range s.Image {
@@ -44,17 +49,16 @@ func buildEnv(s envSpec) []string {
 	m["USER"] = s.User.Name
 	m["LOGNAME"] = s.User.Name
 	m["SHELL"] = s.User.Shell
-	for k, v := range s.Config {
-		m[k] = v
+	if s.TTY {
+		maps.Copy(m, s.Terminal)
 	}
+	maps.Copy(m, s.Config)
 	for k, v := range s.CA {
 		if _, set := s.Config[k]; !set {
 			m[k] = v
 		}
 	}
-	for k, v := range s.Request {
-		m[k] = v
-	}
+	maps.Copy(m, s.Request)
 	if _, ok := m["TERM"]; !ok && s.TTY {
 		m["TERM"] = "xterm-256color"
 	}

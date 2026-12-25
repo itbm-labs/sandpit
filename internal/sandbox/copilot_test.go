@@ -35,7 +35,7 @@ func TestCopilotSecretWarning(t *testing.T) {
 	if err := lp.AppendImage(img, layout.WithAnnotations(map[string]string{"org.opencontainers.image.ref.name": "copilot"})); err != nil {
 		t.Fatal(err)
 	}
-	te.setSettings(func(s *config.Settings) { s.Agents["shell"] = "oci-layout:" + dir + ":copilot" })
+	te.setSettings(func(s *config.Settings) { s.Agents["shell"] = config.Agent{Template: "oci-layout:" + dir + ":copilot"} })
 
 	// No secret: no warning.
 	sb := te.create(CreateRequest{Agent: "shell", Name: "cop1"})

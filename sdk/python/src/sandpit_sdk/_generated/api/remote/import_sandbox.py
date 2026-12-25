@@ -15,6 +15,7 @@ def _get_kwargs(
     name: str | Unset = UNSET,
     workspace: str | Unset = UNSET,
     drop_mounts: bool | Unset = False,
+    allow_sensitive_folders: bool | Unset = UNSET,
     backend: str | Unset = UNSET,
     start: bool | Unset = False,
     idempotency_key: str | Unset = UNSET,
@@ -30,6 +31,8 @@ def _get_kwargs(
     params["workspace"] = workspace
 
     params["drop_mounts"] = drop_mounts
+
+    params["allow_sensitive_folders"] = allow_sensitive_folders
 
     params["backend"] = backend
 
@@ -77,6 +80,7 @@ def sync_detailed(
     name: str | Unset = UNSET,
     workspace: str | Unset = UNSET,
     drop_mounts: bool | Unset = False,
+    allow_sensitive_folders: bool | Unset = UNSET,
     backend: str | Unset = UNSET,
     start: bool | Unset = False,
     idempotency_key: str | Unset = UNSET,
@@ -93,6 +97,7 @@ def sync_detailed(
         name (str | Unset):
         workspace (str | Unset):
         drop_mounts (bool | Unset):  Default: False.
+        allow_sensitive_folders (bool | Unset):
         backend (str | Unset):
         start (bool | Unset):  Default: False.
         idempotency_key (str | Unset):
@@ -111,6 +116,7 @@ def sync_detailed(
         name=name,
         workspace=workspace,
         drop_mounts=drop_mounts,
+        allow_sensitive_folders=allow_sensitive_folders,
         backend=backend,
         start=start,
         idempotency_key=idempotency_key,
@@ -130,6 +136,7 @@ def sync(
     name: str | Unset = UNSET,
     workspace: str | Unset = UNSET,
     drop_mounts: bool | Unset = False,
+    allow_sensitive_folders: bool | Unset = UNSET,
     backend: str | Unset = UNSET,
     start: bool | Unset = False,
     idempotency_key: str | Unset = UNSET,
@@ -146,6 +153,7 @@ def sync(
         name (str | Unset):
         workspace (str | Unset):
         drop_mounts (bool | Unset):  Default: False.
+        allow_sensitive_folders (bool | Unset):
         backend (str | Unset):
         start (bool | Unset):  Default: False.
         idempotency_key (str | Unset):
@@ -165,6 +173,7 @@ def sync(
         name=name,
         workspace=workspace,
         drop_mounts=drop_mounts,
+        allow_sensitive_folders=allow_sensitive_folders,
         backend=backend,
         start=start,
         idempotency_key=idempotency_key,
@@ -178,6 +187,7 @@ async def asyncio_detailed(
     name: str | Unset = UNSET,
     workspace: str | Unset = UNSET,
     drop_mounts: bool | Unset = False,
+    allow_sensitive_folders: bool | Unset = UNSET,
     backend: str | Unset = UNSET,
     start: bool | Unset = False,
     idempotency_key: str | Unset = UNSET,
@@ -194,6 +204,7 @@ async def asyncio_detailed(
         name (str | Unset):
         workspace (str | Unset):
         drop_mounts (bool | Unset):  Default: False.
+        allow_sensitive_folders (bool | Unset):
         backend (str | Unset):
         start (bool | Unset):  Default: False.
         idempotency_key (str | Unset):
@@ -212,6 +223,7 @@ async def asyncio_detailed(
         name=name,
         workspace=workspace,
         drop_mounts=drop_mounts,
+        allow_sensitive_folders=allow_sensitive_folders,
         backend=backend,
         start=start,
         idempotency_key=idempotency_key,
@@ -229,6 +241,7 @@ async def asyncio(
     name: str | Unset = UNSET,
     workspace: str | Unset = UNSET,
     drop_mounts: bool | Unset = False,
+    allow_sensitive_folders: bool | Unset = UNSET,
     backend: str | Unset = UNSET,
     start: bool | Unset = False,
     idempotency_key: str | Unset = UNSET,
@@ -245,6 +258,7 @@ async def asyncio(
         name (str | Unset):
         workspace (str | Unset):
         drop_mounts (bool | Unset):  Default: False.
+        allow_sensitive_folders (bool | Unset):
         backend (str | Unset):
         start (bool | Unset):  Default: False.
         idempotency_key (str | Unset):
@@ -265,6 +279,7 @@ async def asyncio(
             name=name,
             workspace=workspace,
             drop_mounts=drop_mounts,
+            allow_sensitive_folders=allow_sensitive_folders,
             backend=backend,
             start=start,
             idempotency_key=idempotency_key,

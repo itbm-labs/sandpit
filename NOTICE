@@ -32,6 +32,16 @@ in the tarballs and /usr/share/doc/sandpit/licenses/gvisor.txt in the
 packages.
 
 -------------------------------------------------------------------------------
+Docker Agent
+https://github.com/docker/docker-agent
+Licensed under the Apache License, Version 2.0.
+
+The Sandpit binaries contain the file templates/docker-agent/sandpit.yaml.
+It holds the description, the instruction and the settings of the default
+agent of Docker Agent, with the changes that the comments of the file
+explain.
+
+-------------------------------------------------------------------------------
 libkrun
 https://github.com/libkrun/libkrun
 Copyright The libkrun Authors (see the AUTHORS file of libkrun)

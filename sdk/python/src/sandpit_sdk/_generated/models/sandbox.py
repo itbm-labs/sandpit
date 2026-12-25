@@ -74,6 +74,10 @@ class Sandbox:
             the sandbox has a workspace, the first mount is the workspace.
         created_at (datetime.datetime):
         workspace (str | Unset): Empty for a mountless sandbox.
+        operation (str | Unset): The ID of the operation that works on the sandbox now, for
+            example the create of another client. Only `GET
+            /v1/sandboxes/{id}` gives it, and only in the states `creating`,
+            `starting`, `stopping` and `removing`.
         error (str | Unset):
         repair (SandboxRepair | Unset): What a sandbox needs before it can start again. A sandbox gets it
             when an operation on it fails half way, or when the daemon or the
@@ -104,6 +108,9 @@ class Sandbox:
               and the daemon stopped it.
         shadows (list[str] | Unset):
         workdir (str | Unset): The folder where the agent starts.
+        agent_args (list[str] | Unset): The arguments that the sandbox keeps for each start of the agent.
+        agent_config (bool | Unset): True when the sandbox gets the configuration files of the user for the agent at its
+            next start.
         started_at (datetime.datetime | None | Unset):
         limited (list[str] | Unset): Features that work only partly in this sandbox:
 
@@ -181,11 +188,14 @@ class Sandbox:
     mounts: list[Mount]
     created_at: datetime.datetime
     workspace: str | Unset = UNSET
+    operation: str | Unset = UNSET
     error: str | Unset = UNSET
     repair: SandboxRepair | Unset = UNSET
     stop_reason: str | Unset = UNSET
     shadows: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
+    agent_args: list[str] | Unset = UNSET
+    agent_config: bool | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     limited: list[str] | Unset = UNSET
     warnings: list[str] | Unset = UNSET
@@ -240,6 +250,8 @@ class Sandbox:
 
         workspace = self.workspace
 
+        operation = self.operation
+
         error = self.error
 
         repair: str | Unset = UNSET
@@ -253,6 +265,12 @@ class Sandbox:
             shadows = self.shadows
 
         workdir = self.workdir
+
+        agent_args: list[str] | Unset = UNSET
+        if not isinstance(self.agent_args, Unset):
+            agent_args = self.agent_args
+
+        agent_config = self.agent_config
 
         started_at: None | str | Unset
         if isinstance(self.started_at, Unset):
@@ -367,6 +385,8 @@ class Sandbox:
         )
         if workspace is not UNSET:
             field_dict["workspace"] = workspace
+        if operation is not UNSET:
+            field_dict["operation"] = operation
         if error is not UNSET:
             field_dict["error"] = error
         if repair is not UNSET:
@@ -377,6 +397,10 @@ class Sandbox:
             field_dict["shadows"] = shadows
         if workdir is not UNSET:
             field_dict["workdir"] = workdir
+        if agent_args is not UNSET:
+            field_dict["agent_args"] = agent_args
+        if agent_config is not UNSET:
+            field_dict["agent_config"] = agent_config
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
         if limited is not UNSET:
@@ -478,6 +502,8 @@ class Sandbox:
 
         workspace = d.pop("workspace", UNSET)
 
+        operation = d.pop("operation", UNSET)
+
         error = d.pop("error", UNSET)
 
         _repair = d.pop("repair", UNSET)
@@ -492,6 +518,10 @@ class Sandbox:
         shadows = cast(list[str], d.pop("shadows", UNSET))
 
         workdir = d.pop("workdir", UNSET)
+
+        agent_args = cast(list[str], d.pop("agent_args", UNSET))
+
+        agent_config = d.pop("agent_config", UNSET)
 
         def _parse_started_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -644,11 +674,14 @@ class Sandbox:
             mounts=mounts,
             created_at=created_at,
             workspace=workspace,
+            operation=operation,
             error=error,
             repair=repair,
             stop_reason=stop_reason,
             shadows=shadows,
             workdir=workdir,
+            agent_args=agent_args,
+            agent_config=agent_config,
             started_at=started_at,
             limited=limited,
             warnings=warnings,

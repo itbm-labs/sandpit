@@ -236,7 +236,7 @@ func TestPullLayout(t *testing.T) {
 		t.Errorf("size %d usage %d", tmpl.SizeBytes, s.Usage())
 	}
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"pulling oci-layout:", "copying layer 1/2", "unpacking 2 layers", "pulled "} {
+	for _, want := range []string{"pulling oci-layout:", "copying the image (", "unpacking 2 layers", "pulled "} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("progress has no %q:\n%s", want, joined)
 		}
@@ -1060,5 +1060,19 @@ func TestSplitLayoutTag(t *testing.T) {
 		if p, tag := splitLayoutTag(tt.in); p != tt.path || tag != tt.tag {
 			t.Errorf("%s %q: %q %q, want %q %q", tt.goos, tt.in, p, tag, tt.path, tt.tag)
 		}
+	}
+}
+
+func TestAgentVersion(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", "1.2.3": "1.2.3", "v1.2.3-rc.1+x": "v1.2.3-rc.1+x", "nightly": "nightly",
+		"1.2 3": "", "1.2.3\n": "", "\x1b[2J": "", "1.2.3\u202e": "", strings.Repeat("1", 65): "",
+	} {
+		if got := AgentVersion(map[string]string{LabelAgentVersion: in}); got != want {
+			t.Errorf("AgentVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := AgentVersion(nil); got != "" {
+		t.Errorf("no labels: %q", got)
 	}
 }

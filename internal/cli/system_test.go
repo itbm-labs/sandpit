@@ -932,7 +932,7 @@ func TestDaemonStopPIDFile(t *testing.T) {
 
 func TestDaemonLogs(t *testing.T) {
 	h := newHarness(t)
-	if code := h.run("daemon", "logs"); code != 1 || !strings.Contains(h.errs(), "Hint: With systemd, run: journalctl --user -u sandpitd") {
+	if code := h.run("daemon", "logs"); code != 125 || !strings.Contains(h.errs(), "Hint: With systemd, run: journalctl --user -u sandpitd") {
 		t.Errorf("no log: exit %d, %q", code, h.errs())
 	}
 	if err := os.MkdirAll(h.paths.StateDir, 0o700); err != nil {
@@ -1093,7 +1093,7 @@ func TestSystemCommands(t *testing.T) {
 		}
 	}
 
-	if code := h.run("--no-input", "reset"); code != 1 || !strings.Contains(h.errs(), "Hint: Run: sandpit reset -f") {
+	if code := h.run("--no-input", "reset"); code != 125 || !strings.Contains(h.errs(), "Hint: Run: sandpit reset -f") {
 		t.Errorf("reset --no-input: exit %d, %q", code, h.errs())
 	}
 	h.mustRun(0, "reset", "-f")

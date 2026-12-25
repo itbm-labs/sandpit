@@ -379,13 +379,16 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			extra = append(extra, backend.Mount{Source: src, Destination: mt.Destination, ReadOnly: mt.ReadOnly})
 		}
 	}
-	if _, xerr := m.checkMounts(extra); xerr != nil {
+	if _, xerr := m.checkMounts(extra, ""); xerr != nil {
 		return nil, nil, xerr
 	}
 	if mode == ModeReview {
 		if xerr := checkReviewMounts(extra); xerr != nil {
 			return nil, nil, xerr
 		}
+	}
+	if xerr := m.checkSensitive(CreateRequest{AllowSensitive: o.AllowSensitive}, ws.RealPath, extra); xerr != nil {
+		pl.problem(ProblemSensitiveFolder, moveSensitiveHint, "%s", xerr.Message)
 	}
 
 	// The shadow folders: paths in the workspace of the source become
@@ -620,8 +623,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			Labels:    labels,
 			Accounts:  accounts,
 
-			RestartPolicy: policy,
-			IdleTimeout:   idle,
+			RestartPolicy:  policy,
+			IdleTimeout:    idle,
+			AllowSensitive: o.AllowSensitive,
 		},
 		shadowDirs:    shadowDirs,
 		workdir:       workdir,
@@ -800,7 +804,7 @@ func planError(p *ImportPlan) *Error {
 		code = CodeUnavailable
 	case ProblemKitMissing:
 		code = CodeConflict
-	case ProblemKitApprovalRequired:
+	case ProblemKitApprovalRequired, ProblemSensitiveFolder:
 		code = CodeForbidden
 	}
 	msg := pr.Message
@@ -810,8 +814,11 @@ func planError(p *ImportPlan) *Error {
 		msg += fmt.Sprintf(" (and %d more problems)", n)
 	}
 	out := &Error{Code: code, Message: msg, Hint: pr.Hint}
-	if pr.Code == ProblemKitApprovalRequired {
+	switch pr.Code {
+	case ProblemKitApprovalRequired:
 		out.Reason = ReasonKitApprovalRequired
+	case ProblemSensitiveFolder:
+		out.Reason = ReasonSensitiveFolder
 	}
 	return out
 }
@@ -1472,8 +1479,7 @@ func moveTemplateError(ctx context.Context, err error) *Error {
 	case ctx.Err() != nil:
 		return asError(ctx.Err(), CodeUnavailable)
 	case isDiskFull(err):
-		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
-			"not enough free disk space for the sandbox import: %s", cleanText(err.Error(), maxErrText))
+		return diskFullError("for the sandbox import", err)
 	}
 	return newError(CodeInternal, "", "cannot keep the template of the imported sandbox: %s", cleanText(err.Error(), maxErrText))
 }

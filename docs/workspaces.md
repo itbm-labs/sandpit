@@ -480,7 +480,72 @@ changes that the stopped sandboxes lose.
    ```
 
 The first workspace folder is the primary one. The agent starts there.
-`SRC` is a host path and `DST` is an absolute path in the sandbox.
+`SRC` is a host path. `DST` is an absolute path in the sandbox, or a path
+that starts with `~/`, for the home folder of the sandbox user. For example,
+`--mount ~/src/notes:~/notes:ro` puts the folder at `~/notes` of the sandbox
+user.
+
+To give the agent your own instructions, skills and commands, you do not
+need a mount. See
+[Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+
+## Sensitive folders
+
+An agent can read all files of its workspace and of its mounts. So Sandpit
+does not use these host folders without your answer:
+
+- Your home folder, and each folder that holds it.
+- A folder with keys or logins, for example `~/.ssh`, `~/.aws`,
+  `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config`, `~/.claude` and
+  `~/.codex`. On macOS, also `~/Library`. On Windows, also `AppData`.
+- A file with a login, for example `~/.netrc` or `~/.docker/config.json`.
+
+A project in one of these folders is not sensitive, for example
+`~/src/my-app`, `~/.config/nvim` or `~/.claude/skills`. But each folder
+below `~/.ssh`, `~/.aws` and the other folders that have only keys is.
+Sandpit follows symbolic links before it checks a folder.
+
+In a terminal, Sandpit tells what the agent can read, and asks:
+
+```console
+$ sandpit run claude ~/src/my-app --mount ~/.aws:~/.aws:ro
+Warning: the mount /home/sam/.aws has private data. An agent in the sandbox can read ~/.aws (AWS credentials).
+Give the sandbox this folder all the same? [y/N]
+```
+
+The default answer is no. Use a project folder, or run the agent with no
+host folder:
+
+```console
+$ sandpit run claude --mode mountless
+```
+
+With no terminal, or with `--no-input`, the command stops. To accept the
+folder with no question, add `--allow-sensitive-folders` to `sandpit run`,
+`sandpit create`, `sandpit update`, `sandpit env up` or `sandpit move`.
+
+A sandbox must never see the folders of Sandpit. So you cannot use a folder
+that holds one of them, also not with `--allow-sensitive-folders`. Your home
+folder usually does, because the data folder is `~/.local/share/sandpit`:
+
+```console
+$ cd ~
+$ sandpit run claude
+Error: the workspace /home/sam is your home folder. An agent in the sandbox can read all your files, also ~/.ssh (SSH keys), ~/.aws (AWS credentials). It also holds the Sandpit folder /home/sam/.local/share/sandpit, which a sandbox must not see
+Hint: Use a project folder, or run the agent with no host folder: --mode mountless.
+```
+
+The settings are in `~/.config/sandpit`, so `~/.config` has the same limit.
+
+The daemon does the same check for each client. The desktop app asks in a
+dialog of its own. A request to the API gets `403 forbidden` with
+the reason `sensitive_folder`, and `allow_sensitive_folders` accepts the
+folder. The check is only for a new sandbox, and for a folder that
+`sandpit update --mount` adds. A sandbox that you made with an earlier version
+keeps its folders.
+
+The check knows only the usual places. Look at the files of a folder
+before you give it to an agent.
 
 ## Folders in a microVM
 

@@ -268,9 +268,9 @@ func kitSessionCommand(kc *guestproto.KitConfig, argv []string, env map[string]s
 	if len(argv) == 0 || argv[0] == "" {
 		return kitSessionRun{}, errors.New("the kits give no command for this verb")
 	}
+	argv = kc.WorkloadCommand(argv)
 	env = maps.Clone(env)
 	if kc.ImageUser {
-		argv = append([]string{"/bin/bash", "-c", `exec "$@"`, "bash"}, argv...)
 		for _, k := range sbxEnvNames {
 			delete(env, k)
 		}

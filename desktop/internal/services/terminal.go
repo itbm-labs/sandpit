@@ -2,10 +2,12 @@ package services
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // Limits of the terminal sessions.
@@ -38,6 +40,13 @@ type TerminalInfo struct {
 	Kind string `json:"kind"`
 	// Stream is the name of the Wails stream to open for the session.
 	Stream string `json:"stream"`
+	// Started tells that this call started the agent. It is false for a
+	// shell, for an agent that ran already and for a daemon of an earlier
+	// version.
+	Started bool `json:"started"`
+	// Resumed tells that this call started the agent with its last
+	// conversation.
+	Resumed bool `json:"resumed"`
 }
 
 // ExecInfo is a terminal session in the registry.
@@ -150,16 +159,7 @@ type TerminalService struct {
 // are the size of the terminal, from 1 to 1000; 0 gives 80 by 24. The
 // command starts when the front end attaches.
 func (s *TerminalService) Open(ctx context.Context, sandbox, kind string, cols, rows int) (*TerminalInfo, error) {
-	if err := checkID("sandbox", sandbox); err != nil {
-		return nil, err
-	}
-	if cols == 0 && rows == 0 {
-		cols, rows = 80, 24
-	}
-	if cols < 1 || cols > MaxTerminalSize || rows < 1 || rows > MaxTerminalSize {
-		return nil, invalidf("the terminal size must be from 1 to %d columns and rows", MaxTerminalSize)
-	}
-	req := api.ExecCreate{Tty: ptr(true), Stdin: ptr(true), Cols: &cols, Rows: &rows}
+	req := api.ExecCreate{}
 	switch kind {
 	case TerminalAgent:
 		req.Agent = ptr(true)
@@ -169,6 +169,40 @@ func (s *TerminalService) Open(ctx context.Context, sandbox, kind string, cols, 
 	default:
 		return nil, invalidf("the terminal kind must be agent or shell")
 	}
+	return s.open(ctx, sandbox, kind, req, cols, rows)
+}
+
+// Continue is Open for the agent session, but an agent that does not run
+// goes on with its last conversation. An agent with no earlier conversation
+// starts a new one, and an agent that runs keeps its conversation: Started
+// and Resumed of the result tell this.
+func (s *TerminalService) Continue(ctx context.Context, sandbox string, cols, rows int) (*TerminalInfo, error) {
+	if err := checkID("sandbox", sandbox); err != nil {
+		return nil, err
+	}
+	if err := checkAgentRun(ctx, s.d.Client); err != nil {
+		return nil, err
+	}
+	info, err := s.open(ctx, sandbox, TerminalAgent, api.ExecCreate{Agent: ptr(true), Resume: ptr(true)}, cols, rows)
+	var ce *client.Error
+	if errors.As(err, &ce) && ce.Reason == client.ReasonAgentRunning {
+		return s.open(ctx, sandbox, TerminalAgent, api.ExecCreate{Agent: ptr(true)}, cols, rows)
+	}
+	return info, err
+}
+
+// open makes the session of req with a terminal.
+func (s *TerminalService) open(ctx context.Context, sandbox, kind string, req api.ExecCreate, cols, rows int) (*TerminalInfo, error) {
+	if err := checkID("sandbox", sandbox); err != nil {
+		return nil, err
+	}
+	if cols == 0 && rows == 0 {
+		cols, rows = 80, 24
+	}
+	if cols < 1 || cols > MaxTerminalSize || rows < 1 || rows > MaxTerminalSize {
+		return nil, invalidf("the terminal size must be from 1 to %d columns and rows", MaxTerminalSize)
+	}
+	req.Tty, req.Stdin, req.Cols, req.Rows = ptr(true), ptr(true), &cols, &rows
 	if err := s.d.Execs.reserve(); err != nil {
 		return nil, err
 	}
@@ -178,7 +212,11 @@ func (s *TerminalService) Open(ctx context.Context, sandbox, kind string, cols, 
 		return nil, err
 	}
 	s.d.Execs.commit(ExecInfo{ID: x.Id, Sandbox: sandbox, Kind: kind})
-	return &TerminalInfo{ExecID: x.Id, Sandbox: sandbox, Kind: kind, Stream: StreamAttach}, nil
+	started := x.Started != nil && *x.Started
+	return &TerminalInfo{
+		ExecID: x.Id, Sandbox: sandbox, Kind: kind, Stream: StreamAttach,
+		Started: started, Resumed: started && x.Resumed != nil && *x.Resumed,
+	}, nil
 }
 
 // Close forgets a terminal session and closes its stream. The command in

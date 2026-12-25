@@ -24,7 +24,7 @@ internal/cli TestVersionWarning # The fake daemon has a Unix socket, or the test
 internal/cli TestAttachInput TestTUIAttach TestTUIShell # The terminal of the test is a file or a pipe, and not a Windows console.
 internal/cli TestCpOutDestinationLinks TestCpOutOneTopEntry TestKitBuild TestSplitLayoutSpec # File modes, file names or link errors of Unix.
 internal/cli TestDiffPathsAndContext TestDoctorSSHAgent TestEnvUpAsksForNewFile # Unix paths, or error texts of Unix.
-internal/cli TestFirstUseBaseFallback TestImportImageNotFile TestKitBuildErrors TestMoveCredentials # Unix paths, or error texts of Unix.
+internal/cli TestImportImageNotFile TestKitBuildErrors TestMoveCredentials # Unix paths, or error texts of Unix.
 
 internal/config TestCredentialHelperKeys TestDriverPluginKeys TestEventSinkKeys TestHookKeys # Unix paths, which are not absolute on Windows.
 internal/config TestNewKeys TestOAuthMirrorKeys TestReloadNewKeys TestReloadRemoteMCPSinkKeys # Unix paths, which are not absolute on Windows.

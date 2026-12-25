@@ -18,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // putFile writes a file and its folders.
@@ -94,7 +95,7 @@ func startInstalled(t *testing.T, h *harness, f *fakeService) *clienttest.Server
 	f.calls = nil
 	f.srv.AddSandbox(api.Sandbox{Name: "web", Agent: "claude", Mode: api.Review, State: api.SandboxStateRunning, Review: &api.ReviewInfo{Pending: 3}})
 	f.srv.Lock()
-	f.srv.Templates = builtOfficialTemplates(t)[:1]
+	f.srv.Templates = []api.Template{{Id: "0fc1a1000000", Ref: mustOfficialRef(t, "claude-code", officialtemplates.DefaultBaseImage()), SizeBytes: 1 << 30, Agent: ptr("claude")}}
 	f.srv.Unlock()
 	f.srv.AddSandbox(api.Sandbox{Name: "api", Agent: "claude", Mode: api.Clone, State: api.SandboxStateStopped})
 	return f.srv
@@ -110,7 +111,7 @@ func TestUninstall(t *testing.T) {
 			run := func(extra ...string) int { return h.run(append(slices.Clone(args), extra...)...) }
 
 			// With no terminal, it names the command that asks no question.
-			if code := run(); code != exitFailed || !strings.Contains(h.errs(), "Run: sandpit "+strings.Join(args, " ")+" -f") {
+			if code := run(); code != exitSandpit || !strings.Contains(h.errs(), "Run: sandpit "+strings.Join(args, " ")+" -f") {
 				t.Errorf("exit %d, %q", code, h.errs())
 			}
 			h.term.isTerm = true
@@ -377,7 +378,7 @@ func TestUninstallProblems(t *testing.T) {
 		}
 		return old(ctx, p, tree)
 	}
-	if code := h.run("uninstall", "-f"); code != exitFailed {
+	if code := h.run("uninstall", "-f"); code != exitSandpit {
 		t.Errorf("exit %d", code)
 	}
 	for _, want := range []string{

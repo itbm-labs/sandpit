@@ -33,13 +33,15 @@ commit SHAs.
 | `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). Then it boots sandboxes in the microVM driver: the `TestKVM` tests of `internal/backend/microvm`, for example the review overlay (`TestKVMReviewOverlay`) and the export VM (`TestKVMExportVM`). It shows the seccomp and Landlock records of the jail. |
 | `e2e-vz.yml` | Programs for macOS, Round 1 to Round 4, End-to-end tests (vz) | Pushes to `main` and pull requests that change the vz backend or its packaging: the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on Intel macOS runners of GitHub (`macos-15-intel`). It leaves out the end-to-end tests of the SDKs. The first job builds the programs. Each round (`e2e-vz-round.yml`) runs the tests that have no result yet in small groups, one group on each Mac. The last job reads all results: see [The end-to-end tests on a Mac](testing.md#the-end-to-end-tests-on-a-mac). On a manual run, the input `run` is a `-run` pattern, and the input `runner` selects the runner. For Apple silicon, select `self-hosted`: a Mac with the labels `self-hosted`, `macOS` and `ARM64`. At the end, each job stops the programs of the run that still run, because the helper of a sandbox keeps running when the daemon stops. A pull request never uses the self-hosted runner. |
 | `bench.yml` | Benchmarks | Each week and on a manual run: `make bench` on gVisor and on libkrun. It never runs for a pull request. See [Benchmarks](testing.md#benchmarks). |
-| `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
-| `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. When the repository cannot push to the registry (see `GHCR_TOKEN` in [Repository variables and secrets](#repository-variables-and-secrets)), the job only builds the template and shows a warning. |
-| `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image, or on a base template that it builds itself when the base job pushed no image. It pushes no image. |
-| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke` and `TestAgentOAuth` on it. |
+| `templates.yml` | Build all templates | Pull requests only: builds the three base templates and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
+| `templates.yml` | Test the base templates | On all events: builds the base templates for amd64 to Docker archives, and runs `TestBaseTemplates` on them. |
+| `templates.yml` | Build base | On `main`, each week and on a manual run, after the test of the base templates: builds, pushes and signs the base templates. The summary of the run shows their sizes. When the repository cannot push to the registry (see `GHCR_TOKEN` in [Repository variables and secrets](#repository-variables-and-secrets)), the job only builds the templates and shows a warning. |
+| `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new docker image, the default base template, or on a docker image that it builds itself when the base job pushed no image. It pushes no image. |
+| `templates.yml` | Check the pinned checksums | Pull requests only: `make agent-pins AGENT_PINS_FLAGS=-check`. |
+| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive. It compares the image with the layer that the daemon makes (`TestDockerfileImage`), and runs `TestAgentSmoke`, `TestAgentSmokeTerminal` and `TestAgentOAuth` on the image. A pull request that changes `internal/agents` also starts this workflow. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
 | `agents-latest.yml` | MCP configuration check (latest) | `scripts/mcp-config-check.sh --latest`. See [The MCP configuration check](#the-mcp-configuration-check). |
-| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke` and `TestAgentOAuth` on them. It pushes no image. |
+| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex`, `gemini`, `opencode` and `docker-agent` with the latest version of the agent, and runs `TestAgentSmoke`, `TestAgentSmokeTerminal` and `TestAgentOAuth` on them. It pushes no image. |
 | `e2e-openvmm.yml` | Guest artefacts, `openvmm.exe` (amd64) | Calls `guest.yml`, and builds `openvmm.exe` on a GitHub Windows runner with `packaging/windows/build-openvmm.ps1`, or gets it from the cache. |
 | `e2e-openvmm.yml` | End-to-end tests (openvmm) | Each night and on a manual run (with an optional `-run` pattern): the probe of the openvmm backend, then the end-to-end tests with `SANDPIT_E2E_BACKEND=openvmm` on a self-hosted runner with the labels `self-hosted`, `Windows` and `X64` and the Windows Hypervisor Platform. The runner runs as a standard user. The repository variable `SANDPIT_E2E_WINDOWS=true` turns the job on. It never runs for a pull request. |
 | `desktop.yml` | Desktop unit tests (no GTK) | `go vet`, the unit tests (race) and the fuzz targets of the desktop packages that do not need Wails. |
@@ -112,9 +114,9 @@ These repository variables and secrets turn on jobs or give them keys:
 | Name | Kind | Use |
 | --- | --- | --- |
 | `SANDPIT_AGENTS_LATEST` | Variable | `true` turns on `agents-latest.yml`. |
-| `GHCR_TOKEN` | Secret | A token with the `write:packages` scope, for the push of the base template to `TEMPLATE_REGISTRY`. The workflow does not use it when the registry is in `ghcr.io/<owner of the repository>`. |
+| `GHCR_TOKEN` | Secret | A token with the `write:packages` scope, for the push of the base templates to `TEMPLATE_REGISTRY`. The workflow does not use it when the registry is in `ghcr.io/<owner of the repository>`. |
 | `GHCR_USER` | Variable | The user name of `GHCR_TOKEN`. The workflow uses it only with that token. |
-| `TEMPLATE_REGISTRY` | Variable | The registry of the base template. The default is `ghcr.io/itbm-labs/sandpit`. |
+| `TEMPLATE_REGISTRY` | Variable | The registry of the base templates. The default is `ghcr.io/itbm-labs/sandpit`. |
 | `SANDPIT_CI_KITS` | Variable | `true` turns on the jobs of `kits.yml`. |
 | `SANDPIT_HELPERS_LATEST` | Variable | `true` turns on `helpers-latest.yml`. |
 | `SANDPIT_OCSF_DRIFT` | Variable | `true` turns on `ocsf-drift.yml`. |
@@ -172,8 +174,9 @@ Sandpit copies some OAuth values from the agents: the client IDs, the
 endpoints, the authorize parameters, the redirect forms and the names of
 the agent files. A new agent version can change them.
 `scripts/oauth-drift.sh` checks the values against the npm packages of
-the agents. It downloads the packages with `npm pack`. It never installs
-or runs a package.
+the agents. It also checks the keys of the files for the first start of an
+agent (`internal/agents/setup.go`). It downloads the packages with
+`npm pack`. It never installs or runs a package.
 
 ```console
 $ scripts/oauth-drift.sh
@@ -184,7 +187,10 @@ $ scripts/oauth-drift.sh gemini@0.71.1
 With no agent, the script checks `claude-code`, `codex` and `gemini`.
 Without `--latest`, it checks the pinned version of the Dockerfile of the
 official template. The exit code is 0 when the packages have all values,
-1 when a value is missing or a download fails, and 2 for a usage error.
+1 when a value is missing, a login scope is new or a download fails, and 2
+for a usage error. Add a new scope to `Scopes` or `GuestScopes` of the
+provider in `internal/oauth/provider.go`. A new scope does not stop a login
+in a sandbox.
 Run the script before you change the pinned version of one of these
 agents. It needs `npm` and `node`.
 
@@ -212,3 +218,38 @@ both entries, 1 when a check or an install fails, and 2 for a usage error.
 `NPM` and `GO` give the commands. `TMPDIR` needs about 1 GB of free space.
 `TIMEOUT` is the time limit of each agent command in seconds (default
 120).
+
+## Upgrade an agent
+
+The daemon makes the official agent templates from files of the vendors,
+with no Docker and no Dockerfile (see
+[Official agent templates](../design/internals.md#official-agent-templates)).
+`templates/<name>/Dockerfile` has the version and the checksums of these
+files. This is the pinned version, which the project tests. Users can
+select another version with `sandpit agent update` (see
+[Agent versions](../templates.md#agent-versions)). To see if a new version
+needs a change of Sandpit, run `sandpit agent update <agent>` with a
+development build.
+
+To upgrade the pinned version of an agent:
+
+1. Run the OAuth drift check and the MCP configuration check above with the
+   new version, when they cover the agent.
+2. Change the version of the agent in its Dockerfile.
+3. Run `make agent-pins AGENTS=<name>`. It writes the new checksums. It
+   stops when the agent needs another version of a dependency, for example
+   `GEMINI_NODE_PTY`. Then change that version too, and run it again.
+4. When the new version has other packages, change the recipe of the
+   template in `templates/layer.go`.
+5. Compare the image of the Dockerfile with the layer of the daemon. This
+   needs Docker, some gigabytes of free disk space and the network:
+
+   ```console
+   $ PLATFORMS=linux/amd64 docker buildx bake --allow fs.write=/var/tmp \
+       --provenance=false --file templates/docker-bake.hcl \
+       --set codex.output=type=docker,name=check/codex:1,dest=/var/tmp/codex.tar codex
+   $ SANDPIT_AGENT_IMAGES=codex=/var/tmp/codex.tar \
+       go test -count=1 -run TestDockerfileImage ./internal/templates/agentlayer
+   ```
+
+CI does steps 3 and 5 as a check in `templates.yml`.

@@ -63,6 +63,19 @@ class SystemInfo:
             from before the error. Not set when the file is good.
         settings_restart_keys (list[str] | Unset): The settings with a new value that applies only after a restart of
             the daemon.
+        features (list[str] | Unset): The names of the functions that a client can look for before it
+            uses them. A daemon that does not have a function leaves its
+            name out, and an old daemon does not send the field.
+            `official-templates`: the daemon makes the official agent
+            templates. `agent-versions`: the daemon has the operations
+            `listAgents` and `updateAgent`. `base-templates`: the daemon
+            knows the short names `slim`, `docker` and `full` of the base
+            templates.
+            `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+            and `headless`, and a create and a start have `start_agent`.
+            `sensitive-folders`: a create and an update have
+            `allow_sensitive_folders`.
+            `agent-config`: a create has `agent_config`.
     """
 
     version: str
@@ -93,6 +106,7 @@ class SystemInfo:
     log_level: LogLevel | Unset = UNSET
     settings_error: str | Unset = UNSET
     settings_restart_keys: list[str] | Unset = UNSET
+    features: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -173,6 +187,10 @@ class SystemInfo:
         if not isinstance(self.settings_restart_keys, Unset):
             settings_restart_keys = self.settings_restart_keys
 
+        features: list[str] | Unset = UNSET
+        if not isinstance(self.features, Unset):
+            features = self.features
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -224,6 +242,8 @@ class SystemInfo:
             field_dict["settings_error"] = settings_error
         if settings_restart_keys is not UNSET:
             field_dict["settings_restart_keys"] = settings_restart_keys
+        if features is not UNSET:
+            field_dict["features"] = features
 
         return field_dict
 
@@ -336,6 +356,8 @@ class SystemInfo:
 
         settings_restart_keys = cast(list[str], d.pop("settings_restart_keys", UNSET))
 
+        features = cast(list[str], d.pop("features", UNSET))
+
         system_info = cls(
             version=version,
             os=os,
@@ -365,6 +387,7 @@ class SystemInfo:
             log_level=log_level,
             settings_error=settings_error,
             settings_restart_keys=settings_restart_keys,
+            features=features,
         )
 
         system_info.additional_properties = d

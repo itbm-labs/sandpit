@@ -417,12 +417,7 @@ func cleanSubject(s string) string {
 // the route with the pattern. It returns nil when the principal can use
 // the route.
 func (s *server) authorize(r *http.Request, pattern string) *apiError {
-	need := s.scopes.need(pattern)
-	have := tokens.Scope(scopeOf(r))
-	if have.Allows(need) {
-		return nil
-	}
-	return insufficientScope(need, have)
+	return needScope(r, s.scopes.need(pattern))
 }
 
 // insufficientScope is the error for a principal with a scope that is too
@@ -435,12 +430,17 @@ func insufficientScope(need, have tokens.Scope) *apiError {
 
 // needAdmin returns nil when the principal of r has the admin scope, and
 // the error for a scope that is too low otherwise.
-func needAdmin(r *http.Request) *apiError {
+func needAdmin(r *http.Request) *apiError { return needScope(r, tokens.ScopeAdmin) }
+
+// needScope returns nil when the principal of r has the scope need, and
+// the error for a scope that is too low otherwise. Use it for a request
+// that needs a higher scope than its operation.
+func needScope(r *http.Request, need tokens.Scope) *apiError {
 	have := tokens.Scope(scopeOf(r))
-	if have.Allows(tokens.ScopeAdmin) {
+	if have.Allows(need) {
 		return nil
 	}
-	return insufficientScope(tokens.ScopeAdmin, have)
+	return insufficientScope(need, have)
 }
 
 // authLimiter counts the failed authentications of each source, and

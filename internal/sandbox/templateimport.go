@@ -296,8 +296,7 @@ func importError(ctx context.Context, ref string, err error) *Error {
 	case ctx.Err() != nil:
 		return asError(err, CodeUnavailable)
 	case isDiskFull(err):
-		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
-			"not enough free disk space to import the template %s: %s", ref, msg)
+		return diskFullError("to import the template "+ref, err)
 	case errors.As(err, &pe):
 		return newError(CodeInternal, "", "cannot import the template %s: %s", ref, msg)
 	}
@@ -316,6 +315,9 @@ func importTag(tag string) ([]string, *Error) {
 		return nil, errInvalid(hint, "the tag of an imported template has more than %d bytes", maxImportTag)
 	case strings.HasPrefix(t, "oci-layout:") || strings.HasPrefix(t, "docker-archive:"):
 		return nil, errInvalid(hint, "the tag of an imported template must be a registry reference, not %s", quoteKey(t))
+	}
+	if xerr := checkShortName(t); xerr != nil {
+		return nil, xerr
 	}
 	norm, err := importRef(t)
 	if err != nil {

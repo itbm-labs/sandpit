@@ -92,7 +92,13 @@
 #      or when a page still says that there is no release. When the SDK jobs
 #      are on, it also looks for pages that say that the SDK packages are
 #      not published.
-#  14. homebrew: after a release with the macOS tarballs, it writes the
+#  14. base-digests: before the builds, it gets the digests of the published
+#      base templates (make base-digests) and checks that templates.yml
+#      signed these images on the main branch. The builds pin the base
+#      templates to these digests with -ldflags -X. When the registry does
+#      not have all the base templates, the job shows a warning, and the
+#      release has no pins.
+#  15. homebrew: after a release with the macOS tarballs, it writes the
 #      Homebrew formula sandpit.rb (scripts/homebrew-formula.sh) from
 #      checksums.txt, installs and tests it on the runner, and adds it to
 #      the release. It pushes the formula to a Homebrew tap only when the
@@ -146,9 +152,51 @@ jobs:
     permissions:
       contents: read
 
+  base-digests:
+    name: Digests of the base templates
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      digests: ${{ steps.digests.outputs.digests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      # The output of make base-digests is a list of NAME/ARCH=DIGEST with
+      # commas between the items. The base job of templates.yml signs the
+      # image of each platform.
+      - name: Get the digests and check the signatures
+        id: digests
+        env:
+          IMAGE: ghcr.io/itbm-labs/sandpit/base
+        run: |
+          set -euo pipefail
+          digests="$(make -s base-digests BASE_DIGESTS_FLAGS=-allow-missing)"
+          if [ -z "$digests" ]; then
+            echo "::warning title=No pinned base templates::The registry does not have all the base templates, so this release has no pins. Run the workflow templates.yml on main before the next release."
+          else
+            for item in ${digests//,/ }; do
+              cosign verify --output text "${IMAGE}@${item#*=}" \
+                --certificate-identity 'https://github.com/itbm-labs/sandpit/.github/workflows/templates.yml@refs/heads/main' \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+              echo "$item" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo >> "$GITHUB_STEP_SUMMARY"
+            done
+          fi
+          echo "digests=${digests}" >> "$GITHUB_OUTPUT"
+
   darwin:
     name: macOS tarball (${{ matrix.arch }})
-    needs: guest
+    needs: [guest, base-digests]
     # Off until the vz end-to-end tests pass (see the top of this file).
     if: vars.SANDPIT_RELEASE_DARWIN == 'true'
     runs-on: ${{ matrix.runner }}
@@ -171,6 +219,8 @@ jobs:
       # steps which secrets exist.
       HAVE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID_P12 != '' && secrets.APPLE_DEVELOPER_ID_PASSWORD != '' && secrets.APPLE_DEVELOPER_ID_NAME != '' }}
       HAVE_NOTARY: ${{ secrets.APPLE_NOTARY_KEY != '' && secrets.APPLE_NOTARY_KEY_ID != '' && secrets.APPLE_NOTARY_ISSUER != '' }}
+      # The pins of the base templates, for the builds.
+      BASE_DIGESTS: ${{ needs.base-digests.outputs.digests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,7 +247,7 @@ jobs:
           (cd "$guest" && shasum -a 256 -c SHA256SUMS)
           version="${GITHUB_REF_NAME#v}"
           commit="$(git rev-parse HEAD | cut -c1-12)"
-          sh packaging/macos/build-tarball.sh folder -v "$version" -c "$commit" -g "$guest" "$RUNNER_TEMP/darwin"
+          sh packaging/macos/build-tarball.sh folder -v "$version" -c "$commit" -d "$BASE_DIGESTS" -g "$guest" "$RUNNER_TEMP/darwin"
           out="$RUNNER_TEMP/darwin/sandpit_${version}_darwin_$ARCH"
           test -d "$out" || { echo "::error::The runner is not an $ARCH Mac."; exit 1; }
           echo "DARWIN_OUT=$out" >> "$GITHUB_ENV"
@@ -332,7 +382,7 @@ jobs:
 
   windows:
     name: Windows installers
-    needs: [guest, openvmm]
+    needs: [guest, openvmm, base-digests]
     # Off until the openvmm backend is ready (see the top of this file).
     if: vars.SANDPIT_RELEASE_WINDOWS == 'true'
     runs-on: windows-2025
@@ -346,6 +396,8 @@ jobs:
       # A step cannot use secrets in "if", so this variable tells the steps
       # if the signing secrets exist.
       HAVE_WINDOWS_CERT: ${{ secrets.SANDPIT_WINDOWS_CERT_PFX != '' && secrets.SANDPIT_WINDOWS_CERT_PASSWORD != '' }}
+      # The pins of the base templates, for the builds.
+      BASE_DIGESTS: ${{ needs.base-digests.outputs.digests }}
       # The RFC 3161 time-stamp service of the Authenticode signatures. The
       # service signs its answer, so the time stamp does not depend on TLS.
       TIMESTAMP_URL: ${{ vars.SANDPIT_WINDOWS_TIMESTAMP_URL || 'http://timestamp.digicert.com' }}
@@ -421,7 +473,7 @@ jobs:
           }
           $msiVersion = $numbers -join '.'
           $commit = (git rev-parse HEAD).Substring(0, 12)
-          $ldflags = "-s -w -buildid= -X github.com/itbm-labs/sandpit/internal/version.Version=$version -X github.com/itbm-labs/sandpit/internal/version.Commit=$commit"
+          $ldflags = "-s -w -buildid= -X github.com/itbm-labs/sandpit/internal/version.Version=$version -X github.com/itbm-labs/sandpit/internal/version.Commit=$commit -X github.com/itbm-labs/sandpit/templates.defaultBaseDigests=$env:BASE_DIGESTS"
 
           # The licence page of the installer needs RTF. LICENSE is ASCII
           # text, so the conversion escapes only \, { and }.
@@ -720,7 +772,7 @@ jobs:
 
   desktop-macos-dmg:
     name: Desktop app disk image (darwin/${{ matrix.arch }})
-    needs: guest
+    needs: [guest, base-digests]
     # Off until the desktop app and the macOS files are ready (see the top
     # of this file).
     if: vars.SANDPIT_RELEASE_DESKTOP == 'true' && vars.SANDPIT_RELEASE_DARWIN == 'true'
@@ -742,6 +794,8 @@ jobs:
       # steps which secrets exist.
       HAVE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID_P12 != '' && secrets.APPLE_DEVELOPER_ID_PASSWORD != '' && secrets.APPLE_DEVELOPER_ID_NAME != '' }}
       HAVE_NOTARY: ${{ secrets.APPLE_NOTARY_KEY != '' && secrets.APPLE_NOTARY_KEY_ID != '' && secrets.APPLE_NOTARY_ISSUER != '' }}
+      # The pins of the base templates, for the builds.
+      BASE_DIGESTS: ${{ needs.base-digests.outputs.digests }}
       # The public release key of the updater. It is not a secret.
       DESKTOP_UPDATE_KEY: ${{ vars.SANDPIT_UPDATE_PUBLIC_KEY }}
       # The oldest macOS for the desktop app: LSMinimumSystemVersion of
@@ -778,7 +832,7 @@ jobs:
           bin="$RUNNER_TEMP/desktop-bin"
           guest="$RUNNER_TEMP/guest"
           mkdir -p "$guest"
-          sh packaging/macos/build-tarball.sh programs -v "$version" -c "$commit" "$bin"
+          sh packaging/macos/build-tarball.sh programs -v "$version" -c "$commit" -d "$BASE_DIGESTS" "$bin"
           tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-$ARCH.tar.gz" -C "$guest"
           (cd "$guest" && shasum -a 256 -c SHA256SUMS)
           require=
@@ -916,12 +970,12 @@ jobs:
 
   release:
     name: GoReleaser
-    needs: [guest, darwin, openvmm, windows, desktop-linux-packages, desktop-macos-dmg]
-    # Run when the guest artefacts are ready, the darwin job passed or did
-    # not run, and the windows job passed or did not run. When openvmm
-    # fails, the windows job does not run, so the release stops too. Each
-    # desktop job must also pass or not run.
-    if: ${{ !cancelled() && needs.guest.result == 'success' && (needs.darwin.result == 'success' || needs.darwin.result == 'skipped') && (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.openvmm.result == 'skipped')) && (needs.desktop-linux-packages.result == 'success' || needs.desktop-linux-packages.result == 'skipped') && (needs.desktop-macos-dmg.result == 'success' || needs.desktop-macos-dmg.result == 'skipped') }}
+    needs: [guest, base-digests, darwin, openvmm, windows, desktop-linux-packages, desktop-macos-dmg]
+    # Run when the guest artefacts and the digests of the base templates are
+    # ready, the darwin job passed or did not run, and the windows job passed
+    # or did not run. When openvmm fails, the windows job does not run, so
+    # the release stops too. Each desktop job must also pass or not run.
+    if: ${{ !cancelled() && needs.guest.result == 'success' && needs.base-digests.result == 'success' && (needs.darwin.result == 'success' || needs.darwin.result == 'skipped') && (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.openvmm.result == 'skipped')) && (needs.desktop-linux-packages.result == 'success' || needs.desktop-linux-packages.result == 'skipped') && (needs.desktop-macos-dmg.result == 'success' || needs.desktop-macos-dmg.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     container:
@@ -1059,6 +1113,7 @@ jobs:
           version: v2.20.3
           args: release --clean --release-notes=bin/release-notes.md
         env:
+          BASE_DIGESTS: ${{ needs.base-digests.outputs.digests }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # The attest job and the homebrew job read the names and the digests of
       # the files.
