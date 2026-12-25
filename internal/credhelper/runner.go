@@ -148,9 +148,9 @@ func (r *Runner) Helpers(ctx context.Context) []Helper {
 	var wg sync.WaitGroup
 	for i := range list {
 		h := &list[i]
-		real, problem := r.checkProgram(filepath.Dir(h.Path), h.Path)
+		real, problem, reason := r.checkProgram(filepath.Dir(h.Path), h.Path)
 		if problem != "" {
-			h.Problem = problem
+			h.Problem, h.Reason = problem, reason
 			continue
 		}
 		h.Path = real

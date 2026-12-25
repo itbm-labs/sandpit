@@ -5091,7 +5091,8 @@ export interface SecretHelper {
     /**
      * Problem Why the daemon does not run the program, for example because
      * other users can write to it. A helper with no problem has no
-     * value. The text can have paths of the host.
+     * value. Only a client with the scope `admin` gets the paths of
+     * the host in the text.
      */
     "problem"?: string | null;
 
