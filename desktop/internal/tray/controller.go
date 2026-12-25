@@ -61,8 +61,8 @@ type Options struct {
 
 // Controller keeps the tray icon, its tooltip and its menu up to date. It
 // lists the sandboxes at the start, after each sandbox.state and
-// agent.state event and every 30 seconds. It changes the icon and the menu at most every 500 ms,
-// and only when they change.
+// agent.state event and every 30 seconds. It changes the icon and the menu
+// at most every 500 ms, and only when they change.
 //
 // HandleEvent, SetConnected, SetPending and SetDark never block, so the
 // event forwarder can call them.

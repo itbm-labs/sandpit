@@ -6,10 +6,11 @@
 // It also wires the tray icon (package tray), the approval window and
 // the approval queue (package approvalui), the notifications about the
 // agents (package agentui), and the native notifications (package notify
-// on Linux, the Wails notifications service on macOS and Windows). It connects the updater of package update to the Wails
-// updater, and asks to restart the daemon after an update on macOS.
-// With package main, it is the only package that imports Wails. The other
-// packages take small interfaces, so that their tests need no GTK.
+// on Linux, the Wails notifications service on macOS and Windows). It
+// connects the updater of package update to the Wails updater, and asks to
+// restart the daemon after an update on macOS. With package main, it is the
+// only package that imports Wails. The other packages take small
+// interfaces, so that their tests need no GTK.
 package app
 
 import (

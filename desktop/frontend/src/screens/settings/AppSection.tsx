@@ -228,7 +228,7 @@ export function AppSection() {
                 onChange={(e) => change({ notifications: e.target.checked })}
                 data-testid="app-notifications"
               />{" "}
-              Show notifications for approvals and alerts
+              Show notifications for approvals, alerts and agents
             </label>
             <label>
               <input
