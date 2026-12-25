@@ -62,7 +62,8 @@ describe("Job page", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/sandboxes"));
     const toast = await screen.findByTestId("toast");
     expect(toast.textContent).toContain("You cancelled the new sandbox claude-api.");
-    expect(mockState().sandboxes).toHaveLength(4);
+    // The mock removes the sandbox some milliseconds after the end of the job.
+    await waitFor(() => expect(mockState().sandboxes).toHaveLength(4));
   });
 
   it("does not take the user back when the job ends just after a change of the page", async () => {
