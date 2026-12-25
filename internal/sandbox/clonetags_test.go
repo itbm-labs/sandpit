@@ -129,6 +129,27 @@ func TestCloneNamesTaken(t *testing.T) {
 	}
 }
 
+// TestCloneFileHEAD checks a clone with files that have the names of commits:
+// git must not take such a name for a path. On macOS, a file with the name
+// "head" is enough.
+func TestCloneFileHEAD(t *testing.T) {
+	te, d := newGitEnv(t)
+	ctx := context.Background()
+	clone := startClone(te, d, "cl")
+	tagCommit(t, clone, "light", "v1")
+	commit(t, clone, "HEAD")
+	commit(t, clone, strings.TrimSpace(runGitT(t, d.repo, "rev-parse", "main")))
+	commit(t, clone, strings.TrimSpace(runGitT(t, clone, "rev-parse", "v1")))
+	te.mustOp(te.m.Stop(ctx, "cl", 10*time.Second))
+	c := te.get("cl").Clone
+	if c.UnmergedCommits != 4 || c.UnfetchedCommits != 0 || c.Note != "" || c.Unknown() {
+		t.Errorf("clone %+v", c)
+	}
+	if got := remoteRefs(t, d.repo); len(got) != 2 || !strings.HasPrefix(got[0], "sandpit-cl/main=") || got[1] != "sandpit-cl/tags/v1=add light" {
+		t.Errorf("refs on the host %q", got)
+	}
+}
+
 // TestCloneTagsFail checks that the fetch gets the branches when git cannot read
 // the tags, and that the clone state then stays unknown.
 func TestCloneTagsFail(t *testing.T) {

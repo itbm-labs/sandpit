@@ -481,6 +481,9 @@ type cloneProbe struct {
 // the number of stash entries. Then the entries of the files come: the files
 // that Sandpit copied from the host and an empty entry, the files that changed
 // after the copy and an empty entry, and the entries of git status.
+//
+// The "--" after the commits matters: without it, git refuses HEAD when the work
+// tree has a file with that name, on macOS also "head".
 const cloneProbeScript = `IFS= read -r _ || exit 3
 c=$1
 shift
@@ -495,7 +498,7 @@ g for-each-ref --format='%(objectname) %(refname)' refs/tags || exit 4
 printf '\0'
 set -- --not --remotes=` + cloneOrigin + ` "$@"
 [ -z "$head" ] || set -- HEAD "$@"
-printf '%s\0' "$(g rev-list --count --ignore-missing --branches "$@")"
+printf '%s\0' "$(g rev-list --count --ignore-missing --branches "$@" --)"
 printf '%s\0' "$(g rev-list --count --walk-reflogs refs/stash -- 2>/dev/null)"
 i=$c/.git/` + cloneCopiedFile + `
 if [ -s "$i.list" ] && [ -f "$i" ] && (
@@ -759,7 +762,7 @@ g() { git --git-dir="$c/.git" --work-tree="$c" "$@"; }
 command -v git >/dev/null || exit 127
 head=$(g rev-parse --verify --quiet 'HEAD^{commit}')
 [ -z "$head" ] || set -- HEAD "$@"
-g bundle create "$f" --ignore-missing --branches "$@" >/dev/null && exit
+g bundle create "$f" --ignore-missing --branches "$@" -- >/dev/null && exit
 code=$?
 rm -f "$f" "$f.lock"
 exit $code`

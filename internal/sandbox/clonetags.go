@@ -51,7 +51,7 @@ for t in "$@"; do
   echo "$t^{commit}"
 done | g cat-file --batch-check='%(objectname)' || exit 4
 printf '\0'
-g rev-list --ignore-missing "$@"`
+g rev-list --ignore-missing "$@" --`
 
 // addTags adds a branch for each new tag with commits that nothing else has,
 // and the number of these commits. tips are commits that the host has. They do

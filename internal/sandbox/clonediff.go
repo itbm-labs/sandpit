@@ -74,7 +74,7 @@ if [ -n "$head" ] && [ -n "$have" ]; then
 fi
 commits=0
 if [ -n "$head" ]; then
-  commits=$(g rev-list --count "$head" ${base:+--not "$base"}) || exit 4
+  commits=$(g rev-list --count "$head" ${base:+--not "$base"} --) || exit 4
 fi
 from=${base:-$(g hash-object -t tree /dev/null)}
 ref=$(g symbolic-ref --quiet HEAD)
