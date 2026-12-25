@@ -643,6 +643,7 @@ read the XDG variables there.
 | `<data>/remote-tls/` | The certificates of the TLS listener: the Sandpit CA of the listener and the server certificate. It holds no private key: the private keys stay in the secret store. |
 | `<data>/import/` | The staging folder of template and sandbox imports. The daemon removes what an import leaves in it. |
 | `<data>/daemon-id` | The ID of the daemon. It stays the same when the daemon restarts. |
+| `<data>/layout.json` | The version of the layout of the data folder, and the version of the last daemon that used the folder. An earlier version of Sandpit does not start with a layout that it does not know. |
 | `<data>/kit-builds.json` | The index of the local cache of `sandpit kit build`. |
 | `<data>/volumes/` | The kit volumes. A volume stays when its sandbox is removed. |
 | `<data>/host-mounts/` | The host mounts of kits. |
