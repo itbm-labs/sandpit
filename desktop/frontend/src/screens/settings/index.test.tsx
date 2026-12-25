@@ -48,6 +48,7 @@ describe("Daemon part", () => {
     expect(part.textContent).toContain("systemd user service");
     const disk = screen.getByTestId("daemon-disk").textContent;
     expect(disk).toContain("Kit volumes1020 MiB");
+    expect(disk).toContain("Tasks3.00 MiBTotal");
     expect(disk).toMatch(/History5\.\d+ MiB \(not in the total\)/);
     expect(mockCalls("SystemService.ServiceStatus").length).toBeGreaterThan(0);
   });

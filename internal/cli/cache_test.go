@@ -68,8 +68,9 @@ func TestCacheLsRm(t *testing.T) {
 	if strings.Contains(h.out(), "\x1b") {
 		t.Errorf("the output has a control character: %q", h.out())
 	}
+	h.srv.TaskBytes = 3 << 20
 	h.mustRun(0, "df")
-	wantTexts(t, "df", h.out(), "package caches", "15.0 MiB")
+	wantTexts(t, "df", h.out(), "package caches", "15.0 MiB", "tasks", "3.0 MiB")
 	h.mustRun(0, "__complete", "cache", "rm", "npm-1", "")
 	if got := h.out(); strings.Contains(got, "npm-1") || !strings.Contains(got, "pip-1") {
 		t.Errorf("completion = %q", got)

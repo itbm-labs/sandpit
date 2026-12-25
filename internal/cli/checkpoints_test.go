@@ -268,7 +268,7 @@ M a.txt (+1 -1)
 	h.mustRun(125, "checkpoint", "diff", "box", "a", "--patch")
 	wantTexts(t, "stderr", h.errs(), "Error: the patch is not complete")
 	h.mustRun(0, "checkpoint", "diff", "box", "a", "b")
-	if h.out() != "" || !strings.Contains(h.errs(), "Sandbox box has no changes between checkpoint cp-00000001 and checkpoint cp-00000002.") {
+	if h.out() != "" || !strings.Contains(h.errs(), "Sandbox box has no changes between checkpoint a and checkpoint b.") {
 		t.Errorf("no changes: stdout %q, stderr %q", h.out(), h.errs())
 	}
 

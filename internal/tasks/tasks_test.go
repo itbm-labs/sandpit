@@ -134,6 +134,15 @@ func (f *fakeBoxes) Agent(name string) (sandbox.AgentInfo, error) {
 	return sandbox.AgentInfo{Name: name, Agent: a}, nil
 }
 
+func (f *fakeBoxes) Agents(context.Context, bool) ([]sandbox.AgentInfo, error) {
+	var out []sandbox.AgentInfo
+	for _, a := range agents.Builtin() {
+		out = append(out, sandbox.AgentInfo{Name: a.Name, Builtin: true, Agent: a})
+	}
+	own, _ := agents.Lookup("claude")
+	return append(out, sandbox.AgentInfo{Name: "of-the-user", Agent: own}, sandbox.AgentInfo{Name: "broken", Err: &sandbox.Error{Code: sandbox.CodeInvalid}}), nil
+}
+
 func (f *fakeBoxes) Operation(id string) (*sandbox.Operation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -220,6 +229,13 @@ func (f *fakeBoxes) ImportWork(_ context.Context, id string, w sandbox.Work, pac
 	defer f.mu.Unlock()
 	f.picked = append(f.picked, fmt.Sprintf("%s %s %s", id, branch, b))
 	return &sandbox.BranchResult{Work: w, Branch: branch, Created: true}, nil
+}
+
+func (f *fakeBoxes) ForgetWork(name string, w sandbox.Work) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.log = append(f.log, "forget "+name+" "+w.Commit[:2])
+	return nil
 }
 
 func (f *fakeBoxes) DiffWork(_ context.Context, w io.Writer, a, b sandbox.WorkPack) error {
@@ -351,6 +367,10 @@ func TestTaskRun(t *testing.T) {
 		// the new task is fix-the-login-2-1.
 		t.Errorf("second task %+v: %v", next, err)
 	}
+	// The logs, the results and the records count until the remove.
+	if n := s.Usage(); n < 100 {
+		t.Errorf("usage before the remove: %d bytes", n)
+	}
 	if err := s.Remove(bg, task.ID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -359,6 +379,9 @@ func TestTaskRun(t *testing.T) {
 	}
 	if _, err := os.Stat(s.dir(task.ID)); !os.IsNotExist(err) {
 		t.Errorf("the folder stays: %v", err)
+	}
+	if log := f.logged(); !slices.Contains(log, "forget fix-the-login-3 bb") {
+		t.Errorf("the branches of the attempts stay: %q", log)
 	}
 }
 
@@ -407,15 +430,23 @@ func TestTaskFolder(t *testing.T) {
 }
 
 func TestTaskAgentHint(t *testing.T) {
-	hint := agentHint()
-	if !strings.Contains(hint, "claude, ") || strings.Contains(hint, "shell") {
+	hint := agentHint(bg, newBoxes())
+	if !strings.Contains(hint, "claude, ") || !strings.Contains(hint, "of-the-user") || strings.Contains(hint, "shell") || strings.Contains(hint, "broken") {
 		t.Errorf("hint %q", hint)
 	}
 	for _, name := range []string{"nobody", "shell"} {
 		sp := Spec{Prompt: "x", Agents: []string{name}, Sandbox: SandboxSpec{Workspace: "/w"}}
 		var e *sandbox.Error
-		if err := sp.check(newBoxes().Agent); !errors.As(err, &e) || e.Hint != hint {
+		if err := sp.check(bg, newBoxes()); !errors.As(err, &e) || e.Hint != hint {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestLimit(t *testing.T) {
+	for d, want := range map[time.Duration]string{2 * time.Hour: "2h", 90 * time.Second: "1m30s", 20 * time.Second: "20s", 10 * time.Minute: "10m", 100 * time.Minute: "1h40m"} {
+		if got := limit(d); got != want {
+			t.Errorf("limit(%s) = %s, want %s", d, got, want)
 		}
 	}
 }
@@ -430,7 +461,7 @@ func TestTaskFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	task = waitFor(t, s, task.ID, ended)
-	for i, want := range []string{"exit code 7", "time limit"} {
+	for i, want := range []string{"exit code 7", "the agent did not end in the time limit of 1s"} {
 		a := task.Attempts[i]
 		// The work of an agent that failed stays, and there is no check.
 		if a.State != StateFailed || !strings.Contains(a.Error, want) || a.Result == nil || a.Check != nil {

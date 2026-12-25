@@ -263,9 +263,16 @@ func (t *Task) clone() *Task {
 	return &c
 }
 
+// agentSource knows the agents: the built-in ones, and those of the agent
+// files of the user.
+type agentSource interface {
+	Agent(name string) (sandbox.AgentInfo, error)
+	Agents(ctx context.Context, check bool) ([]sandbox.AgentInfo, error)
+}
+
 // Sandboxes is the part of sandbox.Manager that the service uses.
 type Sandboxes interface {
-	Agent(name string) (sandbox.AgentInfo, error)
+	agentSource
 	Create(ctx context.Context, req sandbox.CreateRequest) (*sandbox.Operation, error)
 	Start(ctx context.Context, key string) (*sandbox.Operation, error)
 	Stop(ctx context.Context, key string, timeout time.Duration) (*sandbox.Operation, error)
@@ -277,6 +284,7 @@ type Sandboxes interface {
 	Attach(ctx context.Context, execID string) (net.Conn, error)
 	CollectWork(ctx context.Context, key string, req sandbox.WorkRequest, fn func(w *sandbox.Work, pack, patch func(context.Context, io.Writer) error) error) error
 	ImportWork(ctx context.Context, sandboxID string, w sandbox.Work, pack io.Reader, branch string) (*sandbox.BranchResult, error)
+	ForgetWork(name string, w sandbox.Work) error
 	DiffWork(ctx context.Context, w io.Writer, a, b sandbox.WorkPack) error
 }
 
@@ -480,6 +488,21 @@ func (s *Service) attempt(key string, n int) (*Task, *Attempt, error) {
 	return t, t.Attempts[n-1], nil
 }
 
+// Usage returns the size of the logs and the results of the tasks in bytes.
+func (s *Service) Usage() int64 {
+	total := int64(0)
+	_ = filepath.WalkDir(s.o.Dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil //nolint:nilerr // A task that goes away has no size.
+		}
+		if fi, err := d.Info(); err == nil {
+			total += fi.Size()
+		}
+		return nil
+	})
+	return total
+}
+
 // List returns the tasks, the newest one first.
 func (s *Service) List() []*Task {
 	s.mu.Lock()
@@ -520,7 +543,7 @@ func CheckPrompt(p string) error {
 
 // check checks a spec and sets its defaults. agent returns an agent
 // (Sandboxes.Agent).
-func (sp *Spec) check(agent func(name string) (sandbox.AgentInfo, error)) error {
+func (sp *Spec) check(ctx context.Context, src agentSource) error {
 	if err := CheckPrompt(sp.Prompt); err != nil {
 		return err
 	}
@@ -552,15 +575,15 @@ func (sp *Spec) check(agent func(name string) (sandbox.AgentInfo, error)) error 
 		return invalid("Use 2 to 40 lower case letters, digits and hyphens, for example fix-login.", "%q is not a valid name for a task", shorten(sp.Name, 80))
 	}
 	for _, name := range sp.Agents {
-		a, err := agent(name)
+		a, err := src.Agent(name)
 		if err != nil {
-			return invalid(agentHint(), "unknown agent %q", shorten(name, 80))
+			return invalid(agentHint(ctx, src), "unknown agent %q", shorten(name, 80))
 		}
 		if a.Err != nil && a.Agent.Name == "" {
 			return a.Err // the agent file is not valid
 		}
 		if !canPrompt(a.Agent) {
-			return invalid(agentHint(), "a task cannot use the agent %s, because it has no prompt mode", name)
+			return invalid(agentHint(ctx, src), "a task cannot use the agent %s, because it has no prompt mode", name)
 		}
 	}
 	return nil
@@ -573,10 +596,14 @@ func canPrompt(a agents.Agent) bool {
 }
 
 // agentHint names the agents that a task can use.
-func agentHint() string {
+func agentHint(ctx context.Context, src agentSource) string {
+	list, err := src.Agents(ctx, false)
+	if err != nil {
+		return "See the agents with: sandpit agent ls"
+	}
 	var names []string
-	for _, a := range agents.Builtin() {
-		if canPrompt(a) && a.Available() {
+	for _, a := range list {
+		if a.Err == nil && canPrompt(a.Agent) {
 			names = append(names, a.Name)
 		}
 	}
@@ -607,7 +634,7 @@ func slug(prompt string) string {
 
 // Create checks a task, saves it and queues its attempts.
 func (s *Service) Create(ctx context.Context, sp Spec) (*Task, error) {
-	if err := sp.check(s.o.Sandboxes.Agent); err != nil {
+	if err := sp.check(ctx, s.o.Sandboxes); err != nil {
 		return nil, err
 	}
 	info, err := workspace.Inspect(sp.Sandbox.Workspace)
@@ -829,6 +856,13 @@ func (s *Service) Remove(ctx context.Context, key string, force bool) error {
 		}
 		if err != nil && !hasCode(err, sandbox.CodeNotFound) {
 			return err
+		}
+		if t.Sandbox.Mode == sandbox.ModeClone && a.Result != nil && !a.Result.Work.Empty() {
+			// The result goes, so its commits must not stay in the
+			// repository of the user. Later commits of the sandbox stay.
+			if err := s.o.Sandboxes.ForgetWork(a.Sandbox, a.Result.Work); err != nil {
+				s.log.Warn("cannot delete the branches of an attempt", "task", t.Name, "sandbox", a.Sandbox, "err", err)
+			}
 		}
 	}
 	s.mu.Lock()

@@ -577,6 +577,11 @@ func TestSystemInfo(t *testing.T) {
 	if u := du.Sandboxes[1]; deref(u.LimitBytes) != 9000 || deref(u.State) != api.SandboxStateStopped {
 		t.Errorf("df of a sandbox %+v", u)
 	}
+	newFakeTasks(t, h, t.TempDir())
+	h.expect(http.StatusOK, "GET", "/v1/system/df", nil, &du)
+	if deref(du.TaskBytes) != 2048 || du.TotalBytes != 7000+2048 {
+		t.Errorf("df with tasks %+v", du)
+	}
 }
 
 // TestSystemInfoCheckBackend checks that the default backend comes after the

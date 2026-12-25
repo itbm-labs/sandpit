@@ -196,6 +196,24 @@ func (m *Manager) ImportWork(ctx context.Context, sandbox string, w Work, pack i
 	return res, nil
 }
 
+// ForgetWork deletes the branches refs/remotes/sandpit-<name>/* of a removed
+// sandbox in clone mode that have only commits of its work w. Remove keeps
+// them, because they can be the only copy of the work. The caller has another
+// copy, or the user does not want the work.
+func (m *Manager) ForgetWork(name string, w Work) error {
+	commits := []string{w.Commit}
+	for _, c := range w.Commits {
+		commits = append(commits, c.ID)
+	}
+	return m.impl.changeRepoConfig(w.Repository, func(ctx context.Context) error {
+		n, err := workspace.DropRemoteRefs(ctx, w.Repository, cloneRemote(name), commits)
+		if n > 0 {
+			m.impl.log.Info("deleted the branches of a removed sandbox", "sandbox", name, "repo", w.Repository, "branches", n)
+		}
+		return err
+	})
+}
+
 // WorkPack is the work of an earlier CollectWork with its pack. Pack is nil
 // when the host repository has the commit.
 type WorkPack struct {

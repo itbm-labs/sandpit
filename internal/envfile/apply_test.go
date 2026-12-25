@@ -714,11 +714,12 @@ func TestDown(t *testing.T) {
 	if _, err := Down(ctx, e.c, f, nil, DownOptions{Remove: true}); !errors.Is(err, ErrNeedInput) {
 		t.Fatalf("remove with no prompter: %v", err)
 	}
+	e.srv.SetCheckpoints("web-dev", api.Checkpoint{Id: "cp-00000001", Reason: api.CheckpointReasonManual}, api.Checkpoint{Id: "cp-00000002", Reason: api.CheckpointReasonRestore})
 	pr := &fakePrompter{}
 	if _, err := Down(ctx, e.c, f, nil, DownOptions{Remove: true, Prompter: pr}); !errors.Is(err, ErrDeclined) {
 		t.Fatalf("remove declined: %v", err)
 	}
-	if len(pr.questions) != 1 || !strings.Contains(pr.questions[0], "web-dev") {
+	if len(pr.questions) != 1 || !strings.Contains(pr.questions[0], "web-dev") || !strings.HasSuffix(pr.questions[0], " are lost. The checkpoints that you made are lost too (web-dev: 1).") {
 		t.Fatalf("questions %q", pr.questions)
 	}
 	e.srv.Lock()

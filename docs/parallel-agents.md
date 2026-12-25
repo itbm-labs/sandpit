@@ -54,11 +54,11 @@ the four results, takes the best one, and opens a pull request.
    Repository: /home/me/src/my-app at 4f2a9c1b7e
    Check:      npm ci && npm test
 
-   #  AGENT   STATE      TIME   COMMITS  FILES  LINES    CHECK       SANDBOX      BRANCH
-   1  claude  succeeded  4m12s  1        2      +18 -3   passed      fix-login-1
-   2  codex   succeeded  3m5s   1        1      +2 -1    failed (1)  fix-login-2
-   3  claude  succeeded  6m40s  2        5      +97 -41  passed      fix-login-3
-   4  codex   running    2m50s                                       fix-login-4
+   #   AGENT    STATE       TIME    COMMITS   FILES   LINES     CHECK        SANDBOX       BRANCH
+   1   claude   succeeded   4m12s   1         2       +18 -3    passed       fix-login-1   -
+   2   codex    succeeded   3m5s    1         1       +2 -1     failed (1)   fix-login-2   -
+   3   claude   succeeded   6m40s   2         5       +97 -41   passed       fix-login-3   -
+   4   codex    running     2m50s   -         -       -         -            fix-login-4   -
    ```
 
 5. Read the output of an attempt, and the output of its check:
@@ -203,7 +203,8 @@ tell that the changes are correct or safe: the agent can change the tests. Read
 the changes.
 
 The daemon keeps the results until you remove the task, also when you remove a
-sandbox. It keeps at most 200 tasks.
+sandbox. It keeps at most 200 tasks. `sandpit df` shows the space of all logs
+and results.
 
 ## Take a result
 
@@ -231,8 +232,9 @@ Git does not ignore them. To leave out all files that are not in a commit, add
   `sandpit task stop TASK ATTEMPT` stops one attempt. The logs and the
   sandboxes stay.
 - `sandpit task rm TASK` removes the task, its logs, its results and its
-  sandboxes. The branches stay. With `--force`, it asks no question and first
-  stops the attempts that did not end.
+  sandboxes. The branches that `sandpit task pick` and `sandpit pr` made stay.
+  With `--force`, it asks no question and first stops the attempts that did not
+  end.
 
 ## Open a pull request with the work of a sandbox
 

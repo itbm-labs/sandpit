@@ -292,7 +292,7 @@ func (p *checkpointsPart) forkPrompt(cp api.Checkpoint) prompt {
 	name, label := termtext.OneLine(p.sandbox, maxText), checkpointName(cp)
 	lines := []string{"The fork is a new, stopped sandbox with a copy of the disk of the checkpoint. " + name + " does not change."}
 	if sb.Mode == api.Direct || sb.Mode == api.Review {
-		lines = append(lines, "The fork uses the same workspace folder as "+name+". To give it its own files, run: sandpit fork "+name+" --worktree BRANCH")
+		lines = append(lines, "The fork uses the same workspace folder as "+name+". To give it its own files, run: sandpit fork "+name+" --checkpoint "+label+" --worktree BRANCH")
 	}
 	return prompt{
 		question: "Make a fork of " + name + " from the checkpoint " + label + "?",

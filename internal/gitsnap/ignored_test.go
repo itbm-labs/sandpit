@@ -350,6 +350,68 @@ func TestRestoreModes(t *testing.T) {
 	modes["keep"] = 0o600
 	restore(t, s, dir, "cp-1")
 	check(dir)
+
+	// It also takes away the rights of a file or a folder whose content is
+	// still the same.
+	chmod(map[string]fs.FileMode{"key.pem": 0o664, "tool": 0o755, "a.txt": 0o600, "secret": 0o755})
+	modes["a.txt"] = 0o600
+	res := restore(t, s, dir, "cp-1")
+	check(dir)
+	slices.Sort(res.Changed)
+	if !slices.Equal(res.Changed, []string{"key.pem", "tool"}) || len(res.Kept) != 0 {
+		t.Errorf("the restore of the modes changed %q and kept %v", res.Changed, res.Kept)
+	}
+}
+
+// TestRestoreHardLinks checks that a restore writes each hard link of a file:
+// the change of the first link changes the time of the file.
+func TestRestoreHardLinks(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, map[string]string{"a": "one", "x": "x"})
+	for _, n := range []string{"b", "d/c", "d/z"} {
+		if err := os.MkdirAll(filepath.Join(dir, "d"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(filepath.Join(dir, "a"), filepath.Join(dir, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := openStore(t)
+	save(t, s, "cp-1", dir)
+	want := read(t, dir)
+	write(t, dir, map[string]string{"a": "two"}) // Each link has the same file.
+	if err := os.Link(filepath.Join(dir, "a"), filepath.Join(dir, "new")); err != nil {
+		t.Fatal(err)
+	}
+	if res := restore(t, s, dir, "cp-1"); len(res.Kept) != 0 || res.Written != 4 || res.Deleted != 1 {
+		t.Errorf("the restore wrote %d files, deleted %d and kept %v", res.Written, res.Deleted, res.Kept)
+	}
+	sameFiles(t, read(t, dir), want)
+
+	// A link that another program changes during the restore stays.
+	write(t, dir, map[string]string{"b": "three"})
+	if err := os.Remove(filepath.Join(dir, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "b"), filepath.Join(dir, "a")); err != nil {
+		t.Fatal(err)
+	}
+	now := save(t, s, "now", dir)
+	first := true
+	res, err := s.Restore(t.Context(), dir, now, "cp-1", RestoreOptions{Progress: func(int, int) {
+		if first {
+			first = false
+			write(t, dir, map[string]string{"b": "a new version"})
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Kept) != 1 || res.Kept[0].Path != "b" || res.Kept[0].Reason != ConflictChanged {
+		t.Errorf("the restore kept %v", res.Kept)
+	}
+	want["b"] = "a new version"
+	sameFiles(t, read(t, dir), want)
 }
 
 func TestModeIndex(t *testing.T) {

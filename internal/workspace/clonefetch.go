@@ -545,6 +545,36 @@ func KeepRemoteRefs(ctx context.Context, repo, remote string) (string, []RemoteR
 	return name, unique, nil
 }
 
+// DropRemoteRefs deletes the refs refs/remotes/<remote>/* of repo that are at one
+// of the commits. It changes nothing while the repository has a remote with
+// the name: the refs are then the refs of a sandbox that exists. It returns
+// the number of the refs that it deleted.
+func DropRemoteRefs(ctx context.Context, repo, remote string, commits []string) (int, error) {
+	if err := checkRemoteName(remote); err != nil {
+		return 0, err
+	}
+	if urls, err := remoteURLs(ctx, repo, remote); err != nil || len(urls) > 0 {
+		return 0, err
+	}
+	refs, err := Refs(ctx, repo)
+	if err != nil {
+		return 0, err
+	}
+	own, _ := SplitRefs(refs, remote)
+	n := 0
+	var cmds strings.Builder
+	for _, r := range own {
+		if slices.Contains(commits, r.Object) {
+			cmds.WriteString("delete " + r.Name + "\n")
+			n++
+		}
+	}
+	if err := updateRefs(ctx, repo, cmds.String()); err != nil {
+		return 0, fmt.Errorf("delete the branches of the Git remote %s: %w", remote, err)
+	}
+	return n, nil
+}
+
 // maxFingerprintDirs is the largest number of folders that RefsFingerprint
 // reads.
 const maxFingerprintDirs = 20000

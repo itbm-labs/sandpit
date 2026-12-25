@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -146,7 +147,7 @@ func lossesOf(list []api.Sandbox) losses {
 func (a *app) lossesWith(ctx context.Context, c *client.Client, list []api.Sandbox) (losses, error) {
 	l, total := lossesOf(list), 0
 	for i := range list {
-		n, err := userCheckpoints(ctx, c, &list[i])
+		n, err := envfile.UserCheckpoints(ctx, c, &list[i])
 		if err != nil {
 			return l, err
 		}

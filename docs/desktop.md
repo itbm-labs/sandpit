@@ -711,6 +711,8 @@ state of each task. Select a task to compare its attempts: the state, the
 result of the check, the time, the changes and the tokens. The tokens show
 only when Sandpit counted some for the sandbox (see [Usage](#usage)).
 
+![The comparison of the attempts of a task](images/desktop/task.png)
+
 - **Changes** opens the changes of an attempt. Select another attempt in the
   list over the changes to see the difference between the two results.
 - **Output** shows the output of the agent, also while it works. The page
@@ -738,6 +740,8 @@ sandboxes, also after you removed the sandbox. See
 
 To find a conversation, type a part of its title, its folder or its agent.
 You can also select an agent next to the search field.
+
+![The History screen](images/desktop/history.png)
 
 Select the title of a conversation to read it. The page shows your messages
 and the messages of the agent. The calls of the tools are closed. Select a
@@ -787,6 +791,8 @@ See [Tokens, cost and budgets](usage.md).
 - The chart shows the tokens of each day. Point to a bar to see its number.
 - **Details** has one line for each sandbox, agent, model or day.
 - To see only one sandbox, select it at the top of the screen.
+
+![The Usage screen](images/desktop/usage.png)
 
 Sandpit has no built-in prices. When a model has no price, the screen tells
 you how to add it. See [Prices](usage.md#prices).

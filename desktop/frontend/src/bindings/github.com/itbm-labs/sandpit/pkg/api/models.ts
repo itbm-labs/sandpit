@@ -1138,6 +1138,12 @@ export interface DiskUsage {
     "sandboxes": SandboxUsage[] | null;
 
     /**
+     * TaskBytes The size of the logs and the results of the tasks. `total_bytes`
+     * includes it. The sandboxes of the tasks are in `sandboxes`.
+     */
+    "task_bytes"?: number | null;
+
+    /**
      * Templates The templates, as in `GET /v1/templates`. `templates_bytes` also
      * includes the downloaded layers and the kits.
      */

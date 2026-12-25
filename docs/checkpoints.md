@@ -61,11 +61,12 @@ ignore, also when they are not in a commit. It does not have:
 
 The copy also keeps the permissions of the files and the folders. So a
 private file, for example a key with the mode `0600`, stays private after a
-restore and in a fork.
+restore and in a fork. A restore never gives other users more rights on a file
+than they have now. It writes the hard links of a file as separate files.
 
-A warning names the repositories, the special files and the large files that
-the checkpoint left out. A workspace of more than 200,000 files or 2 GiB
-has no copy. Add the large folders to `.gitignore`, or save only the disk.
+A warning names the repositories and the large files that the checkpoint
+left out. A workspace of more than 200,000 files or 2 GiB has no copy. Add the
+large folders to `.gitignore`, or save only the disk.
 
 ## Make a checkpoint
 
@@ -341,9 +342,11 @@ secrets and the MCP servers that the fork does not get.
 $ sandpit rm --worktree try-sqlite
 ```
 
-With no `--worktree`, `sandpit rm` keeps the worktree. It never removes the
-new folder of `--workspace`. A worktree also stays when the fork fails after
-it made the worktree.
+With `--worktree`, `sandpit rm` also removes the Git worktree. It stops when
+the worktree has files that are not in a commit, for example the changes that
+the fork copied. Commit them first. With no `--worktree`, `sandpit rm` keeps
+the worktree. It never removes the new folder of `--workspace`. A worktree also
+stays when the fork fails after it made the worktree.
 
 To run one prompt more than one time and compare the results, a
 [task](parallel-agents.md) is easier than forks.
@@ -358,7 +361,7 @@ stops the operation on the daemon.
 | A create of a checkpoint | The sandbox as before, and no checkpoint. The sandbox can write again. |
 | A restore, before it changes the sandbox | The sandbox as before. |
 | A restore, during the change of the disk | The next start of the daemon or of the sandbox completes the change. |
-| A restore, during the change of the workspace | Files of the two states. `sandpit inspect` shows the command that completes the restore, and the command that goes back. |
+| A restore, during the change of the workspace | Files of the two states. `sandpit inspect` and the next start of the sandbox show the command that completes the restore, and the command that goes back. |
 | A fork | The source as before. When the daemon stops, the next daemon removes the new sandbox. The new folder or worktree stays. |
 
 ## Use checkpoints from a program

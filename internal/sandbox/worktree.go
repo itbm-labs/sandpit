@@ -75,9 +75,13 @@ func (m *manager) worktreeUsers(sb *Sandbox, real string) []string {
 // refuses it when its removal deletes work. It returns nil for a worktree that
 // is gone.
 func (m *manager) checkWorktreeRemove(ctx context.Context, sb *Sandbox) (*workspace.WorktreeStatus, *Error) {
-	only := "Or remove only the sandbox: sandpit rm " + sb.Name
+	rm := "sandpit rm " + sb.Name
+	if checkRemoveState(sb, false) != nil {
+		rm = "sandpit rm -f " + sb.Name
+	}
+	only := "Or remove only the sandbox: " + rm
 	if !hasWorkspace(sb.Mode) || sb.Workspace == "" {
-		return nil, errInvalid("Remove it without --worktree: sandpit rm "+sb.Name, "sandbox %s has no worktree, because it has no workspace", sb.Name)
+		return nil, errInvalid("Remove it without --worktree: "+rm, "sandbox %s has no worktree, because it has no workspace", sb.Name)
 	}
 	if _, err := os.Lstat(sb.Workspace); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -87,7 +91,7 @@ func (m *manager) checkWorktreeRemove(ctx context.Context, sb *Sandbox) (*worksp
 		return nil, xerr
 	}
 	if common, ok := trustedCommonDir(ws); !ok || common == "" || ws.WorkTree != ws.RealPath {
-		return nil, errInvalid("Remove it without --worktree: sandpit rm "+sb.Name, "the workspace %s of sandbox %s is not a linked Git worktree", ws.Path, sb.Name)
+		return nil, errInvalid("Remove it without --worktree: "+rm, "the workspace %s of sandbox %s is not a linked Git worktree", ws.Path, sb.Name)
 	}
 	if users := m.worktreeUsers(sb, ws.RealPath); len(users) > 0 {
 		return nil, newError(CodeConflict, "Remove "+cloneinfo.List(users)+" first. "+only,
@@ -99,7 +103,13 @@ func (m *manager) checkWorktreeRemove(ctx context.Context, sb *Sandbox) (*worksp
 	}
 	ctx, cancel := context.WithTimeout(ctx, worktreeLimit)
 	defer cancel()
-	s, err := workspace.InspectWorktree(ctx, ws.Path, drop)
+	var places []string
+	for _, p := range sb.ShadowFiles {
+		if rel, ok := strings.CutPrefix(p, sb.Workdir+"/"); ok {
+			places = append(places, rel)
+		}
+	}
+	s, err := workspace.InspectWorktree(ctx, ws.Path, drop, places...)
 	if err != nil {
 		return nil, newError(CodeInternal, "Check it with: "+gitCommand(ws.Path, "status")+". "+only,
 			"cannot check the worktree %s: %s", ws.Path, cleanText(err.Error(), maxErrText))

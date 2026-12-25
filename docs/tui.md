@@ -483,8 +483,8 @@ The tab has these sections:
   `changed` for a built-in agent that an agent file changes. If an agent
   file is not valid, the line tells the first errors.
 - Disk use: the disk space of the templates, of each sandbox, of its
-  checkpoints, of the package caches and of the registry mirror, and the
-  total.
+  checkpoints, of the package caches, of the logs and results of the tasks,
+  and of the registry mirror, and the total.
 - Settings: the settings file, the default backend, CPUs, memory and disk,
   the MCP gateway, the base image of the templates and the agent images.
 

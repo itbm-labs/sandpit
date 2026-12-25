@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -28,6 +29,7 @@ const (
 	ConflictFolder  = "a folder of the path is not a folder"
 	ConflictLeftOut = "the checkpoint does not have this path"
 	ConflictIgnored = "Git ignored this path at the time of the checkpoint"
+	ConflictMode    = "its permissions cannot change"
 )
 
 // tempPrefix starts the names of the temporary files of Restore.
@@ -67,6 +69,8 @@ type RestoreResult struct {
 // now that does not have most of these files.
 //
 // Restore writes each file to a temporary name first, and then renames it.
+// For a file or a folder with the content of the copy, it takes away the
+// rights that the group and the other users did not have in the copy.
 func (s *Store) Restore(ctx context.Context, dir string, now *Snapshot, name string, o RestoreOptions) (RestoreResult, error) {
 	var res RestoreResult
 	if now == nil || now.keys == nil {
@@ -86,6 +90,7 @@ func (s *Store) Restore(ctx context.Context, dir string, now *Snapshot, name str
 	}
 	defer root.Close()
 	rs := &restorer{s: s, ctx: ctx, now: now, res: &res, dirs: dirCache{root: root}, modes: to.Modes.index()}
+	rs.findLinks(len(changes))
 	defer rs.dirs.close()
 	defer rs.stop()
 	rs.uid, rs.gid, rs.owned = owner(root)
@@ -136,7 +141,7 @@ func (s *Store) Restore(ctx context.Context, dir string, now *Snapshot, name str
 		}
 		step()
 	}
-	return res, nil
+	return res, rs.tighten(changes)
 }
 
 type restorer struct {
@@ -150,6 +155,11 @@ type restorer struct {
 	owned bool
 	// modes has the permission bits of the copy.
 	modes *modeIndex
+	// links are the paths of each file that has more than one hard link in
+	// the workspace, by the inode. relinked are the states of these paths
+	// after the restore removed another link of the file.
+	links    map[uint64][]string
+	relinked map[string]fileKey
 
 	// cat is "git cat-file --batch".
 	cat    *exec.Cmd
@@ -179,8 +189,140 @@ func hostError(what string, err error) error {
 // same tells if the entry fi at the path p is still what the Save read.
 func (rs *restorer) same(p string, fi fs.FileInfo) bool {
 	want, ok := rs.now.keys[p]
+	if k, again := rs.relinked[p]; again {
+		want = k
+	}
 	got, _ := keyOf(fi)
 	return ok && got == want
+}
+
+// findLinks finds the files with more than one hard link in the workspace,
+// when the restore has n changes.
+func (rs *restorer) findLinks(n int) {
+	if n < 2 {
+		return
+	}
+	first := make(map[uint64]string, len(rs.now.keys))
+	for p, k := range rs.now.keys {
+		if k.ino == 0 || !k.mode.IsRegular() {
+			continue
+		}
+		q, ok := first[k.ino]
+		if !ok {
+			first[k.ino] = p
+			continue
+		}
+		if rs.links == nil {
+			rs.links = map[uint64][]string{}
+		}
+		if len(rs.links[k.ino]) == 0 {
+			rs.links[k.ino] = []string{q}
+		}
+		rs.links[k.ino] = append(rs.links[k.ino], p)
+	}
+}
+
+// unlinked notes the new state of the other hard links of the file that was
+// at the path p: the remove of one link changes the change time of the file.
+func (rs *restorer) unlinked(p string) {
+	for _, q := range rs.links[rs.now.keys[p].ino] {
+		if q == p {
+			continue
+		}
+		r, err := rs.dirs.open(parentOf(q))
+		if err != nil {
+			continue
+		}
+		fi, err := r.Lstat(path.Base(q))
+		if err != nil {
+			continue
+		}
+		k, _ := keyOf(fi)
+		if want := rs.now.keys[q]; k.ino == want.ino && k.mode == want.mode && k.size == want.size && k.mtime == want.mtime {
+			if rs.relinked == nil {
+				rs.relinked = map[string]fileKey{}
+			}
+			rs.relinked[q] = k
+		}
+	}
+}
+
+// tighten takes away the rights of the group and the other users that they
+// did not have in the copy, for the files and folders that the restore did
+// not write.
+func (rs *restorer) tighten(changes []Change) error {
+	if rs.modes == nil || runtime.GOOS == "windows" {
+		return nil
+	}
+	written := make(map[string]bool, len(changes))
+	for _, c := range changes {
+		written[c.Path] = true
+	}
+	was, folders := rs.now.Modes.index(), map[string]bool{}
+	for _, p := range slices.Sorted(maps.Keys(rs.now.keys)) {
+		if err := rs.ctx.Err(); err != nil {
+			return err
+		}
+		for dir := parentOf(p); dir != "" && !folders[dir]; dir = parentOf(dir) {
+			folders[dir] = true
+		}
+		k := rs.now.keys[p]
+		if written[p] || !k.mode.IsRegular() {
+			continue
+		}
+		bits, ok := rs.modes.bits(p, k.mode&0o100 != 0)
+		if perm := k.mode.Perm(); ok && perm&0o077&^bits != 0 && !rs.chmodFile(p, perm&(bits|0o700)) {
+			rs.keep(p, ConflictMode)
+		}
+	}
+	for _, dir := range slices.Sorted(maps.Keys(folders)) {
+		bits, ok := rs.modes.folderBits(dir)
+		if cur, known := was.folderBits(dir); !ok || known && cur&0o077&^bits == 0 {
+			continue
+		}
+		if !rs.chmodFolder(dir, bits) {
+			rs.keep(dir, ConflictMode)
+		}
+	}
+	return nil
+}
+
+// chmodFile gives the file p, which is still as the Save read it, the
+// permission bits perm.
+func (rs *restorer) chmodFile(p string, perm fs.FileMode) bool {
+	r, err := rs.dirs.open(parentOf(p))
+	if err != nil {
+		return errors.Is(err, errNoDir)
+	}
+	f, fi, err := openRegular(r, path.Base(p))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	defer f.Close()
+	if !rs.same(p, fi) {
+		return true // The user changed it.
+	}
+	if f.Chmod(perm) != nil {
+		return false
+	}
+	rs.res.Written++
+	rs.res.Changed = append(rs.res.Changed, p)
+	return true
+}
+
+// chmodFolder leaves the group and the other users only the rights of bits on
+// the folder dir.
+func (rs *restorer) chmodFolder(dir string, bits fs.FileMode) bool {
+	r, err := rs.dirs.open(dir)
+	if err != nil {
+		return errors.Is(err, errNoDir)
+	}
+	fi, err := r.Stat(".")
+	if err != nil {
+		return false
+	}
+	perm := fi.Mode().Perm()
+	return perm&0o077&^bits == 0 || r.Chmod(".", perm&(bits|0o700)) == nil
 }
 
 // remove deletes a file, and then its folders that are empty.
@@ -209,6 +351,7 @@ func (rs *restorer) remove(c Change) error {
 	if err := r.Remove(name); err != nil {
 		return hostError("delete a file", err)
 	}
+	rs.unlinked(c.Path)
 	rs.res.Deleted++
 	rs.res.Changed = append(rs.res.Changed, c.Path)
 	for dir := parentOf(c.Path); dir != ""; dir = parentOf(dir) {
@@ -307,6 +450,7 @@ func (rs *restorer) rename(r *os.Root, c Change, name, tmp string, err error) er
 	_, ok, err := rs.target(r, c.Path, name)
 	if err == nil && ok {
 		if err = r.Rename(tmp, name); err == nil {
+			rs.unlinked(c.Path)
 			rs.res.Written++
 			rs.res.Changed = append(rs.res.Changed, c.Path)
 			return nil

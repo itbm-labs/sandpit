@@ -604,6 +604,14 @@ func (r *forkRun) copyWorkspace(ctx context.Context) error {
 	if n := len(snap.Skipped); n > 0 {
 		r.warnings = append(r.warnings, "The fork does not have "+countPaths(n)+" of the workspace: "+pathList(snap.Skipped)+".")
 	}
+	if r.review != nil {
+		root, err := os.OpenRoot(saved.dir)
+		if err != nil {
+			return workspaceCopyError(ctx, saved.dir, err)
+		}
+		r.review.CheckHidden(ctx, root)
+		root.Close()
+	}
 	r.store, r.copyOf, r.files = saved.store, name, saved.copy
 	return nil
 }
@@ -968,9 +976,37 @@ func (r *forkRun) fillWorkspace(ctx context.Context, e *entry) error {
 	if n := len(res.Kept); n > 0 {
 		r.warnings = append(r.warnings, "The fork does not have "+countPaths(n)+" of the workspace: "+pathList(res.Kept)+".")
 	}
+	if r.review != nil {
+		if err := r.rehostReview(ctx, e, dir); err != nil {
+			return fail(err)
+		}
+	}
 	if r.p.req.Worktree != "" && r.files.Head != "" && now.Head != r.files.Head {
 		r.warnings = append(r.warnings, fmt.Sprintf("The files of the fork are from the commit %s, and its branch starts at another commit. "+
 			"So git status in %s also shows the difference between these commits.", r.files.Head[:min(len(r.files.Head), 12)], dir))
 	}
+	return nil
+}
+
+// rehostReview fits the review state of the new sandbox e to its new workspace
+// folder dir. The files in it are the files that the source started from, but
+// with new times.
+func (r *forkRun) rehostReview(ctx context.Context, e *entry, dir string) error {
+	files, err := r.store.Load(ctx, r.copyOf)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	st := r.review.Clone()
+	st.Rehost(ctx, root, func(p string) bool { return files.Missing(p) != "" })
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.m.updateReview(e, r.review, st)
+	r.review = st
 	return nil
 }

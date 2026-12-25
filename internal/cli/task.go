@@ -505,6 +505,9 @@ func (a *app) taskLogs(ctx context.Context, c *client.Client, task string, n int
 		case err != nil:
 			return &cmdError{msg: "the log is not complete: " + err.Error()}
 		case ended:
+			if offset == 0 {
+				a.infof("%s", a.noTaskLog(ctx, c, task, n, check))
+			}
 			return nil
 		}
 		select {
@@ -513,6 +516,17 @@ func (a *app) taskLogs(ctx context.Context, c *client.Client, task string, n int
 		case <-time.After(taskPoll):
 		}
 	}
+}
+
+// noTaskLog tells why taskLogs printed nothing.
+func (a *app) noTaskLog(ctx context.Context, c *client.Client, task string, n int, check bool) string {
+	if !check {
+		return fmt.Sprintf("The agent of attempt %d has no output.", n)
+	}
+	if t, err := c.GetTask(ctx, task); err == nil && str(t.Check) == "" {
+		return fmt.Sprintf("Task %s has no check. Give a task one with: sandpit task run --check COMMAND", clean(t.Name))
+	}
+	return fmt.Sprintf("The check of attempt %d has no output.", n)
 }
 
 func (a *app) taskDiffCmd() *cobra.Command {

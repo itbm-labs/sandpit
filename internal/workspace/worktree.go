@@ -356,10 +356,14 @@ type WorktreeStatus struct {
 // is the branch that Remove also deletes, or empty. It stays when
 // another work tree has it.
 //
+// places are the paths, with slashes and relative to p, of the empty files
+// that Sandpit makes on the host for a shadow file. An empty file that is not
+// in Git is no work there.
+//
 // An agent could write the worktree, so InspectWorktree reads it as
 // HostTree does. The caller checks that the main repository knows the
 // worktree.
-func InspectWorktree(ctx context.Context, p, dropBranch string) (*WorktreeStatus, error) {
+func InspectWorktree(ctx context.Context, p, dropBranch string, places ...string) (*WorktreeStatus, error) {
 	info, err := Inspect(p)
 	if err != nil {
 		return nil, err
@@ -379,7 +383,7 @@ func InspectWorktree(ctx context.Context, p, dropBranch string) (*WorktreeStatus
 		return nil, err
 	}
 	defer t.Close()
-	if s.Files, err = t.status(ctx); err != nil {
+	if s.Files, err = t.status(ctx, places...); err != nil {
 		return nil, err
 	}
 	if len(s.Files) == 0 {

@@ -184,6 +184,21 @@ func TestInspectAndRemoveWorktree(t *testing.T) {
 	if s := inspect("feat/a"); len(s.Files) != 0 || s.Commits != 0 || s.Branch != "feat/a" || s.Repo != repo || s.Locked || s.Submodules {
 		t.Errorf("a clean worktree: %+v", s)
 	}
+	// The empty file of a shadow file is no work, but its content is.
+	write(t, filepath.Join(wt.Path, "conf", ".env"), "")
+	write(t, filepath.Join(wt.Path, "README"), "")
+	for want, places := range map[string][]string{"README conf/.env": nil, "README": {"conf/.env", "README"}} {
+		if s, err := InspectWorktree(ctx, wt.Path, "", places...); err != nil || strings.Join(s.Files, " ") != want {
+			t.Errorf("places %q: %+v, %v", places, s, err)
+		}
+	}
+	write(t, filepath.Join(wt.Path, "conf", ".env"), "KEY=1")
+	if s, err := InspectWorktree(ctx, wt.Path, "", "conf/.env"); err != nil || len(s.Files) != 2 {
+		t.Errorf("a file with content: %+v, %v", s, err)
+	}
+	if err := os.RemoveAll(filepath.Join(wt.Path, "conf")); err != nil {
+		t.Fatal(err)
+	}
 	// Changes, new files and a repository in the worktree.
 	write(t, filepath.Join(wt.Path, "README"), "changed")
 	write(t, filepath.Join(wt.Path, "new", "a.txt"), "a")

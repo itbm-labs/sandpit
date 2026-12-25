@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/termtext"
@@ -946,6 +947,7 @@ func (a *app) ensureRunningWith(ctx context.Context, c *client.Client, sb *api.S
 		a.warnFailedPorts(sb)
 		a.sharedNote(sb)
 		a.warnDiskStop(sb)
+		a.warnHalfRestore(sb)
 		a.showAgentConfigWarnings(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
@@ -970,6 +972,23 @@ func (a *app) warnDiskStop(sb *api.Sandbox) {
 	}
 	a.warnf("the disk of sandbox %s uses more than %s. The daemon stops the sandbox when the disk uses more than %s. Delete files in the sandbox, or copy your work out with: sandpit cp %s:PATH .",
 		clean(sb.Name), limit, termtext.Size(*sb.DiskStopBytes), clean(sb.Name))
+}
+
+// halfRestoreWarning starts the warning of the daemon about a workspace that
+// can have files of two states.
+const halfRestoreWarning = "The daemon stopped during the restore of the workspace."
+
+// warnHalfRestore shows this warning after a start: the agent goes on with
+// these files. sb can be nil.
+func (a *app) warnHalfRestore(sb *api.Sandbox) {
+	if sb == nil {
+		return
+	}
+	for _, w := range strs(sb.Warnings) {
+		if strings.HasPrefix(w, halfRestoreWarning) {
+			a.warnf("%s", oneLine(w))
+		}
+	}
 }
 
 // stoppedBecause tells why a sandbox stopped with no request of a user, or
@@ -1636,6 +1655,7 @@ starts too. Use sandpit attach NAME to connect to it.`,
 			}, func(_ string, op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
+				a.warnHalfRestore(op.Sandbox)
 				a.warnModel(cmd.Context(), c, op.Sandbox)
 				a.sharedNote(op.Sandbox)
 				if op.Sandbox != nil {
@@ -1904,7 +1924,7 @@ func (a *app) confirmPending(ctx context.Context, c *client.Client, sb *api.Sand
 	if q == "" {
 		q = reviewRemoveQuestion(sb)
 	}
-	made, err := userCheckpoints(ctx, c, sb)
+	made, err := envfile.UserCheckpoints(ctx, c, sb)
 	if err != nil {
 		return err
 	}
@@ -1954,28 +1974,6 @@ func reviewRemoveQuestion(sb *api.Sandbox) string {
 		return fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", name, plural(r.Pending, "change"))
 	}
 	return ""
-}
-
-// userCheckpoints returns the number of checkpoints of a sandbox that the user
-// made. The daemon made the others, and it also removes them itself.
-func userCheckpoints(ctx context.Context, c *client.Client, sb *api.Sandbox) (int, error) {
-	if sb.Checkpoints == nil || *sb.Checkpoints <= 0 {
-		return 0, nil
-	}
-	list, err := c.ListCheckpoints(ctx, sb.Id)
-	if err != nil {
-		if client.IsNotFound(err) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	n := 0
-	for _, cp := range list {
-		if cp.Reason == api.CheckpointReasonManual {
-			n++
-		}
-	}
-	return n, nil
 }
 
 // reviewText returns the Review row of inspect: the number of changes that

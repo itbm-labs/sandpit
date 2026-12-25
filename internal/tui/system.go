@@ -239,6 +239,9 @@ func (t *systemTab) lines() []sysLine {
 		if df.PackageCacheBytes != nil && *df.PackageCacheBytes > 0 {
 			row("Package caches", humanSize(*df.PackageCacheBytes), "")
 		}
+		if df.TaskBytes != nil && *df.TaskBytes > 0 {
+			row("Tasks", humanSize(*df.TaskBytes), "")
+		}
 		if df.MirrorBytes != nil {
 			row("Registry mirror", humanSize(*df.MirrorBytes), "")
 		}

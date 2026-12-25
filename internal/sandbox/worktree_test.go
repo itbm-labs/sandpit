@@ -147,6 +147,16 @@ func TestRemoveWithWorktree(t *testing.T) {
 		t.Error("the worktree stays, or the branch is gone")
 	}
 
+	// The empty file of a shadow file does not keep the worktree.
+	sb = te.create(CreateRequest{Agent: "shell", Workspace: repo, Worktree: "shadow", Shadows: []string{"key.txt:file"}})
+	put(t, sb.Workspace, "key.txt", "x")
+	refused("a key of the user", "has 1 file that is not committed: key.txt")
+	put(t, sb.Workspace, "key.txt", "")
+	te.mustOp(te.m.RemoveWithWorktree(bg, sb.Name, false))
+	if pathExists(sb.Workspace) {
+		t.Error("the worktree with a shadow file stays")
+	}
+
 	// No worktree.
 	sb = te.create(CreateRequest{Agent: "shell", Workspace: repo})
 	refused("the main work tree", "is not a linked Git worktree")
@@ -173,6 +183,13 @@ func TestRemoveWithWorktreeLateChange(t *testing.T) {
 	sb := te.create(CreateRequest{Agent: "shell", Workspace: gd.repo, Worktree: "late", Start: true})
 	_, err := te.m.RemoveWithWorktree(bg, sb.Name, false)
 	wantCode(t, err, CodeConflict)
+	// The hint works for a sandbox that runs.
+	put(t, sb.Workspace, "early.txt", "x")
+	_, err = te.m.RemoveWithWorktree(bg, sb.Name, true)
+	if e := asError(err, CodeInternal); !strings.Contains(e.Hint, "Or remove only the sandbox: sandpit rm -f "+sb.Name+".") {
+		t.Errorf("hint %q", e.Hint)
+	}
+	runGitT(t, sb.Workspace, "clean", "-q", "-f")
 	te.m.impl.opHook = func(kind, _, _ string) {
 		if kind == OpRemove {
 			put(t, sb.Workspace, "late.txt", "x")
