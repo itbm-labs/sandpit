@@ -40,6 +40,7 @@ commit SHAs.
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
 | `agents-latest.yml` | MCP configuration check (latest) | `scripts/mcp-config-check.sh --latest`. See [The MCP configuration check](#the-mcp-configuration-check). |
 | `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke` and `TestAgentOAuth` on them. It pushes no image. |
+| `agents-latest.yml` | Pull request with the tested versions | When the drift check and the MCP check passed: `scripts/raise-agent-pins.sh` writes the versions that passed the smoke test into `templates/*/Dockerfile` and updates their checksums. Then the job opens a pull request, or changes the open one. GitHub starts no checks for it: close the pull request and open it again. The job needs the setting **Allow GitHub Actions to create and approve pull requests**. |
 | `e2e-openvmm.yml` | Guest artefacts, `openvmm.exe` (amd64) | Calls `guest.yml`, and builds `openvmm.exe` on a GitHub Windows runner with `packaging/windows/build-openvmm.ps1`, or gets it from the cache. |
 | `e2e-openvmm.yml` | End-to-end tests (openvmm) | Each night and on a manual run (with an optional `-run` pattern): the probe of the openvmm backend, then the end-to-end tests with `SANDPIT_E2E_BACKEND=openvmm` on a self-hosted runner with the labels `self-hosted`, `Windows` and `X64` and the Windows Hypervisor Platform. The runner runs as a standard user. The repository variable `SANDPIT_E2E_WINDOWS=true` turns the job on. It never runs for a pull request. |
 | `desktop.yml` | Desktop unit tests (no GTK) | `go vet`, the unit tests (race) and the fuzz targets of the desktop packages that do not need Wails. |
@@ -61,7 +62,10 @@ commit SHAs.
 | `security.yml` | Dependency review | Pull requests only: it fails when the pull request adds a dependency with a known vulnerability. |
 | `security.yml` | OpenSSF Scorecard | Weekly and manual runs on `main` only: the checks of [OpenSSF Scorecard](https://scorecard.dev/). The results are on the **Security** tab. The job does not publish them. |
 | `dco.yml` | Sign-off of the commits | Pull requests only: `scripts/dco-check.sh` looks for commits with no `Signed-off-by` line of their author or committer. It skips merge commits and the commits of Dependabot. See [Sign your commits](../../CONTRIBUTING.md#sign-your-commits). |
-| `release.yml` | Changelog and documentation, guest artefacts, macOS tarballs, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, build provenance, update manifests, SDK packages, Homebrew formula | See [Releases](releasing.md). |
+| `release-dry-run.yml` | GoReleaser (first and second) | Each week, on a manual run, and when a file of the release changes: `scripts/release-dry-run.sh` in the container of the release job, with the real guest artefacts. It publishes and signs nothing. |
+| `release-dry-run.yml` | Reproducible builds | `scripts/release-compare.sh` on the files of the two builds. |
+| `release-dry-run.yml` | Packages (amd64 and arm64) | `scripts/test-packages.sh` for Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora and Rocky Linux 9: it installs the package, starts the daemon as a normal user, and runs `sandpit doctor --json` and one gVisor sandbox. |
+| `release.yml` | Changelog, documentation and tests, guest artefacts, macOS tarballs, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, build provenance, update manifests, SDK packages, Homebrew formula | See [Releases](releasing.md). |
 
 ### When the workflows run
 

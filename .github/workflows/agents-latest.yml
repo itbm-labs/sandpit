@@ -27,13 +27,19 @@
 #     not log in and sends no prompt. Docker Agent has no npm package and
 #     no MCP adapter: the build of its template in the smoke job checks the
 #     MCP gateway entry of its agent file.
-# The workflow does not push or sign an image, and it does not change the
-# pinned versions.
+#   - The pins job opens a pull request that raises the pinned versions
+#     (scripts/raise-agent-pins.sh, which runs "make agent-pins"). It has the
+#     agents whose smoke job passed, and it runs only when the drift job and
+#     the mcp job passed. A later run changes the same pull request.
+# The workflow does not push or sign an image. A new version comes to the
+# users only when a maintainer merges the pull request.
 #
 # Set-up:
 #   - The jobs run only when the repository variable SANDPIT_AGENTS_LATEST
 #     is "true". Set it in the settings of the repository (Secrets and
 #     variables, Actions, Variables).
+#   - The pins job needs the setting "Allow GitHub Actions to create and
+#     approve pull requests" (Actions, General, Workflow permissions).
 #
 # The actions are pinned to full commit SHAs. Dependabot updates them.
 
@@ -246,3 +252,81 @@ jobs:
         run: |
           export SANDPIT_E2E_AGENT_TEMPLATES="${AGENT}=docker-archive:${RUNNER_TEMP}/${TEMPLATE}.tar"
           make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run 'TestAgentSmoke|TestAgentOAuth'"
+      # The pins job gets the versions of the agents that passed.
+      - name: Write the tested version
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          VERSION_ARG: ${{ matrix.version-arg }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/tested"
+          printf '%s=%s\n' "$VERSION_ARG" "$VERSION" > "$RUNNER_TEMP/tested/$TEMPLATE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-version-${{ matrix.template }}
+          path: ${{ runner.temp }}/tested/${{ matrix.template }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  pins:
+    name: Pull request with the tested versions
+    needs: [drift, mcp, smoke]
+    # A failed smoke job of one agent does not stop the other agents.
+    if: ${{ !cancelled() && vars.SANDPIT_AGENTS_LATEST == 'true' && github.ref == 'refs/heads/main' && needs.drift.result == 'success' && needs.mcp.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # Push the branch of the pull request.
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # With no file, no agent passed, and the script changes nothing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: agent-version-*
+          path: ${{ runner.temp }}/tested
+          merge-multiple: true
+      - name: Raise the pinned versions
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/tested"
+          sh scripts/raise-agent-pins.sh "$RUNNER_TEMP/tested" > "$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
+      # GitHub starts no workflow for a pull request that the token of a
+      # workflow opens. So the text tells the maintainer how to start them. Git
+      # gets the token from a credential helper, so .git does not have it.
+      - name: Open or change the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: automation/agent-versions
+          TITLE: "templates: raise the pinned agent versions"
+        run: |
+          set -euo pipefail
+          if [ ! -s "$RUNNER_TEMP/body.md" ]; then
+            echo "::notice::No tested agent version is newer than the pinned version."
+            exit 0
+          fi
+          printf '\n%s\n' 'To start the checks, close this pull request and open it again.' >> "$RUNNER_TEMP/body.md"
+          git switch -c "$BRANCH"
+          git add templates
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --signoff -m "$TITLE" -m "The workflow agents-latest.yml tested these versions."
+          # shellcheck disable=SC2016 # Git runs the helper in a shell.
+          helper='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
+          git -c credential.helper= -c credential.helper="$helper" push --force \
+            "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"
+          number="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          fi
