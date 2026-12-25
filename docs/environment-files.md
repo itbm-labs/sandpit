@@ -233,11 +233,13 @@ secrets:
   scope of the sandbox. Set them first with `sandpit secret set`. When a
   required secret does not exist, `env up` does not change that sandbox.
 - `custom` defines custom secrets in the scope of the sandbox. `host` is
-  the one host that gets the value, with an optional `:port`. `env` lists
-  the guest variables that get the placeholder. With no `env`, the
-  variable is the name in upper case, with `_` for each `-` and `.`.
-  `prefix` is the start of the placeholder. See
-  [Credentials](credentials.md).
+  the host that gets the value, with an optional `:port`. For more than one
+  host, use the list `hosts`. A host can start with `*.` or `**.`. `in`
+  lists the places of a request where the value goes: `header`, `query` and
+  `body`. The default is `[header]`. `env` lists the guest variables that
+  get the placeholder. With no `env`, the variable is the name in upper
+  case, with `_` for each `-` and `.`. `prefix` is the start of the
+  placeholder. See [Credentials](credentials.md#custom-secrets).
 
 `env up` asks for the value of each custom secret that is new, that
 changed, or that has no value. It asks with no echo, before it creates or
@@ -492,7 +494,8 @@ backend `microvm` matches each microVM backend, and `auto` matches all
 backends. Extra mounts of the sandbox are not drift.
 
 The API does not show `env` and `agent_args`, so `env up` does not find a
-change of them. The prefix of a custom secret is not compared either.
+change of them. The prefix of a custom secret is not compared either. The
+places of a custom secret are compared only when the file has `in`.
 Recreate the sandbox to apply such a change.
 
 With `--recreate`, `env up` asks for each sandbox with drift. Then it

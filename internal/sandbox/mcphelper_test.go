@@ -273,8 +273,8 @@ func TestHelperSecretEnv(t *testing.T) {
 	}
 	te := newTestEnv(t, func(_ *testEnv, o *Options) { o.CustomSecrets = store })
 	for _, c := range []credentials.Custom{
-		{Scope: secrets.ScopeGlobal, Name: "mykey", Host: "api.example.com", Env: []string{"MYKEY_TOKEN"}, Prefix: "mk_"},
-		{Scope: secrets.ScopeGlobal, Name: "other", Host: "other.example.com", Prefix: credentials.DefaultCustomPrefix},
+		{Scope: secrets.ScopeGlobal, Name: "mykey", Hosts: []string{"api.example.com"}, Env: []string{"MYKEY_TOKEN"}, Prefix: "mk_"},
+		{Scope: secrets.ScopeGlobal, Name: "other", Hosts: []string{"other.example.com"}, Prefix: credentials.DefaultCustomPrefix},
 	} {
 		if _, err := store.Put(c); err != nil {
 			t.Fatal(err)
@@ -316,7 +316,7 @@ func TestHelperSecretEnv(t *testing.T) {
 	}
 
 	// A custom secret that is defined later binds at the next start.
-	if _, err := store.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "later", Host: "later.example.com", Prefix: "lt_"}); err != nil {
+	if _, err := store.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "later", Hosts: []string{"later.example.com"}, Prefix: "lt_"}); err != nil {
 		t.Fatal(err)
 	}
 	te.mustOp(te.m.Stop(context.Background(), h.ID, 0))

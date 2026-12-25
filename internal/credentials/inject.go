@@ -59,6 +59,9 @@ type value struct {
 
 	// scope is the secret scope of real.
 	scope string
+	// places are the places of a request where the value of a custom secret
+	// goes (Custom.Places).
+	places []string
 	// failed is set when the credential helper of the secret failed. real
 	// is then nil, and the requests to the hosts of the binding fail.
 	failed *SecretError
@@ -155,7 +158,7 @@ func (i *Injector) loadCustom(sandbox string, b Binding) (value, bool, error) {
 	if !ok {
 		return value{}, false, nil
 	}
-	v := value{b: b, cs: cs, scope: c.Scope}
+	v := value{b: b, cs: cs, scope: c.Scope, places: c.Places}
 	real, err := lookupCustomValue(i.store, c)
 	switch {
 	case err == nil:
@@ -269,6 +272,9 @@ type needle struct {
 	real    bool
 	// custom is true when service is the name of a custom secret.
 	custom bool
+	// place is set for the placeholder of a custom secret that binds the
+	// host, but not the body. Only wrapRequestBody uses it.
+	place *PlaceError
 }
 
 func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) (*Misuse, error) {
@@ -395,6 +401,14 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 				used = append(used, o.use())
 			}
 		case InjectReplace:
+			pe, inBody := customPlace(r, o)
+			if pe != nil {
+				if !inBody {
+					return nil, pe
+				}
+				needles = append(needles, needle{s: o.b.Placeholder, service: o.b.Service, custom: true, place: pe})
+				continue
+			}
 			replace = append(replace, o)
 			if customUsed(r, o) {
 				bindings = append(bindings, o.b.Service)
@@ -732,7 +746,7 @@ func replaceQueryParam(raw, name, old, new string) string {
 }
 
 // wrapRequestBody makes the body of r fail with a *Misuse when it carries
-// a needle. It also wraps GetBody, which the transport uses to send the
+// a needle, or with the *PlaceError of the needle. It also wraps GetBody, which the transport uses to send the
 // body again.
 func wrapRequestBody(r *http.Request, needles []needle, host string) {
 	pats := make([]string, len(needles))
@@ -760,10 +774,14 @@ func wrapRequestBody(r *http.Request, needles []needle, host string) {
 			return body
 		}
 		s := newStream(body, m, func(i int) ([]byte, error) {
+			if pe := info[i].place; pe != nil {
+				return nil, pe
+			}
 			return nil, info[i].misuse(host, "body")
 		})
 		if trailer != nil {
 			// Trailers arrive with the end of the body.
+			needles := slices.DeleteFunc(slices.Clone(needles), func(n needle) bool { return n.place != nil })
 			s.atEOF = func() error {
 				for k, vs := range trailer {
 					if mu := findFold("header", k, needles, host); mu != nil {

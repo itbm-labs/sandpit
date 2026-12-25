@@ -85,19 +85,10 @@ func (r Rejection) Advice(helper string) string {
 	case helper != "":
 		return "The credential helper " + helper + " gives this value. Correct the value there."
 	case r.Login:
-		return "To log in again, run: sandpit secret login " + r.Name + ScopeFlag(r.Scope)
+		return "To log in again, run: sandpit secret login " + r.Name + secrets.ScopeFlag(r.Scope)
 	default:
-		return "To set a new value, run: sandpit secret set " + r.Name + ScopeFlag(r.Scope)
+		return "To set a new value, run: sandpit secret set " + r.Name + secrets.ScopeFlag(r.Scope)
 	}
-}
-
-// ScopeFlag returns the option of a "sandpit secret" command for a scope,
-// with a space before it, or "" for the global scope.
-func ScopeFlag(scope string) string {
-	if scope == secrets.ScopeGlobal {
-		return ""
-	}
-	return " --sandbox " + scope
 }
 
 // rejectedAlertEvery is the shortest time between two alerts for the same
@@ -130,11 +121,20 @@ type Rejections struct {
 	mu      sync.Mutex
 	last    map[[2]string]Rejection
 	alerted map[[2]string]Rejection
+	// verified are the secrets that a server accepted in a check.
+	verified map[[2]string]verified
+}
+
+// verified is a value that a server accepted in a check (Verify).
+type verified struct {
+	host   string
+	time   time.Time
+	loaded time.Time
 }
 
 // NewRejections returns an empty Rejections.
 func NewRejections(o RejectionOptions) *Rejections {
-	return &Rejections{o: o, now: time.Now, last: map[[2]string]Rejection{}, alerted: map[[2]string]Rejection{}}
+	return &Rejections{o: o, now: time.Now, last: map[[2]string]Rejection{}, alerted: map[[2]string]Rejection{}, verified: map[[2]string]verified{}}
 }
 
 // Get returns the last refusal of a secret whose entry in the store changed
@@ -151,6 +151,50 @@ func (x *Rejections) Get(scope, name string, updated time.Time) (Rejection, bool
 		return Rejection{}, false
 	}
 	return r, true
+}
+
+// Verified keeps the result of a check of a secret (Verify). loaded is the
+// time when the caller read the value. It sends no alert: the caller tells
+// the user the result.
+func (x *Rejections) Verified(scope, name string, v Verification, value []byte, loaded time.Time) {
+	if x == nil {
+		return
+	}
+	k := [2]string{scope, name}
+	switch v.Result {
+	case VerifyAccepted:
+		x.accepted(scope, name, loaded)
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if _, ok := x.verified[k]; ok || len(x.verified) < maxRejections {
+			x.verified[k] = verified{host: v.Host, time: x.now(), loaded: loaded}
+		}
+	case VerifyRefused:
+		x.mu.Lock()
+		defer x.mu.Unlock()
+		if _, ok := x.last[k]; !ok && len(x.last) >= maxRejections {
+			return
+		}
+		r := Rejection{Scope: scope, Name: name, Host: v.Host, Status: v.Status, Time: x.now(), loaded: loaded, sum: sha256.Sum256(bytes.TrimSpace(value))}
+		x.last[k], x.alerted[k] = r, r
+		delete(x.verified, k)
+	}
+}
+
+// Accepted returns the host and the time of the last check in which a server
+// accepted the secret. updated is as for Get. A later refusal counts more:
+// call Get first.
+func (x *Rejections) Accepted(scope, name string, updated time.Time) (host string, at time.Time, ok bool) {
+	if x == nil {
+		return "", time.Time{}, false
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	v, ok := x.verified[[2]string{scope, name}]
+	if !ok || v.loaded.Before(updated) {
+		return "", time.Time{}, false
+	}
+	return v.host, v.time, true
 }
 
 // helper returns the credential helper of a secret, or "".
@@ -178,6 +222,7 @@ func (x *Rejections) refused(r Rejection) {
 		return
 	}
 	x.last[k] = r
+	delete(x.verified, k)
 	a, had := x.alerted[k]
 	send := !r.Login && (!had || a.sum != r.sum || r.Time.Sub(a.Time) >= rejectedAlertEvery)
 	if send {
@@ -196,7 +241,7 @@ func (x *Rejections) refused(r Rejection) {
 	}
 	x.o.Bus.Alert(r.Sandbox, events.Alert{
 		Kind:    events.AlertCredentialRejected,
-		Message: fmt.Sprintf("The secret %s (%s) did not work: %s. %s", r.Name, scopeText(r.Scope), r.Text(), r.Advice(helper)),
+		Message: fmt.Sprintf("The secret %s (%s) did not work: %s. %s", r.Name, secrets.ScopeText(r.Scope), r.Text(), r.Advice(helper)),
 		Details: map[string]string{
 			"sandbox": r.Sandbox,
 			"host":    r.Host,
@@ -205,14 +250,6 @@ func (x *Rejections) refused(r Rejection) {
 			"status":  fmt.Sprint(r.Status),
 		},
 	})
-}
-
-// scopeText names a secret scope in a text for the user.
-func scopeText(scope string) string {
-	if scope == secrets.ScopeGlobal {
-		return "global scope"
-	}
-	return "scope " + scope
 }
 
 // accepted removes the refusal of a secret after a server accepted a value
@@ -327,7 +364,7 @@ func (v *Values) Answered(resp *http.Response, host string) string {
 			x.refused(r)
 			helper = x.helper(u.Scope, u.Name)
 		}
-		texts = append(texts, fmt.Sprintf("The server refused the secret %s (%s) with HTTP %d. %s", u.Name, scopeText(u.Scope), r.Status, r.Advice(helper)))
+		texts = append(texts, fmt.Sprintf("The server refused the secret %s (%s) with HTTP %d. %s", u.Name, secrets.ScopeText(u.Scope), r.Status, r.Advice(helper)))
 	}
 	return strings.Join(texts, " ")
 }
@@ -410,7 +447,7 @@ type SecretError struct {
 }
 
 func (e *SecretError) Error() string {
-	return fmt.Sprintf("the credential helper %s did not give the secret %s (%s), so the gateway did not send the request", e.Helper, e.Name, scopeText(e.Scope))
+	return fmt.Sprintf("the credential helper %s did not give the secret %s (%s), so the gateway did not send the request", e.Helper, e.Name, secrets.ScopeText(e.Scope))
 }
 
 // Unwrap returns the cause.

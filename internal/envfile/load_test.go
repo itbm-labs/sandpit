@@ -608,7 +608,7 @@ func TestCustomEnvRules(t *testing.T) {
 	}
 	names = append(names, reservedCustomEnv...)
 	for _, name := range names {
-		_, err := credentials.ValidateCustom(credentials.Custom{Scope: "global", Name: "x", Host: "a.example", Env: []string{name}})
+		_, err := credentials.ValidateCustom(credentials.Custom{Scope: "global", Name: "x", Hosts: []string{"a.example"}, Env: []string{name}})
 		if got, want := validCustomEnv(name), err == nil; got != want {
 			t.Errorf("validCustomEnv(%q) = %v; the daemon accepts it: %v (%v)", name, got, want, err)
 		}

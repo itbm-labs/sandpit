@@ -37,7 +37,9 @@ const (
 	maxEnvName    = 128
 	maxCustomEnv  = 32
 	maxPrefix     = 32
-	maxCustomHost = 253 + len(":65535")
+	maxCustomHost = 253 + len("**.") + len(":65535")
+	// maxCustomHosts is the largest number of hosts of a custom secret.
+	maxCustomHosts = 32
 )
 
 var (
@@ -664,13 +666,22 @@ func (v *validator) secrets(s *Spec, field string) {
 				quote(name, 64))
 			continue
 		}
-		switch {
-		case c.Host == "":
+		if len(c.AllHosts()) == 0 {
 			v.add(sub+".host", "the custom secret has no host")
-		case len(c.Host) > maxCustomHost || strings.ContainsAny(c.Host, "*/ \t@?#") || strings.Contains(c.Host, "://"):
-			v.add(sub+".host", "the host %s must be one host name or IP address, with an optional :port", quote(c.Host, 128))
-		default:
-			v.text(sub+".host", c.Host, maxShortText, false)
+		}
+		if len(c.AllHosts()) > maxCustomHosts {
+			v.add(sub+".hosts", "a custom secret can have at most %d hosts", maxCustomHosts)
+		}
+		if c.Host != "" {
+			v.customHost(sub+".host", c.Host)
+		}
+		for i, h := range c.Hosts {
+			v.customHost(index(sub+".hosts", i), h)
+		}
+		for i, p := range c.In {
+			if p != "header" && p != "query" && p != "body" {
+				v.add(index(sub+".in", i), "the place %s must be header, query or body", quote(p, 64))
+			}
 		}
 		if len(c.Env) > maxCustomEnv {
 			v.add(sub+".env", "a custom secret can have at most %d guest variables", maxCustomEnv)
@@ -693,6 +704,23 @@ func (v *validator) secrets(s *Spec, field string) {
 			v.add(sub+".prefix", "the prefix must have 0 to %d letters, digits, '.', '_', '~' and '-'", maxPrefix)
 		}
 	}
+}
+
+// customHost checks a host of a custom secret. The daemon does the complete
+// check of a wildcard.
+func (v *validator) customHost(field, host string) {
+	name := host
+	for _, w := range []string{"**.", "*."} {
+		if rest, ok := strings.CutPrefix(host, w); ok {
+			name = rest
+			break
+		}
+	}
+	if name == "" || len(host) > maxCustomHost || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "*/ \t@?#") || strings.Contains(name, "://") {
+		v.add(field, "the host %s must be one host name or one IP address, with an optional :port. A wildcard must be the first label: *.example.com or **.example.com", quote(host, 128))
+		return
+	}
+	v.text(field, host, maxShortText, false)
 }
 
 func (v *validator) sshAgent(s *Spec, field string) {

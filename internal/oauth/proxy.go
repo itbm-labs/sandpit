@@ -594,11 +594,11 @@ func tokenSum(t Token) [sha256.Size]byte {
 
 // recordScope returns the secret scope whose value the gateway uses for
 // the service in the sandbox: the scope of the sandbox first, then the
-// global scope, as the credential injector reads them. The error is
-// secrets.ErrNotFound when neither scope has a value, and ErrNotOAuth when
-// the value is not an OAuth record.
+// global scope or the account of the sandbox, as the credential injector
+// reads them. The error is secrets.ErrNotFound when neither scope has a
+// value, and ErrNotOAuth when the value is not an OAuth record.
 func (p *Proxy) recordScope(sandbox, service string) (string, error) {
-	for _, scope := range []string{sandbox, secrets.ScopeGlobal} {
+	for _, scope := range secrets.LookupScopes(p.store, sandbox, service) {
 		v, err := p.store.Get(scope, service)
 		if errors.Is(err, secrets.ErrNotFound) {
 			continue

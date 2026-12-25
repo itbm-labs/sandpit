@@ -103,6 +103,7 @@ type reqInfo struct {
 
 	mu       sync.Mutex
 	misuseE  *credentials.Misuse
+	placeE   *credentials.PlaceError
 	denied   *dialDenied
 	scrubE   *credentials.ScrubError
 	remote   netip.Addr
@@ -122,6 +123,29 @@ func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
 		ri.misuseE = m
 	}
 	ri.mu.Unlock()
+}
+
+// setPlace keeps the first request place error, and makes the record a
+// deny.
+func (ri *reqInfo) setPlace(e *credentials.PlaceError) {
+	ri.mu.Lock()
+	defer ri.mu.Unlock()
+	if ri.placeE == nil {
+		ri.placeE = e
+		ri.denied = &dialDenied{ruleID: policy.RuleCredentialPlace, reason: placeReason(e)}
+	}
+}
+
+func (ri *reqInfo) getPlace() *credentials.PlaceError {
+	ri.mu.Lock()
+	defer ri.mu.Unlock()
+	return ri.placeE
+}
+
+// placeReason is the reason of a block for e.
+func placeReason(e *credentials.PlaceError) string {
+	t := e.Error()
+	return cleanText(strings.ToUpper(t[:1])+t[1:]+".", 600)
 }
 
 // addCredNote adds a sentence about a credential to the record.
@@ -442,6 +466,9 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		if m := ri.getMisuse(); m != nil {
 			return nil, m
 		}
+		if e := ri.getPlace(); e != nil {
+			return nil, e
+		}
 		return nil, err
 	}
 	if vals != nil {
@@ -614,8 +641,8 @@ func changedHeaders(a, b http.Header) []string {
 	return names
 }
 
-// misuseBody keeps the misuse that the credential check finds in a
-// request body.
+// misuseBody keeps the misuse, or the placeholder in the wrong place, that
+// the credential check finds in a request body.
 type misuseBody struct {
 	io.ReadCloser
 	ri *reqInfo
@@ -625,8 +652,11 @@ func (b *misuseBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if err != nil && err != io.EOF {
 		var m *credentials.Misuse
+		var pe *credentials.PlaceError
 		if errors.As(err, &m) {
 			b.ri.setMisuse(m)
+		} else if errors.As(err, &pe) {
+			b.ri.setPlace(pe)
 		}
 	}
 	return n, err
@@ -677,6 +707,16 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 			ri.setMisuse(m)
 		}
 		writeBlocked(w, p.blockOf(ri, ruleCredentialMisuse, m.Error()), true)
+		return
+	}
+	var pe *credentials.PlaceError
+	if errors.As(err, &pe) {
+		if ri != nil {
+			ri.setPlace(pe)
+		}
+		b := p.blockOf(ri, policy.RuleCredentialPlace, placeReason(pe))
+		b.place = pe
+		writeBlocked(w, b, false)
 		return
 	}
 	if dd := asDialDenied(err); dd != nil {

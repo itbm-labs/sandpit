@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
@@ -29,6 +31,10 @@ type hostPattern struct {
 	labels []string // lower case; nil for an IP pattern
 	ip     netip.Addr
 	port   uint16 // 0 means all ports
+	// owned makes a wildcard match only the names of the owner of its
+	// domain. A name below a public suffix in the domain can have another
+	// owner: "**.amazonaws.com" does not match "name.s3.amazonaws.com".
+	owned bool
 }
 
 func parseHostPattern(s string) (hostPattern, error) {
@@ -99,6 +105,13 @@ func (p hostPattern) match(host string, port uint16) bool {
 	}
 	hl := strings.Split(host, ".")
 	pl := p.labels
+	if p.owned && strings.HasPrefix(pl[0], "*") {
+		// The name and the domain of the pattern must have the same owner.
+		suffix, _ := publicsuffix.PublicSuffix(host)
+		if strings.Count(suffix, ".")+1 >= len(pl)-1 {
+			return false
+		}
+	}
 	if pl[0] == "**" {
 		rest := pl[1:]
 		if len(rest) == 0 {

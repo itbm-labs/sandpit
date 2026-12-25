@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"golang.org/x/net/http/httpguts"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
@@ -38,6 +39,8 @@ const (
 	// MaxCustomEnv is the largest number of guest variables of one custom
 	// secret.
 	MaxCustomEnv = 32
+	// MaxCustomHosts is the largest number of hosts of one custom secret.
+	MaxCustomHosts = 32
 	// MinCustomValue is the shortest value of a custom secret, in bytes,
 	// after the white space at the start and the end is removed. The proxy
 	// cannot find a shorter value in requests and responses.
@@ -49,8 +52,8 @@ const (
 
 const (
 	// maxCustomHost is the longest host of a definition: a host name of
-	// 253 characters and a port.
-	maxCustomHost = 253 + len(":65535")
+	// 253 characters, a wildcard and a port.
+	maxCustomHost = 253 + len("**.") + len(":65535")
 	// maxCustomEnvName is the longest guest variable name.
 	maxCustomEnvName = 128
 	// maxCustomFile is the largest custom secrets file that the store
@@ -68,24 +71,102 @@ const (
 	maxSandboxReplaceBody = 32 << 20
 )
 
+// The places of a request where the gateway replaces the placeholder of a
+// custom secret.
+const (
+	// PlaceHeader is a header value, also the decoded credentials of a
+	// Basic auth value.
+	PlaceHeader = "header"
+	// PlaceQuery is the query of the URL.
+	PlaceQuery = "query"
+	// PlaceBody is the request body.
+	PlaceBody = "body"
+)
+
+// customPlaces are all places, in the order of the normal form.
+var customPlaces = []string{PlaceHeader, PlaceQuery, PlaceBody}
+
+// CustomPlaces returns all places of a custom secret.
+func CustomPlaces() []string { return slices.Clone(customPlaces) }
+
 // Custom is the definition of a custom secret. It holds no value: the
 // value stays in the secret store, with the same scope and name.
 type Custom struct {
 	// Scope is secrets.ScopeGlobal or a sandbox name.
-	Scope string `json:"scope"`
+	Scope string
 	// Name is the secret name. It is not the name of a built-in service.
-	Name string `json:"name"`
-	// Host is the one host that gets the value: a host name or an IP
-	// address, with an optional ":port". With no port, all ports of the
-	// host get the value.
-	Host string `json:"host"`
+	Name string
+	// Hosts are the hosts that get the value: host names or IP addresses,
+	// each with an optional ":port". With no port, all ports of the host
+	// get the value. "*.example.com" is for the names with one more label,
+	// and "**.example.com" is for all names below example.com. Neither is
+	// for example.com itself.
+	Hosts []string
+	// Places are the places of a request where the gateway replaces the
+	// placeholder: PlaceHeader, PlaceQuery and PlaceBody. Empty means
+	// PlaceHeader only. A server can keep the query and the body, and show
+	// them to other users. So with the header only, an agent cannot send
+	// the value into a text that it can read again.
+	Places []string
 	// Env are the guest variables that get the placeholder.
-	Env []string `json:"env"`
+	Env []string
 	// Prefix is the start of the placeholder. 32 random characters follow
 	// it. An empty prefix is valid; DefaultCustomPrefix is the usual one.
-	Prefix string `json:"prefix"`
+	Prefix string
 	// UpdatedAt is the time of the last change of the definition.
+	UpdatedAt time.Time
+}
+
+// customJSON is the form of a Custom in the custom secrets file. An older
+// daemon knows only Host: it gives the value to the first host only.
+type customJSON struct {
+	Scope string   `json:"scope"`
+	Name  string   `json:"name"`
+	Host  string   `json:"host"`
+	Hosts []string `json:"hosts,omitempty"`
+	// Places is not set in the file of an older daemon, which replaced the
+	// placeholder in all places. The definition keeps this meaning.
+	Places    []string  `json:"places,omitempty"`
+	Env       []string  `json:"env"`
+	Prefix    string    `json:"prefix"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// MarshalJSON returns the form of the custom secrets file.
+func (c Custom) MarshalJSON() ([]byte, error) {
+	j := customJSON{Scope: c.Scope, Name: c.Name, Env: c.Env, Prefix: c.Prefix, UpdatedAt: c.UpdatedAt, Places: c.Places}
+	if len(j.Places) == 0 {
+		j.Places = []string{PlaceHeader}
+	}
+	if len(c.Hosts) > 0 {
+		j.Host = c.Hosts[0]
+	}
+	if len(c.Hosts) > 1 {
+		j.Hosts = c.Hosts
+	}
+	return json.Marshal(j)
+}
+
+// UnmarshalJSON reads the form of the custom secrets file.
+func (c *Custom) UnmarshalJSON(b []byte) error {
+	var j customJSON
+	if err := json.Unmarshal(b, &j); err != nil {
+		return err
+	}
+	*c = Custom{Scope: j.Scope, Name: j.Name, Hosts: j.Hosts, Places: j.Places, Env: j.Env, Prefix: j.Prefix, UpdatedAt: j.UpdatedAt}
+	if len(c.Hosts) == 0 {
+		c.Hosts = []string{j.Host}
+	}
+	if j.Places == nil {
+		c.Places = CustomPlaces()
+	}
+	return nil
+}
+
+// clone returns a copy of c that shares no slice with it.
+func (c Custom) clone() Custom {
+	c.Hosts, c.Places, c.Env = slices.Clone(c.Hosts), slices.Clone(c.Places), slices.Clone(c.Env)
+	return c
 }
 
 // CustomLookup gives the definitions of custom secrets. *CustomStore
@@ -98,9 +179,10 @@ type CustomLookup interface {
 }
 
 // ValidateCustom checks a definition. It returns the definition in its
-// normal form: the host in lower case with no trailing dot, and the
-// guest variables with no duplicates. With no guest variable, the
-// variable is the name in upper case, with "_" for each "-" and ".".
+// normal form: the hosts in lower case with no trailing dot, and the hosts,
+// the places and the guest variables with no duplicates. With no place, the
+// place is PlaceHeader. With no guest variable, the variable is the name in
+// upper case, with "_" for each "-" and ".".
 // The error text never quotes the definition.
 func ValidateCustom(c Custom) (Custom, error) { return validateCustom(c) }
 
@@ -217,8 +299,7 @@ func (s *CustomStore) Get(scope, name string) (Custom, bool) {
 	if !ok {
 		return Custom{}, false
 	}
-	c.Env = slices.Clone(c.Env)
-	return c, true
+	return c.clone(), true
 }
 
 // List returns all definitions, sorted by scope and name.
@@ -230,8 +311,7 @@ func (s *CustomStore) List() []Custom {
 	defer s.mu.RUnlock()
 	out := make([]Custom, 0, len(s.defs))
 	for _, c := range s.defs {
-		c.Env = slices.Clone(c.Env)
-		out = append(out, c)
+		out = append(out, c.clone())
 	}
 	sortCustom(out)
 	return out
@@ -276,8 +356,7 @@ func (s *CustomStore) Put(c Custom) (Custom, error) {
 		return Custom{}, err
 	}
 	s.defs = next
-	n.Env = slices.Clone(n.Env)
-	return n, nil
+	return n.clone(), nil
 }
 
 // Delete removes the definition of the custom secret name in scope. It
@@ -414,7 +493,11 @@ func validateCustom(c Custom) (Custom, error) {
 	if _, ok := compiled[c.Name]; ok {
 		return Custom{}, errors.New("the name of a custom secret must not be the name of a built-in credential service")
 	}
-	host, err := normalizeCustomHost(c.Host)
+	hosts, err := normalizeCustomHosts(c.Hosts)
+	if err != nil {
+		return Custom{}, err
+	}
+	places, err := normalizeCustomPlaces(c.Places)
 	if err != nil {
 		return Custom{}, err
 	}
@@ -425,21 +508,91 @@ func validateCustom(c Custom) (Custom, error) {
 	if !validCustomPrefix(c.Prefix) {
 		return Custom{}, fmt.Errorf("the prefix of a custom secret must have 0 to %d letters, digits, '.', '_', '~' and '-'", MaxCustomPrefix)
 	}
-	c.Host = host
-	c.Env = env
+	c.Hosts, c.Places, c.Env = hosts, places, env
 	return c, nil
 }
 
-// errCustomHost is the error for a host that is not valid. It does not
-// quote the host.
-var errCustomHost = errors.New("the host of a custom secret must be one host name or IP address, with an optional :port, and no '*' or '**'")
+// normalizeCustomPlaces checks the places of a definition. It returns them
+// in the order of customPlaces, or PlaceHeader when there are none.
+func normalizeCustomPlaces(places []string) ([]string, error) {
+	if len(places) == 0 {
+		return []string{PlaceHeader}, nil
+	}
+	for _, p := range places {
+		if !slices.Contains(customPlaces, p) {
+			return nil, errors.New("a place of a custom secret must be header, query or body")
+		}
+	}
+	return slices.DeleteFunc(CustomPlaces(), func(p string) bool { return !slices.Contains(places, p) }), nil
+}
 
-// normalizeCustomHost checks the host of a definition and returns its
-// normal form: a host name in lower case with no trailing dot, or an IP
-// address. A port follows after ":", and an IPv6 address with a port is in
-// brackets.
+// Errors for a host that is not valid. They do not quote the host.
+var (
+	errCustomHost     = errors.New("a host of a custom secret must be a host name or an IP address, with an optional :port. A wildcard must be the first label: *.example.com or **.example.com")
+	errCustomWildcard = errors.New("the domain after the wildcard of a custom secret host must belong to one owner, as example.com does. Different owners can have names below this domain, so they would get the value")
+	errCustomNoHost   = errors.New("a custom secret needs at least one host")
+)
+
+// normalizeCustomHosts checks the hosts of a definition and returns their
+// normal forms, with no duplicates.
+func normalizeCustomHosts(hosts []string) ([]string, error) {
+	switch {
+	case len(hosts) == 0:
+		return nil, errCustomNoHost
+	case len(hosts) > MaxCustomHosts:
+		return nil, fmt.Errorf("a custom secret can have at most %d hosts", MaxCustomHosts)
+	}
+	out := make([]string, 0, len(hosts))
+	for i, h := range hosts {
+		n, err := normalizeCustomHost(h)
+		if err != nil {
+			if len(hosts) > 1 {
+				err = fmt.Errorf("host %d: %w", i+1, err)
+			}
+			return nil, err
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+// normalizeCustomHost checks a host of a definition and returns its normal
+// form: a host name in lower case with no trailing dot, or an IP address. A
+// port follows after ":", and an IPv6 address with a port is in brackets. A
+// host name can start with "*." or "**.".
 func normalizeCustomHost(s string) (string, error) {
-	if s == "" || len(s) > maxCustomHost || strings.Contains(s, "*") {
+	if len(s) > maxCustomHost {
+		return "", errCustomHost
+	}
+	wild := ""
+	for _, w := range []string{"**.", "*."} {
+		if strings.HasPrefix(s, w) {
+			wild, s = w, s[len(w):]
+			break
+		}
+	}
+	n, err := normalizeCustomName(s)
+	if err != nil || wild == "" {
+		return n, err
+	}
+	base, _, err := splitHostPort(n)
+	if err != nil || base == "" {
+		return "", errCustomHost
+	}
+	if _, err := netip.ParseAddr(base); err == nil {
+		return "", errCustomHost
+	}
+	if _, err := publicsuffix.EffectiveTLDPlusOne(base); err != nil {
+		return "", errCustomWildcard
+	}
+	return wild + n, nil
+}
+
+// normalizeCustomName is normalizeCustomHost with no wildcard.
+func normalizeCustomName(s string) (string, error) {
+	if s == "" || strings.Contains(s, "*") {
 		return "", errCustomHost
 	}
 	host, port, err := splitHostPort(s)
@@ -585,23 +738,28 @@ func resolveCustom(custom CustomLookup, sandbox, name string) (Custom, bool) {
 	return try(secrets.ScopeGlobal)
 }
 
-// compileCustom returns the service form of a valid definition: one host
+// compileCustom returns the service form of a valid definition: its hosts
 // and the injection kind InjectReplace.
 func compileCustom(c Custom) (*compiledService, bool) {
-	p, err := parseHostPattern(c.Host)
-	if err != nil {
-		return nil, false
+	hosts := make([]hostPattern, len(c.Hosts))
+	for i, h := range c.Hosts {
+		p, err := parseHostPattern(h)
+		if err != nil {
+			return nil, false
+		}
+		p.owned = true
+		hosts[i] = p
 	}
 	svc := Service{
 		Name:              c.Name,
 		EnvVars:           slices.Clone(c.Env),
-		Hosts:             []string{c.Host},
+		Hosts:             slices.Clone(c.Hosts),
 		Inject:            []InjectRule{{Kind: InjectReplace}},
 		PlaceholderFormat: c.Prefix + "%s",
 		Phase:             2,
 		available:         true,
 	}
-	return &compiledService{svc: svc, hosts: []hostPattern{p}, rules: [][]hostPattern{nil}}, true
+	return &compiledService{svc: svc, hosts: hosts, rules: [][]hostPattern{nil}}, true
 }
 
 // customBinding returns the definition and the service form of a custom
@@ -740,15 +898,20 @@ func (s *Sandbox) envWith(store secrets.Store, custom CustomLookup) map[string]s
 	return out
 }
 
-// replaceCustom replaces the placeholder of each owner of the request (all
-// custom bindings) with its real value: in the header values, in the
-// query and in the body. It does not change the path, the header names or
-// the trailers.
-func (v *Values) replaceCustom(r *http.Request, owners []value) error {
+// placeMatcher finds the placeholders of the custom secrets that bind one
+// place of a request.
+type placeMatcher struct {
+	m      *matcher
+	raw    [][]byte
+	owners []value
+}
+
+// matchPlace returns the matcher for the owners that bind the place, or nil.
+func matchPlace(owners []value, place string) *placeMatcher {
 	pairs := make(map[string]value, len(owners))
 	pats := make([]string, 0, len(owners))
 	for _, o := range owners {
-		if o.b.Placeholder == "" || o.real == nil {
+		if o.b.Placeholder == "" || o.real == nil || !slices.Contains(o.places, place) {
 			continue
 		}
 		pairs[o.b.Placeholder] = o
@@ -758,24 +921,38 @@ func (v *Values) replaceCustom(r *http.Request, owners []value) error {
 	if m == nil {
 		return nil
 	}
-	raw := make([][]byte, len(m.pats))
+	pm := &placeMatcher{m: m, raw: make([][]byte, len(m.pats)), owners: make([]value, len(m.pats))}
 	for i, p := range m.pats {
-		raw[i] = pairs[string(p)].real
+		pm.owners[i] = pairs[string(p)]
+		pm.raw[i] = pm.owners[i].real
 	}
-	if err := replaceHeader(r.Header, m, raw, func(s string) string {
-		for _, p := range m.pats {
-			if strings.Contains(s, string(p)) {
-				return pairs[string(p)].b.Service
+	return pm
+}
+
+// replaceCustom replaces the placeholder of each owner of the request (all
+// custom bindings) with its real value, in the places of its definition:
+// the header values, the query and the body. It does not change the path,
+// the header names or the trailers.
+func (v *Values) replaceCustom(r *http.Request, owners []value) error {
+	if pm := matchPlace(owners, PlaceHeader); pm != nil {
+		if err := replaceHeader(r.Header, pm.m, pm.raw, func(s string) string {
+			for i, p := range pm.m.pats {
+				if strings.Contains(s, string(p)) {
+					return pm.owners[i].b.Service
+				}
 			}
+			return ""
+		}); err != nil {
+			return err
 		}
-		return ""
-	}); err != nil {
-		return err
 	}
-	if r.URL.RawQuery != "" {
-		r.URL.RawQuery = replaceQuery(r.URL.RawQuery, m, raw)
+	if pm := matchPlace(owners, PlaceQuery); pm != nil && r.URL.RawQuery != "" {
+		r.URL.RawQuery = replaceQuery(r.URL.RawQuery, pm.m, pm.raw)
 	}
-	return v.replaceBody(r, m, raw)
+	if pm := matchPlace(owners, PlaceBody); pm != nil {
+		return v.replaceBody(r, pm.m, pm.raw)
+	}
+	return nil
 }
 
 // replaceHeader replaces the patterns of m in the values of h. In a Basic

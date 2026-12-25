@@ -147,6 +147,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
 		return nil, xerr
 	}
+	// A moved sandbox keeps its accounts, also when this host does not have
+	// their secrets yet.
+	accounts, xerr := m.checkAccounts(req.Accounts, mv == nil)
+	if xerr != nil {
+		return nil, xerr
+	}
 	// The kits: the references, the arguments and kits_allowed of the
 	// organisation policy, before a worktree or a disk exists.
 	var kitReq *kitRequest
@@ -322,6 +328,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		if xerr := checkReuseAccounts(reuse.sb, accounts); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		// The labels are also fixed at create.
 		if xerr := checkReuseLabels(reuse.sb, labels); xerr != nil {
 			m.mu.Unlock()
@@ -377,6 +387,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		SSHAgent:  sshCfg,
 		Display:   disp,
 		Labels:    labels,
+		Accounts:  accounts,
 		NoMCP:     req.NoMCP,
 	}
 	setHelperFields(sb, req.helper)
@@ -402,6 +413,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	e.lock <- struct{}{}
 	m.byID[id] = e
 	m.byName[name] = e
+	m.accounts.Set(name, accounts)
 	m.mu.Unlock()
 	if mv != nil {
 		// The import operation runs the create.
@@ -417,6 +429,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		e.gone = true
 		delete(m.byID, id)
 		delete(m.byName, name)
+		m.accounts.Set(name, nil)
 		m.mu.Unlock()
 		unlockEntry(e)
 		return nil, err
@@ -684,6 +697,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	}
 	if m.byName[name] == e {
 		delete(m.byName, name)
+		m.accounts.Set(name, nil)
 	}
 	m.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), time.Minute)

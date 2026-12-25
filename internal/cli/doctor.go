@@ -131,8 +131,8 @@ func (a *app) doctorCmd() *cobra.Command {
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
 Git and the Git remote helper git-remote-sandpit, the daemon, the
-backends, the resource limits, the secret store, the registry mirror and
-the SSH agent of the host. Each check shows ok, warn, fail or info, and a
+backends, the resource limits, the secret store, the secrets, the registry
+mirror and the SSH agent of the host. Each check shows ok, warn, fail or info, and a
 hint. Doctor returns exit code 1 when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
@@ -882,7 +882,42 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	}
 	// An older daemon does not tell about the SSH agent. Then doctor
 	// probes the agent itself.
-	return append(out, sc, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+	out = append(out, sc)
+	out = append(out, secretChecks(ctx, cl)...)
+	return append(out, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+}
+
+// maxSecretChecks limits the lines of doctor for the secrets.
+const maxSecretChecks = 10
+
+// secretChecks returns a check for each secret that does not work: a server
+// refused it, its credential helper failed, or its login needs a new
+// sign-in. The daemon knows only what happened since its start. Doctor sends
+// no request to a service and runs no helper.
+func secretChecks(ctx context.Context, cl *client.Client) []check {
+	list, err := cl.ListSecrets(ctx)
+	if err != nil || len(list) == 0 {
+		return nil
+	}
+	var out []check
+	bad := 0
+	for i := range list {
+		msg, hint := secretProblem(&list[i])
+		if msg == "" {
+			continue
+		}
+		if bad++; bad <= maxSecretChecks {
+			out = append(out, check{Name: "secret " + oneLine(list[i].Name), Status: checkWarn,
+				Message: "for " + oneLine(scopeName(list[i].Scope)) + ": " + oneLine(msg), Hint: oneLine(hint)})
+		}
+	}
+	switch {
+	case bad == 0:
+		return []check{{Name: "secrets", Status: checkOK, Message: plural(len(list), "secret") + ", and the daemon knows of no problem with them"}}
+	case bad > maxSecretChecks:
+		out = append(out, check{Name: "secrets", Status: checkWarn, Message: fmt.Sprintf("%d more secrets do not work", bad-maxSecretChecks), Hint: "Run: sandpit secret ls"})
+	}
+	return out
 }
 
 // remoteCertWarn is the time before the end of a certificate from which
@@ -950,6 +985,7 @@ func (a *app) checkRemote(ctx context.Context, now time.Time) []check {
 		}
 		out = append(out, sc)
 	}
+	out = append(out, secretChecks(cctx, cl)...)
 	if strings.HasPrefix(cl.Host(), "tcp://") {
 		out = append(out, a.checkRemoteCerts(cctx, cl, now)...)
 	}

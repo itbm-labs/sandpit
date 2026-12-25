@@ -307,7 +307,7 @@ func newPlaceholder(format string) string {
 
 // validSandboxScope tells if name can be the secret scope of a sandbox.
 func validSandboxScope(name string) bool {
-	return secrets.ValidName(name) && name != secrets.ScopeGlobal && name != secrets.ScopeSystem
+	return secrets.ValidName(name) && secrets.ScopeSandbox(name) != ""
 }
 
 func newSandbox(name string, svcs []string) (*Sandbox, error) {
@@ -404,7 +404,8 @@ func (b Binding) varPlaceholder(name string) string {
 }
 
 // lookupSecret reads the secret of a service: the sandbox scope first, then
-// the global scope. It trims white space, because a value from a file or
+// the global scope or the account of the sandbox (secrets.LookupScopes). It
+// trims white space, because a value from a file or
 // from "echo" often ends with a new line. A missing or empty value gives
 // secrets.ErrNotFound.
 func lookupSecret(store secrets.Store, sandbox, service string) ([]byte, error) {
@@ -418,11 +419,7 @@ func lookupSecretScope(store secrets.Store, sandbox, service string) ([]byte, st
 	if store == nil {
 		return nil, "", secrets.ErrNotFound
 	}
-	scopes := []string{secrets.ScopeGlobal}
-	if validSandboxScope(sandbox) {
-		scopes = []string{sandbox, secrets.ScopeGlobal}
-	}
-	for _, scope := range scopes {
+	for _, scope := range secrets.LookupScopes(store, sandbox, service) {
 		v, err := store.Get(scope, service)
 		if errors.Is(err, secrets.ErrNotFound) {
 			continue

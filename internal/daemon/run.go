@@ -245,7 +245,7 @@ func (d *daemon) requestStop() {
 // the folders, the time limit, the variables and the cache time at once.
 // The organisation policy gives the helpers that secrets can use. When
 // it is not valid or expired, it allows no helper.
-func helperStore(base secrets.Store, p paths.Paths, settings func() config.Settings, org *orgPolicy, bus *events.Bus, log *slog.Logger) (*secrets.HelperStore, error) {
+func helperStore(base secrets.Store, p paths.Paths, settings func() config.Settings, org *orgPolicy, accounts *secrets.Accounts, bus *events.Bus, log *slog.Logger) (*secrets.HelperStore, error) {
 	refs, err := secrets.LoadHelperRefs(p.SecretHelpersFile())
 	if err != nil {
 		// The error has no key. A file that is not valid stops the
@@ -259,6 +259,7 @@ func helperStore(base secrets.Store, p paths.Paths, settings func() config.Setti
 	return secrets.NewHelperStore(base, secrets.HelperOptions{
 		Refs:     refs,
 		Runner:   run,
+		Accounts: accounts,
 		Allowed:  func(helper string) bool { return org.Constraints().HelperAllowed(helper) },
 		CacheTTL: func() time.Duration { return settings().CredentialHelperCacheTTL() },
 		Bus:      bus,
@@ -349,7 +350,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// store: the gateway, the sandbox manager, the OAuth logins, the MCP
 	// gateway and the API. The CA above uses the store under it, because
 	// the system scope has no helper secrets.
-	d.store, err = helperStore(d.store, p, d.live.Get, d.org, d.bus, log.With("part", "credential-helper"))
+	//
+	// The store also knows the accounts of the sandboxes. The sandbox
+	// manager fills them.
+	accounts := secrets.NewAccounts()
+	d.store, err = helperStore(d.store, p, d.live.Get, d.org, accounts, d.bus, log.With("part", "credential-helper"))
 	if err != nil {
 		return nil, err
 	}
@@ -440,11 +445,26 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Alerts:   d.bus,
 		Logger:   log.With("part", "credentials"),
 	})
+	// The secrets that a server refused, for the alerts and for the state
+	// in the API.
+	rejections := credentials.NewRejections(credentials.RejectionOptions{
+		Bus:    d.bus,
+		Logger: log.With("part", "credentials"),
+		Helper: func(scope, name string) string {
+			hs, ok := d.store.(secrets.HelperLister)
+			if !ok {
+				return ""
+			}
+			ref, _ := hs.HelperRef(scope, name)
+			return ref.Helper
+		},
+	})
 	injector := credentials.NewInjectorOptions(credentials.InjectorOptions{
 		Store:      d.store,
 		Custom:     custom,
 		OAuth:      om.InjectorHooks(),
 		RateLimits: rateLimits,
+		Rejections: rejections,
 	})
 	gw, err := newGateway(gateway.Options{
 		Policy:        d.policy,
@@ -492,6 +512,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Logger:    log.With("part", "manager"),
 		// The same store as the gateway and the API.
 		CustomSecrets: custom,
+		// The accounts for the secret store.
+		Accounts: accounts,
 		// The same registry as the gateway.
 		PortRegistry: ports,
 		// The same TLS listener check as the gateway, for the kit host
@@ -579,6 +601,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Logger:         log.With("part", "api"),
 		// The same store as the gateway and the manager.
 		CustomSecrets: custom,
+		// The same refused secrets as the gateway.
+		Rejections: rejections,
+		// The check of a secret uses the upstream proxy and the upstream CA,
+		// as the requests of the gateway do.
+		VerifyClient: oauthClient(proxy, roots),
 		// POST /v1/system/shutdown stops the daemon as SIGTERM does.
 		// Windows has no SIGTERM.
 		Shutdown: d.requestStop,

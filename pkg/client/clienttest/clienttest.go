@@ -119,6 +119,17 @@ type Server struct {
 	// "<scope>/<name>", in the form that the fake keeps: the guest
 	// variables and the prefix are always set.
 	CustomSecrets map[string]api.CustomSecretSpec
+	// SecretWarnings, HelperStates and Verifications give what the fake
+	// answers for a secret, by "<scope>/<name>": the warnings of a new
+	// value, the state after the first run of a credential helper, and the
+	// result of a check. With no entry, there is no warning and no state,
+	// and a check is not implemented.
+	SecretWarnings map[string][]string
+	HelperStates   map[string]api.SecretStatus
+	Verifications  map[string]api.SecretVerification
+	// NoDryRun makes the fake a daemon that does not know the parameter
+	// dry_run of a secret PUT.
+	NoDryRun bool
 	// Services are the built-in services.
 	Services []api.Service
 	// Approvals are the approvals that wait.
@@ -1043,6 +1054,9 @@ func (s *Server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	res := api.PolicyCheckResult{Decision: api.PolicyCheckResultDecisionDeny, RuleId: "preset:default-deny", Reason: "no rule allows the host", Host: host, Port: port}
 	for i, rule := range s.Rules {
+		if rule.Sandbox != nil && (req.Sandbox == nil || *req.Sandbox != *rule.Sandbox) {
+			continue
+		}
 		for _, h := range rule.Hosts {
 			if h == host {
 				res.Decision = api.PolicyCheckResultDecision(rule.Decision)
@@ -1130,14 +1144,43 @@ const minCustomValue = 8
 // secret of a service, or changes only the value of a custom secret whose
 // definition exists. The checks of the definition are simpler than the
 // checks of the daemon.
-func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name string) {
+func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name string, params api.PutSecretParams) {
 	var v api.SecretValue
-	if err := json.NewDecoder(r.Body).Decode(&v); err != nil || v.Value == "" {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "a value is required", "")
+	err := json.NewDecoder(r.Body).Decode(&v)
+	dryRun := params.DryRun != nil && *params.DryRun && !s.NoDryRun
+	keep := v.KeepValue != nil && *v.KeepValue && v.Custom != nil
+	if err != nil || v.Value == "" && !dryRun && !keep {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "value is required and must not be empty", "")
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if keep {
+		old, ok := s.SecretValues[scope+"/"+name]
+		if !ok {
+			notFound(w, "secret", scope+"/"+name)
+			return
+		}
+		v.Value = old
+		if def, ok := s.CustomSecrets[scope+"/"+name]; ok {
+			if v.Custom.Host == nil && v.Custom.Hosts == nil {
+				v.Custom.Hosts = def.Hosts
+			}
+			if v.Custom.Places == nil {
+				v.Custom.Places = def.Places
+			}
+			if v.Custom.Env == nil {
+				v.Custom.Env = def.Env
+			}
+			if v.Custom.Prefix == nil {
+				v.Custom.Prefix = def.Prefix
+			}
+		}
+	}
+	noCheck := dryRun && v.Value == ""
+	if noCheck {
+		v.Value = "a value for the checks"
+	}
 	// A secret from a credential helper is in helpers.go.
 	if e := s.refuseHelperSecret(scope, name); e != nil {
 		writeAPIError(w, e)
@@ -1145,6 +1188,7 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 	}
 	known := false
 	var hosts, env []string
+	var places *[]api.SecretPlace
 	for _, svc := range s.Services {
 		if svc.Name == name {
 			known, hosts, env = true, svc.Hosts, svc.Env
@@ -1173,8 +1217,10 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 		if s.CustomSecrets == nil {
 			s.CustomSecrets = map[string]api.CustomSecretSpec{}
 		}
-		s.CustomSecrets[k] = spec
-		hosts, env = []string{spec.Host}, slices.Clone(*spec.Env)
+		if !dryRun {
+			s.CustomSecrets[k] = spec
+		}
+		hosts, env, places = customHosts(spec), slices.Clone(*spec.Env), spec.Places
 	case known:
 	default:
 		spec, ok := s.CustomSecrets[k]
@@ -1188,19 +1234,56 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("the value of a custom secret must have at least %d bytes", minCustomValue), "")
 			return
 		}
-		hosts, env = []string{spec.Host}, customEnv(spec)
+		hosts, env, places = customHosts(spec), customEnv(spec), spec.Places
 	}
 	kind := api.SecretKindService
 	if !known {
 		kind = api.SecretKindCustom
 	}
-	sec := api.Secret{Scope: scope, Name: name, Kind: kind, Hosts: &hosts, UpdatedAt: &now, Store: ptr("file")}
+	sec := api.Secret{Scope: scope, Name: name, Kind: kind, Hosts: &hosts, Places: places, UpdatedAt: &now, Store: ptr("file")}
 	if len(env) > 0 {
 		sec.Env = &env
+	}
+	if warnings := s.SecretWarnings[k]; len(warnings) > 0 && !noCheck {
+		sec.Warnings = &warnings
+	}
+	if dryRun {
+		writeJSON(w, http.StatusOK, sec)
+		return
 	}
 	s.Secrets[k] = sec
 	s.SecretValues[k] = v.Value
 	writeJSON(w, http.StatusOK, sec)
+}
+
+// VerifySecret implements api.ServerInterface. It answers with the entry of
+// Verifications, or 501 when there is none.
+func (s *Server) VerifySecret(w http.ResponseWriter, _ *http.Request, scope, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := scope + "/" + name
+	if _, ok := s.Secrets[k]; !ok {
+		notFound(w, "secret", k)
+		return
+	}
+	v, ok := s.Verifications[k]
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "not_implemented", "Sandpit cannot check the secret "+name, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// customHosts returns the hosts of a definition.
+func customHosts(spec api.CustomSecretSpec) []string {
+	var out []string
+	if spec.Host != nil {
+		out = append(out, *spec.Host)
+	}
+	if spec.Hosts != nil {
+		out = append(out, *spec.Hosts...)
+	}
+	return out
 }
 
 // customEnv returns a copy of the guest variables of a definition. A test
@@ -1215,15 +1298,22 @@ func customEnv(spec api.CustomSecretSpec) []string {
 // checkCustom checks a custom secret definition and its value, and fills
 // the defaults. It returns an error text, or "".
 func checkCustom(name, value string, spec api.CustomSecretSpec, service bool) (api.CustomSecretSpec, string) {
+	hosts := customHosts(spec)
+	for i, h := range hosts {
+		hosts[i] = strings.ToLower(h)
+	}
 	switch {
 	case service:
 		return spec, fmt.Sprintf("%s is a built-in credential service, so it cannot be a custom secret", name)
-	case spec.Host == "" || strings.ContainsAny(spec.Host, "*/ "):
-		return spec, "the host of a custom secret must be one host name or IP address, with an optional :port"
+	case len(hosts) == 0 || slices.ContainsFunc(hosts, func(h string) bool { return h == "" || strings.ContainsAny(h, "/ ") }):
+		return spec, "a host of a custom secret must be a host name or an IP address, with an optional :port"
 	case len(strings.TrimSpace(value)) < minCustomValue:
 		return spec, fmt.Sprintf("the value of a custom secret must have at least %d bytes", minCustomValue)
 	}
-	out := api.CustomSecretSpec{Host: strings.ToLower(spec.Host)}
+	out := api.CustomSecretSpec{Hosts: &hosts, Places: spec.Places}
+	if out.Places == nil {
+		out.Places = &[]api.SecretPlace{api.SecretPlaceHeader}
+	}
 	var env []string
 	if spec.Env != nil {
 		for _, e := range *spec.Env {

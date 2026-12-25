@@ -360,12 +360,13 @@ func TestRemoteSecretFromFile(t *testing.T) {
 	if got := secretValue(mh.harness, "global/github"); got != value {
 		t.Fatalf("stored %q", got)
 	}
+	// The first request only checks the name, and has no value.
 	puts := mh.srv.RequestsTo("PUT", "/v1/secrets/global/github")
-	if len(puts) != 1 {
-		t.Fatalf("%d PUT requests", len(puts))
+	if len(puts) != 2 || puts[0].Query != "dry_run=true" || strings.Contains(string(puts[0].Body), value) || puts[1].Query != "" {
+		t.Fatalf("PUT requests %+v", puts)
 	}
 	var body api.SecretValue
-	if err := json.Unmarshal(puts[0].Body, &body); err != nil || body.Value != value {
+	if err := json.Unmarshal(puts[1].Body, &body); err != nil || body.Value != value {
 		t.Errorf("body %v", err)
 	}
 	noValue(t, mh.harness, value)
@@ -405,8 +406,14 @@ func TestRemoteSecretFromFile(t *testing.T) {
 		}
 		noValue(t, mh.harness, value)
 	}
-	if n := len(mh.srv.RequestsTo("PUT", "/v1/secrets/global/github")); n != 1 {
-		t.Errorf("%d PUT requests after the errors", n)
+	n := 0
+	for _, r := range mh.srv.RequestsTo("PUT", "/v1/secrets/global/github") {
+		if r.Query == "" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d PUT requests with a value after the errors", n)
 	}
 }
 

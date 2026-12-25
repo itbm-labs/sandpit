@@ -899,6 +899,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	delete(m.byID, sb.ID)
 	if m.byName[sb.Name] == e {
 		delete(m.byName, sb.Name)
+		m.accounts.Set(sb.Name, nil)
 	}
 	m.mu.Unlock()
 	// The host addresses go after the entry, so that no publish can add a

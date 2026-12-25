@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
@@ -27,6 +28,8 @@ type block struct {
 	// rule is the rule of the decision, if any.
 	rule           *policy.Rule
 	ruleID, reason string
+	// place is set for a block with the rule policy.RuleCredentialPlace.
+	place *credentials.PlaceError
 }
 
 // blocked returns the block of a decision for the upstream u.
@@ -139,6 +142,9 @@ func (b block) hint() string {
 		return "The request sent a credential to a host outside the binding of its service.\n" +
 			"Use the default API host of the service. See the credential-misuse records in\n" +
 			"\"sandpit policy log\".\n"
+	case b.place != nil:
+		return "The server can store a value in the " + b.place.Place + ", and show it to other users. If the\n" +
+			"service needs the value there, run on the host:\n\n  " + b.place.Command() + "\n"
 	case ruleID == policy.RulePrivateAddress:
 		return b.privateHint()
 	case ruleID == policy.RuleHTTPNarrowed && strings.HasPrefix(reason, "The HTTP rules of the kits "):

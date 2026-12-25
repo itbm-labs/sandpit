@@ -734,6 +734,29 @@ func TestProxyKeepsSandboxAPIKey(t *testing.T) {
 	}
 }
 
+// accountStore is a store in which each sandbox has the account work.
+type accountStore struct{ secrets.Store }
+
+func (accountStore) Account(string, string) string { return "work" }
+
+// TestProxyRecordScopeAccount checks that a sandbox with an account uses the
+// login of the account, and never the global login.
+func TestProxyRecordScopeAccount(t *testing.T) {
+	fx := newProxyFixture(t, false)
+	fx.putRecord(t, secrets.ScopeGlobal, OriginHost, time.Hour)
+	p := &Proxy{store: accountStore{fx.store}}
+	if scope, err := p.recordScope(pxSandbox, "anthropic"); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("scope %q, %v; want no record", scope, err)
+	}
+	fx.putRecord(t, secrets.AccountScope("work"), OriginHost, time.Hour)
+	if scope, err := p.recordScope(pxSandbox, "anthropic"); err != nil || scope != secrets.AccountScope("work") {
+		t.Errorf("scope %q, %v", scope, err)
+	}
+	if scope, err := (&Proxy{store: fx.store}).recordScope(pxSandbox, "anthropic"); err != nil || scope != secrets.ScopeGlobal {
+		t.Errorf("with no account: scope %q, %v", scope, err)
+	}
+}
+
 func TestProxyCodeExchangeAfterHostLogin(t *testing.T) {
 	// A login of the guest replaces a record of the sandbox scope, but not
 	// the record of the global scope.

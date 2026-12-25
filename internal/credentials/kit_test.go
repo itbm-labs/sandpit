@@ -563,7 +563,7 @@ func TestKitShadowsCustom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cs.Put(Custom{Scope: secrets.ScopeGlobal, Name: "acme-token", Host: "api.example.com", Env: []string{"ACME_CUSTOM"}, Prefix: DefaultCustomPrefix}); err != nil {
+	if _, err := cs.Put(Custom{Scope: secrets.ScopeGlobal, Name: "acme-token", Hosts: []string{"api.example.com"}, Env: []string{"ACME_CUSTOM"}, Prefix: DefaultCustomPrefix}); err != nil {
 		t.Fatal(err)
 	}
 	sb := newTestSandbox(t)

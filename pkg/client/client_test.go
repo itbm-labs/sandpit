@@ -801,7 +801,7 @@ func TestPutCustomSecret(t *testing.T) {
 	ctx := context.Background()
 	const value = "sk_test_custom-secret-value-456"
 	spec := api.CustomSecretSpec{
-		Host:   "api.stripe.com",
+		Host:   ptr("api.stripe.com"),
 		Env:    &[]string{"STRIPE_API_KEY", "STRIPE_KEY"},
 		Prefix: ptr("sk_test_"),
 	}
@@ -831,13 +831,13 @@ func TestPutCustomSecret(t *testing.T) {
 	if got.Value != value || got.Custom == nil {
 		t.Fatalf("body has no value or no custom object")
 	}
-	if got.Custom.Host != spec.Host || got.Custom.Env == nil || strings.Join(*got.Custom.Env, ",") != "STRIPE_API_KEY,STRIPE_KEY" ||
+	if got.Custom.Host == nil || *got.Custom.Host != *spec.Host || got.Custom.Env == nil || strings.Join(*got.Custom.Env, ",") != "STRIPE_API_KEY,STRIPE_KEY" ||
 		got.Custom.Prefix == nil || *got.Custom.Prefix != "sk_test_" {
 		t.Errorf("custom = %+v", *got.Custom)
 	}
 
-	// Only host is required, so a minimal definition sends no env or prefix.
-	if _, err := c.PutCustomSecret(ctx, "global", "internal", value, api.CustomSecretSpec{Host: "api.example.com"}); err != nil {
+	// A minimal definition sends only the host: no env, prefix or places.
+	if _, err := c.PutCustomSecret(ctx, "global", "internal", value, api.CustomSecretSpec{Host: ptr("api.example.com")}); err != nil {
 		t.Fatalf("minimal definition: err = %v", err)
 	}
 	reqs = srv.RequestsTo("PUT", "/v1/secrets/global/internal")
@@ -873,10 +873,10 @@ func TestPutCustomSecret(t *testing.T) {
 		t.Errorf("value for a custom secret with no definition: err = %v", err)
 	}
 	// A definition for a built-in service and a short value are refused.
-	if _, err := c.PutCustomSecret(ctx, "global", "anthropic", value, api.CustomSecretSpec{Host: "api.example.com"}); !hasCode(err, CodeInvalid) {
+	if _, err := c.PutCustomSecret(ctx, "global", "anthropic", value, api.CustomSecretSpec{Hosts: &[]string{"api.example.com"}}); !hasCode(err, CodeInvalid) {
 		t.Errorf("custom anthropic: err = %v", err)
 	}
-	if _, err := c.PutCustomSecret(ctx, "global", "short", "1234567", api.CustomSecretSpec{Host: "api.example.com"}); !hasCode(err, CodeInvalid) {
+	if _, err := c.PutCustomSecret(ctx, "global", "short", "1234567", api.CustomSecretSpec{Hosts: &[]string{"api.example.com"}}); !hasCode(err, CodeInvalid) {
 		t.Errorf("short value: err = %v", err)
 	}
 	// Delete removes the definition too.

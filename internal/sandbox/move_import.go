@@ -369,6 +369,10 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if xerr != nil {
 		return nil, nil, xerr
 	}
+	accounts, xerr := m.checkAccounts(man.Sandbox.Accounts, false)
+	if xerr != nil {
+		return nil, nil, xerr
+	}
 	// Only the daemon sets the labels of an MCP helper sandbox, and a
 	// helper never moves.
 	if xerr := checkHelperLabels(nil, labels); xerr != nil {
@@ -533,6 +537,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			SSHAgent:  sshCfg,
 			Display:   disp,
 			Labels:    labels,
+			Accounts:  accounts,
 		},
 		workdir:       workdir,
 		format:        p.DiskFormat,
@@ -553,9 +558,11 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 func (m *manager) secretWarnings(man *move.Manifest) []string {
 	var out []string
 	globals := map[string]bool{}
+	have := map[[2]string]bool{}
 	if m.sec != nil {
 		if list, err := m.sec.List(); err == nil {
 			for _, en := range list {
+				have[[2]string{en.Scope, en.Name}] = true
 				if en.Scope == secrets.ScopeGlobal {
 					globals[en.Name] = true
 				}
@@ -564,6 +571,12 @@ func (m *manager) secretWarnings(man *move.Manifest) []string {
 	}
 	var services, custom []string
 	for _, s := range man.Services {
+		if a := man.Sandbox.Accounts[s]; a != "" {
+			if !have[[2]string{secrets.AccountScope(a), s}] {
+				out = append(out, fmt.Sprintf("The sandbox uses the account %s for %s, and this host has no secret for it. Set it with: sandpit secret set %s --account %s", a, s, s, a))
+			}
+			continue
+		}
 		if !globals[s] {
 			services = append(services, s)
 		}

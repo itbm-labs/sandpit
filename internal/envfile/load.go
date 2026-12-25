@@ -693,11 +693,15 @@ func (d *decoder) secrets(n *yaml.Node, field string, s *Secrets) error {
 			if isNull(item) {
 				return d.errAt(item, f, "must be a custom secret with a host")
 			}
-			err := d.mapping(item, f, []string{"host", "env", "prefix"}, func(key string, v *yaml.Node, sub string) error {
+			err := d.mapping(item, f, []string{"host", "hosts", "in", "env", "prefix"}, func(key string, v *yaml.Node, sub string) error {
 				var err error
 				switch key {
 				case "host":
 					c.Host, err = d.str(v, sub)
+				case "hosts":
+					c.Hosts, err = d.list(v, sub)
+				case "in":
+					c.In, err = d.list(v, sub)
 				case "env":
 					c.Env, err = d.list(v, sub)
 				case "prefix":

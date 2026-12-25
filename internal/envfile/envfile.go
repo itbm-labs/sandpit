@@ -292,14 +292,28 @@ type Secrets struct {
 
 // CustomSecret is the definition of a custom secret, with no value.
 type CustomSecret struct {
-	// Host is the one host that gets the value, with an optional :port.
-	Host string `json:"host"`
+	// Host is a host that gets the value, with an optional :port. "*." or
+	// "**." at the start makes it a wildcard.
+	Host string `json:"host,omitempty"`
+	// Hosts are more hosts that get the value.
+	Hosts []string `json:"hosts,omitempty"`
+	// In are the places of a request where the value goes: header, query
+	// and body. The default is the header only.
+	In []string `json:"in,omitempty"`
 	// Env are the guest variables that get the placeholder. The default
 	// is the name in upper case, with "_" for each "-" and ".".
 	Env []string `json:"env,omitempty"`
 	// Prefix is the start of the placeholder. Nil means the default of
 	// the daemon.
 	Prefix *string `json:"prefix,omitempty"`
+}
+
+// AllHosts returns Host and Hosts, in the order of the file.
+func (c CustomSecret) AllHosts() []string {
+	if c.Host == "" {
+		return slices.Clone(c.Hosts)
+	}
+	return append([]string{c.Host}, c.Hosts...)
 }
 
 // SSHAgent is the SSH agent forwarding of an entry.

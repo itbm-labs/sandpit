@@ -159,7 +159,7 @@ func TestRejections(t *testing.T) {
 // TestAnsweredUses checks which secrets get the mark: only those whose value
 // is in the request.
 func TestAnsweredUses(t *testing.T) {
-	custom := memCustom(t, Custom{Scope: secrets.ScopeGlobal, Name: "stripe", Host: "api.stripe.com", Env: []string{"STRIPE"}, Prefix: DefaultCustomPrefix})
+	custom := memCustom(t, Custom{Scope: secrets.ScopeGlobal, Name: "stripe", Hosts: []string{"api.stripe.com"}, Env: []string{"STRIPE"}, Prefix: DefaultCustomPrefix})
 	store := newTestStore(t, map[string]string{"anthropic": realAnthropic, "stripe": "sk_live_REALREALREAL"})
 	x := NewRejections(RejectionOptions{})
 	inj := NewInjectorOptions(InjectorOptions{Store: store, Custom: custom, Rejections: x})
@@ -219,7 +219,7 @@ func (s helperStore) Get(scope, name string) ([]byte, error) {
 // TestFailedHelper checks that a guest keeps the placeholder of a secret
 // whose helper failed, and that only the requests to its hosts fail.
 func TestFailedHelper(t *testing.T) {
-	custom := memCustom(t, Custom{Scope: secrets.ScopeGlobal, Name: "stripe", Host: "api.stripe.com", Env: []string{"STRIPE"}, Prefix: DefaultCustomPrefix})
+	custom := memCustom(t, Custom{Scope: secrets.ScopeGlobal, Name: "stripe", Hosts: []string{"api.stripe.com"}, Env: []string{"STRIPE"}, Prefix: DefaultCustomPrefix})
 	base := newTestStore(t, map[string]string{"github": realGitHub})
 	failed := &credhelper.Error{Helper: "vault", Err: credhelper.ErrFailed, Code: 1}
 	for _, tt := range []struct {

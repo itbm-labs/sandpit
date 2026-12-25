@@ -225,6 +225,10 @@ const (
 	// RuleCredentialRateLimit denies a request after a credential binding
 	// of the sandbox is over its rate limit.
 	RuleCredentialRateLimit = "builtin:credential-rate-limit"
+	// RuleCredentialPlace denies a request that has the placeholder of a
+	// custom secret only in a place where the gateway does not write the
+	// value, for example in the body.
+	RuleCredentialPlace = "builtin:credential-place"
 )
 
 // Rule is one policy rule.

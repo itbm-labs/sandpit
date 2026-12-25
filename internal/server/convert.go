@@ -76,6 +76,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		l := maps.Clone(sb.Labels)
 		out.Labels = &l
 	}
+	if len(sb.Accounts) > 0 {
+		out.Accounts = ptr(maps.Clone(sb.Accounts))
+	}
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
 	return out

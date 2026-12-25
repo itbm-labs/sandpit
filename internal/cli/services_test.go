@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,29 +20,33 @@ func TestServicesAvailable(t *testing.T) {
 		{Name: "old2", Env: []string{"OLD2"}, Hosts: []string{"old2.example"}, Phase: 2},
 	}
 	h.srv.Unlock()
+	for _, scope := range [][]string{nil, {"--sandbox", "box"}, {"--account", "work"}} {
+		h.stdin = strings.NewReader("sk-ant-test-0123456789")
+		h.mustRun(0, append([]string{"secret", "set", "anthropic"}, scope...)...)
+	}
 
 	h.mustRun(0, "services")
 	lines := strings.Split(strings.TrimSpace(h.out()), "\n")
-	if len(lines) != 5 || strings.Fields(lines[0])[5] != "AVAILABLE" {
+	if len(lines) != 5 || !slices.Equal(strings.Fields(lines[0]), []string{"NAME", "SET", "VARIABLES", "HOSTS", "INJECTION", "LOGIN"}) {
 		t.Fatalf("services = %q", h.out())
 	}
-	want := map[string][2]string{
-		"anthropic": {"1", "yes"},
-		"aws":       {"2", "later"},
-		"old1":      {"1", "yes"},
-		"old2":      {"2", "later"},
+	want := map[string]string{
+		"anthropic": "account work, box, global",
+		"aws":       "not available",
+		"old1":      "-",
+		"old2":      "not available",
 	}
+	at := strings.Index(lines[0], "SET")
 	for _, l := range lines[1:] {
-		f := strings.Fields(l)
-		w, ok := want[f[0]]
-		if !ok || len(f) != 7 || f[4] != w[0] || f[5] != w[1] {
-			t.Errorf("row %q, want phase %s and %s", l, w[0], w[1])
+		name := strings.Fields(l)[0]
+		if got := strings.TrimSpace(strings.SplitN(l[at:], "   ", 2)[0]); got != want[name] {
+			t.Errorf("row %q: SET is %q, want %q", l, got, want[name])
 		}
 	}
 
 	// The JSON form is the answer of the daemon.
 	h.mustRun(0, "services", "--format", "json")
-	if !strings.Contains(h.out(), `"available": false`) || strings.Contains(h.out(), "later") {
+	if !strings.Contains(h.out(), `"available": false`) || strings.Contains(h.out(), "not available") {
 		t.Errorf("services --format json = %q", h.out())
 	}
 }

@@ -610,7 +610,7 @@ func (a *applier) askSecrets(ctx context.Context, key string, changes []SecretCh
 		if a.o.Prompter == nil {
 			return fmt.Errorf("%w: the custom secret %s of the entry %s needs a value", ErrNeedInput, sc.Name, key)
 		}
-		prompt := fmt.Sprintf("Value of the custom secret %s for the host %s (entry %s)", sc.Name, quote(sc.Spec.Host, 128), key)
+		prompt := fmt.Sprintf("Value of the custom secret %s for %s (entry %s)", sc.Name, customText(specHosts(sc.Spec), nil), key)
 		value, err := a.o.Prompter.Secret(ctx, prompt)
 		if err != nil {
 			return err

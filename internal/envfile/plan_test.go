@@ -996,3 +996,45 @@ func TestPlanDisplay(t *testing.T) {
 		}
 	}
 }
+
+// TestCustomSecretHosts checks a custom secret with more than one host, a
+// wildcard and places: the validation, the text of the plan and the
+// definition for the daemon.
+func TestCustomSecretHosts(t *testing.T) {
+	c := CustomSecret{Host: "api.example.com", Hosts: []string{"*.example.net:8443"}, In: []string{"header", "body"}}
+	spec := customSpec(c)
+	if spec.Host != nil || !slices.Equal(*spec.Hosts, []string{"api.example.com", "*.example.net:8443"}) || !slices.Equal(*spec.Places, []api.SecretPlace{"header", "body"}) {
+		t.Errorf("spec = %+v", spec)
+	}
+	if got, want := customText(specHosts(spec), specPlaces(spec)), `the hosts "api.example.com", "*.example.net:8443" in the header and the body`; strings.ReplaceAll(got, `"`, "") != strings.ReplaceAll(want, `"`, "") {
+		t.Errorf("text = %s, want %s", got, want)
+	}
+	// An older daemon knows only host.
+	if spec := customSpec(CustomSecret{Host: "api.example.com"}); spec.Host == nil || spec.Hosts != nil || spec.Places != nil {
+		t.Errorf("one host: %+v", spec)
+	}
+	if spec := customSpec(CustomSecret{Host: "*.example.com"}); spec.Host != nil {
+		t.Errorf("a wildcard in host: %+v", spec)
+	}
+
+	have := func(hosts []string, places ...api.SecretPlace) []api.Secret {
+		return []api.Secret{{Scope: "web", Name: "tok", Kind: api.SecretKindCustom, Hosts: &hosts, Places: &places, Env: &[]string{"TOK"}, Store: ptr("file")}}
+	}
+	for _, tt := range []struct {
+		name    string
+		want    CustomSecret
+		have    []api.Secret
+		changed bool
+	}{
+		{"same hosts in another order", CustomSecret{Hosts: []string{"b.example", "A.example."}}, have([]string{"a.example", "b.example"}, "header"), false},
+		{"other host", CustomSecret{Hosts: []string{"b.example", "c.example"}}, have([]string{"a.example", "b.example"}, "header"), true},
+		{"no places in the file", CustomSecret{Host: "a.example"}, have([]string{"a.example"}, "header", "query", "body"), false},
+		{"same places", CustomSecret{Host: "a.example", In: []string{"body", "header"}}, have([]string{"a.example"}, "header", "body"), false},
+		{"other places", CustomSecret{Host: "a.example", In: []string{"body"}}, have([]string{"a.example"}, "header"), true},
+	} {
+		s := &Spec{Secrets: Secrets{Custom: map[string]CustomSecret{"tok": tt.want}}}
+		if got := len(diffSecrets(s, "web", tt.have)) > 0; got != tt.changed {
+			t.Errorf("%s: changed %v, want %v", tt.name, got, tt.changed)
+		}
+	}
+}

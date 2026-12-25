@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -25,6 +26,7 @@ const (
 // definition. It never returns a value.
 func (s *server) apiSecret(e secrets.Entry) api.Secret {
 	out := api.Secret{Scope: e.Scope, Name: e.Name, Kind: secretKindCustom, Store: ptrIf(s.opts.Secrets.Backend())}
+	out.Status = s.secretStatus(e)
 	if svc, ok := credentials.LookupService(e.Name); ok {
 		out.Kind = secretKindService
 		out.Hosts = slicePtr(svc.Hosts)
@@ -35,8 +37,7 @@ func (s *server) apiSecret(e secrets.Entry) api.Secret {
 			out.Oauth = s.secretOAuth(e.Scope, e.Name)
 		}
 	} else if c, ok := s.opts.CustomSecrets.Get(e.Scope, e.Name); ok {
-		out.Hosts = &[]string{c.Host}
-		out.Env = slicePtr(c.Env)
+		fillCustom(&out, c)
 		if c.UpdatedAt.After(e.UpdatedAt) {
 			e.UpdatedAt = c.UpdatedAt
 		}
@@ -73,12 +74,24 @@ func (s *server) secretOAuth(scope, name string) *api.SecretOAuth {
 // apiCustom returns the API model of the definition of a custom secret
 // that has no value in the secret store.
 func apiCustom(c credentials.Custom) api.Secret {
-	out := api.Secret{Scope: c.Scope, Name: c.Name, Kind: secretKindCustom, Hosts: &[]string{c.Host}, Env: slicePtr(c.Env)}
+	out := api.Secret{Scope: c.Scope, Name: c.Name, Kind: secretKindCustom}
+	fillCustom(&out, c)
 	if !c.UpdatedAt.IsZero() {
 		t := c.UpdatedAt
 		out.UpdatedAt = &t
 	}
 	return out
+}
+
+// fillCustom writes the definition of a custom secret into its API model.
+func fillCustom(out *api.Secret, c credentials.Custom) {
+	out.Hosts = slicePtr(c.Hosts)
+	out.Env = slicePtr(c.Env)
+	places := make([]api.SecretPlace, len(c.Places))
+	for i, p := range c.Places {
+		places[i] = api.SecretPlace(p)
+	}
+	out.Places = &places
 }
 
 func (s *server) ListSecrets(w http.ResponseWriter, r *http.Request) {
@@ -112,8 +125,8 @@ func (s *server) ListSecrets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// secretScope checks the scope of a secret: "global" or a sandbox. It
-// returns the sandbox name for a sandbox ID. With mustExist, the sandbox
+// secretScope checks the scope of a secret: "global", an account or a
+// sandbox. It returns the sandbox name for a sandbox ID. With mustExist, the sandbox
 // must exist; else an unknown scope name is kept, so that secrets of a
 // removed sandbox can be removed.
 func (s *server) secretScope(r *http.Request, scope string, mustExist bool) (string, error) {
@@ -123,7 +136,10 @@ func (s *server) secretScope(r *http.Request, scope string, mustExist bool) (str
 	case scope == secrets.ScopeSystem:
 		return "", invalid("the system scope holds daemon secrets; use global or a sandbox name")
 	case !secrets.ValidName(scope):
-		return "", invalid("the scope must be global or a sandbox name")
+		return "", invalid("the scope must be global, a sandbox name, or account_ and the name of an account")
+	}
+	if _, ok := secrets.ScopeAccount(scope); ok {
+		return scope, nil
 	}
 	if s.mgr == nil {
 		if mustExist {
@@ -163,13 +179,39 @@ func secretName(name string) (custom bool, err error) {
 	return true, nil
 }
 
-func (s *server) PutSecret(w http.ResponseWriter, r *http.Request, scope string, name string) {
+// refuseAccount returns the answer for a secret that is not of a built-in
+// service in the scope of an account, or nil. A custom secret has its own
+// name, so it needs no account.
+func refuseAccount(scope string) *apiError {
+	if a, ok := secrets.ScopeAccount(scope); ok {
+		return invalid("the account %s can have only the secrets of the built-in services", a).
+			withHint("Give the custom secret another name, and define it with no --account.")
+	}
+	return nil
+}
+
+func (s *server) PutSecret(w http.ResponseWriter, r *http.Request, scope string, name string, params api.PutSecretParams) {
 	var body struct {
-		Value  *string               `json:"value"`
-		Custom *api.CustomSecretSpec `json:"custom"`
+		Value     *string               `json:"value"`
+		KeepValue *bool                 `json:"keep_value"`
+		Custom    *api.CustomSecretSpec `json:"custom"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		s.writeError(w, r, err)
+		return
+	}
+	_, service := credentials.LookupService(name)
+	dryRun := deref(params.DryRun)
+	if dryRun && (body.Custom != nil || deref(body.Value) == "" || !service) {
+		s.checkSecret(w, r, scope, name, body.Custom)
+		return
+	}
+	if deref(body.KeepValue) {
+		if body.Custom == nil || deref(body.Value) != "" {
+			s.writeError(w, r, invalid("keep_value goes with custom, and with an empty value"))
+			return
+		}
+		s.putCustomSecret(w, r, scope, name, nil, *body.Custom)
 		return
 	}
 	if body.Value == nil || *body.Value == "" {
@@ -216,6 +258,11 @@ func (s *server) PutSecret(w http.ResponseWriter, r *http.Request, scope string,
 		defer clear(enc)
 		value = enc
 	}
+	warnings, err := credentials.CheckValue(name, value)
+	if err != nil {
+		s.writeError(w, r, invalid("the secret %s was not stored: %s", name, err.Error()))
+		return
+	}
 	sc, err := s.secretScope(r, scope, true)
 	if err != nil {
 		s.writeError(w, r, err)
@@ -225,23 +272,85 @@ func (s *server) PutSecret(w http.ResponseWriter, r *http.Request, scope string,
 		s.writeError(w, r, e)
 		return
 	}
+	if dryRun {
+		s.writeSecret(w, sc, name, warnings...)
+		return
+	}
 	if err := s.opts.Secrets.Set(sc, name, value); err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	s.log.Info("secret set", "scope", sc, "name", name, "store", s.opts.Secrets.Backend())
+	s.log.Info("secret set", "scope", sc, "name", name, "store", s.opts.Secrets.Backend(), "warnings", len(warnings))
+	s.writeSecret(w, sc, name, warnings...)
+}
+
+// checkSecret answers a PUT with dry_run and no value: it checks the scope,
+// the name and the definition, and changes nothing.
+func (s *server) checkSecret(w http.ResponseWriter, r *http.Request, scope, name string, spec *api.CustomSecretSpec) {
+	if spec != nil {
+		def, had, err := s.customDef(r, scope, name, *spec, false)
+		if err == nil {
+			err = customConflict(s.opts.CustomSecrets.List(), def, had)
+		}
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, apiCustom(def))
+		return
+	}
+	custom, err := secretName(name)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	sc, err := s.secretScope(r, scope, true)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if e := s.refuseHelperSecret(sc, name); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
+	if custom {
+		if e := s.refuseNoDefinition(r.Context(), sc, name); e != nil {
+			s.writeError(w, r, e)
+			return
+		}
+	}
 	s.writeSecret(w, sc, name)
 }
 
+// refuseNoDefinition returns the answer for the value of a custom name that
+// has no definition in the scope and that no kit credential uses, or nil.
+func (s *server) refuseNoDefinition(ctx context.Context, scope, name string) *apiError {
+	if e := refuseAccount(scope); e != nil {
+		return e
+	}
+	if _, ok := s.opts.CustomSecrets.Get(scope, name); ok || s.kitCredentialUses(ctx, scope, name) {
+		return nil
+	}
+	return invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name and no kit credential that uses it", name, scope).
+		withHint(setCustomHint(scope, name))
+}
+
 // writeSecret answers with the entry of the secret name in scope.
-func (s *server) writeSecret(w http.ResponseWriter, scope, name string) {
+func (s *server) writeSecret(w http.ResponseWriter, scope, name string, warnings ...string) {
 	entry := secrets.Entry{Scope: scope, Name: name}
 	if list, err := s.opts.Secrets.List(); err == nil {
 		if i := slices.IndexFunc(list, func(e secrets.Entry) bool { return e.Scope == scope && e.Name == name }); i >= 0 {
 			entry = list[i]
 		}
 	}
-	writeJSON(w, http.StatusOK, s.apiSecret(entry))
+	out := s.apiSecret(entry)
+	if entry.Helper != "" {
+		out = s.helperSecret(entry)
+	}
+	if len(warnings) > 0 {
+		out.Warnings = &warnings
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // kitCredentialFinder is the part of the sandbox manager that tells
@@ -265,11 +374,11 @@ func (s *server) kitCredentialUses(ctx context.Context, scope, name string) bool
 
 // setCustomHint is the hint for a custom secret with no definition.
 func setCustomHint(scope, name string) string {
-	cmd := "sandpit secret set-custom " + name + " --host HOST"
-	if scope != secrets.ScopeGlobal {
-		cmd += " --sandbox " + scope
+	hint := "Define the custom secret with: sandpit secret set-custom " + name + " --host HOST" + scopeFlag(scope) + ". List the built-in services with: sandpit services"
+	if near := credentials.NearService(name); near != "" {
+		hint = "Did you mean the service " + near + "? " + hint
 	}
-	return "Define the custom secret with: " + cmd + ". List the built-in services with: sandpit services"
+	return hint
 }
 
 // putCustomValue changes the value of a custom secret whose definition
@@ -289,15 +398,12 @@ func (s *server) putCustomValue(w http.ResponseWriter, r *http.Request, scope, n
 	}
 	s.customMu.Lock()
 	defer s.customMu.Unlock()
-	kitOnly := false
-	if _, ok := s.opts.CustomSecrets.Get(sc, name); !ok {
-		if !s.kitCredentialUses(r.Context(), sc, name) {
-			s.writeError(w, r, invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name and no kit credential that uses it", name, sc).
-				withHint(setCustomHint(sc, name)))
-			return
-		}
-		kitOnly = true
+	if e := s.refuseNoDefinition(r.Context(), sc, name); e != nil {
+		s.writeError(w, r, e)
+		return
 	}
+	_, defined := s.opts.CustomSecrets.Get(sc, name)
+	kitOnly := !defined
 	if err := credentials.ValidateCustomValue(value); err != nil {
 		s.writeError(w, r, invalid("%s", err.Error()))
 		return
@@ -315,49 +421,93 @@ func (s *server) putCustomValue(w http.ResponseWriter, r *http.Request, scope, n
 	s.writeSecret(w, sc, name)
 }
 
-// putCustomSecret makes or replaces the definition of a custom secret, and
-// sets its value.
-//
-// When the host changes, the old definition goes first. Then the old value
-// never goes to the new host, and the new value never goes to the old
-// host, while the value and the definition change one after the other.
-func (s *server) putCustomSecret(w http.ResponseWriter, r *http.Request, scope, name string, value []byte, spec api.CustomSecretSpec) {
+// customDef checks the definition of a custom secret in a PUT, and returns
+// it in its normal form. had tells that the scope has a definition with this
+// name. With keep, the fields that spec does not have are those of this
+// definition, and the secret can get its value from a helper.
+func (s *server) customDef(r *http.Request, scope, name string, spec api.CustomSecretSpec, keep bool) (def credentials.Custom, had bool, err error) {
+	none := credentials.Custom{}
 	if _, ok := credentials.LookupService(name); ok {
-		s.writeError(w, r, invalid("%s is a built-in credential service, so it cannot be a custom secret", name).
-			withHint("Set the secret of the service with: sandpit secret set "+name))
-		return
+		return none, false, invalid("%s is a built-in credential service, so it cannot be a custom secret", name).
+			withHint("Set the secret of the service with: sandpit secret set " + name)
 	}
 	if !secrets.ValidName(name) {
-		s.writeError(w, r, invalid("the name of a custom secret must have 1 to 128 letters, digits, '.', '_' and '-', and start with a letter or a digit"))
-		return
+		return none, false, invalid("the name of a custom secret must have 1 to 128 letters, digits, '.', '_' and '-', and start with a letter or a digit")
 	}
-	store := s.opts.CustomSecrets
-	if store == nil {
-		s.writeError(w, r, unavailable("custom secrets are not available: the daemon has no store for their definitions"))
-		return
+	if s.opts.CustomSecrets == nil {
+		return none, false, unavailable("custom secrets are not available: the daemon has no store for their definitions")
 	}
 	sc, err := s.secretScope(r, scope, true)
 	if err != nil {
-		s.writeError(w, r, err)
-		return
+		return none, false, err
 	}
-	if e := s.refuseHelperSecret(sc, name); e != nil {
-		s.writeError(w, r, e)
-		return
+	if e := refuseAccount(sc); e != nil {
+		return none, false, e
+	}
+	old, had := s.opts.CustomSecrets.Get(sc, name)
+	switch e := s.refuseHelperSecret(sc, name); {
+	case keep && !had:
+		return none, false, notFound("the scope %s has no custom secret %s, so there is no value to keep", sc, name).
+			withHint("Define it with a value: run the command with no --keep-value.")
+	case !keep && e != nil:
+		return none, false, e
 	}
 	prefix := credentials.DefaultCustomPrefix
 	if spec.Prefix != nil {
 		prefix = *spec.Prefix
 	}
-	def, err := credentials.ValidateCustom(credentials.Custom{Scope: sc, Name: name, Host: spec.Host, Env: deref(spec.Env), Prefix: prefix})
+	hosts := deref(spec.Hosts)
+	if h := deref(spec.Host); h != "" {
+		hosts = append([]string{h}, hosts...)
+	}
+	var places []string
+	for _, p := range deref(spec.Places) {
+		places = append(places, string(p))
+	}
+	if spec.Places != nil && len(places) == 0 {
+		return none, false, invalid("places must have at least one of header, query and body")
+	}
+	env := deref(spec.Env)
+	if keep {
+		if len(hosts) == 0 {
+			hosts = old.Hosts
+		}
+		if spec.Places == nil {
+			places = old.Places
+		}
+		if spec.Env == nil {
+			env = old.Env
+		}
+		if spec.Prefix == nil {
+			prefix = old.Prefix
+		}
+	}
+	def, err = credentials.ValidateCustom(credentials.Custom{Scope: sc, Name: name, Hosts: hosts, Places: places, Env: env, Prefix: prefix})
 	if err != nil {
-		s.writeError(w, r, invalid("%s", err.Error()))
+		return none, false, invalid("%s", err.Error())
+	}
+	return def, had, nil
+}
+
+// putCustomSecret makes or replaces the definition of a custom secret, and
+// sets its value. With a nil value, it keeps the value that the secret has.
+//
+// When the hosts change, the old definition goes first. Then the old value
+// never goes to a new host, and the new value never goes to an old host,
+// while the value and the definition change one after the other.
+func (s *server) putCustomSecret(w http.ResponseWriter, r *http.Request, scope, name string, value []byte, spec api.CustomSecretSpec) {
+	def, _, err := s.customDef(r, scope, name, spec, value == nil)
+	if err != nil {
+		s.writeError(w, r, err)
 		return
 	}
-	if err := credentials.ValidateCustomValue(value); err != nil {
-		s.writeError(w, r, invalid("%s", err.Error()))
-		return
+	if value != nil {
+		if err := credentials.ValidateCustomValue(value); err != nil {
+			s.writeError(w, r, invalid("%s", err.Error()))
+			return
+		}
 	}
+	store, sc := s.opts.CustomSecrets, def.Scope
 	s.customMu.Lock()
 	defer s.customMu.Unlock()
 	old, had := store.Get(sc, name)
@@ -365,29 +515,36 @@ func (s *server) putCustomSecret(w http.ResponseWriter, r *http.Request, scope, 
 		s.writeError(w, r, err)
 		return
 	}
-	moved := had && old.Host != def.Host
+	moved := had && value != nil && !slices.Equal(old.Hosts, def.Hosts)
 	if moved {
 		if _, err := store.Delete(sc, name); err != nil {
 			s.writeError(w, r, err)
 			return
 		}
 	}
-	if err := s.opts.Secrets.Set(sc, name, value); err != nil {
-		if moved {
-			if _, perr := store.Put(old); perr != nil {
-				s.log.Warn("cannot restore the definition of a custom secret", "scope", sc, "name", name, "err", perr)
+	if value != nil {
+		if err := s.opts.Secrets.Set(sc, name, value); err != nil {
+			if moved {
+				if _, perr := store.Put(old); perr != nil {
+					s.log.Warn("cannot restore the definition of a custom secret", "scope", sc, "name", name, "err", perr)
+				}
 			}
+			s.writeError(w, r, err)
+			return
 		}
-		s.writeError(w, r, err)
-		return
 	}
 	saved, err := store.Put(def)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	s.log.Info("custom secret set", "scope", sc, "name", name, "host", saved.Host, "env", saved.Env, "store", s.opts.Secrets.Backend())
-	s.writeSecret(w, sc, name)
+	s.log.Info("custom secret set", "scope", sc, "name", name, "hosts", saved.Hosts, "places", saved.Places, "env", saved.Env, "keep_value", value == nil, "store", s.opts.Secrets.Backend())
+	var warnings []string
+	if lost := slices.DeleteFunc(old.Places, func(p string) bool { return slices.Contains(saved.Places, p) }); len(lost) > 0 {
+		warnings = append(warnings, fmt.Sprintf("The gateway no longer writes the value in the %s of a request. If the service needs it there, add --in %s.",
+			strings.Join(lost, " and the "), strings.Join(append(slices.Clone(saved.Places), lost...), ",")))
+	}
+	s.writeSecret(w, sc, name, warnings...)
 }
 
 // customConflict checks a new definition against the definitions that

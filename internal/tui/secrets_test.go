@@ -38,7 +38,7 @@ func (h *harness) addSecrets() {
 		h.srv.Secrets[s.Scope+"/"+s.Name] = s
 		h.srv.SecretValues[s.Scope+"/"+s.Name] = "old-value-1234"
 	}
-	h.srv.CustomSecrets["global/corp-api"] = api.CustomSecretSpec{Host: "api.corp.example", Env: &[]string{"CORP_API_KEY"}}
+	h.srv.CustomSecrets["global/corp-api"] = api.CustomSecretSpec{Hosts: &[]string{"api.corp.example"}, Env: &[]string{"CORP_API_KEY"}}
 }
 
 // secretValue returns the value of a secret in the fake daemon.

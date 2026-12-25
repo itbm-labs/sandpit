@@ -78,6 +78,9 @@ type Sandbox struct {
 	Template  TemplateRef       `json:"template"`
 	Resources Resources         `json:"resources"`
 	Labels    map[string]string `json:"labels,omitempty"`
+	// Accounts gives the account of each credential service that does not
+	// use the global secret. The secrets never move.
+	Accounts  map[string]string `json:"accounts,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
 	AgentArgs []string          `json:"agent_args,omitempty"`
 	SSHAgent  *SSHAgent         `json:"ssh_agent,omitempty"`
@@ -498,6 +501,7 @@ func (m *Manifest) checkText() error {
 	}
 	list("sandbox.shadows", sb.Shadows)
 	dict("sandbox.labels", sb.Labels)
+	dict("sandbox.accounts", sb.Accounts)
 	dict("sandbox.env", sb.Env)
 	list("sandbox.agent_args", sb.AgentArgs)
 	if sb.SSHAgent != nil {

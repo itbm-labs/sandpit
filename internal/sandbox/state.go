@@ -13,6 +13,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 const (
@@ -142,6 +143,11 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 		return nil, agentState{}, fmt.Errorf("the labels are not valid: %s", xerr.Message)
 	}
 	sb.Labels = labels
+	for service, account := range sb.Accounts {
+		if !secrets.ValidName(service) || !secrets.ValidAccount(account) {
+			return nil, agentState{}, errors.New("an account is not valid")
+		}
+	}
 	if sb.SSHAgent != nil {
 		c, err := sb.SSHAgent.Check()
 		if err != nil {
@@ -238,6 +244,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.PortStatus = slices.Clone(sb.PortStatus)
 	c.SSHAgent = cloneSSHAgent(sb.SSHAgent)
 	c.Labels = maps.Clone(sb.Labels)
+	c.Accounts = maps.Clone(sb.Accounts)
 	c.Helper = sb.Helper.clone()
 	c.Kit = sb.Kit.clone()
 	if sb.Clone != nil {

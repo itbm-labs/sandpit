@@ -185,6 +185,9 @@ type SecretChange struct {
 	Reason string
 }
 
+// Hosts returns the hosts that get the value.
+func (c SecretChange) Hosts() []string { return specHosts(c.Spec) }
+
 // Change is one line of the plan of an item, for the user.
 type Change struct {
 	Text string
@@ -272,7 +275,7 @@ func (it *Item) Changes() []Change {
 		add(!portLoopback(p), "publish the port %s", portText(p))
 	}
 	for _, sc := range it.Secrets {
-		add(true, "define the custom secret %s for the host %s (%s; asks for the value)", sc.Name, quote(sc.Spec.Host, 128), sc.Reason)
+		add(true, "define the custom secret %s for %s (%s; asks for the value)", sc.Name, customText(specHosts(sc.Spec), specPlaces(sc.Spec)), sc.Reason)
 	}
 	for _, name := range it.MissingSecrets {
 		add(true, "the required secret %s does not exist; set it first", name)
@@ -726,7 +729,8 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 		out = append(out, "uses the secret "+name)
 	}
 	for _, name := range sortedKeys(s.Secrets.Custom) {
-		out = append(out, fmt.Sprintf("defines the custom secret %s for the host %s", name, quote(s.Secrets.Custom[name].Host, 256)))
+		c := s.Secrets.Custom[name]
+		out = append(out, fmt.Sprintf("defines the custom secret %s for %s", name, customText(c.AllHosts(), c.In)))
 	}
 	if s.sshEnabled() {
 		keys := make([]string, 0, len(s.SSHAgent.Keys))
@@ -1304,7 +1308,7 @@ func diffSecrets(s *Spec, scope string, secrets []api.Secret) []SecretChange {
 	var out []SecretChange
 	for _, name := range sortedKeys(s.Secrets.Custom) {
 		c := s.Secrets.Custom[name]
-		spec := api.CustomSecretSpec{Host: c.Host, Prefix: c.Prefix}
+		spec := customSpec(c)
 		if len(c.Env) > 0 {
 			spec.Env = ptr(slices.Clone(c.Env))
 		}
@@ -1319,7 +1323,7 @@ func diffSecrets(s *Spec, scope string, secrets []api.Secret) []SecretChange {
 			wantEnv := slices.Sorted(slices.Values(customEnv(name, c)))
 			haveEnv := slices.Sorted(slices.Values(strs(e.Env)))
 			switch {
-			case e.Kind != api.SecretKindCustom || len(hosts) != 1 || normHost(hosts[0]) != normHost(c.Host) || !slices.Equal(wantEnv, haveEnv):
+			case e.Kind != api.SecretKindCustom || !sameHosts(hosts, c.AllHosts()) || !samePlaces(e.Places, c.In) || !slices.Equal(wantEnv, haveEnv):
 				ch.Reason = SecretChanged
 			case e.Store == nil:
 				ch.Reason = SecretNoValue
@@ -1330,6 +1334,90 @@ func diffSecrets(s *Spec, scope string, secrets []api.Secret) []SecretChange {
 		out = append(out, ch)
 	}
 	return out
+}
+
+// customSpec returns the definition of a custom secret for the API. One host
+// with no wildcard goes in Host, which each daemon knows.
+func customSpec(c CustomSecret) api.CustomSecretSpec {
+	spec := api.CustomSecretSpec{Prefix: c.Prefix}
+	if hosts := c.AllHosts(); len(hosts) == 1 && !strings.Contains(hosts[0], "*") {
+		spec.Host = &hosts[0]
+	} else {
+		spec.Hosts = &hosts
+	}
+	if len(c.In) > 0 {
+		places := make([]api.SecretPlace, len(c.In))
+		for i, p := range c.In {
+			places[i] = api.SecretPlace(p)
+		}
+		spec.Places = &places
+	}
+	return spec
+}
+
+// specHosts and specPlaces return the hosts and the places of a definition.
+func specHosts(s api.CustomSecretSpec) []string {
+	if s.Host != nil {
+		return append([]string{*s.Host}, strs(s.Hosts)...)
+	}
+	return strs(s.Hosts)
+}
+
+func specPlaces(s api.CustomSecretSpec) []string {
+	if s.Places == nil {
+		return nil
+	}
+	out := make([]string, len(*s.Places))
+	for i, p := range *s.Places {
+		out[i] = string(p)
+	}
+	return out
+}
+
+// customText names the hosts of a custom secret, and the places when they
+// are not the header only.
+func customText(hosts, places []string) string {
+	text := "the host "
+	if len(hosts) > 1 {
+		text = "the hosts "
+	}
+	for i, h := range hosts {
+		if i > 0 {
+			text += ", "
+		}
+		text += quote(h, 128)
+	}
+	if len(places) > 0 && !slices.Equal(places, []string{"header"}) {
+		text += " in the " + strings.Join(places, " and the ")
+	}
+	return text
+}
+
+// sameHosts tells if two lists have the same hosts.
+func sameHosts(a, b []string) bool {
+	norm := func(l []string) []string {
+		out := make([]string, len(l))
+		for i, h := range l {
+			out[i] = normHost(h)
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	return slices.Equal(norm(a), norm(b))
+}
+
+// samePlaces tells if a secret has the places of the file. With no places in
+// the file, it does not compare them: a secret of an older version has all
+// places, and env up must not ask for its value again.
+func samePlaces(have *[]api.SecretPlace, want []string) bool {
+	if have == nil || len(want) == 0 {
+		return true
+	}
+	h := specPlaces(api.CustomSecretSpec{Places: have})
+	w := slices.Clone(want)
+	slices.Sort(h)
+	slices.Sort(w)
+	return slices.Equal(slices.Compact(h), slices.Compact(w))
 }
 
 // normHost returns a host of a custom secret in its normal form: lower

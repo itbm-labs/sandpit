@@ -487,6 +487,45 @@ func TestInjectSandboxScopeAndNewValue(t *testing.T) {
 	check("sk-proj-NEWGLOBALVALUE")
 }
 
+// accountStore is a store with the account of each service of a sandbox.
+type accountStore struct {
+	secrets.Store
+	accounts *secrets.Accounts
+}
+
+func (s accountStore) Account(sandbox, service string) string {
+	return s.accounts.Get(sandbox, service)
+}
+
+// TestInjectAccount checks that a sandbox with an account gets the secret of
+// the account, and never the global secret.
+func TestInjectAccount(t *testing.T) {
+	store := accountStore{newTestStore(t, map[string]string{"openai": realOpenAI}), secrets.NewAccounts()}
+	store.accounts.Set("my-sandbox", map[string]string{"openai": "work"})
+	inj, sb := NewInjector(store), newTestSandbox(t)
+	check := func(want string) {
+		t.Helper()
+		req := newRequest(t, "GET", "https://api.openai.com/v1/models", "")
+		req.Header.Set("Authorization", "Bearer guest")
+		if m, err := inj.Prepare(req, sb, "api.openai.com", true); err != nil || m != nil {
+			t.Fatalf("Prepare = %v, %v", m, err)
+		}
+		if got := req.Header.Get("Authorization"); got != "Bearer "+want {
+			t.Errorf("Authorization = %q, want Bearer %s", got, want)
+		}
+	}
+	// The account has no secret: no injection, and not the global secret.
+	check("guest")
+	if err := store.Set(secrets.AccountScope("work"), "openai", []byte("sk-proj-WORKVALUE")); err != nil {
+		t.Fatal(err)
+	}
+	check("sk-proj-WORKVALUE")
+	if err := store.Set("my-sandbox", "openai", []byte("sk-proj-SANDBOXVALUE")); err != nil {
+		t.Fatal(err)
+	}
+	check("sk-proj-SANDBOXVALUE")
+}
+
 func TestNoSecretNoInjection(t *testing.T) {
 	inj := NewInjector(newTestStore(t, nil))
 	sb := newTestSandbox(t)
@@ -975,7 +1014,7 @@ func FuzzPrepare(f *testing.F) {
 		_ = store.Set(secrets.ScopeGlobal, "tok", []byte(customReal))
 		_ = store.Set(secrets.ScopeGlobal, "copilot", []byte(copilotReal))
 		custom, _ := OpenCustomStore("")
-		if _, err := custom.Put(Custom{Scope: secrets.ScopeGlobal, Name: "tok", Host: "api.example.com", Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
+		if _, err := custom.Put(Custom{Scope: secrets.ScopeGlobal, Name: "tok", Hosts: []string{"api.example.com"}, Places: CustomPlaces(), Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
 			t.Fatal(err)
 		}
 		sb := &Sandbox{Name: "fz", Bindings: []Binding{
