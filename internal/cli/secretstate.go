@@ -50,10 +50,6 @@ func scopeName(scope string) string {
 	return scope
 }
 
-// scopeOption returns the option of a secret command for the scope, with a
-// space before it, or "" for the global scope.
-func scopeOption(scope string) string { return secrets.ScopeFlag(scope) }
-
 // checkSecret asks the daemon if it can set the secret, so that the user
 // does not type a value for nothing. spec is the definition of a custom
 // secret, or nil. A daemon that does not know this check gives no error, but

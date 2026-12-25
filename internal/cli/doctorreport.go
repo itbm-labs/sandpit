@@ -215,7 +215,7 @@ func (r *report) versionText() string {
 // hostText returns the operating system and the kernel of this computer, for
 // example "Ubuntu 24.04.3 LTS, kernel 6.8.0-45-generic, x86-64".
 func (a *app) hostText() string {
-	name, kernel := a.probes.goos, ""
+	var name, kernel string
 	first := func(cmd string, args ...string) string {
 		out, err := a.probes.stdout(cmd, args...)
 		if err != nil {

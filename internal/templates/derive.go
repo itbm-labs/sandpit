@@ -344,14 +344,6 @@ func (s *store) storedBase(ctx context.Context, ref, digest string) *deriveBase 
 	return nil
 }
 
-// stagedLayer is a layer of Derive before it has its place in the store.
-type stagedLayer struct {
-	layerBlob
-	// tmp is the temporary file of stageLayer. It is empty when the store
-	// has the layer.
-	tmp string
-}
-
 // deriveImage writes the blobs and the artefacts of the derived image and
 // records it. It returns the digest of the image, and the digests of the
 // templates that lost their last reference.

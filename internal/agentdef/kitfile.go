@@ -23,7 +23,7 @@ func KitFile(name, description string, list []Kit) (string, error) {
 		Kits        []kit  `yaml:"kits"`
 	}{Version: Version, Name: name, Description: description}
 	for _, k := range list {
-		file.Kits = append(file.Kits, kit{Ref: k.Ref, Args: k.Args})
+		file.Kits = append(file.Kits, kit(k))
 	}
 	var b bytes.Buffer
 	enc := yaml.NewEncoder(&b)
