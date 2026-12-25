@@ -1304,6 +1304,10 @@ tokens in the secret store. A sandbox gets only placeholder tokens. The
 daemon refreshes the tokens on the host. The LOGIN column of "sandpit
 services" shows the services that have a login, and their methods.
 
+Gemini CLI works with a login of google only when the account has a Gemini
+Code Assist Standard or Enterprise licence. With another account, set a paid
+API key: sandpit secret set google.
+
 The methods are:
 
   - browser: login opens the page of the provider in a browser on this

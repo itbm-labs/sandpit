@@ -171,7 +171,8 @@ for each agent. The adapter gives:
 
 Claude Code, Codex and Gemini CLI can use an account in place of an API
 key. With an OAuth login, the real tokens stay on the host, and the
-sandbox gets only placeholder tokens. See
+sandbox gets only placeholder tokens. Gemini CLI needs an account with a
+Gemini Code Assist Standard or Enterprise licence. See
 [OAuth logins](credentials.md#oauth-logins).
 
 The official agent templates are not published. The CLI builds the

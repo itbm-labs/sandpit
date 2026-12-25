@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/hostopen"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -603,6 +604,10 @@ tokens in the secret store. A sandbox gets only placeholder tokens. The
 daemon refreshes the tokens on the host. The LOGIN column of "sandpit
 services" shows the services that have a login, and their methods.
 
+Gemini CLI works with a login of google only when the account has a Gemini
+Code Assist Standard or Enterprise licence. With another account, set a paid
+API key: sandpit secret set google.
+
 The methods are:
 
   - browser: login opens the page of the provider in a browser on this
@@ -726,6 +731,9 @@ func (a *app) oauthLogin(parent context.Context, path, service string, o loginOp
 	}
 	if e := op.Login.ExpiresAt; e != nil && (deadline.IsZero() || e.Before(deadline)) {
 		deadline = *e
+	}
+	if need, ok := agents.LoginCredential(service); ok && need.LoginNote != "" {
+		a.infof("The login of the service %s has a condition: %s. With another account, set %s: %s", service, need.LoginNote, need.KeyName, setSecretCommand(service))
 	}
 	final, err := a.runLogin(wctx, c, op, service, deadline, !o.noBrowser && !noDisplay)
 	if err != nil {

@@ -68,7 +68,7 @@ func TestCreateNoCredential(t *testing.T) {
 	}{
 		{name: "claude", agent: "claude", want: []string{"the agent claude has no credential", login + "anthropic", set + "anthropic"}},
 		{name: "codex", agent: "codex", want: []string{login + "openai", set + "openai"}},
-		{name: "gemini", agent: "gemini", want: []string{login + "google", set + "google", "Standard or Enterprise licence"}},
+		{name: "gemini", agent: "gemini", want: []string{login + "google", "set a paid API key with: " + set + "google", "Standard or Enterprise licence"}},
 		{name: "copilot", agent: "copilot", want: []string{set + "copilot", "Copilot Requests"}, not: []string{login}},
 		{name: "kiro", agent: "kiro", want: []string{set + "kiro"}, not: []string{login}},
 		{name: "opencode", agent: "opencode", want: []string{"no API key of a model provider", set + "anthropic", "openrouter"}, not: []string{login}},
@@ -214,7 +214,7 @@ func TestCreateOffersCredential(t *testing.T) {
 	t.Run("shell key", func(t *testing.T) {
 		h, code := ask(t, "gemini", "1\n", func(h *harness) { h.env["GEMINI_API_KEY"] = key })
 		has(t, h, "1) Use the value of GEMINI_API_KEY in this shell (sandpit secret import-env GEMINI_API_KEY)",
-			"2) Set an API key", "3) Log in on the host; it needs a Gemini Code Assist Standard or Enterprise licence", "4) Continue")
+			"2) Set a paid API key", "3) Log in on the host; it needs a Gemini Code Assist Standard or Enterprise licence", "4) Continue")
 		if code != 0 || h.sentKey("google") != key {
 			t.Errorf("exit %d, key sent %v", code, h.sentKey("google") != "")
 		}

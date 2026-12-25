@@ -46,6 +46,15 @@ func TestCredential(t *testing.T) {
 			t.Errorf("%s: the table changed", a.Name)
 		}
 	}
+	if c, ok := agents.LoginCredential("google"); !ok || c.LoginNote == "" {
+		t.Errorf("the login of google has no condition: %+v", c)
+	}
+	if c, ok := agents.LoginCredential("anthropic"); !ok || c.LoginNote != "" {
+		t.Errorf("the login of anthropic: %v %+v", ok, c)
+	}
+	if _, ok := agents.LoginCredential("groq"); ok {
+		t.Error("groq has a login")
+	}
 	if _, ok := (agents.Agent{Name: "nosuch"}).Credential(); ok {
 		t.Error("an unknown agent has a credential")
 	}

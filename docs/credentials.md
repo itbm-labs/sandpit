@@ -399,6 +399,9 @@ host, in the secret store. The sandbox gets only placeholder tokens. The
 gateway writes the real access token into the requests to the API host of
 the provider. The daemon refreshes the tokens on the host.
 
+A Google login works only with a licence. See
+[Google accounts and Gemini CLI](#google-accounts-and-gemini-cli).
+
 | Service | Agent | Methods on the host | API host | Token hosts |
 | --- | --- | --- | --- | --- |
 | `anthropic` | `claude` | `browser`, `manual` | `api.anthropic.com` | `platform.claude.com`, `console.anthropic.com` |
@@ -416,6 +419,28 @@ login, and their methods. The other services take only a value.
 You can log in on the host or in the sandbox. A login on the host is
 better: it works for all sandboxes, and it needs no browser URL from the
 sandbox.
+
+### Google accounts and Gemini CLI
+
+Since 18 June 2026, Google accepts Gemini CLI only with one of these
+credentials:
+
+- a Google login of an account that has a Gemini Code Assist Standard or
+  Enterprise licence,
+- a paid Gemini API key.
+
+The free plan (Gemini Code Assist for individuals), Google AI Pro and
+Google AI Ultra do not work with Gemini CLI any more. The login itself can
+succeed, but Google then refuses the requests of Gemini CLI. See the
+[announcement of Google](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/).
+
+If your account has no such licence, set a paid API key:
+
+```console
+$ sandpit secret set google
+```
+
+`sandpit secret login google` shows this condition before you log in.
 
 ### Log in on the host
 

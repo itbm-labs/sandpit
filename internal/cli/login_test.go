@@ -451,6 +451,24 @@ func TestSecretLoginDevice(t *testing.T) {
 	}
 }
 
+// The CLI tells the condition of a Google login before the URL. The other
+// services have none.
+func TestSecretLoginCondition(t *testing.T) {
+	h := newHarness(t)
+	h.allServices()
+	withDisplay(h)
+	h.mustRun(0, "secret", "login", "google", "--no-browser")
+	const want = "The login of the service google has a condition: it needs a Gemini Code Assist Standard or Enterprise licence. With another account, set a paid API key: sandpit secret set google\n"
+	i, j := strings.Index(h.errs(), want), strings.Index(h.errs(), "To log in to google")
+	if i < 0 || j < i {
+		t.Errorf("stderr %q", h.errs())
+	}
+	h.mustRun(0, "secret", "login", "anthropic", "--no-browser")
+	if strings.Contains(h.errs(), "has a condition") {
+		t.Errorf("a condition for anthropic: %q", h.errs())
+	}
+}
+
 func TestSecretLoginBrowserOverSSH(t *testing.T) {
 	h := newHarness(t)
 	overSSH(h)

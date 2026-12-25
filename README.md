@@ -44,7 +44,8 @@ and [Status](#status).
 - **Logins stay on the host.** Claude Code, Codex and Gemini CLI can use
   your account in place of an API key. The daemon keeps the OAuth tokens
   on the host and refreshes them there. The agent gets only placeholder
-  tokens.
+  tokens. For Gemini CLI, Google accepts only an account with a Gemini Code
+  Assist Standard or Enterprise licence.
 - **SSH keys stay on the host.** SSH agent forwarding is off by default.
   When you turn it on, the sandbox sees only the keys that you select, and
   each signature waits for your approval.
@@ -70,8 +71,8 @@ The current release is for Linux on x86-64 and Arm64. It has:
   GitHub, GitHub Copilot, Kiro, Mistral, Groq, xAI, OpenRouter, and Amazon
   Bedrock with AWS SigV4), and custom secrets for one host,
 - OAuth logins for Claude Code (a Claude account), Codex (a ChatGPT
-  account) and Gemini CLI (a Google account), on the host or in the
-  sandbox,
+  account) and Gemini CLI (a Google account with a Gemini Code Assist
+  Standard or Enterprise licence), on the host or in the sandbox,
 - SSH agent forwarding, with a key filter and an approval for each
   signature,
 - direct-mount, mountless, clone and review workspaces, and the replay of

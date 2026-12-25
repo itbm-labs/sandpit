@@ -23,9 +23,11 @@ type Credential struct {
 	KeyFirst bool
 }
 
-// GoogleLoginNote is the condition of an OAuth login of the google service.
-// The individual plans of Gemini Code Assist do not work with Gemini CLI.
-const GoogleLoginNote = "it needs a Gemini Code Assist Standard or Enterprise licence"
+// googleLoginNote is the condition of an OAuth login of the google service.
+// Since 18 June 2026, Gemini CLI works only with these licences and with paid
+// API keys, and not with the individual plans of Google:
+// https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/
+const googleLoginNote = "it needs a Gemini Code Assist Standard or Enterprise licence"
 
 // modelProviders is the credential of an agent that works with each model
 // provider. Such an agent has no OAuth adapter, so it needs an API key.
@@ -47,7 +49,8 @@ var agentCredentials = map[string]*Credential{
 	"gemini": {
 		Services:  []string{"google"},
 		Env:       []string{"GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA", "GOOGLE_GEMINI_BASE_URL"},
-		LoginNote: GoogleLoginNote,
+		KeyName:   "a paid API key",
+		LoginNote: googleLoginNote,
 		KeyFirst:  true,
 	},
 	"copilot": {
@@ -75,6 +78,17 @@ func (a Agent) Credential() (c Credential, ok bool) {
 		c.KeyName = "an API key"
 	}
 	return c, true
+}
+
+// LoginCredential returns the credential of the agent that uses the OAuth
+// login of the service on the host. ok is false when no agent uses it.
+func LoginCredential(service string) (c Credential, ok bool) {
+	for _, a := range Builtin() {
+		if a.UsesLogin(service) {
+			return a.Credential()
+		}
+	}
+	return Credential{}, false
 }
 
 // UsesLogin tells if the agent can use an OAuth login of the service on the

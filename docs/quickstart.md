@@ -82,10 +82,14 @@ placeholder tokens.
 | --- | --- | --- |
 | Claude Code | A Claude account | `sandpit secret login anthropic` |
 | Codex | A ChatGPT account | `sandpit secret login openai` |
-| Gemini CLI | A Google account | `sandpit secret login google` |
+| Gemini CLI | A Google account with a Gemini Code Assist Standard or Enterprise licence | `sandpit secret login google` |
 
 - A login replaces the secret of the service in the same scope, also an
   API key.
+- Gemini CLI does not work with the free plan of Google, Google AI Pro or
+  Google AI Ultra. With such an account, set a paid API key:
+  `sandpit secret set google`. See
+  [Google accounts and Gemini CLI](credentials.md#google-accounts-and-gemini-cli).
 - In an SSH session, or on Linux with no display, the CLI shows a URL.
   Open the URL in a browser on any computer. For `anthropic` and `google`,
   paste the code of the page when the CLI asks for it. For `openai`, type
@@ -230,7 +234,7 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | Task | Command |
 | --- | --- |
 | Start Codex | `sandpit secret set openai` or `sandpit secret login openai`, then `sandpit run codex` |
-| Start Gemini CLI | `sandpit secret set google` or `sandpit secret login google`, then `sandpit run gemini` |
+| Start Gemini CLI | `sandpit secret set google` with a paid API key, or `sandpit secret login google` with a [Gemini Code Assist licence](credentials.md#google-accounts-and-gemini-cli), then `sandpit run gemini` |
 | Start Copilot CLI | `sandpit secret set copilot`, then `sandpit run copilot` |
 | Start OpenCode | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run opencode` |
 | Start Kiro CLI | `sandpit secret set kiro`, `sandpit policy allow network prod.download.cli.kiro.dev:443` for the first build, then `sandpit run kiro` |
