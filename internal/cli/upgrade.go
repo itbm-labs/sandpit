@@ -234,7 +234,8 @@ func (r *upgradeRun) steps() (text, command string) {
 		return "To update, run: sandpit upgrade", "sandpit upgrade"
 	case update.KindBrew:
 		command = "brew upgrade sandpit"
-		return "Homebrew installed Sandpit. To update, run: " + command, command
+		return "Homebrew installed Sandpit. To update, run: " + command +
+			"\nIf you made the tap yourself, first copy the formula of the new release into it: " + docInstall + "#install-with-homebrew", command
 	case update.KindWindows:
 		command = "winget upgrade --id Sandpit.Sandpit -e"
 		return "To update, run: " + command + "\nOr install the new MSI file from the page of the release.", command

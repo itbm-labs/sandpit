@@ -152,14 +152,33 @@ func (a *app) daemonBinary() (string, error) {
 			exe = r
 		}
 		p := filepath.Join(filepath.Dir(exe), daemonExe())
-		if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
-			return p, nil
+		for _, p := range []string{brewOptPath(p), p} {
+			if p == "" {
+				continue
+			}
+			if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
+				return p, nil
+			}
 		}
 	}
 	if p, err := a.probes.lookPath("sandpitd"); err == nil {
 		return p, nil
 	}
 	return "", &sandpitError{msg: "cannot find sandpitd next to the sandpit binary or in PATH", hint: "Install Sandpit, or put sandpitd in PATH."}
+}
+
+// brewOptPath returns the path of a program of Homebrew that stays the same
+// after an upgrade: PREFIX/Cellar/NAME/VERSION/bin/X is also
+// PREFIX/opt/NAME/bin/X. The service of the daemon keeps its path, and
+// Homebrew removes the folder of the old version. brewOptPath returns "" for
+// another path.
+func brewOptPath(p string) string {
+	prefix, rest, ok := strings.Cut(filepath.ToSlash(p), "/Cellar/")
+	parts := strings.SplitN(rest, "/", 3)
+	if !ok || len(parts) != 3 {
+		return ""
+	}
+	return filepath.FromSlash(prefix + "/opt/" + parts[0] + "/" + parts[2])
 }
 
 // localDaemon checks that the CLI uses the socket of the local daemon of
