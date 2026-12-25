@@ -655,9 +655,16 @@ func (d *Daemon) CreateShell(t testing.TB, ws string, extra ...string) api.Sandb
 // CleanupSandbox removes the sandbox (an ID or a name) at the end of the
 // test, and checks that no process of the sandbox is left. Create calls it.
 // When the daemon does not run then, the cleanup of the daemon removes the
-// sandbox.
+// sandbox. When the test fails, the end of the VM log goes to the test log:
+// it has the console of the guest, which tells more than the daemon log
+// when a guest stops to answer.
 func (d *Daemon) CleanupSandbox(t testing.TB, id string) {
 	t.Cleanup(func() {
+		if t.Failed() {
+			if tail := d.vmLogTail(id); tail != "" {
+				t.Logf("end of the VM log of sandbox %s:\n%s", id, tail)
+			}
+		}
 		if !d.Running() {
 			return
 		}
@@ -673,6 +680,20 @@ func (d *Daemon) CleanupSandbox(t testing.TB, id string) {
 			t.Errorf("processes of sandbox %s were left after sandpit rm -f (now killed):\n%s", sb.Name, formatProcs(left))
 		}
 	})
+}
+
+// vmLogTail returns the end of the VM log of the sandbox with the ID id, or
+// an empty string when there is no log. Only the microVM backends have one.
+func (d *Daemon) vmLogTail(id string) string {
+	data, err := os.ReadFile(filepath.Join(d.Paths.SandboxRuntimeDir(id), "vmm.log"))
+	if err != nil {
+		return ""
+	}
+	const limit = 8 << 10
+	if len(data) > limit {
+		data = append([]byte("...\n"), data[len(data)-limit:]...)
+	}
+	return strings.ToValidUTF8(strings.TrimSpace(string(data)), "?")
 }
 
 func (d *Daemon) get(name string) (*api.Sandbox, error) {
