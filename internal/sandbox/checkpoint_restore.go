@@ -349,7 +349,7 @@ func (r *restore) locked(ctx context.Context) error {
 	var saved *workspaceSave
 	var now *gitsnap.Snapshot
 	if r.ws {
-		if saved, now, err = m.saveWorkspace(ctx, sb, safety.Checkpoint.ID, r.progress); err != nil {
+		if saved, now, err = m.saveWorkspace(ctx, sb, safety.Checkpoint.ID, workspaceOptions{with: r.id, progress: r.progress}); err != nil {
 			return err
 		}
 		safety.Checkpoint.Workspace, safety.Checkpoint.Warnings = saved.copy, saved.warnings

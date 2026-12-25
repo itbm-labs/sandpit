@@ -4302,6 +4302,12 @@ components:
             The ID of the checkpoint of the workspace that the daemon made
             before the apply (setting `checkpoints.before_apply`). A restore
             of it undoes the apply.
+        checkpoint_warning:
+          type: string
+          description: |
+            Tells which changes a restore of the checkpoint does not undo, or
+            why the daemon could not make the checkpoint. Not set when a
+            restore undoes the complete apply.
     ReviewInfo:
       type: object
       readOnly: true

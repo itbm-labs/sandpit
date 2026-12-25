@@ -1110,13 +1110,25 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 		return nil, xerr
 	}
 	defer r.close()
-	// The state of the workspace before the apply, for an undo.
-	var cp *Checkpoint
-	if !req.DryRun && !req.Discard {
-		cp = m.checkpointBeforeApply(ctx, e)
+	// The state of the workspace before the apply, for an undo. The agent
+	// can change more files during the checkpoint, so the apply compares
+	// again after it.
+	var ac applyCheckpoint
+	if !req.DryRun && !req.Discard && m.settings().CheckpointBeforeApply() {
+		d, xerr := r.compare(ctx, req.Paths)
+		if xerr != nil {
+			return nil, xerr
+		}
+		var paths []string
+		for _, c := range d.Changes {
+			if c.Refused == "" {
+				paths = append(paths, c.Path)
+			}
+		}
+		ac = m.checkpointBeforeApply(ctx, e, paths)
 	}
 	applied := 0
-	defer func() { m.settleApplyCheckpoint(e, cp, applied) }()
+	defer func() { m.settleApplyCheckpoint(e, ac.cp, applied) }()
 	if err := lockReview(ctx, e); err != nil {
 		return nil, asError(err, CodeUnavailable)
 	}
@@ -1143,9 +1155,17 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 	// write the state after each apply that did something.
 	if res != nil && res.Applied > 0 && !req.DryRun {
 		old = nil
-		if applied = res.Applied; cp != nil {
-			res.Checkpoint = cp.ID
+		applied = res.Applied
+		if ac.cp != nil {
+			res.Checkpoint = ac.cp.ID
 		}
+		var done []string
+		for _, it := range res.Items {
+			if it.Status == review.StatusApplied {
+				done = append(done, it.Path)
+			}
+		}
+		res.CheckpointWarning = ac.warning(done)
 	}
 	m.updateReview(e, old, st)
 	if res != nil && !req.DryRun {

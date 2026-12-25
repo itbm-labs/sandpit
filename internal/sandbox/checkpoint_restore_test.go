@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/gitsnap"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/review"
 )
@@ -545,6 +546,136 @@ func TestCheckpointReview(t *testing.T) {
 	res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"a.txt"}})
 	if err != nil || res.Applied != 1 || res.Checkpoint != "" || len(te.checkpoints(sb.Name)) != n {
 		t.Errorf("an apply with the setting off = %+v, %v", res, err)
+	}
+}
+
+// TestCheckpointUndoIgnored applies changes to files that Git ignores. The
+// checkpoint before the apply has them, so a restore undoes all changes.
+func TestCheckpointUndoIgnored(t *testing.T) {
+	te := newSnapEnv(t)
+	sb, ws, u := reviewBox(te, "proj", guestproto.FeaturePortForward, guestproto.FeatureDiskFreeze, guestproto.FeatureReview)
+	write := func(name, text string) {
+		t.Helper()
+		p := filepath.Join(ws, name)
+		writeText(t, p, text)
+		past := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".gitignore", ".env\n.cache/\n*.img\n")
+	write(".env", "DB_PASSWORD=original")
+	write(".cache/keep", "keep")
+	u.file("a.txt", "hello\nworld\n")
+	u.file(".env", "DB_PASSWORD=agent")
+	u.file(".cache/new", "new")
+	u.file("fresh.txt", "fresh")
+
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Overwrite: true})
+	if err != nil || res.Applied != 4 || res.Checkpoint == "" || res.CheckpointWarning != "" {
+		t.Fatalf("apply = %+v, %v", res, err)
+	}
+	if got := readOr(filepath.Join(ws, ".env")); got != "DB_PASSWORD=agent" {
+		t.Fatalf(".env = %q", got)
+	}
+	// A comparison with the state of now shows the ignored files too.
+	d, err := te.m.DiffCheckpoint(bg, CheckpointDiffRequest{Sandbox: sb.Name, From: res.Checkpoint, Parts: []CheckpointPart{CheckpointWorkspace}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, c := range d.Workspace.Changes {
+		paths = append(paths, c.Path)
+	}
+	if want := []string{".cache/new", ".env", "a.txt", "fresh.txt"}; !slices.Equal(paths, want) {
+		t.Errorf("the comparison has %q, want %q", paths, want)
+	}
+
+	undo := te.restore(sb.Name, res.Checkpoint)
+	if len(undo.Sandbox.Warnings) != 0 {
+		t.Errorf("warnings = %q", undo.Sandbox.Warnings)
+	}
+	for name, want := range map[string]string{"a.txt": "hello\n", ".env": "DB_PASSWORD=original", ".cache/new": "", ".cache/keep": "keep", "fresh.txt": ""} {
+		if got := readOr(filepath.Join(ws, name)); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	diff, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changePaths(diff); !slices.Equal(got, []string{".cache/new", ".env", "a.txt", "fresh.txt"}) {
+		t.Errorf("changes after the undo = %q", got)
+	}
+	// The restore of the state before the undo brings the apply back.
+	te.restore(sb.Name, undo.Checkpoint.ID)
+	if a, b := readOr(filepath.Join(ws, ".env")), readOr(filepath.Join(ws, ".cache/new")); a != "DB_PASSWORD=agent" || b != "new" {
+		t.Errorf("after the way back: .env %q, .cache/new %q", a, b)
+	}
+}
+
+// TestCheckpointApplyWarning checks the warnings of an apply whose
+// checkpoint is not complete or does not exist.
+func TestCheckpointApplyWarning(t *testing.T) {
+	te := newSnapEnv(t)
+	sb, ws, u := reviewBox(te, "proj", guestproto.FeaturePortForward, guestproto.FeatureDiskFreeze, guestproto.FeatureReview)
+	writeText(t, filepath.Join(ws, ".gitignore"), "*.img\n")
+	large := filepath.Join(ws, "disk.img")
+	writeText(t, large, "")
+	if err := os.Truncate(large, gitsnap.DefaultMaxFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	u.file("disk.img", "agent")
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Overwrite: true})
+	if err != nil || res.Applied != 1 || res.Checkpoint == "" || !strings.Contains(res.CheckpointWarning, "1 path: disk.img (a file that is too large)") {
+		t.Fatalf("apply = %+v, %v", res, err)
+	}
+
+	// A file in the place of the store: the checkpoint fails.
+	for _, c := range te.checkpoints(sb.Name) {
+		if _, err := te.m.RemoveCheckpoint(bg, sb.Name, c.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := te.paths.SandboxCheckpointsDir(sb.ID)
+	eventually(t, "an empty folder", func() bool { return len(te.checkpointDir(sb.ID)) == 0 })
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, dir, "a file")
+	u.file("b.txt", "new")
+	res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"b.txt"}})
+	if err != nil || res.Applied != 1 || res.Checkpoint != "" || !strings.HasPrefix(res.CheckpointWarning, "There is no checkpoint of the workspace from before the apply: ") {
+		t.Fatalf("apply = %+v, %v", res, err)
+	}
+}
+
+// TestCheckpointRestoreUnignored restores a workspace after the agent
+// removed the rules for ignored files.
+func TestCheckpointRestoreUnignored(t *testing.T) {
+	te := newSnapEnv(t)
+	ws := gitRepo(t, "proj")
+	files := map[string]string{".gitignore": ".env\ndata/\n", ".env": "secret", "data/big.db": "db"}
+	for n, text := range files {
+		writeText(t, filepath.Join(ws, n), text)
+	}
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws})
+	cp := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	writeText(t, filepath.Join(ws, ".gitignore"), "")
+	writeText(t, filepath.Join(ws, "new.txt"), "new")
+	op := te.restore(sb.Name, cp.ID, CheckpointWorkspace)
+	for n, text := range files {
+		if got := readOr(filepath.Join(ws, n)); got != text {
+			t.Errorf("%s = %q, want %q", n, got, text)
+		}
+	}
+	if readOr(filepath.Join(ws, "new.txt")) != "" || len(op.Sandbox.Warnings) != 0 {
+		t.Errorf("the new file stays, or there are warnings: %q", op.Sandbox.Warnings)
+	}
+	// The restore of the state before it does not delete them too.
+	te.restore(sb.Name, op.Checkpoint.ID)
+	if readOr(filepath.Join(ws, ".env")) != "secret" || readOr(filepath.Join(ws, "data/big.db")) != "db" || readOr(filepath.Join(ws, "new.txt")) != "new" {
+		t.Error("the second restore changed the ignored files")
 	}
 }
 

@@ -46,12 +46,18 @@ host needs the `git` command.
 The copy has the files that Git tracks and the new files that Git does not
 ignore, also when they are not in a commit. It does not have:
 
-- the files that Git ignores, for example `node_modules`;
+- the files that Git ignores, for example `node_modules`. The rules come
+  from `.gitignore`, from `.git/info/exclude` and from your global ignore
+  file, as for `git status`;
 - empty folders;
 - other Git repositories in the workspace, for example submodules;
 - the shadow folders of the workspace, which are on the sandbox disk;
 - sockets, FIFOs and device files;
 - files of more than 256 MiB.
+
+The copy also keeps the permissions of the files and the folders. So a
+private file, for example a key with the mode `0600`, stays private after a
+restore and in a fork.
 
 A warning names the repositories, the special files and the large files that
 the checkpoint left out. A workspace of more than 200,000 files or 2 GiB
@@ -162,8 +168,9 @@ always go back from a restore.
   other programs stop. The conversation of the agent is on the disk, so it
   also goes back.
 - **Workspace.** The daemon writes the files of the checkpoint and removes
-  the files that came after it. It does not touch the ignored files, your
-  branches and your index. When you made commits after the checkpoint, the
+  the files that came after it. It does not touch your branches and your
+  index. It also does not touch the files that Git ignored at the time of
+  the checkpoint, also when `.gitignore` is different now. When you made commits after the checkpoint, the
   commits stay, and `git status` shows the difference.
 
 The parts that a restore puts back:
@@ -175,7 +182,9 @@ The parts that a restore puts back:
 | `clone` and `mountless` | The disk | None |
 
 If you change a file of the workspace during the restore, your version
-stays, and the restore shows a warning with the name of the file.
+stays, and the restore shows a warning with the name of the file. A restore
+also keeps the files that the checkpoint left out, for example a repository
+in the workspace that is now a normal folder. The warning names them.
 
 ### Undo an apply in review mode
 
@@ -189,6 +198,12 @@ The workspace from before the apply is checkpoint cp-91c3d4e0. To undo the apply
 ```
 
 The changes then wait for a review again, and `sandpit diff` shows them.
+
+This checkpoint also has the files that the apply changes and that Git
+ignores, for example `.env`. So the restore brings them back too. When the
+checkpoint cannot have one of them, for example a file of more than 256 MiB,
+`sandpit apply` shows a warning with its name. A fork from this checkpoint
+does not get the ignored files.
 
 ### When a restore cannot work
 
@@ -219,8 +234,8 @@ checkpoints:
   tells why, and a start of the sandbox shows a warning.
 - `before_apply` makes a checkpoint of the workspace before `sandpit apply`
   writes to it. The daemon waits at most 30 seconds for this checkpoint.
-  When it cannot make the checkpoint, the apply goes on and prints no
-  checkpoint. There is no automatic checkpoint before a discard.
+  When it cannot make the checkpoint, the apply goes on, and a warning tells
+  why. There is no automatic checkpoint before a discard.
 - `keep` is the number of the automatic checkpoints that each sandbox keeps.
   The daemon removes the oldest ones. The checkpoints from before a restore
   count too. To keep a state, make a checkpoint yourself.

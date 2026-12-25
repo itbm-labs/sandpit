@@ -535,6 +535,8 @@ $ curl --unix-socket "$SOCK" -X POST \
   the counts `applied`, `refused` and `conflicts`. When the setting
   `checkpoints.before_apply` is on, `checkpoint` is the ID of the checkpoint
   of the workspace from before the apply. A restore of it undoes the apply.
+  `checkpoint_warning` tells which changes the restore does not undo, or why
+  there is no checkpoint.
 - With no `overwrite`, one change in conflict stops the apply: the daemon
   writes nothing, and the other items have the status `skipped`.
 - `dry_run` checks the changes and writes nothing. The items then have the

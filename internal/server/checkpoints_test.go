@@ -303,7 +303,10 @@ func TestApplyResultCheckpoint(t *testing.T) {
 	if got := apiReviewApplyResult(&review.ApplyResult{Checkpoint: "cp-00000001"}); deref(got.Checkpoint) != "cp-00000001" {
 		t.Errorf("result = %+v", got)
 	}
-	if got := apiReviewApplyResult(&review.ApplyResult{}); got.Checkpoint != nil {
+	if got := apiReviewApplyResult(&review.ApplyResult{CheckpointWarning: "w"}); deref(got.CheckpointWarning) != "w" {
+		t.Errorf("result = %+v", got)
+	}
+	if got := apiReviewApplyResult(&review.ApplyResult{}); got.CheckpointWarning != nil || got.Checkpoint != nil {
 		t.Errorf("result = %+v", got)
 	}
 }

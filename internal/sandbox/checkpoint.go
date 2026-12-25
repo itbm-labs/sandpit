@@ -432,6 +432,11 @@ type checkpointPlan struct {
 	// noPrune keeps the old checkpoints of the daemon.
 	noPrune  bool
 	progress func(string)
+	// include are the paths that the copy of the workspace has also when
+	// Git ignores them (gitsnap.SaveOptions.Include), and copied gets the
+	// description of that copy.
+	include []string
+	copied  **gitsnap.Snapshot
 }
 
 // makeCheckpoint makes a checkpoint of the sandbox e. The caller holds the
@@ -464,9 +469,12 @@ func (m *manager) makeCheckpoint(ctx context.Context, e *entry, p checkpointPlan
 		}
 	}()
 	if p.workspace {
-		ws, _, err := m.saveWorkspace(ctx, sb, f.Checkpoint.ID, p.progress)
+		ws, snap, err := m.saveWorkspace(ctx, sb, f.Checkpoint.ID, workspaceOptions{include: p.include, progress: p.progress})
 		switch {
 		case err == nil:
+			if p.copied != nil {
+				*p.copied = snap
+			}
 			f.Checkpoint.Workspace = ws.copy
 			f.Checkpoint.Warnings = append(f.Checkpoint.Warnings, ws.warnings...)
 		case p.optional && p.disk && ctx.Err() == nil:
@@ -895,13 +903,22 @@ func workspaceExclude(sb *Sandbox) []string {
 	return out
 }
 
+// workspaceOptions are the options of saveWorkspace. include and with are
+// SaveOptions.Include and SaveOptions.With of package gitsnap.
+type workspaceOptions struct {
+	include  []string
+	with     string
+	progress func(string)
+}
+
 // saveWorkspace copies the workspace of a sandbox under name. The caller
 // holds the checkpoint lock.
-func (m *manager) saveWorkspace(ctx context.Context, sb *Sandbox, name string, progress func(string)) (*workspaceSave, *gitsnap.Snapshot, error) {
+func (m *manager) saveWorkspace(ctx context.Context, sb *Sandbox, name string, o workspaceOptions) (*workspaceSave, *gitsnap.Snapshot, error) {
 	dir, xerr := m.workspaceFolder(sb)
 	if xerr != nil {
 		return nil, nil, xerr
 	}
+	progress := o.progress
 	progress("copying the workspace")
 	store, err := m.workspaceStore(ctx, sb)
 	if err != nil {
@@ -910,6 +927,8 @@ func (m *manager) saveWorkspace(ctx context.Context, sb *Sandbox, name string, p
 	next := 5000
 	snap, err := store.Save(ctx, name, dir, gitsnap.SaveOptions{
 		Exclude: workspaceExclude(sb),
+		Include: o.include,
+		With:    o.with,
 		Progress: func(files int, bytes int64) {
 			if files >= next {
 				next = files + 5000
@@ -1461,26 +1480,61 @@ func (m *manager) checkpointBeforeRun(ctx context.Context, e *entry, progress fu
 // applyCheckpointTimeout limits the checkpoint before an apply.
 const applyCheckpointTimeout = 30 * time.Second
 
+// applyCheckpoint is the checkpoint before an apply.
+type applyCheckpoint struct {
+	// cp is the checkpoint, or nil when there is none.
+	cp *Checkpoint
+	// copied is the description of the copy of the workspace in cp.
+	copied *gitsnap.Snapshot
+	// failed tells why the daemon could not make the checkpoint, or "".
+	failed string
+}
+
 // checkpointBeforeApply makes a checkpoint of the host workspace of a
-// sandbox in review mode before an apply, when checkpoints.before_apply is
-// on. It returns nil when it is off or when it cannot: the apply then goes
-// on. The caller holds the operation lock.
-func (m *manager) checkpointBeforeApply(ctx context.Context, e *entry) *Checkpoint {
-	if !m.settings().CheckpointBeforeApply() {
-		return nil
-	}
+// sandbox in review mode before an apply (checkpoints.before_apply). The
+// checkpoint also has the files at the paths, which the apply can change,
+// when Git ignores them. An apply goes on when there is no checkpoint. The
+// caller holds the operation lock.
+func (m *manager) checkpointBeforeApply(ctx context.Context, e *entry, paths []string) applyCheckpoint {
+	var ac applyCheckpoint
 	sb, _ := m.snapshot(e)
 	if !hostWorkspace(sb) {
-		return nil
+		return ac
 	}
 	ctx, cancel := context.WithTimeout(ctx, applyCheckpointTimeout)
 	defer cancel()
-	cp, err := m.makeCheckpoint(ctx, e, checkpointPlan{reason: CheckpointApply, workspace: true, noPrune: true, progress: func(string) {}})
+	cp, err := m.makeCheckpoint(ctx, e, checkpointPlan{
+		reason: CheckpointApply, workspace: true, noPrune: true, include: paths, copied: &ac.copied, progress: func(string) {},
+	})
 	if err != nil {
-		m.log.Warn("cannot make a checkpoint before an apply; the apply goes on", "sandbox", sb.Name, "err", asError(err, CodeInternal).Message)
-		return nil
+		ac.failed = asError(err, CodeInternal).Message
+		m.log.Warn("cannot make a checkpoint before an apply; the apply goes on", "sandbox", sb.Name, "err", ac.failed)
+		return ac
 	}
-	return cp
+	ac.cp = cp
+	return ac
+}
+
+// warning tells which of the paths that an apply changed a restore of the
+// checkpoint does not bring back, or that there is no checkpoint. It is
+// empty when a restore undoes the complete apply.
+func (ac *applyCheckpoint) warning(applied []string) string {
+	if ac.failed != "" {
+		return "There is no checkpoint of the workspace from before the apply: " + ac.failed + "."
+	}
+	if ac.copied == nil {
+		return ""
+	}
+	var missing []gitsnap.Skipped
+	for _, p := range applied {
+		if why := ac.copied.Missing(p); why != "" {
+			missing = append(missing, gitsnap.Skipped{Path: p, Reason: why})
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	return "A restore of the checkpoint does not undo the change of " + countPaths(len(missing)) + ": " + pathList(missing) + "."
 }
 
 // settleApplyCheckpoint removes the checkpoint cp of an apply that changed

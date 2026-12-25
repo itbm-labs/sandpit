@@ -333,7 +333,7 @@ func (m *manager) diffWorkspace(ctx context.Context, e *entry, sb *Sandbox, from
 			}
 			m.goBackground(func() { m.cleanWorkspaceStore(e, sb, false) })
 		}()
-		_, now, err := m.saveWorkspace(ctx, sb, to.name, func(string) {})
+		_, now, err := m.saveWorkspace(ctx, sb, to.name, workspaceOptions{with: from.name, progress: func(string) {}})
 		if err != nil {
 			return err
 		}

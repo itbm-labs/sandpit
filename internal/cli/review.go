@@ -1036,6 +1036,9 @@ func (a *app) applySummary(res *api.ReviewApplyResult, name, workspace string, o
 	if cp := str(res.Checkpoint); cp != "" {
 		a.infof("The workspace from before the apply is checkpoint %s. To undo the apply, run: sandpit checkpoint restore %s %s", clean(cp), clean(name), clean(cp))
 	}
+	if w := str(res.CheckpointWarning); w != "" {
+		a.warnf("%s", clean(w))
+	}
 }
 
 // isAre returns "1 change is" or "N changes are".

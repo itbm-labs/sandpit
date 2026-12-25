@@ -1484,11 +1484,21 @@ such a copy (`fork.go`). The user guide is
   that differ. It writes a temporary file and renames it. It changes a file
   only when the file is still the file of the copy of now, so no change of
   the user is lost.
+- The commit message is the description of the copy. It has the paths that
+  Git ignored, the paths that the copy left out, and the permission bits. A
+  restore never deletes a file at such a path, because the copy cannot bring
+  it back. The copy of now leaves out the files that the target of the
+  restore ignored (`SaveOptions.With`).
+- The checkpoint before an apply also has the ignored files that the apply
+  can change (`SaveOptions.Include`). The copy of now has the same paths, so
+  that a restore can write and delete them.
 
 ### The restore
 
 1. The manager copies the disk of the checkpoint to `.restore/disk`. Then it
-   stops the sandbox.
+   stops the sandbox. When the daemon stops here, the next daemon gives the
+   folder a `.del-` name before it accepts a request, and deletes it in the
+   background. So a new restore can use the name `.restore`.
 2. It starts a safety checkpoint with the state of now, and writes the
    journal `restore.json`. Until here, a cancel or an error changes nothing.
 3. The driver moves the disk of the sandbox to the safety checkpoint, and the
@@ -1521,8 +1531,8 @@ forced remove of the sandbox cancels a copy, and then waits for the lock.
   before the agent of a running sandbox starts again. An error gives a
   warning.
 - `checkpoints.before_apply` makes a checkpoint of the workspace in an apply,
-  for at most 30 seconds. An error goes to the log, and the apply goes on. An
-  apply that changes nothing removes its checkpoint.
+  for at most 30 seconds. After an error, the apply goes on, and its result
+  has a warning. An apply that changes nothing removes its checkpoint.
 - After each automatic checkpoint, `pruneCheckpoints` keeps the newest
   `checkpoints.keep` of them. It never removes a checkpoint with the reason
   `manual`.

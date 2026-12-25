@@ -579,7 +579,7 @@ func (r *forkRun) copyWorkspace(ctx context.Context) error {
 	}
 	name := "fork-" + r.id
 	r.temp = append(r.temp, name)
-	saved, snap, err := m.saveWorkspace(ctx, sb, name, r.progress)
+	saved, snap, err := m.saveWorkspace(ctx, sb, name, workspaceOptions{progress: r.progress})
 	if err != nil {
 		return err
 	}
@@ -840,7 +840,7 @@ func (r *forkRun) fillWorkspace(ctx context.Context, e *entry) error {
 		return fail(err)
 	}
 	next := 1000
-	res, err := r.store.Restore(ctx, dir, now, r.copyOf, gitsnap.RestoreOptions{Progress: func(done, total int) {
+	res, err := r.store.Restore(ctx, dir, now, r.copyOf, gitsnap.RestoreOptions{NewFolder: true, Progress: func(done, total int) {
 		if done >= next {
 			next = done + 1000
 			r.progress(fmt.Sprintf("copying the workspace: %d of %d files", done, total))

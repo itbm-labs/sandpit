@@ -176,6 +176,8 @@ func apiReviewApplyResult(res *review.ApplyResult) api.ReviewApplyResult {
 		Refused:    res.Refused,
 		Conflicts:  res.Conflicts,
 		Checkpoint: ptrIf(res.Checkpoint),
+
+		CheckpointWarning: ptrIf(res.CheckpointWarning),
 	}
 	for _, it := range res.Items {
 		out.Items = append(out.Items, api.ReviewApplyItem{

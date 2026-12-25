@@ -685,6 +685,29 @@ func TestApplyJSON(t *testing.T) {
 	}
 }
 
+// TestApplySummaryCheckpoint checks the text about the checkpoint from before
+// the apply.
+func TestApplySummaryCheckpoint(t *testing.T) {
+	const undo = "To undo the apply, run: sandpit checkpoint restore box cp-00000001\n"
+	for _, c := range []struct {
+		checkpoint, warning string
+		quiet               bool
+		want                string
+	}{
+		{"", "", false, "Applied 1 change to /w.\n"},
+		{"cp-00000001", "", false, "Applied 1 change to /w.\nThe workspace from before the apply is checkpoint cp-00000001. " + undo},
+		{"cp-00000001", "A restore does not undo a.\x1b[2J", false, undo + "Warning: A restore does not undo a.\\x1b[2J\n"},
+		{"", "There is no checkpoint.", true, "Warning: There is no checkpoint.\n"},
+	} {
+		var b strings.Builder
+		a := &app{errOut: &b, quiet: c.quiet}
+		a.applySummary(&api.ReviewApplyResult{Applied: 1, Checkpoint: &c.checkpoint, CheckpointWarning: &c.warning}, "box", "/w", &applyFlags{})
+		if got := b.String(); !strings.HasSuffix(got, c.want) || strings.Contains(got, "\x1b") {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}
+
 // TestApplyInteractive checks -i: y, n, d and q, a refused change, and the
 // rule for a folder with changes in it.
 func TestApplyInteractive(t *testing.T) {
