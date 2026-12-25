@@ -114,6 +114,11 @@ func TestFetch(t *testing.T) {
 			t.Errorf("%+v: no error", s)
 		}
 	}
+	for ref, want := range map[string]string{"": second, "main": second, first: first, "nobranch": ""} {
+		if got, err := resolve(ctx, Source{URL: url, Ref: ref}, []string{"file"}); got != want || (err == nil) != (want != "") {
+			t.Errorf("resolve %q = %q, %v; want %q", ref, got, err, want)
+		}
+	}
 	// Fetch itself has no transport for the files of this computer.
 	if _, _, err := Fetch(ctx, Source{URL: url}, filepath.Join(t.TempDir(), "r")); err == nil {
 		t.Error("Fetch uses the transport file")

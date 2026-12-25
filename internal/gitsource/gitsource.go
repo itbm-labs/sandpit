@@ -321,3 +321,52 @@ func clean(s string) string {
 	}
 	return s
 }
+
+// Resolve returns the full commit that the ref of src names now. It makes one
+// request to the server and writes no file.
+func Resolve(ctx context.Context, src Source) (string, error) {
+	return resolve(ctx, src, []string{"https", "ssh"})
+}
+
+func resolve(ctx context.Context, src Source, protocols []string) (string, error) {
+	if err := src.check(); err != nil {
+		return "", err
+	}
+	if IsCommit(src.Ref) {
+		return src.Ref, nil
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return "", errors.New("the program git is not on this computer; install Git, or give a folder")
+	}
+	dir, err := os.MkdirTemp("", "sandpit-git-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	g := &repo{dir: dir, args: []string{"-c", "protocol.allow=never"}}
+	for _, p := range protocols {
+		g.args = append(g.args, "-c", "protocol."+p+".allow=always")
+	}
+	want := []string{"HEAD"}
+	if src.Ref != "" {
+		// "^{}" is the commit of an annotated tag.
+		want = []string{"refs/heads/" + src.Ref, "refs/tags/" + src.Ref + "^{}", "refs/tags/" + src.Ref, src.Ref}
+	}
+	out, err := g.run(ctx, gitTimeout, append([]string{"ls-remote", "-q", "--", src.URL}, want...)...)
+	if err != nil {
+		return "", fmt.Errorf("cannot look for %s in %s: %w", refText(src.Ref), src.URL, err)
+	}
+	found := map[string]string{}
+	for line := range strings.Lines(out) {
+		commit, name, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if ok && IsCommit(commit) {
+			found[name] = commit
+		}
+	}
+	for _, name := range want {
+		if c := found[name]; c != "" {
+			return c, nil
+		}
+	}
+	return "", fmt.Errorf("%s has no branch or tag %s", src.URL, refText(src.Ref))
+}

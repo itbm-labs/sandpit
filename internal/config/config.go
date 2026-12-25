@@ -16,6 +16,20 @@
 //	  "*": true
 //	  codex: false
 //	agent_config: off        # share | off: your skills and instructions
+//	personal:                # your setup for all new sandboxes
+//	  dotfiles: ~/dotfiles   # a folder, or the URL of a Git repository
+//	  install: ./install.sh
+//	  packages: [fzf, tmux]
+//	  shell: zsh
+//	  git:
+//	    name: Mia Example
+//	    email: mia@example.com
+//	    sign: false          # with the SSH agent
+//	  env:
+//	    EDITOR: vim
+//	clipboard:
+//	  copy: ask              # ask | on | off: text from the sandbox
+//	  paste_images: true     # Ctrl-V in an agent session
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -164,6 +178,12 @@ type Settings struct {
 	// AgentConfigOff. Empty means that the user made no choice, and has the
 	// effect of AgentConfigOff. Use AgentConfigShared to read it.
 	AgentConfig string `yaml:"agent_config,omitempty" json:"agent_config,omitempty"`
+	// Personal is the personal setup of the user for the sandboxes
+	// (personal.go).
+	Personal Personal `yaml:"personal" json:"personal"`
+	// Clipboard configures the clipboard for terminal sessions
+	// (personal.go).
+	Clipboard Clipboard `yaml:"clipboard" json:"clipboard"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -1069,6 +1089,12 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := signing.CheckRules(s.Signatures); err != nil {
+		return err
+	}
+	if err := s.Personal.validate(); err != nil {
+		return err
+	}
+	if err := s.Clipboard.validate(); err != nil {
 		return err
 	}
 	if err := s.Credentials.validate(); err != nil {
