@@ -38,13 +38,6 @@ Sandpit." (see [Errors](#errors)).
 [ROADMAP.md](../../ROADMAP.md) lists the planned work. These parts are
 missing for a technical reason, so read this list before you add one:
 
-- **An apt or dnf repository.** The release publishes the `.deb` and
-  `.rpm` packages and the tarballs only as assets of a GitHub release
-  (`.goreleaser.yaml`). It signs `checksums.txt` with a keyless cosign
-  (Sigstore) signature. The packages themselves have no package signature.
-  A repository needs signed repository metadata, a repository key, a host
-  and a signing key in the CI secrets. Updates through the system package
-  manager need them too.
 - **The fallbacks of the Windows spike:** WSL 2 with gVisor, the Host
   Compute Service (HCS), and an OpenVMM `stream:` network endpoint. The
   [fallback rule](#the-windows-spike-and-the-fallback-rule) tells when

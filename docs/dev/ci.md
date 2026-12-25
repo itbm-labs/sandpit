@@ -62,10 +62,11 @@ commit SHAs.
 | `security.yml` | Dependency review | Pull requests only: it fails when the pull request adds a dependency with a known vulnerability. |
 | `security.yml` | OpenSSF Scorecard | Weekly and manual runs on `main` only: the checks of [OpenSSF Scorecard](https://scorecard.dev/). The results are on the **Security** tab. The job does not publish them. |
 | `dco.yml` | Sign-off of the commits | Pull requests only: `scripts/dco-check.sh` looks for commits with no `Signed-off-by` line of their author or committer. It skips merge commits and the commits of Dependabot. See [Sign your commits](../../CONTRIBUTING.md#sign-your-commits). |
-| `release-dry-run.yml` | GoReleaser (first and second) | Each week, on a manual run, and when a file of the release changes: `scripts/release-dry-run.sh` in the container of the release job, with the real guest artefacts. It publishes and signs nothing. |
+| `release-dry-run.yml` | GoReleaser (first, second and earlier) | Each week, on a manual run, and when a file of the release changes: `scripts/release-dry-run.sh` in the container of the release job, with the real guest artefacts. It publishes and signs nothing. The build `earlier` has a lower version. |
 | `release-dry-run.yml` | Reproducible builds | `scripts/release-compare.sh` on the files of the two builds. |
-| `release-dry-run.yml` | Packages (amd64 and arm64) | `scripts/test-packages.sh` for Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora and Rocky Linux 9: it installs the package, starts the daemon as a normal user, and runs `sandpit doctor --json` and one gVisor sandbox. |
-| `release.yml` | Changelog, documentation and tests, guest artefacts, macOS tarballs, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, build provenance, update manifests, SDK packages, Homebrew formula | See [Releases](releasing.md). |
+| `release-dry-run.yml` | Packages (amd64 and arm64) | `scripts/test-packages.sh` for Ubuntu 22.04 and 24.04, Debian 12 and 13, Fedora and Rocky Linux 9: it installs the package, starts the daemon as a normal user, and runs `sandpit doctor --json` and one gVisor sandbox. While the sandbox runs, it goes back to the earlier version and upgrades again. |
+| `release-dry-run.yml` | Package repositories | The tests of `test/repofiles/packagerepo_test.go` with a new key: `apt` and `dnf` install from a local server that sends the redirects of GitHub. |
+| `release.yml` | Changelog, documentation and tests, guest artefacts, macOS tarballs, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, build provenance, update manifests, SDK packages, Homebrew formula, dnf repository, AUR package | See [Releases](releasing.md). |
 
 ### When the workflows run
 

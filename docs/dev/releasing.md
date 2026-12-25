@@ -72,7 +72,7 @@ tag.
 ## The jobs of the release workflow
 
 A maintainer pushes a tag `vX.Y.Z`. The release workflow
-(`.github/workflows/release.yml`) has fourteen jobs:
+(`.github/workflows/release.yml`) has sixteen jobs:
 
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
@@ -116,7 +116,9 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
    release when `sandpit-vmm` or libkrun needs a newer glibc. The job
    also adds the files of the jobs 2 to 6 that ran to the release.
    `scripts/release-notes.sh` gives the text of the release from
-   `CHANGELOG.md`.
+   `CHANGELOG.md`. With the key of the packages, the job signs the `.rpm`
+   packages and adds the apt repository. See
+   [Turn on the package repositories](#turn-on-the-package-repositories).
 8. Desktop app update manifests: after the release, the job writes and
    signs the update manifests of the desktop app with
    `sandpit-update-manifest` and the secret `SANDPIT_UPDATE_KEY`. It
@@ -152,6 +154,15 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
     job installs and tests the formula on an Apple silicon runner, and adds
     it to the release. It pushes the formula to a Homebrew tap only when the
     tap is on. See [Turn on the Homebrew tap](#turn-on-the-homebrew-tap).
+15. dnf repository (`dnf-repository`): after a final release, the job uploads
+    the signed metadata of the dnf repository to the GitHub release with the
+    tag `dnf/repodata`. Without the key of the packages, this job does not
+    run. An older version than the newest release does not change the
+    repository.
+16. AUR package (`aur`): after a final release, `scripts/aur-package.sh`
+    writes the files of `sandpit-bin`. The run keeps them as the artefact
+    `sandpit-bin-aur`. The job pushes them only with the secret
+    `SANDPIT_AUR_KEY`. See [Turn on the AUR package](#turn-on-the-aur-package).
 
 The jobs 9 to 11 are off. The repository variable
 `SANDPIT_RELEASE_SDK=true` turns them on. The jobs use trusted publishing,
@@ -175,8 +186,14 @@ kernel, libkrunfw and e2fsprogs (see
 The release has no macOS, Windows or desktop files while their jobs are
 off.
 
-The project publishes the packages only on the GitHub release: Sandpit has no
-apt or dnf repository.
+The packages also have the shell completion and the man pages.
+`packaging/man` writes the man pages from the commands of the CLI, so there is
+no text to keep up to date by hand. Only `packaging/man/sandpitd.8` is a
+source file. The packages use zstd at level 19. The `apt` and `dnf` of all
+[supported distributions](../install.md#supported-distributions) can read it.
+With the key of the packages, the release also has `InRelease`, `Packages`,
+`sandpit.sources`, `sandpit.repo` and `sandpit-packages.asc`: the apt
+repository and the files for the users.
 
 The build provenance attestation covers all files in `checksums.txt`. After
 a release, check it on one file (see
@@ -247,7 +264,8 @@ Linux with Docker or Podman, Go, `syft` at the version of `release.yml`,
    $ scripts/release-compare.sh /tmp/published dist
    ```
 
-The script tells which files are the same. For a file that is different, it
+The script tells which files are the same. Your build has no key, so its `.rpm`
+packages have no signature. The script compares them without the signature. For a file that is different, it
 names the parts that differ. `not built` is not an error: it is the name of a
 file that this build does not make, for example a macOS file. Without `syft`,
 your build has no `.sbom.json` files.
@@ -270,6 +288,7 @@ $ scripts/release-dry-run.sh
 | Option | Use |
 | --- | --- |
 | `-g FOLDER` | Uses real guest artefacts (see the top of `.goreleaser.yaml` for the layout). Without it, the script uses files that are not real, and libkrun does not work in the packages. |
+| `-V VERSION` | Builds this version, for example `0.0.1-earlier`. |
 | `-c` | Builds in the container of the release. The host must be Linux with Docker or Podman. |
 | `-i IMAGE` | Installs the package in a container of this image, starts the daemon as a normal user, and runs `sandpit doctor` and one gVisor sandbox. You can give it more than one time. |
 
@@ -280,7 +299,9 @@ $ scripts/release-dry-run.sh -c -i debian:12 -i rockylinux:9
 ```
 
 To test packages that you have already, run
-`scripts/test-packages.sh IMAGE FOLDER`.
+`scripts/test-packages.sh IMAGE FOLDER`. With a second folder that has an
+earlier version, the script also tests a downgrade and an upgrade while a
+sandbox runs.
 
 The workflow `release-dry-run.yml` does the same each week, and when a file of
 the release changes. It uses the real guest artefacts, and it tests the
@@ -300,6 +321,80 @@ agent folders and `templates/docker-bake.hcl` (the Go package in
 `templates/`), and Sandpit builds each agent template on the computer of
 the user. A change to a file of an agent folder (but not its README) or to
 the bake file gives the template a new name, so that users build it again.
+
+## Turn on the package repositories
+
+The apt and the dnf repository are off until the project has a key for the
+packages. GitHub serves both, so no server is necessary. The start of
+`scripts/package-repository.sh` tells how they work. To turn them on:
+
+1. Make a key with no passphrase and no expiry date, on a computer that you
+   trust. Use RSA with 4096 bits, because the `rpm` of RHEL 9 must read it:
+
+   ```console
+   $ export GNUPGHOME=$(mktemp -d)
+   $ gpg --batch --passphrase '' --quick-generate-key \
+       'Sandpit packages <itbm-labs@users.noreply.github.com>' rsa4096 sign never
+   ```
+
+2. Write the public key into the Sandpit repository, and commit it:
+
+   ```console
+   $ mkdir -p packaging/release
+   $ gpg --armor --export > packaging/release/packages.asc
+   ```
+
+3. Set the secret `SANDPIT_PACKAGE_KEY` to the private key:
+
+   ```console
+   $ gpg --armor --export-secret-keys | gh secret set SANDPIT_PACKAGE_KEY
+   ```
+
+4. Keep a copy of the private key in a safe place that is not on GitHub. Then
+   delete the folder of `GNUPGHOME`.
+
+The next final release has both repositories. When the public key is in the
+repository but the secret is missing, the release stops, because the
+computers of the users would get no more updates. When the secret does not
+belong to the public key, the release stops too.
+
+Do not change the key without a need. Users with the old `sandpit.sources` or
+the old key in `rpm` must get the new one by hand.
+
+The job `dnf-repository` replaces files in the pre-release with the tag
+`dnf/repodata`. Do not delete this release. When GitHub makes the releases of
+the repository immutable, the job cannot replace the files.
+
+## Turn on the AUR package
+
+1. Make an account on [aur.archlinux.org](https://aur.archlinux.org/).
+2. Make an SSH key with no passphrase only for this use, and add the public key
+   to the account:
+
+   ```console
+   $ ssh-keygen -t ed25519 -N '' -C sandpit-aur -f sandpit-aur
+   ```
+
+3. Set the secret `SANDPIT_AUR_KEY` to the private key:
+
+   ```console
+   $ gh secret set SANDPIT_AUR_KEY < sandpit-aur
+   ```
+
+The next final release makes the package `sandpit-bin`. To write its files by
+hand, use the `checksums.txt` of a release:
+
+```console
+$ scripts/aur-package.sh -v 1.2.3 -c checksums.txt sandpit-bin
+```
+
+## The Nix flake
+
+`flake.nix` builds the package from source, so a release changes nothing in it.
+The pins of gVisor and the version come from `scripts/fetch-runsc.sh` and
+`internal/version`. When `go.mod` changes, `TestNixVendorHash` in
+`test/repofiles` prints the new `vendorHash` for `packaging/nix/package.nix`.
+When `go.mod` needs a newer Go than nixpkgs has, run `nix flake update`.
 
 ## Turn on the Homebrew tap
 

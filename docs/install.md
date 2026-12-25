@@ -179,7 +179,8 @@ programs as the Linux tarball, and the guest files in `lib/sandpit`.
    ```
 
 Keep all files of the folder together. The daemon finds its helpers next to
-its own program, and the guest files in `lib/sandpit`.
+its own program, and the guest files in `lib/sandpit`. The folder `share` has the
+shell completion and the man pages.
 
 ### Build the vz backend from source
 
@@ -533,10 +534,14 @@ PowerShell as an administrator, then restart Windows.
 There is no release yet, so these steps work only after the first release.
 Until then, use [Install from source](#install-from-source).
 
-Sandpit has no apt or dnf repository. The packages are files on the
-GitHub releases page, and you install each new version yourself. The
-packages have no package signature: verify the signed `checksums.txt`
-before you install a package.
+There are two ways to install a package:
+
+- From the [package repository](#install-from-the-package-repository). `apt` or
+  `dnf` then also installs each new version.
+- From a file, as in the steps below. You install each new version yourself.
+  Verify the signed `checksums.txt` before you install the file.
+
+To install a file:
 
 1. Go to the [releases page](https://github.com/itbm-labs/sandpit/releases).
 2. Download the package for your system and the files `checksums.txt` and
@@ -558,6 +563,9 @@ before you install a package.
    [Add subordinate IDs](#add-subordinate-ids).
 7. Start the daemon. See [Start the daemon](#start-the-daemon).
 
+The installation does not start the daemon: it runs as your user, and the
+package manager runs as root.
+
 The package installs these files:
 
 | Path | Contents |
@@ -576,11 +584,113 @@ The package installs these files:
 | `/usr/share/sandpit/apparmor/sandpit` | The AppArmor profiles. The package copies them to `/etc/apparmor.d/sandpit` when the host has AppArmor 4.0 or later. |
 | `/usr/share/doc/sandpit/` | This documentation and the licence. |
 
-The package also installs shell completion for Bash, Zsh and fish.
+The package also installs shell completion for Bash, Zsh and fish, and the man
+pages. There is one page for each command, for example `man sandpit-run`, and
+the page `man sandpitd` for the daemon.
 
 The `.deb` package needs `libc6` 2.34 or later and `libgcc-s1`. The `.rpm`
 package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
 `libgcc_s.so.1`.
+
+### Install from the package repository
+
+The repository exists when the
+[latest release](https://github.com/itbm-labs/sandpit/releases/latest) has the
+file `sandpit.sources`. GitHub serves it with the files of the release. It has
+only final releases, and also the packages of the desktop app. A key of the
+project signs the lists of the packages and the `.rpm` packages.
+
+On Debian and Ubuntu:
+
+1. Add the repository. The file also has the public key, and `apt` uses this key
+   only for Sandpit:
+
+   ```console
+   $ sudo curl -fsSL -o /etc/apt/sources.list.d/sandpit.sources \
+       https://github.com/itbm-labs/sandpit/releases/latest/download/sandpit.sources
+   ```
+
+2. Install the package:
+
+   ```console
+   $ sudo apt update
+   $ sudo apt install sandpit
+   ```
+
+On Fedora and RHEL:
+
+1. Add the repository:
+
+   ```console
+   $ sudo curl -fsSL -o /etc/yum.repos.d/sandpit.repo \
+       https://github.com/itbm-labs/sandpit/releases/latest/download/sandpit.repo
+   ```
+
+2. Install the package. `dnf` shows the fingerprint of the key and asks one
+   time if you trust it. Compare it with the fingerprint of
+   `packaging/release/packages.asc` in the Sandpit repository:
+
+   ```console
+   $ sudo dnf install sandpit
+   ```
+
+Then add subordinate IDs and start the daemon, as in the steps 6 and 7 above.
+
+### Install on Arch Linux
+
+A release can have the package `sandpit-bin` in the
+[Arch User Repository](https://aur.archlinux.org/packages/sandpit-bin) (AUR). It
+installs the files of the `.deb` package. When the page exists, install it with
+an AUR helper, or with `makepkg`:
+
+```console
+$ git clone https://aur.archlinux.org/sandpit-bin.git
+$ cd sandpit-bin
+$ makepkg -si
+```
+
+## Install with Nix
+
+The repository has a Nix flake for Linux on x86-64 and Arm64. It builds
+Sandpit from source, so you can use it with no release. The package has the
+gVisor backend with `runsc`. It does not have the files of the libkrun backend.
+
+To install Sandpit into your profile:
+
+```console
+$ nix profile add github:itbm-labs/sandpit
+$ sandpit daemon start
+```
+
+The host must have `newuidmap` and `newgidmap`, and subordinate IDs for your
+user. See [Add subordinate IDs](#add-subordinate-ids). On Ubuntu 23.10 and
+later, use the `.deb` package: the AppArmor profile does not know the programs
+in `/nix/store`.
+
+On NixOS, use the module of the flake. It adds the subordinate IDs, and it runs
+the daemon as a user service of each user in the list:
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.sandpit.url = "github:itbm-labs/sandpit";
+
+  outputs = { nixpkgs, sandpit, ... }: {
+    nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        sandpit.nixosModules.default
+        {
+          services.sandpit.enable = true;
+          services.sandpit.users = [ "alice" ];
+        }
+      ];
+    };
+  };
+}
+```
+
+After an update, run `sandpit daemon restart`. The sandboxes keep running.
 
 ## Install from the tarball
 
@@ -646,7 +756,14 @@ The tarball does not contain `runsc`.
        > ~/.config/systemd/user/sandpitd.service
    ```
 
-8. Start the daemon. See [Start the daemon](#start-the-daemon).
+8. Optional: install the shell completion and the man pages:
+
+   ```console
+   $ mkdir -p ~/.local/share
+   $ cp -r sandpit_0.1.0_linux_amd64/share/. ~/.local/share/
+   ```
+
+9. Start the daemon. See [Start the daemon](#start-the-daemon).
 
 Use `install` and not `cp` for the files of a new version. `install`
 replaces each file with a new file. `cp` writes into the old file. A
@@ -922,7 +1039,8 @@ files that belong to root on the host, also setuid programs, in the
 workspace and in the mounts. `sandpit doctor` then shows `file-ownership`
 as a limited feature. See [File ownership](workspaces.md#file-ownership).
 
-1. Tell systemd about the new unit:
+1. Tell systemd about the new unit. After the installation of a package, this
+   step is not necessary:
 
    ```console
    $ systemctl --user daemon-reload
@@ -1123,20 +1241,24 @@ and the `README` file in the archive.
 
 ## Update Sandpit
 
-Sandpit has no package repository yet, so `apt upgrade` and `dnf upgrade`
-do not find new versions. Watch the
-[releases page](https://github.com/itbm-labs/sandpit/releases). Only the latest
-release gets security fixes.
+Only the latest release gets security fixes. With the
+[package repository](#install-from-the-package-repository), `apt upgrade` and
+`dnf upgrade` install new versions. Without it, watch the
+[releases page](https://github.com/itbm-labs/sandpit/releases).
 
-1. Download and verify the new package, and install it with your package
-   manager, as in [Install from a package](#install-from-a-package).
+1. Install the new version with your package manager. Without the repository,
+   download and verify the new package first, as in
+   [Install from a package](#install-from-a-package).
 2. Restart the daemon:
 
    ```console
    $ sandpit daemon restart
    ```
 
-Until the restart, the old daemon runs, and the CLI shows a warning.
+Until the restart, the old daemon runs, and the CLI shows a warning. The
+package also names the users whose daemon is still the old one. It does not
+restart a daemon itself, because a daemon can be in the middle of a build of a
+template.
 
 The sandboxes keep running during the update. The package manager
 replaces each file by rename, so a running sandbox keeps the old files. A
@@ -1188,9 +1310,13 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
    a source install, see
    [Remove the files of a tarball or a source install](#remove-the-files-of-a-tarball-or-a-source-install).
 
-To remove only the package and keep your data, stop the daemon with
-`systemctl --user disable --now sandpitd`, and do step 3. On macOS, use
-`sandpit daemon stop`.
+To remove only the package and keep your data, stop your sandboxes with
+`sandpit stop`, run `systemctl --user disable --now sandpitd`, and do step 3. On
+macOS, use `sandpit daemon stop`.
+
+The package stops the daemons of all users when you remove it. It names the
+users that have running sandboxes. It does not stop these sandboxes, and it
+keeps the data of all users.
 
 ### What the command removes
 
