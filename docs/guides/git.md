@@ -48,10 +48,11 @@ also change `.git`, so it can change or delete commits that you did not push.
    $ git merge sandpit-claude-my-app/main
    ```
 
-4. Remove the sandbox. The command asks first when the clone has work that is
-   not on the host:
+4. Stop the sandbox, and remove it. `sandpit rm` asks first when the clone has
+   work that is not on the host:
 
    ```console
+   $ sandpit stop claude-my-app
    $ sandpit rm claude-my-app
    ```
 
@@ -64,12 +65,17 @@ $ sandpit run codex --worktree new-api
 
 Sandpit makes the folder `my-app.worktrees/fix-parser` next to your
 repository, and a branch with the same name. The commits are in your
-repository at once. To clean up, remove the sandbox, then the worktree:
+repository at once. After you merge the branch, remove the sandbox, the
+worktree and the branch:
 
 ```console
-$ sandpit rm -f claude-fix-parser
-$ git worktree remove ../my-app.worktrees/fix-parser
+$ git merge fix-parser
+$ sandpit stop claude-fix-parser
+$ sandpit rm --worktree claude-fix-parser
 ```
+
+`sandpit rm --worktree` removes nothing when work is lost, for example a file
+that is not committed.
 
 The sandbox can write the Git directory of the main repository. When you do
 not want this, use clone mode.

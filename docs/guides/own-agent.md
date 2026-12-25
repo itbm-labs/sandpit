@@ -36,9 +36,13 @@ its keys.
        - npm install --global my-agent@1.2.3
    command: [my-agent]
    permission_flags: [--no-prompts]
+   prompt: [my-agent, --print, "{prompt}"]
    services: [anthropic]
    hosts: ["api.anthropic.com:443"]
    ```
+
+   `prompt` is the command for one task with no terminal. Without it,
+   `sandpit run --prompt` does not work for the agent.
 
    Write a fixed version, for example `my-agent@1.2.3`. The daemon makes the
    template again only when a line changes. For a complete file of a real

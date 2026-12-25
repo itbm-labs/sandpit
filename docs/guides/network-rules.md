@@ -119,9 +119,12 @@ not leave.
    $ sandpit policy init --preset deny-all
    ```
 
-2. Permit only your own keys at the model APIs and the code hosts:
+2. Permit only your own keys at the model APIs and the code hosts. Set the key
+   of the agent first, or log in on the host. An agent cannot log in from a
+   sandbox when this setting is on:
 
    ```console
+   $ sandpit secret set anthropic
    $ sandpit settings set credentials.only_injected true
    ```
 
@@ -163,7 +166,7 @@ To write the rules of a project into a file, use `network` in
 | The rule is there, and the log shows `builtin:private-address` | The name resolves to a private address. Add a rule with the address. |
 | The log shows `builtin:http-not-allowed` | An HTTP rule narrows this host. Add one more HTTP rule for the method and the path. |
 | The log shows `builtin:host-services` | Add a rule for `host.sandpit.internal` with the port. |
-| The rule in the log starts with `org-` | The policy of your organisation decides. Run `sandpit policy org show`, and ask your administrator. |
+| The rule in the log starts with `org-` or `org:` | The policy of your organisation decides. Run `sandpit policy org show`, and ask your administrator. |
 
 ## More information
 

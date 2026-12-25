@@ -163,8 +163,8 @@ are never in this copy.
 The conversation is on the disk of the sandbox, and it stays there after a
 stop. When you remove the sandbox, Sandpit first copies the conversations of
 `claude`, `codex`, `gemini` and `copilot` to a history on your computer. See
-them with `sandpit history ls`. For the other agents, the conversation goes
-with the disk. To go on with the last one, use
+them with `sandpit history ls`. For the other agents, and for a sandbox with
+kits, the conversation goes with the disk. To go on with the last one, use
 `sandpit run claude --continue`.
 
 ### Can I use Docker in a sandbox?
@@ -199,6 +199,7 @@ sandbox, with your rights. See
 The first run of an agent downloads and builds its template, which needs some
 gigabytes. All sandboxes of the template share it. A sandbox can use half of
 the CPUs, half of the memory (at most 32 GiB) and 64 GiB of disk by default.
+On macOS, it can use a quarter of the memory, but at least 4 GiB.
 These are limits: it uses only what its programs need. To see and to free the
 disk space, use `sandpit df --verbose` and `sandpit prune`. See
 [Default limits](concepts.md#default-limits) and

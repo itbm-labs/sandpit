@@ -32,8 +32,9 @@ sandbox. You get its changes as commits or as a patch.
 | Code | Meaning |
 | --- | --- |
 | 0 | The agent ended with no error. This does not tell that its work is good, so run your tests. |
-| 125 | An error of Sandpit: for example, a wrong option, or no connection to the daemon. The agent did not run. |
+| 125 | An error of Sandpit: for example, a wrong option, or no connection to the daemon. The agent did not run, or Sandpit lost its session. |
 | 126, 127 | The command in the sandbox cannot run, or does not exist. |
+| 130, 143 | A signal stopped `sandpit run`: Ctrl-C, or SIGTERM from the CI system. |
 | Other | The exit code of the agent. |
 
 See [Exit codes of the CLI](../troubleshooting.md#exit-codes-of-the-cli).
@@ -116,7 +117,9 @@ With a systemd user timer, the job runs when you are not logged in.
    TimeoutStartSec=2h
    ```
 
-   `TimeoutStartSec` stops a run that takes too long.
+   `TimeoutStartSec` stops a run that takes too long. When `sandpit` is not in
+   `/usr/bin` or `/usr/local/bin`, add its folder to `[Service]`, for example
+   `Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin`.
 
 3. Write `~/.config/systemd/user/my-app-nightly.timer`:
 
@@ -197,7 +200,7 @@ the launchd file. If one of them is wrong, please
 | What you see | What to do |
 | --- | --- |
 | `this command needs a confirmation` | Add the option that the hint names, for example `-f`. |
-| `cannot connect to the daemon` | Start it with `sandpit daemon start`. On a runner, do this in the same job. |
+| `cannot connect to the Sandpit daemon` | Start it with `sandpit daemon start`. On a runner, do this in the same job. |
 | The job hangs | An agent with no `--prompt` waits for a terminal. Add `--prompt`, and `</dev/null`. |
 | The agent ends at once with a login error | Set the secret before `sandpit run`. |
 | Packages do not install | Look for a blocked host with `sandpit policy log --decision deny`. See [Network rules](network-rules.md). |

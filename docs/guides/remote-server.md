@@ -23,7 +23,13 @@ your laptop.
    $ sandpit doctor
    ```
 
-2. Go back to your computer. Make sure that SSH finds the program with no
+2. Make a folder for your projects. This guide uses `/srv/work`:
+
+   ```console
+   $ sudo install -d -o "$(id -un)" /srv/work
+   ```
+
+3. Go back to your computer. Make sure that SSH finds the program with no
    interactive shell:
 
    ```console
@@ -113,11 +119,11 @@ computer. Each person in the network can then open it.
 ## Move a sandbox
 
 `sandpit move` moves a sandbox with its disk to another computer. It needs an
-`admin` token:
+`admin` token. Save the server a second time, with another name:
 
 ```console
-$ sandpit host add build ssh://me@build.example.com --scope admin
-$ sandpit move claude-my-app build
+$ sandpit host add build-admin ssh://me@build.example.com --scope admin
+$ sandpit move claude-my-app build-admin
 ```
 
 - In direct and review mode, the workspace folder must exist on the server at
@@ -156,14 +162,15 @@ To make the server the default, run `sandpit host use build`. To go back, run
 
 ## When you lose a computer
 
-Remove the access of a computer that you lost. Run this command on the server:
+Remove the access of a computer that you lost. On the server, remove its SSH
+key from `~/.ssh/authorized_keys`. Then find its tokens, and remove each one:
 
 ```console
+$ sandpit token ls
 $ sandpit token rm laptop
 ```
 
-The token stops at once. Also remove its SSH key from
-`~/.ssh/authorized_keys`.
+A token stops at once.
 
 ## More information
 
