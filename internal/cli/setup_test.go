@@ -410,7 +410,7 @@ func TestSetupNoRunsc(t *testing.T) {
 	}
 	s.answers("y", "")
 	s.mustRun(0, "setup", "--skip", "linger,preset,credentials,agent,completion,test")
-	s.has("GVisor (runsc) is not in PATH", "The commands download gVisor", "These commands correct it:", "  "+script+" -a ", "Run it now? [y/N]", "ok    runsc: corrected", "ok    sandboxes: the backend gvisor works")
+	s.has("GVisor (runsc) is not in PATH", "The commands download gVisor", "These commands correct it:", "  "+shellQuote([]string{script})+" -a ", "Run it now? [y/N]", "ok    runsc: corrected", "ok    sandboxes: the backend gvisor works")
 	if len(s.ran) != 3 {
 		t.Errorf("ran %q", s.ran)
 	}

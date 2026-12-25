@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
@@ -358,7 +359,7 @@ func TestCreateExisting(t *testing.T) {
 			"sandbox claude-app exists with other options: --memory 8GiB (it has 4.0 GiB)",
 			"To change the sandbox, run: sandpit update claude-app --memory 8GiB"}},
 		{[]string{"--mount", shared + ":/shared", "--shadow", "target", "--rm", "--idle-timeout", "2h"}, []string{
-			"sandpit update claude-app --mount " + quoteArgs([]string{shared + ":/shared"}) + " --shadow target --idle-timeout 2h --rm"}},
+			"sandpit update claude-app --mount " + shellquote.Word(shared+":/shared") + " --shadow target --idle-timeout 2h --rm"}},
 		{[]string{"--template", "debian:12", "--backend", "microvm", "--disk", "1GiB"}, []string{
 			"--template debian:12 (it has docker.io/library/alpine:3.22), --backend microvm (it has gvisor), --disk 1GiB",
 			"Only a new sandbox can have --template debian:12, --backend microvm: give it another --name"}},
@@ -420,7 +421,7 @@ func TestCreateExistingShadowFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, ".env.test"), []byte("A=1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := h.run("create", "claude", ws, "--shadow", ".env*"); code != exitSandpit || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow '.env*'") {
+	if code := h.run("create", "claude", ws, "--shadow", ".env*"); code != exitSandpit || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow "+shellQuoted(".env*")) {
 		t.Errorf("new file: exit %d, %q", code, h.errs())
 	}
 

@@ -10,6 +10,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/scrub"
 	"github.com/itbm-labs/sandpit/internal/settings"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -117,12 +118,12 @@ func (g proxyGap) byHand() string {
 	switch {
 	case g.url == "":
 	case g.url == scrub.Endpoint(g.url):
-		out = append(out, shellQuote([]string{"sandpit", "settings", "set", proxyKey, g.url}))
+		out = append(out, shellquote.Command("sandpit", "settings", "set", proxyKey, g.url))
 	default:
 		out = append(out, "printenv "+g.name+" | sandpit settings set "+proxyKey+" --value-stdin")
 	}
 	if g.ca != "" {
-		out = append(out, shellQuote([]string{"sandpit", "settings", "set", proxyCA, g.ca}), "sandpit daemon restart")
+		out = append(out, shellquote.Command("sandpit", "settings", "set", proxyCA, g.ca), "sandpit daemon restart")
 	}
 	return strings.Join(out, " && ")
 }

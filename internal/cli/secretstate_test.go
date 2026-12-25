@@ -280,7 +280,7 @@ func TestSetCustomDefinition(t *testing.T) {
 		t.Errorf("output %q", h.out())
 	}
 	// The command for a wildcard is safe for a shell.
-	if !strings.Contains(h.errs(), "does not allow *.example.net:443") || !strings.Contains(h.errs(), "sandpit policy allow network '*.example.net'") {
+	if !strings.Contains(h.errs(), "does not allow *.example.net:443") || !strings.Contains(h.errs(), "sandpit policy allow network "+shellQuoted("*.example.net")) {
 		t.Errorf("stderr %q", h.errs())
 	}
 

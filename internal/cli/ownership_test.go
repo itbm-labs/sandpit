@@ -64,7 +64,7 @@ func TestFixOwnership(t *testing.T) {
 	done.Given = 7
 	h.mustRun(exitSandpit, "fix-ownership", ws)
 	if e := h.errs(); !strings.Contains(e, "5 files in "+ws+" are of another user of a sandbox or a container, for example "+ws+"/pgdata") ||
-		!strings.Contains(e, "sandpit fix-ownership --yes '"+ws+"'") || changed() {
+		!strings.Contains(e, "sandpit fix-ownership --yes "+shellQuoted(ws)) || changed() {
 		t.Errorf("error %q", e)
 	}
 	h.mustRun(0, "fix-ownership", "--yes", ws, "--format", "json")
