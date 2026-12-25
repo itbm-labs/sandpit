@@ -120,6 +120,11 @@ func Update(f Files, fn func([]Entry) ([]Entry, error)) error {
 	if err != nil {
 		return err
 	}
+	wild, err := RenderWildcards(f, entries)
+	if err != nil {
+		return err
+	}
+	cfg = append(cfg, wild...)
 	kh, err := RenderKnownHosts(entries)
 	if err != nil {
 		return err

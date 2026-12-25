@@ -34,6 +34,24 @@ const maxOutput = 1 << 20
 // take. It does not quote the folder, because it can come from a guest.
 var errGuestPath = errors.New("the folder in the sandbox must be an absolute path of at most 4096 bytes of UTF-8 text, with no control characters")
 
+// sshPrefix is the start of the URL of a folder for an editor that runs ssh
+// itself, with no extension: ssh://ALIAS/PATH.
+const sshPrefix = "ssh://"
+
+// uriPrefix returns the start of the URI of a folder for the editor e.
+func (e Editor) uriPrefix() string {
+	if e.RemoteExtension == "" {
+		return sshPrefix
+	}
+	return URIPrefix
+}
+
+// URI returns the URI that opens the folder guestPath of the sandbox with
+// the alias in the editor e: a URI of FolderURI, or ssh://ALIAS/PATH.
+func (e Editor) URI(alias, guestPath string) (string, error) {
+	return folderURI(e.uriPrefix(), alias, guestPath)
+}
+
 // FolderURI returns the URI that opens the folder guestPath of the sandbox
 // with the alias in VS Code or Cursor:
 //
@@ -43,6 +61,10 @@ var errGuestPath = errors.New("the folder in the sandbox must be an absolute pat
 // control character and no character that is not ASCII. The editor gets
 // the URI as one argument, never through a shell.
 func FolderURI(alias, guestPath string) (string, error) {
+	return folderURI(URIPrefix, alias, guestPath)
+}
+
+func folderURI(prefix, alias, guestPath string) (string, error) {
 	if !ValidAlias(alias) {
 		return "", errors.New("the SSH alias is not valid")
 	}
@@ -51,7 +73,7 @@ func FolderURI(alias, guestPath string) (string, error) {
 	}
 	clean := path.Clean(guestPath)
 	var b strings.Builder
-	b.WriteString(URIPrefix)
+	b.WriteString(prefix)
 	b.WriteString(alias)
 	if clean == "/" {
 		b.WriteString("/")
@@ -70,9 +92,13 @@ func FolderURI(alias, guestPath string) (string, error) {
 // guest folder. It takes only a URI in the exact form that FolderURI
 // makes.
 func ParseFolderURI(uri string) (alias, guestPath string, err error) {
+	return parseFolderURI(URIPrefix, uri)
+}
+
+func parseFolderURI(prefix, uri string) (alias, guestPath string, err error) {
 	bad := errors.New("the URI is not a folder URI of sandpit editor")
-	rest, ok := strings.CutPrefix(uri, URIPrefix)
-	if !ok || len(uri) > 3*MaxGuestPath+len(URIPrefix)+253 {
+	rest, ok := strings.CutPrefix(uri, prefix)
+	if !ok || len(uri) > 3*MaxGuestPath+len(prefix)+253 {
 		return "", "", bad
 	}
 	i := strings.IndexByte(rest, '/')
@@ -84,7 +110,7 @@ func ParseFolderURI(uri string) (alias, guestPath string, err error) {
 	if err != nil {
 		return "", "", bad
 	}
-	again, err := FolderURI(alias, p)
+	again, err := folderURI(prefix, alias, p)
 	if err != nil || again != uri {
 		return "", "", bad
 	}
@@ -156,16 +182,22 @@ func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
 
 var _ io.Writer = (*limitedBuffer)(nil)
 
-// Launch opens the folder URI in the editor program prog:
+// Launch opens the URI of Editor.URI in the editor program prog:
 //
-//	PROG --folder-uri URI
+//	PROG --folder-uri vscode-remote://ssh-remote+ALIAS/PATH
+//	PROG ssh://ALIAS/PATH
 //
 // It does not wait for the end of the editor.
 func Launch(ctx context.Context, prog, uri string, r Runner) error {
-	if _, _, err := ParseFolderURI(uri); err != nil {
+	args := []string{"--folder-uri", uri}
+	prefix := URIPrefix
+	if strings.HasPrefix(uri, sshPrefix) {
+		args, prefix = args[1:], sshPrefix
+	}
+	if _, _, err := parseFolderURI(prefix, uri); err != nil {
 		return err
 	}
-	if err := r.Start(ctx, prog, "--folder-uri", uri); err != nil {
+	if err := r.Start(ctx, prog, args...); err != nil {
 		return fmt.Errorf("start the editor %s: %w", progName(prog), err)
 	}
 	return nil
@@ -183,8 +215,12 @@ func progName(p string) string {
 // opens a folder over SSH (e.RemoteExtension or e.OtherExtensions). It
 // runs "PROG --list-extensions" and waits at most ExtensionTimeout. On
 // Windows, prog is the program of the window (Code.exe), which cannot list
-// the extensions: then known is false.
+// the extensions: then known is false. An editor that needs no extension
+// gives has.
 func HasExtension(ctx context.Context, r Runner, prog string, e Editor) (has, known bool, err error) {
+	if e.RemoteExtension == "" {
+		return true, true, nil
+	}
 	if strings.HasSuffix(strings.ToLower(prog), ".exe") {
 		return false, false, nil
 	}

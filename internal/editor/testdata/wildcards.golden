@@ -1,0 +1,54 @@
+
+Host *.prod-3eb9d4ee.sandpit "!*'*"
+  User agent
+  ProxyCommand "/usr/local/bin/sandpit" --host "prod" editor proxy --alias -- '%h'
+  UserKnownHostsFile "/home/me/.config/sandpit/ssh/known_hosts"
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  CheckHostIP no
+  PubkeyAuthentication no
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+  GSSAPIAuthentication no
+  IdentitiesOnly yes
+  IdentityAgent none
+  ForwardAgent no
+  ForwardX11 no
+  PermitLocalCommand no
+  ServerAliveInterval 30
+
+Host *.build-example-com-f70bf5d4.sandpit "!*'*"
+  User agent
+  ProxyCommand "/opt/My Tools/100%%/sandpit" --host "ssh://me@build.example.com/run/user/1000/sandpit%%2Fremote.sock" editor proxy --alias -- '%h'
+  UserKnownHostsFile "/home/me/.config/sandpit/ssh/known_hosts"
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  CheckHostIP no
+  PubkeyAuthentication no
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+  GSSAPIAuthentication no
+  IdentitiesOnly yes
+  IdentityAgent none
+  ForwardAgent no
+  ForwardX11 no
+  PermitLocalCommand no
+  ServerAliveInterval 30
+
+Host *.sandpit "!*'*"
+  User agent
+  ProxyCommand "/usr/local/bin/sandpit" --host "local" editor proxy --alias -- '%h'
+  UserKnownHostsFile "/home/me/.config/sandpit/ssh/known_hosts"
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  CheckHostIP no
+  PubkeyAuthentication no
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+  GSSAPIAuthentication no
+  IdentitiesOnly yes
+  IdentityAgent none
+  ForwardAgent no
+  ForwardX11 no
+  PermitLocalCommand no
+  ServerAliveInterval 30

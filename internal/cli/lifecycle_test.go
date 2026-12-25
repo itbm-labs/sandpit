@@ -633,6 +633,8 @@ func TestMain(m *testing.M) {
 	case "1":
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	case "proxy":
+		os.Exit(proxyMain(os.Args[1:])) // see TestEditorNewSandboxSSH
 	}
 	os.Exit(m.Run())
 }

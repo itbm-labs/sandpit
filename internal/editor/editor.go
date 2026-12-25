@@ -1,4 +1,4 @@
-// Package editor opens a sandbox in VS Code or Cursor over SSH. The CLI
+// Package editor opens a sandbox in VS Code, Cursor or Zed over SSH. The CLI
 // (sandpit editor), the terminal dashboard and the desktop app use it.
 //
 // The editor runs the ssh program of the host, and ssh reads an entry of
@@ -23,8 +23,12 @@
 // only after a question (Prompter). This package never changes a
 // ~/.ssh/config that is a symbolic link.
 //
-// The editor gets the folder as one argument (--folder-uri), never through
-// a shell. FolderURI makes the URI.
+// The config file also has a block for the sandboxes that have no block of
+// their own (see RenderWildcards). So the file stays valid when the user
+// makes a new sandbox.
+//
+// The editor gets the folder as one argument, never through a shell.
+// Editor.URI makes the URI.
 //
 // Data from the daemon and from a guest is untrusted: sandbox names, user
 // names, host keys and guest folders. The package checks each value before
@@ -46,7 +50,7 @@ import (
 
 // Editor is an editor that can open a folder in a sandbox over SSH.
 type Editor struct {
-	// Name is the name of the editor for --editor: code or cursor.
+	// Name is the name of the editor for --editor: code, cursor or zed.
 	Name string
 	// Title is the name of the editor for people, for example VS Code.
 	Title string
@@ -54,7 +58,8 @@ type Editor struct {
 	// PATH.
 	Command string
 	// RemoteExtension is the ID of the extension that opens a folder over
-	// SSH.
+	// SSH. It is empty when the editor needs no extension. Then it takes a
+	// ssh:// URL.
 	RemoteExtension string
 	// OtherExtensions are the IDs of other extensions that also open a
 	// folder over SSH.
@@ -66,6 +71,8 @@ type Editor struct {
 	// editor download its server on the host and copy it into the sandbox.
 	// It is empty when the extension has no such setting.
 	LocalDownloadSetting string
+	// LocalDownload is the value of LocalDownloadSetting.
+	LocalDownload string
 
 	// windowsExe is the file name of the program of the editor on Windows.
 	windowsExe string
@@ -76,7 +83,8 @@ type Editor struct {
 }
 
 // Editors are the editors that the package can open, in the order of the
-// automatic choice.
+// automatic choice. The automatic choice of Find takes only an editor with a
+// RemoteExtension.
 var Editors = []Editor{
 	{
 		Name:                 "code",
@@ -85,6 +93,7 @@ var Editors = []Editor{
 		RemoteExtension:      "ms-vscode-remote.remote-ssh",
 		ServerHosts:          []string{"update.code.visualstudio.com", "vscode.download.prss.microsoft.com"},
 		LocalDownloadSetting: "remote.SSH.localServerDownload",
+		LocalDownload:        "always",
 		windowsExe:           "Code.exe",
 		appPaths: map[string][]string{
 			"darwin": {
@@ -115,6 +124,24 @@ var Editors = []Editor{
 			"windows": {`%LOCALAPPDATA%\Programs\cursor\Cursor.exe`},
 		},
 	},
+	{
+		Name:                 "zed",
+		Title:                "Zed",
+		Command:              "zed",
+		ServerHosts:          []string{"zed.dev"},
+		LocalDownloadSetting: "upload_binary_over_ssh",
+		LocalDownload:        "true for the SSH host",
+		windowsExe:           "Zed.exe",
+		appPaths: map[string][]string{
+			"darwin": {
+				"/Applications/Zed.app/Contents/MacOS/cli",
+				"$HOME/Applications/Zed.app/Contents/MacOS/cli",
+			},
+			// Some distributions have another program with the name zed.
+			"linux":   {"$HOME/.local/bin/zed", "/usr/bin/zeditor"},
+			"windows": {`%LOCALAPPDATA%\Programs\Zed\Zed.exe`},
+		},
+	},
 }
 
 // Names returns the names of Editors.
@@ -136,7 +163,8 @@ func Lookup(name string) (Editor, bool) {
 	return Editor{}, false
 }
 
-// ErrNoEditor tells that no editor of Editors is on this computer.
+// ErrNoEditor tells that no editor of the automatic choice is on this
+// computer.
 var ErrNoEditor = errors.New("cannot find VS Code (code) or Cursor (cursor) on this computer")
 
 // Finder finds the program of an editor. The zero value looks on this
@@ -168,7 +196,7 @@ func Find(name string) (Editor, string, error) { return Finder{}.Find(name) }
 func (f Finder) Find(name string) (Editor, string, error) {
 	if name == "" {
 		for _, e := range Editors {
-			if p, ok := f.program(e); ok {
+			if p, ok := f.program(e); ok && e.RemoteExtension != "" {
 				return e, p, nil
 			}
 		}

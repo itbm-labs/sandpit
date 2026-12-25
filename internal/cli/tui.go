@@ -197,7 +197,7 @@ dashboard with no colours.`,
 	f := cmd.Flags()
 	f.StringVar(&sandbox, "sandbox", "", "show this sandbox first")
 	f.DurationVar(&refresh, "refresh", tui.DefaultRefresh, "time between two reads of the CPU and memory use (at least 500ms)")
-	f.StringVar(&edName, "editor", "", "the editor of the key e: code (VS Code) or cursor (Cursor); the default is the first of these on this computer")
+	f.StringVar(&edName, "editor", "", "the editor of the key e: code (VS Code), cursor (Cursor) or zed (Zed); the default is the first of these on this computer")
 	_ = cmd.RegisterFlagCompletionFunc("sandbox", a.completeSandboxes)
 	_ = cmd.RegisterFlagCompletionFunc("editor", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return editor.Names(), cobra.ShellCompDirectiveNoFileComp
