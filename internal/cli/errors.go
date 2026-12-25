@@ -264,7 +264,7 @@ func classify(err error) (code int, msg, hint string) {
 	case errors.As(err, &sp):
 		return sp.code, err.Error(), sp.hint
 	case errors.As(err, &sl):
-		return exitFailed, err.Error(), ""
+		return exitFailed, strings.Replace(err.Error(), sl.Error(), sl.Message(), 1), ""
 	case errors.As(err, &ref):
 		hint := "The tar stream from the sandbox has an unsafe entry. Nothing was written out of the target folder."
 		if ref.Kind == client.UnsafeLink {

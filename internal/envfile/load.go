@@ -120,6 +120,8 @@ type decoder struct {
 	args            []Arg
 	lookup, partial bool
 	expanded        int
+	// raw is the text of each scalar that had a reference to an argument.
+	raw map[*yaml.Node]string
 }
 
 // errAt returns an error at the position of n.
@@ -522,7 +524,17 @@ func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
 		case "ssh_agent":
 			err = d.sshAgent(v, sub, s)
 		case "setup":
-			s.Setup, err = d.list(v, sub)
+			if s.Setup, err = d.list(v, sub); err != nil {
+				return err
+			}
+			for i, line := range v.Content {
+				if raw, ok := d.raw[line]; ok {
+					if s.setupRaw == nil {
+						s.setupRaw = map[int]string{}
+					}
+					s.setupRaw[i] = raw
+				}
+			}
 		case "mcp":
 			if isNull(v) {
 				return d.errAt(v, sub, "must be a list of names of MCP servers of the file, for example [github]; use [] for none")

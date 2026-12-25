@@ -259,6 +259,10 @@ type Spec struct {
 	// Setup are shell lines that run once in the guest, after the first
 	// create, as the agent user in the work folder.
 	Setup []string `json:"setup,omitempty"`
+	// setupRaw has the text of the setup lines with a reference to an
+	// argument before the loader put the value in, by the index in the setup
+	// list of the file.
+	setupRaw map[int]string
 	// MCP are the names of the MCP servers of the file (mcp.servers) that
 	// the sandbox gets. Nil means all servers of the file. An empty list
 	// means none.

@@ -327,7 +327,7 @@ func (it *Item) Changes() []Change {
 		}
 	} else if it.RunSetup {
 		for i, line := range s.Setup[it.SetupFrom:] {
-			add(false, "run the setup line %d in the guest: %s", it.SetupFrom+i+1, planQuote(line, maxPlanLine))
+			add(false, "run the %s in the guest: %s", s.setupAt(it.SetupFrom+i), planQuote(line, maxPlanLine))
 		}
 	}
 	return out

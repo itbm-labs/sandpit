@@ -307,7 +307,7 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 		return ri, err
 	}
 	if it.RunSetup {
-		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup, it.SetupFrom, &ri)
+		n, err := a.setup(ctx, it.Key, sb, it.Spec, it.SetupFrom, &ri)
 		ri.Setup = n
 		if err != nil {
 			return ri, err
@@ -380,7 +380,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 		}
 	}
 	if len(it.Spec.Setup) > 0 {
-		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup, 0, &ri)
+		n, err := a.setup(ctx, it.Key, sb, it.Spec, 0, &ri)
 		ri.Setup = n
 		if err != nil {
 			return ri, err

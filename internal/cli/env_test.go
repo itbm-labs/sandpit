@@ -673,6 +673,9 @@ func TestEnvUpSetupOutput(t *testing.T) {
 	if !strings.Contains(errs, "Error: web: setup line 2 exited with code 2") {
 		t.Errorf("no error for the setup line:\n%s", errs)
 	}
+	if !strings.Contains(errs, "exited with code 2 (make build). The sandbox stays.") {
+		t.Errorf("no text of the setup line:\n%s", errs)
+	}
 	// The sandbox stays after a failed setup line.
 	if got := h.envSandboxes(); !slices.Equal(got, []string{"web-dev"}) {
 		t.Errorf("sandboxes %v", got)

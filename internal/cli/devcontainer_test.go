@@ -217,6 +217,28 @@ func TestEnvUpDevcontainer(t *testing.T) {
 	}
 }
 
+// A message about a setup line has its number in the list of the entry, and a
+// message about a command of the dev container tells the file.
+func TestEnvUpDevcontainerSetupFails(t *testing.T) {
+	h, rec := devHarness(t, map[string]string{
+		".devcontainer/devcontainer.json": devImageFile,
+		"sandpit.yaml":                    "version: 1\nsandboxes:\n  web:\n    agent: claude\n    devcontainer: true\n    setup: [\"npm ci\", \"npm test\"]\n",
+	})
+	rec.fail["sh -c make tools"] = 2
+	h.mustRun(exitFailed, "env", "up", "--yes")
+	if e := h.errs(); !strings.Contains(e, "Error: web: the devcontainer.json command 2 (postCreateCommand) exited with code 2. The sandbox stays. Correct the command,") {
+		t.Errorf("stderr:\n%s", e)
+	}
+	rec.fail = map[string]int{"sh -c npm test": 3}
+	h.mustRun(exitFailed, "env", "up", "--yes")
+	for _, want := range []string{"web: Running devcontainer.json command 3 of 3 (postStartCommand)\n", "web: Running setup line 1 of 2\n",
+		"Error: web: setup line 2 exited with code 3 (npm test). The sandbox stays. Correct the line,"} {
+		if e := h.errs(); !strings.Contains(e, want) {
+			t.Errorf("stderr has no %q:\n%s", want, e)
+		}
+	}
+}
+
 // In review mode, a sandbox gets no bind mount of the file, and the next run
 // knows the sandbox again.
 func TestRunDevcontainerReview(t *testing.T) {

@@ -562,8 +562,11 @@ A line that ran does not run again after a stop, a start or a change of the
 file.
 
 The first line that fails stops the setup, and `env up` exits with code
-1. The sandbox stays. Correct the line, and run `env up` again. It continues
-with the line that failed. Ctrl-C stops the line that runs, and the next
+1. The message has the number and the start of the line, as it is in the
+file. It does not have the value of an [argument](#arguments). With
+`devcontainer`, the commands of `devcontainer.json` run first, and the message
+tells when such a command failed. The sandbox stays. Correct the line, and run
+`env up` again. It continues with the line that failed. Ctrl-C stops the line that runs, and the next
 `env up` runs it again. When you changed a line that ran before, `env up`
 runs all lines again.
 
@@ -927,7 +930,8 @@ A script cannot give the value of a custom secret. For a new sandbox,
 | `the file has no MCP server NAME in mcp.servers` | Add the server to `mcp.servers`, or remove the name from the `mcp` key of the entry. |
 | `sandbox SANDBOX already has the MCP server NAME, which did not come from an environment file` | Remove your definition with `sandpit mcp rm NAME --sandbox SANDBOX`, and run `env up` again. Or keep your definition. |
 | `the MCP server NAME uses the secret SECRET, which does not exist` | Set the secret with `sandpit secret set SECRET`. |
-| `setup line N exited with code C` | Correct the line, and run `env up` again. It continues with this line. |
+| `setup line N exited with code C (LINE)` | Correct the line, and run `env up` again. It continues with this line. |
+| `the devcontainer.json command N (KEY) exited with code C` | Correct the command in `devcontainer.json`, and run `env up` again. It continues with this command. |
 | `the setup lines changed after they ran` | Run them again with `sandpit env up --setup KEY`. |
 | `there is no agent NAME` | Correct `agent`. `sandpit agent ls` lists the agents. |
 | `the argument NAME has no value` | Give it with `--arg NAME=VALUE`, or put a default value in `args`. |
