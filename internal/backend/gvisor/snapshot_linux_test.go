@@ -139,6 +139,63 @@ func TestSnapshotAndPlace(t *testing.T) {
 	})
 }
 
+// TestPlaceSnapshotParts restores a snapshot that does not have each part of
+// the sandbox: the other parts go to the old disk, also when the first call
+// stops after some moves.
+func TestPlaceSnapshotParts(t *testing.T) {
+	forEachPlan(t, func(t *testing.T, d *driver) {
+		ctx := t.Context()
+		data := diskState(t, d, "now")
+		dir := t.TempDir()
+		staged, old := filepath.Join(dir, "staged"), filepath.Join(dir, "old")
+		if err := os.MkdirAll(filepath.Join(staged, "upper"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(staged, "upper", "state"), []byte("then"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.PlaceSnapshot(ctx, testID, staged, ""); err == nil {
+			t.Fatal("a snapshot over a disk gives no error")
+		}
+		if err := d.PlaceSnapshot(ctx, testID, staged, old); err != nil {
+			t.Fatal(err)
+		}
+		check := func() {
+			t.Helper()
+			if got := fileText(t, filepath.Join(data, "upper", "state")); got != "then" {
+				t.Errorf("the sandbox has the upper layer %q", got)
+			}
+			for _, p := range []string{"docker", "review/upper", "shadow/0"} {
+				if _, err := os.Lstat(filepath.Join(data, p)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the sandbox still has %s: %v", p, err)
+				}
+				if got := fileText(t, filepath.Join(old, p, "state")); got != "now" {
+					t.Errorf("the old disk has %q in %s", got, p)
+				}
+			}
+		}
+		check()
+		// A stop after the move of the upper layer, before the move of
+		// another part: the next call does not take the new upper layer for
+		// a part of the old disk.
+		if err := os.MkdirAll(filepath.Join(staged, "docker"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(old, "upper")); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.PlaceSnapshot(ctx, testID, staged, old); err != nil {
+			t.Fatal(err)
+		}
+		if got := fileText(t, filepath.Join(data, "upper", "state")); got != "then" {
+			t.Errorf("after the second call, the sandbox has the upper layer %q", got)
+		}
+		if fi, err := os.Lstat(filepath.Join(data, "docker")); err != nil || !fi.IsDir() {
+			t.Errorf("after the second call, the sandbox has no Docker folder: %v", err)
+		}
+	})
+}
+
 func TestSnapshotLive(t *testing.T) {
 	forEachPlan(t, func(t *testing.T, d *driver) {
 		data := diskState(t, d, "first")
@@ -257,5 +314,8 @@ func TestCopyControl(t *testing.T) {
 	}
 	if done != 5 || !c.ended || c.st.Bytes != 7 || !c.st.Cloned {
 		t.Errorf("progress %d, control %+v", done, c)
+	}
+	if _, err := c.Write([]byte(`{"full":true}` + "\n")); err != nil || !c.full {
+		t.Errorf("a full disk gives %v, control %+v", err, c)
 	}
 }

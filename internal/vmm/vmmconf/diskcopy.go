@@ -15,4 +15,7 @@ type DiskCopyMessage struct {
 	// Cloned tells that the copy shares its blocks with the source. Only
 	// the last message has it.
 	Cloned bool `json:"cloned,omitempty"`
+	// Full tells that the command ends with an error because the disk of
+	// the host is full.
+	Full bool `json:"full,omitempty"`
 }

@@ -11,7 +11,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
@@ -162,6 +164,8 @@ func (d *driver) copyWithVMM(ctx context.Context, plan userns.Plan, trees []disk
 	switch {
 	case c.err != nil:
 		return c.st, c.err
+	case err != nil && c.full:
+		return c.st, fmt.Errorf("%w: %w", err, syscall.ENOSPC)
 	case err != nil:
 		return c.st, err
 	case !c.ended:
@@ -180,6 +184,7 @@ type copyControl struct {
 	buf    []byte
 	st     backend.SnapshotStats
 	ended  bool
+	full   bool
 	err    error
 	resume func()
 }
@@ -225,6 +230,8 @@ func (c *copyControl) message(msg vmmconf.DiskCopyMessage) {
 		}
 	case msg.Resume && c.resume != nil:
 		c.resume()
+	case msg.Full:
+		c.full = true
 	case msg.End:
 		c.ended = true
 		c.st.Bytes, c.st.Cloned = msg.Done, msg.Cloned
@@ -244,8 +251,14 @@ func (c *copyControl) close() {
 	c.in.Close()
 }
 
+// placeMark is the name of a file in a snapshot folder: a PlaceSnapshot of
+// the folder already moved the parts that only the sandbox had.
+const placeMark = "placing"
+
 // PlaceSnapshot moves the disk state from the snapshot folder dir to the
-// stopped sandbox id. See diskcopy.Place.
+// stopped sandbox id. See diskcopy.Place. A part that the sandbox has and
+// that the snapshot does not have goes to the folder old first, so that no
+// part of the later state stays.
 func (d *driver) PlaceSnapshot(ctx context.Context, id, dir, old string) error {
 	data, _, err := d.dirs(id)
 	if err != nil {
@@ -274,18 +287,45 @@ func (d *driver) PlaceSnapshot(ctx context.Context, id, dir, old string) error {
 			return err
 		}
 	}
+	mark := filepath.Join(dir, placeMark)
+	if _, err := os.Lstat(mark); errors.Is(err, fs.ErrNotExist) {
+		have, err := diskParts(data, false)
+		if err != nil {
+			return err
+		}
+		have = slices.DeleteFunc(have, func(p string) bool { return slices.Contains(parts, p) })
+		if len(have) > 0 && old == "" {
+			return fmt.Errorf("sandbox %s has a disk", id)
+		}
+		if err := d.placeParts(ctx, old, data, "", have); err != nil {
+			return err
+		}
+		if err := os.WriteFile(mark, nil, 0o600); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return d.placeParts(ctx, data, dir, old, parts)
+}
+
+// placeParts is diskcopy.Place for the folders of a sandbox.
+func (d *driver) placeParts(ctx context.Context, live, staged, old string, parts []string) error {
+	if len(parts) == 0 {
+		return nil
+	}
 	plan, err := d.newPlan()
 	if err != nil {
 		return err
 	}
 	if !plan.Rootless {
-		return diskcopy.Place(data, dir, old, parts)
+		return diskcopy.Place(live, staged, old, parts)
 	}
 	vmmPath, err := findBinary("sandpit-vmm", d.opts.VMMPath)
 	if err != nil {
 		return err
 	}
-	args := []string{"disk-place", "--staged=" + dir, "--live=" + data}
+	args := []string{"disk-place", "--staged=" + staged, "--live=" + live}
 	if old != "" {
 		args = append(args, "--old="+old)
 	}

@@ -72,6 +72,9 @@ func diskCopy(ctx context.Context, trees []diskcopy.Tree, live bool, in io.Reade
 	}
 	res, err := diskcopy.CopyTrees(ctx, trees, o)
 	if err != nil {
+		if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+			_ = enc.Encode(vmmconf.DiskCopyMessage{Full: true})
+		}
 		return err
 	}
 	return enc.Encode(vmmconf.DiskCopyMessage{Done: res.Bytes, Cloned: res.Cloned, End: true})
