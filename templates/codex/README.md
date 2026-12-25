@@ -27,6 +27,7 @@ See [OAuth logins](../../docs/credentials.md#oauth-logins).
 | Label | Value |
 | --- | --- |
 | `io.sandpit.agent.name` | `codex` |
+| `io.sandpit.agent.version` | The version of the agent |
 | `io.sandpit.agent.command` | `["codex","--dangerously-bypass-approvals-and-sandbox"]` |
 | `io.sandpit.agent.services` | `["openai","github"]` |
 | `io.sandpit.agent.rules` | `["api.openai.com:443","auth.openai.com:443","chatgpt.com:443"]` |

@@ -27,6 +27,7 @@ See [OAuth logins](../../docs/credentials.md#oauth-logins).
 | Label | Value |
 | --- | --- |
 | `io.sandpit.agent.name` | `gemini` |
+| `io.sandpit.agent.version` | The version of the agent |
 | `io.sandpit.agent.command` | `["gemini","--yolo"]` |
 | `io.sandpit.agent.services` | `["google","github"]` |
 | `io.sandpit.agent.rules` | `["generativelanguage.googleapis.com:443","accounts.google.com:443","oauth2.googleapis.com:443","cloudcode-pa.googleapis.com:443"]` |

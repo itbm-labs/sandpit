@@ -58,6 +58,7 @@ RUN set -eux; \
 # trusts the working folder, so that the folder-trust prompt does not
 # appear. The auto-updater and the client telemetry are off.
 LABEL io.sandpit.agent.name="copilot" \
+      io.sandpit.agent.version="${COPILOT_VERSION}" \
       io.sandpit.agent.command='["copilot","--yolo","--no-auto-update","--disable-client-telemetry"]' \
       io.sandpit.agent.services='["github","copilot"]' \
       io.sandpit.agent.rules='["api.github.com:443","**.githubcopilot.com:443","copilot-proxy.githubusercontent.com:443"]' \

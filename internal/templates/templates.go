@@ -25,6 +25,7 @@
 // placeholders the agent needs, and the default network rules:
 //
 //	io.sandpit.agent.name      = "claude"
+//	io.sandpit.agent.version   = "2.1.332"
 //	io.sandpit.agent.command   = ["claude", "--dangerously-skip-permissions"]   (JSON)
 //	io.sandpit.agent.services  = ["anthropic", "github"]                        (JSON)
 //	io.sandpit.agent.rules     = ["api.anthropic.com:443"]                      (JSON host patterns)
@@ -48,6 +49,7 @@ import (
 // Labels.
 const (
 	LabelAgentName     = "io.sandpit.agent.name"
+	LabelAgentVersion  = "io.sandpit.agent.version"
 	LabelAgentCommand  = "io.sandpit.agent.command"
 	LabelAgentServices = "io.sandpit.agent.services"
 	LabelAgentRules    = "io.sandpit.agent.rules"

@@ -27,7 +27,7 @@ LABEL io.x.name="x y" \
       io.x.empty=""
 USER agent
 WORKDIR /home/agent/workspace
-`)
+`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +41,28 @@ WORKDIR /home/agent/workspace
 	}
 	if !reflect.DeepEqual(d, want) {
 		t.Errorf("got  %+v\nwant %+v", d, want)
+	}
+}
+
+// The arguments replace the default values, also in a label.
+func TestParseDockerfileArgs(t *testing.T) {
+	const df = "FROM ${BASE_IMAGE}\nARG A=1\nARG B=2\nLABEL x=\"${A}\" y=\"${B}\" z='${A}'\n"
+	d, err := parseDockerfile(df, map[string]string{"A": "9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.args["A"] != "9" || d.args["B"] != "2" || d.labels["x"] != "9" || d.labels["y"] != "2" || d.labels["z"] != "${A}" {
+		t.Errorf("arguments %v, labels %v", d.args, d.labels)
+	}
+	for name, args := range map[string]map[string]string{
+		"unknown":     {"C": "1"},
+		"two words":   {"A": "1 2"},
+		"a variable":  {"A": "$B"},
+		"a line feed": {"A": "1\nUSER root"},
+	} {
+		if d, err := parseDockerfile(df, args); err == nil {
+			t.Errorf("%s: %+v, no error", name, d)
+		}
 	}
 }
 
@@ -68,6 +90,9 @@ func TestParseDockerfileErrors(t *testing.T) {
 		"label no end":          `LABEL a="b`,
 		"label escape":          `LABEL a="b\"c"`,
 		"label variable":        `LABEL a="${B}"`,
+		"label two variables":   "ARG A=1\nLABEL a=\"${A}${A}\"",
+		"label part variable":   "ARG A=1\nLABEL a=\"x${A}\"",
+		"label plain variable":  "ARG A=1\nLABEL a=\"$A\"",
 		"label text":            `LABEL a="b"c`,
 		"two labels":            `LABEL a="b" a="c"`,
 		"copy no mode":          "COPY a /etc/a",
@@ -84,7 +109,7 @@ func TestParseDockerfileErrors(t *testing.T) {
 		if !strings.Contains(in, "FROM") && name != "no FROM" {
 			in = "FROM ${BASE_IMAGE}\n" + in
 		}
-		if d, err := parseDockerfile(in); err == nil {
+		if d, err := parseDockerfile(in, nil); err == nil {
 			t.Errorf("%s: %+v, no error", name, d)
 		}
 	}

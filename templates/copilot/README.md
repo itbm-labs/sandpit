@@ -17,6 +17,7 @@ $ sandpit run copilot
 | Label | Value |
 | --- | --- |
 | `io.sandpit.agent.name` | `copilot` |
+| `io.sandpit.agent.version` | The version of the agent |
 | `io.sandpit.agent.command` | `["copilot","--yolo","--no-auto-update","--disable-client-telemetry"]` |
 | `io.sandpit.agent.services` | `["github","copilot"]` |
 | `io.sandpit.agent.rules` | `["api.github.com:443","**.githubcopilot.com:443","copilot-proxy.githubusercontent.com:443"]` |

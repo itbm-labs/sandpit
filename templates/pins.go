@@ -18,6 +18,10 @@ type Pin struct {
 	// file.
 	Package string
 	Version string
+	// VersionArg is the build argument with Version, for a dependency that
+	// has its own versions. It is empty when Version comes from the
+	// version of the agent.
+	VersionArg string
 	// Parent is the package that has this one as a dependency, with the
 	// name Dependency. It is empty for the package of the agent.
 	Parent     string
@@ -34,21 +38,12 @@ func (t Template) Pins() ([]Pin, error) {
 	if err != nil {
 		return nil, err
 	}
-	recipe := recipes[t.Name]
-	if recipe == nil {
-		return nil, fmt.Errorf("the template %s has no recipe", t.Name)
-	}
-	df, err := parseDockerfile(string(fl[t.Dockerfile()]))
-	if err != nil {
-		return nil, fmt.Errorf("read the Dockerfile of the template %s: %w", t.Name, err)
-	}
 	var out []Pin
 	seen := map[string]bool{}
 	for _, p := range Platforms() {
-		b := &layerBuilder{p: p, df: df, hosts: t.Hosts}
-		recipe(b)
-		if b.err != nil {
-			return nil, fmt.Errorf("the %s template: %w", t.Name, b.err)
+		b, err := t.build(p, fl)
+		if err != nil {
+			return nil, fmt.Errorf("the %s template: %w", t.Name, err)
 		}
 		for _, pin := range b.pins {
 			if !seen[pin.Arg] {

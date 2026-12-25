@@ -143,7 +143,7 @@ const (
 // the config come from the Dockerfile.
 var recipes = map[string]func(b *layerBuilder){
 	"claude-code": func(b *layerBuilder) {
-		v := b.arg("CLAUDE_CODE_VERSION")
+		v := b.version("CLAUDE_CODE_VERSION")
 		pkg := "@anthropic-ai/claude-code"
 		native := pkg + "-linux-" + b.npmArch()
 		// The install script of the package links the native binary over
@@ -155,7 +155,7 @@ var recipes = map[string]func(b *layerBuilder){
 		b.command("claude", pkg, "bin/claude.exe")
 	},
 	"codex": func(b *layerBuilder) {
-		v := b.arg("CODEX_VERSION")
+		v := b.version("CODEX_VERSION")
 		pkg := "@openai/codex"
 		// The native package is a version of the package with a suffix. The
 		// package names it with an alias.
@@ -166,10 +166,10 @@ var recipes = map[string]func(b *layerBuilder){
 		b.command("codex", pkg, "bin/codex.js")
 	},
 	"copilot": func(b *layerBuilder) {
-		v := b.arg("COPILOT_VERSION")
+		v := b.version("COPILOT_VERSION")
 		pkg := "@github/copilot"
 		b.npm(npmPackage{name: pkg, version: v, pin: "COPILOT_INTEGRITY", exec: []string{"npm-loader.js"}, need: []string{"npm-loader.js", "LICENSE.md"}})
-		b.npm(npmPackage{name: "detect-libc", version: b.arg("COPILOT_DETECT_LIBC"), pin: "COPILOT_DETECT_LIBC_INTEGRITY", parent: pkg})
+		b.npm(npmPackage{name: "detect-libc", versionArg: "COPILOT_DETECT_LIBC", pin: "COPILOT_DETECT_LIBC_INTEGRITY", parent: pkg})
 		// The licence allows redistribution only with LICENSE.md.
 		b.npm(npmPackage{name: pkg + "-linux-" + b.npmArch(), version: v, pin: "COPILOT_INTEGRITY_" + b.argArch(), parent: pkg,
 			need: []string{"copilot", "LICENSE.md"}})
@@ -179,26 +179,26 @@ var recipes = map[string]func(b *layerBuilder){
 	},
 	"docker-agent": func(b *layerBuilder) {
 		file := "docker-agent-linux-" + b.p.Arch
-		v := b.arg("DOCKER_AGENT_VERSION")
+		v := b.version("DOCKER_AGENT_VERSION")
 		b.sha256("Docker Agent "+v, "https://github.com/docker/docker-agent/releases/download/"+v+"/"+file, "DOCKER_AGENT_SHA256_"+b.argArch(),
 			FormatFile, Pick{Target: binDir + "/docker-agent", Mode: 0o755})
 	},
 	"gemini": func(b *layerBuilder) {
 		pkg := "@google/gemini-cli"
 		pty := "@lydell/node-pty"
-		b.npm(npmPackage{name: pkg, version: b.arg("GEMINI_CLI_VERSION"), pin: "GEMINI_CLI_INTEGRITY", exec: []string{"bundle/gemini.js"}, need: []string{"bundle/gemini.js", "LICENSE"}})
+		b.npm(npmPackage{name: pkg, version: b.version("GEMINI_CLI_VERSION"), pin: "GEMINI_CLI_INTEGRITY", exec: []string{"bundle/gemini.js"}, need: []string{"bundle/gemini.js", "LICENSE"}})
 		// The native modules are optional dependencies. Gemini CLI also
 		// lists node-pty, which it uses only when @lydell/node-pty is not
 		// there and which needs a compiler, so the layer does not have it.
-		b.npm(npmPackage{name: "@github/keytar", version: b.arg("GEMINI_KEYTAR"), pin: "GEMINI_KEYTAR_INTEGRITY", parent: pkg})
-		b.npm(npmPackage{name: pty, version: b.arg("GEMINI_NODE_PTY"), pin: "GEMINI_NODE_PTY_INTEGRITY", parent: pkg})
-		b.npm(npmPackage{name: pty + "-linux-" + b.npmArch(), version: b.arg("GEMINI_NODE_PTY"), pin: "GEMINI_NODE_PTY_INTEGRITY_" + b.argArch(), parent: pkg,
+		b.npm(npmPackage{name: "@github/keytar", versionArg: "GEMINI_KEYTAR", pin: "GEMINI_KEYTAR_INTEGRITY", parent: pkg})
+		b.npm(npmPackage{name: pty, versionArg: "GEMINI_NODE_PTY", pin: "GEMINI_NODE_PTY_INTEGRITY", parent: pkg})
+		b.npm(npmPackage{name: pty + "-linux-" + b.npmArch(), versionArg: "GEMINI_NODE_PTY", pin: "GEMINI_NODE_PTY_INTEGRITY_" + b.argArch(), parent: pkg,
 			need: []string{"pty.node"}})
 		b.command("gemini", pkg, "bundle/gemini.js")
 	},
 	"kiro": func(b *layerBuilder) {
 		arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[b.p.Arch]
-		v := b.arg("KIRO_CLI_VERSION")
+		v := b.version("KIRO_CLI_VERSION")
 		doc := "/usr/local/share/doc/kiro-cli"
 		b.sha256("Kiro CLI "+v, "https://prod.download.cli.kiro.dev/stable/"+v+"/kirocli-"+arch+"-linux.tar.gz", "KIRO_CLI_SHA256_"+b.argArch(),
 			FormatTarGzip,
@@ -207,7 +207,7 @@ var recipes = map[string]func(b *layerBuilder){
 			Pick{Name: "README", Target: doc + "/README", Mode: 0o644})
 	},
 	"opencode": func(b *layerBuilder) {
-		v := b.arg("OPENCODE_VERSION")
+		v := b.version("OPENCODE_VERSION")
 		pkg := "opencode-ai"
 		native, pin := "opencode-linux-"+b.npmArch(), "OPENCODE_INTEGRITY_"+b.argArch()
 		if b.p.Arch == "amd64" && !b.p.AVX2 {
@@ -216,7 +216,7 @@ var recipes = map[string]func(b *layerBuilder){
 		// The install script links the binary of the native package for the
 		// CPU over bin/opencode.exe. The image has only this copy.
 		b.npm(npmPackage{name: pkg, version: v, pin: "OPENCODE_INTEGRITY", skip: []string{"bin/opencode.exe"}, need: []string{"LICENSE"}})
-		b.npm(npmPackage{name: native, version: v, pin: pin,
+		b.npm(npmPackage{name: native, version: v, pin: pin, parent: pkg,
 			pick: []Pick{{Name: "bin/opencode", Target: path.Join(globalDir, pkg, "bin/opencode.exe"), Mode: 0o755}}})
 		b.command("opencode", pkg, "bin/opencode.exe")
 	},
@@ -237,36 +237,49 @@ func (t Template) Layer(p Platform) (*Layer, error) {
 
 // makeLayer makes the layer of t from the build inputs fl.
 func makeLayer(t Template, p Platform, fl map[string][]byte) (*Layer, error) {
-	if p.Arch != "amd64" && p.Arch != "arm64" {
-		return nil, fmt.Errorf("the architecture %q has no agent packages", p.Arch)
-	}
-	recipe := recipes[t.Name]
-	if recipe == nil {
-		return nil, fmt.Errorf("no recipe")
-	}
-	df, err := parseDockerfile(string(fl[t.Dockerfile()]))
+	b, err := t.build(p, fl)
 	if err != nil {
-		return nil, fmt.Errorf("read the Dockerfile: %w", err)
-	}
-	b := &layerBuilder{p: p, df: df, hosts: t.Hosts}
-	recipe(b)
-	if b.err != nil {
-		return nil, b.err
+		return nil, err
 	}
 	for _, pin := range b.pins {
 		if pin.err != nil {
 			return nil, fmt.Errorf("ARG %s: %w", pin.Arg, pin.err)
 		}
 	}
-	for _, c := range df.files {
+	for _, c := range b.df.files {
 		data, ok := fl[path.Join(path.Dir(t.Dockerfile()), c.source)]
 		if !ok {
 			return nil, fmt.Errorf("the Dockerfile copies %s, which does not exist", c.source)
 		}
 		b.l.Files = append(b.l.Files, File{Path: c.target, Mode: c.mode, Data: data})
 	}
-	b.l.Config = Config{User: df.user, Workdir: df.workdir, Shell: df.shell, Labels: df.labels}
+	b.l.Config = Config{User: b.df.user, Workdir: b.df.workdir, Shell: b.df.shell, Labels: b.df.labels}
 	return &b.l, nil
+}
+
+// build runs the recipe of t with the build arguments of the Dockerfile and
+// of With. It does not check the values of the pins.
+func (t Template) build(p Platform, fl map[string][]byte) (*layerBuilder, error) {
+	if p.Arch != "amd64" && p.Arch != "arm64" {
+		return nil, fmt.Errorf("the architecture %q has no agent packages", p.Arch)
+	}
+	recipe := recipes[t.Name]
+	if recipe == nil {
+		return nil, errors.New("no recipe")
+	}
+	df, err := parseDockerfile(string(fl[t.Dockerfile()]), t.args)
+	if err != nil {
+		return nil, fmt.Errorf("read the Dockerfile: %w", err)
+	}
+	b := &layerBuilder{p: p, df: df, hosts: t.Hosts}
+	recipe(b)
+	if b.versionArg == "" {
+		b.fail("the recipe has no version")
+	}
+	if b.err != nil {
+		return nil, b.err
+	}
+	return b, nil
 }
 
 // layerBuilder collects the parts of a Layer. It keeps the first error.
@@ -276,7 +289,9 @@ type layerBuilder struct {
 	hosts []string
 	l     Layer
 	pins  []Pin
-	err   error
+	// versionArg is the build argument with the version of the agent.
+	versionArg string
+	err        error
 }
 
 func (b *layerBuilder) fail(format string, args ...any) {
@@ -294,6 +309,13 @@ func (b *layerBuilder) arg(name string) string {
 	return v
 }
 
+// version returns the value of the build argument name, which is the
+// version of the agent.
+func (b *layerBuilder) version(name string) string {
+	b.versionArg = name
+	return b.arg(name)
+}
+
 // npmArch is the architecture in the names of the npm packages.
 func (b *layerBuilder) npmArch() string {
 	if b.p.Arch == "amd64" {
@@ -308,6 +330,10 @@ func (b *layerBuilder) argArch() string { return strings.ToUpper(b.p.Arch) }
 // npmPackage is a package of the npm registry.
 type npmPackage struct {
 	name, version string
+	// versionArg is the build argument with the version of a package that
+	// has its own versions. It is empty for a package whose version comes
+	// from the version of the agent.
+	versionArg string
 	// pin is the build argument with the integrity value.
 	pin string
 	// parent is the package that has this one as a dependency. npm puts the
@@ -321,7 +347,10 @@ type npmPackage struct {
 }
 
 func (b *layerBuilder) npm(n npmPackage) {
-	pin := Pin{Arg: n.pin, Value: b.arg(n.pin), URL: NPMTarball(n.name, n.version), Package: n.name, Version: n.version}
+	if n.versionArg != "" {
+		n.version = b.arg(n.versionArg)
+	}
+	pin := Pin{Arg: n.pin, Value: b.arg(n.pin), URL: NPMTarball(n.name, n.version), Package: n.name, Version: n.version, VersionArg: n.versionArg}
 	digest, err := decodeIntegrity(pin.Value)
 	pin.err = err
 	folder := n.folder

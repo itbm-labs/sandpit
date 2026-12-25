@@ -27,6 +27,7 @@ See [OAuth logins](../../docs/credentials.md#oauth-logins).
 | Label | Value |
 | --- | --- |
 | `io.sandpit.agent.name` | `claude` |
+| `io.sandpit.agent.version` | The version of the agent |
 | `io.sandpit.agent.command` | `["claude","--dangerously-skip-permissions"]` |
 | `io.sandpit.agent.services` | `["anthropic","aws","github"]` |
 | `io.sandpit.agent.rules` | `["api.anthropic.com:443","claude.com:443","platform.claude.com:443","console.anthropic.com:443"]` |

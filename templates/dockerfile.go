@@ -38,7 +38,9 @@ type copyFile struct {
 // parser for each Dockerfile: it accepts only the forms that the agent
 // templates use, and it returns an error for each other form, so that no
 // change of a Dockerfile gets lost. It does not read the commands of RUN.
-func parseDockerfile(src string) (*dockerfile, error) {
+// args are values that replace the default values of build arguments after
+// FROM, as --build-arg does.
+func parseDockerfile(src string, args map[string]string) (*dockerfile, error) {
 	d := &dockerfile{args: map[string]string{}, labels: map[string]string{}}
 	from := false
 	for _, in := range joinLines(src) {
@@ -58,6 +60,9 @@ func parseDockerfile(src string) (*dockerfile, error) {
 			// An argument before FROM is only for FROM. An argument with no
 			// default value comes from the build (TARGETARCH).
 			if k, v, ok := strings.Cut(rest, "="); ok && from {
+				if a, set := args[k]; set {
+					v = a
+				}
 				err = d.arg(k, v)
 			}
 		case "RUN":
@@ -83,6 +88,11 @@ func parseDockerfile(src string) (*dockerfile, error) {
 	}
 	if !from {
 		return nil, errors.New("no FROM instruction")
+	}
+	for k := range args {
+		if _, ok := d.args[k]; !ok {
+			return nil, fmt.Errorf("no ARG %s", k)
+		}
 	}
 	return d, nil
 }
@@ -124,7 +134,7 @@ func (d *dockerfile) arg(k, v string) error {
 
 // plainWord returns s when it is one word with no quotes and no variables.
 func plainWord(s string) (string, error) {
-	if s == "" || strings.ContainsAny(s, " \t'\"\\$`") {
+	if s == "" || strings.ContainsAny(s, " \t\r\n'\"\\$`") {
 		return "", fmt.Errorf("%q is not one plain word", s)
 	}
 	return s, nil
@@ -150,8 +160,8 @@ func shellForm(s string) ([]string, error) {
 }
 
 // label reads the pairs of a LABEL instruction: key="value" or
-// key='value'. A value in double quotes must have no escape and no
-// variable.
+// key='value'. A value in double quotes must have no escape. It can be one
+// build argument, "${NAME}", and it must have no other variable.
 func (d *dockerfile) label(s string) error {
 	for s != "" {
 		k, rest, ok := strings.Cut(s, "=")
@@ -167,7 +177,13 @@ func (d *dockerfile) label(s string) error {
 			return fmt.Errorf("the value of %s has no end", k)
 		}
 		if quote == '"' && strings.ContainsAny(v, "\\$") {
-			return fmt.Errorf("the value of %s has an escape or a variable", k)
+			name, start := strings.CutPrefix(v, "${")
+			name, end := strings.CutSuffix(name, "}")
+			value, known := d.args[name]
+			if !start || !end || !known {
+				return fmt.Errorf("the value of %s has an escape or a variable", k)
+			}
+			v = value
 		}
 		if tail != "" && !strings.HasPrefix(tail, " ") {
 			return fmt.Errorf("text after the value of %s", k)

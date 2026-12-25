@@ -31,6 +31,9 @@ const (
 	workflowFile = ".github/workflows/templates.yml"
 )
 
+// versionRe is the version of an agent.
+var versionRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+
 // repoRoot is the root of the repository, from the folder of this package.
 var repoRoot = filepath.Join("..", "..")
 
@@ -181,6 +184,9 @@ func TestTemplateLabels(t *testing.T) {
 			if !maps.Equal(l.Config.Labels, labels) {
 				t.Errorf("the layer of the daemon has the labels %q, the Dockerfile %q", l.Config.Labels, labels)
 			}
+			if v := labels["io.sandpit.agent.version"]; !versionRe.MatchString(v) {
+				t.Errorf("label io.sandpit.agent.version %q", v)
+			}
 			name := labels["io.sandpit.agent.name"]
 			a, ok := agents.Lookup(name)
 			if !ok {
@@ -276,7 +282,14 @@ func checkAgentDockerfile(t *testing.T, data string) {
 func dockerfileLabels(t *testing.T, data string) map[string]string {
 	t.Helper()
 	labels := map[string]string{}
+	args := map[string]string{}
 	for _, inst := range dockerfileInstructions(data) {
+		if arg, ok := cutKeyword(inst, "ARG"); ok {
+			if k, v, ok := strings.Cut(strings.TrimSpace(arg), "="); ok {
+				args[k] = v
+			}
+			continue
+		}
 		rest, ok := cutKeyword(inst, "LABEL")
 		if !ok {
 			continue
@@ -313,6 +326,15 @@ func dockerfileLabels(t *testing.T, data string) map[string]string {
 					t.Fatalf("LABEL %s: no closing quote", key)
 				}
 				rest = rest[i+1:]
+				// A build argument in double quotes, "${NAME}".
+				if name, ok := strings.CutPrefix(val.String(), "${"); ok {
+					v, ok := args[strings.TrimSuffix(name, "}")]
+					if !ok {
+						t.Fatalf("LABEL %s: no ARG for %q", key, val.String())
+					}
+					val.Reset()
+					val.WriteString(v)
+				}
 			default:
 				end := strings.IndexAny(rest, " \t")
 				if end < 0 {
@@ -461,16 +483,17 @@ func TestTemplatesInWorkflow(t *testing.T) {
 func TestDockerfileLabels(t *testing.T) {
 	data := `# syntax=docker/dockerfile:1
 FROM x
+ARG X_VERSION=1.2.3
 # A comment.
 LABEL a="b c" \
       # A comment line in a continuation.
       io.sandpit.agent.command='["a","b c"]' \
       e="q\"uote" f=plain
-label g='h'
+label g='h' v="${X_VERSION}"
 RUN echo LABEL x=y
 `
 	got := dockerfileLabels(t, data)
-	want := map[string]string{"a": "b c", "io.sandpit.agent.command": `["a","b c"]`, "e": `q"uote`, "f": "plain", "g": "h"}
+	want := map[string]string{"a": "b c", "io.sandpit.agent.command": `["a","b c"]`, "e": `q"uote`, "f": "plain", "g": "h", "v": "1.2.3"}
 	if !maps.Equal(got, want) {
 		t.Errorf("labels %q, want %q", got, want)
 	}

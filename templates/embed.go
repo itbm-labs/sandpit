@@ -10,7 +10,8 @@
 // The daemon makes a template with no Docker: Template.Layer gives the
 // downloads, the files and the links that the template adds to the base
 // image, and the change of the image config. The Dockerfile has the pinned
-// versions and checksums (see layer.go).
+// versions and checksums (see layer.go). Template.With changes the version
+// of the agent (see release.go).
 //
 // Each official agent template has a derived name, for example
 // "sandpit.invalid/claude-code:3f9a1c2b7d4e". The tag is a short hash of the
@@ -36,6 +37,7 @@ import (
 	"fmt"
 	"hash"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -91,6 +93,9 @@ type Template struct {
 	// image and Docker Hub (for the Dockerfile frontend) are not in the
 	// list: see FrontendHosts and BaseHosts.
 	Hosts []string
+
+	// args are the build arguments that With changed.
+	args map[string]string
 }
 
 // npmHosts are the hosts of an agent that the build installs with npm.
@@ -181,6 +186,7 @@ func ForAgent(agent string) (Template, bool) {
 
 func (t Template) clone() Template {
 	t.Hosts = slices.Clone(t.Hosts)
+	t.args = maps.Clone(t.args)
 	return t
 }
 

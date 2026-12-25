@@ -49,6 +49,7 @@ RUN set -eux; \
 # platform.claude.com and console.anthropic.com. The daemon keeps the real
 # tokens of a login on the host.
 LABEL io.sandpit.agent.name="claude" \
+      io.sandpit.agent.version="${CLAUDE_CODE_VERSION}" \
       io.sandpit.agent.command='["claude","--dangerously-skip-permissions"]' \
       io.sandpit.agent.services='["anthropic","aws","github"]' \
       io.sandpit.agent.rules='["api.anthropic.com:443","claude.com:443","platform.claude.com:443","console.anthropic.com:443"]' \

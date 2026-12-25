@@ -64,6 +64,7 @@ COPY --chmod=0644 settings.json /etc/gemini-cli/settings.json
 # The sandbox is the isolation boundary, so Gemini CLI runs in YOLO mode
 # (no approval prompts).
 LABEL io.sandpit.agent.name="gemini" \
+      io.sandpit.agent.version="${GEMINI_CLI_VERSION}" \
       io.sandpit.agent.command='["gemini","--yolo"]' \
       io.sandpit.agent.services='["google","github"]' \
       io.sandpit.agent.rules='["generativelanguage.googleapis.com:443","accounts.google.com:443","oauth2.googleapis.com:443","cloudcode-pa.googleapis.com:443"]' \

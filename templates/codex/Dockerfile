@@ -50,6 +50,7 @@ RUN set -eux; \
 # token host auth.openai.com and the API host chatgpt.com. The daemon keeps
 # the real tokens of a login on the host.
 LABEL io.sandpit.agent.name="codex" \
+      io.sandpit.agent.version="${CODEX_VERSION}" \
       io.sandpit.agent.command='["codex","--dangerously-bypass-approvals-and-sandbox"]' \
       io.sandpit.agent.services='["openai","github"]' \
       io.sandpit.agent.rules='["api.openai.com:443","auth.openai.com:443","chatgpt.com:443"]' \

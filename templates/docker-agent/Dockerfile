@@ -99,6 +99,7 @@ RUN --network=none set -eux; \
 # The variables turn off the telemetry, its banner and the
 # first-run tour.
 LABEL io.sandpit.agent.name="docker-agent" \
+      io.sandpit.agent.version="${DOCKER_AGENT_VERSION}" \
       io.sandpit.agent.command='["docker-agent","run","--yolo","/etc/docker-agent/sandpit.yaml"]' \
       io.sandpit.agent.services='["anthropic","openai","google","aws","openrouter","groq","mistral","xai","github"]' \
       io.sandpit.agent.rules='["api.anthropic.com:443","api.openai.com:443","generativelanguage.googleapis.com:443","openrouter.ai:443","api.groq.com:443","api.mistral.ai:443","api.x.ai:443","models.dev:443"]' \

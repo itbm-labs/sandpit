@@ -82,6 +82,7 @@ RUN --network=none set -eux; \
 # allowed (--trust-all-tools). The rules are the hosts of the kiro
 # service. The sign-in and telemetry hosts are not in the rules.
 LABEL io.sandpit.agent.name="kiro" \
+      io.sandpit.agent.version="${KIRO_CLI_VERSION}" \
       io.sandpit.agent.command='["kiro-cli","chat","--trust-all-tools"]' \
       io.sandpit.agent.services='["kiro","github"]' \
       io.sandpit.agent.rules='["q.us-east-1.amazonaws.com:443","q.eu-central-1.amazonaws.com:443","runtime.us-east-1.kiro.dev:443","runtime.eu-central-1.kiro.dev:443","management.us-east-1.kiro.dev:443","management.eu-central-1.kiro.dev:443"]' \

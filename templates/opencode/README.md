@@ -17,6 +17,7 @@ $ sandpit run opencode
 | Label | Value |
 | --- | --- |
 | `io.sandpit.agent.name` | `opencode` |
+| `io.sandpit.agent.version` | The version of the agent |
 | `io.sandpit.agent.command` | `["opencode"]` |
 | `io.sandpit.agent.services` | `["anthropic","openai","google","aws","openrouter","groq","mistral","xai","github"]` |
 | `io.sandpit.agent.rules` | `["models.opencode.ai:443","opencode.ai:443","api.anthropic.com:443","api.openai.com:443","generativelanguage.googleapis.com:443","openrouter.ai:443","api.groq.com:443","api.mistral.ai:443","api.x.ai:443"]` |

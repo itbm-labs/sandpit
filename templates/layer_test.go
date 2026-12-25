@@ -47,7 +47,7 @@ var (
 func TestLayerDownloads(t *testing.T) {
 	layersOf(t, func(t *testing.T, tp Template, p Platform, fl map[string][]byte, l *Layer) {
 		df := string(fl[tp.Dockerfile()])
-		d, err := parseDockerfile(df)
+		d, err := parseDockerfile(df, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +113,7 @@ func TestLayerUsesEachPin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d, err := parseDockerfile(string(fl[tp.Dockerfile()]))
+		d, err := parseDockerfile(string(fl[tp.Dockerfile()]), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +197,7 @@ func TestLayerClaude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := parseDockerfile(string(fl[tp.Dockerfile()]))
+	d, err := parseDockerfile(string(fl[tp.Dockerfile()]), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
