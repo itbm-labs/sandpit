@@ -1739,6 +1739,13 @@ export interface ReviewApply {
      * DryRun Check the changes and tell what the daemon would do. Write nothing.
      */
     "dry_run"?: boolean | null;
+
+    /**
+     * Expect The changes that you saw, with their digests. When `expect` has
+     * an item for a folder of `paths`, give an item for each change in
+     * the folder: a change with no item is then in conflict, and
+     * `overwrite` does not apply it.
+     */
     "expect"?: ReviewExpect[] | null;
 
     /**
