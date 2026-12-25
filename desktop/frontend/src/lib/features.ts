@@ -10,6 +10,9 @@ export const FeatureBaseTemplates = "base-templates";
 /** FeatureAgentConfig: a sandbox can get a copy of the user's own configuration of its agent. */
 export const FeatureAgentConfig = "agent-config";
 
+/** FeaturePackageCaches: a new sandbox can have package caches that sandboxes share. */
+export const FeaturePackageCaches = "package-caches";
+
 /**
  * useFeature tells if the daemon has a function. It is false until the daemon
  * answers, and with a daemon that does not tell its functions.

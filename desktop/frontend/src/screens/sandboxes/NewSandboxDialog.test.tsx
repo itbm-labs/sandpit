@@ -49,6 +49,7 @@ describe("New sandbox dialog", () => {
     await waitFor(() => expect(within(dialog).getByRole("option", { name: "libkrun" })).toBeTruthy());
     expect(within(dialog).queryByLabelText("Base template")).toBeNull();
     expect(within(dialog).queryByLabelText("Your own configuration of the agent")).toBeNull();
+    expect(within(dialog).queryByRole("group", { name: "Package managers" })).toBeNull();
     expect(((await create(opened))[0] as { template?: string }).template).toBeUndefined();
   });
 
@@ -66,5 +67,18 @@ describe("New sandbox dialog", () => {
     fireEvent.change(base, { target: { value: "full" } });
     expect(within(dialog).queryByText(/needs the base template Full/)).toBeNull();
     expect(await create(opened)).toMatchObject([{ template: "full", display: { width: 1280, height: 800 } }]);
+  });
+
+  it("asks for package caches, and tells about the ones for all projects", async () => {
+    const opened = open();
+    const { dialog } = opened;
+    fireEvent.change(within(dialog).getByLabelText("Mode"), { target: { value: "direct" } });
+    fireEvent.change(dialog.querySelector("#ns-workspace") as HTMLInputElement, { target: { value: "/home/dev/src/webapp" } });
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: "npm" }));
+    expect(within(dialog).queryByText(/Only one running sandbox at a time/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "cargo" }));
+    expect(within(dialog).getByText(/Only one running sandbox at a time/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Share the caches with"), { target: { value: "all" } });
+    expect(await create(opened)).toMatchObject([{ caches: ["npm", "cargo"], cache_scope: "all" }]);
   });
 });

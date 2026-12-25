@@ -63,6 +63,18 @@
     "commands": ["sandpit create claude /home/dev/src/api --agent-config=false"]
   },
   {
+    "name": "package caches for all projects",
+    "request": {
+      "agent": "claude",
+      "mode": "direct",
+      "start": true,
+      "workspace": "/home/dev/src/api",
+      "caches": ["npm", "go"],
+      "cache_scope": "all"
+    },
+    "commands": ["sandpit create claude /home/dev/src/api --cache npm --cache go --cache-scope all"]
+  },
+  {
     "name": "more folders in review mode",
     "request": {
       "agent": "claude",

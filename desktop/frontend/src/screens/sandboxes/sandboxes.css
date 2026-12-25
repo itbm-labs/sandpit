@@ -390,3 +390,10 @@ th[aria-sort="descending"] .th-sort::after {
 .agent-line:not(:empty) {
   margin-top: 4px;
 }
+
+/* The package managers of the package caches, on one or two lines. */
+.cache-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}

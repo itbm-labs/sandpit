@@ -58,6 +58,10 @@ export interface Form {
   mounts: MountRow[];
   shadows: string;
   worktree: string;
+  /** caches are the names of the package caches (lib/caches.ts). */
+  caches: string[];
+  /** cacheScope tells which sandboxes share the caches. "": those of the project. */
+  cacheScope: "" | "all";
   network: "" | "allow-all" | "deny-all";
   sshAgent: boolean;
   sshKeys: string[];
@@ -87,6 +91,8 @@ export function newForm(): Form {
     mounts: [],
     shadows: "",
     worktree: "",
+    caches: [],
+    cacheScope: "",
     network: "",
     sshAgent: false,
     sshKeys: [],
@@ -108,6 +114,7 @@ export const advancedFields = [
   "mounts",
   "shadows",
   "worktree",
+  "caches",
   "network",
   "sshAgent",
   "mcp",
@@ -522,6 +529,18 @@ export function checkForm(f: Form, facts: Facts): Checked {
   if (applies.worktree && worktree !== "") {
     set("worktree", branchProblem(worktree));
     req.worktree = worktree;
+  }
+
+  if (f.caches.length > 0) {
+    if (f.kits.trim() !== "") {
+      set("caches", "A sandbox with kits cannot have package caches. Clear the caches, or remove the kits.");
+    } else if (f.mode === "mountless" && f.cacheScope !== "all") {
+      set("caches", "A sandbox with no folder has no project. Share the caches between all projects, or clear them.");
+    }
+    req.caches = f.caches as api.PackageCacheName[];
+    if (f.cacheScope !== "") {
+      req.cache_scope = f.cacheScope as api.PackageCacheScope;
+    }
   }
 
   if (f.sshAgent) {
