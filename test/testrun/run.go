@@ -63,8 +63,11 @@ type result struct {
 	Seconds float64 `json:"seconds"`
 	// Errors are the first lines of the errors of a failed test.
 	Errors []string `json:"errors,omitempty"`
-	// stopped tells that the test did not end.
+	// stopped tells that the test stopped its test program: it did not end,
+	// or it ended with a panic. The later tests of the package did not run.
 	stopped bool
+	// panicked tells that the test wrote the start of a panic.
+	panicked bool
 }
 
 // name returns the package and the test, with no name of the module.
@@ -219,6 +222,8 @@ type testRun struct {
 	errors  []string
 	// more tells that errors does not have all lines.
 	more bool
+	// panicked tells that the output has the start of a panic.
+	panicked bool
 }
 
 // line is a line of output of a test.
@@ -236,6 +241,15 @@ type topRun struct {
 	size  int
 }
 
+// programEnd is what a test program wrote after its tests.
+type programEnd struct {
+	// complete tells that the program wrote PASS or FAIL: all of its tests
+	// ended.
+	complete bool
+	// panic has the lines of a panic outside of the tests.
+	panic []string
+}
+
 // collector reads the events of go test.
 type collector struct {
 	out     io.Writer
@@ -246,6 +260,8 @@ type collector struct {
 	running map[string]map[string]*topRun
 	// builds has the output of each build that failed.
 	builds map[string][]string
+	// ends has the end of each test program.
+	ends map[string]*programEnd
 	// failed has the failed tests and packages.
 	failed []result
 	// packages has the outcome of each package, and tests has the outcome of
@@ -260,6 +276,7 @@ type collector struct {
 func (c *collector) read(r io.Reader) error {
 	c.running = map[string]map[string]*topRun{}
 	c.builds = map[string][]string{}
+	c.ends = map[string]*programEnd{}
 	c.packages = map[string]string{}
 	c.tests = map[string]string{}
 	c.count = map[string]int{}
@@ -306,6 +323,7 @@ func (c *collector) event(e event) {
 func (c *collector) packageEvent(e event) {
 	switch e.Action {
 	case "output":
+		c.end(e.Package).output(e.Output)
 		// go test shows these lines of a package that passed only with -v.
 		if c.verbose || e.Output != "PASS\n" && !strings.HasPrefix(e.Output, "coverage: ") {
 			_, _ = io.WriteString(c.out, e.Output)
@@ -315,8 +333,37 @@ func (c *collector) packageEvent(e event) {
 	}
 }
 
+// end returns the end of the test program of a package.
+func (c *collector) end(pkg string) *programEnd {
+	p := c.ends[pkg]
+	if p == nil {
+		p = &programEnd{}
+		c.ends[pkg] = p
+	}
+	return p
+}
+
+// output handles a line of output that belongs to no test.
+func (p *programEnd) output(l string) {
+	switch {
+	case l == "PASS\n" || l == "FAIL\n":
+		p.complete = true
+	case isPanic(l) || len(p.panic) > 0 && !strings.HasPrefix(l, "FAIL\t"):
+		p.panic = append(p.panic, cleanLine(l))
+	}
+}
+
+// isPanic tells if a line of output is the start of a panic.
+func isPanic(l string) bool {
+	return strings.HasPrefix(l, "panic: ") || strings.HasPrefix(l, "fatal error: ")
+}
+
 // endPackage records the end of a package. A test that still runs at that
 // time did not end: the program panicked, stopped or reached its time limit.
+// A program that stopped also makes a failure of its package when no test
+// shows it. Else a list of known failures could hide the tests that did not
+// run. go test does not tell the exit code of the program: an exit after the
+// tests with no output looks the same as a failed test.
 func (c *collector) endPackage(e event) {
 	var left []string
 	for name := range c.running[e.Package] {
@@ -334,11 +381,27 @@ func (c *collector) endPackage(e event) {
 	if e.Action != fail {
 		return
 	}
-	if slices.ContainsFunc(c.failed, func(r result) bool { return r.Package == e.Package }) {
+	end := c.end(e.Package)
+	failed, stopped := false, false
+	for i := range c.failed {
+		r := &c.failed[i]
+		if r.Package != e.Package {
+			continue
+		}
+		// A test can also write the panic of another program. Then its own
+		// program goes on to the end.
+		r.stopped = r.stopped || r.panicked && !end.complete
+		failed, stopped = true, stopped || r.stopped
+	}
+	if stopped || failed && end.complete && len(end.panic) == 0 {
 		return
 	}
 	r := result{Package: e.Package, Outcome: fail, Seconds: e.Elapsed}
-	if out, ok := c.builds[e.FailedBuild]; ok && e.FailedBuild != "" {
+	if len(end.panic) > 0 {
+		r.Errors = cutLines(append([]string{"the test program ended with a panic outside of its tests"}, end.panic...))
+	} else if failed {
+		r.Errors = []string{"the test program ended before all of its tests ran; see the log"}
+	} else if out, ok := c.builds[e.FailedBuild]; ok && e.FailedBuild != "" {
 		r.Errors = append(r.Errors, "the build failed")
 		for _, l := range out {
 			r.Errors = append(r.Errors, cleanLine(l))
@@ -382,6 +445,7 @@ func (c *collector) testEvent(e event) {
 
 // testOutput handles a line of output of a test.
 func (c *collector) testOutput(tr *topRun, t *testRun, e event) {
+	t.panicked = t.panicked || isPanic(e.Output)
 	if isError(t, e) {
 		if len(t.errors) < maxErrorLines {
 			// go test indents the lines of a test by four spaces.
@@ -411,8 +475,7 @@ func isError(t *testRun, e event) bool {
 	if e.OutputType != "" {
 		return false
 	}
-	if strings.HasPrefix(e.Output, "panic: ") || strings.HasPrefix(e.Output, "fatal error: ") ||
-		strings.HasPrefix(e.Output, "WARNING: DATA RACE") {
+	if isPanic(e.Output) || strings.HasPrefix(e.Output, "WARNING: DATA RACE") {
 		return true
 	}
 	// The names of the tests that run at the time limit of the program.
@@ -484,7 +547,7 @@ func (tr *topRun) failures(pkg string, seconds float64, ended bool) []result {
 		if child && len(t.errors) == 0 {
 			continue
 		}
-		r := result{Package: pkg, Test: name, Outcome: fail, Errors: t.errors}
+		r := result{Package: pkg, Test: name, Outcome: fail, Errors: t.errors, panicked: t.panicked}
 		if !strings.Contains(name, "/") {
 			r.Seconds = seconds
 		}
@@ -545,8 +608,8 @@ func (c *collector) summary(known map[string]string, d time.Duration) summary {
 	}
 	s := summary{reasons: known, count: c.count, time: d.Round(time.Second)}
 	for _, r := range c.failed {
-		// A test that did not end stopped the other tests of its package,
-		// so it always fails the run.
+		// A test that stopped its program also stopped the other tests of
+		// its package, so it always fails the run.
 		if known[r.topName()] != "" && !r.stopped {
 			s.known = append(s.known, r)
 		} else {

@@ -1,6 +1,7 @@
 # The unit tests that fail on Windows, for a known reason. The windows job of
 # .github/workflows/ci.yml shows their failures and does not fail for them
-# (testrun run -known). Each other failed test fails the job.
+# (testrun run -known). Each other failed test fails the job. A test that stops
+# its test program, for example with a panic, also fails the job.
 #
 # Each line has the folder of a package, its tests, and the reason after a
 # number sign. When you correct a test, remove it from this file: the job shows
@@ -52,7 +53,7 @@ internal/server TestAuthorizeCreate TestInspectKit TestMCPHooks TestPullKit Test
 internal/server TestReviewModeSandbox TestSandboxKitHooks TestSandboxLifecycle # Unix paths, which are not absolute on Windows.
 internal/server TestSystemInfoSSHAgent TestTokensHooks # Unix paths, which are not absolute on Windows.
 
-internal/service TestLaunchdLifecycle TestLaunchdStatusDisabled TestNewSystemdKind # The services of Linux and macOS (systemd and launchd).
+internal/service TestLaunchdLifecycle TestLaunchdNoGUI TestLaunchdStatusDisabled TestNewSystemdKind # The services of Linux and macOS (systemd and launchd).
 internal/service TestSystemdInstallWritesUnit # The services of Linux and macOS (systemd and launchd).
 
 internal/templates TestEnsureDisk TestEnsureDiskFailure # Windows does not replace an open file, and the fake builder makes no sparse file.

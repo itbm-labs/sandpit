@@ -92,6 +92,143 @@ func TestPanic(t *testing.T) { var m map[string]int; m["a"] = 1 }
 `,
 }
 
+// module2 is a module whose test programs do not end in the usual way. Each
+// package has the failed test TestKnown.
+var module2 = map[string]string{
+	"go.mod": "module example.com/m\n\ngo 1.24\n",
+	// The later test never runs.
+	"panic/p_test.go": `package panic
+
+import "testing"
+
+func TestKnown(t *testing.T) {
+	t.Run("sub", func(t *testing.T) { var m map[string]int; m["a"] = 1 })
+}
+func TestReal(t *testing.T)  { t.Error("real") }
+`,
+	// The panic comes after more error lines than testrun keeps.
+	"errors/e_test.go": `package errors
+
+import "testing"
+
+func TestKnown(t *testing.T) {
+	for range 100 {
+		t.Error("one more")
+	}
+	panic("late")
+}
+func TestReal(t *testing.T) { t.Error("real") }
+`,
+	"other/o_test.go": `package other
+
+import (
+	"testing"
+	"time"
+)
+
+func TestKnown(t *testing.T) { t.Error("known") }
+func TestReal(t *testing.T) {
+	go func() { panic("in a goroutine") }()
+	time.Sleep(time.Minute)
+}
+`,
+	"exit/e_test.go": `package exit
+
+import (
+	"os"
+	"testing"
+)
+
+func TestKnown(t *testing.T) { os.Exit(1) }
+func TestReal(t *testing.T)  { t.Error("real") }
+`,
+	"main/m_test.go": `package main
+
+import "testing"
+
+func TestMain(m *testing.M)  { m.Run(); panic("after the tests") }
+func TestKnown(t *testing.T) { t.Error("known") }
+`,
+	// The panic of another program does not stop the tests.
+	"child/c_test.go": `package child
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestKnown(t *testing.T) {
+	fmt.Println("panic: in a program that the test runs")
+	t.Error("known")
+}
+func TestFine(t *testing.T) {}
+`,
+}
+
+// TestKnownStops checks that a list of known failures does not hide the end
+// of a test program: the later tests of the package did not run.
+func TestKnownStops(t *testing.T) {
+	dir := t.TempDir()
+	var known strings.Builder
+	for name, text := range module2 {
+		write(t, dir, name, text)
+		if pkg, _, ok := strings.Cut(name, "/"); ok {
+			known.WriteString("example.com/m/" + pkg + " TestKnown # why\n")
+		}
+	}
+	list := write(t, dir, "known.txt", known.String())
+	t.Chdir(dir)
+	for _, k := range []string{"GOFLAGS", "GOWORK", "GO", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"} {
+		t.Setenv(k, "")
+	}
+	for pkg, want := range map[string][]string{
+		"panic":  {"=== Failed (1):\nFAIL example.com/m/panic TestKnown (", "panic: assignment to entry in nil map"},
+		"errors": {"=== Failed (1):\nFAIL example.com/m/errors TestKnown (", "one more"},
+		"other":  {"    example.com/m/other TestKnown (why)\n", "=== Failed (1):\nFAIL example.com/m/other TestReal (", "the test did not end", "panic: in a goroutine"},
+		"exit":   {"=== Failed (1):\nFAIL example.com/m/exit TestKnown (", "the test did not end"},
+		"main":   {"    example.com/m/main TestKnown (why)\n", "=== Failed (1):\nFAIL example.com/m/main (", "a panic outside of its tests", "panic: after the tests"},
+		"child":  nil,
+	} {
+		for _, v := range []string{"", "-v"} {
+			var out bytes.Buffer
+			args := []string{"run", "-known", list, "--", "-count=1", "./" + pkg}
+			if v != "" {
+				args = append(args, v)
+			}
+			err := run(args, &out)
+			if want == nil {
+				if err != nil {
+					t.Errorf("%s %s: %v, output:\n%s", pkg, v, err, out.String())
+				}
+				contains(t, pkg, out.String(), "1 passed, 1 failed", "    example.com/m/"+pkg+" TestKnown (why)\n")
+				continue
+			}
+			if !errors.Is(err, errFailed) {
+				t.Errorf("%s %s: %v, want a failure", pkg, v, err)
+			}
+			contains(t, pkg, out.String(), want...)
+		}
+	}
+}
+
+// A known test that stops the program with no text is a failure too.
+func TestEndBeforeLast(t *testing.T) {
+	in := `{"Action":"run","Package":"p","Test":"TestA"}
+{"Action":"output","Package":"p","Test":"TestA","Output":"    a_test.go:1: x\n","OutputType":"error"}
+{"Action":"fail","Package":"p","Test":"TestA"}
+{"Action":"output","Package":"p","Output":"FAIL\tp\t0.1s\n","OutputType":"frame"}
+{"Action":"fail","Package":"p"}
+`
+	c := &collector{out: &bytes.Buffer{}, results: &bytes.Buffer{}}
+	if err := c.read(strings.NewReader(in)); err != nil {
+		t.Fatal(err)
+	}
+	s := c.summary(map[string]string{"p TestA": "why"}, 0)
+	if len(s.known) != 1 || len(s.failed) != 1 || s.failed[0].Test != "" || !strings.Contains(s.failed[0].Errors[0], "before all of its tests ran") {
+		t.Errorf("known %+v, failed %+v", s.known, s.failed)
+	}
+}
+
 // TestRun runs the real go test on a module with each kind of failure.
 func TestRun(t *testing.T) {
 	dir := t.TempDir()
@@ -223,7 +360,8 @@ func TestLongErrors(t *testing.T) {
 	for range maxErrorLines + 5 {
 		in.WriteString(`{"Action":"output","Package":"p","Test":"TestA","OutputType":"error","Output":"    a_test.go:1: ` + strings.Repeat("x", 2*maxLineLength) + `\n"}` + "\n")
 	}
-	in.WriteString(`{"Action":"fail","Package":"p","Test":"TestA","Elapsed":1.5}` + "\n" + `{"Action":"fail","Package":"p"}` + "\n")
+	in.WriteString(`{"Action":"fail","Package":"p","Test":"TestA","Elapsed":1.5}` + "\n" +
+		`{"Action":"output","Package":"p","Output":"FAIL\n","OutputType":"frame"}` + "\n" + `{"Action":"fail","Package":"p"}` + "\n")
 	c := &collector{out: &bytes.Buffer{}, results: &bytes.Buffer{}}
 	if err := c.read(strings.NewReader(in.String())); err != nil {
 		t.Fatal(err)

@@ -312,9 +312,12 @@ To write a test that runs on each system:
 
 Some tests were written for Linux and fail on Windows.
 `test/testrun/windows-failures.txt` names these tests, with the reason. A
-failure of a test in this file does not fail the job. CI shows a notice for
-each test of the file that did not fail. When you correct a test, remove it
-from the file. Do not add a test when the code or the test can be corrected.
+failure of a test in this file does not fail the job. A test that stops its
+test program always fails the job, also when it is in the file, because the
+later tests of the package do not run. Examples are a panic, an `os.Exit` and
+a time limit. CI shows a notice for each test of the file that did not fail.
+When you correct a test, remove it from the file. Do not add a test when the
+code or the test can be corrected.
 
 ### Unit tests with the real libkrun
 
