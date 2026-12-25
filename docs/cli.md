@@ -3224,8 +3224,14 @@ Secret values and OAuth logins never move. The target uses its own
 secrets for the services and the custom secrets of the sandbox. Set them
 on the target host. A sandbox can have secrets in its own scope. Move
 removes these secrets with the sandbox on the source, so move shows their
-names and asks first. --force does not ask. With --no-input, move stops
-and shows the command with --force.
+names and asks first.
+
+The checkpoints of the sandbox do not move. Move removes them with the
+sandbox on the source, so move asks first when you made some of them. To
+keep them, use --keep.
+
+--force does not ask. With --no-input, move stops and shows the command
+with --force.
 
 The CLI connects to HOST with the saved credentials of the host.
 SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.
@@ -3236,7 +3242,7 @@ Options:
 | --- | --- |
 | `--backend STRING` | Backend of the sandbox on the target (default: the backend of the sandbox). |
 | `--drop-mounts` | Leave out the extra mounts of the sandbox. |
-| `--force` | Do not ask before move removes the secrets of the sandbox on the source. |
+| `--force` | Do not ask before move removes the secrets and the checkpoints of the sandbox on the source. |
 | `--keep` | Keep the sandbox on the source, stopped. |
 | `--name STRING` | Name of the sandbox on the target (default: the same name). |
 | `--no-start` | Do not start the sandbox on the target. |

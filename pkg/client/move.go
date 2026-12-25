@@ -69,9 +69,10 @@ type MoveOptions struct {
 	// when the source sandbox ran.
 	Start *bool
 	// Force removes the source sandbox also when it has secrets in its
-	// own scope. These secrets do not move, so the remove deletes them.
-	// Without Force and Keep, Move stops with an error that matches
-	// ErrSecretsStay before it changes anything.
+	// own scope, or checkpoints that a user made. They do not move, so the
+	// remove deletes them. Without Force and Keep, Move stops with an error
+	// that matches ErrSecretsStay or ErrCheckpointsStay, or both, before it
+	// changes anything.
 	Force bool
 	// Progress, when it is set, gets each step. Move calls it from one
 	// goroutine at a time.
@@ -97,6 +98,10 @@ var (
 	// scope, which do not move and which the remove of the source deletes.
 	// Use MoveOptions.Force or MoveOptions.Keep.
 	ErrSecretsStay = errors.New("the sandbox has secrets in its own scope that do not move")
+	// ErrCheckpointsStay tells that the source sandbox has checkpoints that
+	// a user made. Checkpoints do not move, and the remove of the source
+	// deletes them. Use MoveOptions.Force or MoveOptions.Keep.
+	ErrCheckpointsStay = errors.New("the sandbox has checkpoints that do not move")
 )
 
 // MoveCheckError tells that the target daemon cannot import the sandbox.
@@ -148,7 +153,9 @@ var moveRestoreTimeout = 5 * time.Minute
 //  3. CheckImport on the target. Each problem of the plan stops the move
 //     with a *MoveCheckError.
 //  4. Without Keep and Force, a source sandbox with secrets in its own
-//     scope stops the move with an error that matches ErrSecretsStay.
+//     scope stops the move with an error that matches ErrSecretsStay, and
+//     a source sandbox with checkpoints of a user stops it with an error
+//     that matches ErrCheckpointsStay.
 //  5. Move stops the source sandbox when it runs.
 //  6. ExportSandbox on the source streams the bundle into ImportSandbox on
 //     the target. Move waits for the import operation. The target starts
@@ -251,9 +258,10 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 	if !plan.Ok || len(plan.Problems) > 0 {
 		return nil, checkError(plan, m.o.Name, man.Sandbox.Name)
 	}
-	if secrets := moveValue(man.SandboxSecrets); len(secrets) > 0 && !m.o.Keep && !m.o.Force {
-		return nil, fmt.Errorf("%w: sandbox %s has %s; they stay on the source daemon, and the remove of the sandbox deletes them; set them on the target, or keep the source sandbox",
-			ErrSecretsStay, cleanText(m.name, maxMoveName), secretList(secrets))
+	if !m.o.Keep && !m.o.Force {
+		if err := m.checkStay(ctx, sb, man); err != nil {
+			return nil, err
+		}
 	}
 
 	// From here on, the source changes.
@@ -311,7 +319,48 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 		return res, nil
 	}
 	res.SourceRemoved = true
+	if n := moveValue(sb.Checkpoints); n > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("The checkpoints of sandbox %s do not move. The remove of the sandbox on the source daemon deleted %s.",
+			cleanText(sb.Name, maxMoveName), countCheckpoints(n)))
+	}
 	return res, nil
+}
+
+// checkStay refuses the move of a sandbox with data of the user that the
+// remove of the source deletes: the secrets of its own scope, and the
+// checkpoints that a user made. The daemon made the other checkpoints, and
+// also removes them itself. They only give a warning.
+func (m *mover) checkStay(ctx context.Context, sb *api.Sandbox, man *api.SandboxBundleManifest) error {
+	name := cleanText(m.name, maxMoveName)
+	var errs []error
+	if secrets := moveValue(man.SandboxSecrets); len(secrets) > 0 {
+		errs = append(errs, fmt.Errorf("%w: sandbox %s has %s; they stay on the source daemon, and the remove of the sandbox deletes them; set them on the target, or keep the source sandbox",
+			ErrSecretsStay, name, secretList(secrets)))
+	}
+	if moveValue(sb.Checkpoints) > 0 {
+		list, err := m.src.ListCheckpoints(ctx, m.id)
+		if err != nil {
+			return fmt.Errorf("source daemon: %w", err)
+		}
+		n := 0
+		for _, cp := range list {
+			if cp.Reason == api.CheckpointReasonManual {
+				n++
+			}
+		}
+		if n > 0 {
+			errs = append(errs, fmt.Errorf("%w: you made %s of sandbox %s; the remove of the sandbox on the source daemon deletes them; restore the one that you need before the move, or keep the source sandbox",
+				ErrCheckpointsStay, countCheckpoints(n), name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func countCheckpoints(n int) string {
+	if n == 1 {
+		return "1 checkpoint"
+	}
+	return fmt.Sprintf("%d checkpoints", n)
 }
 
 // copy streams the bundle of the source sandbox into an import on the
