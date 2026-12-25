@@ -133,8 +133,9 @@ type sbState struct {
 	streams atomic.Int64
 	// upstreams counts the open upstream connections.
 	upstreams atomic.Int64
-	// limiter limits the rate of the audit records of the sandbox.
-	limiter auditLimiter
+	// limiter limits the rate of the audit records of the sandbox. It is nil
+	// when the gateway has no audit log.
+	limiter *audit.Limiter
 	// misuse limits the reports of credential misuse.
 	misuse credentials.MisuseLimiter
 	// ownKeys has the time of the last own-credential alert for each host.
@@ -187,7 +188,7 @@ func (g *gw) state(id string) *sbState {
 	defer g.mu.Unlock()
 	st := g.sandbox[id]
 	if st == nil {
-		st = &sbState{}
+		st = &sbState{limiter: g.newAuditLimiter()}
 		g.sandbox[id] = st
 	}
 	return st
@@ -200,6 +201,9 @@ func (g *gw) forget(id string) {
 	g.mu.Unlock()
 	if st != nil {
 		st.misuse.Flush()
+		if st.limiter != nil {
+			st.limiter.Flush()
+		}
 	}
 }
 
@@ -297,8 +301,12 @@ accept:
 	return err
 }
 
+// dropGap is the shortest time between two records of dropStream. Tests
+// change it.
+var dropGap = time.Minute
+
 // dropStream writes the audit record of a stream over the limit. It writes
-// at most one record each second, with the number of dropped streams, so
+// at most one record in each dropGap, with the number of dropped streams, so
 // that a flood of connections does not flood the log. A timer writes the
 // count of the streams that the gateway closed after the last record.
 func (g *gw) dropStream(sb *Sandbox, st *sbState, h helperproto.StreamHeader) {
@@ -306,7 +314,7 @@ func (g *gw) dropStream(sb *Sandbox, st *sbState, h helperproto.StreamHeader) {
 	st.dropped++
 	st.dropHdr = h
 	now := time.Now()
-	if wait := time.Second - now.Sub(st.lastDrop); wait > 0 {
+	if wait := dropGap - now.Sub(st.lastDrop); wait > 0 {
 		if st.dropTimer == nil {
 			st.dropTimer = time.AfterFunc(wait, func() { g.flushDrops(sb, st) })
 		}

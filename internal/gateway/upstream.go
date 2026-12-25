@@ -499,16 +499,7 @@ func (t *UpstreamTransport) dialFailed(u *upstream, err error, start time.Time) 
 // the sandbox. A server that is down must not flood the log when the
 // caller tries again and again.
 func (t *UpstreamTransport) auditFailure(r audit.Record) {
-	g := t.g
-	if g.opts.Audit == nil {
-		return
-	}
-	st := g.state(t.sb.ID)
-	if st.limiter.bucket.take(time.Now(), auditRate, auditBurst) {
-		g.audit(r)
-		return
-	}
-	st.limiter.count(r, func() { g.flushAudit(r.Sandbox, st) })
+	t.g.auditCounted(t.g.state(t.sb.ID), r)
 }
 
 // proxy is the Proxy function of the transport. A plain HTTP request for a

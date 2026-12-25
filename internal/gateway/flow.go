@@ -374,7 +374,7 @@ func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 // misuseSummary reports the blocked requests that misuse only counted. r
 // and m are the last of them.
 func (f *flow) misuseSummary(r audit.Record, m *credentials.Misuse, s credentials.MisuseSummary) {
-	f.g.audit(audit.Record{
+	sum := audit.Record{
 		Sandbox:  r.Sandbox,
 		Host:     r.Host,
 		Port:     r.Port,
@@ -383,7 +383,13 @@ func (f *flow) misuseSummary(r audit.Record, m *credentials.Misuse, s credential
 		RuleID:   r.RuleID,
 		Reason:   cleanText(s.Text(), 1000),
 		Kind:     r.Kind,
-	})
+		Count:    s.Count,
+		Since:    s.Since.UTC(),
+	}
+	if len(s.Hosts) > 1 {
+		sum.Host, sum.Port = audit.ManyHosts, 0
+	}
+	f.g.audit(sum)
 	f.log.Warn("gateway: more credential misuse blocked", "count", s.Count, "last_host", r.Host, "last_service", m.Service)
 	f.misuseAlert(r, m, cleanText(s.Text(), 1000))
 }

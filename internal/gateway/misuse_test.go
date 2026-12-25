@@ -173,7 +173,7 @@ func TestMisuseFlood(t *testing.T) {
 	r := h.waitRecord("summary", func(r audit.Record) bool { return misuse(r) && strings.Contains(r.Reason, "more requests") })
 	if want := fmt.Sprintf("blocked %d more requests", total-full); !strings.Contains(r.Reason, want) ||
 		!strings.Contains(r.Reason, "Services: github. Hosts: plain.example.") ||
-		r.Sandbox != sandboxName || r.Host != "plain.example" || r.Port != 80 || r.Decision != "deny" || r.RuleID != ruleCredentialMisuse {
+		r.Sandbox != sandboxName || r.Host != "plain.example" || r.Port != 80 || r.Count != total-full || r.Decision != "deny" || r.RuleID != ruleCredentialMisuse {
 		t.Fatalf("summary %+v, want %q", r, want)
 	}
 	stop()

@@ -607,15 +607,7 @@ func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 // sandbox, also for an allow decision.
 func (f *flow) auditRateLimited(r audit.Record) audit.Record {
 	r = f.redact(r)
-	g := f.g
-	if g.opts.Audit == nil {
-		return r
-	}
-	if f.st.limiter.bucket.take(time.Now(), auditRate, auditBurst) {
-		g.audit(r)
-		return r
-	}
-	f.st.limiter.count(r, func() { g.flushAudit(r.Sandbox, f.st) })
+	f.g.auditCounted(f.st, r)
 	return r
 }
 

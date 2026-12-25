@@ -51,13 +51,5 @@ func (g *gw) auditHostPort(sandboxID string, r audit.Record, failed bool) {
 	g.mu.Lock()
 	st := g.sandbox[sandboxID]
 	g.mu.Unlock()
-	if st == nil {
-		g.audit(r)
-		return
-	}
-	if st.limiter.bucket.take(time.Now(), auditRate, auditBurst) {
-		g.audit(r)
-		return
-	}
-	st.limiter.count(r, func() { g.flushAudit(r.Sandbox, st) })
+	g.auditCounted(st, r)
 }

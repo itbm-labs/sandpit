@@ -767,9 +767,8 @@ applies to each of them:
   has the rule of the registry host, or the first deny. A request that the
   mirror answered itself has the rule ID `builtin:mirror`. Examples are the
   version check (`/v2/`), data from the cache, and a request that the
-  mirror does not serve. As for DNS records and deny records, the gateway
-  writes at most 50 of these records each second for a sandbox, after a
-  burst of 500. It counts the others in a summary record.
+  mirror does not serve. These records have the same limits as the records
+  of denied connections. See [Many records](#many-records).
 - The mirror is off for a sandbox when `mirror.enabled` was `false` at its
   start, or when the cache did not open. Then the gateway denies each
   connection to the mirror with the rule ID `builtin:gateway`.
@@ -779,8 +778,8 @@ applies to each of them:
 - A sandbox can have at most 1024 open connections and 1024 upstream
   connections at a time. The gateway closes extra connections and refuses
   extra upstream connections, with the rule ID `builtin:stream-limit`. It
-  writes at most one such record each second, with the number of closed
-  connections.
+  writes at most one record each minute for the closed connections, with
+  their number.
 - A connection that the gateway closed stays open in the network stack of
   the sandbox until the program closes it, or until the program sends
   nothing for 5 minutes. The gateway keeps at most 1024 such connections
@@ -1221,7 +1220,7 @@ The command has these options:
 | `--since TIME` | Only the records after a time (`2026-11-28T10:00:00Z`) or in the last period (`10m`, `2d`). |
 | `--limit N` | The newest N records. The default is 100. With `--limit 0 --follow`, the command shows only new records. |
 | `--wide` | Also the IP address, the bytes and the duration. |
-| `--summary` | One line for each destination and rule, with the number of records. |
+| `--summary` | One line for each destination and rule, with the number of records. The number includes the records that a [summary record](#many-records) stands for. |
 | `--follow` | Waits for new records. |
 
 Each record has these fields:
@@ -1230,7 +1229,7 @@ Each record has these fields:
 | --- | --- |
 | `time` | The time of the decision. |
 | `sandbox` | The sandbox name. |
-| `host`, `ip`, `port` | The destination. |
+| `host`, `ip`, `port` | The destination. The host `*` is for a [summary record](#many-records) of more than one host. |
 | `path_type` | `forward` (proxy settings), `intercepted` (TLS decrypted), `transparent` (no proxy settings), `tcp` (raw TCP), `dns`, `mirror` (a request to the [registry mirror](#registry-mirror)), `udp` (blocked UDP packets), or `icmp` (blocked `ping` packets). |
 | `decision` | `allow` or `deny`. |
 | `rule_id` | The rule that made the decision, or a built-in ID. |
@@ -1238,6 +1237,7 @@ Each record has these fields:
 | `kind` | `network`, or `credential-misuse` for a blocked secret. |
 | `bytes_sent`, `bytes_received`, `duration_ms` | The size and the duration of the connection. |
 | `method`, `path`, `status` | The HTTP request, for intercepted requests and mirror requests only. |
+| `count`, `since` | Only in a [summary record](#many-records): the number of the records that it stands for, and the time of the first one. |
 
 Built-in rule IDs:
 
@@ -1278,6 +1278,43 @@ The API gives the same records at `GET /v1/policy/log`, and the event
 stream sends a `network.decision` event for each record. See
 [API](api.md#events). For a SIEM, Sandpit also gives the records in the
 OCSF format. See [OCSF export](#ocsf-export).
+
+### Many records
+
+All sandboxes write to the same log file. So that a sandbox in a loop does
+not push the records of the other sandboxes out, Sandpit limits these
+records of each sandbox:
+
+- Denied connections and requests.
+- DNS queries.
+- Requests to the registry mirror.
+- Refused MCP calls.
+- Connections of the MCP gateway and of `host-port@1` that fail.
+
+There are two limits:
+
+- **Equal records.** The log gets the first 10 records of each minute with
+  the same destination and rule. One summary record at the end of the
+  minute stands for the others.
+- **All records of a sandbox.** The log gets 500 records at once, and then
+  one record each second. A record of more than 512 bytes counts as more
+  than one record. For the records over this limit, the log gets one summary
+  record each minute for each rule. When they are for more than one
+  host, the summary record has the host `*`.
+
+A summary record has the fields `count` and `since`, and its reason tells
+the number of records:
+
+```text
+590 more records like this in the last 1m0s. No rule matched, and …
+```
+
+`sandpit policy log` shows the open summaries at once, and does not wait for
+the end of the minute. The filter `--dest` does not find a host in a summary
+record with the host `*`.
+
+The records of allowed connections have no such limits. Sandpit always
+writes each of them.
 
 ### Open connections
 
@@ -1389,6 +1426,8 @@ The network records have these fields:
 - `traffic.bytes_out` and `traffic.bytes_in` are `bytes_sent` and
   `bytes_received`. `unmapped.sandpit.duration_ms` is the duration of the
   connection, because OCSF uses a duration only for aggregate records.
+- A [summary record](#many-records) has `count`, `start_time` and
+  `end_time`. No other record has them.
 - `http_request.url` has the scheme, the host, the port and the path. It
   never has the query or the fragment.
 - A DNS deny has `rcode` `NXDomain`, because the gateway answers a denied

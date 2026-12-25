@@ -981,9 +981,9 @@ func TestTransportFanout(t *testing.T) {
 // TestStreamLimitCount checks that each closed stream is counted in a
 // record (review finding: the count of the last second was lost).
 func TestStreamLimitCount(t *testing.T) {
-	old := streamLimit
-	streamLimit = 1
-	defer func() { streamLimit = old }()
+	old, oldGap := streamLimit, dropGap
+	streamLimit, dropGap = 1, time.Second
+	defer func() { streamLimit, dropGap = old, oldGap }()
 	h := newHarness(t, testPolicy)
 	first := h.open(ipSSH + ":22") // waits in the sniffer
 	_ = first
@@ -1187,33 +1187,58 @@ func TestDNSLocalhost(t *testing.T) {
 	}
 }
 
+// setAuditLimits sets the limits of the audit records for one test. Call it
+// before newHarness.
+func setAuditLimits(t *testing.T, repeats int, rate, burst float64) {
+	old := auditLimits
+	auditLimits = audit.Limits{Repeats: repeats, Window: 500 * time.Millisecond, Rate: rate, Burst: burst}
+	t.Cleanup(func() { auditLimits = old })
+}
+
+// countRecords returns the number of full records, and the number of records
+// that the summaries stand for.
+func countRecords(recs []audit.Record) (written, summarised int) {
+	for _, r := range recs {
+		if r.Count > 0 {
+			summarised += r.Count
+		} else {
+			written++
+		}
+	}
+	return written, summarised
+}
+
+// waitCounted waits until the records that match stand for n connections or
+// queries, and returns the number of full records.
+func waitCounted(t *testing.T, h *harness, n int, match func(audit.Record) bool) int {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		written, summarised := countRecords(h.records(match))
+		if written+summarised == n {
+			return written
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d records and %d in summaries, want %d", written, summarised, n)
+		}
+	}
+}
+
 // TestAuditRateLimit checks that a flood of DNS queries does not flood
 // the audit log, and that a summary counts the records that the gateway
 // did not write (review finding).
 func TestAuditRateLimit(t *testing.T) {
-	oldRate, oldBurst := auditRate, auditBurst
-	auditRate, auditBurst = 5, 5
-	defer func() { auditRate, auditBurst = oldRate, oldBurst }()
+	setAuditLimits(t, 10, 5, 5)
 	h := newHarness(t, testPolicy)
 	for i := 0; i < 40; i++ {
 		h.query(question(fmt.Sprintf("n%d.flood.example", i), dns.TypeA), "udp")
 	}
-	r := h.waitRecord("summary", func(r audit.Record) bool { return strings.Contains(r.Reason, "did not write") })
-	if r.PathType != audit.PathDNS || r.Decision != "deny" || r.RuleID != policy.RulePresetDefault {
+	r := h.waitRecord("summary", func(r audit.Record) bool { return r.Count > 0 })
+	if r.PathType != audit.PathDNS || r.Decision != "deny" || r.RuleID != policy.RulePresetDefault || r.Host != audit.ManyHosts {
 		t.Fatalf("summary %+v", r)
 	}
-	var written, summarised int
-	for _, r := range h.records(func(r audit.Record) bool { return r.PathType == audit.PathDNS }) {
-		if strings.Contains(r.Reason, "did not write") {
-			var n int
-			_, _ = fmt.Sscanf(r.Reason[strings.Index(r.Reason, "did not write "):], "did not write %d", &n)
-			summarised += n
-			continue
-		}
-		written++
-	}
-	if written+summarised != 40 || written > 10 {
-		t.Fatalf("%d records and %d in summaries", written, summarised)
+	isDNS := func(r audit.Record) bool { return r.PathType == audit.PathDNS }
+	if n := waitCounted(t, h, 40, isDNS); n > 15 {
+		t.Fatalf("%d full records", n)
 	}
 	// Allowed connections are never limited.
 	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
@@ -1224,12 +1249,29 @@ func TestAuditRateLimit(t *testing.T) {
 	h.waitRecord("allowed after flood", func(r audit.Record) bool { return r.Path == "/after" && r.Decision == "allow" })
 }
 
+// TestAuditRepeats checks that the same query again and again gives some full
+// records, and one summary for this name.
+func TestAuditRepeats(t *testing.T) {
+	setAuditLimits(t, 3, 1, 100)
+	h := newHarness(t, testPolicy)
+	for range 20 {
+		h.query(question("again.example", dns.TypeA), "udp")
+	}
+	again := func(r audit.Record) bool { return r.Host == "again.example" }
+	r := h.waitRecord("repeats", func(r audit.Record) bool { return again(r) && r.Count > 0 })
+	if r.Decision != "deny" || !strings.Contains(r.Reason, " like this in the last ") || !strings.Contains(r.Reason, "no allow rule can match") {
+		t.Fatalf("summary %+v", r)
+	}
+	waitCounted(t, h, 20, again)
+}
+
 // TestUpstreamLimitRecords checks that the connections over the upstream
 // connection limit do not flood the audit log.
 func TestUpstreamLimitRecords(t *testing.T) {
-	oldRate, oldBurst, oldLimit := auditRate, auditBurst, upstreamLimit
-	auditRate, auditBurst, upstreamLimit = 5, 5, 0
-	defer func() { auditRate, auditBurst, upstreamLimit = oldRate, oldBurst, oldLimit }()
+	setAuditLimits(t, 5, 1, 100)
+	oldLimit := upstreamLimit
+	upstreamLimit = 0
+	defer func() { upstreamLimit = oldLimit }()
 	h := newHarness(t, testPolicy)
 	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
 	c := h.proxyClient()
@@ -1239,7 +1281,7 @@ func TestUpstreamLimitRecords(t *testing.T) {
 		}
 	}
 	h.waitRecord("summary", func(r audit.Record) bool {
-		return r.RuleID == ruleStreamLimit && strings.Contains(r.Reason, "did not write")
+		return r.RuleID == ruleStreamLimit && r.Host == "plain.example" && r.Count > 0
 	})
 	if n := len(h.records(func(r audit.Record) bool { return r.RuleID == ruleStreamLimit })); n > 15 {
 		t.Fatalf("%d records", n)
