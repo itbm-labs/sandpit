@@ -45,7 +45,7 @@ func Make(base, rel string, file bool) error {
 					return err
 				}
 			}
-		case errors.Is(err, fs.ErrExist):
+		case errors.Is(err, fs.ErrExist), asFile && isFolder(root, cur):
 			fi, err := root.Lstat(cur)
 			if err != nil {
 				return err
@@ -64,6 +64,13 @@ func Make(base, rel string, file bool) error {
 		}
 	}
 	return nil
+}
+
+// isFolder tells if p is a folder. The error for a new file in the place of a
+// folder is not fs.ErrExist on Windows.
+func isFolder(root *os.Root, p string) bool {
+	fi, err := root.Lstat(p)
+	return err == nil && fi.IsDir()
 }
 
 func makeOne(root *os.Root, p string, file bool) error {
