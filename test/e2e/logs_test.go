@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -64,6 +65,28 @@ func (d *Daemon) saveLogs(root string) (string, error) {
 		return nil
 	})
 	return dir, errors.Join(errs...)
+}
+
+// stopAndKeepLogs calls stop, which stops the daemon. When stop gives an
+// error, or when failed is true, the logs of the daemon stay in root (see
+// saveLogs). An empty root keeps no logs. It returns the error of stop.
+func (d *Daemon) stopAndKeepLogs(root string, failed bool, stop func() error) error {
+	if root == "" {
+		return stop()
+	}
+	// The stop removes the sandboxes, and so the logs of their helpers.
+	dir, before := d.saveLogs(root)
+	err := stop()
+	if err == nil && !failed {
+		_ = os.RemoveAll(dir)
+		return nil
+	}
+	_, after := d.saveLogs(root)
+	if saveErr := errors.Join(before, after); saveErr != nil {
+		fmt.Fprintf(os.Stderr, "e2e: cannot save all logs of daemon %s: %v\n", d.Name, saveErr)
+	}
+	fmt.Fprintf(os.Stderr, "e2e: the logs of daemon %s are in %s\n", d.Name, dir)
+	return err
 }
 
 // copyLogEnd copies the last maxSavedLog bytes of the file src to dst. A
@@ -150,5 +173,78 @@ func testSaveLogs(t *testing.T) {
 	}
 	if log := readFile(t, filepath.Join(dir, "sandpitd.log")); !strings.HasSuffix(log, "\nlast line\n") {
 		t.Error("saveLogs does not keep the end of the log")
+	}
+}
+
+// testStopAndKeepLogs checks when the stop of a daemon keeps its logs.
+func testStopAndKeepLogs(t *testing.T) {
+	d, err := newDaemon("stop-logs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.removeFolders(t.Logf) })
+	helper := filepath.Join(d.Paths.SandboxRuntimeDir("0123abcd"), "vmm.log")
+	rel, err := filepath.Rel(d.Paths.RuntimeDir, helper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errStop := errors.New("the daemon does not stop")
+	for _, tt := range []struct {
+		name   string
+		failed bool
+		err    error
+		keeps  bool
+	}{
+		{"good run", false, nil, false},
+		{"failed test", true, nil, true},
+		{"failed stop", false, errStop, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := os.MkdirAll(filepath.Dir(helper), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for f, text := range map[string]string{d.LogPath: "start\n", helper: "helper\n"} {
+				if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stop := func() error {
+				if err := os.WriteFile(d.LogPath, []byte("start\nstop\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.RemoveAll(filepath.Dir(helper)); err != nil {
+					t.Fatal(err)
+				}
+				return tt.err
+			}
+			root := t.TempDir()
+			if err := d.stopAndKeepLogs(root, tt.failed, stop); err != tt.err {
+				t.Fatalf("stopAndKeepLogs = %v, want %v", err, tt.err)
+			}
+			dirs, err := os.ReadDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tt.keeps {
+				if len(dirs) != 0 {
+					t.Errorf("a good run left logs: %v", dirs)
+				}
+				return
+			}
+			if len(dirs) != 1 {
+				t.Fatalf("the folder of the logs has %v, want one folder", dirs)
+			}
+			dir := filepath.Join(root, dirs[0].Name())
+			if got := readFile(t, filepath.Join(dir, "sandpitd.log")); got != "start\nstop\n" {
+				t.Errorf("the daemon log is %q", got)
+			}
+			if got := readFile(t, filepath.Join(dir, rel)); got != "helper\n" {
+				t.Errorf("the helper log is %q", got)
+			}
+		})
+	}
+	// With no folder, only the stop runs.
+	if err := d.stopAndKeepLogs("", true, func() error { return errStop }); err != errStop {
+		t.Errorf("stopAndKeepLogs with no folder = %v, want %v", err, errStop)
 	}
 }

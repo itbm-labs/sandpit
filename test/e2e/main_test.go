@@ -62,9 +62,10 @@
 //   - SANDPIT_E2E_AGENT_TEMPLATES: the templates of the agent smoke tests,
 //     as AGENT=REF items with commas between them. A smoke test skips
 //     when its agent is not in the list.
-//   - SANDPIT_E2E_LOGS: a folder. When a test fails, the harness copies the
-//     logs of its daemon, of the microVM helpers and of the plug-ins to
-//     this folder. CI sets it, and keeps the folder as an artefact.
+//   - SANDPIT_E2E_LOGS: a folder. When a test fails, or the shared daemon
+//     does not start or stop, the harness copies the logs of the daemon, of
+//     the microVM helpers and of the plug-ins to this folder. CI sets it,
+//     and keeps the folder as an artefact.
 //   - SANDPIT_TEST_REQUIRE_IPV6: when it is set (to a value that is not
 //     empty), a host with no IPv6 makes a test of IPv6 fail and not skip.
 //

@@ -47,7 +47,8 @@ var shared struct {
 
 // Shared returns the daemon that the tests share, and starts it at the
 // first call. The test template is on it. When the test fails, the cleanup
-// writes the daemon log of the test time to the test log. Tests that use
+// writes the daemon log of the test time to the test log, and the logs to
+// the folder of SANDPIT_E2E_LOGS. Tests that use
 // the shared daemon must not stop or restart it; make a daemon with
 // NewDaemon for that. Use UniqueName for the sandbox names, so that tests
 // can run in parallel.
@@ -64,10 +65,14 @@ func Shared(t testing.TB) *Daemon {
 		}
 		shared.d, shared.err = d, err
 	})
+	d := shared.d
+	if d != nil {
+		// Also when the daemon did not start.
+		t.Cleanup(func() { d.keepLogs(t) })
+	}
 	if shared.err != nil {
 		t.Fatalf("the shared daemon: %v", shared.err)
 	}
-	d := shared.d
 	if !d.Running() {
 		t.Logf("the shared daemon does not run (an earlier test stopped it); it starts again")
 		d.Start(t)
@@ -77,18 +82,18 @@ func Shared(t testing.TB) *Daemon {
 		if t.Failed() {
 			t.Logf("log of the shared daemon during the test (%s):\n%s", d.LogPath, d.logTail(from))
 		}
-		d.keepLogs(t)
 	})
 	return d
 }
 
 // stopShared removes the sandboxes of the shared daemon and stops it.
+// failed tells if a test of the run failed.
 func stopShared(failed bool) error {
 	d := shared.d
 	if d == nil {
 		return nil
 	}
-	err := d.shutdown()
+	err := d.stopAndKeepLogs(os.Getenv(logsEnv), failed || shared.err != nil, d.shutdown)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e: end of the log of the shared daemon (%s):\n%s\n", d.LogPath, d.logTail(d.logSize()-64<<10))
 	}
@@ -997,6 +1002,7 @@ func TestHarness(t *testing.T) {
 		}
 	})
 	t.Run("save logs", testSaveLogs)
+	t.Run("stop and keep logs", testStopAndKeepLogs)
 	t.Run("fakenet records", testFakeNetRecords)
 }
 
