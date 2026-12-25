@@ -465,6 +465,15 @@ func (a *app) readNoEcho(ctx context.Context, prompt string) ([]byte, error) {
 	return r.b, nil
 }
 
+// readKey is readNoEcho for a command that does not handle Ctrl-C itself.
+// Ctrl-C and SIGTERM give context.Canceled, and so the exit code of the
+// signal, after the terminal has its echo again.
+func (a *app) readKey(ctx context.Context, prompt string) ([]byte, error) {
+	ctx, stop := a.signalContext(ctx)
+	defer stop()
+	return a.readNoEcho(ctx, prompt)
+}
+
 // envOutput shows the progress of env up and env down on stderr. The
 // output of the setup lines comes from the guest, so it goes through
 // termWriter.

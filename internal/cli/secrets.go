@@ -63,13 +63,13 @@ func wipe(b []byte) {
 
 // readSecret reads a secret value from stdin or from a prompt with no
 // echo. It never takes the value from the command line.
-func (a *app) readSecret(name string, fromStdin bool) ([]byte, error) {
-	return a.readSecretFor("secret set", fmt.Sprintf("sandpit secret set %s --value-stdin < FILE", name), name, fromStdin)
+func (a *app) readSecret(ctx context.Context, name string, fromStdin bool) ([]byte, error) {
+	return a.readSecretFor(ctx, "secret set", fmt.Sprintf("sandpit secret set %s --value-stdin < FILE", name), name, fromStdin)
 }
 
 // readSecretFor is readSecret for the command use, for example "secret
 // set-custom". retry is the command line in the hint for --no-input.
-func (a *app) readSecretFor(use, retry, name string, fromStdin bool) ([]byte, error) {
+func (a *app) readSecretFor(ctx context.Context, use, retry, name string, fromStdin bool) ([]byte, error) {
 	if fromStdin || !a.term.StdinIsTerminal() {
 		b, err := io.ReadAll(io.LimitReader(a.stdin, maxSecret+1))
 		if err != nil {
@@ -88,11 +88,9 @@ func (a *app) readSecretFor(use, retry, name string, fromStdin bool) ([]byte, er
 			hint: "Give the value on stdin: " + clean(retry),
 		}
 	}
-	fmt.Fprintf(a.errOut, "Value for %s (no echo): ", clean(name))
-	b, err := a.term.ReadPassword()
-	fmt.Fprintln(a.errOut)
+	b, err := a.readKey(ctx, fmt.Sprintf("Value for %s (no echo): ", name))
 	if err != nil {
-		return nil, &cmdError{msg: "read the secret: " + err.Error()}
+		return nil, err
 	}
 	return bytes.TrimSpace(b), nil
 }
@@ -248,9 +246,9 @@ a helper with "sandpit secret helpers keys HELPER".`,
 			case fromFile != "":
 				v, err = a.readSecretFile(fromFile)
 			case name == awsService && !fromStdin && a.term.StdinIsTerminal():
-				v, err = a.readAWSKey()
+				v, err = a.readAWSKey(cmd.Context())
 			default:
-				v, err = a.readSecret(name, fromStdin)
+				v, err = a.readSecret(cmd.Context(), name, fromStdin)
 			}
 			if err != nil {
 				return err
@@ -297,7 +295,7 @@ func awsKeyJSON(id, secret, token []byte) ([]byte, error) {
 
 // readAWSKey asks for the parts of an AWS key with no echo. It returns the
 // key in the credential_process format.
-func (a *app) readAWSKey() ([]byte, error) {
+func (a *app) readAWSKey(ctx context.Context) ([]byte, error) {
 	if a.noInput {
 		return nil, &cmdError{
 			msg:  "secret set needs a value, and --no-input does not let it ask",
@@ -305,11 +303,9 @@ func (a *app) readAWSKey() ([]byte, error) {
 		}
 	}
 	ask := func(prompt string) ([]byte, error) {
-		fmt.Fprint(a.errOut, prompt)
-		b, err := a.term.ReadPassword()
-		fmt.Fprintln(a.errOut)
+		b, err := a.readKey(ctx, prompt)
 		if err != nil {
-			return nil, &cmdError{msg: "read the secret: " + err.Error()}
+			return nil, err
 		}
 		return bytes.TrimSpace(b), nil
 	}
@@ -462,7 +458,7 @@ the helper of a custom secret that exists, run "sandpit secret set NAME
 			if fromFile != "" {
 				v, err = a.readSecretFile(fromFile)
 			} else {
-				v, err = a.readSecretFor("secret set-custom", retry, name, fromStdin)
+				v, err = a.readSecretFor(cmd.Context(), "secret set-custom", retry, name, fromStdin)
 			}
 			if err != nil {
 				return err

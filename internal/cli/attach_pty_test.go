@@ -171,6 +171,77 @@ func TestAttachResetsTerminal(t *testing.T) {
 	}
 }
 
+// TestKeyEntryInterrupt checks that Ctrl-C at the entry of a key turns the
+// echo of the terminal on again: the shell after sandpit does not always do
+// it.
+func TestKeyEntryInterrupt(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		answer string
+		prompt string
+		sig    os.Signal
+		code   int
+	}{
+		{"secret set", []string{"secret", "set", "openai"}, "", "Value for openai (no echo): ", os.Interrupt, 130},
+		{"SIGTERM", []string{"secret", "set", "openai"}, "", "Value for openai (no echo): ", syscall.SIGTERM, 143},
+		{"aws", []string{"secret", "set", "aws"}, "", "AWS access key ID (no echo): ", os.Interrupt, 130},
+		{"first run", []string{"run", "codex"}, "2\n", "Value for openai (no echo): ", os.Interrupt, 130},
+		{"model provider", []string{"run", "opencode"}, "groq\n", "Value for groq (no echo): ", os.Interrupt, 130},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ptmx, tty, err := pty.Open()
+			if err != nil {
+				t.Skipf("no pseudo-terminal: %v", err)
+			}
+			defer func() {
+				_, _ = ptmx.WriteString("\n")
+				tty.Close()
+				ptmx.Close()
+			}()
+			before, err := term.GetState(int(tty.Fd()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := &lockedBuffer{}
+			go func() { _, _ = io.Copy(out, ptmx) }()
+			h := newHarness(t)
+			h.wd = h.workspace("app")
+			deps := h.deps()
+			deps.Stdin, deps.Stdout, deps.Stderr = tty, tty, tty
+			deps.Terminal = newFileTerminal(tty, tty)
+			done := make(chan int, 1)
+			go func() {
+				a := newApp(deps)
+				root := a.rootCmd()
+				root.SetArgs(tc.args)
+				done <- a.report(root.Execute())
+			}()
+			if tc.answer != "" {
+				waitUntil(t, "the question", func() bool { return strings.Contains(out.String(), ": ") })
+				if _, err := ptmx.WriteString(tc.answer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitUntil(t, "the prompt", func() bool { return strings.Contains(out.String(), tc.prompt) })
+			waitUntil(t, "the entry waits for signals", func() bool { return h.signal(tc.sig) })
+			if code := <-done; code != tc.code {
+				t.Errorf("exit %d, want %d: %q", code, tc.code, out.String())
+			}
+			after, err := term.GetState(int(tty.Fd()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Errorf("the terminal has another mode after the end")
+			}
+			if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+				t.Errorf("%d create requests", n)
+			}
+		})
+	}
+}
+
 // TestAttachHangup checks that an attach writes nothing to a terminal that is
 // gone.
 func TestAttachHangup(t *testing.T) {

@@ -255,7 +255,7 @@ func (a *app) hostAddSSH(cmd *cobra.Command, hs *hostcreds.Store, name, url, sco
 // hostAddToken reads a token from stdin, checks it with the daemon and
 // saves the host.
 func (a *app) hostAddToken(cmd *cobra.Command, hs *hostcreds.Store, name, url string) error {
-	value, err := a.readHostToken(name)
+	value, err := a.readHostToken(cmd.Context(), name)
 	if err != nil {
 		return err
 	}
@@ -368,17 +368,15 @@ func (a *app) hostAdded(h hostcreds.Host, info *api.SystemInfo, bundle string) e
 
 // readHostToken reads the token of --token-stdin. In a terminal, it asks
 // with no echo. The errors never contain the token.
-func (a *app) readHostToken(name string) (string, error) {
+func (a *app) readHostToken(ctx context.Context, name string) (string, error) {
 	var b []byte
 	if a.term.StdinIsTerminal() {
 		if a.noInput {
 			return "", &cmdError{msg: "host add needs a token, and --no-input does not let it ask", hint: "Give the token on stdin: sandpit host add " + name + " URL --token-stdin < FILE"}
 		}
-		fmt.Fprintf(a.errOut, "Token for host %s (no echo): ", clean(name))
-		p, err := a.term.ReadPassword()
-		fmt.Fprintln(a.errOut)
+		p, err := a.readKey(ctx, fmt.Sprintf("Token for host %s (no echo): ", name))
 		if err != nil {
-			return "", &cmdError{msg: "read the token: " + err.Error()}
+			return "", err
 		}
 		b = p
 	} else {

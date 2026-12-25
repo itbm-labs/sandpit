@@ -209,6 +209,9 @@ func (a *app) offerCredential(ctx context.Context, c *client.Client, ag agents.A
 			if errors.Is(err, errLoginCancelled) {
 				return &stopError{code: exitInterrupted, msg: "the login was cancelled, so Sandpit did not make a sandbox"}
 			}
+			if errors.Is(err, context.Canceled) {
+				return errKeyCancelled
+			}
 			if ctx.Err() != nil {
 				return err
 			}
@@ -244,6 +247,9 @@ func (a *app) offerProviderKey(ctx context.Context, c *client.Client, ag agents.
 			continue
 		}
 		if err := a.enterKey(ctx, c, ans); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return errKeyCancelled
+			}
 			if ctx.Err() != nil {
 				return err
 			}
@@ -255,15 +261,18 @@ func (a *app) offerProviderKey(ctx context.Context, c *client.Client, ag agents.
 	return &sandpitError{msg: "the agent " + ag.Name + " has no API key", hint: "To make the sandbox with no key, give --no-input."}
 }
 
+// errKeyCancelled is Ctrl-C at the entry of a key for a new sandbox.
+var errKeyCancelled = &stopError{code: exitInterrupted, msg: "the key entry was cancelled, so Sandpit did not make a sandbox"}
+
 // enterKey asks for the key of a service with no echo, and stores it in the
 // global scope.
 func (a *app) enterKey(ctx context.Context, c *client.Client, service string) error {
 	var v []byte
 	var err error
 	if service == awsService {
-		v, err = a.readAWSKey()
+		v, err = a.readAWSKey(ctx)
 	} else {
-		v, err = a.readSecret(service, false)
+		v, err = a.readSecret(ctx, service, false)
 	}
 	if err != nil {
 		return err
