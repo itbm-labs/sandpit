@@ -482,6 +482,24 @@ A client of the API gets `not_found` for an official agent template that
 the host does not have. The hint tells you to build it once with the CLI.
 The daemon does not build templates.
 
+## A template build fails
+
+- **The build cannot get an image or a package.** Read the hint after the
+  build output. It names the hosts that the network policy blocked, and the
+  command that allows them. A host with `(rule ...)` has a rule that denies
+  it. To see the rule, run `sandpit policy ls`.
+- **A step uses old data.** Run the build again with `--no-cache`. For a new
+  `FROM` image, use `--pull`.
+- **The builder sandbox does not work any more.** Remove the build cache with
+  `sandpit template cache prune`, then build again.
+- **`the daemon ended the build, because the CLI did not renew its lease`.**
+  The CLI did not run for 60 seconds, for example after Ctrl-Z or when the
+  computer was asleep. Run the build again. The steps that worked are in the
+  build cache.
+- **`the image has the value of a build secret`.** A step wrote the value of
+  `--secret` to the image. See
+  [Give a secret to a build](templates.md#give-a-secret-to-a-build).
+
 ## A connection is blocked in the sandbox
 
 1. Find the decision in the policy log:

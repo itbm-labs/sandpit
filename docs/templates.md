@@ -309,8 +309,11 @@ version, and the builder sandbox does not have the image.
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
 | Show the disk use | `sandpit df` |
+| Show the builder sandboxes with the build cache | `sandpit template cache ls` |
+| Remove the build cache | `sandpit template cache prune` |
 
-`sandpit df` counts the base disks in the disk use of the templates.
+`sandpit df` counts the base disks in the disk use of the templates. The
+row `build cache` is the disk use of [the build cache](#the-build-cache).
 
 A template can have more than one name, for example when two tags point to
 the same image. `sandpit template ls` then shows one row for each name, with
@@ -438,12 +441,17 @@ $ sandpit template build -t claude-pg:1 .
 ```
 
 - The builder sandbox starts from the base template and uses your network
-  policy. The policy must allow the registries of the `FROM` images.
+  policy. The policy must allow the registries of the `FROM` images that are
+  not on the host.
 - The builder sandbox gets none of your credentials. A `RUN` step cannot
   use your GitHub token, for example to clone a private repository. Copy
   such files into the build context.
-- The command removes the builder sandbox at the end. Use `--keep` to keep
-  it and look for errors.
+- The daemon keeps the builder sandbox with the build cache for the next
+  build. See [The build cache](#the-build-cache). Use `--keep` to get the
+  builder sandbox as an ordinary sandbox, and look for errors.
+- When a build fails, the command names the hosts that the network policy
+  blocked during the build, and the command that allows them. For example:
+  `The policy blocked dhi.io. Allow it with: sandpit policy allow network dhi.io`.
 - The command copies the image archive out of the builder sandbox to a
   temporary folder on this computer. Then it sends the archive to the
   daemon with a template import, and removes the temporary folder.
@@ -458,9 +466,83 @@ $ sandpit template build -t claude-pg:1 .
   command. On the microVM backends, the builder sandbox runs the full
   Docker Engine.
 
+These flags do the same as in `docker build`:
+
+| Flag | What it does |
+| --- | --- |
+| `--build-arg K=V` | It sets a build argument. Do not give a secret in this way: the image keeps the value. |
+| `--target STAGE` | It builds only the stage STAGE of the Dockerfile. |
+| `--no-cache` | It runs each step again. |
+| `--pull` | It looks for new `FROM` images in the registries, also when the host has the images. |
+| `--secret id=ID,src=FILE` | It gives a secret to a `RUN` step. See [Give a secret to a build](#give-a-secret-to-a-build). |
+
 To make a template from the changes on the disk of a sandbox, use
 `sandpit template save`. See
 [Save a sandbox as a template](#save-a-sandbox-as-a-template).
+
+### The build cache
+
+`sandpit template build` and `sandpit kit build` run each build in a builder
+sandbox. At the end of a build, the daemon stops the builder sandbox and
+keeps its disk, which has the build cache of Docker. The next build starts
+the same builder sandbox, so a step that did not change does not run again.
+
+- Each base template (`--base`) has its own builder sandbox. The kits of the
+  kind `set` have a builder sandbox of their own, because they use another
+  storage driver.
+- Two builds at the same time do not share a builder sandbox. The second
+  build gets a temporary one, which starts with no cache and goes at the end.
+- A `FROM` image that is a template on the host needs no download. The
+  registry mirror gives it to the builder sandbox from the template store.
+  Use `--pull` to get a new image from the registry. A Dockerfile with
+  `FROM --platform=...` always uses the registries.
+- [`templates.build_cache_size`](configuration.md#keys) limits the size. The
+  default is `20GiB`. When the cache is too large, the daemon removes the
+  builder sandbox with the oldest use first. `0` turns the build cache off.
+- When you pull a new image for the base template, the next build starts with
+  a new builder sandbox.
+
+The builder sandboxes are not in `sandpit ls`. To see them, use
+`sandpit template cache ls` or `sandpit ls -a`. `sandpit template cache prune`
+removes them, and `sandpit reset` also does.
+
+All your builds share the build cache. A Dockerfile from a source that you
+do not trust can put bad data into it. Before and after such a build, run
+`sandpit template cache prune`.
+
+The CLI tells the daemon each 15 seconds that its build still runs. When the
+CLI stops with no clean end, for example after `kill -9` or a lost
+connection, the daemon ends the build after 60 seconds. A build that you
+stop with Ctrl-Z also ends after this time.
+
+### Give a secret to a build
+
+A build can need a secret, for example the token of a private package
+registry. Do not use `--build-arg` or `COPY` for it: the image then has the
+secret. Use `--secret`, and read the secret in a `RUN` step:
+
+```dockerfile
+FROM ghcr.io/itbm-labs/sandpit/base:1
+COPY package.json package-lock.json ./
+RUN --mount=type=secret,id=npm,target=/root/.npmrc npm ci
+```
+
+```console
+$ sandpit template build -t my-tools:1 --secret id=npm,src=$HOME/.npmrc .
+```
+
+- `--secret id=ID,src=FILE` reads the value from a file on this computer.
+  `--secret id=ID,env=NAME` reads it from an environment variable. The limit
+  is 500 KiB for each secret.
+- The value goes to the memory of the builder sandbox, not to its disk. The
+  command line, the build cache and the logs do not have it.
+- The build output shows `[secret]` in place of the value.
+- Before the import, the command looks for the complete value in each file and
+  in the configuration of the image. When it finds the value, it does not
+  import the image, and it removes the builder sandbox. It does not look
+  for a value with fewer than 8 bytes, and it does not find a value that a
+  step changed, for example with Base64.
+- `--secret` is not for `--official` and `sandpit kit build`.
 
 ### Rules for a custom template
 

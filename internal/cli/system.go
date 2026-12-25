@@ -589,7 +589,7 @@ func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error
 func (a *app) dfCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "df",
-		Short: "Show the disk usage of templates, sandboxes and the registry mirror",
+		Short: "Show the disk usage of templates, sandboxes, the registry mirror and the build cache",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -612,6 +612,9 @@ func (a *app) dfCmd() *cobra.Command {
 			if du.MirrorBytes != nil {
 				t.row("mirror", "", humanSize(*du.MirrorBytes))
 			}
+			if du.BuildCacheBytes != nil && *du.BuildCacheBytes > 0 {
+				t.row("build cache", "", humanSize(*du.BuildCacheBytes))
+			}
 			t.row("total", "", humanSize(du.TotalBytes))
 			return t.flush()
 		},
@@ -625,7 +628,8 @@ func (a *app) resetCmd() *cobra.Command {
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.`,
+empties the cache of the registry mirror and removes the build cache.
+Secrets and templates stay.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -663,6 +667,10 @@ empties the cache of the registry mirror. Secrets and templates stay.`,
 			}
 			freed, mirrored, err := clearMirror(ctx, c)
 			if err != nil {
+				return err
+			}
+			// A daemon of an earlier version has no build cache.
+			if _, err := c.ClearBuildCache(ctx); err != nil && !noSuchCall(err) {
 				return err
 			}
 			if rmErr != nil {

@@ -89,6 +89,8 @@ type harness struct {
 	wd     string
 	paths  paths.Paths
 	probes *probes
+	// renewEvery is app.renewEvery, when it is not 0.
+	renewEvery time.Duration
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
@@ -159,6 +161,9 @@ func (h *harness) run(args ...string) int {
 	a := newApp(h.deps())
 	if h.probes != nil {
 		a.probes = h.probes
+	}
+	if h.renewEvery != 0 {
+		a.renewEvery = h.renewEvery
 	}
 	root := a.rootCmd()
 	root.SetArgs(args)

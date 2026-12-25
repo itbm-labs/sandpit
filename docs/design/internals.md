@@ -235,7 +235,7 @@ only CI, a self-hosted runner or a person on a real host tests them:
 | Driver plug-in | the program of `drivers.plugins` | the user of the daemon | a backend over gRPC; it starts a helper for each sandbox (see [Driver plug-ins](#driver-plug-ins)) |
 | Credential helper | `sandpit-credential-<name>` | the user of the daemon | one short process for each `get`, `list` or `version` call (see [Credential helpers](#credential-helpers)) |
 | MCP helper sandbox | a sandbox: a helper and a guest, as above | as a sandbox | runs a local MCP server for its parent sandbox (see [Helper sandboxes](#helper-sandboxes)) |
-| Kit builder sandbox | a sandbox from `--base` | as a sandbox | builds a kit folder with Docker buildx for `sandpit kit build`; it goes at the end of the build |
+| Builder sandbox | a sandbox from `--base` | as a sandbox | builds an image with Docker for `sandpit template build` and `sandpit kit build`; the daemon stops it at the end of the build and keeps its disk (see [Builder sandboxes](#builder-sandboxes)) |
 | SFTP server | `sandpit-init` with the program name `sandpit-sftp-server` | the guest, as the SSH user | the SFTP subsystem of one SSH session (see [SSH endpoint and editors](#ssh-endpoint-and-editors)) |
 | Remote bridge | `sandpit system dial-stdio` | the user of the daemon; `sshd` starts it | connects an SSH session to the remote socket (see [Remote daemons](#remote-daemons)) |
 | MCP server | `sandpit mcp serve` | the user | an MCP server for an MCP client on the host; an API client of the daemon (see [MCP server](#mcp-server)) |
@@ -1568,6 +1568,46 @@ its root file system. The user guide is
   succeeded. With an error, it removes the part of the layer that it
   wrote. A free space of less than the disk usage of the sandbox plus
   1 GiB in the templates folder gives `unavailable`.
+
+## Builder sandboxes
+
+`sandpit template build` and `sandpit kit build` run Docker in a builder
+sandbox (package `sandbox`, `builder.go`). It is a mountless sandbox of the
+agent `shell` with no agent session, no credentials and no MCP gateway.
+
+- **Lease.** The create request has a random lease ID and a lease time of 60
+  seconds. The CLI renews the lease each 15 seconds (`builderBox` in package
+  `cli`). When the lease ends, the daemon ends the build. A connection of the
+  CLI would not be enough: a build has many requests, and a remote CLI can
+  lose one connection. The state file has the lease, so the lease goes on when
+  the daemon starts again.
+- **Cache key.** A builder with a cache key stops at the release, and its disk
+  stays. The next create with the same key, template digest and backend gets
+  it. The CLI uses `docker`, and `docker-native` for kit sets, because a
+  Docker data folder belongs to one storage driver. This works in the same
+  way on gVisor and on the microVM backends, so there is no shared volume that
+  two Docker Engines could open.
+- **Parallel builds.** A build that finds the builder in use gets a temporary
+  builder with no cache key.
+- **Size.** Before the release, the CLI prunes the BuildKit cache to 60% of
+  `templates.build_cache_size`, because the content store of Docker needs
+  space too. After each release, the daemon removes complete builders, the one
+  with the oldest use first, until all together are not larger than the limit.
+- **FROM images of the host.** With `local_images`, the registry mirror looks
+  in the template store before it asks a registry. An image from the store has
+  no policy decision, because no request leaves the host. The policy log has a
+  record for each request, and the reason says that the image came from the
+  template store. The Docker Engine in the builder checks each digest. The
+  store has one platform, so the CLI does not ask for `local_images` when a
+  `FROM` names a platform.
+- **Archive.** With the containerd image store, BuildKit writes the image
+  archive itself. This needs no `docker save` and no second copy of the
+  layers in the engine.
+- **Secrets.** The CLI puts the values of `--secret` in `/dev/shm` of the
+  builder, hides them in the output, and scans the image archive before the
+  import.
+- **Old daemon.** A daemon that does not know the field `builder` gets the
+  request of an earlier CLI: an ordinary sandbox that the CLI removes.
 
 ## Registry mirror
 

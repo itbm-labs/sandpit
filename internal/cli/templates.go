@@ -37,7 +37,7 @@ templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/ba
 The official agent templates are not published. The CLI builds each one
 from the files in the Sandpit binary the first time that a sandbox needs it,
 or with template build --official NAME.`
-	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templateBuildCmd(), a.templateSaveCmd())
+	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templateBuildCmd(), a.templateSaveCmd(), a.templateCacheCmd())
 	return cmd
 }
 
@@ -722,7 +722,31 @@ type buildOpts struct {
 	buildArgs  []string
 	keep       bool
 	official   string
+	target     string
+	noCache    bool
+	pull       bool
+	secrets    []string
 }
+
+// dockerBuildScript is the build command of template build. The values go
+// as arguments of sh, not into the script, so that no value can change the
+// script. The arguments are the tag, the Dockerfile and then the arguments
+// of docker build.
+//
+// With the containerd image store, BuildKit writes the archive itself, so
+// the engine does not get a second copy of the layers. The classic image
+// store cannot do that: docker save writes the archive there, and the image
+// goes from the engine, so that a kept builder does not collect images.
+const dockerBuildScript = `set -e
+tag="$1"; file="$2"; shift 2
+if docker buildx version >/dev/null 2>&1 &&
+  docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter; then
+  exec docker buildx build --provenance=false --sbom=false \
+    --output "type=docker,dest=` + builderImage + `" -t "$tag" -f "$file" "$@" /work
+fi
+docker build -t "$tag" -f "$file" "$@" /work
+docker save "$tag" -o ` + builderImage + `
+docker image rm "$tag" >/dev/null 2>&1 || true`
 
 func (a *app) templateBuildCmd() *cobra.Command {
 	var o buildOpts
@@ -732,16 +756,28 @@ func (a *app) templateBuildCmd() *cobra.Command {
 		Long: `Build builds a template image from a Dockerfile, so that the host needs no
 Docker. It makes a builder sandbox (mountless, from the base template, with
 Docker), copies CONTEXT into it, runs docker build there, copies the image
-out to this computer and sends it to the daemon (a template import). At
-the end it removes the builder sandbox. The builder sandbox uses the
-network policy of the host, so the policy must allow the registries of the
-FROM images.
+out to this computer and sends it to the daemon (a template import). The
+builder sandbox uses the network policy of the host, so the policy must
+allow the registries of the FROM images. When a build fails, build names the
+hosts that the policy blocked.
 
 CONTEXT and the Dockerfile are on this computer, also when the daemon is
 on a remote host. The image then goes from the server to this computer
-and back.`,
+and back.
+
+The daemon keeps the builder sandbox with the build cache, and the next
+build uses it. --no-cache runs each step again. To see and to remove the
+build cache, use sandpit template cache. A FROM image that is a template on
+the host needs no download. --pull looks for a new one in the registry.
+
+--secret gives a secret to a RUN step with --mount=type=secret,id=ID. The
+value comes from a file or from an environment variable of this computer,
+and it stays in the memory of the builder sandbox. Build hides the value in
+the output. It does not import an image that has the value.`,
 		Example: `  sandpit template build -t my-template:1 .
   sandpit template build -t my-tools -f docker/Dockerfile.agent .
+  sandpit template build -t my-tools --target dev --pull .
+  sandpit template build -t my-tools --secret id=npm,src=$HOME/.npmrc .
   sandpit template build --official claude-code
   sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1`,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -771,6 +807,10 @@ the same build. --base then sets the base image of the build, and -t and
 	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default")
 	fs.StringArrayVar(&o.buildArgs, "build-arg", nil, "build argument K=V (repeatable)")
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
+	fs.StringVar(&o.target, "target", "", "name of the build stage to build")
+	fs.BoolVar(&o.noCache, "no-cache", false, "run each step again, and do not use the build cache")
+	fs.BoolVar(&o.pull, "pull", false, "look for new FROM images in the registries, also when the host has the images")
+	fs.StringArrayVar(&o.secrets, "secret", nil, "build secret for RUN --mount=type=secret: id=ID,src=FILE or id=ID,env=NAME (repeatable)")
 	fs.StringVar(&o.official, "official", "", "build the official agent template NAME ("+officialNames()+"), or the template of the agent NAME")
 	return cmd
 }
@@ -814,6 +854,15 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 		return err
 	}
 
+	if o.target != "" && !buildTarget.MatchString(o.target) {
+		return usagef(cmd, "bad --target %q: use the name or the number of a build stage", o.target)
+	}
+	secrets, err := a.parseBuildSecrets(cmd, o.secrets)
+	if err != nil {
+		return err
+	}
+	secrets.warnShort(a)
+
 	c, err := a.client()
 	if err != nil {
 		return err
@@ -825,14 +874,17 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 	}
 
 	job := buildJob{
-		base: o.base,
-		tag:  tag,
-		want: wantTag,
-		keep: o.keep,
+		base:        o.base,
+		tag:         tag,
+		want:        wantTag,
+		keep:        o.keep,
+		cache:       cacheDocker,
+		localImages: !o.pull && !hasPlatform(dockerfile),
+		secrets:     secrets,
 		prepare: func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {
 			// The build context, into /work.
-			if err := a.runBuilder(ctx, c, name, []string{"mkdir", "-p", "/work", "/tmp/sandpit-build"}, false); err != nil {
-				return nil, fmt.Errorf("prepare the builder: %w", err)
+			if err := a.prepareBuilder(ctx, c, name, "mkdir", "-p", "/work", "/tmp/sandpit-build"); err != nil {
+				return nil, err
 			}
 			a.infof("Copying the build context %s...", ctxDir)
 			if err := a.sendTar(ctx, c, name, ctxDir, ".", "/work"); err != nil {
@@ -847,16 +899,18 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 				}
 				guestDockerfile = "/tmp/sandpit-build/Dockerfile"
 			}
-			// docker build and docker save. The values go as arguments of
-			// sh, not into the script, so that no value can change the
-			// script.
-			script := `set -e
-tag="$1"; file="$2"; shift 2
-docker build -t "$tag" -f "$file" "$@" /work
-docker save "$tag" -o /tmp/image.tar`
-			shArgs := []string{"sh", "-c", script, "sh", tag, guestDockerfile}
+			shArgs := []string{"sh", "-c", dockerBuildScript, "sh", tag, guestDockerfile}
 			for _, kv := range o.buildArgs {
 				shArgs = append(shArgs, "--build-arg", kv)
+			}
+			if o.target != "" {
+				shArgs = append(shArgs, "--target", o.target)
+			}
+			if o.noCache {
+				shArgs = append(shArgs, "--no-cache")
+			}
+			if o.pull {
+				shArgs = append(shArgs, "--pull")
 			}
 			return shArgs, nil
 		},

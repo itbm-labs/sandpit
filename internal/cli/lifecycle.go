@@ -1088,8 +1088,8 @@ func (a *app) lsCmd() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List sandboxes",
 		Long: `List shows the sandboxes that are not stopped. Use -a to show all
-sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper").`,
+sandboxes: also the stopped sandboxes, the helper sandboxes of local MCP
+servers (AGENT "MCP helper") and the builder sandboxes (AGENT "builder").`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1126,12 +1126,15 @@ servers (AGENT "MCP helper").`,
 				if sb.Helper != nil {
 					agent = "MCP helper"
 				}
+				if sb.Builder != nil {
+					agent = "builder"
+				}
 				t.row(sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
 			}
 			return t.flush()
 		},
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones, the helper sandboxes of local MCP servers and the builder sandboxes")
 	return cmd
 }
 

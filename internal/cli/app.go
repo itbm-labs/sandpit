@@ -101,6 +101,9 @@ type app struct {
 	hosts *hostcreds.Store
 	// tgt is the daemon of c.
 	tgt target
+	// renewEvery is the time between two renewals of the lease on a builder
+	// sandbox.
+	renewEvery time.Duration
 }
 
 func newApp(d Deps) *app {
@@ -149,7 +152,7 @@ func newApp(d Deps) *app {
 	if d.Paths == nil {
 		d.Paths = paths.Default
 	}
-	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes()}
+	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes(), renewEvery: builderRenew}
 }
 
 // NewRootCommand returns the sandpit command tree.
@@ -270,11 +273,12 @@ func (a *app) client() (*client.Client, error) {
 	return c, nil
 }
 
-// signalContext returns a context that ends at SIGINT or SIGTERM.
+// signalContext returns a context that ends at SIGINT, SIGTERM or SIGHUP
+// (see cancelSignals).
 func (a *app) signalContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
 	ch := make(chan os.Signal, 2)
-	a.d.Notify(ch, os.Interrupt, sigTerm)
+	a.d.Notify(ch, cancelSignals()...)
 	go func() {
 		select {
 		case <-ch:

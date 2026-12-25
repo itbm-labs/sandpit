@@ -104,6 +104,7 @@ ports:
   auto_publish: "off"    # off | ask | on
 templates:
   base_image: ghcr.io/itbm-labs/sandpit/base:1
+  build_cache_size: 20GiB
 oauth:
   browser_shim: true
   open_command: []

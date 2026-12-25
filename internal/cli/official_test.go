@@ -109,7 +109,7 @@ func builderCreates(t *testing.T, h *harness) []api.SandboxCreate {
 		if err := json.Unmarshal(r.Body, &c); err != nil {
 			t.Fatal(err)
 		}
-		if c.Name != nil && strings.HasPrefix(*c.Name, "sandpit-build-") {
+		if c.Builder != nil {
 			out = append(out, c)
 		}
 	}
@@ -142,7 +142,7 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 	if len(bc) != 1 || bc[0].Agent != "shell" || bc[0].Template == nil || *bc[0].Template != base {
 		t.Fatalf("builder creates = %+v", bc)
 	}
-	name := *bc[0].Name
+	name := builderName(t, h)
 
 	// The commands: mkdir, then the bake target.
 	cmds := b.commands()

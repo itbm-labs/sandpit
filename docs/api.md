@@ -1091,6 +1091,7 @@ An approval has a `kind`:
 | Disk use | `GET /v1/system/df` |
 | Record a performance profile of the daemon | `GET /v1/system/profile` |
 | Empty the cache of the registry mirror | `DELETE /v1/system/mirror` |
+| Remove the build cache | `DELETE /v1/system/build-cache` |
 | Get the defaults of new sandboxes | `GET /v1/system/settings` |
 | Change the defaults of new sandboxes | `PUT /v1/system/settings` |
 | List the event sinks and their state | `GET /v1/system/sinks` |
@@ -1151,7 +1152,9 @@ base disk of the microVM backends. A template with no base disk has no
 
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
-the registry mirror. `total_bytes` includes it.
+the registry mirror, and `build_cache_bytes` is the size of the builder
+sandboxes. `total_bytes` includes them. `sandboxes` does not have the builder
+sandboxes.
 
 ### Save a sandbox as a template
 
@@ -1230,6 +1233,46 @@ the daemon removed. When the daemon has no mirror, the answer is
 $ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
 {"freed_bytes":1073741824}
 ```
+
+### Builder sandboxes and the build cache
+
+A client that builds an image can ask for a builder sandbox: a mountless
+sandbox with no credentials that the daemon removes, or keeps with its build
+cache. `sandpit template build` and `sandpit kit build` use it.
+
+1. Send `POST /v1/sandboxes` with `agent` `shell`, a `template` that has
+   Docker, and `builder`:
+
+   ```json
+   {"agent": "shell", "template": "ghcr.io/itbm-labs/sandpit/base:1",
+    "builder": {"cache": "docker", "lease_id": "<32 random hex digits>",
+                "lease_seconds": 60, "local_images": true}}
+   ```
+
+   `cache` is the key of the build cache. The daemon gives a builder sandbox
+   that it kept for the same key, template and backend, or makes a new one.
+   With no `cache`, the builder goes at the end. With `local_images`, the
+   registry mirror serves the templates of the host. The error reason
+   `builder_lost` tells that the kept builder does not start: send the
+   request again one time.
+2. During the build, send `POST /v1/sandboxes/{id}/lease` with
+   `{"lease_id": "..."}` at least three times in each `lease_seconds`. The
+   `target` of the create operation has the ID. When the daemon gets no
+   request in this time, it ends the build. The answer `409 conflict` tells
+   that the lease ended.
+3. At the end, send `POST /v1/sandboxes/{id}/release` with `lease_id`. With
+   `"keep": true`, the builder becomes an ordinary sandbox. You do not have to
+   wait for the operation `builder.release`.
+
+The `lease_id` is a secret of the client. No answer and no log has it.
+`GET /v1/sandboxes` shows the builder sandboxes only with `helpers=true`.
+They have the field `builder`. Its `cache_limit_bytes` is the setting
+`templates.build_cache_size`: make the cache of your tools smaller before the
+release, because the daemon can only remove a complete builder.
+
+`DELETE /v1/system/build-cache` removes the kept builder sandboxes that no
+build uses. The answer is `200` with `removed`, `freed_bytes` and `in_use`,
+the number of builders that a build uses.
 
 ### Daemon settings
 

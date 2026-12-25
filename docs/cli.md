@@ -209,14 +209,14 @@ sandpit ls [flags]
 Aliases: `list`.
 
 List shows the sandboxes that are not stopped. Use -a to show all
-sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper").
+sandboxes: also the stopped sandboxes, the helper sandboxes of local MCP
+servers (AGENT "MCP helper") and the builder sandboxes (AGENT "builder").
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-a, --all` | Show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers. |
+| `-a, --all` | Show all sandboxes, also the stopped ones, the helper sandboxes of local MCP servers and the builder sandboxes. |
 
 ### sandpit prune
 
@@ -1730,9 +1730,10 @@ and runs docker buildx build with the kit frontend of the Kit
 Specification. The frontend builds the content recipe, checks the kit and
 adds the descriptor to the image. A set (kind: set) gets the kits that it
 names and becomes one workload or mixin kit. Then build copies the kit out
-to this computer and sends it to the kit store of the daemon. At the end it
-removes the builder sandbox. The builder sandbox uses the network policy of
-the host, so the policy must allow Docker Hub (for the frontend) and the
+to this computer and sends it to the kit store of the daemon. The daemon
+keeps the builder sandbox with the build cache for the next build (see
+sandpit template cache). The builder sandbox uses the network policy of the
+host, so the policy must allow Docker Hub (for the frontend) and the
 registries of the images that the kit uses.
 
 Without -t, the kit gets the reference sandpit.invalid/kit/NAME:HASH. HASH
@@ -1763,7 +1764,7 @@ Options:
 | `--base STRING` | Template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default. The default is `ghcr.io/itbm-labs/sandpit/base:1`. |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
 | `--layout STRING` | Also write the kit as an OCI layout to the folder OUT on this computer. |
-| `--no-cache` | Build again, also when the kit store has the kit of an earlier build. |
+| `--no-cache` | Build again with no build cache, also when the kit store has the kit of an earlier build. |
 | `-t, --tag STRING` | Reference of the kit, for example my-kit:1 (default sandpit.invalid/kit/NAME:HASH). |
 
 Examples:
@@ -2042,14 +2043,24 @@ sandpit template build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME [flags
 Build builds a template image from a Dockerfile, so that the host needs no
 Docker. It makes a builder sandbox (mountless, from the base template, with
 Docker), copies CONTEXT into it, runs docker build there, copies the image
-out to this computer and sends it to the daemon (a template import). At
-the end it removes the builder sandbox. The builder sandbox uses the
-network policy of the host, so the policy must allow the registries of the
-FROM images.
+out to this computer and sends it to the daemon (a template import). The
+builder sandbox uses the network policy of the host, so the policy must
+allow the registries of the FROM images. When a build fails, build names the
+hosts that the policy blocked.
 
 CONTEXT and the Dockerfile are on this computer, also when the daemon is
 on a remote host. The image then goes from the server to this computer
 and back.
+
+The daemon keeps the builder sandbox with the build cache, and the next
+build uses it. --no-cache runs each step again. To see and to remove the
+build cache, use sandpit template cache. A FROM image that is a template on
+the host needs no download. --pull looks for a new one in the registry.
+
+--secret gives a secret to a RUN step with --mount=type=secret,id=ID. The
+value comes from a file or from an environment variable of this computer,
+and it stays in the memory of the builder sandbox. Build hides the value in
+the output. It does not import an image that has the value.
 
 With --official NAME, build builds the official agent template NAME from
 the files in the Sandpit binary, with no CONTEXT. The image gets the name
@@ -2066,17 +2077,59 @@ Options:
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
+| `--no-cache` | Run each step again, and do not use the build cache. |
 | `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, docker-agent, gemini, kiro, opencode), or the template of the agent NAME. |
+| `--pull` | Look for new FROM images in the registries, also when the host has the images. |
+| `--secret STRING` | Build secret for RUN --mount=type=secret: id=ID,src=FILE or id=ID,env=NAME (repeatable). |
 | `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
+| `--target STRING` | Name of the build stage to build. |
 
 Examples:
 
 ```console
 $ sandpit template build -t my-template:1 .
 $ sandpit template build -t my-tools -f docker/Dockerfile.agent .
+$ sandpit template build -t my-tools --target dev --pull .
+$ sandpit template build -t my-tools --secret id=npm,src=$HOME/.npmrc .
 $ sandpit template build --official claude-code
 $ sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1
 ```
+
+### sandpit template cache
+
+Show and remove the build cache.
+
+```text
+sandpit template cache
+```
+
+The daemon keeps the builder sandboxes of template build and kit build with
+their build cache, so that the next build is faster. A kept builder sandbox
+is stopped between two builds. templates.build_cache_size in the settings
+limits the size of the build cache, and 0 turns it off. sandpit df shows the
+size.
+
+### sandpit template cache ls
+
+List the builder sandboxes that keep a build cache.
+
+```text
+sandpit template cache ls
+```
+
+Aliases: `list`.
+
+### sandpit template cache prune
+
+Remove the build cache.
+
+```text
+sandpit template cache prune
+```
+
+Prune removes the builder sandboxes that keep a build cache. It does not
+remove a builder sandbox that a build uses now. The next build starts with
+an empty cache. Templates and kits stay.
 
 ### sandpit template ls
 
@@ -3405,7 +3458,7 @@ process (TerminateProcess), but only when its program is sandpitd.exe.
 
 ### sandpit df
 
-Show the disk usage of templates, sandboxes and the registry mirror.
+Show the disk usage of templates, sandboxes, the registry mirror and the build cache.
 
 ```text
 sandpit df
@@ -3597,7 +3650,8 @@ sandpit reset [flags]
 
 Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.
+empties the cache of the registry mirror and removes the build cache.
+Secrets and templates stay.
 
 Options:
 

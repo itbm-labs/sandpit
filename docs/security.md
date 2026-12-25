@@ -327,6 +327,20 @@ A builder sandbox of `sandpit template build` or `sandpit kit build` gets no
 credentials. The gateway can add a secret to a request with no placeholder,
 so without this rule a Dockerfile could use your GitHub token.
 
+These rules also apply to a builder sandbox:
+
+- A Dockerfile can use each template of the host as its `FROM` image, also a
+  template from a private registry. The network policy does not stop this,
+  because the image comes from the host and no request leaves it. To keep a
+  template out of a build, remove it with `sandpit template rm` first.
+- The builds of `sandpit template build` and `sandpit kit build` share a
+  [build cache](templates.md#the-build-cache). A Dockerfile that you do not
+  trust can change the cache for the next build. Remove the cache with
+  `sandpit template cache prune` before and after such a build.
+- The value of `--secret` stays in the memory of the builder sandbox. A step
+  that uses the secret can still send it to a host that the policy allows, so
+  give a secret only to a Dockerfile that you trust.
+
 ## Review mode
 
 In review mode, the agent writes to an overlay. The host workspace changes

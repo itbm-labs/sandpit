@@ -282,6 +282,9 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	if o.dockerfile != "" {
 		return usagef(cmd, "--file does not work with --official: the official template has its own Dockerfile")
 	}
+	if o.target != "" || o.pull || len(o.secrets) > 0 {
+		return usagef(cmd, "--target, --pull and --secret do not work with --official: use them with a Dockerfile of your own")
+	}
 	for _, kv := range o.buildArgs {
 		k, _, ok := strings.Cut(kv, "=")
 		if !ok || !buildArgName.MatchString(k) {
