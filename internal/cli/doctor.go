@@ -39,6 +39,9 @@ type probes struct {
 	executable func() (string, error)
 	// run runs a command and returns its combined output.
 	run func(name string, args ...string) (string, error)
+	// output runs a command and returns only its standard output. When it
+	// is nil, stdout uses run.
+	output func(name string, args ...string) (string, error)
 	// start starts a command and does not wait.
 	start func(*exec.Cmd) error
 	uid   func() int
@@ -81,6 +84,12 @@ func defaultProbes() *probes {
 			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 			return string(out), err
 		},
+		output: func(name string, args ...string) (string, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, name, args...).Output()
+			return string(out), err
+		},
 		start: func(c *exec.Cmd) error { return c.Start() },
 		uid:   os.Getuid,
 		username: func() string {
@@ -103,6 +112,15 @@ func defaultProbes() *probes {
 		whp:          checkHypervisor,
 		sameContent:  sameFileContent,
 	}
+}
+
+// stdout runs a command and returns its standard output, with no text of
+// the standard error.
+func (p *probes) stdout(name string, args ...string) (string, error) {
+	if p.output == nil {
+		return p.run(name, args...)
+	}
+	return p.output(name, args...)
 }
 
 // Check statuses.

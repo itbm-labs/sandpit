@@ -1249,6 +1249,56 @@ version. The VERSION column shows "-" when the helper gives no version,
 when the verb fails, or when the daemon does not run the program because it
 is not safe. The daemon log tells why.
 
+### sandpit secret import
+
+Find the API keys on this computer and copy them into the secret store.
+
+```text
+sandpit secret import [SERVICE...] [--all] [--dry-run] [--force] [--sandbox NAME] [flags]
+```
+
+Import looks for the keys of the built-in services on this computer, and
+copies the keys that you select into the secret store:
+
+  - the variables of the services in this shell, for example
+    ANTHROPIC_API_KEY (see: sandpit services),
+  - the API keys that Codex and OpenCode keep in their files,
+  - the token of the GitHub CLI (gh). Import uses it for the service
+    github, and for copilot when you give that name.
+
+In a terminal, import asks for each key. With the name of a service, import
+copies the key of that service and does not ask. With --all, import copies
+each key that it finds, also the GitHub token, and does not ask. A secret
+that is set already stays, unless you agree to replace it or give --force.
+
+Import never shows a value or a part of it. --dry-run shows only the names
+and the places, and changes nothing.
+
+Import does not copy an account login of an agent, for example a Claude or
+ChatGPT subscription. The agent on this computer and the sandboxes would
+share one login, and one of them would lose it. Import shows the command of
+the login in its place: sandpit secret login SERVICE.
+
+The organisation policy can turn import off (secrets.import_env: off).
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--all` | Import each key that import finds, and ask nothing. |
+| `--dry-run` | Show what import finds, and change nothing. |
+| `-f, --force` | Replace the secrets that are set already. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit secret import
+$ sandpit secret import --dry-run
+$ sandpit secret import anthropic openai
+$ sandpit secret import --all
+```
+
 ### sandpit secret import-env
 
 Copy an environment variable of this shell into the secret store.
@@ -1260,7 +1310,8 @@ sandpit secret import-env VAR [--service SERVICE] [--sandbox NAME] [flags]
 Import-env reads the variable VAR from the environment of this command, one
 time, and stores it as the secret of a service. The daemon never reads the
 shell environment by itself. The default service is the service that uses
-VAR, for example anthropic for ANTHROPIC_API_KEY.
+VAR, for example anthropic for ANTHROPIC_API_KEY. To find all keys of this
+computer, use "sandpit secret import".
 
 For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.

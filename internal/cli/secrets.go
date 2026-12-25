@@ -42,7 +42,7 @@ A secret can also get its value from a credential helper: a program on the
 host that reads a password manager or a secret manager. The value stays in
 that manager. Set such a secret with "sandpit secret set NAME --helper
 HELPER --key KEY". List the helpers with "sandpit secret helpers ls".`
-	cmd.AddCommand(a.secretSetCmd(), a.secretSetCustomCmd(), a.secretLsCmd(), a.secretRmCmd(), a.secretLoginCmd(), a.secretImportEnvCmd(), a.servicesCmd(), a.secretHelpersCmd())
+	cmd.AddCommand(a.secretSetCmd(), a.secretSetCustomCmd(), a.secretLsCmd(), a.secretRmCmd(), a.secretLoginCmd(), a.secretImportCmd(), a.secretImportEnvCmd(), a.servicesCmd(), a.secretHelpersCmd())
 	return cmd
 }
 
@@ -1177,7 +1177,8 @@ func (a *app) secretImportEnvCmd() *cobra.Command {
 		Long: `Import-env reads the variable VAR from the environment of this command, one
 time, and stores it as the secret of a service. The daemon never reads the
 shell environment by itself. The default service is the service that uses
-VAR, for example anthropic for ANTHROPIC_API_KEY.
+VAR, for example anthropic for ANTHROPIC_API_KEY. To find all keys of this
+computer, use "sandpit secret import".
 
 For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.

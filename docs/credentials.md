@@ -318,14 +318,61 @@ you to log in again.
 For a secret that gets its value from a credential helper, the `STORE`
 column shows `helper:<name>`. See [Credential helpers](#credential-helpers).
 
+## Import the keys of this computer
+
+`sandpit secret import` finds the API keys that you have on this computer
+already, and copies them into the store. `sandpit setup` does the same as
+one of its steps. In a terminal, the command asks for each key:
+
+```console
+$ sandpit secret import
+Import anthropic from the variable ANTHROPIC_API_KEY? [Y/n]
+Secret anthropic is set for global in the keychain store.
+```
+
+To see what the command finds, with no change, use `--dry-run`. To import
+the keys in a script, give the names of the services, or `--all`:
+
+```console
+$ sandpit secret import --dry-run
+$ sandpit secret import anthropic openai
+$ sandpit secret import --all
+```
+
+The command looks in these places:
+
+| Place | Services |
+| --- | --- |
+| The variables of the [built-in services](#built-in-services) in your shell. For `aws`, the three variables of the key. | All |
+| `auth.json` of Codex in `$CODEX_HOME` or `~/.codex`, when Codex uses an API key. | `openai` |
+| `auth.json` of OpenCode in `~/.local/share/opencode`, for each provider with an API key. | The services of the agents |
+| The GitHub CLI: `gh auth token`. | `github`, and `copilot` when you give that name |
+
+- A key of a variable wins over a key of a file.
+- No command shows a value or a part of it. The command shows only the name
+  of the service and the place.
+- A secret that is set already stays. To replace it, answer `y` or give
+  `--force`.
+- The token of `github` gives the agents all rights that the token has on
+  GitHub. Thus the default answer for `github` is no, and `sandpit setup
+  --yes` does not import it. `--all` imports it. A fine-grained token with
+  access to one repository is safer.
+- The command does not copy an account login of an agent, for example a
+  Claude, ChatGPT or Google account. The refresh token of such a login can
+  change at each use. With a copy, the agent on your computer or the
+  sandboxes can lose the login. The command tells you about the login. Then use
+  [`sandpit secret login`](#oauth-logins).
+
+The organisation policy can turn the import off. See
+[Organisation policy](org-policy.md).
+
 ## Copy a secret from your shell
 
 The daemon never reads secrets from the shell environment. To copy a value
-from a variable of your shell into the store one time, use
+from one variable of your shell into the store one time, use
 `sandpit secret import-env`:
 
 ```console
-$ export ANTHROPIC_API_KEY=...        # already in your shell
 $ sandpit secret import-env ANTHROPIC_API_KEY
 ```
 
