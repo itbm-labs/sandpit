@@ -283,6 +283,47 @@ func TestAgentRunKits(t *testing.T) {
 		wantCode(t, err, CodeInvalid)
 	}
 
+	// A new start of the daemon keeps the verbs of a sandbox that runs.
+	te.reopen()
+	for _, tc := range []struct {
+		req  ExecRequest
+		want []string
+	}{
+		{ExecRequest{Resume: true}, verb(guestproto.KitSessionInteractive, "continue")},
+		{ExecRequest{Prompt: "fix it", Resume: true}, verb("continue", "fix it")},
+	} {
+		g.endAgent()
+		tc.req.Agent, tc.req.Detach = true, true
+		x, err := te.m.Exec(bg, sb.ID, tc.req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st := g.lastStart(t); !slices.Equal(st.Argv, tc.want) || !x.Resumed {
+			t.Errorf("after a restart of the daemon: argv %q, resumed %v, want %q", st.Argv, x.Resumed, tc.want)
+		}
+	}
+
+	// A guest agent of an earlier version cannot run a verb as the agent
+	// session.
+	g.mu.Lock()
+	features := g.features
+	g.features = slices.DeleteFunc(slices.Clone(features), func(f string) bool { return f == guestproto.FeatureAgentConversation })
+	g.mu.Unlock()
+	te.reopen()
+	g.endAgent()
+	starts := len(g.ops(guestproto.OpExecStart))
+	_, err = te.m.Exec(bg, sb.ID, ExecRequest{Agent: true, Resume: true, Detach: true})
+	if e := wantCode(t, err, CodeUnavailable); !strings.Contains(e.Hint, "sandpit stop kitrun && sandpit start kitrun") {
+		t.Errorf("hint %q", e.Hint)
+	}
+	if n := len(g.ops(guestproto.OpExecStart)); n != starts {
+		t.Errorf("an old guest got the verb: %q", g.lastStart(t).Argv)
+	}
+	g.mu.Lock()
+	g.features = features
+	g.mu.Unlock()
+	te.reopen()
+
 	// A start with no agent session.
 	te.mustOp(te.m.Stop(bg, sb.ID, 0))
 	n := len(g.ops(guestproto.OpExecStart))

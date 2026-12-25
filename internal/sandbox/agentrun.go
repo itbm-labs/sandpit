@@ -248,6 +248,16 @@ func (m *manager) planAgent(ctx context.Context, e *entry, rt *runtime, sb *Sand
 		if len(given) > 0 {
 			return plan, errInvalid("Leave the arguments out.", "the kits of sandbox %s continue a conversation with no other arguments", sb.Name)
 		}
+		// A guest agent of an earlier version runs a verb only outside the
+		// agent session.
+		features, err := rt.guestFeatures(ctx)
+		if err != nil {
+			return plan, guestError(sb.Name, err)
+		}
+		if !slices.Contains(features, guestproto.FeatureAgentConversation) {
+			return plan, newError(CodeUnavailable, "Stop and start the sandbox, then try again. Run: sandpit stop "+sb.Name+" && sandpit start "+sb.Name,
+				"the guest agent of sandbox %s is of an earlier version and cannot continue a conversation of its kits", sb.Name)
+		}
 		plan.argv = []string{guestproto.KitSessionCommand, guestproto.KitSessionInteractive, guestproto.KitVerbContinue}
 		plan.resumed = true
 		return plan, nil
