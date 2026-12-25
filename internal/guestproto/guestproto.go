@@ -273,6 +273,11 @@ type Config struct {
 	// Files are the agent files that the guest agent writes before the
 	// agent starts. They have at most MaxAgentFiles items.
 	Files []AgentFile `json:"files,omitempty"`
+	// Seeds are the text files that the guest agent writes into the home
+	// folder of the agent user before Files (see seed.go). A guest agent
+	// that does not know the field writes none; at a start, the guest agent
+	// is always the one of the daemon.
+	Seeds []SeedFile `json:"seeds,omitempty"`
 	// RegistryMirror is the URL of the registry mirror of the gateway, for
 	// example "http://registry.sandpit.internal:5000". Empty means no
 	// mirror.
