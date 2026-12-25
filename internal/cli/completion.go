@@ -21,6 +21,7 @@ const completeTimeout = 2 * time.Second
 var flagValues = map[string][]string{
 	"mode":    {"direct", "mountless", "clone", "review"},
 	"backend": {"auto", "gvisor", "libkrun", "vz", "openvmm", "microvm"},
+	"restart": {"no", "unless-stopped"},
 }
 
 // completeFlags registers the shell completion of the flags of all commands

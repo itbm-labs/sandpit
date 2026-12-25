@@ -80,7 +80,10 @@ sandpit create AGENT [PATH...] [-- AGENT_ARGS...] [flags]
 ```
 
 Create makes a sandbox for a folder (default: the current folder) and an
-agent, and starts it. If the sandbox exists, create returns it.
+agent, and starts it. If a sandbox exists for the folder, the agent and the
+mode, or with --name, create uses it. When that sandbox does not have the
+options of the command, create stops and tells which options are not the
+same. Change the sandbox with sandpit update.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
@@ -116,6 +119,7 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
@@ -133,6 +137,8 @@ Options:
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
+| `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
+| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
@@ -212,7 +218,8 @@ servers (AGENT "MCP helper"). When stopped sandboxes are not in the list, a
 line on stderr tells how many.
 
 PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
-the state of each port.
+the state of each port. LAST USED is the last time that somebody, or the
+agent, used the sandbox.
 
 Options:
 
@@ -284,6 +291,28 @@ $ sandpit recreate my-kit-box --kit ghcr.io/acme/agent-kit:2
 $ sandpit recreate my-kit-box --reject-capability clipboard@1
 $ sandpit recreate my-kit-box --reject-capability ''
 ```
+
+### sandpit restart
+
+Stop sandboxes and start them again (the disk stays).
+
+```text
+sandpit restart NAME... | --all [flags]
+```
+
+Restart stops sandboxes and starts them again. The disks stay. The programs in
+the sandbox end, and the agent session starts again. The new run has the
+settings of sandpit update.
+
+Restart also starts a sandbox that is stopped. With --all, it restarts only
+the sandboxes that run. It works on up to 8 sandboxes at the same time.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Restart all running sandboxes. |
+| `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
 
 ### sandpit rm
 
@@ -370,6 +399,7 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
@@ -386,6 +416,8 @@ Options:
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
+| `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
+| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
@@ -436,6 +468,10 @@ stay. Each program gets SIGTERM and the time of --timeout to end. A program
 with a terminal, such as a shell, also gets SIGHUP. With --timeout 0, the
 programs get no time.
 
+The daemon also removes a sandbox that has --rm (see sandpit create). When
+the sandbox has changes of review mode that are not applied, it stays, and
+stop tells why.
+
 Stop works on up to 8 sandboxes at the same time.
 
 Options:
@@ -444,6 +480,63 @@ Options:
 | --- | --- |
 | `-a, --all` | Stop all running sandboxes. |
 | `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
+
+### sandpit update
+
+Change the settings of sandboxes.
+
+```text
+sandpit update NAME... [flags]
+```
+
+Update changes the settings of sandboxes and keeps their disks.
+
+--restart, --idle-timeout and --rm apply at once. The other settings apply at
+the next start. For a sandbox that runs, update tells you to restart it. Then
+run sandpit restart NAME. Until then, sandpit inspect NAME shows the settings
+that wait.
+
+--disk can grow the disk of a sandbox. On the gvisor backend, a new disk limit
+applies at once, and it can also be smaller. The disk of a microVM can only
+grow.
+
+--mount adds a folder of the host. To change a mount, give the same path in
+the sandbox again. --rm-mount and --rm-shadow remove a mount and a shadow
+folder. The data of a shadow folder stays on the disk of the sandbox, and it
+comes back when you add the folder again.
+
+Update cannot change the agent, the workspace, the mode, the template or the
+backend. Make a new sandbox to change them. To change the kits of a sandbox,
+use sandpit recreate.
+
+On a remote host (--host), the source of --mount is a folder on the server.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--cpus N` | Number of CPUs. |
+| `--disk STRING` | Disk limit, for example 64GiB; the disk of a microVM can only grow. |
+| `-e, --env STRING` | Environment variable K=V to set for the agent (repeatable). |
+| `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
+| `--memory STRING` | Memory limit, for example 4GiB. |
+| `--mount STRING` | Extra mount SRC:DST[:ro] to add, or to put in place of the mount at DST (repeatable). |
+| `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
+| `--rm` | Remove the sandbox and its disk when it stops or when its agent ends; a sandbox with changes of review mode that are not applied stays. |
+| `--rm-env STRING` | Name of an environment variable to remove (repeatable). |
+| `--rm-mount STRING` | Path in the sandbox of an extra mount to remove (repeatable). |
+| `--rm-shadow STRING` | Shadow folder to remove; its data stays on the disk of the sandbox (repeatable). |
+| `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+
+Examples:
+
+```console
+$ sandpit update claude-my-app --memory 8GiB --cpus 4
+$ sandpit update claude-my-app --disk 128GiB
+$ sandpit update claude-my-app --mount ~/src/shared:/src/shared:ro --shadow node_modules
+$ sandpit update claude-my-app --restart unless-stopped --idle-timeout 2h
+$ sandpit update claude-my-app --idle-timeout off --rm=false
+```
 
 ## Commands and files
 

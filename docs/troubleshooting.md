@@ -301,8 +301,8 @@ also removes the disk of the sandbox.
 ### The disk of a microVM is full
 
 Programs in the sandbox get the error "No space left on device", and the
-sandbox continues to run. The disk of a microVM sandbox has the size of the
-disk limit of its create.
+sandbox continues to run. The disk of a microVM sandbox has the size of its
+disk limit.
 
 1. Remove files in the sandbox, for example Docker images:
 
@@ -310,8 +310,13 @@ disk limit of its create.
    $ sandpit exec NAME -- docker system prune
    ```
 
-2. To get a larger disk, remove the sandbox with `sandpit rm NAME`, and
-   make a new sandbox with a larger `--disk`.
+2. To get a larger disk, change the limit, and restart the sandbox. The
+   files stay:
+
+   ```console
+   $ sandpit update NAME --disk 128GiB
+   $ sandpit restart NAME
+   ```
 
 ## The openvmm backend does not work on Windows
 
@@ -811,6 +816,20 @@ For new sandboxes, add the package to your template.
   directory". Start the container again. `docker compose up` starts only
   the services that do not run.
 
+## A sandbox stops when I do not use it
+
+`sandpit ls --all` shows the state `stopped (idle timeout)`. The sandbox has an
+idle timeout, and nobody used it for that time. The disk stays. Start the
+sandbox again with `sandpit start NAME`. To change the time, or to turn it off:
+
+```console
+$ sandpit update NAME --idle-timeout 8h
+$ sandpit update NAME --idle-timeout off
+```
+
+See [Idle timeout](concepts.md#idle-timeout) for how the daemon measures the
+use.
+
 ## A sandbox uses more CPU or memory than its limits
 
 On the gVisor backend, the CPU, memory and process limits of a sandbox need
@@ -911,12 +930,10 @@ a `disk-limit` alert when it stops the sandbox. The sandbox keeps its disk.
    $ sandpit cp NAME:/home/agent/results .
    ```
 
-4. If the work needs a larger disk, save the sandbox as a template, and
-   make a new sandbox from it:
+4. If the work needs a larger disk, set a larger limit. It applies at once:
 
    ```console
-   $ sandpit template save --stop NAME my-template:1
-   $ sandpit run --template my-template:1 --disk 128GiB claude
+   $ sandpit update NAME --disk 128GiB
    ```
 
 `sandpit df` shows the disk use of all sandboxes. On the microVM backends,
@@ -944,10 +961,12 @@ The sandbox keeps its disk. The files outside the workspace stay.
 2. Use less memory. For example, run fewer build jobs or fewer tests at the
    same time.
 
-3. If the work needs more memory, make a new sandbox with a larger limit:
+3. If the work needs more memory, set a larger limit. A sandbox that runs
+   gets it at its next start:
 
    ```console
-   $ sandpit run --memory 8GiB claude
+   $ sandpit update NAME --memory 8GiB
+   $ sandpit restart NAME
    ```
 
    To set the limit for all new sandboxes, change `resources.memory` in

@@ -16,7 +16,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/realpath"
@@ -50,12 +49,14 @@ type createFlags struct {
 	// display is the screen size of --display, WIDTHxHEIGHT, or "" for no
 	// display (SandboxCreate.display).
 	display string
+	// The restart policy, the idle timeout and the automatic removal.
+	life lifecycleFlags
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -76,6 +77,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.display, "display", "", fmt.Sprintf("give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from %s to %s; --display alone gives %s (see sandpit display)",
 		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
+	f.life.register(fs)
 	f.kit.register(fs, false)
 }
 
@@ -409,43 +411,22 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		sh := append([]string(nil), f.shadows...)
 		req.Shadows = &sh
 	}
-	if len(f.env) > 0 {
-		env := map[string]string{}
-		for _, kv := range f.env {
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok || k == "" {
-				return req, usagef(cmd, "bad --env %q: use K=V", kv)
-			}
-			env[k] = v
-		}
-		req.Env = &env
+	env, err := envFlags(cmd, f.env)
+	if err != nil {
+		return req, err
 	}
+	req.Env = env
 	if len(agentArgs) > 0 {
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
 	}
 	// Check the resource flags before the kits: a kit folder can need a
 	// build, and a usage error must come before it.
-	var res api.Resources
-	set := false
-	if f.cpus > 0 {
-		res.Cpus, set = ptr(int(f.cpus)), true
+	if req.Resources, err = resourceFlags(cmd, f.cpus, f.memory, f.disk); err != nil {
+		return req, err
 	}
-	for _, sz := range []struct {
-		flag, val string
-		dst       **int64
-	}{{"memory", f.memory, &res.MemoryBytes}, {"disk", f.disk, &res.DiskBytes}} {
-		if sz.val == "" {
-			continue
-		}
-		n, err := config.ParseByteSize(sz.val)
-		if err != nil || n <= 0 {
-			return req, usagef(cmd, "bad --%s %q: use a size such as 4GiB", sz.flag, sz.val)
-		}
-		*sz.dst, set = &n, true
-	}
-	if set {
-		req.Resources = &res
+	if req.RestartPolicy, req.IdleTimeoutSeconds, req.AutoRemove, err = f.life.values(cmd); err != nil {
+		return req, err
 	}
 	if remote {
 		if err := checkRemoteCreatePaths(cmd, f); err != nil {
@@ -665,6 +646,22 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	} else {
 		a.infof("%s for the agent %s...", what, req.Agent)
 	}
+	if val(req.AutoRemove) && req.Mode != nil && *req.Mode == api.Clone {
+		a.warnf("with --rm, the commits that you did not fetch are lost when the sandbox stops. Fetch them before that.")
+	}
+	return a.sendCreate(ctx, c, req)
+}
+
+// useSandbox is createSandbox for a sandbox sb that exists: the daemon
+// starts it when req asks for it.
+func (a *app) useSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate, sb *api.Sandbox) (*api.Sandbox, error) {
+	a.infof("Sandbox %s exists already, so create uses it.", clean(sb.Name))
+	return a.sendCreate(ctx, c, req)
+}
+
+// sendCreate sends the create request, waits for the sandbox and shows its
+// warnings.
+func (a *app) sendCreate(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
 	op, err := a.runCreateOp(ctx, c, req)
 	if err != nil {
 		return nil, err
@@ -783,6 +780,8 @@ func stoppedBecause(sb *api.Sandbox) string {
 		return "its disk used more than its limit" + limit(sb.Resources.DiskBytes)
 	case "host-memory":
 		return "the host had no free memory"
+	case "idle-timeout":
+		return "nobody used it for its idle timeout of " + idleText(val(sb.IdleTimeoutSeconds))
 	}
 	return ""
 }
@@ -807,27 +806,59 @@ func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox)
 	return sb, nil
 }
 
-// attachAgent attaches to the agent session of a running sandbox.
-func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) error {
+// attachAgent attaches to the agent session of a running sandbox. ended tells
+// that the agent ended. It is false when the user detached.
+func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) (ended bool, err error) {
 	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
 	if cols, rows, err := a.term.Size(); err == nil {
 		req.Cols, req.Rows = &cols, &rows
 	}
 	x, err := c.CreateExec(ctx, sb.Name, req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	isTerm := a.term.StdinIsTerminal()
 	if isTerm {
 		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
 	}
-	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
+	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm, ended: &ended})
 	var ex *exitError
 	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
 		// The attach ended: the agent exited, or the user detached.
 		a.reviewHint(ctx, c, sb.Name)
 	}
-	return err
+	return ended, err
+}
+
+// removeEnded stops a sandbox with an automatic removal after its agent
+// ended. The daemon then removes the sandbox. The exit code of the command
+// stays that of the agent, so an error is a warning.
+func (a *app) removeEnded(ctx context.Context, c *client.Client, name string) {
+	a.infof("The agent ended. Removing sandbox %s...", clean(name))
+	op, err := c.StopSandbox(ctx, name, nil)
+	if err == nil {
+		op, err = a.waitOp(ctx, c, op.Id, "stop "+name)
+	}
+	switch {
+	case client.IsNotFound(err):
+		// The daemon removed it.
+	case err != nil:
+		_, msg, _ := classify(err)
+		a.warnf("cannot remove sandbox %s: %s. To remove it, run: sandpit rm -f %s", clean(name), clean(msg), clean(name))
+	default:
+		a.keptWarnings(op.Sandbox)
+	}
+}
+
+// keptWarnings shows why the daemon kept a sandbox with an automatic removal
+// after a stop. sb is nil when the daemon removed the sandbox.
+func (a *app) keptWarnings(sb *api.Sandbox) {
+	if sb == nil || !val(sb.AutoRemove) {
+		return
+	}
+	for _, w := range strs(sb.Warnings) {
+		a.warnf("%s", oneLine(w))
+	}
 }
 
 func (a *app) printSandbox(sb *api.Sandbox, verb string) error {
@@ -923,18 +954,7 @@ sandbox.`,
 					return err
 				}
 			} else {
-				changed := len(agentArgs) > 0
-				for _, n := range specFlags {
-					changed = changed || flagChanged(cmd.Flags(), n)
-				}
-				// The same kits with no arguments are no change.
-				kitsChanged := req.Kits != nil && (!sameKits(sb, *req.Kits) || kitArgsGiven(*req.Kits))
-				switch {
-				case sb.Kit != nil && (changed || kitsChanged):
-					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. To change its kits, run: sandpit recreate %s --kit REF", clean(sb.Name), clean(sb.Name))
-				case changed || kitsChanged:
-					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
-				}
+				a.warnOtherOptions(sb, a.otherOptions(cmd, &f, &req, sb, len(paths) > 0))
 			}
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
@@ -945,7 +965,13 @@ sandbox.`,
 				}
 				return a.printSandbox(sb, "runs")
 			}
-			return a.attachAgent(ctx, c, sb)
+			ended, err := a.attachAgent(ctx, c, sb)
+			if ended && val(sb.AutoRemove) {
+				// The daemon also stops the sandbox some time after the
+				// agent ended. With run, the user waits for it.
+				a.removeEnded(ctx, c, sb.Name)
+			}
+			return err
 		},
 	}
 	f.register(cmd.Flags())
@@ -959,7 +985,10 @@ func (a *app) createCmd() *cobra.Command {
 		Use:   "create AGENT [PATH...] [-- AGENT_ARGS...]",
 		Short: "Create a sandbox and do not attach",
 		Long: `Create makes a sandbox for a folder (default: the current folder) and an
-agent, and starts it. If the sandbox exists, create returns it.
+agent, and starts it. If a sandbox exists for the folder, the agent and the
+mode, or with --name, create uses it. When that sandbox does not have the
+options of the command, create stops and tells which options are not the
+same. Change the sandbox with sandpit update.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
@@ -1004,7 +1033,18 @@ A sandbox that existed before stays.`,
 			if err != nil {
 				return err
 			}
-			sb, err := a.createSandbox(cmd.Context(), c, req)
+			sb, err := a.existingSandbox(cmd.Context(), c, req)
+			if err != nil {
+				return err
+			}
+			if sb != nil {
+				if err := a.checkOtherOptions(sb, a.otherOptions(cmd, &f, &req, sb, true)); err != nil {
+					return err
+				}
+				sb, err = a.useSandbox(cmd.Context(), c, req, sb)
+			} else {
+				sb, err = a.createSandbox(cmd.Context(), c, req)
+			}
 			if err != nil {
 				return err
 			}
@@ -1040,7 +1080,8 @@ When the daemon restarts, attach connects again for up to 30 seconds.`,
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
 			}
-			return a.attachAgent(ctx, c, sb)
+			_, err = a.attachAgent(ctx, c, sb)
+			return err
 		},
 	}
 }
@@ -1057,7 +1098,8 @@ servers (AGENT "MCP helper"). When stopped sandboxes are not in the list, a
 line on stderr tells how many.
 
 PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
-the state of each port.`,
+the state of each port. LAST USED is the last time that somebody, or the
+agent, used the sandbox.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1091,13 +1133,13 @@ the state of each port.`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "PORTS", "CREATED")
+			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "PORTS", "LAST USED", "CREATED")
 			for _, sb := range out {
 				agent := sb.Agent
 				if sb.Helper != nil {
 					agent = "MCP helper"
 				}
-				t.row(sb.Name, agent, stateText(&sb), string(sb.Mode), str(sb.Workspace), sb.Backend, portList(&sb), ago(sb.CreatedAt))
+				t.row(sb.Name, agent, stateText(&sb), string(sb.Mode), str(sb.Workspace), sb.Backend, portList(&sb), lastUsed(&sb), ago(sb.CreatedAt))
 			}
 			if err := t.flush(); err != nil {
 				return err
@@ -1117,6 +1159,15 @@ the state of each port.`,
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers")
 	return cmd
+}
+
+// lastUsed returns the time since the last use of a sandbox, or "" when it
+// never ran.
+func lastUsed(sb *api.Sandbox) string {
+	if sb.LastUsedAt == nil {
+		return ""
+	}
+	return ago(*sb.LastUsedAt)
 }
 
 // stateText returns the state of a sandbox. When a sandbox stopped with no
@@ -1215,17 +1266,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 			t.row("Kit phase:", kitCell(string(*k.Phase)))
 		}
 	}
-	res := []string{}
-	if sb.Resources.Cpus != nil {
-		res = append(res, fmt.Sprintf("%d CPUs", *sb.Resources.Cpus))
-	}
-	if sb.Resources.MemoryBytes != nil {
-		res = append(res, humanSize(*sb.Resources.MemoryBytes)+" memory")
-	}
-	if sb.Resources.DiskBytes != nil {
-		res = append(res, humanSize(*sb.Resources.DiskBytes)+" disk")
-	}
-	t.row("Resources:", strings.Join(res, ", "))
+	t.row("Resources:", resourcesText(sb.Resources))
 	if sb.DiskUsageBytes != nil {
 		usage := humanSize(*sb.DiskUsageBytes)
 		if n := sb.DiskStopBytes; n != nil {
@@ -1235,6 +1276,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	}
 	if sb.MemoryUsageBytes != nil {
 		t.row("Memory:", humanSize(*sb.MemoryUsageBytes)+" in use")
+	}
+	if in, out := sb.NetworkReceivedBytes, sb.NetworkSentBytes; in != nil && out != nil {
+		t.row("Network:", humanSize(*in)+" received, "+humanSize(*out)+" sent")
 	}
 	for _, m := range sb.Mounts {
 		mode := "rw"
@@ -1252,6 +1296,18 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	for _, s := range strs(sb.Shadows) {
 		t.row("Shadow:", s)
 	}
+	if p := pendingText(sb); p != "" {
+		t.row("After a restart:", p+" (run: sandpit restart "+sb.Name+")")
+	}
+	if p := restartPolicy(sb); p != api.RestartNo {
+		t.row("Restart policy:", string(p))
+	}
+	if n := val(sb.IdleTimeoutSeconds); n > 0 {
+		t.row("Idle timeout:", idleText(n))
+	}
+	if val(sb.AutoRemove) {
+		t.row("Automatic removal:", "on: the daemon removes the sandbox when it stops")
+	}
 	portRows(t, sb)
 	if sb.SshAgent != nil {
 		t.row("SSH agent:", sshAgentText(sb.SshAgent))
@@ -1268,6 +1324,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	t.row("Created:", sb.CreatedAt.Local().Format("2006-01-02 15:04:05"))
 	if sb.StartedAt != nil {
 		t.row("Started:", sb.StartedAt.Local().Format("2006-01-02 15:04:05"))
+	}
+	if sb.LastUsedAt != nil {
+		t.row("Last used:", lastUsed(sb))
 	}
 	if s := sb.AgentSession; s != nil {
 		state := "stopped"
@@ -1356,6 +1415,10 @@ stay. Each program gets SIGTERM and the time of --timeout to end. A program
 with a terminal, such as a shell, also gets SIGHUP. With --timeout 0, the
 programs get no time.
 
+The daemon also removes a sandbox that has --rm (see sandpit create). When
+the sandbox has changes of review mode that are not applied, it stays, and
+stop tells why.
+
 Stop works on up to 8 sandboxes at the same time.`,
 		Args:              all.args,
 		ValidArgsFunction: a.completeStates(api.SandboxStateRunning, api.SandboxStateStarting),
@@ -1364,12 +1427,9 @@ Stop works on up to 8 sandboxes at the same time.`,
 			if err != nil {
 				return err
 			}
-			var t *int
-			if flagChanged(cmd.Flags(), "timeout") {
-				if timeout < 0 {
-					return usagef(cmd, "--timeout must not be negative")
-				}
-				t = &timeout
+			t, err := stopTimeout(cmd, timeout)
+			if err != nil {
+				return err
 			}
 			args, err = all.names(cmd.Context(), c, args, api.SandboxStateRunning, api.SandboxStateStarting)
 			if err != nil {
@@ -1385,10 +1445,10 @@ Stop works on up to 8 sandboxes at the same time.`,
 					return nil, err
 				}
 				return a.waitOp(cmd.Context(), c, op.Id, "stop "+name)
-			}, nil)
+			}, func(op *api.Operation) { a.keptWarnings(op.Sandbox) })
 		},
 	}
-	cmd.Flags().IntVarP(&timeout, "timeout", "t", 10, "seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400)")
+	registerStopTimeout(cmd, &timeout)
 	all.register(cmd, "stop all running sandboxes")
 	return cmd
 }

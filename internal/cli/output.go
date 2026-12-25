@@ -212,6 +212,15 @@ func join(p *[]string) string { return strings.Join(strs(p), ",") }
 
 func ptr[T any](v T) *T { return &v }
 
+// val returns the value of an optional field, or the zero value.
+func val[T any](p *T) T {
+	if p == nil {
+		var zero T
+		return zero
+	}
+	return *p
+}
+
 // remarshal converts v to dst through JSON, for example the data of an
 // event to an API model.
 func remarshal(v, dst any) error {

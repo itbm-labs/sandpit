@@ -58,7 +58,9 @@ A sandbox is an isolated Linux environment for one agent and one workspace.
   packages and Docker images.
 - **Limits.** Each sandbox has CPU, memory and disk limits. The defaults
   come from [settings.yaml](configuration.md). `sandpit run --cpus
-  --memory --disk` changes them for a new sandbox.
+  --memory --disk` changes them for a new sandbox, and
+  [`sandpit update`](#change-a-sandbox) changes them for a sandbox that
+  exists.
 
 The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
 `stopping`, `removing` and `error`.
@@ -72,8 +74,93 @@ The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
 3. The programs that still run get `SIGKILL`.
 
 `sandpit rm -f NAME` does the same with a time of 1 second, and then removes
-the disk. `start`, `stop`, `rm`, `prune` and `reset` work on up to 8
-sandboxes at the same time.
+the disk. `sandpit restart NAME` stops a sandbox and starts it again.
+`start`, `stop`, `restart`, `rm`, `prune` and `reset` work on up to 8
+sandboxes at the same time. `start`, `stop`, `restart` and `rm` take `--all`
+in place of names.
+
+### Change a sandbox
+
+`sandpit update NAME` changes the settings of a sandbox and keeps its disk:
+
+```console
+$ sandpit update claude-my-app --memory 8GiB --mount ~/src/shared:/src/shared:ro
+Sandbox claude-my-app is updated (running).
+Sandbox claude-my-app runs, and it gets these settings at its next start: ...
+$ sandpit restart claude-my-app
+```
+
+| Setting | Options | Applies |
+| --- | --- | --- |
+| CPUs and memory | `--cpus`, `--memory` | At the next start. |
+| Disk | `--disk` | At once on the gVisor backend. At the next start of a microVM, and the disk can only grow. |
+| Environment | `--env`, `--rm-env` | At the next start. |
+| Extra mounts | `--mount`, `--rm-mount` | At the next start. |
+| Shadow folders | `--shadow`, `--rm-shadow` | At the next start. |
+| Restart policy, idle timeout and automatic removal | `--restart`, `--idle-timeout`, `--rm` | At once. |
+
+While a sandbox runs, `sandpit inspect NAME` shows the settings that wait for
+the next start in the row `After a restart`.
+
+The agent, the workspace, the mode, the template and the backend are fixed
+when Sandpit makes the sandbox. `sandpit create` with the options of another
+sandbox stops, and tells which options are not the same.
+
+### Restart policy
+
+`--restart unless-stopped` starts a sandbox when the daemon starts, for
+example after a restart of the computer. The daemon starts only a sandbox
+that ran before and that nobody stopped. After `sandpit stop`, and after the
+idle timeout, the sandbox stays stopped. The default is `--restart no`.
+
+The daemon must start with the computer or with your login. See
+[Start the daemon](install.md#start-the-daemon). The daemon does not start a
+sandbox again when the sandbox stops while the daemon runs, for example at its
+memory limit.
+
+### Idle timeout
+
+`--idle-timeout 2h` stops a sandbox when nobody uses it for 2 hours. The
+disk stays. The idle timeout is off by default. The shortest time is 1
+minute.
+
+These uses keep a sandbox running:
+
+- A connected client: `sandpit run`, `sandpit attach`, `sandpit exec`,
+  `sandpit cp`, an SSH connection of an editor, a viewer of the display, or
+  an open connection to a published port.
+- Work in the sandbox. Each 30 seconds, the daemon measures the sandbox. The
+  sandbox works when it uses more than 10 percent of one CPU, or sends and
+  receives more than 512 bytes each second, or when the agent writes more
+  than 64 bytes each second to its terminal.
+
+An agent that waits for your answer is not work, and a server that waits for
+connections is not work. A long task that only waits, for example `sleep
+3600`, is also not work: detach from the sandbox only when its idle timeout is
+longer than the task.
+
+`sandpit ls` shows the last use of each sandbox. `sandpit ls --all` shows the
+state `stopped (idle timeout)` for a sandbox that the daemon stopped.
+
+### Automatic removal
+
+`--rm` removes a sandbox and its disk when the sandbox stops. It is for short
+tasks:
+
+```console
+$ sandpit run claude --rm --mode mountless
+```
+
+The daemon removes the sandbox after `sandpit stop`, after the idle timeout,
+and when the agent ends and nobody uses the sandbox. The daemon keeps the
+sandbox in these cases, and tells why:
+
+- It is in review mode and has changes that you did not apply. Apply them
+  with `sandpit apply NAME`, or remove the sandbox with `sandpit rm NAME`.
+- It stopped because of an error or a limit, or because the computer stopped.
+
+In clone mode, the commits that you did not fetch are lost with the disk.
+`--rm` does not work with `--restart unless-stopped`.
 
 ### Default limits
 

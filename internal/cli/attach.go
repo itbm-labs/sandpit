@@ -31,6 +31,9 @@ type attachOpts struct {
 	// notes gets the messages about a lost connection while the session
 	// has the terminal. Nil is stderr.
 	notes io.Writer
+	// ended, when set, gets true when the session exited. It stays false
+	// after a detach and after a lost connection.
+	ended *bool
 }
 
 // attachExec attaches the terminal to a command session. It returns nil
@@ -136,6 +139,9 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 		return lostSession(c, x, o)
 	case err != nil:
 		return err
+	}
+	if o.ended != nil {
+		*o.ended = true
 	}
 	if code > 128 {
 		a.warnStopReason(c, x, o)
