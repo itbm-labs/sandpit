@@ -356,7 +356,19 @@ func TestDockerfiles(t *testing.T) {
 			t.Errorf("%s: no ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1 and FROM ${BASE_IMAGE}", tp.Name)
 		}
 		hosts := map[string]bool{}
+		folders := map[string]bool{}
 		for _, in := range ins {
+			// COPY --chmod=0644 also makes a missing folder with the mode
+			// 0644, and the agent user cannot open such a folder.
+			if d, ok := strings.CutPrefix(in, "RUN install -d -m 0755 "); ok {
+				folders[d] = true
+			}
+			if strings.HasPrefix(in, "COPY ") {
+				f := strings.Fields(in)
+				if d := path.Dir(f[len(f)-1]); !folders[d] {
+					t.Errorf("%s: no \"RUN install -d -m 0755 %s\" before %s", tp.Name, d, in)
+				}
+			}
 			if m := versionArg.FindStringSubmatch(in); m != nil {
 				if v := strings.TrimSpace(m[3]); v == "" || v == "latest" || strings.ContainsAny(v, "$*^~ ") {
 					t.Errorf("%s: %s is not pinned", tp.Name, in)

@@ -68,6 +68,10 @@ RUN set -eux; \
 # a model, so the check sets OPENAI_API_KEY to "none". It sends no request.
 # The build also stops if the default agent of the pinned version has
 # another configuration version, instruction or setting than sandpit.yaml.
+#
+# COPY also gives its mode to a folder that it makes. The agent user cannot
+# open a folder with the mode 0644, so the folder comes first.
+RUN install -d -m 0755 /etc/docker-agent
 COPY --chmod=0644 sandpit.yaml /etc/docker-agent/sandpit.yaml
 RUN --network=none set -eux; \
     file=/etc/docker-agent/sandpit.yaml; \

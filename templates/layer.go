@@ -173,6 +173,8 @@ var recipes = map[string]func(b *layerBuilder){
 		// The licence allows redistribution only with LICENSE.md.
 		b.npm(npmPackage{name: pkg + "-linux-" + b.npmArch(), version: v, pin: "COPILOT_INTEGRITY_" + b.argArch(), parent: pkg,
 			need: []string{"copilot", "LICENSE.md"}})
+		// npm also makes the links of the commands of a dependency.
+		b.symlink(path.Join(globalDir, pkg, "node_modules/.bin/copilot-linux-"+b.npmArch()), "../@github/copilot-linux-"+b.npmArch()+"/copilot")
 		b.command("copilot", pkg, "npm-loader.js")
 	},
 	"docker-agent": func(b *layerBuilder) {
@@ -372,9 +374,14 @@ func (b *layerBuilder) hardLink(p, target string) {
 	b.l.Links = append(b.l.Links, Link{Path: p, Target: target, Hard: true})
 }
 
+// symlink adds a symbolic link.
+func (b *layerBuilder) symlink(p, target string) {
+	b.l.Links = append(b.l.Links, Link{Path: p, Target: target})
+}
+
 // command adds the link of a command of an npm package, as npm makes it.
 func (b *layerBuilder) command(name, pkg, file string) {
-	b.l.Links = append(b.l.Links, Link{Path: path.Join(binDir, name), Target: path.Join("../lib/node_modules", pkg, file)})
+	b.symlink(path.Join(binDir, name), path.Join("../lib/node_modules", pkg, file))
 }
 
 // NPMTarball returns the URL of the archive of an npm package. The name of

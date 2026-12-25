@@ -55,6 +55,10 @@ RUN set -eux; \
 # boundary. When folder trust is on, Gemini CLI does not trust the
 # workspace and changes YOLO mode back to the default approval mode.
 # The user settings in ~/.gemini/settings.json cannot change these values.
+#
+# COPY also gives its mode to a folder that it makes. The agent user cannot
+# open a folder with the mode 0644, so the folder comes first.
+RUN install -d -m 0755 /etc/gemini-cli
 COPY --chmod=0644 settings.json /etc/gemini-cli/settings.json
 
 # The sandbox is the isolation boundary, so Gemini CLI runs in YOLO mode

@@ -55,6 +55,10 @@ RUN set -eux; \
 # prompts, because the sandbox is the isolation boundary. The build checks
 # the configuration that OpenCode resolves, with no network, so that a
 # change of the configuration keys in a new version stops the build.
+#
+# COPY also gives its mode to a folder that it makes. The agent user cannot
+# open a folder with the mode 0644, so the folder comes first.
+RUN install -d -m 0755 /etc/opencode
 COPY --chmod=0644 opencode.json /etc/opencode/opencode.json
 RUN --network=none set -eux; \
     tmp="$(mktemp -d)"; \

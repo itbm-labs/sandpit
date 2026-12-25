@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -87,11 +88,26 @@ func readNodes(nodes map[string]node, r io.Reader) error {
 	}
 }
 
-// leftovers are files that a build with a Dockerfile leaves in the image,
-// and that the layer does not have.
+// geminiModules is the folder with the dependencies of Gemini CLI.
+const geminiModules = "usr/local/lib/node_modules/@google/gemini-cli/node_modules/"
+
+// leftovers are the folders that a build with a Dockerfile makes in the
+// image, and that the layer does not have because no agent uses them. The
+// key "" is for all the templates.
 var leftovers = map[string][]string{
-	// The logs of npm, and files of the version checks.
+	// The logs of npm, and the files of the version checks.
 	"": {"root/", "tmp/"},
+	"gemini": {
+		// The headers that keytar needs only for a build from its source.
+		geminiModules + "node-addon-api/",
+		// A copy of prebuilds/linux-*/keytar.node, which keytar also finds.
+		geminiModules + "@github/keytar/build/",
+		// Gemini CLI uses @lydell/node-pty. npm keeps node-pty only when a
+		// compiler is there.
+		geminiModules + "node-pty/",
+	},
+	// An empty folder.
+	"opencode": {"usr/local/lib/node_modules/opencode-ai/node_modules/"},
 }
 
 // TestDockerfileImage compares the layer of each official template with the
@@ -143,6 +159,8 @@ func TestDockerfileImage(t *testing.T) {
 	}
 }
 
+var argLine = regexp.MustCompile(`(?m)^ARG [A-Za-z0-9_]+`)
+
 // agentNodes returns the files of the layers that the Dockerfile of tp adds
 // to its base image. The history of the image tells where they start: the
 // first build argument of the Dockerfile is the first line after the base.
@@ -152,11 +170,13 @@ func agentNodes(img v1.Image, cfg *v1.ConfigFile, tp officialtemplates.Template)
 		return nil, err
 	}
 	_, text, _ := strings.Cut(string(fl[tp.Dockerfile()]), "\nFROM ")
-	_, text, _ = strings.Cut(text, "\nARG ")
-	arg, _, _ := strings.Cut(text, "=")
+	line := argLine.FindString(text)
+	if line == "" {
+		return nil, errors.New("the Dockerfile has no ARG after FROM")
+	}
 	first, n := -1, 0
 	for i, h := range cfg.History {
-		if strings.HasPrefix(h.CreatedBy, "ARG "+arg+"=") {
+		if arg, _, _ := strings.Cut(h.CreatedBy, "="); arg == line {
 			first = i
 			break
 		}
@@ -164,8 +184,8 @@ func agentNodes(img v1.Image, cfg *v1.ConfigFile, tp officialtemplates.Template)
 			n++
 		}
 	}
-	if arg == "" || first < 0 {
-		return nil, fmt.Errorf("the history of the image has no line ARG %s", arg)
+	if first < 0 {
+		return nil, fmt.Errorf("the history of the image has no line %s", line)
 	}
 	for _, h := range cfg.History[first:] {
 		// The daemon does not change these parts of the config.

@@ -66,6 +66,10 @@ RUN set -eux; \
 # The build checks, with no network, that Kiro CLI reads the values from
 # this file, so that a change of the format in a new version stops the
 # build.
+#
+# COPY also gives its mode to a folder that it makes. The agent user cannot
+# open a folder with the mode 0644, so the folder comes first.
+RUN install -d -m 0755 /etc/kiro-cli
 COPY --chmod=0644 defaults.json /etc/kiro-cli/defaults.json
 RUN --network=none set -eux; \
     tmp="$(mktemp -d)"; \
