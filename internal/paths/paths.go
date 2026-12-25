@@ -75,7 +75,8 @@ func Default() (Paths, error) { return defaultPaths(os.Getenv) }
 type UnsafeDirError struct {
 	Dir    string
 	Reason string
-	// sudo is true when root found the folder of another user.
+	// sudo is true when root found the folder of another user, and it is not
+	// the folder that root would make in the temporary folder.
 	sudo bool
 }
 

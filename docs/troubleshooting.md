@@ -237,6 +237,8 @@ If Sandpit says that the runtime folder belongs to another user, is a
 symbolic link, or can be changed by other users, remove that folder or set
 another `XDG_RUNTIME_DIR` or `SANDPIT_RUNTIME_DIR`. Another user can make
 `/tmp/sandpit-<uid>` before you. Sandpit does not use such a folder.
+If you used `sudo`, the folder can be the one of your own daemon. Then do not
+remove it: run the command without `sudo`.
 On Windows, set `SANDPIT_RUNTIME_DIR`. The Administrators group can be the
 owner of the folder there. See
 [Folders on Windows](configuration.md#folders-on-windows).
