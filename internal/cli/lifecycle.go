@@ -50,10 +50,12 @@ type createFlags struct {
 	display string
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
+	// The package caches that the sandbox shares (cache.go).
+	cache cacheFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "cache", "cache-scope"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -75,6 +77,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
 	f.kit.register(fs, false)
+	f.cache.register(fs)
 }
 
 // looksLikePath tells if a run argument is a path and not an agent name.
@@ -447,6 +450,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	}
 	if set {
 		req.Resources = &res
+	}
+	if err := f.cache.fill(cmd, &req); err != nil {
+		return req, err
 	}
 	if remote {
 		if err := checkRemoteCreatePaths(cmd, f); err != nil {
@@ -913,6 +919,7 @@ terminal closes. Run returns the exit code of the agent.`,
 		},
 	}
 	f.register(cmd.Flags())
+	completeCacheFlags(cmd)
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
 	return cmd
 }
@@ -972,6 +979,7 @@ the sandbox. To change them, use sandpit recreate.`,
 		},
 	}
 	f.register(cmd.Flags())
+	completeCacheFlags(cmd)
 	cmd.Flags().BoolVar(&f.noStart, "no-start", false, "create the sandbox but do not start it")
 	return cmd
 }
@@ -1180,6 +1188,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	}
 	for _, s := range strs(sb.Shadows) {
 		t.row("Shadow:", s)
+	}
+	if sb.Caches != nil {
+		t.row("Package caches:", cachesText(sb.Caches))
 	}
 	portRows(t, sb)
 	if sb.SshAgent != nil {

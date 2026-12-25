@@ -1380,7 +1380,7 @@ same name.`,
 	}
 	rm.Flags().StringVar(&rmSandbox, "sandbox", "", "the sandbox of the volumes")
 	_ = rm.RegisterFlagCompletionFunc("sandbox", a.completeSandboxes)
-	cmd.AddCommand(ls, rm)
+	cmd.AddCommand(ls, rm, a.kitVolumesPruneCmd())
 	return cmd
 }
 

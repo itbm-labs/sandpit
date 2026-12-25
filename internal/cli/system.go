@@ -589,7 +589,7 @@ func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error
 func (a *app) dfCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "df",
-		Short: "Show the disk usage of templates, sandboxes, checkpoints and the registry mirror",
+		Short: "Show the disk usage of templates, sandboxes, checkpoints, package caches and the registry mirror",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -612,6 +612,9 @@ func (a *app) dfCmd() *cobra.Command {
 					t.row("checkpoints", s.Name, humanSize(*s.CheckpointBytes))
 				}
 			}
+			if n := du.PackageCacheBytes; n != nil && *n > 0 {
+				t.row("package caches", "", humanSize(*n))
+			}
 			if du.MirrorBytes != nil {
 				t.row("mirror", "", humanSize(*du.MirrorBytes))
 			}
@@ -628,7 +631,8 @@ func (a *app) resetCmd() *cobra.Command {
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.`,
+empties the cache of the registry mirror and removes the package caches that
+sandboxes share. Secrets and templates stay.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -641,7 +645,7 @@ empties the cache of the registry mirror. Secrets and templates stay.`,
 				return err
 			}
 			if !force {
-				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy and empty the registry mirror?", len(list))
+				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy, empty the registry mirror and remove the package caches?", len(list))
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
 					return err
 				}
@@ -667,6 +671,11 @@ empties the cache of the registry mirror. Secrets and templates stay.`,
 			freed, mirrored, err := clearMirror(ctx, c)
 			if err != nil {
 				return err
+			}
+			if n, err := clearCaches(ctx, c); err != nil {
+				return err
+			} else if n > 0 {
+				a.infof("Removed %s.", plural(n, "package cache"))
 			}
 			if rmErr != nil {
 				return rmErr
