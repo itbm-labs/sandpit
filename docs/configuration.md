@@ -702,6 +702,7 @@ notifications: true
 start_at_login: false
 start_daemon: true
 close_to_tray: true
+theme: system
 ```
 
 | Key | Default | Description |
@@ -713,6 +714,7 @@ close_to_tray: true
 | `start_at_login` | `false` | Start the app when you log in. In the app, this is **Start the app when I log in**. This key does not start the daemon. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |
 | `start_daemon` | `true` | Start the daemon when the app starts and the daemon does not run. In the app, this is **Start the daemon when the app starts**. See [Start the app for the first time](desktop.md#start-the-app-for-the-first-time). |
 | `close_to_tray` | `true` | Keep the app running in the tray when you close the main window. In the app, this is **Keep the app in the tray when I close the window**. |
+| `theme` | `system` | The colours of the app: `system`, `light` or `dark`. `system` follows the theme of your desktop. In the app, this is **Theme**. |
 
 - A key that the file does not have gets its default.
 - The file can have at most 64 KiB. The app writes it with mode 0600, to a
