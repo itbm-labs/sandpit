@@ -73,7 +73,7 @@ Prune does not remove templates. See sandpit template prune.`,
 			}
 			if len(list) == 0 {
 				if filter.text != nil {
-					return a.noneLeft("No stopped sandboxes that agree with the filter.")
+					return a.noneLeft("No stopped sandbox matches the filter.")
 				}
 				return a.noneLeft("No stopped sandboxes.")
 			}
