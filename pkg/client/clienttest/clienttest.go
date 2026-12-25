@@ -19,6 +19,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -77,6 +78,9 @@ type Server struct {
 	opDone  map[string]func(*api.Operation)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// OldCreate makes POST /v1/sandboxes refuse a body with one of these
+	// fields, as a daemon of an older version does.
+	OldCreate []string
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error
@@ -588,10 +592,25 @@ func sameFolder(a, b string) bool {
 
 // CreateSandbox implements api.ServerInterface.
 func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.CreateSandboxParams) {
-	var req api.SandboxCreate
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad body: "+err.Error(), "")
 		return
+	}
+	var req api.SandboxCreate
+	var fields map[string]json.RawMessage
+	if err := errors.Join(json.Unmarshal(body, &req), json.Unmarshal(body, &fields)); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "bad body: "+err.Error(), "")
+		return
+	}
+	s.mu.Lock()
+	old := s.OldCreate
+	s.mu.Unlock()
+	for _, f := range old {
+		if _, ok := fields[f]; ok {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("bad JSON body: unknown field %q", f), "")
+			return
+		}
 	}
 	if req.Agent == "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "agent is required", "")

@@ -137,6 +137,25 @@ func TestCacheOldDaemon(t *testing.T) {
 	}
 }
 
+// An older daemon does not know the fields of --cache and --cache-scope.
+func TestCreateCachesOldDaemon(t *testing.T) {
+	ws := t.TempDir()
+	for _, args := range [][]string{{"--cache", "npm"}, {"--cache", "npm", "--cache-scope", "all"}} {
+		h := newHarness(t)
+		h.srv.OldCreate = []string{"cache_scope", "caches"}
+		h.mustRun(125, append([]string{"create", "shell", ws, "--name", "box"}, args...)...)
+		wantTexts(t, "create", h.errs(), "the daemon is older than this CLI and has no package caches", "sandpit daemon stop, then sandpit daemon start")
+		if strings.Contains(h.errs(), "unknown field") {
+			t.Errorf("errors = %s", h.errs())
+		}
+	}
+	// Another refused field is not the package caches.
+	h := newHarness(t)
+	h.srv.OldCreate = []string{"workspace"}
+	h.mustRun(125, "create", "shell", ws, "--name", "box", "--cache", "npm")
+	wantTexts(t, "create", h.errs(), `unknown field "workspace"`)
+}
+
 func TestKitVolumesPrune(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})

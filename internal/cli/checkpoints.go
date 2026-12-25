@@ -637,6 +637,12 @@ func (a *app) oldDaemonErr(err error, lacks string) error {
 	if !errors.As(err, &e) || e.Status != http.StatusNotFound || !strings.HasPrefix(e.Message, "no API endpoint") {
 		return err
 	}
+	return a.oldDaemon(lacks)
+}
+
+// oldDaemon is the error for a daemon that is older than this CLI. lacks tells
+// what the daemon does not have.
+func (a *app) oldDaemon(lacks string) error {
 	hint := "Restart the daemon, so that it runs the installed version: sandpit daemon stop, then sandpit daemon start"
 	if a.remote() {
 		hint = "Update Sandpit on the server, then restart its daemon: sandpit daemon stop, then sandpit daemon start"

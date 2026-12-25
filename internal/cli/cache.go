@@ -327,10 +327,23 @@ func timeBefore(s string, now time.Time) (time.Time, bool) {
 
 // cacheErr explains the answer of an older daemon, which has no endpoints
 // for package caches. It returns another error as it is.
-func (a *app) cacheErr(err error) error {
-	var old *sandpitError
-	if e := a.checkpointErr(err); errors.As(e, &old) {
-		return &sandpitError{msg: "the daemon is older than this CLI and has no package caches", hint: old.hint}
+func (a *app) cacheErr(err error) error { return a.oldDaemonErr(err, noCaches) }
+
+// noCaches tells what an older daemon does not have.
+const noCaches = "no package caches"
+
+// createErr explains the answer of an older daemon to a create request with
+// package caches: it does not know the fields of the request. It returns
+// another error as it is.
+func (a *app) createErr(err error, req api.SandboxCreate) error {
+	var e *client.Error
+	if req.Caches == nil || !errors.As(err, &e) || e.Status != http.StatusBadRequest {
+		return err
+	}
+	for _, field := range []string{"caches", "cache_scope"} {
+		if strings.Contains(e.Message, fmt.Sprintf("unknown field %q", field)) {
+			return a.oldDaemon(noCaches)
+		}
 	}
 	return err
 }
