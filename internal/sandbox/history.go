@@ -194,7 +194,7 @@ func (m *manager) history(f history.Filter) []history.Entry {
 		ok, known := same[e.Workspace]
 		if !known && e.Workspace != "" && real != "" {
 			r, err := realpath.Eval(e.Workspace)
-			ok = err == nil && r == real
+			ok = err == nil && realpath.Same(r, real)
 			same[e.Workspace] = ok
 		}
 		return !ok
