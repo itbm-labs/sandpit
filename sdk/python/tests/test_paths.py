@@ -27,7 +27,7 @@ from sandpit_sdk import (
     windows_clean,
     windows_runtime_dir,
 )
-from sandpit.paths import mac_runtime_dir
+from sandpit_sdk.paths import mac_runtime_dir
 
 # The SID and the names come from TestPipeName of the Go package
 # internal/paths. The name must not change between versions: the CLI of one
