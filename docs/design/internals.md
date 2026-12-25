@@ -519,6 +519,13 @@ the runsc state in the same way.
   the sandbox with a stop timeout of 1 second, and a start above the limit
   fails (`checkDisk`). The overlay upper folder has no size of its own, so
   the guest can go above the limit by what it writes before the stop.
+  A scan visits each file on the disk (`DiskUsage`): 150,000 files take
+  about 0.25 seconds of a CPU. So `scanDisk` leaves out a scan when the
+  sandbox used less than 1 percent of a CPU since the last one, or when the
+  last one took more than 2 percent of the time since then. It never leaves
+  out a scan when the host lost more than 64 MiB of free disk space (or a
+  quarter of the space up to the limit), when the last scan is more than
+  5 minutes old, or for a busy sandbox in the last tenth of its limit.
 - CPU: `OpStats` of the gVisor helper also reports `CPUNanos` with the
   source `cgroup` (`usage_usec` of `cpu.stat`, or `cpuacct.usage` on
   cgroup v1, of the same cgroup as the memory), else `proc` (the user and

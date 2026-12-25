@@ -728,7 +728,8 @@ func (rt *runtime) processLookup(ctx context.Context, port uint16) *approvals.Pr
 
 // diskLoop checks the disk usage of a running sandbox. It checks every
 // diskInterval, and more often when the disk nears its limit
-// (nextDiskCheck). When the disk uses more than its limit, it sends a
+// (nextDiskCheck). A check with no news costs almost nothing (scanDisk).
+// When the disk uses more than its limit, it sends a
 // disk-limit alert and stops the sandbox, so that the guest cannot fill
 // the host file system. A start above the limit fails (checkDisk). A
 // sandbox of a DeviceDiskLimit driver has no diskLoop (deviceDiskLimit).
@@ -739,19 +740,22 @@ func (rt *runtime) diskLoop(limit int64) {
 	prev, prevAt := rt.e.usage, rt.e.usageAt
 	m.mu.Unlock()
 	wait := m.diskInterval
+	var scan diskScan
 	for {
 		select {
 		case <-rt.ctx.Done():
 			return
 		case <-time.After(wait):
 		}
-		n := m.measure(rt.ctx, rt.e, rt.drv, rt.id)
+		n, scanned := rt.scanDisk(&scan, limit)
 		if rt.ctx.Err() != nil {
 			return
 		}
+		if !scanned {
+			continue
+		}
 		now := time.Now()
 		if limit <= 0 {
-			wait = m.diskInterval
 			continue
 		}
 		if n > limit {
