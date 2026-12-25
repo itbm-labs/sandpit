@@ -58,8 +58,8 @@ const (
 )
 
 type prOpts struct {
-	branch, base, title, body, bodyFile, remote, message, from string
-	draft, committed, yes, noPush, patch                       bool
+	branch, base, title, body, bodyFile, remote, message, from, expect string
+	draft, committed, yes, noPush, patch                               bool
 }
 
 func (a *app) prCmd() *cobra.Command {
@@ -86,10 +86,16 @@ The push does not run the hooks of the repository and does not use its
 settings for connections, because an agent can change them. It uses your own
 Git configuration. Pr never pushes with force. Run pr again after more work of
 the agent: the branch moves forward, and an open pull request gets the new
-commits.`,
+commits.
+
+A program can ask the user itself. With --no-push --json, pr makes the branch
+and gives the preview of the pull request in the field pull_request. With --yes
+and --expect, pr pushes only the commit of this preview (the field
+work.commit).`,
 		Example: `  sandpit pr claude-my-app
   sandpit pr claude-my-app --branch fix-login --title "Fix the login" --draft
-  sandpit pr claude-my-app --no-push`,
+  sandpit pr claude-my-app --no-push
+  sandpit pr claude-my-app --no-push --json`,
 		Args:              exactArgs(1, "one SANDBOX"),
 		ValidArgsFunction: a.completeFirstSandbox,
 		RunE:              func(cmd *cobra.Command, args []string) error { return a.pr(cmd, args[0], o) },
@@ -103,6 +109,7 @@ commits.`,
 	fs.StringVar(&o.remote, "remote", "", "Git remote for the push (default: remote.pushDefault, then origin)")
 	fs.StringVar(&o.message, "message", "", "message for the commit with the files that are not in a commit")
 	fs.StringVar(&o.from, "from", "", "for the sandbox of a task: result (the saved result) or sandbox (the files that the sandbox has now) (default: the result when there is one)")
+	fs.StringVar(&o.expect, "expect", "", "ID of the commit that the branch must have; with another commit, pr pushes nothing")
 	fs.BoolVar(&o.committed, "committed", false, "leave out the files that are not in a commit")
 	fs.BoolVar(&o.draft, "draft", false, "open the pull request as a draft")
 	fs.BoolVar(&o.patch, "patch", false, "show the changes as a patch and not as a list")
@@ -124,6 +131,8 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 		return usagef(cmd, "--body-file - needs --yes, because stdin cannot also answer a question")
 	case flagChanged(fs, "from") && o.from != "result" && o.from != "sandbox":
 		return usagef(cmd, "--from must be result or sandbox, not %q", o.from)
+	case flagChanged(fs, "expect") && !workspace.ValidObjectID(o.expect):
+		return usagef(cmd, "--expect: %q is not the complete ID of a commit", o.expect)
 	}
 	for _, f := range []struct{ name, value string }{{"branch", o.branch}, {"base", o.base}} {
 		if flagChanged(fs, f.name) && !workspace.ValidBranch(f.value) {
@@ -149,6 +158,10 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 	if !workspace.ValidBranch(b.Branch) || !workspace.ValidObjectID(b.Work.Commit) || !workspace.ValidObjectID(b.Work.Base) {
 		return &sandpitError{msg: "the daemon returned a branch that is not valid"}
 	}
+	if o.expect != "" && b.Work.Commit != o.expect {
+		return &cmdError{msg: fmt.Sprintf("the work of sandbox %s changed: the branch %s has the commit %.10s now, and not %.10s", clean(sb.Name), clean(b.Branch), b.Work.Commit, o.expect),
+			hint: "Nothing was pushed. Look at the changes again."}
+	}
 	store, err := workspace.OpenObjects(ctx, b.Work.Repository)
 	if err != nil {
 		return &cmdError{msg: "cannot read the repository: " + err.Error()}
@@ -156,9 +169,16 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 	defer store.Close()
 	p := prPlan{branch: b.Branch, base: o.base, body: body, draft: o.draft}
 	v := newPRView(b)
+	// A program that makes only the branch also gets the pull request that
+	// the user can open.
+	preview := o.noPush && a.jsonOut()
 	var remoteErr error
-	if !o.noPush {
-		if p.remote, p.target, remoteErr = a.prRemote(ctx, b.Work.Repository, o); remoteErr == nil {
+	var ignored []string
+	if !o.noPush || preview {
+		if p.remote, p.target, ignored, remoteErr = prRemote(ctx, b.Work.Repository, o); remoteErr == nil {
+			if note := ignoredNote(ignored); note != "" && !preview {
+				a.infof("%s", clean(note))
+			}
 			if p.base == "" {
 				p.base = p.target.Head
 			}
@@ -172,19 +192,27 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 			return err
 		}
 	}
-	if v.local > 0 {
-		what := "The pull request also has 1 commit that is not from the sandbox, because %s does not have it. The push publishes this commit."
-		if v.local > 1 {
-			what = fmt.Sprintf("The pull request also has %d commits that are not from the sandbox, because %%s does not have them. The push publishes these commits.", v.local)
+	if preview {
+		p.title, p.body = strings.TrimSpace(o.title), body
+		standard := false
+		if p.title == "" {
+			p.title, standard = defaultPRTitle(o, b, v, named)
 		}
-		where := "the remote " + clean(p.target.Name)
-		if p.base != "" {
-			where = "the branch " + clean(p.base) + " of " + where
+		if p.body == "" {
+			p.body = prCommitList(v)
 		}
-		a.warnf(what, where)
+		pre, err := previewPR(ctx, store, b, v, p, remoteErr, ignored)
+		if err != nil {
+			return err
+		}
+		pre.TitleIsDefault = standard
+		return a.printJSON(prResult{SandboxBranch: b, Preview: pre})
+	}
+	if w := localWarning(v, p); w != "" {
+		a.warnf("%s", w)
 	}
 	if o.noPush {
-		return a.printPR(b, "")
+		return a.printPR(b, prOpened{})
 	}
 	if remoteErr != nil {
 		return remoteErr
@@ -212,11 +240,11 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 		return &cmdError{msg: "cannot push the branch " + clean(p.branch) + ": " + err.Error(),
 			hint: fmt.Sprintf("Read the messages of git above. The branch is in your repository. When the remote branch has other commits, give another name with --branch. To push with the settings of the repository, run: git push %s %s", clean(remote.Name), clean(p.branch))}
 	}
-	link, err := a.openPR(ctx, p)
+	opened, err := a.openPR(ctx, p)
 	if err != nil {
 		return err
 	}
-	return a.printPR(b, link)
+	return a.printPR(b, opened)
 }
 
 // prBranch makes the branch with the work of sb. named tells that the commit
@@ -375,6 +403,22 @@ func (v *prView) compare(ctx context.Context, store *workspace.ObjectStore, b *a
 	return nil
 }
 
+// localWarning tells that the push publishes commits that are not from the
+// sandbox.
+func localWarning(v *prView, p prPlan) string {
+	if v.local == 0 {
+		return ""
+	}
+	where := "the remote " + clean(p.target.Name)
+	if p.base != "" {
+		where = "the branch " + clean(p.base) + " of " + where
+	}
+	if v.local == 1 {
+		return "The pull request also has 1 commit that is not from the sandbox, because " + where + " does not have it. The push publishes this commit."
+	}
+	return fmt.Sprintf("The pull request also has %d commits that are not from the sandbox, because %s does not have them. The push publishes these commits.", v.local, where)
+}
+
 // isOwn tells if a commit is from the sandbox.
 func isOwn(b *api.SandboxBranch, id string) bool {
 	return slices.ContainsFunc(b.Work.Commits, func(c api.WorkCommit) bool { return c.Id == id })
@@ -424,21 +468,27 @@ func (a *app) prBody(o prOpts) (string, error) {
 	return string(b), nil
 }
 
-// prTitle returns the title: the subject of the oldest commit from the
-// sandbox. When the agent made no commit, Sandpit made this commit, and its
-// message does not describe the work. named tells that it does. Then prTitle
-// asks for a title.
-func (a *app) prTitle(o prOpts, b *api.SandboxBranch, v *prView, named bool) (string, error) {
-	if t := strings.TrimSpace(o.title); t != "" {
-		return t, nil
-	}
-	title := b.Branch
+// defaultPRTitle returns the subject of the oldest commit from the sandbox.
+// When the agent made no commit, Sandpit made this commit, and its message
+// does not describe the work: standard is then true. named tells that it does.
+func defaultPRTitle(o prOpts, b *api.SandboxBranch, v *prView, named bool) (title string, standard bool) {
+	title = b.Branch
 	if n := len(v.own); n > 0 {
 		if t := strings.TrimSpace(oneLine(v.own[n-1].Subject)); t != "" {
 			title = shortText(t, maxPRTitle)
 		}
 	}
-	if named || o.committed || b.Work.Uncommitted == 0 || b.Work.CommitCount != 1 {
+	return title, !named && !o.committed && b.Work.Uncommitted != 0 && b.Work.CommitCount == 1
+}
+
+// prTitle returns the title of the user or the default title. It asks for a
+// title when the default one does not describe the work.
+func (a *app) prTitle(o prOpts, b *api.SandboxBranch, v *prView, named bool) (string, error) {
+	if t := strings.TrimSpace(o.title); t != "" {
+		return t, nil
+	}
+	title, standard := defaultPRTitle(o, b, v, named)
+	if !standard {
 		return title, nil
 	}
 	if o.yes || !a.canAsk() {
@@ -505,14 +555,9 @@ func (a *app) showBranch(ctx context.Context, store *workspace.ObjectStore, b *a
 }
 
 func (a *app) showBranchFiles(ctx context.Context, store *workspace.ObjectStore, b *api.SandboxBranch, v *prView) error {
-	pr, pw := io.Pipe()
-	go func() {
-		pw.CloseWithError(store.Diff(ctx, pw, workspace.CloneDiffOptions{List: true}, v.from, b.Work.Commit, nil))
-	}()
-	d, err := review.ParseGitDiff(pr)
-	pr.CloseWithError(io.ErrClosedPipe)
+	d, err := branchFiles(ctx, store, b, v)
 	if err != nil {
-		return &cmdError{msg: "cannot compare the branch: " + err.Error()}
+		return err
 	}
 	for i, c := range d.Changes {
 		if i == prShown {
@@ -527,14 +572,8 @@ func (a *app) showBranchFiles(ctx context.Context, store *workspace.ObjectStore,
 	}
 	sum := d.Totals()
 	fmt.Fprintf(a.out, "%s, +%d -%d lines\n", plural(sum.Files, "file"), sum.LinesAdded, sum.LinesDeleted)
-	var tools []string
-	for _, c := range d.Changes {
-		if c.New != nil && review.RunsOnHost(c.Path) && !review.RunsInCI(c.Path) {
-			tools = append(tools, oneLine(c.Path))
-		}
-	}
-	if len(tools) > 0 {
-		a.warnf("Tools on a computer can run %s. Read the changes of these files first.", strings.Join(tools[:min(3, len(tools))], ", "))
+	if w := toolWarning(d); w != "" {
+		a.warnf("%s", w)
 	}
 	return nil
 }
@@ -584,11 +623,12 @@ func (a *app) confirmPR(ctx context.Context, store *workspace.ObjectStore, b *ap
 }
 
 // prRemote returns the remote for the push and the remote that gets the pull
-// request: the remote upstream when it exists, as gh does.
-func (a *app) prRemote(ctx context.Context, repo string, o prOpts) (push, target workspace.Remote, err error) {
+// request: the remote upstream when it exists, as gh does. ignored are the
+// settings of the repository that the push does not use.
+func prRemote(ctx context.Context, repo string, o prOpts) (push, target workspace.Remote, ignored []string, err error) {
 	rs, err := workspace.ListRemotes(ctx, repo)
 	if err != nil {
-		return push, target, &cmdError{msg: "cannot read the remotes: " + err.Error()}
+		return push, target, nil, &cmdError{msg: "cannot read the remotes: " + err.Error()}
 	}
 	find := func(name string) (workspace.Remote, bool) {
 		i := slices.IndexFunc(rs.List, func(r workspace.Remote) bool { return r.Name == name })
@@ -610,13 +650,13 @@ func (a *app) prRemote(ctx context.Context, repo string, o prOpts) (push, target
 	if o.remote != "" {
 		if push, ok = find(o.remote); !ok {
 			if err := refused(o.remote); err != nil {
-				return push, target, err
+				return push, target, nil, err
 			}
-			return push, target, &cmdError{msg: fmt.Sprintf("the repository has no remote %q that Sandpit can push to", o.remote), hint: "See the remotes with: git remote -v"}
+			return push, target, nil, &cmdError{msg: fmt.Sprintf("the repository has no remote %q that Sandpit can push to", o.remote), hint: "See the remotes with: git remote -v"}
 		}
 	} else if push, ok = find(rs.Default); !ok {
 		if err := refused(rs.Default); err != nil {
-			return push, target, err
+			return push, target, nil, err
 		}
 		if push, ok = find("origin"); !ok && len(rs.List) == 1 {
 			push, ok = rs.List[0], true
@@ -624,21 +664,18 @@ func (a *app) prRemote(ctx context.Context, repo string, o prOpts) (push, target
 	}
 	if !ok {
 		if err := refused("origin"); err != nil {
-			return push, target, err
+			return push, target, nil, err
 		}
 		hint := "Add one with: git remote add origin URL"
 		if len(rs.List) > 1 {
 			hint = "Give one with --remote. See the remotes with: git remote -v"
 		}
-		return push, target, &cmdError{msg: "there is no remote for the push", hint: hint}
-	}
-	if len(rs.Ignored) > 0 {
-		a.infof("The push does not use these settings of the repository: %s", clean(strings.Join(rs.Ignored, ", ")))
+		return push, target, nil, &cmdError{msg: "there is no remote for the push", hint: hint}
 	}
 	if target, ok = find("upstream"); !ok {
 		target = push
 	}
-	return push, target, nil
+	return push, target, rs.Ignored, nil
 }
 
 // hideUserInfo removes the user and the password from a URL.
@@ -657,24 +694,37 @@ type prPlan struct {
 	remote, target            workspace.Remote
 }
 
+// prOpened is the result of openPR.
+type prOpened struct {
+	// URL is the page of the pull request, or the page for a new one.
+	URL string `json:"url,omitempty"`
+	// Opened tells that there is a pull request. Else the user opens it on
+	// the page.
+	Opened bool `json:"opened,omitempty"`
+	// Note tells why pr did not open the pull request.
+	Note string `json:"note,omitempty"`
+}
+
 // openPR opens the pull request with gh, or returns the URL of the page for a
 // new one. It returns the URL of a pull request that exists.
-func (a *app) openPR(ctx context.Context, p prPlan) (string, error) {
+func (a *app) openPR(ctx context.Context, p prPlan) (prOpened, error) {
 	from, ok := workspace.ParseHosted(p.remote.URL)
 	to, ok2 := workspace.ParseHosted(p.target.URL)
 	if !ok || !ok2 || from.Host != to.Host {
-		a.infof("The branch is on the remote %s. Open the pull request on its web page.", clean(p.remote.Name))
-		return "", nil
+		note := "The branch is on the remote " + clean(p.remote.Name) + ". Open the pull request on its web page."
+		a.infof("%s", note)
+		return prOpened{Note: note}, nil
 	}
 	page := newPRPage(p, from, to)
-	manual := func(why string) (string, error) {
+	manual := func(why string) (prOpened, error) {
 		a.infof("%s", why)
 		if page == "" {
-			a.infof("The branch is pushed. Open the pull request on the web page of %s.", clean(to.Host))
-			return "", nil
+			next := "The branch is pushed. Open the pull request on the web page of " + clean(to.Host) + "."
+			a.infof("%s", next)
+			return prOpened{Note: why + " " + next}, nil
 		}
 		a.infof("The branch is pushed. Open the pull request on this page:")
-		return page, nil
+		return prOpened{URL: page, Note: why}, nil
 	}
 	gh, err := exec.LookPath("gh")
 	if err != nil {
@@ -699,7 +749,7 @@ func (a *app) openPR(ctx context.Context, p prPlan) (string, error) {
 		for _, pr := range list {
 			if strings.EqualFold(pr.Owner.Login, from.Owner) && strings.HasPrefix(pr.URL, "https://") {
 				a.infof("The open pull request has the new commits:")
-				return pr.URL, nil
+				return prOpened{URL: pr.URL, Opened: true}, nil
 			}
 		}
 	}
@@ -716,15 +766,15 @@ func (a *app) openPR(ctx context.Context, p prPlan) (string, error) {
 		if page != "" {
 			hint += " Open the pull request on this page: " + page
 		}
-		return "", &cmdError{msg: "gh cannot open the pull request: " + oneLine(err.Error()), hint: hint}
+		return prOpened{}, &cmdError{msg: "gh cannot open the pull request: " + oneLine(err.Error()), hint: hint}
 	}
 	lines := strings.Fields(out)
 	for _, l := range slices.Backward(lines) {
 		if strings.HasPrefix(l, "https://") {
-			return l, nil
+			return prOpened{URL: l, Opened: true}, nil
 		}
 	}
-	return strings.TrimSpace(out), nil
+	return prOpened{Note: strings.TrimSpace(out), Opened: true}, nil
 }
 
 // runGH runs gh in a folder that is not a repository, so that gh reads no
@@ -785,16 +835,17 @@ func newPRPage(p prPlan, from, to workspace.HostedRepo) string {
 // prResult is the JSON output of pr.
 type prResult struct {
 	*api.SandboxBranch
-	// URL is the page of the pull request, or the page for a new one.
-	URL string `json:"url,omitempty"`
+	prOpened
+	// Preview is the pull request that pr did not open. Only with --no-push.
+	Preview *prPreview `json:"pull_request,omitempty"`
 }
 
-func (a *app) printPR(b *api.SandboxBranch, link string) error {
+func (a *app) printPR(b *api.SandboxBranch, o prOpened) error {
 	switch {
 	case a.jsonOut():
-		return a.printJSON(prResult{SandboxBranch: b, URL: link})
-	case link != "":
-		_, err := fmt.Fprintln(a.out, clean(link))
+		return a.printJSON(prResult{SandboxBranch: b, prOpened: o})
+	case o.URL != "":
+		_, err := fmt.Fprintln(a.out, clean(o.URL))
 		return err
 	case a.quiet:
 		_, err := fmt.Fprintln(a.out, clean(b.Branch))
