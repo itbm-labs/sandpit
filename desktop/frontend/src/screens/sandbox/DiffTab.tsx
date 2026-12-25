@@ -26,6 +26,7 @@ import { plainKey } from "../../lib/shortcuts.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { showToast } from "../../lib/toasts.ts";
 import { ChangeList, openTo } from "./ChangeList.tsx";
+import { UndoApplyDialog } from "./CheckpointDialogs.tsx";
 import { FileDiff, Patches, type View } from "./FileDiff.tsx";
 import { isOfSandbox } from "./model.ts";
 import {
@@ -86,11 +87,21 @@ const MaxCautions = 10;
 /** ViewKey is the key of the choice of the view in the local storage. */
 const ViewKey = "sandpit.diffView";
 
-function storedView(): View {
+/** storedView returns the view of the lines that the user selected last. */
+export function storedView(): View {
   try {
     return localStorage.getItem(ViewKey) === "split" ? "split" : "unified";
   } catch {
     return "unified";
+  }
+}
+
+/** storeView keeps the view of the lines for the next time. */
+export function storeView(v: View): void {
+  try {
+    localStorage.setItem(ViewKey, v);
+  } catch {
+    // The choice then holds until the tab closes.
   }
 }
 
@@ -114,7 +125,11 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
   const [merge, setMerge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
-  const [failure, setFailure] = useState<AppError | null>(null);
+  const [failure, setFailure] = useState<{ title: string; error: AppError } | null>(null);
+  // undoing is the checkpoint of the question to undo an apply, and undone
+  // has the warnings of an undo that ended.
+  const [undoing, setUndoing] = useState("");
+  const [undone, setUndone] = useState<string[] | null>(null);
   const [patch, setPatch] = useState<{ version: string; text: string; whole: boolean } | null>(null);
   const [patches] = useState(() => new Patches());
   // listed is the number of changes that the daemon told at the last load.
@@ -288,17 +303,34 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
     setBusy(true);
     setFailure(null);
     setResult(null);
+    setUndone(null);
     const opts = { discard: q.discard, overwrite: !q.discard && overwrite, merge: !q.discard && merge };
     const r = await attempt(SandboxService.Apply(sandboxID, applyRequest(q.changes, q.paths, opts)));
     setOverwrite(false);
     setMerge(false);
     if (r.error) {
-      setFailure(r.error);
+      setFailure({ title: "Cannot apply the changes", error: r.error });
     } else if (r.value) {
       setResult({ discard: q.discard, res: r.value, changes: q.changes });
     }
     // The buttons wait for the new list: until then, the tab shows changes
     // that are not there any more.
+    await load();
+    setBusy(false);
+  };
+  // undo waits until the workspace has the state from before the apply. The
+  // changes then wait for a review again, so the list loads.
+  const undo = async (op: api.Operation) => {
+    setUndoing("");
+    setBusy(true);
+    setFailure(null);
+    const r = await attempt(SandboxService.Wait(op.id));
+    if (r.error) {
+      setFailure({ title: "Cannot undo the apply", error: r.error });
+    } else {
+      setResult(null);
+      setUndone(r.value?.sandbox?.warnings ?? []);
+    }
     await load();
     setBusy(false);
   };
@@ -317,11 +349,7 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
 
   const choose = (v: View) => {
     setView(v);
-    try {
-      localStorage.setItem(ViewKey, v);
-    } catch {
-      // The choice then holds until the tab closes.
-    }
+    storeView(v);
   };
   const copyPatch = () => {
     const ok = !!patch && copyText(patch.text);
@@ -345,7 +373,7 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
   return (
     <div className="diff-tab" data-testid="diff-tab">
       {error ? <ErrorNote error={error} title="Cannot load the changes" /> : null}
-      {failure ? <ErrorNote error={failure} title="Cannot apply the changes" onDismiss={() => setFailure(null)} /> : null}
+      {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {result ? (
         <div className={`note ${problems.length > 0 ? "warn" : "info"}`} role="status" data-testid="apply-result">
           <div>
@@ -360,8 +388,39 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
                 ))}
               </ul>
             ) : null}
+            {result.res.checkpoint_warning ? (
+              <p className="hint" data-testid="apply-checkpoint-warning">
+                <Untrusted value={result.res.checkpoint_warning} max={Limits.message} />
+              </p>
+            ) : null}
           </div>
-          <button type="button" className="btn small" onClick={() => setResult(null)} aria-label="Close the note">
+          <div className="row">
+            {result.res.checkpoint ? (
+              <button type="button" className="btn small" onClick={() => setUndoing(result.res.checkpoint ?? "")} disabled={busy} data-testid="undo-apply-open">
+                Undo the apply
+              </button>
+            ) : null}
+            <button type="button" className="btn small" onClick={() => setResult(null)} aria-label="Close the note">
+              Close
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {undone ? (
+        <div className={`note ${undone.length > 0 ? "warn" : "info"}`} role="status" data-testid="undo-result">
+          <div>
+            <p>Sandpit undid the apply. The changes wait for a review again.</p>
+            {undone.length > 0 ? (
+              <ul className="plain-list">
+                {undone.slice(0, 20).map((w, i) => (
+                  <li key={i}>
+                    <Untrusted value={w} max={Limits.message} />
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          <button type="button" className="btn small" onClick={() => setUndone(null)} aria-label="Close the note">
             Close
           </button>
         </div>
@@ -534,6 +593,7 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
           ) : null}
         </div>
       )}
+      {undoing ? <UndoApplyDialog sandbox={sandbox} checkpoint={undoing} onClose={() => setUndoing("")} onStarted={(op) => void undo(op)} /> : null}
       {asking ? (
         <ConfirmDialog
           title={asking.discard ? "Discard the changes?" : "Apply the changes?"}

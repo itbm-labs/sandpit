@@ -36,6 +36,10 @@ export const screenCases: readonly ScreenCase[] = [
   { name: "sandbox changes", url: `/#/sandboxes/${review}/diff`, ready: "change-row", open: (p) => openChange(p, "Unified") },
   { name: "sandbox changes, split", url: `/#/sandboxes/${review}/diff`, ready: "change-row", open: (p) => openChange(p, "Split") },
   { name: "sandbox changes, binary file", url: `/#/sandboxes/${review}/diff`, ready: "change-row" },
+  { name: "sandbox checkpoints", url: `/#/sandboxes/${direct}/checkpoints`, ready: "checkpoint-row" },
+  { name: "compare a checkpoint", url: `/#/sandboxes/${direct}/checkpoints`, ready: "checkpoint-row", open: (p) => p.getByRole("button", { name: "Compare before-refactor" }).click() },
+  { name: "restore a checkpoint", url: `/#/sandboxes/${direct}/checkpoints`, ready: "checkpoint-row", open: (p) => p.getByRole("button", { name: "Restore before-refactor" }).click() },
+  { name: "fork a sandbox", url: `/#/sandboxes/${direct}/checkpoints`, ready: "checkpoint-row", open: (p) => p.getByTestId("fork-now").click() },
   { name: "sandbox logs", url: `/#/sandboxes/${direct}/logs`, ready: "logs-line" },
   { name: "sandbox settings", url: `/#/sandboxes/${direct}/settings`, ready: "sandbox-mcp-row" },
   { name: "history", url: "/#/history", ready: "history-row" },
@@ -55,6 +59,7 @@ export const screenCases: readonly ScreenCase[] = [
     url: `/#/settings/${id}`,
     ready: `settings-tab-${id}`,
   })),
+  { name: "package caches", url: "/#/settings/daemon", ready: "disk-caches", open: (p) => p.getByRole("button", { name: "Clean up…" }).click() },
   { name: "command palette", url: "/#/policy", ready: "global-rule", open: (p) => p.getByTestId("nav-find").click() },
   { name: "approval window", url: "/#/approval", ready: "screen-approval" },
 ];

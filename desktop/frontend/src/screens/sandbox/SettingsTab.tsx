@@ -15,6 +15,7 @@ import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { RefName } from "../../components/RefName.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
+import { isForAll } from "../../lib/caches.ts";
 import { attempt, useCall } from "../../lib/call.ts";
 import { cloneWork } from "../../lib/clone.ts";
 import { type AppError, toAppError } from "../../lib/errors.ts";
@@ -155,6 +156,31 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
               (checked {formatTime(sb.review.checked_at)}
               {sb.review.unchecked ? "; there can be more now" : ""})
             </span>
+          ) : null}
+        </Detail>
+      ) : null}
+      {sb.forked_from ? (
+        <Detail label="Made from" testId="sandbox-source">
+          The sandbox <Untrusted value={sb.forked_from.name} max={Limits.short} />
+          {sb.forked_from.checkpoint ? (
+            <>
+              , checkpoint <Untrusted value={sb.forked_from.checkpoint} max={64} className="mono" />
+            </>
+          ) : null}
+        </Detail>
+      ) : null}
+      {(sb.caches?.names ?? []).length > 0 ? (
+        <Detail label="Package caches" testId="sandbox-caches">
+          <Untrusted value={(sb.caches?.names ?? []).join(", ")} max={Limits.short} className="mono" />{" "}
+          <span className="muted">({isForAll(sb.caches ?? {}) ? "shared with sandboxes of all projects" : "shared with the sandboxes of the project"})</span>
+          {(sb.caches?.skipped ?? []).length > 0 ? (
+            <ul className="plain-list">
+              {(sb.caches?.skipped ?? []).slice(0, 10).map((s) => (
+                <li key={s.name}>
+                  Not in use now: <Untrusted value={`${s.name}: ${s.reason}`} max={Limits.message} />
+                </li>
+              ))}
+            </ul>
           ) : null}
         </Detail>
       ) : null}

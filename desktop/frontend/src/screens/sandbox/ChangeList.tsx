@@ -1,6 +1,7 @@
 // <ChangeList> is the tree of the changes in the Changes tab: a box that
 // selects each file or folder, the kind of the change, its lines, and a
 // mark on the files that the user viewed. The names come from the guest.
+// The comparison of two checkpoints uses the tree with no boxes.
 //
 // The tree has the keys of a tree in a native app: the arrow keys, Home
 // and End move, Space selects, and Enter opens a file or a folder.
@@ -27,7 +28,8 @@ export interface ChangeListProps {
   disabled: boolean;
   onShow: (path: string) => void;
   onClosed: (path: string, closed: boolean) => void;
-  onToggle: (node: ChangeNode) => void;
+  /** onToggle selects or clears a file or a folder. With no onToggle, the tree has no boxes. */
+  onToggle?: (node: ChangeNode) => void;
 }
 
 function lineText(c: api.ReviewChange): string {
@@ -121,7 +123,7 @@ export function ChangeList({ tree, current, closed, selected, viewed, disabled, 
         break;
       case " ":
         if (!disabled) {
-          onToggle(r.node);
+          onToggle?.(r.node);
         }
         break;
       default:
@@ -133,7 +135,7 @@ export function ChangeList({ tree, current, closed, selected, viewed, disabled, 
 
   return (
     <div className="change-list" ref={box}>
-      <div role="tree" aria-label="Changed files" aria-multiselectable="true" data-testid="change-tree">
+      <div role="tree" aria-label="Changed files" aria-multiselectable={onToggle ? "true" : undefined} data-testid="change-tree">
         {rows.map((r) => {
           const c = r.node.change;
           const state = picked(r.node);
@@ -149,7 +151,7 @@ export function ChangeList({ tree, current, closed, selected, viewed, disabled, 
               aria-posinset={r.position}
               aria-setsize={r.size}
               aria-expanded={r.open}
-              aria-checked={state === "some" ? "mixed" : state === "all"}
+              aria-checked={!onToggle ? undefined : state === "some" ? "mixed" : state === "all"}
               aria-disabled={disabled || undefined}
               aria-current={r.node.path === current ? "true" : undefined}
               aria-label={rowName(r, seen)}
@@ -164,17 +166,19 @@ export function ChangeList({ tree, current, closed, selected, viewed, disabled, 
               onKeyDown={(e) => onKey(e, r)}
             >
               <span className={`change-turn${r.open ? " open" : ""}`}>{r.open === undefined ? null : <Icon name="chevron" />}</span>
-              <span
-                className="tick"
-                data-state={state}
-                data-testid="change-tick"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!disabled) {
-                    onToggle(r.node);
-                  }
-                }}
-              />
+              {onToggle ? (
+                <span
+                  className="tick"
+                  data-state={state}
+                  data-testid="change-tick"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!disabled) {
+                      onToggle(r.node);
+                    }
+                  }}
+                />
+              ) : null}
               {folder ? <Icon name="folder" /> : null}
               <bdi className="change-name untrusted" data-testid="change-path">
                 {cleanText(r.label, Limits.path)}

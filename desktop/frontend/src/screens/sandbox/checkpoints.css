@@ -1,0 +1,100 @@
+/* The Checkpoints tab of a sandbox, and its dialogs. */
+
+.checkpoints-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.checkpoints-tab p {
+  margin: 0;
+}
+
+.checkpoints-tab .grow {
+  flex: 1;
+}
+
+.cp-intro {
+  max-width: 90ch;
+}
+
+.cp-id {
+  font-size: 12px;
+}
+
+.cp-notes {
+  margin-top: 2px;
+  font-size: 12.5px;
+}
+
+.cp-notes > summary {
+  color: var(--warn);
+  cursor: pointer;
+}
+
+/* The comparison: the lists on the left, one change on the right. */
+
+.cp-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cp-compare h2 {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.cp-compare .review {
+  flex: none;
+  height: calc(100vh - 290px);
+  min-height: 320px;
+}
+
+.cp-compare .review-bar {
+  flex-wrap: wrap;
+  padding-left: 8px;
+}
+
+.cp-compare .review-bar .segments {
+  flex-wrap: wrap;
+}
+
+/* The dialogs */
+
+.cp-effects {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.cp-places {
+  gap: 8px;
+}
+
+.cp-about {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.cp-more {
+  margin: 0 0 4px 23px;
+}
+
+.cp-more .field-warn {
+  margin: 0;
+}
+
+.cp-form p {
+  margin: 0;
+}
+
+.cp-none {
+  margin: 0;
+  padding: 8px;
+  font-size: 13px;
+}
