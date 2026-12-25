@@ -1344,9 +1344,10 @@ the host repository, but only when its URL is still sandpit::NAME. Commits
 that you did not fetch are lost with the disk. Fetch them first:
 git fetch sandpit-NAME
 
-For a sandbox in review mode, rm asks first when the sandbox has changes
-that you did not apply. The changes are lost with the disk. The count comes
-from the last check of the changes: a diff, an apply or a stop.`,
+Rm asks first when the sandbox has checkpoints that you made. It also asks
+when a sandbox in review mode has changes that you did not apply. The
+checkpoints and the changes are lost with the disk. The count of the changes
+comes from the last check: a diff, an apply or a stop.`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1379,24 +1380,60 @@ from the last check of the changes: a diff, an apply or a stop.`,
 			return err
 		},
 	}
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about changes that are not applied")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about checkpoints and about changes that are not applied")
 	return cmd
 }
 
-// confirmPending asks before the remove of a sandbox in review mode that
-// has changes that are not applied. It asks only when a remove with no
-// --force can work, so not for a running sandbox: the daemon refuses its
-// remove.
+// confirmPending asks before the remove of a sandbox that has checkpoints of
+// the user, or changes of review mode that are not applied. It asks only when
+// a remove with no --force can work, so not for a running sandbox: the daemon
+// refuses its remove.
 func (a *app) confirmPending(ctx context.Context, c *client.Client, name string) error {
 	sb, err := c.GetSandbox(ctx, name)
 	if err != nil {
 		return err
 	}
-	if sb.Review == nil || sb.Review.Pending <= 0 || sb.State == api.SandboxStateRunning {
+	if sb.State == api.SandboxStateRunning {
 		return nil
 	}
-	q := fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", clean(sb.Name), plural(sb.Review.Pending, "change"))
+	var lost []string
+	if sb.Review != nil && sb.Review.Pending > 0 {
+		lost = append(lost, plural(sb.Review.Pending, "change")+" that you did not apply")
+	}
+	n, err := userCheckpoints(ctx, c, sb)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		lost = append(lost, plural(n, "checkpoint")+" that you made")
+	}
+	if len(lost) == 0 {
+		return nil
+	}
+	q := fmt.Sprintf("Sandbox %s has %s. Remove it and lose them?", clean(sb.Name), strings.Join(lost, " and "))
 	return a.confirm(q, "sandpit rm -f "+name)
+}
+
+// userCheckpoints returns the number of checkpoints of a sandbox that the user
+// made. The daemon made the others, and it also removes them itself.
+func userCheckpoints(ctx context.Context, c *client.Client, sb *api.Sandbox) (int, error) {
+	if sb.Checkpoints == nil || *sb.Checkpoints <= 0 {
+		return 0, nil
+	}
+	list, err := c.ListCheckpoints(ctx, sb.Id)
+	if err != nil {
+		if client.IsNotFound(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n := 0
+	for _, cp := range list {
+		if cp.Reason == api.CheckpointReasonManual {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // reviewText returns the Review row of inspect: the number of changes that
@@ -1452,9 +1489,10 @@ func (a *app) pruneCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "prune",
 		Short: "Remove all stopped sandboxes",
-		Long: `Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.`,
+		Long: `Prune removes all stopped sandboxes, their disks and their checkpoints. It
+asks first. The question gives the number of checkpoints that you made, and
+the number of changes of review mode that are not applied. These checkpoints
+and changes are lost with the disks.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1466,13 +1504,20 @@ these changes are lost with the disks.`,
 				return err
 			}
 			var names []string
-			pending := map[string]int{}
+			pending, made := map[string]int{}, map[string]int{}
 			for _, sb := range list {
-				if sb.State == api.SandboxStateStopped {
-					names = append(names, sb.Name)
-					if sb.Review != nil && sb.Review.Pending > 0 {
-						pending[sb.Name] = sb.Review.Pending
-					}
+				if sb.State != api.SandboxStateStopped {
+					continue
+				}
+				names = append(names, sb.Name)
+				if sb.Review != nil {
+					pending[sb.Name] = sb.Review.Pending
+				}
+				if force {
+					continue
+				}
+				if made[sb.Name], err = userCheckpoints(cmd.Context(), c, &sb); err != nil {
+					return err
 				}
 			}
 			sort.Strings(names)
@@ -1488,19 +1533,26 @@ these changes are lost with the disks.`,
 				if len(names) == 1 {
 					noun = "sandbox"
 				}
-				q := fmt.Sprintf("Remove %d stopped %s and their disks (%s)?", len(names), noun, clean(strings.Join(names, ", ")))
-				if len(pending) > 0 {
+				var lost []string
+				add := func(of map[string]int, one, what string) {
 					total, counts := 0, []string{}
 					for _, n := range names {
-						if p := pending[n]; p > 0 {
+						if p := of[n]; p > 0 {
 							total += p
 							counts = append(counts, fmt.Sprintf("%s: %d", n, p))
 						}
 					}
-					q = fmt.Sprintf("Remove %d stopped %s and their disks (%s), and lose %s of review mode that you did not apply (%s)?",
-						len(names), noun, clean(strings.Join(names, ", ")), plural(total, "change"), clean(strings.Join(counts, ", ")))
+					if total > 0 {
+						lost = append(lost, fmt.Sprintf("%s %s (%s)", plural(total, one), what, clean(strings.Join(counts, ", "))))
+					}
 				}
-				if err := a.confirm(q, "sandpit prune -f"); err != nil {
+				add(pending, "change", "of review mode that you did not apply")
+				add(made, "checkpoint", "that you made")
+				q := fmt.Sprintf("Remove %d stopped %s and their disks (%s)", len(names), noun, clean(strings.Join(names, ", ")))
+				if len(lost) > 0 {
+					q += ", and lose " + strings.Join(lost, " and ")
+				}
+				if err := a.confirm(q+"?", "sandpit prune -f"); err != nil {
 					return err
 				}
 			}

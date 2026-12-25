@@ -447,9 +447,10 @@ Remove all stopped sandboxes.
 sandpit prune [flags]
 ```
 
-Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.
+Prune removes all stopped sandboxes, their disks and their checkpoints. It
+asks first. The question gives the number of checkpoints that you made, and
+the number of changes of review mode that are not applied. These checkpoints
+and changes are lost with the disks.
 
 Options:
 
@@ -523,15 +524,16 @@ the host repository, but only when its URL is still sandpit::NAME. Commits
 that you did not fetch are lost with the disk. Fetch them first:
 git fetch sandpit-NAME
 
-For a sandbox in review mode, rm asks first when the sandbox has changes
-that you did not apply. The changes are lost with the disk. The count comes
-from the last check of the changes: a diff, an apply or a stop.
+Rm asks first when the sandbox has checkpoints that you made. It also asks
+when a sandbox in review mode has changes that you did not apply. The
+checkpoints and the changes are lost with the disk. The count of the changes
+comes from the last check: a diff, an apply or a stop.
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-f, --force` | Stop a running sandbox first, and do not ask about changes that are not applied. |
+| `-f, --force` | Stop a running sandbox first, and do not ask about checkpoints and about changes that are not applied. |
 
 ### sandpit run
 
@@ -4157,7 +4159,8 @@ sandpit reset [flags]
 Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
 empties the cache of the registry mirror and removes the package caches that
-sandboxes share. Secrets and templates stay.
+sandboxes share. It first stops the tasks, because a task makes new sandboxes.
+Secrets, templates and the results of the tasks stay.
 
 Options:
 

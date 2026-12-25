@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -632,7 +633,8 @@ func (a *app) resetCmd() *cobra.Command {
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
 empties the cache of the registry mirror and removes the package caches that
-sandboxes share. Secrets and templates stay.`,
+sandboxes share. It first stops the tasks, because a task makes new sandboxes.
+Secrets, templates and the results of the tasks stay.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -644,9 +646,28 @@ sandboxes share. Secrets and templates stay.`,
 			if err != nil {
 				return err
 			}
+			active, err := activeTasks(ctx, c)
+			if err != nil {
+				return err
+			}
 			if !force {
 				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy, empty the registry mirror and remove the package caches?", len(list))
+				if len(active) > 0 {
+					q = fmt.Sprintf("Stop %s (%s). ", plural(len(active), "task"), taskNames(active)) + q
+				}
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
+					return err
+				}
+			}
+			if len(active) > 0 {
+				for _, t := range active {
+					if _, err := c.StopTask(ctx, t.Id, 0); err != nil && !client.IsNotFound(err) {
+						return err
+					}
+				}
+				a.infof("Stopped %s.", plural(len(active), "task"))
+				// A task can have made a sandbox since the first list.
+				if list, err = c.ListSandboxes(ctx, nil); err != nil {
 					return err
 				}
 			}
@@ -690,6 +711,31 @@ sandboxes share. Secrets and templates stay.`,
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
 	return cmd
+}
+
+// activeTasks returns the tasks with an attempt that did not end. An older
+// daemon has no tasks.
+func activeTasks(ctx context.Context, c *client.Client) ([]api.Task, error) {
+	list, err := c.ListTasks(ctx)
+	var e *client.Error
+	if errors.As(err, &e) && (e.Code == client.CodeNotImplemented || e.Status == http.StatusNotFound) {
+		return nil, nil
+	}
+	return slices.DeleteFunc(list, func(t api.Task) bool { return !t.Active }), err
+}
+
+// taskNames names the first tasks of a list for a question.
+func taskNames(list []api.Task) string {
+	const most = 5
+	var names []string
+	for _, t := range list[:min(len(list), most)] {
+		names = append(names, clean(t.Name))
+	}
+	s := strings.Join(names, ", ")
+	if n := len(list) - len(names); n > 0 {
+		s += fmt.Sprintf(" and %d more", n)
+	}
+	return s
 }
 
 // clearMirror empties the cache of the registry mirror. It returns the

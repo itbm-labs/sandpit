@@ -259,8 +259,9 @@ Remove the checkpoints that you do not need:
 $ sandpit checkpoint rm claude-my-app before-refactor
 ```
 
-A sandbox has at most 100 checkpoints of your own. `sandpit rm` removes the
-sandbox and all its checkpoints. Its forks stay.
+A sandbox has at most 100 checkpoints of your own. `sandpit rm` and
+`sandpit prune` remove a sandbox with all its checkpoints. They ask first when
+you made some of them, unless you use `--force`. The forks of the sandbox stay.
 
 `sandpit move` does not move checkpoints. It removes them with the sandbox on
 the source, and asks first when you made some of them. To keep them, use

@@ -272,6 +272,72 @@ func TestStopRmPrune(t *testing.T) {
 	}
 }
 
+// rm and prune ask before they remove checkpoints that the user made.
+func TestRemoveCheckpointsQuestion(t *testing.T) {
+	h := newHarness(t)
+	for _, name := range []string{"a", "b", "c"} {
+		h.srv.AddSandbox(api.Sandbox{Name: name, Agent: "claude", State: api.SandboxStateStopped})
+	}
+	h.srv.SetCheckpoints("a", api.Checkpoint{Name: ptr("one")}, api.Checkpoint{Name: ptr("two")}, api.Checkpoint{Name: ptr("auto"), Reason: api.CheckpointReasonRun})
+	h.srv.SetCheckpoints("b", api.Checkpoint{Name: ptr("auto"), Reason: api.CheckpointReasonRun})
+	h.mustRun(1, "rm", "a")
+	if !strings.Contains(h.errs(), "Run: sandpit rm -f a") {
+		t.Errorf("rm with no terminal: %q", h.errs())
+	}
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("n\n")
+	h.mustRun(1, "rm", "a")
+	if !strings.Contains(h.errs(), "Sandbox a has 2 checkpoints that you made. Remove it and lose them? [y/N]") {
+		t.Errorf("rm: %q", h.errs())
+	}
+	h.stdin = strings.NewReader("n\n")
+	h.mustRun(1, "prune")
+	if !strings.Contains(h.errs(), "Remove 3 stopped sandboxes and their disks (a, b, c), and lose 2 checkpoints that you made (a: 2)? [y/N]") {
+		t.Errorf("prune: %q", h.errs())
+	}
+	// The daemon made the checkpoint of b.
+	h.stdin = strings.NewReader("")
+	h.mustRun(0, "rm", "b")
+	h.mustRun(0, "prune", "-f")
+	if h.out() != "a\nc\n" {
+		t.Errorf("prune -f: %q", h.out())
+	}
+}
+
+// A task makes new sandboxes, so reset stops it first.
+func TestResetStopsTasks(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
+	h.srv.SetTasks(
+		api.Task{Id: "0123456789ab", Name: "fix", Active: true, Attempts: []api.TaskAttempt{{Number: 1, State: api.TaskStateQueued}}},
+		api.Task{Id: "0123456789ac", Name: "old", Attempts: []api.TaskAttempt{{Number: 1, State: api.TaskStateFailed}}})
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("n\n")
+	h.mustRun(1, "reset")
+	if !strings.Contains(h.errs(), "Stop 1 task (fix). Remove all 1 sandboxes") || !h.srv.Tasks()[0].Active {
+		t.Errorf("reset: %q, tasks %+v", h.errs(), h.srv.Tasks())
+	}
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(0, "reset")
+	if tasks := h.srv.Tasks(); len(tasks) != 2 || tasks[0].Active || tasks[0].Attempts[0].State != api.TaskStateStopped {
+		t.Errorf("tasks after the reset: %+v", tasks)
+	}
+	h.srv.Lock()
+	defer h.srv.Unlock()
+	stop, remove := -1, -1
+	for i, r := range h.srv.Requests {
+		switch {
+		case r.Method == "POST" && strings.HasSuffix(r.Path, "/stop"):
+			stop = i
+		case r.Method == "DELETE" && strings.Contains(r.Path, "/sandboxes/"):
+			remove = i
+		}
+	}
+	if stop < 0 || remove < stop {
+		t.Errorf("the stop is request %d, and the remove is request %d", stop, remove)
+	}
+}
+
 // TestUnavailableFeature checks the error for a feature that this version
 // of Sandpit does not have: exit code 125 and the same message as the
 // daemon, also when another error wraps it. The CLI sends no request.
