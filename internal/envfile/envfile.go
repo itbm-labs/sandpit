@@ -217,6 +217,10 @@ type Spec struct {
 	// Shadows are workspace paths that get a sandbox-local folder, for
 	// example node_modules.
 	Shadows []string `json:"shadows,omitempty"`
+	// Caches are the package caches that the sandbox shares with the
+	// other sandboxes of its project, for example npm. A file cannot ask
+	// for the caches that all projects share.
+	Caches []string `json:"caches,omitempty"`
 	// Env are the environment variables of the agent. A guest variable
 	// of a secret is not correct here.
 	Env map[string]string `json:"env,omitempty"`

@@ -386,7 +386,7 @@ func (d *decoder) sandboxes(n *yaml.Node, field string, f *File) error {
 
 // specKeys are the keys of an entry.
 var specKeys = []string{
-	"agent", "name", "workspace", "mode", "template", "backend", "resources", "mounts", "shadows",
+	"agent", "name", "workspace", "mode", "template", "backend", "resources", "mounts", "shadows", "caches",
 	"env", "agent_args", "ports", "network", "secrets", "ssh_agent", "setup", "mcp", "display",
 }
 
@@ -422,6 +422,8 @@ func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
 			})
 		case "shadows":
 			s.Shadows, err = d.list(v, sub)
+		case "caches":
+			s.Caches, err = d.list(v, sub)
 		case "env":
 			s.Env, err = d.strMap(v, sub)
 		case "agent_args":
