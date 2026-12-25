@@ -111,7 +111,10 @@ The table shows the controls of the current release.
   isolation checks of `sandpit doctor --isolation`.
 - **Releases are reproducible and signed.** Each release has an SBOM and a
   Sigstore signature. An external security audit comes before version 1.0.
-- **No telemetry.** Sandpit sends no telemetry.
+- **No telemetry.** Sandpit sends no telemetry. The CLI looks for a new
+  version only when you run `sandpit upgrade` or turn on
+  [`updates.check`](install.md#look-for-a-new-version-each-day). The request
+  has no data about you, your computer or your version.
 
 ## gVisor and virtual machines
 

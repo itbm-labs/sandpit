@@ -20,84 +20,12 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm-labs/sandpit/internal/update/updatetest"
 )
 
-type entry struct {
-	typ        byte
-	name, text string
-	mode       int64
-}
-
-func makeTar(t testing.TB, entries []entry) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	w := tar.NewWriter(gz)
-	for _, e := range entries {
-		h := &tar.Header{Typeflag: e.typ, Name: e.name, Mode: e.mode, Uid: 4242, Gid: 4242}
-		if e.typ == tar.TypeReg {
-			h.Size = int64(len(e.text))
-		} else {
-			h.Linkname = e.text
-		}
-		if err := w.WriteHeader(h); err != nil {
-			t.Fatal(err)
-		}
-		if e.typ == tar.TypeReg {
-			if _, err := io.WriteString(w, e.text); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if err := errors.Join(w.Close(), gz.Close()); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
-}
-
-// releaseTar returns the entries of a tarball with a program that is a shell
-// script.
-func releaseTar(version, says string) []entry {
-	top := strings.TrimSuffix("sandpit_"+version+"_"+runtime.GOOS+"_"+runtime.GOARCH, ".tar.gz")
-	return []entry{
-		{tar.TypeReg, top + "/LICENSE", "licence\n", 0o600},
-		{tar.TypeSymlink, top + "/git-remote-sandpit", "sandpit", 0o777},
-		{tar.TypeReg, top + "/sandpit", "#!/bin/sh\necho 'sandpit version " + says + " (0123456789ab)'\n", 0o4755},
-		{tar.TypeReg, top + "/sandpitd", "daemon " + version, 0o755},
-		{tar.TypeReg, top + "/sandpit-init", "init", 0o755},
-		{tar.TypeReg, top + "/sandpit-credential-vault", "helper", 0o755},
-		{tar.TypeDir, top + "/lib/sandpit/", "", 0o700},
-		{tar.TypeReg, top + "/lib/sandpit/runsc", "runsc " + version, 0o755},
-	}
-}
-
-// add adds a signed release with a tarball for this computer.
-func (s *server) add(t *testing.T, version string) {
-	t.Helper()
-	s.set(version, TarballName(mustVersion(t, version)), makeTar(t, releaseTar(version, version)))
-	s.sign(t, version)
-}
-
-// install makes an install of a version, as scripts/install.sh does.
-func install(t *testing.T, version string) string {
-	t.Helper()
-	parent := filepath.Join(t.TempDir(), "a folder [1]", "lib")
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(t.TempDir(), "x.tar.gz")
-	if err := os.WriteFile(file, makeTar(t, releaseTar(version, version)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	top := strings.TrimSuffix(TarballName(mustVersion(t, version)), ".tar.gz")
-	if err := unpack(t.Context(), file, parent, top); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(parent, "sandpit")
-	if err := os.Rename(filepath.Join(parent, top), dir); err != nil {
-		t.Fatal(err)
-	}
-	return dir
+func entry(typ byte, name, text string, mode int64) updatetest.Entry {
+	return updatetest.Entry{Type: typ, Name: name, Text: text, Mode: mode}
 }
 
 // check checks the versions of an install and of its old version, and that
@@ -131,9 +59,9 @@ func check(t *testing.T, dir, version, old string) {
 func TestInstallTarball(t *testing.T) {
 	s := newServer(t)
 	for _, v := range []string{"0.2.0", "0.3.0-rc.1"} {
-		s.add(t, v)
+		s.Add(t, v)
 	}
-	dir := install(t, "0.1.0")
+	dir := updatetest.Install(t, "0.1.0")
 	u := s.updater(t)
 	var last, size int64
 	u.Progress = func(done, total int64) { last, size = done, total }
@@ -174,9 +102,9 @@ func TestNoExchange(t *testing.T) {
 	exchange = func(string, string) error { return errors.ErrUnsupported }
 	t.Cleanup(func() { exchange = old })
 	s := newServer(t)
-	s.add(t, "0.2.0")
-	s.add(t, "0.3.0")
-	dir := install(t, "0.1.0")
+	s.Add(t, "0.2.0")
+	s.Add(t, "0.3.0")
+	dir := updatetest.Install(t, "0.1.0")
 	for _, v := range [][2]string{{"0.2.0", "0.1.0"}, {"0.3.0", "0.2.0"}} {
 		if err := s.updater(t).InstallTarball(t.Context(), dir, mustVersion(t, v[0])); err != nil {
 			t.Fatal(err)
@@ -197,7 +125,7 @@ func TestNoExchange(t *testing.T) {
 }
 
 func TestRollbackErrors(t *testing.T) {
-	dir := install(t, "0.1.0")
+	dir := updatetest.Install(t, "0.1.0")
 	if _, err := Rollback(t.Context(), dir); !errors.Is(err, ErrNoRollback) {
 		t.Errorf("with no old version: %v", err)
 	}
@@ -220,45 +148,45 @@ func TestBadRelease(t *testing.T) {
 		change func(t *testing.T, s *server, u *Updater)
 		want   string
 	}{
-		{"no release", func(_ *testing.T, s *server, _ *Updater) { clear(s.files) }, errNotFound.Error()},
-		{"no signature", func(_ *testing.T, s *server, _ *Updater) { delete(s.files, "0.2.0/checksums.txt.sig") }, "has no signature"},
-		{"another key", func(t *testing.T, s *server, _ *Updater) { s.key = newSigner(t); s.sign(t, "0.2.0") }, "another key made it"},
+		{"no release", func(_ *testing.T, s *server, _ *Updater) { s.Remove("0.2.0", "checksums.txt") }, errNotFound.Error()},
+		{"no signature", func(_ *testing.T, s *server, _ *Updater) { s.Remove("0.2.0", "checksums.txt.sig") }, "has no signature"},
+		{"another key", func(t *testing.T, s *server, _ *Updater) { s.Key = updatetest.NewSigner(t); s.Sign(t, "0.2.0") }, "another key made it"},
 		{"changed checksums", func(_ *testing.T, s *server, _ *Updater) {
-			s.set("0.2.0", "checksums.txt", append(s.files["0.2.0/checksums.txt"], '\n'))
+			s.Set("0.2.0", "checksums.txt", append(s.Get("0.2.0", "checksums.txt"), '\n'))
 		}, "possibly not from the Sandpit project"},
 		{"the signed files of an old release", func(t *testing.T, s *server, _ *Updater) {
-			s.add(t, "0.1.5")
+			s.Add(t, "0.1.5")
 			for _, f := range []string{"checksums.txt", "checksums.txt.sig"} {
-				s.set("0.2.0", f, s.files["0.1.5/"+f])
+				s.Set("0.2.0", f, s.Get("0.1.5", f))
 			}
 		}, "has no file " + name},
 		{"a cut download", func(_ *testing.T, s *server, _ *Updater) {
-			data := s.files["0.2.0/"+name]
-			s.set("0.2.0", name, data[:len(data)-10])
+			data := s.Get("0.2.0", name)
+			s.Set("0.2.0", name, data[:len(data)-10])
 		}, "does not agree with its SHA-256"},
 		{"no download", func(_ *testing.T, s *server, _ *Updater) {
-			s.setStatus("/releases/download/v0.2.0/"+name, http.StatusForbidden)
+			s.SetStatus("/releases/download/v0.2.0/"+name, http.StatusForbidden)
 		}, "403 Forbidden"},
 		{"programs of another version", func(t *testing.T, s *server, _ *Updater) {
-			s.set("0.2.0", name, makeTar(t, releaseTar("0.2.0", "0.1.7")))
-			s.sign(t, "0.2.0")
+			s.Set("0.2.0", name, updatetest.Tar(t, updatetest.Release("0.2.0", "0.1.7")))
+			s.Sign(t, "0.2.0")
 		}, `have the version "0.1.7"`},
 		{"programs that do not run", func(t *testing.T, s *server, _ *Updater) {
-			e := releaseTar("0.2.0", "0.2.0")
-			e[2].text = "#!/bin/sh\nexit 3\n"
-			s.set("0.2.0", name, makeTar(t, e))
-			s.sign(t, "0.2.0")
+			e := updatetest.Release("0.2.0", "0.2.0")
+			e[2].Text = "#!/bin/sh\nexit 3\n"
+			s.Set("0.2.0", name, updatetest.Tar(t, e))
+			s.Sign(t, "0.2.0")
 		}, "does not work on this computer"},
 		{"not complete", func(t *testing.T, s *server, _ *Updater) {
-			s.set("0.2.0", name, makeTar(t, releaseTar("0.2.0", "0.2.0")[:4]))
-			s.sign(t, "0.2.0")
+			s.Set("0.2.0", name, updatetest.Tar(t, updatetest.Release("0.2.0", "0.2.0")[:4]))
+			s.Sign(t, "0.2.0")
 		}, "does not have the files of a release"},
 		{"no key", func(_ *testing.T, _ *server, u *Updater) { u.Keys = nil }, ErrNoKey.Error()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newServer(t)
-			s.add(t, "0.2.0")
-			dir := install(t, "0.1.0")
+			s.Add(t, "0.2.0")
+			dir := updatetest.Install(t, "0.1.0")
 			u := s.updater(t)
 			c.change(t, s, u)
 			if err := u.InstallTarball(t.Context(), dir, mustVersion(t, "0.2.0")); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -271,9 +199,9 @@ func TestBadRelease(t *testing.T) {
 
 func TestCosign(t *testing.T) {
 	s := newServer(t)
-	s.add(t, "0.2.0")
-	s.set("0.2.0", "checksums.txt.sigstore.json", []byte("bundle"))
-	dir := install(t, "0.1.0")
+	s.Add(t, "0.2.0")
+	s.Set("0.2.0", "checksums.txt.sigstore.json", []byte("bundle"))
+	dir := updatetest.Install(t, "0.1.0")
 	log := filepath.Join(t.TempDir(), "log")
 	cosign := filepath.Join(t.TempDir(), "cosign")
 	write := func(end string) {
@@ -306,20 +234,20 @@ func TestUnpack(t *testing.T) {
 	const top = "sandpit_1.0.0"
 	for _, c := range []struct {
 		name string
-		e    entry
+		e    updatetest.Entry
 	}{
-		{"another folder", entry{tar.TypeReg, "other/x", "x", 0o644}},
-		{"a folder with a longer name", entry{tar.TypeReg, top + "x/x", "x", 0o644}},
-		{"above", entry{tar.TypeReg, top + "/../../x", "x", 0o644}},
-		{"absolute", entry{tar.TypeReg, "/" + top + "/x", "x", 0o644}},
-		{"a link", entry{tar.TypeSymlink, top + "/lib", "/etc", 0o777}},
-		{"another git-remote-sandpit", entry{tar.TypeSymlink, top + "/git-remote-sandpit", "/bin/sh", 0o777}},
-		{"a hard link", entry{tar.TypeLink, top + "/x", "/etc/passwd", 0o644}},
-		{"a device", entry{tar.TypeChar, top + "/x", "", 0o644}},
+		{"another folder", entry(tar.TypeReg, "other/x", "x", 0o644)},
+		{"a folder with a longer name", entry(tar.TypeReg, top+"x/x", "x", 0o644)},
+		{"above", entry(tar.TypeReg, top+"/../../x", "x", 0o644)},
+		{"absolute", entry(tar.TypeReg, "/"+top+"/x", "x", 0o644)},
+		{"a link", entry(tar.TypeSymlink, top+"/lib", "/etc", 0o777)},
+		{"another git-remote-sandpit", entry(tar.TypeSymlink, top+"/git-remote-sandpit", "/bin/sh", 0o777)},
+		{"a hard link", entry(tar.TypeLink, top+"/x", "/etc/passwd", 0o644)},
+		{"a device", entry(tar.TypeChar, top+"/x", "", 0o644)},
 	} {
 		dir := t.TempDir()
 		file := filepath.Join(dir, "x.tar.gz")
-		if err := os.WriteFile(file, makeTar(t, []entry{c.e}), 0o600); err != nil {
+		if err := os.WriteFile(file, updatetest.Tar(t, []updatetest.Entry{c.e}), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		in := filepath.Join(dir, "in")
@@ -343,8 +271,8 @@ func TestUnpack(t *testing.T) {
 	// The same file two times.
 	dir := t.TempDir()
 	file := filepath.Join(dir, "x.tar.gz")
-	e := entry{tar.TypeReg, top + "/x", "x", 0o644}
-	if err := os.WriteFile(file, makeTar(t, []entry{e, e}), 0o600); err != nil {
+	e := entry(tar.TypeReg, top+"/x", "x", 0o644)
+	if err := os.WriteFile(file, updatetest.Tar(t, []updatetest.Entry{e, e}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := unpack(t.Context(), file, dir, top); err == nil {
@@ -398,8 +326,8 @@ func FuzzUnpack(f *testing.F) {
 // TestSwapFailure checks that the install stays complete when a rename
 // fails, with and without the exchange of the kernel.
 func TestSwapFailure(t *testing.T) {
-	dir := install(t, "0.1.0")
-	next := install(t, "0.2.0")
+	dir := updatetest.Install(t, "0.1.0")
+	next := updatetest.Install(t, "0.2.0")
 	parent := filepath.Dir(dir)
 	in := filepath.Join(parent, "next")
 	if err := os.Rename(next, in); err != nil {
@@ -433,8 +361,8 @@ func TestSwapFailure(t *testing.T) {
 
 func TestCheckTarball(t *testing.T) {
 	s := newServer(t)
-	s.add(t, "0.2.0")
-	dir := install(t, "0.1.0")
+	s.Add(t, "0.2.0")
+	dir := updatetest.Install(t, "0.1.0")
 	v := mustVersion(t, "0.2.0")
 	u := s.updater(t)
 
@@ -509,9 +437,9 @@ func TestRunningProgram(t *testing.T) {
 		t.Skip("this computer has no sleep")
 	}
 	s := newServer(t)
-	s.add(t, "0.2.0")
-	s.add(t, "0.3.0")
-	dir := install(t, "0.1.0")
+	s.Add(t, "0.2.0")
+	s.Add(t, "0.3.0")
+	dir := updatetest.Install(t, "0.1.0")
 	data, err := os.ReadFile(sleep)
 	if err != nil {
 		t.Fatal(err)
@@ -547,12 +475,12 @@ func TestPackage(t *testing.T) {
 		t.Skip("no packages for " + runtime.GOARCH)
 	}
 	deb, rpm := "sandpit_0.3.0~rc.1_"+runtime.GOARCH+".deb", "sandpit-0.3.0~rc.1-1."+arch+".rpm"
-	s.set("0.3.0-rc.1", deb, []byte("deb"))
-	s.set("0.3.0-rc.1", rpm, []byte("rpm"))
-	s.sign(t, "0.3.0-rc.1")
+	s.Set("0.3.0-rc.1", deb, []byte("deb"))
+	s.Set("0.3.0-rc.1", rpm, []byte("rpm"))
+	s.Sign(t, "0.3.0-rc.1")
 	// GitHub writes "~" as ".".
-	s.set("0.3.0-rc.1", strings.ReplaceAll(deb, "~", "."), s.files["0.3.0-rc.1/"+deb])
-	delete(s.files, "0.3.0-rc.1/"+deb)
+	s.Set("0.3.0-rc.1", strings.ReplaceAll(deb, "~", "."), s.Get("0.3.0-rc.1", deb))
+	s.Remove("0.3.0-rc.1", deb)
 	u := s.updater(t)
 	dir := filepath.Join(t.TempDir(), "updates")
 	for kind, want := range map[Kind]string{KindDeb: deb, KindRPM: rpm} {
@@ -576,7 +504,7 @@ func TestPackage(t *testing.T) {
 }
 
 func TestDetect(t *testing.T) {
-	dir := install(t, "0.1.0")
+	dir := updatetest.Install(t, "0.1.0")
 	owner := ""
 	h := Host{GOOS: "linux",
 		LookPath: func(n string) (string, error) { return "/usr/bin/" + n, nil },

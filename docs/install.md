@@ -29,7 +29,8 @@ The script does these steps:
 4. It offers to start [`sandpit setup`](#set-up-sandpit), which prepares the
    computer, starts the daemon and helps you to choose an agent.
 
-To update Sandpit, run the same command again.
+To update Sandpit later, run [`sandpit upgrade`](#update-sandpit), or run the
+same command again.
 
 You can read the script before you run it:
 
@@ -713,6 +714,7 @@ it again at any time.
 | `agent` | Asks which agent you want to use. When the agent has no credential, you can log in with your account or type a key. |
 | `template` | Offers to prepare the template of the agent. If you say no, the first run of the agent does it. See [The first run of an agent](#the-first-run-of-an-agent). |
 | `completion` | Offers to complete the `sandpit` commands with the Tab key in Bash, Zsh or fish. |
+| `updates` | Asks if you want a hint when there is a new version. The default is no. See [Look for a new version each day](#look-for-a-new-version-each-day). |
 | `test` | Starts a small sandbox, runs a command in it, and removes it. |
 
 - To take the default answer of a question, press Enter.
@@ -756,6 +758,7 @@ Run it now? It can ask for your password. [y/N]
 | `--import` | Import each API key that setup finds, also the token of the GitHub CLI. |
 | `--linger` | Keep the daemon and the sandboxes after you log out. |
 | `--completion` | Turn on the completion. |
+| `--check-updates` | Turn on the hint about new versions. |
 | `--fix` | Also run the commands that correct the host, and do not ask. `sudo` must then need no password. |
 
 For example, this command prepares a build server:
@@ -1151,33 +1154,90 @@ and the `README` file in the archive.
 
 ## Update Sandpit
 
-Sandpit has no package repository yet, so `apt upgrade` and `dnf upgrade`
-do not find new versions. Watch the
-[releases page](https://github.com/itbm-labs/sandpit/releases). Only the latest
-release gets security fixes.
+Run this command as your own user:
 
-1. Download and verify the new package, and install it with your package
-   manager, as in [Install from a package](#install-from-a-package).
-2. Restart the daemon:
+```console
+$ sandpit upgrade
+```
 
-   ```console
-   $ systemctl --user restart sandpitd
-   ```
+`sandpit upgrade` asks GitHub for the latest release. When the release is
+newer, the next step depends on the way that you installed Sandpit:
 
-The sandboxes keep running during the update. The package manager
-replaces each file by rename, so a running sandbox keeps the old files. A
-sandbox that you start after the update uses the new helper, guest agent
-and libkrun files.
+| Install | What `sandpit upgrade` does |
+| --- | --- |
+| The installer script into `~/.local` or another folder, or [the tarball](#install-from-the-tarball) in a folder of its own | It downloads the new version, checks its signature and its SHA-256, and replaces the folder of the programs in one step. |
+| A .deb or .rpm package | It downloads the new package, checks its signature and its SHA-256, and shows the command that installs it. In a terminal, it also offers to run the command. |
+| Homebrew, winget, Nix, an AUR package or the desktop app | It shows the command or the steps. |
+| [From source](#install-from-source) | It shows the latest version. Get the new source, and build it again. |
 
-For a tarball install, install the new files with `install`, as in
-[Install from the tarball](#install-from-the-tarball). Do not use `cp`.
+- To look for a new version and change nothing, use
+  `sandpit upgrade --check`. In a script, add `--format json`.
+- The sandboxes keep running during the update. A running sandbox keeps the
+  old files. A sandbox that you start after the update uses the new helper,
+  guest agent and libkrun files.
+- The daemon uses the old version until it starts again. Upgrade asks before
+  it starts the daemon again. To start it with no question, use `--restart`.
+- When the new daemon does not start, upgrade puts the old version of a
+  tarball back, and starts the old daemon.
+- Upgrade never installs a release with no good signature. To check the
+  signature, it uses the public key that is in the release builds of
+  Sandpit, or [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
+- For a mirror of the releases, set `SANDPIT_INSTALL_URL`, as for the
+  [installer script](#install-with-one-command).
 
-On Windows, see [Update Sandpit on Windows](#update-sandpit-on-windows).
+You can also run the installer script again. It does the same update, and it
+can install a version that you select. Sandpit has no package repository yet,
+so `apt upgrade` and `dnf upgrade` do not find new versions. On Windows, see
+[Update Sandpit on Windows](#update-sandpit-on-windows).
+
+Only the latest release gets security fixes.
 
 A new Sandpit version can change the official agent templates. The first
 `sandpit run` or `sandpit create` of each agent after the update then builds
 the new template once. Existing sandboxes keep their template. See
 [Names of the official templates](templates.md#names-of-the-official-templates).
+
+### Go back to the old version
+
+After an update of a tarball install, the old version stays next to the new
+one, for example in `~/.local/lib/sandpit.old`. To go back to it:
+
+```console
+$ sandpit upgrade --rollback
+```
+
+To undo this, run the same command again. An update keeps only one old
+version.
+
+For a package, or for another version, use the installer script:
+
+```console
+$ curl -fsSL https://github.com/itbm-labs/sandpit/releases/latest/download/install.sh | sh -s -- --version VERSION
+```
+
+### Look for a new version each day
+
+Sandpit does not look for new versions by itself. To get a hint when there
+is one:
+
+```console
+$ sandpit settings set updates.check true
+```
+
+The CLI then asks GitHub for the latest release at most one time each day, in
+the background. When there is a new version, a later command shows the hint
+at most one time each day:
+
+```text
+Sandpit 0.2.0 is available. This is Sandpit 0.1.0. To update, run: sandpit upgrade
+```
+
+- The request has no data about you, your computer or your version. GitHub
+  sees the network address of the request, as for each download.
+- The hint shows only in a terminal. It never shows in a CI job, or with
+  `--quiet`, `--no-input` or `--format json`.
+- Only the CLI looks for a new version. The daemon never does. The desktop app
+  has [its own setting](desktop.md#updates).
 
 ## Remove Sandpit
 

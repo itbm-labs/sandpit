@@ -6,19 +6,23 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/service"
+	"github.com/itbm-labs/sandpit/internal/update"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // This file has the steps of sandpit setup for the host, the daemon, the
-// network preset, the completion and the test sandbox.
+// network preset, the completion, the hint about updates and the test
+// sandbox.
 
 // ---- The host and the daemon ----
 
@@ -399,7 +403,7 @@ func (s *setupRun) presetChosen() bool {
 	return yaml.Unmarshal(data, &f) == nil && f.Default != ""
 }
 
-// ---- The completion and the test ----
+// ---- The completion, the updates and the test ----
 
 func (s *setupRun) completion(ctx context.Context) error {
 	p, ok, err := s.a.completionFor(s.root)
@@ -429,6 +433,51 @@ func (s *setupRun) completion(ctx context.Context) error {
 		return err
 	}
 	s.say(stepOK, stepCompletion, "on in "+p.shell+", in each new terminal ("+p.file+")", "")
+	return nil
+}
+
+// updates offers the hint about new versions (updatehint.go). The default
+// is off, because Sandpit makes no connection of its own that the user did
+// not ask for. Setup asks only one time: an answer writes the key.
+func (s *setupRun) updates(ctx context.Context) error {
+	a := s.a
+	if _, released := update.Release(version.Version); !released && !s.o.updates {
+		return nil // A build from source shows no hint.
+	}
+	p, err := a.d.Paths()
+	if err != nil {
+		return err
+	}
+	key, err := config.FindKey("updates.check")
+	if err != nil {
+		return err
+	}
+	// Only the CLI uses the key, so its own file has it.
+	f := &settingsFile{path: p.SettingsFile(), c: s.c}
+	cur, data, err := f.load()
+	if err != nil {
+		return err
+	}
+	on, asked := cur.Updates.Check, key.InFile(data)
+	want := on || s.o.updates
+	if !asked && !want {
+		if want, err = s.choose(ctx, "Look for a new version of Sandpit one time each day? This asks GitHub for the latest release. It sends no data about you or this computer.", false, false); err != nil {
+			return err
+		}
+	}
+	if want != on || !asked && s.ask {
+		ch := api.SettingsChange{Set: &[]api.SettingValue{{Key: key.Name, Values: []string{strconv.FormatBool(want)}}}}
+		if _, err := a.changeFile(ctx, f, ch); err != nil {
+			return err
+		}
+		// The daemon only shows the key, so an error does not matter.
+		_, _ = s.c.ReloadDaemon(ctx)
+	}
+	if want {
+		s.say(stepOK, stepUpdates, "a command tells you when there is a new version", "")
+	} else {
+		s.say(stepSkip, stepUpdates, "no hint about new versions. To look for one: sandpit upgrade --check", "")
+	}
 	return nil
 }
 

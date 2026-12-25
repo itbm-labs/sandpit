@@ -149,12 +149,15 @@ func newApp(d Deps) *app {
 func NewRootCommand(d Deps) *cobra.Command { return newApp(d).rootCmd() }
 
 // Run runs the CLI with args and returns the exit code.
-func Run(d Deps, args []string) int {
-	a := newApp(d)
+func Run(d Deps, args []string) int { return newApp(d).run(args) }
+
+func (a *app) run(args []string) int {
 	root := a.rootCmd()
 	root.SetArgs(args)
-	err := root.ExecuteContext(context.Background())
-	return a.report(err)
+	cmd, err := root.ExecuteContextC(context.Background())
+	code := a.report(err)
+	a.updateHint(cmd, code)
+	return code
 }
 
 func (a *app) rootCmd() *cobra.Command {
@@ -223,7 +226,7 @@ the credentials on the host.`,
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
 	add("tpl", a.templateCmd(), a.kitCmd())
 	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
-	add("sys", a.setupCmd(), a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
+	add("sys", a.setupCmd(), a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.versionCmd(), a.upgradeCmd(), a.systemCmd(), a.hostCmd())
 	root.SetCompletionCommandGroupID("sys")
 	root.SetHelpCommandGroupID("sys")
 	return root

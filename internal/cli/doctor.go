@@ -76,6 +76,9 @@ type probes struct {
 	// identity returns the names of the user and of this computer. When it
 	// is nil, doctor uses hostIdentity.
 	identity func() identity
+	// errTerminal tells if stderr is a terminal. When it is nil, the CLI
+	// looks at stderr itself.
+	errTerminal func() bool
 }
 
 func defaultProbes() *probes {

@@ -2,10 +2,8 @@ package update
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha512"
 	"encoding/base64"
 	"encoding/pem"
 	"os"
@@ -16,47 +14,16 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/itbm-labs/sandpit/internal/update/updatetest"
 	"github.com/itbm-labs/sandpit/packaging/release"
 )
 
-func newSigner(t testing.TB) ssh.Signer {
-	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := ssh.NewSignerFromSigner(priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
-}
-
-// sshSign signs a message as "ssh-keygen -Y sign" does.
-func sshSign(t testing.TB, key ssh.Signer, namespace string, message []byte) []byte {
-	t.Helper()
-	h := sha512.Sum512(message)
-	sig, err := key.Sign(rand.Reader, append([]byte(sigMagic), ssh.Marshal(struct {
-		Namespace, Reserved, Hash string
-		Sum                       []byte
-	}{namespace, "", "sha512", h[:]})...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return pem.EncodeToMemory(&pem.Block{Type: "SSH SIGNATURE", Bytes: append([]byte(sigMagic), ssh.Marshal(struct {
-		Version                   uint32
-		Key                       []byte
-		Namespace, Reserved, Hash string
-		Signature                 []byte
-	}{1, key.PublicKey().Marshal(), namespace, "", "sha512", ssh.Marshal(sig)})...)})
-}
-
 func TestVerifySignature(t *testing.T) {
-	key, old, other := newSigner(t), newSigner(t), newSigner(t)
+	key, old, other := updatetest.NewSigner(t), updatetest.NewSigner(t), updatetest.NewSigner(t)
 	keys := []ssh.PublicKey{old.PublicKey(), key.PublicKey()}
 	msg := []byte("checksums\n")
-	good := sshSign(t, key, Signer, msg)
-	for _, sig := range [][]byte{good, sshSign(t, old, Signer, msg)} {
+	good := updatetest.Sign(t, key, Signer, msg)
+	for _, sig := range [][]byte{good, updatetest.Sign(t, old, Signer, msg)} {
 		if err := VerifySignature(keys, msg, sig); err != nil {
 			t.Errorf("a good signature: %v", err)
 		}
@@ -68,8 +35,8 @@ func TestVerifySignature(t *testing.T) {
 		want string
 	}{
 		{"another message", "checksum\n", good, "ssh:"},
-		{"another key", "checksums\n", sshSign(t, other, Signer, msg), "another key"},
-		{"another namespace", "checksums\n", sshSign(t, key, "file", msg), `it is for "file"`},
+		{"another key", "checksums\n", updatetest.Sign(t, other, Signer, msg), "another key"},
+		{"another namespace", "checksums\n", updatetest.Sign(t, key, "file", msg), `it is for "file"`},
 		{"empty", "checksums\n", nil, "not an OpenSSH signature"},
 		{"a page", "checksums\n", []byte("<html>"), "not an OpenSSH signature"},
 		{"two signatures", "checksums\n", append(bytes.Clone(good), good...), "not an OpenSSH signature"},
@@ -143,9 +110,9 @@ func TestAllowedSigners(t *testing.T) {
 
 func TestParseSigners(t *testing.T) {
 	line := func(k ssh.PublicKey) string { return k.Type() + " " + base64.StdEncoding.EncodeToString(k.Marshal()) }
-	key := newSigner(t).PublicKey()
+	key := updatetest.NewSigner(t).PublicKey()
 	good := Signer + ` namespaces="` + Signer + `" `
-	keys, err := ParseSigners(good + line(key) + "\n" + good + line(newSigner(t).PublicKey()))
+	keys, err := ParseSigners(good + line(key) + "\n" + good + line(updatetest.NewSigner(t).PublicKey()))
 	if err != nil || len(keys) != 2 || !bytes.Equal(keys[0].Marshal(), key.Marshal()) {
 		t.Fatalf("keys: %v, %v", keys, err)
 	}
@@ -175,11 +142,11 @@ func TestParseSigners(t *testing.T) {
 }
 
 func FuzzVerifySignature(f *testing.F) {
-	key := newSigner(f)
+	key := updatetest.NewSigner(f)
 	msg := []byte("checksums\n")
-	f.Add(decode(sshSign(f, key, Signer, msg)))
+	f.Add(decode(updatetest.Sign(f, key, Signer, msg)))
 	f.Add([]byte(sigMagic))
-	good := decode(sshSign(f, key, Signer, msg))
+	good := decode(updatetest.Sign(f, key, Signer, msg))
 	f.Fuzz(func(t *testing.T, blob []byte) {
 		err := VerifySignature([]ssh.PublicKey{key.PublicKey()}, msg, pem.EncodeToMemory(&pem.Block{Type: "SSH SIGNATURE", Bytes: blob}))
 		if err == nil && !bytes.Equal(blob, good) {

@@ -203,6 +203,8 @@ credential_helpers:
   cache_ttl: 5m
 drivers:
   plugins: []
+updates:
+  check: false
 ```
 
 ### Keys
@@ -271,6 +273,7 @@ drivers:
 | `drivers.plugins[].path` | none | The absolute path of the program. |
 | `drivers.plugins[].sha256` | none | The SHA-256 digest of the program, as 64 hex digits. The daemon does not start a program with another digest. |
 | `drivers.plugins[].args` | empty | The arguments of the program, at most 64. Errors do not show the arguments. |
+| `updates.check` | `false` | Look for a new version of Sandpit. With `true`, the CLI asks GitHub for the latest release at most one time each day, and tells you in the terminal when there is one. It sends no data about you or your computer. Only the CLI on the computer of the file reads this key. The desktop app has its own key `update_channel`. A change has an effect at once. See [Look for a new version each day](install.md#look-for-a-new-version-each-day). |
 
 ### Sizes and durations
 
@@ -724,6 +727,8 @@ read the XDG variables there.
 | `<state>/audit.jsonl` | The policy log, one JSON record on each line. |
 | `<state>/sandpitd.log` | The daemon log, one JSON record on each line. |
 | `<state>/oauth-placeholders.json` | The OAuth placeholders that the daemon gave to the sandboxes, with no tokens. The tokens stay in the secret store. Mode 0600. |
+| `<state>/update-check.json` | The latest version of Sandpit and the time of the last look, when `updates.check` is on. |
+| `<state>/updates/` | The new `.deb` or `.rpm` package from `sandpit upgrade`. The next upgrade removes it. |
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
 | `<state>/setup/` | The files that `sandpit setup` writes for its `sudo` commands, for example the AppArmor profile. You can remove them. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
@@ -768,6 +773,7 @@ Keep the runtime folder path short. Unix socket paths must be shorter than
 | `SANDPIT_TLS_BUNDLE` | The client bundle file of a `tcp://` daemon. It replaces the saved bundle of the host. |
 | `SANDPIT_SSH_COMMAND` | The `ssh` program for an `ssh://` daemon. The default is `ssh` in `PATH`. |
 | `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. `sandpit daemon start` and `stop` manage only the local daemon, so they refuse another socket: set `SANDPIT_RUNTIME_DIR` instead. An `ssh://` or `tcp://` value, or the name of a saved host, selects a remote daemon (see [`sandpit host`](cli.md#sandpit-host)). The desktop app refuses a remote daemon (see [desktop.md](desktop.md#start-the-app-for-the-first-time)). |
+| `SANDPIT_INSTALL_URL` | Another address of the releases, for [the installer script](install.md#install-with-one-command) and [`sandpit upgrade`](install.md#update-sandpit). It must use `https`. |
 | `SANDPIT_E2E_RUNSC` | The `runsc` binary for the end-to-end tests. The default is `runsc` in `PATH`. A path that is not an executable file counts as no `runsc` (see `SANDPIT_E2E_REQUIRE`). For contributors only. |
 | `SANDPIT_E2E_REQUIRE` | When the value is `1`, the end-to-end tests fail if they find no `runsc`. Else they skip. For contributors only. |
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file that the end-to-end tests write to `network.upstream_ca_file`, for a TLS proxy on the test host. For contributors only. |

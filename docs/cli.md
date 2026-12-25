@@ -3956,6 +3956,8 @@ Setup prepares this computer, step by step:
   - agent: select an agent, and log in or set its key.
   - template: prepare the template of the agent.
   - completion: turn on the completion of the commands in your shell.
+  - updates: turn on a hint when there is a new version of Sandpit. This is
+    off by default, because it asks GitHub one time each day.
   - test: start a small sandbox, and remove it.
 
 At the end, setup shows the next command. You can run setup again at any
@@ -3989,12 +3991,13 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--agent STRING` | The agent to prepare, for example claude, or none. |
+| `--check-updates` | Ask GitHub for a new version one time each day, and show a hint (updates.check). |
 | `--completion` | Turn on the completion of the commands in your shell. |
 | `--fix` | Run the commands that correct this computer, also with sudo, and do not ask. |
 | `--import` | Import each API key that setup finds, also the GitHub token. |
 | `--linger` | Keep the daemon and the sandboxes running after you log out (Linux with systemd). |
 | `--preset STRING` | The network preset: allow-all, balanced or deny-all. |
-| `--skip STRING` | Steps to skip: host, service, linger, preset, credentials, agent, template, completion, test. |
+| `--skip STRING` | Steps to skip: host, service, linger, preset, credentials, agent, template, completion, updates, test. |
 | `-y, --yes` | Take the default answer of each question. |
 
 Examples:
@@ -4289,6 +4292,61 @@ certificate, the SHA-256 fingerprint of the server certificate and the
 expiry of the server certificate. Compare the CA fingerprint with the one
 in the client bundle. Compare the server fingerprint with the certificate
 that the listener shows to a client.
+
+### sandpit upgrade
+
+Install the latest version of Sandpit on this computer.
+
+```text
+sandpit upgrade [--check | --rollback] [--restart] [flags]
+```
+
+Aliases: `update`.
+
+Upgrade asks GitHub for the latest release of Sandpit, and updates this
+computer when the release is newer. The request has no data about you or
+about this computer.
+
+The way of the update depends on the install:
+
+  - The installer script or the tarball: upgrade downloads the new version,
+    checks its signature and its SHA-256, and exchanges the folder of the
+    programs in one step. The old version stays next to it, and
+    "sandpit upgrade --rollback" goes back.
+  - The .deb or .rpm package: upgrade downloads the new package, checks it
+    and shows the command that installs it. In a terminal, upgrade also
+    offers to run the command.
+  - Another way, for example Homebrew or winget: upgrade shows the command
+    or the steps.
+
+The sandboxes keep running during an update. The daemon uses the old version
+until it starts again. Upgrade asks before it starts the daemon again. When
+the new daemon does not start, upgrade puts the old version of a tarball
+back.
+
+Upgrade checks the signature with the public key of the project, which is in
+the release builds, or with the program cosign. It does not install a
+release with no good signature.
+
+To see a hint when there is a new version, set the key updates.check. The
+hint is off by default.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--check` | Only tell if there is a newer version. |
+| `--restart` | Start the daemon again after the update, and do not ask. |
+| `--rollback` | Go back to the version before the last update (only an install from the tarball). |
+
+Examples:
+
+```console
+$ sandpit upgrade --check
+$ sandpit upgrade
+$ sandpit upgrade --restart
+$ sandpit upgrade --rollback
+```
 
 ### sandpit version
 

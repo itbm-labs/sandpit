@@ -130,6 +130,9 @@ func (h *harness) deps() Deps {
 		Getenv: func(k string) string { return h.env[k] },
 		Getwd:  func() (string, error) { return h.wd, nil },
 		NewClient: func(host string) (*client.Client, error) {
+			if host == "" { // The local daemon.
+				host = "unix://" + h.paths.Socket()
+			}
 			return client.New(host, client.WithPollInterval(2*time.Millisecond, 10*time.Millisecond))
 		},
 		Terminal: h.term,
@@ -160,9 +163,7 @@ func (h *harness) run(args ...string) int {
 	if h.probes != nil {
 		a.probes = h.probes
 	}
-	root := a.rootCmd()
-	root.SetArgs(args)
-	return a.report(root.Execute())
+	return a.run(args)
 }
 
 // signal sends a signal to each channel that subscribed to it. It returns

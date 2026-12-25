@@ -72,6 +72,8 @@
 //	    - name: example
 //	      path: /usr/local/lib/sandpit/plugins/sandpit-driver-example
 //	      sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+//	updates:
+//	  check: false            # look for a new version one time each day
 //
 // The parts of the daemon read the settings at different times. The doc
 // comment of Live tells when a change of each new key applies.
@@ -158,6 +160,8 @@ type Settings struct {
 	CredentialHelpers CredentialHelpers `yaml:"credential_helpers" json:"credential_helpers"`
 	// Drivers configures the backend drivers that are plug-ins.
 	Drivers Drivers `yaml:"drivers" json:"drivers"`
+	// Updates configures the hint about new versions of Sandpit.
+	Updates Updates `yaml:"updates" json:"updates"`
 }
 
 // OAuth configures the OAuth logins of agents. The daemon keeps the
@@ -584,6 +588,15 @@ const (
 	// maxEnvName is the largest length of a variable name.
 	maxEnvName = 256
 )
+
+// Updates configures the hint about new versions of Sandpit. Only the CLI
+// reads it. The daemon never looks for a new version.
+type Updates struct {
+	// Check lets the CLI ask GitHub for the latest release, at most one
+	// time each day. The default is off: Sandpit makes no connection of its
+	// own that the user does not know about.
+	Check bool `yaml:"check" json:"check"`
+}
 
 // Drivers configures the backend drivers that are plug-ins. The daemon
 // reads these keys only when it starts.

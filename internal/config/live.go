@@ -35,6 +35,7 @@ import (
 //     event_sinks at the reload. The gateway reads credentials.rate_limits
 //     for each request into which it writes a credential. The daemon reads
 //     the credential_helpers keys each time it calls a credential helper.
+//     The CLI reads updates.check from the file for each command.
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and
 //     microvm.windows_appcontainer when it starts a sandbox. The daemon

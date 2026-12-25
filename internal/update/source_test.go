@@ -2,10 +2,7 @@ package update
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -13,99 +10,18 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/itbm-labs/sandpit/internal/update/updatetest"
 )
 
-// server is a stand-in for GitHub: the API at /api, and the files at
-// /releases.
-type server struct {
-	*httptest.Server
-	key ssh.Signer
+// server is a stand-in for GitHub.
+type server struct{ *updatetest.Server }
 
-	mu       sync.Mutex
-	files    map[string][]byte // by VERSION/NAME
-	latest   string
-	status   map[string]int
-	requests []*http.Request
-}
-
-func newServer(t *testing.T) *server {
-	s := &server{key: newSigner(t), files: map[string][]byte{}, status: map[string]int{}}
-	s.Server = httptest.NewServer(s)
-	t.Cleanup(s.Close)
-	return s
-}
-
-func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.requests = append(s.requests, r)
-	if code := s.status[r.URL.Path]; code != 0 {
-		http.Error(w, "made-up error", code)
-		return
-	}
-	if r.URL.Path == "/api" {
-		if s.latest == "" {
-			http.NotFound(w, r)
-			return
-		}
-		fmt.Fprintf(w, `{"tag_name":"v%s","name":"a release"}`, s.latest)
-		return
-	}
-	if name, ok := strings.CutPrefix(r.URL.Path, "/releases/latest/download/"); ok && s.latest != "" {
-		http.Redirect(w, r, "/releases/download/v"+s.latest+"/"+name, http.StatusFound)
-		return
-	}
-	data, ok := s.files[strings.TrimPrefix(r.URL.Path, "/releases/download/v")]
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	_, _ = w.Write(data)
-}
-
-func (s *server) set(version, name string, data []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.files[version+"/"+name] = data
-}
-
-func (s *server) setStatus(path string, code int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.status[path] = code
-}
-
-// sign writes and signs checksums.txt, and makes the release the latest one.
-func (s *server) sign(t *testing.T, version string) {
-	t.Helper()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var sums strings.Builder
-	for _, key := range slices.Sorted(maps.Keys(s.files)) {
-		if name, ok := strings.CutPrefix(key, version+"/"); ok && !strings.HasPrefix(name, "checksums.txt") {
-			h := sha256.Sum256(s.files[key])
-			fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(h[:]), name)
-		}
-	}
-	s.files[version+"/checksums.txt"] = []byte(sums.String())
-	s.files[version+"/checksums.txt.sig"] = sshSign(t, s.key, Signer, []byte(sums.String()))
-	s.latest = version
-}
-
-func (s *server) paths() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []string
-	for _, r := range s.requests {
-		out = append(out, r.URL.Path)
-	}
-	return out
-}
+func newServer(t *testing.T) *server { return &server{updatetest.NewServer(t)} }
 
 // source is the source of the server, with the API.
 func (s *server) source(t *testing.T) *Source {
@@ -119,7 +35,7 @@ func (s *server) source(t *testing.T) *Source {
 }
 
 func (s *server) updater(t *testing.T) *Updater {
-	return &Updater{Source: s.source(t), Keys: []ssh.PublicKey{s.key.PublicKey()}}
+	return &Updater{Source: s.source(t), Keys: []ssh.PublicKey{s.Key.PublicKey()}}
 }
 
 func mustVersion(t *testing.T, s string) Version {
@@ -138,19 +54,19 @@ func TestLatest(t *testing.T) {
 	if _, err := src.Latest(ctx); !errors.Is(err, ErrNoRelease) {
 		t.Errorf("with no release: %v", err)
 	}
-	s.set("0.2.0", "sandpit_0.2.0_linux_amd64.tar.gz", []byte("x"))
-	s.set("0.2.0", "sandpit-desktop_9.9.9_linux_amd64.tar.gz", []byte("x"))
-	s.sign(t, "0.2.0")
+	s.Set("0.2.0", "sandpit_0.2.0_linux_amd64.tar.gz", []byte("x"))
+	s.Set("0.2.0", "sandpit-desktop_9.9.9_linux_amd64.tar.gz", []byte("x"))
+	s.Sign(t, "0.2.0")
 	if v, err := src.Latest(ctx); err != nil || v.String() != "0.2.0" {
 		t.Errorf("Latest: %v, %v", v, err)
 	}
 
 	// The API limits the requests of an address, for example of an office.
-	s.setStatus("/api", http.StatusForbidden)
+	s.SetStatus("/api", http.StatusForbidden)
 	if v, err := src.Latest(ctx); err != nil || v.String() != "0.2.0" {
 		t.Errorf("Latest with a rate limit: %v, %v", v, err)
 	}
-	s.setStatus("/api", http.StatusBadGateway)
+	s.SetStatus("/api", http.StatusBadGateway)
 	if _, err := src.Latest(ctx); err == nil || !strings.Contains(err.Error(), "502 Bad Gateway") {
 		t.Errorf("Latest with an error: %v", err)
 	}
@@ -160,14 +76,14 @@ func TestLatest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := len(s.paths())
+	n := len(s.Paths())
 	if v, err := mirror.Latest(ctx); err != nil || v.String() != "0.2.0" {
 		t.Errorf("Latest of a mirror: %v, %v", v, err)
 	}
-	if slices.Contains(s.paths()[n:], "/api") {
+	if slices.Contains(s.Paths()[n:], "/api") {
 		t.Error("a mirror asks the API")
 	}
-	s.set("0.2.0", "checksums.txt", []byte("<html>"))
+	s.Set("0.2.0", "checksums.txt", []byte("<html>"))
 	if v, err := mirror.Latest(ctx); err == nil {
 		t.Errorf("Latest with a page: %v", v)
 	}
@@ -176,15 +92,15 @@ func TestLatest(t *testing.T) {
 // TestPrivacy checks what a request tells about the user: nothing.
 func TestPrivacy(t *testing.T) {
 	s := newServer(t)
-	s.set("0.2.0", "sandpit_0.2.0_linux_amd64.tar.gz", []byte("x"))
-	s.sign(t, "0.2.0")
+	s.Set("0.2.0", "sandpit_0.2.0_linux_amd64.tar.gz", []byte("x"))
+	s.Sign(t, "0.2.0")
 	if _, err := s.source(t).Latest(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.requests) != 1 {
-		t.Fatalf("%d requests", len(s.requests))
+	if len(s.Requests()) != 1 {
+		t.Fatalf("%d requests", len(s.Requests()))
 	}
-	r := s.requests[0]
+	r := s.Requests()[0]
 	want := http.Header{"User-Agent": {"sandpit"}, "Accept-Encoding": {"identity"}}
 	if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.ContentLength != 0 || !maps.EqualFunc(r.Header, want, slices.Equal) {
 		t.Errorf("the request has more: %s %s %v", r.Method, r.URL, r.Header)
@@ -254,7 +170,7 @@ func TestStall(t *testing.T) {
 
 func TestLimit(t *testing.T) {
 	s := newServer(t)
-	s.set("1.0.0", "x", []byte("12345"))
+	s.Set("1.0.0", "x", []byte("12345"))
 	src := s.source(t)
 	addr := src.file(mustVersion(t, "1.0.0"), "x")
 	if data, err := src.get(t.Context(), addr, 5); err != nil || string(data) != "12345" {

@@ -47,10 +47,11 @@ const (
 	stepAgent       = "agent"
 	stepTemplate    = "template"
 	stepCompletion  = "completion"
+	stepUpdates     = "updates"
 	stepTest        = "test"
 )
 
-var setupSteps = []string{stepHost, stepService, stepLinger, stepPreset, stepCredentials, stepAgent, stepTemplate, stepCompletion, stepTest}
+var setupSteps = []string{stepHost, stepService, stepLinger, stepPreset, stepCredentials, stepAgent, stepTemplate, stepCompletion, stepUpdates, stepTest}
 
 // stepSandboxes is the name of the result of the check of the backends.
 const stepSandboxes = "sandboxes"
@@ -89,9 +90,9 @@ type setupResult struct {
 }
 
 type setupOpts struct {
-	yes, fix, importAll, linger, completion bool
-	agent, preset                           string
-	skip                                    []string
+	yes, fix, importAll, linger, completion, updates bool
+	agent, preset                                    string
+	skip                                             []string
 }
 
 // setupEnd is an error that ends setup, and not only its step: the user
@@ -146,6 +147,8 @@ func (a *app) setupCmd() *cobra.Command {
   - agent: select an agent, and log in or set its key.
   - template: prepare the template of the agent.
   - completion: turn on the completion of the commands in your shell.
+  - updates: turn on a hint when there is a new version of Sandpit. This is
+    off by default, because it asks GitHub one time each day.
   - test: start a small sandbox, and remove it.
 
 At the end, setup shows the next command. You can run setup again at any
@@ -209,6 +212,7 @@ The exit codes are:
 	f.BoolVar(&o.importAll, "import", false, "import each API key that setup finds, also the GitHub token")
 	f.BoolVar(&o.linger, "linger", false, "keep the daemon and the sandboxes running after you log out (Linux with systemd)")
 	f.BoolVar(&o.completion, "completion", false, "turn on the completion of the commands in your shell")
+	f.BoolVar(&o.updates, "check-updates", false, "ask GitHub for a new version one time each day, and show a hint (updates.check)")
 	f.StringSliceVar(&o.skip, "skip", nil, "steps to skip: "+strings.Join(setupSteps, ", "))
 	return cmd
 }
@@ -275,6 +279,7 @@ func (s *setupRun) run(ctx context.Context) error {
 		{stepAgent, s.selectAgent},
 		{stepTemplate, s.prepareTemplate},
 		{stepCompletion, s.completion},
+		{stepUpdates, s.updates},
 		{stepTest, s.test},
 	} {
 		if err := ctx.Err(); err != nil {

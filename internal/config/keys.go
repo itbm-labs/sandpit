@@ -122,6 +122,7 @@ var keyInfo = map[string]struct {
 	"credential_helpers.cache_ttl": {AppliesNow, "The time to keep a value from a credential helper in memory. 0 means no cache."},
 	"credential_helpers.pass_env":  {AppliesNow, "The variables of the daemon that a credential helper gets."},
 	"drivers.plugins":              {AppliesRestart, "The backend drivers in separate programs."},
+	"updates.check":                {AppliesNow, "Ask GitHub for a new version of Sandpit one time each day, and tell you in the terminal."},
 }
 
 // hostOnlyKeys are the keys, or the groups of keys, with Key.HostOnly. The
