@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/net/http/httpproxy"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/server"
 	"github.com/itbm-labs/sandpit/internal/sinks"
 )
@@ -45,6 +46,10 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 				"restart_keys", keys)
 		} else {
 			d.log.Info("settings reloaded")
+		}
+		for _, w := range d.settingsProblems(s) {
+			d.log.Warn("a value in the settings file has no effect or does not work", "problem", w)
+			rep.Warnings = append(rep.Warnings, "settings.yaml: "+w)
 		}
 		if s.Network.UpstreamProxy == "" {
 			// With no proxy in the settings, the gateway uses the proxy of
@@ -95,6 +100,30 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 		}
 	}
 	return rep
+}
+
+// maxSettingsProblems is the largest number of problems that one reload
+// tells about.
+const maxSettingsProblems = 10
+
+// settingsProblems returns the problems of the settings file that do not
+// stop a reload: the values of s that are out of their limits, and the keys
+// that have no effect, for example with a typing error.
+func (d *daemon) settingsProblems(s config.Settings) []string {
+	var out []string
+	for _, err := range s.LimitErrors() {
+		out = append(out, err.Error())
+	}
+	// The reload read the file already, so an error means that the file
+	// changed again. The next reload gives it.
+	keys, _ := config.UnknownKeys(d.paths.SettingsFile())
+	for _, k := range keys {
+		out = append(out, k.String())
+	}
+	if n := len(out); n > maxSettingsProblems {
+		out = append(out[:maxSettingsProblems], fmt.Sprintf("the file has %d more problems", n-maxSettingsProblems))
+	}
+	return out
 }
 
 // disabledSinks returns an error that names each sink that cannot run, or

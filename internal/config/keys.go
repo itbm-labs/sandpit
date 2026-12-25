@@ -126,15 +126,15 @@ var keyInfo = map[string]struct {
 }
 
 // settingsKeys are the keys of Settings, in the order of its fields.
-var settingsKeys = structKeys(reflect.TypeFor[Settings](), nil)
+var settingsKeys = keysOf(reflect.TypeFor[Settings](), nil)
 
 // Keys returns the keys of the settings file, in the order of the example
 // in docs/configuration.md. A map is one key: its entries are not in the
 // list.
 func Keys() []Key { return slices.Clone(settingsKeys) }
 
-// structKeys returns the keys of the struct type t below parent.
-func structKeys(t reflect.Type, parent []string) []Key {
+// keysOf returns the keys of the struct type t below parent.
+func keysOf(t reflect.Type, parent []string) []Key {
 	var out []Key
 	for i := range t.NumField() {
 		f := t.Field(i)
@@ -145,7 +145,7 @@ func structKeys(t reflect.Type, parent []string) []Key {
 		path := append(slices.Clone(parent), name)
 		typ, elem := keyType(f.Type)
 		if typ == "" {
-			out = append(out, structKeys(f.Type, path)...)
+			out = append(out, keysOf(f.Type, path)...)
 			continue
 		}
 		full := strings.Join(path, ".")
@@ -509,10 +509,14 @@ const maxValue = 64 << 10
 // or one or more texts for a TypeTexts. A list or a map can also be one
 // value in YAML or JSON. SetKey makes the file when it does not exist. It
 // keeps the comments and the other keys, and it does not write a file that
-// Load refuses. It refuses an event sink that the daemon would disable.
+// Load refuses. It refuses an event sink that the daemon would disable, and
+// a value that is out of its limits (LimitErrors).
 func SetKey(path string, k Key, values []string) error {
 	val, err := k.parse(values)
 	if err != nil {
+		return err
+	}
+	if err := checkLimits(k, val); err != nil {
 		return err
 	}
 	return updateFile(path, func(root *yaml.Node) error {
@@ -537,6 +541,25 @@ func SetKey(path string, k Key, values []string) error {
 		*old = n
 		return nil
 	})
+}
+
+// checkLimits checks the limits of the value val of the key k, and not of
+// the other values of the file.
+func checkLimits(k Key, val *yaml.Node) error {
+	root := &yaml.Node{Kind: yaml.MappingNode}
+	m := root
+	for _, p := range k.path[:len(k.path)-1] {
+		m = mapValue(m, p)
+	}
+	*mapValue(m, k.path[len(k.path)-1]) = *val
+	s := Defaults()
+	if root.Decode(&s) != nil || s.Validate() != nil {
+		return nil // updateFile gives the error, if the file has it too.
+	}
+	if errs := s.LimitErrors(); len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
 }
 
 // UnsetKey removes the key with the path of name from the settings file at
@@ -715,13 +738,12 @@ func blockStyle(n *yaml.Node) {
 }
 
 // CheckFile checks data, the text of a settings file, as Load does.
-// problems has the event sinks that the daemon would disable.
+// problems has the errors that do not stop the daemon: the event sinks that
+// it would disable, the values that are out of their limits, and the keys
+// that have no effect.
 func CheckFile(data []byte) (problems []string, err error) {
-	s := Defaults()
-	if err := decodeSettings(data, &s); err != nil {
-		return nil, err
-	}
-	if err := s.Validate(); err != nil {
+	s, err := parseFile(data)
+	if err != nil {
 		return nil, err
 	}
 	for i, err := range SinkProblems(s.EventSinks) {
@@ -729,5 +751,22 @@ func CheckFile(data []byte) (problems []string, err error) {
 			problems = append(problems, fmt.Sprintf("event_sinks[%d]: %v", i, err))
 		}
 	}
+	for _, err := range s.LimitErrors() {
+		problems = append(problems, err.Error())
+	}
+	for _, k := range unknownIn(data) {
+		problems = append(problems, k.String())
+	}
 	return problems, nil
+}
+
+// unknownIn returns the unknown keys of data, a text that Load accepts.
+func unknownIn(data []byte) []UnknownKey {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
+		return nil
+	}
+	var out []UnknownKey
+	walkKeys(reflect.TypeFor[Settings](), doc.Content[0], "", &out)
+	return out
 }

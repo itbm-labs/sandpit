@@ -223,16 +223,22 @@ func (l *Live) write(edit func(root *yaml.Node) error) error {
 }
 
 // updateTries is the number of times that updateFile reads the file again
-// when another program changes it at the same time.
+// when another program, for example an editor, changes it at the same time.
 const updateTries = 5
 
 // updateFile changes the YAML file at path with edit. The root that edit
 // gets is the top-level map of the file. updateFile keeps the comments and
 // the other keys of the file. It writes the new file only when Load
 // accepts its content. The daemon and the CLI can both change the file, so
-// updateFile calls edit again when the file changed since it read it. An
-// error in the old file is a *FileError.
+// updateFile holds the lock of the file from the read to the write. A
+// program that does not take the lock can still change the file: then
+// updateFile calls edit again. An error in the old file is a *FileError.
 func updateFile(path string, edit func(root *yaml.Node) error) error {
+	l, err := lockFile(lockPath(path))
+	if err != nil {
+		return err
+	}
+	defer l.unlock()
 	for try := 1; ; try++ {
 		data, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -244,10 +250,10 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 		}
 		// Do not write a file that the daemon cannot read: the next start
 		// of the daemon would fail.
-		if _, err := CheckFile(out); err != nil {
+		if _, err := parseFile(out); err != nil {
 			return fmt.Errorf("the new settings file is not valid: %w", err)
 		}
-		if err := ReplaceFile(path, data, out); !errors.Is(err, ErrFileChanged) || try == updateTries {
+		if err := replaceFile(path, data, out); !errors.Is(err, ErrFileChanged) || try == updateTries {
 			return err
 		}
 	}
@@ -261,8 +267,26 @@ var ErrFileChanged = errors.New("another program changed the settings file at th
 // still old. A missing file has no content. It writes a temporary file in
 // the same folder first, and then it renames that file. When path is a
 // symbolic link, for example to a folder of dotfiles, it replaces the
-// target and keeps the link. ReplaceFile does not check data: use CheckFile.
+// target and keeps the link. ReplaceFile does not check data: use
+// CheckChange.
 func ReplaceFile(path string, old, data []byte) error {
+	l, err := lockFile(lockPath(path))
+	if err != nil {
+		return err
+	}
+	defer l.unlock()
+	return replaceFile(path, old, data)
+}
+
+// lockPath returns the path of the lock file of the settings file at path.
+// It is next to path, also when path is a symbolic link. The lock file
+// stays there: another program can wait for the lock with the file open.
+func lockPath(path string) string {
+	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock")
+}
+
+// replaceFile is ReplaceFile with the lock held.
+func replaceFile(path string, old, data []byte) error {
 	if p, err := realpath.Eval(path); err == nil {
 		path = p
 	}

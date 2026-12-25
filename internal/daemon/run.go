@@ -67,9 +67,6 @@ const (
 	// healthTimeout is the time that the health check of another daemon
 	// gets.
 	healthTimeout = 2 * time.Second
-	// defaultApprovalTimeout is the approval timeout when the settings have
-	// none.
-	defaultApprovalTimeout = 30 * time.Second
 	// maxUpstreamCAFile is the largest upstream CA file.
 	maxUpstreamCAFile = 4 << 20
 	// defaultBackendTimeout limits a backend check that the default
@@ -725,10 +722,7 @@ func readDaemonID(path string) (string, error) {
 
 // approvalTimeout returns the current approval timeout.
 func (d *daemon) approvalTimeout() time.Duration {
-	if t := d.live.Get().Approvals.Timeout.D(); t > 0 {
-		return t
-	}
-	return defaultApprovalTimeout
+	return d.live.Get().Approvals.Wait()
 }
 
 // close closes the parts in the reverse order. Sandboxes keep running.

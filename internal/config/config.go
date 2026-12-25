@@ -912,7 +912,7 @@ func Defaults() Settings {
 	return Settings{
 		Backend:    "auto",
 		Resources:  Resources{CPUs: cpus, Memory: ByteSize(mem), Disk: 64 << 30},
-		Approvals:  Approvals{Enabled: false, Timeout: Duration(30 * time.Second)},
+		Approvals:  Approvals{Enabled: false, Timeout: Duration(DefaultApprovalTimeout)},
 		Runsc:      Runsc{Platform: "systrap"},
 		FileEvents: FileEvents{MaxWatches: DefaultMaxWatches},
 		Mirror:     Mirror{MaxSize: DefaultMirrorSize},

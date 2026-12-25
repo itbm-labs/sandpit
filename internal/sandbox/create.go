@@ -1209,14 +1209,29 @@ func resolveResources(r backend.Resources, s config.Settings) (backend.Resources
 		if r.MemoryBytes <= 0 {
 			r.MemoryBytes = int64(def.Memory)
 		}
+		if r.MemoryBytes < minMemory {
+			return r, badDefault("resources.memory", "4GiB", "this sandbox", "--memory", r.MemoryBytes)
+		}
 	}
 	if r.DiskBytes == 0 {
 		r.DiskBytes = int64(s.Resources.Disk)
 		if r.DiskBytes <= 0 {
 			r.DiskBytes = int64(def.Disk)
 		}
+		if r.DiskBytes < minDisk {
+			return r, badDefault("resources.disk", "64GiB", "this sandbox", "--disk", r.DiskBytes)
+		}
 	}
 	return r, nil
+}
+
+// badDefault is the error for a default limit in the settings with which no
+// sandbox can start, for example 8 in place of 8GiB. "sandpit settings set"
+// refuses such a value, but a person can write it into the file. good is a
+// good value, and flag sets the limit of what.
+func badDefault(key, good, what, flag string, v int64) *Error {
+	return errInvalid(fmt.Sprintf("Correct the setting, for example: sandpit settings set %s %s. Or give a limit to %s with %s.", key, good, what, flag),
+		"the setting %s is %d bytes, which is too small for a sandbox", key, v)
 }
 
 // validEnvName tells if s is a portable environment variable name.

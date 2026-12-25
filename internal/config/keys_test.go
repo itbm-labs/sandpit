@@ -14,8 +14,9 @@ import (
 	"testing"
 )
 
-// writeSettings writes a settings file and returns its path.
-func writeSettings(t *testing.T, text string) string {
+// settingsText writes a settings file with text and returns its path. With
+// no text, the file does not exist.
+func settingsText(t *testing.T, text string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "settings.yaml")
 	if text != "" {
@@ -166,7 +167,7 @@ func TestFindKey(t *testing.T) {
 }
 
 func TestKeyValue(t *testing.T) {
-	p := writeSettings(t, `resources: {memory: 1536MiB}
+	p := settingsText(t, `resources: {memory: 1536MiB}
 network: {upstream_proxy: "http://me:secret@proxy.example.com:3128"}
 agents: {b: reg/b:1, a: reg/a:1}
 hooks: {start: [/bin/a, /bin/b]}
@@ -220,7 +221,7 @@ mcp: {call_timeout: 90, helper: {idle_timeout: 0}}
 			t.Errorf("%s: %v, %v", k.Name, v.Any, err)
 		}
 		if v.Text != "" && k.Type != TypeTexts {
-			if err := SetKey(writeSettings(t, ""), k, []string{v.Text}); err != nil {
+			if err := SetKey(settingsText(t, ""), k, []string{v.Text}); err != nil {
 				t.Errorf("set the default of %s: %v", k.Name, err)
 			}
 		}
@@ -228,7 +229,7 @@ mcp: {call_timeout: 90, helper: {idle_timeout: 0}}
 }
 
 func TestSetKey(t *testing.T) {
-	p := writeSettings(t, `# My settings.
+	p := settingsText(t, `# My settings.
 backend: gvisor # pinned
 
 # Ask me.
@@ -301,8 +302,8 @@ mcp:
 
 func TestSetKeyRefuses(t *testing.T) {
 	const text = "backend: gvisor\nhooks: 5\n"
-	p := writeSettings(t, "backend: gvisor\n")
-	notMap := writeSettings(t, text)
+	p := settingsText(t, "backend: gvisor\n")
+	notMap := settingsText(t, text)
 	for _, c := range []struct {
 		key  string
 		val  []string
@@ -346,7 +347,7 @@ func TestSetKeyRefuses(t *testing.T) {
 // A wrong value in the file does not stop a change that removes the
 // problem.
 func TestSetKeyRepairsFile(t *testing.T) {
-	p := writeSettings(t, "resources:\n  cpus: lots\n")
+	p := settingsText(t, "resources:\n  cpus: lots\n")
 	if err := SetKey(p, mustKey(t, "docker"), []string{"false"}); err == nil {
 		t.Error("SetKey accepted a file that the daemon cannot read")
 	}
@@ -357,7 +358,7 @@ func TestSetKeyRepairsFile(t *testing.T) {
 		t.Errorf("the file is:\n%s", got)
 	}
 	var fe *FileError
-	if err := SetKey(writeSettings(t, "a: [b"), mustKey(t, "docker"), []string{"true"}); !errors.As(err, &fe) {
+	if err := SetKey(settingsText(t, "a: [b"), mustKey(t, "docker"), []string{"true"}); !errors.As(err, &fe) {
 		t.Errorf("a file that is not YAML: %v", err)
 	}
 }
@@ -377,7 +378,7 @@ approvals:
 agents:
   claude: reg/a:1
 `
-	p := writeSettings(t, text)
+	p := settingsText(t, text)
 	for _, c := range []struct {
 		name string
 		had  bool
@@ -415,7 +416,7 @@ agents:
 	}
 	// The plug-in is in use, so its removal gives a file that is not valid.
 	sum := strings.Repeat("ab", 32)
-	p = writeSettings(t, "backend: mine\ndrivers:\n  plugins:\n    - {name: mine, path: /x, sha256: "+sum+"}\n")
+	p = settingsText(t, "backend: mine\ndrivers:\n  plugins:\n    - {name: mine, path: /x, sha256: "+sum+"}\n")
 	if _, err := UnsetKey(p, "drivers.plugins"); err == nil {
 		t.Error("UnsetKey wrote a file that the daemon cannot read")
 	}
@@ -435,7 +436,7 @@ func TestInFile(t *testing.T) {
 
 // Two programs change the file at the same time: no change gets lost.
 func TestSetKeyAtTheSameTime(t *testing.T) {
-	p := writeSettings(t, "backend: auto\n")
+	p := settingsText(t, "backend: auto\n")
 	const n = 4
 	var wg sync.WaitGroup
 	errs := make([]error, n)
@@ -462,7 +463,7 @@ func TestSetKeyAtTheSameTime(t *testing.T) {
 }
 
 func TestReplaceFile(t *testing.T) {
-	p := writeSettings(t, "backend: auto\n")
+	p := settingsText(t, "backend: auto\n")
 	if err := ReplaceFile(p, []byte("backend: vz\n"), []byte("backend: gvisor\n")); !errors.Is(err, ErrFileChanged) {
 		t.Errorf("a file with other content: %v", err)
 	}

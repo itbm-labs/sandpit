@@ -13,7 +13,7 @@ import (
 )
 
 // maxApprovalWait is the longest approval timeout that the daemon accepts.
-const maxApprovalWait = 24 * time.Hour
+const maxApprovalWait = config.MaxApprovalTimeout
 
 func (a *app) policyApprovalsCmd() *cobra.Command {
 	var timeout string
@@ -61,6 +61,9 @@ the approvals of SSH signatures, URLs and kits: these are always on.`,
 				if len(args) == 1 {
 					s.Enabled = args[0] == "on"
 				}
+				// An older daemon gives a value of the file that it does not
+				// accept in a request.
+				s.TimeoutSeconds = min(max(s.TimeoutSeconds, 1), int(maxApprovalWait/time.Second))
 				if timeout != "" {
 					s.TimeoutSeconds = int((wait + time.Second - 1) / time.Second)
 				}

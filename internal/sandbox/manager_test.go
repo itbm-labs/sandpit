@@ -1432,3 +1432,31 @@ func TestStateFileRoundTrip(t *testing.T) {
 		t.Fatal("a state file in the folder of another ID")
 	}
 }
+
+// A default limit in a hand-written settings file with which no sandbox can
+// start gives an error that names the setting, and no sandbox.
+func TestCreateBadDefaultResources(t *testing.T) {
+	te := newTestEnv(t)
+	ws := workspaceDir(t, "w")
+	for _, c := range []struct {
+		res       config.Resources
+		msg, hint string
+	}{
+		{config.Resources{Memory: 5}, "the setting resources.memory is 5 bytes, which is too small for a sandbox", "sandpit settings set resources.memory 4GiB"},
+		{config.Resources{Disk: 1}, "the setting resources.disk is 1 bytes, which is too small for a sandbox", "sandpit settings set resources.disk 64GiB"},
+	} {
+		te.setSettings(func(s *config.Settings) { s.Resources = c.res })
+		_, err := te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: ws})
+		if e := wantCode(t, err, CodeInvalid); e.Message != c.msg || !strings.Contains(e.Hint, c.hint) {
+			t.Errorf("%+v: %q, hint %q", c.res, e.Message, e.Hint)
+		}
+	}
+	if total, _ := te.m.Counts(); total != 0 {
+		t.Fatalf("%d sandboxes", total)
+	}
+	// A limit of the request replaces the setting.
+	te.setSettings(func(s *config.Settings) { s.Resources = config.Resources{Memory: 5} })
+	if sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Resources: backend.Resources{MemoryBytes: 128 << 20}}); sb.Resources.MemoryBytes != 128<<20 {
+		t.Errorf("resources %+v", sb.Resources)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
@@ -24,20 +25,14 @@ import (
 const (
 	// maxLogLimit is the largest number of records of one log request.
 	maxLogLimit = 10000
-	// maxApprovalTimeout is the longest approval timeout.
-	maxApprovalTimeout = 24 * 60 * 60
-	// defaultApprovalTimeout is the timeout when the settings have none.
-	defaultApprovalTimeout = 30 * time.Second
+	// maxApprovalTimeout is the longest approval timeout in seconds.
+	maxApprovalTimeout = int(config.MaxApprovalTimeout / time.Second)
 )
 
 // approvalSettings returns the approval settings of the API model.
 func (s *server) approvalSettings() api.ApprovalSettings {
 	a := s.opts.Settings.Get().Approvals
-	t := a.Timeout.D()
-	if t <= 0 {
-		t = defaultApprovalTimeout
-	}
-	secs := int((t + time.Second - 1) / time.Second)
+	secs := int((a.Wait() + time.Second - 1) / time.Second)
 	return api.ApprovalSettings{Enabled: a.Enabled, TimeoutSeconds: secs}
 }
 

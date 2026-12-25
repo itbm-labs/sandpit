@@ -126,6 +126,26 @@ func TestHelperResources(t *testing.T) {
 	}
 }
 
+func TestCheckHelperDefaults(t *testing.T) {
+	s := config.Defaults()
+	s.MCP.Helper.Resources = config.Resources{Memory: 5, Disk: 64 << 30}
+	if e := checkHelperDefaults(mcpdef.Resources{}, helperResources(mcpdef.Resources{}, s)); e == nil || e.Code != CodeInvalid ||
+		!strings.Contains(e.Message, "the setting mcp.helper.resources.memory is 5 bytes") || !strings.Contains(e.Hint, "sandpit settings set mcp.helper.resources.memory 512MiB") {
+		t.Errorf("memory: %+v", e)
+	}
+	def := mcpdef.Resources{MemoryBytes: 1 << 30}
+	if e := checkHelperDefaults(def, helperResources(def, s)); e != nil {
+		t.Errorf("the definition has its own memory: %+v", e)
+	}
+	s.MCP.Helper.Resources = config.Resources{Disk: 1}
+	if e := checkHelperDefaults(def, helperResources(def, s)); e == nil || !strings.Contains(e.Message, "mcp.helper.resources.disk") {
+		t.Errorf("disk: %+v", e)
+	}
+	if e := checkHelperDefaults(mcpdef.Resources{}, helperResources(mcpdef.Resources{}, config.Defaults())); e != nil {
+		t.Errorf("defaults: %+v", e)
+	}
+}
+
 // TestHelperLifecycle checks that a helper follows its parent: it starts
 // at the first use, stops with the parent, starts again at the next use,
 // and goes with the parent.

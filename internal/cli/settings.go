@@ -15,7 +15,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -346,9 +348,65 @@ credentials.rate_limits.anthropic.`,
 			if err := config.SetKey(f.path, k, args[1:]); err != nil {
 				return settingsError(err)
 			}
-			return a.settingsChanged(cmd.Context(), f, []config.Key{k})
+			if err := a.settingsChanged(cmd.Context(), f, []config.Key{k}); err != nil {
+				return err
+			}
+			if w := a.unknownEntry(cmd.Context(), f, k); w != "" {
+				a.warnf("%s", w)
+			}
+			return nil
 		},
 	}
+}
+
+// unknownEntry returns a warning when the entry k of a map has a name that
+// Sandpit does not know, for example agents.claud. Such an entry has no
+// effect. It is not an error: a person can set the rate limit of a custom
+// secret first, and then make the secret.
+func (a *app) unknownEntry(ctx context.Context, f *settingsFile, k config.Key) string {
+	mean := func(key string, near []string) string {
+		if len(near) == 0 {
+			return ""
+		}
+		return clean(" Did you mean " + key + strings.Join(near, " or "+key) + "?")
+	}
+	if name, ok := strings.CutPrefix(k.Name, "agents."); ok {
+		if _, known := agents.Lookup(name); known {
+			return ""
+		}
+		var names []string
+		for _, ag := range agents.Builtin() {
+			names = append(names, ag.Name)
+		}
+		hint := mean("agents.", nearest.Matches(name, names))
+		if hint == "" {
+			hint = " The agents are " + strings.Join(names, ", ") + "."
+		}
+		return fmt.Sprintf("No agent has the name %q, so %s has no effect.%s", name, clean(k.Name), hint)
+	}
+	name, ok := strings.CutPrefix(k.Name, "credentials.rate_limits.")
+	if !ok || !f.running || name == config.AnyBinding || strings.HasPrefix(name, "kit:") || strings.HasPrefix(name, "mcp:") {
+		return "" // Only the daemon knows the services and the custom secrets.
+	}
+	services, err := f.c.ListServices(ctx)
+	if err != nil {
+		return ""
+	}
+	secrets, err := f.c.ListSecrets(ctx)
+	if err != nil {
+		return ""
+	}
+	var names []string
+	for _, s := range services {
+		names = append(names, s.Name)
+	}
+	for _, s := range secrets {
+		names = append(names, s.Name)
+	}
+	if slices.Contains(names, name) {
+		return ""
+	}
+	return fmt.Sprintf("No service and no custom secret has the name %q, so %s has no effect now.%s", name, clean(k.Name), mean("credentials.rate_limits.", nearest.Matches(name, names)))
 }
 
 func (a *app) settingsUnsetCmd() *cobra.Command {
@@ -576,6 +634,7 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 	if err := os.WriteFile(tmp, start, 0o600); err != nil {
 		return fail(err)
 	}
+	var saved []byte
 	for {
 		if err := a.runEditor(ctx, tmp); err != nil {
 			return err
@@ -588,7 +647,7 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 			a.infof("No change.")
 			return nil
 		}
-		if _, err := config.CheckFile(data); err != nil {
+		if err := config.CheckChange(old, data); err != nil {
 			fmt.Fprintf(a.errOut, "The new text has an error: %s\n", clean(err.Error()))
 			if again, aerr := a.askAgain(); aerr != nil || !again {
 				keep = true
@@ -604,6 +663,7 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 			keep = true
 			return &sandpitError{msg: err.Error(), hint: "Your text is in " + tmp + ". Copy your changes to the file, or run the command again."}
 		}
+		saved = data
 		break
 	}
 	fmt.Fprintf(a.errOut, "Saved %s.\n", clean(f.path))
@@ -611,6 +671,11 @@ func (a *app) settingsEdit(ctx context.Context, f *settingsFile) error {
 	if f.running {
 		if res, err = a.reloadDaemon(ctx, f.c); err != nil {
 			return a.savedNotReloaded(f, err)
+		}
+	} else if problems, err := config.CheckFile(saved); err == nil {
+		// A daemon that runs gives these problems in the reload.
+		for _, p := range problems {
+			a.warnf("%s", oneLine(p))
 		}
 	}
 	return a.settingsReloaded(f, res, nil)

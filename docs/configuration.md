@@ -40,7 +40,8 @@ are in `%LOCALAPPDATA%\sandpit\config\settings.yaml`.
 The command checks the value before it writes the file. It keeps the
 comments and the other keys. Then it makes the daemon read the file again. If
 the setting applies only after a restart of the daemon, the command tells
-you.
+you. It also warns you about an entry with a name that Sandpit does not know,
+for example `agents.claud`.
 
 | Command | Effect |
 | --- | --- |
@@ -67,7 +68,9 @@ $ sandpit daemon reload
 ```
 
 The command shows the errors, and the keys that apply only after a restart.
-It works on Linux, macOS and Windows, and also with `--host`. On Linux and
+It warns you about a key that Sandpit does not know, with the line number and
+the name of the nearest key. Such a key has no effect. It also warns you about
+a value that is out of its limits. It works on Linux, macOS and Windows, and also with `--host`. On Linux and
 macOS, `systemctl --user reload sandpitd` and the signal `SIGHUP` do the
 same, but then only the daemon log shows the result.
 
@@ -189,10 +192,10 @@ drivers:
 | --- | --- | --- |
 | `backend` | `auto` | The backend of new sandboxes: `auto`, `gvisor`, `libkrun`, `vz`, `microvm`, `openvmm` or the name of a driver plug-in of `drivers.plugins`. `auto` never selects a driver plug-in. `auto` selects the first backend that works on the host: `libkrun`, then `vz`, then `openvmm`, then `gvisor`. When no backend works, `auto` selects `gvisor` when the daemon has it, else the first backend of the daemon. The error of the create then tells why that backend does not work. The daemon keeps the result of the check of a backend for 10 minutes when the backend works, and for 15 seconds when it does not. `microvm` selects the microVM backend of the host: `libkrun` on Linux, `vz` on macOS, `openvmm` on Windows. On Linux, `vz` and `openvmm` give an error. On macOS, `gvisor`, `libkrun` and `openvmm` give an error. On Windows, `gvisor`, `libkrun` and `vz` give an error. The releases have no macOS or Windows files yet (see [macOS](install.md#macos) and [Windows](install.md#windows)). A sandbox keeps the backend of its create, so a change applies only to new sandboxes. |
 | `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
-| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. Sandpit reads the memory of the host only on Linux. On macOS and Windows, the default is 4 GiB. |
-| `resources.disk` | `64GiB` | The disk limit of a new sandbox. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. On the microVM backends (`libkrun`, `vz` and `openvmm`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
+| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. Sandpit reads the memory of the host only on Linux. On macOS and Windows, the default is 4 GiB. Give `0` (the default), or at least `256MiB`. |
+| `resources.disk` | `64GiB` | The disk limit of a new sandbox: `0` (the default), or at least `1GiB`. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. On the microVM backends (`libkrun`, `vz` and `openvmm`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
-| `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
+| `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature, from 1 second to 24 hours. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
 | `agent_context` | `true` | Tell the agent about its sandbox: put a short text in the instruction file of the agent, in the home folder of the sandbox. With `false`, the next start of a sandbox removes the text. See [The text for the agent](concepts.md#the-text-for-the-agent). |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
@@ -227,7 +230,7 @@ drivers:
 | `mcp.gateway` | `true` | Turn on the MCP gateway in each sandbox. A change applies at the next start of a sandbox. See [The MCP gateway](#the-mcp-gateway). |
 | `mcp.call_timeout` | `60s` | The longest time of one MCP request to a server, from 1 second to 10 minutes. A change has an effect at once. |
 | `mcp.max_result` | `4MiB` | The largest result of one MCP request that the gateway sends to a sandbox, from `1KiB` to `32MiB`. A change has an effect at once. |
-| `mcp.helper.resources.cpus`, `mcp.helper.resources.memory`, `mcp.helper.resources.disk` | 1 CPU, `512MiB`, the `resources.disk` value | The limits of a helper sandbox that runs a local MCP server. `0` means the value of the same key in `resources`. A change applies to new helper sandboxes. |
+| `mcp.helper.resources.cpus`, `mcp.helper.resources.memory`, `mcp.helper.resources.disk` | 1 CPU, `512MiB`, the `resources.disk` value | The limits of a helper sandbox that runs a local MCP server. `0` means the value of the same key in `resources`. The smallest memory and disk limits are `64MiB`. A change applies to new helper sandboxes. |
 | `mcp.helper.idle_timeout` | `10m` | Stop a helper sandbox that gets no MCP request for this time: `0`, or from 1 minute to 24 hours. `0` means that a helper sandbox stops only with its sandbox. A change has an effect at once. |
 | `event_sinks` | empty | The places outside the daemon that get a copy of the daemon events, at most 16. Each entry has the keys `event_sinks[].*` below. The daemon reads this key again when you reload the settings. A sink with an error is disabled, and the daemon log shows the error. See [Event sinks](event-sinks.md). |
 | `event_sinks[].name` | none | The name of the sink: 1 to 32 lower case letters, digits and `-`. Each sink has a different name. |
@@ -664,6 +667,7 @@ read the XDG variables there.
 | File | Contents |
 | --- | --- |
 | `<config>/settings.yaml` | The settings of the daemon. |
+| `<config>/.settings.yaml.lock` | The lock for a change of `settings.yaml`, so that the daemon and the CLI do not change it at the same time. It is empty and stays. |
 | `<config>/policy.yaml` | The network policy: the preset and your rules. |
 | `<config>/ca.pem` | The public certificate of the Sandpit CA. The private key stays in the secret store. |
 | `<config>/secrets.json` | The file fallback of the secret store, mode 0600. |

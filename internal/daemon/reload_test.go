@@ -53,7 +53,7 @@ func TestReloadAPI(t *testing.T) {
 		}
 		return *s
 	}
-	policy := func() (preset string, approvals bool) {
+	readPolicy := func() api.Policy {
 		t.Helper()
 		resp, err := c.Get("http://sandpitd/v1/policy")
 		if err != nil {
@@ -64,6 +64,11 @@ func TestReloadAPI(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&pol); err != nil {
 			t.Fatal(err)
 		}
+		return pol
+	}
+	policy := func() (preset string, approvals bool) {
+		t.Helper()
+		pol := readPolicy()
 		return string(pol.Default), pol.Approvals.Enabled
 	}
 
@@ -128,6 +133,20 @@ event_sinks:
 	}
 	if preset, _ := policy(); preset != "balanced" {
 		t.Errorf("preset %s", preset)
+	}
+
+	// A key with a typing error and a value out of its limits do not stop
+	// the reload, but the user hears about them. The value in use is in its
+	// limits, so that a client can send it back.
+	write(p.SettingsFile(), "approvals:\n  enabled: true\n  timeout: 100h\nnetwork:\n  upstream_proxxy: http://127.0.0.1:1\n")
+	res = reloadAPI(t, c)
+	if !res.Ok || len(res.Warnings) != 2 ||
+		res.Warnings[0] != "settings.yaml: approvals.timeout must be from 1s to 24h, not 100h" ||
+		res.Warnings[1] != `settings.yaml: line 5 has the unknown key "network.upstream_proxxy", which has no effect. Did you mean "network.upstream_proxy"?` {
+		t.Errorf("result %+v", res)
+	}
+	if got := readPolicy().Approvals; got.TimeoutSeconds != 24*60*60 {
+		t.Errorf("approvals %+v", got)
 	}
 	if err := stop(); err != nil {
 		t.Fatal(err)
