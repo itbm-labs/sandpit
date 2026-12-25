@@ -458,6 +458,11 @@ func TestMovedPruneLimit(t *testing.T) {
 	te.mi.mu.Lock()
 	e := te.mi.byID[sb.ID]
 	te.mi.mu.Unlock()
+	// The sandbox runs: no scan puts back the review state from before.
+	if err := lockReview(bg, e); err != nil {
+		t.Fatal(err)
+	}
+	defer unlockReview(e)
 	list := make([]guestproto.ReviewPrune, 0, 4000)
 	for i := range cap(list) {
 		list = append(list, guestproto.ReviewPrune{Path: fmt.Sprintf("%0200d", i), Type: guestproto.ReviewWhiteout})
