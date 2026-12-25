@@ -10,7 +10,7 @@ import { Menu } from "../../components/Menu.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { type api, TerminalService } from "../../lib/services.ts";
-import { keyText, onMac } from "../../lib/shortcuts.ts";
+import { keyText, leaveKeys, onMac } from "../../lib/shortcuts.ts";
 import { FontSizes, keepFontSize, type Signal, storedFontSize } from "../../lib/terminal.ts";
 import { isRunning } from "./model.ts";
 import { type Kind, type Status, type TerminalActions, TerminalView } from "./TerminalView.tsx";
@@ -315,7 +315,7 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
         ) : null}
         <span className="grow" />
         <span className="muted">
-          <kbd>{keyText(mac ? ["⌘", "Shift", "M"] : ["Ctrl", "Shift", "M"], mac)}</kbd> leaves the terminal
+          <kbd>{keyText(leaveKeys(mac), mac)}</kbd> leaves the terminal
         </span>
       </div>
       {ending ? (

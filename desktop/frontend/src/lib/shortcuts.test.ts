@@ -1,7 +1,8 @@
 // The keys of the shortcuts, on each platform and in other keyboard layouts.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { keyText, ownsKeys, type Shortcut, shortcutHelp, shortcutOf } from "./shortcuts.ts";
+import { keyText, leaveKeys, ownsKeys, type Shortcut, shortcutHelp, shortcutOf, terminalHelp } from "./shortcuts.ts";
+import { terminalAction } from "./terminal.ts";
 
 /** press sends a key to an element and returns the shortcut that it asks for. */
 function press(init: KeyboardEventInit, target: Element = document.body, mac = false): Shortcut | null {
@@ -94,5 +95,31 @@ describe("shortcutOf", () => {
     expect(keyText(["Ctrl", "K"], false)).toBe("Ctrl+K");
     expect(keyText(["⌘", "K"], true)).toBe("⌘K");
     expect(shortcutHelp(false)[0]).toEqual({ keys: ["Ctrl", "K"], label: "Find a sandbox, a screen or an action" });
+  });
+
+  it("lists the keys that a terminal takes", () => {
+    for (const mac of [false, true]) {
+      const got = terminalHelp(mac).map(({ keys, label }) => {
+        const init = {
+          key: keys[keys.length - 1],
+          ctrlKey: keys.includes("Ctrl"),
+          metaKey: keys.includes("⌘"),
+          shiftKey: keys.includes("Shift") || keys.includes("⇧"),
+        };
+        return [label.split(" ").slice(0, 2).join(" "), terminalAction(new KeyboardEvent("keydown", init), mac)];
+      });
+      // The page of the app pastes by itself: the terminal gets the text.
+      expect(got).toEqual([
+        ["Move the", "leave"],
+        ["Copy the", "copy"],
+        ["Paste a", null],
+        ["Find a", "find"],
+        ["Make the", "larger"],
+        ["Make the", "smaller"],
+        ["Set the", "normal"],
+      ]);
+    }
+    expect(keyText(leaveKeys(false), false)).toBe("Ctrl+Shift+M");
+    expect(keyText(leaveKeys(true), true)).toBe("⇧⌘M");
   });
 });

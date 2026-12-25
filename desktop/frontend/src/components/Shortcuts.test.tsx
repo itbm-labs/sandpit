@@ -84,6 +84,10 @@ describe("the shortcuts of the shell", () => {
     press("?");
     const help = screen.getByTestId("shortcuts");
     expect(help.textContent).toContain("Ctrl+KFind a sandbox");
+    expect(within(help).getByRole("heading", { name: "In a terminal" })).toBeTruthy();
+    expect(help.textContent).toContain("Ctrl+Shift+MMove the focus out of the terminal");
+    expect(help.textContent).toContain("Ctrl+Shift+CCopy the selected text");
+    expect(help.textContent).toContain("In a terminal, you can also press Ctrl+Shift+M first.");
     press("Escape");
     expect(screen.queryByTestId("shortcuts")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));

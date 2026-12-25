@@ -53,6 +53,27 @@ export function shortcutHelp(mac = onMac()): ShortcutHelp[] {
   ];
 }
 
+/** leaveKeys returns the keys that move the focus out of a terminal. */
+export function leaveKeys(mac = onMac()): string[] {
+  return mac ? ["⇧", "⌘", "M"] : ["Ctrl", "Shift", "M"];
+}
+
+/** terminalHelp returns the keys that the app takes in a terminal (terminalAction in terminal.ts). */
+export function terminalHelp(mac = onMac()): ShortcutHelp[] {
+  const mod = modKey(mac);
+  // Ctrl with a letter belongs to the command in the terminal.
+  const letters = mac ? [mod] : [mod, "Shift"];
+  return [
+    { keys: leaveKeys(mac), label: "Move the focus out of the terminal" },
+    { keys: [...letters, "C"], label: "Copy the selected text" },
+    { keys: [...letters, "V"], label: "Paste a text" },
+    { keys: [...letters, "F"], label: "Find a text in the output" },
+    { keys: [mod, "+"], label: "Make the text larger" },
+    { keys: [mod, "-"], label: "Make the text smaller" },
+    { keys: [mod, "0"], label: "Set the size of the text to its default" },
+  ];
+}
+
 /** keyText returns the keys of a shortcut as text, for example "Ctrl+K". */
 export function keyText(keys: readonly string[], mac = onMac()): string {
   return keys.join(mac ? "" : "+");

@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useDaemon } from "../lib/daemon.ts";
 import { navigate } from "../lib/router.ts";
-import { keyText, shortcutHelp, shortcutOf } from "../lib/shortcuts.ts";
+import { keyText, leaveKeys, onMac, type ShortcutHelp, shortcutHelp, shortcutOf, terminalHelp } from "../lib/shortcuts.ts";
 import { navRoutes } from "../routes.tsx";
 import { newSandbox } from "./commands.ts";
 import { Modal, modalOpen } from "./Modal.tsx";
@@ -79,6 +79,7 @@ export function Shortcuts({ panel, onPanel }: ShortcutsProps) {
 }
 
 function HelpDialog({ onClose }: { onClose: () => void }) {
+  const mac = onMac();
   return (
     <Modal
       title="Keyboard shortcuts"
@@ -90,23 +91,34 @@ function HelpDialog({ onClose }: { onClose: () => void }) {
         </button>
       }
     >
-      <dl className="shortcut-list">
-        {[
-          ...shortcutHelp(),
-          { keys: ["Shift", "click"], label: "Select a range of sandboxes in the list" },
+      <ShortcutList
+        list={[
+          ...shortcutHelp(mac),
+          { keys: mac ? ["⇧", " click"] : ["Shift", "click"], label: "Select a range of sandboxes in the list" },
           { keys: ["Esc"], label: "Close a dialog or a menu, or clear the filter" },
-        ].map((s) => (
-          <div key={s.label}>
-            <dt>
-              <kbd>{keyText(s.keys)}</kbd>
-            </dt>
-            <dd>{s.label}</dd>
-          </div>
-        ))}
-      </dl>
+        ]}
+      />
+      <h3 className="shortcut-group">In a terminal</h3>
+      <ShortcutList list={terminalHelp(mac)} />
       <p className="muted">
-        A terminal and a display send each key to the sandbox. To use a shortcut, first select a part of the window that is not the terminal or the display.
+        A terminal and a display send all other keys to the sandbox. To use a shortcut, first select a part of the window that is not the terminal or the
+        display. In a terminal, you can also press <kbd>{keyText(leaveKeys(mac), mac)}</kbd> first.
       </p>
     </Modal>
+  );
+}
+
+function ShortcutList({ list }: { list: readonly ShortcutHelp[] }) {
+  return (
+    <dl className="shortcut-list">
+      {list.map((s) => (
+        <div key={s.label}>
+          <dt>
+            <kbd>{keyText(s.keys)}</kbd>
+          </dt>
+          <dd>{s.label}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

@@ -935,7 +935,7 @@ palette also opens with **Find** in the bar on the left side.
 When the terminal or the display of a sandbox has the focus, the sandbox
 gets each key. To use a shortcut, select a part of the window that is not
 the terminal or the display. In a terminal, you can also press Ctrl+Shift+M
-first. The [Terminal tab](#the-terminal-tab) and the
+(Cmd+Shift+M on macOS) first. The [Terminal tab](#the-terminal-tab) and the
 [Changes tab](#the-changes-tab) have more keys.
 
 In a menu, use the arrow keys, Home, End, or the first letter of an item.

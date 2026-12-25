@@ -1316,6 +1316,11 @@ table.table {
   margin: 0;
 }
 
+.shortcut-group {
+  font-size: 13.5px;
+  margin: 6px 0 -6px;
+}
+
 .shortcut-list > div {
   display: flex;
   gap: 12px;
