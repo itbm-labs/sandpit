@@ -414,7 +414,7 @@ func FuzzPrepareGuest(f *testing.F) {
 	f.Add("Authorization", "Bearer KEYOFGUEST", "alt=sse&key=KEYOFGUEST", "a=KEYOFGUEST; __cf_bm=1", "realtime, openai-insecure-api-key.KEYOFGUEST")
 	f.Add("x-goog-api-key", "KEYOFGUEST", "%6bey=KEYOFGUEST&key", ";;=;", ",,")
 	f.Add("X-Trace", "1", "a=%zz&&b", "", "")
-	sb, err := NewSandbox("my-sandbox", allPhase1)
+	sb, err := NewSandbox("my-sandbox", oneKeyServices)
 	if err != nil {
 		f.Fatal(err)
 	}

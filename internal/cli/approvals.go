@@ -68,13 +68,13 @@ list and for the new requests and answers. Its state tells a request
 				defer cancel()
 				stream, err = c.Events(ctx, client.EventFilter{Types: []string{"approval.requested", "approval.resolved"}})
 				if err != nil {
-					return err
+					return followErr(ctx, true, err)
 				}
 				defer stream.Close()
 			}
 			list, err := c.ListApprovals(ctx)
 			if err != nil {
-				return err
+				return followErr(ctx, follow, err)
 			}
 			if follow && a.answersKeys() {
 				if restore, err := a.term.MakeRaw(); err == nil {
@@ -125,10 +125,7 @@ list and for the new requests and answers. Its state tells a request
 			for {
 				ev, err := stream.Next()
 				if err != nil {
-					if ctx.Err() != nil {
-						return nil
-					}
-					return err
+					return followErr(ctx, true, err)
 				}
 				var ap api.Approval
 				if err := remarshal(ev.Data, &ap); err != nil || ap.Id == "" {

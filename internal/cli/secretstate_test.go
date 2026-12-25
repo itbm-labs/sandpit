@@ -14,7 +14,7 @@ import (
 func addService(h *harness, name, variable string) {
 	h.srv.Lock()
 	defer h.srv.Unlock()
-	h.srv.Services = append(h.srv.Services, api.Service{Name: name, Env: []string{variable}, Hosts: []string{"api." + name + ".example"}, Phase: 1})
+	h.srv.Services = append(h.srv.Services, api.Service{Name: name, Env: []string{variable}, Hosts: []string{"api." + name + ".example"}})
 }
 
 // TestSecretSetChecksFirst checks that a wrong name gives its error before

@@ -756,7 +756,6 @@ func compileCustom(c Custom) (*compiledService, bool) {
 		Hosts:             slices.Clone(c.Hosts),
 		Inject:            []InjectRule{{Kind: InjectReplace}},
 		PlaceholderFormat: c.Prefix + "%s",
-		Phase:             2,
 		available:         true,
 	}
 	return &compiledService{svc: svc, hosts: hosts, rules: [][]hostPattern{nil}}, true

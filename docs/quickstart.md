@@ -489,10 +489,10 @@ See [Remote daemons](remote.md).
 
 ## Use Sandpit in PowerShell on Windows
 
-The releases do not contain files for Windows yet. To build and install
-Sandpit on Windows, see [Windows](install.md#windows). Most steps on this
-page are the same in PowerShell. In the examples of this section, `>` is
-the PowerShell prompt.
+There is no package for Windows yet. To build and install Sandpit on
+Windows, see [Windows](install.md#windows). Most steps on this page are the
+same in PowerShell. In the examples of this section, `>` is the PowerShell
+prompt.
 
 1. Open PowerShell as your user. Do not use a terminal with administrator
    rights.

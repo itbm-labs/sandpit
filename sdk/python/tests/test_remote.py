@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from conftest import Fake, error_text, start_fake
-from sandpit import (
+from sandpit_sdk import (
     TLS_BUNDLE_FORMAT,
     Client,
     Reason,
@@ -27,7 +27,7 @@ from sandpit import (
     parse_tls_bundle,
     read_tls_bundle,
 )
-from sandpit._x509 import parse_certificate, pem_blocks
+from sandpit_sdk._x509 import parse_certificate, pem_blocks
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the fake daemon runs on Linux and macOS")
 

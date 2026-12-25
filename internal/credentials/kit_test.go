@@ -109,7 +109,7 @@ func TestServiceFromKit(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := tt.want
-			want.PlaceholderFormat, want.Phase, want.available = KitPlaceholderFormat, 4, true
+			want.PlaceholderFormat, want.available = KitPlaceholderFormat, true
 			if want.EnvVars == nil {
 				want.EnvVars = got.EnvVars
 				if len(got.EnvVars) != 0 {
@@ -252,7 +252,7 @@ func TestRenderKitFormat(t *testing.T) {
 	}
 }
 
-// kitSetup returns a sandbox with the phase 1 services and the kit
+// kitSetup returns a sandbox with oneKeyServices and the kit
 // bindings acme-token and acme-basic, the store with their values, and an
 // injector. Nothing is active.
 func kitSetup(t *testing.T) (*Sandbox, secrets.Store, *Injector) {

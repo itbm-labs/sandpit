@@ -456,7 +456,7 @@ func TestExportError(t *testing.T) {
 	if exportError(plain) != plain {
 		t.Error("exportError changed an error with no exit code")
 	}
-	if got := cleanText("a\x1b[31mb‮c\n", 100); got != "a [31mb c" {
+	if got := cleanText("a\x1b[31mb\u202ec\n", 100); got != "a [31mb c" {
 		t.Errorf("cleanText = %q", got)
 	}
 	if got := cleanText(strings.Repeat("x", 20), 10); got != "xxxxxxxxxx..." {

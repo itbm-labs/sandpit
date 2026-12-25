@@ -1477,24 +1477,27 @@ The organisation policy can turn import-env off (secrets.import_env: off).`,
 	return cmd
 }
 
-// serviceAvailable tells if the daemon supports the service. A daemon that
-// does not send the available field supports only the phase 1 services.
+// serviceAvailable tells if the daemon supports the service. The field is
+// optional. A daemon that does not send it lists only services that it
+// supports.
 func serviceAvailable(s api.Service) bool {
-	if s.Available != nil {
-		return *s.Available
-	}
-	return s.Phase <= 1
+	return s.Available == nil || *s.Available
 }
 
 func (a *app) servicesCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "services",
 		Short: "List the built-in credential services",
-		Long: `Services lists the built-in credential services of the daemon. The SET
-column shows the scopes that have a secret for the service: global, the name
-of a sandbox, or the name of an account. It shows "not available" for a
-service that this daemon does not support. A later version of Sandpit can
-support it.
+		Long: `Services lists the built-in credential services of the daemon.
+
+The SET column shows the scopes that have a secret for the service: global,
+the name of a sandbox, or the name of an account. It shows "not available"
+for a service that this daemon does not support. A later version of Sandpit
+can support it.
+
+The VARIABLES column shows the guest variables that get the placeholder of
+the secret. The HOSTS column shows the hosts that get the real value. The
+INJECTION column shows how the gateway writes the value into a request.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or

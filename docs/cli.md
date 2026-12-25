@@ -1661,11 +1661,16 @@ List the built-in credential services.
 sandpit secret services
 ```
 
-Services lists the built-in credential services of the daemon. The SET
-column shows the scopes that have a secret for the service: global, the name
-of a sandbox, or the name of an account. It shows "not available" for a
-service that this daemon does not support. A later version of Sandpit can
-support it.
+Services lists the built-in credential services of the daemon.
+
+The SET column shows the scopes that have a secret for the service: global,
+the name of a sandbox, or the name of an account. It shows "not available"
+for a service that this daemon does not support. A later version of Sandpit
+can support it.
+
+The VARIABLES column shows the guest variables that get the placeholder of
+the secret. The HOSTS column shows the hosts that get the real value. The
+INJECTION column shows how the gateway writes the value into a request.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or
@@ -1877,11 +1882,16 @@ List the built-in credential services.
 sandpit services
 ```
 
-Services lists the built-in credential services of the daemon. The SET
-column shows the scopes that have a secret for the service: global, the name
-of a sandbox, or the name of an account. It shows "not available" for a
-service that this daemon does not support. A later version of Sandpit can
-support it.
+Services lists the built-in credential services of the daemon.
+
+The SET column shows the scopes that have a secret for the service: global,
+the name of a sandbox, or the name of an account. It shows "not available"
+for a service that this daemon does not support. A later version of Sandpit
+can support it.
+
+The VARIABLES column shows the guest variables that get the placeholder of
+the secret. The HOSTS column shows the hosts that get the real value. The
+INJECTION column shows how the gateway writes the value into a request.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or

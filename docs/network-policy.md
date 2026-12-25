@@ -173,7 +173,7 @@ rules. The daemon uses the preset of its own version.
 
 | Version | Change |
 | --- | --- |
-| `1` | The rules of phase 1. |
+| `1` | The first rules. |
 | `2` | Adds the rule `balanced:aws-bedrock` for the Amazon Bedrock runtime API. |
 | `3` | Adds `cdn.alpinelinux.org` to the rule `balanced:alpine`. New Alpine releases get their packages from this host. |
 | `4` | Adds the S3 bucket of Docker Hub, for downloads only (`balanced:docker-hub-s3` and `balanced:docker-hub-s3-read`). Docker Hub sends clients on AWS to this bucket. |

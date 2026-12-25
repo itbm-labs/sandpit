@@ -111,7 +111,7 @@ func TestAdapterServicesAndRules(t *testing.T) {
 		}
 		// The agent reaches the hosts of its own services with the
 		// template rules only. The github and aws hosts come from the
-		// policy presets, as for the phase 1 agents.
+		// policy presets.
 		for _, s := range a.Services {
 			svc, ok := credentials.LookupService(s)
 			if !ok || s == "github" || s == "aws" {

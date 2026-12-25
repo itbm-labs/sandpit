@@ -552,16 +552,6 @@ func optionalTypes(list []api.KitCapability) []optionalType {
 	return out
 }
 
-// capabilityText returns the type of a capability without the namespace,
-// and its name when it has one.
-func capabilityText(cp api.KitCapability) string {
-	t := shortType(cp.Type)
-	if n := str(cp.Name); n != "" {
-		t += " (" + n + ")"
-	}
-	return t
-}
-
 // printKitPrompt writes the new permissions of a kit approval to stderr.
 func (a *app) printKitPrompt(ap api.Approval) {
 	w := a.errOut

@@ -30,7 +30,10 @@ const (
 	realRouter    = "sk-or-v1-REALROUTERREAL"
 )
 
-var allPhase1 = []string{"anthropic", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"}
+// oneKeyServices are services with one key and one placeholder. The tests of
+// copilot and kiro are in agentservices_test.go, those of aws in
+// aws_test.go.
+var oneKeyServices = []string{"anthropic", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"}
 
 func newTestStore(t testing.TB, values map[string]string) secrets.Store {
 	t.Helper()
@@ -58,7 +61,7 @@ func allSecrets() map[string]string {
 
 func newTestSandbox(t *testing.T) *Sandbox {
 	t.Helper()
-	sb, err := NewSandbox("my-sandbox", allPhase1)
+	sb, err := NewSandbox("my-sandbox", oneKeyServices)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,15 +114,6 @@ func TestServices(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("Services = %v, want %v", names, want)
 	}
-	for _, s := range list {
-		wantPhase := 1
-		if s.Name == "aws" || s.Name == "copilot" || s.Name == "kiro" {
-			wantPhase = 2
-		}
-		if s.Phase != wantPhase {
-			t.Errorf("%s: phase %d, want %d", s.Name, s.Phase, wantPhase)
-		}
-	}
 
 	// The table of the specification.
 	spec := map[string]struct {
@@ -136,7 +130,7 @@ func TestServices(t *testing.T) {
 		"xai":       {[]string{"XAI_API_KEY"}, []string{"api.x.ai"}},
 		"openrouter": {[]string{"OPENROUTER_API_KEY"},
 			[]string{"openrouter.ai"}},
-		// The services of the agents of phase 2.
+		// The services of GitHub Copilot CLI and Kiro CLI.
 		"copilot": {[]string{"COPILOT_GITHUB_TOKEN"},
 			[]string{"api.github.com", "**.githubcopilot.com", "copilot-proxy.githubusercontent.com"}},
 		"kiro": {[]string{"KIRO_API_KEY"}, []string{
@@ -210,10 +204,10 @@ func mapsKeys(m map[string]bool) []string {
 func TestNewSandbox(t *testing.T) {
 	a := newTestSandbox(t)
 	b := newTestSandbox(t)
-	if len(a.Bindings) != len(allPhase1) {
+	if len(a.Bindings) != len(oneKeyServices) {
 		t.Fatalf("%d bindings", len(a.Bindings))
 	}
-	for _, s := range allPhase1 {
+	for _, s := range oneKeyServices {
 		pa, pb := placeholder(a, s), placeholder(b, s)
 		if pa == "" || pa == pb {
 			t.Errorf("%s: placeholders %q and %q", s, pa, pb)

@@ -158,13 +158,20 @@ func allDigits(s string) bool {
 	return true
 }
 
-// parseAccountID reads a UID or GID. The value 4294967295 and larger
-// values are not valid: the kernel uses 4294967295 for "no change".
+// parseAccountID reads a UID or GID, as parseID does.
 func parseAccountID(s string) (int64, bool) {
+	id, ok := parseID(s)
+	return int64(id), ok
+}
+
+// parseID reads a UID or GID. The value 4294967295 and larger values are
+// not valid: the kernel uses 4294967295 for "no change". The guest agent
+// runs only on 64-bit systems, so an int has space for each valid ID.
+func parseID(s string) (int, bool) {
 	if !allDigits(s) {
 		return 0, false
 	}
-	id, err := strconv.ParseInt(s, 10, 64)
+	id, err := strconv.Atoi(s)
 	if err != nil || id >= math.MaxUint32 {
 		return 0, false
 	}

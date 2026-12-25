@@ -481,13 +481,13 @@ docs/network-policy.md for the mapping.`,
 					OnReconnect: func(err error) { a.infof("The event stream broke (%v). Connecting again...", err) },
 				})
 				if err != nil {
-					return err
+					return followErr(ctx, true, err)
 				}
 				defer stream.Close()
 			}
 			records, err := c.PolicyLog(ctx, params)
 			if err != nil {
-				return err
+				return followErr(ctx, follow, err)
 			}
 			records = slices.DeleteFunc(records, func(r api.NetworkRecord) bool { return !filter.record(r) })
 			if len(records) == 0 {
@@ -527,10 +527,7 @@ docs/network-policy.md for the mapping.`,
 			for {
 				ev, err := stream.Next()
 				if err != nil {
-					if ctx.Err() != nil {
-						return nil
-					}
-					return err
+					return followErr(ctx, true, err)
 				}
 				r, ok := recordFromEvent(ev)
 				if !ok {
@@ -588,13 +585,13 @@ func (a *app) policyLogOCSF(ctx context.Context, c *client.Client, p *api.GetPol
 			OnReconnect: func(err error) { a.infof("The event stream broke (%v). Connecting again...", err) },
 		})
 		if err != nil {
-			return err
+			return followErr(ctx, true, err)
 		}
 		defer stream.Close()
 	}
 	rc, err := c.PolicyLogOCSF(ctx, op)
 	if err != nil {
-		return err
+		return followErr(ctx, follow, err)
 	}
 	w := &ocsfLines{a: a}
 	err = readOCSFLines(rc, h.lines(w.history))
@@ -606,15 +603,12 @@ func (a *app) policyLogOCSF(ctx context.Context, c *client.Client, p *api.GetPol
 		a.noteManyHosts(ctx, c, *p, h.filter)
 	}
 	if err != nil || !follow {
-		return err
+		return followErr(ctx, follow, err)
 	}
 	for {
 		raw, err := stream.Next()
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
+			return followErr(ctx, true, err)
 		}
 		if wantAction != 0 && ocsfAction(raw) != wantAction || !h.filter.ocsf(raw) {
 			continue

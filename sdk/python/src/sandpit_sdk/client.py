@@ -459,7 +459,7 @@ _RAW_SETTINGS_TEXT = (
 class RawClient(GeneratedClient):
     """The client that openapi-python-client generated, on the connections of a Client.
 
-    Use it with the functions of sandpit._generated.api. It never makes a
+    Use it with the functions of sandpit_sdk._generated.api. It never makes a
     connection of its own: a raw client of Client works only with the
     sync functions, and a raw client of AsyncClient only with the
     asyncio functions. with_headers, with_cookies and with_timeout are
@@ -530,10 +530,10 @@ class Client(_Common):
     a with statement.
 
     host selects the daemon. An empty value or None selects the local
-    daemon. See sandpit.resolve_host for the forms. For an ssh:// host,
+    daemon. See sandpit_sdk.resolve_host for the forms. For an ssh:// host,
     the client runs the ssh program of the system for each connection, with
     the command "sandpit system dial-stdio" on the server (see
-    sandpit.transport_ssh). ssh must log in with no prompt, for example
+    sandpit_sdk.transport_ssh). ssh must log in with no prompt, for example
     with a key in the SSH agent.
 
     token is the API token. The client sends it in the Authorization
@@ -614,7 +614,7 @@ class Client(_Common):
         """The client that openapi-python-client generated from the API contract.
 
         Use it with the functions of the generated package
-        sandpit._generated.api for a call that has no helper. It uses the
+        sandpit_sdk._generated.api for a call that has no helper. It uses the
         connections of this client: it adds the token and the User-Agent,
         and it limits the size of the answers.
         """

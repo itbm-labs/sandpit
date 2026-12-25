@@ -969,8 +969,7 @@ func (w *countWriter) watch(stall time.Duration, abort func()) (stop func()) {
 	var mu sync.Mutex
 	var t *time.Timer
 	stopped := false
-	var check func()
-	check = func() {
+	check := func() {
 		next := stall
 		if b := w.busy.Load(); b != 0 {
 			waited := time.Since(time.Unix(0, b))

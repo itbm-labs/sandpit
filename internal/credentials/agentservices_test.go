@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// Test values of the services of the agents of phase 2.
+// Test values of the services of GitHub Copilot CLI and Kiro CLI.
 const (
 	realCopilot = "github_pat_11REALCOPILOTREALCOPILOT"
 	realKiro    = "ksk_REALKIROREALKIROREAL"
@@ -352,7 +352,6 @@ func withQueryTwin(t *testing.T) {
 		Inject:            []InjectRule{{Kind: InjectHeader, Header: "x-goog-api-key", QueryParam: "key"}},
 		OwnedHeaders:      []string{"x-goog-api-key"},
 		PlaceholderFormat: "AIzaTwin%s",
-		Phase:             2,
 		available:         true,
 	}
 	compiled[svc.Name] = compileServices([]Service{svc})[svc.Name]

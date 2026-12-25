@@ -1,8 +1,8 @@
 # Security model
 
 This page describes what Sandpit protects, how it protects it, and the
-risks that stay. It also tells you what the current release does and does
-not protect against. To report a vulnerability, read
+risks that stay. It also tells you what this version does and does not
+protect against. To report a vulnerability, read
 [SECURITY.md](../SECURITY.md).
 
 ## Assets and attacker
@@ -27,7 +27,7 @@ sandbox disk, and you apply only the changes that you accept. See
 
 ## Threat model
 
-The table shows the controls of the current release.
+The table shows the controls of this version.
 
 | Threat | Controls | Residual risk |
 | --- | --- | --- |
@@ -114,11 +114,10 @@ The table shows the controls of the current release.
 
 ## gVisor and virtual machines
 
-The current release has two backends for Linux. The backend `auto` selects
-the libkrun microVM backend when the host has KVM, and gVisor on the other
-hosts. The code also has the vz microVM backend for macOS and the openvmm
-microVM backend for Windows. `sandpit inspect NAME` shows the backend of a
-sandbox.
+Sandpit has two backends for Linux. The backend `auto` selects the libkrun
+microVM backend when the host has KVM, and gVisor on the other hosts. The
+code also has the vz microVM backend for macOS and the openvmm microVM
+backend for Windows. `sandpit inspect NAME` shows the backend of a sandbox.
 
 gVisor is a user-space kernel. It receives the system calls of the sandbox
 and implements them, so the sandbox does not use the host kernel directly.
@@ -155,7 +154,7 @@ microVM:
 
 ### The vz backend on macOS
 
-The vz backend is in the code, but the releases do not contain it yet (see
+The vz backend is in the code, but there is no package for macOS yet (see
 [macOS](install.md#macos)). Its helper starts the microVM with
 Virtualization.framework. Then it applies a Seatbelt profile to itself: no
 new processes, no launchd jobs, no applications through LaunchServices, no
@@ -171,7 +170,7 @@ can write only in its runtime folder, and it cannot read in `/Users` and
 
 ### The openvmm backend on Windows
 
-The openvmm backend is in the code, but the releases do not contain it yet
+The openvmm backend is in the code, but there is no package for Windows yet
 (see [Windows](install.md#windows)). The helper `sandpit-vmm.exe` starts
 `openvmm.exe`, which runs the microVM on the Windows Hypervisor Platform.
 Windows has no namespaces, seccomp or Landlock. So the daemon starts the

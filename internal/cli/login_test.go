@@ -35,17 +35,6 @@ func loginOp(h *harness) *api.Operation {
 	return last
 }
 
-// waitLoginOp waits until the fake has a login operation, and returns it.
-func waitLoginOp(t *testing.T, h *harness) *api.Operation {
-	t.Helper()
-	var op *api.Operation
-	waitUntil(t, "the login operation", func() bool {
-		op = loginOp(h)
-		return op != nil
-	})
-	return op
-}
-
 // goodCode returns the code that completes the manual login of the
 // operation id.
 func goodCode(id string) string { return "AUTHCODE-0123456789#" + clienttest.LoginState(id) }

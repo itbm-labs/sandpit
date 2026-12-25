@@ -13,12 +13,11 @@ import (
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
-// builtin are the built-in services, sorted by name. The table follows the
-// specification, "Built-in services in phase 1". Phase 2 adds aws, and the
-// services of the agents Copilot CLI (copilot) and Kiro CLI (kiro). Set
-// available to true only when this version of Sandpit supports the
-// service. A guest variable must not be in two services. OAuth names a
-// provider of package oauth whose Service is the name of the service.
+// builtin are the built-in services, sorted by name. docs/credentials.md
+// has the same table for users. Set available to true only when this
+// version of Sandpit supports the service. A guest variable must not be in
+// two services. OAuth names a provider of package oauth whose Service is
+// the name of the service.
 var builtin = []Service{
 	{
 		// Claude Code. An OAuth record (a Claude.ai or Console login) binds
@@ -31,7 +30,6 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"x-api-key", "authorization"},
 		PlaceholderFormat: "sk-ant-sandpit-%s",
 		OAuth:             "anthropic",
-		Phase:             1,
 		available:         true,
 	},
 	{
@@ -53,7 +51,6 @@ var builtin = []Service{
 			"AWS_SECRET_ACCESS_KEY": "sandpit-aws-%s",
 		},
 		ValueFormat: ValueAWS,
-		Phase:       2,
 		available:   true,
 	},
 	{
@@ -70,7 +67,6 @@ var builtin = []Service{
 		Inject:            []InjectRule{{Kind: InjectBearer}},
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "github_pat_sandpit%s",
-		Phase:             2,
 		available:         true,
 	},
 	{
@@ -84,7 +80,6 @@ var builtin = []Service{
 		},
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "ghp_sandpit%s",
-		Phase:             1,
 		available:         true,
 	},
 	{
@@ -102,7 +97,6 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"x-goog-api-key", "authorization"},
 		PlaceholderFormat: "AIzaSandpit%s",
 		OAuth:             "google",
-		Phase:             1,
 		available:         true,
 	},
 	{
@@ -112,7 +106,6 @@ var builtin = []Service{
 		Inject:            []InjectRule{{Kind: InjectBearer}},
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "gsk_sandpit%s",
-		Phase:             1,
 		available:         true,
 	},
 	{
@@ -131,7 +124,6 @@ var builtin = []Service{
 		Inject:            []InjectRule{{Kind: InjectBearer}},
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "ksk_sandpit%s",
-		Phase:             2,
 		available:         true,
 	},
 	{
@@ -141,7 +133,6 @@ var builtin = []Service{
 		Inject:            []InjectRule{{Kind: InjectBearer}},
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-sandpit-%s",
-		Phase:             1,
 		available:         true,
 	},
 	{
@@ -154,7 +145,6 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-sandpit-%s",
 		OAuth:             "openai",
-		Phase:             1,
 		available:         true,
 	},
 	{
@@ -164,7 +154,6 @@ var builtin = []Service{
 		Inject:            []InjectRule{{Kind: InjectBearer}},
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-or-v1-sandpit%s",
-		Phase:             1,
 		available:         true,
 	},
 	{
@@ -174,7 +163,6 @@ var builtin = []Service{
 		Inject:            []InjectRule{{Kind: InjectBearer}},
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "xai-sandpit%s",
-		Phase:             1,
 		available:         true,
 	},
 }

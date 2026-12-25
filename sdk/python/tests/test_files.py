@@ -19,7 +19,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from conftest import Fake
-from sandpit import (
+from sandpit_sdk import (
     AsyncClient,
     Client,
     RequestError,

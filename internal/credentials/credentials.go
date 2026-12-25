@@ -168,8 +168,6 @@ type Service struct {
 	// record (ValueOAuth) in place of an API key. The API hosts and the
 	// token hosts of the provider are then the hosts of the value.
 	OAuth string `json:"oauth,omitempty"`
-	// Phase is the phase of the Sandpit plan that added the service.
-	Phase int `json:"phase"`
 
 	// available is true when this version of Sandpit supports the service.
 	// Only the built-in table sets it.
@@ -184,10 +182,9 @@ type Service struct {
 // Service that a caller makes is not available.
 func (s Service) Available() bool { return s.available }
 
-// Services returns the built-in services, sorted by name. Phase 1 has
-// anthropic, openai, google, github, mistral, groq, xai and openrouter.
-// Phase 2 adds aws, copilot and kiro. The list can also have services that
-// this version of Sandpit does not support. See Service.Available.
+// Services returns the built-in services, sorted by name. The list can also
+// have services that this version of Sandpit does not support. See
+// Service.Available.
 func Services() []Service { return services() }
 
 // LookupService returns a built-in service.

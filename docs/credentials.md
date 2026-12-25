@@ -51,8 +51,9 @@ requests over TLS get real values.
 | `aws` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `bedrock-runtime.<region>.amazonaws.com`, `bedrock-runtime-fips.<region>.amazonaws.com` | The gateway signs the request again with AWS Signature Version 4 (SigV4). See [Amazon Bedrock](#amazon-bedrock). |
 | `kiro` | `KIRO_API_KEY` | `q.us-east-1.amazonaws.com`, `q.eu-central-1.amazonaws.com`, `runtime.us-east-1.kiro.dev`, `runtime.eu-central-1.kiro.dev`, `management.us-east-1.kiro.dev`, `management.eu-central-1.kiro.dev` | `Authorization: Bearer`. See [Kiro CLI](#kiro-cli). |
 
-`sandpit services` lists the services. The `SET` column shows the services
-that have a secret. The API lists the services at `GET /v1/services`.
+You can use all the services in this table now. `sandpit services` lists
+the services, and the `SET` column shows the services that have a secret.
+The API lists the services at `GET /v1/services`.
 
 The services `anthropic`, `openai` and `google` also take an OAuth login in
 place of an API key. See [OAuth logins](#oauth-logins).
@@ -77,9 +78,9 @@ agent at its next start, for example `aws`. The placeholders that the
 sandbox has already do not change. The services come from the agent and
 from the `io.sandpit.agent.services` label of the template of the sandbox,
 as for a new sandbox. A sandbox always uses the template that it was made
-with. A sandbox of the `claude-code` template of phase 1 does not get `aws`,
-because the label of that template does not list `aws`. To use `aws` in
-such a sandbox, remove the sandbox and make it again.
+with. A sandbox of an old `claude-code` template does not get `aws` when
+the label of that template does not list `aws`. To use `aws` in such a
+sandbox, remove the sandbox and make it again.
 
 ### Amazon Bedrock
 

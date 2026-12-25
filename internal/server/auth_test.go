@@ -432,7 +432,7 @@ func TestOperationScopes(t *testing.T) {
 	for _, sc := range []tokens.Scope{tokens.ScopeRead, tokens.ScopeRun, tokens.ScopeAdmin} {
 		_, values[sc] = th.token("t-"+string(sc), sc)
 	}
-	doc, err := api.GetSwagger()
+	doc, err := api.GetSpec()
 	if err != nil {
 		t.Fatal(err)
 	}

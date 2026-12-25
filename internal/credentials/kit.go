@@ -209,7 +209,6 @@ func ServiceFromKit(kit string, c spec.Credential, phase string) (Service, error
 		Inject:            []InjectRule{},
 		OwnedHeaders:      []string{},
 		PlaceholderFormat: KitPlaceholderFormat,
-		Phase:             4,
 		available:         true,
 	}
 	if k := c.APIKey; k != nil {
