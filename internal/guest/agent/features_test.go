@@ -29,6 +29,7 @@ var optionalOps = []optionalOp{
 	{guestproto.OpReviewGet, guestproto.FeatureReview, guestproto.Request{Paths: []string{"a"}}},
 	{guestproto.OpBrowserAccept, guestproto.FeatureBrowser, guestproto.Request{}},
 	{guestproto.OpAgentFiles, guestproto.FeatureAgentFiles, guestproto.Request{Files: []guestproto.AgentFile{{Path: "f"}}}},
+	{guestproto.OpAgentEnv, guestproto.FeatureAgentEnv, guestproto.Request{}},
 	{guestproto.OpLayerExport, guestproto.FeatureLayerExport, guestproto.Request{Exclude: []string{"/w"}}},
 	{guestproto.OpKitInstall, guestproto.FeatureKit, guestproto.Request{}},
 	{guestproto.OpKitStart, guestproto.FeatureKit, guestproto.Request{}},

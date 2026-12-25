@@ -702,7 +702,8 @@ The guest protocol version stays 1. Phase 2 adds four optional calls:
 | `fs.events` | `fs-events` | A stream of batches of host file events for the replay. |
 | `disk.build` | `disk-build` | Only a builder VM: the layers of a new base disk. |
 
-Review mode, OAuth logins and template save add five more optional calls:
+Review mode, OAuth logins, credentials and template save add six more
+optional calls:
 
 | Call | Feature | Use |
 | --- | --- | --- |
@@ -710,6 +711,7 @@ Review mode, OAuth logins and template save add five more optional calls:
 | `review.get` | `review` | A tar stream of the named entries of the upper layer. |
 | `browser.accept` | `browser` | One URL of the BROWSER shim (`BrowserOpen`), and the answer of the daemon. |
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
+| `agent.env` | `agent-env` | Changes the credential variables of a running sandbox for the sessions that start later. |
 | `layer.export` | `layer-export` | Only an export VM: the upper layer of the root overlay as a tar stream. |
 
 Kits, the SSH endpoint and the display add six more optional calls:

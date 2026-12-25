@@ -112,9 +112,11 @@ type agent struct {
 	// trustDone closes when it ended.
 	trust     *trustJob
 	trustDone chan struct{}
-	execs     *execManager
-	notices   *notices
-	docker    *dockerd
+	// env is the environment for new sessions (agentenv.go).
+	env     envState
+	execs   *execManager
+	notices *notices
+	docker  *dockerd
 	// kit is the kit state of this boot (kit.go).
 	kit kitRuntime
 	// limited holds the features that work only in part in this guest.
@@ -589,6 +591,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.browserAccept(req, st)
 	case guestproto.OpAgentFiles:
 		a.agentFiles(req, st)
+	case guestproto.OpAgentEnv:
+		a.agentEnv(req, st)
 	case guestproto.OpLayerExport:
 		a.layerExport(req, st)
 	case guestproto.OpKitInstall:

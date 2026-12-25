@@ -315,6 +315,9 @@ type Request struct {
 	// Terminal are the variables of the terminal of the client (package
 	// termenv), for a session with TTY. Config.Env and Env win.
 	Terminal map[string]string `json:"terminal,omitempty"`
+	// Unset are the names of the variables that an OpAgentEnv request
+	// removes. Env has the variables that it sets.
+	Unset []string `json:"unset,omitempty"`
 
 	// File fields.
 	Path        string `json:"path,omitempty"`
@@ -385,6 +388,9 @@ type Response struct {
 	Running  bool `json:"running,omitempty"`
 	ExitCode *int `json:"exit_code,omitempty"`
 	PID      int  `json:"pid,omitempty"`
+
+	// Changed tells that an OpAgentEnv request changed a variable.
+	Changed bool `json:"changed,omitempty"`
 
 	// Process lookup.
 	Command string `json:"command,omitempty"`

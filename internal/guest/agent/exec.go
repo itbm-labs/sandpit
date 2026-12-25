@@ -320,7 +320,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 		Image:    a.imageEnv,
 		User:     u,
 		Terminal: terminal,
-		Config:   a.cfg.Env,
+		Config:   a.sessionEnv(),
 		CA:       a.caEnv,
 		Request:  req.Env,
 		TTY:      tty,

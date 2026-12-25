@@ -439,6 +439,8 @@ func TestWireValues(t *testing.T) {
 		{SFTPServerName, "sandpit-sftp-server"},
 		{FeatureAgentFiles2, "agent-files-2"},
 		{FeatureAgentFiles3, "agent-files-3"},
+		{OpAgentEnv, "agent.env"},
+		{FeatureAgentEnv, "agent-env"},
 		{AgentFileRuleDefaults, "defaults"},
 		{AgentFileRuleCreate, "create"},
 		{AgentFileFormatJSON, "json"},

@@ -692,7 +692,7 @@ command for the host.
    ```
 
 2. Exit the agent.
-3. Start the agent again with `sandpit run NAME`.
+3. Start the agent again with `sandpit attach NAME`.
 
 When the reason is a network rule, `sandpit policy ls` shows the rules. A
 login on the host does not use the network rules of the sandbox.
