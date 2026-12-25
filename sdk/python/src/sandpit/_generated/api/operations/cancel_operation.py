@@ -53,9 +53,10 @@ def sync_detailed(
 
      Cancels an operation that has not ended. These kinds can be
     cancelled: `secret.login`, `template.save`, `template.import`,
-    `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-    ends in the state `failed`, with the error code `conflict` and the
-    message "the operation was cancelled". An operation of another kind,
+    `sandbox.import`, `kit.pull`, `mcp.login`, `checkpoint.create`,
+    `checkpoint.restore` and `sandbox.fork`. The operation then ends in
+    the state `failed`, with the error code `conflict` and the message
+    "the operation was cancelled". An operation of another kind,
     or an operation that has ended, gives `conflict`. To cancel a
     `secret.login` or an `mcp.login` operation, a token needs the scope
     `admin`.
@@ -91,9 +92,10 @@ def sync(
 
      Cancels an operation that has not ended. These kinds can be
     cancelled: `secret.login`, `template.save`, `template.import`,
-    `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-    ends in the state `failed`, with the error code `conflict` and the
-    message "the operation was cancelled". An operation of another kind,
+    `sandbox.import`, `kit.pull`, `mcp.login`, `checkpoint.create`,
+    `checkpoint.restore` and `sandbox.fork`. The operation then ends in
+    the state `failed`, with the error code `conflict` and the message
+    "the operation was cancelled". An operation of another kind,
     or an operation that has ended, gives `conflict`. To cancel a
     `secret.login` or an `mcp.login` operation, a token needs the scope
     `admin`.
@@ -124,9 +126,10 @@ async def asyncio_detailed(
 
      Cancels an operation that has not ended. These kinds can be
     cancelled: `secret.login`, `template.save`, `template.import`,
-    `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-    ends in the state `failed`, with the error code `conflict` and the
-    message "the operation was cancelled". An operation of another kind,
+    `sandbox.import`, `kit.pull`, `mcp.login`, `checkpoint.create`,
+    `checkpoint.restore` and `sandbox.fork`. The operation then ends in
+    the state `failed`, with the error code `conflict` and the message
+    "the operation was cancelled". An operation of another kind,
     or an operation that has ended, gives `conflict`. To cancel a
     `secret.login` or an `mcp.login` operation, a token needs the scope
     `admin`.
@@ -160,9 +163,10 @@ async def asyncio(
 
      Cancels an operation that has not ended. These kinds can be
     cancelled: `secret.login`, `template.save`, `template.import`,
-    `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-    ends in the state `failed`, with the error code `conflict` and the
-    message "the operation was cancelled". An operation of another kind,
+    `sandbox.import`, `kit.pull`, `mcp.login`, `checkpoint.create`,
+    `checkpoint.restore` and `sandbox.fork`. The operation then ends in
+    the state `failed`, with the error code `conflict` and the message
+    "the operation was cancelled". An operation of another kind,
     or an operation that has ended, gives `conflict`. To cancel a
     `secret.login` or an `mcp.login` operation, a token needs the scope
     `admin`.

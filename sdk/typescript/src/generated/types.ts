@@ -38,6 +38,42 @@ export type BundleSandbox = components["schemas"]["BundleSandbox"];
 /** The schema BundleSource of the API. */
 export type BundleSource = components["schemas"]["BundleSource"];
 
+/** The schema Checkpoint of the API. */
+export type Checkpoint = components["schemas"]["Checkpoint"];
+
+/** The schema CheckpointChange of the API. */
+export type CheckpointChange = components["schemas"]["CheckpointChange"];
+
+/** The schema CheckpointChangeKind of the API. */
+export type CheckpointChangeKind = components["schemas"]["CheckpointChangeKind"];
+
+/** The schema CheckpointChanges of the API. */
+export type CheckpointChanges = components["schemas"]["CheckpointChanges"];
+
+/** The schema CheckpointCreate of the API. */
+export type CheckpointCreate = components["schemas"]["CheckpointCreate"];
+
+/** The schema CheckpointDiff of the API. */
+export type CheckpointDiff = components["schemas"]["CheckpointDiff"];
+
+/** The schema CheckpointDisk of the API. */
+export type CheckpointDisk = components["schemas"]["CheckpointDisk"];
+
+/** The schema CheckpointList of the API. */
+export type CheckpointList = components["schemas"]["CheckpointList"];
+
+/** The schema CheckpointPart of the API. */
+export type CheckpointPart = components["schemas"]["CheckpointPart"];
+
+/** The schema CheckpointReason of the API. */
+export type CheckpointReason = components["schemas"]["CheckpointReason"];
+
+/** The schema CheckpointRestore of the API. */
+export type CheckpointRestore = components["schemas"]["CheckpointRestore"];
+
+/** The schema CheckpointWorkspace of the API. */
+export type CheckpointWorkspace = components["schemas"]["CheckpointWorkspace"];
+
 /** The schema ClientAccess of the API. */
 export type ClientAccess = components["schemas"]["ClientAccess"];
 
@@ -85,6 +121,9 @@ export type Exec = components["schemas"]["Exec"];
 
 /** The schema ExecCreate of the API. */
 export type ExecCreate = components["schemas"]["ExecCreate"];
+
+/** The schema ForkSource of the API. */
+export type ForkSource = components["schemas"]["ForkSource"];
 
 /** The schema Health of the API. */
 export type Health = components["schemas"]["Health"];
@@ -325,6 +364,9 @@ export type SandboxCreate = components["schemas"]["SandboxCreate"];
 
 /** The schema SandboxDisplay of the API. */
 export type SandboxDisplay = components["schemas"]["SandboxDisplay"];
+
+/** The schema SandboxFork of the API. */
+export type SandboxFork = components["schemas"]["SandboxFork"];
 
 /** The schema SandboxHelper of the API. */
 export type SandboxHelper = components["schemas"]["SandboxHelper"];

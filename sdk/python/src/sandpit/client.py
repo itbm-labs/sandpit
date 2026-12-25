@@ -30,6 +30,11 @@ from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
     Approval,
     ApprovalAnswer,
+    Checkpoint,
+    CheckpointCreate,
+    CheckpointDiff,
+    CheckpointPart,
+    CheckpointRestore,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -68,6 +73,7 @@ from ._generated.models import (
     SandboxBundleManifest,
     SandboxCreate,
     SandboxDisplay,
+    SandboxFork,
     SandboxImportCheck,
     SandboxImportPlan,
     SandboxKit,
@@ -1037,6 +1043,84 @@ class Client(_Common):
         """Copy the selected changes of a sandbox in review mode to the host workspace, or discard them."""
         return self._retry(lambda key: _ops.apply_sandbox_changes(sandbox, req, key), idempotency_key)
 
+    # Checkpoints and forks. checkpoint is the ID or the name of a
+    # checkpoint, or "latest".
+
+    def list_checkpoints(self, sandbox: str) -> list[Checkpoint]:
+        """List the checkpoints of a sandbox, the oldest first."""
+        return self._execute(_ops.list_checkpoints(sandbox))
+
+    def get_checkpoint(self, sandbox: str, checkpoint: str) -> Checkpoint:
+        """Get one checkpoint of a sandbox."""
+        return self._execute(_ops.get_checkpoint(sandbox, checkpoint))
+
+    def create_checkpoint(
+        self,
+        sandbox: str,
+        req: CheckpointCreate | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that copies the state of a sandbox.
+
+        The state is the disk, and in direct and review mode also the files
+        of the workspace. A running sandbox runs on. After wait, the field
+        checkpoint of the operation is the new checkpoint.
+        """
+        return self._retry(lambda key: _ops.create_checkpoint(sandbox, req, key), idempotency_key)
+
+    def restore_checkpoint(
+        self,
+        sandbox: str,
+        checkpoint: str,
+        req: CheckpointRestore | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that puts the state of a checkpoint back.
+
+        A restore of the disk stops a running sandbox, and starts it again.
+        The daemon first makes a checkpoint of the state of now: after wait,
+        it is the field checkpoint of the operation.
+        """
+        return self._retry(lambda key: _ops.restore_checkpoint(sandbox, checkpoint, req, key), idempotency_key)
+
+    def remove_checkpoint(self, sandbox: str, checkpoint: str) -> Checkpoint:
+        """Remove a checkpoint of a sandbox, and return it."""
+        return self._execute(_ops.remove_checkpoint(sandbox, checkpoint))
+
+    def diff_checkpoint(
+        self,
+        sandbox: str,
+        checkpoint: str,
+        *,
+        to: str | None = None,
+        parts: Sequence[CheckpointPart | str] | None = None,
+        patch: bool = False,
+    ) -> CheckpointDiff:
+        """List the files that changed between a checkpoint and another state.
+
+        to is another checkpoint. With no value, it is the state of now.
+        patch also gives the changes of the workspace as a patch. The paths
+        and the patch come from the sandbox: escape the control characters
+        before you show them on a terminal.
+        """
+        return self._execute(_ops.diff_checkpoint(sandbox, checkpoint, to, parts, patch))
+
+    def fork_sandbox(
+        self,
+        sandbox: str,
+        req: SandboxFork | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that makes a new sandbox from the state of a sandbox.
+
+        The source does not change, and it can run on. After wait, the field
+        sandbox of the operation is the new sandbox.
+        """
+        return self._retry(lambda key: _ops.fork_sandbox(sandbox, req, key), idempotency_key)
+
     # Long operations.
 
     def get_operation(self, id: str) -> Operation:
@@ -1776,6 +1860,84 @@ class AsyncClient(_Common):
     ) -> ReviewApplyResult:
         """Copy the selected changes of a sandbox in review mode to the host workspace, or discard them."""
         return await self._retry(lambda key: _ops.apply_sandbox_changes(sandbox, req, key), idempotency_key)
+
+    # Checkpoints and forks. checkpoint is the ID or the name of a
+    # checkpoint, or "latest".
+
+    async def list_checkpoints(self, sandbox: str) -> list[Checkpoint]:
+        """List the checkpoints of a sandbox, the oldest first."""
+        return await self._execute(_ops.list_checkpoints(sandbox))
+
+    async def get_checkpoint(self, sandbox: str, checkpoint: str) -> Checkpoint:
+        """Get one checkpoint of a sandbox."""
+        return await self._execute(_ops.get_checkpoint(sandbox, checkpoint))
+
+    async def create_checkpoint(
+        self,
+        sandbox: str,
+        req: CheckpointCreate | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that copies the state of a sandbox.
+
+        The state is the disk, and in direct and review mode also the files
+        of the workspace. A running sandbox runs on. After wait, the field
+        checkpoint of the operation is the new checkpoint.
+        """
+        return await self._retry(lambda key: _ops.create_checkpoint(sandbox, req, key), idempotency_key)
+
+    async def restore_checkpoint(
+        self,
+        sandbox: str,
+        checkpoint: str,
+        req: CheckpointRestore | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that puts the state of a checkpoint back.
+
+        A restore of the disk stops a running sandbox, and starts it again.
+        The daemon first makes a checkpoint of the state of now: after wait,
+        it is the field checkpoint of the operation.
+        """
+        return await self._retry(lambda key: _ops.restore_checkpoint(sandbox, checkpoint, req, key), idempotency_key)
+
+    async def remove_checkpoint(self, sandbox: str, checkpoint: str) -> Checkpoint:
+        """Remove a checkpoint of a sandbox, and return it."""
+        return await self._execute(_ops.remove_checkpoint(sandbox, checkpoint))
+
+    async def diff_checkpoint(
+        self,
+        sandbox: str,
+        checkpoint: str,
+        *,
+        to: str | None = None,
+        parts: Sequence[CheckpointPart | str] | None = None,
+        patch: bool = False,
+    ) -> CheckpointDiff:
+        """List the files that changed between a checkpoint and another state.
+
+        to is another checkpoint. With no value, it is the state of now.
+        patch also gives the changes of the workspace as a patch. The paths
+        and the patch come from the sandbox: escape the control characters
+        before you show them on a terminal.
+        """
+        return await self._execute(_ops.diff_checkpoint(sandbox, checkpoint, to, parts, patch))
+
+    async def fork_sandbox(
+        self,
+        sandbox: str,
+        req: SandboxFork | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that makes a new sandbox from the state of a sandbox.
+
+        The source does not change, and it can run on. After wait, the field
+        sandbox of the operation is the new sandbox.
+        """
+        return await self._retry(lambda key: _ops.fork_sandbox(sandbox, req, key), idempotency_key)
 
     async def get_operation(self, id: str) -> Operation:
         """Get a long operation."""

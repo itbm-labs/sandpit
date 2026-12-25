@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.review_apply_item import ReviewApplyItem
 
@@ -22,6 +24,9 @@ class ReviewApplyResult:
         applied (int):
         refused (int):
         conflicts (int):
+        checkpoint (str | Unset): The ID of the checkpoint of the workspace that the daemon made
+            before the apply (setting `checkpoints.before_apply`). A restore
+            of it undoes the apply.
     """
 
     items: list[ReviewApplyItem]
@@ -29,6 +34,7 @@ class ReviewApplyResult:
     applied: int
     refused: int
     conflicts: int
+    checkpoint: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +51,8 @@ class ReviewApplyResult:
 
         conflicts = self.conflicts
 
+        checkpoint = self.checkpoint
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -56,6 +64,8 @@ class ReviewApplyResult:
                 "conflicts": conflicts,
             }
         )
+        if checkpoint is not UNSET:
+            field_dict["checkpoint"] = checkpoint
 
         return field_dict
 
@@ -79,12 +89,15 @@ class ReviewApplyResult:
 
         conflicts = d.pop("conflicts")
 
+        checkpoint = d.pop("checkpoint", UNSET)
+
         review_apply_result = cls(
             items=items,
             dry_run=dry_run,
             applied=applied,
             refused=refused,
             conflicts=conflicts,
+            checkpoint=checkpoint,
         )
 
         review_apply_result.additional_properties = d

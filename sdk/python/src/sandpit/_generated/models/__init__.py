@@ -19,6 +19,18 @@ from .bundle_sandbox import BundleSandbox
 from .bundle_sandbox_env import BundleSandboxEnv
 from .bundle_sandbox_labels import BundleSandboxLabels
 from .bundle_source import BundleSource
+from .checkpoint import Checkpoint
+from .checkpoint_change import CheckpointChange
+from .checkpoint_change_kind import CheckpointChangeKind
+from .checkpoint_changes import CheckpointChanges
+from .checkpoint_create import CheckpointCreate
+from .checkpoint_diff import CheckpointDiff
+from .checkpoint_disk import CheckpointDisk
+from .checkpoint_list import CheckpointList
+from .checkpoint_part import CheckpointPart
+from .checkpoint_reason import CheckpointReason
+from .checkpoint_restore import CheckpointRestore
+from .checkpoint_workspace import CheckpointWorkspace
 from .client_access import ClientAccess
 from .client_access_transport import ClientAccessTransport
 from .clone_info import CloneInfo
@@ -46,6 +58,7 @@ from .exec_ import Exec
 from .exec_create import ExecCreate
 from .exec_create_env import ExecCreateEnv
 from .export_sandbox_disk import ExportSandboxDisk
+from .fork_source import ForkSource
 from .get_events_format import GetEventsFormat
 from .get_policy_log_decision import GetPolicyLogDecision
 from .get_policy_log_ocsf_decision import GetPolicyLogOcsfDecision
@@ -154,6 +167,7 @@ from .sandbox_create_env import SandboxCreateEnv
 from .sandbox_create_labels import SandboxCreateLabels
 from .sandbox_display import SandboxDisplay
 from .sandbox_display_state import SandboxDisplayState
+from .sandbox_fork import SandboxFork
 from .sandbox_helper import SandboxHelper
 from .sandbox_helper_kind import SandboxHelperKind
 from .sandbox_import_check import SandboxImportCheck
@@ -229,6 +243,18 @@ __all__ = (
     "BundleSandboxEnv",
     "BundleSandboxLabels",
     "BundleSource",
+    "Checkpoint",
+    "CheckpointChange",
+    "CheckpointChangeKind",
+    "CheckpointChanges",
+    "CheckpointCreate",
+    "CheckpointDiff",
+    "CheckpointDisk",
+    "CheckpointList",
+    "CheckpointPart",
+    "CheckpointReason",
+    "CheckpointRestore",
+    "CheckpointWorkspace",
     "ClientAccess",
     "ClientAccessTransport",
     "CloneInfo",
@@ -256,6 +282,7 @@ __all__ = (
     "ExecCreate",
     "ExecCreateEnv",
     "ExportSandboxDisk",
+    "ForkSource",
     "GetEventsFormat",
     "GetPolicyLogDecision",
     "GetPolicyLogOcsfDecision",
@@ -364,6 +391,7 @@ __all__ = (
     "SandboxCreateLabels",
     "SandboxDisplay",
     "SandboxDisplayState",
+    "SandboxFork",
     "SandboxHelper",
     "SandboxHelperKind",
     "SandboxImportCheck",

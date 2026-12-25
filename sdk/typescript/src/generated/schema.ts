@@ -315,6 +315,166 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes/{id}/checkpoints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        /** List the checkpoints of a sandbox. */
+        get: operations["listCheckpoints"];
+        put?: never;
+        /**
+         * Make a checkpoint of a sandbox.
+         * @description Copies the state of the sandbox: its disk, and in `direct` and
+         *     `review` mode also the files of the host workspace. A running
+         *     sandbox runs on. It cannot write to its disk for the last step of
+         *     the copy.
+         *
+         *     A checkpoint has no memory state and no data of kit volumes. The
+         *     copy of the workspace does not have the files that Git ignores.
+         *
+         *     The operation has the kind `checkpoint.create`, and its
+         *     `checkpoint` is the new checkpoint. It can be cancelled.
+         */
+        post: operations["createCheckpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/checkpoints/{checkpoint}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The ID or the name of a checkpoint, or `latest` for the newest one. */
+                checkpoint: components["parameters"]["CheckpointID"];
+            };
+            cookie?: never;
+        };
+        /** Get one checkpoint. */
+        get: operations["getCheckpoint"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a checkpoint.
+         * @description Removes the checkpoint and frees its disk space. While another
+         *     checkpoint operation of the sandbox runs, the answer is `conflict`.
+         */
+        delete: operations["deleteCheckpoint"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/checkpoints/{checkpoint}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The ID or the name of a checkpoint, or `latest` for the newest one. */
+                checkpoint: components["parameters"]["CheckpointID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put the state of a checkpoint back.
+         * @description Replaces the state of the sandbox with the state of the checkpoint.
+         *     A restore of the disk stops a running sandbox, and starts it again.
+         *     A restore of the workspace changes the files on the host. It never
+         *     changes a branch, the index or the config of the Git repository, and
+         *     it keeps a file that changes during the restore.
+         *
+         *     The daemon first makes a checkpoint of the state of now, with the
+         *     reason `restore`, so that you can go back. The operation has the
+         *     kind `checkpoint.restore`, and its `checkpoint` is that new
+         *     checkpoint. It can be cancelled until it changes the sandbox.
+         */
+        post: operations["restoreCheckpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/checkpoints/{checkpoint}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The ID or the name of a checkpoint, or `latest` for the newest one. */
+                checkpoint: components["parameters"]["CheckpointID"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Compare a checkpoint with another state.
+         * @description Lists the files that changed between the checkpoint and the state of
+         *     now, or another checkpoint of the sandbox. The answer has no Docker
+         *     data and no shadow folders. For the state of now of a running
+         *     sandbox, the daemon copies a part of its disk first, so the answer
+         *     can take some time.
+         *
+         *     The paths and the patch come from the sandbox, so they are untrusted
+         *     data. On a terminal, show control characters only in escaped form.
+         */
+        get: operations["diffCheckpoint"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a new sandbox from the state of a sandbox.
+         * @description Makes a new sandbox with a copy of the disk of this sandbox, or of
+         *     one of its checkpoints, and with its settings: the agent, the mode,
+         *     the backend, the limits, the mounts, the environment, the kits and
+         *     the policy rules. This sandbox does not change, and it can run on.
+         *
+         *     In `direct` and `review` mode, the fork uses the same host folder as
+         *     this sandbox. To give the fork its own files, set `worktree` or
+         *     `workspace`. The fork does not get the published ports, the kit
+         *     volumes, and the secrets of the scope of this sandbox. The
+         *     `warnings` of the new sandbox name them.
+         *
+         *     The operation has the kind `sandbox.fork`, and it can be cancelled.
+         */
+        post: operations["forkSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sandboxes/{id}/ports": {
         parameters: {
             query?: never;
@@ -385,9 +545,10 @@ export interface paths {
          * Cancel a long operation.
          * @description Cancels an operation that has not ended. These kinds can be
          *     cancelled: `secret.login`, `template.save`, `template.import`,
-         *     `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-         *     ends in the state `failed`, with the error code `conflict` and the
-         *     message "the operation was cancelled". An operation of another kind,
+         *     `sandbox.import`, `kit.pull`, `mcp.login`, `checkpoint.create`,
+         *     `checkpoint.restore` and `sandbox.fork`. The operation then ends in
+         *     the state `failed`, with the error code `conflict` and the message
+         *     "the operation was cancelled". An operation of another kind,
          *     or an operation that has ended, gives `conflict`. To cancel a
          *     `secret.login` or an `mcp.login` operation, a token needs the scope
          *     `admin`.
@@ -2159,6 +2320,9 @@ export interface components {
             review?: components["schemas"]["ReviewInfo"];
             kit?: components["schemas"]["SandboxKitSummary"];
             helper?: components["schemas"]["SandboxHelper"];
+            forked_from?: components["schemas"]["ForkSource"];
+            /** @description The number of checkpoints of the sandbox. Not set for none. */
+            readonly checkpoints?: number;
         };
         TemplateRef: {
             ref: string;
@@ -2169,11 +2333,12 @@ export interface components {
         Operation: {
             id: string;
             /** @enum {string} */
-            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login";
+            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "checkpoint.create" | "checkpoint.restore" | "sandbox.fork";
             /**
              * @description Sandbox ID, template reference or kit reference. For
              *     `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-             *     the MCP server as `<scope>/<name>`.
+             *     the MCP server as `<scope>/<name>`. For `sandbox.fork`, the name
+             *     of the new sandbox.
              */
             target?: string;
             state: components["schemas"]["OperationState"];
@@ -2182,6 +2347,12 @@ export interface components {
             sandbox?: components["schemas"]["Sandbox"];
             template?: components["schemas"]["Template"];
             login?: components["schemas"]["SecretLogin"];
+            /**
+             * @description The checkpoint that the operation made: the new checkpoint of a
+             *     `checkpoint.create`, and the replaced state of a
+             *     `checkpoint.restore`.
+             */
+            checkpoint?: components["schemas"]["Checkpoint"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -2641,11 +2812,191 @@ export interface components {
             /** @enum {string} */
             status: "ok";
         };
+        /**
+         * @description `disk`: what the sandbox wrote to its own disk, for example packages,
+         *     the home folder, the changes of review mode, the clone of clone mode
+         *     and the Docker data. `workspace`: the files of the host workspace of
+         *     a sandbox in `direct` or `review` mode.
+         * @enum {string}
+         */
+        CheckpointPart: "disk" | "workspace";
+        /**
+         * @description `manual`: a client asked for the checkpoint. The daemon made the
+         *     others itself: `run` before a run of the agent, `apply` before an
+         *     apply in review mode, and `restore` before a restore. The daemon
+         *     keeps only the newest ones of them (setting `checkpoints.keep`).
+         * @enum {string}
+         */
+        CheckpointReason: "manual" | "run" | "apply" | "restore";
+        /** @description The copy of the disk of the sandbox. */
+        CheckpointDisk: {
+            /**
+             * Format: int64
+             * @description The size of the copy on the host disk.
+             */
+            bytes: number;
+            /**
+             * @description True when the file system of the host shares the blocks of the
+             *     copy with the sandbox. Such a copy uses new disk space only for
+             *     what changes later.
+             */
+            shared?: boolean;
+            /**
+             * Format: int64
+             * @description The time in milliseconds for which the running sandbox could not write to its disk.
+             */
+            paused_ms?: number;
+        };
+        /** @description The copy of the host workspace. */
+        CheckpointWorkspace: {
+            /** @description The workspace folder on the host. */
+            path: string;
+            /** @description The number of files. */
+            files: number;
+            /**
+             * Format: int64
+             * @description The size of the files.
+             */
+            bytes: number;
+            /** @description The commit of the user at that time. Not set for a folder that is not in a Git repository. */
+            head?: string;
+            /** @description The branch of the user at that time. */
+            branch?: string;
+            /** @description The number of paths that the copy cannot hold. The files that Git ignores do not count. */
+            skipped?: number;
+        };
+        /** @description A copy of the state of a sandbox. A part that the checkpoint does not have is not set. */
+        Checkpoint: {
+            /** @description The ID, for example `cp-1a2b3c4d`. */
+            id: string;
+            /** @description The name that the client gave. It is unique in the sandbox. */
+            name?: string;
+            sandbox_id: string;
+            /** @description The name of the sandbox. */
+            sandbox: string;
+            /** Format: date-time */
+            created_at: string;
+            reason: components["schemas"]["CheckpointReason"];
+            disk?: components["schemas"]["CheckpointDisk"];
+            workspace?: components["schemas"]["CheckpointWorkspace"];
+            /** @description What the checkpoint does not have. */
+            warnings?: string[];
+        };
+        CheckpointList: {
+            items: components["schemas"]["Checkpoint"][];
+        };
+        CheckpointCreate: {
+            /**
+             * @description A name for the checkpoint: 2 to 63 letters, digits, hyphens and
+             *     periods.
+             */
+            name?: string;
+            /** @description The parts to copy. The default is each part that the sandbox has. */
+            parts?: components["schemas"]["CheckpointPart"][];
+        };
+        CheckpointRestore: {
+            /**
+             * @description The parts to restore. The default is each part of the checkpoint.
+             *     In `review` mode, the default is only the disk, when the
+             *     checkpoint has one: the workspace then has the files of the user.
+             */
+            parts?: components["schemas"]["CheckpointPart"][];
+        };
+        /** @enum {string} */
+        CheckpointChangeKind: "added" | "modified" | "deleted";
+        /** @description One changed path. The path can come from the sandbox, so it is untrusted. */
+        CheckpointChange: {
+            /** @description A guest path for the disk, and a path relative to the workspace for the other parts. */
+            path: string;
+            kind: components["schemas"]["CheckpointChangeKind"];
+            /** @description True for a folder. */
+            dir?: boolean;
+            /**
+             * Format: int64
+             * @description The size of the file in the first state in bytes.
+             */
+            old_size?: number;
+            /**
+             * Format: int64
+             * @description The size of the file in the second state in bytes.
+             */
+            new_size?: number;
+            /** @description True for a file of the workspace that is not text. */
+            binary?: boolean;
+            /** @description The number of added lines of a text file of the workspace. */
+            lines_added?: number;
+            /** @description The number of deleted lines of a text file of the workspace. */
+            lines_deleted?: number;
+        };
+        CheckpointChanges: {
+            changes: components["schemas"]["CheckpointChange"][];
+            /** @description True when the part has more changes than the daemon can list. */
+            truncated?: boolean;
+        };
+        /** @description The changes from one state of a sandbox to another one. A part that the daemon did not compare is not set. */
+        CheckpointDiff: {
+            /** @description The ID of the first checkpoint. */
+            from: string;
+            /** @description The ID of the second checkpoint, or `current` for the state of now. */
+            to: string;
+            /** @description The changes of the file system of the sandbox. */
+            disk?: components["schemas"]["CheckpointChanges"];
+            /** @description The changes of the files that wait for a review. Set only in `review` mode. */
+            review?: components["schemas"]["CheckpointChanges"];
+            /** @description The changes of the host workspace. */
+            workspace?: components["schemas"]["CheckpointChanges"];
+            /** @description The changes of the workspace as a patch in the format of `git diff`. Set only with `patch`. */
+            patch?: string;
+            /** @description True when the patch is not complete. */
+            patch_truncated?: boolean;
+            /** @description What the daemon did not compare. */
+            notes?: string[];
+        };
+        SandboxFork: {
+            /** @description The name of the new sandbox. The default is `<name>-fork`, with a suffix when the name is taken. */
+            name?: string;
+            /** @description The ID or the name of a checkpoint of this sandbox, or `latest`. The default is the state of now. */
+            checkpoint?: string;
+            /**
+             * @description An absolute host path for a new workspace: a folder that does not
+             *     exist, or an empty folder. The daemon copies the files of the
+             *     workspace to it. Only for a sandbox in `direct` or `review` mode.
+             */
+            workspace?: string;
+            /**
+             * @description Make a Git worktree with a new branch of this name on the host,
+             *     copy the files of the workspace to it, and use it as the
+             *     workspace. Only for a sandbox in `direct` or `review` mode.
+             */
+            worktree?: string;
+            /**
+             * @description Start the new sandbox.
+             * @default false
+             */
+            start?: boolean;
+        };
+        /** @description The sandbox from which a fork comes. It can be gone. */
+        ForkSource: {
+            id: string;
+            name: string;
+            /** @description The ID of the checkpoint. Not set for the state at the time of the fork. */
+            checkpoint?: string;
+        };
         SandboxUsage: {
             id: string;
             name: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The size of the disk of the sandbox.
+             */
             bytes: number;
+            /**
+             * Format: int64
+             * @description The size of the checkpoints of the sandbox. `bytes` does not
+             *     include it, and `total_bytes` does. On a file system that shares
+             *     the blocks of copies, the real use of the disk can be smaller.
+             */
+            checkpoint_bytes?: number;
         };
         DiskUsage: {
             /** Format: int64 */
@@ -2799,6 +3150,12 @@ export interface components {
             applied: number;
             refused: number;
             conflicts: number;
+            /**
+             * @description The ID of the checkpoint of the workspace that the daemon made
+             *     before the apply (setting `checkpoints.before_apply`). A restore
+             *     of it undoes the apply.
+             */
+            checkpoint?: string;
         };
         /** @description The state of a sandbox in review mode. Set only in `review` mode. */
         ReviewInfo: {
@@ -3878,6 +4235,8 @@ export interface components {
     parameters: {
         /** @description Sandbox ID or name. */
         SandboxID: string;
+        /** @description The ID or the name of a checkpoint, or `latest` for the newest one. */
+        CheckpointID: string;
         /**
          * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
          *     repeated key returns the first response again (the API description
@@ -4345,6 +4704,228 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewApplyResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listCheckpoints: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The checkpoints, the oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckpointList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createCheckpoint: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckpointCreate"];
+            };
+        };
+        responses: {
+            /** @description The operation that makes the checkpoint. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCheckpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The ID or the name of a checkpoint, or `latest` for the newest one. */
+                checkpoint: components["parameters"]["CheckpointID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The checkpoint. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Checkpoint"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCheckpoint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The ID or the name of a checkpoint, or `latest` for the newest one. */
+                checkpoint: components["parameters"]["CheckpointID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The checkpoint that is gone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Checkpoint"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreCheckpoint: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The ID or the name of a checkpoint, or `latest` for the newest one. */
+                checkpoint: components["parameters"]["CheckpointID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckpointRestore"];
+            };
+        };
+        responses: {
+            /** @description The operation that restores the checkpoint. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    diffCheckpoint: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The ID or the name of the other checkpoint, or `latest`. The
+                 *     default is `current`, the state of now.
+                 */
+                to?: string;
+                /**
+                 * @description The parts to compare. Repeat the parameter for more parts. The
+                 *     default is each part that the two states have.
+                 */
+                parts?: components["schemas"]["CheckpointPart"][];
+                /** @description Also give the changes of the workspace as a patch. */
+                patch?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The ID or the name of a checkpoint, or `latest` for the newest one. */
+                checkpoint: components["parameters"]["CheckpointID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The changes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckpointDiff"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    forkSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SandboxFork"];
+            };
+        };
+        responses: {
+            /** @description The operation that makes the new sandbox. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
                 };
             };
             default: components["responses"]["Error"];

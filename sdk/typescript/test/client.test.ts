@@ -157,6 +157,24 @@ describe("client on a Unix socket", () => {
     expect((await sp.getSandbox("sdk-codex")).state).toBe("stopped");
   });
 
+  it("makes, compares and restores a checkpoint, and forks from it", async () => {
+    const made = await sp.wait((await sp.createCheckpoint("sdk-codex", { name: "good" })).id);
+    expect(made.kind).toBe("checkpoint.create");
+    const id = made.checkpoint?.id ?? "";
+    expect((await sp.getCheckpoint("sdk-codex", "latest")).id).toBe(id);
+    const diff = await sp.diffCheckpoint("sdk-codex", "good");
+    expect([diff.from, diff.to]).toEqual([id, "current"]);
+    const restored = await sp.wait((await sp.restoreCheckpoint("sdk-codex", "good", { parts: ["disk"] })).id);
+    expect(restored.checkpoint?.reason).toBe("restore");
+    expect((await sp.listCheckpoints("sdk-codex")).map((c) => c.reason)).toEqual(["manual", "restore"]);
+    const fork = await sp.wait((await sp.forkSandbox("sdk-codex", { name: "sdk-fork", checkpoint: "good" })).id);
+    expect(fork.sandbox?.forked_from).toMatchObject({ name: "sdk-codex", checkpoint: id });
+    await sp.wait((await sp.removeSandbox("sdk-fork", { force: true })).id);
+    expect((await sp.removeCheckpoint("sdk-codex", "good")).id).toBe(id);
+    const gone = await sp.getCheckpoint("sdk-codex", "good").catch((e: unknown) => e);
+    expect(isNotFound(gone)).toBe(true);
+  });
+
   it("makes a command session", async () => {
     const ex = await sp.createExec("sdk-claude", { cmd: ["echo", "hi"] });
     expect(ex.id).toBeTruthy();

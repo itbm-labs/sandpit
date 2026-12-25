@@ -10,6 +10,7 @@ export {
   MAX_ERROR_BODY,
   Sandpit,
   type CallOptions,
+  type CheckpointDiffOptions,
   type DeletePolicyRulesParams,
   type DiffOptions,
   type ExportSandboxOptions,

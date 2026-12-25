@@ -15,6 +15,13 @@ from typing import Any, Generic, TypeVar, cast
 
 from ._generated.api.approvals import answer_approval as _answer_approval
 from ._generated.api.approvals import list_approvals as _list_approvals
+from ._generated.api.checkpoints import create_checkpoint as _create_checkpoint
+from ._generated.api.checkpoints import delete_checkpoint as _delete_checkpoint
+from ._generated.api.checkpoints import diff_checkpoint as _diff_checkpoint
+from ._generated.api.checkpoints import fork_sandbox as _fork_sandbox
+from ._generated.api.checkpoints import get_checkpoint as _get_checkpoint
+from ._generated.api.checkpoints import list_checkpoints as _list_checkpoints
+from ._generated.api.checkpoints import restore_checkpoint as _restore_checkpoint
 from ._generated.api.execs import create_exec as _create_exec
 from ._generated.api.execs import get_exec as _get_exec
 from ._generated.api.files import apply_sandbox_changes as _apply_sandbox_changes
@@ -101,6 +108,12 @@ from ._generated.api.templates import save_template as _save_template
 from ._generated.models import (
     Approval,
     ApprovalAnswer,
+    Checkpoint,
+    CheckpointCreate,
+    CheckpointDiff,
+    CheckpointList,
+    CheckpointPart,
+    CheckpointRestore,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -153,6 +166,7 @@ from ._generated.models import (
     SandboxBundleManifest,
     SandboxCreate,
     SandboxDisplay,
+    SandboxFork,
     SandboxImportCheck,
     SandboxImportPlan,
     SandboxKit,
@@ -396,6 +410,48 @@ def sandbox_patch(
 def apply_sandbox_changes(sandbox: str, req: ReviewApply | Mapping[str, Any], key: str) -> Call[ReviewApplyResult]:
     kw = _apply_sandbox_changes._get_kwargs(sandbox, body=model(ReviewApply, req), **_key(key))
     return _json(kw, 200, ReviewApplyResult.from_dict)
+
+
+def list_checkpoints(sandbox: str) -> Call[list[Checkpoint]]:
+    return _json(_list_checkpoints._get_kwargs(sandbox), 200, _items(CheckpointList.from_dict))
+
+
+def get_checkpoint(sandbox: str, checkpoint: str) -> Call[Checkpoint]:
+    return _json(_get_checkpoint._get_kwargs(sandbox, checkpoint), 200, Checkpoint.from_dict)
+
+
+def create_checkpoint(sandbox: str, req: CheckpointCreate | Mapping[str, Any] | None, key: str) -> Call[Operation]:
+    kw = _create_checkpoint._get_kwargs(sandbox, body=model(CheckpointCreate, req or {}), **_key(key))
+    return _json(kw, 202, Operation.from_dict)
+
+
+def restore_checkpoint(
+    sandbox: str, checkpoint: str, req: CheckpointRestore | Mapping[str, Any] | None, key: str
+) -> Call[Operation]:
+    kw = _restore_checkpoint._get_kwargs(sandbox, checkpoint, body=model(CheckpointRestore, req or {}), **_key(key))
+    return _json(kw, 202, Operation.from_dict)
+
+
+def remove_checkpoint(sandbox: str, checkpoint: str) -> Call[Checkpoint]:
+    return _json(_delete_checkpoint._get_kwargs(sandbox, checkpoint), 200, Checkpoint.from_dict)
+
+
+def diff_checkpoint(
+    sandbox: str, checkpoint: str, to: str | None, parts: Sequence[CheckpointPart | str] | None, patch: bool
+) -> Call[CheckpointDiff]:
+    kw = _diff_checkpoint._get_kwargs(
+        sandbox,
+        checkpoint,
+        to=to or UNSET,
+        parts=[CheckpointPart(p) for p in parts] if parts else UNSET,
+        patch=patch or UNSET,
+    )
+    return _json(kw, 200, CheckpointDiff.from_dict)
+
+
+def fork_sandbox(sandbox: str, req: SandboxFork | Mapping[str, Any] | None, key: str) -> Call[Operation]:
+    kw = _fork_sandbox._get_kwargs(sandbox, body=model(SandboxFork, req or {}), **_key(key))
+    return _json(kw, 202, Operation.from_dict)
 
 
 # Long operations.

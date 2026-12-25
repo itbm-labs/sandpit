@@ -17,6 +17,11 @@ import type { operations as Operations, paths } from "./generated/schema.js";
 import type {
   Approval,
   ApprovalAnswer,
+  Checkpoint,
+  CheckpointCreate,
+  CheckpointDiff,
+  CheckpointPart,
+  CheckpointRestore,
   CustomSecretSpec,
   DaemonSettings,
   DaemonSettingsUpdate,
@@ -56,6 +61,7 @@ import type {
   SandboxBundleManifest,
   SandboxCreate,
   SandboxDisplay,
+  SandboxFork,
   SandboxImportCheck,
   SandboxImportPlan,
   SandboxKit,
@@ -253,6 +259,16 @@ export interface RemoveVolumeOptions extends CallOptions {
 export interface SandboxMCPOptions extends CallOptions {
   /** Also list the tools of each MCP server. */
   tools?: boolean;
+}
+
+/** The options of diffCheckpoint. */
+export interface CheckpointDiffOptions extends CallOptions {
+  /** The other checkpoint. With no value, the state of the sandbox now. */
+  to?: string;
+  /** The parts to compare. With no value, each part that the two states have. */
+  parts?: CheckpointPart[];
+  /** Also give the changes of the workspace as a patch. */
+  patch?: boolean;
 }
 
 /** The options of sandboxDiff. */
@@ -944,6 +960,113 @@ export class Sandpit {
   }
 
   // Long operations.
+
+  // Checkpoints and forks. A checkpoint key is the ID or the name of a
+  // checkpoint, or "latest".
+
+  /** listCheckpoints lists the checkpoints of a sandbox, the oldest first. */
+  async listCheckpoints(sandbox: string, o: CallOptions = {}): Promise<Checkpoint[]> {
+    return (
+      await this.#json(200, this.api.GET("/v1/sandboxes/{id}/checkpoints", { params: { path: { id: sandbox } }, signal: o.signal }))
+    ).items;
+  }
+
+  /** getCheckpoint gets one checkpoint of a sandbox. */
+  async getCheckpoint(sandbox: string, checkpoint: string, o: CallOptions = {}): Promise<Checkpoint> {
+    return this.#json(
+      200,
+      this.api.GET("/v1/sandboxes/{id}/checkpoints/{checkpoint}", { params: { path: { id: sandbox, checkpoint } }, signal: o.signal }),
+    );
+  }
+
+  /**
+   * createCheckpoint starts the operation that copies the state of a
+   * sandbox: its disk, and in direct and review mode also the files of the
+   * workspace. A running sandbox runs on. After wait, the field checkpoint
+   * of the operation is the new checkpoint.
+   */
+  async createCheckpoint(sandbox: string, req: CheckpointCreate = {}, o: IdempotentCallOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/checkpoints", {
+          params: { path: { id: sandbox }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * restoreCheckpoint starts the operation that puts the state of a
+   * checkpoint back. A restore of the disk stops a running sandbox, and
+   * starts it again. The daemon first makes a checkpoint of the state of
+   * now: after wait, it is the field checkpoint of the operation.
+   */
+  async restoreCheckpoint(
+    sandbox: string,
+    checkpoint: string,
+    req: CheckpointRestore = {},
+    o: IdempotentCallOptions = {},
+  ): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/checkpoints/{checkpoint}/restore", {
+          params: { path: { id: sandbox, checkpoint }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /** removeCheckpoint removes a checkpoint of a sandbox, and gives it back. */
+  async removeCheckpoint(sandbox: string, checkpoint: string, o: CallOptions = {}): Promise<Checkpoint> {
+    return this.#json(
+      200,
+      this.api.DELETE("/v1/sandboxes/{id}/checkpoints/{checkpoint}", { params: { path: { id: sandbox, checkpoint } }, signal: o.signal }),
+    );
+  }
+
+  /**
+   * diffCheckpoint lists the files that changed between a checkpoint and the
+   * state of now, or another checkpoint (to). The paths and the patch come
+   * from the sandbox: escape the control characters before you show them on
+   * a terminal.
+   */
+  async diffCheckpoint(sandbox: string, checkpoint: string, o: CheckpointDiffOptions = {}): Promise<CheckpointDiff> {
+    return this.#json(
+      200,
+      this.api.GET("/v1/sandboxes/{id}/checkpoints/{checkpoint}/diff", {
+        params: {
+          path: { id: sandbox, checkpoint },
+          query: { to: o.to || undefined, parts: o.parts?.length ? o.parts : undefined, patch: o.patch || undefined },
+        },
+        signal: o.signal,
+      }),
+    );
+  }
+
+  /**
+   * forkSandbox starts the operation that makes a new sandbox from the state
+   * of a sandbox, or of one of its checkpoints. The source does not change,
+   * and it can run on. After wait, the field sandbox of the operation is the
+   * new sandbox.
+   */
+  async forkSandbox(sandbox: string, req: SandboxFork = {}, o: IdempotentCallOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/fork", {
+          params: { path: { id: sandbox }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
 
   /** getOperation gets a long operation. */
   async getOperation(id: string, o: CallOptions = {}): Promise<Operation> {

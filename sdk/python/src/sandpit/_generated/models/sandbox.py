@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
     from ..models.clone_info import CloneInfo
     from ..models.display_size import DisplaySize
+    from ..models.fork_source import ForkSource
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -101,6 +102,8 @@ class Sandbox:
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
+        forked_from (ForkSource | Unset): The sandbox from which a fork comes. It can be gone.
+        checkpoints (int | Unset): The number of checkpoints of the sandbox. Not set for none.
     """
 
     id: str
@@ -133,6 +136,8 @@ class Sandbox:
     review: ReviewInfo | Unset = UNSET
     kit: SandboxKitSummary | Unset = UNSET
     helper: SandboxHelper | Unset = UNSET
+    forked_from: ForkSource | Unset = UNSET
+    checkpoints: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -234,6 +239,12 @@ class Sandbox:
         if not isinstance(self.helper, Unset):
             helper = self.helper.to_dict()
 
+        forked_from: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.forked_from, Unset):
+            forked_from = self.forked_from.to_dict()
+
+        checkpoints = self.checkpoints
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -290,6 +301,10 @@ class Sandbox:
             field_dict["kit"] = kit
         if helper is not UNSET:
             field_dict["helper"] = helper
+        if forked_from is not UNSET:
+            field_dict["forked_from"] = forked_from
+        if checkpoints is not UNSET:
+            field_dict["checkpoints"] = checkpoints
 
         return field_dict
 
@@ -298,6 +313,7 @@ class Sandbox:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
+        from ..models.fork_source import ForkSource  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -436,6 +452,15 @@ class Sandbox:
         else:
             helper = SandboxHelper.from_dict(_helper)
 
+        _forked_from = d.pop("forked_from", UNSET)
+        forked_from: ForkSource | Unset
+        if isinstance(_forked_from, Unset):
+            forked_from = UNSET
+        else:
+            forked_from = ForkSource.from_dict(_forked_from)
+
+        checkpoints = d.pop("checkpoints", UNSET)
+
         sandbox = cls(
             id=id,
             name=name,
@@ -467,6 +492,8 @@ class Sandbox:
             review=review,
             kit=kit,
             helper=helper,
+            forked_from=forked_from,
+            checkpoints=checkpoints,
         )
 
         sandbox.additional_properties = d

@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="SandboxUsage")
 
 
@@ -15,12 +17,16 @@ class SandboxUsage:
     Attributes:
         id (str):
         name (str):
-        bytes_ (int):
+        bytes_ (int): The size of the disk of the sandbox.
+        checkpoint_bytes (int | Unset): The size of the checkpoints of the sandbox. `bytes` does not
+            include it, and `total_bytes` does. On a file system that shares
+            the blocks of copies, the real use of the disk can be smaller.
     """
 
     id: str
     name: str
     bytes_: int
+    checkpoint_bytes: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -29,6 +35,8 @@ class SandboxUsage:
         name = self.name
 
         bytes_ = self.bytes_
+
+        checkpoint_bytes = self.checkpoint_bytes
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -39,6 +47,8 @@ class SandboxUsage:
                 "bytes": bytes_,
             }
         )
+        if checkpoint_bytes is not UNSET:
+            field_dict["checkpoint_bytes"] = checkpoint_bytes
 
         return field_dict
 
@@ -51,10 +61,13 @@ class SandboxUsage:
 
         bytes_ = d.pop("bytes")
 
+        checkpoint_bytes = d.pop("checkpoint_bytes", UNSET)
+
         sandbox_usage = cls(
             id=id,
             name=name,
             bytes_=bytes_,
+            checkpoint_bytes=checkpoint_bytes,
         )
 
         sandbox_usage.additional_properties = d
