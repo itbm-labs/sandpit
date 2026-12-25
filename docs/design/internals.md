@@ -2121,6 +2121,13 @@ runs again. Each step sends a `kit.phase` event when it starts and when it
 ends. A step that fails stops the sandbox, which gets the error state. The
 hooks of a kit always run in the guest, never on the host.
 
+The sandbox has the state `starting` until step 4 ends. A stop or a forced
+remove ends the context of the steps (`bootContext`). A daemon that stops
+during the steps leaves the sandbox running in the state `starting`, and
+the next daemon goes on (`resumeStart`). It calls the steps again: the
+guest agent keeps the results of `kit.install` and `kit.start` for one
+boot, and a second call waits for the first one.
+
 The policy engine applies only the kit rules of the current phase
 (`Engine.SetKitRules` and `SetKitPhase`, see `internal/policy/kit.go`).
 The kit rules cannot widen the organisation layer, and cannot open the

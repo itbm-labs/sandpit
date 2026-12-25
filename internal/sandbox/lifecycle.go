@@ -77,9 +77,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		return newError(CodeUnavailable, "Run: sandpit doctor", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
 	}
 	progress := m.progress(opID, sb.Name)
-	// In clone mode, the first start has the state starting until the
-	// clone is made (finishClone).
-	clone := needsClone(sb)
+	// The state is starting until the kit phases end, and at the first
+	// start in clone mode until the clone is made (finishStart).
+	booting := needsClone(sb) || sb.Kit != nil
 	if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning {
 		// The helper runs already: connect to it. The Git guard first
 		// restores the state of its baseline.
@@ -105,9 +105,10 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 			}
 		}
 		guard := m.reconnectGuard(sb)
+		booting = needsClone(sb) || m.kitUnfinished(e, sb)
 		m.update(e, func(s *Sandbox) {
 			s.State, s.Error, s.StartAgain = StateRunning, "", false
-			if clone {
+			if booting {
 				s.State = StateStarting
 			}
 			if s.StartedAt.IsZero() {
@@ -118,8 +119,11 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 			}
 		})
 		m.startRuntime(e, guard)
-		if clone {
-			return m.finishClone(ctx, e, progress)
+		if booting {
+			m.mu.Lock()
+			kr := e.kitRun
+			m.mu.Unlock()
+			return m.finishStart(ctx, e, kr, progress)
 		}
 		return nil
 	}
@@ -224,7 +228,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	st, _ := drv.Status(ctx, sb.ID)
 	m.update(e, func(s *Sandbox) {
 		s.State, s.Error, s.StartAgain = StateRunning, "", false
-		if clone {
+		if booting {
 			s.State = StateStarting
 		}
 		s.StartedAt = time.Now().UTC()
@@ -232,18 +236,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	})
 	m.startRuntime(e, guard)
 	m.warnPluginGuest(e, spec.Guest.Files)
-	if kr != nil {
-		if err := m.runKitPhases(ctx, e, kr, progress); err != nil {
-			return err
-		}
-	}
-	if clone {
-		if err := m.finishClone(ctx, e, progress); err != nil {
-			return err
-		}
-	}
-	m.runHooks(hookStart, e)
-	return nil
+	return m.finishStart(ctx, e, kr, progress)
 }
 
 // ensureServices gives the sandbox a credential binding for each service
@@ -588,22 +581,22 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		return nil, errInvalid("Give a timeout of 0 or more seconds.", "the stop timeout must not be negative")
 	}
 	sb, _ := m.snapshot(e)
-	clone := needsClone(sb)
-	if clone {
-		// A start that makes the clone holds the operation lock for up
-		// to cloneTimeout: stop the clone. A start that holds the lock
-		// and did not start the clone yet does not start it.
+	boot := needsClone(sb) || sb.Kit != nil
+	if boot {
+		// A start that runs the kit phases or makes the clone holds the
+		// operation lock for a long time: end them. A start that holds
+		// the lock and did not begin them yet does not begin them.
 		m.mu.Lock()
 		e.stopWaits++
-		if e.cancelClone != nil {
-			e.cancelClone(errCloneStopped)
+		if e.cancelBoot != nil {
+			e.cancelBoot(errBootStopped)
 		}
 		m.mu.Unlock()
 	}
 	var once sync.Once
 	waitDone := func() {
 		once.Do(func() {
-			if clone {
+			if boot {
 				m.mu.Lock()
 				e.stopWaits--
 				m.mu.Unlock()
@@ -616,7 +609,7 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 			return nil, nil, err
 		}
 		defer unlockEntry(e)
-		// Before the unlock, so that a later start makes its clone.
+		// Before the unlock, so that a later start is complete.
 		defer waitDone()
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
@@ -736,8 +729,8 @@ func (m *manager) remove(ctx context.Context, key string, force bool) (*Operatio
 		if e.cancelPull != nil {
 			e.cancelPull(errPullRemoved)
 		}
-		if e.cancelClone != nil {
-			e.cancelClone(errPullRemoved)
+		if e.cancelBoot != nil {
+			e.cancelBoot(errPullRemoved)
 		}
 		m.mu.Unlock()
 	}

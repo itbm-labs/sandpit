@@ -102,12 +102,13 @@ type entry struct {
 	// operation lock; a new pull then does not start.
 	cancelPull   context.CancelCauseFunc
 	removeWanted bool
-	// cancelClone stops the clone of a start in clone mode (clone.go), or
-	// is nil. A stop and a forced remove use it. stopWaits counts the
-	// stops of a sandbox in clone mode that wait for the operation lock;
-	// while it is not 0, a new clone does not start.
-	cancelClone context.CancelCauseFunc
-	stopWaits   int
+	// cancelBoot stops the part of a start after the guest boots: the kit
+	// phases (kitphase.go) and the clone (clone.go). Else it is nil. A
+	// stop and a forced remove use it. stopWaits counts the stops that
+	// wait for the operation lock; while it is not 0, no kit phase and no
+	// clone starts (bootContext).
+	cancelBoot context.CancelCauseFunc
+	stopWaits  int
 
 	// lock serialises the operations of the sandbox. It has a capacity of
 	// one.
@@ -515,8 +516,8 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		state, msg, startedAt = StateError, "the backend "+sb.Backend+" is not available", time.Time{}
 	case st.State == backend.StateRunning:
 		state, msg = StateRunning, ""
-		if needsClone(sb) {
-			// resumeClone finishes the start.
+		if needsClone(sb) || m.kitUnfinished(e, sb) {
+			// resumeStart finishes the start.
 			state = StateStarting
 		}
 		if startedAt.IsZero() {
@@ -577,8 +578,8 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			return
 		}
 		m.startRuntime(e, nil)
-		// A clone that the last daemon did not finish.
-		m.resumeClone(e)
+		// The kit phases or the clone that the last daemon did not finish.
+		m.resumeStart(e)
 	}
 }
 

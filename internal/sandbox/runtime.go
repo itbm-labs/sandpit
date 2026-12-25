@@ -815,14 +815,17 @@ func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
 	})
 }
 
-// guestRuntime returns the runtime of a running sandbox.
+// guestRuntime returns the runtime of a running sandbox. A sandbox whose
+// kits start has one too: a hook can need a login on the host, and the user
+// can look at a hook that hangs (sandpit exec). The guest agent refuses the
+// agent session until the kits are ready.
 func (m *manager) guestRuntime(e *entry) (*runtime, *Error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if e.gone {
 		return nil, newError(CodeNotFound, "", "sandbox %s was removed", e.sb.Name)
 	}
-	if e.sb.State != StateRunning || e.rt == nil {
+	if e.rt == nil || e.sb.State != StateRunning && (e.sb.State != StateStarting || e.sb.Kit == nil) {
 		return nil, errNotRunning(e.sb.Name)
 	}
 	return e.rt, nil

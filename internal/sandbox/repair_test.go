@@ -237,7 +237,12 @@ func TestCreateFinished(t *testing.T) {
 		t.Errorf("%d prepares, want one for the create and one for the start", got-n)
 	}
 	te.drv.mu.Unlock()
-	eventually(t, "the create hook", func() bool { _, err := os.Stat(marker); return err == nil })
+	eventually(t, "the create hook", func() bool { return fileExists(marker) })
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // touchHook writes a hook that makes the file marker.
