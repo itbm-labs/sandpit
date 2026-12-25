@@ -25,9 +25,18 @@ const (
 // gitConfigFiles are the config files in a Git directory that Git reads.
 var gitConfigFiles = []string{"config", "config.worktree"}
 
-// worktreeSafeKeys are dangerous Git config keys that the git commands of
-// workspace.CreateWorktree turn off on the command line.
-var worktreeSafeKeys = []string{"core.fsmonitor", "core.hookspath"}
+// worktreeSafe tells if the git commands of workspace.CreateWorktree never run
+// the program of the dangerous Git config key. They turn core.fsmonitor and
+// core.hooksPath off on the command line. The other keys are only for
+// commands that they do not run.
+func worktreeSafe(key string) bool {
+	key = strings.ToLower(key)
+	switch key {
+	case "core.fsmonitor", "core.hookspath", "init.templatedir", "imap.tunnel", "svn.authorsprog":
+		return true
+	}
+	return strings.HasPrefix(key, "tar.") || strings.HasPrefix(key, "instaweb.")
+}
 
 // trustedCommonDir returns the main Git directory of a linked worktree. The
 // ".git" file and the "commondir" file are in the workspace, so an agent
@@ -167,7 +176,7 @@ func checkWorktreeRepo(ws workspace.Info) *Error {
 			}
 			var keys []string
 			for _, k := range workspace.DangerousKeys(data) {
-				if !slices.Contains(worktreeSafeKeys, strings.ToLower(k)) {
+				if !worktreeSafe(k) {
 					keys = append(keys, k)
 				}
 			}

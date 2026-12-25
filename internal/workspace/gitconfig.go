@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"bytes"
+	"errors"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -18,11 +20,19 @@ type cfgEntry struct {
 // stops at the first bad line and refuses the file. This parser skips the
 // bad line and goes on, so that it never finds fewer variables than Git.
 func parseGitConfig(b []byte) []cfgEntry {
+	var out []cfgEntry
+	walkGitConfig(b, func(e cfgEntry, _, _ int) { out = append(out, e) })
+	return out
+}
+
+// walkGitConfig calls f for each variable that parseGitConfig returns. The
+// variable is b[start:end]: its name, its value and a comment after it. It
+// has no end of the line, except in a value of more than one line.
+func walkGitConfig(b []byte, f func(e cfgEntry, start, end int)) {
 	p := &cfgParser{b: b}
 	if bytes.HasPrefix(b, []byte("\xef\xbb\xbf")) {
 		p.i = 3
 	}
-	var out []cfgEntry
 	// Git accepts a variable before the first section header. Such a
 	// variable has no section.
 	section := ""
@@ -32,7 +42,7 @@ func parseGitConfig(b []byte) []cfgEntry {
 		c := p.next()
 		if c == '\n' {
 			if p.eof {
-				return out
+				return
 			}
 			comment = false
 			continue
@@ -61,14 +71,29 @@ func parseGitConfig(b []byte) []cfgEntry {
 			p.skipLine()
 			continue
 		}
+		start := p.i - 1
 		e, ok := p.variable(section, c)
-		if validSection {
-			out = append(out, e)
-		}
 		if !ok {
 			p.skipLine()
 		}
+		if validSection {
+			f(e, start, lineEnd(b, start, p.i, p.eof))
+		}
 	}
+}
+
+// lineEnd returns the end of a variable that starts at start. next is the
+// position after the variable. When eof is not set, the character before it
+// is the end of a line.
+func lineEnd(b []byte, start, next int, eof bool) int {
+	end := next
+	if !eof && end > start && b[end-1] == '\n' {
+		end--
+		if end > start && b[end-1] == '\r' {
+			end--
+		}
+	}
+	return end
 }
 
 type cfgParser struct {
@@ -316,7 +341,24 @@ func isDangerous(e cfgEntry) bool {
 	case "includeif":
 		return sub != "" && name == "path"
 	case "alias":
-		return sub == "" && strings.HasPrefix(val, "!")
+		// alias.<name>, and from Git 2.54 alias.<name>.command.
+		return (sub == "" || name == "command") && isAliasCommand(val)
+	case "tar":
+		// git archive runs the command of a format.
+		return sub != "" && name == "command"
+	case "gc":
+		// git gc, which also runs by itself after other commands.
+		return sub == "" && name == "recentobjectshook"
+	case "init":
+		// git init copies the hooks of this folder, also when it runs again
+		// in this repository.
+		return sub == "" && name == "templatedir"
+	case "imap":
+		return name == "tunnel"
+	case "instaweb":
+		return sub == "" && (name == "httpd" || name == "modulepath")
+	case "svn":
+		return sub == "" && name == "authorsprog"
 	case "remote":
 		// remote.<name>.vcs selects the remote helper git-remote-<vcs>,
 		// which Git runs for each fetch and push of the remote.
@@ -332,7 +374,7 @@ func isDangerous(e cfgEntry) bool {
 		return sub == "" && name == "difffilter"
 	case "sendemail":
 		switch name {
-		case "tocmd", "cccmd", "sendmailcmd":
+		case "tocmd", "cccmd", "headercmd", "sendmailcmd":
 			return true
 		case "smtpserver":
 			return strings.HasPrefix(val, "/") || strings.HasPrefix(val, "~")
@@ -348,6 +390,94 @@ func isDangerous(e cfgEntry) bool {
 	case "lfs":
 		return (strings.HasPrefix(sub, "customtransfer.") && name == "path") ||
 			(strings.HasPrefix(sub, "extension.") && (name == "clean" || name == "smudge"))
+	}
+	return false
+}
+
+// aliasOptions are the start of an option in a Git alias that runs a
+// program, or that writes a file with a given name.
+var aliasOptions = []string{"--exec", "--extcmd", "--upload-pack", "--receive-pack", "--open-files-in-pager", "--output", "--template"}
+
+// aliasShortOptions are the short forms of these options, for each Git
+// command that has them.
+var aliasShortOptions = map[string][]string{
+	"rebase":   {"-x"},
+	"difftool": {"-x"},
+	"grep":     {"-O"},
+	"clone":    {"-u", "-c"},
+}
+
+// isAliasCommand tells if the value of a Git alias can run a program: a
+// shell command ("!"), or a Git command with an option that names a program
+// or sets a config value ("-c core.pager=x log").
+func isAliasCommand(val string) bool {
+	if strings.HasPrefix(val, "!") {
+		return true
+	}
+	fields := strings.Fields(val)
+	for i, f := range fields {
+		fields[i] = strings.TrimLeft(f, `"'\\`)
+	}
+	for len(fields) > 0 && slices.Contains([]string{"-p", "--paginate", "-P", "--no-pager"}, fields[0]) {
+		fields = fields[1:]
+	}
+	if len(fields) == 0 {
+		return false
+	}
+	if strings.HasPrefix(fields[0], "-") {
+		return true // Another option of git itself, for example -c.
+	}
+	opts := append(slices.Clone(aliasOptions), aliasShortOptions[fields[0]]...)
+	for _, f := range fields[1:] {
+		if slices.ContainsFunc(opts, func(o string) bool { return strings.HasPrefix(f, o) }) {
+			return true
+		}
+	}
+	return fields[0] == "submodule" && slices.Contains(fields, "foreach") ||
+		fields[0] == "bisect" && slices.Contains(fields, "run")
+}
+
+// commonPrograms are pagers and editors that people and agents often set.
+// They come from the PATH of the host, so the repository cannot replace
+// them.
+var commonPrograms = []string{"", ":", "cat", "true", "less", "more", "vi", "vim", "nvim", "nano", "emacs"}
+
+// isCommonProgram tells if val is one of commonPrograms with no arguments, or
+// less with options that only change the display.
+func isCommonProgram(val string) bool {
+	if opts, ok := strings.CutPrefix(val, "less "); ok {
+		for _, f := range strings.Fields(opts) {
+			if len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "FRSXrfsx") != "" {
+				return false
+			}
+		}
+		return true
+	}
+	return slices.Contains(commonPrograms, val)
+}
+
+// isHarmless tells if a dangerous variable has a value that only selects a
+// common program, so the guard leaves it as it is: a pager or an editor of
+// commonPrograms, an empty credential helper (it clears the list), and the
+// filter that "git lfs install" writes.
+func isHarmless(e cfgEntry) bool {
+	val := strings.TrimSpace(e.value)
+	switch e.key {
+	case "core.pager", "core.editor", "sequence.editor":
+		return isCommonProgram(val)
+	case "filter.lfs.clean":
+		return val == "git-lfs clean -- %f"
+	case "filter.lfs.smudge":
+		return val == "git-lfs smudge -- %f" || val == "git-lfs smudge --skip -- %f"
+	case "filter.lfs.process":
+		return val == "git-lfs filter-process" || val == "git-lfs filter-process --skip"
+	}
+	section, _, name, _ := splitKey(e.key)
+	switch {
+	case section == "pager":
+		return isCommonProgram(val)
+	case section == "credential" && name == "helper":
+		return e.hasValue && val == ""
 	}
 	return false
 }
@@ -427,4 +557,87 @@ func dangerousKeys(config []byte) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// errConfigEdit is the error of editGitConfig when the new file does not have
+// the variables that it must have.
+var errConfigEdit = errors.New("the Git configuration has a form that Sandpit cannot edit")
+
+// editGitConfig removes each variable of config for which drop returns true,
+// and adds the variables of add at the end. All other bytes stay as they are.
+// It reads the new file again, and returns an error when a dropped variable
+// is still there or when another one changed. config is untrusted.
+func editGitConfig(config []byte, drop func(cfgEntry) bool, add []cfgEntry) ([]byte, error) {
+	var out []byte
+	var want []cfgEntry
+	last := 0
+	walkGitConfig(config, func(e cfgEntry, start, end int) {
+		if !drop(e) {
+			want = append(want, e)
+			return
+		}
+		// A line with only this variable goes completely.
+		s := start
+		for s > last && (config[s-1] == ' ' || config[s-1] == '\t') {
+			s--
+		}
+		if s == 0 || config[s-1] == '\n' {
+			start = s
+			if end < len(config) && config[end] == '\r' {
+				end++
+			}
+			if end < len(config) && config[end] == '\n' {
+				end++
+			}
+		}
+		out = append(out, config[last:start]...)
+		last = end
+	})
+	out = append(out, config[last:]...)
+	if len(add) > 0 && len(out) > 0 && out[len(out)-1] != '\n' {
+		out = append(out, '\n')
+	}
+	out = append(out, writeGitConfig(add)...)
+	if !slices.Equal(parseGitConfig(out), append(want, add...)) {
+		return nil, errConfigEdit
+	}
+	return out, nil
+}
+
+// writeGitConfig returns a Git config file with the variables es. It leaves
+// out a variable with no section.
+func writeGitConfig(es []cfgEntry) []byte {
+	var out []byte
+	section := ""
+	for _, e := range es {
+		sec, sub, name, ok := splitKey(e.key)
+		if !ok {
+			continue
+		}
+		if h := configSection(sec, sub); h != section {
+			section = h
+			out = append(out, h...)
+		}
+		out = append(out, '\t')
+		out = append(out, name...)
+		if e.hasValue {
+			out = append(out, " = "...)
+			out = append(out, configValue(e.value)...)
+		}
+		out = append(out, '\n')
+	}
+	return out
+}
+
+// configSection returns the header line of a section.
+func configSection(section, sub string) string {
+	if sub == "" {
+		return "[" + section + "]\n"
+	}
+	return "[" + section + ` "` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(sub) + "\"]\n"
+}
+
+// configValue returns a value in the quotes and with the escapes of Git.
+func configValue(v string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`, "\b", `\b`).Replace(v) + `"`
 }

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -56,6 +57,17 @@ func TestDangerousKeys(t *testing.T) {
 			[]string{"browser.b.cmd", "hook.h.command", "interactive.difffilter", "sendemail.smtpserver", "sendemail.tocmd", "trailer.t.command"}},
 		{"smtp host", "[sendemail]\n\tsmtpServer = smtp.example.com\n", nil},
 		{"lfs", "[lfs \"customtransfer.x\"]\n\tpath = y\n", []string{"lfs.customtransfer.x.path"}},
+		{"alias options", "[alias]\n\ta = -c core.pager=x log\n\tb = --no-pager log -5\n\tc = rebase -x evil\n\td = submodule foreach evil\n" +
+			"\te = log --output=/x\n\tf = '-c' x=y\n\tg = log -x\n\th = grep -Oevil\n\ti = --exec-path=/x y\n\tj = bisect run x\n\tk = bisect start\n",
+			[]string{"alias.a", "alias.c", "alias.d", "alias.e", "alias.f", "alias.h", "alias.i", "alias.j"}},
+		{"alias subsection", "[alias \"x\"]\n\tcommand = !evil\n[alias \"y\"]\n\tcommand = status\n", []string{"alias.x.command"}},
+		{"archive", "[tar \"tar.xz\"]\n\tcommand = evil\n\tremote = true\n", []string{"tar.tar.xz.command"}},
+		{"gc", "[gc]\n\trecentObjectsHook = evil\n\tauto = 1\n", []string{"gc.recentobjectshook"}},
+		{"template folder", "[init]\n\ttemplateDir = /x\n\tdefaultBranch = main\n", []string{"init.templatedir"}},
+		{"imap", "[imap]\n\ttunnel = evil\n\tfolder = x\n", []string{"imap.tunnel"}},
+		{"instaweb", "[instaweb]\n\thttpd = evil -f\n\tmodulePath = /x\n\tport = 1\n", []string{"instaweb.httpd", "instaweb.modulepath"}},
+		{"more mail", "[sendemail \"id\"]\n\theaderCmd = evil\n", []string{"sendemail.id.headercmd"}},
+		{"svn", "[svn]\n\tauthorsProg = evil\n", []string{"svn.authorsprog"}},
 		{"comments", "# [core]\n; fsmonitor = x\n[core] ; comment\n\teditor = vim # comment\n", []string{"core.editor"}},
 		{"continuation", "[core]\n\tpager = less \\\n -R\n\tfsmonitor = a\\\nb\n", []string{"core.fsmonitor", "core.pager"}},
 		{"continuation hides key", "[core]\n\tbare = false \\\nfsmonitor = x\n", nil},
@@ -202,6 +214,108 @@ func FuzzDangerousKeys(f *testing.F) {
 		for _, e := range parseGitConfig(data) {
 			if _, _, _, ok := splitKey(e.key); !ok && (e.key == "" || strings.Contains(e.key, ".")) {
 				t.Fatalf("bad key %q", e.key)
+			}
+		}
+	})
+}
+
+func TestIsHarmless(t *testing.T) {
+	tests := []struct {
+		config string
+		want   bool
+	}{
+		{"[core]\n\tpager = cat\n", true},
+		{"[core]\n\tpager = less -FRX\n", true},
+		{"[core]\n\tpager = less -F -R\n", true},
+		{"[core]\n\tpager = less -oFILE\n", false},
+		{"[core]\n\tpager = less +!evil\n", false},
+		{"[core]\n\tpager = ./cat\n", false},
+		{"[core]\n\tpager = \"cat; evil\"\n", false},
+		{"[core]\n\teditor = true\n", true},
+		{"[core]\n\teditor = vim -c evil\n", false},
+		{"[sequence]\n\teditor = :\n", true},
+		{"[pager]\n\tlog = less\n", true},
+		{"[pager]\n\tlog = evil\n", false},
+		{"[core]\n\tfsmonitor = cat\n", false},
+		{"[credential]\n\thelper =\n", true},
+		{"[credential]\n\thelper = store\n", false},
+		{"[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n", true},
+		{"[filter \"lfs\"]\n\tprocess = git-lfs filter-process\n", true},
+		{"[filter \"lfs\"]\n\tprocess = \"git-lfs filter-process; evil\"\n", false},
+		{"[filter \"other\"]\n\tclean = git-lfs clean -- %f\n", false},
+	}
+	for _, tc := range tests {
+		es := dangerousEntries([]byte(tc.config))
+		if len(es) != 1 {
+			t.Errorf("%q has %d dangerous keys", tc.config, len(es))
+			continue
+		}
+		if got := isHarmless(es[0]); got != tc.want {
+			t.Errorf("isHarmless(%q) = %v", tc.config, got)
+		}
+	}
+}
+
+func TestEditGitConfig(t *testing.T) {
+	dropKey := func(keys ...string) func(cfgEntry) bool {
+		return func(e cfgEntry) bool { return slices.Contains(keys, e.key) }
+	}
+	tests := []struct {
+		name, in string
+		drop     []string
+		add      []cfgEntry
+		want     string
+	}{
+		{"nothing", "[core]\n\tbare = false\n", []string{"core.pager"}, nil, "[core]\n\tbare = false\n"},
+		{"line", "[core]\n\tbare = false\n\tfsmonitor = x # c\n\teditor = vi\n", []string{"core.fsmonitor"}, nil, "[core]\n\tbare = false\n\teditor = vi\n"},
+		{"end of file", "[core]\n\tfsmonitor = x", []string{"core.fsmonitor"}, nil, "[core]\n"},
+		{"same line as the section", "[core] fsmonitor = x\n\tbare = true\n", []string{"core.fsmonitor"}, nil, "[core] \n\tbare = true\n"},
+		{"more lines", "[core]\n\tpager = a \\\n b\n\tbare\n", []string{"core.pager"}, nil, "[core]\n\tbare\n"},
+		{"crlf", "[core]\r\n\tpager = a\r\n\tbare\r\n", []string{"core.pager"}, nil, "[core]\r\n\tbare\r\n"},
+		{"two values", "[a]\n\tk = 1\n\tk = 2\n[b]\n\tk = 3\n", []string{"a.k"}, nil, "[a]\n[b]\n\tk = 3\n"},
+		{"replace", "[core]\n\tpager = evil\n", []string{"core.pager"}, []cfgEntry{{"core.pager", "delta --x \"y\"\\", true}, {"filter.L F.clean", "a\tb", true}, {"filter.L F.required", "", false}},
+			"[core]\n[core]\n\tpager = \"delta --x \\\"y\\\"\\\\\"\n[filter \"L F\"]\n\tclean = \"a\\tb\"\n\trequired\n"},
+		{"no end of line", "[core]\n\tpager = evil\n\tbare", []string{"core.pager"}, []cfgEntry{{"core.pager", "cat", true}}, "[core]\n\tbare\n[core]\n\tpager = \"cat\"\n"},
+	}
+	for _, tc := range tests {
+		got, err := editGitConfig([]byte(tc.in), dropKey(tc.drop...), tc.add)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: %q, %v, want %q", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+// FuzzEditGitConfig checks that an edit removes the dangerous variables of
+// any file, keeps the other variables, and can write each variable again.
+func FuzzEditGitConfig(f *testing.F) {
+	for _, s := range []string{
+		"[core]\n\tfsmonitor = x # c\n\tbare\n",
+		"[core] pager = a \\\n b\r\n[alias]x=!y",
+		"[filter \"a\\\"b\"]\nclean=\"v\\\nw\"\n!!!\nsmudge",
+		"\xef\xbb\xbf[core]\r\nhooksPath\r\n",
+		"[core]\n!!! fsmonitor = x\n\tfsmonitor = \"\x01",
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64<<10 {
+			return
+		}
+		drop := dangerousEntries(data)
+		clean, err := editGitConfig(data, isDangerous, nil)
+		if err != nil {
+			return // The guard then sends an alert only.
+		}
+		if left := dangerousEntries(clean); len(left) != 0 {
+			t.Fatalf("%q: %+v stay in %q", data, left, clean)
+		}
+		all, kept := parseGitConfig(data), parseGitConfig(clean)
+		if len(all)-len(drop) != len(kept) {
+			t.Fatalf("%q: %d variables, %d dropped, %d kept", data, len(all), len(drop), len(kept))
+		}
+		if again, err := editGitConfig(clean, func(cfgEntry) bool { return false }, drop); err == nil {
+			if got := dangerousEntries(again); !slices.Equal(got, drop) {
+				t.Fatalf("%q: wrote %+v, want %+v", data, got, drop)
 			}
 		}
 	})
