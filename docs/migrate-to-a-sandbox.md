@@ -24,9 +24,9 @@ change first, use [review mode](workspaces.md#review-mode).
 
 ## From an agent on the host
 
-1. Give Sandpit your API key. Sandpit looks in the variables of your shell and
-   in the login of the GitHub CLI. It shows what it found, and asks before it
-   stores a key:
+1. Give Sandpit your API key. Sandpit looks in the variables of your shell, in
+   the files of Codex and OpenCode, and in the login of the GitHub CLI. It shows
+   what it found, and asks before it stores a key:
 
    ```console
    $ sandpit secret import
@@ -46,7 +46,8 @@ change first, use [review mode](workspaces.md#review-mode).
    $ sandpit run claude
    ```
 
-3. Give a prompt or the options of the agent after `--`:
+3. Give a prompt or the options of the agent after `--`. An agent that runs
+   already cannot get them, so end it first:
 
    ```console
    $ sandpit run claude -- "explain this project"
@@ -118,6 +119,8 @@ of the file. It shows the keys that it does not use, for example `features`.
 All commands run in the sandbox. Sandpit never runs `initializeCommand`, because
 this command is for the host.
 
+In `sandpit.yaml`, the key `devcontainer: true` does the same.
+
 For full control, write the files of Sandpit by hand. The image goes into a
 Dockerfile, and all other values go into `sandpit.yaml`. For example, this
 `devcontainer.json`:
@@ -139,11 +142,12 @@ Dockerfile, and all other values go into `sandpit.yaml`. For example, this
 becomes two files.
 
 1. Write a Dockerfile that starts from a base template of Sandpit. The template
-   of this example has Node.js, Python, Go and other languages, so you add only
-   what is missing. A feature becomes one or more `RUN` lines:
+   of this example has Node.js, Python and Docker Engine, so you add only what
+   is missing. For Go, Java, Rust or a browser, start from `base:1`. A feature
+   becomes one or more `RUN` lines:
 
    ```dockerfile
-   FROM ghcr.io/itbm-labs/sandpit/base:1
+   FROM ghcr.io/itbm-labs/sandpit/base:1-docker
 
    USER root
    RUN apt-get update \
@@ -209,12 +213,12 @@ templates. See [Use another base template](templates.md#use-another-base-templat
 | `mounts` with `type=volume` | `shadows` for a folder of the project. The disk of the sandbox keeps all other folders. |
 | `workspaceFolder`, `workspaceMount` | Not necessary. The project has the same path in the sandbox as on the host. |
 | `onCreateCommand`, `updateContentCommand`, `postCreateCommand` | `setup`. The lines run one time, in the sandbox. |
-| `postStartCommand`, `postAttachCommand` | No equal in `sandpit.yaml`. |
+| `postStartCommand`, `postAttachCommand` | No equal in `sandpit.yaml`. `sandpit run --devcontainer` runs `postStartCommand` at each start. |
 | `initializeCommand` | No equal. The file cannot run a command on the host. |
 | `remoteUser`, `containerUser` | The user is always `agent`, with `sudo`. |
 | `hostRequirements` | `resources`. There is no GPU. |
 | `runArgs`, `privileged`, `capAdd`, `securityOpt` | No equal. |
-| `dockerComposeFile` | Run `docker compose up` in the sandbox. On gVisor, Docker has limits. |
+| `dockerComposeFile` | `--devcontainer` refuses such a file. Run `docker compose up` in the sandbox. On gVisor, Docker has limits. |
 | `customizations` | Install the extensions in your editor after `sandpit editor open`. See [Editors](editors.md). |
 
 ### Use your editor

@@ -76,6 +76,8 @@ We compared the commands with the
   Sandpit forwards only the keys that you name, and asks before each
   signature. See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
 - **TCP only.** Sandpit has no rule for outbound UDP.
+- **You can leave the agent.** Press Ctrl-P Ctrl-Q, and the agent keeps
+  running. In `sbx`, `--detach-keys` is only for cloud sandboxes.
 
 ## Commands
 
@@ -99,8 +101,8 @@ different. The [CLI reference](cli.md) has all of them.
 | `sbx reset` | `sandpit reset`. It keeps the secrets and the templates. With `--all`, it removes everything. |
 | `sbx setup ssh`, `sbx setup ssh remove` | `sandpit editor setup`, `sandpit editor remove` |
 | `sbx port unpublish my-sandbox 3000:8080` | `sandpit port rm my-sandbox 3000` |
-| `sbx template save my-sandbox my-image:1` | `sandpit template save my-sandbox my-image:1` |
-| `sbx template save --output FILE` | `sandpit template save`, then `sandpit template export my-image:1 -o FILE` |
+| `sbx template save my-sandbox my-image:1` | `sandpit template save --stop my-sandbox my-image:1`. Sandpit saves only a stopped sandbox. `--stop` stops it, and starts it again after the save. |
+| `sbx template save --output FILE` | `sandpit template save` as above, then `sandpit template export my-image:1 -o FILE` |
 | `sbx volume ls`, `sbx volume rm` | `sandpit kit volumes ls`, `sandpit kit volumes rm` |
 | `sbx skills add`, `ls`, `rm`, `update` | `sandpit skill add`, `ls`, `rm`, `update` |
 | `sbx skills import` | `--agent-config` gives a sandbox a copy of your own skills and instructions. |
@@ -186,16 +188,20 @@ services, use `sandpit secret services`.
 
 ## Kits
 
-Sandpit makes sandboxes from kits of the same open format. See
-[Kits](kits.md) for the capability types that work.
+Sandpit uses kits of version 3 of the Docker Sandbox Kit Specification. It does
+not read the kits of version 1 and 2, which have a `spec.yaml` file. To change
+such a kit, see
+[Migrate a kit from v2 to v3](https://docs.docker.com/sandboxes/kits/migrate/)
+in the documentation of Docker. See [Kits](kits.md) for the capability types
+that work.
 
 | Docker Sandboxes | Sandpit |
 | --- | --- |
-| `sbx kit pack DIR` | `sandpit kit build -t NAME:TAG DIR` |
-| `sbx kit validate DIR`, `sbx kit inspect REF` | `sandpit kit inspect REF` |
-| `sbx kit push DIR REF` | `sandpit kit push DIR REF` |
-| `sbx kit sign` | `sandpit kit push --key FILE` |
-| `sbx kit pull REF` | `sandpit kit pull REF` |
+| `docker buildx build DIR -f DIR/NAME.yaml -t REF --push` | `sandpit kit push DIR REF` |
+| The same command with no `--push` | `sandpit kit build -t REF DIR` |
+| `sbx kit pack`, `sbx kit push`, `sbx kit pull` | No equal: these commands are for kits of version 1 and 2. For a kit of version 3, use the commands above and `sandpit kit pull REF`. |
+| `sbx kit validate ./DIR`, `sbx kit inspect REF` | `sandpit kit inspect ./DIR`, `sandpit kit inspect REF` |
+| `sbx kit sign --key FILE REF` | `sandpit kit push --key FILE DIR REF`. Sandpit signs only with a key. |
 | `sbx kit add my-sandbox KIT` | Make the sandbox again with `--kit`. |
 
 ## MCP servers
@@ -278,7 +284,7 @@ $ sandpit env up --dry-run
 | `args`, and `--env-arg NAME=VALUE` | `args`, and `--arg NAME=VALUE` |
 | `ports`, with `sandbox`, `host` and `hostIP` | `ports: ["HOST_IP:HOST:GUEST"]` |
 | `secrets`, with a value, `ref` or `command` | `secrets.require` names a service, and `secrets.custom` defines a custom secret. The file never has a value: `env up` asks for it. |
-| `mcp.servers` | `mcp.servers`. Each sandbox can select its servers with its own `mcp` key. |
+| `mcp.servers` | `mcp.servers`. Each sandbox can select its servers with its own `mcp` key. Approve each server with `sandpit mcp approve NAME --sandbox my-sandbox`. |
 | `lifecycle` | Not possible: the file cannot run a command on the host. The lines of `setup` run in the sandbox. |
 
 | Docker Sandboxes | Sandpit |
@@ -307,8 +313,8 @@ Change the host names in your editor settings and scripts. See
 - The variables `IS_SANDBOX=1` and `SANDBOX_NAME` have the same meaning in
   both products.
 - The user is `agent`, and it has `sudo`.
-- On the libkrun, vz and openvmm backends, the sandbox has its own Docker
-  Engine. On gVisor, Docker has limits. See
+- With the default template, the sandbox has its own Docker Engine. On the
+  gVisor backend, Docker has limits. See
   [Troubleshooting](troubleshooting.md).
 
 ## What has no equal in Sandpit
@@ -317,15 +323,16 @@ Change the host names in your editor settings and scripts. See
   web console.
 - Inference credits of Docker, and the service that manages the policy of an
   organisation. Sandpit has a signed policy file for this.
-- GPU and USB devices in the sandbox: `--gpu` and `--usb`.
+- GPU and USB devices in the sandbox: `--gpu`, and the keys `gpu` and `usb` of
+  `sandboxOptions`.
 - Rules for outbound UDP, and rules for the query of a URL.
 - The Devin agent. You can write an agent file for it. See
   [Your own agents](agents.md#your-own-agents).
 - Commands on the host from the environment file, and the keys `entrypoint`,
   `bindings` and `registries` of that file.
 - Kits that you add to a sandbox that exists.
-- A second host file for the SSH names, and the managed profiles for desktop
-  apps of `sbx setup ssh --auto-create`.
+- Other host names for SSH (`sbx setup ssh --alias`), and the managed profiles
+  for desktop apps (`sbx setup ssh --auto-create`).
 
 Docker and Docker Sandboxes are trademarks of Docker, Inc. Sandpit is not part
 of Docker, Inc. and Docker, Inc. does not support it.
