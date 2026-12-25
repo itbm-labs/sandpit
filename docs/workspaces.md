@@ -508,9 +508,8 @@ Sandpit follows symbolic links before it checks a folder.
 In a terminal, Sandpit tells what the agent can read, and asks:
 
 ```console
-$ cd ~
-$ sandpit run claude
-Warning: the workspace /home/sam is your home folder. An agent in the sandbox can read all your files, also ~/.ssh (SSH keys), ~/.aws (AWS credentials).
+$ sandpit run claude ~/src/my-app --mount ~/.aws:~/.aws:ro
+Warning: the mount /home/sam/.aws has private data. An agent in the sandbox can read ~/.aws (AWS credentials).
 Give the sandbox this folder all the same? [y/N]
 ```
 
@@ -525,8 +524,18 @@ With no terminal, or with `--no-input`, the command stops. To accept the
 folder with no question, add `--allow-sensitive-folders` to `sandpit run`,
 `sandpit create`, `sandpit env up` or `sandpit move`.
 
-The home folder usually also holds the data folder of Sandpit, which a
-sandbox must never see. Then you cannot use the home folder at all.
+A sandbox must never see the folders of Sandpit. So you cannot use a folder
+that holds one of them, also not with `--allow-sensitive-folders`. Your home
+folder usually does, because the data folder is `~/.local/share/sandpit`:
+
+```console
+$ cd ~
+$ sandpit run claude
+Error: the workspace /home/sam is your home folder. An agent in the sandbox can read all your files, also ~/.ssh (SSH keys), ~/.aws (AWS credentials). It also holds the Sandpit folder /home/sam/.local/share/sandpit, which a sandbox must not see
+Hint: Use a project folder, or run the agent with no host folder: --mode mountless.
+```
+
+The settings are in `~/.config/sandpit`, so `~/.config` has the same limit.
 
 The daemon does the same check for each client. The desktop app asks in a
 dialog of its own. A request to the API gets `403 forbidden` with

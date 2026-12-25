@@ -111,9 +111,26 @@ func TestHomeHoldsSandpitFolders(t *testing.T) {
 	h.term.isTerm = true
 	h.paths.DataDir = filepath.Join(home, ".local", "share", "sandpit")
 	h.stdin = strings.NewReader("y\n")
-	h.mustRun(125, "create", "claude", home, "--allow-sensitive-folders=false")
-	if !strings.Contains(h.errs(), "It also holds the Sandpit folder") || strings.Contains(h.errs(), "[y/N]") {
-		t.Errorf("stderr = %q", h.errs())
+	for _, args := range [][]string{{"--allow-sensitive-folders=false"}, {"--allow-sensitive-folders"}, nil} {
+		h.mustRun(125, append([]string{"create", "claude", home}, args...)...)
+		if !strings.Contains(h.errs(), "It also holds the Sandpit folder") || strings.Contains(h.errs(), "[y/N]") {
+			t.Errorf("%q: stderr = %q", args, h.errs())
+		}
+	}
+	// The error comes before the question for a login. ~/.config holds the
+	// folder with the settings.
+	h.paths.ConfigDir = filepath.Join(home, ".config", "sandpit")
+	if err := os.MkdirAll(h.paths.ConfigDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{home, filepath.Join(home, ".config")} {
+		h.mustRun(125, "run", "codex", dir, "--allow-sensitive-folders")
+		if !strings.Contains(h.errs(), "holds the Sandpit folder") || strings.Contains(h.errs(), "OpenAI") || strings.Contains(h.errs(), "openai") {
+			t.Errorf("%s: stderr = %q", dir, h.errs())
+		}
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+		t.Errorf("%d create requests", n)
 	}
 }
 

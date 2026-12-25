@@ -109,7 +109,7 @@ The output has one row for each entry: KEY, NAME, STATE and ACTION.`,
 		RunE: func(cmd *cobra.Command, args []string) error { return a.envUp(cmd, args, o) },
 	}
 	fs := cmd.Flags()
-	fs.BoolVar(&o.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh")
+	fs.BoolVar(&o.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted")
 	fs.StringVarP(&o.file, "file", "f", "", "path of the environment file (default: sandpit.yaml in this folder or in a parent folder)")
 	fs.BoolVar(&o.yes, "yes", false, "accept the plan and answer yes to each question; up still asks for secret values")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "show the plan and change nothing")

@@ -49,14 +49,15 @@ func (a *app) daemonInfo(ctx context.Context, c *client.Client) (*api.SystemInfo
 
 // allowSensitive asks for the sensitive folders of a create request on this
 // computer. When the user accepts them, or gave the flag, the request tells
-// it to the daemon.
+// it to the daemon. The flag does not help for a folder that the daemon never
+// accepts, so the error for it comes here, before a login and a build.
 func (a *app) allowSensitive(ctx context.Context, c *client.Client, req *api.SandboxCreate) error {
-	if !a.remote() && req.AllowSensitiveFolders == nil {
+	if !a.remote() {
 		text, never := a.sensitiveText(*req)
 		switch {
 		case never:
 			return &cmdError{msg: text, hint: sensitiveNoFolder}
-		case text != "":
+		case text != "" && req.AllowSensitiveFolders == nil:
 			if err := a.askSensitive(text); err != nil {
 				return err
 			}
@@ -78,8 +79,8 @@ func (a *app) allowSensitive(ctx context.Context, c *client.Client, req *api.San
 }
 
 // sensitiveText returns the text for the sensitive folders of a request, or
-// "". never tells that a folder holds the folders of Sandpit, which the
-// daemon never accepts.
+// "". never tells that a folder holds a folder of Sandpit, which the daemon
+// never accepts.
 func (a *app) sensitiveText(req api.SandboxCreate) (text string, never bool) {
 	if a.probes == nil || a.probes.homeFolders == nil {
 		return "", false
@@ -97,21 +98,24 @@ func (a *app) sensitiveText(req api.SandboxCreate) (text string, never bool) {
 	var found []string
 	for _, f := range list {
 		s := workspace.CheckSensitive(f.path, a.probes.homeFolders(f.path))
-		if s == nil {
-			continue
-		}
-		if d := a.sandpitFolderIn(s); d != "" {
+		d := a.sandpitFolderIn(f.path)
+		switch {
+		case d != "" && s != nil && s.Home != "":
 			return fmt.Sprintf("%s%s. It also holds the Sandpit folder %s, which a sandbox must not see", f.what, clean(s.Text()), clean(d)), true
+		case d != "":
+			return fmt.Sprintf("%s%s holds the Sandpit folder %s, which a sandbox must not see", f.what, clean(f.path), clean(d)), true
+		case s != nil:
+			found = append(found, f.what+clean(s.Text()))
 		}
-		found = append(found, f.what+clean(s.Text()))
 	}
 	return strings.Join(found, ". Also, "), false
 }
 
-// sandpitFolderIn returns a folder of Sandpit that the home folder s, or
-// the folder that holds it, has, or "".
-func (a *app) sandpitFolderIn(s *workspace.Sensitive) string {
-	if s.Home == "" || a.d.Paths == nil {
+// sandpitFolderIn returns a folder of Sandpit that the host folder dir is or
+// holds, or "". The home folder usually holds all of them, and ~/.config the
+// one with the settings.
+func (a *app) sandpitFolderIn(dir string) string {
+	if a.d.Paths == nil {
 		return ""
 	}
 	p, err := a.d.Paths()
@@ -119,7 +123,7 @@ func (a *app) sandpitFolderIn(s *workspace.Sensitive) string {
 		return ""
 	}
 	for _, d := range []string{p.DataDir, p.ConfigDir, p.StateDir} {
-		if d != "" && workspace.Holds(s.Path, d) {
+		if d != "" && workspace.Holds(dir, d) {
 			return d
 		}
 	}
