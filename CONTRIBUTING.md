@@ -348,7 +348,7 @@ These variables change the end-to-end tests:
 | `SANDPIT_E2E_<NAME>` | A built copy of a test program in `test/e2e/testdata/<name>`. The variable has the name in upper case, with `_` for `-`. See the table of test programs below. |
 | `SANDPIT_E2E_DOCKER_TEMPLATE` | The template of the Docker Engine tests. The default is `docker:29.10.1-dind`, pinned by digest. |
 | `SANDPIT_E2E_GIT_TEMPLATE` | The template of the clone mode tests. It must have Git. The default is `alpine/git:v2.54.1`, pinned by digest. |
-| `SANDPIT_E2E_AGENT_TEMPLATES` | The templates of the agent smoke tests, as `AGENT=REF` items with commas between them. For example: `copilot=docker-archive:/tmp/copilot.tar,kiro=docker-archive:/tmp/kiro.tar`. The smoke test of an agent that is not in the list skips. |
+| `SANDPIT_E2E_AGENT_TEMPLATES` | The templates of the agent smoke tests, as `AGENT=REF` items with commas between them. For example: `copilot=docker-archive:/tmp/copilot.tar,kiro=docker-archive:/tmp/kiro.tar`. The smoke test of an agent that is not in the list skips. `TestAgentSmokeTerminal` also needs a pseudo terminal, so it skips on Windows. |
 | `SANDPIT_E2E_SSHD` | The `sshd` program of the tests over SSH, for example `/usr/sbin/sshd`. Each test starts its own `sshd` as the test user on 127.0.0.1, with its own keys and configuration. The tests also need `ssh` in `PATH`. Without the variable, they skip. |
 | `SANDPIT_E2E_MOTO` | `1` or the URL of a moto server, for `TestCredentialHelperAWS`. With `1`, the test starts `moto_server` from `PATH`. The test also needs the AWS CLI (`aws`) in `PATH`. Without the variable, the test skips. |
 | `SANDPIT_E2E_ORG` | Set it to `1` to run the tests of the organisation policy. They need a test build of `bin/` (`GOFLAGS=-tags=e2e make build`), because only a test build reads `SANDPIT_ORG_POLICY_DIR`. As a normal user, they also need `SANDPIT_E2E_ORG_BUNDLES`. |
@@ -554,6 +554,7 @@ phase 2. Some tests need more than a gVisor host. The variables of
 | Display | `internal/display`, `internal/guest/agent`, `internal/guestproto`, `internal/sandbox`, `internal/server`, `internal/orgpolicy`, `pkg/client`, `internal/cli`, `desktop/internal/bridge`, `desktop/internal/services` | `TestDisplay` (installs TigerVNC, so it needs a network); `TestDesktopDisplay`, `TestDesktopRealDisplay` (see [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app)) |
 | Terminal user interface | `internal/tui`, `internal/termmode`, `internal/termtext`, `internal/recordrule`, `internal/cli` | `TestTUI` |
 | SDKs for TypeScript and Python | `sdk/typescript` and `sdk/python` (`make sdk-test`), `test/sdkfake` | `TestSDKTypeScript`, `TestSDKPython`, `TestSDKTypeScriptSSH`, `TestSDKPythonSSH`. They need npm and Python, and the tests over SSH need `SANDPIT_E2E_SSHD`. |
+| First session with an agent: arguments of one run, `--prompt`, `--continue` and the agent configuration of the user | `internal/agents`, `internal/agentconfig`, `internal/guestproto`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli`, `internal/tui` | `TestAgentSmokeTerminal` with `SANDPIT_E2E_AGENT_TEMPLATES` for `claude`, `codex`, `gemini` or `opencode` |
 | Docker Agent template | `internal/agents`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | Desktop app | `desktop/internal/services`, `desktop/internal/opener`, `desktop/internal/approvalui`, and the front end in `desktop/frontend` | `TestDesktopKits`, `TestDesktopOrgPolicy` |
 
@@ -571,8 +572,8 @@ These are the fuzz targets of the features in the table:
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
 | `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
-| `internal/guest/agent` | `FuzzConfineConfig`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSetGitIdentity`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
-| `internal/guestproto` | `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
+| `internal/guest/agent` | `FuzzConfineConfig`, `FuzzConversationContains`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSetGitIdentity`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
+| `internal/guestproto` | `FuzzAgentConfig`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
 | `internal/hostcreds` | `FuzzParseHostsFile` |
 | `internal/hostopen` | `FuzzParseKitURL` |
 | `internal/kits` | `FuzzCommentDescriptor`, `FuzzGrantStore`, `FuzzKitDescriptor`, `FuzzKitPlan`, `FuzzKitState`, `FuzzParseRef` |
@@ -861,10 +862,10 @@ commit SHAs.
 | `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
 | `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. When the repository cannot push to the registry (see `GHCR_TOKEN` in the table below), the job only builds the template and shows a warning. |
 | `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image, or on a base template that it builds itself when the base job pushed no image. It pushes no image. |
-| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke` and `TestAgentOAuth` on it. |
+| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke`, `TestAgentSmokeTerminal` and `TestAgentOAuth` on it. A pull request that changes `internal/agents` also starts this workflow. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
 | `agents-latest.yml` | MCP configuration check (latest) | `scripts/mcp-config-check.sh --latest`. See [The MCP configuration check](#the-mcp-configuration-check). |
-| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke` and `TestAgentOAuth` on them. It pushes no image. |
+| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex`, `gemini`, `opencode` and `docker-agent` with the latest version of the agent, and runs `TestAgentSmoke`, `TestAgentSmokeTerminal` and `TestAgentOAuth` on them. It pushes no image. |
 | `e2e-openvmm.yml` | Guest artefacts, `openvmm.exe` (amd64) | Calls `guest.yml`, and builds `openvmm.exe` on a GitHub Windows runner with `packaging/windows/build-openvmm.ps1`, or gets it from the cache. |
 | `e2e-openvmm.yml` | End-to-end tests (openvmm) | Each night and on a manual run (with an optional `-run` pattern): the probe of the openvmm backend, then the end-to-end tests with `SANDPIT_E2E_BACKEND=openvmm` on a self-hosted runner with the labels `self-hosted`, `Windows` and `X64` and the Windows Hypervisor Platform. The runner runs as a standard user. The repository variable `SANDPIT_E2E_WINDOWS=true` turns the job on. It never runs for a pull request. |
 | `desktop.yml` | Desktop unit tests (no GTK) | `go vet`, the unit tests (race) and the fuzz targets of the desktop packages that do not need Wails. |

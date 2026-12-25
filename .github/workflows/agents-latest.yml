@@ -3,8 +3,8 @@
 # of the pinned version.
 #
 # The workflow runs each week and on a manual run. It covers the agents
-# that have an OAuth login in Sandpit (claude-code, codex and gemini), and
-# Docker Agent (docker-agent).
+# that have an OAuth login in Sandpit (claude-code, codex and gemini),
+# OpenCode (opencode) and Docker Agent (docker-agent).
 #   - The drift job runs scripts/oauth-drift.sh --latest. The script
 #     downloads the latest npm packages, and checks that they still have
 #     the OAuth values of Sandpit: the client IDs, the endpoints, the
@@ -16,9 +16,12 @@
 #     the SHA-256 of the release binary and gives it to the build. The step
 #     summary shows the pinned and the latest version of each agent. The
 #     job runs the agent smoke test and the agent OAuth test (TestAgentSmoke
-#     and TestAgentOAuth in test/e2e) on the agent image. The tests use
-#     fake secrets, a fake API host and a fake OAuth provider. They do not
-#     connect to the real API hosts or OAuth providers.
+#     and TestAgentOAuth in test/e2e) on the agent image. It also runs the
+#     terminal test (TestAgentSmokeTerminal), except for docker-agent: a new
+#     version of an agent can have a new question at its first start, or
+#     another way to continue a conversation. The tests use fake secrets, a
+#     fake API host and a fake OAuth provider. They do not connect to the
+#     real API hosts or OAuth providers.
 #   - The mcp job runs scripts/mcp-config-check.sh --latest (step
 #     mcp-config-check). It covers claude, codex, gemini, copilot and
 #     opencode. The script installs the latest npm package of each agent,
@@ -119,6 +122,10 @@ jobs:
             agent: gemini
             package: "@google/gemini-cli"
             version-arg: GEMINI_CLI_VERSION
+          - template: opencode
+            agent: opencode
+            package: opencode-ai
+            version-arg: OPENCODE_VERSION
           - template: docker-agent
             agent: docker-agent
             repo: docker/docker-agent
@@ -237,7 +244,8 @@ jobs:
       # The tests give the agent fake secrets and fake OAuth tokens. A test
       # proxy answers the requests to the API hosts and the OAuth
       # providers, so the agent makes no real API call.
-      - name: Smoke test and OAuth test
+      # "TestAgentSmoke" also selects TestAgentSmokeTerminal.
+      - name: Smoke tests and OAuth test
         env:
           TEMPLATE: ${{ matrix.template }}
           AGENT: ${{ matrix.agent }}

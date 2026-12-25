@@ -27,6 +27,11 @@
 #     agent image to a Docker archive and runs the agent smoke test
 #     (TestAgentSmoke in test/e2e) on it: the agent starts, shows its
 #     version and sends a prompt with a fake secret to a fake API host.
+#     For claude-code, codex, gemini and opencode, the job also runs the
+#     terminal test (TestAgentSmokeTerminal in test/e2e): sandpit run opens
+#     the agent at its input prompt with no key press, a detach leaves the
+#     terminal as it was, and the agent continues its last conversation
+#     after a stop of the sandbox. A fake of the model APIs answers.
 #     For claude-code and codex, the job also runs the agent OAuth test
 #     (TestAgentOAuth in test/e2e): the host logs in to a fake OAuth
 #     provider, the agent gets placeholder tokens, and the call of the
@@ -57,9 +62,13 @@ on:
     paths:
       - "templates/**"
       - ".github/workflows/templates.yml"
+  # The smoke job also tests the adapters of the agents, with the real
+  # agents.
   pull_request:
     paths:
       - "templates/**"
+      - "internal/agents/**"
+      - "test/e2e/agent*_test.go"
       - ".github/workflows/templates.yml"
   workflow_dispatch:
 
@@ -224,10 +233,10 @@ jobs:
           docker buildx bake --progress plain --pull --file templates/docker-bake.hcl "$@" "${TEMPLATE}"
 
   # Builds the base template and one agent template, and runs the agent
-  # smoke test and the agent OAuth test on the agent image. The OAuth test
-  # skips for an agent that has no OAuth login in Sandpit. The matrix lists
-  # all the agent templates in templates/docker-bake.hcl (a test in
-  # internal/agents checks this).
+  # smoke tests and the agent OAuth test on the agent image. "TestAgentSmoke"
+  # in the command also selects TestAgentSmokeTerminal. A test skips for an
+  # agent that it does not cover. The matrix lists all the agent templates
+  # in templates/docker-bake.hcl (a test in internal/agents checks this).
   # "agent" is the agent name when it is not the name of the template
   # folder. The job does not push or sign an image.
   smoke:
@@ -299,7 +308,7 @@ jobs:
       # The tests give the agent fake secrets and fake OAuth tokens. A test
       # proxy answers the requests to the API hosts and the OAuth
       # providers, so the agent makes no real API call.
-      - name: Smoke test
+      - name: Smoke tests and OAuth test
         env:
           TEMPLATE: ${{ matrix.template }}
           AGENT: ${{ matrix.agent || matrix.template }}
