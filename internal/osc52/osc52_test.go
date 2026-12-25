@@ -27,20 +27,26 @@ func TestFilter(t *testing.T) {
 		in, out string
 		texts   []string
 	}{
-		"text":           {"a “b” \u00a0c\r\n", "a “b” \u00a0c\r\n", nil},
-		"other":          {"\x1b[31mx\x1b[0m\x1b]0;title\x07\x1b]8;;http://x\x1b\\y", "\x1b[31mx\x1b[0m\x1b]0;title\x07\x1b]8;;http://x\x1b\\y", nil},
-		"near":           {"\x1b]5;x\x07\x1b]521;x\x07\x1b]52\x07\x1bPq\x1b\\", "\x1b]5;x\x07\x1b]521;x\x07\x1b]52\x07\x1bPq\x1b\\", nil},
-		"bel":            {"a\x1b]52;c;" + hi + "\x07b", "ab", []string{"hi"}},
-		"st":             {"a\x1b]52;c;" + hi + "\x1b\\b", "a\x1b\\b", []string{"hi"}},
-		"c1":             {"a\u009d52;c;" + hi + "\u009cb", "ab", []string{"hi"}},
-		"no selection":   {"\x1b]52;;" + hi + "\x07", "", []string{"hi"}},
-		"no padding":     {"\x1b]52;pc;aGk\x07", "", []string{"hi"}},
-		"zeros":          {"\x1b]0052;c;" + hi + "\x07", "", []string{"hi"}},
-		"controls":       {"\x1b\x00]5\x002\x01;c;aG\nk=\x07", "\x00", []string{"hi"}},
-		"delete":         {"\x1b\x7f]52;c;" + hi + "\x07", "\x7f", []string{"hi"}},
-		"escape and c1":  {"\x1b\u009d52;c;" + hi + "\x07\x1b\u00a0", "\x1b\x1b\u00a0", []string{"hi"}},
-		"escape twice":   {"\x1b\x1b]52;c;" + hi + "\x07", "\x1b", []string{"hi"}},
-		"tmux":           {"\x1bPtmux;\x1b\x1b]52;c;" + hi + "\x07\x1b\\", "\x1bPtmux;\x1b\x1b\\", []string{"hi"}},
+		"text":          {"a “b” \u00a0c\r\n", "a “b” \u00a0c\r\n", nil},
+		"other":         {"\x1b[31mx\x1b[0m\x1b]0;title\x07\x1b]8;;http://x\x1b\\y", "\x1b[31mx\x1b[0m\x1b]0;title\x07\x1b]8;;http://x\x1b\\y", nil},
+		"near":          {"\x1b]5;x\x07\x1b]521;x\x07\x1b]52\x07\x1bPq\x1b\\", "\x1b]5;x\x07\x1b]521;x\x07\x1b]52\x07\x1bPq\x1b\\", nil},
+		"bel":           {"a\x1b]52;c;" + hi + "\x07b", "ab", []string{"hi"}},
+		"st":            {"a\x1b]52;c;" + hi + "\x1b\\b", "a\x1b\\b", []string{"hi"}},
+		"c1":            {"a\u009d52;c;" + hi + "\u009cb", "ab", []string{"hi"}},
+		"no selection":  {"\x1b]52;;" + hi + "\x07", "", []string{"hi"}},
+		"no padding":    {"\x1b]52;pc;aGk\x07", "", []string{"hi"}},
+		"zeros":         {"\x1b]0052;c;" + hi + "\x07", "", []string{"hi"}},
+		"controls":      {"\x1b\x00]5\x002\x01;c;aG\nk=\x07", "\x00", []string{"hi"}},
+		"delete":        {"\x1b\x7f]52;c;" + hi + "\x07", "\x7f", []string{"hi"}},
+		"escape and c1": {"\x1b\u009d52;c;" + hi + "\x07\x1b\u00a0", "\x1b\x1b\\\x1b\u00a0", []string{"hi"}},
+		"escape twice":  {"\x1b\x1b]52;c;" + hi + "\x07", "\x1b\x1b\\", []string{"hi"}},
+		"tmux":          {"\x1bPtmux;\x1b\x1b]52;c;" + hi + "\x07\x1b\\", "\x1bPtmux;\x1b\x1b\\\x1b\\", []string{"hi"}},
+		// The parts around a dropped sequence must not be a new sequence.
+		"join escape":    {"\x1b\x1b]52;c;" + hi + "\x07]52;c;?\x07", "\x1b\x1b\\]52;c;?\x07", []string{"hi"}},
+		"join number":    {"\x1b]5\x1b]52;c;" + hi + "\x072;c;?\x07", "\x1b]5\x1b\\2;c;?\x07", []string{"hi"}},
+		"join c1":        {"\xc2\x1b]52;c;" + hi + "\x07\x9d52;c;?\x07", "\xc2\x1b\\\x9d52;c;?\x07", []string{"hi"}},
+		"join iterm":     {"\x1b]1337;Co\u009d5522;\x07py=:" + hi + "\x07", "\x1b]1337;Co\x1b\\py=:" + hi + "\x07", nil},
+		"join twice":     {"\x1b\x1b]52;;\x07\x1b]52;;\x07]52;;?\x07", "\x1b\x1b\\]52;;?\x07", nil},
 		"in a title":     {"\x1b]0;x\x1b]52;c;" + hi + "\x07", "\x1b]0;x", []string{"hi"}},
 		"read":           {"\x1b]52;c;?\x07\x1b]52;c;?\x1b\\x", "\x1b\\x", nil},
 		"clear":          {"\x1b]52;c;\x07\x1b]52;c;!\x07x", "x", nil},
@@ -94,6 +100,9 @@ func FuzzFilter(f *testing.F) {
 	f.Add("\x1bPtmux;\x1b\x1b]52;c;?\x07\x1b\\", 1)
 	f.Add("\x1b\x7f]52;c;?\x07\x1b\u009d52;c;?\x07", 1)
 	f.Add("\u009d052;c;aGk=\u009c\x1b]1337;Copy=:YQ==\x07", 2)
+	f.Add("\x1b\x1b]52;c;aGk=\x07]52;c;?\x07", 1)
+	f.Add("\x1b]5\x1b]52;c;aGk=\x072;c;?\x07", 2)
+	f.Add("\xc2\x1b]52;c;aGk=\x07\x9d52;c;?\x07", 3)
 	f.Fuzz(func(t *testing.T, s string, n int) {
 		if n < 1 || n > 64 || len(s) > 4<<10 {
 			return
