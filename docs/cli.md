@@ -62,14 +62,21 @@ To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
 Attach to the agent session of a sandbox.
 
 ```text
-sandpit attach NAME
+sandpit attach NAME [flags]
 ```
 
 Attach connects the terminal to the agent session of a sandbox. It starts
 the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps
-running, also when the terminal closes.
+running, also when the terminal closes. To detach with other keys, use
+--detach-keys or the setting detach_keys.
 
 When the daemon restarts, attach connects again for up to 30 seconds.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--detach-keys STRING` | The keys that detach, for example ctrl-a,d; "" turns them off (default: the setting detach_keys, ctrl-p,ctrl-q). |
 
 ### sandpit create
 
@@ -461,6 +468,7 @@ the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. When the daemon restarts, run connects to the agent again.
+To detach with other keys, use --detach-keys or the setting detach_keys.
 Run returns the exit code of the agent.
 
 Press Ctrl-C during the create to cancel it. The daemon then removes the new
@@ -474,6 +482,7 @@ Options:
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
+| `--detach-keys STRING` | The keys that detach, for example ctrl-a,d; "" turns them off (default: the setting detach_keys, ctrl-p,ctrl-q). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
@@ -832,14 +841,16 @@ sandbox that does not run.
 
 With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. A
 signal to the CLI, for example when the terminal closes, also detaches: the
-command keeps running. Without -t, the CLI sends signals (for example
-Ctrl-C) to the command.
+command keeps running. To detach with other keys, use --detach-keys or the
+setting detach_keys. Without -t, the CLI sends signals (for example Ctrl-C)
+to the command.
 
 Options:
 
 | Option | Description |
 | --- | --- |
 | `-d, --detach` | Start the command and do not attach; print the exec ID. |
+| `--detach-keys STRING` | The keys that detach, for example ctrl-a,d; "" turns them off (default: the setting detach_keys, ctrl-p,ctrl-q). |
 | `-e, --env STRING` | Environment variable K=V (repeatable). |
 | `-i, --interactive` | Send stdin to the command. |
 | `--no-start` | Fail when the sandbox is not running; do not start it. |
@@ -2675,6 +2686,8 @@ must have a name: a tag in the archive, or the annotation
 io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
 layout.
 
+Press Ctrl-C to cancel a pull. The daemon then stops the download.
+
 Options:
 
 | Option | Description |
@@ -3676,6 +3689,9 @@ The events of the daemon update the dashboard live. Each list keeps at most
 
 Keys in the Sandboxes tab:
   - Up and Down, or k and j: select a sandbox.
+  - n: create a sandbox. A form asks for the agent, the folder, the mode,
+    the name and the template. The tab shows the progress, and then offers
+    to attach. C cancels the create.
   - Enter: show the details of the selected sandbox.
   - a: attach to the agent session of the selected sandbox.
   - t: open a shell in the selected sandbox.
@@ -3685,12 +3701,22 @@ Keys in the Sandboxes tab:
   - S: stop the selected sandbox.
   - x: remove the selected sandbox. The dashboard asks first.
 
-The details of a sandbox have three parts: Info, Network and Ports. Left
-and Right, or h and l, go to the previous or the next part. In the Info
-part, the keys a, t, s and S work as in the Sandboxes tab. The Network part
-shows the network log of the sandbox, and has the keys of the Network tab.
-Esc closes the details. With --sandbox, the dashboard shows the details of
-that sandbox first.
+The details of a sandbox have these parts: Info, Network, Ports, Changes
+and MCP. Left and Right, or h and l, go to the previous or the next part.
+In the Info part, the keys a, t, s and S work as in the Sandboxes tab. The
+Network part shows the network log of the sandbox, and has the keys of the
+Network tab. In the Ports part, p publishes a port and x removes one. Esc
+closes the details. With --sandbox, the dashboard shows the details of that
+sandbox first.
+
+The Changes part lists the changes of a sandbox in review mode:
+  - Enter: show the patch of the selected change.
+  - Space: select the change for apply and discard. * selects all or none.
+  - a: apply the selected changes to the host. The dashboard asks first.
+  - d: discard the selected changes. The dashboard asks first.
+The MCP part lists the MCP servers with their state and their last error,
+and shows the command that approves or logs in to a server. Enter connects
+to the servers and checks them.
 
 Keys in the Approvals tab:
   - Enter or o: allow the selected request once.
@@ -3733,7 +3759,7 @@ press r. Up and Down, or k and j, scroll the text.
 
 An attach or a shell gives the terminal to the session. Press Ctrl-P Ctrl-Q
 to go back to the dashboard. The session keeps running. A stopped sandbox
-starts first.
+starts first. The setting detach_keys changes these keys.
 
 The key e gives the terminal to sandpit editor open for a short time. It
 can ask to add the Include line to ~/.ssh/config. It waits for Enter after
