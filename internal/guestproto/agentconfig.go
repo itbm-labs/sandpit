@@ -25,7 +25,7 @@ import (
 //     .claude/skills/review. Each one becomes a link to the same path in
 //     AgentConfigDir. An item that the sandbox has already wins.
 //   - Dirs: the folders where the guest agent removes the links of an
-//     earlier start that are not in Links.
+//     earlier start that are not in Links, also one folder deeper.
 //
 // All paths are relative to the home folder of the agent user. A guest agent
 // of an earlier version ignores Config.AgentConfig. The hello answer lists

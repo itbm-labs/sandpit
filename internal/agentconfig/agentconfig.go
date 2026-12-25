@@ -121,8 +121,9 @@ func Look(home string, uc *agents.UserConfig) Found {
 type Result struct {
 	// Text is the text of the instruction file, or "".
 	Text string
-	// Links are the items of the folders, relative to the home folder and to
-	// the folder of the copy.
+	// Links are the files and folders that the sandbox needs a link to,
+	// relative to the home folder and to the folder of the copy: the items
+	// of the folders, or the entries of a skill (UserFolder.NoDirLinks).
 	Links []string
 	// Notes are texts for the user: the links that Stage followed, and the
 	// files that it left out.
@@ -343,19 +344,48 @@ func (s *stage) folder(d agents.UserFolder) error {
 			continue
 		}
 		// A folder of commands with no command makes no folder.
-		if _, err := os.Lstat(join(s.dst, rel)); err == nil {
-			s.links = append(s.links, rel)
-			s.paths += len(rel)
+		if _, err := os.Lstat(join(s.dst, rel)); err != nil {
+			continue
+		}
+		links := []string{rel}
+		if d.NoDirLinks {
+			links = nil
+			list, err := os.ReadDir(join(s.dst, rel))
+			if err != nil {
+				return err
+			}
+			for _, de := range list {
+				links = append(links, path.Join(rel, de.Name()))
+			}
+		}
+		if !s.addLinks(links) {
+			s.note(rel, errLarge)
+			if err := os.RemoveAll(join(s.dst, rel)); err != nil {
+				return err
+			}
+			s.files, s.bytes = files, bytes
 		}
 	}
 	return nil
 }
 
+// addLinks adds the links of an item. It returns false when the guest agent
+// does not take so many.
+func (s *stage) addLinks(links []string) bool {
+	n := 0
+	for _, l := range links {
+		n += len(l)
+	}
+	if len(s.links)+len(links) > guestproto.MaxAgentConfigLinks || s.paths+n > maxPaths {
+		return false
+	}
+	s.links = append(s.links, links...)
+	s.paths += n
+	return true
+}
+
 // item copies one item. dir is the real path of its folder.
 func (s *stage) item(d agents.UserFolder, e entry, rel, dir string) error {
-	if len(s.links) >= guestproto.MaxAgentConfigLinks || s.paths+len(rel) > maxPaths {
-		return errLarge
-	}
 	src := join(s.home, rel)
 	if e.link {
 		if !e.dir {

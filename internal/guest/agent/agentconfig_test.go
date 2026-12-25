@@ -136,6 +136,31 @@ func TestWriteAgentConfigOff(t *testing.T) {
 	}
 }
 
+// TestWriteAgentConfigEntries checks a skill that is a folder with links to
+// its entries: the folder goes with the links, unless it has other files.
+func TestWriteAgentConfigEntries(t *testing.T) {
+	c := &guestproto.AgentConfig{
+		Links: []string{".agents/skills/a/SKILL.md", ".agents/skills/b/SKILL.md", ".agents/skills/b/bin"},
+		Dirs:  []string{".agents/skills"},
+	}
+	a, home, log := configAgent(t, c, c.Links...)
+	a.writeAgentConfig()
+	for _, l := range c.Links {
+		if s, err := os.Readlink(filepath.Join(home, l)); err != nil || s != guestproto.AgentConfigDir+"/"+l {
+			t.Errorf("%s: %q, %v", l, s, err)
+		}
+	}
+	writeTestFile(t, filepath.Join(home, ".agents/skills/b/notes"), "of the agent", 0o644)
+	c.Links = nil
+	a.writeAgentConfig()
+	if list, err := os.ReadDir(filepath.Join(home, ".agents/skills")); err != nil || len(list) != 1 || list[0].Name() != "b" {
+		t.Errorf("the skills folder has %v, %v\n%s", list, err, log)
+	}
+	if list, err := os.ReadDir(filepath.Join(home, ".agents/skills/b")); err != nil || len(list) != 1 || list[0].Name() != "notes" {
+		t.Errorf("the folder b has %v, %v", list, err)
+	}
+}
+
 // TestWriteAgentConfigLinks checks that the guest agent follows no link and
 // refuses a configuration that is not valid.
 func TestWriteAgentConfigLinks(t *testing.T) {

@@ -60,7 +60,11 @@ func (a *agent) writeAgentConfig() {
 		want[path.Join(home, l)] = true
 	}
 	for _, d := range c.Dirs {
-		if err := removeConfigLinks(root, u.UID, path.Join(home, d), want); err != nil {
+		dirfd, err := openConfigDir(root, path.Join(home, d), u.UID)
+		if err == nil && dirfd >= 0 {
+			_, err = removeConfigLinks(dirfd, u.UID, path.Join(home, d), want, true)
+		}
+		if err != nil {
 			a.log.printf("remove the old links in ~/%s: %v", d, err)
 		}
 	}
@@ -139,23 +143,38 @@ func setConfigSection(root string, uid, gid int, p, text string) error {
 }
 
 // removeConfigLinks removes the links to guestproto.AgentConfigDir in the
-// folder dir below root that are not in want. want has absolute guest paths.
-func removeConfigLinks(root string, uid int, dir string, want map[string]bool) error {
-	dirfd, err := openConfigDir(root, dir, uid)
-	if err != nil || dirfd < 0 {
-		return err
-	}
+// folder dirfd that are not in want, and closes dirfd. dir is the guest path
+// of the folder, and want has guest paths. With deep, it does the same in the
+// folders in dir, and removes such a folder when it is empty after that: it
+// was the folder of a skill. It returns the number of links that it removed.
+func removeConfigLinks(dirfd, uid int, dir string, want map[string]bool, deep bool) (int, error) {
 	f := os.NewFile(uintptr(dirfd), dir)
 	defer f.Close()
+	removed := 0
 	for {
 		// The folder can have any number of entries: read them in parts.
 		names, err := f.Readdirnames(256)
 		for _, name := range names {
-			if want[path.Join(dir, name)] {
+			p := path.Join(dir, name)
+			var st unix.Stat_t
+			if want[p] || unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
 				continue
 			}
-			var st unix.Stat_t
-			if err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFLNK {
+			if st.Mode&unix.S_IFMT == unix.S_IFDIR && deep {
+				sub, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+				if err != nil || checkAgentDirOwner(sub, uid) != nil {
+					if err == nil {
+						unix.Close(sub)
+					}
+					continue
+				}
+				if n, err := removeConfigLinks(sub, uid, p, want, false); err == nil && n > 0 {
+					// It fails for a folder that has other files.
+					_ = unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR)
+				}
+				continue
+			}
+			if st.Mode&unix.S_IFMT != unix.S_IFLNK {
 				continue
 			}
 			buf := make([]byte, len(guestproto.AgentConfigDir)+1)
@@ -164,14 +183,15 @@ func removeConfigLinks(root string, uid int, dir string, want map[string]bool) e
 				continue
 			}
 			if err := unix.Unlinkat(dirfd, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-				return fmt.Errorf("remove a link: %w", err)
+				return removed, fmt.Errorf("remove a link: %w", err)
 			}
+			removed++
 		}
 		switch {
 		case errors.Is(err, io.EOF), err == nil && len(names) == 0:
-			return nil
+			return removed, nil
 		case err != nil:
-			return fmt.Errorf("read the folder: %w", err)
+			return removed, fmt.Errorf("read the folder: %w", err)
 		}
 	}
 }

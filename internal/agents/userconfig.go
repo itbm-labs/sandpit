@@ -39,6 +39,9 @@ type UserFolder struct {
 	// Skills tells that each folder in Path is a skill: a folder with the
 	// file SKILL.md and other files that it uses.
 	Skills bool
+	// NoDirLinks tells that the agent does not find a skill whose folder is
+	// a link. The sandbox then has a folder with a link to each entry.
+	NoDirLinks bool
 	// Ext are the endings of the files of a folder that has no skills. The
 	// agent reads no other files there.
 	Ext []string
@@ -133,10 +136,11 @@ var (
 		},
 	}
 	// Docker Agent 1.170.1: the agent file of the template turns on the
-	// skills and reads AGENTS.md of the home folder.
+	// skills and reads AGENTS.md of the home folder. The search for skills
+	// follows no link to a folder.
 	dockerAgentConfig = &UserConfig{
 		Instructions: []string{"AGENTS.md"},
 		Target:       "AGENTS.md",
-		Folders:      []UserFolder{skills(sharedSkills)},
+		Folders:      []UserFolder{{Path: sharedSkills, Skills: true, NoDirLinks: true}},
 	}
 )

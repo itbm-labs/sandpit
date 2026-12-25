@@ -260,6 +260,25 @@ func TestStageLinkedFolder(t *testing.T) {
 	}
 }
 
+// TestStageEntries checks an agent that finds no skill whose folder is a
+// link: the links go to the entries of the skill.
+func TestStageEntries(t *testing.T) {
+	home := t.TempDir()
+	write(t, home, map[string]string{
+		"AGENTS.md":                        "Mine.",
+		".agents/skills/a/SKILL.md":        "a",
+		".agents/skills/a/scripts/x/y.sh":  "x",
+		".agents/skills/b/SKILL.md":        "b",
+		".agents/skills/b/credentials.txt": "x",
+	})
+	ag, _ := agents.Lookup("docker-agent")
+	res, err := Stage(home, ag.UserConfig, filepath.Join(t.TempDir(), "copy"))
+	if err != nil || res.Text != "Mine." {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	equal(t, "links", res.Links, []string{".agents/skills/a/SKILL.md", ".agents/skills/a/scripts", ".agents/skills/b/SKILL.md", ".agents/skills/b/credentials.txt"})
+}
+
 // TestStageRefuses checks the instruction files that a sandbox cannot get.
 func TestStageRefuses(t *testing.T) {
 	for _, tt := range []struct{ name, text, want string }{
