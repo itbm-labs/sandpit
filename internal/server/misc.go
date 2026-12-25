@@ -478,8 +478,8 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 	tb, usage := m.DiskUsage(r.Context())
 	out := api.DiskUsage{TemplatesBytes: tb, Sandboxes: make([]api.SandboxUsage, 0, len(usage)), TotalBytes: tb}
 	for _, u := range usage {
-		out.Sandboxes = append(out.Sandboxes, api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes})
-		out.TotalBytes += u.Bytes
+		out.Sandboxes = append(out.Sandboxes, api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes, CheckpointBytes: ptrIf(u.CheckpointBytes)})
+		out.TotalBytes += u.Bytes + u.CheckpointBytes
 	}
 	// The cache of the registry mirror is in the data folder too.
 	if mb := s.mirrorBytes(); mb != nil {

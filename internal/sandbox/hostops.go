@@ -58,13 +58,12 @@ var hostKinds = map[string]bool{
 // cancels. A recreate cannot be cancelled: it removes the old sandbox
 // before it makes the new one.
 var cancelKinds = map[string]bool{
-	OpSecretLogin:    true,
-	OpTemplateSave:   true,
-	OpSandboxImport:  true,
-	OpTemplateImport: true,
-	OpKitPull:        true,
-	OpMCPLogin:       true,
-
+	OpSecretLogin:       true,
+	OpTemplateSave:      true,
+	OpSandboxImport:     true,
+	OpTemplateImport:    true,
+	OpKitPull:           true,
+	OpMCPLogin:          true,
 	OpCheckpointCreate:  true,
 	OpCheckpointRestore: true,
 	OpFork:              true,

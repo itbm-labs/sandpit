@@ -156,6 +156,8 @@ type Server struct {
 	reviews map[string]*reviewData
 	// logins holds the OAuth logins on the host (login.go).
 	logins loginState
+	// checkpoints holds the checkpoints (checkpoints.go).
+	checkpoints checkpointState
 
 	// DropEventsAfter closes an event stream after this number of events,
 	// once for each value. Zero turns it off.
@@ -1457,7 +1459,12 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	du := api.DiskUsage{TemplatesBytes: 3 << 30, Sandboxes: []api.SandboxUsage{}}
 	du.TotalBytes = du.TemplatesBytes
 	for _, sb := range s.Sandboxes {
-		du.Sandboxes = append(du.Sandboxes, api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20})
+		u := api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20}
+		if n := len(s.checkpoints.lists[sb.Id]); n > 0 {
+			u.CheckpointBytes = ptr(int64(n) << 20)
+			du.TotalBytes += *u.CheckpointBytes
+		}
+		du.Sandboxes = append(du.Sandboxes, u)
 		du.TotalBytes += 1 << 20
 	}
 	if !s.NoMirror {

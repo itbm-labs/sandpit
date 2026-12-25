@@ -61,6 +61,12 @@ port on a loopback address only.
 | `deleteSandbox` | DELETE | `/v1/sandboxes/{id}` | `run` |
 | `getSandbox` | GET | `/v1/sandboxes/{id}` | `read` |
 | `applySandboxChanges` | POST | `/v1/sandboxes/{id}/apply` | `run` |
+| `listCheckpoints` | GET | `/v1/sandboxes/{id}/checkpoints` | `read` |
+| `createCheckpoint` | POST | `/v1/sandboxes/{id}/checkpoints` | `run` |
+| `deleteCheckpoint` | DELETE | `/v1/sandboxes/{id}/checkpoints/{checkpoint}` | `run` |
+| `getCheckpoint` | GET | `/v1/sandboxes/{id}/checkpoints/{checkpoint}` | `read` |
+| `diffCheckpoint` | GET | `/v1/sandboxes/{id}/checkpoints/{checkpoint}/diff` | `run` |
+| `restoreCheckpoint` | POST | `/v1/sandboxes/{id}/checkpoints/{checkpoint}/restore` | `run` |
 | `getSandboxDiff` | GET | `/v1/sandboxes/{id}/diff` | `read` |
 | `getSandboxPatch` | GET | `/v1/sandboxes/{id}/diff/patch` | `run` |
 | `postSandboxPatch` | POST | `/v1/sandboxes/{id}/diff/patch` | `run` |
@@ -71,6 +77,7 @@ port on a loopback address only.
 | `getSandboxExportManifest` | GET | `/v1/sandboxes/{id}/export/manifest` | `admin` |
 | `getFiles` | GET | `/v1/sandboxes/{id}/files` | `run` |
 | `putFiles` | PUT | `/v1/sandboxes/{id}/files` | `run` |
+| `forkSandbox` | POST | `/v1/sandboxes/{id}/fork` | `run` |
 | `getSandboxKit` | GET | `/v1/sandboxes/{id}/kit` | `read` |
 | `getSandboxMcp` | GET | `/v1/sandboxes/{id}/mcp` | `read` |
 | `unpublishPort` | DELETE | `/v1/sandboxes/{id}/ports` | `run` |

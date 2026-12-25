@@ -391,6 +391,13 @@ func errOutsideRoots(r *http.Request, field string) *apiError {
 		withHint("Use a folder in the roots of the token. The real path, with the symbolic links resolved, must also be in a root.")
 }
 
+// errWorktreeRoots is the error for a new worktree outside the roots of the
+// token.
+func errWorktreeRoots() *apiError {
+	return forbidden("the worktree folder is not in the roots of the token").
+		withHint("A new worktree goes into the folder REPO.worktrees next to the repository. Use a token with a root that holds both folders.")
+}
+
 // authorizeCreate checks the parts of a create request that need more
 // than the scope of the operation, for example host folders. CreateSandbox
 // calls it before the kits. It returns nil when the request can go on.
@@ -444,8 +451,7 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 	if branch := deref(body.Worktree); branch != "" && ws != "" {
 		p, _ := principalOf(r)
 		if !worktreeInRoots(p.roots, ws, branch) {
-			return forbidden("the worktree folder is not in the roots of the token").
-				withHint("A new worktree goes into the folder REPO.worktrees next to the repository. Use a token with a root that holds both folders.")
+			return errWorktreeRoots()
 		}
 	}
 	return nil
