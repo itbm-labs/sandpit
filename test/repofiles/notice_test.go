@@ -11,7 +11,8 @@ import (
 
 // TestNoticeNamesEachModule checks that NOTICE names each Go module in the
 // programs, for each operating system. Most licences ask for the copyright
-// notice of a module with the binary.
+// notice of a module with the binary. For some modules, NOTICE also gives the
+// version and the address of its source code: the version must be correct.
 func TestNoticeNamesEachModule(t *testing.T) {
 	if testing.Short() {
 		t.Skip("go list can download modules")
@@ -23,9 +24,13 @@ func TestNoticeNamesEachModule(t *testing.T) {
 			named[m] = true
 		}
 	}
+	versions := map[string]string{}
+	for _, m := range regexp.MustCompile(`(\S+/\S+) (v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*)`).FindAllStringSubmatch(read(t, "NOTICE"), -1) {
+		versions[m[1]] = m[2]
+	}
 	missing := map[string]string{}
 	for _, goos := range []string{"linux", "darwin", "windows"} {
-		cmd := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}", "./cmd/...")
+		cmd := exec.Command("go", "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}", "./cmd/...")
 		cmd.Dir = root
 		// With cgo, go list also finds the modules with C code.
 		cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH=amd64", "CGO_ENABLED=1")
@@ -35,9 +40,14 @@ func TestNoticeNamesEachModule(t *testing.T) {
 		if err != nil {
 			t.Fatalf("go list for %s: %v\n%s", goos, err, errOut.String())
 		}
-		for _, m := range strings.Fields(string(out)) {
+		for _, f := range strings.Fields(string(out)) {
+			m, v, _ := strings.Cut(f, "@")
 			if !named[m] {
 				missing[m] = goos
+			}
+			if n := versions[m]; n != "" && n != v {
+				t.Errorf("NOTICE has the version %s of %s, but the program for %s contains %s; correct the version and the address of the source code", n, m, goos, v)
+				delete(versions, m)
 			}
 		}
 	}
