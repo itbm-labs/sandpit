@@ -317,6 +317,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		Target:     ptrIf(op.Target),
 		State:      api.OperationState(op.State),
 		Progress:   ptrIf(op.Progress),
+		Revision:   ptrIf(op.Revision),
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
 	}

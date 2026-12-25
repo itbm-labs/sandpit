@@ -129,6 +129,11 @@ export const DEFAULT_MAX_PATCH_BYTES = 64 * 1024 * 1024;
 // connection breaks, as in the Go SDK.
 const maxAttempts = 3;
 
+// OPERATION_WAIT is the time that one request of wait waits for a change of
+// the operation, in seconds. It is shorter than the idle time after which
+// many proxies close a connection (60 s).
+const OPERATION_WAIT = 30;
+
 /** The options of Sandpit.connect. */
 export interface SandpitOptions {
   /**
@@ -386,6 +391,7 @@ export class Sandpit {
   readonly #origin: string;
   readonly #pollMin: number;
   readonly #pollMax: number;
+  readonly #operationWait: number;
   readonly #maxResponseBytes: number;
 
   private constructor(h: DaemonHost, dispatcher: Dispatcher, token: string, o: SandpitOptions) {
@@ -412,6 +418,9 @@ export class Sandpit {
     }
     this.#pollMin = pollMin;
     this.#pollMax = pollMax;
+    // An ssh:// host has 4 connections, and a request that waits would keep
+    // one of them from the other calls.
+    this.#operationWait = h.kind === "ssh" ? 0 : OPERATION_WAIT;
     this.#maxResponseBytes = o.maxResponseBytes && o.maxResponseBytes > 0 ? o.maxResponseBytes : DEFAULT_MAX_RESPONSE_BYTES;
     this.api = createClient<paths>({
       baseUrl: this.baseUrl,
@@ -970,19 +979,29 @@ export class Sandpit {
   }
 
   /**
-   * wait polls a long operation until it succeeds or fails, and returns
-   * the final operation. The interval starts at 50 ms and grows to 1 s
-   * (see the pollInterval option). For a failed operation, it throws a
-   * SandpitError with the code and the message of the operation error,
-   * and the operation in `operation`.
+   * wait waits until a long operation succeeds or fails, and returns the
+   * final operation. The daemon answers each request when the operation
+   * changes. With an ssh:// host, and with an older daemon, wait polls the
+   * operation: the interval starts at 50 ms and grows to 1 s (see the
+   * pollInterval option). For a failed operation, it throws a SandpitError
+   * with the code and the message of the operation error, and the operation
+   * in `operation`.
    */
   async wait(opId: string, o: WaitOptions = {}): Promise<Operation> {
     let delay = this.#pollMin;
+    let revision = 0;
     let lastState = "";
     let lastProgress = "";
     let first = true;
     for (;;) {
-      const op = await this.getOperation(opId, { signal: o.signal });
+      const start = performance.now();
+      const op = await this.#json(
+        200,
+        this.api.GET("/v1/operations/{id}", {
+          params: { path: { id: opId }, query: { wait: this.#operationWait, revision } },
+          signal: o.signal,
+        }),
+      );
       const progress = op.progress ?? "";
       if (o.onProgress && (first || op.state !== lastState || progress !== lastProgress)) {
         o.onProgress(op);
@@ -996,6 +1015,17 @@ export class Sandpit {
       if (op.state === "failed") {
         throw errorFromOperation(op);
       }
+      // An answer with nothing new comes at the end of the wait. When it
+      // comes sooner, the daemon stops: do not send requests in a loop.
+      if (
+        this.#operationWait > 0 &&
+        op.revision !== undefined &&
+        (op.revision !== revision || performance.now() - start >= delay)
+      ) {
+        revision = op.revision;
+        continue;
+      }
+      // An older daemon answers at once, and its operation has no revision.
       await sleep(delay, o.signal);
       delay = Math.min(Math.floor((delay * 3) / 2), this.#pollMax);
     }

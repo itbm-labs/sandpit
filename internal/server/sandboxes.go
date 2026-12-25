@@ -329,12 +329,26 @@ func (s *server) StopSandbox(w http.ResponseWriter, r *http.Request, id api.Sand
 	s.writeOperation(w, op)
 }
 
-func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string) {
+// maxOperationWait is the longest wait of GetOperation, in seconds.
+const maxOperationWait = 60
+
+func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string, params api.GetOperationParams) {
+	wait, revision := deref(params.Wait), deref(params.Revision)
+	if wait < 0 || wait > maxOperationWait {
+		s.writeError(w, r, invalid("wait must be 0 to %d seconds", maxOperationWait))
+		return
+	}
+	if revision < 0 {
+		s.writeError(w, r, invalid("revision must not be negative"))
+		return
+	}
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
 	}
-	op, err := m.Operation(id)
+	// The wait ends early when the client goes away, when the daemon stops
+	// and when the token of the client is revoked.
+	op, err := m.WaitOperation(r.Context(), id, revision, time.Duration(wait)*time.Second)
 	if err != nil {
 		s.writeError(w, r, err)
 		return

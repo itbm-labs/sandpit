@@ -71,6 +71,9 @@ const (
 	opKeep = time.Hour
 	// maxOps limits the number of operations that the manager keeps.
 	maxOps = 10000
+	// opProgressGap is the shortest time between the start of a wait for an
+	// operation and the answer after a change of only the progress text.
+	opProgressGap = 100 * time.Millisecond
 )
 
 // gatewayAPI is the part of the gateway that the manager uses. Tests
@@ -197,6 +200,9 @@ type manager struct {
 	// opCancels holds the cancel function of the context of each
 	// operation that runs, by operation ID (hostops.go). Guarded by opMu.
 	opCancels map[string]context.CancelCauseFunc
+	// opChange closes at the next change of an operation (waitOperation).
+	// Guarded by opMu.
+	opChange chan struct{}
 
 	checkMu sync.Mutex
 	checks  map[string]*checkState
@@ -277,6 +283,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},
 		opCancels:      map[string]context.CancelCauseFunc{},
+		opChange:       make(chan struct{}),
 		checks:         map[string]*checkState{},
 		startTimeout:   defaultStartTimeout,
 		pullTimeout:    defaultPullTimeout,

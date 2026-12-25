@@ -401,8 +401,8 @@ def apply_sandbox_changes(sandbox: str, req: ReviewApply | Mapping[str, Any], ke
 # Long operations.
 
 
-def get_operation(id: str) -> Call[Operation]:
-    return _json(_get_operation._get_kwargs(id), 200, Operation.from_dict)
+def get_operation(id: str, wait: int | None = None, revision: int | None = None) -> Call[Operation]:
+    return _json(_get_operation._get_kwargs(id, wait=_u(wait), revision=_u(revision)), 200, Operation.from_dict)
 
 
 def cancel_operation(id: str) -> Call[Operation]:

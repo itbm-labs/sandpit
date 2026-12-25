@@ -4,7 +4,7 @@
 // operation.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Sandpit, SandpitError, VERSION, operations, type OperationId } from "../src/index.js";
+import { Sandpit, SandpitError, VERSION, operations, type Operation, type OperationId } from "../src/index.js";
 import { json, startServer, type TestServer } from "./server.js";
 
 interface Case {
@@ -251,5 +251,60 @@ describe("helpers", () => {
     const before = srv.requests.length;
     await sp.startSandbox("sb1", { idempotencyKey: "my-key-1" });
     expect(srv.requests[before].headers["idempotency-key"]).toBe("my-key-1");
+  });
+});
+
+describe("wait", () => {
+  let srv: TestServer;
+
+  beforeAll(async () => {
+    srv = await startServer();
+  });
+
+  afterAll(async () => {
+    await srv?.close();
+  });
+
+  // answers makes the server give one answer after the other.
+  const answers = (list: Partial<Operation>[]) => {
+    srv.requests.length = 0;
+    srv.handler = (_req, res) => {
+      const next = list[Math.min(srv.requests.length, list.length) - 1];
+      json(res, 200, { id: "op-1", kind: "sandbox.start", state: "running", created_at: "2026-01-01T00:00:00Z", ...next });
+    };
+  };
+
+  it("follows the revision of the operation", async () => {
+    answers([{ revision: 2 }, { revision: 4, progress: "unpack" }, { revision: 5, state: "succeeded" }]);
+    // The poll interval of an hour would stop the test.
+    const sp = Sandpit.connect({ host: srv.host, pollInterval: { first: 3_600_000, longest: 3_600_000 } });
+    try {
+      const seen: string[] = [];
+      const op = await sp.wait("op-1", { onProgress: (o) => seen.push(`${o.state} ${o.progress ?? ""}`) });
+      expect(op.state).toBe("succeeded");
+      expect(seen).toEqual(["running ", "running unpack", "succeeded "]);
+      expect(srv.requests.map((r) => r.url.split("?")[1])).toEqual([
+        "wait=30&revision=0",
+        "wait=30&revision=2",
+        "wait=30&revision=4",
+      ]);
+    } finally {
+      await sp.close();
+    }
+  });
+
+  // An older daemon gives no revision. A daemon that stops answers at once
+  // with the same revision.
+  it.each([{}, { revision: 1 }])("polls a daemon that does not wait: %o", async (a) => {
+    answers([a, a, a, { ...a, state: "succeeded" }]);
+    const sp = Sandpit.connect({ host: srv.host, pollInterval: { first: 50, longest: 50 } });
+    try {
+      const start = performance.now();
+      expect((await sp.wait("op-1")).state).toBe("succeeded");
+      expect(performance.now() - start).toBeGreaterThanOrEqual(90);
+      expect(srv.requests.length).toBe(4);
+    } finally {
+      await sp.close();
+    }
   });
 });

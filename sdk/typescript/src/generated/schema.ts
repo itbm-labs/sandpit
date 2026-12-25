@@ -384,6 +384,14 @@ export interface paths {
          * Get a long operation.
          * @description Returns the operation. Below the scope `admin`, the answer has no
          *     `login`.
+         *
+         *     With `wait`, the call waits for a change of the operation. It
+         *     answers when `revision` of the operation is not the value of the
+         *     parameter `revision`, when the operation has ended, or when the time
+         *     is over. To follow an operation, send `wait` and the `revision` of
+         *     the last answer. With no `revision` parameter, the first call
+         *     answers at once. A daemon that does not know `wait` answers at once,
+         *     and its operation has no `revision`: then wait between the calls.
          */
         get: operations["getOperation"];
         put?: never;
@@ -2255,6 +2263,13 @@ export interface components {
             target?: string;
             state: components["schemas"]["OperationState"];
             progress?: string;
+            /**
+             * Format: int64
+             * @description A number that grows with each change of the state, the progress
+             *     text or the login. Give it to `getOperation` to wait for the next
+             *     change. The operation events do not have it.
+             */
+            revision?: number;
             error?: components["schemas"]["Error"];
             sandbox?: components["schemas"]["Sandbox"];
             template?: components["schemas"]["Template"];
@@ -4615,7 +4630,15 @@ export interface operations {
     };
     getOperation: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The longest time to wait for a change, in seconds. The daemon
+                 *     can answer up to 0.1 s after a change of only the progress text.
+                 */
+                wait?: number;
+                /** @description The `revision` that the client has. The daemon ignores it without `wait`. */
+                revision?: number;
+            };
             header?: never;
             path: {
                 id: string;

@@ -194,6 +194,7 @@ func (m *manager) setOperationLogin(id string, l *oauth.HostLogin) error {
 	}
 	c := *l
 	op.Login = &c
+	m.opChangedLocked(op, true)
 	return nil
 }
 

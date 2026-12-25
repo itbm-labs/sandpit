@@ -722,6 +722,12 @@ type Operation struct {
 	// not in the JSON form of the operation, and an operation event never
 	// shows it. Only the API answers of the operation show it.
 	Login *oauth.HostLogin `json:"-"`
+	// Revision grows with each change of the state, the progress text or the
+	// login (see WaitOperation). It is not in the operation events.
+	Revision int64 `json:"-"`
+	// stateRevision is the Revision of the last change that is not only a
+	// change of the progress text.
+	stateRevision int64
 }
 
 // ExecRequest is the input of Exec.
@@ -901,6 +907,14 @@ func (m *Manager) List(ctx context.Context, f ListFilter) []*Sandbox { return m.
 
 // Operation returns an operation. Finished operations stay for 1 hour.
 func (m *Manager) Operation(id string) (*Operation, error) { return m.impl.operation(id) }
+
+// WaitOperation returns an operation when its Revision is not revision, and
+// when it has ended. It waits for this for at most timeout, or until ctx
+// ends, and then returns the operation as it is. After a change of only the
+// progress text, it answers not earlier than opProgressGap after the call.
+func (m *Manager) WaitOperation(ctx context.Context, id string, revision int64, timeout time.Duration) (*Operation, error) {
+	return m.impl.waitOperation(ctx, id, revision, timeout)
+}
 
 // Exec makes a command session in a running sandbox.
 func (m *Manager) Exec(ctx context.Context, key string, req ExecRequest) (*Exec, error) {

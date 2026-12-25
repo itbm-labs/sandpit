@@ -1122,6 +1122,13 @@ export interface Operation {
      */
     "login"?: SecretLogin | null;
     "progress"?: string | null;
+
+    /**
+     * Revision A number that grows with each change of the state, the progress
+     * text or the login. Give it to `getOperation` to wait for the next
+     * change. The operation events do not have it.
+     */
+    "revision"?: number | null;
     "sandbox"?: Sandbox | null;
     "state": OperationState;
 

@@ -94,7 +94,11 @@ func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api
 
 // GetOperation gets a long operation.
 func (c *Client) GetOperation(ctx context.Context, id string) (*api.Operation, error) {
-	resp, err := c.api.GetOperationWithResponse(ctx, id)
+	return c.getOperation(ctx, id, nil)
+}
+
+func (c *Client) getOperation(ctx context.Context, id string, params *api.GetOperationParams) (*api.Operation, error) {
+	resp, err := c.api.GetOperationWithResponse(ctx, id, params)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}

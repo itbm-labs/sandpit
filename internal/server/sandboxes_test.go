@@ -892,3 +892,34 @@ func TestIdemCacheLimits(t *testing.T) {
 		t.Error("an expired entry is replayed")
 	}
 }
+
+// TestGetOperationWait checks the parameters wait and revision, and the
+// field revision of the answer.
+func TestGetOperationWait(t *testing.T) {
+	h := newHarness(t)
+	h.withFakeManager()
+	h.mgr.mu.Lock()
+	h.mgr.ops["op-1"] = &sandbox.Operation{ID: "op-1", Kind: sandbox.OpStart, State: sandbox.OpRunning, Revision: 7}
+	h.mgr.mu.Unlock()
+	last := func() operationWait {
+		h.mgr.mu.Lock()
+		defer h.mgr.mu.Unlock()
+		return h.mgr.lastWait
+	}
+	var op api.Operation
+	h.expect(http.StatusOK, http.MethodGet, "/v1/operations/op-1", nil, &op)
+	if deref(op.Revision) != 7 {
+		t.Errorf("revision %v, want 7", op.Revision)
+	}
+	if got := last(); got != (operationWait{}) {
+		t.Errorf("with no parameters: %+v, want no wait", got)
+	}
+	h.expect(http.StatusOK, http.MethodGet, "/v1/operations/op-1?wait=30&revision=7", nil, &op)
+	if got, want := last(), (operationWait{7, 30 * time.Second}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	for _, q := range []string{"wait=-1", "wait=61", "wait=x", "wait=1&revision=-1", "wait=1&revision=x"} {
+		h.expectError(http.StatusBadRequest, "invalid_argument", http.MethodGet, "/v1/operations/op-1?"+q, nil)
+	}
+	h.expectError(http.StatusNotFound, "not_found", http.MethodGet, "/v1/operations/op-2?wait=30", nil)
+}

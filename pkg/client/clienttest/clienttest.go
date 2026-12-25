@@ -846,8 +846,9 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 
 // GetOperation implements api.ServerInterface. An operation finishes after
 // OpPolls polls. A manual OAuth login finishes only after its code (see
-// login.go).
-func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string) {
+// login.go). It does not wait and gives no revision, as a daemon that does
+// not know the parameter wait.
+func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string, _ api.GetOperationParams) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	op, ok := s.Operations[id]

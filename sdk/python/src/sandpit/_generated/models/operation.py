@@ -33,6 +33,9 @@ class Operation:
             `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
             the MCP server as `<scope>/<name>`.
         progress (str | Unset):
+        revision (int | Unset): A number that grows with each change of the state, the progress
+            text or the login. Give it to `getOperation` to wait for the next
+            change. The operation events do not have it.
         error (Error | Unset):
         sandbox (Sandbox | Unset):
         template (Template | Unset):
@@ -46,6 +49,7 @@ class Operation:
     created_at: datetime.datetime
     target: str | Unset = UNSET
     progress: str | Unset = UNSET
+    revision: int | Unset = UNSET
     error: Error | Unset = UNSET
     sandbox: Sandbox | Unset = UNSET
     template: Template | Unset = UNSET
@@ -65,6 +69,8 @@ class Operation:
         target = self.target
 
         progress = self.progress
+
+        revision = self.revision
 
         error: dict[str, Any] | Unset = UNSET
         if not isinstance(self.error, Unset):
@@ -104,6 +110,8 @@ class Operation:
             field_dict["target"] = target
         if progress is not UNSET:
             field_dict["progress"] = progress
+        if revision is not UNSET:
+            field_dict["revision"] = revision
         if error is not UNSET:
             field_dict["error"] = error
         if sandbox is not UNSET:
@@ -136,6 +144,8 @@ class Operation:
         target = d.pop("target", UNSET)
 
         progress = d.pop("progress", UNSET)
+
+        revision = d.pop("revision", UNSET)
 
         _error = d.pop("error", UNSET)
         error: Error | Unset
@@ -189,6 +199,7 @@ class Operation:
             created_at=created_at,
             target=target,
             progress=progress,
+            revision=revision,
             error=error,
             sandbox=sandbox,
             template=template,

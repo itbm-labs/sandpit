@@ -308,6 +308,50 @@ def _check_segments(url: str) -> None:
             )
 
 
+# The time that one request of wait waits for a change of the operation, in
+# seconds. It is shorter than the idle time after which many proxies close a
+# connection (60 s).
+_OPERATION_WAIT = 30
+
+
+class _OperationPoll:
+    # The parameters of the requests of wait, and the pauses between them, for
+    # Client and AsyncClient.
+
+    def __init__(self, ssh: bool, read_timeout: float | None, poll_min: float, poll_max: float) -> None:
+        self.wait = _OPERATION_WAIT
+        self.revision = 0
+        self._delay = poll_min
+        self._max = poll_max
+        self._start = 0.0
+        if ssh:
+            # The client has 4 ssh connections, and a request that waits
+            # would keep one of them from the other calls.
+            self.wait = 0
+        elif read_timeout is not None:
+            self.wait = max(0, min(self.wait, int(read_timeout / 2)))
+
+    def request(self, op_id: str) -> _ops.Call[Operation]:
+        self._start = time.monotonic()
+        return _ops.get_operation(op_id, self.wait, self.revision)
+
+    def pause(self, op: Operation) -> float:
+        # Returns the time to sleep before the next request, in seconds.
+        # An answer with nothing new comes at the end of the wait. When it
+        # comes sooner, the daemon stops: do not send requests in a loop.
+        if (
+            self.wait > 0
+            and isinstance(op.revision, int)
+            and (op.revision != self.revision or time.monotonic() - self._start >= self._delay)
+        ):
+            self.revision = op.revision
+            return 0
+        # An older daemon answers at once, and its operation has no revision.
+        delay = self._delay
+        self._delay = min(delay * 1.5, self._max)
+        return delay
+
+
 def _stream_timeout(t: httpx2.Timeout) -> httpx2.Timeout:
     # An event stream has no read time limit: the daemon can send nothing
     # for a long time.
@@ -500,6 +544,7 @@ class _Common:
         self.base_url = base_url(s.daemon)
         self.socket = s.daemon.socket if s.daemon.kind == "local" else ""
         self.remote = s.daemon.kind != "local"
+        self._ssh = s.daemon.kind == "ssh"
         self._poll_min = s.poll_min
         self._poll_max = s.poll_max
         self._max = s.max_response_bytes
@@ -1052,18 +1097,20 @@ class Client(_Common):
         return self._retry(lambda key: _ops.submit_operation_code(id, code, key), idempotency_key)
 
     def wait(self, op_id: str, *, on_progress: Callable[[Operation], None] | None = None) -> Operation:
-        """Poll a long operation until it succeeds or fails, and return the final operation.
+        """Wait until a long operation succeeds or fails, and return the final operation.
 
-        The interval starts at 50 ms and grows to 1 s (see poll_interval).
+        The daemon answers each request when the operation changes. With an
+        ssh:// host, and with an older daemon, wait polls the operation:
+        the interval starts at 50 ms and grows to 1 s (see poll_interval).
         on_progress gets the operation each time its state or its progress
         text changes. For a failed operation, wait raises a SandpitError
         with the code and the message of the operation error, and the
         operation in its operation attribute.
         """
-        delay = self._poll_min
+        poll = _OperationPoll(self._ssh, self._http.timeout.read, self._poll_min, self._poll_max)
         last: tuple[str, str] | None = None
         while True:
-            op = self.get_operation(op_id)
+            op = self._execute(poll.request(op_id))
             now = (str(op.state), _progress(op))
             if on_progress is not None and now != last:
                 on_progress(op)
@@ -1072,8 +1119,8 @@ class Client(_Common):
                 return op
             if op.state == "failed":
                 raise error_from_operation(op)
-            time.sleep(delay)
-            delay = min(delay * 1.5, self._poll_max)
+            if (pause := poll.pause(op)) > 0:
+                time.sleep(pause)
 
     # Network policy.
 
@@ -1795,14 +1842,14 @@ class AsyncClient(_Common):
         *,
         on_progress: Callable[[Operation], None] | Callable[[Operation], Awaitable[None]] | None = None,
     ) -> Operation:
-        """Poll a long operation until it succeeds or fails. See Client.wait.
+        """Wait until a long operation succeeds or fails. See Client.wait.
 
         on_progress can be a function or a coroutine function.
         """
-        delay = self._poll_min
+        poll = _OperationPoll(self._ssh, self._http.timeout.read, self._poll_min, self._poll_max)
         last: tuple[str, str] | None = None
         while True:
-            op = await self.get_operation(op_id)
+            op = await self._execute(poll.request(op_id))
             now = (str(op.state), _progress(op))
             if on_progress is not None and now != last:
                 result = on_progress(op)
@@ -1813,8 +1860,8 @@ class AsyncClient(_Common):
                 return op
             if op.state == "failed":
                 raise error_from_operation(op)
-            await anyio.sleep(delay)
-            delay = min(delay * 1.5, self._poll_max)
+            if (pause := poll.pause(op)) > 0:
+                await anyio.sleep(pause)
 
     async def get_policy(self) -> Policy:
         """Get the policy preset and the approval settings."""

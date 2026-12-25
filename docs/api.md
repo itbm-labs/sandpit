@@ -294,8 +294,22 @@ with an operation object:
 | `mcp.login` | `POST /v1/mcp/servers/{scope}/{name}/login` | The server, as `<scope>/<name>`. |
 
 The `state` of an operation is `pending`, `running`, `succeeded` or
-`failed`. Poll `GET /v1/operations/{id}`, or read the `operation` events of
+`failed`. Read `GET /v1/operations/{id}`, or read the `operation` events of
 the event stream. The daemon keeps a finished operation for 1 hour.
+
+To follow an operation, let the daemon wait for the next change:
+
+1. Send `GET /v1/operations/{id}?wait=30`. The answer comes at once.
+2. Read `revision` in the answer.
+3. Send `GET /v1/operations/{id}?wait=30&revision=<revision>`. The answer
+   comes when the state, the progress text or the login changes, and after
+   30 seconds at the latest.
+4. Do steps 2 and 3 again until the state is `succeeded` or `failed`.
+
+`wait` is a number of seconds from 0 to 60. An older daemon ignores `wait`
+and answers at once, and its operation has no `revision`. Then wait for some
+time between two requests. The SDKs do all of this in their `wait` function.
+
 
 - A failed operation has `error`, with the fields of an error answer.
 - When it ends, an operation has `sandbox` with the sandbox, and a
@@ -401,10 +415,10 @@ same workspace, agent and mode exists, the operation returns it.
   `404 not_found` with a hint. The daemon does not build templates: the CLI
   builds them. See [Agent templates on first use](templates.md#agent-templates-on-first-use).
 
-Poll the operation:
+Read the operation (see [Long operations](#long-operations)):
 
 ```console
-$ curl --unix-socket "$SOCK" http://sandpitd/v1/operations/OPERATION_ID
+$ curl --unix-socket "$SOCK" "http://sandpitd/v1/operations/OPERATION_ID?wait=30&revision=1"
 ```
 
 Other calls:
@@ -981,7 +995,8 @@ sandboxes get only placeholders. See
    $ unset CODE
    ```
 
-4. Poll the operation until its state is `succeeded` or `failed`.
+4. Follow the operation until its state is `succeeded` or `failed` (see
+   [Long operations](#long-operations)).
 
 The answer is `202` with an operation of the kind `secret.login`. Its
 `login` field tells you what to do:
