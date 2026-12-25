@@ -1859,8 +1859,9 @@ An ad hoc signature works.
   file was a matter of chance. The kernel patch
   `packaging/guest/patches/0001-virtiofs-add-uid-and-gid-mount-options.patch`
   adds the mount options `uid` and `gid`, and stage 0 gives them the IDs of
-  the agent user. With an older kernel, stage 0 mounts the share with no
-  options.
+  the agent user. With an `sbx@1` kit, stage 0 gives them the IDs of the
+  image user, which it finds in `/etc/passwd` of the new root. With an older
+  kernel, stage 0 mounts the share with no options.
 - The process of Virtualization.framework serves the virtio-fs shares.
   macOS can ask for permission (TCC) for a workspace in Documents,
   Desktop, Downloads or iCloud Drive.

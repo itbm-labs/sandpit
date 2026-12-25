@@ -518,7 +518,8 @@ type Share struct {
 	Path string `json:"path"`
 	// ReadOnly mounts the share read-only.
 	ReadOnly bool `json:"read_only"`
-	// AgentOwner makes all files of the share belong to the agent user.
+	// AgentOwner makes all files of the share belong to the agent user, or
+	// to the image user of an sbx@1 kit (KitConfig.ImageUser).
 	// The virtio-fs server of Virtualization.framework gives no useful
 	// owner: it reports the user of the process that asks. Stage 0 then
 	// mounts the share with the options uid= and gid= of the Sandpit

@@ -5,11 +5,14 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
@@ -186,32 +189,49 @@ func clipText(s string, n int) string {
 	return string(b)
 }
 
-// readAccountFile reads /etc/passwd or /etc/group of the guest, at most
-// maxAccountFile bytes. A file that does not exist is empty.
-func (a *agent) readAccountFile(p string) ([]byte, error) {
-	data, err := readLimited(a.sys.path(p), maxAccountFile+1)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+// readAccountFile reads the file full, which is /etc/passwd or /etc/group
+// of the guest (name), at most maxAccountFile bytes. A file that does not
+// exist is empty.
+func readAccountFile(full, name string) ([]byte, error) {
+	// The image makes the file. O_NONBLOCK: a FIFO must not stop the open.
+	f, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxAccountFile+1))
+	switch {
 	case err != nil:
-		return nil, fmt.Errorf("read %s: %w", p, err)
+		return nil, fmt.Errorf("read %s: %w", name, err)
 	case len(data) > maxAccountFile:
-		return nil, fmt.Errorf("%s has more than %d bytes", p, maxAccountFile)
+		return nil, fmt.Errorf("%s has more than %d bytes", name, maxAccountFile)
 	}
 	return data, nil
 }
 
+// findImageUser finds the image user spec in the account files of the
+// guest. path gives the path of a guest file.
+func findImageUser(path func(string) string, spec string) (userInfo, error) {
+	var files [2][]byte
+	for i, name := range []string{"/etc/passwd", "/etc/group"} {
+		data, err := readAccountFile(path(name), name)
+		if err != nil {
+			return userInfo{}, err
+		}
+		files[i] = data
+	}
+	return resolveImageUser(files[0], files[1], spec)
+}
+
 // lookupImageUser finds the image user of the kit config in the guest.
 func (a *agent) lookupImageUser(spec string) (userInfo, error) {
-	passwd, err := a.readAccountFile("/etc/passwd")
-	if err != nil {
-		return userInfo{}, err
-	}
-	group, err := a.readAccountFile("/etc/group")
-	if err != nil {
-		return userInfo{}, err
-	}
-	return resolveImageUser(passwd, group, spec)
+	return findImageUser(a.sys.path, spec)
 }
 
 // kitBootUser is the part of the boot step of the agent user for a kit
