@@ -645,8 +645,10 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 
 // createSandbox makes a sandbox, waits for it and shows its warnings. When
 // its kits need a kit approval, the wait shows the new permissions and asks
-// (see waitKitOp).
+// (see waitKitOp). Ctrl-C cancels the create on the daemon.
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	ctx, cancel := a.signalContext(ctx)
+	defer cancel()
 	if err := a.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
 		return nil, err
 	}
@@ -660,17 +662,23 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	} else {
 		a.infof("%s for the agent %s...", what, req.Agent)
 	}
-	op, err := c.CreateSandbox(ctx, req)
+	sctx, scancel := startContext(ctx)
+	op, err := c.CreateSandbox(sctx, req)
+	scancel()
 	if err != nil {
-		return nil, err
+		return nil, a.officialError(ctx, c, err)
 	}
+	id, target := op.Id, str(op.Target)
 	if hasKits {
-		op, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))
+		op, err = a.waitKitOp(ctx, c, id, "create", str(req.Name))
 	} else {
-		op, err = a.waitOp(ctx, c, op.Id, "create")
+		op, err = a.waitOp(ctx, c, id, "create")
+	}
+	if ctx.Err() != nil && !ended(op) {
+		return nil, a.cancelCreate(ctx, c, id, target)
 	}
 	if err != nil {
-		return nil, err
+		return nil, a.officialError(ctx, c, err)
 	}
 	sb := op.Sandbox
 	if sb == nil {
@@ -686,6 +694,29 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 		a.cloneNotes(sb)
 	}
 	return sb, nil
+}
+
+// cancelCreate cancels the create opID of the sandbox with the ID target.
+// The daemon can cancel a create until the sandbox is complete. Then the
+// sandbox starts, and an older daemon continues each create: the error tells
+// how to remove the sandbox. It always returns an error.
+func (a *app) cancelCreate(ctx context.Context, c *client.Client, opID, target string) error {
+	name := target
+	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), opCancelWait)
+	defer cancel()
+	if sb, err := c.GetSandbox(gctx, target); err == nil {
+		name = sb.Name
+	}
+	remove := "To stop the sandbox and remove it, run: sandpit rm -f " + clean(name)
+	_, err := a.cancelOp(ctx, c, opID, cancelTexts{
+		what:   "create",
+		done:   "Sandpit removed the new sandbox.",
+		goesOn: "The daemon continues to make sandbox " + clean(name) + ". " + remove,
+	})
+	if err == nil {
+		return &cmdError{msg: "sandbox " + clean(name) + " was complete before the cancel", hint: remove}
+	}
+	return err
 }
 
 // cloneNotes tells how to fetch the work of a new sandbox in clone mode,
@@ -837,6 +868,9 @@ sandbox of the folder that has these kits.
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
+To cancel the create of a new sandbox, press Ctrl-C. The daemon then removes
+the sandbox.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
@@ -926,7 +960,8 @@ func (a *app) createCmd() *cobra.Command {
 		Use:   "create AGENT [PATH...] [-- AGENT_ARGS...]",
 		Short: "Create a sandbox and do not attach",
 		Long: `Create makes a sandbox for a folder (default: the current folder) and an
-agent, and starts it. If the sandbox exists, create returns it.
+agent, and starts it. If the sandbox exists, create returns it. To cancel the
+create, press Ctrl-C. The daemon then removes the new sandbox.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the

@@ -343,40 +343,32 @@ func TestAgentCompletion(t *testing.T) {
 // template build --official makes the version of the settings.
 func TestBuildOfficialVersion(t *testing.T) {
 	h := newHarness(t)
-	h.srv.AgentNewest = map[string]string{"claude": "2.2.0"}
 	build := []string{"-q", "template", "build", "--official", "claude-code"}
 	pinned := mustOfficialRef(t, "claude-code", officialtemplates.DefaultBaseImage())
-	want := func(ref string, updates int) {
+	want := func(ref string) {
 		t.Helper()
 		h.mustRun(0, build...)
 		h.srv.Lock()
 		pulls := slices.Clone(h.srv.Pulls)
 		h.srv.Unlock()
-		if len(pulls) == 0 || pulls[len(pulls)-1] != ref || h.out() != ref+"\n" {
+		// The daemon knows the version and the base image of the settings.
+		if len(pulls) == 0 || pulls[len(pulls)-1] != "claude@" || h.out() != ref+"\n" {
 			t.Errorf("pulls %q, stdout %q, want %s", pulls, h.out(), ref)
 		}
-		if got := h.updates(); len(got) != updates {
+		if got := h.updates(); len(got) != 0 {
 			t.Errorf("updates = %+v", got)
 		}
 	}
-	want(pinned, 0)
-	// A version that the daemon knows.
+	want(pinned)
+	// A version of the settings.
 	known := officialtemplates.Registry + "/claude-code:2-0-0"
 	h.setAgent("claude", func(a *api.AgentInfo) {
 		a.VersionSetting, a.Version, a.Template = ptr("2.0.0"), ptr("2.0.0"), &known
 	})
-	want(known, 0)
-	// The daemon must ask the vendor first.
-	h.setAgent("claude", func(a *api.AgentInfo) {
-		a.VersionSetting, a.Version, a.Template = ptr("latest"), nil, nil
-	})
-	h.mustRun(0, build...)
-	if got := h.updates(); len(got) != 1 || got[0].Version != "latest" || !strings.HasSuffix(h.out(), "2-2-0\n") {
-		t.Errorf("updates = %+v, stdout %q", got, h.out())
-	}
+	want(known)
 	// A template of the settings does not change the official template.
 	h.setAgent("claude", func(a *api.AgentInfo) {
 		a.CustomTemplate, a.VersionSetting, a.Template = true, nil, ptr("docker.io/library/mine:1")
 	})
-	want(pinned, 1)
+	want(pinned)
 }

@@ -379,7 +379,11 @@ func TestOfficialBaseSetting(t *testing.T) {
 	h.srv.Settings.TemplatesBaseImage = &base
 	h.srv.Unlock()
 	h.mustRun(0, "template", "build", "--official", "claude-code")
-	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{ref}) || len(b.commands()) != 0 {
+	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{"claude@"}) || len(b.commands()) != 0 || !strings.HasPrefix(h.out(), "Built "+ref+" ") {
+		t.Errorf("pulls = %q, stdout %q", pulls, h.out())
+	}
+	h.mustRun(0, "template", "build", "--official", "claude-code", "--base", base)
+	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{"claude@", "claude@" + base}) || len(b.commands()) != 0 {
 		t.Errorf("pulls = %q", pulls)
 	}
 	h.mustRun(0, "template", "build", "--official", "claude-code", "--keep")
@@ -420,14 +424,21 @@ func TestTemplateBuildOfficial(t *testing.T) {
 	ref := mustOfficialRef(t, "kiro", base)
 	h := newHarness(t)
 	b, st := officialHost(t, h, base, ref)
-	// The daemon makes the official template.
-	for _, args := range [][]string{{}, {"--base", base}} {
-		h.mustRun(0, append([]string{"template", "build", "--official", "kiro"}, args...)...)
-		if !strings.HasPrefix(h.out(), "Built "+ref+" (template 00000000000") || !strings.Contains(h.errs(), "Making the kiro template.\n") {
-			t.Errorf("%q: output %q, stderr %q", args, h.out(), h.errs())
+	// The daemon makes the official template. The second time, the template
+	// is up to date.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "Built " + ref + " (template 00000000000"},
+		{[]string{"--base", base}, "The template " + ref + " is up to date (template 00000000000"},
+	} {
+		h.mustRun(0, append([]string{"template", "build", "--official", "kiro"}, tc.args...)...)
+		if !strings.HasPrefix(h.out(), tc.want) || !strings.Contains(h.errs(), "Making the kiro template.\n") {
+			t.Errorf("%q: output %q, stderr %q", tc.args, h.out(), h.errs())
 		}
 	}
-	if _, pulls, checks := record(t, h); !slices.Equal(pulls, []string{ref, ref}) || len(checks) != 0 || len(b.commands()) != 0 || len(builderCreates(t, h)) != 0 {
+	if _, pulls, checks := record(t, h); !slices.Equal(pulls, []string{"kiro@", "kiro@" + base}) || len(checks) != 0 || len(b.commands()) != 0 || len(builderCreates(t, h)) != 0 {
 		t.Errorf("pulls %q, checks %q, commands %q", pulls, checks, b.commands())
 	}
 
@@ -488,6 +499,9 @@ func TestTemplateBuildOfficial(t *testing.T) {
 		{[]string{"--official", "kiro", "--base", "oci-layout:/x"}, `bad --base "oci-layout:/x"`},
 		{[]string{"--official", "kiro", "-t", "sandpit.invalid/kiro:1"}, "are for the official templates"},
 		{[]string{"-t", "sandpit.invalid/x:1", "app"}, "are for the official templates"},
+		{[]string{"-t", "docker", "app"}, `bad --tag "docker": docker is the name of a base template of Sandpit; give another name, such as my-template:1`},
+		{[]string{"-t", "slim", "app"}, "slim is the name of a base template"},
+		{[]string{"--official", "kiro", "-t", "full"}, "full is the name of a base template"},
 	} {
 		if code := h.run(append([]string{"template", "build"}, tc.args...)...); code != 125 || !strings.Contains(h.errs(), tc.want) {
 			t.Errorf("%q: exit %d, stderr %q", tc.args, code, h.errs())
@@ -515,13 +529,10 @@ func TestTemplateBuildOfficialFails(t *testing.T) {
 func TestTemplateBuildOfficialOldDaemon(t *testing.T) {
 	for name, tc := range map[string]struct {
 		remote bool
-		// other: the daemon makes the templates of another version.
-		other bool
-		hint  string
+		hint   string
 	}{
 		"local":  {hint: "sandpit daemon stop, then sandpit daemon start"},
 		"remote": {remote: true, hint: "Install the Sandpit version of this CLI on the server"},
-		"other":  {other: true, hint: "sandpit daemon stop, then sandpit daemon start"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -532,18 +543,14 @@ func TestTemplateBuildOfficialOldDaemon(t *testing.T) {
 			}
 			b, _ := officialHost(t, h, officialtemplates.DefaultBaseImage(), "my-kiro:1")
 			h.srv.Lock()
-			if tc.other {
-				h.srv.FailPull = &api.Error{Code: "not_found", Message: "the name is not the one of this Sandpit version"}
-			} else {
-				h.srv.Info.Features = nil
-			}
+			h.srv.Info.Features = nil
 			h.srv.Info.Version = "0.0.9"
 			h.srv.Unlock()
 			mustRun(1, "template", "build", "--official", "kiro")
 			if !strings.Contains(h.errs(), "the daemon has version 0.0.9, which cannot make the official templates") || !strings.Contains(h.errs(), tc.hint) {
 				t.Errorf("stderr = %q", h.errs())
 			}
-			if _, pulls, _ := record(t, h); (len(pulls) != 0) != tc.other || len(b.commands()) != 0 {
+			if _, pulls, _ := record(t, h); len(pulls) != 0 || len(b.commands()) != 0 {
 				t.Errorf("pulls %q, commands %q", pulls, b.commands())
 			}
 			mustRun(0, "template", "build", "--official", "kiro", "-t", "my-kiro:1")
@@ -551,6 +558,21 @@ func TestTemplateBuildOfficialOldDaemon(t *testing.T) {
 				t.Errorf("commands %q", b.commands())
 			}
 		})
+	}
+}
+
+// A daemon of another version makes its own template, which has another
+// name. The command shows the name that the daemon gives.
+func TestTemplateBuildOfficialOtherVersion(t *testing.T) {
+	h := newHarness(t)
+	ref := officialtemplates.Registry + "/claude-code:0123456789ab"
+	h.srv.Lock()
+	h.srv.Info.Version = "0.0.9"
+	h.srv.Agents[0].Template = &ref
+	h.srv.Unlock()
+	h.mustRun(0, "template", "build", "--official", "claude-code")
+	if !strings.HasPrefix(h.out(), "Built "+ref+" ") {
+		t.Errorf("stdout = %q", h.out())
 	}
 }
 

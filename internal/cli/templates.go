@@ -99,12 +99,33 @@ the shared layers one time, so it is less than the sum of the sizes.`,
 	}
 }
 
+// pullTemplate pulls the template ref on the daemon and waits for the end.
+// When ctx ends, it cancels the pull (see signalContext).
 func (a *app) pullTemplate(ctx context.Context, c *client.Client, ref string) (*api.Operation, error) {
-	op, err := c.PullTemplate(ctx, ref)
+	return a.runPull(ctx, c, "template pull", func(ctx context.Context) (*api.Operation, error) { return c.PullTemplate(ctx, ref) })
+}
+
+// runPull is pullTemplate for the operation that start starts. what names
+// it for the user.
+func (a *app) runPull(ctx context.Context, c *client.Client, what string, start func(context.Context) (*api.Operation, error)) (*api.Operation, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	sctx, cancel := startContext(ctx)
+	op, err := start(sctx)
+	cancel()
 	if err != nil {
 		return nil, err
 	}
-	return a.waitOp(ctx, c, op.Id, "pull")
+	op, err = a.waitCancel(ctx, c, op.Id, "pull", cancelTexts{
+		what:   what,
+		goesOn: "The daemon continues to get the template. To see the templates on the host, run: sandpit template ls",
+	})
+	if err != nil {
+		return nil, err
+	}
+	a.opWarnings(op)
+	return op, nil
 }
 
 // pullOpts are the options of template pull.
@@ -127,7 +148,9 @@ sends it to the daemon (a template import). The CLI does the same with
 --tag, and the new template gets the name NAME. Without --tag, the image
 must have a name: a tag in the archive, or the annotation
 io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
-layout.`,
+layout.
+
+Press Ctrl-C to cancel the pull.`,
 		Example: `  sandpit template pull docker
   sandpit template pull registry.example.com/team/codex:1
   sandpit template pull docker-archive:/tmp/my-template.tar
@@ -151,11 +174,13 @@ layout.`,
 			if file && (c.Remote() || o.tag != "") {
 				return a.uploadTemplate(cmd, c, ref, o.tag)
 			}
-			if err := a.checkBaseTemplate(cmd.Context(), c, ref); err != nil {
+			ctx, cancel := a.signalContext(cmd.Context())
+			defer cancel()
+			if err := a.checkBaseTemplate(ctx, c, ref); err != nil {
 				return err
 			}
 			a.infof("Pulling %s...", clean(args[0]))
-			op, err := a.pullTemplate(cmd.Context(), c, args[0])
+			op, err := a.pullTemplate(ctx, c, args[0])
 			if err != nil {
 				return err
 			}
@@ -757,19 +782,21 @@ With --official NAME, build makes the official agent template NAME, with
 no CONTEXT. The daemon makes this template itself, with no builder sandbox,
 as at the first use of the agent. It also looks for a new base image. The
 template has the version of the agent in the settings (see sandpit agent
-update). The image gets the name of the official template, for example
-sandpit.invalid/claude-code:<hash>, and an older image with that name loses
-it.
+update), so a new sandbox uses it. The image gets the name of the official
+template, for example sandpit.invalid/claude-code:<hash>, and an older image
+with that name loses it.
 
 --base slim, --base docker and --base full make the template on that base
-template, with the pinned version of the agent. A sandbox with --template
-docker uses the template of --base docker.
+template. A sandbox with --template docker uses the template of --base
+docker.
 
 With --official and -t, --build-arg, --keep or a --base image of your own,
 build builds the official Dockerfile in a builder sandbox. The image then has
 the pinned version of the agent, or the version of --build-arg. -t and
 --build-arg make a custom template, and --base sets the base image of the
-build.`
+build.
+
+Press Ctrl-C to cancel the build.`
 	fs := cmd.Flags()
 	fs.StringVarP(&o.tag, "tag", "t", "", "name and tag of the image, for example my-template:1")
 	fs.StringVarP(&o.dockerfile, "file", "f", "", "path of the Dockerfile (default CONTEXT/Dockerfile)")

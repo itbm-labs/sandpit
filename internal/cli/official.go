@@ -24,7 +24,6 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
-	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
@@ -88,8 +87,6 @@ type daemonView struct {
 	// noOfficial tells that the daemon is too old to make the official
 	// templates.
 	noOfficial bool
-	// agentVersions tells that the daemon knows the versions of the agents.
-	agentVersions bool
 	// baseTemplates tells that the daemon makes the official templates on
 	// each base template.
 	baseTemplates bool
@@ -113,7 +110,6 @@ func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 		}
 		v.version = info.Version
 		v.noOfficial = !slices.Contains(strs(info.Features), api.FeatureOfficialTemplates)
-		v.agentVersions = slices.Contains(strs(info.Features), api.FeatureAgentVersions)
 		v.baseTemplates = slices.Contains(strs(info.Features), api.FeatureBaseTemplates)
 	}
 	ds, err := c.DaemonSettings(ctx)
@@ -226,21 +222,16 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	} else if err := checkTag(cmd, tag); err != nil {
 		return err
 	}
-	makes := officialtemplates.IsCurrent(tag, v.settings.BaseImage())
-	if _, ok := officialtemplates.BaseByRef(base); ok && v.baseTemplates {
-		makes = makes || officialtemplates.IsCurrent(tag, base)
-	}
-	if !o.keep && makes {
-		if v.agentVersions && o.base == "" {
-			ref, err := a.agentTemplate(ctx, c, tp)
-			if err != nil {
-				return err
-			}
-			if ref != "" {
-				tag = ref
-			}
+	if o.tag == "" && !o.keep {
+		// Without --base, the daemon selects the base image: the settings can
+		// have another base template for one agent.
+		if o.base == "" {
+			return a.makeOfficial(ctx, c, v, tp, "")
 		}
-		return a.makeOfficial(ctx, c, v, tp, tag)
+		setting, err := officialtemplates.NormaliseBase(v.settings.BaseImage())
+		if _, ok := officialtemplates.BaseByRef(base); ok && v.baseTemplates || err == nil && setting == base {
+			return a.makeOfficial(ctx, c, v, tp, base)
+		}
 	}
 	if _, _, official := officialtemplates.ParseRef(tag); official {
 		unlock, err := a.lockBuild(ctx, tag, tp.Name)
@@ -257,26 +248,34 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	return a.printBuilt(op, tag)
 }
 
-// makeOfficial asks the daemon to make the official agent template tp, with
-// the name ref, on the newest base image.
-func (a *app) makeOfficial(ctx context.Context, c *client.Client, v daemonView, tp officialtemplates.Template, ref string) error {
-	otherVersion := func() error {
+// makeOfficial asks the daemon to make the official agent template tp on the
+// newest image of base, or of the base image of the settings when base is
+// empty. The settings of the daemon select the version of the agent, so that
+// a new sandbox uses the template.
+func (a *app) makeOfficial(ctx context.Context, c *client.Client, v daemonView, tp officialtemplates.Template, base string) error {
+	if v.noOfficial {
 		return oldDaemonError(c, v.version, "cannot make the official templates of this CLI")
 	}
-	if v.noOfficial {
-		return otherVersion()
-	}
+	// The digests of the templates before the pull: a pull can find that the
+	// template is up to date. This is an extra, so an error does not stop the
+	// command.
+	before, _ := c.ListTemplates(ctx)
 	a.infof("Making the %s template.", tp.Name)
-	op, err := a.pullTemplate(ctx, c, ref)
+	op, err := a.runPull(ctx, c, "template build", func(ctx context.Context) (*api.Operation, error) {
+		return c.MakeAgentTemplate(ctx, tp.Agent, base)
+	})
 	if err != nil {
-		// The name is a hash of the template, so a daemon with another
-		// version does not know it.
-		if client.IsNotFound(err) && v.version != "" && v.version != version.Version {
-			return otherVersion()
-		}
 		return err
 	}
-	return a.printBuilt(op, ref)
+	t := op.Template
+	if t == nil {
+		return a.printBuilt(op, tp.Name)
+	}
+	if !a.jsonOut() && !a.quiet && slices.ContainsFunc(before, func(b api.Template) bool { return b.Ref == t.Ref && b.Digest == t.Digest }) {
+		_, err := fmt.Fprintf(a.out, "The template %s is up to date (template %s, %s, %s).\n", clean(t.Ref), clean(t.Id), clean(t.Digest), humanSize(t.SizeBytes))
+		return err
+	}
+	return a.printBuilt(op, t.Ref)
 }
 
 // checkTag checks the -t value of template build. The registry host of
@@ -284,6 +283,9 @@ func (a *app) makeOfficial(ctx context.Context, c *client.Client, v daemonView, 
 func checkTag(cmd *cobra.Command, tag string) error {
 	if strings.ContainsAny(tag, " \t\n'\"$`\\;&|") {
 		return usagef(cmd, "bad --tag %q", tag)
+	}
+	if b, ok := officialtemplates.LookupBase(tag); ok {
+		return usagef(cmd, "bad --tag %q: %s is the name of a base template of Sandpit; give another name, such as my-template:1", tag, b.Name)
 	}
 	n, err := imageref.Normalise(tag)
 	if err != nil {

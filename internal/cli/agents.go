@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -44,8 +43,9 @@ func (a *app) agentLsCmd() *cobra.Command {
     template for the agent.
   - NEWEST: the newest version at the time of the last check
   - CHECKED: the time of the last check
-  - TEMPLATE: "ready" when the template is on the host. If not, the next
-    create of a sandbox makes it.
+  - TEMPLATE: "ready" when the template of a new sandbox is on the host. If
+    not, the next create of a sandbox makes it. "ready on full" tells that
+    the host has the template only on the base template full.
 
 Ls makes no request to the network. To look for newer versions, use
 sandpit agent update --check.`,
@@ -221,7 +221,9 @@ func (a *app) printAgents(list []api.AgentInfo) error {
 		if version == "" && ag.PinnedVersion != nil {
 			version = "unknown"
 		}
-		if !ag.TemplateReady {
+		if bases := strs(ag.TemplateBases); !ag.TemplateReady && len(bases) > 0 {
+			state = "ready on " + strings.Join(bases, ", ")
+		} else if !ag.TemplateReady {
 			state = "not on the host"
 		}
 		checked := ""
@@ -266,10 +268,11 @@ func (a *app) newerHint(newer []api.AgentInfo) {
 	a.infof("Newer versions: %s. To use the newest version in new sandboxes, run: sandpit agent update %s", strings.Join(texts, ", "), strings.Join(names, " "))
 }
 
-// inUse tells if the user has the agent: its template is on the host, or
-// the settings select its version.
+// inUse tells if the user has the agent: its template is on the host, also
+// on another base template than the one of the settings, or the settings
+// select its version.
 func inUse(ag api.AgentInfo) bool {
-	return ag.TemplateReady || str(ag.VersionSetting) != config.VersionPinned
+	return ag.TemplateReady || len(strs(ag.TemplateBases)) > 0 || str(ag.VersionSetting) != config.VersionPinned
 }
 
 // checkAgents is agent update --check. An agent whose vendor does not
@@ -312,18 +315,19 @@ func (a *app) checkAgents(cmd *cobra.Command, names []string) error {
 	return nil
 }
 
-const (
-	// updateStartTimeout limits the call that starts an agent update. The
-	// daemon only checks the request before it answers.
-	updateStartTimeout = 30 * time.Second
-	// updateCancelTimeout limits the call that cancels an agent update
-	// after Ctrl-C.
-	updateCancelTimeout = 10 * time.Second
-)
+// updateListTimeout limits the requests for the result of an update.
+const updateListTimeout = 30 * time.Second
+
+// updateTexts are the texts for the cancel of an agent update.
+var updateTexts = cancelTexts{
+	what:   "agent update",
+	done:   "To see the versions of the agents, run: sandpit agent ls",
+	goesOn: "The update continues on the daemon. To see the result, run: sandpit agent ls",
+}
 
 // errUpdateCancelled is the error of an agent update that Ctrl-C
 // cancelled.
-var errUpdateCancelled = &cmdError{msg: "the agent update was cancelled", hint: "To see the versions of the agents, run: sandpit agent ls"}
+var errUpdateCancelled = &cmdError{msg: "the agent update was cancelled", hint: updateTexts.done}
 
 // updateAgents is agent update. With no names, it updates each agent that
 // the user has: one with a template on the host, or with a version in the
@@ -395,34 +399,23 @@ func (a *app) updateAgent(ctx context.Context, c *client.Client, name, version s
 	if ctx.Err() != nil {
 		return errUpdateCancelled
 	}
-	// Ctrl-C does not stop the start: the CLI needs the ID of the operation
-	// to cancel the update on the daemon.
-	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), updateStartTimeout)
+	sctx, cancel := startContext(ctx)
 	op, err := c.UpdateAgent(sctx, name, version)
-	scancel()
+	cancel()
 	if err != nil {
 		return err
 	}
-	final, err := a.waitOp(ctx, c, op.Id, "update "+name)
-	if ctx.Err() == nil || (final != nil && final.State == api.OperationStateSucceeded) {
+	if op, err = a.waitCancel(ctx, c, op.Id, "update "+name, updateTexts); err != nil {
 		return err
 	}
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateCancelTimeout)
-	defer cancel()
-	if _, err := c.CancelOperation(cctx, op.Id); err != nil && !client.IsConflict(err) {
-		// A conflict tells that the update has ended.
-		return &cmdError{
-			msg:  "cannot cancel the agent update: " + oneLine(apiMessage(err)),
-			hint: "The update continues on the daemon. To see the result, run: sandpit agent ls",
-		}
-	}
-	return errUpdateCancelled
+	a.opWarnings(op)
+	return nil
 }
 
 // showUpdated shows the result of the updates of the agents names. before
 // is the state before the updates.
 func (a *app) showUpdated(ctx context.Context, c *client.Client, before []api.AgentInfo, names []string) error {
-	ctx, cancel := context.WithTimeout(ctx, updateStartTimeout)
+	ctx, cancel := context.WithTimeout(ctx, updateListTimeout)
 	defer cancel()
 	now, err := a.listAgents(ctx, c, false)
 	if err != nil {
@@ -490,8 +483,9 @@ func (a *app) untestedHint(list []api.AgentInfo) {
 
 // oldSandboxesHint names the sandboxes that have another version of the
 // agents of list, and tells how to make them again. It also names the
-// official templates of these agents that no sandbox uses. The hints are
-// an extra, so an error of the daemon gives no hint.
+// official templates of these agents that have another version and that no
+// sandbox uses. The hints are an extra, so an error of the daemon gives no
+// hint.
 func (a *app) oldSandboxesHint(ctx context.Context, c *client.Client, list []api.AgentInfo) {
 	sandboxes, err := c.ListSandboxes(ctx, nil)
 	if err != nil {
@@ -531,7 +525,12 @@ func (a *app) oldSandboxesHint(ctx context.Context, c *client.Client, list []api
 		}
 		for _, t := range tpls {
 			ref := normalRef(t.Ref)
-			if _, _, official := officialtemplates.ParseRef(ref); official && !t.InUse && str(t.Agent) == ag.Name && ref != now {
+			// The template of the update can have another base image than
+			// the settings select, so only the version tells that a
+			// template is old.
+			v := str(t.AgentVersion)
+			if _, _, official := officialtemplates.ParseRef(ref); official && !t.InUse && str(t.Agent) == ag.Name && ref != now &&
+				v != "" && str(ag.Version) != "" && v != str(ag.Version) {
 				unused = append(unused, clean(t.Ref))
 			}
 		}
@@ -557,44 +556,4 @@ func normalRef(ref string) string {
 		return n
 	}
 	return ref
-}
-
-// agentTemplate returns the reference of the official template tp with the
-// version and the base template of the settings of the daemon, or an empty
-// string for the pinned version on the base image of the settings. When the
-// daemon does not know the template of the version, the daemon asks the
-// vendor and makes the template first.
-func (a *app) agentTemplate(ctx context.Context, c *client.Client, tp officialtemplates.Template) (string, error) {
-	list, err := a.listAgents(ctx, c, false)
-	if err != nil {
-		return "", err
-	}
-	i := slices.IndexFunc(list, func(ag api.AgentInfo) bool { return ag.Name == tp.Agent })
-	if i < 0 {
-		return "", nil
-	}
-	setting := str(list[i].VersionSetting)
-	switch {
-	case setting == "" || setting == config.VersionPinned:
-		// The settings can select another base template for one agent.
-		ref := str(list[i].Template)
-		for _, b := range officialtemplates.Bases() {
-			if officialtemplates.IsCurrent(ref, b.Ref) {
-				return ref, nil
-			}
-		}
-		return "", nil
-	case list[i].Template != nil:
-		return *list[i].Template, nil
-	}
-	if err := a.updateAgent(ctx, c, tp.Agent, setting); err != nil {
-		return "", err
-	}
-	if list, err = a.listAgents(ctx, c, false); err != nil {
-		return "", err
-	}
-	if i = slices.IndexFunc(list, func(ag api.AgentInfo) bool { return ag.Name == tp.Agent }); i < 0 || list[i].Template == nil {
-		return "", errors.New("the daemon did not give the template of " + tp.Agent)
-	}
-	return *list[i].Template, nil
 }

@@ -259,7 +259,13 @@ Sandbox claude-my-app is ready (running).
 ```
 
 The desktop app, the API and the SDKs do the same: the daemon makes the
-template, and the create operation shows the progress.
+template, and the create operation shows the progress. A second command for
+the same sandbox waits, and shows the same progress.
+
+To stop the download, press Ctrl-C. The command cancels the create, and the
+daemon removes the new sandbox. When the sandbox is complete and starts, the
+daemon does not cancel it. The command then tells you how to remove the
+sandbox.
 
 `sandpit template build --official NAME` makes the template at any time,
 for example before you go offline:
@@ -299,7 +305,8 @@ $ sandpit template build --official claude-code --base docker
 ```
 
 A sandbox with `--template docker` then uses this template. The daemon does
-not download the agent again.
+not download the agent again. The template has the version of the agent that
+[the settings](#agent-versions) select.
 
 When two sandboxes need the same template at the same time, the daemon
 makes it one time.
@@ -360,10 +367,13 @@ $ sandpit template build --official claude-code
 ```
 
 The daemon looks for the newest build of the base template, not for the
-pinned one, and downloads only the layers that changed. It does not download
-the agent again, and does not look for a new version of the agent. The new
-image gets the name of the official template, and the old image loses it.
-New sandboxes use the new image. To give the new image to an existing
+pinned one, and downloads only the layers that changed. When there is no new
+build, the command tells you that the template is up to date. The daemon does
+not download the agent again. It does not look for a new version of the agent,
+except with the setting `latest` (see [Agent versions](#agent-versions)).
+
+The new image gets the name of the official template, and the old image loses
+it. New sandboxes use the new image. To give the new image to an existing
 sandbox, remove the sandbox and make it again.
 
 The `shell` agent uses the base template itself, and keeps the one that the
@@ -484,6 +494,10 @@ gemini         0.71.1     pinned    0.74.1    just now   not on the host
 Newer versions: claude 2.1.340, gemini 0.74.1. To use the newest version in new sandboxes, run: sandpit agent update claude
 ```
 
+The column `TEMPLATE` tells if the host has the template of a new sandbox.
+`ready on full` tells that the host has it only on the base template `full`,
+for example because you used `--template full`.
+
 ### Update an agent
 
 ```console
@@ -493,9 +507,10 @@ New sandboxes get claude 2.1.340 (before: 2.1.332).
 ```
 
 1. The daemon asks the vendor for the newest version and its checksums.
-2. The daemon downloads the packages of the agent, and checks them. It
-   makes the template with the base template that the host has. Only the
-   layer of the agent is new, so this download is small.
+2. The daemon downloads the packages of the agent, and checks them. For
+   Claude Code, this is a download of about 186 MB. It makes the template on
+   the base template that the host has, so it does not download the base
+   template again.
 3. The daemon writes the version to the setting `agents.claude.version`.
    When the update fails, the setting does not change.
 

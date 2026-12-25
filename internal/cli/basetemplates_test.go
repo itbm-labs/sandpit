@@ -103,8 +103,8 @@ func TestTemplateBuildBase(t *testing.T) {
 	ref := mustOfficialRef(t, "claude-code", "docker")
 	before := len(b.commands())
 	h.mustRun(0, "template", "build", "--official", "claude-code", "--base", "docker")
-	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{ref}) || len(b.commands()) != before {
-		t.Errorf("pulls = %q, want %q; %d commands", pulls, ref, len(b.commands())-before)
+	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{"claude@ghcr.io/itbm-labs/sandpit/base:1-docker"}) || len(b.commands()) != before || !strings.HasPrefix(h.out(), "Built "+ref+" ") {
+		t.Errorf("pulls = %q, %d commands, stdout %q", pulls, len(b.commands())-before, h.out())
 	}
 
 	// The build of a template on slim: the builder sandbox has docker, and
@@ -160,7 +160,7 @@ func TestTemplateBuildOfficialAgentBase(t *testing.T) {
 	h.srv.Agents[0].Template = &ref
 	h.srv.Unlock()
 	h.mustRun(0, "template", "build", "--official", "claude-code")
-	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{ref}) {
-		t.Errorf("pulls = %q, want %q", pulls, ref)
+	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{"claude@"}) || !strings.HasPrefix(h.out(), "Built "+ref+" ") {
+		t.Errorf("pulls = %q, stdout %q, want %q", pulls, h.out(), ref)
 	}
 }

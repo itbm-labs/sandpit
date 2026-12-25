@@ -383,19 +383,38 @@ func flagChanged(fs *pflag.FlagSet, name string) bool {
 	return f != nil && f.Changed
 }
 
-// pollSandbox waits until a sandbox leaves the creating and starting
-// states.
+// pollSandbox waits until a sandbox leaves the creating, starting and
+// stopping states. Another command or client changes the sandbox then, so
+// pollSandbox tells what it waits for and shows the progress of that
+// operation.
 func (a *app) pollSandbox(ctx context.Context, c *client.Client, name string) (*api.Sandbox, error) {
 	delay := 100 * time.Millisecond
-	for {
+	opID, last := "", ""
+	for first := true; ; first = false {
 		sb, err := c.GetSandbox(ctx, name)
+		if client.IsNotFound(err) && opID != "" {
+			// The create failed, or the other command cancelled it.
+			if op, operr := c.GetOperation(ctx, opID); operr == nil && op.Kind == api.OperationKindSandboxCreate && op.Error != nil {
+				return nil, &sandpitError{msg: "the other command did not make sandbox " + clean(name) + ": " + oneLine(op.Error.Message), hint: "Run the command again."}
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		switch sb.State {
-		case "creating", "starting", "stopping":
+		case api.SandboxStateCreating, api.SandboxStateStarting, api.SandboxStateStopping:
 		default:
 			return sb, nil
+		}
+		if first {
+			a.infof("Sandbox %s is in the state %s. This command waits for the end of that operation.", clean(sb.Name), clean(string(sb.State)))
+		}
+		// An older daemon does not name the operation.
+		if opID = str(sb.Operation); opID != "" {
+			if op, err := c.GetOperation(ctx, opID); err == nil && str(op.Progress) != "" && *op.Progress != last {
+				last = *op.Progress
+				a.infof("%s: %s", clean(sb.Name), clean(last))
+			}
 		}
 		select {
 		case <-ctx.Done():

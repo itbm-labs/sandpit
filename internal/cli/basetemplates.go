@@ -38,6 +38,21 @@ func (a *app) checkBaseTemplate(ctx context.Context, c *client.Client, template 
 	return oldDaemonError(c, info.Version, "does not know the base template "+b.Name+" of this CLI")
 }
 
+// officialError returns the error of the CLI for the error err of a create.
+// An older daemon does not make the official agent templates. It refuses the
+// create, with a hint for the CLI of its own version that does not help the
+// user of this CLI.
+func (a *app) officialError(ctx context.Context, c *client.Client, err error) error {
+	if !client.IsNotFound(err) || !strings.Contains(apiMessage(err), officialtemplates.Registry+"/") {
+		return err
+	}
+	info, ierr := c.SystemInfo(ctx)
+	if ierr != nil || slices.Contains(strs(info.Features), api.FeatureOfficialTemplates) {
+		return err
+	}
+	return oldDaemonError(c, info.Version, "cannot make the official templates of this CLI")
+}
+
 // oldDaemonError is the error for a daemon with the version v that lacks a
 // function of the CLI. what tells what the daemon does not do.
 func oldDaemonError(c *client.Client, v, what string) error {

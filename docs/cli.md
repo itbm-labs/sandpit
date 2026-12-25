@@ -75,7 +75,8 @@ sandpit create AGENT [PATH...] [-- AGENT_ARGS...] [flags]
 ```
 
 Create makes a sandbox for a folder (default: the current folder) and an
-agent, and starts it. If the sandbox exists, create returns it.
+agent, and starts it. If the sandbox exists, create returns it. To cancel the
+create, press Ctrl-C. The daemon then removes the new sandbox.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
@@ -334,6 +335,9 @@ sandbox of the folder that has these kits.
 
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
+
+To cancel the create of a new sandbox, press Ctrl-C. The daemon then removes
+the sandbox.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.
@@ -1678,8 +1682,9 @@ Ls shows each agent with these values:
     template for the agent.
   - NEWEST: the newest version at the time of the last check
   - CHECKED: the time of the last check
-  - TEMPLATE: "ready" when the template is on the host. If not, the next
-    create of a sandbox makes it.
+  - TEMPLATE: "ready" when the template of a new sandbox is on the host. If
+    not, the next create of a sandbox makes it. "ready on full" tells that
+    the host has the template only on the base template full.
 
 Ls makes no request to the network. To look for newer versions, use
 sandpit agent update --check.
@@ -2117,19 +2122,21 @@ With --official NAME, build makes the official agent template NAME, with
 no CONTEXT. The daemon makes this template itself, with no builder sandbox,
 as at the first use of the agent. It also looks for a new base image. The
 template has the version of the agent in the settings (see sandpit agent
-update). The image gets the name of the official template, for example
-sandpit.invalid/claude-code:<hash>, and an older image with that name loses
-it.
+update), so a new sandbox uses it. The image gets the name of the official
+template, for example sandpit.invalid/claude-code:<hash>, and an older image
+with that name loses it.
 
 --base slim, --base docker and --base full make the template on that base
-template, with the pinned version of the agent. A sandbox with --template
-docker uses the template of --base docker.
+template. A sandbox with --template docker uses the template of --base
+docker.
 
 With --official and -t, --build-arg, --keep or a --base image of your own,
 build builds the official Dockerfile in a builder sandbox. The image then has
 the pinned version of the agent, or the version of --build-arg. -t and
 --build-arg make a custom template, and --base sets the base image of the
 build.
+
+Press Ctrl-C to cancel the build.
 
 Options:
 
@@ -2191,6 +2198,8 @@ sends it to the daemon (a template import). The CLI does the same with
 must have a name: a tag in the archive, or the annotation
 io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
 layout.
+
+Press Ctrl-C to cancel the pull.
 
 Options:
 

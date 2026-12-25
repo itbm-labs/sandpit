@@ -448,7 +448,12 @@ func (a *app) answerKitApproval(ctx context.Context, c *client.Client, ap api.Ap
 	}
 	a.printKitPrompt(ap)
 	fmt.Fprint(a.errOut, "Allow the new permissions? y: yes, this time; a: always, and store a grant; N: no [y/a/N] ")
-	ans, err := a.readLine()
+	ans, err := a.readAnswer(ctx)
+	if ctx.Err() != nil {
+		// Ctrl-C: the caller cancels the operation, so it needs no answer.
+		fmt.Fprintln(a.errOut)
+		return ctx.Err()
+	}
 	if err != nil {
 		ans = ""
 	}
@@ -467,7 +472,11 @@ func (a *app) answerKitApproval(ctx context.Context, c *client.Client, ap api.Ap
 		var reject []string
 		for _, o := range optionalTypes(deref(ap.Kit.Optional)) {
 			fmt.Fprintf(a.errOut, "Turn on the optional capability %s? [y/N] ", kitLine(o.text))
-			ans, err := a.readLine()
+			ans, err := a.readAnswer(ctx)
+			if ctx.Err() != nil {
+				fmt.Fprintln(a.errOut)
+				return ctx.Err()
+			}
 			if err != nil || !slices.Contains([]string{"y", "yes"}, strings.ToLower(ans)) {
 				reject = append(reject, o.typ)
 			}

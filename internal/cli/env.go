@@ -232,6 +232,9 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 		Output:   out,
 		Recreate: o.recreate,
 		Yes:      o.yes,
+		CreateError: func(ctx context.Context, err error) error {
+			return a.officialError(ctx, c, err)
+		},
 	})
 	out.flush()
 	if res != nil {
@@ -380,10 +383,10 @@ func (p envPrompter) Secret(ctx context.Context, prompt string) (string, error) 
 	return string(bytes.TrimSpace(b)), nil
 }
 
-// askYesNo asks a yes or no question on stderr and reads the answer from
-// stdin. The read runs in a goroutine, so that Ctrl-C stops the wait.
-func (a *app) askYesNo(ctx context.Context, question string) (bool, error) {
-	fmt.Fprintf(a.errOut, "%s [y/N] ", clean(question))
+// readAnswer is readLine for a context of signalContext. The read runs in a
+// goroutine, so that Ctrl-C stops the wait. The error is then the one of the
+// context.
+func (a *app) readAnswer(ctx context.Context) (string, error) {
 	type result struct {
 		ans string
 		err error
@@ -393,18 +396,27 @@ func (a *app) askYesNo(ctx context.Context, question string) (bool, error) {
 		ans, err := a.readLine()
 		ch <- result{ans, err}
 	}()
-	var r result
 	select {
-	case r = <-ch:
+	case r := <-ch:
+		return r.ans, r.err
 	case <-ctx.Done():
-		fmt.Fprintln(a.errOut)
-		return false, ctx.Err()
+		return "", ctx.Err()
 	}
-	if r.err != nil {
+}
+
+// askYesNo asks a yes or no question on stderr and reads the answer from
+// stdin.
+func (a *app) askYesNo(ctx context.Context, question string) (bool, error) {
+	fmt.Fprintf(a.errOut, "%s [y/N] ", clean(question))
+	ans, err := a.readAnswer(ctx)
+	if err != nil {
 		fmt.Fprintln(a.errOut)
-		return false, &cmdError{msg: "no answer: " + r.err.Error()}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, &cmdError{msg: "no answer: " + err.Error()}
 	}
-	switch strings.ToLower(r.ans) {
+	switch strings.ToLower(ans) {
 	case "y", "yes":
 		return true, nil
 	}
