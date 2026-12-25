@@ -140,6 +140,9 @@ func (a *app) answerApprovals(ctx context.Context, c *client.Client, stream *cli
 	a.out, a.errOut = rawWriter{out}, rawWriter{errOut}
 	defer func() { a.out, a.errOut = out, errOut }()
 
+	// The end of parent ends the stream. The stream can fail before the end
+	// comes to ctx.
+	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type streamEvent struct {
@@ -193,7 +196,7 @@ func (a *app) answerApprovals(ctx context.Context, c *client.Client, stream *cli
 			return nil
 		case e := <-events:
 			if e.err != nil {
-				if ctx.Err() != nil {
+				if parent.Err() != nil {
 					return nil
 				}
 				return e.err
