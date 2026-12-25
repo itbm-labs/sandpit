@@ -802,7 +802,8 @@ data.
   branch that a work tree has checked out. It never writes to a remote
   repository.
 - The CLI pushes the branch, with the Git credentials of the user, after a
-  yes. The push uses the Git configuration of the user and of the system. From
+  yes. The desktop app asks in a native dialog, and lets the CLI push only the
+  commit that the app showed. The push uses the Git configuration of the user and of the system. From
   the repository, it takes only the URL of the remote, and shows this URL
   before the question. It accepts only the transports `https`, `http`, `ssh`,
   `git` and `file`. It never pushes with force.

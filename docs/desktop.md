@@ -598,6 +598,68 @@ sandbox stopped or failed.
 The output can have secrets, for example when a command prints a password.
 Read the lines before you share them.
 
+#### Pull requests
+
+**Pull request…** at the top of the screen opens a pull request with the work
+of the sandbox. It does the same as `sandpit pr`. The app must run on the
+computer that has the repository.
+
+1. Type the name of the new branch and of the base branch, or leave the
+   fields empty to use the defaults. Select **Show the changes**. Sandpit
+   makes the branch in your repository, and pushes nothing. It starts a
+   stopped sandbox when this is necessary.
+2. Read the commits, the files and the warnings. Correct the title and the
+   text.
+3. Select **Push and open…**. A native dialog shows the remote, the branch
+   and the commit. Select **Push** to agree.
+
+The app pushes only the commit that it showed. When the sandbox has other work
+now, it pushes nothing: select **Back**, and look at the changes again.
+
+The app opens the pull request with [`gh`](https://cli.github.com), when `gh`
+is installed and has a login for the host. Else, it gives you the page for a
+new pull request. For the rules of the push, see
+[Open a pull request with the work of a sandbox](parallel-agents.md#open-a-pull-request-with-the-work-of-a-sandbox).
+
+### Tasks
+
+The **Tasks** screen gives one prompt to more than one sandbox at the same
+time, and compares the results. See
+[Parallel agents and pull requests](parallel-agents.md).
+
+To start a task:
+
+1. Select **New task**.
+2. Select a folder of a Git repository, and type the work for the agents.
+3. Select one or more agents, and type the number of attempts for each agent.
+   A task has at most 16 attempts.
+4. Optional: type a check command, for example `npm ci && npm test`, and
+   select the time limit. **More options** has the mode, the name, and the
+   CPUs and the memory of each sandbox.
+5. Select **Start**.
+
+The daemon runs the task, so you can close the window. The list shows the
+state of each task. Select a task to compare its attempts: the state, the
+result of the check, the time, the changes and the tokens. The tokens show
+only when Sandpit counted some for the sandbox (see [Usage](#usage)).
+
+- **Changes** opens the changes of an attempt. Select another attempt in the
+  list over the changes to see the difference between the two results.
+- **Output** shows the output of the agent, also while it works. The page
+  shows only the end of a long output. For all of it, use
+  `sandpit task logs`.
+- **Pick** takes the result of an attempt. **Make a branch…** makes a branch
+  in your repository, and shows the command that merges it. **Open a pull
+  request…** opens the dialog of [Pull requests](#pull-requests).
+- **Stop all** stops the attempts that did not end. To stop only one, open
+  **More** beside it.
+- **Run again…** opens a new task with the same values.
+- **Remove…** deletes the task, its results and its sandboxes. The branches
+  stay.
+
+A check that passes does not tell that the changes are correct: the agent can
+change the tests. Read the changes before you merge or push them.
+
 ### History
 
 The **History** screen shows the conversations that Sandpit kept from your
@@ -1375,6 +1437,11 @@ With no tray, the app works without the icon:
   as plain text, with no links and no pictures. It removes the control
   characters. You select the file of an export in a native dialog, and only
   your user can read the file.
+- The app shows the changes and the output of a task, and the commits and the
+  files of a pull request, only as plain text.
+- Before a push, the app asks you in a native dialog. The page cannot answer
+  it, and it cannot select the remote or the commit. `sandpit pr` does the
+  push. See [Tasks and pull requests](security.md#tasks-and-pull-requests).
 - The page can change only the settings of the history and of the
   notifications in `settings.yaml` by their keys. None of these keys names a
   program, a file or a host.
