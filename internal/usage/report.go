@@ -2,6 +2,7 @@ package usage
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -148,4 +149,32 @@ func (s *Store) Report(q Query) (Report, error) {
 		return cmp.Or(strings.Compare(a.Sandbox, b.Sandbox), strings.Compare(a.SandboxID, b.SandboxID), strings.Compare(a.Provider, b.Provider))
 	})
 	return rep, nil
+}
+
+// FormatCost writes the cost of an item for a table. cost is nil when no
+// request has a price. unpriced tells that some tokens have no price, and
+// subscription that a subscription paid some of them.
+func FormatCost(cost *float64, unpriced, subscription bool) string {
+	switch {
+	case cost != nil:
+		s := fmt.Sprintf("$%.2f", *cost)
+		if *cost > 0 && *cost < 0.005 {
+			s = "<$0.01"
+		}
+		if unpriced {
+			s += " + ?"
+		}
+		return s
+	case unpriced:
+		return "no price"
+	case subscription:
+		return "subscription"
+	}
+	return "-"
+}
+
+// Reads tells if Sandpit can read the numbers of the provider name when the gateway
+// decrypts its traffic.
+func Reads(name string) bool {
+	return slices.ContainsFunc(providers, func(p provider) bool { return p.name == name && !p.opaque })
 }

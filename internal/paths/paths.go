@@ -204,6 +204,10 @@ func (p Paths) MirrorDir() string { return filepath.Join(p.DataDir, "mirror") }
 // daemon keeps (package history).
 func (p Paths) HistoryDir() string { return filepath.Join(p.DataDir, "history") }
 
+// UsageDir returns the folder of the token numbers of the agents and the
+// budgets of the sandboxes (package usage).
+func (p Paths) UsageDir() string { return filepath.Join(p.DataDir, "usage") }
+
 // EnvTrustFile holds the environment files (sandpit.yaml) that the user
 // trusts: the absolute path and the SHA-256 digest of each file. The file
 // has mode 0600.

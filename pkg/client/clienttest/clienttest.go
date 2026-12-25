@@ -169,7 +169,11 @@ type Server struct {
 	showStreams int
 	// history holds the conversations of AddHistory.
 	history []fakeConversation
-	idSeq   int
+	// usageReport, usageQuery and budgets belong to usage.go.
+	usageReport api.UsageReport
+	usageQuery  api.GetUsageParams
+	budgets     map[string]api.BudgetStatus
+	idSeq       int
 
 	srv *http.Server
 	ln  net.Listener

@@ -54,6 +54,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/server"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/internal/usage"
 	"github.com/itbm-labs/sandpit/internal/version"
 )
 
@@ -222,6 +223,8 @@ type daemon struct {
 	// ends it, and close calls it before the manager closes.
 	notifier     *notifier.Notifier
 	notifierStop func()
+	// usage counts the tokens of the agents and has the budgets.
+	usage *usage.Store
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -447,7 +450,18 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		OAuth:      om.InjectorHooks(),
 		RateLimits: rateLimits,
 	})
+	// The tokens of the agents and the budgets of the sandboxes. The
+	// gateway counts, and the API shows the numbers.
+	d.usage, err = usage.Open(p.UsageDir(), usage.Options{
+		Settings: func() config.Usage { return d.live.Get().Usage },
+		Alerts:   d.bus,
+		Logger:   log.With("part", "usage"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start the usage counter: %w", err)
+	}
 	gw, err := newGateway(gateway.Options{
+		Usage:           d.usage,
 		Policy:          d.policy,
 		Approvals:       d.appr,
 		Audit:           d.audit,
@@ -475,6 +489,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	d.mgrClose = mcancel
 	// A removed sandbox loses its rate limit buckets.
 	go rateLimits.Watch(mctx, d.bus)
+	// A removed sandbox loses its budget, and its usage stays.
+	go d.usage.Watch(mctx, d.bus)
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
 	d.manager, err = newManager(mctx, sandbox.Options{
@@ -608,6 +624,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The notifications of SystemInfo, and the desktop app that shows
 		// them.
 		Notifications: d.notifier,
+		// GET /v1/usage and the budgets.
+		Usage: d.usage,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -758,6 +776,13 @@ func (d *daemon) close() {
 			d.log.Warn("save the token file", "error", err)
 		}
 		d.tokens = nil
+	}
+	// After the manager: no sandbox sends more requests.
+	if d.usage != nil {
+		if err := d.usage.Close(); err != nil {
+			d.log.Warn("save the usage of the agents", "error", err)
+		}
+		d.usage = nil
 	}
 	if d.audit != nil {
 		if err := d.audit.Close(); err != nil {

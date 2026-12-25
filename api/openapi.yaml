@@ -92,6 +92,7 @@ tags:
   - name: mcp
   - name: org
   - name: history
+  - name: usage
 security:
   - {}
   - token: []
@@ -2433,6 +2434,90 @@ paths:
       responses:
         "204":
           description: The sandbox has the conversation.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/budget:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [usage]
+      operationId: getSandboxBudget
+      x-sandpit-scope: read
+      summary: Get the budget of a sandbox and its use.
+      responses:
+        "200":
+          description: The budget. With no limit, only the use.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BudgetStatus"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [usage]
+      operationId: putSandboxBudget
+      x-sandpit-scope: run
+      summary: Give a sandbox its own budget.
+      description: |
+        The budget wins over `usage.budget` of the settings. A budget with
+        no `tokens` and no `cost_usd` means no limit for the sandbox. It
+        applies to the next request to a model API. Usage from before the
+        change counts too.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Budget"}
+      responses:
+        "200":
+          description: The budget and its use.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BudgetStatus"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [usage]
+      operationId: deleteSandboxBudget
+      x-sandpit-scope: run
+      summary: Remove the budget of a sandbox itself.
+      description: Then `usage.budget` of the settings applies to the sandbox.
+      responses:
+        "200":
+          description: The budget that applies now, and its use.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BudgetStatus"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/usage:
+    get:
+      tags: [usage]
+      operationId: getUsage
+      x-sandpit-scope: read
+      summary: Get the tokens and the estimated cost of the agents.
+      description: |
+        The gateway counts the tokens in the answers of the model APIs that
+        it decrypts. The numbers stay after a sandbox is removed. The daemon
+        keeps only numbers and names, no text of a request or an answer.
+
+        A cost is an estimate, from a price table and the setting
+        `usage.prices`. A request with the login of a subscription has
+        tokens and no cost.
+      parameters:
+        - name: since
+          in: query
+          description: The start of the time, in whole hours. Without it, the answer has all numbers that the daemon keeps.
+          schema: {type: string, format: date-time}
+        - name: by
+          in: query
+          description: What one item stands for. Without it, it is `sandbox`.
+          schema: {$ref: "#/components/schemas/UsageGroup"}
+        - name: sandbox
+          in: query
+          description: Count only the sandbox with this ID or name. The sandbox can be removed already.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The usage.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/UsageReport"}
         default: {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
@@ -4907,3 +4992,100 @@ components:
       required: [sandbox]
       properties:
         sandbox: {type: string, description: The ID or the name of the sandbox that gets the conversation.}
+    UsageGroup:
+      type: string
+      enum: [sandbox, agent, model, day]
+      description: What one item of a usage report stands for. A day is a day in the time zone of the daemon.
+    UsageTokens:
+      type: object
+      description: Numbers of tokens. `total` is `input` + `output` + `cache_read` + `cache_write`.
+      required: [input, output, cache_read, cache_write, reasoning, total]
+      properties:
+        input: {type: integer, format: int64, description: The tokens of the prompts that did not use the cache.}
+        output: {type: integer, format: int64, description: "The tokens that the models wrote, with their reasoning."}
+        cache_read: {type: integer, format: int64, description: The tokens of the prompts from the cache of the provider.}
+        cache_write: {type: integer, format: int64, description: The tokens of the prompts that went to the cache.}
+        reasoning: {type: integer, format: int64, description: The part of `output` that is reasoning.}
+        total: {type: integer, format: int64}
+    UsageItem:
+      type: object
+      description: The usage of one sandbox, agent, model or day. It has only the names of its group.
+      required: [requests, incomplete_requests, tokens, subscription_tokens]
+      properties:
+        sandbox_id: {type: string}
+        sandbox: {type: string, description: The name of the sandbox.}
+        removed: {type: boolean, description: True when the sandbox does not exist now.}
+        agent: {type: string}
+        provider: {type: string, description: "The provider of the model, for example `anthropic`, or `other` for a host that Sandpit does not know."}
+        model: {type: string, description: "The name that the API gave. It is untrusted, but it has only the characters of a name. It is missing when the API gave none."}
+        day: {type: string, description: "The day, for example `2026-01-31`."}
+        requests: {type: integer, format: int64, description: The requests with an answer.}
+        incomplete_requests:
+          type: integer
+          format: int64
+          description: The part of `requests` with no numbers or not the last ones, for example because the agent stopped the answer.
+        tokens: {$ref: "#/components/schemas/UsageTokens"}
+        subscription_tokens: {type: integer, format: int64, description: The part of `tokens.total` that a subscription paid. It has no cost.}
+        cost_usd: {type: number, format: double, description: The estimated cost in US dollars. It is missing when no request has a price.}
+        unpriced_models:
+          type: array
+          description: The models that `cost_usd` does not count, because Sandpit has no price for them.
+          items: {type: string}
+    UsageUnread:
+      type: object
+      description: A provider whose answers to a sandbox the daemon cannot count.
+      required: [sandbox_id, sandbox, provider]
+      properties:
+        sandbox_id: {type: string}
+        sandbox: {type: string}
+        provider: {type: string}
+    UsageReport:
+      type: object
+      required: [by, items, total, unread]
+      properties:
+        since: {type: string, format: date-time}
+        by: {$ref: "#/components/schemas/UsageGroup"}
+        items:
+          type: array
+          description: The items with the most tokens first. Days are in the order of the time.
+          items: {$ref: "#/components/schemas/UsageItem"}
+        total: {$ref: "#/components/schemas/UsageItem"}
+        prices_date: {type: string, description: "The date of the price table of Sandpit, for example `2026-01-31`. It is missing when no cost comes from this table."}
+        unread:
+          type: array
+          items: {$ref: "#/components/schemas/UsageUnread"}
+    Budget:
+      type: object
+      description: A limit for the tokens or the money of a sandbox.
+      properties:
+        tokens: {type: integer, format: int64, minimum: 0, description: "The largest number of tokens, also those of the cache."}
+        cost_usd: {type: number, format: double, minimum: 0, description: The largest estimated cost in US dollars.}
+        period:
+          type: string
+          enum: [day, month, total]
+          description: The time after which the budget starts again. `total` is the whole life of the sandbox. Without it, it is `total`.
+        action:
+          type: string
+          enum: [alert, block]
+          x-enum-varnames: [BudgetActionAlert, BudgetActionBlock]
+          description: |
+            `alert` sends an alert when 80% and 100% of the budget are used.
+            `block` also refuses more requests to the model APIs. Without
+            it, it is `alert`.
+    BudgetStatus:
+      type: object
+      required: [budget, limited, source, used_tokens, used_cost_usd, exceeded, blocked, unpriced_models]
+      properties:
+        budget: {$ref: "#/components/schemas/Budget"}
+        limited: {type: boolean, description: True when the budget has a limit.}
+        source: {type: string, enum: [sandbox, settings], description: Where the budget comes from.}
+        since: {type: string, format: date-time, description: The start of the period. It is missing for `total`.}
+        until: {type: string, format: date-time, description: The time when the budget starts again. It is missing for `total`.}
+        used_tokens: {type: integer, format: int64}
+        used_cost_usd: {type: number, format: double}
+        exceeded: {type: boolean, description: True when the sandbox used its budget.}
+        blocked: {type: boolean, description: True when the daemon refuses more requests of the sandbox to the model APIs.}
+        unpriced_models:
+          type: array
+          description: The models that `used_cost_usd` does not count, because Sandpit has no price for them.
+          items: {type: string}
