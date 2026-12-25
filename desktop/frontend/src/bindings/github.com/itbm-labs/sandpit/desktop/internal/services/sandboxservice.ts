@@ -35,6 +35,13 @@ export function Apply(id: string, req: api$0.ReviewApply): $CancellablePromise<a
 }
 
 /**
+ * Checkpoints returns the checkpoints of a sandbox, the oldest first.
+ */
+export function Checkpoints(id: string): $CancellablePromise<api$0.Checkpoint[] | null> {
+    return $Call.ByID(4171457616, id);
+}
+
+/**
  * Create creates a sandbox. It returns the operation; give its ID to Wait.
  * 
  * The daemon refuses a workspace or a mount that is the home folder of the
@@ -47,12 +54,37 @@ export function Create(req: api$0.SandboxCreate): $CancellablePromise<api$0.Oper
 }
 
 /**
+ * CreateCheckpoint makes a checkpoint of a sandbox. It returns the
+ * operation; give its ID to Wait.
+ */
+export function CreateCheckpoint(id: string, req: api$0.CheckpointCreate): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(2482629683, id, req);
+}
+
+/**
  * Diff returns the changes of a sandbox in review mode. paths selects
  * changes; empty selects all. With stat, the daemon counts the added and
  * deleted lines.
  */
 export function Diff(id: string, paths: string[] | null, stat: boolean): $CancellablePromise<api$0.ReviewDiff | null> {
     return $Call.ByID(3674852918, id, paths, stat);
+}
+
+/**
+ * DiffCheckpoint returns the changes from a checkpoint to another one. An
+ * empty to selects the state of now. With patch, the answer also has the
+ * patch of the workspace.
+ */
+export function DiffCheckpoint(id: string, checkpoint: string, to: string, patch: boolean): $CancellablePromise<api$0.CheckpointDiff | null> {
+    return $Call.ByID(294615848, id, checkpoint, to, patch);
+}
+
+/**
+ * Fork makes a new sandbox from the state of a sandbox or of one of its
+ * checkpoints. It returns the operation; give its ID to Wait.
+ */
+export function Fork(id: string, req: api$0.SandboxFork): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(1069637605, id, req);
 }
 
 /**
@@ -161,12 +193,28 @@ export function Remove(id: string, force: boolean): $CancellablePromise<api$0.Op
 }
 
 /**
+ * RemoveCheckpoint removes a checkpoint and returns it.
+ */
+export function RemoveCheckpoint(id: string, checkpoint: string): $CancellablePromise<api$0.Checkpoint | null> {
+    return $Call.ByID(2871344563, id, checkpoint);
+}
+
+/**
  * RemoveWithWorktree removes a sandbox and the Git worktree that is its
  * workspace. The daemon refuses it when the removal of the worktree loses
  * work, also with force.
  */
 export function RemoveWithWorktree(id: string, force: boolean): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(2591105840, id, force);
+}
+
+/**
+ * RestoreCheckpoint puts a sandbox back to a checkpoint. It returns the
+ * operation; give its ID to Wait. The daemon first keeps the state of now in
+ * a new checkpoint.
+ */
+export function RestoreCheckpoint(id: string, checkpoint: string, req: api$0.CheckpointRestore): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(385881415, id, checkpoint, req);
 }
 
 /**

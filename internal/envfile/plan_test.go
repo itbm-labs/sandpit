@@ -328,6 +328,7 @@ sandboxes:
     resources: {cpus: 4, memory: 8GiB}
     mounts: [{source: ./data, target: /data, read_only: true}]
     shadows: [node_modules]
+    caches: [npm]
     ssh_agent: {keys: ["SHA256:abc"]}
 `)
 	other := t.TempDir()
@@ -345,7 +346,7 @@ sandboxes:
 			t.Fatal("empty drift text")
 		}
 	}
-	for _, want := range []string{"mode", "workspace", "template", "backend", "resources.cpus", "mounts", "shadows", "ssh_agent.enabled"} {
+	for _, want := range []string{"mode", "workspace", "template", "backend", "resources.cpus", "mounts", "shadows", "caches", "ssh_agent.enabled"} {
 		if !got[want] {
 			t.Errorf("no drift for %s in %+v", want, it.Drift)
 		}
@@ -378,6 +379,7 @@ sandboxes:
     backend: microvm
     mounts: [{source: data, target: /data}]
     shadows: [node_modules, "later.env:file"]
+    caches: [npm, go]
     ssh_agent: {keys: ["SHA256:abc"], confirm: false}
 `)
 	e2.srv.AddSandbox(api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e2.dir), Mode: api.Direct,
@@ -385,6 +387,7 @@ sandboxes:
 		Template: api.TemplateRef{Ref: "docker.io/sandpit/claude:2"},
 		Mounts:   []api.Mount{{Source: data2, Destination: "/data"}},
 		Shadows:  &[]string{"/workspace/node_modules", "/workspace/later.env"},
+		Caches:   &api.SandboxCaches{Names: []api.PackageCacheName{"go", "npm"}, Scope: api.PackageCacheScopeProject},
 		SshAgent: &api.SSHAgentConfig{Enabled: ptr(true), Keys: &[]string{"SHA256:abc"}, Confirm: ptr(false)},
 	})
 	if it := e2.plan(t, f2).Item("web"); len(it.Drift) != 0 {

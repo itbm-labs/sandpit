@@ -422,6 +422,100 @@ func (m *manager) dropBase(id string, old, st *review.State) {
 	}
 }
 
+// The review state of a checkpoint and of a fork.
+//
+// A checkpoint of a sandbox in review mode has the review state file and the
+// folder reviewBaseDir, as the data folder of the sandbox has them. A restore
+// and a fork need both: without the base records, a file that the user changed
+// on the host after the checkpoint would be no conflict.
+
+// copyReview copies the review state of e and the saved host files to the
+// folder dst of a checkpoint or a fork, and returns the state. It first scans
+// the upper layer of a running sandbox, so that the state has a record for each
+// path. The caller holds the operation lock of e, and not the review lock.
+func (m *manager) copyReview(ctx context.Context, e *entry, dst string) (*review.State, error) {
+	m.mu.Lock()
+	rt, id, name := e.rt, e.sb.ID, e.sb.Name
+	m.mu.Unlock()
+	if rt != nil {
+		sctx, cancel := context.WithTimeout(ctx, reviewSyncWait)
+		if _, err := rt.reviewScan(sctx, false); err != nil {
+			// A path with no record can only give one more conflict.
+			m.log.Debug("cannot scan the changes of a sandbox before a copy", "sandbox", name, "err", cleanText(err.Error(), maxErrText))
+		}
+		cancel()
+	}
+	if err := lockReview(ctx, e); err != nil {
+		return nil, err
+	}
+	defer unlockReview(e)
+	st := m.reviewState(e)
+	if st == nil {
+		st = &review.State{}
+	}
+	if err := writeReviewState(dst, st); err != nil {
+		return nil, err
+	}
+	m.copyBase(m.paths.SandboxDataDir(id), dst, st)
+	return copiedReview(st), nil
+}
+
+// copiedReview returns the review state st for another run of the disk: a
+// restored checkpoint or a fork. The list of the last start belongs to the run
+// of before, and nobody counted the changes on the copy.
+func copiedReview(st *review.State) *review.State {
+	st = st.Clone()
+	st.Boot, st.Unchecked = time.Time{}, true
+	return st
+}
+
+// readCopiedReview reads the review state of a checkpoint, of the restore
+// folder or of a fork in the folder dir. A state that the manager cannot read
+// gives an empty one: the records of the applied and the discarded changes are
+// then lost.
+func (m *manager) readCopiedReview(dir, name string) *review.State {
+	st, err := readReviewState(dir)
+	if err != nil {
+		m.log.Warn("cannot read the review state of a checkpoint; the records of the applied and the discarded changes are lost",
+			"sandbox", name, "dir", dir, "err", err)
+		st = &review.State{}
+	}
+	return copiedReview(st)
+}
+
+// copyBase puts the saved host files that st uses from the folder reviewBaseDir
+// of src into the one of dst. Nobody changes such a file, so a hard link is
+// enough. A file that copyBase cannot copy only means that a change has no
+// merge.
+func (m *manager) copyBase(src, dst string, st *review.State) {
+	src, dst = filepath.Join(src, reviewBaseDir), filepath.Join(dst, reviewBaseDir)
+	uses := st.Contents()
+	if len(uses) == 0 {
+		return
+	}
+	if err := os.Mkdir(dst, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		m.log.Warn("cannot make the folder of the host versions of a sandbox in review mode", "dir", dst, "err", err)
+		return
+	}
+	failed := 0
+	for sum := range uses {
+		from, to := filepath.Join(src, sum), filepath.Join(dst, sum)
+		if err := os.Link(from, to); err == nil || errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		data, err := os.ReadFile(from)
+		if err == nil {
+			err = writeFileAtomic(to, data)
+		}
+		if err != nil {
+			failed++
+		}
+	}
+	if failed > 0 {
+		m.log.Info("cannot copy some host versions of a sandbox in review mode; their changes have no merge", "dir", dst, "files", failed)
+	}
+}
+
 // sweepBase removes the saved host files that the review state of e does not
 // use. A daemon that stopped before it wrote the state leaves such files.
 func (m *manager) sweepBase(ctx context.Context, e *entry) {

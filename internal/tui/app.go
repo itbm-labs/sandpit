@@ -18,11 +18,11 @@
 //
 // # Tabs and views
 //
-// Each tab (Sandboxes, Approvals, Network, Secrets, Templates, System) is
-// in a file of its own, and registers itself with registerTab in an init
-// function. A view, for example the detail of a sandbox, opens on top of a
-// tab, and Esc closes it. A tab or a view asks a yes or no question with
-// ask (confirm.go). The shared data and the API client are in env
+// Each tab (Sandboxes, Approvals, Network, Secrets, Templates, System,
+// Tasks) is in a file of its own, and registers itself with registerTab in
+// an init function. A view, for example the detail of a sandbox, opens on
+// top of a tab, and Esc closes it. A tab or a view asks a yes or no question
+// with ask (confirm.go). The shared data and the API client are in env
 // (data.go).
 package tui
 
@@ -227,7 +227,7 @@ func capturing(t tab) bool {
 // tabSpec is a tab that a file registers.
 type tabSpec struct {
 	// order is the place in the tab bar: 1 Sandboxes, 2 Approvals,
-	// 3 Network, 4 Secrets, 5 Templates, 6 System.
+	// 3 Network, 4 Secrets, 5 Templates, 6 System, 7 Tasks.
 	order int
 	make  func(*env) tab
 }
@@ -416,6 +416,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.e.setError("Cannot "+msg.verb.String()+" "+msg.sandbox, msg.err)
 		} else {
 			m.e.status = msg.verb.done() + " " + termtext.OneLine(msg.sandbox, maxText) + "."
+		}
+		return m, tea.Batch(m.e.list(), m.broadcast(msg))
+	case startCheckpointMsg:
+		return m, msg.start()
+	case checkpointDoneMsg:
+		if msg.err != nil {
+			m.e.status = ""
+			m.e.setError(msg.what, msg.err)
+		} else {
+			m.e.status = msg.done
 		}
 		return m, tea.Batch(m.e.list(), m.broadcast(msg))
 	case statusMsg:
@@ -643,19 +653,31 @@ func (m *model) render() string {
 	return strings.Join(lines, "\n")
 }
 
+// tabForm is the form of a tab that is not active in the tab bar.
+type tabForm int
+
+const (
+	// tabWide has a space on each side of the name.
+	tabWide tabForm = iota
+	// tabTight has only the number and the name.
+	tabTight
+	// tabNumbers has only the number.
+	tabNumbers
+)
+
 // tabBar renders the first line: the tabs, the open views, the state of
 // the event stream and the time of the last list. When the line is too
 // long for the screen, the bar leaves out the time of the last list, then
-// puts one space between the tabs, then leaves out the name Sandpit, then
-// the state of the stream, and then shows only the number of each tab
-// that is not active.
+// the spaces around the names of the tabs, then the name Sandpit, then the
+// state of the stream, and then shows only the number of each tab that is
+// not active.
 func (m *model) tabBar(w int) string {
 	st := m.e.st
 	type piece struct {
 		text  string
 		style lipgloss.Style
 	}
-	pieces := func(title, compact bool) []piece {
+	pieces := func(title bool, form tabForm) []piece {
 		var out []piece
 		if title {
 			out = append(out, piece{"Sandpit", st.title})
@@ -665,8 +687,10 @@ func (m *model) tabBar(w int) string {
 			switch {
 			case i == m.active:
 				out = append(out, piece{"[" + label + "]", st.tabActive})
-			case compact:
+			case form == tabNumbers:
 				out = append(out, piece{strconv.Itoa(i + 1), st.tabIdle})
+			case form == tabTight:
+				out = append(out, piece{label, st.tabIdle})
 			default:
 				out = append(out, piece{" " + label + " ", st.tabIdle})
 			}
@@ -682,23 +706,26 @@ func (m *model) tabBar(w int) string {
 		full += " · updated " + m.e.listedAt.Format("15:04:05")
 	}
 	variants := []struct {
-		sep            string
-		title, compact bool
-		right          string
+		sep   string
+		title bool
+		form  tabForm
+		right string
 	}{
-		{"  ", true, false, full},
-		{"  ", true, false, stream},
-		{" ", true, false, stream},
-		{" ", false, false, stream},
-		{" ", false, false, ""},
-		{" ", false, true, stream},
-		{" ", false, true, ""},
+		{"  ", true, tabWide, full},
+		{"  ", true, tabWide, stream},
+		{" ", true, tabWide, stream},
+		{"  ", true, tabTight, stream},
+		{"  ", false, tabTight, stream},
+		{" ", false, tabTight, stream},
+		{" ", false, tabTight, ""},
+		{" ", false, tabNumbers, stream},
+		{" ", false, tabNumbers, ""},
 	}
 	var plain string
 	for _, v := range variants {
 		plain = " "
 		styled := " "
-		for i, p := range pieces(v.title, v.compact) {
+		for i, p := range pieces(v.title, v.form) {
 			if i > 0 {
 				plain += v.sep
 				styled += v.sep

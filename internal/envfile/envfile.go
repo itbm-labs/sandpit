@@ -237,6 +237,10 @@ type Spec struct {
 	// for example node_modules or .env. With the suffix ":file", the path is
 	// a file, also when the workspace does not have it.
 	Shadows []string `json:"shadows,omitempty"`
+	// Caches are the package caches that the sandbox shares with the
+	// other sandboxes of its project, for example npm. A file cannot ask
+	// for the caches that all projects share.
+	Caches []string `json:"caches,omitempty"`
 	// Env are the environment variables of the agent. A guest variable
 	// of a secret is not correct here.
 	Env map[string]string `json:"env,omitempty"`

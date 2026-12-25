@@ -247,6 +247,7 @@ $ sandpit env up --arg region=eu --arg node=24
 | `resources` | `cpus` (0 to 1024), `memory` and `disk` (sizes such as `8GiB`). | The defaults of the daemon. |
 | `mounts` | Extra folders: a list of `{source, target, read_only}`. `source` is a host path. `target` is an absolute guest path. `~/` at its start is the home folder of the sandbox. | None. |
 | `shadows` | Workspace paths that get a folder or a file on the sandbox disk, for example `node_modules` or `.env:file`, or a pattern such as `".env*"`. See [Shadow folders](workspaces.md#shadow-folders). Not in clone mode. | None. |
+| `caches` | [Package caches](package-caches.md) that the sandbox shares with the other sandboxes of the project: `npm`, `pip`, `uv`, `go`, `cargo`, `maven` or `gradle`. Not in mountless mode. Read [the risk](package-caches.md#the-risk) first. | None. |
 | `env` | Environment variables of the agent, as a map. | None. |
 | `agent_args` | Arguments of the agent, as a list. | None. |
 | `kits` | The [kits](kits.md) of the sandbox. See [Kits of an entry](#kits-of-an-entry). | None. |
@@ -710,12 +711,12 @@ Warning: web: drift: shadows is none in the sandbox, and node_modules in the fil
 These fields can drift: `name` (for a sandbox found by its labels),
 `agent`, `mode`, `workspace`, `template`, `kits`, `devcontainer`, `backend`,
 `resources.cpus`, `resources.memory`, `resources.disk`, `mounts`, `shadows`,
-`agent_args`, `ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm`,
-`display`, `model` and `ask`. The backend `microvm` matches each microVM
-backend, and `auto` matches all backends. Extra mounts of the sandbox are not
-drift. `model` and `ask` drift only when the file has the key. For a pattern
-in `shadows`, `env up` compares only the paths that the sandbox has. It does
-not look for new files that match the pattern.
+`caches`, `agent_args`, `ssh_agent.enabled`, `ssh_agent.keys`,
+`ssh_agent.confirm`, `display`, `model` and `ask`. The backend `microvm`
+matches each microVM backend, and `auto` matches all backends. Extra mounts
+of the sandbox are not drift. `model` and `ask` drift only when the file has
+the key. For a pattern in `shadows`, `env up` compares only the paths that the
+sandbox has. It does not look for new files that match the pattern.
 
 The API does not show `env`, so `env up` does not find a change of it. The
 prefix of a custom secret is not compared either. The places of a custom

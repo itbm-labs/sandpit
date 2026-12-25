@@ -272,6 +272,36 @@ func TestMoveSecretsStay(t *testing.T) {
 	})
 }
 
+func TestMoveCheckpointsStay(t *testing.T) {
+	cp := api.Checkpoint{Id: "cp-00000001", Reason: api.CheckpointReasonManual, Disk: &api.CheckpointDisk{Bytes: 1}}
+	h := newHarness(t)
+	dst, sb := moveFakes(t, h, api.SandboxStateRunning)
+	h.srv.SetCheckpoints("box", cp)
+	if code := h.run("--no-input", "move", "box", dst.Host()); code != 125 {
+		t.Fatalf("exit %d, stderr %q", code, h.errs())
+	}
+	wantTexts(t, "no input", h.errs(), "Warning: ", "you made 1 checkpoint of sandbox box", "Hint: Run: sandpit move box "+dst.Host()+" --force")
+	if changed(h.srv, sb) || len(dst.SandboxImports()) != 0 {
+		t.Errorf("the move changed something")
+	}
+
+	h.srv.Lock()
+	h.srv.Secrets["box/TOKEN"] = api.Secret{Name: "TOKEN", Scope: "box", Kind: "custom"}
+	h.srv.Unlock()
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(0, "move", "box", dst.Host())
+	wantTexts(t, "answer yes", h.errs(), "TOKEN", "you made 1 checkpoint of sandbox box",
+		"These secrets and checkpoints stay here and are removed with the sandbox. Move anyway? [y/N] ",
+		"The remove of the sandbox on the source daemon deleted 1 checkpoint.")
+	if n := strings.Count(h.errs(), "Move anyway?"); n != 1 {
+		t.Errorf("%d questions, want 1:\n%s", n, h.errs())
+	}
+	if stateOf(h.srv, "box") != "" || stateOf(dst, "box") != api.SandboxStateRunning {
+		t.Errorf("the sandbox did not move")
+	}
+}
+
 func TestMoveErrors(t *testing.T) {
 	h := newHarness(t)
 	dst, sb := moveFakes(t, h, api.SandboxStateRunning)

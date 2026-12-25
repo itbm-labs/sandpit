@@ -246,6 +246,23 @@ Flags:
       --name string      show only the volumes with this name
       --sandbox string   show only the volumes of this sandbox
 
+== sandpit kit volumes prune ==
+Use: prune
+Short: Remove the volumes of sandboxes that you removed
+
+Prune removes each volume of a kit, and its data, when no sandbox has the name
+that the volume belongs to. It asks first.
+
+A volume stays after its sandbox is removed, so that a new sandbox with the
+same name and kit gets the data again. After prune, that data is lost.
+
+Examples:
+  sandpit kit volumes prune --dry-run
+
+Flags:
+      --dry-run   show what prune would remove, and remove nothing
+  -f, --force     do not ask for a confirmation
+
 == sandpit kit volumes rm ==
 Use: rm VOLUME... [--sandbox NAME]
 Aliases: remove

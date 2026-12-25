@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.package_cache_name import PackageCacheName
+from ..models.package_cache_scope import PackageCacheScope
 from ..models.restart_policy import RestartPolicy
 from ..models.sandbox_create_pull import SandboxCreatePull
 from ..models.workspace_mode import WorkspaceMode
@@ -85,6 +87,14 @@ class SandboxCreate:
             `node_modules` or `.env`. The type comes from the host. With the suffix `:file`, the path is a file, also when
             the host does not have it. An item with `*`, `?` or `[` that is not a path of the host is a pattern with the
             syntax of `.gitignore`, for example `.env*`. The sandbox gets each path that matches at the create.
+        caches (list[PackageCacheName] | Unset): The package managers that keep their downloads in a cache on the
+            host. The caches are fixed at create. A sandbox with kits cannot
+            have package caches. Each sandbox that shares a cache can change
+            its files, so code in one sandbox can change a package that
+            another sandbox uses.
+        cache_scope (PackageCacheScope | Unset): The sandboxes that share a package cache. `project` (the default):
+            the sandboxes of the same workspace folder or of the same Git
+            repository with its worktrees. `all`: each sandbox with this scope.
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.
@@ -231,6 +241,8 @@ class SandboxCreate:
     resources: Resources | Unset = UNSET
     mounts: list[Mount] | Unset = UNSET
     shadows: list[str] | Unset = UNSET
+    caches: list[PackageCacheName] | Unset = UNSET
+    cache_scope: PackageCacheScope | Unset = UNSET
     ssh_agent: SSHAgentConfig | Unset = UNSET
     display: DisplaySize | Unset = UNSET
     worktree: str | Unset = UNSET
@@ -296,6 +308,17 @@ class SandboxCreate:
         shadows: list[str] | Unset = UNSET
         if not isinstance(self.shadows, Unset):
             shadows = self.shadows
+
+        caches: list[str] | Unset = UNSET
+        if not isinstance(self.caches, Unset):
+            caches = []
+            for caches_item_data in self.caches:
+                caches_item = caches_item_data.value
+                caches.append(caches_item)
+
+        cache_scope: str | Unset = UNSET
+        if not isinstance(self.cache_scope, Unset):
+            cache_scope = self.cache_scope.value
 
         ssh_agent: dict[str, Any] | Unset = UNSET
         if not isinstance(self.ssh_agent, Unset):
@@ -426,6 +449,10 @@ class SandboxCreate:
             field_dict["mounts"] = mounts
         if shadows is not UNSET:
             field_dict["shadows"] = shadows
+        if caches is not UNSET:
+            field_dict["caches"] = caches
+        if cache_scope is not UNSET:
+            field_dict["cache_scope"] = cache_scope
         if ssh_agent is not UNSET:
             field_dict["ssh_agent"] = ssh_agent
         if display is not UNSET:
@@ -545,6 +572,22 @@ class SandboxCreate:
                 mounts.append(mounts_item)
 
         shadows = cast(list[str], d.pop("shadows", UNSET))
+
+        _caches = d.pop("caches", UNSET)
+        caches: list[PackageCacheName] | Unset = UNSET
+        if _caches is not UNSET:
+            caches = []
+            for caches_item_data in _caches:
+                caches_item = PackageCacheName(caches_item_data)
+
+                caches.append(caches_item)
+
+        _cache_scope = d.pop("cache_scope", UNSET)
+        cache_scope: PackageCacheScope | Unset
+        if isinstance(_cache_scope, Unset):
+            cache_scope = UNSET
+        else:
+            cache_scope = PackageCacheScope(_cache_scope)
 
         _ssh_agent = d.pop("ssh_agent", UNSET)
         ssh_agent: SSHAgentConfig | Unset
@@ -685,6 +728,8 @@ class SandboxCreate:
             resources=resources,
             mounts=mounts,
             shadows=shadows,
+            caches=caches,
+            cache_scope=cache_scope,
             ssh_agent=ssh_agent,
             display=display,
             worktree=worktree,

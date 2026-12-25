@@ -794,6 +794,7 @@ func TestCheckCloneState(t *testing.T) {
 		"other path":     func(sb *Sandbox) { sb.Clone.Path = "/other" },
 		"relative":       func(sb *Sandbox) { sb.Workspace, sb.Clone.Source = "src", "src" },
 		"other remote":   func(sb *Sandbox) { sb.Clone.Remote = "origin" },
+		"bad commit":     func(sb *Sandbox) { sb.Clone.Start = "--all" },
 		"clone in other": func(sb *Sandbox) { sb.Mode = ModeDirect },
 	} {
 		sb := cloneSandbox(good)

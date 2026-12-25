@@ -308,6 +308,9 @@ func (t *sandboxesTab) removePrompt(sb api.Sandbox) prompt {
 			lines = append(lines, "Changes that you did not apply are lost.")
 		}
 	}
+	if sb.Checkpoints != nil && *sb.Checkpoints > 0 {
+		lines = append(lines, "Its checkpoints are lost ("+count(*sb.Checkpoints, "checkpoint", "checkpoints")+").")
+	}
 	if gap := orEmpty(sb.HistoryGap); gap != "" {
 		lines = append(lines, termtext.OneLine(gap, maxText), "To copy the conversations first, start the sandbox and stop it again.")
 	}

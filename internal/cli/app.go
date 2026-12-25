@@ -302,13 +302,13 @@ the credentials on the host.`,
 			root.AddCommand(c)
 		}
 	}
-	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.waitCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.logsCmd(), a.statsCmd(), a.startCmd(), a.stopCmd(), a.restartCmd(), a.updateCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
-	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd(), a.guardCmd(), a.historyCmd(), a.fixOwnershipCmd())
+	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.waitCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.logsCmd(), a.statsCmd(), a.startCmd(), a.stopCmd(), a.restartCmd(), a.updateCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd(), a.checkpointCmd(), a.forkCmd(), a.taskCmd())
+	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd(), a.prCmd(), a.guardCmd(), a.historyCmd(), a.fixOwnershipCmd())
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
 	add("tpl", a.agentCmd(), a.templateCmd(), a.kitCmd(), a.skillCmd())
 	add("more", a.initCmd(), a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
-	add("sys", a.setupCmd(), a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.usageCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.upgradeCmd(), a.systemCmd(), a.hostCmd())
+	add("sys", a.setupCmd(), a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.cacheCmd(), a.usageCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.upgradeCmd(), a.systemCmd(), a.hostCmd())
 	a.addOtherNames(root)
 	a.completeFlags(root)
 	a.completeArgs(root)

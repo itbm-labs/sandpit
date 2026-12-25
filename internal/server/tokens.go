@@ -391,6 +391,13 @@ func errOutsideRoots(r *http.Request, field string) *apiError {
 		withHint("Use a folder in the roots of the token. The real path, with the symbolic links resolved, must also be in a root.")
 }
 
+// errWorktreeRoots is the error for a new worktree outside the roots of the
+// token.
+func errWorktreeRoots() *apiError {
+	return forbidden("the worktree folder is not in the roots of the token").
+		withHint("A new worktree goes into the folder REPO.worktrees next to the repository. Use a token with a root that holds both folders.")
+}
+
 // authorizeCreate checks the parts of a create request that need more
 // than the scope of the operation, for example host folders. CreateSandbox
 // calls it before the kits. It returns nil when the request can go on.
@@ -398,7 +405,9 @@ func errOutsideRoots(r *http.Request, field string) *apiError {
 // Below the admin scope, a request cannot forward the SSH agent of the
 // host, accept a sensitive folder, share the agent configuration of the
 // user, use a template or a kit from host files, give the host paths of the
-// kit options, or give a model server that the settings do not have. It can
+// kit options, or give a model server that the settings do not have. It also
+// cannot share the package caches of all projects: a sandbox that it makes
+// could then change the packages of projects that are not in its roots. It can
 // publish ports on a loopback address only, as in authorizePublish. It can
 // add network deny rules, but no allow rules. Each host folder (the
 // workspace, the mount sources and the folder of a new worktree) must be in
@@ -427,6 +436,10 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 	if isHostTemplate(deref(body.Template)) {
 		return insufficientScope(tokens.ScopeAdmin, have).
 			withHint("A token below admin can use only registry templates. Push the template to a registry, or use a token with the admin scope.")
+	}
+	if deref(body.CacheScope) == api.PackageCacheScopeAll {
+		return insufficientScope(tokens.ScopeAdmin, have).
+			withHint("The cache scope all shares the package caches with the sandboxes of all projects. Leave cache_scope out, or use a token with the admin scope.")
 	}
 	for _, k := range deref(body.Kits) {
 		if e := needAdminForLayout(r, k.Ref); e != nil {
@@ -468,8 +481,7 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 	if branch := deref(body.Worktree); branch != "" && ws != "" {
 		p, _ := principalOf(r)
 		if !worktreeInRoots(p.roots, ws, branch) {
-			return forbidden("the worktree folder is not in the roots of the token").
-				withHint("A new worktree goes into the folder REPO.worktrees next to the repository. Use a token with a root that holds both folders.")
+			return errWorktreeRoots()
 		}
 	}
 	return nil

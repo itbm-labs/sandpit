@@ -10,8 +10,8 @@
 // save) run in the background. They return an Operation at once.
 // RunHostOp runs a long operation that belongs to no sandbox, for example
 // an OAuth login on the host (OpSecretLogin). CancelOperation cancels an
-// operation that has not ended, for example a create, a login or a template
-// pull (hostops.go).
+// operation that has not ended, when its kind allows it: a create, a login,
+// a template pull and others (cancelKinds in hostops.go).
 //
 // # Backends
 //
@@ -267,6 +267,35 @@
 // than the disk usage of the sandbox plus 1 GiB in the templates folder
 // gives CodeUnavailable. CancelOperation stops a save: the export stops,
 // and the store removes the part of the layer that it wrote.
+//
+// # Checkpoints and forks
+//
+// CreateCheckpoint copies the disk of a sandbox, and the workspace on the
+// host when the sandbox shows it. The sandbox can run on: only the last
+// step of the copy pauses its writes. RestoreCheckpoint puts a checkpoint
+// back, and first keeps the state of now in a checkpoint of its own.
+// DiffCheckpoint compares a checkpoint with another one or with the state
+// of now, and RemoveCheckpoint removes one. The manager makes checkpoints
+// itself before a run of the agent and before an apply, when the settings
+// ask for them (config.Checkpoints), and it keeps only the newest ones of
+// these. A checkpoint has no memory state, so a restore stops the
+// processes of the sandbox. A copy of the workspace is in a Git repository
+// of the daemon (package gitsnap), and never in the repository of the user.
+//
+// Fork makes a new sandbox from the disk and the settings of a sandbox, or
+// from one of its checkpoints. The fork works on the same workspace, or on
+// a new folder or a new Git worktree with a copy of the files. The driver
+// must implement backend.Snapshotter for a checkpoint and for a fork. The
+// files checkpoint.go, checkpoint_restore.go, checkpoint_diff.go and
+// fork.go describe the steps and what a stop of the daemon leaves.
+//
+// # The work of a sandbox as a branch
+//
+// MakeBranch makes a branch of the host repository from the work of a
+// sandbox: the commits of a clone, and the files that are not in a commit.
+// It never changes a branch that a work tree has checked out, and it moves
+// a branch only forward. CollectWork gives the same work with no change of
+// the repository. The file work.go describes the steps.
 //
 // # Labels
 //
@@ -748,6 +777,13 @@ type Sandbox struct {
 	// AgentChanged tells that the agent file of the agent changed after the
 	// create, so a new sandbox gets other values. Only Get sets it.
 	AgentChanged bool `json:"-"`
+	// Caches are the package caches of the sandbox (pkgcache.go), or nil.
+	// The create sets them.
+	Caches *PackageCaches `json:"caches,omitempty"`
+	// ForkedFrom is the sandbox that a fork made this sandbox from, or nil.
+	ForkedFrom *ForkSource `json:"forked_from,omitempty"`
+	// Checkpoints is filled by Get and List: the number of checkpoints.
+	Checkpoints int `json:"-"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -764,6 +800,10 @@ type CloneState struct {
 	Path string `json:"path"`
 	// Ready tells that the clone is complete. The first start makes it.
 	Ready bool `json:"ready"`
+	// Start is the commit of HEAD of the source when the clone was complete.
+	// The work of the sandbox comes after it. It is empty for a clone of an
+	// older daemon.
+	Start string `json:"start,omitempty"`
 	// Include and IncludeUncommitted select the host files that the first
 	// start copies into the clone (CreateRequest).
 	Include            []string `json:"include,omitempty"`
@@ -913,6 +953,12 @@ type CreateRequest struct {
 	KitOptions *KitOptions
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
+	// Caches are the names of the package caches (PackageCacheNames) that
+	// the new sandbox shares with other sandboxes, and CacheScope tells with
+	// which ones. Empty means CacheScopeProject, which needs a Workspace. A
+	// kit sandbox and a helper sandbox have no package caches.
+	Caches     []string
+	CacheScope CacheScope
 	// NoCredentials gives the new sandbox no credential services and no
 	// custom secrets (Sandbox.NoCredentials).
 	NoCredentials bool
@@ -1046,6 +1092,15 @@ const (
 	OpRecreate = "sandbox.recreate"
 	// OpMCPLogin is an OAuth login on the host for an MCP server.
 	OpMCPLogin = "mcp.login"
+	// OpCheckpointCreate makes a checkpoint of a sandbox.
+	OpCheckpointCreate = "checkpoint.create"
+	// OpCheckpointRestore puts the state of a checkpoint back.
+	OpCheckpointRestore = "checkpoint.restore"
+	// OpFork makes a new sandbox from the state of a sandbox.
+	OpFork = "sandbox.fork"
+	// OpBranch makes a branch of the host repository from the work of a
+	// sandbox.
+	OpBranch = "sandbox.branch"
 	// OpBuilderRelease ends the use of a builder sandbox by a build.
 	OpBuilderRelease = "builder.release"
 	// OpAgentUpdate makes the template with another version of an agent.
@@ -1067,6 +1122,12 @@ type Operation struct {
 	Template   *templates.Template `json:"template,omitempty"`
 	CreatedAt  time.Time           `json:"created_at"`
 	FinishedAt time.Time           `json:"finished_at,omitzero"`
+	// Checkpoint is the checkpoint that the operation made, or nil: the
+	// checkpoint of an OpCheckpointCreate, and the state that an
+	// OpCheckpointRestore replaced.
+	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	// Branch is the branch that an OpBranch made, or nil.
+	Branch *BranchResult `json:"branch,omitempty"`
 	// Reused is set only for OpCreate. It tells if the sandbox existed
 	// before the request, so that the client knows whose sandbox it is.
 	Reused *bool `json:"reused,omitempty"`
@@ -1177,6 +1238,10 @@ type Usage struct {
 	ID    string
 	Name  string
 	Bytes int64
+	// CheckpointBytes are the bytes of the checkpoints. Bytes does not
+	// have them. On a file system with clones, blocks that a checkpoint
+	// shares with the sandbox can count two times.
+	CheckpointBytes int64
 	// Limit is the disk limit.
 	Limit      int64
 	State      State

@@ -285,6 +285,10 @@ type Settings struct {
 	CredentialHelpers CredentialHelpers `yaml:"credential_helpers" json:"credential_helpers"`
 	// Drivers configures the backend drivers that are plug-ins.
 	Drivers Drivers `yaml:"drivers" json:"drivers"`
+	// Checkpoints configures the checkpoints that the daemon makes itself.
+	Checkpoints Checkpoints `yaml:"checkpoints" json:"checkpoints"`
+	// Tasks configures the tasks of "sandpit task".
+	Tasks Tasks `yaml:"tasks" json:"tasks"`
 	// Updates configures the hint about new versions of Sandpit.
 	Updates Updates `yaml:"updates" json:"updates"`
 	// DetachKeys are the keys that end an attach and leave the session
@@ -1226,6 +1230,7 @@ func Defaults() Settings {
 			Helper:      MCPHelper{Resources: Resources{CPUs: DefaultMCPHelperCPUs, Memory: DefaultMCPHelperMemory}},
 		},
 		CredentialHelpers: CredentialHelpers{Timeout: Duration(DefaultHelperTimeout)},
+		Checkpoints:       Checkpoints{Keep: DefaultKeepCheckpoints},
 		DetachKeys:        detachkeys.Default,
 	}
 }
@@ -1305,8 +1310,9 @@ func decodeSettings(data []byte, s *Settings) error {
 }
 
 // Validate checks the settings. It refuses a zero file_events.max_watches,
-// mcp.call_timeout, mcp.max_result and credential_helpers.timeout, so
-// start from Defaults when you make a Settings value to validate.
+// mcp.call_timeout, mcp.max_result, credential_helpers.timeout and
+// checkpoints.keep, so start from Defaults when you make a Settings value to
+// validate.
 //
 // Validate does not check the event sinks: SinkProblems does. The daemon
 // disables a sink with an error, so that a mistake in one sink does not
@@ -1407,6 +1413,12 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := s.CredentialHelpers.validate(); err != nil {
+		return err
+	}
+	if err := s.Tasks.validate(); err != nil {
+		return err
+	}
+	if err := s.Checkpoints.validate(); err != nil {
 		return err
 	}
 	if _, err := detachkeys.Parse(s.DetachKeys); err != nil {

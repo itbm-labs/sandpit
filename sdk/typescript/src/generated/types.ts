@@ -83,6 +83,42 @@ export type BundleSandbox = components["schemas"]["BundleSandbox"];
 /** The schema BundleSource of the API. */
 export type BundleSource = components["schemas"]["BundleSource"];
 
+/** The schema Checkpoint of the API. */
+export type Checkpoint = components["schemas"]["Checkpoint"];
+
+/** The schema CheckpointChange of the API. */
+export type CheckpointChange = components["schemas"]["CheckpointChange"];
+
+/** The schema CheckpointChangeKind of the API. */
+export type CheckpointChangeKind = components["schemas"]["CheckpointChangeKind"];
+
+/** The schema CheckpointChanges of the API. */
+export type CheckpointChanges = components["schemas"]["CheckpointChanges"];
+
+/** The schema CheckpointCreate of the API. */
+export type CheckpointCreate = components["schemas"]["CheckpointCreate"];
+
+/** The schema CheckpointDiff of the API. */
+export type CheckpointDiff = components["schemas"]["CheckpointDiff"];
+
+/** The schema CheckpointDisk of the API. */
+export type CheckpointDisk = components["schemas"]["CheckpointDisk"];
+
+/** The schema CheckpointList of the API. */
+export type CheckpointList = components["schemas"]["CheckpointList"];
+
+/** The schema CheckpointPart of the API. */
+export type CheckpointPart = components["schemas"]["CheckpointPart"];
+
+/** The schema CheckpointReason of the API. */
+export type CheckpointReason = components["schemas"]["CheckpointReason"];
+
+/** The schema CheckpointRestore of the API. */
+export type CheckpointRestore = components["schemas"]["CheckpointRestore"];
+
+/** The schema CheckpointWorkspace of the API. */
+export type CheckpointWorkspace = components["schemas"]["CheckpointWorkspace"];
+
 /** The schema ClientAccess of the API. */
 export type ClientAccess = components["schemas"]["ClientAccess"];
 
@@ -145,6 +181,9 @@ export type Exec = components["schemas"]["Exec"];
 
 /** The schema ExecCreate of the API. */
 export type ExecCreate = components["schemas"]["ExecCreate"];
+
+/** The schema ForkSource of the API. */
+export type ForkSource = components["schemas"]["ForkSource"];
 
 /** The schema GuardAlert of the API. */
 export type GuardAlert = components["schemas"]["GuardAlert"];
@@ -329,6 +368,18 @@ export type OrgPolicyState = components["schemas"]["OrgPolicyState"];
 /** The schema OrgSwitch of the API. */
 export type OrgSwitch = components["schemas"]["OrgSwitch"];
 
+/** The schema PackageCache of the API. */
+export type PackageCache = components["schemas"]["PackageCache"];
+
+/** The schema PackageCacheList of the API. */
+export type PackageCacheList = components["schemas"]["PackageCacheList"];
+
+/** The schema PackageCacheName of the API. */
+export type PackageCacheName = components["schemas"]["PackageCacheName"];
+
+/** The schema PackageCacheScope of the API. */
+export type PackageCacheScope = components["schemas"]["PackageCacheScope"];
+
 /** The schema PathType of the API. */
 export type PathType = components["schemas"]["PathType"];
 
@@ -455,17 +506,29 @@ export type SSHSignRequest = components["schemas"]["SSHSignRequest"];
 /** The schema Sandbox of the API. */
 export type Sandbox = components["schemas"]["Sandbox"];
 
+/** The schema SandboxBranch of the API. */
+export type SandboxBranch = components["schemas"]["SandboxBranch"];
+
+/** The schema SandboxBranchCreate of the API. */
+export type SandboxBranchCreate = components["schemas"]["SandboxBranchCreate"];
+
 /** The schema SandboxBuilder of the API. */
 export type SandboxBuilder = components["schemas"]["SandboxBuilder"];
 
 /** The schema SandboxBundleManifest of the API. */
 export type SandboxBundleManifest = components["schemas"]["SandboxBundleManifest"];
 
+/** The schema SandboxCaches of the API. */
+export type SandboxCaches = components["schemas"]["SandboxCaches"];
+
 /** The schema SandboxCreate of the API. */
 export type SandboxCreate = components["schemas"]["SandboxCreate"];
 
 /** The schema SandboxDisplay of the API. */
 export type SandboxDisplay = components["schemas"]["SandboxDisplay"];
+
+/** The schema SandboxFork of the API. */
+export type SandboxFork = components["schemas"]["SandboxFork"];
 
 /** The schema SandboxHelper of the API. */
 export type SandboxHelper = components["schemas"]["SandboxHelper"];
@@ -508,6 +571,9 @@ export type SandboxUpdate = components["schemas"]["SandboxUpdate"];
 
 /** The schema SandboxUsage of the API. */
 export type SandboxUsage = components["schemas"]["SandboxUsage"];
+
+/** The schema SandboxWork of the API. */
+export type SandboxWork = components["schemas"]["SandboxWork"];
 
 /** The schema Secret of the API. */
 export type Secret = components["schemas"]["Secret"];
@@ -596,6 +662,30 @@ export type TLSClientBundle = components["schemas"]["TLSClientBundle"];
 /** The schema TLSClientCreate of the API. */
 export type TLSClientCreate = components["schemas"]["TLSClientCreate"];
 
+/** The schema Task of the API. */
+export type Task = components["schemas"]["Task"];
+
+/** The schema TaskAttempt of the API. */
+export type TaskAttempt = components["schemas"]["TaskAttempt"];
+
+/** The schema TaskCheck of the API. */
+export type TaskCheck = components["schemas"]["TaskCheck"];
+
+/** The schema TaskCreate of the API. */
+export type TaskCreate = components["schemas"]["TaskCreate"];
+
+/** The schema TaskList of the API. */
+export type TaskList = components["schemas"]["TaskList"];
+
+/** The schema TaskPick of the API. */
+export type TaskPick = components["schemas"]["TaskPick"];
+
+/** The schema TaskResult of the API. */
+export type TaskResult = components["schemas"]["TaskResult"];
+
+/** The schema TaskState of the API. */
+export type TaskState = components["schemas"]["TaskState"];
+
 /** The schema Template of the API. */
 export type Template = components["schemas"]["Template"];
 
@@ -661,6 +751,9 @@ export type VolumeStorage = components["schemas"]["VolumeStorage"];
 
 /** The schema VolumeUsage of the API. */
 export type VolumeUsage = components["schemas"]["VolumeUsage"];
+
+/** The schema WorkCommit of the API. */
+export type WorkCommit = components["schemas"]["WorkCommit"];
 
 /** The schema WorkspaceMode of the API. */
 export type WorkspaceMode = components["schemas"]["WorkspaceMode"];

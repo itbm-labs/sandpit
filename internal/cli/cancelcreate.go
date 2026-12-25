@@ -118,6 +118,10 @@ func createOption(f string) string {
 		return "--include-uncommitted"
 	case "clone_origin":
 		return "--no-origin"
+	case "caches":
+		return "--cache"
+	case "cache_scope":
+		return "--cache-scope"
 	case "worktree_from":
 		return "--from"
 	}

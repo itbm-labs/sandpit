@@ -272,6 +272,8 @@ A `run` token has more limits:
 - It cannot forward the SSH agent of the server.
 - It can use only registry templates and kits, not files of the server.
 - It cannot give kit options that are host paths.
+- It cannot use `--cache-scope all`. The [package caches](package-caches.md)
+  of this scope belong to the sandboxes of all projects.
 - It can publish a port on a loopback address only.
 - It can make a sandbox with network deny rules, but not with allow rules.
 - It can send a template from your computer only with `--tag` (see
@@ -441,6 +443,11 @@ target. `--drop-mounts` leaves them out.
   them on the target host. A sandbox can have secrets in its own scope:
   the move removes them with the sandbox on the source. So the move shows
   their names and asks first. `--force` does not ask.
+- The [checkpoints](checkpoints.md) of the sandbox. The move removes them
+  with the sandbox on the source. When you made some of them, the move asks
+  first. `--force` does not ask. To keep them, use `--keep`.
+- The [package caches](package-caches.md) of the sandbox. The sandbox on
+  the target has no package caches.
 - The MCP servers of the sandbox scope. Add them again on the target.
 - The [agent file](agents.md#your-own-agents) of an agent of your own, or of
   a built-in agent that you changed. Add it on the target before the move.

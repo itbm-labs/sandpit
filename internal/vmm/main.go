@@ -32,6 +32,12 @@ Commands:
   rm -- <dir>...                      remove sandbox folders
   du -- <dir>                         print the bytes that a folder uses on
                                       the disk
+  disk-copy --trees <json> [--live]   copy the folders of the disk of a gVisor
+                                      sandbox; with --live, wait for a line on
+                                      standard input before the last changes
+  disk-place --staged <dir> --live <dir> [--old <dir>] -- <name>...
+                                      put a copy of a disk in the place of the
+                                      disk of a stopped gVisor sandbox
   give-back --root <uid> [--root-only] [--since <ns>] [--timeout <time>]
          [--dry-run] [--skip <path>]... -- <path>...
                                       give files of subordinate IDs back to
@@ -99,6 +105,10 @@ func main(args []string) int {
 		return runRemove(args[1:])
 	case "du":
 		return runDiskUsage(args[1:])
+	case "disk-copy":
+		return runDiskCopy(args[1:])
+	case "disk-place":
+		return runDiskPlace(args[1:])
 	case ownership.Command:
 		return runGiveBack(args[1:])
 	case "export":

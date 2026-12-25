@@ -370,6 +370,8 @@ func copyOp(op *Operation) *Operation {
 	}
 	c.Sandbox = cloneSandbox(op.Sandbox)
 	c.Template = cloneTemplate(op.Template)
+	c.Checkpoint = op.Checkpoint.clone()
+	c.Branch = op.Branch.clone()
 	if op.Login != nil {
 		l := *op.Login
 		c.Login = &l

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from ..models.clone_info import CloneInfo
     from ..models.copied_files import CopiedFiles
     from ..models.display_size import DisplaySize
+    from ..models.fork_source import ForkSource
     from ..models.guard_info import GuardInfo
     from ..models.listening_port import ListeningPort
     from ..models.memory_kill import MemoryKill
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from ..models.review_info import ReviewInfo
     from ..models.sandbox_accounts import SandboxAccounts
     from ..models.sandbox_builder import SandboxBuilder
+    from ..models.sandbox_caches import SandboxCaches
     from ..models.sandbox_helper import SandboxHelper
     from ..models.sandbox_kit_summary import SandboxKitSummary
     from ..models.sandbox_labels import SandboxLabels
@@ -216,6 +218,9 @@ class Sandbox:
         model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
             Ollama, a server on the network, or OpenRouter.
         ask (bool | Unset): True when the agent session keeps the permission prompts of the agent.
+        forked_from (ForkSource | Unset): The sandbox from which a fork comes. It can be gone.
+        caches (SandboxCaches | Unset): The package caches of a sandbox. Not set for none.
+        checkpoints (int | Unset): The number of checkpoints of the sandbox. Not set for none.
     """
 
     id: str
@@ -276,6 +281,9 @@ class Sandbox:
     pending: SandboxPending | Unset = UNSET
     model: ModelServer | Unset = UNSET
     ask: bool | Unset = UNSET
+    forked_from: ForkSource | Unset = UNSET
+    caches: SandboxCaches | Unset = UNSET
+    checkpoints: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -468,6 +476,16 @@ class Sandbox:
 
         ask = self.ask
 
+        forked_from: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.forked_from, Unset):
+            forked_from = self.forked_from.to_dict()
+
+        caches: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.caches, Unset):
+            caches = self.caches.to_dict()
+
+        checkpoints = self.checkpoints
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -580,6 +598,12 @@ class Sandbox:
             field_dict["model"] = model
         if ask is not UNSET:
             field_dict["ask"] = ask
+        if forked_from is not UNSET:
+            field_dict["forked_from"] = forked_from
+        if caches is not UNSET:
+            field_dict["caches"] = caches
+        if checkpoints is not UNSET:
+            field_dict["checkpoints"] = checkpoints
 
         return field_dict
 
@@ -590,6 +614,7 @@ class Sandbox:
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.copied_files import CopiedFiles  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
+        from ..models.fork_source import ForkSource  # noqa: PLC0415
         from ..models.guard_info import GuardInfo  # noqa: PLC0415
         from ..models.listening_port import ListeningPort  # noqa: PLC0415
         from ..models.memory_kill import MemoryKill  # noqa: PLC0415
@@ -600,6 +625,7 @@ class Sandbox:
         from ..models.review_info import ReviewInfo  # noqa: PLC0415
         from ..models.sandbox_accounts import SandboxAccounts  # noqa: PLC0415
         from ..models.sandbox_builder import SandboxBuilder  # noqa: PLC0415
+        from ..models.sandbox_caches import SandboxCaches  # noqa: PLC0415
         from ..models.sandbox_helper import SandboxHelper  # noqa: PLC0415
         from ..models.sandbox_kit_summary import SandboxKitSummary  # noqa: PLC0415
         from ..models.sandbox_labels import SandboxLabels  # noqa: PLC0415
@@ -859,6 +885,22 @@ class Sandbox:
 
         ask = d.pop("ask", UNSET)
 
+        _forked_from = d.pop("forked_from", UNSET)
+        forked_from: ForkSource | Unset
+        if isinstance(_forked_from, Unset):
+            forked_from = UNSET
+        else:
+            forked_from = ForkSource.from_dict(_forked_from)
+
+        _caches = d.pop("caches", UNSET)
+        caches: SandboxCaches | Unset
+        if isinstance(_caches, Unset):
+            caches = UNSET
+        else:
+            caches = SandboxCaches.from_dict(_caches)
+
+        checkpoints = d.pop("checkpoints", UNSET)
+
         sandbox = cls(
             id=id,
             name=name,
@@ -918,6 +960,9 @@ class Sandbox:
             pending=pending,
             model=model,
             ask=ask,
+            forked_from=forked_from,
+            caches=caches,
+            checkpoints=checkpoints,
         )
 
         sandbox.additional_properties = d

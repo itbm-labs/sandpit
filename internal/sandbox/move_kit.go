@@ -99,6 +99,12 @@ type moveKitSpec struct {
 	phase string
 	// private are the argument values. No message repeats them.
 	private []string
+	// fork tells that the kits are of a fork (fork.go), which is on the
+	// same host as its source. The new sandbox then has the kit options
+	// opts, and the permissions of approved need no new approval.
+	fork     bool
+	opts     *KitOptions
+	approved *spec.Surface
 }
 
 // surfaceSHA256 returns the SHA-256 of the JSON form of s, in hex.
@@ -363,10 +369,9 @@ func (m *manager) planKits(ctx context.Context, pl *planner, ext *move.KitExtens
 	return ks, nil
 }
 
-// kitMoveWarnings adds the warnings about the kit storage and the kit
-// options to pl. The paths come from the permissions of the lock.
-func (m *manager) kitMoveWarnings(pl *planner, lock *resolve.Lock, name string, private []string) {
-	var volumes, hostMounts []string
+// kitStoragePaths returns the guest paths of the kit volumes and of the host
+// mounts in the permissions of a lock.
+func kitStoragePaths(lock *resolve.Lock) (volumes, hostMounts []string) {
 	for _, k := range lock.Kits {
 		for _, p := range k.Permissions.StoragePaths {
 			// The Docker storage of dockerd@1 is on the sandbox disk.
@@ -377,9 +382,14 @@ func (m *manager) kitMoveWarnings(pl *planner, lock *resolve.Lock, name string, 
 		hostMounts = append(hostMounts, k.Permissions.HostMountPaths...)
 	}
 	slices.Sort(volumes)
-	volumes = slices.Compact(volumes)
 	slices.Sort(hostMounts)
-	hostMounts = slices.Compact(hostMounts)
+	return slices.Compact(volumes), slices.Compact(hostMounts)
+}
+
+// kitMoveWarnings adds the warnings about the kit storage and the kit
+// options to pl. The paths come from the permissions of the lock.
+func (m *manager) kitMoveWarnings(pl *planner, lock *resolve.Lock, name string, private []string) {
+	volumes, hostMounts := kitStoragePaths(lock)
 	if len(volumes) > 0 {
 		pl.warn("Kit volumes do not move. Their data stays on the source host, and the sandbox gets empty volumes here: %s.", pathsText(volumes, private))
 	}
@@ -524,7 +534,12 @@ func (m *manager) composeMovedKits(ctx context.Context, e *entry, ks *moveKitSpe
 		if ks.agent != "" {
 			env["HOME"] = agentHome
 		}
-		return kits.Compose(ctx, ks.refs, kits.ComposeOptions{Source: from, Selector: sel, VerifyLayers: true, Env: env})
+		var withheld map[string]string
+		if ks.fork {
+			withheld = m.kitHostClaims(ctx, sb, ks.opts, sel)
+		}
+		c, err := kits.Compose(ctx, ks.refs, kits.ComposeOptions{Source: from, Selector: sel, VerifyLayers: true, Env: env})
+		return c, kitHostError(err, withheld)
 	}
 	progress("composing the kits")
 	c, err := compose(ctx, ks.reject)
@@ -540,6 +555,13 @@ func (m *manager) composeMovedKits(ctx context.Context, e *entry, ks *moveKitSpe
 	}
 	if xerr := checkOrgKitTypes(oc, selectedTypes(c), ""); xerr != nil {
 		return nil, xerr
+	}
+	if ks.approved != nil && len(spec.DiffWidenings(*ks.approved, c.Surface)) == 0 {
+		plan, err := kits.NewPlan(kits.PlanInput{Composition: c, Grant: ks.approved, Published: rec.published()})
+		if err != nil {
+			return nil, grantKitError(err)
+		}
+		return &composed{comp: c, plan: plan}, nil
 	}
 	recompose := func(ctx context.Context, reject []string) (*kits.Composition, error) {
 		return compose(ctx, append(slices.Clone(ks.reject), reject...))
@@ -580,7 +602,7 @@ func (m *manager) createMovedKits(ctx context.Context, e *entry, ks *moveKitSpec
 	if err := setKitDocker(ctx, &kitCreate{m: m, e: e, sb: snap}, ks.agent != "" && m.baseDocker()); err != nil {
 		return err
 	}
-	kr := &kitRequest{refs: cp.comp.Refs, reject: cp.comp.Rejected}
+	kr := &kitRequest{refs: cp.comp.Refs, reject: cp.comp.Rejected, opts: ks.opts}
 	if err := m.createKits(ctx, e, snap, kr, cp); err != nil {
 		return err
 	}

@@ -277,6 +277,69 @@ func (e BudgetStatusSource) Valid() bool {
 	}
 }
 
+// Defines values for CheckpointChangeKind.
+const (
+	CheckpointChangeKindAdded    CheckpointChangeKind = "added"
+	CheckpointChangeKindDeleted  CheckpointChangeKind = "deleted"
+	CheckpointChangeKindModified CheckpointChangeKind = "modified"
+)
+
+// Valid indicates whether the value is a known member of the CheckpointChangeKind enum.
+func (e CheckpointChangeKind) Valid() bool {
+	switch e {
+	case CheckpointChangeKindAdded:
+		return true
+	case CheckpointChangeKindDeleted:
+		return true
+	case CheckpointChangeKindModified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CheckpointPart.
+const (
+	CheckpointPartDisk      CheckpointPart = "disk"
+	CheckpointPartWorkspace CheckpointPart = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the CheckpointPart enum.
+func (e CheckpointPart) Valid() bool {
+	switch e {
+	case CheckpointPartDisk:
+		return true
+	case CheckpointPartWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CheckpointReason.
+const (
+	CheckpointReasonApply   CheckpointReason = "apply"
+	CheckpointReasonManual  CheckpointReason = "manual"
+	CheckpointReasonRestore CheckpointReason = "restore"
+	CheckpointReasonRun     CheckpointReason = "run"
+)
+
+// Valid indicates whether the value is a known member of the CheckpointReason enum.
+func (e CheckpointReason) Valid() bool {
+	switch e {
+	case CheckpointReasonApply:
+		return true
+	case CheckpointReasonManual:
+		return true
+	case CheckpointReasonRestore:
+		return true
+	case CheckpointReasonRun:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ClientAccessTransport.
 const (
 	ClientAccessTransportLocal ClientAccessTransport = "local"
@@ -789,22 +852,26 @@ func (e NotificationInfoShownBy) Valid() bool {
 
 // Defines values for OperationKind.
 const (
-	OperationKindAgentUpdate     OperationKind = "agent.update"
-	OperationKindBuilderRelease  OperationKind = "builder.release"
-	OperationKindKitPull         OperationKind = "kit.pull"
-	OperationKindMcpLogin        OperationKind = "mcp.login"
-	OperationKindSandboxCreate   OperationKind = "sandbox.create"
-	OperationKindSandboxImport   OperationKind = "sandbox.import"
-	OperationKindSandboxRecreate OperationKind = "sandbox.recreate"
-	OperationKindSandboxRemove   OperationKind = "sandbox.remove"
-	OperationKindSandboxRestart  OperationKind = "sandbox.restart"
-	OperationKindSandboxStart    OperationKind = "sandbox.start"
-	OperationKindSandboxStop     OperationKind = "sandbox.stop"
-	OperationKindSecretLogin     OperationKind = "secret.login"
-	OperationKindTemplateImport  OperationKind = "template.import"
-	OperationKindTemplatePull    OperationKind = "template.pull"
-	OperationKindTemplatePush    OperationKind = "template.push"
-	OperationKindTemplateSave    OperationKind = "template.save"
+	OperationKindAgentUpdate       OperationKind = "agent.update"
+	OperationKindBuilderRelease    OperationKind = "builder.release"
+	OperationKindCheckpointCreate  OperationKind = "checkpoint.create"
+	OperationKindCheckpointRestore OperationKind = "checkpoint.restore"
+	OperationKindKitPull           OperationKind = "kit.pull"
+	OperationKindMcpLogin          OperationKind = "mcp.login"
+	OperationKindSandboxBranch     OperationKind = "sandbox.branch"
+	OperationKindSandboxCreate     OperationKind = "sandbox.create"
+	OperationKindSandboxFork       OperationKind = "sandbox.fork"
+	OperationKindSandboxImport     OperationKind = "sandbox.import"
+	OperationKindSandboxRecreate   OperationKind = "sandbox.recreate"
+	OperationKindSandboxRemove     OperationKind = "sandbox.remove"
+	OperationKindSandboxRestart    OperationKind = "sandbox.restart"
+	OperationKindSandboxStart      OperationKind = "sandbox.start"
+	OperationKindSandboxStop       OperationKind = "sandbox.stop"
+	OperationKindSecretLogin       OperationKind = "secret.login"
+	OperationKindTemplateImport    OperationKind = "template.import"
+	OperationKindTemplatePull      OperationKind = "template.pull"
+	OperationKindTemplatePush      OperationKind = "template.push"
+	OperationKindTemplateSave      OperationKind = "template.save"
 )
 
 // Valid indicates whether the value is a known member of the OperationKind enum.
@@ -814,11 +881,19 @@ func (e OperationKind) Valid() bool {
 		return true
 	case OperationKindBuilderRelease:
 		return true
+	case OperationKindCheckpointCreate:
+		return true
+	case OperationKindCheckpointRestore:
+		return true
 	case OperationKindKitPull:
 		return true
 	case OperationKindMcpLogin:
 		return true
+	case OperationKindSandboxBranch:
+		return true
 	case OperationKindSandboxCreate:
+		return true
+	case OperationKindSandboxFork:
 		return true
 	case OperationKindSandboxImport:
 		return true
@@ -925,6 +1000,57 @@ func (e OrgSwitch) Valid() bool {
 	case OrgSwitchAllowed:
 		return true
 	case OrgSwitchOff:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageCacheName.
+const (
+	PackageCacheCargo  PackageCacheName = "cargo"
+	PackageCacheGo     PackageCacheName = "go"
+	PackageCacheGradle PackageCacheName = "gradle"
+	PackageCacheMaven  PackageCacheName = "maven"
+	PackageCacheNpm    PackageCacheName = "npm"
+	PackageCachePip    PackageCacheName = "pip"
+	PackageCacheUv     PackageCacheName = "uv"
+)
+
+// Valid indicates whether the value is a known member of the PackageCacheName enum.
+func (e PackageCacheName) Valid() bool {
+	switch e {
+	case PackageCacheCargo:
+		return true
+	case PackageCacheGo:
+		return true
+	case PackageCacheGradle:
+		return true
+	case PackageCacheMaven:
+		return true
+	case PackageCacheNpm:
+		return true
+	case PackageCachePip:
+		return true
+	case PackageCacheUv:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageCacheScope.
+const (
+	PackageCacheScopeAll     PackageCacheScope = "all"
+	PackageCacheScopeProject PackageCacheScope = "project"
+)
+
+// Valid indicates whether the value is a known member of the PackageCacheScope enum.
+func (e PackageCacheScope) Valid() bool {
+	switch e {
+	case PackageCacheScopeAll:
+		return true
+	case PackageCacheScopeProject:
 		return true
 	default:
 		return false
@@ -1627,6 +1753,42 @@ const (
 func (e TLSClientBundleFormat) Valid() bool {
 	switch e {
 	case TLSClientBundleFormatV1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskState.
+const (
+	TaskStateChecking  TaskState = "checking"
+	TaskStateFailed    TaskState = "failed"
+	TaskStateQueued    TaskState = "queued"
+	TaskStateRunning   TaskState = "running"
+	TaskStateSaving    TaskState = "saving"
+	TaskStateStarting  TaskState = "starting"
+	TaskStateStopped   TaskState = "stopped"
+	TaskStateSucceeded TaskState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the TaskState enum.
+func (e TaskState) Valid() bool {
+	switch e {
+	case TaskStateChecking:
+		return true
+	case TaskStateFailed:
+		return true
+	case TaskStateQueued:
+		return true
+	case TaskStateRunning:
+		return true
+	case TaskStateSaving:
+		return true
+	case TaskStateStarting:
+		return true
+	case TaskStateStopped:
+		return true
+	case TaskStateSucceeded:
 		return true
 	default:
 		return false
@@ -2459,6 +2621,169 @@ type BundleSource struct {
 	Version  string `json:"version"`
 }
 
+// Checkpoint A copy of the state of a sandbox. A part that the checkpoint does not have is not set.
+type Checkpoint struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Disk The copy of the disk of the sandbox.
+	Disk *CheckpointDisk `json:"disk,omitempty"`
+
+	// Id The ID, for example `cp-1a2b3c4d`.
+	Id string `json:"id"`
+
+	// Name The name that the client gave. It is unique in the sandbox.
+	Name *string `json:"name,omitempty"`
+
+	// Reason `manual`: a client asked for the checkpoint. The daemon made the
+	// others itself: `run` before a run of the agent, `apply` before an
+	// apply in review mode, and `restore` before a restore. The daemon
+	// keeps only the newest ones of them (setting `checkpoints.keep`).
+	Reason CheckpointReason `json:"reason"`
+
+	// Sandbox The name of the sandbox.
+	Sandbox   string `json:"sandbox"`
+	SandboxId string `json:"sandbox_id"`
+
+	// Warnings What the checkpoint does not have.
+	Warnings *[]string `json:"warnings,omitempty"`
+
+	// Workspace The copy of the host workspace.
+	Workspace *CheckpointWorkspace `json:"workspace,omitempty"`
+}
+
+// CheckpointChange One changed path. The path can come from the sandbox, so it is untrusted.
+type CheckpointChange struct {
+	// Binary True for a file of the workspace that is not text.
+	Binary *bool `json:"binary,omitempty"`
+
+	// Dir True for a folder.
+	Dir  *bool                `json:"dir,omitempty"`
+	Kind CheckpointChangeKind `json:"kind"`
+
+	// LinesAdded The number of added lines of a text file of the workspace.
+	LinesAdded *int `json:"lines_added,omitempty"`
+
+	// LinesDeleted The number of deleted lines of a text file of the workspace.
+	LinesDeleted *int `json:"lines_deleted,omitempty"`
+
+	// NewSize The size of the file in the second state in bytes.
+	NewSize *int64 `json:"new_size,omitempty"`
+
+	// OldSize The size of the file in the first state in bytes.
+	OldSize *int64 `json:"old_size,omitempty"`
+
+	// Path A guest path for the disk, and a path relative to the workspace for the other parts.
+	Path string `json:"path"`
+}
+
+// CheckpointChangeKind defines model for CheckpointChangeKind.
+type CheckpointChangeKind string
+
+// CheckpointChanges defines model for CheckpointChanges.
+type CheckpointChanges struct {
+	Changes []CheckpointChange `json:"changes"`
+
+	// Truncated True when the part has more changes than the daemon can list.
+	Truncated *bool `json:"truncated,omitempty"`
+}
+
+// CheckpointCreate defines model for CheckpointCreate.
+type CheckpointCreate struct {
+	// Name A name for the checkpoint: 2 to 63 letters, digits, hyphens and
+	// periods.
+	Name *string `json:"name,omitempty"`
+
+	// Parts The parts to copy. The default is each part that the sandbox has.
+	Parts *[]CheckpointPart `json:"parts,omitempty"`
+}
+
+// CheckpointDiff The changes from one state of a sandbox to another one. A part that the daemon did not compare is not set.
+type CheckpointDiff struct {
+	// Disk The changes of the file system of the sandbox.
+	Disk *CheckpointChanges `json:"disk,omitempty"`
+
+	// From The ID of the first checkpoint.
+	From string `json:"from"`
+
+	// Notes What the daemon did not compare.
+	Notes *[]string `json:"notes,omitempty"`
+
+	// Patch The changes of the workspace as a patch in the format of `git diff`. Set only with `patch`.
+	Patch *string `json:"patch,omitempty"`
+
+	// PatchTruncated True when the patch is not complete.
+	PatchTruncated *bool `json:"patch_truncated,omitempty"`
+
+	// Review The changes of the files that wait for a review. Set only in `review` mode.
+	Review *CheckpointChanges `json:"review,omitempty"`
+
+	// To The ID of the second checkpoint, or `current` for the state of now.
+	To string `json:"to"`
+
+	// Workspace The changes of the host workspace.
+	Workspace *CheckpointChanges `json:"workspace,omitempty"`
+}
+
+// CheckpointDisk The copy of the disk of the sandbox.
+type CheckpointDisk struct {
+	// Bytes The size of the copy on the host disk.
+	Bytes int64 `json:"bytes"`
+
+	// PausedMs The time in milliseconds for which the running sandbox could not write to its disk.
+	PausedMs *int64 `json:"paused_ms,omitempty"`
+
+	// Shared True when the file system of the host shares the blocks of the
+	// copy with the sandbox. Such a copy uses new disk space only for
+	// what changes later.
+	Shared *bool `json:"shared,omitempty"`
+}
+
+// CheckpointList defines model for CheckpointList.
+type CheckpointList struct {
+	Items []Checkpoint `json:"items"`
+}
+
+// CheckpointPart `disk`: what the sandbox wrote to its own disk, for example packages,
+// the home folder, the changes of review mode, the clone of clone mode
+// and the Docker data. `workspace`: the files of the host workspace of
+// a sandbox in `direct` or `review` mode.
+type CheckpointPart string
+
+// CheckpointReason `manual`: a client asked for the checkpoint. The daemon made the
+// others itself: `run` before a run of the agent, `apply` before an
+// apply in review mode, and `restore` before a restore. The daemon
+// keeps only the newest ones of them (setting `checkpoints.keep`).
+type CheckpointReason string
+
+// CheckpointRestore defines model for CheckpointRestore.
+type CheckpointRestore struct {
+	// Parts The parts to restore. The default is each part of the checkpoint.
+	// In `review` mode, the default is only the disk, when the
+	// checkpoint has one: the workspace then has the files of the user.
+	Parts *[]CheckpointPart `json:"parts,omitempty"`
+}
+
+// CheckpointWorkspace The copy of the host workspace.
+type CheckpointWorkspace struct {
+	// Branch The branch of the user at that time.
+	Branch *string `json:"branch,omitempty"`
+
+	// Bytes The size of the files.
+	Bytes int64 `json:"bytes"`
+
+	// Files The number of files.
+	Files int `json:"files"`
+
+	// Head The commit of the user at that time. Not set for a folder that is not in a Git repository.
+	Head *string `json:"head,omitempty"`
+
+	// Path The workspace folder on the host.
+	Path string `json:"path"`
+
+	// Skipped The number of paths that the copy cannot hold. The files that Git ignores do not count.
+	Skipped *int `json:"skipped,omitempty"`
+}
+
 // ClientAccess How the client of this request is connected, and its scope.
 type ClientAccess struct {
 	// CertificateSubject The subject of the client certificate on the TLS listener.
@@ -2686,8 +3011,11 @@ type DiskUsage struct {
 	LeftoverBytes *int64 `json:"leftover_bytes,omitempty"`
 
 	// MirrorBytes The size of the cache of the registry mirror. `total_bytes` includes it.
-	MirrorBytes *int64         `json:"mirror_bytes,omitempty"`
-	Sandboxes   []SandboxUsage `json:"sandboxes"`
+	MirrorBytes *int64 `json:"mirror_bytes,omitempty"`
+
+	// PackageCacheBytes The size of the package caches. `total_bytes` includes it.
+	PackageCacheBytes *int64         `json:"package_cache_bytes,omitempty"`
+	Sandboxes         []SandboxUsage `json:"sandboxes"`
 
 	// Templates The templates, as in `GET /v1/templates`. `templates_bytes` also
 	// includes the downloaded layers and the kits.
@@ -2913,6 +3241,14 @@ type ExecCreate struct {
 	// User User name or UID in the guest. The default is the agent user.
 	User    *string `json:"user,omitempty"`
 	Workdir *string `json:"workdir,omitempty"`
+}
+
+// ForkSource The sandbox from which a fork comes. It can be gone.
+type ForkSource struct {
+	// Checkpoint The ID of the checkpoint. Not set for the state at the time of the fork.
+	Checkpoint *string `json:"checkpoint,omitempty"`
+	Id         string  `json:"id"`
+	Name       string  `json:"name"`
 }
 
 // GuardAlert An alert of a workspace guard. The names of files come from the
@@ -3877,7 +4213,14 @@ type NotificationInfoShownBy string
 
 // Operation defines model for Operation.
 type Operation struct {
-	CreatedAt time.Time `json:"created_at"`
+	// Branch The result of a `sandbox.branch`.
+	Branch *SandboxBranch `json:"branch,omitempty"`
+
+	// Checkpoint The checkpoint that the operation made: the new checkpoint of a
+	// `checkpoint.create`, and the replaced state of a
+	// `checkpoint.restore`.
+	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	CreatedAt  time.Time   `json:"created_at"`
 
 	// Download The download of the layers of a template image. An operation has it
 	// only while it downloads layers. The layers that the host has already
@@ -3910,7 +4253,8 @@ type Operation struct {
 	// `template.pull` of an agent, it can be the name of the agent. For
 	// `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
 	// the MCP server as `<scope>/<name>`. For `agent.update`, the
-	// name of the agent.
+	// name of the agent. For `sandbox.fork`, the name of the new
+	// sandbox.
 	Target   *string   `json:"target,omitempty"`
 	Template *Template `json:"template,omitempty"`
 
@@ -4021,6 +4365,52 @@ type OrgPolicyState string
 
 // OrgSwitch `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
 type OrgSwitch string
+
+// PackageCache defines model for PackageCache.
+type PackageCache struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id The ID, for example `npm-0123456789abcdef`.
+	Id string `json:"id"`
+
+	// InUse A running sandbox uses the cache.
+	InUse bool `json:"in_use"`
+
+	// Name A package manager. Only one running sandbox can use a cache of
+	// `cargo`, `maven` or `gradle` at the same time.
+	Name PackageCacheName `json:"name"`
+
+	// Project The host folder of the project. Only in the scope `project`.
+	Project *string `json:"project,omitempty"`
+
+	// Sandboxes The names of the sandboxes that have the cache.
+	Sandboxes []string `json:"sandboxes"`
+
+	// Scope The sandboxes that share a package cache. `project` (the default):
+	// the sandboxes of the same workspace folder or of the same Git
+	// repository with its worktrees. `all`: each sandbox with this scope.
+	Scope PackageCacheScope `json:"scope"`
+
+	// SizeBytes The size of the files. Not set when the daemon cannot find it.
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
+
+	// UsedAt The time of the last start of a sandbox with the cache.
+	UsedAt time.Time `json:"used_at"`
+}
+
+// PackageCacheList defines model for PackageCacheList.
+type PackageCacheList struct {
+	Items []PackageCache `json:"items"`
+}
+
+// PackageCacheName A package manager. Only one running sandbox can use a cache of
+// `cargo`, `maven` or `gradle` at the same time.
+type PackageCacheName string
+
+// PackageCacheScope The sandboxes that share a package cache. `project` (the default):
+// the sandboxes of the same workspace folder or of the same Git
+// repository with its worktrees. `all`: each sandbox with this scope.
+type PackageCacheScope string
 
 // PathType How the connection reached the gateway. `mirror` is a request of the
 // guest to the registry mirror (`registry.sandpit.internal:5000`).
@@ -4397,9 +4787,19 @@ type ReviewApplyItemStatus string
 
 // ReviewApplyResult defines model for ReviewApplyResult.
 type ReviewApplyResult struct {
-	Applied   int  `json:"applied"`
-	Conflicts int  `json:"conflicts"`
-	DryRun    bool `json:"dry_run"`
+	Applied int `json:"applied"`
+
+	// Checkpoint The ID of the checkpoint of the workspace that the daemon made
+	// before the apply (setting `checkpoints.before_apply`). A restore
+	// of it undoes the apply.
+	Checkpoint *string `json:"checkpoint,omitempty"`
+
+	// CheckpointWarning Tells which changes a restore of the checkpoint does not undo, or
+	// why the daemon could not make the checkpoint. Not set when a
+	// restore undoes the complete apply.
+	CheckpointWarning *string `json:"checkpoint_warning,omitempty"`
+	Conflicts         int     `json:"conflicts"`
+	DryRun            bool    `json:"dry_run"`
 
 	// Git The changes in the `.git` folders of the sandbox that are not in the
 	// list. They are private to the sandbox, because the daemon never
@@ -4753,6 +5153,12 @@ type Sandbox struct {
 	// Builder Set only for a builder sandbox, which builds images and can keep the build cache.
 	Builder *SandboxBuilder `json:"builder,omitempty"`
 
+	// Caches The package caches of a sandbox. Not set for none.
+	Caches *SandboxCaches `json:"caches,omitempty"`
+
+	// Checkpoints The number of checkpoints of the sandbox. Not set for none.
+	Checkpoints *int `json:"checkpoints,omitempty"`
+
 	// Clone The clone of a sandbox in `clone` mode. Set only in `clone` mode.
 	Clone *CloneInfo `json:"clone,omitempty"`
 
@@ -4775,6 +5181,9 @@ type Sandbox struct {
 	// Display The screen size of the virtual display. Not set for a sandbox with no display.
 	Display *DisplaySize `json:"display,omitempty"`
 	Error   *string      `json:"error,omitempty"`
+
+	// ForkedFrom The sandbox from which a fork comes. It can be gone.
+	ForkedFrom *ForkSource `json:"forked_from,omitempty"`
 
 	// Guard The open alerts of the workspace guards for this sandbox. Not set when there is none.
 	Guard *GuardInfo `json:"guard,omitempty"`
@@ -4976,6 +5385,35 @@ type Sandbox struct {
 	Worktree *WorktreeInfo `json:"worktree,omitempty"`
 }
 
+// SandboxBranch defines model for SandboxBranch.
+type SandboxBranch struct {
+	// Branch The name of the branch. Empty when there is no work.
+	Branch string `json:"branch"`
+
+	// Created True when the branch is new.
+	Created bool `json:"created"`
+
+	// Moved True when the branch moved forward.
+	Moved bool `json:"moved"`
+
+	// Work The work of a sandbox as commits.
+	Work SandboxWork `json:"work"`
+}
+
+// SandboxBranchCreate defines model for SandboxBranchCreate.
+type SandboxBranchCreate struct {
+	// Branch The name of the branch. The default is `sandpit/<name>`. For a
+	// sandbox in `direct` mode in a linked Git worktree, the default is
+	// the branch of the worktree.
+	Branch *string `json:"branch,omitempty"`
+
+	// Committed Leave out the files that are not in a commit. Not for `review` mode.
+	Committed *bool `json:"committed,omitempty"`
+
+	// Message The message for the commit with the files that are not in a commit.
+	Message *string `json:"message,omitempty"`
+}
+
 // SandboxBuilder Set only for a builder sandbox, which builds images and can keep the build cache.
 type SandboxBuilder struct {
 	// Cache The key of the build cache. Not set for a builder with no cache.
@@ -5028,6 +5466,27 @@ type SandboxBundleManifest struct {
 
 // SandboxBundleManifestFormat defines model for SandboxBundleManifest.Format.
 type SandboxBundleManifestFormat string
+
+// SandboxCaches The package caches of a sandbox. Not set for none.
+type SandboxCaches struct {
+	Names []PackageCacheName `json:"names"`
+
+	// Project The host folder of the project. Only in the scope `project`.
+	Project *string `json:"project,omitempty"`
+
+	// Scope The sandboxes that share a package cache. `project` (the default):
+	// the sandboxes of the same workspace folder or of the same Git
+	// repository with its worktrees. `all`: each sandbox with this scope.
+	Scope PackageCacheScope `json:"scope"`
+
+	// Skipped The caches that the last start did not give to the sandbox. `warnings` has the same information as text.
+	Skipped *[]struct {
+		// Name A package manager. Only one running sandbox can use a cache of
+		// `cargo`, `maven` or `gradle` at the same time.
+		Name   PackageCacheName `json:"name"`
+		Reason string           `json:"reason"`
+	} `json:"skipped,omitempty"`
+}
 
 // SandboxCreate defines model for SandboxCreate.
 type SandboxCreate struct {
@@ -5102,6 +5561,16 @@ type SandboxCreate struct {
 	// time (`renewLease`), the daemon ends the build. End the lease with
 	// `releaseBuilder`.
 	Builder *BuilderCreate `json:"builder,omitempty"`
+
+	// CacheScope The sandboxes that share the caches. `all` needs a token with the admin scope.
+	CacheScope *PackageCacheScope `json:"cache_scope,omitempty"`
+
+	// Caches The package managers that keep their downloads in a cache on the
+	// host. The caches are fixed at create. A sandbox with kits cannot
+	// have package caches. Each sandbox that shares a cache can change
+	// its files, so code in one sandbox can change a package that
+	// another sandbox uses.
+	Caches *[]PackageCacheName `json:"caches,omitempty"`
 
 	// CloneOrigin Give the clone the remote `origin` of the host repository, with no
 	// credentials in the URL. Only for the mode `clone`. The default is
@@ -5339,6 +5808,28 @@ type SandboxDisplay struct {
 // `failed`: the VNC server cannot start, for example because the
 // template has no X server with VNC. The guest agent tries again.
 type SandboxDisplayState string
+
+// SandboxFork defines model for SandboxFork.
+type SandboxFork struct {
+	// Checkpoint The ID or the name of a checkpoint of this sandbox, or `latest`. The default is the state of now.
+	Checkpoint *string `json:"checkpoint,omitempty"`
+
+	// Name The name of the new sandbox. The default is `<name>-fork`, with a suffix when the name is taken.
+	Name *string `json:"name,omitempty"`
+
+	// Start Start the new sandbox.
+	Start *bool `json:"start,omitempty"`
+
+	// Workspace An absolute host path for a new workspace: a folder that does not
+	// exist, or an empty folder. The daemon copies the files of the
+	// workspace to it. Only for a sandbox in `direct` or `review` mode.
+	Workspace *string `json:"workspace,omitempty"`
+
+	// Worktree Make a Git worktree with a new branch of this name on the host,
+	// copy the files of the workspace to it, and use it as the
+	// workspace. Only for a sandbox in `direct` or `review` mode.
+	Worktree *string `json:"worktree,omitempty"`
+}
 
 // SandboxHelper Set only for a helper sandbox that the daemon made.
 type SandboxHelper struct {
@@ -5587,9 +6078,15 @@ type SandboxUpdate struct {
 
 // SandboxUsage defines model for SandboxUsage.
 type SandboxUsage struct {
-	Bytes      int64      `json:"bytes"`
-	Id         string     `json:"id"`
-	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	// Bytes The size of the disk of the sandbox.
+	Bytes int64 `json:"bytes"`
+
+	// CheckpointBytes The size of the checkpoints of the sandbox. `bytes` does not
+	// include it, and `total_bytes` does. On a file system that shares
+	// the blocks of copies, the real use of the disk can be smaller.
+	CheckpointBytes *int64     `json:"checkpoint_bytes,omitempty"`
+	Id              string     `json:"id"`
+	LastUsedAt      *time.Time `json:"last_used_at,omitempty"`
 
 	// LimitBytes The disk limit of the sandbox.
 	LimitBytes *int64 `json:"limit_bytes,omitempty"`
@@ -5600,6 +6097,30 @@ type SandboxUsage struct {
 	// the sandbox says why, and `repair` says what the sandbox needs. A
 	// start of a sandbox in this state with no `repair` tries again.
 	State *SandboxState `json:"state,omitempty"`
+}
+
+// SandboxWork The work of a sandbox as commits.
+type SandboxWork struct {
+	// Base The commit that the work starts from.
+	Base string `json:"base"`
+
+	// Commit The newest commit of the work. It is the same as `base` when there is no work.
+	Commit string `json:"commit"`
+
+	// CommitCount The number of commits after `base`.
+	CommitCount int `json:"commit_count"`
+
+	// Commits The newest commits, at most 100.
+	Commits []WorkCommit `json:"commits"`
+
+	// Repository The folder of the host repository.
+	Repository string `json:"repository"`
+
+	// Uncommitted The number of files that were not in a commit.
+	Uncommitted int `json:"uncommitted"`
+
+	// Warnings Messages for the user, for example about files that a CI service runs. The paths in them are untrusted.
+	Warnings []string `json:"warnings"`
 }
 
 // Secret defines model for Secret.
@@ -6118,6 +6639,166 @@ type TLSClientCreate struct {
 	Scope TokenScope `json:"scope"`
 }
 
+// Task defines model for Task.
+type Task struct {
+	// Active True while an attempt did not end.
+	Active   bool          `json:"active"`
+	Attempts []TaskAttempt `json:"attempts"`
+
+	// Base The commit that the attempts start from.
+	Base string `json:"base"`
+
+	// Check The check command.
+	Check     *string   `json:"check,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Folder The folder of the repository where the agent and the check run. Not set for the top folder.
+	Folder *string `json:"folder,omitempty"`
+	Id     string  `json:"id"`
+
+	// Mode `direct`, `mountless`, `clone` and `review` are available.
+	//
+	// In `review` mode, the host workspace is the read-only lower layer of
+	// an overlay, and the writes of the sandbox go to an upper layer on the
+	// sandbox disk. The host gets the changes only when you apply them.
+	// `GET /v1/sandboxes/{id}/diff` shows the changes, and
+	// `POST /v1/sandboxes/{id}/apply` copies the accepted changes to the
+	// host. Extra mounts must be read-only.
+	//
+	// In `clone` mode, the workspace must be the top folder of a Git
+	// repository. The guest gets the workspace read-only at
+	// `/run/sandbox/source`, and the sandbox makes a private clone on its
+	// disk at the first start. The host repository gets the remote
+	// `sandpit-<name>`, so that you can fetch the work of the sandbox.
+	//
+	// A create in `clone` mode fails with `invalid_argument` when the
+	// workspace is not the top folder of a Git repository, or when the
+	// request has `shadows` or `worktree`. It fails with `conflict` when the
+	// host repository has a remote `sandpit-<name>` with a URL other than
+	// `sandpit::<name>`. When you remove the sandbox, the daemon also
+	// removes the remote. If the daemon cannot remove the remote, the remove
+	// does not fail.
+	Mode     WorkspaceMode `json:"mode"`
+	Name     string        `json:"name"`
+	Parallel *int          `json:"parallel,omitempty"`
+	Prompt   string        `json:"prompt"`
+
+	// Repository The folder of the host repository.
+	Repository string `json:"repository"`
+	TimeoutS   *int   `json:"timeout_s,omitempty"`
+}
+
+// TaskAttempt defines model for TaskAttempt.
+type TaskAttempt struct {
+	Agent string `json:"agent"`
+
+	// Branch The branch that a pick made last.
+	Branch *string    `json:"branch,omitempty"`
+	Check  *TaskCheck `json:"check,omitempty"`
+
+	// EndedAt The end of the agent.
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+
+	// Error Why the attempt failed.
+	Error *string `json:"error,omitempty"`
+
+	// ExitCode The exit code of the agent.
+	ExitCode *int `json:"exit_code,omitempty"`
+
+	// FinishedAt The end of the attempt.
+	FinishedAt *time.Time  `json:"finished_at,omitempty"`
+	Hint       *string     `json:"hint,omitempty"`
+	Number     int         `json:"number"`
+	Result     *TaskResult `json:"result,omitempty"`
+
+	// Sandbox The name of the sandbox.
+	Sandbox string `json:"sandbox"`
+
+	// SandboxId The ID of the sandbox. Not set before the sandbox exists.
+	SandboxId *string `json:"sandbox_id,omitempty"`
+
+	// StartedAt The start of the agent.
+	StartedAt *time.Time `json:"started_at,omitempty"`
+
+	// State The state of an attempt. `saving` gets the result, and `checking`
+	// runs the check command. The last three states are final.
+	State TaskState `json:"state"`
+}
+
+// TaskCheck defines model for TaskCheck.
+type TaskCheck struct {
+	DurationMs int64   `json:"duration_ms"`
+	Error      *string `json:"error,omitempty"`
+
+	// ExitCode Not set when the command did not end.
+	ExitCode *int `json:"exit_code,omitempty"`
+
+	// Passed True for the exit code 0.
+	Passed bool `json:"passed"`
+}
+
+// TaskCreate defines model for TaskCreate.
+type TaskCreate struct {
+	// Agents The agents. The default is the agent of `sandbox`.
+	Agents *[]string `json:"agents,omitempty"`
+
+	// Check A shell command that runs in the sandbox after the agent, for
+	// example `make test`. Its exit code is in the result.
+	Check *string `json:"check,omitempty"`
+
+	// Count The number of attempts for each agent. A task has at most 16 attempts.
+	Count *int `json:"count,omitempty"`
+
+	// KeepRunning Do not stop the sandboxes after the end.
+	KeepRunning *bool `json:"keep_running,omitempty"`
+
+	// Name The name of the task: lower case letters, digits and hyphens. The
+	// default comes from the prompt. The sandboxes have the names
+	// `<name>-1`, `<name>-2` and so on.
+	Name *string `json:"name,omitempty"`
+
+	// Parallel The largest number of attempts of this task that run at the same time.
+	Parallel *int `json:"parallel,omitempty"`
+
+	// Prompt The work for the agents. It must not start with `-`.
+	Prompt string `json:"prompt"`
+
+	// Sandbox The settings of the sandboxes. `workspace` is in the Git
+	// repository. `mode` is `clone` (the default) or `review`. The
+	// daemon ignores `name` and `start`. A task cannot use kits and
+	// `worktree`.
+	Sandbox SandboxCreate `json:"sandbox"`
+
+	// TimeoutS The time limit of the agent in seconds. The check command has the same limit.
+	TimeoutS *int `json:"timeout_s,omitempty"`
+}
+
+// TaskList defines model for TaskList.
+type TaskList struct {
+	Items []Task `json:"items"`
+}
+
+// TaskPick defines model for TaskPick.
+type TaskPick struct {
+	// Branch The name of the branch. The default is `sandpit/<sandbox name>`.
+	Branch *string `json:"branch,omitempty"`
+}
+
+// TaskResult defines model for TaskResult.
+type TaskResult struct {
+	// Files The number of changed files.
+	Files        int `json:"files"`
+	LinesAdded   int `json:"lines_added"`
+	LinesDeleted int `json:"lines_deleted"`
+
+	// Work The work of a sandbox as commits.
+	Work SandboxWork `json:"work"`
+}
+
+// TaskState The state of an attempt. `saving` gets the result, and `checking`
+// runs the check command. The last three states are final.
+type TaskState string
+
 // Template defines model for Template.
 type Template struct {
 	Agent *string `json:"agent,omitempty"`
@@ -6431,6 +7112,17 @@ type VolumeUsage struct {
 	Sandbox string `json:"sandbox"`
 }
 
+// WorkCommit A commit from a sandbox. The texts are untrusted.
+type WorkCommit struct {
+	// Author The name of the author.
+	Author string `json:"author"`
+	Id     string `json:"id"`
+
+	// Subject The first line of the message.
+	Subject string    `json:"subject"`
+	Time    time.Time `json:"time"`
+}
+
 // WorkspaceMode `direct`, `mountless`, `clone` and `review` are available.
 //
 // In `review` mode, the host workspace is the read-only lower layer of
@@ -6467,6 +7159,9 @@ type WorktreeInfo struct {
 	Repository string `json:"repository"`
 }
 
+// CheckpointID defines model for CheckpointID.
+type CheckpointID = string
+
 // ClientTerminal defines model for ClientTerminal.
 type ClientTerminal = string
 
@@ -6493,6 +7188,12 @@ type ReviewIgnored = bool
 
 // SandboxID defines model for SandboxID.
 type SandboxID = string
+
+// TaskAttemptNumber defines model for TaskAttemptNumber.
+type TaskAttemptNumber = int
+
+// TaskID defines model for TaskID.
+type TaskID = string
 
 // ListAgentsParams defines parameters for ListAgents.
 type ListAgentsParams struct {
@@ -6822,6 +7523,44 @@ type ApplySandboxChangesParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// CreateSandboxBranchParams defines parameters for CreateSandboxBranch.
+type CreateSandboxBranchParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// CreateCheckpointParams defines parameters for CreateCheckpoint.
+type CreateCheckpointParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DiffCheckpointParams defines parameters for DiffCheckpoint.
+type DiffCheckpointParams struct {
+	// To The ID or the name of the other checkpoint, or `latest`. The
+	// default is `current`, the state of now.
+	To *string `form:"to,omitempty" json:"to,omitempty"`
+
+	// Parts The parts to compare. Repeat the parameter for more parts. The
+	// default is each part that the two states have.
+	Parts *[]CheckpointPart `form:"parts,omitempty" json:"parts,omitempty"`
+
+	// Patch Also give the changes of the workspace as a patch.
+	Patch *bool `form:"patch,omitempty" json:"patch,omitempty"`
+}
+
+// RestoreCheckpointParams defines parameters for RestoreCheckpoint.
+type RestoreCheckpointParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // GetSandboxDiffParams defines parameters for GetSandboxDiff.
 type GetSandboxDiffParams struct {
 	// Path Show only the changes at these paths, or in these folders. A path
@@ -6909,6 +7648,14 @@ type GetFilesParams struct {
 type PutFilesParams struct {
 	// Path Absolute path in the sandbox.
 	Path string `form:"path" json:"path"`
+}
+
+// ForkSandboxParams defines parameters for ForkSandbox.
+type ForkSandboxParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // GetSandboxLogsParams defines parameters for GetSandboxLogs.
@@ -7118,6 +7865,54 @@ type PutEventSinkCredentialParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// CreateTaskParams defines parameters for CreateTask.
+type CreateTaskParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteTaskParams defines parameters for DeleteTask.
+type DeleteTaskParams struct {
+	// Force First stop the attempts that did not end.
+	Force *bool `form:"force,omitempty" json:"force,omitempty"`
+}
+
+// GetTaskDiffParams defines parameters for GetTaskDiff.
+type GetTaskDiffParams struct {
+	// To The number of the other attempt.
+	To *int `form:"to,omitempty" json:"to,omitempty"`
+}
+
+// GetTaskLogParams defines parameters for GetTaskLog.
+type GetTaskLogParams struct {
+	// Check Give the output of the check command.
+	Check *bool `form:"check,omitempty" json:"check,omitempty"`
+
+	// Offset The number of bytes to leave out at the start.
+	Offset *int64 `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// PickTaskAttemptParams defines parameters for PickTaskAttempt.
+type PickTaskAttemptParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// StopTaskParams defines parameters for StopTask.
+type StopTaskParams struct {
+	// Attempt Stop only this attempt. The default is all attempts that did not end.
+	Attempt *int `form:"attempt,omitempty" json:"attempt,omitempty"`
+
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ImportTemplateParams defines parameters for ImportTemplate.
 type ImportTemplateParams struct {
 	// Format The format of the stream: `docker-archive` (the output of `docker save`) or `oci-layout` (an OCI image layout in a tar stream).
@@ -7248,14 +8043,26 @@ type UpdateSandboxJSONRequestBody = SandboxUpdate
 // ApplySandboxChangesJSONRequestBody defines body for ApplySandboxChanges for application/json ContentType.
 type ApplySandboxChangesJSONRequestBody = ReviewApply
 
+// CreateSandboxBranchJSONRequestBody defines body for CreateSandboxBranch for application/json ContentType.
+type CreateSandboxBranchJSONRequestBody = SandboxBranchCreate
+
 // PutSandboxBudgetJSONRequestBody defines body for PutSandboxBudget for application/json ContentType.
 type PutSandboxBudgetJSONRequestBody = Budget
+
+// CreateCheckpointJSONRequestBody defines body for CreateCheckpoint for application/json ContentType.
+type CreateCheckpointJSONRequestBody = CheckpointCreate
+
+// RestoreCheckpointJSONRequestBody defines body for RestoreCheckpoint for application/json ContentType.
+type RestoreCheckpointJSONRequestBody = CheckpointRestore
 
 // PostSandboxPatchJSONRequestBody defines body for PostSandboxPatch for application/json ContentType.
 type PostSandboxPatchJSONRequestBody = ReviewPatch
 
 // CreateExecJSONRequestBody defines body for CreateExec for application/json ContentType.
 type CreateExecJSONRequestBody = ExecCreate
+
+// ForkSandboxJSONRequestBody defines body for ForkSandbox for application/json ContentType.
+type ForkSandboxJSONRequestBody = SandboxFork
 
 // RenewLeaseJSONRequestBody defines body for RenewLease for application/json ContentType.
 type RenewLeaseJSONRequestBody = BuilderLease
@@ -7292,6 +8099,12 @@ type ChangeSettingsJSONRequestBody = SettingsChange
 
 // PutEventSinkCredentialJSONRequestBody defines body for PutEventSinkCredential for application/json ContentType.
 type PutEventSinkCredentialJSONRequestBody = EventSinkCredential
+
+// CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.
+type CreateTaskJSONRequestBody = TaskCreate
+
+// PickTaskAttemptJSONRequestBody defines body for PickTaskAttempt for application/json ContentType.
+type PickTaskAttemptJSONRequestBody = TaskPick
 
 // PruneTemplatesJSONRequestBody defines body for PruneTemplates for application/json ContentType.
 type PruneTemplatesJSONRequestBody = TemplatePrune
@@ -7530,6 +8343,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/approvals/{id} (the `AnswerApproval` operationId).
 	AnswerApproval(ctx context.Context, id string, body AnswerApprovalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListPackageCaches List the package caches.
+	//
+	// A package cache keeps the downloads of a package manager on the
+	// host, and sandboxes share it (see `caches` in the create request).
+	// It stays when you remove its sandboxes. The daemon reads each file
+	// name to find the size, so this call can take some seconds.
+	//
+	// Corresponds with GET /v1/caches (the `ListPackageCaches` operationId).
+	ListPackageCaches(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemovePackageCache Remove a package cache and its files.
+	//
+	// A cache that a running sandbox uses gives `conflict`. A stopped
+	// sandbox that has the cache gets an empty one at its next start.
+	//
+	// Corresponds with DELETE /v1/caches/{cache} (the `RemovePackageCache` operationId).
+	RemovePackageCache(ctx context.Context, cache string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetEvents Stream events as server-sent events.
 	//
@@ -8022,7 +8853,9 @@ type ClientInterface interface {
 	// Cancels an operation that has not ended. These kinds can be
 	// cancelled: `sandbox.create`, `secret.login`, `template.pull`,
 	// `template.save`, `template.push`, `template.import`,
-	// `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
+	// `sandbox.import`, `kit.pull`, `mcp.login`, `agent.update`,
+	// `checkpoint.create`, `checkpoint.restore`, `sandbox.fork` and
+	// `sandbox.branch`. The
 	// operation then ends in the state `failed`, with the error code
 	// `conflict` and the message "the operation was cancelled". An
 	// operation of another kind, or an operation that has ended, gives
@@ -8388,6 +9221,50 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/apply (the `ApplySandboxChanges` operationId).
 	ApplySandboxChanges(ctx context.Context, id SandboxID, params *ApplySandboxChangesParams, body ApplySandboxChangesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateSandboxBranchWithBody Make a branch of the host repository from the work of a sandbox.
+	//
+	// Makes a branch with the commits of the sandbox, and with one more
+	// commit for the files that are not in a commit. In `clone` mode, the
+	// commits come from the clone. In `review` mode, the commit has the
+	// changes that wait for a review. In `direct` mode, the branch starts
+	// from the branch of the work tree.
+	//
+	// No hook and no command of the repository runs. The daemon never
+	// changes a branch that a work tree has checked out, and it moves a
+	// branch only forward: else the operation fails with `conflict`.
+	// Nothing goes to a remote repository.
+	//
+	// The operation has the kind `sandbox.branch`, and its `branch` is the
+	// result. It can be cancelled. A stopped sandbox in `clone` mode starts
+	// for the operation, with no agent, and stops again.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/branch (the `CreateSandboxBranch` operationId).
+	CreateSandboxBranchWithBody(ctx context.Context, id SandboxID, params *CreateSandboxBranchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateSandboxBranch Make a branch of the host repository from the work of a sandbox.
+	//
+	// Makes a branch with the commits of the sandbox, and with one more
+	// commit for the files that are not in a commit. In `clone` mode, the
+	// commits come from the clone. In `review` mode, the commit has the
+	// changes that wait for a review. In `direct` mode, the branch starts
+	// from the branch of the work tree.
+	//
+	// No hook and no command of the repository runs. The daemon never
+	// changes a branch that a work tree has checked out, and it moves a
+	// branch only forward: else the operation fails with `conflict`.
+	// Nothing goes to a remote repository.
+	//
+	// The operation has the kind `sandbox.branch`, and its `branch` is the
+	// result. It can be cancelled. A stopped sandbox in `clone` mode starts
+	// for the operation, with no agent, and stops again.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/branch (the `CreateSandboxBranch` operationId).
+	CreateSandboxBranch(ctx context.Context, id SandboxID, params *CreateSandboxBranchParams, body CreateSandboxBranchJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DeleteSandboxBudget Remove the budget of a sandbox itself.
 	//
 	// Then `usage.budget` of the settings applies to the sandbox.
@@ -8423,6 +9300,110 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /v1/sandboxes/{id}/budget (the `PutSandboxBudget` operationId).
 	PutSandboxBudget(ctx context.Context, id SandboxID, body PutSandboxBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListCheckpoints List the checkpoints of a sandbox.
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/checkpoints (the `ListCheckpoints` operationId).
+	ListCheckpoints(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateCheckpointWithBody Make a checkpoint of a sandbox.
+	//
+	// Copies the state of the sandbox: its disk, and in `direct` and
+	// `review` mode also the files of the host workspace. A running
+	// sandbox runs on. It cannot write to its disk for the last step of
+	// the copy.
+	//
+	// A checkpoint has no memory state and no data of kit volumes. The
+	// copy of the workspace does not have the files that Git ignores.
+	//
+	// The operation has the kind `checkpoint.create`, and its
+	// `checkpoint` is the new checkpoint. It can be cancelled.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/checkpoints (the `CreateCheckpoint` operationId).
+	CreateCheckpointWithBody(ctx context.Context, id SandboxID, params *CreateCheckpointParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateCheckpoint Make a checkpoint of a sandbox.
+	//
+	// Copies the state of the sandbox: its disk, and in `direct` and
+	// `review` mode also the files of the host workspace. A running
+	// sandbox runs on. It cannot write to its disk for the last step of
+	// the copy.
+	//
+	// A checkpoint has no memory state and no data of kit volumes. The
+	// copy of the workspace does not have the files that Git ignores.
+	//
+	// The operation has the kind `checkpoint.create`, and its
+	// `checkpoint` is the new checkpoint. It can be cancelled.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/checkpoints (the `CreateCheckpoint` operationId).
+	CreateCheckpoint(ctx context.Context, id SandboxID, params *CreateCheckpointParams, body CreateCheckpointJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteCheckpoint Remove a checkpoint.
+	//
+	// Removes the checkpoint and frees its disk space. While another
+	// checkpoint operation of the sandbox runs, the answer is `conflict`.
+	//
+	// Corresponds with DELETE /v1/sandboxes/{id}/checkpoints/{checkpoint} (the `DeleteCheckpoint` operationId).
+	DeleteCheckpoint(ctx context.Context, id SandboxID, checkpoint CheckpointID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetCheckpoint Get one checkpoint.
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/checkpoints/{checkpoint} (the `GetCheckpoint` operationId).
+	GetCheckpoint(ctx context.Context, id SandboxID, checkpoint CheckpointID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DiffCheckpoint Compare a checkpoint with another state.
+	//
+	// Lists the files that changed between the checkpoint and the state of
+	// now, or another checkpoint of the sandbox. The answer has no Docker
+	// data and no shadow folders. For the state of now of a running
+	// sandbox, the daemon copies a part of its disk first, so the answer
+	// can take some time.
+	//
+	// The paths and the patch come from the sandbox, so they are untrusted
+	// data. On a terminal, show control characters only in escaped form.
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/checkpoints/{checkpoint}/diff (the `DiffCheckpoint` operationId).
+	DiffCheckpoint(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *DiffCheckpointParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestoreCheckpointWithBody Put the state of a checkpoint back.
+	//
+	// Replaces the state of the sandbox with the state of the checkpoint.
+	// A restore of the disk stops a running sandbox, and starts it again.
+	// A restore of the workspace changes the files on the host. It never
+	// changes a branch, the index or the config of the Git repository, and
+	// it keeps a file that changes during the restore.
+	//
+	// The daemon first makes a checkpoint of the state of now, with the
+	// reason `restore`, so that you can go back. The operation has the
+	// kind `checkpoint.restore`, and its `checkpoint` is that new
+	// checkpoint. It can be cancelled until it changes the sandbox.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore (the `RestoreCheckpoint` operationId).
+	RestoreCheckpointWithBody(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestoreCheckpoint Put the state of a checkpoint back.
+	//
+	// Replaces the state of the sandbox with the state of the checkpoint.
+	// A restore of the disk stops a running sandbox, and starts it again.
+	// A restore of the workspace changes the files on the host. It never
+	// changes a branch, the index or the config of the Git repository, and
+	// it keeps a file that changes during the restore.
+	//
+	// The daemon first makes a checkpoint of the state of now, with the
+	// reason `restore`, so that you can go back. The operation has the
+	// kind `checkpoint.restore`, and its `checkpoint` is that new
+	// checkpoint. It can be cancelled until it changes the sandbox.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore (the `RestoreCheckpoint` operationId).
+	RestoreCheckpoint(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, body RestoreCheckpointJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CheckSandboxClone Count the commits and the changes of a sandbox in clone mode.
 	//
@@ -8633,6 +9614,46 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /v1/sandboxes/{id}/files (the `PutFiles` operationId).
 	PutFilesWithBody(ctx context.Context, id SandboxID, params *PutFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ForkSandboxWithBody Make a new sandbox from the state of a sandbox.
+	//
+	// Makes a new sandbox with a copy of the disk of this sandbox, or of
+	// one of its checkpoints, and with its settings: the agent, the mode,
+	// the backend, the limits, the mounts, the environment, the kits and
+	// the policy rules. This sandbox does not change, and it can run on.
+	//
+	// In `direct` and `review` mode, the fork uses the same host folder as
+	// this sandbox. To give the fork its own files, set `worktree` or
+	// `workspace`. The fork does not get the published ports, the kit
+	// volumes, and the secrets and the MCP servers of the scope of this
+	// sandbox. The `warnings` of the new sandbox name them.
+	//
+	// The operation has the kind `sandbox.fork`, and it can be cancelled.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/fork (the `ForkSandbox` operationId).
+	ForkSandboxWithBody(ctx context.Context, id SandboxID, params *ForkSandboxParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ForkSandbox Make a new sandbox from the state of a sandbox.
+	//
+	// Makes a new sandbox with a copy of the disk of this sandbox, or of
+	// one of its checkpoints, and with its settings: the agent, the mode,
+	// the backend, the limits, the mounts, the environment, the kits and
+	// the policy rules. This sandbox does not change, and it can run on.
+	//
+	// In `direct` and `review` mode, the fork uses the same host folder as
+	// this sandbox. To give the fork its own files, set `worktree` or
+	// `workspace`. The fork does not get the published ports, the kit
+	// volumes, and the secrets and the MCP servers of the scope of this
+	// sandbox. The `warnings` of the new sandbox name them.
+	//
+	// The operation has the kind `sandbox.fork`, and it can be cancelled.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/fork (the `ForkSandbox` operationId).
+	ForkSandbox(ctx context.Context, id SandboxID, params *ForkSandboxParams, body ForkSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CheckSandboxGuards Compare the files that run on the host, and give the new alerts of a sandbox.
 	//
@@ -9373,6 +10394,101 @@ type ClientInterface interface {
 	// Corresponds with PUT /v1/system/sinks/{name}/credential (the `PutEventSinkCredential` operationId).
 	PutEventSinkCredential(ctx context.Context, name string, params *PutEventSinkCredentialParams, body PutEventSinkCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListTasks List the tasks.
+	//
+	// Corresponds with GET /v1/tasks (the `ListTasks` operationId).
+	ListTasks(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateTaskWithBody Run a prompt in more than one sandbox.
+	//
+	// Runs the prompt with each agent, `count` times, in the background.
+	// Each attempt has a sandbox of its own in `clone` or `review` mode, so
+	// the files on the host do not change. All attempts start from the
+	// commit that `HEAD` of the repository names now.
+	//
+	// The setting `tasks.parallel` limits the attempts of all tasks that
+	// run at the same time. The others wait. The daemon keeps the log and
+	// the result of each attempt until you remove the task.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/tasks (the `CreateTask` operationId).
+	CreateTaskWithBody(ctx context.Context, params *CreateTaskParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateTask Run a prompt in more than one sandbox.
+	//
+	// Runs the prompt with each agent, `count` times, in the background.
+	// Each attempt has a sandbox of its own in `clone` or `review` mode, so
+	// the files on the host do not change. All attempts start from the
+	// commit that `HEAD` of the repository names now.
+	//
+	// The setting `tasks.parallel` limits the attempts of all tasks that
+	// run at the same time. The others wait. The daemon keeps the log and
+	// the result of each attempt until you remove the task.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/tasks (the `CreateTask` operationId).
+	CreateTask(ctx context.Context, params *CreateTaskParams, body CreateTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteTask Remove a task, its results and its sandboxes.
+	//
+	// The branches that `pickTaskAttempt` made stay. A task with an attempt
+	// that did not end gives `conflict`, unless `force` is true.
+	//
+	// Corresponds with DELETE /v1/tasks/{task} (the `DeleteTask` operationId).
+	DeleteTask(ctx context.Context, task TaskID, params *DeleteTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTask Get one task.
+	//
+	// Corresponds with GET /v1/tasks/{task} (the `GetTask` operationId).
+	GetTask(ctx context.Context, task TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTaskDiff Get the changes of an attempt as a patch.
+	//
+	// Gives the changes from the base commit of the task to the result of
+	// the attempt in the format of `git diff --binary`. With `to`, it gives
+	// the changes from the result of this attempt to the result of another
+	// one. The patch comes from the sandbox, so it is untrusted data.
+	//
+	// Corresponds with GET /v1/tasks/{task}/attempts/{attempt}/diff (the `GetTaskDiff` operationId).
+	GetTaskDiff(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTaskLog Get the log of an attempt.
+	//
+	// Gives the output of the agent up to now. To follow the log, ask again
+	// with the number of bytes that you have as `offset`. The text comes
+	// from the sandbox, so it is untrusted data. On a terminal, do not show
+	// its control characters.
+	//
+	// Corresponds with GET /v1/tasks/{task}/attempts/{attempt}/log (the `GetTaskLog` operationId).
+	GetTaskLog(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *GetTaskLogParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PickTaskAttemptWithBody Make a branch of the host repository from the result of an attempt.
+	//
+	// The rules are the rules of `createSandboxBranch`. The sandbox does
+	// not have to run, and it can be gone.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/tasks/{task}/attempts/{attempt}/pick (the `PickTaskAttempt` operationId).
+	PickTaskAttemptWithBody(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PickTaskAttempt Make a branch of the host repository from the result of an attempt.
+	//
+	// The rules are the rules of `createSandboxBranch`. The sandbox does
+	// not have to run, and it can be gone.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/tasks/{task}/attempts/{attempt}/pick (the `PickTaskAttempt` operationId).
+	PickTaskAttempt(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, body PickTaskAttemptJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StopTask Stop the attempts of a task.
+	//
+	// Corresponds with POST /v1/tasks/{task}/stop (the `StopTask` operationId).
+	StopTask(ctx context.Context, task TaskID, params *StopTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListTemplates List the templates on the host.
 	//
 	// Corresponds with GET /v1/templates (the `ListTemplates` operationId).
@@ -9861,6 +10977,44 @@ func (c *Client) AnswerApprovalWithBody(ctx context.Context, id string, contentT
 // Corresponds with POST /v1/approvals/{id} (the `AnswerApproval` operationId).
 func (c *Client) AnswerApproval(ctx context.Context, id string, body AnswerApprovalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAnswerApprovalRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListPackageCaches List the package caches.
+//
+// A package cache keeps the downloads of a package manager on the
+// host, and sandboxes share it (see `caches` in the create request).
+// It stays when you remove its sandboxes. The daemon reads each file
+// name to find the size, so this call can take some seconds.
+//
+// Corresponds with GET /v1/caches (the `ListPackageCaches` operationId).
+func (c *Client) ListPackageCaches(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListPackageCachesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemovePackageCache Remove a package cache and its files.
+//
+// A cache that a running sandbox uses gives `conflict`. A stopped
+// sandbox that has the cache gets an empty one at its next start.
+//
+// Corresponds with DELETE /v1/caches/{cache} (the `RemovePackageCache` operationId).
+func (c *Client) RemovePackageCache(ctx context.Context, cache string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemovePackageCacheRequest(c.Server, cache)
 	if err != nil {
 		return nil, err
 	}
@@ -10732,7 +11886,9 @@ func (c *Client) CheckModel(ctx context.Context, body CheckModelJSONRequestBody,
 // Cancels an operation that has not ended. These kinds can be
 // cancelled: `sandbox.create`, `secret.login`, `template.pull`,
 // `template.save`, `template.push`, `template.import`,
-// `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
+// `sandbox.import`, `kit.pull`, `mcp.login`, `agent.update`,
+// `checkpoint.create`, `checkpoint.restore`, `sandbox.fork` and
+// `sandbox.branch`. The
 // operation then ends in the state `failed`, with the error code
 // `conflict` and the message "the operation was cancelled". An
 // operation of another kind, or an operation that has ended, gives
@@ -11408,6 +12564,70 @@ func (c *Client) ApplySandboxChanges(ctx context.Context, id SandboxID, params *
 	return c.Client.Do(req)
 }
 
+// CreateSandboxBranchWithBody Make a branch of the host repository from the work of a sandbox.
+//
+// Makes a branch with the commits of the sandbox, and with one more
+// commit for the files that are not in a commit. In `clone` mode, the
+// commits come from the clone. In `review` mode, the commit has the
+// changes that wait for a review. In `direct` mode, the branch starts
+// from the branch of the work tree.
+//
+// No hook and no command of the repository runs. The daemon never
+// changes a branch that a work tree has checked out, and it moves a
+// branch only forward: else the operation fails with `conflict`.
+// Nothing goes to a remote repository.
+//
+// The operation has the kind `sandbox.branch`, and its `branch` is the
+// result. It can be cancelled. A stopped sandbox in `clone` mode starts
+// for the operation, with no agent, and stops again.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/branch (the `CreateSandboxBranch` operationId).
+func (c *Client) CreateSandboxBranchWithBody(ctx context.Context, id SandboxID, params *CreateSandboxBranchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateSandboxBranchRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateSandboxBranch Make a branch of the host repository from the work of a sandbox.
+//
+// Makes a branch with the commits of the sandbox, and with one more
+// commit for the files that are not in a commit. In `clone` mode, the
+// commits come from the clone. In `review` mode, the commit has the
+// changes that wait for a review. In `direct` mode, the branch starts
+// from the branch of the work tree.
+//
+// No hook and no command of the repository runs. The daemon never
+// changes a branch that a work tree has checked out, and it moves a
+// branch only forward: else the operation fails with `conflict`.
+// Nothing goes to a remote repository.
+//
+// The operation has the kind `sandbox.branch`, and its `branch` is the
+// result. It can be cancelled. A stopped sandbox in `clone` mode starts
+// for the operation, with no agent, and stops again.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/branch (the `CreateSandboxBranch` operationId).
+func (c *Client) CreateSandboxBranch(ctx context.Context, id SandboxID, params *CreateSandboxBranchParams, body CreateSandboxBranchJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateSandboxBranchRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // DeleteSandboxBudget Remove the budget of a sandbox itself.
 //
 // Then `usage.budget` of the settings applies to the sandbox.
@@ -11474,6 +12694,190 @@ func (c *Client) PutSandboxBudgetWithBody(ctx context.Context, id SandboxID, con
 // Corresponds with PUT /v1/sandboxes/{id}/budget (the `PutSandboxBudget` operationId).
 func (c *Client) PutSandboxBudget(ctx context.Context, id SandboxID, body PutSandboxBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutSandboxBudgetRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListCheckpoints List the checkpoints of a sandbox.
+//
+// Corresponds with GET /v1/sandboxes/{id}/checkpoints (the `ListCheckpoints` operationId).
+func (c *Client) ListCheckpoints(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListCheckpointsRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateCheckpointWithBody Make a checkpoint of a sandbox.
+//
+// Copies the state of the sandbox: its disk, and in `direct` and
+// `review` mode also the files of the host workspace. A running
+// sandbox runs on. It cannot write to its disk for the last step of
+// the copy.
+//
+// A checkpoint has no memory state and no data of kit volumes. The
+// copy of the workspace does not have the files that Git ignores.
+//
+// The operation has the kind `checkpoint.create`, and its
+// `checkpoint` is the new checkpoint. It can be cancelled.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/checkpoints (the `CreateCheckpoint` operationId).
+func (c *Client) CreateCheckpointWithBody(ctx context.Context, id SandboxID, params *CreateCheckpointParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateCheckpointRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateCheckpoint Make a checkpoint of a sandbox.
+//
+// Copies the state of the sandbox: its disk, and in `direct` and
+// `review` mode also the files of the host workspace. A running
+// sandbox runs on. It cannot write to its disk for the last step of
+// the copy.
+//
+// A checkpoint has no memory state and no data of kit volumes. The
+// copy of the workspace does not have the files that Git ignores.
+//
+// The operation has the kind `checkpoint.create`, and its
+// `checkpoint` is the new checkpoint. It can be cancelled.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/checkpoints (the `CreateCheckpoint` operationId).
+func (c *Client) CreateCheckpoint(ctx context.Context, id SandboxID, params *CreateCheckpointParams, body CreateCheckpointJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateCheckpointRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteCheckpoint Remove a checkpoint.
+//
+// Removes the checkpoint and frees its disk space. While another
+// checkpoint operation of the sandbox runs, the answer is `conflict`.
+//
+// Corresponds with DELETE /v1/sandboxes/{id}/checkpoints/{checkpoint} (the `DeleteCheckpoint` operationId).
+func (c *Client) DeleteCheckpoint(ctx context.Context, id SandboxID, checkpoint CheckpointID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteCheckpointRequest(c.Server, id, checkpoint)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetCheckpoint Get one checkpoint.
+//
+// Corresponds with GET /v1/sandboxes/{id}/checkpoints/{checkpoint} (the `GetCheckpoint` operationId).
+func (c *Client) GetCheckpoint(ctx context.Context, id SandboxID, checkpoint CheckpointID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCheckpointRequest(c.Server, id, checkpoint)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DiffCheckpoint Compare a checkpoint with another state.
+//
+// Lists the files that changed between the checkpoint and the state of
+// now, or another checkpoint of the sandbox. The answer has no Docker
+// data and no shadow folders. For the state of now of a running
+// sandbox, the daemon copies a part of its disk first, so the answer
+// can take some time.
+//
+// The paths and the patch come from the sandbox, so they are untrusted
+// data. On a terminal, show control characters only in escaped form.
+//
+// Corresponds with GET /v1/sandboxes/{id}/checkpoints/{checkpoint}/diff (the `DiffCheckpoint` operationId).
+func (c *Client) DiffCheckpoint(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *DiffCheckpointParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDiffCheckpointRequest(c.Server, id, checkpoint, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestoreCheckpointWithBody Put the state of a checkpoint back.
+//
+// Replaces the state of the sandbox with the state of the checkpoint.
+// A restore of the disk stops a running sandbox, and starts it again.
+// A restore of the workspace changes the files on the host. It never
+// changes a branch, the index or the config of the Git repository, and
+// it keeps a file that changes during the restore.
+//
+// The daemon first makes a checkpoint of the state of now, with the
+// reason `restore`, so that you can go back. The operation has the
+// kind `checkpoint.restore`, and its `checkpoint` is that new
+// checkpoint. It can be cancelled until it changes the sandbox.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore (the `RestoreCheckpoint` operationId).
+func (c *Client) RestoreCheckpointWithBody(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreCheckpointRequestWithBody(c.Server, id, checkpoint, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestoreCheckpoint Put the state of a checkpoint back.
+//
+// Replaces the state of the sandbox with the state of the checkpoint.
+// A restore of the disk stops a running sandbox, and starts it again.
+// A restore of the workspace changes the files on the host. It never
+// changes a branch, the index or the config of the Git repository, and
+// it keeps a file that changes during the restore.
+//
+// The daemon first makes a checkpoint of the state of now, with the
+// reason `restore`, so that you can go back. The operation has the
+// kind `checkpoint.restore`, and its `checkpoint` is that new
+// checkpoint. It can be cancelled until it changes the sandbox.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore (the `RestoreCheckpoint` operationId).
+func (c *Client) RestoreCheckpoint(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, body RestoreCheckpointJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestoreCheckpointRequest(c.Server, id, checkpoint, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -11814,6 +13218,66 @@ func (c *Client) GetFiles(ctx context.Context, id SandboxID, params *GetFilesPar
 // Corresponds with PUT /v1/sandboxes/{id}/files (the `PutFiles` operationId).
 func (c *Client) PutFilesWithBody(ctx context.Context, id SandboxID, params *PutFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutFilesRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ForkSandboxWithBody Make a new sandbox from the state of a sandbox.
+//
+// Makes a new sandbox with a copy of the disk of this sandbox, or of
+// one of its checkpoints, and with its settings: the agent, the mode,
+// the backend, the limits, the mounts, the environment, the kits and
+// the policy rules. This sandbox does not change, and it can run on.
+//
+// In `direct` and `review` mode, the fork uses the same host folder as
+// this sandbox. To give the fork its own files, set `worktree` or
+// `workspace`. The fork does not get the published ports, the kit
+// volumes, and the secrets and the MCP servers of the scope of this
+// sandbox. The `warnings` of the new sandbox name them.
+//
+// The operation has the kind `sandbox.fork`, and it can be cancelled.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/fork (the `ForkSandbox` operationId).
+func (c *Client) ForkSandboxWithBody(ctx context.Context, id SandboxID, params *ForkSandboxParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewForkSandboxRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ForkSandbox Make a new sandbox from the state of a sandbox.
+//
+// Makes a new sandbox with a copy of the disk of this sandbox, or of
+// one of its checkpoints, and with its settings: the agent, the mode,
+// the backend, the limits, the mounts, the environment, the kits and
+// the policy rules. This sandbox does not change, and it can run on.
+//
+// In `direct` and `review` mode, the fork uses the same host folder as
+// this sandbox. To give the fork its own files, set `worktree` or
+// `workspace`. The fork does not get the published ports, the kit
+// volumes, and the secrets and the MCP servers of the scope of this
+// sandbox. The `warnings` of the new sandbox name them.
+//
+// The operation has the kind `sandbox.fork`, and it can be cancelled.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/fork (the `ForkSandbox` operationId).
+func (c *Client) ForkSandbox(ctx context.Context, id SandboxID, params *ForkSandboxParams, body ForkSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewForkSandboxRequest(c.Server, id, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -13143,6 +14607,201 @@ func (c *Client) PutEventSinkCredential(ctx context.Context, name string, params
 	return c.Client.Do(req)
 }
 
+// ListTasks List the tasks.
+//
+// Corresponds with GET /v1/tasks (the `ListTasks` operationId).
+func (c *Client) ListTasks(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListTasksRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateTaskWithBody Run a prompt in more than one sandbox.
+//
+// Runs the prompt with each agent, `count` times, in the background.
+// Each attempt has a sandbox of its own in `clone` or `review` mode, so
+// the files on the host do not change. All attempts start from the
+// commit that `HEAD` of the repository names now.
+//
+// The setting `tasks.parallel` limits the attempts of all tasks that
+// run at the same time. The others wait. The daemon keeps the log and
+// the result of each attempt until you remove the task.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/tasks (the `CreateTask` operationId).
+func (c *Client) CreateTaskWithBody(ctx context.Context, params *CreateTaskParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateTaskRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateTask Run a prompt in more than one sandbox.
+//
+// Runs the prompt with each agent, `count` times, in the background.
+// Each attempt has a sandbox of its own in `clone` or `review` mode, so
+// the files on the host do not change. All attempts start from the
+// commit that `HEAD` of the repository names now.
+//
+// The setting `tasks.parallel` limits the attempts of all tasks that
+// run at the same time. The others wait. The daemon keeps the log and
+// the result of each attempt until you remove the task.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/tasks (the `CreateTask` operationId).
+func (c *Client) CreateTask(ctx context.Context, params *CreateTaskParams, body CreateTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateTaskRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteTask Remove a task, its results and its sandboxes.
+//
+// The branches that `pickTaskAttempt` made stay. A task with an attempt
+// that did not end gives `conflict`, unless `force` is true.
+//
+// Corresponds with DELETE /v1/tasks/{task} (the `DeleteTask` operationId).
+func (c *Client) DeleteTask(ctx context.Context, task TaskID, params *DeleteTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteTaskRequest(c.Server, task, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTask Get one task.
+//
+// Corresponds with GET /v1/tasks/{task} (the `GetTask` operationId).
+func (c *Client) GetTask(ctx context.Context, task TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTaskRequest(c.Server, task)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTaskDiff Get the changes of an attempt as a patch.
+//
+// Gives the changes from the base commit of the task to the result of
+// the attempt in the format of `git diff --binary`. With `to`, it gives
+// the changes from the result of this attempt to the result of another
+// one. The patch comes from the sandbox, so it is untrusted data.
+//
+// Corresponds with GET /v1/tasks/{task}/attempts/{attempt}/diff (the `GetTaskDiff` operationId).
+func (c *Client) GetTaskDiff(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTaskDiffRequest(c.Server, task, attempt, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTaskLog Get the log of an attempt.
+//
+// Gives the output of the agent up to now. To follow the log, ask again
+// with the number of bytes that you have as `offset`. The text comes
+// from the sandbox, so it is untrusted data. On a terminal, do not show
+// its control characters.
+//
+// Corresponds with GET /v1/tasks/{task}/attempts/{attempt}/log (the `GetTaskLog` operationId).
+func (c *Client) GetTaskLog(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *GetTaskLogParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTaskLogRequest(c.Server, task, attempt, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PickTaskAttemptWithBody Make a branch of the host repository from the result of an attempt.
+//
+// The rules are the rules of `createSandboxBranch`. The sandbox does
+// not have to run, and it can be gone.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/tasks/{task}/attempts/{attempt}/pick (the `PickTaskAttempt` operationId).
+func (c *Client) PickTaskAttemptWithBody(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPickTaskAttemptRequestWithBody(c.Server, task, attempt, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PickTaskAttempt Make a branch of the host repository from the result of an attempt.
+//
+// The rules are the rules of `createSandboxBranch`. The sandbox does
+// not have to run, and it can be gone.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/tasks/{task}/attempts/{attempt}/pick (the `PickTaskAttempt` operationId).
+func (c *Client) PickTaskAttempt(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, body PickTaskAttemptJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPickTaskAttemptRequest(c.Server, task, attempt, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StopTask Stop the attempts of a task.
+//
+// Corresponds with POST /v1/tasks/{task}/stop (the `StopTask` operationId).
+func (c *Client) StopTask(ctx context.Context, task TaskID, params *StopTaskParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStopTaskRequest(c.Server, task, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListTemplates List the templates on the host.
 //
 // Corresponds with GET /v1/templates (the `ListTemplates` operationId).
@@ -13890,6 +15549,67 @@ func NewAnswerApprovalRequestWithBody(server string, id string, contentType stri
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListPackageCachesRequest constructs an http.Request for the ListPackageCaches method
+func NewListPackageCachesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/caches"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRemovePackageCacheRequest constructs an http.Request for the RemovePackageCache method
+func NewRemovePackageCacheRequest(server string, cache string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "cache", cache, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/caches/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -16717,6 +18437,68 @@ func NewApplySandboxChangesRequestWithBody(server string, id SandboxID, params *
 	return req, nil
 }
 
+// NewCreateSandboxBranchRequest calls the generic CreateSandboxBranch builder with application/json body
+func NewCreateSandboxBranchRequest(server string, id SandboxID, params *CreateSandboxBranchParams, body CreateSandboxBranchJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateSandboxBranchRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewCreateSandboxBranchRequestWithBody constructs an http.Request for the CreateSandboxBranch method, with any body, and a specified content type
+func NewCreateSandboxBranchRequestWithBody(server string, id SandboxID, params *CreateSandboxBranchParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/branch"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewDeleteSandboxBudgetRequest constructs an http.Request for the DeleteSandboxBudget method
 func NewDeleteSandboxBudgetRequest(server string, id SandboxID) (*http.Request, error) {
 	var err error
@@ -16828,6 +18610,345 @@ func NewPutSandboxBudgetRequestWithBody(server string, id SandboxID, contentType
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListCheckpointsRequest constructs an http.Request for the ListCheckpoints method
+func NewListCheckpointsRequest(server string, id SandboxID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/checkpoints"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateCheckpointRequest calls the generic CreateCheckpoint builder with application/json body
+func NewCreateCheckpointRequest(server string, id SandboxID, params *CreateCheckpointParams, body CreateCheckpointJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateCheckpointRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewCreateCheckpointRequestWithBody constructs an http.Request for the CreateCheckpoint method, with any body, and a specified content type
+func NewCreateCheckpointRequestWithBody(server string, id SandboxID, params *CreateCheckpointParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/checkpoints"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteCheckpointRequest constructs an http.Request for the DeleteCheckpoint method
+func NewDeleteCheckpointRequest(server string, id SandboxID, checkpoint CheckpointID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "checkpoint", checkpoint, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/checkpoints/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetCheckpointRequest constructs an http.Request for the GetCheckpoint method
+func NewGetCheckpointRequest(server string, id SandboxID, checkpoint CheckpointID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "checkpoint", checkpoint, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/checkpoints/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDiffCheckpointRequest constructs an http.Request for the DiffCheckpoint method
+func NewDiffCheckpointRequest(server string, id SandboxID, checkpoint CheckpointID, params *DiffCheckpointParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "checkpoint", checkpoint, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/checkpoints/" + pathParam1 + "/diff"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Parts != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "parts", *params.Parts, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Patch != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "patch", *params.Patch, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRestoreCheckpointRequest calls the generic RestoreCheckpoint builder with application/json body
+func NewRestoreCheckpointRequest(server string, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, body RestoreCheckpointJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRestoreCheckpointRequestWithBody(server, id, checkpoint, params, "application/json", bodyReader)
+}
+
+// NewRestoreCheckpointRequestWithBody constructs an http.Request for the RestoreCheckpoint method, with any body, and a specified content type
+func NewRestoreCheckpointRequestWithBody(server string, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "checkpoint", checkpoint, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/checkpoints/" + pathParam1 + "/restore"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -17491,6 +19612,68 @@ func NewPutFilesRequestWithBody(server string, id SandboxID, params *PutFilesPar
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewForkSandboxRequest calls the generic ForkSandbox builder with application/json body
+func NewForkSandboxRequest(server string, id SandboxID, params *ForkSandboxParams, body ForkSandboxJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewForkSandboxRequestWithBody(server, id, params, "application/json", bodyReader)
+}
+
+// NewForkSandboxRequestWithBody constructs an http.Request for the ForkSandbox method, with any body, and a specified content type
+func NewForkSandboxRequestWithBody(server string, id SandboxID, params *ForkSandboxParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/fork"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -19695,6 +21878,476 @@ func NewPutEventSinkCredentialRequestWithBody(server string, name string, params
 	return req, nil
 }
 
+// NewListTasksRequest constructs an http.Request for the ListTasks method
+func NewListTasksRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/tasks"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateTaskRequest calls the generic CreateTask builder with application/json body
+func NewCreateTaskRequest(server string, params *CreateTaskParams, body CreateTaskJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateTaskRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateTaskRequestWithBody constructs an http.Request for the CreateTask method, with any body, and a specified content type
+func NewCreateTaskRequestWithBody(server string, params *CreateTaskParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/tasks"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewDeleteTaskRequest constructs an http.Request for the DeleteTask method
+func NewDeleteTaskRequest(server string, task TaskID, params *DeleteTaskParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/tasks/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Force != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "force", *params.Force, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetTaskRequest constructs an http.Request for the GetTask method
+func NewGetTaskRequest(server string, task TaskID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/tasks/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetTaskDiffRequest constructs an http.Request for the GetTaskDiff method
+func NewGetTaskDiffRequest(server string, task TaskID, attempt TaskAttemptNumber, params *GetTaskDiffParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "attempt", attempt, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/tasks/" + pathParam0 + "/attempts/" + pathParam1 + "/diff"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.To != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", *params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetTaskLogRequest constructs an http.Request for the GetTaskLog method
+func NewGetTaskLogRequest(server string, task TaskID, attempt TaskAttemptNumber, params *GetTaskLogParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "attempt", attempt, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/tasks/" + pathParam0 + "/attempts/" + pathParam1 + "/log"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Check != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "check", *params.Check, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Offset != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "offset", *params.Offset, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPickTaskAttemptRequest calls the generic PickTaskAttempt builder with application/json body
+func NewPickTaskAttemptRequest(server string, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, body PickTaskAttemptJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPickTaskAttemptRequestWithBody(server, task, attempt, params, "application/json", bodyReader)
+}
+
+// NewPickTaskAttemptRequestWithBody constructs an http.Request for the PickTaskAttempt method, with any body, and a specified content type
+func NewPickTaskAttemptRequestWithBody(server string, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "attempt", attempt, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/tasks/" + pathParam0 + "/attempts/" + pathParam1 + "/pick"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewStopTaskRequest constructs an http.Request for the StopTask method
+func NewStopTaskRequest(server string, task TaskID, params *StopTaskParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task", task, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/tasks/" + pathParam0 + "/stop"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Attempt != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "attempt", *params.Attempt, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListTemplatesRequest constructs an http.Request for the ListTemplates method
 func NewListTemplatesRequest(server string) (*http.Request, error) {
 	var err error
@@ -20596,6 +23249,28 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/approvals/{id} (the `AnswerApproval` operationId).
 	AnswerApprovalWithResponse(ctx context.Context, id string, body AnswerApprovalJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerApprovalResponse, error)
 
+	// ListPackageCachesWithResponse List the package caches.
+	//
+	// A package cache keeps the downloads of a package manager on the
+	// host, and sandboxes share it (see `caches` in the create request).
+	// It stays when you remove its sandboxes. The daemon reads each file
+	// name to find the size, so this call can take some seconds.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/caches (the `ListPackageCaches` operationId).
+	ListPackageCachesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListPackageCachesResponse, error)
+
+	// RemovePackageCacheWithResponse Remove a package cache and its files.
+	//
+	// A cache that a running sandbox uses gives `conflict`. A stopped
+	// sandbox that has the cache gets an empty one at its next start.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/caches/{cache} (the `RemovePackageCache` operationId).
+	RemovePackageCacheWithResponse(ctx context.Context, cache string, reqEditors ...RequestEditorFn) (*RemovePackageCacheResponse, error)
+
 	// GetEventsWithResponse Stream events as server-sent events.
 	//
 	// Each SSE message has `id` (the sequence number), `event` (the event
@@ -21133,7 +23808,9 @@ type ClientWithResponsesInterface interface {
 	// Cancels an operation that has not ended. These kinds can be
 	// cancelled: `sandbox.create`, `secret.login`, `template.pull`,
 	// `template.save`, `template.push`, `template.import`,
-	// `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
+	// `sandbox.import`, `kit.pull`, `mcp.login`, `agent.update`,
+	// `checkpoint.create`, `checkpoint.restore`, `sandbox.fork` and
+	// `sandbox.branch`. The
 	// operation then ends in the state `failed`, with the error code
 	// `conflict` and the message "the operation was cancelled". An
 	// operation of another kind, or an operation that has ended, gives
@@ -21527,6 +24204,50 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/sandboxes/{id}/apply (the `ApplySandboxChanges` operationId).
 	ApplySandboxChangesWithResponse(ctx context.Context, id SandboxID, params *ApplySandboxChangesParams, body ApplySandboxChangesJSONRequestBody, reqEditors ...RequestEditorFn) (*ApplySandboxChangesResponse, error)
 
+	// CreateSandboxBranchWithBodyWithResponse Make a branch of the host repository from the work of a sandbox.
+	//
+	// Makes a branch with the commits of the sandbox, and with one more
+	// commit for the files that are not in a commit. In `clone` mode, the
+	// commits come from the clone. In `review` mode, the commit has the
+	// changes that wait for a review. In `direct` mode, the branch starts
+	// from the branch of the work tree.
+	//
+	// No hook and no command of the repository runs. The daemon never
+	// changes a branch that a work tree has checked out, and it moves a
+	// branch only forward: else the operation fails with `conflict`.
+	// Nothing goes to a remote repository.
+	//
+	// The operation has the kind `sandbox.branch`, and its `branch` is the
+	// result. It can be cancelled. A stopped sandbox in `clone` mode starts
+	// for the operation, with no agent, and stops again.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/branch (the `CreateSandboxBranch` operationId).
+	CreateSandboxBranchWithBodyWithResponse(ctx context.Context, id SandboxID, params *CreateSandboxBranchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSandboxBranchResponse, error)
+
+	// CreateSandboxBranchWithResponse Make a branch of the host repository from the work of a sandbox.
+	//
+	// Makes a branch with the commits of the sandbox, and with one more
+	// commit for the files that are not in a commit. In `clone` mode, the
+	// commits come from the clone. In `review` mode, the commit has the
+	// changes that wait for a review. In `direct` mode, the branch starts
+	// from the branch of the work tree.
+	//
+	// No hook and no command of the repository runs. The daemon never
+	// changes a branch that a work tree has checked out, and it moves a
+	// branch only forward: else the operation fails with `conflict`.
+	// Nothing goes to a remote repository.
+	//
+	// The operation has the kind `sandbox.branch`, and its `branch` is the
+	// result. It can be cancelled. A stopped sandbox in `clone` mode starts
+	// for the operation, with no agent, and stops again.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/branch (the `CreateSandboxBranch` operationId).
+	CreateSandboxBranchWithResponse(ctx context.Context, id SandboxID, params *CreateSandboxBranchParams, body CreateSandboxBranchJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSandboxBranchResponse, error)
+
 	// DeleteSandboxBudgetWithResponse Remove the budget of a sandbox itself.
 	//
 	// Then `usage.budget` of the settings applies to the sandbox.
@@ -21566,6 +24287,118 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /v1/sandboxes/{id}/budget (the `PutSandboxBudget` operationId).
 	PutSandboxBudgetWithResponse(ctx context.Context, id SandboxID, body PutSandboxBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSandboxBudgetResponse, error)
+
+	// ListCheckpointsWithResponse List the checkpoints of a sandbox.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/checkpoints (the `ListCheckpoints` operationId).
+	ListCheckpointsWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*ListCheckpointsResponse, error)
+
+	// CreateCheckpointWithBodyWithResponse Make a checkpoint of a sandbox.
+	//
+	// Copies the state of the sandbox: its disk, and in `direct` and
+	// `review` mode also the files of the host workspace. A running
+	// sandbox runs on. It cannot write to its disk for the last step of
+	// the copy.
+	//
+	// A checkpoint has no memory state and no data of kit volumes. The
+	// copy of the workspace does not have the files that Git ignores.
+	//
+	// The operation has the kind `checkpoint.create`, and its
+	// `checkpoint` is the new checkpoint. It can be cancelled.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/checkpoints (the `CreateCheckpoint` operationId).
+	CreateCheckpointWithBodyWithResponse(ctx context.Context, id SandboxID, params *CreateCheckpointParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCheckpointResponse, error)
+
+	// CreateCheckpointWithResponse Make a checkpoint of a sandbox.
+	//
+	// Copies the state of the sandbox: its disk, and in `direct` and
+	// `review` mode also the files of the host workspace. A running
+	// sandbox runs on. It cannot write to its disk for the last step of
+	// the copy.
+	//
+	// A checkpoint has no memory state and no data of kit volumes. The
+	// copy of the workspace does not have the files that Git ignores.
+	//
+	// The operation has the kind `checkpoint.create`, and its
+	// `checkpoint` is the new checkpoint. It can be cancelled.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/checkpoints (the `CreateCheckpoint` operationId).
+	CreateCheckpointWithResponse(ctx context.Context, id SandboxID, params *CreateCheckpointParams, body CreateCheckpointJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCheckpointResponse, error)
+
+	// DeleteCheckpointWithResponse Remove a checkpoint.
+	//
+	// Removes the checkpoint and frees its disk space. While another
+	// checkpoint operation of the sandbox runs, the answer is `conflict`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/sandboxes/{id}/checkpoints/{checkpoint} (the `DeleteCheckpoint` operationId).
+	DeleteCheckpointWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, reqEditors ...RequestEditorFn) (*DeleteCheckpointResponse, error)
+
+	// GetCheckpointWithResponse Get one checkpoint.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/checkpoints/{checkpoint} (the `GetCheckpoint` operationId).
+	GetCheckpointWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, reqEditors ...RequestEditorFn) (*GetCheckpointResponse, error)
+
+	// DiffCheckpointWithResponse Compare a checkpoint with another state.
+	//
+	// Lists the files that changed between the checkpoint and the state of
+	// now, or another checkpoint of the sandbox. The answer has no Docker
+	// data and no shadow folders. For the state of now of a running
+	// sandbox, the daemon copies a part of its disk first, so the answer
+	// can take some time.
+	//
+	// The paths and the patch come from the sandbox, so they are untrusted
+	// data. On a terminal, show control characters only in escaped form.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/sandboxes/{id}/checkpoints/{checkpoint}/diff (the `DiffCheckpoint` operationId).
+	DiffCheckpointWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *DiffCheckpointParams, reqEditors ...RequestEditorFn) (*DiffCheckpointResponse, error)
+
+	// RestoreCheckpointWithBodyWithResponse Put the state of a checkpoint back.
+	//
+	// Replaces the state of the sandbox with the state of the checkpoint.
+	// A restore of the disk stops a running sandbox, and starts it again.
+	// A restore of the workspace changes the files on the host. It never
+	// changes a branch, the index or the config of the Git repository, and
+	// it keeps a file that changes during the restore.
+	//
+	// The daemon first makes a checkpoint of the state of now, with the
+	// reason `restore`, so that you can go back. The operation has the
+	// kind `checkpoint.restore`, and its `checkpoint` is that new
+	// checkpoint. It can be cancelled until it changes the sandbox.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore (the `RestoreCheckpoint` operationId).
+	RestoreCheckpointWithBodyWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RestoreCheckpointResponse, error)
+
+	// RestoreCheckpointWithResponse Put the state of a checkpoint back.
+	//
+	// Replaces the state of the sandbox with the state of the checkpoint.
+	// A restore of the disk stops a running sandbox, and starts it again.
+	// A restore of the workspace changes the files on the host. It never
+	// changes a branch, the index or the config of the Git repository, and
+	// it keeps a file that changes during the restore.
+	//
+	// The daemon first makes a checkpoint of the state of now, with the
+	// reason `restore`, so that you can go back. The operation has the
+	// kind `checkpoint.restore`, and its `checkpoint` is that new
+	// checkpoint. It can be cancelled until it changes the sandbox.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore (the `RestoreCheckpoint` operationId).
+	RestoreCheckpointWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, body RestoreCheckpointJSONRequestBody, reqEditors ...RequestEditorFn) (*RestoreCheckpointResponse, error)
 
 	// CheckSandboxCloneWithResponse Count the commits and the changes of a sandbox in clone mode.
 	//
@@ -21792,6 +24625,46 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /v1/sandboxes/{id}/files (the `PutFiles` operationId).
 	PutFilesWithBodyWithResponse(ctx context.Context, id SandboxID, params *PutFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutFilesResponse, error)
+
+	// ForkSandboxWithBodyWithResponse Make a new sandbox from the state of a sandbox.
+	//
+	// Makes a new sandbox with a copy of the disk of this sandbox, or of
+	// one of its checkpoints, and with its settings: the agent, the mode,
+	// the backend, the limits, the mounts, the environment, the kits and
+	// the policy rules. This sandbox does not change, and it can run on.
+	//
+	// In `direct` and `review` mode, the fork uses the same host folder as
+	// this sandbox. To give the fork its own files, set `worktree` or
+	// `workspace`. The fork does not get the published ports, the kit
+	// volumes, and the secrets and the MCP servers of the scope of this
+	// sandbox. The `warnings` of the new sandbox name them.
+	//
+	// The operation has the kind `sandbox.fork`, and it can be cancelled.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/fork (the `ForkSandbox` operationId).
+	ForkSandboxWithBodyWithResponse(ctx context.Context, id SandboxID, params *ForkSandboxParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ForkSandboxResponse, error)
+
+	// ForkSandboxWithResponse Make a new sandbox from the state of a sandbox.
+	//
+	// Makes a new sandbox with a copy of the disk of this sandbox, or of
+	// one of its checkpoints, and with its settings: the agent, the mode,
+	// the backend, the limits, the mounts, the environment, the kits and
+	// the policy rules. This sandbox does not change, and it can run on.
+	//
+	// In `direct` and `review` mode, the fork uses the same host folder as
+	// this sandbox. To give the fork its own files, set `worktree` or
+	// `workspace`. The fork does not get the published ports, the kit
+	// volumes, and the secrets and the MCP servers of the scope of this
+	// sandbox. The `warnings` of the new sandbox name them.
+	//
+	// The operation has the kind `sandbox.fork`, and it can be cancelled.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/fork (the `ForkSandbox` operationId).
+	ForkSandboxWithResponse(ctx context.Context, id SandboxID, params *ForkSandboxParams, body ForkSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ForkSandboxResponse, error)
 
 	// CheckSandboxGuardsWithResponse Compare the files that run on the host, and give the new alerts of a sandbox.
 	//
@@ -22598,6 +25471,113 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /v1/system/sinks/{name}/credential (the `PutEventSinkCredential` operationId).
 	PutEventSinkCredentialWithResponse(ctx context.Context, name string, params *PutEventSinkCredentialParams, body PutEventSinkCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*PutEventSinkCredentialResponse, error)
 
+	// ListTasksWithResponse List the tasks.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/tasks (the `ListTasks` operationId).
+	ListTasksWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListTasksResponse, error)
+
+	// CreateTaskWithBodyWithResponse Run a prompt in more than one sandbox.
+	//
+	// Runs the prompt with each agent, `count` times, in the background.
+	// Each attempt has a sandbox of its own in `clone` or `review` mode, so
+	// the files on the host do not change. All attempts start from the
+	// commit that `HEAD` of the repository names now.
+	//
+	// The setting `tasks.parallel` limits the attempts of all tasks that
+	// run at the same time. The others wait. The daemon keeps the log and
+	// the result of each attempt until you remove the task.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/tasks (the `CreateTask` operationId).
+	CreateTaskWithBodyWithResponse(ctx context.Context, params *CreateTaskParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateTaskResponse, error)
+
+	// CreateTaskWithResponse Run a prompt in more than one sandbox.
+	//
+	// Runs the prompt with each agent, `count` times, in the background.
+	// Each attempt has a sandbox of its own in `clone` or `review` mode, so
+	// the files on the host do not change. All attempts start from the
+	// commit that `HEAD` of the repository names now.
+	//
+	// The setting `tasks.parallel` limits the attempts of all tasks that
+	// run at the same time. The others wait. The daemon keeps the log and
+	// the result of each attempt until you remove the task.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/tasks (the `CreateTask` operationId).
+	CreateTaskWithResponse(ctx context.Context, params *CreateTaskParams, body CreateTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTaskResponse, error)
+
+	// DeleteTaskWithResponse Remove a task, its results and its sandboxes.
+	//
+	// The branches that `pickTaskAttempt` made stay. A task with an attempt
+	// that did not end gives `conflict`, unless `force` is true.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/tasks/{task} (the `DeleteTask` operationId).
+	DeleteTaskWithResponse(ctx context.Context, task TaskID, params *DeleteTaskParams, reqEditors ...RequestEditorFn) (*DeleteTaskResponse, error)
+
+	// GetTaskWithResponse Get one task.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/tasks/{task} (the `GetTask` operationId).
+	GetTaskWithResponse(ctx context.Context, task TaskID, reqEditors ...RequestEditorFn) (*GetTaskResponse, error)
+
+	// GetTaskDiffWithResponse Get the changes of an attempt as a patch.
+	//
+	// Gives the changes from the base commit of the task to the result of
+	// the attempt in the format of `git diff --binary`. With `to`, it gives
+	// the changes from the result of this attempt to the result of another
+	// one. The patch comes from the sandbox, so it is untrusted data.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/tasks/{task}/attempts/{attempt}/diff (the `GetTaskDiff` operationId).
+	GetTaskDiffWithResponse(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*GetTaskDiffResponse, error)
+
+	// GetTaskLogWithResponse Get the log of an attempt.
+	//
+	// Gives the output of the agent up to now. To follow the log, ask again
+	// with the number of bytes that you have as `offset`. The text comes
+	// from the sandbox, so it is untrusted data. On a terminal, do not show
+	// its control characters.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/tasks/{task}/attempts/{attempt}/log (the `GetTaskLog` operationId).
+	GetTaskLogWithResponse(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *GetTaskLogParams, reqEditors ...RequestEditorFn) (*GetTaskLogResponse, error)
+
+	// PickTaskAttemptWithBodyWithResponse Make a branch of the host repository from the result of an attempt.
+	//
+	// The rules are the rules of `createSandboxBranch`. The sandbox does
+	// not have to run, and it can be gone.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/tasks/{task}/attempts/{attempt}/pick (the `PickTaskAttempt` operationId).
+	PickTaskAttemptWithBodyWithResponse(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PickTaskAttemptResponse, error)
+
+	// PickTaskAttemptWithResponse Make a branch of the host repository from the result of an attempt.
+	//
+	// The rules are the rules of `createSandboxBranch`. The sandbox does
+	// not have to run, and it can be gone.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/tasks/{task}/attempts/{attempt}/pick (the `PickTaskAttempt` operationId).
+	PickTaskAttemptWithResponse(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, body PickTaskAttemptJSONRequestBody, reqEditors ...RequestEditorFn) (*PickTaskAttemptResponse, error)
+
+	// StopTaskWithResponse Stop the attempts of a task.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/tasks/{task}/stop (the `StopTask` operationId).
+	StopTaskWithResponse(ctx context.Context, task TaskID, params *StopTaskParams, reqEditors ...RequestEditorFn) (*StopTaskResponse, error)
+
 	// ListTemplatesWithResponse List the templates on the host.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -23186,6 +26166,95 @@ func (r AnswerApprovalResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r AnswerApprovalResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListPackageCachesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *PackageCacheList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListPackageCachesResponse) GetJSON200() *PackageCacheList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListPackageCachesResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListPackageCachesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListPackageCachesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListPackageCachesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListPackageCachesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RemovePackageCacheResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RemovePackageCacheResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemovePackageCacheResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemovePackageCacheResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemovePackageCacheResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemovePackageCacheResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -25638,6 +28707,54 @@ func (r ApplySandboxChangesResponse) ContentType() string {
 	return ""
 }
 
+type CreateSandboxBranchResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r CreateSandboxBranchResponse) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CreateSandboxBranchResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateSandboxBranchResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateSandboxBranchResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateSandboxBranchResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateSandboxBranchResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DeleteSandboxBudgetResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -25776,6 +28893,294 @@ func (r PutSandboxBudgetResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PutSandboxBudgetResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListCheckpointsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CheckpointList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListCheckpointsResponse) GetJSON200() *CheckpointList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListCheckpointsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListCheckpointsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListCheckpointsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListCheckpointsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListCheckpointsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateCheckpointResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r CreateCheckpointResponse) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CreateCheckpointResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateCheckpointResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateCheckpointResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateCheckpointResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateCheckpointResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteCheckpointResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Checkpoint
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteCheckpointResponse) GetJSON200() *Checkpoint {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DeleteCheckpointResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteCheckpointResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteCheckpointResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteCheckpointResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteCheckpointResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetCheckpointResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Checkpoint
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetCheckpointResponse) GetJSON200() *Checkpoint {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetCheckpointResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetCheckpointResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCheckpointResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCheckpointResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetCheckpointResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DiffCheckpointResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CheckpointDiff
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DiffCheckpointResponse) GetJSON200() *CheckpointDiff {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DiffCheckpointResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DiffCheckpointResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DiffCheckpointResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DiffCheckpointResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DiffCheckpointResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RestoreCheckpointResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r RestoreCheckpointResponse) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RestoreCheckpointResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RestoreCheckpointResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RestoreCheckpointResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestoreCheckpointResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RestoreCheckpointResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -26262,6 +29667,54 @@ func (r PutFilesResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PutFilesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ForkSandboxResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r ForkSandboxResponse) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ForkSandboxResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ForkSandboxResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ForkSandboxResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ForkSandboxResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ForkSandboxResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -28455,6 +31908,369 @@ func (r PutEventSinkCredentialResponse) ContentType() string {
 	return ""
 }
 
+type ListTasksResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TaskList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListTasksResponse) GetJSON200() *TaskList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListTasksResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListTasksResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListTasksResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListTasksResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListTasksResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Task
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateTaskResponse) GetJSON201() *Task {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CreateTaskResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DeleteTaskResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Task
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTaskResponse) GetJSON200() *Task {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetTaskResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetTaskDiffResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetTaskDiffResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTaskDiffResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTaskDiffResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTaskDiffResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTaskDiffResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetTaskLogResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetTaskLogResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTaskLogResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTaskLogResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTaskLogResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTaskLogResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PickTaskAttemptResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SandboxBranch
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PickTaskAttemptResponse) GetJSON200() *SandboxBranch {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PickTaskAttemptResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PickTaskAttemptResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PickTaskAttemptResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PickTaskAttemptResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PickTaskAttemptResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type StopTaskResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Task
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r StopTaskResponse) GetJSON200() *Task {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r StopTaskResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r StopTaskResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StopTaskResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StopTaskResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StopTaskResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListTemplatesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -29316,6 +33132,40 @@ func (c *ClientWithResponses) AnswerApprovalWithResponse(ctx context.Context, id
 	return ParseAnswerApprovalResponse(rsp)
 }
 
+// ListPackageCachesWithResponse List the package caches.
+//
+// A package cache keeps the downloads of a package manager on the
+// host, and sandboxes share it (see `caches` in the create request).
+// It stays when you remove its sandboxes. The daemon reads each file
+// name to find the size, so this call can take some seconds.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/caches (the `ListPackageCaches` operationId).
+func (c *ClientWithResponses) ListPackageCachesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListPackageCachesResponse, error) {
+	rsp, err := c.ListPackageCaches(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListPackageCachesResponse(rsp)
+}
+
+// RemovePackageCacheWithResponse Remove a package cache and its files.
+//
+// A cache that a running sandbox uses gives `conflict`. A stopped
+// sandbox that has the cache gets an empty one at its next start.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/caches/{cache} (the `RemovePackageCache` operationId).
+func (c *ClientWithResponses) RemovePackageCacheWithResponse(ctx context.Context, cache string, reqEditors ...RequestEditorFn) (*RemovePackageCacheResponse, error) {
+	rsp, err := c.RemovePackageCache(ctx, cache, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemovePackageCacheResponse(rsp)
+}
+
 // GetEventsWithResponse Stream events as server-sent events.
 //
 // Each SSE message has `id` (the sequence number), `event` (the event
@@ -30075,7 +33925,9 @@ func (c *ClientWithResponses) CheckModelWithResponse(ctx context.Context, body C
 // Cancels an operation that has not ended. These kinds can be
 // cancelled: `sandbox.create`, `secret.login`, `template.pull`,
 // `template.save`, `template.push`, `template.import`,
-// `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
+// `sandbox.import`, `kit.pull`, `mcp.login`, `agent.update`,
+// `checkpoint.create`, `checkpoint.restore`, `sandbox.fork` and
+// `sandbox.branch`. The
 // operation then ends in the state `failed`, with the error code
 // `conflict` and the message "the operation was cancelled". An
 // operation of another kind, or an operation that has ended, gives
@@ -30655,6 +34507,62 @@ func (c *ClientWithResponses) ApplySandboxChangesWithResponse(ctx context.Contex
 	return ParseApplySandboxChangesResponse(rsp)
 }
 
+// CreateSandboxBranchWithBodyWithResponse Make a branch of the host repository from the work of a sandbox.
+//
+// Makes a branch with the commits of the sandbox, and with one more
+// commit for the files that are not in a commit. In `clone` mode, the
+// commits come from the clone. In `review` mode, the commit has the
+// changes that wait for a review. In `direct` mode, the branch starts
+// from the branch of the work tree.
+//
+// No hook and no command of the repository runs. The daemon never
+// changes a branch that a work tree has checked out, and it moves a
+// branch only forward: else the operation fails with `conflict`.
+// Nothing goes to a remote repository.
+//
+// The operation has the kind `sandbox.branch`, and its `branch` is the
+// result. It can be cancelled. A stopped sandbox in `clone` mode starts
+// for the operation, with no agent, and stops again.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/branch (the `CreateSandboxBranch` operationId).
+func (c *ClientWithResponses) CreateSandboxBranchWithBodyWithResponse(ctx context.Context, id SandboxID, params *CreateSandboxBranchParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateSandboxBranchResponse, error) {
+	rsp, err := c.CreateSandboxBranchWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSandboxBranchResponse(rsp)
+}
+
+// CreateSandboxBranchWithResponse Make a branch of the host repository from the work of a sandbox.
+//
+// Makes a branch with the commits of the sandbox, and with one more
+// commit for the files that are not in a commit. In `clone` mode, the
+// commits come from the clone. In `review` mode, the commit has the
+// changes that wait for a review. In `direct` mode, the branch starts
+// from the branch of the work tree.
+//
+// No hook and no command of the repository runs. The daemon never
+// changes a branch that a work tree has checked out, and it moves a
+// branch only forward: else the operation fails with `conflict`.
+// Nothing goes to a remote repository.
+//
+// The operation has the kind `sandbox.branch`, and its `branch` is the
+// result. It can be cancelled. A stopped sandbox in `clone` mode starts
+// for the operation, with no agent, and stops again.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/branch (the `CreateSandboxBranch` operationId).
+func (c *ClientWithResponses) CreateSandboxBranchWithResponse(ctx context.Context, id SandboxID, params *CreateSandboxBranchParams, body CreateSandboxBranchJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateSandboxBranchResponse, error) {
+	rsp, err := c.CreateSandboxBranch(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateSandboxBranchResponse(rsp)
+}
+
 // DeleteSandboxBudgetWithResponse Remove the budget of a sandbox itself.
 //
 // Then `usage.budget` of the settings applies to the sandbox.
@@ -30717,6 +34625,166 @@ func (c *ClientWithResponses) PutSandboxBudgetWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParsePutSandboxBudgetResponse(rsp)
+}
+
+// ListCheckpointsWithResponse List the checkpoints of a sandbox.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/sandboxes/{id}/checkpoints (the `ListCheckpoints` operationId).
+func (c *ClientWithResponses) ListCheckpointsWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*ListCheckpointsResponse, error) {
+	rsp, err := c.ListCheckpoints(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListCheckpointsResponse(rsp)
+}
+
+// CreateCheckpointWithBodyWithResponse Make a checkpoint of a sandbox.
+//
+// Copies the state of the sandbox: its disk, and in `direct` and
+// `review` mode also the files of the host workspace. A running
+// sandbox runs on. It cannot write to its disk for the last step of
+// the copy.
+//
+// A checkpoint has no memory state and no data of kit volumes. The
+// copy of the workspace does not have the files that Git ignores.
+//
+// The operation has the kind `checkpoint.create`, and its
+// `checkpoint` is the new checkpoint. It can be cancelled.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/checkpoints (the `CreateCheckpoint` operationId).
+func (c *ClientWithResponses) CreateCheckpointWithBodyWithResponse(ctx context.Context, id SandboxID, params *CreateCheckpointParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCheckpointResponse, error) {
+	rsp, err := c.CreateCheckpointWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateCheckpointResponse(rsp)
+}
+
+// CreateCheckpointWithResponse Make a checkpoint of a sandbox.
+//
+// Copies the state of the sandbox: its disk, and in `direct` and
+// `review` mode also the files of the host workspace. A running
+// sandbox runs on. It cannot write to its disk for the last step of
+// the copy.
+//
+// A checkpoint has no memory state and no data of kit volumes. The
+// copy of the workspace does not have the files that Git ignores.
+//
+// The operation has the kind `checkpoint.create`, and its
+// `checkpoint` is the new checkpoint. It can be cancelled.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/checkpoints (the `CreateCheckpoint` operationId).
+func (c *ClientWithResponses) CreateCheckpointWithResponse(ctx context.Context, id SandboxID, params *CreateCheckpointParams, body CreateCheckpointJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCheckpointResponse, error) {
+	rsp, err := c.CreateCheckpoint(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateCheckpointResponse(rsp)
+}
+
+// DeleteCheckpointWithResponse Remove a checkpoint.
+//
+// Removes the checkpoint and frees its disk space. While another
+// checkpoint operation of the sandbox runs, the answer is `conflict`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/sandboxes/{id}/checkpoints/{checkpoint} (the `DeleteCheckpoint` operationId).
+func (c *ClientWithResponses) DeleteCheckpointWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, reqEditors ...RequestEditorFn) (*DeleteCheckpointResponse, error) {
+	rsp, err := c.DeleteCheckpoint(ctx, id, checkpoint, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteCheckpointResponse(rsp)
+}
+
+// GetCheckpointWithResponse Get one checkpoint.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/sandboxes/{id}/checkpoints/{checkpoint} (the `GetCheckpoint` operationId).
+func (c *ClientWithResponses) GetCheckpointWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, reqEditors ...RequestEditorFn) (*GetCheckpointResponse, error) {
+	rsp, err := c.GetCheckpoint(ctx, id, checkpoint, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCheckpointResponse(rsp)
+}
+
+// DiffCheckpointWithResponse Compare a checkpoint with another state.
+//
+// Lists the files that changed between the checkpoint and the state of
+// now, or another checkpoint of the sandbox. The answer has no Docker
+// data and no shadow folders. For the state of now of a running
+// sandbox, the daemon copies a part of its disk first, so the answer
+// can take some time.
+//
+// The paths and the patch come from the sandbox, so they are untrusted
+// data. On a terminal, show control characters only in escaped form.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/sandboxes/{id}/checkpoints/{checkpoint}/diff (the `DiffCheckpoint` operationId).
+func (c *ClientWithResponses) DiffCheckpointWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *DiffCheckpointParams, reqEditors ...RequestEditorFn) (*DiffCheckpointResponse, error) {
+	rsp, err := c.DiffCheckpoint(ctx, id, checkpoint, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDiffCheckpointResponse(rsp)
+}
+
+// RestoreCheckpointWithBodyWithResponse Put the state of a checkpoint back.
+//
+// Replaces the state of the sandbox with the state of the checkpoint.
+// A restore of the disk stops a running sandbox, and starts it again.
+// A restore of the workspace changes the files on the host. It never
+// changes a branch, the index or the config of the Git repository, and
+// it keeps a file that changes during the restore.
+//
+// The daemon first makes a checkpoint of the state of now, with the
+// reason `restore`, so that you can go back. The operation has the
+// kind `checkpoint.restore`, and its `checkpoint` is that new
+// checkpoint. It can be cancelled until it changes the sandbox.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore (the `RestoreCheckpoint` operationId).
+func (c *ClientWithResponses) RestoreCheckpointWithBodyWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RestoreCheckpointResponse, error) {
+	rsp, err := c.RestoreCheckpointWithBody(ctx, id, checkpoint, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreCheckpointResponse(rsp)
+}
+
+// RestoreCheckpointWithResponse Put the state of a checkpoint back.
+//
+// Replaces the state of the sandbox with the state of the checkpoint.
+// A restore of the disk stops a running sandbox, and starts it again.
+// A restore of the workspace changes the files on the host. It never
+// changes a branch, the index or the config of the Git repository, and
+// it keeps a file that changes during the restore.
+//
+// The daemon first makes a checkpoint of the state of now, with the
+// reason `restore`, so that you can go back. The operation has the
+// kind `checkpoint.restore`, and its `checkpoint` is that new
+// checkpoint. It can be cancelled until it changes the sandbox.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore (the `RestoreCheckpoint` operationId).
+func (c *ClientWithResponses) RestoreCheckpointWithResponse(ctx context.Context, id SandboxID, checkpoint CheckpointID, params *RestoreCheckpointParams, body RestoreCheckpointJSONRequestBody, reqEditors ...RequestEditorFn) (*RestoreCheckpointResponse, error) {
+	rsp, err := c.RestoreCheckpoint(ctx, id, checkpoint, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestoreCheckpointResponse(rsp)
 }
 
 // CheckSandboxCloneWithResponse Count the commits and the changes of a sandbox in clone mode.
@@ -31021,6 +35089,58 @@ func (c *ClientWithResponses) PutFilesWithBodyWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParsePutFilesResponse(rsp)
+}
+
+// ForkSandboxWithBodyWithResponse Make a new sandbox from the state of a sandbox.
+//
+// Makes a new sandbox with a copy of the disk of this sandbox, or of
+// one of its checkpoints, and with its settings: the agent, the mode,
+// the backend, the limits, the mounts, the environment, the kits and
+// the policy rules. This sandbox does not change, and it can run on.
+//
+// In `direct` and `review` mode, the fork uses the same host folder as
+// this sandbox. To give the fork its own files, set `worktree` or
+// `workspace`. The fork does not get the published ports, the kit
+// volumes, and the secrets and the MCP servers of the scope of this
+// sandbox. The `warnings` of the new sandbox name them.
+//
+// The operation has the kind `sandbox.fork`, and it can be cancelled.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/fork (the `ForkSandbox` operationId).
+func (c *ClientWithResponses) ForkSandboxWithBodyWithResponse(ctx context.Context, id SandboxID, params *ForkSandboxParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ForkSandboxResponse, error) {
+	rsp, err := c.ForkSandboxWithBody(ctx, id, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseForkSandboxResponse(rsp)
+}
+
+// ForkSandboxWithResponse Make a new sandbox from the state of a sandbox.
+//
+// Makes a new sandbox with a copy of the disk of this sandbox, or of
+// one of its checkpoints, and with its settings: the agent, the mode,
+// the backend, the limits, the mounts, the environment, the kits and
+// the policy rules. This sandbox does not change, and it can run on.
+//
+// In `direct` and `review` mode, the fork uses the same host folder as
+// this sandbox. To give the fork its own files, set `worktree` or
+// `workspace`. The fork does not get the published ports, the kit
+// volumes, and the secrets and the MCP servers of the scope of this
+// sandbox. The `warnings` of the new sandbox name them.
+//
+// The operation has the kind `sandbox.fork`, and it can be cancelled.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/fork (the `ForkSandbox` operationId).
+func (c *ClientWithResponses) ForkSandboxWithResponse(ctx context.Context, id SandboxID, params *ForkSandboxParams, body ForkSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ForkSandboxResponse, error) {
+	rsp, err := c.ForkSandbox(ctx, id, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseForkSandboxResponse(rsp)
 }
 
 // CheckSandboxGuardsWithResponse Compare the files that run on the host, and give the new alerts of a sandbox.
@@ -32176,6 +36296,173 @@ func (c *ClientWithResponses) PutEventSinkCredentialWithResponse(ctx context.Con
 	return ParsePutEventSinkCredentialResponse(rsp)
 }
 
+// ListTasksWithResponse List the tasks.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/tasks (the `ListTasks` operationId).
+func (c *ClientWithResponses) ListTasksWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListTasksResponse, error) {
+	rsp, err := c.ListTasks(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListTasksResponse(rsp)
+}
+
+// CreateTaskWithBodyWithResponse Run a prompt in more than one sandbox.
+//
+// Runs the prompt with each agent, `count` times, in the background.
+// Each attempt has a sandbox of its own in `clone` or `review` mode, so
+// the files on the host do not change. All attempts start from the
+// commit that `HEAD` of the repository names now.
+//
+// The setting `tasks.parallel` limits the attempts of all tasks that
+// run at the same time. The others wait. The daemon keeps the log and
+// the result of each attempt until you remove the task.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/tasks (the `CreateTask` operationId).
+func (c *ClientWithResponses) CreateTaskWithBodyWithResponse(ctx context.Context, params *CreateTaskParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateTaskResponse, error) {
+	rsp, err := c.CreateTaskWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateTaskResponse(rsp)
+}
+
+// CreateTaskWithResponse Run a prompt in more than one sandbox.
+//
+// Runs the prompt with each agent, `count` times, in the background.
+// Each attempt has a sandbox of its own in `clone` or `review` mode, so
+// the files on the host do not change. All attempts start from the
+// commit that `HEAD` of the repository names now.
+//
+// The setting `tasks.parallel` limits the attempts of all tasks that
+// run at the same time. The others wait. The daemon keeps the log and
+// the result of each attempt until you remove the task.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/tasks (the `CreateTask` operationId).
+func (c *ClientWithResponses) CreateTaskWithResponse(ctx context.Context, params *CreateTaskParams, body CreateTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTaskResponse, error) {
+	rsp, err := c.CreateTask(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateTaskResponse(rsp)
+}
+
+// DeleteTaskWithResponse Remove a task, its results and its sandboxes.
+//
+// The branches that `pickTaskAttempt` made stay. A task with an attempt
+// that did not end gives `conflict`, unless `force` is true.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/tasks/{task} (the `DeleteTask` operationId).
+func (c *ClientWithResponses) DeleteTaskWithResponse(ctx context.Context, task TaskID, params *DeleteTaskParams, reqEditors ...RequestEditorFn) (*DeleteTaskResponse, error) {
+	rsp, err := c.DeleteTask(ctx, task, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteTaskResponse(rsp)
+}
+
+// GetTaskWithResponse Get one task.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/tasks/{task} (the `GetTask` operationId).
+func (c *ClientWithResponses) GetTaskWithResponse(ctx context.Context, task TaskID, reqEditors ...RequestEditorFn) (*GetTaskResponse, error) {
+	rsp, err := c.GetTask(ctx, task, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTaskResponse(rsp)
+}
+
+// GetTaskDiffWithResponse Get the changes of an attempt as a patch.
+//
+// Gives the changes from the base commit of the task to the result of
+// the attempt in the format of `git diff --binary`. With `to`, it gives
+// the changes from the result of this attempt to the result of another
+// one. The patch comes from the sandbox, so it is untrusted data.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/tasks/{task}/attempts/{attempt}/diff (the `GetTaskDiff` operationId).
+func (c *ClientWithResponses) GetTaskDiffWithResponse(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*GetTaskDiffResponse, error) {
+	rsp, err := c.GetTaskDiff(ctx, task, attempt, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTaskDiffResponse(rsp)
+}
+
+// GetTaskLogWithResponse Get the log of an attempt.
+//
+// Gives the output of the agent up to now. To follow the log, ask again
+// with the number of bytes that you have as `offset`. The text comes
+// from the sandbox, so it is untrusted data. On a terminal, do not show
+// its control characters.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/tasks/{task}/attempts/{attempt}/log (the `GetTaskLog` operationId).
+func (c *ClientWithResponses) GetTaskLogWithResponse(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *GetTaskLogParams, reqEditors ...RequestEditorFn) (*GetTaskLogResponse, error) {
+	rsp, err := c.GetTaskLog(ctx, task, attempt, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTaskLogResponse(rsp)
+}
+
+// PickTaskAttemptWithBodyWithResponse Make a branch of the host repository from the result of an attempt.
+//
+// The rules are the rules of `createSandboxBranch`. The sandbox does
+// not have to run, and it can be gone.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/tasks/{task}/attempts/{attempt}/pick (the `PickTaskAttempt` operationId).
+func (c *ClientWithResponses) PickTaskAttemptWithBodyWithResponse(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PickTaskAttemptResponse, error) {
+	rsp, err := c.PickTaskAttemptWithBody(ctx, task, attempt, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePickTaskAttemptResponse(rsp)
+}
+
+// PickTaskAttemptWithResponse Make a branch of the host repository from the result of an attempt.
+//
+// The rules are the rules of `createSandboxBranch`. The sandbox does
+// not have to run, and it can be gone.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/tasks/{task}/attempts/{attempt}/pick (the `PickTaskAttempt` operationId).
+func (c *ClientWithResponses) PickTaskAttemptWithResponse(ctx context.Context, task TaskID, attempt TaskAttemptNumber, params *PickTaskAttemptParams, body PickTaskAttemptJSONRequestBody, reqEditors ...RequestEditorFn) (*PickTaskAttemptResponse, error) {
+	rsp, err := c.PickTaskAttempt(ctx, task, attempt, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePickTaskAttemptResponse(rsp)
+}
+
+// StopTaskWithResponse Stop the attempts of a task.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/tasks/{task}/stop (the `StopTask` operationId).
+func (c *ClientWithResponses) StopTaskWithResponse(ctx context.Context, task TaskID, params *StopTaskParams, reqEditors ...RequestEditorFn) (*StopTaskResponse, error) {
+	rsp, err := c.StopTask(ctx, task, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStopTaskResponse(rsp)
+}
+
 // ListTemplatesWithResponse List the templates on the host.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -32768,6 +37055,68 @@ func ParseAnswerApprovalResponse(rsp *http.Response) (*AnswerApprovalResponse, e
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListPackageCachesResponse parses an HTTP response from a ListPackageCachesWithResponse call
+func ParseListPackageCachesResponse(rsp *http.Response) (*ListPackageCachesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListPackageCachesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest PackageCacheList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemovePackageCacheResponse parses an HTTP response from a RemovePackageCacheWithResponse call
+func ParseRemovePackageCacheResponse(rsp *http.Response) (*RemovePackageCacheResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemovePackageCacheResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -34462,6 +38811,39 @@ func ParseApplySandboxChangesResponse(rsp *http.Response) (*ApplySandboxChangesR
 	return response, nil
 }
 
+// ParseCreateSandboxBranchResponse parses an HTTP response from a CreateSandboxBranchWithResponse call
+func ParseCreateSandboxBranchResponse(rsp *http.Response) (*CreateSandboxBranchResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateSandboxBranchResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteSandboxBudgetResponse parses an HTTP response from a DeleteSandboxBudgetWithResponse call
 func ParseDeleteSandboxBudgetResponse(rsp *http.Response) (*DeleteSandboxBudgetResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -34548,6 +38930,204 @@ func ParsePutSandboxBudgetResponse(rsp *http.Response) (*PutSandboxBudgetRespons
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListCheckpointsResponse parses an HTTP response from a ListCheckpointsWithResponse call
+func ParseListCheckpointsResponse(rsp *http.Response) (*ListCheckpointsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListCheckpointsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CheckpointList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateCheckpointResponse parses an HTTP response from a CreateCheckpointWithResponse call
+func ParseCreateCheckpointResponse(rsp *http.Response) (*CreateCheckpointResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateCheckpointResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteCheckpointResponse parses an HTTP response from a DeleteCheckpointWithResponse call
+func ParseDeleteCheckpointResponse(rsp *http.Response) (*DeleteCheckpointResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteCheckpointResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Checkpoint
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetCheckpointResponse parses an HTTP response from a GetCheckpointWithResponse call
+func ParseGetCheckpointResponse(rsp *http.Response) (*GetCheckpointResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCheckpointResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Checkpoint
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDiffCheckpointResponse parses an HTTP response from a DiffCheckpointWithResponse call
+func ParseDiffCheckpointResponse(rsp *http.Response) (*DiffCheckpointResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DiffCheckpointResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CheckpointDiff
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestoreCheckpointResponse parses an HTTP response from a RestoreCheckpointWithResponse call
+func ParseRestoreCheckpointResponse(rsp *http.Response) (*RestoreCheckpointResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestoreCheckpointResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -34875,6 +39455,39 @@ func ParsePutFilesResponse(rsp *http.Response) (*PutFilesResponse, error) {
 	switch {
 	case rsp.StatusCode == 204:
 		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseForkSandboxResponse parses an HTTP response from a ForkSandboxWithResponse call
+func ParseForkSandboxResponse(rsp *http.Response) (*ForkSandboxResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ForkSandboxResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -36406,6 +41019,252 @@ func ParsePutEventSinkCredentialResponse(rsp *http.Response) (*PutEventSinkCrede
 	return response, nil
 }
 
+// ParseListTasksResponse parses an HTTP response from a ListTasksWithResponse call
+func ParseListTasksResponse(rsp *http.Response) (*ListTasksResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListTasksResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TaskList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateTaskResponse parses an HTTP response from a CreateTaskWithResponse call
+func ParseCreateTaskResponse(rsp *http.Response) (*CreateTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Task
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteTaskResponse parses an HTTP response from a DeleteTaskWithResponse call
+func ParseDeleteTaskResponse(rsp *http.Response) (*DeleteTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTaskResponse parses an HTTP response from a GetTaskWithResponse call
+func ParseGetTaskResponse(rsp *http.Response) (*GetTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Task
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTaskDiffResponse parses an HTTP response from a GetTaskDiffWithResponse call
+func ParseGetTaskDiffResponse(rsp *http.Response) (*GetTaskDiffResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTaskDiffResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTaskLogResponse parses an HTTP response from a GetTaskLogWithResponse call
+func ParseGetTaskLogResponse(rsp *http.Response) (*GetTaskLogResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTaskLogResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePickTaskAttemptResponse parses an HTTP response from a PickTaskAttemptWithResponse call
+func ParsePickTaskAttemptResponse(rsp *http.Response) (*PickTaskAttemptResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PickTaskAttemptResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SandboxBranch
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseStopTaskResponse parses an HTTP response from a StopTaskWithResponse call
+func ParseStopTaskResponse(rsp *http.Response) (*StopTaskResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StopTaskResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Task
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListTemplatesResponse parses an HTTP response from a ListTemplatesWithResponse call
 func ParseListTemplatesResponse(rsp *http.Response) (*ListTemplatesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -36872,6 +41731,12 @@ type ServerInterface interface {
 	// AnswerApproval Answer an approval.
 	// (POST /v1/approvals/{id})
 	AnswerApproval(w http.ResponseWriter, r *http.Request, id string)
+	// ListPackageCaches List the package caches.
+	// (GET /v1/caches)
+	ListPackageCaches(w http.ResponseWriter, r *http.Request)
+	// RemovePackageCache Remove a package cache and its files.
+	// (DELETE /v1/caches/{cache})
+	RemovePackageCache(w http.ResponseWriter, r *http.Request, cache string)
 	// GetEvents Stream events as server-sent events.
 	// (GET /v1/events)
 	GetEvents(w http.ResponseWriter, r *http.Request, params GetEventsParams)
@@ -37031,6 +41896,9 @@ type ServerInterface interface {
 	// ApplySandboxChanges Copy the changes of a sandbox in review mode to the host.
 	// (POST /v1/sandboxes/{id}/apply)
 	ApplySandboxChanges(w http.ResponseWriter, r *http.Request, id SandboxID, params ApplySandboxChangesParams)
+	// CreateSandboxBranch Make a branch of the host repository from the work of a sandbox.
+	// (POST /v1/sandboxes/{id}/branch)
+	CreateSandboxBranch(w http.ResponseWriter, r *http.Request, id SandboxID, params CreateSandboxBranchParams)
 	// DeleteSandboxBudget Remove the budget of a sandbox itself.
 	// (DELETE /v1/sandboxes/{id}/budget)
 	DeleteSandboxBudget(w http.ResponseWriter, r *http.Request, id SandboxID)
@@ -37040,6 +41908,24 @@ type ServerInterface interface {
 	// PutSandboxBudget Give a sandbox its own budget.
 	// (PUT /v1/sandboxes/{id}/budget)
 	PutSandboxBudget(w http.ResponseWriter, r *http.Request, id SandboxID)
+	// ListCheckpoints List the checkpoints of a sandbox.
+	// (GET /v1/sandboxes/{id}/checkpoints)
+	ListCheckpoints(w http.ResponseWriter, r *http.Request, id SandboxID)
+	// CreateCheckpoint Make a checkpoint of a sandbox.
+	// (POST /v1/sandboxes/{id}/checkpoints)
+	CreateCheckpoint(w http.ResponseWriter, r *http.Request, id SandboxID, params CreateCheckpointParams)
+	// DeleteCheckpoint Remove a checkpoint.
+	// (DELETE /v1/sandboxes/{id}/checkpoints/{checkpoint})
+	DeleteCheckpoint(w http.ResponseWriter, r *http.Request, id SandboxID, checkpoint CheckpointID)
+	// GetCheckpoint Get one checkpoint.
+	// (GET /v1/sandboxes/{id}/checkpoints/{checkpoint})
+	GetCheckpoint(w http.ResponseWriter, r *http.Request, id SandboxID, checkpoint CheckpointID)
+	// DiffCheckpoint Compare a checkpoint with another state.
+	// (GET /v1/sandboxes/{id}/checkpoints/{checkpoint}/diff)
+	DiffCheckpoint(w http.ResponseWriter, r *http.Request, id SandboxID, checkpoint CheckpointID, params DiffCheckpointParams)
+	// RestoreCheckpoint Put the state of a checkpoint back.
+	// (POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore)
+	RestoreCheckpoint(w http.ResponseWriter, r *http.Request, id SandboxID, checkpoint CheckpointID, params RestoreCheckpointParams)
 	// CheckSandboxClone Count the commits and the changes of a sandbox in clone mode.
 	// (POST /v1/sandboxes/{id}/clone/check)
 	CheckSandboxClone(w http.ResponseWriter, r *http.Request, id SandboxID)
@@ -37073,6 +41959,9 @@ type ServerInterface interface {
 	// PutFiles Copy a tar stream into a folder in a sandbox.
 	// (PUT /v1/sandboxes/{id}/files)
 	PutFiles(w http.ResponseWriter, r *http.Request, id SandboxID, params PutFilesParams)
+	// ForkSandbox Make a new sandbox from the state of a sandbox.
+	// (POST /v1/sandboxes/{id}/fork)
+	ForkSandbox(w http.ResponseWriter, r *http.Request, id SandboxID, params ForkSandboxParams)
 	// CheckSandboxGuards Compare the files that run on the host, and give the new alerts of a sandbox.
 	// (POST /v1/sandboxes/{id}/guard/check)
 	CheckSandboxGuards(w http.ResponseWriter, r *http.Request, id SandboxID)
@@ -37211,6 +42100,30 @@ type ServerInterface interface {
 	// PutEventSinkCredential Set the credential headers of an event sink.
 	// (PUT /v1/system/sinks/{name}/credential)
 	PutEventSinkCredential(w http.ResponseWriter, r *http.Request, name string, params PutEventSinkCredentialParams)
+	// ListTasks List the tasks.
+	// (GET /v1/tasks)
+	ListTasks(w http.ResponseWriter, r *http.Request)
+	// CreateTask Run a prompt in more than one sandbox.
+	// (POST /v1/tasks)
+	CreateTask(w http.ResponseWriter, r *http.Request, params CreateTaskParams)
+	// DeleteTask Remove a task, its results and its sandboxes.
+	// (DELETE /v1/tasks/{task})
+	DeleteTask(w http.ResponseWriter, r *http.Request, task TaskID, params DeleteTaskParams)
+	// GetTask Get one task.
+	// (GET /v1/tasks/{task})
+	GetTask(w http.ResponseWriter, r *http.Request, task TaskID)
+	// GetTaskDiff Get the changes of an attempt as a patch.
+	// (GET /v1/tasks/{task}/attempts/{attempt}/diff)
+	GetTaskDiff(w http.ResponseWriter, r *http.Request, task TaskID, attempt TaskAttemptNumber, params GetTaskDiffParams)
+	// GetTaskLog Get the log of an attempt.
+	// (GET /v1/tasks/{task}/attempts/{attempt}/log)
+	GetTaskLog(w http.ResponseWriter, r *http.Request, task TaskID, attempt TaskAttemptNumber, params GetTaskLogParams)
+	// PickTaskAttempt Make a branch of the host repository from the result of an attempt.
+	// (POST /v1/tasks/{task}/attempts/{attempt}/pick)
+	PickTaskAttempt(w http.ResponseWriter, r *http.Request, task TaskID, attempt TaskAttemptNumber, params PickTaskAttemptParams)
+	// StopTask Stop the attempts of a task.
+	// (POST /v1/tasks/{task}/stop)
+	StopTask(w http.ResponseWriter, r *http.Request, task TaskID, params StopTaskParams)
 	// ListTemplates List the templates on the host.
 	// (GET /v1/templates)
 	ListTemplates(w http.ResponseWriter, r *http.Request)
@@ -37471,6 +42384,46 @@ func (siw *ServerInterfaceWrapper) AnswerApproval(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AnswerApproval(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPackageCaches operation middleware
+func (siw *ServerInterfaceWrapper) ListPackageCaches(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPackageCaches(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemovePackageCache operation middleware
+func (siw *ServerInterfaceWrapper) RemovePackageCache(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "cache" -------------
+	var cache string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "cache", r.PathValue("cache"), &cache, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cache", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemovePackageCache(w, r, cache)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -39621,6 +44574,56 @@ func (siw *ServerInterfaceWrapper) ApplySandboxChanges(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// CreateSandboxBranch operation middleware
+func (siw *ServerInterfaceWrapper) CreateSandboxBranch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateSandboxBranchParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateSandboxBranch(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteSandboxBudget operation middleware
 func (siw *ServerInterfaceWrapper) DeleteSandboxBudget(w http.ResponseWriter, r *http.Request) {
 
@@ -39690,6 +44693,288 @@ func (siw *ServerInterfaceWrapper) PutSandboxBudget(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutSandboxBudget(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCheckpoints operation middleware
+func (siw *ServerInterfaceWrapper) ListCheckpoints(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCheckpoints(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) CreateCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateCheckpointParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateCheckpoint(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) DeleteCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "checkpoint" -------------
+	var checkpoint CheckpointID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "checkpoint", r.PathValue("checkpoint"), &checkpoint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkpoint", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteCheckpoint(w, r, id, checkpoint)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) GetCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "checkpoint" -------------
+	var checkpoint CheckpointID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "checkpoint", r.PathValue("checkpoint"), &checkpoint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkpoint", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCheckpoint(w, r, id, checkpoint)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DiffCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) DiffCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "checkpoint" -------------
+	var checkpoint CheckpointID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "checkpoint", r.PathValue("checkpoint"), &checkpoint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkpoint", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DiffCheckpointParams
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "parts" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "parts", r.URL.Query(), &params.Parts, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "parts"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "parts", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "patch" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "patch", r.URL.Query(), &params.Patch, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "patch"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "patch", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DiffCheckpoint(w, r, id, checkpoint, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) RestoreCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "checkpoint" -------------
+	var checkpoint CheckpointID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "checkpoint", r.PathValue("checkpoint"), &checkpoint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkpoint", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RestoreCheckpointParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreCheckpoint(w, r, id, checkpoint, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -40216,6 +45501,56 @@ func (siw *ServerInterfaceWrapper) PutFiles(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutFiles(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ForkSandbox operation middleware
+func (siw *ServerInterfaceWrapper) ForkSandbox(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ForkSandboxParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ForkSandbox(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -41824,6 +47159,366 @@ func (siw *ServerInterfaceWrapper) PutEventSinkCredential(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// ListTasks operation middleware
+func (siw *ServerInterfaceWrapper) ListTasks(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTasks(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateTask operation middleware
+func (siw *ServerInterfaceWrapper) CreateTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateTaskParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateTask(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteTask operation middleware
+func (siw *ServerInterfaceWrapper) DeleteTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task" -------------
+	var task TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task", r.PathValue("task"), &task, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteTaskParams
+
+	// ------------- Optional query parameter "force" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "force", r.URL.Query(), &params.Force, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "force"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "force", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteTask(w, r, task, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTask operation middleware
+func (siw *ServerInterfaceWrapper) GetTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task" -------------
+	var task TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task", r.PathValue("task"), &task, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTask(w, r, task)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTaskDiff operation middleware
+func (siw *ServerInterfaceWrapper) GetTaskDiff(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task" -------------
+	var task TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task", r.PathValue("task"), &task, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "attempt" -------------
+	var attempt TaskAttemptNumber
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attempt", r.PathValue("attempt"), &attempt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attempt", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTaskDiffParams
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTaskDiff(w, r, task, attempt, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTaskLog operation middleware
+func (siw *ServerInterfaceWrapper) GetTaskLog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task" -------------
+	var task TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task", r.PathValue("task"), &task, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "attempt" -------------
+	var attempt TaskAttemptNumber
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attempt", r.PathValue("attempt"), &attempt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attempt", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTaskLogParams
+
+	// ------------- Optional query parameter "check" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "check", r.URL.Query(), &params.Check, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "check"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "check", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTaskLog(w, r, task, attempt, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PickTaskAttempt operation middleware
+func (siw *ServerInterfaceWrapper) PickTaskAttempt(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task" -------------
+	var task TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task", r.PathValue("task"), &task, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "attempt" -------------
+	var attempt TaskAttemptNumber
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attempt", r.PathValue("attempt"), &attempt, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attempt", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PickTaskAttemptParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PickTaskAttempt(w, r, task, attempt, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StopTask operation middleware
+func (siw *ServerInterfaceWrapper) StopTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task" -------------
+	var task TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task", r.PathValue("task"), &task, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StopTaskParams
+
+	// ------------- Optional query parameter "attempt" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "attempt", r.URL.Query(), &params.Attempt, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "attempt"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attempt", Err: err})
+		}
+		return
+	}
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StopTask(w, r, task, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListTemplates operation middleware
 func (siw *ServerInterfaceWrapper) ListTemplates(w http.ResponseWriter, r *http.Request) {
 
@@ -42469,9 +48164,25 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/diff/patch", wrapper.GetSandboxPatch)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/diff/patch", wrapper.PostSandboxPatch)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/apply", wrapper.ApplySandboxChanges)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/checkpoints", wrapper.ListCheckpoints)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/checkpoints", wrapper.CreateCheckpoint)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/sandboxes/{id}/checkpoints/{checkpoint}", wrapper.DeleteCheckpoint)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/checkpoints/{checkpoint}", wrapper.GetCheckpoint)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/checkpoints/{checkpoint}/restore", wrapper.RestoreCheckpoint)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/checkpoints/{checkpoint}/diff", wrapper.DiffCheckpoint)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/fork", wrapper.ForkSandbox)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/branch", wrapper.CreateSandboxBranch)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/sandboxes/{id}/ports", wrapper.UnpublishPort)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/ports", wrapper.ListPorts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/ports", wrapper.PublishPort)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/tasks", wrapper.ListTasks)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/tasks", wrapper.CreateTask)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/tasks/{task}", wrapper.DeleteTask)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/tasks/{task}", wrapper.GetTask)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/tasks/{task}/stop", wrapper.StopTask)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/tasks/{task}/attempts/{attempt}/log", wrapper.GetTaskLog)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/tasks/{task}/attempts/{attempt}/diff", wrapper.GetTaskDiff)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/tasks/{task}/attempts/{attempt}/pick", wrapper.PickTaskAttempt)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/operations/{id}", wrapper.CancelOperation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/operations/{id}", wrapper.GetOperation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/operations/{id}/code", wrapper.SubmitOperationCode)
@@ -42545,6 +48256,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/kits/host-mounts/{id}", wrapper.RemoveHostMount)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/volumes", wrapper.ListVolumes)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/volumes/{name}", wrapper.RemoveVolume)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/caches", wrapper.ListPackageCaches)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/caches/{cache}", wrapper.RemovePackageCache)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/tokens", wrapper.ListTokens)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/tokens", wrapper.CreateToken)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/tokens/{id}", wrapper.DeleteToken)

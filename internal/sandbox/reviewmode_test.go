@@ -1005,9 +1005,11 @@ func TestReviewStopped(t *testing.T) {
 	if got := te.get(sb.Name); got.State != StateStopped || got.Review.Pending != 0 {
 		t.Fatalf("sandbox %s, review %+v", got.State, got.Review)
 	}
-	if guestLists2, _ := u.counts(); guestLists2 != guestLists+3 {
-		// The driver lists use the same fake upper layer: one for each of
-		// the diff, the patch and the apply.
+	if guestLists2, _ := u.counts(); guestLists2 != guestLists+4 {
+		// The driver lists use the same fake upper layer: one for the diff,
+		// one for the patch and two for the apply. The first list of the
+		// apply gives the paths for the checkpoint, and the apply compares
+		// again after the checkpoint.
 		t.Fatalf("%d lists", guestLists2)
 	}
 	if len(te.drv.guest(sb.ID).ops(guestproto.OpReviewList)) != guestOps {

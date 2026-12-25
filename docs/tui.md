@@ -63,7 +63,7 @@ The screen has these parts, from the top to the bottom:
 - The help line. It shows the keys that work now. Press `?` to see all the
   keys.
 
-The dashboard has six tabs:
+The dashboard has seven tabs:
 
 | Tab | What it shows |
 | --- | --- |
@@ -73,6 +73,7 @@ The dashboard has six tabs:
 | 4 Secrets | The names, the scopes and the kinds of the secrets. It never shows a value. |
 | 5 Templates | The templates on the host, and the pulls that run. |
 | 6 System | The information, the health, the disk use and the settings of the daemon. |
+| 7 Tasks | The tasks, and the comparison of their attempts. |
 
 On a narrow terminal, the tab bar first removes the time of the last list,
 then the word `Sandpit`, then the state of the stream. If the tabs still do
@@ -180,6 +181,8 @@ The details of a sandbox have these parts:
   here.
 - Ports: the published ports of the sandbox. See
   [Publish a port](#publish-a-port).
+- Checkpoints: the saved states of the sandbox. See
+  [Use the checkpoints of a sandbox](#use-the-checkpoints-of-a-sandbox).
 - Changes: the changes of a sandbox in review mode. See
   [Examine and apply changes](#examine-and-apply-changes).
 - MCP: the MCP servers of the sandbox. See
@@ -216,6 +219,27 @@ the dashboard starts it first. A shell also ends when you exit it.
 If an end signal, for example `SIGINT` or `SIGTERM`, stops an attach, the
 dashboard also stops. The exit code of the command is the exit code of
 that signal.
+
+### Use the checkpoints of a sandbox
+
+A checkpoint is a saved state of a sandbox. See
+[Checkpoints and forks](checkpoints.md).
+
+1. In the Sandboxes tab, select the sandbox and press `Enter`.
+2. Press `Right` three times to go to the Checkpoints part. It lists the
+   checkpoints, the newest first.
+
+| Key | What it does |
+| --- | --- |
+| `n` | Make a checkpoint. |
+| `Enter` | Restore the selected checkpoint. The dashboard tells what changes and asks first. |
+| `f` | Make a fork from the selected checkpoint. The dashboard asks first. |
+| `x` | Remove the selected checkpoint. The dashboard asks first. |
+
+A restore first keeps the state of now in a new checkpoint. The info line
+shows its ID. To compare checkpoints, to restore only one part of a
+checkpoint, or to give a fork its own files, use the commands
+`sandpit checkpoint` and `sandpit fork`.
 
 ### Publish a port
 
@@ -458,13 +482,42 @@ The tab has these sections:
   `agent file` for an [agent of your own](agents.md#your-own-agents), or
   `changed` for a built-in agent that an agent file changes. If an agent
   file is not valid, the line tells the first errors.
-- Disk use: the disk space of the templates, of each sandbox and of the
-  registry mirror, and the total.
+- Disk use: the disk space of the templates, of each sandbox, of its
+  checkpoints, of the package caches and of the registry mirror, and the
+  total.
 - Settings: the settings file, the default backend, CPUs, memory and disk,
   the MCP gateway, the base image of the templates and the agent images.
 
 If a part of the read fails, the tab shows the error in that section. The
 other sections still show their data.
+
+## The Tasks tab
+
+The Tasks tab lists the tasks of `sandpit task run`, the newest first. Below
+the list, it compares the attempts of the selected task: the agent, the
+sandbox, the state, the time of the agent, the commits, the files, the lines,
+the result of the check and the branch. See
+[Parallel agents](parallel-agents.md).
+
+| Key | What it does |
+| --- | --- |
+| `Enter` | Opens the task. |
+| `s` | Stops all the attempts of the task that did not end, after a question. |
+| `x` | Removes the task, its results and its sandboxes, after a question. |
+
+In an open task, select an attempt with `Up` and `Down`. The lower part shows
+its error, its warnings and its commits. It also shows the commands for its
+log and its patch. These keys work:
+
+| Key | What it does |
+| --- | --- |
+| `p` | Makes the branch `sandpit/<sandbox name>` from the result of the attempt, after a question. |
+| `s` | Stops the attempt, after a question. |
+| `x` | Removes the task, after a question. |
+| `Esc` | Goes back to the list. |
+
+The tab reads the tasks again at each refresh while an attempt runs. To start
+a task, use the command `sandpit task run`.
 
 ## Colours and terminals
 

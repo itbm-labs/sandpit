@@ -249,6 +249,15 @@ func (a *app) oldDaemon(what string, instead ...string) error {
 	return &sandpitError{msg: "the daemon is older than this CLI and cannot " + what, hint: hint}
 }
 
+// oldDaemonErr explains err when it is the answer of a daemon that does not
+// have the call (see oldDaemon). It returns another error as it is.
+func (a *app) oldDaemonErr(err error, what string) error {
+	if client.IsUnknownCall(err) {
+		return a.oldDaemon(what)
+	}
+	return err
+}
+
 func (a *app) updateCmd() *cobra.Command {
 	var f updateFlags
 	cmd := &cobra.Command{

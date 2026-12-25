@@ -46,6 +46,7 @@ import (
 //     reads the credential_helpers keys each time it calls a credential
 //     helper. It reads clone.auto_fetch each time it checks a clone, and
 //     clone.origin each time it makes a sandbox in clone mode.
+//     It reads the checkpoints keys each time it can make a checkpoint.
 //     The gateway reads the usage keys for each request to a model API. The
 //     daemon reads the notifications and history keys each time it uses them.
 //     The CLI reads updates.check and detach_keys from the file for each

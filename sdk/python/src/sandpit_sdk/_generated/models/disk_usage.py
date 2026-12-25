@@ -25,6 +25,7 @@ class DiskUsage:
         sandboxes (list[SandboxUsage]):
         total_bytes (int):
         mirror_bytes (int | Unset): The size of the cache of the registry mirror. `total_bytes` includes it.
+        package_cache_bytes (int | Unset): The size of the package caches. `total_bytes` includes it.
         build_cache_bytes (int | Unset): The size of the builder sandboxes, which keep the build cache.
             They are not in `sandboxes`. `total_bytes` includes it.
         templates (list[Template] | Unset): The templates, as in `GET /v1/templates`. `templates_bytes` also
@@ -40,6 +41,7 @@ class DiskUsage:
     sandboxes: list[SandboxUsage]
     total_bytes: int
     mirror_bytes: int | Unset = UNSET
+    package_cache_bytes: int | Unset = UNSET
     build_cache_bytes: int | Unset = UNSET
     templates: list[Template] | Unset = UNSET
     leftover_bytes: int | Unset = UNSET
@@ -57,6 +59,8 @@ class DiskUsage:
         total_bytes = self.total_bytes
 
         mirror_bytes = self.mirror_bytes
+
+        package_cache_bytes = self.package_cache_bytes
 
         build_cache_bytes = self.build_cache_bytes
 
@@ -87,6 +91,8 @@ class DiskUsage:
         )
         if mirror_bytes is not UNSET:
             field_dict["mirror_bytes"] = mirror_bytes
+        if package_cache_bytes is not UNSET:
+            field_dict["package_cache_bytes"] = package_cache_bytes
         if build_cache_bytes is not UNSET:
             field_dict["build_cache_bytes"] = build_cache_bytes
         if templates is not UNSET:
@@ -118,6 +124,8 @@ class DiskUsage:
 
         mirror_bytes = d.pop("mirror_bytes", UNSET)
 
+        package_cache_bytes = d.pop("package_cache_bytes", UNSET)
+
         build_cache_bytes = d.pop("build_cache_bytes", UNSET)
 
         _templates = d.pop("templates", UNSET)
@@ -145,6 +153,7 @@ class DiskUsage:
             sandboxes=sandboxes,
             total_bytes=total_bytes,
             mirror_bytes=mirror_bytes,
+            package_cache_bytes=package_cache_bytes,
             build_cache_bytes=build_cache_bytes,
             templates=templates,
             leftover_bytes=leftover_bytes,

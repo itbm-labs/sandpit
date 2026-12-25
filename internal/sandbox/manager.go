@@ -194,13 +194,25 @@ type entry struct {
 	// values that they point to.
 	kit    *kits.KitState
 	kitRun *kitRun
+
+	// cps are the checkpoints, the oldest first (checkpoint.go). They are
+	// guarded by manager.mu, and nobody changes a slice or a file of it: a
+	// change makes a new slice. cpLock guards the checkpoint folder. It has
+	// a capacity of one. Take it after the operation lock and before the
+	// review lock. cpCancel stops the work that holds cpLock and not the
+	// operation lock, or is nil. cpClosing tells that a remove waits for
+	// cpLock (sharedCheckpoints).
+	cps       []*checkpointFile
+	cpLock    chan struct{}
+	cpCancel  context.CancelCauseFunc
+	cpClosing bool
 }
 
 // The manager gives InspectKit the surface of the stored grant.
 var _ kitGrantSource = (*manager)(nil)
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
-	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), cloneLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
+	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), cloneLock: make(chan struct{}, 1), cpLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
 }
 
 type manager struct {
@@ -366,6 +378,14 @@ type manager struct {
 	setAgentVersion func(agent, version string) error
 	// helperInterval is the interval of the helper check (mcphelper.go).
 	helperInterval time.Duration
+	// cpLockWait is the time that a removal of a checkpoint waits for
+	// another checkpoint operation. cpHook, when it is not nil, runs at each
+	// step of a checkpoint, a restore and a fork (checkpoint.go).
+	cpLockWait time.Duration
+	// reserved are the default names of the forks that run. They are
+	// guarded by mu.
+	reserved map[string]bool
+	cpHook   func(step string)
 	// leaseSecond is the length of a second of a lease (builder.go).
 	leaseSecond time.Duration
 }
@@ -429,6 +449,8 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		helperJobs:     map[string]bool{},
 		helperKick:     make(chan struct{}, 1),
 		helperInterval: defaultHelperInterval,
+		cpLockWait:     checkpointLockWait,
+		reserved:       map[string]bool{},
 		leaseSecond:    time.Second,
 
 		agentBuildTimeout: defaultAgentBuildTimeout,
@@ -596,6 +618,7 @@ func (m *manager) load(ctx context.Context) error {
 				sb.Kit.Refs, sb.Kit.Phase = refRefs(st.Refs), st.Phase
 			}
 		}
+		m.loadCheckpoints(e)
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
 		m.accounts.Set(sb.Name, sb.Accounts)
@@ -619,6 +642,7 @@ func (m *manager) load(ctx context.Context) error {
 	for _, id := range ids {
 		entries = append(entries, m.byID[id])
 	}
+	stale := m.staleCheckpoints()
 	for _, e := range entries {
 		m.recover(ctx, e)
 		if e.sb.Builder != nil {
@@ -630,6 +654,9 @@ func (m *manager) load(ctx context.Context) error {
 	m.waitRuntimes(loadWait, entries...)
 	if len(orphans) > 0 {
 		m.goBackground(func() { m.removeOrphans(orphans) })
+	}
+	if len(stale) > 0 {
+		m.goBackground(func() { m.cleanCheckpoints(stale) })
 	}
 	m.goBackground(m.removeLostMoves)
 	m.goBackground(m.removeOldLogs)
@@ -680,10 +707,15 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		return
 	}
 	if sb.State == StateCreating && sb.Repair == RepairRemove {
-		// The bundle is gone, so nothing can finish the import.
-		m.log.Info("removing a sandbox whose import did not finish; import it again", "sandbox", sb.Name)
+		// The bundle of the import, or the staged copy of the fork, is gone,
+		// so nothing can finish the create.
+		what := "import"
+		if sb.ForkedFrom != nil {
+			what = "fork"
+		}
+		m.log.Info("removing a sandbox whose "+what+" did not finish; try the "+what+" again", "sandbox", sb.Name)
 		if _, err := m.startRemove(e, true, nil); err != nil {
-			m.log.Warn("cannot remove a sandbox whose import did not finish", "sandbox", sb.Name, "err", err)
+			m.log.Warn("cannot remove a sandbox whose "+what+" did not finish", "sandbox", sb.Name, "err", err)
 		}
 		return
 	}
@@ -695,7 +727,12 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		m.recoverUnreachable(e, drv, sb)
 		return
 	}
-	state, msg, startedAt, repair, startAgain, reason := sb.State, sb.Error, sb.StartedAt, sb.Repair, sb.StartAgain, ""
+	restoreErr := ""
+	if statusErr == nil && drv != nil && sb.State != StateRemoving {
+		// A restore of a checkpoint that did not finish.
+		restoreErr = m.recoverRestore(ctx, e, st.State == backend.StateRunning)
+	}
+	state, msg, startedAt, repair, startAgain, reason := sb.State, sb.Error, sb.StartedAt, sb.Repair, sb.StartAgain && restoreErr == "", ""
 	reconnect, unguarded := false, false
 	switch {
 	case sb.State == StateCreating, sb.State == StateError && sb.Template.Digest == "" && repair == "":
@@ -765,6 +802,9 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
 		}
 	}
+	if restoreErr != "" {
+		m.update(e, func(s *Sandbox) { s.Error = restoreErr })
+	}
 	m.alertEnded(sb, reason, msg)
 	if unguarded {
 		// Restore the Git directories now, before the user runs Git on
@@ -776,8 +816,10 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		m.goBackground(func() { m.giveBackAtStop(m.ctx, e) })
 	}
 	switch {
-	case reconnect || repair != "":
-		// A sandbox that needs a repair does not start.
+	case reconnect || repair != "" || restoreErr != "":
+		// A sandbox that needs a repair does not start. The error text of a
+		// restore that did not finish names the commands that finish it, and a
+		// start would clear it.
 	case state == StateStopped && startAgain:
 		m.startAgain(e)
 	case drv != nil && statusErr == nil && (state == StateStopped || state == StateError):
@@ -966,6 +1008,9 @@ func (m *manager) removeOrphans(ids []string) {
 			if err := d.Remove(m.ctx, id); err != nil {
 				m.log.Warn("cannot remove a sandbox folder", "id", id, "backend", d.Name(), "err", err)
 			}
+		}
+		if err := m.removeSandboxCheckpoints(id, ""); err != nil {
+			m.log.Warn("cannot remove the checkpoints of a sandbox folder with no state file", "id", id, "err", err)
 		}
 		_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 		_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
@@ -1324,6 +1369,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	sb.Guard = m.guardInfo(sb.ID)
 	sb.AgentStatus = m.runningAgentStatus(e)
 	sb.HistoryGap = m.historyGap(sb)
+	sb.Checkpoints = m.checkpointCount(e)
 	return sb, nil
 }
 
@@ -1465,6 +1511,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		sb.Guard = m.guardInfo(sb.ID)
 		sb.AgentStatus = m.runningAgentStatus(e)
 		sb.HistoryGap = m.historyGap(sb)
+		sb.Checkpoints = m.checkpointCount(e)
 		out = append(out, sb)
 	}
 	if f.Usage {
@@ -1609,9 +1656,9 @@ func (m *manager) diskUsage(ctx context.Context) (int64, []Usage) {
 	m.mu.Unlock()
 	out := make([]Usage, 0, len(es))
 	for _, e := range es {
-		n := m.usageFor(ctx, e, true)
+		n, cps := m.usageFor(ctx, e, true), m.checkpointUsage(e)
 		m.mu.Lock()
-		out = append(out, Usage{ID: e.sb.ID, Name: e.sb.Name, Bytes: n, Limit: e.sb.Resources.DiskBytes, State: e.sb.State, LastUsedAt: e.sb.LastUsedAt})
+		out = append(out, Usage{ID: e.sb.ID, Name: e.sb.Name, Bytes: n, CheckpointBytes: cps, Limit: e.sb.Resources.DiskBytes, State: e.sb.State, LastUsedAt: e.sb.LastUsedAt})
 		m.mu.Unlock()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

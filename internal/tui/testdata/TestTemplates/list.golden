@@ -1,4 +1,4 @@
- Sandpit   1 Sandboxes    2 Approvals    3 Network    4 Secrets   [5 Templates]   6 System     live 
+ Sandpit  1 Sandboxes  2 Approvals  3 Network  4 Secrets  [5 Templates]  6 System  7 Tasks     live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   REFERENCE                                ID           AGENT        SIZE  PULLED           IN USE
 > ghcr.io/itbm-labs/sandpit-claude:2026.12 a1b2c3d4e5f6 claude    1.8 GiB  2026-12-02 10:15 yes     

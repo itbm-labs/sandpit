@@ -93,8 +93,8 @@ type createPlan struct {
 	// personal selects the template again on an image with the personal setup
 	// of the user, or nil (personal.go).
 	personal *personalRequest
-	// move is the move import that makes the sandbox, or nil
-	// (move_import.go).
+	// move is the move import (move_import.go) or the fork (fork.go) that
+	// makes the sandbox, or nil.
 	move *moveCreate
 	// model is the plan of the model server, or nil (model.go).
 	model *modelPlan
@@ -142,6 +142,13 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		// An agent file of the user does not change a helper sandbox, a
 		// builder sandbox or a setup sandbox.
 		ag, xerr = lookupAgent(req.Agent)
+	} else if mv != nil && mv.fork != nil {
+		// The agent file can have changed after the create of the source.
+		if def = mv.fork.def; def != nil {
+			ag = def.Adapter(nil)
+		} else {
+			ag, xerr = lookupAgent(req.Agent)
+		}
 	} else {
 		ag, def, xerr = m.resolveAgent(req.Agent)
 	}
@@ -241,7 +248,21 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
-	// The model server and the permission prompts of the agent.
+	caches, cacheScope, xerr := checkCacheNames(req.Caches, req.CacheScope)
+	switch {
+	case xerr != nil:
+		return nil, xerr
+	case len(caches) == 0:
+	case req.helper != nil || req.Builder != nil:
+		return nil, errInvalid("", "an MCP helper sandbox and a builder sandbox cannot have package caches")
+	case kitReq != nil || mv.hasKits():
+		return nil, errInvalid("A kit can ask for its own storage with the capability volume@1.", "a sandbox with kits cannot have package caches")
+	case cacheScope == CacheScopeProject && !hasWorkspace(mode):
+		return nil, errInvalid("Give a workspace. To share the caches between all projects, use --cache-scope all.",
+			"a sandbox with no workspace has no project for its package caches")
+	}
+	// The model server and the permission prompts of the agent. A helper
+	// sandbox and a builder sandbox run no agent.
 	var (
 		model     *modelPlan
 		modelNote string
@@ -264,7 +285,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		build   *agentBuild
 	)
 	if mv != nil {
-		// The import put the template in the store.
+		// The template is in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
 		c, base, xerr := m.createTemplate(ag, def, ts, req.Template, disp)
@@ -397,9 +418,14 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 	}
 	// The Docker Engine is on when the setting and the organisation
-	// policy allow it. A helper sandbox has none. A kit sandbox gets it
-	// only from dockerd@1 (kit_dockerd.go).
-	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && req.setup == nil && kitReq == nil && !mv.hasKits()
+	// policy allow it. A fork keeps the value of its source in place of the
+	// setting. A helper sandbox has none. A kit sandbox gets it only from
+	// dockerd@1 (kit_dockerd.go).
+	docker := s.DockerEnabled()
+	if mv != nil && mv.fork != nil {
+		docker = mv.fork.docker
+	}
+	docker = docker && oc.DockerAllowed() && req.helper == nil && req.setup == nil && kitReq == nil && !mv.hasKits()
 	limited := slices.Clone(chk.Limited)
 	if kitReq != nil {
 		kitReq.dockerLimited = slices.Contains(limited, featureDocker)
@@ -455,7 +481,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, newError(CodeConflict, "Try again.", "the name %s is taken", req.Name)
 	}
 	if mv != nil {
-		// An import never uses a sandbox that exists.
+		// An import and a fork never use a sandbox that exists.
 		if xerr := m.checkMoveLocked(mv, req.Name, ag.Name, mode, ws); xerr != nil {
 			m.mu.Unlock()
 			return nil, xerr
@@ -520,6 +546,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 		// The model server is also fixed at create.
 		if xerr := checkReuseModel(reuse.sb, req.Model); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
+		// The package caches are also fixed at create.
+		if xerr := checkReuseCaches(reuse.sb, caches, cacheScope); xerr != nil {
 			m.mu.Unlock()
 			return nil, xerr
 		}
@@ -628,6 +659,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		sb.History = &HistoryState{Complete: true}
 	}
 	setHelperFields(sb, req.helper)
+	sb.Caches = m.newPackageCaches(sb, caches, cacheScope, ws)
+	if cacheScope == CacheScopeAll {
+		sb.Warnings = append(sb.Warnings, "The package caches of the sandbox are shared between all projects. Code in one sandbox can change a package that a sandbox of another project uses.")
+	}
 	if req.Builder != nil {
 		sb.Builder = m.newBuilderInfoLocked(req.Builder, tplRef, beName)
 		if sb.Builder.Cache != "" && req.Resources.DiskBytes == 0 {
@@ -690,7 +725,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	m.accounts.Set(name, accounts)
 	m.mu.Unlock()
 	if mv != nil {
-		// The import operation runs the create.
+		// The operation of the import or of the fork runs the create.
 		mv.e, mv.plan = e, plan
 		return nil, nil
 	}
@@ -926,11 +961,20 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		warnings = append(warnings, notes...)
 	} else {
+		ref, fork := p.tplRef, p.move != nil && p.move.fork != nil
+		if fork {
+			// The reference can name a newer template now, and the disk of
+			// a fork fits only the template of its source.
+			ref = p.move.digest
+		}
 		var got pulled
-		if got, release, err = m.resolveTemplate(ctx, e, p.tplRef, p.pull, progress); err != nil {
+		if got, release, err = m.resolveTemplate(ctx, e, ref, p.pull, progress); err != nil {
 			return fail(err)
 		}
-		tpl, p.tplRef = got.tpl, got.ref
+		tpl = got.tpl
+		if !fork {
+			p.tplRef = got.ref
+		}
 		if got.warning != "" && !got.stored {
 			warnings = append(warnings, got.warning)
 		}
@@ -1018,6 +1062,16 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 			return fail(err)
 		}
 	}
+	if p.move != nil && p.move.fork != nil {
+		// The copy of the disk, before the digest: after a stop of the
+		// daemon in between, the sandbox has no digest, so it has the error
+		// state, and never an empty disk (finishCreate).
+		progress("placing the disk")
+		if err := p.move.fork.place(ctx); err != nil {
+			return fail(newError(CodeInternal, "", "cannot place the disk of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
+		}
+		m.step("fork-placed")
+	}
 	m.mu.Lock()
 	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest, Base: baseOf(tpl)}
 	if cp != nil && cp.base != nil {
@@ -1061,7 +1115,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if err := m.createDone(e); err != nil {
 		return fail(err)
 	}
+	warning := ""
 	if p.start {
+		warning = m.checkpointAtStart(ctx, e, opID)
 		if err := m.doStart(ctx, e, opID); err != nil {
 			if p.move == nil && opCancelled(ctx) {
 				return m.removeCancelled(e)
@@ -1070,6 +1126,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 	}
 	sb = m.answer(e)
+	if warning != "" {
+		addWarnings(sb, []string{warning})
+	}
 	if p.start && p.move != nil {
 		// The import did not ask the model server.
 		m.warnModel(ctx, sb)
@@ -1128,7 +1187,9 @@ func (m *manager) runReuse(ctx context.Context, e *entry, add reuseAdds, opID st
 	if err := m.publishMissing(ctx, e, add.ports, add.start); err != nil {
 		return m.answer(e), nil, err
 	}
+	warning := ""
 	if add.start {
+		warning = m.checkpointAtStart(ctx, e, opID)
 		if err := m.doStart(ctx, e, opID); err != nil {
 			if opCancelled(ctx) {
 				m.update(e, func(s *Sandbox) {
@@ -1141,6 +1202,9 @@ func (m *manager) runReuse(ctx context.Context, e *entry, add reuseAdds, opID st
 		}
 	}
 	sb = m.answer(e)
+	if warning != "" {
+		addWarnings(sb, []string{warning})
+	}
 	if w := definitionWarning(sb, add.def); w != "" {
 		sb.Warnings = append(sb.Warnings, w)
 	}
@@ -2600,11 +2664,12 @@ func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info, kr
 // allocNameLocked returns base, or base with a suffix when another sandbox
 // has the name.
 func (m *manager) allocNameLocked(base string) (string, *Error) {
-	if m.byName[base] == nil {
+	free := func(n string) bool { return m.byName[n] == nil && !m.reserved[n] }
+	if free(base) {
 		return base, nil
 	}
 	for range 32 {
-		if n := withSuffix(base); m.byName[n] == nil {
+		if n := withSuffix(base); free(n) {
 			return n, nil
 		}
 	}

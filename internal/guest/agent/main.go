@@ -67,6 +67,10 @@ type options struct {
 	// it, sandpit-init reads no config, runs no boot steps and serves only
 	// the layer export.
 	export *exportTarget
+	// rwDisk is the open root folder of the read-write disk of a microVM,
+	// or nil. OpDiskFreeze freezes its file system (freeze.go), and trim.go
+	// gives its free space back to the host.
+	rwDisk *os.File
 	// drainTimeout and attachWait replace the constants with these names
 	// (exec.go) when they are not 0. Tests use them.
 	drainTimeout time.Duration
@@ -148,6 +152,10 @@ type agent struct {
 	// guards it.
 	displayMu sync.Mutex
 	display   *displaySup
+	// freeze stops the writes of the guest for a checkpoint (freeze.go).
+	freeze freezer
+	// trim gives the free disk space of a microVM back (trim.go).
+	trim trimmer
 	// activity counts the requests of the daemon and the output of the
 	// execs. The port watch reads it (portwatch.go).
 	activity atomic.Uint64
@@ -184,6 +192,7 @@ func run(o options) int {
 		a.imageEnv = os.Environ()
 	}
 	a.execs = newExecManager(a)
+	a.trim.open(o.rwDisk)
 	a.notices = &notices{a: a}
 
 	// Catch SIGPIPE instead of ignoring it: an ignored signal stays ignored
@@ -246,6 +255,7 @@ func run(o options) int {
 		// system, so they have no boot steps.
 		close(a.ready)
 	}
+	go a.trimLoop(strayDone)
 
 	select {
 	case sig := <-termCh:
@@ -357,6 +367,7 @@ func (a *agent) setHostname() {
 func (a *agent) boot() {
 	a.bootStep("install the Sandpit CA", a.bootCA)
 	a.bootStep("prepare the agent user", a.bootUser)
+	a.bootStep("give the mount folders to the agent user", a.bootMountParents)
 	a.bootStep("make the working folder", a.bootWorkdir)
 	a.bootStep("write the Git identity", a.bootGit)
 	a.bootStep("prepare the SSH agent socket", a.bootSSHAgent)
@@ -599,6 +610,11 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		return
 	}
 	switch req.Op {
+	case guestproto.OpFilesPut, guestproto.OpAgentFiles, guestproto.OpFSEvents, guestproto.OpReviewSync, guestproto.OpKitInstall, guestproto.OpKitStart:
+		// These operations write files of the guest.
+		a.freeze.wait()
+	}
+	switch req.Op {
 	case guestproto.OpExecStart:
 		_ = guestproto.WriteJSON(st, a.execs.start(req))
 	case guestproto.OpExecAttach:
@@ -665,6 +681,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.opDisplayStatus(st)
 	case guestproto.OpDisplayConnect:
 		a.opDisplayConnect(st)
+	case guestproto.OpDiskFreeze:
+		a.diskFreeze(req, st)
 	case guestproto.OpQuiesce:
 		a.opQuiesce(req, st)
 	default:
@@ -718,10 +736,15 @@ func (a *agent) shutdown(timeout time.Duration) {
 	a.stopMu.Lock()
 	defer a.stopMu.Unlock()
 	a.shutOnce.Do(func() {
+		deadline := time.Now().Add(timeout)
+		// A stopped process cannot end.
+		a.freeze.close()
 		a.log.printf("shutdown: stopping all processes (timeout %v)", timeout)
 		a.gate.close()
 		a.endProcesses("shutdown", timeout, a.execs.terminate, 0)
 		unix.Sync()
+		// After the sync, the blocks of deleted files are free.
+		a.logTrim(a.trim.stop(min(trimStopLimit, time.Until(deadline))))
 		a.log.printf("shutdown: done")
 	})
 }

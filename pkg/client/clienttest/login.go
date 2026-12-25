@@ -262,22 +262,27 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 // cancelKinds are the kinds of the operations that CancelOperation
 // cancels, as in the daemon.
 var cancelKinds = map[api.OperationKind]bool{
-	api.OperationKindSandboxCreate:  true,
-	api.OperationKindSecretLogin:    true,
-	api.OperationKindTemplatePull:   true,
-	api.OperationKindTemplateSave:   true,
-	api.OperationKindTemplatePush:   true,
-	api.OperationKindSandboxImport:  true,
-	api.OperationKindTemplateImport: true,
-	api.OperationKindKitPull:        true,
-	api.OperationKindMcpLogin:       true,
-	api.OperationKindAgentUpdate:    true,
+	api.OperationKindSandboxCreate:     true,
+	api.OperationKindSecretLogin:       true,
+	api.OperationKindTemplatePull:      true,
+	api.OperationKindTemplateSave:      true,
+	api.OperationKindTemplatePush:      true,
+	api.OperationKindSandboxImport:     true,
+	api.OperationKindTemplateImport:    true,
+	api.OperationKindKitPull:           true,
+	api.OperationKindMcpLogin:          true,
+	api.OperationKindAgentUpdate:       true,
+	api.OperationKindCheckpointCreate:  true,
+	api.OperationKindCheckpointRestore: true,
+	api.OperationKindSandboxFork:       true,
+	api.OperationKindSandboxBranch:     true,
 }
 
 // CancelOperation implements api.ServerInterface. As in the daemon, only
 // an operation of a kind of cancelKinds that has not ended can be
 // cancelled: a create, an OAuth login, a template pull, a template save
-// (templatesave.go), a push, an import, a kit pull or an agent update. The
+// (templatesave.go), a push, an import, a kit pull, an agent update, a
+// checkpoint, a restore or a fork (checkpoints.go), or a branch (tasks.go). The
 // cancel of a create removes its sandbox, unless the sandbox existed before
 // the create.
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
@@ -296,7 +301,8 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
 			"Only a create (sandbox.create), an OAuth login (secret.login or mcp.login), a template pull (template.pull), "+
 				"a template save (template.save), a template push (template.push), "+
-				"an import (sandbox.import or template.import), a kit pull (kit.pull) or an agent update (agent.update) can be cancelled.")
+				"an import (sandbox.import or template.import), a kit pull (kit.pull), an agent update (agent.update), "+
+				"a checkpoint (checkpoint.create or checkpoint.restore), a fork (sandbox.fork) or a branch (sandbox.branch) can be cancelled.")
 		return
 	}
 	answer := *op

@@ -116,12 +116,17 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		l := maps.Clone(sb.Labels)
 		out.Labels = &l
 	}
+	if f := sb.ForkedFrom; f != nil {
+		out.ForkedFrom = &api.ForkSource{Id: f.ID, Name: f.Name, Checkpoint: ptrIf(f.Checkpoint)}
+	}
+	out.Checkpoints = ptrIf(sb.Checkpoints)
 	if len(sb.Accounts) > 0 {
 		out.Accounts = ptr(maps.Clone(sb.Accounts))
 	}
 	fillSandboxLifecycle(&out, sb)
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
+	fillSandboxCaches(&out, sb)
 	fillSandboxBuilder(&out, sb)
 	return out
 }
@@ -318,13 +323,16 @@ func apiReviewSide(s *review.Side) *api.ReviewSide {
 // apiReviewApplyResult converts the result of an apply or a discard.
 func apiReviewApplyResult(res *review.ApplyResult) api.ReviewApplyResult {
 	out := api.ReviewApplyResult{
-		Items:     make([]api.ReviewApplyItem, 0, len(res.Items)),
-		DryRun:    res.DryRun,
-		Applied:   res.Applied,
-		Refused:   res.Refused,
-		Conflicts: res.Conflicts,
-		Git:       apiGitChanges(res.Git),
-		Ignored:   apiIgnoredChanges(res.Ignored),
+		Items:      make([]api.ReviewApplyItem, 0, len(res.Items)),
+		DryRun:     res.DryRun,
+		Applied:    res.Applied,
+		Refused:    res.Refused,
+		Conflicts:  res.Conflicts,
+		Checkpoint: ptrIf(res.Checkpoint),
+
+		CheckpointWarning: ptrIf(res.CheckpointWarning),
+		Git:               apiGitChanges(res.Git),
+		Ignored:           apiIgnoredChanges(res.Ignored),
 	}
 	for _, it := range res.Items {
 		out.Items = append(out.Items, api.ReviewApplyItem{
@@ -476,6 +484,8 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		Revision:   ptrIf(op.Revision),
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
+		Checkpoint: apiCheckpoint(op.Checkpoint),
+		Branch:     apiBranch(op.Branch),
 		Warnings:   slicePtr(op.Warnings),
 		Reused:     op.Reused,
 	}

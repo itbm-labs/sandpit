@@ -82,15 +82,14 @@
 //   - OpDisplayConnect: after an OK Response frame, the stream carries the
 //     raw bytes of one RFB (VNC) connection to the VNC server of the
 //     display (see display.go).
+//   - OpDiskFreeze: the guest writes nothing to its disk until the daemon
+//     sends one byte or closes the stream (see freeze.go).
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpClock,
 // OpStats, OpReviewList, OpReviewBoot, OpReviewGet, OpReviewSync,
 // OpBrowserAccept, OpAgentFiles, OpLayerExport, OpKitInstall, OpKitStart,
-// OpPortReverse, OpSSHServe, OpDisplayStatus and OpDisplayConnect are
-// optional.
-// OpLayerExport, OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe,
-// OpPortWatch, OpDisplayStatus, OpDisplayConnect and OpAgentConversation are
-// optional.
+// OpPortReverse, OpSSHServe, OpPortWatch, OpDisplayStatus,
+// OpDisplayConnect, OpAgentConversation and OpDiskFreeze are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest
@@ -358,6 +357,10 @@ type Config struct {
 	// Display turns on the virtual display of the sandbox (see
 	// display.go). Nil means no display.
 	Display *DisplayConfig `json:"display,omitempty"`
+	// MountParents are the guest paths of mounts whose mount points the
+	// backend made as root. The folders above them in AgentHome go to the
+	// agent user, so that a program can make other files there.
+	MountParents []string `json:"mount_parents,omitempty"`
 	// AgentState turns on OpAgentState (see agentstate.go).
 	AgentState bool `json:"agent_state,omitempty"`
 	// AgentHooks makes the guest agent write the hook files of the agent

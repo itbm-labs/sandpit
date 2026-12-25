@@ -11,6 +11,7 @@ export {
   Sandpit,
   type AddSkillOptions,
   type CallOptions,
+  type CheckpointDiffOptions,
   type DaemonProfileOptions,
   type DeletePolicyRulesParams,
   type DiffOptions,

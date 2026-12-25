@@ -473,7 +473,7 @@ func (t *templatesTab) addOp(data map[string]any) bool {
 	ended := state == string(api.OperationStateSucceeded) || state == string(api.OperationStateFailed)
 	switch api.OperationKind(kind) {
 	case api.OperationKindTemplatePull, api.OperationKindTemplateImport, api.OperationKindTemplateSave:
-	case api.OperationKindSandboxCreate, api.OperationKindSandboxImport, api.OperationKindSandboxRecreate:
+	case api.OperationKindSandboxCreate, api.OperationKindSandboxImport, api.OperationKindSandboxRecreate, api.OperationKindSandboxFork:
 		// A new sandbox can pull its template, and makes it in use.
 		return ended && state == string(api.OperationStateSucceeded)
 	default:

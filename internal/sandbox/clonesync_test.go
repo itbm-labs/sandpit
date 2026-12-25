@@ -262,6 +262,7 @@ func TestCloneFetchAtStop(t *testing.T) {
 	te, d := newGitEnv(t)
 	ctx := context.Background()
 	clone := startClone(te, d, "cl")
+	start := strings.TrimSpace(runGitT(t, d.repo, "rev-parse", "HEAD"))
 	one := commit(t, clone, "one")
 	runGitT(t, clone, "switch", "-q", "-c", "fix/x")
 	two := commit(t, clone, "two")
@@ -270,7 +271,7 @@ func TestCloneFetchAtStop(t *testing.T) {
 	te.mustOp(te.m.Stop(ctx, "cl", 10*time.Second))
 
 	sb := te.get("cl")
-	want := &CloneState{Source: d.repo, Remote: "sandpit-cl", Path: guestPath(d.repo), Ready: true, CheckedAt: sb.Clone.CheckedAt,
+	want := &CloneState{Source: d.repo, Remote: "sandpit-cl", Path: guestPath(d.repo), Ready: true, Start: start, CheckedAt: sb.Clone.CheckedAt,
 		UnmergedCommits: 2, UncommittedFiles: 2, Branch: "fix/x", Head: two,
 		Branches: []CloneBranch{{Name: "fix/x", Commit: two}, {Name: "main", Commit: one}}}
 	if sb.State != StateStopped || sb.Clone.CheckedAt.IsZero() || !reflect.DeepEqual(sb.Clone, want) {

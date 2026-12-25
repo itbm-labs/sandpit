@@ -1223,6 +1223,9 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	if xerr := checkRecreateData(sb, drv); xerr != nil {
 		return nil, nil, xerr
 	}
+	if xerr := m.checkRestoring(sb); xerr != nil {
+		return nil, nil, xerr
+	}
 	if xerr := recreateHistoryError(sb, m.historyGap(sb)); xerr != nil {
 		return nil, nil, xerr
 	}

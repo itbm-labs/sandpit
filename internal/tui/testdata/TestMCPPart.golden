@@ -1,6 +1,6 @@
- [1 Sandboxes]  2 Approvals   3 Network   4 Secrets   5 Templates   6 System  > claude-app     live 
+ [1 Sandboxes] 2 Approvals 3 Network 4 Secrets 5 Templates 6 System 7 Tasks > claude-app       live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-   Info   Network   Ports   Changes  [MCP]
+   Info   Network   Ports   Checkpoints   Changes  [MCP]
   NAME         SCOPE    STATE          TOOLS  LAST RESULT
   docs         sandbox  ready             12  -
 > tickets      sandbox  needs_approval     0  -                                                     

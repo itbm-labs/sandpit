@@ -41,6 +41,18 @@ from .bundle_sandbox import BundleSandbox
 from .bundle_sandbox_env import BundleSandboxEnv
 from .bundle_sandbox_labels import BundleSandboxLabels
 from .bundle_source import BundleSource
+from .checkpoint import Checkpoint
+from .checkpoint_change import CheckpointChange
+from .checkpoint_change_kind import CheckpointChangeKind
+from .checkpoint_changes import CheckpointChanges
+from .checkpoint_create import CheckpointCreate
+from .checkpoint_diff import CheckpointDiff
+from .checkpoint_disk import CheckpointDisk
+from .checkpoint_list import CheckpointList
+from .checkpoint_part import CheckpointPart
+from .checkpoint_reason import CheckpointReason
+from .checkpoint_restore import CheckpointRestore
+from .checkpoint_workspace import CheckpointWorkspace
 from .client_access import ClientAccess
 from .client_access_transport import ClientAccessTransport
 from .clone_branch import CloneBranch
@@ -76,6 +88,7 @@ from .exec_ import Exec
 from .exec_create import ExecCreate
 from .exec_create_env import ExecCreateEnv
 from .export_sandbox_disk import ExportSandboxDisk
+from .fork_source import ForkSource
 from .get_daemon_profile_kind import GetDaemonProfileKind
 from .get_events_format import GetEventsFormat
 from .get_policy_log_decision import GetPolicyLogDecision
@@ -161,6 +174,10 @@ from .org_policy import OrgPolicy
 from .org_policy_mode import OrgPolicyMode
 from .org_policy_state import OrgPolicyState
 from .org_switch import OrgSwitch
+from .package_cache import PackageCache
+from .package_cache_list import PackageCacheList
+from .package_cache_name import PackageCacheName
+from .package_cache_scope import PackageCacheScope
 from .path_type import PathType
 from .policy import Policy
 from .policy_check_request import PolicyCheckRequest
@@ -207,9 +224,13 @@ from .rule_decision import RuleDecision
 from .rule_kind import RuleKind
 from .sandbox import Sandbox
 from .sandbox_accounts import SandboxAccounts
+from .sandbox_branch import SandboxBranch
+from .sandbox_branch_create import SandboxBranchCreate
 from .sandbox_builder import SandboxBuilder
 from .sandbox_bundle_manifest import SandboxBundleManifest
 from .sandbox_bundle_manifest_format import SandboxBundleManifestFormat
+from .sandbox_caches import SandboxCaches
+from .sandbox_caches_skipped_item import SandboxCachesSkippedItem
 from .sandbox_create import SandboxCreate
 from .sandbox_create_accounts import SandboxCreateAccounts
 from .sandbox_create_env import SandboxCreateEnv
@@ -217,6 +238,7 @@ from .sandbox_create_labels import SandboxCreateLabels
 from .sandbox_create_pull import SandboxCreatePull
 from .sandbox_display import SandboxDisplay
 from .sandbox_display_state import SandboxDisplayState
+from .sandbox_fork import SandboxFork
 from .sandbox_helper import SandboxHelper
 from .sandbox_helper_kind import SandboxHelperKind
 from .sandbox_import_check import SandboxImportCheck
@@ -236,6 +258,7 @@ from .sandbox_update import SandboxUpdate
 from .sandbox_update_env import SandboxUpdateEnv
 from .sandbox_update_labels import SandboxUpdateLabels
 from .sandbox_usage import SandboxUsage
+from .sandbox_work import SandboxWork
 from .secret import Secret
 from .secret_helper import SecretHelper
 from .secret_helper_key import SecretHelperKey
@@ -275,6 +298,14 @@ from .system_info import SystemInfo
 from .system_info_paths import SystemInfoPaths
 from .system_mcp_info import SystemMcpInfo
 from .system_org_policy_info import SystemOrgPolicyInfo
+from .task import Task
+from .task_attempt import TaskAttempt
+from .task_check import TaskCheck
+from .task_create import TaskCreate
+from .task_list import TaskList
+from .task_pick import TaskPick
+from .task_result import TaskResult
+from .task_state import TaskState
 from .template import Template
 from .template_labels import TemplateLabels
 from .template_prune import TemplatePrune
@@ -301,6 +332,7 @@ from .volume import Volume
 from .volume_list import VolumeList
 from .volume_storage import VolumeStorage
 from .volume_usage import VolumeUsage
+from .work_commit import WorkCommit
 from .workspace_mode import WorkspaceMode
 from .worktree_info import WorktreeInfo
 
@@ -346,6 +378,18 @@ __all__ = (
     "BundleSandboxEnv",
     "BundleSandboxLabels",
     "BundleSource",
+    "Checkpoint",
+    "CheckpointChange",
+    "CheckpointChangeKind",
+    "CheckpointChanges",
+    "CheckpointCreate",
+    "CheckpointDiff",
+    "CheckpointDisk",
+    "CheckpointList",
+    "CheckpointPart",
+    "CheckpointReason",
+    "CheckpointRestore",
+    "CheckpointWorkspace",
     "ClientAccess",
     "ClientAccessTransport",
     "CloneBranch",
@@ -381,6 +425,7 @@ __all__ = (
     "ExecCreate",
     "ExecCreateEnv",
     "ExportSandboxDisk",
+    "ForkSource",
     "GetDaemonProfileKind",
     "GetEventsFormat",
     "GetPolicyLogDecision",
@@ -466,6 +511,10 @@ __all__ = (
     "OrgPolicyMode",
     "OrgPolicyState",
     "OrgSwitch",
+    "PackageCache",
+    "PackageCacheList",
+    "PackageCacheName",
+    "PackageCacheScope",
     "PathType",
     "Policy",
     "PolicyCheckRequest",
@@ -512,9 +561,13 @@ __all__ = (
     "RuleKind",
     "Sandbox",
     "SandboxAccounts",
+    "SandboxBranch",
+    "SandboxBranchCreate",
     "SandboxBuilder",
     "SandboxBundleManifest",
     "SandboxBundleManifestFormat",
+    "SandboxCaches",
+    "SandboxCachesSkippedItem",
     "SandboxCreate",
     "SandboxCreateAccounts",
     "SandboxCreateEnv",
@@ -522,6 +575,7 @@ __all__ = (
     "SandboxCreatePull",
     "SandboxDisplay",
     "SandboxDisplayState",
+    "SandboxFork",
     "SandboxHelper",
     "SandboxHelperKind",
     "SandboxImportCheck",
@@ -541,6 +595,7 @@ __all__ = (
     "SandboxUpdateEnv",
     "SandboxUpdateLabels",
     "SandboxUsage",
+    "SandboxWork",
     "Secret",
     "SecretHelper",
     "SecretHelperKey",
@@ -580,6 +635,14 @@ __all__ = (
     "SystemInfoPaths",
     "SystemMcpInfo",
     "SystemOrgPolicyInfo",
+    "Task",
+    "TaskAttempt",
+    "TaskCheck",
+    "TaskCreate",
+    "TaskList",
+    "TaskPick",
+    "TaskResult",
+    "TaskState",
     "Template",
     "TemplateLabels",
     "TemplatePrune",
@@ -606,6 +669,7 @@ __all__ = (
     "VolumeList",
     "VolumeStorage",
     "VolumeUsage",
+    "WorkCommit",
     "WorkspaceMode",
     "WorktreeInfo",
 )

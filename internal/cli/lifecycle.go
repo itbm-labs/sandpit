@@ -85,12 +85,14 @@ type createFlags struct {
 	devcontainer string
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
+	// The package caches that the sandbox shares (cache.go).
+	cache cacheFlags
 	// The model server and the permission prompts (see modelFlags).
 	model modelFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "env-file", "workdir", "pull", "worktree", "from", "include", "include-uncommitted", "no-origin", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "no-personal", "display", "restart", "idle-timeout", "rm", "allow-sensitive-folders", agentConfigFlag}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "env-file", "workdir", "pull", "worktree", "from", "include", "include-uncommitted", "no-origin", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "no-personal", "display", "cache", "cache-scope", "restart", "idle-timeout", "rm", "allow-sensitive-folders", agentConfigFlag}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -126,6 +128,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.BoolVar(&f.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted")
 	fs.BoolVar(&f.agentConfig, agentConfigFlag, false, "give the sandbox a read-only copy of your own instructions, skills and commands for the agent, for example ~/.claude/CLAUDE.md; never your logins, settings or hooks (default from the setting agent_config)")
 	f.kit.register(fs, false)
+	f.cache.register(fs)
 }
 
 // looksLikePath tells if a run argument is a path and not an agent name.
@@ -518,6 +521,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		return req, err
 	}
 	if req.RestartPolicy, req.IdleTimeoutSeconds, req.AutoRemove, err = f.life.values(cmd); err != nil {
+		return req, err
+	}
+	if err := f.cache.fill(cmd, &req); err != nil {
 		return req, err
 	}
 	if remote {
@@ -1129,6 +1135,7 @@ sandbox.`,
 		},
 	}
 	f.register(cmd.Flags())
+	completeCacheFlags(cmd)
 	a.completeModelFlags(cmd, &f)
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
 	cmd.Flags().StringVar(&f.prompt, "prompt", "", "give the agent this one task, with no terminal, and end; - reads the task from the input")
@@ -1240,6 +1247,7 @@ A sandbox that existed before stays.`,
 		},
 	}
 	f.register(cmd.Flags())
+	completeCacheFlags(cmd)
 	a.completeModelFlags(cmd, &f)
 	cmd.Flags().BoolVar(&f.noStart, "no-start", false, "create the sandbox but do not start it")
 	return cmd
@@ -1508,8 +1516,17 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	if r := sb.Review; r != nil {
 		t.row("Review:", reviewText(sb.Name, r))
 	}
+	if cp := checkpointsText(sb); cp != "" {
+		t.row("Checkpoints:", cp)
+	}
+	if f := sb.ForkedFrom; f != nil {
+		t.row("Forked from:", forkText(f))
+	}
 	for _, s := range shadowList(strs(sb.Shadows), strs(sb.ShadowFiles)) {
 		t.row("Shadow:", s)
+	}
+	if sb.Caches != nil {
+		t.row("Package caches:", cachesText(sb.Caches))
 	}
 	if p := pendingText(sb); p != "" {
 		t.row("After a restart:", p+" (run: sandpit restart "+sb.Name+")")
@@ -1704,9 +1721,9 @@ func (a *app) rmCmd() *cobra.Command {
 		Use:     "rm NAME... | --all",
 		Aliases: []string{"remove"},
 		Short:   "Remove sandboxes and their disks",
-		Long: `Rm removes sandboxes, their disks, their sandbox rules and their sandbox
-secrets. A running sandbox needs --force: its programs get SIGTERM and 1
-second to end.
+		Long: `Rm removes sandboxes, their disks, their checkpoints, their sandbox rules
+and their sandbox secrets. A running sandbox needs --force: its programs get
+SIGTERM and 1 second to end. A fork of the sandbox stays.
 
 For a sandbox in clone mode, rm asks first when the clone has work that is
 not on the host: commits, files that are not committed or Git stash entries.
@@ -1721,6 +1738,9 @@ For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop. Rm also asks
 when Sandpit could not count the changes at the stop.
+
+Rm also asks first when the sandbox has checkpoints that you made (sandpit
+checkpoint). They are lost with the sandbox.
 
 The conversations of the agent stay in the history (sandpit history). To
 remove them too, use --forget-history. When the history can miss
@@ -1769,7 +1789,11 @@ question first. The question gives the names and what you lose. With
 							list[i].HistoryGap = nil
 						}
 					}
-					if err := a.confirm(removeQuestion("all "+plural(len(list), "sandbox"), list), "sandpit rm --all -f"); err != nil {
+					q, err := a.removeQuestion(cmd.Context(), c, "all "+plural(len(list), "sandbox"), list)
+					if err != nil {
+						return err
+					}
+					if err := a.confirm(q, "sandpit rm --all -f"); err != nil {
 						return err
 					}
 				}
@@ -1811,7 +1835,7 @@ func (a *app) removeSandboxes(ctx context.Context, c *client.Client, names []str
 		if !force {
 			sb, err := a.beforeRemove(ctx, c, name, false)
 			if err == nil {
-				err = a.confirmPending(sb, name, o)
+				err = a.confirmPending(ctx, c, sb, name, o)
 			}
 			if err != nil {
 				refused[name] = err
@@ -1868,17 +1892,28 @@ func (a *app) removeSandboxes(ctx context.Context, c *client.Client, names []str
 
 // confirmPending asks before the remove of a sandbox sb in review mode that
 // has changes that are not applied, and of a sandbox in clone mode with work
-// that is not on the host. It also asks when the history can miss
-// conversations, unless the user does not want them (--forget-history). It
+// that is not on the host. It also asks when the sandbox has checkpoints
+// that the user made, and when the history can miss conversations, unless the user does not want them (--forget-history). It
 // asks only when a remove with no --force can work, so not for a running
 // sandbox: the daemon refuses its remove.
-func (a *app) confirmPending(sb *api.Sandbox, name string, o removeOptions) error {
+func (a *app) confirmPending(ctx context.Context, c *client.Client, sb *api.Sandbox, name string, o removeOptions) error {
 	if sb.State == api.SandboxStateRunning {
 		return nil
 	}
 	q := cloneRemoveQuestion(sb)
 	if q == "" {
 		q = reviewRemoveQuestion(sb)
+	}
+	made, err := userCheckpoints(ctx, c, sb)
+	if err != nil {
+		return err
+	}
+	if made > 0 {
+		s := fmt.Sprintf("Sandbox %s has %s that you made.", clean(sb.Name), plural(made, "checkpoint"))
+		if q == "" {
+			q = "Remove it and lose them?"
+		}
+		q = s + " " + q
 	}
 	note := ""
 	if gap := str(sb.HistoryGap); gap != "" && !o.forget {
@@ -1919,6 +1954,28 @@ func reviewRemoveQuestion(sb *api.Sandbox) string {
 		return fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", name, plural(r.Pending, "change"))
 	}
 	return ""
+}
+
+// userCheckpoints returns the number of checkpoints of a sandbox that the user
+// made. The daemon made the others, and it also removes them itself.
+func userCheckpoints(ctx context.Context, c *client.Client, sb *api.Sandbox) (int, error) {
+	if sb.Checkpoints == nil || *sb.Checkpoints <= 0 {
+		return 0, nil
+	}
+	list, err := c.ListCheckpoints(ctx, sb.Id)
+	if err != nil {
+		if client.IsNotFound(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n := 0
+	for _, cp := range list {
+		if cp.Reason == api.CheckpointReasonManual {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // reviewText returns the Review row of inspect: the number of changes that

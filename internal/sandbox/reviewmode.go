@@ -363,16 +363,35 @@ func checkReviewState(st *review.State) error {
 // saveReview writes the review state file of the sandbox id. It does not
 // make the data folder: a sandbox that was removed gets no file.
 func (m *manager) saveReview(id string, st *review.State) error {
-	data, err := json.Marshal(reviewStateData{Version: reviewStateVersion, State: st})
+	data, err := marshalReview(st)
 	if err != nil {
 		return err
+	}
+	return m.writeState(filepath.Join(m.paths.SandboxDataDir(id), reviewStateFile), data)
+}
+
+// marshalReview returns the content of the review state file of st.
+func marshalReview(st *review.State) ([]byte, error) {
+	data, err := json.Marshal(reviewStateData{Version: reviewStateVersion, State: st})
+	if err != nil {
+		return nil, err
 	}
 	if len(data) > maxReviewStateFile {
 		// The next daemon could not read such a file, and would lose all
 		// records. The last file still has most of them.
-		return errors.New("the review state is too large for its file")
+		return nil, errors.New("the review state is too large for its file")
 	}
-	return m.writeState(filepath.Join(m.paths.SandboxDataDir(id), reviewStateFile), data)
+	return data, nil
+}
+
+// writeReviewState writes the review state file in the folder dir of a
+// checkpoint, a restore or a fork.
+func writeReviewState(dir string, st *review.State) error {
+	data, err := marshalReview(st)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(dir, reviewStateFile), data)
 }
 
 // reviewState returns the review state of e. Nobody changes it: copy it
@@ -867,6 +886,9 @@ func (m *manager) openReview(ctx context.Context, e *entry, locked, running bool
 				"sandbox %s is not running, and the %s backend cannot read the changes of a stopped sandbox", sb.Name, sb.Backend))
 		}
 		if locked || unlock != nil {
+			if xerr := m.checkRestoring(sb); xerr != nil {
+				return fail(xerr)
+			}
 			return m.newReviewRun(e, sb, mt, &readerReview{r: rr, id: sb.ID}, unlock)
 		}
 		if err := lockEntry(ctx, e); err != nil {
@@ -1299,6 +1321,25 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 		return nil, xerr
 	}
 	defer r.close()
+	// The state of the workspace before the apply, for an undo. The agent
+	// can change more files during the checkpoint, so the apply compares
+	// again after it.
+	var ac applyCheckpoint
+	if !req.DryRun && !req.Discard && m.settings().CheckpointBeforeApply() {
+		d, xerr := r.compare(ctx, compareOptions{paths: req.Paths, ignored: req.Ignored})
+		if xerr != nil {
+			return nil, xerr
+		}
+		var paths []string
+		for _, c := range d.Changes {
+			if c.Refused == "" {
+				paths = append(paths, c.Path)
+			}
+		}
+		ac = m.checkpointBeforeApply(ctx, e, paths)
+	}
+	applied := 0
+	defer func() { m.settleApplyCheckpoint(e, ac.cp, applied) }()
 	if err := lockReview(ctx, e); err != nil {
 		return nil, asError(err, CodeUnavailable)
 	}
@@ -1331,6 +1372,19 @@ func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest
 	})
 	// After an error, st still has the records of the items that Apply
 	// did.
+	if res != nil && res.Applied > 0 && !req.DryRun {
+		applied = res.Applied
+		if ac.cp != nil {
+			res.Checkpoint = ac.cp.ID
+		}
+		var done []string
+		for _, it := range res.Items {
+			if it.Status == review.StatusApplied {
+				done = append(done, it.Path)
+			}
+		}
+		res.CheckpointWarning = ac.warning(done)
+	}
 	m.updateReview(e, old, st)
 	if res != nil && !req.DryRun && !req.Discard {
 		// After a merge, the host has a newer version than the sandbox.

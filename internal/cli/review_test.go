@@ -991,6 +991,29 @@ func TestApplyJSON(t *testing.T) {
 	}
 }
 
+// TestApplySummaryCheckpoint checks the text about the checkpoint from before
+// the apply.
+func TestApplySummaryCheckpoint(t *testing.T) {
+	const undo = "To undo the apply, run: sandpit checkpoint restore box cp-00000001\n"
+	for _, c := range []struct {
+		checkpoint, warning string
+		quiet               bool
+		want                string
+	}{
+		{"", "", false, "Applied 1 change to /w.\n"},
+		{"cp-00000001", "", false, "Applied 1 change to /w.\nThe workspace from before the apply is checkpoint cp-00000001. " + undo},
+		{"cp-00000001", "A restore does not undo a.\x1b[2J", false, undo + "Warning: A restore does not undo a.\\x1b[2J\n"},
+		{"", "There is no checkpoint.", true, "Warning: There is no checkpoint.\n"},
+	} {
+		var b strings.Builder
+		a := &app{errOut: &b, quiet: c.quiet}
+		a.applySummary(&api.ReviewApplyResult{Applied: 1, Checkpoint: &c.checkpoint, CheckpointWarning: &c.warning}, "box", "/w", &applyFlags{})
+		if got := b.String(); !strings.HasSuffix(got, c.want) || strings.Contains(got, "\x1b") {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}
+
 // TestApplyInteractive checks -i: y, n, d and q, a refused change, and the
 // rule for a folder with changes in it.
 func TestApplyInteractive(t *testing.T) {
@@ -1305,12 +1328,12 @@ func TestRemoveUncountedChanges(t *testing.T) {
 	h.srv.AddSandbox(cloneSandbox("f", func(c *api.CloneInfo) { c.UncommittedFiles = ptr(3) }))
 	no("These sandboxes in clone mode have work that is lost with their disks (f: 3 files that are not committed). "+
 		"Remove all 6 sandboxes and their disks, lose changes of review mode that you did not apply (a: not checked, b: 2 or more, c: 1, d: 4 or more), "+
-		"reset the policy and empty the registry mirror? The conversations of the agents stay in the history. [y/N]", "reset")
+		"reset the policy, empty the registry mirror and remove the package caches? The conversations of the agents stay in the history. [y/N]", "reset")
 	h.mustRun(0, "ls", "-a")
 	if n := strings.Count(h.out(), "not checked"); n != 1 {
 		t.Errorf("ls:\n%s", h.out())
 	}
 	h.mustRun(0, "rm", "e")
 	h.mustRun(0, "rm", "-f", "a", "b", "c", "d", "f")
-	no("Remove all 0 sandboxes and their disks, reset the policy and empty the registry mirror? The conversations of the agents stay in the history. [y/N]", "reset")
+	no("Remove all 0 sandboxes and their disks, reset the policy, empty the registry mirror and remove the package caches? The conversations of the agents stay in the history. [y/N]", "reset")
 }

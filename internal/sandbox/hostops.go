@@ -66,23 +66,28 @@ var hostKinds = map[string]bool{
 // before it makes the new one. The cancel of a template pull stops the
 // download, unless another operation pulls the same template.
 var cancelKinds = map[string]bool{
-	OpCreate:         true,
-	OpSecretLogin:    true,
-	OpTemplatePull:   true,
-	OpTemplateSave:   true,
-	OpTemplatePush:   true,
-	OpSandboxImport:  true,
-	OpTemplateImport: true,
-	OpKitPull:        true,
-	OpMCPLogin:       true,
-	OpAgentUpdate:    true,
+	OpCreate:            true,
+	OpSecretLogin:       true,
+	OpTemplatePull:      true,
+	OpTemplateSave:      true,
+	OpTemplatePush:      true,
+	OpSandboxImport:     true,
+	OpTemplateImport:    true,
+	OpKitPull:           true,
+	OpMCPLogin:          true,
+	OpAgentUpdate:       true,
+	OpCheckpointCreate:  true,
+	OpCheckpointRestore: true,
+	OpFork:              true,
+	OpBranch:            true,
 }
 
 // cancelHint is the hint of the error for an operation that cannot be
 // cancelled.
 const cancelHint = "Only a create (" + OpCreate + "), an OAuth login (secret.login or mcp.login), a template pull, save or push " +
-	"(template.pull, template.save or template.push), an import (sandbox.import or template.import), a kit pull (kit.pull) or an agent " +
-	"update (agent.update) can be cancelled."
+	"(template.pull, template.save or template.push), an import (sandbox.import or template.import), a kit pull (kit.pull), an agent " +
+	"update (agent.update), a checkpoint (checkpoint.create or checkpoint.restore), a fork (sandbox.fork) or a branch (sandbox.branch) " +
+	"can be cancelled."
 
 // loginKinds are the kinds of the operations that SetOperationLogin
 // accepts.
@@ -115,9 +120,11 @@ func (m *Manager) RunHostOp(kind, target string, fn func(ctx context.Context, op
 // state. The operation ends soon after: see RunHostOp. Only an operation
 // of a kind of cancelKinds can be cancelled: OpCreate, OpSecretLogin,
 // OpMCPLogin, OpTemplatePull, OpTemplateSave, OpTemplatePush,
-// OpSandboxImport, OpTemplateImport, OpKitPull or OpAgentUpdate. A cancelled create removes
-// the new sandbox. A cancelled template save stops the export, and the
-// template store removes the part of the layer that it wrote.
+// OpSandboxImport, OpTemplateImport, OpKitPull, OpAgentUpdate,
+// OpCheckpointCreate, OpCheckpointRestore, OpFork or OpBranch. A cancelled
+// create removes the new sandbox. A cancelled template save stops the
+// export, and the template store removes the part of the layer that it
+// wrote.
 //
 // The error codes: CodeNotFound for an unknown operation; CodeConflict for
 // an operation that has ended, and for an operation of another kind.

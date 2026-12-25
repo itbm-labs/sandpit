@@ -524,12 +524,12 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 	tb, usage := m.DiskUsage(r.Context())
 	out := api.DiskUsage{TemplatesBytes: tb, Sandboxes: make([]api.SandboxUsage, 0, len(usage)), TotalBytes: tb}
 	for _, u := range usage {
-		su := api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes, LimitBytes: ptrIf(u.Limit), LastUsedAt: timePtr(u.LastUsedAt)}
+		su := api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes, LimitBytes: ptrIf(u.Limit), LastUsedAt: timePtr(u.LastUsedAt), CheckpointBytes: ptrIf(u.CheckpointBytes)}
 		if u.State != "" {
 			su.State = ptr(api.SandboxState(u.State))
 		}
 		out.Sandboxes = append(out.Sandboxes, su)
-		out.TotalBytes += u.Bytes
+		out.TotalBytes += u.Bytes + u.CheckpointBytes
 	}
 	tpls := []api.Template{}
 	for _, t := range m.Templates() {
@@ -559,6 +559,11 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 	if mb := s.mirrorBytes(); mb != nil {
 		out.MirrorBytes = mb
 		out.TotalBytes += *mb
+	}
+	if cm, ok := m.(cacheManager); ok {
+		n := cm.PackageCacheUsage(r.Context())
+		out.PackageCacheBytes = ptrIf(n)
+		out.TotalBytes += n
 	}
 	if bb := s.buildCacheBytes(r.Context()); bb != nil {
 		out.BuildCacheBytes = bb

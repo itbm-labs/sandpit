@@ -60,6 +60,12 @@ Work with sandboxes:
   Git identity in each sandbox, and the clipboard.
 - [Workspaces](workspaces.md): direct mode, clone mode, review mode, mounts
   and Git protection.
+- [Checkpoints and forks](checkpoints.md): save the state of a sandbox, go
+  back to it, and make more sandboxes from it.
+- [Parallel agents and pull requests](parallel-agents.md): run one prompt in
+  more than one sandbox, compare the results and open a pull request.
+- [Package caches](package-caches.md): share the downloads of package managers
+  between the sandboxes of a project.
 - [Environment files](environment-files.md): the sandboxes of a project in
   `sandpit.yaml`.
 - [Published ports](ports.md): use a server in a sandbox from the host, or

@@ -170,6 +170,10 @@ Sandbox claude-my-app has 2 commits that you did not merge. The branches sandpit
    $ git merge sandpit-<name>/main
    ```
 
+To make a local branch or a pull request from the clone, also with the files
+that are not in a commit, use [`sandpit pr`](parallel-agents.md#open-a-pull-request-with-the-work-of-a-sandbox)
+in place of these steps.
+
 You can also get the commits at any time while the sandbox runs:
 
 ```console
@@ -520,6 +524,10 @@ reads, so the daemon checks the files against these digests:
 
 Thus apply writes only the content that you saw. The Changes tab of the
 desktop app works the same way.
+
+Before an apply writes, the daemon makes a checkpoint of the workspace. To
+undo the apply, restore the checkpoint that apply prints. See
+[Undo an apply in review mode](checkpoints.md#undo-an-apply-in-review-mode).
 
 Apply checks each change again before it writes:
 
@@ -1333,6 +1341,19 @@ in the worktree on the host when you need them. Sandpit also refuses to
 make the worktree when the repository configuration has a key of the list
 in [Protected Git paths](#protected-git-paths), other than `core.fsmonitor`
 and `core.hooksPath`.
+
+To start more than one agent from the same state, with the same installed
+packages, make a [fork](checkpoints.md#fork-a-sandbox) of a sandbox:
+
+```console
+$ sandpit fork claude-my-app try-sqlite --worktree try-sqlite --start
+```
+
+To run the same prompt with more than one agent and compare the results, use
+a [task](parallel-agents.md). It needs no worktree.
+
+To use the same package downloads in all these sandboxes, give them a
+[package cache](package-caches.md).
 
 When you merged the branch, remove the sandbox, the worktree and the branch
 with one command:

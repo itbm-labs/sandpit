@@ -19,7 +19,10 @@ class SandboxUsage:
     Attributes:
         id (str):
         name (str):
-        bytes_ (int):
+        bytes_ (int): The size of the disk of the sandbox.
+        checkpoint_bytes (int | Unset): The size of the checkpoints of the sandbox. `bytes` does not
+            include it, and `total_bytes` does. On a file system that shares
+            the blocks of copies, the real use of the disk can be smaller.
         state (SandboxState | Unset): A sandbox stays `starting` until the lifecycle commands of its kits
             and the clone of its workspace end. In the state `error`, `error` of
             the sandbox says why, and `repair` says what the sandbox needs. A
@@ -31,6 +34,7 @@ class SandboxUsage:
     id: str
     name: str
     bytes_: int
+    checkpoint_bytes: int | Unset = UNSET
     state: SandboxState | Unset = UNSET
     last_used_at: datetime.datetime | Unset = UNSET
     limit_bytes: int | Unset = UNSET
@@ -47,6 +51,8 @@ class SandboxUsage:
         name = self.name
 
         bytes_ = self.bytes_
+
+        checkpoint_bytes = self.checkpoint_bytes
 
         state: str | Unset = UNSET
         if not isinstance(self.state, Unset):
@@ -67,6 +73,8 @@ class SandboxUsage:
                 "bytes": bytes_,
             }
         )
+        if checkpoint_bytes is not UNSET:
+            field_dict["checkpoint_bytes"] = checkpoint_bytes
         if state is not UNSET:
             field_dict["state"] = state
         if last_used_at is not UNSET:
@@ -84,6 +92,8 @@ class SandboxUsage:
         name = d.pop("name")
 
         bytes_ = d.pop("bytes")
+
+        checkpoint_bytes = d.pop("checkpoint_bytes", UNSET)
 
         _state = d.pop("state", UNSET)
         state: SandboxState | Unset
@@ -105,6 +115,7 @@ class SandboxUsage:
             id=id,
             name=name,
             bytes_=bytes_,
+            checkpoint_bytes=checkpoint_bytes,
             state=state,
             last_used_at=last_used_at,
             limit_bytes=limit_bytes,

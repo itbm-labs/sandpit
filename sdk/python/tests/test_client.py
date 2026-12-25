@@ -117,6 +117,29 @@ def test_start_and_stop(sp: Client) -> None:
     assert sp.get_sandbox("sdk-codex").state == "stopped"
 
 
+def test_checkpoints_and_forks(sp: Client) -> None:
+    made = sp.wait(sp.create_checkpoint("sdk-codex", {"name": "good"}).id)
+    assert made.kind == "checkpoint.create"
+    assert made.checkpoint
+    cp = made.checkpoint
+    assert sp.get_checkpoint("sdk-codex", "latest").id == cp.id
+    diff = sp.diff_checkpoint("sdk-codex", "good")
+    assert (diff.from_, diff.to) == (cp.id, "current")
+    restored = sp.wait(sp.restore_checkpoint("sdk-codex", "good", {"parts": ["disk"]}).id)
+    assert restored.checkpoint
+    assert restored.checkpoint.reason == "restore"
+    assert [c.reason for c in sp.list_checkpoints("sdk-codex")] == ["manual", "restore"]
+    fork = sp.wait(sp.fork_sandbox("sdk-codex", {"name": "sdk-fork", "checkpoint": "good"}).id)
+    assert fork.sandbox
+    assert fork.sandbox.forked_from
+    assert fork.sandbox.forked_from.checkpoint == cp.id
+    sp.wait(sp.remove_sandbox("sdk-fork", force=True).id)
+    assert sp.remove_checkpoint("sdk-codex", "good").id == cp.id
+    with pytest.raises(SandpitError) as info:
+        sp.get_checkpoint("sdk-codex", "good")
+    assert is_not_found(info.value)
+
+
 def test_update_and_restart(sp: Client) -> None:
     got = sp.update_sandbox("sdk-claude", {"resources": {"cpus": 3}, "restart_policy": "unless-stopped"})
     assert got.restart_policy == "unless-stopped"

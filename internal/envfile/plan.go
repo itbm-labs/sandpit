@@ -273,6 +273,9 @@ func (it *Item) Changes() []Change {
 		if d := it.Request.Display; d != nil {
 			what += ", with a display of " + display.Size{Width: d.Width, Height: d.Height}.String()
 		}
+		if len(s.Caches) > 0 {
+			what += ", with the package caches of the project for " + strings.Join(s.Caches, ", ")
+		}
 		add(false, "%s", what)
 		for _, x := range it.Sensitive {
 			if strings.HasPrefix(x, "the workspace") || strings.HasPrefix(x, "the mount") ||
@@ -625,6 +628,13 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 	}
 	if len(s.Shadows) > 0 {
 		req.Shadows = ptr(slices.Clone(s.Shadows))
+	}
+	if len(s.Caches) > 0 {
+		names := make([]api.PackageCacheName, 0, len(s.Caches))
+		for _, c := range s.Caches {
+			names = append(names, api.PackageCacheName(c))
+		}
+		req.Caches = &names
 	}
 	if len(s.Env) > 0 {
 		req.Env = ptr(maps.Clone(s.Env))
@@ -1127,6 +1137,19 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	}
 	if !sameShadows(s.Shadows, strs(now.Shadows)) {
 		add("shadows", strings.Join(s.Shadows, ", "), defaultString(strings.Join(strs(now.Shadows), ", "), "none"))
+	}
+	wantCaches, haveCaches := slices.Sorted(slices.Values(s.Caches)), []string{}
+	if sb.Caches != nil {
+		for _, c := range sb.Caches.Names {
+			haveCaches = append(haveCaches, string(c))
+		}
+		slices.Sort(haveCaches)
+	}
+	switch {
+	case !slices.Equal(wantCaches, haveCaches):
+		add("caches", defaultString(strings.Join(wantCaches, ", "), "none"), defaultString(cleanText(strings.Join(haveCaches, ", "), 256), "none"))
+	case sb.Caches != nil && sb.Caches.Scope != api.PackageCacheScopeProject:
+		add("caches", "shared by the project", "shared by all projects")
 	}
 	haveSSH := sb.SshAgent != nil && boolOr(sb.SshAgent.Enabled)
 	switch {

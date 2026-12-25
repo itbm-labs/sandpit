@@ -269,6 +269,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.Helper = sb.Helper.clone()
 	c.Builder = sb.Builder.clone()
 	c.Kit = sb.Kit.clone()
+	c.Caches = sb.Caches.clone()
 	c.ShadowDirs = slices.Clone(sb.ShadowDirs)
 	if sb.Pending != nil {
 		p := sb.Pending.clone()
@@ -289,6 +290,10 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	}
 	c.SharedWith = slices.Clone(sb.SharedWith)
 	c.Review = sb.Review.Clone()
+	if sb.ForkedFrom != nil {
+		f := *sb.ForkedFrom
+		c.ForkedFrom = &f
+	}
 	c.History = sb.History.clone()
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}

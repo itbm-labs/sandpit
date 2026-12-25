@@ -57,6 +57,8 @@ export interface MockState {
   /** patches are the patches of each sandbox in review mode, by sandbox ID and then by path. */
   patches: Record<string, Record<string, string>>;
   ports: Record<string, api.Port[]>;
+  /** checkpoints are the checkpoints of each sandbox, by sandbox ID, the oldest first. */
+  checkpoints: Record<string, api.Checkpoint[]>;
   /** conversation tells that the agents have an earlier conversation (TerminalService.Continue). */
   conversation: boolean;
   /** usage are the samples of SandboxService.Usage, by sandbox ID. */
@@ -642,6 +644,7 @@ export function demoState(now: number): MockState {
     builds: [],
     diffs: { "sb-2b81d0": review.diff },
     patches: { "sb-2b81d0": review.patches },
+    checkpoints: {},
     ports: {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },

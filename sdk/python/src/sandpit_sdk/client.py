@@ -36,6 +36,11 @@ from ._generated.models import (
     Budget,
     BudgetStatus,
     BuildCacheClear,
+    Checkpoint,
+    CheckpointCreate,
+    CheckpointDiff,
+    CheckpointPart,
+    CheckpointRestore,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -64,6 +69,7 @@ from ._generated.models import (
     NetworkRecord,
     Operation,
     OrgPolicy,
+    PackageCache,
     Policy,
     PolicyCheckRequest,
     PolicyCheckResult,
@@ -79,9 +85,12 @@ from ._generated.models import (
     ReviewDiff,
     ReviewExpect,
     Sandbox,
+    SandboxBranch,
+    SandboxBranchCreate,
     SandboxBundleManifest,
     SandboxCreate,
     SandboxDisplay,
+    SandboxFork,
     SandboxImportCheck,
     SandboxImportPlan,
     SandboxKit,
@@ -101,6 +110,9 @@ from ._generated.models import (
     Skill,
     SSHEndpoint,
     SystemInfo,
+    Task,
+    TaskCreate,
+    TaskPick,
     Template,
     TemplatePruneResult,
     TemplateSave,
@@ -1236,6 +1248,158 @@ class Client(_Common):
         """Copy the selected changes of a sandbox in review mode to the host workspace, or discard them."""
         return self._retry(lambda key: _ops.apply_sandbox_changes(sandbox, req, key), idempotency_key)
 
+    # Checkpoints and forks. checkpoint is the ID or the name of a
+    # checkpoint, or "latest".
+
+    def list_checkpoints(self, sandbox: str) -> list[Checkpoint]:
+        """List the checkpoints of a sandbox, the oldest first."""
+        return self._execute(_ops.list_checkpoints(sandbox))
+
+    def get_checkpoint(self, sandbox: str, checkpoint: str) -> Checkpoint:
+        """Get one checkpoint of a sandbox."""
+        return self._execute(_ops.get_checkpoint(sandbox, checkpoint))
+
+    def create_checkpoint(
+        self,
+        sandbox: str,
+        req: CheckpointCreate | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that copies the state of a sandbox.
+
+        The state is the disk, and in direct and review mode also the files
+        of the workspace. A running sandbox runs on. After wait, the field
+        checkpoint of the operation is the new checkpoint.
+        """
+        return self._retry(lambda key: _ops.create_checkpoint(sandbox, req, key), idempotency_key)
+
+    def restore_checkpoint(
+        self,
+        sandbox: str,
+        checkpoint: str,
+        req: CheckpointRestore | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that puts the state of a checkpoint back.
+
+        A restore of the disk stops a running sandbox, and starts it again.
+        The daemon first makes a checkpoint of the state of now: after wait,
+        it is the field checkpoint of the operation.
+        """
+        return self._retry(lambda key: _ops.restore_checkpoint(sandbox, checkpoint, req, key), idempotency_key)
+
+    def remove_checkpoint(self, sandbox: str, checkpoint: str) -> Checkpoint:
+        """Remove a checkpoint of a sandbox, and return it."""
+        return self._execute(_ops.remove_checkpoint(sandbox, checkpoint))
+
+    def diff_checkpoint(
+        self,
+        sandbox: str,
+        checkpoint: str,
+        *,
+        to: str | None = None,
+        parts: Sequence[CheckpointPart | str] | None = None,
+        patch: bool = False,
+    ) -> CheckpointDiff:
+        """List the files that changed between a checkpoint and another state.
+
+        to is another checkpoint. With no value, it is the state of now.
+        patch also gives the changes of the workspace as a patch. The paths
+        and the patch come from the sandbox: escape the control characters
+        before you show them on a terminal.
+        """
+        return self._execute(_ops.diff_checkpoint(sandbox, checkpoint, to, parts, patch))
+
+    def fork_sandbox(
+        self,
+        sandbox: str,
+        req: SandboxFork | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that makes a new sandbox from the state of a sandbox.
+
+        The source does not change, and it can run on. After wait, the field
+        sandbox of the operation is the new sandbox.
+        """
+        return self._retry(lambda key: _ops.fork_sandbox(sandbox, req, key), idempotency_key)
+
+    # Tasks and branches. task is the name or the ID of a task, and attempt is
+    # a number from 1.
+
+    def create_branch(
+        self,
+        sandbox: str,
+        req: SandboxBranchCreate | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that makes a Git branch from the work of a sandbox.
+
+        The branch is in the host repository. After wait, the field branch of
+        the operation is the result. Its branch is empty when the sandbox has
+        no work.
+        """
+        return self._retry(lambda key: _ops.create_branch(sandbox, req, key), idempotency_key)
+
+    def list_tasks(self) -> list[Task]:
+        """List the tasks, the newest first."""
+        return self._execute(_ops.list_tasks())
+
+    def get_task(self, task: str) -> Task:
+        """Get a task with its attempts."""
+        return self._execute(_ops.get_task(task))
+
+    def create_task(self, req: TaskCreate | Mapping[str, Any], *, idempotency_key: str | None = None) -> Task:
+        """Run a prompt in more than one sandbox, in the background.
+
+        There is no operation: read the task again until active is false.
+        """
+        return self._retry(lambda key: _ops.create_task(req, key), idempotency_key)
+
+    def stop_task(self, task: str, *, attempt: int | None = None, idempotency_key: str | None = None) -> Task:
+        """Stop all the attempts of a task that did not end, or only one attempt."""
+        return self._retry(lambda key: _ops.stop_task(task, attempt, key), idempotency_key)
+
+    def remove_task(self, task: str, *, force: bool = False) -> None:
+        """Remove a task, its results and its sandboxes.
+
+        A task with an attempt that did not end needs force.
+        """
+        self._execute(_ops.remove_task(task, force))
+
+    def pick_task_attempt(
+        self,
+        task: str,
+        attempt: int,
+        req: TaskPick | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> SandboxBranch:
+        """Make a Git branch of the host repository from the result of an attempt."""
+        return self._retry(lambda key: _ops.pick_task_attempt(task, attempt, req, key), idempotency_key)
+
+    def task_log(self, task: str, attempt: int, *, check: bool = False, offset: int = 0) -> ByteStream:
+        """Return the output of the agent of an attempt, or of its check command.
+
+        offset leaves out this number of bytes from the start. The output
+        comes from the sandbox: escape the control characters before you show
+        it on a terminal. Close the stream at the end.
+        """
+        return self._open_stream(_ops.task_log(task, attempt, check, offset))
+
+    def task_diff(self, task: str, attempt: int, *, to: int | None = None) -> ByteStream:
+        """Return the changes of an attempt as a patch in the format of git diff.
+
+        With to, the patch goes from the result of the attempt to the result
+        of the attempt to. The patch comes from the sandbox: escape the
+        control characters before you show it on a terminal. Close the stream
+        at the end.
+        """
+        return self._open_stream(_ops.task_diff(task, attempt, to))
+
     # Long operations.
 
     def get_operation(self, id: str) -> Operation:
@@ -1722,6 +1886,14 @@ class Client(_Common):
     def remove_volume(self, name: str, *, sandbox: str | None = None) -> None:
         """Remove a volume. sandbox selects a sandbox volume."""
         self._execute(_ops.remove_volume(name, sandbox))
+
+    def list_package_caches(self) -> list[PackageCache]:
+        """List the package caches that sandboxes share."""
+        return self._execute(_ops.list_package_caches())
+
+    def remove_package_cache(self, id: str) -> None:
+        """Remove a package cache and its files. No running sandbox can use it."""
+        self._execute(_ops.remove_package_cache(id))
 
     # The conversations of the agents that the daemon keeps.
 
@@ -2339,6 +2511,158 @@ class AsyncClient(_Common):
         """Copy the selected changes of a sandbox in review mode to the host workspace, or discard them."""
         return await self._retry(lambda key: _ops.apply_sandbox_changes(sandbox, req, key), idempotency_key)
 
+    # Checkpoints and forks. checkpoint is the ID or the name of a
+    # checkpoint, or "latest".
+
+    async def list_checkpoints(self, sandbox: str) -> list[Checkpoint]:
+        """List the checkpoints of a sandbox, the oldest first."""
+        return await self._execute(_ops.list_checkpoints(sandbox))
+
+    async def get_checkpoint(self, sandbox: str, checkpoint: str) -> Checkpoint:
+        """Get one checkpoint of a sandbox."""
+        return await self._execute(_ops.get_checkpoint(sandbox, checkpoint))
+
+    async def create_checkpoint(
+        self,
+        sandbox: str,
+        req: CheckpointCreate | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that copies the state of a sandbox.
+
+        The state is the disk, and in direct and review mode also the files
+        of the workspace. A running sandbox runs on. After wait, the field
+        checkpoint of the operation is the new checkpoint.
+        """
+        return await self._retry(lambda key: _ops.create_checkpoint(sandbox, req, key), idempotency_key)
+
+    async def restore_checkpoint(
+        self,
+        sandbox: str,
+        checkpoint: str,
+        req: CheckpointRestore | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that puts the state of a checkpoint back.
+
+        A restore of the disk stops a running sandbox, and starts it again.
+        The daemon first makes a checkpoint of the state of now: after wait,
+        it is the field checkpoint of the operation.
+        """
+        return await self._retry(lambda key: _ops.restore_checkpoint(sandbox, checkpoint, req, key), idempotency_key)
+
+    async def remove_checkpoint(self, sandbox: str, checkpoint: str) -> Checkpoint:
+        """Remove a checkpoint of a sandbox, and return it."""
+        return await self._execute(_ops.remove_checkpoint(sandbox, checkpoint))
+
+    async def diff_checkpoint(
+        self,
+        sandbox: str,
+        checkpoint: str,
+        *,
+        to: str | None = None,
+        parts: Sequence[CheckpointPart | str] | None = None,
+        patch: bool = False,
+    ) -> CheckpointDiff:
+        """List the files that changed between a checkpoint and another state.
+
+        to is another checkpoint. With no value, it is the state of now.
+        patch also gives the changes of the workspace as a patch. The paths
+        and the patch come from the sandbox: escape the control characters
+        before you show them on a terminal.
+        """
+        return await self._execute(_ops.diff_checkpoint(sandbox, checkpoint, to, parts, patch))
+
+    async def fork_sandbox(
+        self,
+        sandbox: str,
+        req: SandboxFork | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that makes a new sandbox from the state of a sandbox.
+
+        The source does not change, and it can run on. After wait, the field
+        sandbox of the operation is the new sandbox.
+        """
+        return await self._retry(lambda key: _ops.fork_sandbox(sandbox, req, key), idempotency_key)
+
+    # Tasks and branches. task is the name or the ID of a task, and attempt is
+    # a number from 1.
+
+    async def create_branch(
+        self,
+        sandbox: str,
+        req: SandboxBranchCreate | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> Operation:
+        """Start the operation that makes a Git branch from the work of a sandbox.
+
+        The branch is in the host repository. After wait, the field branch of
+        the operation is the result. Its branch is empty when the sandbox has
+        no work.
+        """
+        return await self._retry(lambda key: _ops.create_branch(sandbox, req, key), idempotency_key)
+
+    async def list_tasks(self) -> list[Task]:
+        """List the tasks, the newest first."""
+        return await self._execute(_ops.list_tasks())
+
+    async def get_task(self, task: str) -> Task:
+        """Get a task with its attempts."""
+        return await self._execute(_ops.get_task(task))
+
+    async def create_task(self, req: TaskCreate | Mapping[str, Any], *, idempotency_key: str | None = None) -> Task:
+        """Run a prompt in more than one sandbox, in the background.
+
+        There is no operation: read the task again until active is false.
+        """
+        return await self._retry(lambda key: _ops.create_task(req, key), idempotency_key)
+
+    async def stop_task(self, task: str, *, attempt: int | None = None, idempotency_key: str | None = None) -> Task:
+        """Stop all the attempts of a task that did not end, or only one attempt."""
+        return await self._retry(lambda key: _ops.stop_task(task, attempt, key), idempotency_key)
+
+    async def remove_task(self, task: str, *, force: bool = False) -> None:
+        """Remove a task, its results and its sandboxes.
+
+        A task with an attempt that did not end needs force.
+        """
+        await self._execute(_ops.remove_task(task, force))
+
+    async def pick_task_attempt(
+        self,
+        task: str,
+        attempt: int,
+        req: TaskPick | Mapping[str, Any] | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> SandboxBranch:
+        """Make a Git branch of the host repository from the result of an attempt."""
+        return await self._retry(lambda key: _ops.pick_task_attempt(task, attempt, req, key), idempotency_key)
+
+    async def task_log(self, task: str, attempt: int, *, check: bool = False, offset: int = 0) -> AsyncByteStream:
+        """Return the output of the agent of an attempt, or of its check command.
+
+        offset leaves out this number of bytes from the start. The output
+        comes from the sandbox: escape the control characters before you show
+        it on a terminal. Close the stream at the end.
+        """
+        return await self._open_stream(_ops.task_log(task, attempt, check, offset))
+
+    async def task_diff(self, task: str, attempt: int, *, to: int | None = None) -> AsyncByteStream:
+        """Return the changes of an attempt as a patch in the format of git diff.
+
+        With to, the patch goes from the result of the attempt to the result
+        of the attempt to. The patch comes from the sandbox: escape the
+        control characters before you show it on a terminal. Close the stream
+        at the end.
+        """
+        return await self._open_stream(_ops.task_diff(task, attempt, to))
+
     async def get_operation(self, id: str) -> Operation:
         """Get a long operation."""
         return await self._execute(_ops.get_operation(id))
@@ -2717,6 +3041,14 @@ class AsyncClient(_Common):
     async def remove_volume(self, name: str, *, sandbox: str | None = None) -> None:
         """Remove a volume."""
         await self._execute(_ops.remove_volume(name, sandbox))
+
+    async def list_package_caches(self) -> list[PackageCache]:
+        """List the package caches that sandboxes share."""
+        return await self._execute(_ops.list_package_caches())
+
+    async def remove_package_cache(self, id: str) -> None:
+        """Remove a package cache and its files."""
+        await self._execute(_ops.remove_package_cache(id))
 
     async def list_history(
         self, *, workspace: str | None = None, agent: str | None = None, sandbox: str | None = None

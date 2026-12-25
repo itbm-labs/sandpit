@@ -321,6 +321,12 @@ type Server struct {
 	reviews map[string]*reviewData
 	// logins holds the OAuth logins on the host (login.go).
 	logins loginState
+	// checkpoints holds the checkpoints (checkpoints.go).
+	checkpoints checkpointState
+	// tasks holds the tasks and the result of a branch (tasks.go).
+	tasks taskState
+	// packageCaches are the package caches (caches.go).
+	packageCaches []api.PackageCache
 
 	// DropEventsAfter closes an event stream after this number of events,
 	// once for each value. Zero turns it off.
@@ -943,6 +949,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		return
 	}
 	s.createMCPOptions(&req, &sb)
+	createCacheOptions(&req, &sb)
 	if e := s.createDisplayOptions(&req, &sb); e != nil {
 		writeAPIError(w, e)
 		return
@@ -2183,6 +2190,10 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 		if !s.NoUpdate {
 			u.State, u.LastUsedAt, u.LimitBytes = &sb.State, sb.LastUsedAt, sb.Resources.DiskBytes
 		}
+		if n := len(s.checkpoints.lists[sb.Id]); n > 0 {
+			u.CheckpointBytes = ptr(int64(n) << 20)
+			du.TotalBytes += *u.CheckpointBytes
+		}
 		du.Sandboxes = append(du.Sandboxes, u)
 		du.TotalBytes += 1 << 20
 	}
@@ -2203,6 +2214,14 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	if !s.NoMirror {
 		du.MirrorBytes = ptr(s.MirrorBytes)
 		du.TotalBytes += s.MirrorBytes
+	}
+	if len(s.packageCaches) > 0 {
+		n := int64(0)
+		for _, c := range s.packageCaches {
+			n += deref(c.SizeBytes)
+		}
+		du.PackageCacheBytes = &n
+		du.TotalBytes += n
 	}
 	writeJSON(w, http.StatusOK, du)
 }

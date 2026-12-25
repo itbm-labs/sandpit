@@ -55,6 +55,19 @@ Sandboxes and workspaces:
   when the sandbox stops. `rm`, `prune` and `reset` ask before they delete
   work that is not on the host. `--include` and `--include-uncommitted` copy
   host files into the clone.
+- Checkpoints of the disk and of the workspace of a sandbox. `sandpit
+  checkpoint` makes, compares and restores them, and `sandpit fork` makes a new
+  sandbox from the state of another one. A checkpoint before each
+  `sandpit apply` lets you undo the apply. See
+  [Checkpoints and forks](docs/checkpoints.md).
+- `sandpit task`, which runs one prompt in more than one sandbox and compares
+  the results, and `sandpit pr`, which opens a pull request with the work of a
+  sandbox. See [Parallel agents and pull requests](docs/parallel-agents.md).
+- Package caches with `--cache`, which sandboxes of the same project share.
+  `sandpit cache` lists and removes them. See
+  [Package caches](docs/package-caches.md).
+- `sandpit kit volumes prune`, which removes the volumes of removed sandboxes.
+- The host gets the disk space back when you delete files in a microVM.
 - Git worktrees with `--worktree` and `--from`. `sandpit rm --worktree`
   removes the worktree when no work is lost.
 - Checks of the Git hooks, the Git configuration and other files that a

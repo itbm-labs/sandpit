@@ -56,6 +56,8 @@ func (a *agent) opQuiesce(req guestproto.Request, st net.Conn) {
 func (a *agent) quiesce(timeout time.Duration) int {
 	a.stopMu.Lock()
 	defer a.stopMu.Unlock()
+	// A stopped process cannot end.
+	a.freeze.close()
 	a.log.printf("quiesce: ending all processes (timeout %v)", timeout)
 	a.gate.close()
 	left := a.endProcesses("quiesce", timeout, a.execs.quiesce, a.reaper.confineHolder())

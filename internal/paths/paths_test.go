@@ -375,6 +375,8 @@ func TestRemoteKitOrgPaths(t *testing.T) {
 		{"RemoteTLSDir", p.RemoteTLSDir(), "/d/remote-tls"},
 		{"HostsFile", p.HostsFile(), "/c/hosts.yaml"},
 		{"ImportDir", p.ImportDir(), "/d/import"},
+		{"CheckpointsDir", p.CheckpointsDir(), "/d/checkpoints"},
+		{"SandboxCheckpointsDir", p.SandboxCheckpointsDir("sb-1"), "/d/checkpoints/sb-1"},
 		{"DaemonIDFile", p.DaemonIDFile(), "/d/daemon-id"},
 		{"MCPFile", p.MCPFile(), "/c/mcp.yaml"},
 		{"KitGrantsFile", p.KitGrantsFile(), "/c/kit-grants.json"},

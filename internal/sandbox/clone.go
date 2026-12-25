@@ -100,6 +100,8 @@ func checkCloneState(sb *Sandbox) error {
 		return errors.New("the clone path is not the working folder")
 	case c.Remote != cloneRemote(sb.Name):
 		return errors.New("the clone remote does not have the name of the sandbox")
+	case c.Start != "" && !workspace.ValidObjectID(c.Start):
+		return errors.New("the first commit of the clone is not valid")
 	}
 	return checkCloneCounts(c)
 }
@@ -474,10 +476,16 @@ func (m *manager) finishClone(ctx context.Context, e *entry, progress func(strin
 		})
 		return xerr
 	}
+	// The clone has this commit, or an older one when the user made a commit
+	// in between. workBase looks for a commit in common, so both are good.
+	start, _, err := workspace.HeadOf(ctx, sb.Clone.Source)
+	if err != nil {
+		m.log.Warn("cannot read the commit that a clone starts from", "sandbox", sb.Name, "repo", sb.Clone.Source, "err", err)
+	}
 	m.update(e, func(s *Sandbox) {
 		if s.Clone != nil {
 			c := *s.Clone
-			c.Ready, c.Unchecked = true, true
+			c.Ready, c.Start, c.Unchecked = true, start, true
 			// A copy, so that a snapshot of before does not change.
 			s.Clone = &c
 			finish(s)

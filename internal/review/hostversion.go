@@ -139,9 +139,10 @@ func (s *State) HostVersions(ctx context.Context, entries []guestproto.ReviewEnt
 }
 
 // syncable tells if the guest agent can replace the upper entry e of the
-// record: a file or a removed entry that apply copied.
+// record: a file or a removed entry that apply copied. An undone change stays
+// in the sandbox: the older host version must not replace it.
 func (r Record) syncable(e *guestproto.ReviewEntry) bool {
-	if r.Type != e.Type || r.RawName || e.RawName || e.Redirect {
+	if r.Undone || r.Type != e.Type || r.RawName || e.RawName || e.Redirect {
 		return false
 	}
 	switch r.Type {

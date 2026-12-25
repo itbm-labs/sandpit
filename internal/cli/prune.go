@@ -23,11 +23,12 @@ func (a *app) pruneCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "prune",
 		Short: "Remove all stopped sandboxes",
-		Long: `Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the changes of review mode that are not applied, and the work in
-clone mode that is not on the host: commits, files that are not committed and
-Git stash entries. This work is lost with the disks. The numbers come from the
-last check of each sandbox. The question also names the sandboxes whose
+		Long: `Prune removes all stopped sandboxes, their disks and their checkpoints. It asks
+first. The question gives the checkpoints that you made, the changes of review
+mode that are not applied, and the work in clone mode that is not on the host:
+commits, files that are not committed and Git stash entries. This work is lost
+with the disks. The numbers of the changes and of the work come from the last
+check of each sandbox. The question also names the sandboxes whose
 conversations are perhaps not in the history (sandpit history). To copy them,
 start such a sandbox and stop it again.
 
@@ -43,7 +44,8 @@ sandbox must then agree with all filters:
 
 --dry-run shows what prune removes, and removes nothing.
 
-Prune does not remove templates. See sandpit template prune.`,
+Prune does not remove templates and package caches. See sandpit template prune
+and sandpit cache prune.`,
 		Example: `  sandpit prune
   sandpit prune --dry-run
   sandpit prune --filter until=7d`,
@@ -82,7 +84,11 @@ Prune does not remove templates. See sandpit template prune.`,
 				for _, f := range filter.text {
 					argv = append(argv, "--filter", f)
 				}
-				if err := a.confirm(removeQuestion(plural(len(list), "stopped sandbox"), list), quoteArgs(argv)); err != nil {
+				q, err := a.removeQuestion(cmd.Context(), c, plural(len(list), "stopped sandbox"), list)
+				if err != nil {
+					return err
+				}
+				if err := a.confirm(q, quoteArgs(argv)); err != nil {
 					return err
 				}
 			}
@@ -319,7 +325,7 @@ func (a *app) dfCmd() *cobra.Command {
 	var verbose bool
 	cmd := &cobra.Command{
 		Use:   "df",
-		Short: "Show the disk usage of templates, sandboxes, the registry mirror and the build cache",
+		Short: "Show the disk usage of templates, sandboxes, checkpoints and caches",
 		Long: `Df shows the disk space that Sandpit uses on the host.
 
 --verbose also shows each template, the volumes of kits, and the state, the disk
@@ -328,7 +334,10 @@ limit and the last use of each sandbox. It helps to find what you can remove:
   sandpit prune                 the stopped sandboxes
   sandpit template prune        the files of pulls that stopped
   sandpit template prune --all  the templates that no sandbox uses
-  sandpit template cache prune  the build cache`,
+  sandpit template cache prune  the build cache
+  sandpit cache prune           the package caches that no sandbox has
+  sandpit checkpoint rm         a checkpoint of a sandbox
+  sandpit kit volumes prune     the volumes of sandboxes that you removed`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -402,6 +411,9 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 			details = append(details, "limit "+humanSize(*s.LimitBytes))
 		}
 		row("sandbox", s.Name, s.Bytes, strings.Join(details, ", "))
+		if n := val(s.CheckpointBytes); n > 0 {
+			row("checkpoints", s.Name, n, "")
+		}
 	}
 	volumes := int64(0)
 	for _, v := range val(du.Volumes) {
@@ -412,6 +424,9 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 	}
 	if !verbose && volumes > 0 {
 		row("volumes", "", volumes, "")
+	}
+	if n := val(du.PackageCacheBytes); n > 0 {
+		row("package caches", "", n, "the caches of --cache that sandboxes share")
 	}
 	if du.MirrorBytes != nil {
 		row("mirror", "", *du.MirrorBytes, "the cache of the registry mirror")

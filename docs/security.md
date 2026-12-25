@@ -746,6 +746,110 @@ token that you or the agent typed into the sandbox, an SSH key that you
 made there, or a value in another encoding. Examine a sandbox before you
 save it, and before you give a saved template to other people.
 
+## Checkpoints and forks
+
+A [checkpoint](checkpoints.md) is a copy of the disk of a sandbox and of the
+files of its workspace. It stays in the data folder of the daemon.
+
+- The disk part has untrusted data of the guest. The copy never follows a
+  symbolic link of the guest. On gVisor with no root, `sandpit-vmm` makes the
+  copy in the user namespace of the sandbox. The host never mounts the disk
+  image of a microVM: an export VM reads it.
+- The daemon does not run Git in your repository for the workspace part. It
+  uses a private repository with a fixed configuration: no hooks, no
+  filters, no attributes and no configuration of the workspace, the user or
+  the system. The agent can change your repository, but these changes have no
+  effect on the copy.
+- A restore writes the files with no symbolic link in the path, and never
+  writes a path that a host can read as `.git`. It does not change a branch,
+  the index or the stash.
+- A restore of the workspace brings back the files that the agent wrote
+  before the checkpoint, also files that can run code on the host. In direct
+  mode, these files were in your workspace before.
+- The guest agent pauses the writes of the sandbox for at most 5 minutes. The
+  pause ends by itself when the daemon stops.
+- A fork gets new credential placeholders and its own policy scope. It has
+  the network rules of its source. It does not get the secrets that only the
+  source has.
+- An API token needs the scope `run`. A token with roots can make the new
+  folder or the worktree of a fork only in its roots.
+
+Risks that stay:
+
+- A checkpoint has all the files on the disk of the sandbox, also a token
+  that you or the agent typed into it. The copy of the workspace has the
+  files that Git does not ignore, for example a `.env` file that is not in
+  `.gitignore`. When you delete such a file, the checkpoint keeps it. Remove
+  the checkpoint too.
+- A fork has the same disk as its source. When the agent of the source ran
+  harmful code, the fork has it too. To go back, use a checkpoint from
+  before.
+
+## Tasks and pull requests
+
+[`sandpit task` and `sandpit pr`](parallel-agents.md) bring the commits and the
+files of an agent into a Git repository of the host. All of this is untrusted
+data.
+
+- The daemon first puts the objects of a sandbox in a folder of its own. There,
+  Git checks each object, and that no object is missing. Only then does the
+  daemon add the objects to the repository.
+- The daemon and the CLI read the repository through a private Git directory.
+  So no hook, no filter, no file system monitor and no other command of the
+  repository configuration runs. An agent in direct mode can change this
+  configuration.
+- The daemon writes only one branch, and moves it only forward. It refuses a
+  branch that a work tree has checked out. It never writes to a remote
+  repository.
+- The CLI pushes the branch, with the Git credentials of the user, after a
+  yes. The push uses the Git configuration of the user and of the system. From
+  the repository, it takes only the URL of the remote, and shows this URL
+  before the question. It accepts only the transports `https`, `http`, `ssh`,
+  `git` and `file`. It never pushes with force.
+- The sandbox gets no Git credential and no answer of the remote repository.
+- A task sandbox has the same protection as each other sandbox. The check
+  command of a task runs in the sandbox, not on the host.
+- An API token needs the scope `run`. The repository must be in the roots of
+  the token.
+
+Risks that stay:
+
+- A CI service can run code of the branch when you push it, also with its
+  secrets. `sandpit pr` warns you about new and changed CI files. But a CI job
+  can also run other files, for example the tests.
+- A check that passes does not tell that the work is safe. The agent can
+  change the tests, and it can write the files that the check runs.
+
+## Package caches
+
+A [package cache](package-caches.md) is a folder on the host that more than
+one sandbox can write to. It is off by default.
+
+- A sandbox can change a package or a build result in the cache, and another
+  sandbox can then run it. So a cache makes the isolation between the
+  sandboxes that share it weaker. It gives a sandbox no access to the other
+  sandbox itself, to its workspace or to the host.
+- The default scope is one project: a Git repository with its linked
+  worktrees, or one workspace folder. The daemon checks that a linked
+  worktree is real. The Git files in a workspace thus cannot select the cache
+  of another project.
+- Only the flag `--cache-scope all` or the API shares a cache between
+  projects. The sandbox then has a warning. `sandpit.yaml` cannot do it, and
+  an API token needs the scope `admin` for it.
+- A cache has no folder with tokens, settings or installed programs of a
+  package manager.
+- The daemon never runs the files of a cache. It reads their sizes and
+  deletes them, and it does not follow a symbolic link out of the folder.
+- The folders are in `<data>/package-caches/` with the mode 0700, so other
+  users of the host cannot read them.
+
+Risks that stay:
+
+- A cache keeps a bad package after you remove the sandbox that wrote it.
+  Remove the cache too: `sandpit cache rm ID`.
+- A sandbox can fill the disk of the host through a cache. The disk limit of
+  the sandbox does not include the cache.
+
 ## Registry mirror
 
 The registry mirror lets Docker Engine in a sandbox pull images through the

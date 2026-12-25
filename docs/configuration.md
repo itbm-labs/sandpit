@@ -282,6 +282,12 @@ credential_helpers:
   cache_ttl: 5m
 drivers:
   plugins: []
+checkpoints:
+  before_run: false
+  before_apply: true
+  keep: 10
+tasks:
+  parallel: 0
 updates:
   check: false
 detach_keys: ctrl-p,ctrl-q
@@ -404,6 +410,10 @@ detach_keys: ctrl-p,ctrl-q
 | `drivers.plugins[].path` | none | The absolute path of the program. |
 | `drivers.plugins[].sha256` | none | The SHA-256 digest of the program, as 64 hex digits. The daemon does not start a program with another digest. |
 | `drivers.plugins[].args` | empty | The arguments of the program, at most 64. Errors do not show the arguments. |
+| `checkpoints.before_run` | `false` | Make a checkpoint of a sandbox before its agent starts. The checkpoint has the disk and the workspace. A change has an effect at once. See [Automatic checkpoints](checkpoints.md#automatic-checkpoints). |
+| `checkpoints.before_apply` | `true` | Make a checkpoint of the host workspace before `sandpit apply` writes the changes of a sandbox in review mode. A change has an effect at once. See [Automatic checkpoints](checkpoints.md#automatic-checkpoints). |
+| `checkpoints.keep` | `10` | The number of automatic checkpoints that a sandbox keeps, from 1 to 100. The daemon removes the oldest ones. It never removes a checkpoint that you made. A change has an effect at the next checkpoint. |
+| `tasks.parallel` | `0` | The largest number of attempts of `sandpit task run` that run at the same time, for all tasks together, from 0 to 64. `0` means half of the host CPUs, at least 1 and at most 4. A change has an effect when the next attempt starts. See [Attempts that run at the same time](parallel-agents.md#attempts-that-run-at-the-same-time). |
 | `updates.check` | `false` | Look for a new version of Sandpit. With `true`, the CLI asks GitHub for the latest release at most one time each day, and tells you in the terminal when there is one. It sends no data about you or your computer. Only the CLI on the computer of the file reads this key. The desktop app has its own key `update_channel`. A change has an effect at once. See [Look for a new version each day](install.md#look-for-a-new-version-each-day). |
 | `detach_keys` | `ctrl-p,ctrl-q` | The keys that detach your terminal from a session, for `run`, `attach`, `exec -t` and the terminal dashboard. The syntax is that of Docker: keys with a comma between them. A key is one character, or `ctrl-` with a letter or one of `@`, `[`, `\`, `]`, `^`, `_`, for example `ctrl-a,d`. An empty value (`""`) turns the keys off. Only the CLI reads this key, from the file of its own computer, also with `--host`. The flag `--detach-keys` changes the keys for one command. A change has an effect at the next command. |
 
@@ -972,7 +982,7 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Folder | Default | Contents |
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `agents/`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
-| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `history/`, `usage/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `layout.json`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/`, `skills/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `history/`, `usage/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `checkpoints/`, `package-caches/`, `tasks/`, `daemon-id`, `layout.json`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/`, `skills/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `notifications.json`, `cli-shown.json`, `agent-builds/`, `guard/`, `setup/` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `~/.sandpit/run` on macOS, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
@@ -1051,6 +1061,8 @@ read the XDG variables there.
 | `<data>/templates/` | The pulled templates: an OCI image layout, and the unpacked files for the gVisor backend in `layers/` and `rootfs/`. Templates with the same lower layers share the folders in `layers/`. See [Shared layers](templates.md#shared-layers). |
 | `<data>/templates/disks/` | The base disks and the layers disks of the microVM backends: read-only disk files `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image, or a hash of the layers for a disk that templates can share. All sandboxes of a template share its disks. See [Base disks](templates.md#base-disks). |
 | `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. The disk of a microVM sandbox is the sparse file `disk.img`. Its size is the disk limit. |
+| `<data>/checkpoints/<id>/` | The checkpoints of each sandbox: one folder for each checkpoint, and `workspace.git`, the private Git repository with the copies of the workspace. See [Checkpoints and forks](checkpoints.md). |
+| `<data>/tasks/<id>/` | The tasks of `sandpit task run`: `task.json`, and the logs and the result of each attempt. See [Parallel agents and pull requests](parallel-agents.md). |
 | `<data>/history/` | The conversations of the agents that Sandpit keeps: one folder for each conversation, with `entry.json` and the files. They can have secrets. Mode 0600. See [Conversation history](history.md). |
 | `<data>/usage/` | The tokens of the agents: one file for each day, and `budgets.json` with the budgets of the sandboxes. They have only numbers and names. Mode 0600. Sandpit removes a file after 400 days. See [Tokens, cost and budgets](usage.md). |
 | `<data>/mirror/` | The cache of the registry mirror: image manifests and blobs, which the mirror finds by their digests. `mirror.max_size` sets the maximum size. |
@@ -1061,6 +1073,7 @@ read the XDG variables there.
 | `<data>/layout.json` | The version of the layout of the data folder, and the version of the last daemon that used the folder. An earlier version of Sandpit does not start with a layout that it does not know. |
 | `<data>/kit-builds.json` | The index of the local cache of `sandpit kit build`. |
 | `<data>/volumes/` | The kit volumes. A volume stays when its sandbox is removed. |
+| `<data>/package-caches/` | The package caches that sandboxes share. A cache stays when its sandboxes are removed. See [Package caches](package-caches.md). |
 | `<data>/host-mounts/` | The host mounts of kits. |
 | `<data>/skills/` | The [skills](skills.md) that you added, with the source, the commit and the license of each one. |
 | `<data>/plugins/` | The sockets and the logs of the driver plug-ins (`drivers.plugins`). |

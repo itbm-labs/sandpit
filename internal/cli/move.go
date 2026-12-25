@@ -60,8 +60,14 @@ Secret values and OAuth logins never move. The target uses its own
 secrets for the services and the custom secrets of the sandbox. Set them
 on the target host. A sandbox can have secrets in its own scope. Move
 removes these secrets with the sandbox on the source, so move shows their
-names and asks first. --force does not ask. With --no-input, move stops
-and shows the command with --force.
+names and asks first.
+
+The checkpoints of the sandbox do not move. Move removes them with the
+sandbox on the source, so move asks first when you made some of them. To
+keep them, use --keep.
+
+--force does not ask. With --no-input, move stops and shows the command
+with --force.
 
 The CLI connects to HOST with the saved credentials of the host.
 SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.`,
@@ -84,7 +90,7 @@ SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.`,
 	fs.BoolVar(&o.keep, "keep", false, "keep the sandbox on the source, stopped")
 	fs.BoolVar(&o.start, "start", false, "start the sandbox on the target (default: when it ran on the source)")
 	fs.BoolVar(&o.noStart, "no-start", false, "do not start the sandbox on the target")
-	fs.BoolVar(&o.force, "force", false, "do not ask before move removes the secrets of the sandbox on the source")
+	fs.BoolVar(&o.force, "force", false, "do not ask before move removes the secrets and the checkpoints of the sandbox on the source")
 	return cmd
 }
 
@@ -133,10 +139,12 @@ func (a *app) moveSandbox(cmd *cobra.Command, name, host string, o moveOpts) err
 	}
 	a.infof("Moving sandbox %s to %s...", clean(name), clean(host))
 	res, err := move(mo)
-	if errors.Is(err, client.ErrSecretsStay) {
-		a.warnf("%s", oneLine(err.Error()))
+	if stay := stayText(err); stay != "" {
+		for _, line := range strings.Split(err.Error(), "\n") { // one for each error
+			a.warnf("%s", oneLine(line))
+		}
 		retry := a.moveCommand(name, host, o) + " --force"
-		if err := a.confirm("These secrets stay here and are removed with the sandbox. Move anyway?", retry); err != nil {
+		if err := a.confirm("These "+stay+" stay here and are removed with the sandbox. Move anyway?", retry); err != nil {
 			return err
 		}
 		mo.Force = true
@@ -146,6 +154,21 @@ func (a *app) moveSandbox(cmd *cobra.Command, name, host string, o moveOpts) err
 		return a.moveError(err, name, host)
 	}
 	return a.printMoved(res, host)
+}
+
+// stayText names what stops a move because it stays on the source, or "" for
+// another error.
+func stayText(err error) string {
+	secrets, cps := errors.Is(err, client.ErrSecretsStay), errors.Is(err, client.ErrCheckpointsStay)
+	switch {
+	case secrets && cps:
+		return "secrets and checkpoints"
+	case secrets:
+		return "secrets"
+	case cps:
+		return "checkpoints"
+	}
+	return ""
 }
 
 // moveTarget makes the client of the target HOST of a move: a saved host

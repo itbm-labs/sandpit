@@ -80,6 +80,184 @@ Options:
 | --- | --- |
 | `--detach-keys STRING` | The keys that detach, for example ctrl-a,d; "" turns them off (default: the setting detach_keys, ctrl-p,ctrl-q). |
 
+### sandpit checkpoint
+
+Save the state of a sandbox, compare it and go back to it.
+
+```text
+sandpit checkpoint
+```
+
+Aliases: `checkpoints`.
+
+Checkpoint saves the state of a sandbox, so that you can go back to it. A
+checkpoint has two parts:
+
+  disk        what the sandbox wrote to its own disk: packages, the home
+              folder, the changes of review mode, the clone of clone mode
+              and the Docker data
+  workspace   the files of the host workspace in direct and review mode,
+              without the files that Git ignores
+
+A checkpoint has no memory state: a program that runs in the sandbox is not
+part of it. The volumes of a kit are also not part of it.
+
+The daemon keeps the copy of the workspace in a private Git repository in
+its data folder. It does not change your branches, your index or your
+stash, and git log does not show the copy.
+
+In each command, CHECKPOINT is the ID or the name of a checkpoint, or
+"latest" for the newest one. The daemon can also make checkpoints itself:
+see the settings checkpoints.before_run and checkpoints.before_apply.
+
+### sandpit checkpoint create
+
+Make a checkpoint of a sandbox.
+
+```text
+sandpit checkpoint create SANDBOX [NAME] [flags]
+```
+
+Create saves the state of the sandbox SANDBOX. The sandbox can run on: the
+daemon copies the disk, then it pauses the writes of the sandbox for a short
+time and copies what changed. The programs in the sandbox do not stop.
+
+NAME is a name for the checkpoint: 2 to 63 letters, digits, hyphens and
+periods. Without NAME, the checkpoint has only an ID. The daemon never
+removes a checkpoint that you make. Remove it with sandpit checkpoint rm.
+
+When the file system of the host can share blocks (APFS, Btrfs, XFS), the
+copy needs almost no time and no space. On another file system, the copy
+needs as much space as the sandbox uses. Create stops before the copy when
+the disk of the host has too little space.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--only STRING` | Copy only one part: disk or workspace. |
+
+Examples:
+
+```console
+$ sandpit checkpoint create claude-my-app
+$ sandpit checkpoint create claude-my-app before-refactor
+$ sandpit checkpoint create claude-my-app --only workspace
+```
+
+### sandpit checkpoint diff
+
+Show what changed since a checkpoint.
+
+```text
+sandpit checkpoint diff SANDBOX CHECKPOINT [OTHER] [flags]
+```
+
+Diff lists the files that changed from CHECKPOINT to OTHER. OTHER is another
+checkpoint of the sandbox, or "current" for the state of now. The default is
+"current".
+
+The list has up to three parts: the disk of the sandbox, the changes that
+wait for a review (review mode), and the workspace on the host. Each line
+starts with A (added), M (modified) or D (deleted). With --patch, diff
+prints only the changes of the workspace, as a patch in the format of git
+diff.
+
+Diff does not show the files that Git ignores, empty folders, shadow folders
+and Docker data. For the state of now of a running microVM, the daemon makes
+a short copy of the disk first. This can need some time.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--color STRING` | Colour of the patch: auto, always or never. The default is `auto`. |
+| `--only STRING` | Compare only one part: disk or workspace. |
+| `-p, --patch` | Print the changes of the workspace as a patch. |
+
+Examples:
+
+```console
+$ sandpit checkpoint diff claude-my-app latest
+$ sandpit checkpoint diff claude-my-app before-refactor after-refactor --only disk
+$ sandpit checkpoint diff claude-my-app before-refactor --patch
+```
+
+### sandpit checkpoint ls
+
+List the checkpoints of a sandbox.
+
+```text
+sandpit checkpoint ls SANDBOX
+```
+
+Aliases: `list`.
+
+Ls lists the checkpoints of the sandbox SANDBOX, the oldest first.
+
+REASON tells who made the checkpoint. "manual" is a checkpoint that you
+made. The daemon made the others: "run" before a run of the agent, "apply"
+before an apply, and "restore" before a restore. The daemon keeps only the
+newest ones of these (setting checkpoints.keep).
+
+DISK is the size of the copy of the disk. "(shared)" tells that the copy
+shares its blocks with the sandbox, so that it needs less space on the host
+than its size. With -q, ls prints only the IDs.
+
+### sandpit checkpoint restore
+
+Put a sandbox back to the state of a checkpoint.
+
+```text
+sandpit checkpoint restore SANDBOX CHECKPOINT [flags]
+```
+
+Restore puts the sandbox SANDBOX back to the state of CHECKPOINT. The daemon
+first saves the state of now in a new checkpoint, so you can also go back
+from a restore. Restore prints the command for that.
+
+A restore of the disk stops a running sandbox, and starts it again after the
+restore. The agent and the other programs in the sandbox stop.
+
+A restore of the workspace changes the files on the host. It writes the
+files of the checkpoint, and removes the files that came after it. It does
+not touch the files that Git ignores, your branches or your index. A file
+that you change during the restore stays as it is, and restore shows a
+warning.
+
+In direct mode, clone mode and mountless mode, the default is each part of
+the checkpoint. In review mode, the default is only the disk, because the
+workspace has your own files. Use --only workspace to restore them.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--only STRING` | Restore only one part: disk or workspace. |
+
+Examples:
+
+```console
+$ sandpit checkpoint restore claude-my-app latest
+$ sandpit checkpoint restore claude-my-app before-refactor --only workspace
+```
+
+### sandpit checkpoint rm
+
+Remove checkpoints of a sandbox.
+
+```text
+sandpit checkpoint rm SANDBOX CHECKPOINT...
+```
+
+Aliases: `remove`.
+
+Rm removes checkpoints of the sandbox SANDBOX. The sandbox and its
+workspace do not change. A fork of a checkpoint also does not change. To
+remove all checkpoints of a sandbox:
+
+  sandpit checkpoint rm NAME $(sandpit checkpoint ls -q NAME)
+
 ### sandpit create
 
 Create a sandbox and do not attach.
@@ -144,6 +322,8 @@ Options:
 | `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
+| `--cache STRING` | Share the download cache of a package manager with the other sandboxes of the project: npm, pip, uv, go, cargo, maven or gradle (repeatable; see sandpit cache). |
+| `--cache-scope STRING` | Sandboxes that share the caches of --cache: project (default) or all; with all, a sandbox of one project can change the packages of another project. |
 | `--context-window N` | Context window of the model in tokens (default from the model server). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--deny-network STRING` | Do not let the sandbox connect to HOST[:PORT] (repeatable, or separate with commas; see sandpit policy deny). |
@@ -234,6 +414,57 @@ Examples:
 $ sandpit run --display claude
 $ sandpit display claude-myproject
 $ sandpit display claude-myproject --listen 127.0.0.1:5901 --open
+```
+
+### sandpit fork
+
+Make a new sandbox from the state of a sandbox.
+
+```text
+sandpit fork SANDBOX [NAME] [flags]
+```
+
+Fork makes the sandbox NAME with a copy of the disk of the sandbox SANDBOX.
+The two sandboxes are then independent. SANDBOX does not change, and it can
+run on. The default name is SANDBOX-fork.
+
+The fork gets the agent, the mode, the backend, the resources, the mounts,
+the network rules and the kits of SANDBOX. It does not get the published
+ports, the kit volumes, and the secrets and the MCP servers that only SANDBOX
+has. Fork shows a warning for each of these.
+
+In direct and review mode, the fork uses the same host folder as SANDBOX. In
+direct mode, the two agents then change the same files. To give the fork its
+own files, use one of these options:
+
+  --worktree BRANCH   Make a Git worktree with the new branch BRANCH, and
+                      copy the files of the workspace to it.
+  --workspace DIR     Copy the files of the workspace to the new folder DIR.
+                      The copy has no Git repository.
+
+The copy has the changes that are not in a commit, but not the files that Git
+ignores, for example node_modules. The new workspace has another path in the
+sandbox. Some agents keep their conversations for each path, so the fork can
+start with no earlier conversation.
+
+With --checkpoint, the fork starts from a checkpoint of SANDBOX and not from
+its state of now.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--checkpoint STRING` | Start from this checkpoint of SANDBOX: an ID, a name or latest (default: the state of now). |
+| `--start` | Start the fork. |
+| `--workspace STRING` | Copy the files of the workspace to this new or empty host folder, and use it as the workspace of the fork. |
+| `--worktree STRING` | Make a Git worktree with a new branch of this name, copy the files of the workspace to it, and use it as the workspace of the fork. |
+
+Examples:
+
+```console
+$ sandpit fork claude-my-app
+$ sandpit fork claude-my-app try-sqlite --worktree try-sqlite --start
+$ sandpit fork claude-my-app old --checkpoint before-refactor
 ```
 
 ### sandpit inspect
@@ -337,11 +568,12 @@ Remove all stopped sandboxes.
 sandpit prune [flags]
 ```
 
-Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the changes of review mode that are not applied, and the work in
-clone mode that is not on the host: commits, files that are not committed and
-Git stash entries. This work is lost with the disks. The numbers come from the
-last check of each sandbox. The question also names the sandboxes whose
+Prune removes all stopped sandboxes, their disks and their checkpoints. It asks
+first. The question gives the checkpoints that you made, the changes of review
+mode that are not applied, and the work in clone mode that is not on the host:
+commits, files that are not committed and Git stash entries. This work is lost
+with the disks. The numbers of the changes and of the work come from the last
+check of each sandbox. The question also names the sandboxes whose
 conversations are perhaps not in the history (sandpit history). To copy them,
 start such a sandbox and stop it again.
 
@@ -357,7 +589,8 @@ sandbox must then agree with all filters:
 
 --dry-run shows what prune removes, and removes nothing.
 
-Prune does not remove templates. See sandpit template prune.
+Prune does not remove templates and package caches. See sandpit template prune
+and sandpit cache prune.
 
 Options:
 
@@ -454,9 +687,9 @@ sandpit rm NAME... | --all [flags]
 
 Aliases: `remove`.
 
-Rm removes sandboxes, their disks, their sandbox rules and their sandbox
-secrets. A running sandbox needs --force: its programs get SIGTERM and 1
-second to end.
+Rm removes sandboxes, their disks, their checkpoints, their sandbox rules
+and their sandbox secrets. A running sandbox needs --force: its programs get
+SIGTERM and 1 second to end. A fork of the sandbox stays.
 
 For a sandbox in clone mode, rm asks first when the clone has work that is
 not on the host: commits, files that are not committed or Git stash entries.
@@ -471,6 +704,9 @@ For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop. Rm also asks
 when Sandpit could not count the changes at the stop.
+
+Rm also asks first when the sandbox has checkpoints that you made (sandpit
+checkpoint). They are lost with the sandbox.
 
 The conversations of the agent stay in the history (sandpit history). To
 remove them too, use --forget-history. When the history can miss
@@ -596,6 +832,8 @@ Options:
 | `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
+| `--cache STRING` | Share the download cache of a package manager with the other sandboxes of the project: npm, pip, uv, go, cargo, maven or gradle (repeatable; see sandpit cache). |
+| `--cache-scope STRING` | Sandboxes that share the caches of --cache: project (default) or all; with all, a sandbox of one project can change the packages of another project. |
 | `--context-window N` | Context window of the model in tokens (default from the model server). |
 | `--continue` | Go on with the last conversation of the agent in the sandbox; a new sandbox gets it from the history. |
 | `--cpus N` | Number of CPUs (default from the settings). |
@@ -745,6 +983,211 @@ Options:
 | --- | --- |
 | `-a, --all` | Stop all running sandboxes. |
 | `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
+
+### sandpit task
+
+Run a prompt in more than one sandbox and compare the results.
+
+```text
+sandpit task
+```
+
+Aliases: `tasks`.
+
+Task runs one prompt with one or more agents, one or more times, in the
+background. Each attempt has a sandbox of its own with a clone of the
+repository, and starts from the same commit. Your files do not change.
+
+Compare the attempts with task ls TASK and task diff. Then make a branch from
+the best one with task pick. The daemon keeps the logs and the results until
+you remove the task.
+
+Examples:
+
+```console
+$ sandpit task run -n 3 --agent claude,codex --check "make test" "Fix the login test"
+$ sandpit task ls fix-the-login-test
+$ sandpit task diff fix-the-login-test 2
+$ sandpit task pick fix-the-login-test 2 --branch fix-login
+```
+
+### sandpit task diff
+
+Show the changes of an attempt.
+
+```text
+sandpit task diff TASK ATTEMPT [OTHER] [flags]
+```
+
+Diff prints the changes of an attempt as a patch. With OTHER, it prints the
+changes from the result of ATTEMPT to the result of the attempt OTHER.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--color STRING` | Colour the patch: auto, always or never. The default is `auto`. |
+
+Examples:
+
+```console
+$ sandpit task diff fix-login 1
+$ sandpit task diff fix-login 1 2
+```
+
+### sandpit task logs
+
+Print the output of an attempt.
+
+```text
+sandpit task logs TASK ATTEMPT [flags]
+```
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--check` | Print the output of the check command. |
+| `-f, --follow` | Print new output until the attempt ends. |
+
+Examples:
+
+```console
+$ sandpit task logs fix-login 2
+$ sandpit task logs -f fix-login 2
+$ sandpit task logs --check fix-login 2
+```
+
+### sandpit task ls
+
+List the tasks, or compare the attempts of a task.
+
+```text
+sandpit task ls [TASK]
+```
+
+Ls lists the tasks. With a TASK, it compares its attempts: the state, the time
+of the agent, the commits, the changed files, the added and removed lines and
+the result of the check. TASK is the name or the ID of a task.
+
+Examples:
+
+```console
+$ sandpit task ls
+$ sandpit task ls fix-login
+```
+
+### sandpit task pick
+
+Make a branch from the result of an attempt.
+
+```text
+sandpit task pick TASK ATTEMPT [flags]
+```
+
+Pick makes a branch in your repository from the result of an attempt. It does
+not change your files or the branch that you use. The default name is
+sandpit/ and the name of the sandbox.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--branch STRING` | Name of the branch (default sandpit/<sandbox name>). |
+
+Examples:
+
+```console
+$ sandpit task pick fix-login 2
+$ sandpit task pick fix-login 2 --branch fix-login
+```
+
+### sandpit task rm
+
+Remove tasks, their results and their sandboxes.
+
+```text
+sandpit task rm TASK... [flags]
+```
+
+Rm removes tasks with their logs, results and sandboxes. The branches that
+task pick made stay. With --force, it asks no question and first stops the
+attempts that did not end.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --force` | Ask no question, and stop the attempts that did not end. |
+
+### sandpit task run
+
+Run a prompt in more than one sandbox.
+
+```text
+sandpit task run [flags] PROMPT [-- AGENT_ARG...]
+```
+
+Run starts the attempts of a new task and returns at once. With -n 3 and
+--agent claude,codex, the task has six attempts: three for each agent. Use -
+as the PROMPT to read it from stdin.
+
+Each attempt gets a clone of the Git repository in the current folder, at the
+commit of now. The clone does not have the changes that are not in a commit.
+With --mode review, the attempts see your folder with these changes, and
+their writes stay in the sandbox. The agent and the check run in the current
+folder of the repository, also in a clone.
+
+The daemon runs only some attempts at the same time, and the others wait (see
+the setting tasks.parallel). When an agent ends, the daemon saves its work,
+runs the --check command in the sandbox, and stops the sandbox.
+
+The agent runs with no terminal, so it cannot ask a question. It has all its
+tools in the sandbox, and the network policy applies.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Agent, or a list of agents with commas (repeatable). The default is `[claude]`. |
+| `--backend STRING` | Backend (default from the settings). |
+| `--cache STRING` | Share the download cache of a package manager with the other sandboxes of the project: npm, pip, uv, go, cargo, maven or gradle (repeatable; see sandpit cache). |
+| `--cache-scope STRING` | Sandboxes that share the caches of --cache: project (default) or all; with all, a sandbox of one project can change the packages of another project. |
+| `--check STRING` | Shell command that runs in each sandbox after the agent, for example "make test". |
+| `-n, --count N` | Number of attempts for each agent. The default is `1`. |
+| `--cpus N` | Number of CPUs of each sandbox (default from the settings). |
+| `--disk STRING` | Disk limit of each sandbox, for example 64GiB. |
+| `-e, --env STRING` | Environment variable for the agents: K=V, or K to take the value of this computer (repeatable). |
+| `--env-file STRING` | Read environment variables from a file with one K=V or K in each line (repeatable; -e wins). |
+| `--keep-running` | Do not stop the sandboxes after the end. |
+| `--memory STRING` | Memory limit of each sandbox, for example 4GiB. |
+| `--mode STRING` | Workspace mode: clone or review (default clone). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--name STRING` | Name of the task: lower case letters, digits and hyphens (default from the prompt). |
+| `--no-mcp` | Turn the MCP gateway off for the sandboxes. |
+| `--parallel N` | Largest number of attempts of this task that run at the same time (default: only the limit of the daemon). |
+| `--template STRING` | Template image (default from the agent). |
+| `--timeout DURATION` | Time limit of the agent, and also of the check. The default is `2h0m0s`. |
+| `--wait` | Wait for the end and print the results; the command fails when no agent succeeded or no attempt passed the check. |
+| `-C, --workspace STRING` | Folder in the Git repository (default: the current folder). |
+
+Examples:
+
+```console
+$ sandpit task run "Add a dark mode to the settings page"
+$ sandpit task run -n 3 --agent claude,codex --check "npm test" "Fix issue 12"
+$ sandpit task run --wait --name fix-login - < prompt.md
+```
+
+### sandpit task stop
+
+Stop the attempts of a task.
+
+```text
+sandpit task stop TASK [ATTEMPT]
+```
+
+Stop stops an attempt, or all attempts of a task that did not end, and their sandboxes.
 
 ### sandpit update
 
@@ -1457,6 +1900,61 @@ Examples:
 
 ```console
 $ sandpit history show 3f9a2c41d0be | less
+```
+
+### sandpit pr
+
+Open a pull request with the work of a sandbox.
+
+```text
+sandpit pr SANDBOX [flags]
+```
+
+Pr makes a branch in your repository from the work of a sandbox, shows its
+commits and changes, and asks you. After a yes, it pushes the branch with your
+Git credentials and opens a pull request with gh. When gh is not installed or
+has no login for the host, pr prints the URL of the page for a new pull
+request. The sandbox never gets your credentials.
+
+The branch has the commits of the agent, and one more commit with the files
+that are not in a commit. In review mode, it has the changes that wait for a
+review. Pr does not change your files or the branch that you use.
+
+For the sandbox of a task, the branch has the saved result of the attempt, as
+with "sandpit task pick". The result does not have the files that the check
+made, or later work in the sandbox. To use the files that the sandbox has now,
+give --from sandbox.
+
+The push does not run the hooks of the repository and does not use its
+settings for connections, because an agent can change them. It uses your own
+Git configuration. Pr never pushes with force. Run pr again after more work of
+the agent: the branch moves forward, and an open pull request gets the new
+commits.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--base STRING` | Branch that gets the changes (default: the default branch of the repository). |
+| `--body STRING` | Text of the pull request (default: the list of the commits). |
+| `--body-file STRING` | File with the text of the pull request; - reads stdin. |
+| `--branch STRING` | Name of the branch (default sandpit/<sandbox name>, or the branch of a linked worktree in direct mode). |
+| `--committed` | Leave out the files that are not in a commit. |
+| `--draft` | Open the pull request as a draft. |
+| `--from STRING` | For the sandbox of a task: result (the saved result) or sandbox (the files that the sandbox has now) (default: the result when there is one). |
+| `--message STRING` | Message for the commit with the files that are not in a commit. |
+| `--no-push` | Only make the branch. |
+| `--patch` | Show the changes as a patch and not as a list. |
+| `--remote STRING` | Git remote for the push (default: remote.pushDefault, then origin). |
+| `--title STRING` | Title of the pull request (default: the subject of the first commit). |
+| `-y, --yes` | Push and open the pull request without a question. |
+
+Examples:
+
+```console
+$ sandpit pr claude-my-app
+$ sandpit pr claude-my-app --branch fix-login --title "Fix the login" --draft
+$ sandpit pr claude-my-app --no-push
 ```
 
 ## Network
@@ -3454,6 +3952,33 @@ Options:
 | `--name STRING` | Show only the volumes with this name. |
 | `--sandbox STRING` | Show only the volumes of this sandbox. |
 
+### sandpit kit volumes prune
+
+Remove the volumes of sandboxes that you removed.
+
+```text
+sandpit kit volumes prune [flags]
+```
+
+Prune removes each volume of a kit, and its data, when no sandbox has the name
+that the volume belongs to. It asks first.
+
+A volume stays after its sandbox is removed, so that a new sandbox with the
+same name and kit gets the data again. After prune, that data is lost.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show what prune would remove, and remove nothing. |
+| `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit kit volumes prune --dry-run
+```
+
 ### sandpit kit volumes rm
 
 Remove volumes of kits and their data.
@@ -5032,8 +5557,14 @@ Secret values and OAuth logins never move. The target uses its own
 secrets for the services and the custom secrets of the sandbox. Set them
 on the target host. A sandbox can have secrets in its own scope. Move
 removes these secrets with the sandbox on the source, so move shows their
-names and asks first. --force does not ask. With --no-input, move stops
-and shows the command with --force.
+names and asks first.
+
+The checkpoints of the sandbox do not move. Move removes them with the
+sandbox on the source, so move asks first when you made some of them. To
+keep them, use --keep.
+
+--force does not ask. With --no-input, move stops and shows the command
+with --force.
 
 The CLI connects to HOST with the saved credentials of the host.
 SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.
@@ -5045,7 +5576,7 @@ Options:
 | `--allow-sensitive-folders` | Accept a workspace or a mount on the target that is the home folder of the user, that holds it, or that has keys or logins. |
 | `--backend STRING` | Backend of the sandbox on the target (default: the backend of the sandbox). |
 | `--drop-mounts` | Leave out the extra mounts of the sandbox. |
-| `--force` | Do not ask before move removes the secrets of the sandbox on the source. |
+| `--force` | Do not ask before move removes the secrets and the checkpoints of the sandbox on the source. |
 | `--keep` | Keep the sandbox on the source, stopped. |
 | `--name STRING` | Name of the sandbox on the target (default: the same name). |
 | `--no-start` | Do not start the sandbox on the target. |
@@ -5183,6 +5714,92 @@ Options:
 | `--sandbox STRING` | Show this sandbox first. |
 
 ## System
+
+### sandpit cache
+
+Manage the package caches that sandboxes share.
+
+```text
+sandpit cache
+```
+
+A package cache keeps the packages that a package manager downloaded, so that
+another sandbox does not download them again. A sandbox gets a cache only when
+you create it with --cache:
+
+  sandpit create claude --cache npm,go
+
+By default, only the sandboxes of the same project share a cache: the same
+workspace folder, or the same Git repository with its worktrees. With
+--cache-scope all, the sandboxes of all your projects share one cache.
+
+WARNING: a sandbox can write to its caches. A bad program in one sandbox can
+change a package in the cache, and another sandbox can then run that package.
+Use a cache only for sandboxes that you trust to the same degree. Use
+--cache-scope all only when you trust each project that uses it.
+
+Only one running sandbox at a time can use a cargo, maven or gradle cache.
+
+### sandpit cache ls
+
+List the package caches.
+
+```text
+sandpit cache ls
+```
+
+Aliases: `list`.
+
+### sandpit cache prune
+
+Remove the package caches that no sandbox has.
+
+```text
+sandpit cache prune [flags]
+```
+
+Prune removes the package caches that no sandbox has. With --all, it also
+removes the caches of stopped sandboxes. It never removes a cache that a
+running sandbox uses. It asks first.
+
+The filter until=TIME selects only the caches with a last use before TIME. TIME
+is an age such as 24h or 7d, or a date such as 2026-05-01.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Also remove the caches of stopped sandboxes. |
+| `--dry-run` | Show what prune would remove, and remove nothing. |
+| `--filter FILTER` | Remove only the caches with a last use before a time: until=TIME. |
+| `-f, --force` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit cache prune --dry-run
+$ sandpit cache prune --all --filter until=30d
+```
+
+### sandpit cache rm
+
+Remove package caches and their files.
+
+```text
+sandpit cache rm ID...
+```
+
+Aliases: `remove`.
+
+Rm removes package caches and their files. Stop the sandbox first when it uses
+the cache. A sandbox that has the cache gets an empty one at its next start.
+Remove a cache when you think that a sandbox put a bad package in it.
+
+Examples:
+
+```console
+$ sandpit cache rm npm-0123456789abcdef
+```
 
 ### sandpit completion
 
@@ -5554,7 +6171,7 @@ disk. Uninstall only turns it off. Lingering also stays as it is.
 
 ### sandpit df
 
-Show the disk usage of templates, sandboxes, the registry mirror and the build cache.
+Show the disk usage of templates, sandboxes, checkpoints and caches.
 
 ```text
 sandpit df [flags]
@@ -5569,6 +6186,9 @@ limit and the last use of each sandbox. It helps to find what you can remove:
   sandpit template prune        the files of pulls that stopped
   sandpit template prune --all  the templates that no sandbox uses
   sandpit template cache prune  the build cache
+  sandpit cache prune           the package caches that no sandbox has
+  sandpit checkpoint rm         a checkpoint of a sandbox
+  sandpit kit volumes prune     the volumes of sandboxes that you removed
 
 Options:
 
@@ -5818,12 +6438,13 @@ sandpit reset [flags]
 
 Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror and removes the build cache.
-Secrets and templates stay.
+empties the cache of the registry mirror, and removes the build cache and the
+package caches that sandboxes share. It first stops the tasks, because a task
+makes new sandboxes. Secrets, templates and the results of the tasks stay.
 
 Reset asks first. The question gives the changes of review mode that are not
-applied, and the work in clone mode that is not on the host. This work is lost
-with the disks.
+applied, the work in clone mode that is not on the host, and the checkpoints
+that you made. This work is lost with the disks.
 
 The conversations of the agents stay, in the history on this computer. Reset
 first copies the conversations of the running sandboxes there. To remove
@@ -6447,8 +7068,9 @@ sandpit uninstall [flags]
 
 Uninstall removes all that Sandpit keeps for your user:
 
-  - the sandboxes and their disks
+  - the sandboxes, their disks and their checkpoints
   - the templates, the kits and their volumes, and the registry mirror
+  - the package caches, and the tasks and their results
   - the secrets, also the ones in the keychain
   - the settings, the agent files, the policy, the API tokens and the
     saved hosts

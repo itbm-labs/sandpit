@@ -51,7 +51,7 @@ func (h *harness) openChanges() {
 	h.waitReady()
 	h.press("enter")
 	h.waitText("[Info]")
-	h.press("l", "l", "l")
+	h.press("l", "l", "l", "l")
 	h.waitText("[Changes]")
 }
 

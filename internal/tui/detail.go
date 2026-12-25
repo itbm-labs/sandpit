@@ -25,12 +25,13 @@ const (
 	partInfo = iota
 	partNetwork
 	partPorts
+	partCheckpoints
 	partChanges
 	partMCP
 )
 
 // partNames are the names of the parts, in the order of the sub-tab line.
-var partNames = []string{"Info", "Network", "Ports", "Changes", "MCP"}
+var partNames = []string{"Info", "Network", "Ports", "Checkpoints", "Changes", "MCP"}
 
 // portsMsg is the result of a list of the published ports of a sandbox.
 type portsMsg struct {
@@ -58,12 +59,14 @@ type detailKeys struct {
 
 // detailView shows one sandbox in parts: Info (the fields of the sandbox),
 // Network (the network log of the sandbox), Ports (the published ports),
-// Changes (the changes that wait in review mode) and MCP (the MCP servers).
+// Checkpoints (the saved states of the sandbox), Changes (the changes that
+// wait in review mode) and MCP (the MCP servers).
 type detailView struct {
 	e       *env
 	name    string
 	part    int
 	log     *logView
+	cps     *checkpointsPart
 	changes *changesPart
 	mcp     *mcpPart
 
@@ -87,7 +90,7 @@ type detailView struct {
 }
 
 func newDetailView(e *env, name string) *detailView {
-	v := &detailView{e: e, name: name, log: newLogView(e, name, 1),
+	v := &detailView{e: e, name: name, log: newLogView(e, name, 1), cps: newCheckpointsPart(e, name),
 		changes: newChangesPart(e, name), mcp: newMCPPart(e, name), portKeys: newPortKeys()}
 	attach := attachSandbox != nil && e.o.Attach != nil
 	v.keyMap = detailKeys{
@@ -111,7 +114,7 @@ func newDetailView(e *env, name string) *detailView {
 func (v *detailView) title() string { return v.name }
 
 func (v *detailView) init() tea.Cmd {
-	return tea.Batch(v.log.init(), v.loadPorts(), v.loadDisplay(), v.mcp.load())
+	return tea.Batch(v.log.init(), v.loadPorts(), v.loadDisplay(), v.cps.load(), v.mcp.load())
 }
 
 // capturing tells that the form of a port reads text.
@@ -129,6 +132,8 @@ func (v *detailView) keys() []key.Binding {
 		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop)
 	case partNetwork:
 		out = append(out, v.log.keys()...)
+	case partCheckpoints:
+		out = append(out, v.cps.keys()...)
 	case partPorts:
 		out = append(out, v.portKeys.publish, v.portKeys.rm)
 	case partChanges:
@@ -147,6 +152,8 @@ func (v *detailView) fullKeys() []key.Binding {
 		out = append(out, k.attach, k.resume, k.shell, k.start, k.stop, k.usage)
 	case partNetwork:
 		out = append(out, v.log.fullKeys()...)
+	case partCheckpoints:
+		out = append(out, v.cps.fullKeys()...)
 	case partPorts:
 		out = append(out, append(v.portKeys.nav.all(), v.portKeys.publish, v.portKeys.rm)...)
 	case partChanges:
@@ -243,7 +250,7 @@ func (v *detailView) update(msg tea.Msg) tea.Cmd {
 		}
 	}
 	// The parts get each message that is not a key.
-	cmds = append(cmds, v.log.update(msg), v.changes.update(msg, v.part == partChanges), v.mcp.update(msg))
+	cmds = append(cmds, v.log.update(msg), v.cps.update(msg), v.changes.update(msg, v.part == partChanges), v.mcp.update(msg))
 	return tea.Batch(cmds...)
 }
 
@@ -324,6 +331,8 @@ func (v *detailView) key(k tea.KeyPressMsg) tea.Cmd {
 	switch v.part {
 	case partNetwork:
 		return v.log.update(k)
+	case partCheckpoints:
+		return v.cps.key(k)
 	case partPorts:
 		return v.portsKey(k)
 	case partChanges:
@@ -397,6 +406,8 @@ func (v *detailView) view(w, h int) string {
 		body = v.log.view(w, h-1)
 	case partPorts:
 		body = v.portsView(w, h-1)
+	case partCheckpoints:
+		body = v.cps.view(w, h-1)
 	case partChanges:
 		body = v.changes.view(w, h-1)
 	case partMCP:
@@ -469,6 +480,16 @@ func (v *detailView) infoView(w, h int) string {
 	}
 	if sb.Review != nil && sb.Review.Pending > 0 {
 		add("Review", count(sb.Review.Pending, "change waits", "changes wait"))
+	}
+	if sb.Checkpoints != nil && *sb.Checkpoints > 0 {
+		add("Checkpoints", strconv.Itoa(*sb.Checkpoints))
+	}
+	if f := sb.ForkedFrom; f != nil {
+		from := termtext.OneLine(f.Name, maxText)
+		if f.Checkpoint != nil {
+			from += ", checkpoint " + termtext.OneLine(*f.Checkpoint, maxText)
+		}
+		add("Forked from", from)
 	}
 	add("MCP", v.mcp.summary())
 	if cl := sb.Clone; cl != nil {
@@ -633,6 +654,8 @@ func (v *detailView) info() string {
 			return ""
 		}
 		return count(len(v.ports), "published port", "published ports") + "."
+	case partCheckpoints:
+		return v.cps.info()
 	}
 	r := v.row()
 	if r == nil {

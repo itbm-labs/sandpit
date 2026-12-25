@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import keyword
 import tomllib
 from pathlib import Path
 
@@ -29,7 +30,8 @@ def test_the_package_has_its_own_import_name() -> None:
 
 
 def test_json_names() -> None:
-    """The models give the JSON name of a field such as type_, read-only (scripts/json_names.py)."""
+    """The models give the JSON name of a field such as type_, read-only
+    (scripts/json_names.py). A keyword of Python cannot be such a name."""
     event = models.Event.from_dict({"seq": 1, "time": "2026-01-02T03:04:05Z", "type": "sandbox.state", "data": {}})
     assert event.type == event.type_ == "sandbox.state"
     assert event.to_dict()["type"] == "sandbox.state"
@@ -42,4 +44,5 @@ def test_json_names() -> None:
         for field in attrs.fields(model)
         if field.name.endswith("_") and not isinstance(getattr(model, field.name[:-1], None), property)
     ]
-    assert not missing
+    assert [m for m in missing if not keyword.iskeyword(m.rpartition(".")[2][:-1])] == []
+    assert missing == ["CheckpointDiff.from_"]

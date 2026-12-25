@@ -121,6 +121,12 @@ type ApplyResult struct {
 	Refused int `json:"refused"`
 	// Conflicts is the number of items with StatusConflict.
 	Conflicts int `json:"conflicts"`
+	// Checkpoint is the ID of the checkpoint of the workspace from before
+	// the apply, or "". Apply does not set it: the sandbox manager does.
+	Checkpoint string `json:"checkpoint,omitempty"`
+	// CheckpointWarning tells which changes a restore of the checkpoint does
+	// not undo, or why there is no checkpoint. The sandbox manager sets it.
+	CheckpointWarning string `json:"checkpoint_warning,omitempty"`
 	// Git and Ignored count the changes that Compare left out of the diff,
 	// so Apply did not look at them (Diff.Git and Diff.Ignored).
 	Git     GitChanges     `json:"git,omitzero"`

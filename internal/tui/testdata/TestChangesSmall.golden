@@ -1,6 +1,6 @@
- [1 Sandboxes] 2 3 4 5 6 > box                                             live 
+ [1 Sandboxes] 2 3 4 5 6 7 > box                                           live 
 ────────────────────────────────────────────────────────────────────────────────
-   Info   Network   Ports  [Changes]  MCP 
+   Info   Network   Ports   Checkpoints  [Changes]  MCP 
   SEL CHANGE   NOTE     PATH
   [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-27.go
   [ ] modified          …er/with/a/name/that/does/not/fit/on/the/line/file-28.go

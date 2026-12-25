@@ -181,6 +181,10 @@ var keyInfo = map[string]struct {
 	"credential_helpers.pass_env":     {AppliesNow, "The variables of the daemon that a credential helper gets."},
 	"credential_helpers.commands":     {AppliesNow, "The commands of the credential helper exec: a key, then a program with its arguments."},
 	"drivers.plugins":                 {AppliesRestart, "The backend drivers in separate programs."},
+	"checkpoints.before_run":          {AppliesNow, "Make a checkpoint of a sandbox before its agent starts."},
+	"checkpoints.before_apply":        {AppliesNow, "Make a checkpoint of the host workspace before an apply writes the changes of a sandbox in review mode."},
+	"checkpoints.keep":                {AppliesNow, "The number of automatic checkpoints that each sandbox keeps, from 1 to 100."},
+	"tasks.parallel":                  {AppliesNow, "The largest number of attempts of all tasks that run at the same time. 0 means half of the host CPUs, at most 4."},
 	"updates.check":                   {AppliesNow, "Ask GitHub for a new version of Sandpit one time each day, and tell you in the terminal."},
 	"detach_keys":                     {AppliesNow, "The keys that detach a terminal, for example ctrl-a,d. Empty turns them off."},
 }
@@ -450,6 +454,9 @@ func (s Settings) Resolved() Settings {
 	s.CredentialHelpers.Timeout = Duration(s.CredentialHelperTimeout())
 	s.CredentialHelpers.CacheTTL = ptrTo(Duration(s.CredentialHelperCacheTTL()))
 	s.Ports.AutoPublish = s.AutoPublishPorts()
+	s.Checkpoints.BeforeApply = ptrTo(s.CheckpointBeforeApply())
+	s.Checkpoints.Keep = s.KeepCheckpoints()
+	s.Tasks.Parallel = s.TaskParallel()
 	if s.Templates.BaseImage == "" {
 		s.Templates.BaseImage = s.BaseImage()
 	}

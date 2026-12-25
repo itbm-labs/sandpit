@@ -502,6 +502,9 @@ func (m *manager) exportSandbox(ctx context.Context, key string, o ExportOptions
 	if m.saveRunning(ctx, e, sb) {
 		return newError(CodeConflict, "Stop it first: sandpit stop "+sb.Name, "sandbox %s is running", sb.Name)
 	}
+	if xerr := m.checkRestoring(sb); xerr != nil {
+		return xerr
+	}
 	man, xerr := m.buildManifest(ctx, e, sb, true)
 	if xerr != nil {
 		return xerr

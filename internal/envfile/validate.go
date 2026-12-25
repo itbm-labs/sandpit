@@ -18,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // maxErrors is the largest number of errors that Validate returns.
@@ -247,6 +248,7 @@ func (v *validator) spec(s *Spec, field string) {
 	v.resources(s.Resources, field+".resources")
 	v.mounts(s, field+".mounts")
 	v.shadows(s, field+".shadows")
+	v.caches(s, field+".caches")
 	v.env(s, field+".env")
 	if len(s.AgentArgs) > maxAgentArgs {
 		v.add(field+".agent_args", "the entry has %d agent arguments; the limit is %d", len(s.AgentArgs), maxAgentArgs)
@@ -376,6 +378,28 @@ func (v *validator) shadows(s *Spec, field string) {
 		if sh == "" || clean == "." || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") {
 			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules or .env", quote(sh, 128))
 		}
+	}
+}
+
+// caches checks the package caches. They belong to a project, so a sandbox
+// with no workspace cannot have them.
+func (v *validator) caches(s *Spec, field string) {
+	if len(s.Caches) == 0 {
+		return
+	}
+	if s.Mode == "mountless" {
+		v.add(field, "caches do not work in mountless mode; the sandboxes of one project share a cache, and a mountless sandbox has no project")
+	}
+	seen := map[string]bool{}
+	for i, c := range s.Caches {
+		sub := index(field, i)
+		switch {
+		case !api.PackageCacheName(c).Valid():
+			v.add(sub, "unknown cache %s: use npm, pip, uv, go, cargo, maven or gradle", quote(c, 64))
+		case seen[c]:
+			v.add(sub, "the cache %s is there two times", c)
+		}
+		seen[c] = true
 	}
 }
 

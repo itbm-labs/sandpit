@@ -544,12 +544,13 @@ func (a *app) resetCmd() *cobra.Command {
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror and removes the build cache.
-Secrets and templates stay.
+empties the cache of the registry mirror, and removes the build cache and the
+package caches that sandboxes share. It first stops the tasks, because a task
+makes new sandboxes. Secrets, templates and the results of the tasks stay.
 
 Reset asks first. The question gives the changes of review mode that are not
-applied, and the work in clone mode that is not on the host. This work is lost
-with the disks.
+applied, the work in clone mode that is not on the host, and the checkpoints
+that you made. This work is lost with the disks.
 
 The conversations of the agents stay, in the history on this computer. Reset
 first copies the conversations of the running sandboxes there. To remove
@@ -572,12 +573,31 @@ and the folders of Sandpit, as sandpit uninstall does.`,
 			if err != nil {
 				return err
 			}
+			active, err := activeTasks(ctx, c)
+			if err != nil {
+				return err
+			}
 			if !force {
-				l := lossesOf(list)
+				l, err := a.lossesWith(ctx, c, list)
+				if err != nil {
+					return err
+				}
 				// The question is about all sandboxes, so it does not list them.
 				l.running = nil
-				q := l.before() + fmt.Sprintf("Remove all %d sandboxes and their disks", len(list)) + l.lose(", lose ") + ", reset the policy and empty the registry mirror? The conversations of the agents stay in the history." + l.after()
+				q := l.before() + fmt.Sprintf("Remove all %d sandboxes and their disks", len(list)) + l.lose(", lose ") + ", reset the policy, empty the registry mirror and remove the package caches? The conversations of the agents stay in the history." + l.after()
+				if len(active) > 0 {
+					q = fmt.Sprintf("Stop %s (%s). ", plural(len(active), "task"), taskNames(active)) + q
+				}
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
+					return err
+				}
+			}
+			if len(active) > 0 {
+				if err := a.stopTasks(ctx, c, active); err != nil {
+					return err
+				}
+				// A task can have made a sandbox since the first list.
+				if list, err = c.ListSandboxes(ctx, nil); err != nil {
 					return err
 				}
 			}
@@ -606,6 +626,11 @@ and the folders of Sandpit, as sandpit uninstall does.`,
 			if err != nil {
 				return err
 			}
+			if n, err := clearCaches(ctx, c); err != nil {
+				return err
+			} else if n > 0 {
+				a.infof("Removed %s.", plural(n, "package cache"))
+			}
 			// A daemon of an earlier version has no build cache.
 			if _, err := c.ClearBuildCache(ctx); err != nil && !client.IsUnknownCall(err) {
 				return err
@@ -633,6 +658,42 @@ and the folders of Sandpit, as sandpit uninstall does.`,
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
 	cmd.Flags().BoolVar(&all, "all", false, "remove everything of Sandpit, as sandpit uninstall does")
 	return cmd
+}
+
+// stopTasks stops the tasks of list, because a task makes new sandboxes.
+func (a *app) stopTasks(ctx context.Context, c *client.Client, list []api.Task) error {
+	for _, t := range list {
+		if _, err := c.StopTask(ctx, t.Id, 0); err != nil && !client.IsNotFound(err) {
+			return err
+		}
+	}
+	a.infof("Stopped %s.", plural(len(list), "task"))
+	return nil
+}
+
+// activeTasks returns the tasks with an attempt that did not end. An older
+// daemon has no tasks.
+func activeTasks(ctx context.Context, c *client.Client) ([]api.Task, error) {
+	list, err := c.ListTasks(ctx)
+	var e *client.Error
+	if errors.As(err, &e) && (e.Code == client.CodeNotImplemented || e.Status == http.StatusNotFound) {
+		return nil, nil
+	}
+	return slices.DeleteFunc(list, func(t api.Task) bool { return !t.Active }), err
+}
+
+// taskNames names the first tasks of a list for a question.
+func taskNames(list []api.Task) string {
+	const most = 5
+	var names []string
+	for _, t := range list[:min(len(list), most)] {
+		names = append(names, clean(t.Name))
+	}
+	s := strings.Join(names, ", ")
+	if n := len(list) - len(names); n > 0 {
+		s += fmt.Sprintf(" and %d more", n)
+	}
+	return s
 }
 
 // clearMirror empties the cache of the registry mirror. It returns the

@@ -244,6 +244,7 @@ func TestAuthorizeCreate(t *testing.T) {
 	read := requestAs(principal{scope: "read", transport: TransportSSH, token: true})
 	str := func(s string) *string { return &s }
 	yes := true
+	npm, all, project := &[]api.PackageCacheName{"npm"}, api.PackageCacheScopeAll, api.PackageCacheScopeProject
 	for _, tc := range []struct {
 		name    string
 		r       *http.Request
@@ -265,6 +266,9 @@ func TestAuthorizeCreate(t *testing.T) {
 		{"run mount outside", run, api.SandboxCreate{Workspace: str(ws), Mounts: &[]api.Mount{{Source: root, Destination: "/a"}, {Source: other, Destination: "/b"}}}, 403, "", "mounts[1].source is not in the roots of the token"},
 		{"run no roots", noRoots, api.SandboxCreate{Workspace: str(ws)}, 403, "", "the workspace is a host folder, and the token has no roots"},
 		{"read", read, api.SandboxCreate{Workspace: str(ws)}, 403, reasonInsufficientScope, "this request needs the run scope; the token has the read scope"},
+		{"admin caches of all projects", admin, api.SandboxCreate{Caches: npm, CacheScope: &all}, 0, "", ""},
+		{"caches of all projects", noRoots, api.SandboxCreate{Caches: npm, CacheScope: &all}, 403, reasonInsufficientScope, "this request needs the admin scope; the token has the run scope"},
+		{"caches of the project", run, api.SandboxCreate{Workspace: str(ws), Caches: npm, CacheScope: &project}, 0, "", ""},
 		{"ssh agent", run, api.SandboxCreate{SshAgent: &api.SSHAgentConfig{Enabled: &yes}}, 403, reasonInsufficientScope, "this request needs the admin scope; the token has the run scope"},
 		{"ssh agent off", run, api.SandboxCreate{SshAgent: &api.SSHAgentConfig{}}, 0, "", ""},
 		{"sensitive folder", run, api.SandboxCreate{Workspace: str(ws), AllowSensitiveFolders: &yes}, 403, reasonInsufficientScope, ""},

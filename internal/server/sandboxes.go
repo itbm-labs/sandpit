@@ -197,6 +197,11 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		AllowSensitive: deref(b.AllowSensitiveFolders),
 		AgentConfig:    b.AgentConfig,
 		NoPersonal:     b.Personal != nil && !*b.Personal,
+
+		CacheScope: sandbox.CacheScope(deref(b.CacheScope)),
+	}
+	for _, c := range deref(b.Caches) {
+		req.Caches = append(req.Caches, string(c))
 	}
 	if b.Start != nil {
 		req.Start = *b.Start

@@ -1746,6 +1746,21 @@ does not obey the setting does this.
 2. Or exclude the path with `--exclude PATH`.
 3. Save again.
 
+## A checkpoint or a restore stops
+
+| Message | What to do |
+| --- | --- |
+| "not enough free disk space to copy the disk of sandbox NAME" | A copy of the disk needs the size of the disk and 1 GiB. Remove checkpoints with `sandpit checkpoint rm`, or free disk space. On APFS, Btrfs and XFS, a checkpoint needs almost no space. |
+| "the guest agent of sandbox NAME cannot pause its disk while it runs" | The sandbox started before an update of Sandpit. Stop it, then make the checkpoint. |
+| "cannot pause the disk of a sandbox" | A program in the sandbox did not stop in time. Try again, or stop the sandbox first. |
+| "the workspace PATH is too large" | Add the large folders to `.gitignore`, or save only the disk with `--only disk`. |
+| "the copy of the workspace needs Git, and the daemon does not find it" | Install Git on the host. |
+| "checkpoint NAME has a disk of another template" | The sandbox got a new template after the checkpoint. Restore only the files with `--only workspace`. |
+| "The daemon stopped during the restore of the workspace." | The workspace can have files of two states. `sandpit inspect NAME` shows two commands: one completes the restore, and one goes back. |
+| "the restore of a checkpoint of sandbox NAME did not finish" | Start the sandbox. The start completes the restore of the disk. |
+
+See [Checkpoints and forks](checkpoints.md).
+
 ## The registry mirror is not available
 
 When the cache of the mirror does not open at the start of the daemon, the
@@ -1793,6 +1808,7 @@ a running sandbox does not have a new feature until it starts again.
 | After a new attach, the mouse, the paste or the screen of the agent does not work correctly, or the agent has fewer colours than on the host | Stop the sandbox, and start it again. A new guest agent sends the modes of the terminal at each attach, and gives `COLORTERM` to the agent. |
 | "the guest agent of sandbox NAME has no SSH server" | Stop the sandbox, and start it again. Then `ssh`, `sftp` and the editors can connect. |
 | "the guest agent of sandbox NAME does not support port forwarding" | Stop the sandbox, and start it again. |
+| "the guest agent of sandbox NAME cannot pause its disk while it runs" | Stop the sandbox, then make the checkpoint or the fork. |
 | "the guest agent of sandbox NAME cannot run the PHASE phase of its kits" | The guest agent is older than the daemon. Update Sandpit and its guest files, then make the sandbox again with `sandpit recreate NAME`. |
 | "the guest agent of sandbox NAME cannot confine the workload of its kits", or cannot start the Docker Engine, write the agent context or give host ports | The same as above: update Sandpit, then run `sandpit recreate NAME`. The error has the reason `kit_capability_unsupported`. |
 | "the guest agent of sandbox NAME cannot apply TYPE; update Sandpit, then start the sandbox again" | Update Sandpit, then run `sandpit recreate NAME`. |

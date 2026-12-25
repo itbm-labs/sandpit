@@ -79,6 +79,8 @@ tags:
   - name: sandboxes
   - name: execs
   - name: files
+  - name: checkpoints
+  - name: tasks
   - name: ports
   - name: operations
   - name: policy
@@ -890,6 +892,233 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ReviewApplyResult"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/checkpoints:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [checkpoints]
+      operationId: listCheckpoints
+      x-sandpit-scope: read
+      summary: List the checkpoints of a sandbox.
+      responses:
+        "200":
+          description: The checkpoints, the oldest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CheckpointList"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [checkpoints]
+      operationId: createCheckpoint
+      x-sandpit-scope: run
+      summary: Make a checkpoint of a sandbox.
+      description: |
+        Copies the state of the sandbox: its disk, and in `direct` and
+        `review` mode also the files of the host workspace. A running
+        sandbox runs on. It cannot write to its disk for the last step of
+        the copy.
+
+        A checkpoint has no memory state and no data of kit volumes. The
+        copy of the workspace does not have the files that Git ignores.
+
+        The operation has the kind `checkpoint.create`, and its
+        `checkpoint` is the new checkpoint. It can be cancelled.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CheckpointCreate"}
+      responses:
+        "202":
+          description: The operation that makes the checkpoint.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/checkpoints/{checkpoint}:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+      - $ref: "#/components/parameters/CheckpointID"
+    get:
+      tags: [checkpoints]
+      operationId: getCheckpoint
+      x-sandpit-scope: read
+      summary: Get one checkpoint.
+      responses:
+        "200":
+          description: The checkpoint.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Checkpoint"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [checkpoints]
+      operationId: deleteCheckpoint
+      x-sandpit-scope: run
+      summary: Remove a checkpoint.
+      description: |
+        Removes the checkpoint and frees its disk space. While another
+        checkpoint operation of the sandbox runs, the answer is `conflict`.
+      responses:
+        "200":
+          description: The checkpoint that is gone.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Checkpoint"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+      - $ref: "#/components/parameters/CheckpointID"
+    post:
+      tags: [checkpoints]
+      operationId: restoreCheckpoint
+      x-sandpit-scope: run
+      summary: Put the state of a checkpoint back.
+      description: |
+        Replaces the state of the sandbox with the state of the checkpoint.
+        A restore of the disk stops a running sandbox, and starts it again.
+        A restore of the workspace changes the files on the host. It never
+        changes a branch, the index or the config of the Git repository, and
+        it keeps a file that changes during the restore.
+
+        The daemon first makes a checkpoint of the state of now, with the
+        reason `restore`, so that you can go back. The operation has the
+        kind `checkpoint.restore`, and its `checkpoint` is that new
+        checkpoint. It can be cancelled until it changes the sandbox.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CheckpointRestore"}
+      responses:
+        "202":
+          description: The operation that restores the checkpoint.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/checkpoints/{checkpoint}/diff:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+      - $ref: "#/components/parameters/CheckpointID"
+    get:
+      tags: [checkpoints]
+      operationId: diffCheckpoint
+      x-sandpit-scope: run
+      summary: Compare a checkpoint with another state.
+      description: |
+        Lists the files that changed between the checkpoint and the state of
+        now, or another checkpoint of the sandbox. The answer has no Docker
+        data and no shadow folders. For the state of now of a running
+        sandbox, the daemon copies a part of its disk first, so the answer
+        can take some time.
+
+        The paths and the patch come from the sandbox, so they are untrusted
+        data. On a terminal, show control characters only in escaped form.
+      parameters:
+        - name: to
+          in: query
+          description: |
+            The ID or the name of the other checkpoint, or `latest`. The
+            default is `current`, the state of now.
+          schema: {type: string, default: current}
+        - name: parts
+          in: query
+          description: |
+            The parts to compare. Repeat the parameter for more parts. The
+            default is each part that the two states have.
+          schema:
+            type: array
+            maxItems: 2
+            items: {$ref: "#/components/schemas/CheckpointPart"}
+        - name: patch
+          in: query
+          description: Also give the changes of the workspace as a patch.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: The changes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CheckpointDiff"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/fork:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [checkpoints]
+      operationId: forkSandbox
+      x-sandpit-scope: run
+      summary: Make a new sandbox from the state of a sandbox.
+      description: |
+        Makes a new sandbox with a copy of the disk of this sandbox, or of
+        one of its checkpoints, and with its settings: the agent, the mode,
+        the backend, the limits, the mounts, the environment, the kits and
+        the policy rules. This sandbox does not change, and it can run on.
+
+        In `direct` and `review` mode, the fork uses the same host folder as
+        this sandbox. To give the fork its own files, set `worktree` or
+        `workspace`. The fork does not get the published ports, the kit
+        volumes, and the secrets and the MCP servers of the scope of this
+        sandbox. The `warnings` of the new sandbox name them.
+
+        The operation has the kind `sandbox.fork`, and it can be cancelled.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SandboxFork"}
+      responses:
+        "202":
+          description: The operation that makes the new sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/branch:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [tasks]
+      operationId: createSandboxBranch
+      x-sandpit-scope: run
+      summary: Make a branch of the host repository from the work of a sandbox.
+      description: |
+        Makes a branch with the commits of the sandbox, and with one more
+        commit for the files that are not in a commit. In `clone` mode, the
+        commits come from the clone. In `review` mode, the commit has the
+        changes that wait for a review. In `direct` mode, the branch starts
+        from the branch of the work tree.
+
+        No hook and no command of the repository runs. The daemon never
+        changes a branch that a work tree has checked out, and it moves a
+        branch only forward: else the operation fails with `conflict`.
+        Nothing goes to a remote repository.
+
+        The operation has the kind `sandbox.branch`, and its `branch` is the
+        result. It can be cancelled. A stopped sandbox in `clone` mode starts
+        for the operation, with no agent, and stops again.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SandboxBranchCreate"}
+      responses:
+        "202":
+          description: The operation that makes the branch.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/sandboxes/{id}/ports:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -1012,6 +1241,182 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/tasks:
+    get:
+      tags: [tasks]
+      operationId: listTasks
+      x-sandpit-scope: read
+      summary: List the tasks.
+      responses:
+        "200":
+          description: The tasks, the newest first.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TaskList"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [tasks]
+      operationId: createTask
+      x-sandpit-scope: run
+      summary: Run a prompt in more than one sandbox.
+      description: |
+        Runs the prompt with each agent, `count` times, in the background.
+        Each attempt has a sandbox of its own in `clone` or `review` mode, so
+        the files on the host do not change. All attempts start from the
+        commit that `HEAD` of the repository names now.
+
+        The setting `tasks.parallel` limits the attempts of all tasks that
+        run at the same time. The others wait. The daemon keeps the log and
+        the result of each attempt until you remove the task.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskCreate"}
+      responses:
+        "201":
+          description: The task. Its attempts are queued.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Task"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    get:
+      tags: [tasks]
+      operationId: getTask
+      x-sandpit-scope: read
+      summary: Get one task.
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Task"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [tasks]
+      operationId: deleteTask
+      x-sandpit-scope: run
+      summary: Remove a task, its results and its sandboxes.
+      description: |
+        The branches that `pickTaskAttempt` made stay. A task with an attempt
+        that did not end gives `conflict`, unless `force` is true.
+      parameters:
+        - name: force
+          in: query
+          description: First stop the attempts that did not end.
+          schema: {type: boolean, default: false}
+      responses:
+        "204":
+          description: The task is gone.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}/stop:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    post:
+      tags: [tasks]
+      operationId: stopTask
+      x-sandpit-scope: run
+      summary: Stop the attempts of a task.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: attempt
+          in: query
+          description: Stop only this attempt. The default is all attempts that did not end.
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: The task after the stop.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Task"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}/attempts/{attempt}/log:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/TaskAttemptNumber"
+    get:
+      tags: [tasks]
+      operationId: getTaskLog
+      x-sandpit-scope: run
+      summary: Get the log of an attempt.
+      description: |
+        Gives the output of the agent up to now. To follow the log, ask again
+        with the number of bytes that you have as `offset`. The text comes
+        from the sandbox, so it is untrusted data. On a terminal, do not show
+        its control characters.
+      parameters:
+        - name: check
+          in: query
+          description: Give the output of the check command.
+          schema: {type: boolean, default: false}
+        - name: offset
+          in: query
+          description: The number of bytes to leave out at the start.
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+      responses:
+        "200":
+          description: The log. It is empty when the command did not start.
+          content:
+            text/plain; charset=utf-8:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}/attempts/{attempt}/diff:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/TaskAttemptNumber"
+    get:
+      tags: [tasks]
+      operationId: getTaskDiff
+      x-sandpit-scope: run
+      summary: Get the changes of an attempt as a patch.
+      description: |
+        Gives the changes from the base commit of the task to the result of
+        the attempt in the format of `git diff --binary`. With `to`, it gives
+        the changes from the result of this attempt to the result of another
+        one. The patch comes from the sandbox, so it is untrusted data.
+      parameters:
+        - name: to
+          in: query
+          description: The number of the other attempt.
+          schema: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: The patch.
+          content:
+            text/x-diff; charset=utf-8:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tasks/{task}/attempts/{attempt}/pick:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+      - $ref: "#/components/parameters/TaskAttemptNumber"
+    post:
+      tags: [tasks]
+      operationId: pickTaskAttempt
+      x-sandpit-scope: run
+      summary: Make a branch of the host repository from the result of an attempt.
+      description: |
+        The rules are the rules of `createSandboxBranch`. The sandbox does
+        not have to run, and it can be gone.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskPick"}
+      responses:
+        "200":
+          description: The branch.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SandboxBranch"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/operations/{id}:
     parameters:
       - name: id
@@ -1063,7 +1468,9 @@ paths:
         Cancels an operation that has not ended. These kinds can be
         cancelled: `sandbox.create`, `secret.login`, `template.pull`,
         `template.save`, `template.push`, `template.import`,
-        `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
+        `sandbox.import`, `kit.pull`, `mcp.login`, `agent.update`,
+        `checkpoint.create`, `checkpoint.restore`, `sandbox.fork` and
+        `sandbox.branch`. The
         operation then ends in the state `failed`, with the error code
         `conflict` and the message "the operation was cancelled". An
         operation of another kind, or an operation that has ended, gives
@@ -2963,6 +3370,43 @@ paths:
         "204":
           description: The volume is removed.
         default: {$ref: "#/components/responses/Error"}
+  /v1/caches:
+    get:
+      tags: [system]
+      operationId: listPackageCaches
+      x-sandpit-scope: read
+      summary: List the package caches.
+      description: |
+        A package cache keeps the downloads of a package manager on the
+        host, and sandboxes share it (see `caches` in the create request).
+        It stays when you remove its sandboxes. The daemon reads each file
+        name to find the size, so this call can take some seconds.
+      responses:
+        "200":
+          description: The package caches, sorted by project and name.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PackageCacheList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/caches/{cache}:
+    parameters:
+      - name: cache
+        in: path
+        required: true
+        description: The ID of the package cache.
+        schema: {type: string}
+    delete:
+      tags: [system]
+      operationId: removePackageCache
+      x-sandpit-scope: run
+      summary: Remove a package cache and its files.
+      description: |
+        A cache that a running sandbox uses gives `conflict`. A stopped
+        sandbox that has the cache gets an empty one at its next start.
+      responses:
+        "204":
+          description: The package cache is removed.
+        default: {$ref: "#/components/responses/Error"}
   /v1/tokens:
     get:
       tags: [remote]
@@ -3662,6 +4106,24 @@ components:
       required: true
       description: Sandbox ID or name.
       schema: {type: string}
+    CheckpointID:
+      name: checkpoint
+      in: path
+      required: true
+      description: The ID or the name of a checkpoint, or `latest` for the newest one.
+      schema: {type: string}
+    TaskID:
+      name: task
+      in: path
+      required: true
+      description: The ID or the name of a task, or the first 4 or more characters of its ID.
+      schema: {type: string}
+    TaskAttemptNumber:
+      name: attempt
+      in: path
+      required: true
+      description: The number of the attempt. The first one has the number 1.
+      schema: {type: integer, minimum: 1}
     ReviewGit:
       name: git
       in: query
@@ -3898,6 +4360,18 @@ components:
             for example `.env*`. The sandbox gets each path that matches at
             the create.
           items: {type: string}
+        caches:
+          type: array
+          description: |
+            The package managers that keep their downloads in a cache on the
+            host. The caches are fixed at create. A sandbox with kits cannot
+            have package caches. Each sandbox that shares a cache can change
+            its files, so code in one sandbox can change a package that
+            another sandbox uses.
+          items: {$ref: "#/components/schemas/PackageCacheName"}
+        cache_scope:
+          $ref: "#/components/schemas/PackageCacheScope"
+          description: The sandboxes that share the caches. `all` needs a token with the admin scope.
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
         display:
           $ref: "#/components/schemas/DisplaySize"
@@ -4855,6 +5329,70 @@ components:
         ask:
           type: boolean
           description: True when the agent session keeps the permission prompts of the agent.
+        forked_from: {$ref: "#/components/schemas/ForkSource"}
+        caches: {$ref: "#/components/schemas/SandboxCaches"}
+        checkpoints:
+          type: integer
+          minimum: 0
+          readOnly: true
+          description: The number of checkpoints of the sandbox. Not set for none.
+    PackageCacheName:
+      type: string
+      description: |
+        A package manager. Only one running sandbox can use a cache of
+        `cargo`, `maven` or `gradle` at the same time.
+      enum: [npm, pip, uv, go, cargo, maven, gradle]
+      x-enum-varnames: [PackageCacheNpm, PackageCachePip, PackageCacheUv, PackageCacheGo, PackageCacheCargo, PackageCacheMaven, PackageCacheGradle]
+    PackageCacheScope:
+      type: string
+      description: |
+        The sandboxes that share a package cache. `project` (the default):
+        the sandboxes of the same workspace folder or of the same Git
+        repository with its worktrees. `all`: each sandbox with this scope.
+      enum: [project, all]
+      x-enum-varnames: [PackageCacheScopeProject, PackageCacheScopeAll]
+    SandboxCaches:
+      type: object
+      description: The package caches of a sandbox. Not set for none.
+      required: [names, scope]
+      properties:
+        names:
+          type: array
+          items: {$ref: "#/components/schemas/PackageCacheName"}
+        scope: {$ref: "#/components/schemas/PackageCacheScope"}
+        project: {type: string, description: The host folder of the project. Only in the scope `project`.}
+        skipped:
+          type: array
+          description: The caches that the last start did not give to the sandbox. `warnings` has the same information as text.
+          items:
+            type: object
+            required: [name, reason]
+            properties:
+              name: {$ref: "#/components/schemas/PackageCacheName"}
+              reason: {type: string}
+    PackageCache:
+      type: object
+      required: [id, name, scope, in_use, sandboxes, created_at, used_at]
+      properties:
+        id: {type: string, description: "The ID, for example `npm-0123456789abcdef`."}
+        name: {$ref: "#/components/schemas/PackageCacheName"}
+        scope: {$ref: "#/components/schemas/PackageCacheScope"}
+        project: {type: string, description: The host folder of the project. Only in the scope `project`.}
+        size_bytes: {type: integer, format: int64, description: The size of the files. Not set when the daemon cannot find it.}
+        in_use: {type: boolean, description: A running sandbox uses the cache.}
+        sandboxes:
+          type: array
+          description: The names of the sandboxes that have the cache.
+          items: {type: string}
+        created_at: {type: string, format: date-time}
+        used_at: {type: string, format: date-time, description: The time of the last start of a sandbox with the cache.}
+    PackageCacheList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/PackageCache"}
     TemplateRef:
       type: object
       required: [ref]
@@ -4877,7 +5415,7 @@ components:
         id: {type: string}
         kind:
           type: string
-          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login, builder.release, template.push, sandbox.restart, agent.update]
+          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login, builder.release, template.push, sandbox.restart, agent.update, checkpoint.create, checkpoint.restore, sandbox.fork, sandbox.branch]
         target:
           type: string
           description: |
@@ -4885,7 +5423,8 @@ components:
             `template.pull` of an agent, it can be the name of the agent. For
             `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
             the MCP server as `<scope>/<name>`. For `agent.update`, the
-            name of the agent.
+            name of the agent. For `sandbox.fork`, the name of the new
+            sandbox.
         state: {$ref: "#/components/schemas/OperationState"}
         progress: {type: string}
         revision:
@@ -4907,6 +5446,15 @@ components:
         sandbox: {$ref: "#/components/schemas/Sandbox"}
         template: {$ref: "#/components/schemas/Template"}
         login: {$ref: "#/components/schemas/SecretLogin"}
+        checkpoint:
+          $ref: "#/components/schemas/Checkpoint"
+          description: |
+            The checkpoint that the operation made: the new checkpoint of a
+            `checkpoint.create`, and the replaced state of a
+            `checkpoint.restore`.
+        branch:
+          $ref: "#/components/schemas/SandboxBranch"
+          description: The result of a `sandbox.branch`.
         download: {$ref: "#/components/schemas/Download"}
         reused:
           type: boolean
@@ -5911,13 +6459,374 @@ components:
       required: [status]
       properties:
         status: {type: string, enum: [ok]}
+    CheckpointPart:
+      type: string
+      description: |
+        `disk`: what the sandbox wrote to its own disk, for example packages,
+        the home folder, the changes of review mode, the clone of clone mode
+        and the Docker data. `workspace`: the files of the host workspace of
+        a sandbox in `direct` or `review` mode.
+      enum: [disk, workspace]
+      x-enum-varnames: [CheckpointPartDisk, CheckpointPartWorkspace]
+    CheckpointReason:
+      type: string
+      description: |
+        `manual`: a client asked for the checkpoint. The daemon made the
+        others itself: `run` before a run of the agent, `apply` before an
+        apply in review mode, and `restore` before a restore. The daemon
+        keeps only the newest ones of them (setting `checkpoints.keep`).
+      enum: [manual, run, apply, restore]
+      x-enum-varnames: [CheckpointReasonManual, CheckpointReasonRun, CheckpointReasonApply, CheckpointReasonRestore]
+    CheckpointDisk:
+      type: object
+      description: The copy of the disk of the sandbox.
+      required: [bytes]
+      properties:
+        bytes: {type: integer, format: int64, minimum: 0, description: The size of the copy on the host disk.}
+        shared:
+          type: boolean
+          description: |
+            True when the file system of the host shares the blocks of the
+            copy with the sandbox. Such a copy uses new disk space only for
+            what changes later.
+        paused_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The time in milliseconds for which the running sandbox could not write to its disk.
+    CheckpointWorkspace:
+      type: object
+      description: The copy of the host workspace.
+      required: [path, files, bytes]
+      properties:
+        path: {type: string, description: The workspace folder on the host.}
+        files: {type: integer, minimum: 0, description: The number of files.}
+        bytes: {type: integer, format: int64, minimum: 0, description: The size of the files.}
+        head: {type: string, description: The commit of the user at that time. Not set for a folder that is not in a Git repository.}
+        branch: {type: string, description: The branch of the user at that time.}
+        skipped:
+          type: integer
+          minimum: 0
+          description: The number of paths that the copy cannot hold. The files that Git ignores do not count.
+    Checkpoint:
+      type: object
+      description: A copy of the state of a sandbox. A part that the checkpoint does not have is not set.
+      required: [id, sandbox_id, sandbox, created_at, reason]
+      properties:
+        id: {type: string, description: "The ID, for example `cp-1a2b3c4d`."}
+        name: {type: string, description: The name that the client gave. It is unique in the sandbox.}
+        sandbox_id: {type: string}
+        sandbox: {type: string, description: The name of the sandbox.}
+        created_at: {type: string, format: date-time}
+        reason: {$ref: "#/components/schemas/CheckpointReason"}
+        disk: {$ref: "#/components/schemas/CheckpointDisk"}
+        workspace: {$ref: "#/components/schemas/CheckpointWorkspace"}
+        warnings:
+          type: array
+          description: What the checkpoint does not have.
+          items: {type: string}
+    CheckpointList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Checkpoint"}
+    CheckpointCreate:
+      type: object
+      properties:
+        name:
+          type: string
+          description: |
+            A name for the checkpoint: 2 to 63 letters, digits, hyphens and
+            periods.
+        parts:
+          type: array
+          maxItems: 2
+          description: The parts to copy. The default is each part that the sandbox has.
+          items: {$ref: "#/components/schemas/CheckpointPart"}
+    CheckpointRestore:
+      type: object
+      properties:
+        parts:
+          type: array
+          maxItems: 2
+          description: |
+            The parts to restore. The default is each part of the checkpoint.
+            In `review` mode, the default is only the disk, when the
+            checkpoint has one: the workspace then has the files of the user.
+          items: {$ref: "#/components/schemas/CheckpointPart"}
+    CheckpointChangeKind:
+      type: string
+      enum: [added, modified, deleted]
+      x-enum-varnames: [CheckpointChangeKindAdded, CheckpointChangeKindModified, CheckpointChangeKindDeleted]
+    CheckpointChange:
+      type: object
+      description: One changed path. The path can come from the sandbox, so it is untrusted.
+      required: [path, kind]
+      properties:
+        path: {type: string, description: "A guest path for the disk, and a path relative to the workspace for the other parts."}
+        kind: {$ref: "#/components/schemas/CheckpointChangeKind"}
+        dir: {type: boolean, description: True for a folder.}
+        old_size: {type: integer, format: int64, minimum: 0, description: The size of the file in the first state in bytes.}
+        new_size: {type: integer, format: int64, minimum: 0, description: The size of the file in the second state in bytes.}
+        binary: {type: boolean, description: True for a file of the workspace that is not text.}
+        lines_added: {type: integer, minimum: 0, description: The number of added lines of a text file of the workspace.}
+        lines_deleted: {type: integer, minimum: 0, description: The number of deleted lines of a text file of the workspace.}
+    CheckpointChanges:
+      type: object
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          items: {$ref: "#/components/schemas/CheckpointChange"}
+        truncated: {type: boolean, description: True when the part has more changes than the daemon can list.}
+    CheckpointDiff:
+      type: object
+      description: The changes from one state of a sandbox to another one. A part that the daemon did not compare is not set.
+      required: [from, to]
+      properties:
+        from: {type: string, description: The ID of the first checkpoint.}
+        to: {type: string, description: "The ID of the second checkpoint, or `current` for the state of now."}
+        disk:
+          $ref: "#/components/schemas/CheckpointChanges"
+          description: The changes of the file system of the sandbox.
+        review:
+          $ref: "#/components/schemas/CheckpointChanges"
+          description: The changes of the files that wait for a review. Set only in `review` mode.
+        workspace:
+          $ref: "#/components/schemas/CheckpointChanges"
+          description: The changes of the host workspace.
+        patch: {type: string, description: "The changes of the workspace as a patch in the format of `git diff`. Set only with `patch`."}
+        patch_truncated: {type: boolean, description: True when the patch is not complete.}
+        notes:
+          type: array
+          description: What the daemon did not compare.
+          items: {type: string}
+    SandboxFork:
+      type: object
+      properties:
+        name:
+          type: string
+          description: The name of the new sandbox. The default is `<name>-fork`, with a suffix when the name is taken.
+        checkpoint:
+          type: string
+          description: The ID or the name of a checkpoint of this sandbox, or `latest`. The default is the state of now.
+        workspace:
+          type: string
+          description: |
+            An absolute host path for a new workspace: a folder that does not
+            exist, or an empty folder. The daemon copies the files of the
+            workspace to it. Only for a sandbox in `direct` or `review` mode.
+        worktree:
+          type: string
+          description: |
+            Make a Git worktree with a new branch of this name on the host,
+            copy the files of the workspace to it, and use it as the
+            workspace. Only for a sandbox in `direct` or `review` mode.
+        start:
+          type: boolean
+          default: false
+          description: Start the new sandbox.
+    ForkSource:
+      type: object
+      description: The sandbox from which a fork comes. It can be gone.
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        checkpoint: {type: string, description: The ID of the checkpoint. Not set for the state at the time of the fork.}
+    SandboxBranchCreate:
+      type: object
+      properties:
+        branch:
+          type: string
+          description: |
+            The name of the branch. The default is `sandpit/<name>`. For a
+            sandbox in `direct` mode in a linked Git worktree, the default is
+            the branch of the worktree.
+        committed:
+          type: boolean
+          default: false
+          description: Leave out the files that are not in a commit. Not for `review` mode.
+        message:
+          type: string
+          maxLength: 65536
+          description: The message for the commit with the files that are not in a commit.
+    WorkCommit:
+      type: object
+      description: A commit from a sandbox. The texts are untrusted.
+      required: [id, author, time, subject]
+      properties:
+        id: {type: string}
+        author: {type: string, description: The name of the author.}
+        time: {type: string, format: date-time}
+        subject: {type: string, description: The first line of the message.}
+    SandboxWork:
+      type: object
+      description: The work of a sandbox as commits.
+      required: [repository, base, commit, commit_count, commits, uncommitted, warnings]
+      properties:
+        repository: {type: string, description: The folder of the host repository.}
+        base: {type: string, description: The commit that the work starts from.}
+        commit: {type: string, description: "The newest commit of the work. It is the same as `base` when there is no work."}
+        commit_count: {type: integer, minimum: 0, description: The number of commits after `base`.}
+        commits:
+          type: array
+          description: The newest commits, at most 100.
+          items: {$ref: "#/components/schemas/WorkCommit"}
+        uncommitted: {type: integer, minimum: 0, description: The number of files that were not in a commit.}
+        warnings:
+          type: array
+          description: Messages for the user, for example about files that a CI service runs. The paths in them are untrusted.
+          items: {type: string}
+    SandboxBranch:
+      type: object
+      required: [branch, created, moved, work]
+      properties:
+        branch: {type: string, description: The name of the branch. Empty when there is no work.}
+        created: {type: boolean, description: True when the branch is new.}
+        moved: {type: boolean, description: True when the branch moved forward.}
+        work: {$ref: "#/components/schemas/SandboxWork"}
+    TaskState:
+      type: string
+      description: |
+        The state of an attempt. `saving` gets the result, and `checking`
+        runs the check command. The last three states are final.
+      enum: [queued, starting, running, saving, checking, succeeded, failed, stopped]
+      x-enum-varnames: [TaskStateQueued, TaskStateStarting, TaskStateRunning, TaskStateSaving, TaskStateChecking, TaskStateSucceeded, TaskStateFailed, TaskStateStopped]
+    TaskCreate:
+      type: object
+      required: [prompt, sandbox]
+      properties:
+        prompt:
+          type: string
+          maxLength: 32768
+          description: The work for the agents. It must not start with `-`.
+        name:
+          type: string
+          maxLength: 40
+          description: |
+            The name of the task: lower case letters, digits and hyphens. The
+            default comes from the prompt. The sandboxes have the names
+            `<name>-1`, `<name>-2` and so on.
+        sandbox:
+          $ref: "#/components/schemas/SandboxCreate"
+          description: |
+            The settings of the sandboxes. `workspace` is in the Git
+            repository. `mode` is `clone` (the default) or `review`. The
+            daemon ignores `name` and `start`. A task cannot use kits and
+            `worktree`.
+        agents:
+          type: array
+          maxItems: 16
+          description: The agents. The default is the agent of `sandbox`.
+          items: {type: string}
+        count:
+          type: integer
+          minimum: 1
+          maximum: 16
+          default: 1
+          description: The number of attempts for each agent. A task has at most 16 attempts.
+        check:
+          type: string
+          maxLength: 8192
+          description: |
+            A shell command that runs in the sandbox after the agent, for
+            example `make test`. Its exit code is in the result.
+        parallel:
+          type: integer
+          minimum: 1
+          maximum: 16
+          description: The largest number of attempts of this task that run at the same time.
+        timeout_s:
+          type: integer
+          minimum: 1
+          maximum: 86400
+          default: 7200
+          description: The time limit of the agent in seconds. The check command has the same limit.
+        keep_running:
+          type: boolean
+          default: false
+          description: Do not stop the sandboxes after the end.
+    TaskCheck:
+      type: object
+      required: [passed, duration_ms]
+      properties:
+        passed: {type: boolean, description: True for the exit code 0.}
+        exit_code: {type: integer, description: Not set when the command did not end.}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        error: {type: string}
+    TaskResult:
+      type: object
+      required: [work, files, lines_added, lines_deleted]
+      properties:
+        work: {$ref: "#/components/schemas/SandboxWork"}
+        files: {type: integer, minimum: 0, description: The number of changed files.}
+        lines_added: {type: integer, minimum: 0}
+        lines_deleted: {type: integer, minimum: 0}
+    TaskAttempt:
+      type: object
+      required: [number, agent, sandbox, state]
+      properties:
+        number: {type: integer, minimum: 1}
+        agent: {type: string}
+        sandbox: {type: string, description: The name of the sandbox.}
+        sandbox_id: {type: string, description: The ID of the sandbox. Not set before the sandbox exists.}
+        state: {$ref: "#/components/schemas/TaskState"}
+        exit_code: {type: integer, description: The exit code of the agent.}
+        error: {type: string, description: Why the attempt failed.}
+        hint: {type: string}
+        started_at: {type: string, format: date-time, description: The start of the agent.}
+        ended_at: {type: string, format: date-time, description: The end of the agent.}
+        finished_at: {type: string, format: date-time, description: The end of the attempt.}
+        result: {$ref: "#/components/schemas/TaskResult"}
+        check: {$ref: "#/components/schemas/TaskCheck"}
+        branch: {type: string, description: The branch that a pick made last.}
+    Task:
+      type: object
+      required: [id, name, prompt, repository, base, mode, active, created_at, attempts]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        prompt: {type: string}
+        repository: {type: string, description: The folder of the host repository.}
+        base: {type: string, description: The commit that the attempts start from.}
+        folder: {type: string, description: The folder of the repository where the agent and the check run. Not set for the top folder.}
+        mode: {$ref: "#/components/schemas/WorkspaceMode"}
+        check: {type: string, description: The check command.}
+        parallel: {type: integer, minimum: 1}
+        timeout_s: {type: integer, minimum: 1}
+        active: {type: boolean, description: True while an attempt did not end.}
+        created_at: {type: string, format: date-time}
+        attempts:
+          type: array
+          items: {$ref: "#/components/schemas/TaskAttempt"}
+    TaskList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Task"}
+    TaskPick:
+      type: object
+      properties:
+        branch: {type: string, description: "The name of the branch. The default is `sandpit/<sandbox name>`."}
     SandboxUsage:
       type: object
       required: [id, name, bytes]
       properties:
         id: {type: string}
         name: {type: string}
-        bytes: {type: integer, format: int64}
+        bytes: {type: integer, format: int64, description: The size of the disk of the sandbox.}
+        checkpoint_bytes:
+          type: integer
+          format: int64
+          description: |
+            The size of the checkpoints of the sandbox. `bytes` does not
+            include it, and `total_bytes` does. On a file system that shares
+            the blocks of copies, the real use of the disk can be smaller.
         state: {$ref: "#/components/schemas/SandboxState"}
         last_used_at: {type: string, format: date-time}
         limit_bytes: {type: integer, format: int64, description: The disk limit of the sandbox.}
@@ -5940,6 +6849,10 @@ components:
           type: integer
           format: int64
           description: The size of the cache of the registry mirror. `total_bytes` includes it.
+        package_cache_bytes:
+          type: integer
+          format: int64
+          description: The size of the package caches. `total_bytes` includes it.
         build_cache_bytes:
           type: integer
           format: int64
@@ -6223,6 +7136,18 @@ components:
         applied: {type: integer, minimum: 0}
         refused: {type: integer, minimum: 0}
         conflicts: {type: integer, minimum: 0}
+        checkpoint:
+          type: string
+          description: |
+            The ID of the checkpoint of the workspace that the daemon made
+            before the apply (setting `checkpoints.before_apply`). A restore
+            of it undoes the apply.
+        checkpoint_warning:
+          type: string
+          description: |
+            Tells which changes a restore of the checkpoint does not undo, or
+            why the daemon could not make the checkpoint. Not set when a
+            restore undoes the complete apply.
         git: {$ref: "#/components/schemas/ReviewGitChanges"}
         ignored: {$ref: "#/components/schemas/ReviewIgnoredChanges"}
     MemoryKill:

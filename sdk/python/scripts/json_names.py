@@ -4,7 +4,8 @@ openapi-python-client adds "_" to the name of a field that is also a name of
 Python, for example type_ for the JSON field type. This script gives each
 such model a read-only property with the JSON name, so that event.type works
 as the documentation of the API tells. The constructor and a change of the
-field still use the name with "_".
+field still use the name with "_". A keyword of Python, for example from,
+cannot be the name of a property, so such a field has only the name with "_".
 
 make sdk-generate runs it as a post hook of openapi-python-client.yaml, in
 the folder of the generated code. Its argument is that folder.
@@ -12,6 +13,7 @@ the folder of the generated code. Its argument is that folder.
 
 from __future__ import annotations
 
+import keyword
 import re
 import sys
 from pathlib import Path
@@ -26,7 +28,7 @@ FUTURE = "from __future__ import annotations\n"
 def add_names(source: str) -> str:
     """Return the source of a model with the properties."""
     head, mark, tail = source.partition(TO_DICT)
-    fields = FIELD.findall(head)
+    fields = [(name, kind) for name, kind in FIELD.findall(head) if not keyword.iskeyword(name)]
     if not mark or not fields:
         return source
     props = "".join(

@@ -96,6 +96,7 @@ tests:
 | `SANDPIT_TEST_KVM_SMOKE` | Set it to `1` to run `TestKVMSmoke`. The test boots the guest kernel in the libkrun helper with a test init. It needs `/dev/kvm` and the two variables above. The `kvm-smoke` job of `.github/workflows/guest.yml` runs it. |
 | `SANDPIT_TEST_KVM_SECCOMP_LOG` | Set it to `1` to run `TestKVMSmoke` with the seccomp log mode of the helper. The kernel then logs each system call that the filter would refuse, and the call does not fail. |
 | `SANDPIT_TEST_MKE2FS` | A static `mke2fs` for the stage 0 test of the guest agent (`internal/guest/agent`). The default is `/usr/lib/sandpit/guest/<arch>/mke2fs`, then the `mke2fs` of the host. |
+| `SANDPIT_TEST_FREEZE_DIR` | A folder on a file system that nothing else uses, for example a loop device with ext4. `TestFreezeDisk` (`internal/guest/agent`) then freezes this file system with `FIFREEZE`. It needs root. |
 
 For example, with the artefacts of `packaging/guest` in `out/amd64`:
 
@@ -295,6 +296,8 @@ the whole end-to-end suite on gVisor and on libkrun.
 | Environment files and sandbox labels | `internal/envfile`, `internal/policy`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestEnvFile`, `TestSandboxLabels` |
 | Template save | `internal/overlay`, `internal/templates`, `internal/templates/savelayer`, `internal/agents`, `internal/guest/agent`, `internal/vmm`, `internal/backend/gvisor`, `internal/backend/microvm`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestTemplateSave`, `TestTemplateSaveRunning`, `TestTemplateSaveReview`; `TestKVMExportVM` in `internal/backend/microvm` (needs `/dev/kvm`) |
 | Move of a sandbox and template import | `internal/move`, `internal/templates`, `internal/backend/microvm`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli` | `TestMove`, `TestMoveDirect`, `TestMoveKeep`, `TestMoveKit`, `TestMoveMountless`, `TestMoveOverSSH`, `TestMoveOverTLS`, `TestMoveReviewPending`, `TestTemplateImport`, `TestTemplateImportErrors`, `TestTemplateImportRemote` |
+| Checkpoints and forks | `internal/diskcopy`, `internal/gitsnap`, `internal/backend/gvisor`, `internal/backend/microvm`, `internal/vmm`, `internal/guestproto`, `internal/guest/agent`, `internal/review`, `internal/config`, `internal/sandbox`, `internal/server`, `pkg/client`, `internal/cli`, `internal/tui`, `desktop/internal/services` | `TestCheckpoint`, `TestCheckpointApply`, `TestCheckpointDaemonKill`, `TestFork`, `TestForkClone` |
+| Tasks and pull requests | `internal/tasks`, `internal/workspace`, `internal/review`, `internal/sandbox`, `internal/config`, `internal/server`, `pkg/client`, `internal/cli`, `internal/tui` | None yet |
 
 ### Network and policy
 
@@ -520,8 +523,9 @@ code.
 | `internal/gateway` | `FuzzDNS`, `FuzzNarrowOnce` |
 | `internal/gateway/netstack` | `FuzzClassify`, `FuzzDgramFrame`, `FuzzEchoRequest`, `FuzzReadDNSTCPMessage`, `FuzzStreamLink` |
 | `internal/gateway/sniff` | `FuzzParseClientHello`, `FuzzParseHTTPHead`, `FuzzSniff` |
+| `internal/gitsnap` | `FuzzParseCache`, `FuzzParseChanges` |
 | `internal/gitsource` | `FuzzParse` |
-| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzBundle`, `FuzzConfineConfig`, `FuzzConversationContains`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzRestartInfo`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzSetTOMLKeys`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
+| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzBundle`, `FuzzConfineConfig`, `FuzzConversationContains`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzParseTaskStat`, `FuzzResolveImageUser`, `FuzzRestartInfo`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzSetTOMLKeys`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
 | `internal/guest/runcwrap` | `FuzzEditSpec`, `FuzzParseArgs` |
 | `internal/guestproto` | `FuzzAgentConfig`, `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadAgentState`, `FuzzReadNetFrame`, `FuzzReadPortList`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzRemoveKitProfile`, `FuzzReviewSync`, `FuzzSSHServe`, `FuzzSpliceKitProfile`, `FuzzValidateSeeds` |
 | `internal/helperproto` | `FuzzReadJSON` |
@@ -546,7 +550,7 @@ code.
 | `internal/registrymap` | `FuzzParse` |
 | `internal/remotetls` | `FuzzParseClientBundle` |
 | `internal/review` | `FuzzApplyRequest`, `FuzzBinaryPatch`, `FuzzCommitParents`, `FuzzCompare`, `FuzzIgnore`, `FuzzIndexPaths`, `FuzzMergeText`, `FuzzParseGitDiff`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzRecord`, `FuzzUnified` |
-| `internal/sandbox` | `FuzzBuildOutput`, `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseCloneRange`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzProbeParser`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzReadLoose`, `FuzzReadScriptOutput`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzTagsParser`, `FuzzValidateName`, `FuzzVolumeName` |
+| `internal/sandbox` | `FuzzBuildOutput`, `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseCloneRange`, `FuzzParseExecID`, `FuzzParseJournal`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzProbeParser`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzReadLoose`, `FuzzReadManifest`, `FuzzReadScriptOutput`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzTagsParser`, `FuzzValidateName`, `FuzzVolumeName`, `FuzzWorkAnswer` |
 | `internal/scrub` | `FuzzSecrets`, `FuzzText` |
 | `internal/secrets` | `FuzzChunkHeader`, `FuzzHelperRefs` |
 | `internal/server` | `FuzzBearer`, `FuzzCheckClientFrame`, `FuzzDecodeJSON`, `FuzzParseCheck`, `FuzzParseExit`, `FuzzPutCustomSecret` |
@@ -556,6 +560,7 @@ code.
 | `internal/sinks` | `FuzzOTLPRecord`, `FuzzSinkEndpoint`, `FuzzSyslogFrame` |
 | `internal/skills` | `FuzzParseHead`, `FuzzPut` |
 | `internal/sshagent` | `FuzzAgentFrame`, `FuzzBoundedSign`, `FuzzKnownHosts`, `FuzzParseSignData`, `FuzzSessionBind` |
+| `internal/tasks` | `FuzzOverlap` |
 | `internal/templates` | `FuzzKitManifest` |
 | `internal/templates/agentlayer` | `FuzzArchive` |
 | `internal/templates/agentversions` | `FuzzChecksum`, `FuzzGitHubRelease`, `FuzzManifest`, `FuzzRecord` |
@@ -576,7 +581,7 @@ code.
 | `internal/vmm/vmmconf` | `FuzzParseStopInfo` |
 | `internal/vmm/vmspec` | `FuzzParse` |
 | `internal/vmm/vz` | `FuzzLineLog` |
-| `internal/workspace` | `FuzzCompareHostFile`, `FuzzDangerousKeys`, `FuzzEditGitConfig`, `FuzzParserMatchesGit`, `FuzzPublicRemoteURL`, `FuzzReadBundle` |
+| `internal/workspace` | `FuzzCompareHostFile`, `FuzzDangerousKeys`, `FuzzEditGitConfig`, `FuzzParseLFSPointer`, `FuzzParserMatchesGit`, `FuzzPublicRemoteURL`, `FuzzReadBundle` |
 | `pkg/client` | `FuzzCheckWindowsName`, `FuzzDetacher`, `FuzzExtractTar`, `FuzzExtractTarEntries`, `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle`, `FuzzSSEReader` |
 | `pkg/driverplugin` | `FuzzReplyFromProto`, `FuzzSpecFromProto` |
 | `test/kittck/adapter` | `FuzzAdapterArgs` |

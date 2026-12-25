@@ -1,8 +1,11 @@
 package review
 
 import (
+	"context"
 	"encoding/hex"
+	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -82,6 +85,10 @@ type Record struct {
 	// RawName tells that the upper entry had RawName set. The prune list
 	// leaves such a record out, because its path is not the real name.
 	RawName bool `json:"raw_name,omitempty"`
+	// Undone tells that Undo put an older version of the host entry back
+	// after the apply. The prune list leaves such a record out, so the
+	// change stays in the sandbox. A new apply makes a new record.
+	Undone bool `json:"undone,omitempty"`
 	// At is the time of the apply or the discard.
 	At time.Time `json:"at,omitzero"`
 }
@@ -104,7 +111,7 @@ func (s *State) Clone() *State {
 // entry that is still the same, so the sandbox sees the host version of the
 // path again.
 //
-// PruneList leaves out a record with RawName, a file record with no
+// PruneList leaves out a record with RawName or Undone, a file record with no
 // SHA-256 (the prune never removes it), and a record that
 // guestproto.CheckReviewPrune refuses. It keeps the list within
 // guestproto.MaxReviewPrune items and guestproto.MaxReviewPruneFile bytes,
@@ -145,7 +152,7 @@ func (s *State) PruneList() []guestproto.ReviewPrune {
 // pruneItem gives the prune item of the record r at path p. It gives false
 // when the prune list must leave the record out.
 func pruneItem(p string, r Record) (guestproto.ReviewPrune, bool) {
-	if r.RawName {
+	if r.RawName || r.Undone {
 		return guestproto.ReviewPrune{}, false
 	}
 	item := guestproto.ReviewPrune{Path: p, Type: r.Type}
@@ -198,6 +205,96 @@ func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
 		return &State{}
 	}
 	return s
+}
+
+// Undo gives a copy of s after a program of the daemon put older versions of
+// the host entries changed back in the folder root, for example a restore of
+// a checkpoint. The changes that an apply copied to these paths are then
+// changes that wait for an apply again, and the next start keeps them in the
+// upper layer. changed are relative slash paths. A folder above a changed
+// path counts too. n is the number of the changes.
+//
+// was is the state that belongs to the older versions, or nil. Its base
+// records tell which host version the sandbox started from, so the changes
+// have the conflicts and the merges of before the apply. For a path with no
+// such record, the host version now is the base: the change has no conflict.
+func (s *State) Undo(ctx context.Context, root *os.Root, changed []string, was *State) (st *State, n int, err error) {
+	st = s.Clone()
+	if st == nil || len(st.Applied) == 0 {
+		return st, 0, nil
+	}
+	touched := map[string]bool{}
+	for _, p := range changed {
+		for ; p != "" && !touched[p]; p = parentPath(p) {
+			touched[p] = true
+		}
+	}
+	h := newHostFS(ctx, root)
+	a := &applier{h: h}
+	for p, r := range st.Applied {
+		if !touched[p] {
+			continue
+		}
+		fi, err := h.lstat(p)
+		if err != nil {
+			return nil, 0, err
+		}
+		now := DigestAbsent
+		switch {
+		case fi == nil:
+		case fi.IsDir():
+			now = "dir"
+		default:
+			side, err := a.hostSide(p, fi)
+			if err != nil {
+				return nil, 0, err
+			}
+			now = sideDigest(side)
+		}
+		if now != r.Host {
+			// With the version of the sandbox, the change is applied again.
+			r.Host, r.Undone = now, now != r.Guest
+			st.Applied[p] = r
+			st.undoBase(p, r, fi, now, was)
+			n++
+		}
+	}
+	return st, n, nil
+}
+
+// undoBase replaces the base record of the path p after an undo. r is its new
+// record of Applied, and fi and now are the host entry and its digest.
+func (s *State) undoBase(p string, r Record, fi fs.FileInfo, now string, was *State) {
+	b, ok := Base{}, false
+	if was != nil {
+		b, ok = was.Base[p]
+	}
+	if !ok {
+		b = Base{Digest: now, After: nanos(s.ScannedAt)}
+		if fi != nil {
+			b.Mode, b.Time = UnixMode(fi.Mode()), changeTime(fi).UnixNano()
+			switch m := fi.Mode(); {
+			case m.IsRegular():
+				b.Type, b.Size = TypeFile, fi.Size()
+			case m.IsDir():
+				b.Type = TypeDir
+			case m&fs.ModeSymlink != 0:
+				b.Type = TypeSymlink
+			default:
+				b.Type = TypeOther
+			}
+		}
+		if r.Type == guestproto.ReviewDirectory {
+			b.Hides, b.Made = s.Base[p].Hides, b.Type != TypeDir
+		} else {
+			b.Hides = b.Type == TypeDir
+		}
+	}
+	if s.Base == nil {
+		s.Base = map[string]Base{}
+	}
+	s.Base[p] = b
+	s.rev++
 }
 
 // Observe updates s after a Compare that gave d, at the time at:

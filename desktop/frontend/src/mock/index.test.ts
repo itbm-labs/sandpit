@@ -72,6 +72,23 @@ describe("mock services", () => {
     expect(b![0].sandbox.name).not.toBe("changed");
   });
 
+  it("makes, restores and removes checkpoints, and forks", async () => {
+    const id = "sb-7f3a9c";
+    const run = async (op: Promise<{ id: string } | null>) => SandboxService.Wait((await op)!.id);
+    await run(SandboxService.CreateCheckpoint(id, { name: "before" }));
+    await expect(SandboxService.CreateCheckpoint(id, { name: "before" })).rejects.toMatchObject({ cause: { code: "conflict" } });
+    await run(SandboxService.RestoreCheckpoint(id, "before", {}));
+    expect((await SandboxService.Checkpoints(id))!.map((c) => c.reason)).toEqual(["manual", "restore"]);
+    expect((await SandboxService.Get(id))!.checkpoints).toBe(2);
+    expect((await SandboxService.DiffCheckpoint(id, "before", "latest", true))!.to).not.toBe("current");
+    await run(SandboxService.Fork(id, { name: "try", checkpoint: "before" }));
+    const fork = await SandboxService.Get("try");
+    expect(fork).toMatchObject({ state: "stopped", forked_from: { id } });
+    expect(fork!.checkpoints).toBeUndefined();
+    await SandboxService.RemoveCheckpoint(id, "before");
+    await expect(SandboxService.RestoreCheckpoint(id, "before", {})).rejects.toMatchObject({ cause: { code: "not_found" } });
+  });
+
   it("gives no ID again after a reset", async () => {
     const before = await DisplayService.Open("sb-7f3a9c");
     resetMock("demo", { opDelay: 0 });

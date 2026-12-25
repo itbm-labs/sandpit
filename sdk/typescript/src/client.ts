@@ -23,6 +23,11 @@ import type {
   Budget,
   BudgetStatus,
   BuildCacheClear,
+  Checkpoint,
+  CheckpointCreate,
+  CheckpointDiff,
+  CheckpointPart,
+  CheckpointRestore,
   CustomSecretSpec,
   DaemonSettings,
   DaemonSettingsUpdate,
@@ -52,6 +57,7 @@ import type {
   NetworkRecord,
   Operation,
   OrgPolicy,
+  PackageCache,
   Policy,
   PolicyCheckRequest,
   PolicyCheckResult,
@@ -68,9 +74,12 @@ import type {
   ReviewExpect,
   ReviewPatch,
   Sandbox,
+  SandboxBranch,
+  SandboxBranchCreate,
   SandboxBundleManifest,
   SandboxCreate,
   SandboxDisplay,
+  SandboxFork,
   SandboxImportCheck,
   SandboxImportPlan,
   SandboxKit,
@@ -92,6 +101,9 @@ import type {
   SkillScope,
   SSHEndpoint,
   SystemInfo,
+  Task,
+  TaskCreate,
+  TaskPick,
   Template,
   TemplatePruneResult,
   TemplateSave,
@@ -341,6 +353,16 @@ export interface SandboxMCPOptions extends CallOptions {
   tools?: boolean;
 }
 
+/** The options of diffCheckpoint. */
+export interface CheckpointDiffOptions extends CallOptions {
+  /** The other checkpoint. With no value, the state of the sandbox now. */
+  to?: string;
+  /** The parts to compare. With no value, each part that the two states have. */
+  parts?: CheckpointPart[];
+  /** Also give the changes of the workspace as a patch. */
+  patch?: boolean;
+}
+
 /** The options of sandboxDiff. */
 export interface DiffOptions extends CallOptions {
   /**
@@ -468,6 +490,14 @@ export interface RemoveSkillOptions extends CallOptions {
   scope?: SkillScope;
   /** The project folder, for the scope "project". */
   workspace?: string;
+}
+
+/** The options of taskLog. */
+export interface TaskLogOptions extends CallOptions {
+  /** Get the output of the check command, and not the one of the agent. */
+  check?: boolean;
+  /** Leave out this number of bytes from the start. To follow a log, give the number of bytes that you have. */
+  offset?: number;
 }
 
 /** The query of policyLogOCSF. */
@@ -1224,6 +1254,227 @@ export class Sandpit {
 
   // Long operations.
 
+  // Checkpoints and forks. A checkpoint key is the ID or the name of a
+  // checkpoint, or "latest".
+
+  /** listCheckpoints lists the checkpoints of a sandbox, the oldest first. */
+  async listCheckpoints(sandbox: string, o: CallOptions = {}): Promise<Checkpoint[]> {
+    return (
+      await this.#json(200, this.api.GET("/v1/sandboxes/{id}/checkpoints", { params: { path: { id: sandbox } }, signal: o.signal }))
+    ).items;
+  }
+
+  /** getCheckpoint gets one checkpoint of a sandbox. */
+  async getCheckpoint(sandbox: string, checkpoint: string, o: CallOptions = {}): Promise<Checkpoint> {
+    return this.#json(
+      200,
+      this.api.GET("/v1/sandboxes/{id}/checkpoints/{checkpoint}", { params: { path: { id: sandbox, checkpoint } }, signal: o.signal }),
+    );
+  }
+
+  /**
+   * createCheckpoint starts the operation that copies the state of a
+   * sandbox: its disk, and in direct and review mode also the files of the
+   * workspace. A running sandbox runs on. After wait, the field checkpoint
+   * of the operation is the new checkpoint.
+   */
+  async createCheckpoint(sandbox: string, req: CheckpointCreate = {}, o: IdempotentCallOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/checkpoints", {
+          params: { path: { id: sandbox }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * restoreCheckpoint starts the operation that puts the state of a
+   * checkpoint back. A restore of the disk stops a running sandbox, and
+   * starts it again. The daemon first makes a checkpoint of the state of
+   * now: after wait, it is the field checkpoint of the operation.
+   */
+  async restoreCheckpoint(
+    sandbox: string,
+    checkpoint: string,
+    req: CheckpointRestore = {},
+    o: IdempotentCallOptions = {},
+  ): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/checkpoints/{checkpoint}/restore", {
+          params: { path: { id: sandbox, checkpoint }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /** removeCheckpoint removes a checkpoint of a sandbox, and gives it back. */
+  async removeCheckpoint(sandbox: string, checkpoint: string, o: CallOptions = {}): Promise<Checkpoint> {
+    return this.#json(
+      200,
+      this.api.DELETE("/v1/sandboxes/{id}/checkpoints/{checkpoint}", { params: { path: { id: sandbox, checkpoint } }, signal: o.signal }),
+    );
+  }
+
+  /**
+   * diffCheckpoint lists the files that changed between a checkpoint and the
+   * state of now, or another checkpoint (to). The paths and the patch come
+   * from the sandbox: escape the control characters before you show them on
+   * a terminal.
+   */
+  async diffCheckpoint(sandbox: string, checkpoint: string, o: CheckpointDiffOptions = {}): Promise<CheckpointDiff> {
+    return this.#json(
+      200,
+      this.api.GET("/v1/sandboxes/{id}/checkpoints/{checkpoint}/diff", {
+        params: {
+          path: { id: sandbox, checkpoint },
+          query: { to: o.to || undefined, parts: o.parts?.length ? o.parts : undefined, patch: o.patch || undefined },
+        },
+        signal: o.signal,
+      }),
+    );
+  }
+
+  /**
+   * forkSandbox starts the operation that makes a new sandbox from the state
+   * of a sandbox, or of one of its checkpoints. The source does not change,
+   * and it can run on. After wait, the field sandbox of the operation is the
+   * new sandbox.
+   */
+  async forkSandbox(sandbox: string, req: SandboxFork = {}, o: IdempotentCallOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/fork", {
+          params: { path: { id: sandbox }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  // Tasks and branches. A task key is the name or the ID of a task, and an
+  // attempt is a number from 1.
+
+  /**
+   * createBranch starts the operation that makes a Git branch of the host
+   * repository from the work of a sandbox. After wait, the field branch of
+   * the operation is the result. Its branch is empty when the sandbox has no
+   * work.
+   */
+  async createBranch(sandbox: string, req: SandboxBranchCreate = {}, o: IdempotentCallOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/branch", {
+          params: { path: { id: sandbox }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /** listTasks lists the tasks, the newest first. */
+  async listTasks(o: CallOptions = {}): Promise<Task[]> {
+    return (await this.#json(200, this.api.GET("/v1/tasks", { signal: o.signal }))).items;
+  }
+
+  /** getTask gets a task with its attempts. */
+  async getTask(task: string, o: CallOptions = {}): Promise<Task> {
+    return this.#json(200, this.api.GET("/v1/tasks/{task}", { params: { path: { task } }, signal: o.signal }));
+  }
+
+  /**
+   * createTask runs a prompt in more than one sandbox, in the background.
+   * There is no operation: read the task again until active is false.
+   */
+  async createTask(req: TaskCreate, o: IdempotentCallOptions = {}): Promise<Task> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        201,
+        this.api.POST("/v1/tasks", { params: { header: { "Idempotency-Key": key } }, body: req, signal: o.signal }),
+      ),
+    );
+  }
+
+  /** stopTask stops all the attempts of a task that did not end, or only one attempt. */
+  async stopTask(task: string, o: IdempotentCallOptions & { attempt?: number } = {}): Promise<Task> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        200,
+        this.api.POST("/v1/tasks/{task}/stop", {
+          params: { path: { task }, query: { attempt: o.attempt }, header: { "Idempotency-Key": key } },
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * removeTask removes a task, its results and its sandboxes. A task with an
+   * attempt that did not end needs force.
+   */
+  async removeTask(task: string, o: CallOptions & { force?: boolean } = {}): Promise<void> {
+    return this.#empty(
+      this.api.DELETE("/v1/tasks/{task}", { params: { path: { task }, query: { force: o.force || undefined } }, signal: o.signal }),
+    );
+  }
+
+  /** pickTaskAttempt makes a Git branch of the host repository from the result of an attempt. */
+  async pickTaskAttempt(task: string, attempt: number, req: TaskPick = {}, o: IdempotentCallOptions = {}): Promise<SandboxBranch> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        200,
+        this.api.POST("/v1/tasks/{task}/attempts/{attempt}/pick", {
+          params: { path: { task, attempt }, header: { "Idempotency-Key": key } },
+          body: req,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * taskLog returns the output of the agent of an attempt, or of its check
+   * command. The output comes from the sandbox: escape the control
+   * characters before you show it on a terminal. Cancel the stream if you do
+   * not read it to the end.
+   */
+  async taskLog(task: string, attempt: number, o: TaskLogOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const q = new URLSearchParams();
+    if (o.check) {
+      q.set("check", "true");
+    }
+    if (o.offset) {
+      q.set("offset", String(o.offset));
+    }
+    return okStream(await this.fetch(withQuery(`${attemptPath(task, attempt)}/log`, q), { signal: o.signal }), o.signal);
+  }
+
+  /**
+   * taskDiff returns the changes of an attempt as a patch in the format of
+   * git diff, or the changes from its result to the result of the attempt
+   * to. The patch comes from the sandbox: escape the control characters
+   * before you show it on a terminal. Cancel the stream if you do not read
+   * it to the end.
+   */
+  async taskDiff(task: string, attempt: number, o: CallOptions & { to?: number } = {}): Promise<ReadableStream<Uint8Array>> {
+    const q = new URLSearchParams();
+    if (o.to !== undefined) {
+      q.set("to", String(o.to));
+    }
+    return okStream(await this.fetch(withQuery(`${attemptPath(task, attempt)}/diff`, q), { signal: o.signal }), o.signal);
+  }
+
   /** getOperation gets a long operation. */
   async getOperation(id: string, o: CallOptions = {}): Promise<Operation> {
     return this.#json(200, this.api.GET("/v1/operations/{id}", { params: { path: { id } }, signal: o.signal }));
@@ -1965,6 +2216,16 @@ export class Sandpit {
     );
   }
 
+  /** listPackageCaches lists the package caches that sandboxes share. */
+  async listPackageCaches(o: CallOptions = {}): Promise<PackageCache[]> {
+    return (await this.#json(200, this.api.GET("/v1/caches", { signal: o.signal }))).items;
+  }
+
+  /** removePackageCache removes a package cache that no running sandbox uses, and its files. */
+  async removePackageCache(cache: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(this.api.DELETE("/v1/caches/{cache}", { params: { path: { cache } }, signal: o.signal }));
+  }
+
   // The conversations of the agents that the daemon keeps.
 
   /**
@@ -2413,6 +2674,11 @@ class CheckedRequest extends UndiciRequest {
     }
     super(input, init);
   }
+}
+
+/** attemptPath returns the path of an attempt of a task. */
+function attemptPath(task: string, attempt: number): string {
+  return `/v1/tasks/${encodeURIComponent(task)}/attempts/${encodeURIComponent(String(attempt))}`;
 }
 
 // urlPath returns the path and the query of an absolute URL, with no

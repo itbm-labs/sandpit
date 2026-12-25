@@ -26,6 +26,12 @@ class ReviewApplyResult:
         applied (int):
         refused (int):
         conflicts (int):
+        checkpoint (str | Unset): The ID of the checkpoint of the workspace that the daemon made
+            before the apply (setting `checkpoints.before_apply`). A restore
+            of it undoes the apply.
+        checkpoint_warning (str | Unset): Tells which changes a restore of the checkpoint does not undo, or
+            why the daemon could not make the checkpoint. Not set when a
+            restore undoes the complete apply.
         git (ReviewGitChanges | Unset): The changes in the `.git` folders of the sandbox that are not in the
             list. They are private to the sandbox, because the daemon never
             applies them. The counts come from the guest, so they are untrusted.
@@ -38,6 +44,8 @@ class ReviewApplyResult:
     applied: int
     refused: int
     conflicts: int
+    checkpoint: str | Unset = UNSET
+    checkpoint_warning: str | Unset = UNSET
     git: ReviewGitChanges | Unset = UNSET
     ignored: ReviewIgnoredChanges | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -55,6 +63,10 @@ class ReviewApplyResult:
         refused = self.refused
 
         conflicts = self.conflicts
+
+        checkpoint = self.checkpoint
+
+        checkpoint_warning = self.checkpoint_warning
 
         git: dict[str, Any] | Unset = UNSET
         if not isinstance(self.git, Unset):
@@ -75,6 +87,10 @@ class ReviewApplyResult:
                 "conflicts": conflicts,
             }
         )
+        if checkpoint is not UNSET:
+            field_dict["checkpoint"] = checkpoint
+        if checkpoint_warning is not UNSET:
+            field_dict["checkpoint_warning"] = checkpoint_warning
         if git is not UNSET:
             field_dict["git"] = git
         if ignored is not UNSET:
@@ -104,6 +120,10 @@ class ReviewApplyResult:
 
         conflicts = d.pop("conflicts")
 
+        checkpoint = d.pop("checkpoint", UNSET)
+
+        checkpoint_warning = d.pop("checkpoint_warning", UNSET)
+
         _git = d.pop("git", UNSET)
         git: ReviewGitChanges | Unset
         if isinstance(_git, Unset):
@@ -124,6 +144,8 @@ class ReviewApplyResult:
             applied=applied,
             refused=refused,
             conflicts=conflicts,
+            checkpoint=checkpoint,
+            checkpoint_warning=checkpoint_warning,
             git=git,
             ignored=ignored,
         )

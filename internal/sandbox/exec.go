@@ -120,6 +120,9 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 	if xerr != nil {
 		return nil, xerr
 	}
+	if req.Agent {
+		m.checkpointAtAgent(ctx, e)
+	}
 	sb, ag := m.snapshot(e)
 	var plan agentPlan
 	if req.Agent {

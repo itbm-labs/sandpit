@@ -328,6 +328,9 @@ with an operation object:
 | `kit.pull` | `POST /v1/kits/pull` | The kit reference. |
 | `sandbox.recreate` | `POST /v1/sandboxes/{id}/recreate` | The sandbox ID. |
 | `sandbox.import` | `POST /v1/sandboxes/import` | The name of the new sandbox. |
+| `checkpoint.create` | `POST /v1/sandboxes/{id}/checkpoints` | The sandbox ID. |
+| `checkpoint.restore` | `POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore` | The sandbox ID. |
+| `sandbox.fork` | `POST /v1/sandboxes/{id}/fork` | The name of the new sandbox. |
 | `mcp.login` | `POST /v1/mcp/servers/{scope}/{name}/login` | The server, as `<scope>/<name>`. |
 | `agent.update` | `POST /v1/agents/{name}/update` | The agent. |
 
@@ -353,6 +356,8 @@ time between two requests. The SDKs do all of this in their `wait` function.
 - When it ends, an operation has `sandbox` with the sandbox, and a
   `template.pull`, a `template.save`, a `template.import`, a
   `template.push` or an `agent.update` has `template` with the template.
+  A `checkpoint.create` or a `checkpoint.restore` has `checkpoint`. See
+  [Checkpoints and forks](#checkpoints-and-forks).
 - `warnings` tells what is special in the result. For example, the registry
   does not have the base image, and the daemon used another one. The warnings
   of a new sandbox are in `sandbox.warnings`.
@@ -367,7 +372,8 @@ time between two requests. The SDKs do all of this in their `wait` function.
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
   has not ended: `sandbox.create`, `secret.login`, `mcp.login`,
   `template.pull`, `template.save`, `template.push`, `template.import`,
-  `kit.pull`, `sandbox.import` and `agent.update`. A cancel of a login or of an agent
+  `kit.pull`, `sandbox.import`, `agent.update`, `checkpoint.create`,
+  `checkpoint.restore` and `sandbox.fork`. A cancel of a login or of an agent
   update needs the `admin` scope. The answer is `202` with the operation.
   The operation then ends in the state `failed`, with the code `conflict`
   and the message "the operation was cancelled". An operation of another
@@ -673,6 +679,8 @@ A sandbox object has these fields, and others:
 | `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `files` is the number of these changes without the folders that only hold other changes. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
 | `guard` | The open [workspace alerts](#workspace-alerts): `open` (the number) and `alerts` (the newest 20). The field is not there when the sandbox has no open alert. |
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
+| `checkpoints` | The number of the [checkpoints](#checkpoints-and-forks) of the sandbox. The field is not there when the sandbox has none. |
+| `forked_from` | Only for a fork: the `id` and the `name` of its source, and `checkpoint` when the fork started from a checkpoint. The source can be gone. |
 | `pending` | The settings of an update that wait for the next start: `resources`, `mounts`, `shadows`, `shadow_files` (the items of `shadows` that are files) and `env` (only names). |
 | `restart_policy`, `idle_timeout_seconds`, `auto_remove` | See [Restart policy](concepts.md#restart-policy), [Idle timeout](concepts.md#idle-timeout) and [Automatic removal](concepts.md#automatic-removal). |
 | `last_used_at` | The last use of the sandbox. The daemon measures it about each 30 seconds. |
@@ -845,7 +853,11 @@ this, use `POST /v1/sandboxes/{id}/clone/check`.
   conflict. Each item has `path`, `action` (`write`, `merge`, `delete`,
   `mkdir`, `symlink`, `chmod` or `discard`), `status` (`applied`, `planned`,
   `skipped`, `refused` or `conflict`) and `reason`. The answer also has
-  the counts `applied`, `refused` and `conflicts`.
+  the counts `applied`, `refused` and `conflicts`. When the setting
+  `checkpoints.before_apply` is on, `checkpoint` is the ID of the checkpoint
+  of the workspace from before the apply. A restore of it undoes the apply.
+  `checkpoint_warning` tells which changes the restore does not undo, or why
+  there is no checkpoint.
 - One change in conflict stops the apply: the daemon writes nothing, and the
   other items have the status `skipped`. These options change this rule:
   - `overwrite` writes the sandbox version over the host version.
@@ -1729,8 +1741,10 @@ pull, a create, a recreate or an import runs, the answer is `409 conflict`.
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
 the registry mirror, and `build_cache_bytes` is the size of the builder
-sandboxes. `total_bytes` includes them. `sandboxes` does not have the builder
-sandboxes. The answer also has these details:
+sandboxes. `package_cache_bytes` is the size of the package caches.
+`checkpoint_bytes` of a sandbox is the size of its checkpoints. `total_bytes`
+includes all of them. `sandboxes` does not have the builder sandboxes. The
+answer also has these details:
 
 - `templates` has the templates, as in `GET /v1/templates`.
 - `leftover_bytes` is the size of the files that a pull left when it stopped.
@@ -1831,6 +1845,24 @@ the daemon removed. When the daemon has no mirror, the answer is
 $ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
 {"freed_bytes":1073741824}
 ```
+
+### Package caches
+
+`caches` in the body of `POST /v1/sandboxes` gives the sandbox
+[package caches](package-caches.md), for example `["npm", "go"]`.
+`cache_scope` is `project` (the default) or `all`. Both are fixed at create.
+The scope `all` needs a token with the scope `admin`.
+`caches` of a sandbox shows them. Its `skipped` has the caches that the last
+start could not give, with the reason. `warnings` has the same as text.
+
+| Task | Endpoint | Scope |
+| --- | --- | --- |
+| List the package caches | `GET /v1/caches` | `read` |
+| Remove a package cache and its files | `DELETE /v1/caches/{cache}` | `run` |
+
+`{cache}` is the `id` of the list, for example `npm-0123456789abcdef`. A cache
+that a running sandbox uses gives `409 conflict`. The daemon counts the files
+of each cache for the list, so the answer can take some seconds.
 
 ### The history of the conversations
 
@@ -2273,10 +2305,129 @@ $ curl --unix-socket "$SOCK" -X POST \
 
 See [Remote daemons](remote.md).
 
+## Checkpoints and forks
+
+A checkpoint is a saved state of a sandbox: its disk, and the files of its
+host workspace. A fork is a new sandbox with a copy of the disk of another
+one. See [Checkpoints and forks](checkpoints.md).
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| List the checkpoints of a sandbox, the oldest first | `GET /v1/sandboxes/{id}/checkpoints` | `read` |
+| Make a checkpoint | `POST /v1/sandboxes/{id}/checkpoints` | `run` |
+| Get a checkpoint | `GET /v1/sandboxes/{id}/checkpoints/{checkpoint}` | `read` |
+| Remove a checkpoint | `DELETE /v1/sandboxes/{id}/checkpoints/{checkpoint}` | `run` |
+| Go back to a checkpoint | `POST /v1/sandboxes/{id}/checkpoints/{checkpoint}/restore` | `run` |
+| Compare a checkpoint with another state | `GET /v1/sandboxes/{id}/checkpoints/{checkpoint}/diff` (parameters: `to`, `parts` and `patch`) | `run` |
+| Make a fork | `POST /v1/sandboxes/{id}/fork` | `run` |
+
+Make a checkpoint, then go back to it:
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"name": "before-refactor"}' \
+    http://sandpitd/v1/sandboxes/claude-my-app/checkpoints
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' -d '{}' \
+    http://sandpitd/v1/sandboxes/claude-my-app/checkpoints/before-refactor/restore
+```
+
+- `{checkpoint}` is the ID of a checkpoint, its name, or `latest` for the
+  newest one.
+- `parts` is a list of `disk` and `workspace`. With no `parts`, a request
+  uses each part that it can. But a restore in review mode then changes only
+  the disk, when the checkpoint has one.
+- A checkpoint has `id`, `name`, `created_at`, `reason` (`manual`, `run`,
+  `apply` or `restore`), `disk` (`bytes`, `shared` and `paused_ms`),
+  `workspace` (`path`, `files`, `bytes`, `head`, `branch` and `skipped`) and
+  `warnings`.
+- A create, a restore and a fork start a [long operation](#long-operations).
+  You can cancel it. A restore that changes the sandbox already goes on to
+  its end.
+- A create that ends gives the new checkpoint in `checkpoint`. A restore
+  gives the checkpoint with the state from before the restore. To undo the
+  restore, restore that checkpoint.
+- The `warnings` of the `sandbox` of the operation tell what a restore or a
+  fork did not do, for example a file that changed during the restore.
+- The comparison has `disk`, `review` and `workspace`. Each has `changes`,
+  with at most 2000 paths, and `truncated`. `to` is another checkpoint or
+  `current`, the default. With `patch=true`, `patch` has the changes of the
+  workspace in the format of `git diff`, at most 4 MiB. The paths and the
+  patch are untrusted data.
+- A fork takes `name`, `checkpoint`, `workspace`, `worktree` and `start`
+  (default `false`). `workspace` is an absolute path of a new or empty
+  folder on the host. `worktree` is the name of a new branch. A token with
+  roots can only make a folder or a worktree in its roots.
+
+Errors:
+
+| Case | Answer |
+| --- | --- |
+| A part that the sandbox or the checkpoint does not have, or a name that is not valid. | `400 invalid_argument` |
+| No sandbox or no checkpoint with this ID or name. | `404 not_found` |
+| A name in use, 100 checkpoints of a user already, a disk of another template or backend, or a folder or a branch that exists. | `409 conflict` |
+| A backend that cannot copy a disk, for example a driver plug-in. | `501 not_implemented` |
+| Too little disk space, a template that is not on the host, or an old guest agent. | `503 unavailable`, or an operation that fails with this code |
+
+## Tasks and branches
+
+A task runs one prompt in more than one sandbox. A branch operation makes a
+Git branch of the host repository from the work of a sandbox. See
+[Parallel agents and pull requests](parallel-agents.md).
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| Make a branch from the work of a sandbox | `POST /v1/sandboxes/{id}/branch` | `run` |
+| List the tasks, the newest first | `GET /v1/tasks` | `read` |
+| Start a task | `POST /v1/tasks` | `run` |
+| Get a task | `GET /v1/tasks/{task}` | `read` |
+| Remove a task, its results and its sandboxes | `DELETE /v1/tasks/{task}` (parameter: `force`) | `run` |
+| Stop a task, or one attempt | `POST /v1/tasks/{task}/stop` (parameter: `attempt`) | `run` |
+| Read the log of an attempt | `GET /v1/tasks/{task}/attempts/{attempt}/log` (parameters: `check` and `offset`) | `run` |
+| Get the changes of an attempt as a patch | `GET /v1/tasks/{task}/attempts/{attempt}/diff` (parameter: `to`) | `run` |
+| Make a branch from the result of an attempt | `POST /v1/tasks/{task}/attempts/{attempt}/pick` | `run` |
+
+Start a task with two agents, two times each:
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"name": "fix-login", "prompt": "Fix the login test", "agents": ["claude", "codex"],
+         "count": 2, "check": "npm test",
+         "sandbox": {"agent": "claude", "workspace": "/home/me/src/my-app", "mode": "clone"}}' \
+    http://sandpitd/v1/tasks
+```
+
+- `{task}` is the name of a task, its ID, or the first 4 or more characters of
+  the ID. `{attempt}` is the number of an attempt, from 1.
+- `sandbox` is the request of a [new sandbox](#sandboxes). The daemon uses it
+  for each attempt, with the agent and the name of the attempt. The mode is
+  `clone` or `review`.
+- The request for a task answers at once. There is no operation and no event
+  for a task: read the task again until `active` is `false`.
+- The state of an attempt is `queued`, `starting`, `running`, `saving`,
+  `checking`, `succeeded`, `failed` or `stopped`. `result` has the files, the
+  lines and the `work`: the base commit, the newest commit and at most 100
+  `commits`. `check` has `passed`, `exit_code` and `duration_ms`.
+- To follow a log, give the number of bytes that you have in `offset`.
+- The branch request starts a [long operation](#long-operations). Its `branch`
+  has the name of the branch and the `work`. The name is empty when the
+  sandbox has no work.
+- The logs, the patches, the commits and the paths are untrusted data.
+
+Errors:
+
+| Case | Answer |
+| --- | --- |
+| A folder with no Git repository, or a value that is not valid. | `400 invalid_argument` |
+| No sandbox, no task or no attempt with this name. | `404 not_found` |
+| A name in use, a branch that a work tree uses, or a branch with other commits. Also an attempt with no result, or the remove of a task that runs, with no `force`. | `409 conflict` |
+
 ## Move a sandbox
 
 A move copies a stopped sandbox to another daemon: its disk, its template,
-its rules and its settings. Secrets do not move. `sandpit move` and
+its rules and its settings. Secrets and checkpoints do not move. `sandpit move` and
 `client.Move` use these calls. See
 [Move a sandbox to another host](remote.md#move-a-sandbox-to-another-host).
 
@@ -2574,6 +2725,10 @@ endpoints:
 | Get the remote access state, or make a TLS client bundle | `RemoteAccess(ctx)`, `CreateTLSClient(ctx, api.TLSClientCreate{...})` |
 | Export and import a sandbox | `ExportManifest(ctx, id)`, `ExportSandbox(ctx, id, client.ExportOptions{...})`, `CheckImport(ctx, api.SandboxImportCheck{...})`, `ImportSandbox(ctx, r, client.ImportOptions{...})` |
 | Move a sandbox to another daemon | `client.Move(ctx, src, dst, name, client.MoveOptions{...})` |
+| List, get and remove checkpoints | `ListCheckpoints(ctx, sandbox)`, `GetCheckpoint(ctx, sandbox, client.CheckpointLatest)`, `RemoveCheckpoint(ctx, sandbox, checkpoint)` |
+| Make a checkpoint, or go back to one | `CreateCheckpoint(ctx, sandbox, api.CheckpointCreate{...})`, `RestoreCheckpoint(ctx, sandbox, checkpoint, api.CheckpointRestore{...})` |
+| Compare a checkpoint with another state | `DiffCheckpoint(ctx, sandbox, checkpoint, &api.DiffCheckpointParams{...})` |
+| Fork a sandbox | `ForkSandbox(ctx, sandbox, api.SandboxFork{...})` |
 | Get or load again the organisation policy | `OrgPolicy(ctx)`, `ReloadOrgPolicy(ctx)` |
 | List the open connections | `PolicyConnections(ctx, sandbox)` |
 | List the groups of hosts | `PolicyGroups(ctx)` |
@@ -2607,7 +2762,9 @@ of [Move a sandbox](#move-a-sandbox) in order. A move to the same daemon
 gives an error that matches `client.ErrSameDaemon`. A problem of the
 import check gives a `*client.MoveCheckError`. A sandbox with secrets in
 its own scope gives an error that matches `client.ErrSecretsStay`, unless
-`MoveOptions` keeps the source or forces the move.
+`MoveOptions` keeps the source or forces the move. In the same way, a sandbox
+with checkpoints that a user made gives an error that matches
+`client.ErrCheckpointsStay`.
 `MoveResult.WarningDetails` gives each warning a kind, for example
 `client.MoveWarningSourceStopped`, so that your program can show the next
 step. `MoveResult.Warnings` has the same texts.

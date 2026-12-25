@@ -42,6 +42,7 @@ var optionalOps = []optionalOp{
 	{guestproto.OpPortWatch, guestproto.FeaturePortWatch, guestproto.Request{}},
 	{guestproto.OpDisplayStatus, guestproto.FeatureDisplay, guestproto.Request{}},
 	{guestproto.OpDisplayConnect, guestproto.FeatureDisplay, guestproto.Request{}},
+	{guestproto.OpDiskFreeze, guestproto.FeatureDiskFreeze, guestproto.Request{}},
 	{guestproto.OpQuiesce, guestproto.FeatureQuiesce, guestproto.Request{}},
 }
 

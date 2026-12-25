@@ -136,6 +136,9 @@ type Options struct {
 	Usage UsageService
 	// Plugins lists the driver plug-ins.
 	Plugins PluginLister
+	// Tasks runs the tasks (tasks.go). With nil, their endpoints answer
+	// 503 unavailable.
+	Tasks TaskService
 	// DaemonID is the stable ID of this daemon, for
 	// SystemInfo.daemon_id.
 	DaemonID string

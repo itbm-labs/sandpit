@@ -26,13 +26,16 @@
 //     a running sandbox on the host.
 //   - DiskMover: the driver keeps the read-write disk of a sandbox in
 //     one file, so that a move to another host can copy the disk image.
+//   - Snapshotter: the driver copies the disk state of a sandbox to a
+//     folder of the host, and puts such a copy back (snapshot.go).
 //
 // The microVM driver (package backend/microvm, the backends libkrun, vz
 // and openvmm) implements DiskImager, DiskStacker, DeviceDiskLimit,
 // DiskGrower and ChangeExporter (with an export VM). It also implements
 // templates.DiskBuilder and templates.LayersDiskBuilder: it makes the disks
 // of the templates. The gVisor driver implements RootfsStacker,
-// ChangeExporter and LiveReviewReader.
+// ChangeExporter and LiveReviewReader. The two drivers implement
+// Snapshotter.
 package backend
 
 import (

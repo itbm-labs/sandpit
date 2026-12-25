@@ -42,8 +42,9 @@ var (
 
 const uninstallHelp = `removes all that Sandpit keeps for your user:
 
-  - the sandboxes and their disks
+  - the sandboxes, their disks and their checkpoints
   - the templates, the kits and their volumes, and the registry mirror
+  - the package caches, and the tasks and their results
   - the secrets, also the ones in the keychain
   - the settings, the agent files, the policy, the API tokens and the
     saved hosts
@@ -91,7 +92,11 @@ type uninstallPlan struct {
 	sandboxes []api.Sandbox
 	// builders are the builder sandboxes: the build cache, and the builds
 	// that run now.
-	builders  []api.Sandbox
+	builders []api.Sandbox
+	// lost is what the remove of sandboxes takes away, and tasks are the
+	// tasks that did not end.
+	lost      losses
+	tasks     []api.Task
 	offline   []string
 	templates int
 	volumes   int
@@ -187,7 +192,13 @@ func (a *app) planUninstall(ctx context.Context, c *client.Client, dryRun bool) 
 		if plan.sandboxes, err = c.ListSandboxes(ctx, nil); err != nil {
 			return nil, err
 		}
+		if plan.lost, err = a.lossesWith(ctx, c, plan.sandboxes); err != nil {
+			return nil, err
+		}
 		if plan.builders, err = listBuilders(ctx, c); err != nil {
+			return nil, err
+		}
+		if plan.tasks, err = activeTasks(ctx, c); err != nil {
 			return nil, err
 		}
 		if u, err := c.DiskUsage(ctx); err == nil {
@@ -258,12 +269,15 @@ func (p *uninstallPlan) lines() []string {
 	switch {
 	case len(p.sandboxes) > 0:
 		add("%s with the disks: %s", plural(len(p.sandboxes), "sandbox"), someNames(sandboxNames(p.sandboxes)))
-		l := lossesOf(p.sandboxes)
+		l := p.lost
 		if len(l.running) > 0 {
 			more("Running now: %s.", someNames(l.running))
 		}
 		if len(l.review) > 0 {
 			more("%s of review mode that you did not apply are lost (%s).", l.changes, someNames(l.review))
+		}
+		if len(l.made) > 0 {
+			more("%s that you made are lost (%s).", l.checkpoints, someNames(l.made))
 		}
 		if len(l.work) > 0 {
 			more("Work of clone mode that is not on the host is lost (%s).", someNames(l.work))
@@ -273,6 +287,9 @@ func (p *uninstallPlan) lines() []string {
 		}
 	case len(p.offline) > 0:
 		add("%s with the disks: %s", plural(len(p.offline), "sandbox"), someNames(p.offline))
+	}
+	if len(p.tasks) > 0 {
+		add("%s that did not end: %s", plural(len(p.tasks), "task"), taskNames(p.tasks))
 	}
 	switch {
 	case p.templates > 0 && p.volumes > 0:
@@ -289,7 +306,7 @@ func (p *uninstallPlan) lines() []string {
 		add("%s: %s", plural(len(p.secrets), "secret"), someNames(p.secrets))
 	}
 	if len(p.folders) > 0 {
-		add("the settings, the agent files, the network policy, the hooks, the API tokens, the saved hosts, the conversation history, the token counts and the logs")
+		add("the settings, the agent files, the network policy, the hooks, the API tokens, the saved hosts, the conversation history, the token counts, the package caches, the results of tasks and the logs")
 	}
 	if p.service != nil && !p.custom {
 		add("%s", p.serviceText())
@@ -318,6 +335,17 @@ func (p *uninstallPlan) lines() []string {
 // stop it, unless a sandbox or a daemon still uses the files.
 func (a *app) runUninstall(ctx context.Context, c *client.Client, plan *uninstallPlan) error {
 	if plan.daemon {
+		if len(plan.tasks) > 0 {
+			if err := a.stopTasks(ctx, c, plan.tasks); err != nil {
+				return err
+			}
+			// A task can have made a sandbox since the first list.
+			list, err := c.ListSandboxes(ctx, nil)
+			if err != nil {
+				return err
+			}
+			plan.sandboxes = list
+		}
 		if err := a.removeEach(ctx, c, plan.sandboxes); err != nil {
 			return err
 		}

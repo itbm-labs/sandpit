@@ -1194,15 +1194,16 @@ type idempotencyKeyCtx struct{}
 // MakeAgentTemplate, ApplySandboxChanges, StartSecretLogin,
 // SubmitOperationCode, SaveTemplate, ShutdownDaemon, PullKit, InspectKit,
 // RecreateSandbox, CheckImport, ApproveMCPServer, StartMCPLogin,
-// ReloadOrgPolicy and UpdateAgent. These PUT calls send a key too:
-// PutKitGrant, PutMCPServer, PutEventSinkCredential and SetSecretHelper.
-// ImportTemplate, ImportSandbox, CreateToken and CreateTLSClient send no
-// key. For 24 hours, the daemon answers the same key, method and path again
-// with the first response, and it refuses the key for another request. So
-// make a new context with a new key for each operation, and use the same key
-// only to send the operation again after a network error. With no key in the
-// context, the client makes a random key for each call, and uses it again
-// only for its own retries.
+// ReloadOrgPolicy, UpdateAgent, CreateCheckpoint, RestoreCheckpoint,
+// ForkSandbox, CreateBranch, CreateTask, StopTask and PickTaskAttempt. These
+// PUT calls send a key too: PutKitGrant, PutMCPServer, PutEventSinkCredential
+// and SetSecretHelper. ImportTemplate, ImportSandbox, CreateToken and
+// CreateTLSClient send no key. For 24 hours, the daemon answers the same key,
+// method and path again with the first response, and it refuses the key for
+// another request. So make a new context with a new key for each operation, and
+// use the same key only to send the operation again after a network error. With
+// no key in the context, the client makes a random key for each call, and uses
+// it again only for its own retries.
 func WithIdempotencyKey(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, idempotencyKeyCtx{}, key)
 }

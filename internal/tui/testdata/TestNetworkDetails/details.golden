@@ -1,4 +1,4 @@
- Sandpit   1 Sandboxes    2 Approvals   [3 Network]   4 Secrets    5 Templates    6 System     live 
+ Sandpit  1 Sandboxes  2 Approvals  [3 Network]  4 Secrets  5 Templates  6 System  7 Tasks     live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   TIME     SANDBOX    DECISION TARGET                                   PATH        DETAILS
   11:59:00 claude-app allow    api.anthropic.com:443                    transparent

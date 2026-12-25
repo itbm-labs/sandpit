@@ -83,6 +83,11 @@ type losses struct {
 	// small. review has the number for each sandbox, for example "web: 3".
 	changes string
 	review  []string
+	// checkpoints is the number of the checkpoints that the user made, for
+	// example "2 checkpoints". made has the number for each sandbox. Only
+	// lossesWith sets them.
+	checkpoints string
+	made        []string
 	// work is the work of the sandboxes in clone mode that is not on the host,
 	// for example "api: 1 commit that is not on the host".
 	work []string
@@ -136,6 +141,25 @@ func lossesOf(list []api.Sandbox) losses {
 	return l
 }
 
+// lossesWith returns the losses for list with the checkpoints that the user
+// made: these are in no list of sandboxes.
+func (a *app) lossesWith(ctx context.Context, c *client.Client, list []api.Sandbox) (losses, error) {
+	l, total := lossesOf(list), 0
+	for i := range list {
+		n, err := userCheckpoints(ctx, c, &list[i])
+		if err != nil {
+			return l, err
+		}
+		if n > 0 {
+			total += n
+			l.made = append(l.made, clean(list[i].Name)+": "+strconv.Itoa(n))
+		}
+	}
+	slices.Sort(l.made)
+	l.checkpoints = plural(total, "checkpoint")
+	return l, nil
+}
+
 // before are the sentences about the conversations and about the work in clone
 // mode that come before a question, or "".
 func (l losses) before() string {
@@ -161,27 +185,38 @@ func (l losses) after() string {
 	return s
 }
 
-// lose is the part of a question about the changes of review mode, or "". lead
-// comes before it.
+// lose is the part of a question about the changes of review mode and the
+// checkpoints, or "". lead comes before it.
 func (l losses) lose(lead string) string {
-	if len(l.review) == 0 {
+	var lost []string
+	if len(l.review) > 0 {
+		lost = append(lost, l.changes+" of review mode that you did not apply ("+strings.Join(l.review, ", ")+")")
+	}
+	if len(l.made) > 0 {
+		lost = append(lost, l.checkpoints+" that you made ("+strings.Join(l.made, ", ")+")")
+	}
+	if len(lost) == 0 {
 		return ""
 	}
-	return lead + l.changes + " of review mode that you did not apply (" + strings.Join(l.review, ", ") + ")"
+	return lead + strings.Join(lost, " and ")
 }
 
 // removeQuestion returns the question before the remove of the sandboxes of
 // list. what is their number, for example "3 stopped sandboxes". The
 // question tells what goes: the names, the sandboxes that run, the changes
-// of review mode that are not applied, the work of clone mode that is not on
-// the host, and the conversations that the history can miss.
-func removeQuestion(what string, list []api.Sandbox) string {
-	l := lossesOf(list)
+// of review mode that are not applied, the checkpoints that the user made, the
+// work of clone mode that is not on the host, and the conversations that the
+// history can miss.
+func (a *app) removeQuestion(ctx context.Context, c *client.Client, what string, list []api.Sandbox) (string, error) {
+	l, err := a.lossesWith(ctx, c, list)
+	if err != nil {
+		return "", err
+	}
 	disks := "their disks"
 	if len(list) == 1 {
 		disks = "its disk"
 	}
-	return l.before() + fmt.Sprintf("Remove %s and %s (%s)", what, disks, clean(strings.Join(sandboxNames(list), ", "))) + l.lose(", and lose ") + "?" + l.after()
+	return l.before() + fmt.Sprintf("Remove %s and %s (%s)", what, disks, clean(strings.Join(sandboxNames(list), ", "))) + l.lose(", and lose ") + "?" + l.after(), nil
 }
 
 // cpuCount is the value of --cpus. Its errors tell what a user can give:

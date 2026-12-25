@@ -182,6 +182,18 @@ func (p Paths) SandboxesDir() string { return filepath.Join(p.DataDir, "sandboxe
 // SandboxDataDir holds the disk and the state file of one sandbox.
 func (p Paths) SandboxDataDir(id string) string { return filepath.Join(p.SandboxesDir(), id) }
 
+// CheckpointsDir holds one folder for each sandbox with checkpoints. It is
+// not in the data folder of the sandbox, so that the checkpoints do not
+// count for the disk limit of the sandbox.
+func (p Paths) CheckpointsDir() string { return filepath.Join(p.DataDir, "checkpoints") }
+
+// TasksDir has the tasks of "sandpit task": one folder for each task, with
+// its prompt, its logs and its results.
+func (p Paths) TasksDir() string { return filepath.Join(p.DataDir, "tasks") }
+
+// SandboxCheckpointsDir holds the checkpoints of one sandbox.
+func (p Paths) SandboxCheckpointsDir(id string) string { return filepath.Join(p.CheckpointsDir(), id) }
+
 // SandboxRuntimeDir holds the sockets and the runtime files of one sandbox.
 func (p Paths) SandboxRuntimeDir(id string) string {
 	return filepath.Join(p.RuntimeDir, "sb", id)
@@ -319,6 +331,10 @@ func (p Paths) BuildsDir() string { return filepath.Join(p.DataDir, "builds") }
 // VolumesDir holds the kit volumes. A volume stays when its sandbox is
 // removed.
 func (p Paths) VolumesDir() string { return filepath.Join(p.DataDir, "volumes") }
+
+// PackageCachesDir holds the package caches that sandboxes share. A cache
+// stays when its sandboxes are removed.
+func (p Paths) PackageCachesDir() string { return filepath.Join(p.DataDir, "package-caches") }
 
 // HostMountsDir holds the host mounts of kits.
 func (p Paths) HostMountsDir() string { return filepath.Join(p.DataDir, "host-mounts") }

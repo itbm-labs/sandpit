@@ -37,7 +37,7 @@ func (p Paths) Bases() []Base {
 		{Name: "data", Dir: p.DataDir, Env: "SANDPIT_DATA_DIR", own: []string{
 			"templates", "sandboxes", "mirror", "remote-tls", "import", "daemon-id", "kit-builds.json",
 			"volumes", "host-mounts", "plugins", "skills", "builds", "layout.json", "agent-versions.json",
-			"history", "usage",
+			"history", "usage", "checkpoints", "package-caches", "tasks",
 		}},
 		{Name: "state", Dir: p.StateDir, Env: "SANDPIT_STATE_DIR", own: []string{
 			"audit.jsonl", "audit.jsonl.*", "sandpitd.log", "sandpitd.log.*", "sandboxes", "plugins",
