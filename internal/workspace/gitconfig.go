@@ -416,7 +416,7 @@ func isAliasCommand(val string) bool {
 	}
 	fields := strings.Fields(val)
 	for i, f := range fields {
-		fields[i] = strings.TrimLeft(f, `"'\\`)
+		fields[i] = strings.TrimLeft(f, `"'\`)
 	}
 	for len(fields) > 0 && slices.Contains([]string{"-p", "--paginate", "-P", "--no-pager"}, fields[0]) {
 		fields = fields[1:]
