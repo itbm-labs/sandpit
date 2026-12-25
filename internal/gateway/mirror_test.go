@@ -435,6 +435,33 @@ func TestMirrorLocalImages(t *testing.T) {
 	}
 }
 
+// The policy has no decision about an image of the host, because no request
+// leaves the host. An image that the host does not have still gets the
+// decision of the policy.
+func TestMirrorLocalImagesDenyAll(t *testing.T) {
+	reg := newFakeRegistry()
+	m, err := mirror.Open(mirror.Options{Dir: t.TempDir(), Keychain: authn.NewMultiKeychain(), Local: localManifest{reg}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	h := mirrorHarness(t, "default: deny-all\n", m, reg, func(h *harness, _ *Options) { h.sb.LocalImages = true })
+	c := h.client(false)
+	resp, body := get(t, c, http.MethodGet, manifestURL("registry.example"), nil, nil)
+	if resp.StatusCode != http.StatusOK || body != string(reg.manifest) {
+		t.Errorf("image of the host: %d %q", resp.StatusCode, body)
+	}
+	resp, body = get(t, c, http.MethodGet, blobURL(reg, "registry.example"), nil, nil)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "DENIED") {
+		t.Errorf("blob that the host does not have: %d %q", resp.StatusCode, body)
+	}
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	if len(reg.hits) != 0 {
+		t.Errorf("the registry got %d requests", len(reg.hits))
+	}
+}
+
 // A deny-all sandbox gets 403 DENIED from the mirror, also for a blob that
 // another sandbox put in the cache, and the registry gets no request.
 func TestMirrorDenyAll(t *testing.T) {
