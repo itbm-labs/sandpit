@@ -120,6 +120,9 @@ type Server struct {
 	Templates []api.Template
 	// Pulls records the references of template pulls.
 	Pulls []string
+	// FailPull, if set, makes the template pull operations fail with this
+	// error at their end.
+	FailPull *api.Error
 	// Saves records the template saves that the fake accepted (see
 	// templatesave.go).
 	Saves []api.TemplateSave
@@ -241,6 +244,7 @@ func StartAt(socket string) (*Server, error) {
 			Preset:         api.Balanced,
 			Approvals:      api.ApprovalSettings{TimeoutSeconds: 30},
 			SecretStore:    "file",
+			Features:       &[]string{api.FeatureOfficialTemplates},
 		},
 		Settings: defaultSettings(),
 		CPUUsage: map[string]int64{},
@@ -1293,7 +1297,13 @@ func (s *Server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 	defer s.mu.Unlock()
 	s.Pulls = append(s.Pulls, p.Ref)
 	tpl := api.Template{Id: fmt.Sprintf("%012d", len(s.Templates)+1), Ref: ref, Digest: "sha256:" + strings.Repeat("ab", 32), SizeBytes: 1 << 20, PulledAt: time.Now().UTC()}
+	fail := s.FailPull
 	op := s.newOp(api.OperationKindTemplatePull, p.Ref, func(op *api.Operation) {
+		if fail != nil {
+			op.State = api.OperationStateFailed
+			op.Error = fail
+			return
+		}
 		s.Templates = append(s.Templates, tpl)
 		op.Template = &tpl
 	})

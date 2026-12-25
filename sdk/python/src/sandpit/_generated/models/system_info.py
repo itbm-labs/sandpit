@@ -55,6 +55,11 @@ class SystemInfo:
             `3.0.0-m.14`.
         mcp (SystemMcpInfo | Unset):
         org_policy (SystemOrgPolicyInfo | Unset):
+        features (list[str] | Unset): The names of the functions that a client can look for before it
+            uses them. A daemon that does not have a function leaves its
+            name out, and an old daemon does not send the field.
+            `official-templates`: the daemon makes the official agent
+            templates.
     """
 
     version: str
@@ -81,6 +86,7 @@ class SystemInfo:
     kit_spec_version: str | Unset = UNSET
     mcp: SystemMcpInfo | Unset = UNSET
     org_policy: SystemOrgPolicyInfo | Unset = UNSET
+    features: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -147,6 +153,10 @@ class SystemInfo:
         if not isinstance(self.org_policy, Unset):
             org_policy = self.org_policy.to_dict()
 
+        features: list[str] | Unset = UNSET
+        if not isinstance(self.features, Unset):
+            features = self.features
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -190,6 +200,8 @@ class SystemInfo:
             field_dict["mcp"] = mcp
         if org_policy is not UNSET:
             field_dict["org_policy"] = org_policy
+        if features is not UNSET:
+            field_dict["features"] = features
 
         return field_dict
 
@@ -283,6 +295,8 @@ class SystemInfo:
         else:
             org_policy = SystemOrgPolicyInfo.from_dict(_org_policy)
 
+        features = cast(list[str], d.pop("features", UNSET))
+
         system_info = cls(
             version=version,
             os=os,
@@ -308,6 +322,7 @@ class SystemInfo:
             kit_spec_version=kit_spec_version,
             mcp=mcp,
             org_policy=org_policy,
+            features=features,
         )
 
         system_info.additional_properties = d

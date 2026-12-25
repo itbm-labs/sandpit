@@ -64,6 +64,14 @@ def sync_detailed(
     a registry reference is accepted. An `oci-layout:` or
     `docker-archive:` path on the daemon host needs the scope `admin`.
 
+    The name of an official agent template
+    (`sandpit.invalid/NAME:HASH`) is not in a registry. The daemon
+    makes this template: it downloads the base image and the files of
+    the agent from the vendor. Each pull of the name looks for a new
+    base image. A create that needs the template makes it too. The
+    daemon makes only the names of its own version and of the base
+    image in its settings.
+
     Args:
         idempotency_key (str | Unset):
         body (TemplatePull):
@@ -100,6 +108,14 @@ def sync(
     a registry reference is accepted. An `oci-layout:` or
     `docker-archive:` path on the daemon host needs the scope `admin`.
 
+    The name of an official agent template
+    (`sandpit.invalid/NAME:HASH`) is not in a registry. The daemon
+    makes this template: it downloads the base image and the files of
+    the agent from the vendor. Each pull of the name looks for a new
+    base image. A create that needs the template makes it too. The
+    daemon makes only the names of its own version and of the base
+    image in its settings.
+
     Args:
         idempotency_key (str | Unset):
         body (TemplatePull):
@@ -130,6 +146,14 @@ async def asyncio_detailed(
      Pulls a template image. With a token that has the scope `run`, only
     a registry reference is accepted. An `oci-layout:` or
     `docker-archive:` path on the daemon host needs the scope `admin`.
+
+    The name of an official agent template
+    (`sandpit.invalid/NAME:HASH`) is not in a registry. The daemon
+    makes this template: it downloads the base image and the files of
+    the agent from the vendor. Each pull of the name looks for a new
+    base image. A create that needs the template makes it too. The
+    daemon makes only the names of its own version and of the base
+    image in its settings.
 
     Args:
         idempotency_key (str | Unset):
@@ -164,6 +188,14 @@ async def asyncio(
      Pulls a template image. With a token that has the scope `run`, only
     a registry reference is accepted. An `oci-layout:` or
     `docker-archive:` path on the daemon host needs the scope `admin`.
+
+    The name of an official agent template
+    (`sandpit.invalid/NAME:HASH`) is not in a registry. The daemon
+    makes this template: it downloads the base image and the files of
+    the agent from the vendor. Each pull of the name looks for a new
+    base image. A create that needs the template makes it too. The
+    daemon makes only the names of its own version and of the base
+    image in its settings.
 
     Args:
         idempotency_key (str | Unset):

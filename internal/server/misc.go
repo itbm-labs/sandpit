@@ -456,6 +456,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	} else {
 		info.Uid = ptr(os.Getuid())
 	}
+	info.Features = ptr([]string{api.FeatureOfficialTemplates})
 	info.ApiAddress = ptr(apiAddress(p.Socket()))
 	info.DefaultBackend = <-defBackend
 	if s.mgr != nil {

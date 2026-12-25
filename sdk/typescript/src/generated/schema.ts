@@ -688,6 +688,14 @@ export interface paths {
          * @description Pulls a template image. With a token that has the scope `run`, only
          *     a registry reference is accepted. An `oci-layout:` or
          *     `docker-archive:` path on the daemon host needs the scope `admin`.
+         *
+         *     The name of an official agent template
+         *     (`sandpit.invalid/NAME:HASH`) is not in a registry. The daemon
+         *     makes this template: it downloads the base image and the files of
+         *     the agent from the vendor. Each pull of the name looks for a new
+         *     base image. A create that needs the template makes it too. The
+         *     daemon makes only the names of its own version and of the base
+         *     image in its settings.
          */
         post: operations["pullTemplate"];
         delete?: never;
@@ -2615,6 +2623,14 @@ export interface components {
             kit_spec_version?: string;
             mcp?: components["schemas"]["SystemMcpInfo"];
             org_policy?: components["schemas"]["SystemOrgPolicyInfo"];
+            /**
+             * @description The names of the functions that a client can look for before it
+             *     uses them. A daemon that does not have a function leaves its
+             *     name out, and an old daemon does not send the field.
+             *     `official-templates`: the daemon makes the official agent
+             *     templates.
+             */
+            features?: string[];
         };
         /** @description A public key in the SSH agent of the host. No field holds private data. */
         SSHKey: {
