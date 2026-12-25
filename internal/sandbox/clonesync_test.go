@@ -38,6 +38,15 @@ type gitDriver struct {
 	// can return output, and an exit code that is not 0 replaces the command.
 	before func(id string, argv []string) (out []byte, code int)
 	cmds   []string
+	// refusePut, when it is not empty, is the answer of the guest to a copy.
+	refusePut string
+}
+
+// untar extracts a tar stream into dir with tar.
+func untar(r io.Reader, dir string) ([]byte, error) {
+	cmd := exec.Command("tar", "-x", "-f", "-", "-C", dir)
+	cmd.Stdin = r
+	return cmd.CombinedOutput()
 }
 
 // newGitEnv makes a test environment whose gvisor backend is a gitDriver for
@@ -121,6 +130,21 @@ func (g *gitGuest) Serve(req guestproto.Request, st net.Conn) {
 		_ = tw.WriteHeader(&tar.Header{Name: filepath.Base(p), Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(b))})
 		_, _ = tw.Write(b)
 		_ = tw.Close()
+	case req.Op == guestproto.OpFilesPut:
+		defer st.Close()
+		g.d.gmu.Lock()
+		refuse := g.d.refusePut
+		g.d.gmu.Unlock()
+		if refuse != "" {
+			_ = guestproto.WriteJSON(st, guestproto.Response{Error: refuse})
+			return
+		}
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
+		resp := guestproto.Response{OK: true}
+		if out, err := untar(st, g.host(req.Path)); err != nil {
+			resp = guestproto.Response{Error: string(out) + err.Error()}
+		}
+		_ = guestproto.WriteJSON(st, resp)
 	case req.Op == guestproto.OpExecAttach && strings.HasPrefix(req.ExecID, "sandpit-clone"):
 		defer st.Close()
 		g.attach(req, st)
@@ -283,7 +307,7 @@ func TestCloneFetchAtStop(t *testing.T) {
 	if op.Sandbox == nil || len(op.Sandbox.Warnings) != 2 {
 		t.Fatalf("remove %+v", op.Sandbox)
 	}
-	if w := op.Sandbox.Warnings[0]; w != "Sandbox cl had 2 files that are not committed. The remove deleted them with the sandbox disk." {
+	if w := op.Sandbox.Warnings[0]; w != "Sandbox cl had 2 files that are not committed. The remove deleted this work with the sandbox disk." {
 		t.Errorf("warning %q", w)
 	}
 	if w := op.Sandbox.Warnings[1]; !strings.Contains(w, "stay in "+d.repo+", in sandpit-cl/fix/x (1 commit).") ||

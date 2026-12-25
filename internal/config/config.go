@@ -33,6 +33,7 @@
 //	  max_watches: 65536
 //	clone:
 //	  auto_fetch: true        # get the commits of clone mode sandboxes
+//	  origin: true            # give clones the remote origin of the host
 //	templates:
 //	  base_image: ghcr.io/itbm-labs/sandpit/base:1
 //	oauth:
@@ -757,11 +758,18 @@ type Clone struct {
 	// the sandbox stops and when an agent session ends. Nil means on. Use
 	// CloneAutoFetch to read it.
 	AutoFetch *bool `yaml:"auto_fetch,omitempty" json:"auto_fetch,omitempty"`
+	// Origin gives the clone the remote origin of the host repository, with
+	// no credentials in the URL. Nil means on. Use CloneOrigin to read it.
+	Origin *bool `yaml:"origin,omitempty" json:"origin,omitempty"`
 }
 
 // CloneAutoFetch tells if the daemon fetches the commits of the sandboxes in
 // clone mode.
 func (s Settings) CloneAutoFetch() bool { return s.Clone.AutoFetch == nil || *s.Clone.AutoFetch }
+
+// CloneOrigin tells if a new sandbox in clone mode gets the remote origin of
+// the host repository.
+func (s Settings) CloneOrigin() bool { return s.Clone.Origin == nil || *s.Clone.Origin }
 
 // DockerEnabled tells if the Docker Engine is on in new sandboxes.
 func (s Settings) DockerEnabled() bool { return s.Docker == nil || *s.Docker }

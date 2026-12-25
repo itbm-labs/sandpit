@@ -232,7 +232,7 @@ type manager struct {
 	backoffMax     time.Duration
 	uid, gid       int
 	gitIdentity    func(context.Context) (string, string)
-	createWorktree func(ctx context.Context, repo, branch string) (string, error)
+	createWorktree func(ctx context.Context, repo string, o workspace.WorktreeOptions) (*workspace.Worktree, error)
 	// protected are the real paths of the Sandpit folders. No mount may
 	// hold them or be in them.
 	protected []string
@@ -478,7 +478,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	}
 	if sb.State == StateRemoving {
 		m.log.Info("finishing the removal of a sandbox", "sandbox", sb.Name)
-		if _, err := m.startRemove(e, true); err != nil {
+		if _, err := m.startRemove(e, true, nil); err != nil {
 			m.log.Warn("cannot finish the removal of a sandbox", "sandbox", sb.Name, "err", err)
 		}
 		return
@@ -887,6 +887,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 		sb.MemoryUsage, sb.CPUUsage = got.mem, got.cpu
 	}
 	sb.PortStatus = m.portStatus(e)
+	sb.SharedWith = m.sharedWith(sb)
 	return sb, nil
 }
 
@@ -1002,6 +1003,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 			sb.Services = sb.Creds.Services(m.sec)
 		}
 		sb.PortStatus = m.portStatus(e)
+		sb.SharedWith = m.sharedWith(sb)
 		out = append(out, sb)
 	}
 	if f.Usage {

@@ -36,7 +36,8 @@ const (
 	// cloneURLPrefix starts the URL of that remote. Git runs
 	// git-remote-sandpit for it.
 	cloneURLPrefix = "sandpit::"
-	// cloneOrigin is the name of the remote of the clone in the guest.
+	// cloneOrigin is the name of the remote of the clone in the guest for
+	// the host repository. The remote origin is in cloneorigin.go.
 	cloneOrigin = "source"
 	// cloneTimeout limits the clone at the first start.
 	cloneTimeout = 10 * time.Minute
@@ -425,7 +426,11 @@ func (m *manager) finishClone(ctx context.Context, e *entry, progress func(strin
 		m.mu.Unlock()
 	}()
 	progress("cloning the repository")
+	var finish func(*Sandbox)
 	xerr := m.makeClone(cctx, rt, sb)
+	if xerr == nil {
+		finish, xerr = m.setupClone(cctx, rt, sb, progress)
+	}
 	if xerr != nil {
 		if m.ctx.Err() != nil {
 			return xerr
@@ -456,6 +461,7 @@ func (m *manager) finishClone(ctx context.Context, e *entry, progress func(strin
 			c.Ready, c.Unchecked = true, true
 			// A copy, so that a snapshot of before does not change.
 			s.Clone = &c
+			finish(s)
 		}
 		s.State, s.Error = StateRunning, ""
 	})

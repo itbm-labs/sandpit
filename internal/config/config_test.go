@@ -225,27 +225,30 @@ func TestNewKeys(t *testing.T) {
 	}
 }
 
-// A reload applies a new ssh_agent.socket at once, and keeps the old
-// settings when the new file has an error.
+// Both keys of clone are on by default.
 func TestCloneKeys(t *testing.T) {
 	for in, want := range map[string]bool{
-		"":                              true,
-		"clone:\n":                      true,
-		"clone:\n  auto_fetch: ~\n":     true,
-		"clone:\n  auto_fetch: true\n":  true,
-		"clone:\n  auto_fetch: false\n": false,
+		"":                       true,
+		"clone:\n":               true,
+		"clone:\n  KEY: ~\n":     true,
+		"clone:\n  KEY: true\n":  true,
+		"clone:\n  KEY: false\n": false,
 	} {
-		p := filepath.Join(t.TempDir(), "settings.yaml")
-		if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		s, err := Load(p)
-		if err != nil || s.CloneAutoFetch() != want {
-			t.Errorf("%q: %v %v, want %v", in, s.CloneAutoFetch(), err, want)
+		for key, get := range map[string]func(Settings) bool{"auto_fetch": Settings.CloneAutoFetch, "origin": Settings.CloneOrigin} {
+			in := strings.ReplaceAll(in, "KEY", key)
+			p := filepath.Join(t.TempDir(), "settings.yaml")
+			if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := Load(p); err != nil || get(s) != want {
+				t.Errorf("%q: %v %v, want %v", in, get(s), err, want)
+			}
 		}
 	}
 }
 
+// A reload applies a new ssh_agent.socket at once, and keeps the old
+// settings when the new file has an error.
 func TestReloadNewKeys(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.yaml")
 	if err := os.WriteFile(p, []byte("ssh_agent:\n  socket: /run/a.sock\n"), 0o600); err != nil {

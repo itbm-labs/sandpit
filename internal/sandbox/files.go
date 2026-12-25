@@ -99,6 +99,11 @@ func (m *manager) copyTo(ctx context.Context, key, p string, tr io.Reader) error
 	if xerr != nil {
 		return xerr
 	}
+	return putTar(ctx, rt, gp, tr)
+}
+
+// putTar writes the tar stream tr to the clean guest path gp.
+func putTar(ctx context.Context, rt *runtime, gp string, tr io.Reader) error {
 	st, resp, err := rt.stream(ctx, guestproto.Request{Op: guestproto.OpFilesPut, Path: gp})
 	if err != nil {
 		return guestCallError(rt.name, resp, err)

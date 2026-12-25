@@ -209,7 +209,7 @@ func readGitConfig(name string) ([]byte, error) {
 
 // predictWorktree returns the folder that workspace.CreateWorktree uses for
 // branch: the linked worktree that has the branch, or
-// "<work tree>.worktrees/<branch>". It reads the Git files and runs no git
+// "<main work tree>.worktrees/<branch>". It reads the Git files and runs no git
 // command, so that the manager can check a create before it makes a
 // worktree.
 func predictWorktree(ws workspace.Info, branch string) string {
@@ -246,5 +246,5 @@ func predictWorktree(ws workspace.Info, branch string) string {
 			}
 		}
 	}
-	return filepath.Join(ws.WorkTree+".worktrees", filepath.FromSlash(branch))
+	return workspace.WorktreeFolder(ws, branch)
 }

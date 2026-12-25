@@ -174,9 +174,16 @@
 // runs git clone in the guest as the agent user, from /run/sandbox/source to
 // the workspace path on the sandbox disk. The clone has the remote source.
 // While the clone runs (at most 10 minutes), the sandbox has the state
-// starting. Then CloneState.Ready is true, and the agent session starts. A
-// clone that fails stops the sandbox with the state error. A stop during
-// the clone stops git and the sandbox. The next start tries again.
+// starting. A clone that fails stops the sandbox with the state error. A stop
+// during the clone stops git and the sandbox. The next start tries again.
+//
+// After git clone, the manager adds the remote origin of the host repository
+// with no credentials in its URL (CloneOrigin), and copies the host files that
+// Git does not have: the ignored files that .worktreeinclude selects, the files
+// of CreateRequest.Include, and with IncludeUncommitted the changes that are
+// not committed. Without IncludeUncommitted, a warning names these changes.
+// A step that does not work gives a warning. Then CloneState.Ready is true,
+// and the agent session starts.
 //
 // The commits of the agent are only on the sandbox disk. At a stop, before a
 // forced remove of a running sandbox, and in CheckClone, the manager counts
@@ -200,6 +207,21 @@
 // changes the config of a host repository, the Git guard of each running
 // sandbox takes the sums of that config again, so that the change gives no
 // alert after a restart of the daemon.
+//
+// # Worktrees
+//
+// CreateRequest.Worktree makes a Git worktree of the workspace on the host in
+// "<main work tree>.worktrees/<branch>", and copies the same host files into it
+// as into a clone. A worktree that is there is used as it is. The Git commands
+// run no command of the repository configuration. Sandbox.Worktree has the
+// repository and the branch.
+//
+// Remove leaves the worktree. RemoveWithWorktree also removes it, and the
+// branch when Sandpit made it, but only when nothing is lost: no file is
+// uncommitted, another ref has each commit, no lock and no submodule is there,
+// and no other sandbox has a mount in the folder. It checks this before the
+// remove and again after it, because the sandbox can write until its stop. In
+// the second case, the worktree stays with a warning.
 //
 // # Template save
 //
@@ -462,6 +484,11 @@ type Sandbox struct {
 	// Clone is the clone of a sandbox in clone mode, and nil in the other
 	// modes.
 	Clone *CloneState `json:"clone,omitempty"`
+	// Worktree is the Git worktree of CreateRequest.Worktree, or nil.
+	Worktree *WorktreeState `json:"worktree,omitempty"`
+	// CopiedFiles are the host files that Sandpit copied into the clone or
+	// the new worktree, or nil.
+	CopiedFiles *CopiedFiles `json:"copied_files,omitempty"`
 	// Review is the summary of the review state of a sandbox in review
 	// mode, and nil in the other modes. It has only Pending, CheckedAt and
 	// AppliedAt. The manager keeps the records of the applied and the
@@ -483,6 +510,10 @@ type Sandbox struct {
 	CPUUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
+	// SharedWith is filled by Get, List, and the create and start
+	// operations: the names of the other running sandboxes that can write
+	// files in the workspace of this sandbox (sharedWith).
+	SharedWith []string `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
 	AgentSession *Exec `json:"-"`
 	// PortStatus is filled by Get, List and the start and stop
@@ -529,6 +560,14 @@ type CloneState struct {
 	Path string `json:"path"`
 	// Ready tells that the clone is complete. The first start makes it.
 	Ready bool `json:"ready"`
+	// Include and IncludeUncommitted select the host files that the first
+	// start copies into the clone (CreateRequest).
+	Include            []string `json:"include,omitempty"`
+	IncludeUncommitted bool     `json:"include_uncommitted,omitempty"`
+	// NoOrigin tells that the clone gets no remote origin. Origin is the URL
+	// of origin, with no credentials, or empty when the clone got none.
+	NoOrigin bool   `json:"no_origin,omitempty"`
+	Origin   string `json:"origin,omitempty"`
 
 	// The result of the last check of the clone (clonesync.go). Unknown
 	// tells if it can be too old.
@@ -586,6 +625,20 @@ type CreateRequest struct {
 	// for Worktree. The create is refused when it returns false. Nil allows
 	// each folder.
 	WorktreeAllowed func(workspace.Info) bool
+	// WorktreeFrom is the commit, the branch or the tag at which the new
+	// branch of Worktree starts. Empty means the HEAD of Workspace.
+	WorktreeFrom string
+	// Include are patterns in the syntax of .gitignore. The new clone or
+	// the new worktree gets the files of the workspace that Git does not
+	// track and that a pattern matches. It always gets the ignored files that
+	// the file .worktreeinclude of the repository selects.
+	Include []string
+	// IncludeUncommitted copies the changes of the workspace that are not
+	// committed into the new clone or the new worktree.
+	IncludeUncommitted bool
+	// CloneOrigin tells if the clone gets the remote origin of the host
+	// repository. Nil means the setting clone.origin. It needs ModeClone.
+	CloneOrigin *bool
 
 	Env       map[string]string
 	AgentArgs []string
@@ -869,6 +922,14 @@ func (m *Manager) Stop(ctx context.Context, key string, timeout time.Duration) (
 // these warnings.
 func (m *Manager) Remove(ctx context.Context, key string, force bool) (*Operation, error) {
 	return m.impl.remove(ctx, key, force)
+}
+
+// RemoveWithWorktree removes a sandbox as Remove does, then the Git worktree
+// that is its workspace, and the branch when Sandpit made it. It refuses a
+// worktree with files that are not committed or with commits that no other
+// ref has, and then removes nothing.
+func (m *Manager) RemoveWithWorktree(ctx context.Context, key string, force bool) (*Operation, error) {
+	return m.impl.removeWithWorktree(ctx, key, force)
 }
 
 // Get returns a copy of a sandbox. It fills DiskUsage, Services and

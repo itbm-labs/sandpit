@@ -16,7 +16,8 @@
 //   - Network folders: a warning when the workspace is on network or
 //     cloud-synced storage.
 //   - Parallel agents: CreateWorktree makes a Git worktree and a branch on
-//     the host.
+//     the host. InspectWorktree tells what the removal of a worktree would
+//     delete, and WorktreeStatus.Remove removes it.
 //   - Clone mode: AddRemote, RemoteURL and RemoveRemote manage the remote
 //     of a sandbox in the host repository. The git commands run with hooks
 //     and core.fsmonitor off. RemoveRemote removes a remote only when its
@@ -75,23 +76,6 @@ type Warning struct {
 // path relative to the workspace, or a guest path in the workspace.
 func Check(ctx context.Context, path string, shadows []string, limit int) []Warning {
 	return check(ctx, path, shadows, limit)
-}
-
-// CreateWorktree makes a Git worktree for branch next to the repository, in
-// "<repo>.worktrees/<branch>". It makes the branch when it does not exist.
-// It returns the worktree path. It runs the host git binary.
-//
-// <repo> is the top folder of the work tree that holds repo. When a linked
-// worktree for the branch exists, CreateWorktree returns its path. The
-// branch of the main work tree gives an error. git check-ref-format checks
-// the branch name. The git commands run with hooks and core.fsmonitor off,
-// because an agent can change the repository configuration. For the same
-// reason, the checkout uses a private Git directory whose configuration
-// has no filter driver: Git LFS files stay pointer files. When the
-// checkout fails, CreateWorktree removes the worktree, and the branch
-// when it made the branch.
-func CreateWorktree(ctx context.Context, repo, branch string) (string, error) {
-	return createWorktree(ctx, repo, branch)
 }
 
 // GitIdentity returns user.name and user.email from the host Git

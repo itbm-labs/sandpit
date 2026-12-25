@@ -111,6 +111,8 @@ func TestDefaultName(t *testing.T) {
 		{"claude", "/home/me/My Project", "claude-my-project"},
 		{"claude", "/home/me/proj/", "claude-proj"},
 		{"shell", "", "shell-mountless"},
+		{"shell", "/src/app.worktrees/feat/y", "shell-feat-y"},
+		{"shell", "/src/app.worktrees/fix/y", "shell-fix-y"},
 		{"codex", "/", "codex"},
 		{"codex", "/home/me/日本", "codex"},
 		{"claude", "/home/me/" + strings.Repeat("x", 100), "claude-" + strings.Repeat("x", 51)},

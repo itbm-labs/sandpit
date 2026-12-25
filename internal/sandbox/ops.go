@@ -51,6 +51,9 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 		}
 		m.setOp(op.ID, sandbox, func(o *Operation) { o.State = OpRunning })
 		sb, tpl, err := fn(ctx, op.ID)
+		if sb != nil && (kind == OpCreate || kind == OpStart) {
+			sb.SharedWith = m.sharedWith(sb)
+		}
 		m.setOp(op.ID, sandbox, func(o *Operation) {
 			// setOp holds opMu, and CancelOperation cancels under opMu.
 			// So a cancel either comes before this point and counts, or

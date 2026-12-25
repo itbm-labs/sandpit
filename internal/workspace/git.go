@@ -133,89 +133,6 @@ func oneLine(s string) string {
 // repository configuration.
 var safeGitArgs = []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull}
 
-func createWorktree(ctx context.Context, repo, branch string) (string, error) {
-	if err := checkBranchName(branch); err != nil {
-		return "", err
-	}
-	if repo == "" {
-		return "", errors.New("empty repository path")
-	}
-	repo, err := filepath.Abs(repo)
-	if err != nil {
-		return "", err
-	}
-	if fi, err := os.Stat(repo); err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("repository %s is not a folder", repo)
-	}
-	out, err := runGit(ctx, gitTimeout, repo, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", fmt.Errorf("%s is not in a Git work tree: %w", repo, err)
-	}
-	top := filepath.Clean(strings.TrimSpace(out))
-	if top == "" || !filepath.IsAbs(top) {
-		return "", fmt.Errorf("%s is not in a Git work tree", repo)
-	}
-	out, err = runGit(ctx, gitTimeout, top, "check-ref-format", "--branch", branch)
-	if err != nil || strings.TrimSpace(out) != branch {
-		return "", fmt.Errorf("invalid branch name %q", branch)
-	}
-	target := filepath.Join(top+".worktrees", filepath.FromSlash(branch))
-
-	wts, err := listWorktrees(ctx, top)
-	if err != nil {
-		return "", err
-	}
-	prune := false
-	for i, wt := range wts {
-		if wt.branch != "refs/heads/"+branch {
-			continue
-		}
-		if i == 0 {
-			return "", fmt.Errorf("branch %q is checked out in the main work tree %s", branch, wt.path)
-		}
-		if isDirPath(wt.path) {
-			return wt.path, nil
-		}
-		prune = true
-	}
-	if prune {
-		if _, err := runGit(ctx, gitTimeout, top, "worktree", "prune"); err != nil {
-			return "", err
-		}
-	}
-	if fi, err := os.Lstat(target); err == nil && !(fi.IsDir() && isEmptyDir(target)) {
-		return "", fmt.Errorf("folder %s exists, but it is not a worktree of branch %q", target, branch)
-	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return "", err
-	}
-
-	_, err = runGit(ctx, gitTimeout, top, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	var ge *gitError
-	exists := err == nil
-	if err != nil && !(errors.As(err, &ge) && ge.code == 1) {
-		return "", err
-	}
-	// The worktree is made with --no-checkout: a checkout by git
-	// worktree add would use the repository configuration, which an
-	// agent can change after the manager checked it, and a filter driver
-	// there runs a command on the host. checkoutPlain fills it.
-	args := append([]string{}, safeGitArgs...)
-	if exists {
-		args = append(args, "worktree", "add", "--no-checkout", target, branch)
-	} else {
-		args = append(args, "worktree", "add", "--no-checkout", "-b", branch, target)
-	}
-	if _, err := runGit(ctx, gitTimeout, top, args...); err != nil {
-		return "", fmt.Errorf("make worktree for branch %q: %w", branch, err)
-	}
-	if err := checkoutPlain(ctx, top, target, branch); err != nil {
-		undoWorktree(ctx, top, target, branch, !exists)
-		return "", fmt.Errorf("check out branch %q: %w", branch, err)
-	}
-	return target, nil
-}
-
 // plainConfigKeys are the keys of the repository configuration that a
 // private Git directory keeps (plainConfig). They change how Git reads and
 // writes the files of the work tree, or the permissions of the object files,
@@ -351,17 +268,6 @@ func plainConfig(file string) []byte {
 	return []byte(b.String())
 }
 
-// undoWorktree removes a worktree that createWorktree made, and the
-// branch when it made the branch. It runs no command that reads the files
-// of the worktree.
-func undoWorktree(ctx context.Context, top, target, branch string, newBranch bool) {
-	_ = os.RemoveAll(target)
-	_, _ = runGit(ctx, gitTimeout, top, append(slices.Clone(safeGitArgs), "worktree", "prune")...)
-	if newBranch {
-		_, _ = runGit(ctx, gitTimeout, top, append(slices.Clone(safeGitArgs), "branch", "-D", "--", branch)...)
-	}
-}
-
 // checkBranchName refuses branch names that git could read as an option
 // or a special name. git check-ref-format checks the rest.
 func checkBranchName(branch string) error {
@@ -379,35 +285,6 @@ func checkBranchName(branch string) error {
 		}
 	}
 	return nil
-}
-
-type worktree struct {
-	path   string
-	branch string
-}
-
-// listWorktrees runs "git worktree list --porcelain". The first entry is
-// the main work tree.
-func listWorktrees(ctx context.Context, top string) ([]worktree, error) {
-	out, err := runGit(ctx, gitTimeout, top, "worktree", "list", "--porcelain")
-	if err != nil {
-		return nil, err
-	}
-	var wts []worktree
-	for _, block := range strings.Split(out, "\n\n") {
-		var wt worktree
-		for _, line := range strings.Split(block, "\n") {
-			if p, ok := strings.CutPrefix(line, "worktree "); ok {
-				wt.path = filepath.Clean(p)
-			} else if b, ok := strings.CutPrefix(line, "branch "); ok {
-				wt.branch = b
-			}
-		}
-		if wt.path != "" {
-			wts = append(wts, wt)
-		}
-	}
-	return wts, nil
 }
 
 func isEmptyDir(p string) bool {

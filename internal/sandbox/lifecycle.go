@@ -717,10 +717,25 @@ func (m *manager) remove(ctx context.Context, key string, force bool) (*Operatio
 		return nil, xerr
 	}
 	sb, _ := m.snapshot(e)
+	if xerr := checkRemoveState(sb, force); xerr != nil {
+		return nil, xerr
+	}
+	return m.removeThen(e, force, nil)
+}
+
+// checkRemoveState refuses the remove of a running sandbox with no force.
+func checkRemoveState(sb *Sandbox, force bool) *Error {
 	if !force && (sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping) {
-		return nil, newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
+		return newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
 			"sandbox %s is running", sb.Name)
 	}
+	return nil
+}
+
+// removeThen starts the remove of e. then, when it is not nil, runs after a
+// remove that succeeds. It gets the last state of the sandbox, and returns
+// more warnings.
+func (m *manager) removeThen(e *entry, force bool, then func(context.Context, *Sandbox) []string) (*Operation, error) {
 	if force {
 		// A pull can wait a long time for a registry while its operation
 		// holds the operation lock. A forced remove does not wait for it.
@@ -734,7 +749,7 @@ func (m *manager) remove(ctx context.Context, key string, force bool) (*Operatio
 		}
 		m.mu.Unlock()
 	}
-	op, err := m.startRemove(e, force)
+	op, err := m.startRemove(e, force, then)
 	if err != nil && force {
 		m.mu.Lock()
 		e.removeWanted = false
@@ -743,8 +758,8 @@ func (m *manager) remove(ctx context.Context, key string, force bool) (*Operatio
 	return op, err
 }
 
-// startRemove starts a remove operation.
-func (m *manager) startRemove(e *entry, force bool) (*Operation, error) {
+// startRemove starts a remove operation. then is as in removeThen.
+func (m *manager) startRemove(e *entry, force bool, then func(context.Context, *Sandbox) []string) (*Operation, error) {
 	m.mu.Lock()
 	id, name := e.sb.ID, e.sb.Name
 	m.mu.Unlock()
@@ -770,6 +785,10 @@ func (m *manager) startRemove(e *entry, force bool) (*Operation, error) {
 		if err != nil {
 			sb, _ := m.snapshot(e)
 			return sb, nil, err
+		}
+		if then != nil {
+			sb, _ := m.snapshot(e)
+			warnings = append(warnings, then(ctx, sb)...)
 		}
 		if len(warnings) > 0 {
 			// The sandbox is gone: the operation shows its last state

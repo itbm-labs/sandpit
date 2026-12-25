@@ -57,21 +57,25 @@ type HostTree struct {
 }
 
 // OpenHostTree opens the Git work tree whose top folder is top. The caller
-// closes it.
+// closes it. The error is ErrNoCommits when the repository has no commits.
 func OpenHostTree(ctx context.Context, top string) (*HostTree, error) {
 	if err := checkRemoteRepo(top); err != nil {
 		return nil, err
 	}
-	out, err := runGit(ctx, gitTimeout, top, append(slices.Clone(safeGitArgs), "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "HEAD^{commit}")...)
+	out, err := runGit(ctx, gitTimeout, top, append(slices.Clone(safeGitArgs), "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")...)
 	if err != nil {
-		return nil, fmt.Errorf("read the HEAD of %s: %w", top, err)
+		return nil, fmt.Errorf("find the Git directory of %s: %w", top, err)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if len(lines) != 3 || !filepath.IsAbs(lines[0]) || !filepath.IsAbs(lines[1]) || !ValidObjectID(lines[2]) {
+	if len(lines) != 2 || !filepath.IsAbs(lines[0]) || !filepath.IsAbs(lines[1]) {
 		return nil, fmt.Errorf("cannot find the Git directory of %s", top)
 	}
 	gitDir, common := filepath.Clean(lines[0]), filepath.Clean(lines[1])
-	priv, err := privateGitDir(lines[2], plainConfig(filepath.Join(common, "config")))
+	head, err := headCommit(ctx, top)
+	if err != nil {
+		return nil, fmt.Errorf("read the HEAD of %s: %w", top, err)
+	}
+	priv, err := privateGitDir(head, plainConfig(filepath.Join(common, "config")))
 	if err != nil {
 		return nil, err
 	}
@@ -179,12 +183,29 @@ func (u *Uncommitted) All() []string {
 	return all
 }
 
-// Uncommitted returns the files that git status shows. It leaves out
-// submodules and the Git repositories in the work tree.
-func (t *HostTree) Uncommitted(ctx context.Context) (*Uncommitted, error) {
+// status returns the paths that git status shows, with no submodules: a check
+// of a submodule would use its configuration. A Git repository in the work
+// tree has a "/" at the end.
+func (t *HostTree) status(ctx context.Context) ([]string, error) {
 	list, err := t.list(ctx, nil, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")
 	if err != nil {
 		return nil, fmt.Errorf("read the changes of %s: %w", t.top, err)
+	}
+	var out []string
+	for _, e := range list {
+		if len(e) >= 4 && e[2] == ' ' {
+			out = append(out, e[3:])
+		}
+	}
+	return out, nil
+}
+
+// Uncommitted returns the files that git status shows. It leaves out
+// submodules and the Git repositories in the work tree.
+func (t *HostTree) Uncommitted(ctx context.Context) (*Uncommitted, error) {
+	list, err := t.status(ctx)
+	if err != nil {
+		return nil, err
 	}
 	root, err := os.OpenRoot(t.top)
 	if err != nil {
@@ -192,11 +213,10 @@ func (t *HostTree) Uncommitted(ctx context.Context) (*Uncommitted, error) {
 	}
 	defer root.Close()
 	u := &Uncommitted{}
-	for _, e := range list {
-		if len(e) < 4 || e[2] != ' ' || strings.HasSuffix(e, "/") {
+	for _, name := range list {
+		if strings.HasSuffix(name, "/") {
 			continue
 		}
-		name := e[3:]
 		if fi, err := root.Lstat(filepath.FromSlash(name)); err == nil && !fi.IsDir() {
 			u.Changed = append(u.Changed, name)
 		} else if errors.Is(err, fs.ErrNotExist) {
@@ -377,6 +397,20 @@ func (s *FileSet) Names() []string {
 		out = append(out, f.name)
 	}
 	return out
+}
+
+// SkipExisting removes the files from the set that the folder dst has.
+func (s *FileSet) SkipExisting(dst string) error {
+	root, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	s.files = slices.DeleteFunc(s.files, func(f hostFile) bool {
+		_, err := root.Lstat(filepath.FromSlash(f.name))
+		return err == nil
+	})
+	return nil
 }
 
 // open opens a regular file of the set. The caller reads exactly the size of
