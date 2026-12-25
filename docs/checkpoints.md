@@ -215,7 +215,8 @@ A new start of the sandbox after an apply removes the applied changes from the
 disk of the sandbox, because the host has them. A restore after this start
 undoes the apply on the host, but `sandpit diff` does not show the changes. Only
 the checkpoint that the restore prints has them. The restore shows a warning
-with the command that gets them back.
+with the command that gets them back. The warning also counts the files that
+you changed on the host after the apply.
 
 This checkpoint also has the files that the apply changes and that Git
 ignores, for example `.env`. So the restore brings them back too. When the

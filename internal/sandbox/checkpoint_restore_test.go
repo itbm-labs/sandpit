@@ -728,6 +728,65 @@ func TestCheckpointUndoAfterStart(t *testing.T) {
 	}
 }
 
+// TestCheckpointUndoLost checks which files count as changes that the sandbox
+// does not have after the undo of an apply.
+func TestCheckpointUndoLost(t *testing.T) {
+	folder := func(u *fakeUpper, p string) {
+		u.put(guestproto.ReviewEntry{Path: p, Type: guestproto.ReviewDirectory, Mode: 0o755, Opaque: true}, nil)
+	}
+	for _, tc := range []struct {
+		name  string
+		agent func(u *fakeUpper)
+		paths []string
+		// start tells to start the sandbox again after the apply, and after
+		// changes the host or the sandbox after that.
+		start bool
+		after func(ws string, u *fakeUpper)
+		want  string
+	}{
+		{"removed and replaced folders", func(u *fakeUpper) { u.whiteout("gone"); folder(u, "kept"); u.file("kept/new", "new\n") }, nil, false, nil, ""},
+		{"a host file after the apply", func(u *fakeUpper) { u.file("a.txt", "agent\n") }, nil, false,
+			func(ws string, _ *fakeUpper) { writeText(t, filepath.Join(ws, "user.txt"), "user\n") }, "the changes of 1 file "},
+		{"a new change of the same file", func(u *fakeUpper) { u.file("a.txt", "agent\n"); u.file("b.txt", "agent\n") }, nil, true,
+			func(_ string, u *fakeUpper) { u.file("a.txt", "agent\nmore\n") }, "the changes of 1 file "},
+		{"a part of a new folder", func(u *fakeUpper) { u.file("d/x", "x\n"); u.file("d/y", "y\n") }, []string{"d/x"}, true, nil, "the changes of 1 file "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := newSnapEnv(t)
+			sb, ws, u := reviewBox(te, "proj", guestproto.FeaturePortForward, guestproto.FeatureDiskFreeze, guestproto.FeatureReview)
+			for _, p := range []string{"gone/a", "kept/old"} {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(ws, p)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeText(t, filepath.Join(ws, p), "old\n")
+			}
+			tc.agent(u)
+			// The host files are newer than the sandbox.
+			res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: tc.paths, Overwrite: true})
+			if err != nil || res.Checkpoint == "" || res.Conflicts != 0 {
+				t.Fatalf("apply = %+v, %v", res, err)
+			}
+			if tc.start {
+				te.mustOp(te.m.Stop(bg, sb.Name, time.Second))
+				u.prune(te.mi.reviewPrune(sb))
+				te.mustOp(te.m.Start(bg, sb.Name))
+			}
+			if tc.after != nil {
+				tc.after(ws, u)
+			}
+			if _, err := te.m.Diff(bg, sb.Name, DiffOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "a scan", func() bool { return te.reviewRecords(sb.ID).Boot.IsZero() })
+			op := te.restore(sb.Name, res.Checkpoint)
+			w := strings.Join(op.Sandbox.Warnings, "\n")
+			if (tc.want == "") != (w == "") || !strings.Contains(w, tc.want) {
+				t.Errorf("warnings = %q, want %q", w, tc.want)
+			}
+		})
+	}
+}
+
 // TestCheckpointApplyWarning checks the warnings of an apply whose
 // checkpoint is not complete or does not exist.
 func TestCheckpointApplyWarning(t *testing.T) {
