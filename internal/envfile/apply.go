@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -137,6 +138,52 @@ func (a *applier) confirm(ctx context.Context, question string) (bool, error) {
 	return a.o.Prompter.Confirm(ctx, question)
 }
 
+// lostCheckpoints returns the sentence of a question about the checkpoints
+// that go with the sandboxes list, or "". Without a question, it asks nothing
+// from the daemon.
+func (a *applier) lostCheckpoints(ctx context.Context, list ...*api.Sandbox) (string, error) {
+	if a.o.Yes {
+		return "", nil
+	}
+	var made []string
+	for _, sb := range list {
+		n, err := UserCheckpoints(ctx, a.c, sb)
+		if err != nil {
+			return "", err
+		}
+		if n > 0 {
+			made = append(made, fmt.Sprintf("%s: %d", cleanText(sb.Name, 128), n))
+		}
+	}
+	if len(made) == 0 {
+		return "", nil
+	}
+	slices.Sort(made)
+	return " Also the checkpoints that you made (" + strings.Join(made, ", ") + ").", nil
+}
+
+// UserCheckpoints returns the number of checkpoints of a sandbox that the user
+// made. The daemon made the others, and it also removes them itself.
+func UserCheckpoints(ctx context.Context, c *client.Client, sb *api.Sandbox) (int, error) {
+	if sb.Checkpoints == nil || *sb.Checkpoints <= 0 {
+		return 0, nil
+	}
+	list, err := c.ListCheckpoints(ctx, sb.Id)
+	if err != nil {
+		if client.IsNotFound(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n := 0
+	for _, cp := range list {
+		if cp.Reason == api.CheckpointReasonManual {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // Apply makes the sandboxes of p as the file tells: see the package
 // documentation. It works on each item in order, and continues with the
 // next item after an error. It returns the result of each item, and the
@@ -187,7 +234,11 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 	if sb != nil && len(it.Drift) > 0 {
 		recreate := false
 		if a.o.Recreate {
-			ok, err := a.confirm(ctx, fmt.Sprintf("Remove sandbox %s and create it again? Its disk and the changes in it are lost.", cleanText(sb.Name, 128)))
+			lost, err := a.lostCheckpoints(ctx, sb)
+			if err != nil {
+				return ri, err
+			}
+			ok, err := a.confirm(ctx, fmt.Sprintf("Remove sandbox %s and create it again? Its disk and the changes in it are lost.%s", cleanText(sb.Name, 128), lost))
 			if err != nil {
 				return ri, err
 			}
@@ -851,7 +902,11 @@ func Down(ctx context.Context, c *client.Client, f *File, keys []string, o DownO
 		names = append(names, cleanText(sb.Name, 128))
 	}
 	if o.Remove && len(names) > 0 {
-		ok, err := a.confirm(ctx, fmt.Sprintf("Remove the sandboxes %s and their disks? The changes in them are lost.", strings.Join(names, ", ")))
+		lost, err := a.lostCheckpoints(ctx, slices.Collect(maps.Values(found))...)
+		if err != nil {
+			return res, err
+		}
+		ok, err := a.confirm(ctx, fmt.Sprintf("Remove the sandboxes %s and their disks? The changes in them are lost.%s", strings.Join(names, ", "), lost))
 		if err != nil {
 			return res, err
 		}

@@ -726,7 +726,7 @@ Recreate the sandbox to apply such a change.
 
 With `--recreate`, `env up` asks for each sandbox with drift. Then it
 removes the sandbox and creates it again, and runs the setup lines. The
-disk of the old sandbox and the changes in it are lost. The MCP servers of
+disk of the old sandbox, its checkpoints and the changes in it are lost. The MCP servers of
 the file are defined again, and they wait for a new approval. `--yes`
 answers the question.
 
@@ -761,8 +761,9 @@ web   claude-my-app   stopped   stopped
 A stop keeps the MCP server definitions of the sandboxes and their
 approval.
 
-With `--rm`, it removes the sandboxes and their disks, after one question
-for all of them. It also removes the MCP server definitions with the
+With `--rm`, it removes the sandboxes, their disks and their checkpoints,
+after one question for all of them. The question names the sandboxes with
+checkpoints that you made. It also removes the MCP server definitions with the
 source `env` of each sandbox. The daemon also removes the `env` rules, the
 secrets and the MCP server definitions of the scope of each sandbox. A
 sandbox that does not exist is not an error: its action is `missing`.

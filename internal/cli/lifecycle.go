@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/termtext"
@@ -1923,7 +1924,7 @@ func (a *app) confirmPending(ctx context.Context, c *client.Client, sb *api.Sand
 	if q == "" {
 		q = reviewRemoveQuestion(sb)
 	}
-	made, err := userCheckpoints(ctx, c, sb)
+	made, err := envfile.UserCheckpoints(ctx, c, sb)
 	if err != nil {
 		return err
 	}
@@ -1973,28 +1974,6 @@ func reviewRemoveQuestion(sb *api.Sandbox) string {
 		return fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", name, plural(r.Pending, "change"))
 	}
 	return ""
-}
-
-// userCheckpoints returns the number of checkpoints of a sandbox that the user
-// made. The daemon made the others, and it also removes them itself.
-func userCheckpoints(ctx context.Context, c *client.Client, sb *api.Sandbox) (int, error) {
-	if sb.Checkpoints == nil || *sb.Checkpoints <= 0 {
-		return 0, nil
-	}
-	list, err := c.ListCheckpoints(ctx, sb.Id)
-	if err != nil {
-		if client.IsNotFound(err) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	n := 0
-	for _, cp := range list {
-		if cp.Reason == api.CheckpointReasonManual {
-			n++
-		}
-	}
-	return n, nil
 }
 
 // reviewText returns the Review row of inspect: the number of changes that
