@@ -514,14 +514,18 @@ func (t *sandboxesTab) rowLine(r row, c columns, selected bool, w int) string {
 	return strings.Join(cells, " ")
 }
 
-// info tells the number of sandboxes, or the error of the selected
-// sandbox.
+// info tells the number of sandboxes, or the error or the open alerts of the
+// selected sandbox.
 func (t *sandboxesTab) info() string {
 	if !t.e.loaded {
 		return ""
 	}
 	if r := t.selected(); r != nil && r.sb.State == api.SandboxStateError && r.sb.Error != nil && *r.sb.Error != "" {
 		return termtext.OneLine(r.sb.Name, maxText) + ": " + termtext.OneLine(*r.sb.Error, maxErrorText)
+	}
+	if r := t.selected(); r != nil && r.sb.Guard != nil && r.sb.Guard.Open > 0 {
+		return fmt.Sprintf("%s: %s of the workspace guards. Press Enter to see them.", termtext.OneLine(r.sb.Name, maxText),
+			count(r.sb.Guard.Open, "open alert", "open alerts"))
 	}
 	running := 0
 	for _, r := range t.e.rows {

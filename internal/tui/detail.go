@@ -401,6 +401,17 @@ func (v *detailView) infoView(w, h int) string {
 			add("Clone", s+" to take")
 		}
 	}
+	if g := sb.Guard; g != nil && g.Open > 0 {
+		for i := range g.Alerts {
+			if i == maxAlertRows {
+				break
+			}
+			add("Alert", alertText(&g.Alerts[i]))
+		}
+		if more := g.Open - min(len(g.Alerts), maxAlertRows); more > 0 {
+			add("Alert", count(more, "more alert", "more alerts")+", see: sandpit guard ls "+termtext.OneLine(sb.Name, maxText))
+		}
+	}
 	if sb.Kit != nil && len(sb.Kit.Refs) > 0 {
 		add("Kits", termtext.OneLine(strings.Join(sb.Kit.Refs, ", "), maxErrorText))
 	}
@@ -421,6 +432,30 @@ func (v *detailView) infoView(w, h int) string {
 		add("Error", termtext.OneLine(*sb.Error, maxErrorText))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// maxAlertRows limits the alerts of the guards that the Info part shows.
+const maxAlertRows = 3
+
+// alertText names the file or the value of an alert, what happened, and the
+// command that shows the change. The command comes first, because a narrow
+// terminal cuts the end of the row.
+func alertText(al *api.GuardAlert) string {
+	what := ""
+	if al.Path != nil {
+		what = *al.Path
+	}
+	if al.Key != nil && *al.Key != "" {
+		what = *al.Key + " in " + what
+	}
+	action := "changed"
+	switch al.Action {
+	case "removed", "restored", "moved":
+		action = al.Action
+	case "failed":
+		action = "not checked"
+	}
+	return "sandpit guard show " + termtext.OneLine(al.Id, maxText) + ": " + action + " " + termtext.OneLine(what, maxErrorText)
 }
 
 // displayText tells the screen size and the state of the display of a

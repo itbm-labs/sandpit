@@ -113,6 +113,32 @@ func TestDetailHostFolder(t *testing.T) {
 	h.waitText("with one, two (the same folder)")
 }
 
+// TestDetailAlerts checks the alerts of the workspace guards in the list and in
+// the Info part. The names come from the sandbox.
+func TestDetailAlerts(t *testing.T) {
+	h := newHarness(t)
+	h.addThree()
+	path, key := "/src/app/.vscode/ta\x1b[2Jsks.json", "core.fsmonitor"
+	config := "/src/app/.git/config"
+	h.srv.Lock()
+	h.srv.Sandboxes["id-claude-app"].Guard = &api.GuardInfo{Open: 5, Alerts: []api.GuardAlert{
+		{Id: "g-00000001", Kind: "host-file", Action: "found", Path: &path},
+		{Id: "g-00000002", Kind: "git-config", Action: "removed", Path: &config, Key: &key},
+		{Id: "g-00000003", Kind: "git-config", Action: "failed", Path: &config},
+		{Id: "g-00000004", Kind: "git-config", Action: "failed", Path: &config},
+	}}
+	h.srv.Unlock()
+	h.start()
+	h.waitReady()
+	h.waitText("claude-app: 5 open alerts of the workspace guards. Press Enter to see them.")
+	h.press("enter")
+	h.waitText("> claude-app")
+	h.waitText(`sandpit guard show g-00000001: changed /src/app/.vscode/ta\x1b[2Jsks.json`)
+	h.waitText("sandpit guard show g-00000002: removed core.fsmonitor in /src/app/.git/config")
+	h.waitText("sandpit guard show g-00000003: not checked /src/app/.git/config")
+	h.waitText("2 more alerts, see: sandpit guard ls claude-app")
+}
+
 // TestDetailActions checks the keys of the Info part, and a sandbox that
 // goes away.
 func TestDetailActions(t *testing.T) {

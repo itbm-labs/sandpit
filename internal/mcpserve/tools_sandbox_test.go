@@ -61,6 +61,7 @@ func TestSandboxGet(t *testing.T) {
 		Review:    &api.ReviewInfo{Pending: 3},
 		Clone:     &api.CloneInfo{Remote: "sandpit-sb", Branch: ptr("a\x1bb"), UnfetchedCommits: ptr(2), UncommittedFiles: ptr(1), Unchecked: ptr(true)},
 		Warnings:  &[]string{"one\u202ewarning"},
+		Guard:     &api.GuardInfo{Open: 1, Alerts: []api.GuardAlert{{Id: "g-1a2b3c4d", Message: "the hook\x1b[2J changed"}}},
 		Helper:    &api.SandboxHelper{Parent: "parent", Server: "github"},
 	})
 	var out sandboxDetail
@@ -76,6 +77,9 @@ func TestSandboxGet(t *testing.T) {
 	}
 	if len(out.Warnings) != 1 || strings.ContainsRune(out.Warnings[0], '\u202e') {
 		t.Errorf("warnings = %q", out.Warnings)
+	}
+	if len(out.Alerts) != 1 || !strings.HasPrefix(out.Alerts[0], "g-1a2b3c4d: the hook") || strings.Contains(out.Alerts[0], "\x1b") {
+		t.Errorf("alerts = %q", out.Alerts)
 	}
 	if c := out.Clone; c == nil || c.Remote != "sandpit-sb" || strings.Contains(c.Branch, "\x1b") || c.UnfetchedCommits != 2 || c.UncommittedFiles != 1 || !c.Unchecked {
 		t.Errorf("clone = %+v", c)

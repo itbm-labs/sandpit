@@ -105,6 +105,7 @@ type sandboxDetail struct {
 	Review     *reviewState  `json:"review,omitempty" jsonschema:"The state of a sandbox in review mode."`
 	Clone      *cloneState   `json:"clone,omitempty" jsonschema:"The clone of a sandbox in clone mode, at the last check."`
 	SharedWith []string      `json:"shared_with,omitempty" jsonschema:"The other running sandboxes that write to the same host folder."`
+	Alerts     []string      `json:"alerts,omitempty" jsonschema:"Changes in the workspace that can run code on the host, for example a new Git hook. Tell the user. Only the user can restore or accept them."`
 	Warnings   []string      `json:"warnings,omitempty"`
 	Services   []string      `json:"services,omitempty" jsonschema:"The credential services with a placeholder in the sandbox."`
 	Limited    []string      `json:"limited,omitempty" jsonschema:"The features that work only partly in the sandbox."`
@@ -222,6 +223,11 @@ func detail(sb *api.Sandbox) sandboxDetail {
 			UncommittedFiles: deref(c.UncommittedFiles),
 			Unchecked:        deref(c.Unchecked),
 			CheckedAt:        timeText(c.CheckedAt),
+		}
+	}
+	if g := sb.Guard; g != nil {
+		for i := range g.Alerts {
+			out.Alerts = append(out.Alerts, cleanText(g.Alerts[i].Id, 64)+": "+cleanText(g.Alerts[i].Message, 2048))
 		}
 	}
 	if h := sb.Helper; h != nil {
