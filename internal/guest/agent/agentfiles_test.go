@@ -1042,12 +1042,19 @@ func TestWriteMCPConfigHome(t *testing.T) {
 			} else {
 				entry := map[string]any{"url": userURL}
 				switch a.Name {
-				case "claude":
+				case "antigravity":
+					entry = map[string]any{"serverUrl": userURL}
+				case "claude", "droid":
 					entry["type"] = "http"
 				case "copilot":
 					entry["type"], entry["tools"] = "http", []string{"*"}
 				case "gemini":
 					entry = map[string]any{"httpUrl": userURL}
+				case "goose":
+					entry = map[string]any{
+						"type": "streamable_http", "name": "user-docs", "description": "",
+						"enabled": true, "timeout": 300, "uri": userURL,
+					}
 				case "opencode":
 					entry["type"] = "remote"
 				}

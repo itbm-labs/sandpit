@@ -20,10 +20,10 @@
 #     fake secrets, a fake API host and a fake OAuth provider. They do not
 #     connect to the real API hosts or OAuth providers.
 #   - The mcp job runs scripts/mcp-config-check.sh --latest (step
-#     mcp-config-check). It covers claude, codex, gemini, copilot and
-#     opencode. The script installs the latest npm package of each agent,
-#     writes the MCP gateway entry with the code of the guest agent, and
-#     checks that the MCP commands of each agent read the entry. It does
+#     mcp-config-check). It covers claude, codex, gemini, copilot, droid,
+#     opencode and pi. The script installs the latest npm package of each
+#     agent, writes the MCP gateway entry with the code of the guest agent,
+#     and checks that the MCP commands of each agent read the entry. It does
 #     not log in and sends no prompt. Docker Agent has no npm package and
 #     no MCP adapter: the build of its template in the smoke job checks the
 #     MCP gateway entry of its agent file.
