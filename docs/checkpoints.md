@@ -355,7 +355,7 @@ stops the operation on the daemon.
 | A create of a checkpoint | The sandbox as before, and no checkpoint. The sandbox can write again. |
 | A restore, before it changes the sandbox | The sandbox as before. |
 | A restore, during the change of the disk | The next start of the daemon or of the sandbox completes the change. |
-| A restore, during the change of the workspace | Files of the two states. `sandpit inspect` shows the command that completes the restore, and the command that goes back. |
+| A restore, during the change of the workspace | Files of the two states. `sandpit inspect` and the next start of the sandbox show the command that completes the restore, and the command that goes back. |
 | A fork | The source as before. When the daemon stops, the next daemon removes the new sandbox. The new folder or worktree stays. |
 
 ## Use checkpoints from a program

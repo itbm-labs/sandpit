@@ -946,6 +946,7 @@ func (a *app) ensureRunningWith(ctx context.Context, c *client.Client, sb *api.S
 		a.warnFailedPorts(sb)
 		a.sharedNote(sb)
 		a.warnDiskStop(sb)
+		a.warnHalfRestore(sb)
 		a.showAgentConfigWarnings(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
@@ -970,6 +971,23 @@ func (a *app) warnDiskStop(sb *api.Sandbox) {
 	}
 	a.warnf("the disk of sandbox %s uses more than %s. The daemon stops the sandbox when the disk uses more than %s. Delete files in the sandbox, or copy your work out with: sandpit cp %s:PATH .",
 		clean(sb.Name), limit, termtext.Size(*sb.DiskStopBytes), clean(sb.Name))
+}
+
+// halfRestoreWarning starts the warning of the daemon about a workspace that
+// can have files of two states.
+const halfRestoreWarning = "The daemon stopped during the restore of the workspace."
+
+// warnHalfRestore shows this warning after a start: the agent goes on with
+// these files. sb can be nil.
+func (a *app) warnHalfRestore(sb *api.Sandbox) {
+	if sb == nil {
+		return
+	}
+	for _, w := range strs(sb.Warnings) {
+		if strings.HasPrefix(w, halfRestoreWarning) {
+			a.warnf("%s", oneLine(w))
+		}
+	}
 }
 
 // stoppedBecause tells why a sandbox stopped with no request of a user, or
@@ -1636,6 +1654,7 @@ starts too. Use sandpit attach NAME to connect to it.`,
 			}, func(_ string, op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
+				a.warnHalfRestore(op.Sandbox)
 				a.warnModel(cmd.Context(), c, op.Sandbox)
 				a.sharedNote(op.Sandbox)
 				if op.Sandbox != nil {

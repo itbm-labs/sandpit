@@ -537,6 +537,19 @@ func TestStopReason(t *testing.T) {
 	}
 }
 
+// A start tells that a restore of the workspace did not finish.
+func TestHalfRestore(t *testing.T) {
+	w := halfRestoreWarning + " To go back: sandpit checkpoint restore box cp-00000001"
+	for _, args := range [][]string{{"start", "box"}, {"exec", "box", "--", "echo", "a"}} {
+		h := newHarness(t)
+		h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped, Warnings: &[]string{"Other.", w}})
+		h.mustRun(0, args...)
+		if !strings.Contains(h.errs(), "Warning: "+w+"\n") || strings.Contains(h.errs(), "Other.") {
+			t.Errorf("%q: stderr %q", args, h.errs())
+		}
+	}
+}
+
 // The CLI warns about a sandbox that started above its disk limit.
 func TestStartAboveDiskLimit(t *testing.T) {
 	h := newHarness(t)
