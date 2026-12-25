@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -40,6 +42,10 @@ const (
 	// maxPollFails is the most polls in a row that can fail because the
 	// daemon does not answer, for example while it starts again.
 	maxPollFails = 20
+	// jobsEnd is the longest time that the end of the app waits for the
+	// jobs. A job that has just made a sandbox adds its network rule in
+	// this time.
+	jobsEnd = 5 * time.Second
 )
 
 // JobKind tells what a job makes.
@@ -233,8 +239,9 @@ func (s *JobService) Retry(ctx context.Context, id string) (*Job, error) {
 func (s *JobService) Dismiss(_ context.Context, id string) error { return s.jobs.dismiss(id) }
 
 // ServiceShutdown stops the jobs when the app stops. An operation of the
-// daemon goes on, as when the page closes. Wails calls it; it is not a
-// bound method.
+// daemon goes on, as when the page closes. A sandbox that a job has just
+// made gets its network rule first, because it stays. Wails calls it; it is
+// not a bound method.
 func (s *JobService) ServiceShutdown() error {
 	s.jobs.stopAll()
 	return nil
@@ -245,66 +252,159 @@ type jobs struct {
 	d      *Deps
 	builds *builds
 	poll   time.Duration
+	// life ends when the app ends.
+	life context.Context
+	end  context.CancelFunc
+	// wg counts the jobs that start or run. begin adds to it under mu, and
+	// only before ended.
+	wg sync.WaitGroup
 
-	mu  sync.Mutex
-	m   map[string]*job
-	seq int
-	rev int64
+	mu    sync.Mutex
+	ended bool
+	m     map[string]*job
+	// starting holds the places of the jobs whose first call to the daemon
+	// runs now.
+	starting map[*place]bool
+	seq      int
+	rev      int64
 	// making holds the templates that a job makes now, by reference. The
 	// channel closes when the job stops to make it.
 	making map[string]chan struct{}
+	// seen holds the IDs of the sandboxes that a create of this app run
+	// gave.
+	seen map[string]bool
 }
 
 // job is one job. jobs.mu guards info and sent.
 type job struct {
 	info Job
 	sent Job
+	key  jobKey
+	ctx  context.Context
+	stop context.CancelCauseFunc
+}
+
+// jobKey names the work of a job.
+type jobKey struct {
+	kind JobKind
+	// official is the official agent template of a JobBuild.
+	official string
 	// request and network are the values of a JobSandbox.
 	request api.SandboxCreate
 	network NetworkAccess
-	ctx     context.Context
-	stop    context.CancelCauseFunc
+}
+
+// same tells if two jobs do the same work. A second click on Create, or the
+// same form again, must not start a second build. The user can start a
+// download again.
+func (k jobKey) same(o jobKey) bool {
+	return k.kind != JobPull && reflect.DeepEqual(k, o)
+}
+
+// place is the place of a job that starts. job or err is set when ready
+// closes.
+type place struct {
+	key   jobKey
+	ready chan struct{}
+	job   Job
+	err   error
 }
 
 func newJobs(d *Deps, b *builds) *jobs {
-	return &jobs{d: d, builds: b, poll: jobPoll, m: map[string]*job{}, making: map[string]chan struct{}{}}
+	s := &jobs{
+		d: d, builds: b, poll: jobPoll, m: map[string]*job{}, starting: map[*place]bool{},
+		making: map[string]chan struct{}{}, seen: map[string]bool{},
+	}
+	s.life, s.end = context.WithCancel(context.Background())
+	return s
 }
 
-// start adds a job and runs fn for it.
-func (s *jobs) start(info Job, fn func(j *job) error) (*Job, error) {
-	return s.startCreate(info, api.SandboxCreate{}, NetworkDefault, fn)
-}
-
-// startCreate is start for a JobSandbox.
-func (s *jobs) startCreate(info Job, req api.SandboxCreate, network NetworkAccess, fn func(j *job) error) (*Job, error) {
+// begin starts a job. It first takes a place for the job, and only then
+// calls prepare. prepare makes the first call to the daemon, and returns the
+// first state and the work of the job. So a job over the limit changes
+// nothing in the daemon.
+//
+// When a job for the same work starts or runs, begin returns that job.
+func (s *jobs) begin(ctx context.Context, key jobKey, prepare func() (Job, func(*job) error, error)) (*Job, error) {
 	s.mu.Lock()
-	running := 0
+	if s.ended {
+		s.mu.Unlock()
+		return nil, errorf(CodeConflict, "the app ends")
+	}
+	running := len(s.starting)
 	for _, x := range s.m {
-		if !x.info.done() {
-			running++
+		if x.info.done() {
+			continue
+		}
+		if !x.info.Cancelling && key.same(x.key) {
+			c := cloneJob(x.info)
+			s.mu.Unlock()
+			return &c, nil
+		}
+		running++
+	}
+	for p := range s.starting {
+		if key.same(p.key) {
+			s.mu.Unlock()
+			return p.wait(ctx)
 		}
 	}
 	if running >= MaxJobs {
 		s.mu.Unlock()
 		return nil, &Error{Code: CodeConflict, Message: strconv.Itoa(MaxJobs) + " jobs run already", Hint: "Wait until a job ends, or cancel one."}
 	}
+	p := &place{key: key, ready: make(chan struct{})}
+	s.starting[p] = true
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	info, run, err := prepare()
+
+	s.mu.Lock()
+	delete(s.starting, p)
+	defer close(p.ready)
+	if err != nil {
+		p.err = err
+		s.mu.Unlock()
+		s.wg.Done()
+		return nil, err
+	}
 	s.seq++
 	info.ID = "job-" + strconv.Itoa(s.seq)
+	info.Kind = key.kind
 	info.State = JobRunning
 	info.StartedAt = time.Now().UTC()
 	if len(info.Phases) > 0 {
 		info.Phase = info.Phases[0]
 	}
-	j := &job{info: info, request: req, network: network}
+	j := &job{info: info, key: key}
 	j.ctx, j.stop = context.WithCancelCause(context.Background())
+	if s.ended {
+		j.stop(errAppEnds)
+	}
 	s.m[info.ID] = j
-	first := s.emitLocked(j)
+	p.job = s.emitLocked(j)
 	s.mu.Unlock()
 	go func() {
-		err := fn(j)
-		s.finish(j, err)
+		defer s.wg.Done()
+		s.finish(j, run(j))
 	}()
+	first := cloneJob(p.job)
 	return &first, nil
+}
+
+// wait returns the job of the place when it started.
+func (p *place) wait(ctx context.Context) (*Job, error) {
+	select {
+	case <-p.ready:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if p.err != nil {
+		return nil, p.err
+	}
+	c := cloneJob(p.job)
+	return &c, nil
 }
 
 // update changes a job and sends it when it changed.
@@ -454,7 +554,7 @@ func (s *jobs) retry(ctx context.Context, id string) (*Job, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
-	info, req, network := j.info, j.request, j.network
+	info, key := j.info, j.key
 	s.mu.Unlock()
 	if info.State != JobFailed && info.State != JobCancelled {
 		return nil, errorf(CodeConflict, "the job did not fail")
@@ -462,7 +562,7 @@ func (s *jobs) retry(ctx context.Context, id string) (*Job, error) {
 	var next *Job
 	switch info.Kind {
 	case JobSandbox:
-		next, err = s.createSandbox(ctx, req, network)
+		next, err = s.createSandbox(ctx, key.request, key.network)
 	case JobBuild:
 		next, err = s.buildTemplate(ctx, info.Official)
 	default:
@@ -475,14 +575,33 @@ func (s *jobs) retry(ctx context.Context, id string) (*Job, error) {
 	return next, nil
 }
 
+// stopAll stops the jobs, and waits at most jobsEnd until they end.
 func (s *jobs) stopAll() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.ended = true
 	for _, j := range s.m {
 		if !j.info.done() {
 			j.stop(errAppEnds)
 		}
 	}
+	s.mu.Unlock()
+	s.end()
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(jobsEnd):
+	}
+}
+
+// callContext returns the context of a call that changes something in the
+// daemon. A cancel of the job, or the end of the page that asked for it, does
+// not stop the call: the job must know what the daemon made.
+func callContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), jobCall)
 }
 
 // checkCreate checks the values of a create request that go into a job. The
@@ -507,21 +626,6 @@ func checkCreate(req api.SandboxCreate, network NetworkAccess) error {
 	return invalidf("the network access must be allow-all, deny-all or empty")
 }
 
-// sameRequest returns the job that runs for the same create request, or
-// nil. A second click on Create, or the same form again, must not start a
-// second build.
-func (s *jobs) sameRequest(req api.SandboxCreate, network NetworkAccess) *Job {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, x := range s.m {
-		if x.info.Kind == JobSandbox && !x.info.done() && !x.info.Cancelling && x.network == network && reflect.DeepEqual(x.request, req) {
-			c := cloneJob(x.info)
-			return &c
-		}
-	}
-	return nil
-}
-
 func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (*Job, error) {
 	if err := checkCreate(req, network); err != nil {
 		return nil, err
@@ -530,30 +634,25 @@ func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network
 	if err != nil {
 		return nil, err
 	}
-	if j := s.sameRequest(req, network); j != nil {
-		return j, nil
-	}
+	key := jobKey{kind: JobSandbox, request: req, network: network}
+	return s.begin(ctx, key, func() (Job, func(*job) error, error) { return s.prepareCreate(ctx, req, network) })
+}
+
+// prepareCreate makes the sandbox of a JobSandbox, or finds that its
+// official agent template is missing. It returns the job.
+func (s *jobs) prepareCreate(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (Job, func(*job) error, error) {
 	// The image of a sandbox with kits comes from its workload kit.
 	var need templateNeed
 	var host *hostTemplates
 	if req.Kits == nil || len(*req.Kits) == 0 {
 		h, err := loadHostTemplates(ctx, s.d)
 		if err != nil {
-			return nil, err
+			return Job{}, nil, err
 		}
 		host, need = h, h.need(req.Agent, str(req.Template))
 	}
-	list, err := s.d.Client.ListSandboxes(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	before := map[string]bool{}
-	for _, sb := range list {
-		before[sb.Id] = true
-	}
-
 	info := Job{
-		Kind: JobSandbox, Agent: cleanText(req.Agent, 128), Folder: cleanText(str(req.Workspace), 4096), Name: cleanText(str(req.Name), 256),
+		Agent: cleanText(req.Agent, 128), Folder: cleanText(str(req.Workspace), 4096), Name: cleanText(str(req.Name), 256),
 		Template: cleanText(need.ref, 1024), Started: req.Start == nil || *req.Start,
 	}
 	if req.Mode != nil {
@@ -565,27 +664,26 @@ func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network
 	// The daemon checks the request before it looks for the official agent
 	// template. So a create that cannot work fails here, and not after the
 	// build.
-	op, err := s.d.Client.CreateSandbox(ctx, beforeRules(req, network))
+	made, err := s.makeSandbox(ctx, req, network)
 	switch {
 	case err == nil:
-		if need.state == TemplateDownload && !before[str(op.Target)] {
+		if need.state == TemplateDownload && !made.reused {
 			info.Phases = append(info.Phases, PhaseDownload)
 		}
 	case need.state == TemplateBuild && AsError(err).Code == CodeNotFound:
-		op = nil
 		if !host.has(host.base) {
 			info.Phases = append(info.Phases, PhaseDownload)
 		}
 		info.Phases = append(info.Phases, PhaseBuild)
 	default:
-		return nil, err
+		return Job{}, nil, err
 	}
 	info.Phases = append(info.Phases, PhaseCreate)
 	if p := str(req.Workspace); p != "" {
 		// The list is only a help for the next sandbox.
 		_ = s.d.Recent.Add(p)
 	}
-	return s.startCreate(info, req, network, func(j *job) error { return s.runCreate(j, host, need, op, before) })
+	return info, func(j *job) error { return s.runCreate(j, host, need, made) }, nil
 }
 
 // beforeRules returns the request that makes the sandbox. A sandbox that
@@ -597,58 +695,112 @@ func beforeRules(req api.SandboxCreate, network NetworkAccess) api.SandboxCreate
 	return req
 }
 
-// runCreate runs a JobSandbox. op is the operation of the create, or nil
-// when the official agent template of need is missing. before holds the IDs
-// of the sandboxes that the daemon had before the job.
-func (s *jobs) runCreate(j *job, host *hostTemplates, need templateNeed, op *api.Operation, before map[string]bool) error {
-	if op == nil {
+// madeSandbox is a sandbox that the daemon makes for a job.
+type madeSandbox struct {
+	id string
+	op string
+	// reused tells that the sandbox existed before the request. The job
+	// never removes such a sandbox and never changes its rules.
+	reused bool
+}
+
+// makeSandbox sends a create request to the daemon. It does not wait for the
+// end of the create.
+func (s *jobs) makeSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (*madeSandbox, error) {
+	// A daemon of an old version does not tell if it made the sandbox. The
+	// list, directly before the create, then tells it for the sandboxes of
+	// all clients, and seen for the other jobs.
+	list, err := s.d.Client.ListSandboxes(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	ctx, cancel := callContext(ctx)
+	defer cancel()
+	op, err := s.d.Client.CreateSandbox(ctx, beforeRules(req, network))
+	if err != nil {
+		return nil, err
+	}
+	made := &madeSandbox{id: str(op.Target), op: op.Id}
+	s.mu.Lock()
+	made.reused = s.seen[made.id] || slices.ContainsFunc(list, func(sb api.Sandbox) bool { return sb.Id == made.id })
+	s.seen[made.id] = true
+	s.mu.Unlock()
+	if op.Reused != nil {
+		made.reused = *op.Reused
+	}
+	return made, nil
+}
+
+// runCreate runs a JobSandbox. made is the sandbox, or nil when the official
+// agent template of need is missing.
+func (s *jobs) runCreate(j *job, host *hostTemplates, need templateNeed, made *madeSandbox) error {
+	if made == nil {
 		if err := s.makeTemplate(j, host.base, need, false); err != nil {
 			return err
 		}
 		s.phase(j, PhaseCreate)
-		// A cancel must not lose a sandbox that the daemon makes: the call
-		// always ends, and the code below then removes the sandbox.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(j.ctx), jobCall)
-		defer cancel()
-		if j.ctx.Err() != nil {
-			return j.ctx.Err()
-		}
 		var err error
-		if op, err = s.d.Client.CreateSandbox(ctx, beforeRules(j.request, j.network)); err != nil {
+		if made, err = s.makeSandbox(j.ctx, j.key.request, j.key.network); err != nil {
 			return err
 		}
 	}
-	id := str(op.Target)
-	reused := before[id]
-	s.update(j, func(i *Job) {
-		i.Sandbox = cleanText(id, 256)
-		i.Reused = reused
-	})
-	if sb, err := s.d.Client.GetSandbox(j.ctx, id); err == nil {
-		s.update(j, func(i *Job) { i.Name = cleanText(sb.Name, 256) })
+	err := s.finishCreate(j, made)
+	if !errors.Is(context.Cause(j.ctx), errJobCancelled) {
+		return err
 	}
-	end, err := s.follow(j, op.Id)
-	if err == nil && j.network != NetworkDefault {
-		if end, err = s.finishNetwork(j, end, id, reused); err != nil && !reused && j.ctx.Err() == nil {
+	if made.reused {
+		s.update(j, func(i *Job) { i.Note = "Sandpit did not remove the sandbox, because it existed before." })
+		return errJobCancelled
+	}
+	if err := s.removeSandbox(made.id); err != nil {
+		return &cleanupError{err}
+	}
+	return errJobCancelled
+}
+
+// finishCreate waits until the sandbox of a job is ready. When the job has a
+// network choice, the sandbox gets its rule before the create ends: the
+// create can take many minutes, and the sandbox stays when the app ends in
+// this time.
+func (s *jobs) finishCreate(j *job, made *madeSandbox) error {
+	s.update(j, func(i *Job) {
+		i.Sandbox = cleanText(made.id, 256)
+		i.Reused = made.reused
+	})
+	name, err := s.sandboxName(j, made.id)
+	if err == nil {
+		s.update(j, func(i *Job) { i.Name = cleanText(name, 256) })
+	}
+	switch {
+	case j.key.network == NetworkDefault:
+	case made.reused:
+		s.update(j, func(i *Job) { i.Note = "The sandbox existed before, so Sandpit did not change its network rules." })
+	default:
+		if err := s.addRule(j, cmp.Or(name, made.id)); err != nil {
 			// The user asked for a sandbox with other network access, so
 			// this one must not stay.
-			if rerr := s.removeSandbox(id); rerr != nil {
+			if s.removeSandbox(made.id) != nil {
 				s.update(j, func(i *Job) { i.Note = "Sandpit did not remove the new sandbox. Remove it in Sandboxes." })
 			}
+			return err
 		}
 	}
-	if errors.Is(context.Cause(j.ctx), errJobCancelled) {
-		if reused {
-			s.update(j, func(i *Job) { i.Note = "Sandpit did not remove the sandbox, because it existed before." })
-			return errJobCancelled
-		}
-		if rerr := s.removeSandbox(id); rerr != nil {
-			return &cleanupError{rerr}
-		}
-		return errJobCancelled
+	end, err := s.follow(j, made.op)
+	lost := errors.Is(err, errDaemonStopped)
+	if lost {
+		end, err = s.afterRestart(j, made)
 	}
 	if err != nil {
 		return err
+	}
+	wanted := j.key.request.Start == nil || *j.key.request.Start
+	if wanted && (lost || j.key.network != NetworkDefault) {
+		if end, err = s.startSandbox(j, end, made.id); err != nil {
+			return err
+		}
 	}
 	if sb := end.Sandbox; sb != nil {
 		s.update(j, func(i *Job) {
@@ -659,45 +811,101 @@ func (s *jobs) runCreate(j *job, host *hostTemplates, need templateNeed, op *api
 	return nil
 }
 
-// finishNetwork adds the network rule of the job to the new sandbox id, and
-// then starts the sandbox when the request asks for it. end is the ended
-// operation of the create. It does not change the rules of a reused sandbox.
-func (s *jobs) finishNetwork(j *job, end *api.Operation, id string, reused bool) (*api.Operation, error) {
-	if reused {
-		s.update(j, func(i *Job) { i.Note = "The sandbox existed before, so Sandpit did not change its network rules." })
-	} else {
-		name := id
-		if end.Sandbox != nil {
-			name = end.Sandbox.Name
-		} else if sb, err := s.d.Client.GetSandbox(j.ctx, id); err == nil {
-			name = sb.Name
-		}
-		if _, err := s.d.Client.CreatePolicyRule(j.ctx, j.network.rule(name)); err != nil {
-			e := AsError(err)
-			return nil, &Error{Code: e.Code, Message: "cannot add the network rule of the sandbox: " + e.Message, Hint: e.Hint}
-		}
-	}
-	if j.request.Start != nil && !*j.request.Start {
-		return end, nil
-	}
-	op, err := s.d.Client.StartSandbox(j.ctx, id)
+// sandboxName returns the name of a sandbox. The end of the job does not
+// stop the call.
+func (s *jobs) sandboxName(j *job, id string) (string, error) {
+	ctx, cancel := callContext(j.ctx)
+	defer cancel()
+	sb, err := s.d.Client.GetSandbox(ctx, id)
 	if err != nil {
-		if reused && AsError(err).Code == CodeConflict {
-			// It runs already.
-			return end, nil
-		}
+		return "", err
+	}
+	return sb.Name, nil
+}
+
+// addRule adds the network rule of the job to its new sandbox. The end of
+// the job does not stop it. The daemon drops the rule when the create fails.
+func (s *jobs) addRule(j *job, name string) error {
+	ctx, cancel := callContext(j.ctx)
+	defer cancel()
+	if _, err := s.d.Client.CreatePolicyRule(ctx, j.key.network.rule(name)); err != nil {
+		e := AsError(err)
+		return &Error{Code: e.Code, Message: "cannot add the network rule of the sandbox: " + e.Message, Hint: e.Hint}
+	}
+	return nil
+}
+
+// startSandbox starts the sandbox of a job after its create. end is the
+// ended operation of the create.
+func (s *jobs) startSandbox(j *job, end *api.Operation, id string) (*api.Operation, error) {
+	op, err := s.d.Client.StartSandbox(j.ctx, id)
+	if err == nil {
+		op, err = s.follow(j, op.Id)
+	}
+	if err == nil {
+		return op, nil
+	}
+	lost := errors.Is(err, errDaemonStopped)
+	if !lost && AsError(err).Code != CodeConflict {
 		return nil, err
 	}
-	return s.follow(j, op.Id)
+	if sb, gerr := s.d.Client.GetSandbox(j.ctx, id); gerr == nil && sb.State == api.SandboxStateRunning {
+		// It runs already.
+		return end, nil
+	}
+	if lost {
+		return nil, &Error{Code: CodeUnavailable, Message: "the daemon stopped before the sandbox started", Hint: "Start the sandbox in Sandboxes."}
+	}
+	return nil, err
+}
+
+// afterRestart returns the sandbox of a create whose daemon stopped. The new
+// daemon ends the create when it can. When it cannot, afterRestart removes
+// the sandbox, as the daemon does after a create that fails.
+func (s *jobs) afterRestart(j *job, made *madeSandbox) (*api.Operation, error) {
+	t := time.NewTicker(s.poll)
+	defer t.Stop()
+	for fails := 0; ; {
+		sb, err := s.d.Client.GetSandbox(j.ctx, made.id)
+		switch {
+		case j.ctx.Err() != nil:
+			return nil, j.ctx.Err()
+		case err != nil:
+			if AsError(err).Code == CodeNotFound {
+				return nil, errDaemonStopped
+			}
+			if fails++; !daemonAway(err) || fails > maxPollFails {
+				return nil, pollError(err)
+			}
+		case sb.State == api.SandboxStateCreating:
+			fails = 0
+		case sb.State == api.SandboxStateError && !made.reused:
+			if err := s.removeSandbox(made.id); err != nil {
+				return nil, &Error{Code: CodeUnavailable, Message: "the daemon stopped before the sandbox was ready", Hint: "Remove the sandbox in Sandboxes, then try again."}
+			}
+			return nil, errDaemonStopped
+		default:
+			return &api.Operation{Sandbox: sb}, nil
+		}
+		select {
+		case <-t.C:
+		case <-j.ctx.Done():
+			return nil, j.ctx.Err()
+		}
+	}
 }
 
 // removeSandbox removes the sandbox of a cancelled create, and waits until
 // it is gone. A create that failed already removed its sandbox.
+//
+// The end of the app does not stop the request, but it ends the wait.
 func (s *jobs) removeSandbox(id string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), jobStop)
+	ctx, cancel := context.WithTimeout(context.Background(), jobCall)
 	defer cancel()
 	op, err := s.d.Client.RemoveSandbox(ctx, id, true)
 	if err == nil {
+		ctx, cancel := context.WithTimeout(s.life, jobStop)
+		defer cancel()
 		_, err = s.d.Client.Wait(ctx, op.Id)
 	}
 	if err != nil && AsError(err).Code == CodeNotFound {
@@ -711,30 +919,23 @@ func (s *jobs) buildTemplate(ctx context.Context, name string) (*Job, error) {
 	if !ok {
 		return nil, invalidf("unknown official template %s", quoteText(name))
 	}
-	h, err := loadHostTemplates(ctx, s.d)
-	if err != nil {
-		return nil, err
-	}
-	ref, err := t.Ref(h.base)
-	if err != nil {
-		return nil, invalidf("the base image of the settings is not valid: %v", err)
-	}
-	s.mu.Lock()
-	for _, x := range s.m {
-		if x.info.Kind == JobBuild && x.info.Official == name && !x.info.done() && !x.info.Cancelling {
-			c := cloneJob(x.info)
-			s.mu.Unlock()
-			return &c, nil
+	return s.begin(ctx, jobKey{kind: JobBuild, official: t.Name}, func() (Job, func(*job) error, error) {
+		h, err := loadHostTemplates(ctx, s.d)
+		if err != nil {
+			return Job{}, nil, err
 		}
-	}
-	s.mu.Unlock()
-	info := Job{Kind: JobBuild, Agent: t.Agent, Template: ref, Official: t.Name}
-	if !h.has(h.base) {
-		info.Phases = append(info.Phases, PhaseDownload)
-	}
-	info.Phases = append(info.Phases, PhaseBuild)
-	need := templateNeed{ref: ref, state: TemplateBuild, build: &t}
-	return s.start(info, func(j *job) error { return s.makeTemplate(j, h.base, need, true) })
+		ref, err := t.Ref(h.base)
+		if err != nil {
+			return Job{}, nil, invalidf("the base image of the settings is not valid: %v", err)
+		}
+		info := Job{Agent: t.Agent, Template: ref, Official: t.Name}
+		if !h.has(h.base) {
+			info.Phases = append(info.Phases, PhaseDownload)
+		}
+		info.Phases = append(info.Phases, PhaseBuild)
+		need := templateNeed{ref: ref, state: TemplateBuild, build: &t}
+		return info, func(j *job) error { return s.makeTemplate(j, h.base, need, true) }, nil
+	})
 }
 
 func (s *jobs) pullTemplate(ctx context.Context, ref string) (*Job, error) {
@@ -742,12 +943,15 @@ func (s *jobs) pullTemplate(ctx context.Context, ref string) (*Job, error) {
 	if ref == "" || len(ref) > 1024 || hasControl(ref) {
 		return nil, invalidf("the template reference is not valid")
 	}
-	op, err := s.d.Client.PullTemplate(ctx, ref)
-	if err != nil {
-		return nil, err
-	}
-	info := Job{Kind: JobPull, Template: ref, Phases: []JobPhase{PhaseDownload}}
-	return s.start(info, func(j *job) error { return s.followPull(j, op) })
+	return s.begin(ctx, jobKey{kind: JobPull}, func() (Job, func(*job) error, error) {
+		ctx, cancel := callContext(ctx)
+		defer cancel()
+		op, err := s.d.Client.PullTemplate(ctx, ref)
+		if err != nil {
+			return Job{}, nil, err
+		}
+		return Job{Template: ref, Phases: []JobPhase{PhaseDownload}}, func(j *job) error { return s.followPull(j, op) }, nil
+	})
 }
 
 // makeTemplate makes the official agent template of need: it downloads the
@@ -769,7 +973,9 @@ func (s *jobs) makeTemplate(j *job, base string, need templateNeed, again bool) 
 	}
 	if !h.has(base) {
 		s.phase(j, PhaseDownload)
-		op, err := s.d.Client.PullTemplate(context.WithoutCancel(j.ctx), base)
+		ctx, cancel := callContext(j.ctx)
+		op, err := s.d.Client.PullTemplate(ctx, base)
+		cancel()
 		if err != nil {
 			return err
 		}
@@ -832,8 +1038,37 @@ func (s *jobs) followPull(j *job, op *api.Operation) error {
 	return errJobCancelled
 }
 
+// errDaemonStopped tells that the daemon stopped and started again while the
+// job waited for an operation. The new daemon does not have the operation.
+var errDaemonStopped = &Error{Code: CodeUnavailable, Message: "the daemon stopped before the job ended", Hint: "Try again."}
+
+// daemonAway tells if an error of a poll can go away when the daemon starts
+// again: the daemon did not answer, or it tells that it stops.
+func daemonAway(err error) bool {
+	var ce *client.Error
+	var fe *client.ForeignDaemonError
+	switch {
+	case errors.As(err, &fe):
+		return false
+	case errors.As(err, &ce):
+		return AsError(err).Code == CodeUnavailable
+	}
+	return true
+}
+
+// pollError returns the error of the last poll of a job. A connection that
+// breaks gives only the text of a system call: the error then also tells
+// what to do.
+func pollError(err error) error {
+	if e := AsError(err); e.Code == CodeInternal && daemonAway(err) {
+		return &Error{Code: CodeUnavailable, Message: "the daemon does not answer: " + e.Message, Hint: hintStartDaemon}
+	}
+	return err
+}
+
 // follow shows the progress of a daemon operation in the job until the
-// operation or the job ends. It returns the error of a failed operation.
+// operation or the job ends. It returns the error of a failed operation, or
+// errDaemonStopped when the daemon does not know the operation any more.
 func (s *jobs) follow(j *job, opID string) (*api.Operation, error) {
 	t := time.NewTicker(s.poll)
 	defer t.Stop()
@@ -843,9 +1078,12 @@ func (s *jobs) follow(j *job, opID string) (*api.Operation, error) {
 		case j.ctx.Err() != nil:
 			return nil, j.ctx.Err()
 		case err != nil:
+			if AsError(err).Code == CodeNotFound {
+				return nil, errDaemonStopped
+			}
 			// The daemon can start again while the operation runs.
-			if fails++; AsError(err).Code != CodeUnavailable || fails > maxPollFails {
-				return nil, err
+			if fails++; !daemonAway(err) || fails > maxPollFails {
+				return nil, pollError(err)
 			}
 		case op.State == api.OperationStateSucceeded:
 			return op, nil
