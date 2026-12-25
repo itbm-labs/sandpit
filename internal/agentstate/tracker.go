@@ -78,6 +78,9 @@ type Tracker struct {
 
 	// hooks is set while an agent program with hooks runs.
 	hooks bool
+	// tells is set while a program runs that tells its state in the
+	// terminal output (OSC 7501).
+	tells bool
 	// lastAt is the time of the last report in the clock of the guest.
 	lastAt int64
 	// waitKey is the tool call that the agent waits for.
@@ -280,10 +283,14 @@ func (t *Tracker) Notify(n Note, now time.Time) {
 		// A shell rings the bell for a wrong key.
 		return
 	}
+	if n.State != "" {
+		t.program(n, now)
+		return
+	}
 	if n.Bell && now.Sub(t.lastTyped) < bellEchoTime {
 		return
 	}
-	if t.hooks {
+	if t.told() {
 		if t.st.State == Working && t.note == nil {
 			t.note, t.noteDue = &n, now.Add(noteDelay)
 		}
@@ -321,10 +328,10 @@ func (t *Tracker) Output(now time.Time) {
 			t.activeSince = t.bucket
 		}
 	}
-	if t.shell && !t.hooks {
+	if t.shell && !t.told() {
 		return
 	}
-	if !t.hooks {
+	if !t.told() {
 		switch {
 		case t.silenced != nil:
 			t.st, t.silenced = *t.silenced, nil
@@ -347,13 +354,13 @@ func (t *Tracker) Output(now time.Time) {
 	case t.silenced != nil:
 		t.st, t.silenced = *t.silenced, nil
 	case t.st.State == Working:
-	case t.st.State.Waiting() && t.hooks:
+	case t.st.State.Waiting() && t.told():
 		// A dialog can have an animation. But when the user pressed a
 		// key, it was probably an answer that Input does not know.
 		if t.lastTyped.After(t.st.Since) {
 			t.guessUntil(Working, t.st, answerTime, now)
 		}
-	case t.st.State == Starting && t.hooks:
+	case t.st.State == Starting && t.told():
 	case now.Sub(t.st.Since) < activeTime:
 		// The output can be the end of the last task.
 	default:
@@ -377,7 +384,7 @@ func (t *Tracker) Input(in Input, now time.Time) {
 	}
 	st := t.st.State
 	switch {
-	case t.shell && !t.hooks:
+	case t.shell && !t.told():
 		if st.Waiting() && (in.Submit || in.Choice || in.Interrupt) {
 			// The command goes on, or Process tells its end.
 			t.set(Working, SourceProcess, false, "", now)
@@ -392,7 +399,7 @@ func (t *Tracker) Input(in Input, now time.Time) {
 	case st == Working && in.Interrupt:
 		t.fallback = &Status{State: Idle, Source: SourceOutput, Guess: true}
 		t.fallbackFrom, t.fallbackAfter, t.fallbackEnd = now, interruptTime, now.Add(interruptMax)
-	case !st.Waiting() && st != Working && in.Submit && !t.hooks:
+	case !st.Waiting() && st != Working && in.Submit && !t.told():
 		t.guessUntil(Working, t.st, answerTime, now)
 	}
 }
@@ -416,13 +423,13 @@ func (t *Tracker) Process(shell, busy bool, now time.Time) {
 	t.busy = busy
 	if busy {
 		t.busySince = now
-		if !t.hooks {
+		if !t.told() {
 			t.set(Working, SourceProcess, false, "", now)
 		}
 		return
 	}
 	// The agent program in the shell can end with no report.
-	t.hooks = false
+	t.hooks, t.tells = false, false
 	switch {
 	case was && (t.st.State == Finished || t.st.State == Failed):
 	case was && t.st.Source != SourceHook && now.Sub(t.busySince) >= longCommand:
@@ -466,7 +473,7 @@ func (t *Tracker) deadline() time.Time {
 	if t.fallback != nil {
 		return later(t.fallbackFrom, t.lastActive).Add(t.fallbackAfter)
 	}
-	if t.shell && !t.hooks {
+	if t.shell && !t.told() {
 		return time.Time{}
 	}
 	switch t.st.State {
@@ -479,7 +486,7 @@ func (t *Tracker) deadline() time.Time {
 		}
 		return end
 	case Working:
-		if t.hooks {
+		if t.told() {
 			return later(t.st.Since, t.lastOut).Add(hookSilenceTime)
 		}
 		return later(t.st.Since, t.lastOut).Add(silenceTime)
@@ -512,7 +519,7 @@ func (t *Tracker) Tick(now time.Time) {
 			return
 		}
 		t.goBack(now)
-		if back.Seq != 0 && !t.hooks && !back.State.Waiting() {
+		if back.Seq != 0 && !t.told() && !back.State.Waiting() {
 			// A slow program can start its output later.
 			t.silenced = &was
 		}

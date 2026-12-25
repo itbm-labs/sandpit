@@ -90,7 +90,7 @@ func (n *agentNotes) Write(p []byte) (int, error) {
 		}
 	}
 	for _, note := range notes {
-		if text := note.Text(); text != "" && !note.Bell {
+		if text := note.Text(); text != "" && !note.Bell && note.State == "" {
 			n.agentNote(text)
 		}
 	}

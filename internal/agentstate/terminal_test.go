@@ -50,6 +50,8 @@ func TestFilter(t *testing.T) {
 		{"OSC 99 in parts", "\x1b]99;i=1:d=0;Claude\x1b\\\x1b]99;i=1:d=0:p=icon:e=1;AAAA\x1b\\x\x1b]99;i=1:p=body;Waits\x1b\\", "x", []Note{{Title: "Claude", Body: "Waits"}}},
 		{"OSC 99 with base64", "\x1b]99;i=2:e=1;SGVsbG8=\x1b\\\x1b]99;e=1;SGVsbG8\x1b\\\x1b]99;e=1;*\x1b\\", "", []Note{{Title: "Hello"}, {Title: "Hello"}}},
 		{"OSC 99 query and close", "\x1b]99;i=1:p=?;\x1b\\\x1b]99;i=1:p=close;\x1b\\", "=", nil},
+		{"OSC 7501", "a\x1b]7501;state=working:app=codex\x1b\\b\x1b]7501;state=done:msg=QWxsIGdvb2Q\x07", "=", []Note{{State: Working}, {State: Finished, Body: "All good"}}},
+		{"OSC 7501 query and answer", "\x1b]7501;?\x1b\\\x1b]7501;?:states=idle\x1b\\", "=", nil},
 		{"an empty notification", "\x1b]9;\x07", "", nil},
 		{"a sequence for the terminal of tmux", "\x1bPtmux;\x1b\x1b]9;x\x07\x1b\\z", "=", nil},
 		{"a DCS string that another sequence ends", "\x1bPtmuq;\x1b\x1b]9;x\x07z", "\x1bPtmuq;\x1bz", []Note{{Body: "x"}}},
@@ -77,6 +79,33 @@ func TestFilter(t *testing.T) {
 	}
 }
 
+func TestParseProgram(t *testing.T) {
+	for in, want := range map[string]Note{
+		"state=idle":  {State: Idle},
+		"state=clear": {State: Idle},
+		"state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQsIDEgdG8gY2hhbmdlLCAwIHRvIGRlc3Ryb3k/": {State: WaitingPermission, Body: "Apply 3 to add, 1 to change, 0 to destroy?"},
+		"state=blocked:kind=question":                    {State: WaitingInput},
+		"state=blocked:kind=auth:msg=TG9nIGlu":           {State: WaitingInput, Body: "Log in"},
+		"state=blocked:kind=later":                       {State: WaitingInput},
+		"state=error:msg=ZmFpbGVk":                       {State: Failed, Body: "failed"},
+		" state = working :x:=:progress=40:msg=SGVsbG8=": {State: Working, Body: "Hello"},
+		"state=idle:state=done":                          {State: Finished},
+	} {
+		if got, ok := parseProgram(in); !ok || got != want {
+			t.Errorf("%q gives %+v, %v, want %+v", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{
+		"", "?", "app=codex", "state=", "state=paused", "state=done:id=worker", "state=clear:id=worker", "state=done:id=",
+		"state=done:msg=*", "state=done:msg=YQpi", "state=done:msg=/w==",
+		"state=done:msg=" + strings.Repeat("YWFh", 700), "state=done:x=" + strings.Repeat("a", 4096),
+	} {
+		if got, ok := parseProgram(in); ok {
+			t.Errorf("%.40q gives %+v", in, got)
+		}
+	}
+}
+
 func TestFilterLimits(t *testing.T) {
 	long := "\x1b]9;" + strings.Repeat("x", maxOSC+10) + "\x07after"
 	if out, notes, _ := feed(long, 1000); out != "after" || notes != nil {
@@ -89,6 +118,10 @@ func TestFilterLimits(t *testing.T) {
 	}
 	if _, notes, _ := feed(strings.Repeat("\x07", 1000), 0); len(notes) != maxNotes {
 		t.Errorf("1000 BEL give %d notifications, want %d", len(notes), maxNotes)
+	}
+	many := strings.Repeat("\x07", 100) + "\x1b]7501;state=working\x07\x1b]7501;state=done\x07" + strings.Repeat("\x07", 100)
+	if _, notes, _ := feed(many, 0); len(notes) != maxNotes || notes[maxNotes-1].State != Finished {
+		t.Errorf("the last state is lost in %+v", notes)
 	}
 	var parts strings.Builder
 	for range 100 {
@@ -128,7 +161,7 @@ func TestFilterGround(t *testing.T) {
 }
 
 func FuzzFilter(f *testing.F) {
-	for _, s := range []string{"a\x1b]9;x\x07b", "\x1b]99;i=1:d=0;a\x1b\\", "\x1b]777;notify;a;b\x07", "\x1b[?1049h\x07", "\x1bP\x1b\x1b]9", "\x1b]9;4;1;5\x1b\\é"} {
+	for _, s := range []string{"a\x1b]9;x\x07b", "\x1b]99;i=1:d=0;a\x1b\\", "\x1b]777;notify;a;b\x07", "\x1b[?1049h\x07", "\x1bP\x1b\x1b]9", "\x1b]9;4;1;5\x1b\\é", "\x1b]7501;state=blocked:kind=permission:msg=QQ==\x1b\\"} {
 		f.Add([]byte(s), uint8(1))
 	}
 	f.Fuzz(func(t *testing.T, p []byte, part uint8) {
@@ -147,6 +180,9 @@ func FuzzFilter(f *testing.F) {
 			t.Fatalf("the output changed with no OSC: %q, want %q", whole, p)
 		}
 		for _, n := range notes {
+			if n.State != "" && !n.State.Valid() {
+				t.Fatalf("the state is %q", n.State)
+			}
 			checkClean(t, n.Text())
 		}
 	})

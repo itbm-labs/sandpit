@@ -8,8 +8,9 @@
 //
 //   - SourceHook: the hooks of the agent program. A small command in the
 //     sandbox reads the JSON of the hook (ParseHook) and sends a Report.
-//   - SourceTerminal: a notification in the terminal output of the agent.
-//     A Scanner finds OSC 9, OSC 777, OSC 99 and BEL.
+//   - SourceTerminal: the agent program tells its state in the terminal
+//     output (OSC 7501), or it shows a notification there (OSC 9, OSC 777,
+//     OSC 99 or BEL). A Filter finds them.
 //   - SourceProcess: the process of the agent ended, or a shell runs a
 //     command.
 //   - SourceOutput: the terminal output goes on, or it stopped. This is

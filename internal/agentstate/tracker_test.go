@@ -154,6 +154,46 @@ func TestTrackerUnsureWait(t *testing.T) {
 	s.report(Report{Event: EventTool, Key: "c3"}).want(Working, SourceHook, false)
 }
 
+// TestTrackerProgram: a program that has no hooks and tells its state in
+// the terminal output.
+func TestTrackerProgram(t *testing.T) {
+	s := newSim(t, false)
+	tell := func(state State, body string) *sim { s.tr.Notify(Note{State: state, Body: body}, s.now); return s }
+	tell(Idle, "").want(Idle, SourceTerminal, false)
+	s.key("go\r").want(Idle, SourceTerminal, false)
+	tell(Working, "Step 1").want(Working, SourceTerminal, false).message("")
+	// A long step with no output is not a guess after 30 seconds.
+	s.wait(2*time.Minute).want(Working, SourceTerminal, false)
+	tell(WaitingPermission, "Apply?").want(WaitingPermission, SourceTerminal, false).message("Apply?")
+	first := s.tr.Status()
+	tell(WaitingPermission, "Apply?")
+	if got := s.tr.Status(); got != first {
+		t.Errorf("the same state again gives %+v, want %+v", got, first)
+	}
+	s.key("y").want(Working, SourceOutput, true)
+	tell(Working, "").want(Working, SourceTerminal, false)
+	tell(Finished, "Done").want(Finished, SourceTerminal, false).message("Done")
+	first = s.tr.Status()
+	s.wait(time.Minute)
+	tell(Finished, "Done")
+	tell(Idle, "").want(Finished, SourceTerminal, false).message("Done")
+	if got := s.tr.Status(); got != first {
+		t.Errorf("the same end again gives %+v, want %+v", got, first)
+	}
+	// The hooks know more.
+	s.event(EventPrompt).want(Working, SourceHook, false)
+	tell(Finished, "").want(Working, SourceHook, false)
+
+	// A command in a shell.
+	s = newSim(t, true).want(Idle, SourceProcess, false)
+	tell(Finished, "").want(Idle, SourceProcess, false) // the prompt of the shell
+	s.tr.Process(true, true, s.now)
+	tell(WaitingInput, "Name?").want(WaitingInput, SourceTerminal, false).message("Name?")
+	tell(Working, "")
+	s.tr.Process(true, false, s.now)
+	s.want(Idle, SourceProcess, false)
+}
+
 // TestTrackerQueue: the user gives the agent more tasks while it works.
 // Claude Code tells the start of a task when the user writes it, and not
 // when it begins.

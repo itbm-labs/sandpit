@@ -10,7 +10,10 @@ import (
 // Note is a notification in the terminal output of the agent.
 type Note struct {
 	// Bell is set for the BEL character. It has no text.
-	Bell  bool
+	Bell bool
+	// State is set when the program told its state (OSC 7501). It is then
+	// not a notification.
+	State State
 	Title string
 	Body  string
 }
@@ -59,14 +62,17 @@ const (
 )
 
 // Filter finds the notifications in the output of a terminal program and
-// takes them out of the output. It knows these forms:
+// takes them out of the output. A BEL that does not end a sequence, and
+// the state of the program (OSC 7501), stay in the output. The Filter knows
+// these forms:
 //
 //   - OSC 9 ; TEXT (iTerm2). The codes OSC 9 ; 1 to OSC 9 ; 12 of ConEmu,
 //     for example the progress bar, are not notifications.
 //   - OSC 777 ; notify ; TITLE ; TEXT (rxvt).
 //   - OSC 99 ; METADATA ; TEXT (kitty), also in parts. A query and a
 //     request to close a notification are not notifications.
-//   - BEL, when it does not end a sequence. It stays in the output.
+//   - OSC 7501 ; PAIRS (Program Status Protocol).
+//   - BEL, when it does not end a sequence.
 //
 // All other output stays as it is, byte for byte. The zero value is ready
 // for use. A Filter is not safe for concurrent use.
@@ -100,8 +106,11 @@ type Filter struct {
 func (f *Filter) Feed(p []byte) ([]byte, []Note) {
 	var notes []Note
 	note := func(n Note) {
-		if len(notes) < maxNotes {
+		switch {
+		case len(notes) < maxNotes:
 			notes = append(notes, n)
+		case n.State != "":
+			notes[maxNotes-1] = n // the last state is the one that counts
 		}
 	}
 	f.out = f.out[:0]
@@ -294,6 +303,9 @@ func (f *Filter) endString(ok bool, note func(Note)) {
 	n, isNote, done := f.parseNote(trimString(f.hold))
 	if !isNote {
 		f.flush()
+		if done {
+			note(n)
+		}
 		return
 	}
 	f.hold, f.holding = f.hold[:0], false
@@ -315,7 +327,7 @@ func trimString(seq []byte) []byte {
 // of a notification.
 func noteCode(b []byte) bool {
 	code, _, complete := bytes.Cut(b, []byte{';'})
-	for _, c := range []string{"9", "99", "777"} {
+	for _, c := range []string{"9", "99", "777", "7501"} {
 		if string(code) == c || !complete && strings.HasPrefix(c, string(code)) {
 			return true
 		}
@@ -324,7 +336,8 @@ func noteCode(b []byte) bool {
 }
 
 // parseNote parses the content of an OSC. isNote tells that the sequence
-// is a notification or a part of one. done tells that n is complete.
+// is a notification or a part of one, so that it leaves the output. done
+// tells that n is complete.
 func (f *Filter) parseNote(seq []byte) (n Note, isNote, done bool) {
 	code, rest, ok := strings.Cut(string(seq), ";")
 	if !ok {
@@ -345,6 +358,9 @@ func (f *Filter) parseNote(seq []byte) (n Note, isNote, done bool) {
 		return Note{Title: title, Body: body}, true, true
 	case "99":
 		return f.parseKitty(rest)
+	case "7501":
+		n, ok := parseProgram(rest)
+		return n, false, ok
 	}
 	return Note{}, false, false
 }

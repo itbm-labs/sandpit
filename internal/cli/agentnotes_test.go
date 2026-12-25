@@ -108,11 +108,12 @@ func TestAgentNoteNobodyTold(t *testing.T) {
 // character of the agent.
 func TestAgentNoteSafePlace(t *testing.T) {
 	n, out := newTestNotes(t, time.Hour)
+	n.say(t, "\x1b]7501;state=done:msg=RG9uZQ==\a") // for the terminal of the user
 	n.say(t, "x\xe2\x82")
 	n.event(notification("finished", "box finished", "", "none", true))
 	n.say(t, "\xac\x1b[3")
 	n.say(t, "1mred")
-	want := "x\u20ac\x1b[31mred\x1b]9;box finished\x1b\\"
+	want := "\x1b]7501;state=done:msg=RG9uZQ==\ax\u20ac\x1b[31mred\x1b]9;box finished\x1b\\"
 	if out.String() != want {
 		t.Errorf("output %q, want %q", out.String(), want)
 	}
