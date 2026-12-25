@@ -498,6 +498,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		return fail(newError(CodeInternal, "", "cannot write the state of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
 	}
 	m.publishState(id, name, string(StateCreating), "")
+	m.checkHostDisk()
 	progress := m.progress(opID, name)
 
 	if p.mode == ModeClone {

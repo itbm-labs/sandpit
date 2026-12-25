@@ -186,6 +186,13 @@ sends a `disk-limit` alert and stops the sandbox. A sandbox can go above
 its limit by what it writes between two checks, before the daemon stops
 it. The workspace is a host folder, so its files do not count.
 
+The disk limits together can be larger than the free space of the host. While
+a sandbox runs, the daemon checks the free space each minute. It also checks
+before a create and a start. When less than 10 GiB is free, it sends one
+`host-disk` alert. The alert names the largest sandboxes and the commands
+that free space. See
+[The disk of the host is full](troubleshooting.md#the-disk-of-the-host-is-full).
+
 You can start a sandbox above its disk limit again, to delete files or to
 copy your work out. It can then write a small margin: 5 percent of the
 limit, at least 64 MiB and at most 1 GiB. When the disk use is not above
@@ -198,7 +205,9 @@ space left on device", and the sandbox continues to run. Remove files in
 the sandbox to make space. The virtual machine applies the CPU and memory
 limits.
 
-On the gVisor backend, the memory limit applies to the whole sandbox. When
+On the gVisor backend, the memory limit applies to the whole sandbox. The
+daemon sends a `memory-usage` alert when the sandbox uses 90 percent of the
+limit. The file cache that the kernel can free does not count. When
 the sandbox needs more memory than its limit, the kernel of the host stops a
 process of the sandbox:
 

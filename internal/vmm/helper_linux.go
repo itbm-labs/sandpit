@@ -711,6 +711,7 @@ func (h *helper) control(req helperproto.ControlRequest) helperproto.ControlResp
 			UDPDropped: s.UDPDropped, ICMPDropped: s.ICMPDropped, OtherDropped: s.OtherDropped}
 		if n, ok := h.mem.read(); ok {
 			resp.MemoryBytes, resp.MemorySource = n, h.mem.source
+			resp.MemoryWorkingSet = h.mem.workingSet(n)
 		}
 		if n, ok := h.cpu.read(); ok {
 			resp.CPUNanos, resp.CPUSource = n, h.cpu.source
@@ -824,6 +825,10 @@ type memStat struct {
 	mu    sync.Mutex
 	files []*os.File
 	buf   []byte
+	// stat is memory.stat of the cgroup, or nil. It has the value cacheKey:
+	// the file cache that the kernel can free at once.
+	stat     *os.File
+	cacheKey string
 }
 
 // openMemStat opens the files of the memory measurement of the sandbox id:
@@ -847,7 +852,7 @@ func openMemStat(p memPaths, id string, sandboxPID, goferPID int) *memStat {
 // cgroup belongs to the sandbox id (ownCgroup). It returns nil when it
 // cannot.
 func openCgroupMem(p memPaths, id string, pid int) *memStat {
-	f, cg, _ := openOwnCgroupFile(p, id, pid, "memory", "memory.current", "memory.usage_in_bytes")
+	f, cg, v2 := openOwnCgroupFile(p, id, pid, "memory", "memory.current", "memory.usage_in_bytes")
 	if f == nil {
 		return nil
 	}
@@ -856,6 +861,14 @@ func openCgroupMem(p memPaths, id string, pid int) *memStat {
 		m.close()
 		return nil
 	}
+	// On cgroup v1, usage_in_bytes counts the cgroups below too, as the
+	// total_ values of memory.stat do. Without the file, the helper only
+	// does not know the working set.
+	m.cacheKey = "inactive_file"
+	if !v2 {
+		m.cacheKey = "total_inactive_file"
+	}
+	m.stat, _, _ = openOwnCgroupFile(p, id, pid, "memory", "memory.stat", "memory.stat")
 	return m
 }
 
@@ -956,6 +969,30 @@ func (m *memStat) read() (int64, bool) {
 	return total, true
 }
 
+// workingSet returns the part of the memory n of read that the kernel cannot
+// free at once: n without the inactive file cache. It returns 0 when it
+// cannot measure it. It is safe for concurrent use.
+func (m *memStat) workingSet(n int64) int64 {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stat == nil {
+		return 0
+	}
+	k, err := m.stat.ReadAt(m.buf, 0)
+	if k == len(m.buf) || k == 0 && err != nil {
+		return 0
+	}
+	cache, ok := parseMemoryStat(m.buf[:k], m.cacheKey)
+	if !ok {
+		return 0
+	}
+	// The two files are read one after the other.
+	return max(n-cache, 0)
+}
+
 // close closes the files.
 func (m *memStat) close() {
 	if m == nil {
@@ -963,6 +1000,10 @@ func (m *memStat) close() {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.stat != nil {
+		m.stat.Close()
+		m.stat = nil
+	}
 	for _, f := range m.files {
 		f.Close()
 	}
@@ -1053,6 +1094,17 @@ func parseCgroupBytes(data []byte) (int64, bool) {
 		return 0, false
 	}
 	return v, true
+}
+
+// parseMemoryStat returns the value key of a memory.stat text of a cgroup:
+// lines with a name, a space and a number of bytes.
+func parseMemoryStat(data []byte, key string) (int64, bool) {
+	for line := range bytes.Lines(data) {
+		if v, ok := bytes.CutPrefix(line, []byte(key+" ")); ok {
+			return parseCgroupBytes(v)
+		}
+	}
+	return 0, false
 }
 
 // parsePss reads the Pss line of a smaps_rollup text, in bytes.

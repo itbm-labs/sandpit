@@ -1721,6 +1721,8 @@ These are the alert kinds:
 | `network-folder` | The workspace is on network storage or in a cloud-synced folder. |
 | `disk-usage` | The disk of a sandbox uses 80 or 90 percent of its limit, or a sandbox above its limit starts. `details` has `sandbox`, `bytes`, `limit` and `percent`. |
 | `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. `details` has the same fields as for `disk-usage`. |
+| `host-disk` | The disk of the host with the data folder has less than 10 GiB free. The daemon sends the alert one time, and again only after the free space was good. `sandbox` is empty. `details` has `free` and `limit` in bytes, and `sandboxes`: the names of the largest sandboxes, at most 3, with a comma between them. |
+| `memory-usage` | A sandbox on gVisor uses 90 percent of its memory limit. The file cache that the kernel can free does not count. `details` has `sandbox`, `bytes`, `limit` and `percent`. |
 | `memory-limit` | The kernel of the host stopped a sandbox, or processes in it, because of the memory. `details` has `sandbox`, `limit` and `reason`: `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). With `processes` in `details`, the kernel stopped this number of processes since the start of the sandbox, and the sandbox continues to run. |
 | `oauth-needs-login` | The tokens of an OAuth login do not work any more. Sign in again. |
 | `org-policy` | The organisation policy is not valid or has expired, or it expires in less than 7 days. |

@@ -254,6 +254,11 @@ type manager struct {
 	// diskFree returns the free disk space of the file system of a
 	// folder (save.go).
 	diskFree func(dir string) (int64, error)
+	// hostDiskEvery is the time between two checks of the free space of
+	// the host, and hostDiskLow tells that the user knows that it is low
+	// (hostdisk.go). mu guards hostDiskLow.
+	hostDiskEvery time.Duration
+	hostDiskLow   bool
 	// helperInterval is the interval of the helper check (mcphelper.go).
 	helperInterval time.Duration
 }
@@ -303,6 +308,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		createWorktree: workspace.CreateWorktree,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskspace.Free,
+		hostDiskEvery:  defaultHostDiskInterval,
 		helperLocks:    map[string]*keyLock{},
 		helperJobs:     map[string]bool{},
 		helperKick:     make(chan struct{}, 1),
@@ -373,6 +379,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	// The helper sandboxes follow their sandboxes (mcphelper.go).
 	m.goBackground(m.helperLoop)
+	m.goBackground(m.hostDiskLoop)
 	return &Manager{impl: m}, nil
 }
 
@@ -982,6 +989,9 @@ type hostUse struct {
 	// mem is the memory in bytes and cpu the CPU time in nanoseconds. A
 	// value is 0 when the helper cannot tell.
 	mem, cpu int64
+	// work is the part of mem that the kernel of the host cannot free, or 0
+	// when the helper cannot tell (memoryalert.go).
+	work int64
 	// kill is nil when the kernel killed no process, or when the helper
 	// cannot tell.
 	kill *MemoryKill
@@ -1016,6 +1026,7 @@ func (m *manager) helperUsage(ctx context.Context, e *entry) (u hostUse) {
 			u.cpu = resp.CPUNanos
 		}
 	}
+	u.work = workingSet(resp)
 	u.kill = memoryKill(resp, time.Now())
 	return u
 }

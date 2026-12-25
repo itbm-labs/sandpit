@@ -464,7 +464,7 @@ code.
 | `internal/tui` | `FuzzReadPatch` |
 | `internal/update` | `FuzzParseChecksums`, `FuzzParseVersion`, `FuzzUnpack`, `FuzzVerifySignature` |
 | `internal/userns` | `FuzzFreeRange`, `FuzzParseSubIDs` |
-| `internal/vmm` | `FuzzLineLog`, `FuzzParseCPUStat`, `FuzzParseCgroupBytes`, `FuzzParseProcCgroup`, `FuzzParseProcStatTimes`, `FuzzParsePss`, `FuzzParseRunscState`, `FuzzParseStatPPID`, `FuzzReviewGetPaths` |
+| `internal/vmm` | `FuzzLineLog`, `FuzzParseCPUStat`, `FuzzParseCgroupBytes`, `FuzzParseMemoryStat`, `FuzzParseProcCgroup`, `FuzzParseProcStatTimes`, `FuzzParsePss`, `FuzzParseRunscState`, `FuzzParseStatPPID`, `FuzzReviewGetPaths` |
 | `internal/vmm/openvmm` | `FuzzParseHybridOK` |
 | `internal/vmm/vmmconf` | `FuzzParseStopInfo` |
 | `internal/vmm/vmspec` | `FuzzParse` |

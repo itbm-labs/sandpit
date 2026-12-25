@@ -795,6 +795,9 @@ type testEnv struct {
 
 	// useInterval, when it is not 0, is the useInterval of the manager.
 	useInterval time.Duration
+	// diskFree, when it is not nil, is the diskFree of the manager. The
+	// manager then checks the free space of the host all the time.
+	diskFree func(string) (int64, error)
 
 	smu      sync.Mutex
 	settings config.Settings
@@ -938,6 +941,11 @@ func (te *testEnv) open(o Options) {
 	m, err := newManagerWith(context.Background(), o, func(mi *manager) {
 		mi.gw = te.gw
 		mi.diskInterval = 20 * time.Millisecond
+		// The free space of the computer of the tests must send no alert.
+		mi.diskFree = func(string) (int64, error) { return 1 << 40, nil }
+		if te.diskFree != nil {
+			mi.diskFree, mi.hostDiskEvery = te.diskFree, 5*time.Millisecond
+		}
 		if te.useInterval > 0 {
 			mi.useInterval = te.useInterval
 		}

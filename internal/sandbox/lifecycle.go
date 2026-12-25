@@ -142,6 +142,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if xerr := m.checkSources(sb); xerr != nil {
 		return xerr
 	}
+	m.checkHostDisk()
 	m.admitDisk(ctx, e, drv, sb)
 	m.setState(e, StateStarting, "")
 	fail := func(err error) error {

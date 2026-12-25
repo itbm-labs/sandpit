@@ -1114,6 +1114,9 @@ sandboxes and templates. `sandpit doctor` shows the free space in the line
    $ sandpit start NAME
    ```
 
+The daemon sends a `host-disk` alert when less than 10 GiB is free, before
+the disk is full. It sends the next alert only after the free space was good.
+
 While the disk is full, the daemon cannot write its state and its log. It
 writes the state again at the next change. When the first start of a new
 install finds a full disk, the daemon stops: free some space, then run
@@ -1168,6 +1171,9 @@ see [The disk of a microVM is full](#the-disk-of-a-microvm-is-full).
 
 On the gVisor backend, the kernel of the host stops a process of the sandbox
 when the sandbox needs more memory than its limit.
+
+The daemon sends a `memory-usage` alert before this, when the sandbox uses 90
+percent of its limit. A fast increase can reach the limit before the alert.
 
 Most often, it stops one program, and the sandbox continues to run. The
 program ends with the exit code 137. `sandpit exec` then shows this message:

@@ -89,6 +89,11 @@ const (
 	// AlertDiskUsage tells that the disk of a sandbox nears its limit, or
 	// that a sandbox starts above its limit.
 	AlertDiskUsage = "disk-usage"
+	// AlertHostDisk tells that the disk of the host, with the sandboxes and
+	// the templates, has little free space.
+	AlertHostDisk = "host-disk"
+	// AlertMemoryUsage tells that a sandbox nears its memory limit.
+	AlertMemoryUsage = "memory-usage"
 	// AlertMemoryLimit tells that the kernel of the host stopped a sandbox
 	// or processes in it because of the memory: the sandbox needed more than
 	// its limit, or the host had no free memory. With processes in the

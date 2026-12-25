@@ -447,6 +447,11 @@ the runsc state in the same way.
   when the disk use is not above the limit any more. The margin is safe,
   because only a start by the user gives it: the guest cannot start its own
   sandbox.
+- Free space of the host: `hostDiskLoop` of the manager reads the free space
+  of the data folder each minute while a sandbox runs, and a create and a
+  start read it first (`checkHostDisk`). Below `diskspace.LowBytes` (10 GiB)
+  the manager sends one `host-disk` alert. It is ready again at 11 GiB. The
+  alert never stops an operation.
 - CPU: `OpStats` of the gVisor helper also reports `CPUNanos` with the
   source `cgroup` (`usage_usec` of `cpu.stat`, or `cpuacct.usage` on
   cgroup v1, of the same cgroup as the memory), else `proc` (the user and
@@ -479,6 +484,14 @@ the runsc state in the same way.
   sends a `memory-limit` alert from its use loop, at most one in 10 minutes
   for each run. The CLI shows a warning when a command ends with the exit
   code 137 and the last kill is not older than the command.
+- Memory near the limit: `OpStats` of the gVisor helper reports
+  `MemoryWorkingSet`: the memory counter of the cgroup less the inactive file
+  cache, which the kernel frees before it kills a process. The cache is
+  `inactive_file` of `memory.stat`, or `total_inactive_file` on cgroup v1. The
+  helper opens the file before its jail. The use loop of the manager sends a
+  `memory-usage` alert at 90 percent of the limit. The next one needs a use
+  below 80 percent first. There is no value with the PSS source, on the
+  microVM backends and from an older helper, so there is no alert then.
 - Memory: `OpStats` of the gVisor helper reports `MemoryBytes`. Before its
   jail, the helper opens the memory counter of the cgroup of the sandbox:
   `memory.current` on cgroup v2, `memory.usage_in_bytes` on cgroup v1. It
