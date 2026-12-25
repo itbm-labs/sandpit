@@ -1076,8 +1076,8 @@ func (w *wiring) PickFile(_ context.Context, title string) (string, error) {
 }
 
 // SaveFile shows a native dialog that selects the path of a new file. The
-// dialog asks before it replaces a file.
-func (w *wiring) SaveFile(_ context.Context, title, name string) (string, error) {
+// dialog asks before it replaces a file, or SaveFile asks itself.
+func (w *wiring) SaveFile(ctx context.Context, title, name string) (string, error) {
 	app, win := w.get()
 	if app == nil {
 		return "", errNotStarted
@@ -1087,7 +1087,18 @@ func (w *wiring) SaveFile(_ context.Context, title, name string) (string, error)
 	if win != nil {
 		dlg.AttachToWindow(win)
 	}
-	return dlg.PromptForSingleSelection()
+	path, err := dlg.PromptForSingleSelection()
+	if err != nil || path == "" || saveDialogAsks {
+		return path, err
+	}
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return path, nil
+	}
+	yes, err := w.Confirm(ctx, "Replace the file", "The file "+security.CleanText(path, 4096)+" exists. Do you want to replace it?", "Replace")
+	if err != nil || !yes {
+		return "", err
+	}
+	return path, nil
 }
 
 // ShowMain shows the main window at a route of the front end. The route is
