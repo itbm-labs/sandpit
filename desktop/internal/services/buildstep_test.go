@@ -30,7 +30,7 @@ func TestParseBuildStep(t *testing.T) {
 
 func TestBuildDetail(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("0a1b2c3d", 8)
-	const reading, unpacking = "reading the layers of the base image", "unpacking the layers of the base image"
+	const reading, unpacking = "reading the image layers", "unpacking the image layers"
 	for line, want := range map[string]string{
 		"#7 " + digest + " 10.49MB / 50.33MB 1.2s":      reading,
 		"#7 " + digest + " 50.33MB / 50.33MB 5.2s done": reading,

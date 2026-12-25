@@ -35,7 +35,7 @@ func parseBuildStep(line string) (step, steps int, ok bool) {
 var buildLayerLine = regexp.MustCompile(`^#\d{1,6} (extracting )?sha256:[0-9a-f]{64}(?: |$)`)
 
 // buildDetail returns the progress text of a job for a build output line. A
-// build reads and unpacks the layers of the base image for some minutes. The
+// build reads and unpacks the layers of its images for some minutes. The
 // lines of BuildKit for this have only digests, so they become a text that a
 // person can read. The output of the build keeps the lines.
 func buildDetail(line string) string {
@@ -44,7 +44,7 @@ func buildDetail(line string) string {
 	case m == nil:
 		return cleanText(line, maxJobDetail)
 	case m[1] != "":
-		return "unpacking the layers of the base image"
+		return "unpacking the image layers"
 	}
-	return "reading the layers of the base image"
+	return "reading the image layers"
 }
