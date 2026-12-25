@@ -270,6 +270,35 @@ func TestReviewBaseDaemonRestart(t *testing.T) {
 	}
 }
 
+// A daemon that stops records the paths that the sandbox wrote after the last
+// scan. A host edit before the next daemon is then a conflict with a base, so
+// a merge can use it.
+func TestReviewBaseLastScan(t *testing.T) {
+	for name, opt := range map[string]func(*testEnv, *Options){"guest": withReviewReader, "host": withLiveReader} {
+		t.Run(name, func(t *testing.T) {
+			te := newTestEnv(t, opt)
+			sb, ws, u := reviewBox(te, "proj")
+			settleHost()
+			te.scanNow(sb.ID)
+			// No scan of an earlier event is open.
+			time.Sleep(3 * reviewEventWait)
+			u.file("a.txt", "agent\n")
+			if err := te.m.Close(); err != nil {
+				t.Fatal(err)
+			}
+			settleHost()
+			writeText(t, filepath.Join(ws, "a.txt"), "HOST\n")
+			te.open(te.options())
+			if c := te.oneChange(sb.Name, "a.txt"); c.Conflict == "" {
+				t.Error("no conflict")
+			}
+			if b := te.reviewRecords(sb.ID).Base["a.txt"]; b.Changed || b.Digest != "sha256:"+hexSum("hello\n") {
+				t.Errorf("the record %+v, want the file before the host edit", b)
+			}
+		})
+	}
+}
+
 // A diff does not wait for a long apply, and then does not keep its records.
 func TestReviewRecordBusy(t *testing.T) {
 	te := newTestEnv(t)

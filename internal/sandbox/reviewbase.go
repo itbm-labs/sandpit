@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
@@ -33,6 +34,7 @@ import (
 //     then no conflict.
 //   - A diff, a patch, an apply and a stop also record their list first
 //     (reviewRun.record).
+//   - The daemon makes one more scan when it stops (lastScans).
 //
 // The records are in the review state file, and the content of small text
 // files is in the folder reviewBaseDir of the sandbox data. When the daemon
@@ -71,6 +73,8 @@ const (
 	reviewEventWait = 100 * time.Millisecond
 	// reviewLockWait limits the wait of a diff for the review lock.
 	reviewLockWait = 2 * time.Second
+	// reviewLastWait limits the last scans before the daemon stops.
+	reviewLastWait = 2 * time.Second
 )
 
 // errNoBootList tells that a backend has no list of the upper layer of the
@@ -96,7 +100,7 @@ func (rt *runtime) reviewLoop() {
 	failures := 0
 	for {
 		started := time.Now()
-		res, err := rt.reviewScan()
+		res, err := rt.reviewScan(rt.ctx, true)
 		if rt.ctx.Err() != nil {
 			return
 		}
@@ -141,6 +145,8 @@ func (rt *runtime) reviewLoop() {
 			return
 		case <-time.After(max(gap, reviewEventWait)):
 		}
+		// The user works in the workspace now, so the next scans come soon.
+		idle = reviewScanMin
 		// The scan starts after these events.
 		select {
 		case <-rt.hostEvents:
@@ -157,28 +163,56 @@ type scanResult struct {
 	hashed bool
 }
 
-// reviewScan scans the upper layer one time and updates the base records. It
-// then sends the host versions of applied files to the sandbox (reviewsync.go).
-func (rt *runtime) reviewScan() (scanResult, error) {
-	r, xerr := rt.m.openReview(rt.ctx, rt.e, false, true)
+// lastScans scans the upper layers of the running sandboxes in review mode
+// before the daemon stops. The sandboxes run on, and the user can edit the
+// same files before the next daemon starts. A path with a record then has a
+// known order and a base for a merge.
+func (m *manager) lastScans() {
+	var rts []*runtime
+	m.mu.Lock()
+	for _, e := range m.byID {
+		if e.rt != nil && !e.gone && e.sb.Mode == ModeReview {
+			rts = append(rts, e.rt)
+		}
+	}
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(m.ctx, reviewLastWait)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, rt := range rts {
+		wg.Go(func() {
+			if _, err := rt.reviewScan(ctx, false); err != nil {
+				// The next daemon can then only find more conflicts.
+				m.log.Debug("cannot scan the changes of a sandbox before the daemon stops", "sandbox", rt.name, "err", cleanText(err.Error(), maxErrText))
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// reviewScan scans the upper layer one time and updates the base records.
+// With send, it then sends the host versions of applied files to the sandbox
+// (reviewsync.go).
+func (rt *runtime) reviewScan(ctx context.Context, send bool) (scanResult, error) {
+	r, xerr := rt.m.openReview(ctx, rt.e, false, true)
 	if xerr != nil {
 		return scanResult{}, xerr
 	}
 	defer r.close()
 	started := time.Now()
-	entries, truncated, hashed, err := r.src.scan(rt.ctx)
+	entries, truncated, hashed, err := r.src.scan(ctx)
 	if err != nil {
 		return scanResult{}, err
 	}
-	if err := lockReview(rt.ctx, rt.e); err != nil {
+	if err := lockReview(ctx, rt.e); err != nil {
 		return scanResult{}, err
 	}
 	defer unlockReview(rt.e)
 	before := rt.m.reviewState(rt.e).Rev()
-	if _, err := r.recordLocked(rt.ctx, entries, truncated, started); err != nil {
+	if _, err := r.recordLocked(ctx, entries, truncated, started); err != nil {
 		return scanResult{hashed: hashed}, err
 	}
-	more := !truncated && r.syncHostLogged(rt.ctx, rt, entries)
+	more := send && !truncated && r.syncHostLogged(ctx, rt, entries)
 	return scanResult{changed: more || rt.m.reviewState(rt.e).Rev() != before, hashed: hashed}, nil
 }
 

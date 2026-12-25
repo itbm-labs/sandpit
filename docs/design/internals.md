@@ -1285,7 +1285,8 @@ file with a new file and a rename makes a new upper file each time.
   no SHA-256. The time between two scans is 3 seconds, and up to 10 seconds
   while nothing new shows. It is at least 20 times the duration of a scan. A
   host file event gives a scan after 100 milliseconds. A diff, a patch, an
-  apply and a stop also record their list first.
+  apply and a stop also record their list first. The daemon makes one more
+  scan of each running sandbox when it stops, for at most 2 seconds.
 - `State.ScannedAt` is the start of the last complete scan. When a new path
   shows and its host entry changed after that time, nobody knows the order
   of the two changes. The record then has `Changed`, and the change is in

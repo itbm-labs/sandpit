@@ -610,6 +610,7 @@ func (m *manager) close() error {
 	}
 	m.closed = true
 	m.mu.Unlock()
+	m.lastScans()
 	m.cancel()
 
 	done := make(chan struct{})
