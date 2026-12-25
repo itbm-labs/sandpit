@@ -451,7 +451,8 @@ with a full commit as its ref does not change. With no NAME, update does all
 skills. A folder source must be on this computer.`,
 		Example: `  sandpit skill update
   sandpit skill update pdf --dry-run`,
-		Args: cobra.ArbitraryArgs,
+		ValidArgsFunction: a.completeSkills,
+		Args:              cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sc, ws, err := scope.scope(a, cmd)
 			if err != nil {
@@ -551,8 +552,9 @@ func (a *app) skillRmCmd() *cobra.Command {
 		Long: `Rm removes the copies of the skills that Sandpit keeps. A sandbox that runs keeps
 the skill until its next start. The source of the skill does not change. For a
 skill of a project, give --project in its folder, or --workspace.`,
-		Example: `  sandpit skill rm pdf`,
-		Args:    minArgs(1, "one or more skill names"),
+		Example:           `  sandpit skill rm pdf`,
+		ValidArgsFunction: a.completeSkills,
+		Args:              minArgs(1, "one or more skill names"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sc, ws, err := scope.scope(a, cmd)
 			if err != nil {

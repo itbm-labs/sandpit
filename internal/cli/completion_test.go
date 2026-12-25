@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -81,6 +82,11 @@ func TestCompletion(t *testing.T) {
 	h.srv.Unlock()
 	if got, _ := h.complete("template", "rm", ""); len(got) == 0 {
 		t.Error("no completion of the templates")
+	}
+	writeSkill(t, filepath.Join(h.wd, "pdf"), "pdf", "x")
+	h.mustRun(0, "skill", "add", "./pdf")
+	if got, _ := h.complete("skill", "rm", ""); !slices.Equal(got, []string{"pdf"}) {
+		t.Errorf("complete skill rm = %q", got)
 	}
 }
 

@@ -109,6 +109,19 @@ func (a *app) completeTemplates(cmd *cobra.Command, args []string, _ string) ([]
 	})
 }
 
+// completeSkills completes the names of the skills on the host.
+func (a *app) completeSkills(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	return a.completeFrom(cmd, args, func(ctx context.Context, c *client.Client) ([]string, error) {
+		list, err := c.ListSkills(ctx)
+		var names []string
+		for _, s := range list {
+			names = append(names, s.Name)
+		}
+		slices.Sort(names)
+		return slices.Compact(names), err
+	})
+}
+
 // completeHosts completes the names of the saved remote hosts.
 func (a *app) completeHosts(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 	names := []string{"local"}
