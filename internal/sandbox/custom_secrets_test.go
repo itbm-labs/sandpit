@@ -163,6 +163,25 @@ func TestCustomSecretsNoStore(t *testing.T) {
 	te.mustOp(te.m.Remove(context.Background(), sb.ID, true))
 }
 
+// TestReuseNoCredentials checks a create with no credentials for a workspace
+// whose sandbox has credentials: it must not give that sandbox.
+func TestReuseNoCredentials(t *testing.T) {
+	te := newTestEnv(t)
+	ws, clean := workspaceDir(t, "with"), workspaceDir(t, "without")
+	te.create(CreateRequest{Agent: "claude", Workspace: ws})
+	_, err := te.m.Create(context.Background(), CreateRequest{Agent: "claude", Workspace: ws, NoCredentials: true})
+	if e := wantCode(t, err, CodeConflict); !strings.Contains(e.Message, "exists with credentials") {
+		t.Errorf("message %q", e.Message)
+	}
+	// A sandbox with no credentials is fine for the two requests.
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: clean, NoCredentials: true})
+	for _, none := range []bool{true, false} {
+		if again := te.create(CreateRequest{Agent: "claude", Workspace: clean, NoCredentials: none}); again.ID != sb.ID || !again.NoCredentials {
+			t.Errorf("no credentials %v: got %s, NoCredentials %v", none, again.ID, again.NoCredentials)
+		}
+	}
+}
+
 // TestCreateNoCredentials checks a sandbox with no credentials, as the
 // builder sandboxes of template build: no start gives it a binding for a
 // service of its agent or for a custom secret.

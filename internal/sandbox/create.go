@@ -360,6 +360,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		// So is a sandbox with no credentials.
+		if xerr := checkReuseCredentials(reuse.sb, req.NoCredentials); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
 		add := reuseAdds{ports: ports, rules: rules, start: req.Start}
@@ -1503,6 +1508,18 @@ func checkReuseLabels(sb *Sandbox, want map[string]string) *Error {
 	return newError(CodeConflict,
 		"The labels are fixed at create. Remove the sandbox (sandpit rm "+sb.Name+") and make it again, or give another name.",
 		"sandbox %s exists with other labels", sb.Name)
+}
+
+// checkReuseCredentials refuses a create with no credentials when the
+// sandbox sb exists with credentials: the client wants to run work in it
+// that must not use the secrets of the user.
+func checkReuseCredentials(sb *Sandbox, none bool) *Error {
+	if !none || sb.NoCredentials {
+		return nil
+	}
+	return newError(CodeConflict,
+		"The credentials are fixed at create. Remove the sandbox (sandpit rm "+sb.Name+") and make it again, or give another name.",
+		"sandbox %s exists with credentials", sb.Name)
 }
 
 // inspectWorkspace checks a workspace path and resolves it.

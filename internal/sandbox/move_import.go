@@ -194,8 +194,12 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		return nil, nil, errInvalid("", "the manifest of the bundle is not valid: %s", cleanText(err.Error(), maxErrText))
 	}
 	var kitExt *move.KitExtension
+	var access move.AccessExtension
 	if ext := man.Extensions; ext != nil {
 		kitExt = ext.Kit
+		if ext.Access != nil {
+			access = *ext.Access
+		}
 		if len(ext.Unknown) > 0 {
 			pl.problem(ProblemFormatUnknown, "Use the same version of Sandpit on the two hosts.",
 				"the bundle has data that this version of Sandpit cannot read: %s", listNames(ext.Unknown))
@@ -553,6 +557,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			Display:   disp,
 			Labels:    labels,
 			Workdir:   startDir,
+			NoMCP:     access.NoMCP,
+
+			NoCredentials: access.NoCredentials,
 		},
 		workdir:       workdir,
 		format:        p.DiskFormat,

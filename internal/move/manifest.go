@@ -173,12 +173,25 @@ func (d Disk) Has(format string) bool { return slices.Contains(d.Formats, format
 // Extensions hold data of other features of the sandbox.
 type Extensions struct {
 	Kit *KitExtension `json:"kit,omitempty"`
+	// Access is set for a sandbox that has less access than the default. It
+	// is an extension and not a field of Sandbox, because an earlier version
+	// of Sandpit ignores a field that it does not know, but refuses such an
+	// extension. So a move never gives a sandbox more access.
+	Access *AccessExtension `json:"access,omitempty"`
 	// Unknown holds the names of the extensions that this version of
 	// Sandpit does not know, in sorted order. ParseManifest fills it, so
 	// that the manager can refuse the import. Each name has 1 to 64 of
 	// the characters a to z, 0 to 9, ".", "_" and "-". EncodeManifest
 	// refuses a manifest with unknown extensions.
 	Unknown []string `json:"-"`
+}
+
+// AccessExtension holds the limits of the sandbox from its create request.
+type AccessExtension struct {
+	// NoCredentials: the sandbox gets no credentials of the host.
+	NoCredentials bool `json:"no_credentials,omitempty"`
+	// NoMCP: the sandbox has no MCP gateway.
+	NoMCP bool `json:"no_mcp,omitempty"`
 }
 
 // KitExtension holds the kits of the sandbox. The target daemon needs a
@@ -223,6 +236,12 @@ func (e *Extensions) UnmarshalJSON(data []byte) error {
 				return err
 			}
 			e.Kit = kit
+		case "access":
+			var access *AccessExtension
+			if err := json.Unmarshal(v, &access); err != nil {
+				return err
+			}
+			e.Access = access
 		default:
 			e.Unknown = append(e.Unknown, k)
 		}

@@ -785,6 +785,27 @@ func TestMoveCloneBecomesMountless(t *testing.T) {
 // TestMovedStartDir checks the start folder of a moved sandbox: a folder in
 // the workspace of the source becomes the same folder in the workspace of
 // this host.
+// A move keeps credentials: false and mcp: false. A version of Sandpit that
+// does not know the extension refuses the import (TestCheckImportProblems).
+func TestMoveNoAccess(t *testing.T) {
+	src, _ := newMoveSource(t)
+	dst := newMoveTarget(t)
+	src.create(CreateRequest{Agent: "claude", Name: "closed", NoCredentials: true, NoMCP: true})
+	src.create(CreateRequest{Agent: "claude", Name: "open"})
+	for _, name := range []string{"closed", "open"} {
+		_, bundle, _ := moveSandbox(t, src, dst, name, ImportOptions{})
+		want := name == "closed"
+		got := dst.get(name)
+		none := got.Creds == nil || len(got.Creds.Bindings) == 0
+		if got.NoCredentials != want || got.NoMCP != want || none != want {
+			t.Errorf("%s: NoCredentials %v, NoMCP %v, no bindings %v", name, got.NoCredentials, got.NoMCP, none)
+		}
+		if bytes.Contains(bundle, []byte(`"extensions"`)) != want {
+			t.Errorf("%s: the bundle has extensions: %v", name, !want)
+		}
+	}
+}
+
 func TestMovedStartDir(t *testing.T) {
 	src, _ := newMoveSource(t)
 	dst := newMoveTarget(t)

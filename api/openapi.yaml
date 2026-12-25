@@ -4577,6 +4577,16 @@ components:
       type: object
       properties:
         kit: {$ref: "#/components/schemas/BundleKitExtension"}
+        access: {$ref: "#/components/schemas/BundleAccessExtension"}
+    BundleAccessExtension:
+      type: object
+      description: |
+        Set for a sandbox that was created with `credentials: false` or
+        `mcp: false`. The new sandbox gets the same values. A daemon that does
+        not know this extension refuses the import.
+      properties:
+        no_credentials: {type: boolean, default: false}
+        no_mcp: {type: boolean, default: false}
     SandboxBundleManifest:
       type: object
       description: |

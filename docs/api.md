@@ -374,7 +374,8 @@ same workspace, agent and mode exists, the operation returns it.
   agent and no custom secret. The gateway then adds no secret to its
   requests. The default is `true`. The value does not change the
   credentials of the kits. A sandbox keeps the value that it got at the
-  create.
+  create, also after a move. When a sandbox with credentials exists for the
+  request, the answer is `409 conflict`.
 - `mode: "review"` needs a `workspace`. Each entry of `mounts` must have
   `read_only: true`, else the request gives `400 invalid_argument`. See
   [Review mode](#review-mode).

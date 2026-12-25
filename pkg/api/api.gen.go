@@ -1538,9 +1538,10 @@ type BuildCacheClear struct {
 // `releaseBuilder`.
 type BuilderCreate struct {
 	// Cache The key of the build cache. The builders with the same key,
-	// template and backend share one cache. While a build uses the
-	// cache, another build gets a builder with no cache. With no key,
-	// the builder goes at the end of the build.
+	// template and backend share one cache, and a build can change it
+	// for the next build. So use one key for each project. While a
+	// build uses the cache, another build gets a builder with no cache.
+	// With no key, the builder goes at the end of the build.
 	Cache *string `json:"cache,omitempty"`
 
 	// LeaseId The ID of the lease. Make it from random bytes, and keep it private.
@@ -1570,6 +1571,14 @@ type BuilderRelease struct {
 	LeaseId string `json:"lease_id"`
 }
 
+// BundleAccessExtension Set for a sandbox that was created with `credentials: false` or
+// `mcp: false`. The new sandbox gets the same values. A daemon that does
+// not know this extension refuses the import.
+type BundleAccessExtension struct {
+	NoCredentials *bool `json:"no_credentials,omitempty"`
+	NoMcp         *bool `json:"no_mcp,omitempty"`
+}
+
 // BundleDisk defines model for BundleDisk.
 type BundleDisk struct {
 	// Formats The disk forms in the bundle: `rootfs-layer` or `disk-image`.
@@ -1580,6 +1589,11 @@ type BundleDisk struct {
 
 // BundleExtensions defines model for BundleExtensions.
 type BundleExtensions struct {
+	// Access Set for a sandbox that was created with `credentials: false` or
+	// `mcp: false`. The new sandbox gets the same values. A daemon that does
+	// not know this extension refuses the import.
+	Access *BundleAccessExtension `json:"access,omitempty"`
+
 	// Kit The kits of a sandbox in a move bundle. The target daemon needs a grant for them.
 	Kit *BundleKitExtension `json:"kit,omitempty"`
 }
