@@ -89,6 +89,13 @@ space left on device", and the sandbox continues to run. Remove files in
 the sandbox to make space. The virtual machine applies the CPU and memory
 limits.
 
+When you delete files in a sandbox, the host gets the disk space back:
+
+- On the gVisor backend, the host gets it at once.
+- On the microVM backends, the host gets it in about 10 minutes, or when the
+  sandbox stops. This needs a virtual machine monitor that supports the
+  discard of disk blocks. libkrun supports it.
+
 On the gVisor backend with no root, runsc cannot use cgroups, so it does
 not apply the limits.
 The daemon then puts each sandbox in a systemd user scope with the CPU,

@@ -1874,6 +1874,12 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
   makes its file system. The size of the device is the disk limit, so the
   guest gets `ENOSPC` and the sandbox continues to run. `DiskUsage` is
   `st_blocks × 512`. A bigger limit does not grow an existing `disk.img`.
+- `sandpit-init` gives the space of deleted files back to the host
+  (`trim.go`). It calls `FITRIM` on the read-write disk 2 minutes after the
+  boot, each 10 minutes, and for at most 1 second at a stop. The VMM then
+  makes a hole in `disk.img`: libkrun offers `VIRTIO_BLK_F_DISCARD`. A disk
+  that refuses the call (`EOPNOTSUPP`) gets no more calls. The mount does not
+  use the option `discard`, because it makes each large delete slow.
 - `Start` writes the boot share and `vm.json`. Mount `i` of the spec is the
   share with the tag `m<i>`, and shadow folder `i` is `shadow/<i>` on the
   read-write disk. A mount source must be a folder. It sets no Docker

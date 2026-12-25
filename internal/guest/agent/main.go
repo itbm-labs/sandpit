@@ -67,7 +67,8 @@ type options struct {
 	// the layer export.
 	export *exportTarget
 	// rwDisk is the open root folder of the read-write disk of a microVM,
-	// or nil. OpDiskFreeze freezes its file system (freeze.go).
+	// or nil. OpDiskFreeze freezes its file system (freeze.go), and trim.go
+	// gives its free space back to the host.
 	rwDisk *os.File
 }
 
@@ -124,6 +125,8 @@ type agent struct {
 	display   *displaySup
 	// freeze stops the writes of the guest for a checkpoint (freeze.go).
 	freeze freezer
+	// trim gives the free disk space of a microVM back (trim.go).
+	trim trimmer
 
 	ready    chan struct{}
 	quit     chan struct{}
@@ -148,6 +151,7 @@ func run(o options) int {
 		a.imageEnv = os.Environ()
 	}
 	a.execs = newExecManager(a)
+	a.trim.open(o.rwDisk)
 
 	// Catch SIGPIPE instead of ignoring it: an ignored signal stays ignored
 	// in each child process, and a caught signal does not.
@@ -209,6 +213,7 @@ func run(o options) int {
 		// system, so they have no boot steps.
 		close(a.ready)
 	}
+	go a.trimLoop(strayDone)
 
 	select {
 	case sig := <-termCh:
@@ -661,6 +666,8 @@ func (a *agent) shutdown(timeout time.Duration) {
 		}
 		waitAll(waits, time.Now().Add(2*time.Second))
 		unix.Sync()
+		// After the sync, the blocks of deleted files are free.
+		a.logTrim(a.trim.stop(min(trimStopLimit, time.Until(deadline))))
 		a.log.printf("shutdown: done")
 	})
 }
