@@ -4535,6 +4535,15 @@ components:
       type: object
       properties:
         kit: {$ref: "#/components/schemas/BundleKitExtension"}
+        agent: {$ref: "#/components/schemas/BundleAgentExtension"}
+    BundleAgentExtension:
+      type: object
+      description: The settings of the agent of a sandbox in a move bundle.
+      properties:
+        model:
+          $ref: "#/components/schemas/ModelServer"
+          description: The model server of the agent. A server on localhost is then a server on the target host.
+        ask: {type: boolean, description: True when the agent keeps its permission prompts.}
     SandboxBundleManifest:
       type: object
       description: |

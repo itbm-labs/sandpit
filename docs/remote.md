@@ -408,6 +408,12 @@ target. `--drop-mounts` leaves them out.
 - The published ports. The target publishes them again.
 - The kits, with their arguments and their lock. The target pulls each kit
   by its digest.
+- The [model server](local-models.md) of the agent: its URL and the name of
+  the model. The server itself does not move. When the server is on
+  `localhost`, the target needs its own server at the same port. The target
+  does not use its setting `agent_models` for the sandbox.
+- The permission prompts of the agent (`--ask`). When the sandbox has none,
+  the target uses its setting `agent_ask`.
 
 ### What does not move
 
@@ -471,7 +477,7 @@ its code and a hint, and changes nothing:
 | `review_changes` | The sandbox has changes in review mode that you did not apply. |
 | `agent_unknown` | The target does not know the agent of the sandbox. For an agent of your own, add its agent file on the target. |
 | `backend_unavailable` | The backend does not work on the target. Use `--backend`. |
-| `format_unknown` | The target cannot read the form of the disk. |
+| `format_unknown` | The target cannot read the form of the disk, or its version of Sandpit does not know a part of the sandbox. |
 | `no_space` | The target does not have enough free disk space. |
 | `kit_missing` | The target cannot pull a kit of the sandbox. |
 | `kit_approval_required` | No grant on the target covers the permissions of the kits, and approvals are off. |

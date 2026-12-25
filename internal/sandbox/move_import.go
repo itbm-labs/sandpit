@@ -195,8 +195,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		return nil, nil, errInvalid("", "the manifest of the bundle is not valid: %s", cleanText(err.Error(), maxErrText))
 	}
 	var kitExt *move.KitExtension
+	var agentExt *move.AgentExtension
 	if ext := man.Extensions; ext != nil {
-		kitExt = ext.Kit
+		kitExt, agentExt = ext.Kit, ext.Agent
 		if len(ext.Unknown) > 0 {
 			pl.problem(ProblemFormatUnknown, "Use the same version of Sandpit on the two hosts.",
 				"the bundle has data that this version of Sandpit cannot read: %s", listNames(ext.Unknown))
@@ -412,6 +413,14 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		return nil, nil, xerr
 	}
 
+	// The model server and the permission prompts.
+	model, ask := movedAgent(agentExt)
+	if agErr == nil {
+		if xerr := checkMovedAgent(pl, ag, model, ask, kitExt != nil, s); xerr != nil {
+			return nil, nil, xerr
+		}
+	}
+
 	// The resources.
 	mr := man.Sandbox.Resources
 	res := backend.Resources{CPUs: mr.CPUs, MemoryBytes: mr.MemoryBytes, DiskBytes: mr.DiskBytes}
@@ -540,6 +549,8 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			SSHAgent:  sshCfg,
 			Display:   disp,
 			Labels:    labels,
+			Model:     model,
+			Ask:       ask,
 		},
 		workdir:       workdir,
 		format:        p.DiskFormat,

@@ -169,6 +169,12 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 		}
 		man.Extensions = &move.Extensions{Kit: ext}
 	}
+	if ext := agentExtension(sb); ext != nil {
+		if man.Extensions == nil {
+			man.Extensions = &move.Extensions{}
+		}
+		man.Extensions.Agent = ext
+	}
 	if err := man.Validate(); err != nil {
 		return nil, newError(CodeInternal, "", "cannot make the manifest of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
