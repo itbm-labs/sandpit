@@ -815,7 +815,8 @@ sandbox that wait for an approval), and `error` when the work for the
 entry stopped. With `--quiet`, the output has only the sandbox names.
 
 When one entry fails, `env up` continues with the next entry. At the end
-it shows the table and the errors.
+it shows the table and the errors. The hint of an error comes directly after
+it.
 
 | Exit code | Meaning |
 | --- | --- |

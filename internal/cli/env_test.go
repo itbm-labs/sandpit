@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -678,6 +679,28 @@ func TestEnvUpSetupOutput(t *testing.T) {
 	}
 	if rows := resultRows(h.out()); len(rows) != 1 || rows[0][3] != "created" {
 		t.Errorf("rows %q", rows)
+	}
+}
+
+// When more than one entry fails, each hint comes after its own error.
+func TestEnvUpHints(t *testing.T) {
+	h, rec := envHarness(t, `version: 1
+sandboxes:
+  api:
+    agent: codex
+    mode: mountless
+    secrets:
+      custom:
+        stripe: {host: api.stripe.com}
+  web:
+    agent: claude
+    setup: ["npm ci"]
+`)
+	rec.fail["sh -c npm ci"] = 2
+	h.mustRun(exitSandpit, "env", "up", "--yes")
+	want := regexp.MustCompile(`Error: api: [^\n]* needs a value\nHint: Run the command in a terminal[^\n]*\nError: web: setup line 1 [^\n]*\n$`)
+	if !want.MatchString(h.errs()) {
+		t.Errorf("stderr:\n%s", h.errs())
 	}
 }
 

@@ -166,20 +166,40 @@ func (a *app) report(err error) int {
 	if err == nil {
 		return exitOK
 	}
-	code, msg, hint := classify(err)
-	hint = a.firstContact(err, hint)
+	code, _, _ := classify(err)
 	if code == exitInterrupted && a.stopSignal != nil {
 		if sig := a.stopSignal.Load(); sig != nil {
 			code = signalExit(*sig)
 		}
 	}
-	if msg != "" {
+	for _, e := range joinedErrors(err) {
+		_, msg, hint := classify(e)
+		hint = a.firstContact(e, hint)
+		if msg == "" {
+			continue
+		}
 		fmt.Fprintf(a.errOut, "Error: %s\n", clean(strings.TrimSuffix(msg, "\n")))
 		if hint != "" {
 			fmt.Fprintf(a.errOut, "Hint: %s\n", clean(hint))
 		}
 	}
 	return code
+}
+
+// joinedErrors returns the errors of errors.Join, for example those of the
+// entries of an environment file, so that each hint comes after its error.
+// Any other error is one error.
+func joinedErrors(err error) []error {
+	j, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return []error{err}
+	}
+	// fmt.Errorf with more than one %w has the same method.
+	list := j.Unwrap()
+	if len(list) == 0 || errors.Join(list...).Error() != err.Error() {
+		return []error{err}
+	}
+	return list
 }
 
 // classify maps an error to the exit code, the message and the hint.
