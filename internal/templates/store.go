@@ -94,6 +94,10 @@ type store struct {
 	// openErr is the error of the index write of open (Store.OpenErr).
 	openErr error
 
+	// checkSig is the check of the signatures (Store.SetSignatureCheck), or
+	// nil.
+	checkSig SignatureCheck
+
 	// blobMu protects the blobs and root file systems: a pull and
 	// EnsureRootfs hold it for reading while they write, Remove and GC
 	// hold it for writing. A disk build of EnsureDisk does not hold it: a
@@ -937,6 +941,7 @@ func cloneTemplate(src *Template) *Template {
 	t := *src
 	t.Refs = slices.Clone(src.Refs)
 	t.RootfsDirs = slices.Clone(src.RootfsDirs)
+	t.SignedBy = slices.Clone(src.SignedBy)
 	t.Config.Env = slices.Clone(src.Config.Env)
 	t.Config.Entrypoint = slices.Clone(src.Config.Entrypoint)
 	t.Config.Cmd = slices.Clone(src.Config.Cmd)

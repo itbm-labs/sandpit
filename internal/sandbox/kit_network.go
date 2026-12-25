@@ -34,7 +34,8 @@ import (
 // The engine keeps the kit rules in memory only. After a daemon restart, a
 // stopped sandbox gets them again at its next start. With a network
 // policy, the default of the sandbox is deny (policy.RuleKitDefaultDeny),
-// and the preset does not apply. Approval prompts are off in the install
+// and the preset does not apply. The rules of mixin kits on a built-in
+// agent add to the preset (policy.Engine.AddKitRules). Approval prompts are off in the install
 // phase (see package policy).
 //
 // The hosts of the rules can hold argument values of the kits, so no error
@@ -160,7 +161,12 @@ func (m *manager) applyKitNetwork(name string, tr *kits.Translation, phase polic
 		}
 		return nil
 	}
-	if err := m.pol.SetKitRules(name, tr.Network.Install.Rules, tr.Network.Runtime.Rules); err != nil {
+	set := m.pol.SetKitRules
+	if tr.Config.AgentBase {
+		// The kits add to the rules of a built-in agent.
+		set = m.pol.AddKitRules
+	}
+	if err := set(name, tr.Network.Install.Rules, tr.Network.Runtime.Rules); err != nil {
 		return kitNetworkError(name)
 	}
 	if err := m.pol.SetKitPhase(name, phase); err != nil {

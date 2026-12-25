@@ -9,6 +9,31 @@ import (
 	"testing"
 )
 
+// TestShellCommandLogin checks that the login shell of the user starts when
+// it is Zsh or fish and the image has it.
+func TestShellCommandLogin(t *testing.T) {
+	bin := t.TempDir()
+	for _, name := range []string{"zsh", "fish", "odd", "bash"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho "+name+" \"$@\"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for shell, want := range map[string]string{
+		filepath.Join(bin, "zsh"):       "zsh -l -c x",
+		filepath.Join(bin, "fish"):      "fish -l -c x",
+		filepath.Join(bin, "odd"):       "bash -l -c x",
+		filepath.Join(bin, "none/fish"): "bash -l -c x",
+		"":                              "bash -l -c x",
+	} {
+		c := append(ShellCommand(), "-c", "x")
+		cmd := exec.Command(c[0], c[1:]...)
+		cmd.Env = []string{"PATH=" + bin, "SHELL=" + shell}
+		if out, err := cmd.Output(); err != nil || string(out) != want+"\n" {
+			t.Errorf("SHELL=%s: %q, %v, want %q", shell, out, err, want)
+		}
+	}
+}
+
 // TestShellCommandArgs checks that the shell gets the agent arguments, as in
 // "sandpit run shell -- -c COMMAND", with Bash and in a template that has
 // only sh.

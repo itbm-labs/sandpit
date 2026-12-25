@@ -89,13 +89,14 @@ $ sandpit --host build settings set approvals.timeout 2m
   driver plug-in or of a command in `credential_helpers.commands`.
 - `settings edit` does not work.
 - Some keys change only on the host itself. These keys name a program or a
-  file of the host, or open the host to other computers:
+  file of the host, open the host to other computers, or use the clipboard of
+  the host:
   `runsc.path`, `runsc.extra_flags`, the `hooks` keys, `decision_hooks`,
   `network.upstream_ca_file`, the `microvm` keys, `ssh_agent.socket`,
   `oauth.open_command`, the `remote` keys, `event_sinks`,
   `credential_helpers.dirs`, `credential_helpers.pass_env`,
-  `credential_helpers.commands` and `drivers.plugins`. The key
-  `agent_hooks` also changes only there.
+  `credential_helpers.commands`, `drivers.plugins`, the `personal` keys and
+  the `clipboard` keys. The key `agent_hooks` also changes only there.
 
 ### Edit the file
 
@@ -171,6 +172,13 @@ host_time_zone: true
 agent_setup:
   "*": true
 agent_config: off        # share | off
+personal:
+  dotfiles: https://github.com/me/dotfiles
+  packages: [ripgrep]
+  shell: zsh
+clipboard:
+  copy: ask              # ask | on | off
+  paste_images: true
 runsc:
   path: /usr/lib/sandpit/runsc
   platform: systrap
@@ -261,6 +269,9 @@ event_sinks:
   - name: audit-file
     type: jsonl
     path: /home/me/sandpit-events.jsonl
+signatures:
+  - images: ["ghcr.io/acme/**"]
+    keys: ["ssh-ed25519 AAAA..."]
 credentials:
   rate_limits:
     anthropic: 100/m
@@ -292,6 +303,16 @@ detach_keys: ctrl-p,ctrl-q
 | `host_time_zone` | `true` | Give the name of the time zone of the host, for example `Europe/London`, to each sandbox in the variable `TZ`. See [Time zone](#time-zone). A change applies at the next start of a sandbox. |
 | `agent_setup` | empty | For each agent, `true` or `false`: answer the questions of the first start of the agent. The key is an agent name, or `"*"` for each other agent. An agent with no value gets the answers. See [First start of an agent](#first-start-of-an-agent). A change applies at the next start of a sandbox. |
 | `agent_config` | empty | `share` gives each sandbox a read-only copy of your own instructions, skills and commands for its agent, for example `~/.claude/CLAUDE.md`. `off` gives no copy. Empty has the effect of `off`, but the CLI asks one time if it can share them. `--agent-config` of `sandpit run` and `sandpit create` changes the value for one sandbox. See [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent). A change applies at the next start of a sandbox. |
+| `personal.enabled` | `true` | Use your personal setup in each new sandbox. `false` turns it off, and keeps the other keys. `--no-personal` of `sandpit run` and `sandpit create` makes one sandbox without the setup. See [Your personal setup](personal.md). |
+| `personal.dotfiles` | empty | A Git repository, or a folder of the daemon host, with your dotfiles. |
+| `personal.install` | empty | The shell command that installs the dotfiles in the sandbox. |
+| `personal.packages` | empty | Packages of the Linux distribution of the template, at most 128. |
+| `personal.shell` | empty | The login shell, for example `zsh`. |
+| `personal.git.name`, `personal.git.email` | empty | Your Git identity. Empty means the value of the Git configuration of the daemon host. A change applies at the next start of a sandbox. |
+| `personal.git.sign` | `false` | Sign your commits and tags with the first key of your SSH agent. A change applies at the next start of a sandbox. |
+| `personal.env` | empty | Environment variables for each sandbox, at most 64. A variable of the sandbox wins. A change applies at the next start of a sandbox. |
+| `clipboard.copy` | `ask` | What occurs when a program in a sandbox copies text in a terminal session: `ask`, `on` or `off`. The CLI reads this key from the settings file of its own computer, also with a remote daemon. See [Copy text from a sandbox](personal.md#copy-text-from-a-sandbox). |
+| `clipboard.paste_images` | `true` | Ctrl-V in the session of an agent pastes the image of your clipboard. The CLI reads this key, as for `clipboard.copy`. See [Paste an image into an agent](personal.md#paste-an-image-into-an-agent). |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then in the [folders of Sandpit](install.md#install-gvisor-runsc), then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
@@ -367,6 +388,9 @@ detach_keys: ctrl-p,ctrl-q
 | `event_sinks[].endpoint` | none | For `otlp` and `http` only: the URL of the collector. It starts with `https://`, or with `http://` for a loopback address such as `127.0.0.1` or `localhost`. It has no user name, password or fragment. With the `grpc` protocol, it has no path and no query. Errors do not show the URL. Put credentials, such as the API key of a collector, in the secret store, not in the URL. |
 | `event_sinks[].protocol` | `http/protobuf` | For `otlp` only: `http/protobuf`, `http/json` or `grpc`. |
 | `event_sinks[].tls_ca_file` | empty | For `otlp`, `http` and `syslog` with `tls` only: a PEM file of CA certificates that the sink trusts in addition to the system certificates. Give an absolute path. |
+| `signatures` | empty | The rules for the signatures of kits and templates, at most 64. The daemon reads this key again when you reload the settings. See [Signatures](#signatures). |
+| `signatures[].images` | none | 1 to 256 patterns of image references, for example `ghcr.io/acme/**`. `*` matches the text in one part between `/` characters. A part `**` matches any number of parts. A pattern with no tag and no digest also matches the reference with a tag or a digest. |
+| `signatures[].keys` | none | 1 to 32 public keys: a PEM public key, such as the text of `cosign.pub`, or a line of an SSH public key. A signature of one of the keys is enough. |
 | `credentials.rate_limits` | empty | A map from a binding name to a rate limit: `N/s`, `N/m` or `N/h`, with `N` from 1 to 999999, for example `100/m`. A binding name is a service such as `anthropic`, a custom secret, `kit:<credential name>` or `mcp:<server>`, with at most 64 characters. The name `"*"` sets the limit of each other binding; put it in quotes in YAML. The limit counts, for each sandbox, the requests into which the gateway writes the credential of the binding. Above the limit, the gateway refuses the request. At most 256 entries. Empty means no limit. A change has an effect at once. See [Rate limits](credentials.md#rate-limits). |
 | `credentials.only_injected` | `false` | With `true`, a sandbox can use the hosts of the model APIs only with the credential that the gateway writes, and the code hosts (GitHub, GitLab, Bitbucket and Codeberg) only with that credential or with none. The gateway blocks a request with another credential, and a login in a sandbox. So a program in the sandbox cannot send data to the account of an attacker through these hosts. The gateway reads the value for each request. See [Keys that are not yours](network-policy.md#keys-that-are-not-yours). |
 | `credentials.own_key_hosts` | empty | The hosts to which `credentials.only_injected` does not apply, at most 64: a host name, `*.example.com` for one label, or `**.example.com` for one or more labels, with no port. A change has an effect at once. |
@@ -620,6 +644,63 @@ server, an OpenTelemetry collector or an HTTP endpoint. See
   `network.upstream_proxy` does not apply to sinks.
 - An organisation policy can add sinks that you cannot change. See
   [Organisation sinks](event-sinks.md#organisation-sinks).
+
+### Signatures
+
+`signatures` names the images of kits and templates that must have a
+signature, and the public keys that can sign them:
+
+```yaml
+signatures:
+  - images: ["ghcr.io/acme/**"]
+    keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFUHglVyondunw9muuPx5iK6kAly94X72cNq2+pWEfSk
+      - |
+        -----BEGIN PUBLIC KEY-----
+        ...
+        -----END PUBLIC KEY-----
+```
+
+- The daemon looks for the signature in the registry each time that it pulls
+  a kit or a template that a rule names. With no signature of a key of the
+  rule, the pull fails with the code `forbidden`, and the store does not keep
+  the image.
+- A create and a recreate compare the image in the store with the rules
+  again. An image that was there before the rule needs a new pull. The same
+  is true for an image that you built, saved or imported with a name that a
+  rule matches.
+- The rules also count for a base image: `templates.base_image`, the image of
+  a dev container and `base_image` in a request. The daemon checks the
+  signature before it makes the agent template on the image. When a rule is
+  newer than the agent template, the next create looks for the signature
+  again.
+- When more than one rule matches an image, the image needs a signature for
+  each of them. The rules of the
+  [organisation policy](org-policy.md#signatures) add to your rules.
+- An image that no rule names needs no signature.
+- `sandpit template ls` and `sandpit kit ls` show the fingerprints of the
+  keys in the column `SIGNED BY`.
+
+Sign an image with [cosign](https://docs.sigstore.dev/cosign/) and a key:
+
+```sh
+cosign sign --key cosign.key ghcr.io/acme/tools@sha256:DIGEST
+```
+
+For a kit, `sandpit kit push --key` does the same with an SSH key. See
+[Publish a kit](kits.md#publish-a-kit).
+
+The daemon reads the signature tag of cosign (`sha256-DIGEST.sig`) and the
+Sigstore bundles that refer to the image.
+
+Limits:
+
+- The daemon does not accept a keyless signature (a signature with a
+  certificate for an identity). It also does not look in a transparency log.
+- The rules do not apply to the base templates of Sandpit, which Sandpit pins
+  by digest, and to the agent templates that the daemon makes on them.
+- The rules do not apply to a sandbox that exists, and to the template of a
+  sandbox that you import.
 
 ### Rate limits of credentials
 
@@ -891,7 +972,7 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Folder | Default | Contents |
 | --- | --- | --- |
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `agents/`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
-| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `history/`, `usage/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `layout.json`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `history/`, `usage/`, `mirror/`, `remote-tls/`, `import/`, `builds/`, `daemon-id`, `layout.json`, `agent-versions.json`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/`, `skills/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `notifications.json`, `cli-shown.json`, `agent-builds/`, `guard/`, `setup/` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `~/.sandpit/run` on macOS, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
@@ -981,6 +1062,7 @@ read the XDG variables there.
 | `<data>/kit-builds.json` | The index of the local cache of `sandpit kit build`. |
 | `<data>/volumes/` | The kit volumes. A volume stays when its sandbox is removed. |
 | `<data>/host-mounts/` | The host mounts of kits. |
+| `<data>/skills/` | The [skills](skills.md) that you added, with the source, the commit and the license of each one. |
 | `<data>/plugins/` | The sockets and the logs of the driver plug-ins (`drivers.plugins`). |
 | `<state>/audit.jsonl` | The policy log, one JSON record on each line. |
 | `<state>/sandpitd.log` | The daemon log, one JSON record on each line. At 10 MiB, the daemon copies it to `sandpitd.log.1` and empties it. It keeps two old files, `sandpitd.log.1` and `sandpitd.log.2`. |

@@ -422,7 +422,8 @@ func StartAt(socket string) (*Server, error) {
 			Approvals:      api.ApprovalSettings{TimeoutSeconds: 30},
 			SecretStore:    "file",
 			Features: &[]string{api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates,
-				api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig},
+				api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig,
+				api.FeatureUpdateLabels, api.FeatureBaseImage, api.FeaturePersonal},
 		},
 		Agents:   defaultAgents(),
 		Settings: defaultSettings(),
@@ -933,6 +934,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if req.AgentConfig != nil {
 		sb.AgentConfig = ptr(*req.AgentConfig)
 	}
+	if req.Personal != nil && !*req.Personal {
+		sb.Personal = ptr(false)
+	}
 	// The kits are in sandboxkit.go, and the MCP gateway in mcp.go.
 	if e := s.createKitOptions(&req, &sb); e != nil {
 		writeAPIError(w, e)
@@ -959,7 +963,8 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		}
 	}
 	if req.StartAgent != nil && !s.hasFeatureLocked(api.FeatureAgentRun) ||
-		req.AgentConfig != nil && !s.hasFeatureLocked(api.FeatureAgentConfig) {
+		req.AgentConfig != nil && !s.hasFeatureLocked(api.FeatureAgentConfig) ||
+		req.Personal != nil && !s.hasFeatureLocked(api.FeaturePersonal) {
 		// An old daemon refuses a field that it does not know.
 		writeError(w, http.StatusBadRequest, "invalid_argument", "unknown field", "")
 		return

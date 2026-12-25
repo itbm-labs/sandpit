@@ -1,6 +1,7 @@
 package envfile
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -242,6 +243,86 @@ func TestLoadLocal(t *testing.T) {
 	}
 	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "a symbolic link to a file that does not exist") {
 		t.Fatalf("a broken link: %v", err)
+	}
+}
+
+func TestLocalFile(t *testing.T) {
+	p := writeFiles(t, teamFile, `
+args: {region: eu}
+sandboxes:
+  web:
+    agent: codex
+    ports: !override ["9090:3000"]
+    env: {EDITOR: vim, NODE_ENV: test}
+    network: {allow: [example.com, registry.npmjs.org]}
+  mine: {agent: shell, mode: mountless}
+`)
+	f, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := f.Lookup("web")
+	if web.Agent != "codex" || !slices.Equal(web.Ports, []string{"9090:3000"}) || web.Resources.CPUs != 2 ||
+		!maps.Equal(web.Env, map[string]string{"EDITOR": "vim", "NODE_ENV": "test", "REGION": "eu"}) ||
+		!slices.Equal(web.Network.Allow, []string{"registry.npmjs.org", "example.com"}) {
+		t.Errorf("entry %+v", web)
+	}
+	if !slices.Equal(f.Keys(), []string{"web", "mine"}) || f.Local != LocalPath(p) || LocalPath(FileName) != LocalFileName {
+		t.Errorf("keys %v, local file %s", f.Keys(), f.Local)
+	}
+	if pos := f.Position("sandboxes.web.agent"); pos.File != f.Local || pos.Line != 5 {
+		t.Errorf("position of the agent %+v", pos)
+	}
+	// The local file is part of what the user trusts.
+	alone, err := LoadWith(p, LoadOptions{NoLocal: true, Args: map[string]string{"region": "eu"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alone.Local != "" || alone.Lookup("web").Agent != "claude" {
+		t.Errorf("with no local file: %+v", alone)
+	}
+	// An error in the local file names that file.
+	p = writeFiles(t, teamFile, "args: {region: eu}\nsandboxes:\n  web: {agnet: claude}\n")
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "sandpit.local.yaml:3:") || !strings.Contains(err.Error(), "agnet") {
+		t.Errorf("error %v", err)
+	}
+	if got := LocalPath("/a/dev.yml"); got != "/a/dev.local.yml" {
+		t.Errorf("local path %s", got)
+	}
+}
+
+// The local file and the arguments of the file work together: the merge knows
+// the guest port of a port with an argument, and an argument can come from the
+// local file.
+func TestLocalArgs(t *testing.T) {
+	const shared = `version: 1
+args: {port: "8080", guest: "3000"}
+sandboxes:
+  web:
+    agent: claude
+    model: {provider: ollama, name: qwen3}
+    kits: [ghcr.io/acme/lint:1]
+    ports: ["${args.port}:3000", "9000:${args.guest}"]
+`
+	for name, tc := range map[string]struct {
+		local string
+		ports []string
+		kits  int
+	}{
+		"argument": {local: "args: {port: \"8181\", guest: \"3001\"}\n", ports: []string{"8181:3000", "9000:3001"}, kits: 1},
+		"port":     {local: "args: {guest: \"3001\"}\nsandboxes: {web: {ports: [\"4000:3000\"]}}\n", ports: []string{"9000:3001", "4000:3000"}, kits: 1},
+		"override": {local: "args: {guest: \"3001\"}\nsandboxes: {web: {ports: !override [\"1234\"], kits: !override [], model: !override }}\n", ports: []string{"1234"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, err := parseLocal(t, shared, tc.local)
+			if err != nil {
+				t.Fatal(err)
+			}
+			web := f.Lookup("web")
+			if !slices.Equal(web.Ports, tc.ports) || len(web.Kits) != tc.kits || (web.Model == nil) != (tc.kits == 0) {
+				t.Errorf("ports %q, kits %+v, model %+v", web.Ports, web.Kits, web.Model)
+			}
+		})
 	}
 }
 

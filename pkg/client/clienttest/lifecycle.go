@@ -235,6 +235,21 @@ func (s *Server) UpdateSandbox(w http.ResponseWriter, r *http.Request, id string
 		names = slices.Compact(names)
 		p.Env = &names
 	}
+	if len(deref(req.Labels))+len(deref(req.RemoveLabels)) > 0 {
+		labels := map[string]string{}
+		maps.Copy(labels, deref(sb.Labels))
+		for _, k := range deref(req.RemoveLabels) {
+			delete(labels, k)
+		}
+		for k, v := range deref(req.Labels) {
+			if msg := checkLabel(k, v); msg != "" {
+				writeError(w, http.StatusBadRequest, "invalid_argument", msg, "")
+				return
+			}
+			labels[k] = v
+		}
+		sb.Labels = &labels
+	}
 	if req.RestartPolicy != nil {
 		sb.RestartPolicy = req.RestartPolicy
 	}

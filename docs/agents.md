@@ -281,7 +281,7 @@ folder:
 | Agent | Instructions | Skills | Other files |
 | --- | --- | --- | --- |
 | `claude` | `.claude/CLAUDE.md` | `.claude/skills` | `.claude/rules`, `.claude/commands`, `.claude/agents` |
-| `codex` | `.codex/AGENTS.override.md`, else `.codex/AGENTS.md` | `.codex/skills`, `.agents/skills` | `.codex/prompts` (only earlier versions of Codex read them) |
+| `codex` | `.codex/AGENTS.override.md`, else `.codex/AGENTS.md` | `.agents/skills`, `.codex/skills` | `.codex/prompts` (only earlier versions of Codex read them) |
 | `gemini` | `.gemini/GEMINI.md` | `.gemini/skills`, `.agents/skills` | `.gemini/commands` |
 | `copilot` | `.copilot/copilot-instructions.md` | `.copilot/skills`, `.agents/skills` | `.copilot/instructions`, `.copilot/agents` |
 | `opencode` | `.config/opencode/AGENTS.md`, else `.claude/CLAUDE.md` | `.config/opencode/skills`, `.agents/skills`, `.claude/skills` | `.config/opencode/commands`, `.config/opencode/agents` |
@@ -309,6 +309,9 @@ A sandbox never gets these parts of your configuration:
 - plug-ins and tools that the agent loads as code,
 - the agents of Kiro CLI, because their files hold hooks and MCP servers.
 
+To add a skill to sandboxes from a folder or a Git repository, see
+[Skills](skills.md).
+
 To give a sandbox MCP servers, use the MCP gateway. See
 [MCP servers](mcp.md).
 
@@ -327,7 +330,7 @@ To give a sandbox MCP servers, use the MCP gateway. See
   removes the copy and the links from the sandbox.
 - `sandpit template save` leaves these files out of the template.
 - A file that `CLAUDE.md` imports with `@` is not in the copy.
-- Kit sandboxes do not get these files.
+- Sandboxes with a [workload kit](kits.md) do not get these files.
 
 The daemon does not copy an item in these cases. A warning names the item:
 

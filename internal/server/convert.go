@@ -55,6 +55,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		// In another state, an operation runs that completes the sandbox.
 		out.Repair = ptr(api.SandboxRepair(sb.Repair))
 	}
+	if sb.NoPersonal {
+		out.Personal = ptr(false)
+	}
 	out.StopReason = ptrIf(sb.StopReason)
 	if n := sb.DiskStop; n > 0 && sb.State == sandbox.StateRunning {
 		out.DiskStopBytes = &n
@@ -604,6 +607,7 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 		Workdir:      ptrIf(t.Config.Workdir),
 		Labels:       labels,
 		InUse:        ti.InUse,
+		SignedBy:     slicePtr(t.SignedBy),
 	}
 	// Only a template with a base disk has base_disk_bytes.
 	if t.BaseDisk != "" {

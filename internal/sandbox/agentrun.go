@@ -291,6 +291,14 @@ func (m *manager) kitCommand(e *entry, sb *Sandbox, tty bool) ([]string, *guestp
 		return nil, nil, newError(CodeConflict, "Start the sandbox again: sandpit stop "+sb.Name+", then sandpit start "+sb.Name,
 			"the kits of sandbox %s do not run", sb.Name)
 	}
+	if kr.tr.Config.AgentBase {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if tty {
+			return sb.startCommand(e.ag), &kr.tr.Config, nil
+		}
+		return slices.Clone(e.ag.Command), &kr.tr.Config, nil
+	}
 	tpl, err := kitTemplate(kr)
 	if err != nil {
 		return nil, nil, asError(err, CodeConflict)

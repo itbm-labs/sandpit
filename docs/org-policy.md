@@ -255,6 +255,32 @@ pattern with no tag and no digest also matches the reference with a tag
 or a digest. A capability with no namespace is in
 `com.docker.sandbox`. A capability with no version matches each version.
 
+`allowed` also limits the sources of kits. A kit that a user builds from a
+folder or a Git repository has the reference `sandpit.invalid/kit/NAME`, or
+the reference of `kit build -t`. An OCI layout has a reference that starts
+with `oci-layout:`. When the list has only patterns of your registry, users
+can still give such a name to a kit that they built. To prevent that, also
+use [signatures](#signatures).
+
+### signatures
+
+The images of kits and templates that need a signature. The key has the
+format of the setting `signatures`:
+
+```yaml
+signatures:
+  - images: ["ghcr.io/acme/**"]
+    keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFUHglVyondunw9muuPx5iK6kAly94X72cNq2+pWEfSk"]
+```
+
+| Key | Value |
+| --- | --- |
+| `images` | Patterns of image references, as in `kits.allowed`. |
+| `keys` | PEM or SSH public keys. A signature of one of them is enough. |
+
+An image must obey the rules of the organisation and the rules of the user.
+See [Signatures](configuration.md#signatures).
+
 ### mirror and event_sinks
 
 | Key | Value |

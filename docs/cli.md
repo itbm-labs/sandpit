@@ -155,7 +155,7 @@ Options:
 | `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
 | `--include STRING` | Copy the host files that match PATTERN and that Git does not track into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude). |
 | `--include-uncommitted` | Copy the changes and the new files of the host that are not committed into the clone or the new worktree. |
-| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments (repeatable). Mixin kits add to the agent. A workload kit comes first and replaces the agent. A kit folder ./DIR or a Git URL builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
 | `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
@@ -172,6 +172,7 @@ Options:
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
+| `--no-personal` | Make the sandbox without your personal setup: no dotfiles, packages, shell, Git identity or environment values of the setting personal. |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--provider STRING` | Model server of the agent: ollama, lmstudio, llamacpp, vllm, openai-compatible, anthropic-compatible, openrouter; none selects the model service of the agent (default from the setting agent_models; see docs/local-models.md). |
 | `-p, --publish STRING` | Publish a guest port on the host: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp], for example 3000 or 8080:3000 (repeatable; see sandpit port publish). |
@@ -400,7 +401,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--kit STRING` | New kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR builds first. |
+| `--kit STRING` | New kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR or a Git URL builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
 | `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
@@ -601,6 +602,7 @@ Options:
 | `--deny-network STRING` | Do not let the sandbox connect to HOST[:PORT] (repeatable, or separate with commas; see sandpit policy deny). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--detach-keys STRING` | The keys that detach, for example ctrl-a,d; "" turns them off (default: the setting detach_keys, ctrl-p,ctrl-q). |
+| `--devcontainer STRING` | Make the sandbox with the devcontainer.json file of the workspace, or with the file of --devcontainer=PATH. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable for the agent: K=V, or K to take the value of this computer (repeatable). |
@@ -609,7 +611,7 @@ Options:
 | `--idle-timeout DURATION` | Stop the sandbox when nobody uses it for this time, for example 30m or 2h; off (the default) turns it off. |
 | `--include STRING` | Copy the host files that match PATTERN and that Git does not track into the clone or the new worktree, for example .env (.gitignore syntax; repeatable; see also the file .worktreeinclude). |
 | `--include-uncommitted` | Copy the changes and the new files of the host that are not committed into the clone or the new worktree. |
-| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments (repeatable). Mixin kits add to the agent. A workload kit comes first and replaces the agent. A kit folder ./DIR or a Git URL builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
 | `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
@@ -626,6 +628,7 @@ Options:
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
+| `--no-personal` | Make the sandbox without your personal setup: no dotfiles, packages, shell, Git identity or environment values of the setting personal. |
 | `--prompt STRING` | Give the agent this one task, with no terminal, and end; - reads the task from the input. |
 | `--provider STRING` | Model server of the agent: ollama, lmstudio, llamacpp, vllm, openai-compatible, anthropic-compatible, openrouter; none selects the model service of the agent (default from the setting agent_models; see docs/local-models.md). |
 | `-p, --publish STRING` | Publish a guest port on the host: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp], for example 3000 or 8080:3000 (repeatable; see sandpit port publish). |
@@ -649,6 +652,7 @@ $ sandpit run claude --continue
 $ sandpit run claude --prompt "fix the failing test"
 $ git diff | sandpit run claude --prompt "review this change"
 $ sandpit run codex ~/src/api ~/src/shared
+$ sandpit run claude --devcontainer
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone
 $ sandpit run claude --mode review
@@ -3117,7 +3121,7 @@ the permissions that you accept for a set of kits. Without a grant, a
 create asks for a kit approval.
 
 A kit folder on this computer (a reference that starts with ".", "/" or
-"~/") builds first: see sandpit kit build.
+"~/") or a Git URL builds first: see sandpit kit build.
 
 The display names, the descriptions and the permissions come from the
 kits. The commands show them as escaped text.
@@ -3127,13 +3131,20 @@ kits. The commands show them as escaped text.
 Build a kit from a kit folder.
 
 ```text
-sandpit kit build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR [flags]
+sandpit kit build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR|URL [flags]
 ```
 
 Build builds a kit image from the kit folder DIR, so that the host needs no
 Docker. DIR is a folder with a kit descriptor, or the descriptor file. In a
 folder, build uses NAME.yaml, where NAME is the name of the folder. If that
 file does not exist, build uses the only descriptor in the folder.
+
+For a kit in a Git repository, give a URL: https://HOST/PATH#REF or
+https://HOST/PATH#ref=REF&path=FOLDER (also with ssh://, or git@HOST:PATH).
+REF is a branch, a tag or a full commit. Build gets the commit with the git
+program and your logins, and runs nothing of the repository on this
+computer. Only a full commit always gives the same kit. The reference of
+the kit is then sandpit.invalid/kit/NAME:COMMIT-HASH.
 
 Build makes a builder sandbox from the base template, copies DIR into it
 and runs docker buildx build with the kit frontend of the Kit
@@ -3163,8 +3174,8 @@ org.opencontainers.image.ref.name names the kit with the reference of -t, or
 with the default reference. Tools that read the layout find the kit by this
 name, for example kit-tck validate --layout OUT NAME.
 
-You can also give a kit folder to --kit of run, create and recreate, and
-to kit inspect and kit grant. The command then builds the folder first.
+You can also give a kit folder or a Git URL to --kit of run, create and recreate, and
+to kit inspect and kit grant. The command then builds the kit first.
 
 Options:
 
@@ -3183,6 +3194,7 @@ Examples:
 $ sandpit kit build ./hello
 $ sandpit kit build -t my-kit:1 --arg greeting=there ./hello
 $ sandpit kit build --layout ./out ./team
+$ sandpit kit build "https://github.com/acme/kits#ref=v1&path=lint"
 $ sandpit run shell --kit ./hello,greeting=there
 ```
 
@@ -3191,13 +3203,14 @@ $ sandpit run shell --kit ./hello,greeting=there
 Store a grant for the permissions of kits.
 
 ```text
-sandpit kit grant REF[,NAME=VALUE...]... [--reject-capability TYPE]... [--yes] [flags]
+sandpit kit grant REF[,NAME=VALUE...]... [--agent AGENT] [--reject-capability TYPE]... [--yes] [flags]
 ```
 
 Grant composes kits as a create does, shows their permissions, and asks
 before it stores a grant for them. Then a create with these kits needs no
 kit approval. Give the workload kit first, then the mixin kits, as at the
-create. A grant replaces the grant of the same kits.
+create. With mixin kits only, --agent names the agent of the create. A
+grant replaces the grant of the same kits.
 
 With --yes, grant does not ask. With --no-input, or when stdin is not a
 terminal, grant needs --yes when the kits have new permissions. A grant
@@ -3207,6 +3220,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--agent STRING` | Built-in agent that mixin kits add to, for example claude (default shell). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `-y, --yes` | Store the grant and do not ask. |
 
@@ -3214,6 +3228,7 @@ Examples:
 
 ```console
 $ sandpit kit grant ghcr.io/acme/agent-kit:1
+$ sandpit kit grant --agent claude ghcr.io/acme/tools-kit:2
 $ sandpit kit grant ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2 --reject-capability clipboard@1
 ```
 
@@ -3276,12 +3291,13 @@ Rm removes host folders of kits and their data. A running sandbox cannot lose a 
 Show the capabilities and the permissions of kits.
 
 ```text
-sandpit kit inspect REF[,NAME=VALUE...]... [--reject-capability TYPE]... [flags]
+sandpit kit inspect REF[,NAME=VALUE...]... [--agent AGENT] [--reject-capability TYPE]... [flags]
 ```
 
 Inspect composes kits as a create does, and shows the result. It makes
 no sandbox and no grant. Give the workload kit first, then the mixin kits.
-Give the arguments of a kit after its reference, for example
+With mixin kits only, --agent names the agent that they add to. Give the
+arguments of a kit after its reference, for example
 ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
 layouts on the daemon host. A kit folder on this computer (./DIR) builds
 first and goes into the kit store, as with sandpit kit build.
@@ -3294,12 +3310,14 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--agent STRING` | Built-in agent that mixin kits add to, for example claude (default shell). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 
 Examples:
 
 ```console
 $ sandpit kit inspect ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2
+$ sandpit kit inspect --agent claude ghcr.io/acme/tools-kit:2
 $ sandpit kit inspect ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1
 ```
 
@@ -3330,6 +3348,43 @@ Examples:
 ```console
 $ sandpit kit pull ghcr.io/acme/agent-kit:1
 $ sandpit kit pull oci-layout:./build/kit:1
+```
+
+### sandpit kit push
+
+Push a kit to a registry.
+
+```text
+sandpit kit push [--key FILE] [--arg NAME=VALUE...] DIR|URL|oci-layout:PATH[:TAG] REF [flags]
+```
+
+Push publishes a kit as REF, for example ghcr.io/acme/lint-kit:1. Give a kit
+folder or a Git URL, which push builds first (see sandpit kit build), or an
+OCI layout on this computer.
+
+Push uses the registry logins of the Docker configuration on this
+computer, also when the daemon is on another host.
+
+--key signs the kit with a private key: an OpenSSH key file or a PEM file
+with no passphrase. The signature has the format of cosign, so "cosign
+verify --key" accepts it. The key stays on this computer. Give the public
+key to the users, for the key signatures in their settings.yaml or in the
+organisation policy.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--arg STRING` | Build argument of the kit NAME=VALUE (repeatable). |
+| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, but docker in the place of slim). |
+| `--key STRING` | Sign the kit with the private key in FILE (OpenSSH or PEM). |
+
+Examples:
+
+```console
+$ sandpit kit push ./lint ghcr.io/acme/lint-kit:1
+$ sandpit kit push --key ~/.ssh/kit_signing ./lint ghcr.io/acme/lint-kit:1
+$ sandpit kit push oci-layout:./out ghcr.io/acme/lint-kit:1
 ```
 
 ### sandpit kit revoke
@@ -3418,6 +3473,135 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--sandbox STRING` | The sandbox of the volumes. |
+
+### sandpit skill
+
+Add skills for the agents.
+
+```text
+sandpit skill
+```
+
+Aliases: `skills`.
+
+Skill manages the skills that Sandpit gives to the agents in the sandboxes. A
+skill is a folder with the file SKILL.md: instructions for the agent, and the
+files that they use. Sandpit keeps a copy of each skill, and each sandbox gets
+the copy at its next start, read-only, in the skills folder of its agent.
+
+An agent follows the text of a skill and can run its scripts. Add only the
+skills of authors that you trust.
+
+### sandpit skill add
+
+Add a skill from a folder or a Git repository.
+
+```text
+sandpit skill add SOURCE [--path DIR] [--ref REF] [--project] [--agent AGENT]... [flags]
+```
+
+Add copies a skill to Sandpit and shows its source and its license. SOURCE is a
+folder on this computer, or the URL of a Git repository (https:// or ssh://).
+For a Git repository, Sandpit keeps the full commit. The skill stays at this
+commit until you run sandpit skill update.
+
+When the source has more than one skill, name one with --path, or add them all
+with --all. Each sandbox gets the skill at its next start. With --project, only
+the sandboxes of the project folder get it. With --agent, only the sandboxes of
+that agent get it.
+
+A kit can also bring a skill: give the kit to the sandbox with --kit.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Agent that gets the skill (repeatable; default: all agents). |
+| `--all` | Add each skill of the source. |
+| `--dry-run` | Show the skill, its source and its license, and add nothing. |
+| `--name STRING` | Name of the skill (default: the name in SKILL.md). |
+| `--path STRING` | Folder of the skill in the source. |
+| `--project` | Only for the sandboxes of a project folder: the current folder, or --workspace. |
+| `--ref STRING` | Branch, tag or full commit of a Git source (default: the default branch). |
+| `--replace` | Replace a skill with the same name in the same scope. |
+| `--workspace STRING` | Project folder of the skill (implies --project; on a remote host, a folder of the server). |
+
+Examples:
+
+```console
+$ sandpit skill add ./skills/release-notes
+$ sandpit skill add https://github.com/acme/skills --path skills/pdf --ref v1.2
+$ sandpit skill add https://github.com/acme/skills --all --project
+```
+
+### sandpit skill ls
+
+List the skills.
+
+```text
+sandpit skill ls
+```
+
+Aliases: `list`.
+
+Ls lists the skills that Sandpit keeps, with the source, the commit and the
+license of each one. The scope user gives a skill to each sandbox. A path in the
+column SCOPE is the project folder of the skill.
+
+### sandpit skill rm
+
+Remove skills.
+
+```text
+sandpit skill rm NAME... [flags]
+```
+
+Aliases: `remove`.
+
+Rm removes the copies of the skills that Sandpit keeps. A sandbox that runs keeps
+the skill until its next start. The source of the skill does not change. For a
+skill of a project, give --project in its folder, or --workspace.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--project` | Only for the sandboxes of a project folder: the current folder, or --workspace. |
+| `--workspace STRING` | Project folder of the skill (implies --project; on a remote host, a folder of the server). |
+
+Examples:
+
+```console
+$ sandpit skill rm pdf
+```
+
+### sandpit skill update
+
+Get the present version of skills from their sources.
+
+```text
+sandpit skill update [NAME...] [flags]
+```
+
+Update reads the sources of the skills again. For a Git source with a branch or
+a tag, it gets the present commit, and shows the old and the new one. A skill
+with a full commit as its ref does not change. With no NAME, update does all
+skills. A folder source must be on this computer.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show what changes, and change nothing. |
+| `--project` | Only for the sandboxes of a project folder: the current folder, or --workspace. |
+| `--workspace STRING` | Project folder of the skill (implies --project; on a remote host, a folder of the server). |
+
+Examples:
+
+```console
+$ sandpit skill update
+$ sandpit skill update pdf --dry-run
+```
 
 ### sandpit template
 
@@ -3816,15 +4000,16 @@ $ sandpit run claude --template my-claude:1
 
 ### sandpit editor
 
-Open sandboxes in VS Code, Cursor and other editors over SSH.
+Open sandboxes in VS Code, Cursor, Zed and other editors, and set up SSH.
 
 ```text
 sandpit editor
 ```
 
-Editor connects VS Code, Cursor and editors of the same family to
-sandboxes over SSH. The editor runs its server and its extensions in the
-sandbox, not on this computer.
+Editor connects VS Code, Cursor, Zed and similar editors to sandboxes over
+SSH. The editor runs its server and its extensions in the sandbox, not on
+this computer. Other programs that read ~/.ssh/config, for example
+JetBrains Gateway and Neovim, can use the same SSH hosts.
 
 The guest agent of the sandbox is the SSH server. ssh connects to it
 through the daemon API with "sandpit editor proxy", so no network port
@@ -3835,8 +4020,9 @@ and it does not forward your SSH agent.
 Sandpit writes one SSH host entry for each sandbox into its own SSH
 configuration file, in the folder ssh of the Sandpit configuration folder.
 The host alias is NAME.sandpit for the local daemon, and
-NAME.HOST-XXXXXXXX.sandpit for another daemon. Your ~/.ssh/config gets
-one Include line for the file of Sandpit. Sandpit asks before it adds the
+NAME.HOST-XXXXXXXX.sandpit for another daemon. The file also has an entry
+for the sandboxes that you make later, so you run setup only one time.
+Your ~/.ssh/config gets one Include line for the file of Sandpit. Sandpit asks before it adds the
 line. Sandpit does not change a ~/.ssh/config that is a symbolic link: it
 shows the line to add.
 
@@ -3873,7 +4059,7 @@ $ sandpit editor config >> ~/.ssh/sandpit-hosts
 
 ### sandpit editor open
 
-Open a sandbox in VS Code, Cursor or another editor.
+Open a sandbox in VS Code, Cursor, Zed or another editor.
 
 ```text
 sandpit editor open NAME [flags]
@@ -3885,6 +4071,7 @@ Open opens a sandbox in one of these editors:
   - code-insiders: VS Code Insiders, with the extension ms-vscode-remote.remote-ssh
   - codium: VSCodium, with the extension jeanp413.open-remote-ssh
   - windsurf: Windsurf (Devin Desktop), SSH is built in
+  - zed: Zed, SSH is built in
 
 Open does these steps:
   1. It writes the SSH host entry and the host key of the sandbox.
@@ -3906,7 +4093,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--editor STRING` | The editor: code, cursor, code-insiders, codium or windsurf; the default is the first of these on this computer. |
+| `--editor STRING` | The editor: code, cursor, code-insiders, codium, windsurf or zed; the default is the first of these on this computer. |
 | `--path STRING` | The folder in the sandbox to open (default: the working folder of the sandbox). |
 | `-y, --yes` | Add the Include line to ~/.ssh/config with no question. |
 
@@ -3931,10 +4118,14 @@ editor, so you do not usually run it yourself. Proxy starts a stopped
 sandbox, except with --no-start. It exits with 0 when the connection
 closes, and with 255 for an error, as ssh does.
 
+Proxy also writes the host key of the sandbox into the known_hosts file of
+Sandpit, so that ssh knows a new sandbox. The key comes from the daemon.
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--alias` | NAME is the SSH host alias of the sandbox, for example claude-my-app.sandpit. |
 | `--no-start` | Fail when the sandbox is not running; do not start it. |
 
 Examples:
@@ -3985,7 +4176,9 @@ The entries of other daemons stay. Then setup adds the Include line to
 --no-input, or with no terminal, it stops and shows the command to run.
 
 After setup, ssh and the SSH extensions of the editors can connect to each
-sandbox with its host alias.
+sandbox with its host alias. On macOS and Linux, they can also connect to
+a sandbox that you make later: ssh NAME.sandpit. Run setup again to show
+the new sandboxes in the host list of an editor.
 
 Options:
 
@@ -4014,11 +4207,15 @@ secrets, the MCP servers and the setup lines of each sandbox. Put the file
 in the folder of the project. Then "sandpit env up" makes and starts the
 sandboxes, and "sandpit env down" stops them.
 
+Each person can put their own changes in sandpit.local.yaml in the same
+folder. Do not commit that file. The commands merge it into sandpit.yaml.
+With --no-local, they ignore it.
+
 The file cannot run a command on the host and cannot hold a secret value.
 See docs/environment-files.md for the keys of the file.
 
-On a remote host (--host), env up and env down stop with an error: the
-file and its folders are on this computer. Run them on the server.
+On a remote host (--host), the env commands stop with an error: the file
+and its folders are on this computer. Run them on the server.
 
 ### sandpit env down
 
@@ -4046,7 +4243,9 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--arg STRING` | Value NAME=VALUE of an argument of the file (repeatable). |
 | `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `--no-local` | Ignore the local file, for example sandpit.local.yaml. |
 | `--rm` | Remove the sandboxes and their disks, after a question. |
 | `--yes` | Do not ask before a removal. |
 
@@ -4058,12 +4257,106 @@ $ sandpit env down web
 $ sandpit env down --rm
 ```
 
+### sandpit env exec
+
+Run a command in the sandbox of an entry.
+
+```text
+sandpit env exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] [-f FILE] KEY [--] CMD [ARGS...] [flags]
+```
+
+Exec runs a command in the sandbox of the entry KEY of an environment file,
+and returns its exit code. It is sandpit exec with the key of the entry in
+place of the name of the sandbox. Put the options before KEY.
+
+If the sandbox does not run, exec starts it first. If the entry has no
+sandbox, exec stops with an error: run sandpit env up first.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--arg STRING` | Value NAME=VALUE of an argument of the file (repeatable). |
+| `-d, --detach` | Start the command and do not attach; print the exec ID. |
+| `--detach-keys STRING` | The keys that detach, for example ctrl-a,d; "" turns them off (default: the setting detach_keys, ctrl-p,ctrl-q). |
+| `-e, --env STRING` | Environment variable for the command: K=V, or K to take the value of this computer (repeatable). |
+| `--env-file STRING` | Read environment variables from a file with one K=V or K in each line (repeatable; -e wins). |
+| `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `-i, --interactive` | Send stdin to the command. |
+| `--no-local` | Ignore the local file, for example sandpit.local.yaml. |
+| `--no-start` | Fail when the sandbox is not running; do not start it. |
+| `-t, --tty` | Give the command a terminal. |
+| `-u, --user STRING` | User name or UID in the sandbox (default: the agent user). |
+| `-w, --workdir STRING` | Working folder in the sandbox. |
+
+Examples:
+
+```console
+$ sandpit env exec web -- npm test
+$ sandpit env exec -it web -- bash
+```
+
+### sandpit env logs
+
+Show the logs of the sandbox of an entry.
+
+```text
+sandpit env logs KEY [flags]
+```
+
+Logs shows the output of the agent and the helper log of the sandbox of the
+entry KEY of an environment file. It is sandpit logs with the key of the
+entry in place of the name of the sandbox. In this command, -f is --follow:
+give an environment file with --file.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--arg STRING` | Value NAME=VALUE of an argument of the file (repeatable). |
+| `--file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `-f, --follow` | Wait for new lines until the sandbox stops. |
+| `--no-local` | Ignore the local file, for example sandpit.local.yaml. |
+| `--source STRING` | Show only one source: agent or helper. |
+| `-n, --tail N` | Show only the last N lines of each source (0 shows all). |
+| `-t, --timestamps` | Start each line with its time. |
+
+Examples:
+
+```console
+$ sandpit env logs web
+$ sandpit env logs web --follow --tail 20
+```
+
+### sandpit env schema
+
+Print the JSON schema of sandpit.yaml.
+
+```text
+sandpit env schema
+```
+
+Schema prints the JSON schema of an environment file. An editor uses it to
+complete the keys and to show errors. An editor with the YAML language server
+finds the schema with this line at the start of the file:
+
+  # yaml-language-server: $schema=https://raw.githubusercontent.com/itbm-labs/sandpit/main/internal/envfile/sandpit.schema.json
+
+The file of sandpit init has this line. With no network, write the schema to a
+file and give its path in the line.
+
+Examples:
+
+```console
+$ sandpit env schema > sandpit.schema.json
+```
+
 ### sandpit env up
 
 Create and start the sandboxes of sandpit.yaml.
 
 ```text
-sandpit env up [KEY...] [-f FILE] [--yes] [--dry-run] [--recreate] [flags]
+sandpit env up [KEY...] [-f FILE] [--arg NAME=VALUE] [--yes] [--dry-run] [--recreate] [--setup] [flags]
 ```
 
 Up makes the sandboxes of an environment file as the file tells, and starts
@@ -4091,7 +4384,14 @@ secrets, adds its network rules, publishes its ports, defines its MCP
 servers and starts it. Then up runs the setup lines of the entry one time,
 and starts the agent. For a sandbox that exists, up changes its network
 rules, ports, custom secrets and MCP servers as the file tells, starts it
-and starts the agent. The setup lines do not run again.
+and starts the agent.
+
+When a setup line fails, the sandbox stays. Correct the line and run up
+again: up continues with that line. Setup lines that ran do not run again,
+also when they change. With --setup, up runs all setup lines again.
+
+The args key of the file declares arguments. Give their values with
+--arg NAME=VALUE.
 
 Up defines the MCP servers of the file (the mcp key) in the scope of each
 sandbox. The daemon does not approve them. Up shows a warning for each MCP
@@ -4115,9 +4415,12 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
+| `--arg STRING` | Value NAME=VALUE of an argument of the file (repeatable). |
 | `--dry-run` | Show the plan and change nothing. |
 | `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `--no-local` | Ignore the local file, for example sandpit.local.yaml. |
 | `--recreate` | Remove each sandbox with drift and create it again, after a question. |
+| `--setup` | Run the setup lines again in the sandboxes that exist. |
 | `--yes` | Accept the plan and answer yes to each question; up still asks for secret values. |
 
 Examples:
@@ -4127,7 +4430,46 @@ $ sandpit env up
 $ sandpit env up --dry-run
 $ sandpit env up web -f ~/src/app/sandpit.yaml
 $ sandpit env up --yes --format json
+$ sandpit env up --arg node=24
 $ sandpit env up --recreate
+```
+
+### sandpit init
+
+Write a first sandpit.yaml for a project.
+
+```text
+sandpit init [--agent AGENT] [DIR] [flags]
+```
+
+Init looks at the project in DIR (by default the current folder) and writes a
+sandpit.yaml file with comments. It finds the languages, the package managers,
+the services and the ports of a compose file, and a devcontainer.json file.
+Init reads files of the project and runs nothing.
+
+The new file does not open the network. The hosts that the package managers
+use are in a comment, and you decide about them. Ports get only the loopback
+address of this computer.
+
+Examine the file, change it, and then run sandpit env up.
+
+Init does not replace a file that exists. To replace it, use --force. To see
+the text and write no file, use --stdout.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Agent of the sandbox. The default is `claude`. |
+| `--force` | Replace a sandpit.yaml that exists. |
+| `--stdout` | Write the text to stdout, and write no file. |
+
+Examples:
+
+```console
+$ sandpit init
+$ sandpit init --agent codex ~/src/api
+$ sandpit init --stdout
 ```
 
 ### sandpit mcp
@@ -4836,7 +5178,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--editor STRING` | The editor of the key e: code, cursor, code-insiders, codium or windsurf; the default is the first of these on this computer. |
+| `--editor STRING` | The editor of the key e: code, cursor, code-insiders, codium, windsurf or zed; the default is the first of these on this computer. |
 | `--refresh DURATION` | Time between two reads of the CPU and memory use (at least 500ms). The default is `2s`. |
 | `--sandbox STRING` | Show this sandbox first. |
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import datetime
 import io
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
 
@@ -109,6 +109,9 @@ from ._generated.api.secrets import put_secret as _put_secret
 from ._generated.api.secrets import put_secret_helper as _put_secret_helper
 from ._generated.api.secrets import start_secret_login as _start_secret_login
 from ._generated.api.secrets import verify_secret as _verify_secret
+from ._generated.api.skills import add_skill as _add_skill
+from ._generated.api.skills import delete_skill as _delete_skill
+from ._generated.api.skills import list_skills as _list_skills
 from ._generated.api.system import change_settings as _change_settings
 from ._generated.api.system import clear_build_cache as _clear_build_cache
 from ._generated.api.system import clear_mirror as _clear_mirror
@@ -233,6 +236,9 @@ from ._generated.models import (
     SettingsChangeResult,
     SettingsList,
     ShutdownResult,
+    Skill,
+    SkillList,
+    SkillScope,
     SSHEndpoint,
     SystemInfo,
     Template,
@@ -827,6 +833,46 @@ def put_event_sink_credential(name: str, cred: EventSinkCredential | Mapping[str
 
 def driver_plugins() -> Call[list[DriverPlugin]]:
     return _json(_list_driver_plugins._get_kwargs(), 200, _items(DriverPluginList.from_dict))
+
+
+# Skills.
+
+
+def list_skills() -> Call[list[Skill]]:
+    return _json(_list_skills._get_kwargs(), 200, _items(SkillList.from_dict))
+
+
+def add_skill(
+    source: str,
+    name: str | None,
+    commit: str | None,
+    ref: str | None,
+    path: str | None,
+    scope: str | None,
+    workspace: str | None,
+    agents: Iterable[str] | None,
+    replace: bool,
+) -> dict[str, Any]:
+    """Return the arguments of add_skill, with no body."""
+    kw = _add_skill._get_kwargs(
+        body=File(payload=io.BytesIO()),
+        source=source,
+        name=name or UNSET,
+        commit=commit or UNSET,
+        ref=ref or UNSET,
+        path=path or UNSET,
+        scope=SkillScope(scope) if scope else UNSET,
+        workspace=workspace or UNSET,
+        agents=",".join(agents) if agents else UNSET,
+        replace=replace or UNSET,
+    )
+    kw.pop("content", None)
+    return kw
+
+
+def remove_skill(name: str, scope: str | None, workspace: str | None) -> Call[None]:
+    kw = _delete_skill._get_kwargs(name, scope=SkillScope(scope) if scope else UNSET, workspace=workspace or UNSET)
+    return _empty(kw)
 
 
 # Agents.

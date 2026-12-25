@@ -1281,6 +1281,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the skills on the host.
+         * @description The name, the description and the license of a skill come from its
+         *     author, so they are untrusted. Show them only as escaped text.
+         */
+        get: operations["listSkills"];
+        put?: never;
+        /**
+         * Add a skill, or replace one.
+         * @description The body is a tar stream with the files of one skill. `SKILL.md` is
+         *     in the top folder. The stream has only files and folders, at most
+         *     2000 files and 64 MiB. A sandbox gets the skill read-only at its next
+         *     start.
+         */
+        post: operations["addSkill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/skills/{skill}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the skill. */
+                skill: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a skill. */
+        delete: operations["deleteSkill"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/events": {
         parameters: {
             query?: never;
@@ -3126,6 +3174,16 @@ export interface components {
              */
             template?: string;
             /**
+             * @description An image of your own that gets the files of the agent, for
+             *     example the image of a dev container. The daemon makes the
+             *     official template of the agent on this image, in the place of
+             *     the base image of the settings. The value is a registry
+             *     reference. An image that you imported needs no registry. It does
+             *     not work with `template`. For the agent `shell`, it is the
+             *     template. The daemon has the function `base-image`.
+             */
+            base_image?: string;
+            /**
              * @description Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
              *     `microvm`. The default comes from the settings. `auto` selects
              *     the microVM backend of the host when it is available, and
@@ -3255,6 +3313,14 @@ export interface components {
              */
             agent_config?: boolean;
             /**
+             * @description Give the sandbox the personal setup of the settings (`personal`):
+             *     the packages, the dotfiles, the shell, the Git identity and the
+             *     environment values of the user. The default is true. A daemon
+             *     with no personal setup ignores the value. The daemon has the
+             *     function `personal`.
+             */
+            personal?: boolean;
+            /**
              * @description Labels of the sandbox, for tools such as `sandpit env up`. A
              *     sandbox has at most 32 labels. A key has 1 to 128 characters:
              *     lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
@@ -3268,7 +3334,9 @@ export interface components {
             start?: boolean;
             /**
              * @description The kits of the sandbox: the workload kit first, then the mixin
-             *     kits. Each reference is a registry reference or
+             *     kits. With mixin kits only, the built-in agent of the request
+             *     takes the place of the workload kit, and the kits add to its
+             *     template. Each reference is a registry reference or
              *     `oci-layout:PATH[:TAG]` on the daemon host. Build a kit folder
              *     first with `sandpit kit build`.
              */
@@ -3442,6 +3510,16 @@ export interface components {
             idle_timeout_seconds?: number;
             /** @description See `SandboxCreate`. */
             auto_remove?: boolean;
+            /**
+             * @description Labels to set, by key, with the rules of `SandboxCreate`. The
+             *     other labels stay. They apply at once. The daemon has the
+             *     function `update-labels`.
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description Keys of labels to remove. A key that the sandbox does not have is not an error. */
+            remove_labels?: string[];
         };
         /**
          * @description Settings of an update that wait for the next start of the sandbox. A
@@ -3800,6 +3878,8 @@ export interface components {
             agent_args?: string[];
             /** @description True when the sandbox gets the configuration files of the user for the agent at its next start. */
             agent_config?: boolean;
+            /** @description False when the sandbox was made without the personal setup of the settings. Else the field is not there. */
+            personal?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4658,6 +4738,11 @@ export interface components {
              *     of each `id` one time.
              */
             shares?: components["schemas"]["TemplateShare"][];
+            /**
+             * @description The fingerprints of the allowed keys that signed the image. Not
+             *     set when no signature rule names the image.
+             */
+            signed_by?: string[];
             /** Format: date-time */
             pulled_at: string;
             agent?: string;
@@ -4816,6 +4901,9 @@ export interface components {
              *     `sensitive-folders`: a create and an update have
              *     `allow_sensitive_folders`.
              *     `agent-config`: a create has `agent_config`.
+             *     `update-labels`: an update has `labels` and `remove_labels`.
+             *     `base-image`: a create has `base_image`.
+             *     `personal`: a create has `personal`.
              */
             features?: string[];
         };
@@ -5655,6 +5743,11 @@ export interface components {
             ref: string;
             /** @description All references of the kit image on the host. */
             refs?: string[];
+            /**
+             * @description The fingerprints of the allowed keys that signed the image. Not
+             *     set when no signature rule names the image.
+             */
+            signed_by?: string[];
             digest: string;
             kind: components["schemas"]["KitKind"];
             display_name?: string;
@@ -5723,6 +5816,11 @@ export interface components {
         KitInspectRequest: {
             /** @description The workload kit first, then the mixin kits. */
             kits: components["schemas"]["KitRefArgs"][];
+            /**
+             * @description The built-in agent that takes the place of the workload kit when
+             *     no kit is one, for example `claude`. The default is `shell`.
+             */
+            agent?: string;
             /** @description Optional capability types to turn off. */
             reject_capabilities?: string[];
         };
@@ -5759,6 +5857,11 @@ export interface components {
         KitGrantRequest: {
             /** @description The workload kit first, then the mixin kits. */
             kits: components["schemas"]["KitRefArgs"][];
+            /**
+             * @description The built-in agent that takes the place of the workload kit when
+             *     no kit is one, for example `claude`. The default is `shell`.
+             */
+            agent?: string;
             /** @description Optional capability types to turn off. */
             reject_capabilities?: string[];
             /**
@@ -5856,10 +5959,51 @@ export interface components {
          * @enum {string}
          */
         KitPhase: "install" | "runtime";
+        /** @enum {string} */
+        SkillScope: "user" | "project";
+        /**
+         * @description A skill of the store. `name`, `description` and `license` come from
+         *     the author of the skill, so they are untrusted text.
+         */
+        Skill: {
+            name: string;
+            description?: string;
+            /** @description The license of `SKILL.md`, or the name and the first line of the license file. */
+            license?: string;
+            /** @description The folder or the Git URL. A folder is a path on the computer that added the skill. */
+            source: string;
+            /** @description The full commit of a Git source. */
+            commit?: string;
+            ref?: string;
+            path?: string;
+            /** @description The digest of the names, the modes and the content of the files. */
+            digest: string;
+            scope: components["schemas"]["SkillScope"];
+            workspace?: string;
+            /** @description The agents that get the skill. It is absent when all agents get it. */
+            agents?: string[];
+            files: number;
+            /** Format: int64 */
+            bytes: number;
+            /** Format: date-time */
+            added_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SkillList: {
+            items: components["schemas"]["Skill"][];
+        };
         /** @description The kits of a sandbox. Set only for a sandbox with kits. */
         SandboxKitSummary: {
             /** @description The kit references, the workload kit first. */
             refs: string[];
+            /**
+             * @description True when the kits are mixin kits on the template of the built-in
+             *     agent of the sandbox. False when a workload kit gives the image.
+             */
+            agent_base?: boolean;
+            /** @description The template of the agent under the mixin kits, of the last create or recreate. */
+            agent_template?: string;
             phase?: components["schemas"]["KitPhase"];
         };
         SandboxKit: {
@@ -6484,6 +6628,8 @@ export interface components {
             kits_allowed?: string[];
             /** @description Kit capability types that sandboxes cannot use. */
             denied_kit_capabilities?: string[];
+            /** @description Patterns of the kit and template references that need a signature of a key of the organisation policy. */
+            signed_images?: string[];
             /** @description The names of the event sinks of the organisation policy. The user cannot remove them. */
             sinks?: string[];
         };
@@ -8567,6 +8713,98 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The template is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skills, sorted by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addSkill: {
+        parameters: {
+            query: {
+                /** @description The folder or the Git URL that the skill comes from. A URL must not hold a password. */
+                source: string;
+                /** @description The name of the skill. The default is the name in `SKILL.md`. */
+                name?: string;
+                /** @description The full commit of a Git source. */
+                commit?: string;
+                /** @description The branch, the tag or the commit that the user gave for a Git source. */
+                ref?: string;
+                /** @description The folder of the skill in the repository. */
+                path?: string;
+                /** @description `user` gives the skill to each sandbox. `project` gives it to the sandboxes of `workspace`. */
+                scope?: components["schemas"]["SkillScope"];
+                /** @description The absolute path of the project folder on the daemon host, for the scope `project`. */
+                workspace?: string;
+                /** @description The agents that get the skill, with commas. The default is all agents. */
+                agents?: string;
+                /** @description Replace the skill with the same name in the same scope. Without it, such a skill gives `conflict`. */
+                replace?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-tar": string;
+            };
+        };
+        responses: {
+            /** @description The skill. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Skill"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSkill: {
+        parameters: {
+            query?: {
+                /** @description The scope of the skill. The default is `user`. */
+                scope?: components["schemas"]["SkillScope"];
+                /** @description The project folder, for the scope `project`. */
+                workspace?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The name of the skill. */
+                skill: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skill is removed. */
             204: {
                 headers: {
                     [name: string]: unknown;

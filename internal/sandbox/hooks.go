@@ -72,6 +72,9 @@ func (m *manager) runHooks(event string, e *entry) {
 	}
 	list = slices.Clone(list)
 	sb, _ := m.snapshot(e)
+	if sb.Setup != nil {
+		return // not a sandbox of the user
+	}
 	env := lifecycleHookEnv(event, sb)
 	m.goBackground(func() {
 		for _, p := range list {

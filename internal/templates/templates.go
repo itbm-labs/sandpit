@@ -141,6 +141,10 @@ type Template struct {
 	// Kit is set for a kit (PullKit) and for an image that
 	// CommitAssembled made from kits. It is nil for a template.
 	Kit *KitInfo `json:"kit,omitempty"`
+	// SignedBy are the IDs of the keys (package signing) whose signatures of
+	// the image the pulls checked (Store.SetSignatureCheck). It is empty when
+	// no rule asked for a signature.
+	SignedBy []string `json:"signed_by,omitempty"`
 }
 
 // Rootfs returns the folders of the unpacked root file system, the lowest
@@ -323,6 +327,22 @@ func (s *Store) OpenErr() error { return s.impl.openErr }
 // old template stays, with no reference, until GC or PruneDangling. inUse
 // must not call the Store.
 func (s *Store) SetInUse(inUse func(digest string) bool) { s.impl.setInUse(inUse) }
+
+// SignatureCheck looks for the signatures of an image of a registry before the
+// store keeps it. ref is the normalised reference, and digest is the image that
+// it gave: for a kit, it can be an image index. It returns the IDs of the keys
+// that signed the image. An error stops the pull.
+//
+// known are the IDs of the keys whose signatures of the digest an earlier check
+// found, for the base image of a derived template: when they are enough, the
+// check needs no registry. A pull gives none.
+type SignatureCheck func(ctx context.Context, ref, digest string, known []string) (signedBy []string, err error)
+
+// SetSignatureCheck sets the check of the signatures for each pull of a
+// template or a kit from a registry, and for the base image of Derive. Call it
+// before the first pull. A pull with PullOptions.Digest has its digest from
+// Sandpit and needs no signature.
+func (s *Store) SetSignatureCheck(f SignatureCheck) { s.impl.checkSig = f }
 
 // SetTransport sets the HTTP transport of the pulls of templates and kits
 // from a registry. With none, a pull uses the proxy of the environment and

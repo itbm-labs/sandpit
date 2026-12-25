@@ -56,8 +56,19 @@ var autoEditors = len(Editors) - 2
 
 // SSHEditors are the editors of Editors that can open a folder in a
 // sandbox over SSH (package editor), for example VS Code (code) and Cursor
-// (cursor). The order is the order of the automatic choice.
-var SSHEditors = editor.Names()
+// (cursor). The order is the order of the automatic choice. The app has no
+// ssh:// URLs, so Zed opens only the host folder.
+var SSHEditors = sshEditors()
+
+func sshEditors() []string {
+	var names []string
+	for _, e := range editor.Editors {
+		if !e.SSHURL {
+			names = append(names, e.Name)
+		}
+	}
+	return names
+}
 
 // MaxPath is the longest path in bytes that the package takes.
 const MaxPath = 4096

@@ -213,8 +213,10 @@ func TestModelServerKit(t *testing.T) {
 		t.Errorf("another call of the server: %s", got)
 	}
 	// The start command comes from the kit, so the prompts cannot change.
-	xerr := wantCode(t, second(te.m.Create(bg, CreateRequest{Agent: "codex", Name: "kitask", Kits: []kits.RefArgs{{Ref: ref}}, Ask: new(true)})), CodeInvalid)
-	if !strings.Contains(xerr.Message, "workload kit") {
+	// The daemon knows that a kit is a workload kit after the pull, so the
+	// operation fails.
+	xerr := te.failOp(te.m.Create(bg, CreateRequest{Agent: "codex", Name: "kitask", Kits: []kits.RefArgs{{Ref: ref}}, Ask: new(true)}))
+	if xerr.Code != CodeInvalid || !strings.Contains(xerr.Message, "workload kit") {
 		t.Errorf("error %+v", xerr)
 	}
 }

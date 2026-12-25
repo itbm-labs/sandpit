@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/parallel"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -28,6 +31,9 @@ const (
 // minCustomValue is the shortest value of a custom secret, after the white
 // space at the start and the end is removed, as in the daemon.
 const minCustomValue = 8
+
+// secretTries is how many times Apply asks for a value that is too short.
+const secretTries = 3
 
 var (
 	// ErrDeclined is the error when the user answers no.
@@ -55,6 +61,10 @@ type ApplyOptions struct {
 	// CreateError, when set, changes the error of a create. The caller can
 	// so tell the user what to do with an older daemon.
 	CreateError func(ctx context.Context, err error) error
+	// WaitKits, when set, waits for the create operation of a sandbox with
+	// kits, and asks the user to approve the permissions of the kits. Else
+	// the approval waits in the daemon.
+	WaitKits func(ctx context.Context, op *api.Operation) (*api.Operation, error)
 	// beforeCreate, when set, runs before each create. The tests use it to
 	// change the host between the plan and the create.
 	beforeCreate func(ctx context.Context, req api.SandboxCreate) error
@@ -233,6 +243,14 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 	if err != nil {
 		return ri, err
 	}
+	if it.RunSetup {
+		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup, it.SetupFrom, &ri)
+		ri.Setup = n
+		if err != nil {
+			return ri, err
+		}
+		changed = true
+	}
 	if err := a.startAgent(ctx, it.Key, sb, &ri); err != nil {
 		return ri, err
 	}
@@ -252,7 +270,7 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 // tells: secrets, env rules, ports, start, setup and agent. When a step
 // before the setup fails, it removes the new sandbox again, so that the
 // next Apply creates it again and runs the setup. When the setup fails,
-// the sandbox stays.
+// the sandbox stays, and the next Apply continues the setup (LabelSetup).
 func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, action string) (ResultItem, error) {
 	if action == "" {
 		action = ResultCreated
@@ -292,8 +310,14 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 		return undo(err)
 	}
 	ri.Action = action
+	if d := it.Spec.Dev; d != nil && d.User != "" {
+		_, stderr := a.out.SetupOutput(it.Key)
+		if err := AdoptUser(ctx, a.c, sb.Name, d.User, stderr); err != nil {
+			a.warn(&ri, "cannot give the agent the files of the user "+d.User+" of the image: "+cleanText(err.Error(), 512))
+		}
+	}
 	if len(it.Spec.Setup) > 0 {
-		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup)
+		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup, 0, &ri)
 		ri.Setup = n
 		if err != nil {
 			return ri, err
@@ -363,6 +387,9 @@ const createWait = 5 * time.Minute
 // folders than the plan, it removes the new sandbox again. So the next
 // Apply creates it again and runs the setup.
 func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sandbox, error) {
+	if err := it.checkDevImage(); err != nil {
+		return nil, err
+	}
 	if err := checkPaths(it); err != nil {
 		return nil, err
 	}
@@ -382,7 +409,11 @@ func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sa
 	if err != nil {
 		return nil, createError(oldModelErr(err))
 	}
-	done, err := a.wait(ctx, it.Key, op)
+	wait := func() (*api.Operation, error) { return a.wait(ctx, it.Key, op) }
+	if it.Request.Kits != nil && a.o.WaitKits != nil {
+		wait = func() (*api.Operation, error) { return a.o.WaitKits(ctx, op) }
+	}
+	done, err := wait()
 	if err != nil {
 		if done != nil && done.State == api.OperationStateFailed {
 			// The daemon removed the sandbox again.
@@ -447,7 +478,7 @@ func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri
 			// create.
 			name = done.Sandbox.Name
 		case err != nil:
-			a.warn(ri, "the new sandbox "+cleanText(name, 128)+" stays, and the next env up does not run its setup lines. Remove it (sandpit rm -f "+
+			a.warn(ri, "the new sandbox "+cleanText(name, 128)+" stays and is not complete. Remove it (sandpit rm -f "+
 				cleanText(name, 128)+"): "+cleanText(err.Error(), 512))
 			return
 		case done.Sandbox != nil:
@@ -651,8 +682,16 @@ func (a *applier) askSecrets(ctx context.Context, key string, changes []SecretCh
 		if err != nil {
 			return err
 		}
-		if len(strings.TrimSpace(value)) < minCustomValue {
-			return fmt.Errorf("the value of the custom secret %s must have at least %d bytes", sc.Name, minCustomValue)
+		// Ask again after a value that is too short, so that a typing error
+		// does not stop the command.
+		for try := 1; len(strings.TrimSpace(value)) < minCustomValue; try++ {
+			if try == secretTries {
+				return fmt.Errorf("the value of the custom secret %s must have at least %d bytes", sc.Name, minCustomValue)
+			}
+			a.out.Warn(key, fmt.Sprintf("the value of the custom secret %s must have at least %d bytes; type it again", sc.Name, minCustomValue))
+			if value, err = a.o.Prompter.Secret(ctx, prompt); err != nil {
+				return err
+			}
 		}
 		a.values[sc.Name] = value
 	}
@@ -722,9 +761,10 @@ func (a *applier) settle(ctx context.Context, key string, sb *api.Sandbox) (*api
 	return sb, nil
 }
 
-// start starts a sandbox and returns it.
+// start starts a sandbox and returns it. The agent does not start, because the
+// setup lines come first (startAgent).
 func (a *applier) start(ctx context.Context, key, name string) (*api.Sandbox, error) {
-	op, err := a.c.StartSandbox(ctx, name)
+	op, err := a.c.StartSandboxNoAgent(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -774,50 +814,6 @@ func (a *applier) remove(ctx context.Context, name string, ri *ResultItem) error
 	return err
 }
 
-// SetupError is a setup line that ran in the sandbox and failed. It is a
-// failure of the command of the user, not of Sandpit.
-type SetupError struct {
-	// Line is the number of the line, from 1.
-	Line int
-	// Code is the exit code of the line.
-	Code int
-}
-
-func (e *SetupError) Error() string {
-	return fmt.Sprintf("setup line %d exited with code %d. The sandbox stays, and the setup does not run again: "+
-		"fix the line, remove the sandbox and apply the file again", e.Line, e.Code)
-}
-
-// setup runs the setup lines in the guest with "sh -c", as the agent user
-// in the work folder of the sandbox. It stops at the first line that
-// fails, and returns the number of lines that ran with success.
-func (a *applier) setup(ctx context.Context, key string, sb *api.Sandbox, lines []string) (int, error) {
-	stdout, stderr := a.out.SetupOutput(key)
-	for i, line := range lines {
-		a.out.Progress(key, fmt.Sprintf("Running setup line %d of %d", i+1, len(lines)))
-		req := api.ExecCreate{Cmd: &[]string{"sh", "-c", line}}
-		if wd := str(sb.Workdir); wd != "" {
-			req.Workdir = &wd
-		}
-		x, err := a.c.CreateExec(ctx, sb.Name, req)
-		if err != nil {
-			return i, fmt.Errorf("setup line %d: %w", i+1, err)
-		}
-		sess, err := a.c.Attach(ctx, x.Id, client.AttachOptions{Stdout: stdout, Stderr: stderr})
-		if err != nil {
-			return i, fmt.Errorf("setup line %d: %w", i+1, err)
-		}
-		code, err := sess.Wait()
-		if err != nil {
-			return i, fmt.Errorf("setup line %d: %w", i+1, err)
-		}
-		if code != 0 {
-			return i, &SetupError{Line: i + 1, Code: code}
-		}
-	}
-	return len(lines), nil
-}
-
 // Down stops the sandboxes of the entries keys of f, or removes them with
 // o.Remove. With no keys, it works on all entries. It finds each sandbox
 // by its labels, else by the name of the entry. A missing sandbox is not
@@ -833,6 +829,11 @@ func Down(ctx context.Context, c *client.Client, f *File, keys []string, o DownO
 	a := &applier{c: c, o: ApplyOptions{Prompter: o.Prompter, Yes: o.Yes}, out: outputOf(o.Output)}
 	res := &Result{Items: []ResultItem{}}
 	var errs []error
+	// The results have the order of the file.
+	order := map[string]int{}
+	for i, s := range specs {
+		order[s.Key] = i
+	}
 	found := map[string]*api.Sandbox{}
 	var names []string
 	for _, s := range specs {
@@ -858,30 +859,56 @@ func Down(ctx context.Context, c *client.Client, f *File, keys []string, o DownO
 			return res, ErrDeclined
 		}
 	}
-	for _, s := range specs {
+	// Stop or remove some at the same time: each one can take seconds.
+	type downResult struct {
+		ri  ResultItem
+		err error
+	}
+	a.out = &lockedOutput{out: a.out}
+	specs = slices.DeleteFunc(slices.Clone(specs), func(s *Spec) bool { return found[s.Key] == nil })
+	parallel.Results(specs, parallel.Limit, func(s *Spec) downResult {
 		sb := found[s.Key]
-		if sb == nil {
-			continue
-		}
 		ri := ResultItem{Key: s.Key, Name: sb.Name, State: string(sb.State), Sandbox: sb}
+		if err := ctx.Err(); err != nil {
+			// The user stopped the command before the work for this entry.
+			return downResult{ri, err}
+		}
 		err := a.down(ctx, &ri, o.Remove)
-		if err != nil {
-			ri.Action = ResultFailed
-			ri.Error = cleanText(err.Error(), 2048)
-			errs = append(errs, fmt.Errorf("%s: %w", s.Key, err))
+		return downResult{ri, err}
+	}, func(s *Spec, r downResult) {
+		if r.err != nil {
+			r.ri.Action = ResultFailed
+			r.ri.Error = cleanText(r.err.Error(), 2048)
+			errs = append(errs, fmt.Errorf("%s: %w", s.Key, r.err))
 		}
-		res.Items = append(res.Items, ri)
-		if ctx.Err() != nil {
-			break
-		}
-	}
-	// Keep the order of the file.
-	order := map[string]int{}
-	for i, s := range specs {
-		order[s.Key] = i
-	}
+		res.Items = append(res.Items, r.ri)
+	})
 	sortItems(res.Items, order)
 	return res, errors.Join(errs...)
+}
+
+// lockedOutput makes an Output safe for use by more than one goroutine.
+type lockedOutput struct {
+	mu  sync.Mutex
+	out Output
+}
+
+func (o *lockedOutput) Progress(key, msg string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.out.Progress(key, msg)
+}
+
+func (o *lockedOutput) Warn(key, msg string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.out.Warn(key, msg)
+}
+
+func (o *lockedOutput) SetupOutput(key string) (stdout, stderr io.Writer) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.out.SetupOutput(key)
 }
 
 // down stops or removes the sandbox of ri.
@@ -913,6 +940,16 @@ func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
 	}
 	ri.Action, ri.State, ri.Sandbox = ResultStopped, string(sb.State), sb
 	return nil
+}
+
+// FindSandbox finds the sandbox of the entry key of f: by its labels, else by
+// the name of the entry. It returns nil when the entry has no sandbox.
+func FindSandbox(ctx context.Context, c *client.Client, f *File, key string) (*api.Sandbox, error) {
+	specs, err := f.selectSpecs([]string{key})
+	if err != nil {
+		return nil, err
+	}
+	return findDown(ctx, c, f, specs[0])
 }
 
 // findDown finds the sandbox of an entry for Down: by its labels, else by

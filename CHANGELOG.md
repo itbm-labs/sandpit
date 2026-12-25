@@ -80,11 +80,28 @@ Sandboxes and workspaces:
 - The options `--env-file`, `--workdir`, `--pull`, `--allow-network` and
   `--deny-network` of `run` and `create`.
 - Environment files (`sandpit.yaml`), with the values of one person in
-  `sandpit.local.yaml`, saved templates and kits.
+  `sandpit.local.yaml`, arguments, kits and a JSON schema for editors.
+  `sandpit init` writes the first file, and `sandpit env exec` and `env logs`
+  work with one sandbox of the file. An `env up` that failed in the setup
+  continues at the line that failed.
+- Dev containers: `sandpit run --devcontainer` makes a sandbox with the
+  `devcontainer.json` file of the workspace. See
+  [Dev containers](docs/devcontainers.md).
+- Your own setup in each sandbox: dotfiles, packages, a shell, variables and
+  the Git identity. See [Your own setup](docs/personal.md).
+- Saved templates and kits. Mixin kits also work on a built-in agent and on an
+  agent file: `sandpit run claude --kit REF`. A kit can come from a commit of
+  a Git repository, and `sandpit kit push` pushes and signs a kit.
+- Skills for the agents of all sandboxes, or of one project: `sandpit skill
+  add`. See [Skills](docs/skills.md).
 - A build cache for `sandpit template build` and `sandpit kit build`, and
   the options `--target`, `--no-cache`, `--pull` and `--secret`.
 - `sandpit template export`, `load` and `push`.
 - `sandpit move`, which moves a sandbox to another daemon.
+- An agent can offer text for your clipboard: an OSC 52 copy is now a
+  question, and Ctrl-Y copies the text. A sandbox can never read your
+  clipboard. Ctrl-V gives the agent the image of your clipboard, when it has
+  one.
 
 Network and credentials:
 
@@ -105,11 +122,14 @@ Network and credentials:
   public ones (`mirror.upstreams`).
 - The MCP gateway, which keeps the credentials of MCP servers on the host.
   `sandpit mcp status` shows the last result of each server.
+- Signature rules for the images of kits and templates, in the settings and in
+  the organisation policy.
 
 Clients and administration:
 
 - The CLI, with shell completion of the commands, the options and the names
-  that the daemon knows, and `sandpit mcp serve`.
+  that the daemon knows, and `sandpit mcp serve`. The JSON output no longer
+  escapes `<`, `>` and `&`.
 - The terminal dashboard (`sandpit tui`), which also creates sandboxes, shows
   and applies the changes of review mode, publishes ports and shows the MCP
   servers.
@@ -118,8 +138,8 @@ Clients and administration:
 - The REST API, with an OpenAPI file and SDKs for Go, TypeScript and
   Python. The import name of the Python SDK is `sandpit_sdk`. The SDKs can
   connect to a port of a sandbox that is not published.
-- VS Code, Cursor, VS Code Insiders, VSCodium and Windsurf in a sandbox over
-  SSH.
+- VS Code, Cursor, Zed, VS Code Insiders, VSCodium and Windsurf in a sandbox
+  over SSH.
 - Remote daemons over SSH and TLS, with API tokens that have a scope.
 - A signed organisation policy, event sinks, hooks and driver plug-ins.
 

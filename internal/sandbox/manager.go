@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -293,6 +294,10 @@ type manager struct {
 	// (kitgrants.go). Both can be nil.
 	kitGrants *kits.GrantStore
 	askKit    KitAsker
+	// skills is Options.Skills (skills.go), or nil.
+	skills SkillSource
+	// transport is Options.Transport, or nil.
+	transport http.RoundTripper
 	// org is Options.Org (create.go), or nil.
 	org func() *orgpolicy.Constraints
 
@@ -355,7 +360,9 @@ type manager struct {
 	layers layerMaker
 	// versions has the versions of the agents, and setAgentVersion is
 	// Options.SetAgentVersion, or nil (agentversions.go).
-	versions        agentVersions
+	versions agentVersions
+	// extraBases are the base images of create requests (baseimage.go).
+	extraBases      []string
 	setAgentVersion func(agent, version string) error
 	// helperInterval is the interval of the helper check (mcphelper.go).
 	helperInterval time.Duration
@@ -428,6 +435,8 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	m.uid, m.gid = hostIDs(hostOS)
 	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
+	m.skills = opts.Skills
+	m.transport = opts.Transport
 	m.org = opts.Org
 	m.agents = opts.Agents
 	m.modelProxy, m.modelRoots = opts.UpstreamProxy, opts.UpstreamRoots
@@ -484,6 +493,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	m.openHistory()
 	if m.tpl != nil {
 		m.tpl.SetInUse(m.digestInUse)
+		m.tpl.SetSignatureCheck(m.checkPullSignature)
 	}
 	if err := m.load(ctx); err != nil {
 		m.cancel()
@@ -661,7 +671,8 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			st = s
 		}
 	}
-	if sb.State == StateRemoving {
+	if sb.State == StateRemoving || sb.Setup != nil {
+		// A setup sandbox is of no use after the end of its daemon.
 		m.log.Info("finishing the removal of a sandbox", "sandbox", sb.Name)
 		if _, err := m.startRemove(e, true, nil); err != nil {
 			m.log.Warn("cannot finish the removal of a sandbox", "sandbox", sb.Name, "err", err)

@@ -124,7 +124,7 @@ func (m *manager) buildAgentTemplate(ctx context.Context, e *entry, b *agentBuil
 	if m.tpl == nil {
 		return nil, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
-	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
+	if t, release, ok := m.storedBuild(ctx, b, ref); ok {
 		return t, release, nil
 	}
 	// A forced remove of the sandbox stops the build.
@@ -142,7 +142,7 @@ func (m *manager) buildAgentTemplate(ctx context.Context, e *entry, b *agentBuil
 		return nil, nil, agentBuildError(b, context.Cause(bctx))
 	}
 	defer unlock()
-	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
+	if t, release, ok := m.storedBuild(ctx, b, ref); ok {
 		return t, release, nil
 	}
 	if err := m.runAgentBuild(bctx, e, b, ref, pull, progress); err != nil {
@@ -157,6 +157,53 @@ func (m *manager) buildAgentTemplate(ctx context.Context, e *entry, b *agentBuil
 	}
 	m.goBackground(func() { m.pruneAgentTemplates(b.agent) })
 	return t, release, nil
+}
+
+// storedBuild returns the template ref of the build b when the store has it.
+// When a signature rule counts for the base image, the template must come from
+// the base image that the store has now, and that image must obey the rules.
+// Else the build runs again, and the create of the builder checks the base
+// image. The caller must call release when ok is true.
+func (m *manager) storedBuild(ctx context.Context, b *agentBuild, ref string) (t *templates.Template, release func(), ok bool) {
+	t, release, err := m.tpl.Acquire(ctx, ref)
+	if err != nil {
+		return nil, nil, false
+	}
+	if m.needsSigned(b.base) {
+		base, err := m.tpl.Get(b.base)
+		if err != nil || m.checkSigned(b.base, base, "") != nil || t.Config.Labels[templates.LabelBaseDigest] != base.Digest {
+			release()
+			return nil, nil, false
+		}
+	}
+	return t, release, true
+}
+
+// buildPersonal is buildAgentTemplate with the personal setup of r on top of
+// the template. r can be nil. The setup is never under the install lines: a
+// line of a file from the internet must not read the dotfiles of the user. It
+// returns the reference of the template, and the warnings of the setup.
+func (m *manager) buildPersonal(ctx context.Context, e *entry, r *personalRequest, b *agentBuild, ref string, pull PullPolicy, progress func(string)) (*templates.Template, string, []string, func(), error) {
+	t, release, err := m.buildAgentTemplate(ctx, e, b, ref, pull, progress)
+	if err != nil || r == nil {
+		return t, ref, nil, release, err
+	}
+	on := *r
+	on.template, on.pull = ref, ""
+	p, warnings, ok, err := m.personalTemplate(ctx, e, &on, progress)
+	if err != nil {
+		release()
+		return nil, "", nil, nil, err
+	}
+	if !ok {
+		return t, ref, warnings, release, nil
+	}
+	defer release()
+	got, free, err := m.resolveTemplate(ctx, e, p.template, "", progress)
+	if err != nil {
+		return nil, "", nil, nil, err
+	}
+	return got.tpl, got.ref, warnings, free, nil
 }
 
 // agentBuildError maps an error of a build.

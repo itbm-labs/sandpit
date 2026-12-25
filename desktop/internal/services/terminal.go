@@ -30,9 +30,11 @@ const (
 	TerminalShell = "shell"
 )
 
-// shellCommand starts a login shell in the guest: bash when the guest has
-// it, else sh. The command is fixed; it holds no input of the front end.
-var shellCommand = []string{"/bin/sh", "-c", `if command -v bash >/dev/null 2>&1; then exec bash -l; fi; exec sh -l`}
+// shellCommand starts a login shell in the guest: the login shell of the user
+// when it is Zsh or fish, else bash when the guest has it, else sh. It is the
+// command of the shell agent (agents.ShellCommand). The command is fixed; it
+// holds no input of the front end.
+var shellCommand = []string{"/bin/sh", "-c", `case "$SHELL" in */zsh|*/fish) [ -x "$SHELL" ] && exec "$SHELL" -l;; esac; command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l`}
 
 // TerminalInfo tells the front end how to attach to a terminal session.
 type TerminalInfo struct {

@@ -36,7 +36,7 @@ func (p Paths) Bases() []Base {
 		}},
 		{Name: "data", Dir: p.DataDir, Env: "SANDPIT_DATA_DIR", own: []string{
 			"templates", "sandboxes", "mirror", "remote-tls", "import", "daemon-id", "kit-builds.json",
-			"volumes", "host-mounts", "plugins", "builds", "layout.json", "agent-versions.json",
+			"volumes", "host-mounts", "plugins", "skills", "builds", "layout.json", "agent-versions.json",
 			"history", "usage",
 		}},
 		{Name: "state", Dir: p.StateDir, Env: "SANDPIT_STATE_DIR", own: []string{
@@ -47,7 +47,7 @@ func (p Paths) Bases() []Base {
 		}},
 		{Name: "runtime", Dir: p.RuntimeDir, Env: "SANDPIT_RUNTIME_DIR", own: []string{
 			"sandpitd.sock", "sandpitd-remote.sock", "sandpitd.pid", "sb", "build", "kit-tmpfs",
-			"kit-build-*.lock", "template-build-*.lock",
+			"kit-build-*.lock", "template-build-*.lock", "env-*.lock",
 		}},
 	}
 }

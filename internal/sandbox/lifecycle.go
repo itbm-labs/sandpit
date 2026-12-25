@@ -207,8 +207,10 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		spec.Guest.Kit = &cfg
 		// A kit sandbox gets the Git identity of the host only from
 		// git-identity@1, and the SSH agent socket also for ssh-agent@1
-		// (kit_ssh.go).
-		spec.Guest.GitName, spec.Guest.GitEmail = "", ""
+		// (kit_ssh.go). A built-in agent with mixin kits keeps both.
+		if !cfg.AgentBase {
+			spec.Guest.GitName, spec.Guest.GitEmail = "", ""
+		}
 		spec.Guest.SSHAgent = spec.Guest.SSHAgent || kitSSHGuest(sb.ID)
 		// open-url@1 needs the BROWSER socket (kit_openurl.go).
 		spec.Guest.Browser = spec.Guest.Browser || kitOpenURLGuest(sb.ID)
@@ -452,6 +454,12 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 		// registry.
 		return nil, newError(CodeConflict, kitRecreateHint(sb.Name), "the image of the kits of sandbox %s is not on the host", sb.Name)
 	}
+	if strings.HasPrefix(sb.Template.Ref, personalRepo) {
+		// The daemon makes this image from the settings of the user, which
+		// can be different now.
+		return nil, newError(CodeConflict, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again.",
+			"the image with the personal setup of sandbox %s is not on the host", sb.Name)
+	}
 	progress(fetchText(sb.Template.Ref))
 	got, err := m.pull(ctx, e, sb.Template.Ref, false, progress)
 	if err != nil {
@@ -515,10 +523,8 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	// shim off.
 	oc := m.orgConstraints()
 	docker := (sb.Docker == nil || *sb.Docker) && oc.DockerAllowed()
-	gitName, gitEmail := "", ""
-	if m.gitIdentity != nil {
-		gitName, gitEmail = m.gitIdentity(ctx)
-	}
+	gitName, gitEmail := m.gitIdentityFor(ctx, sb)
+	ag.Env = m.personalEnv(sb, ag.Env)
 	cmd := sb.agentCommand(ag)
 	user, home, uid, gid := m.agentIdentity(sb)
 	browser := m.browserShim() && oc.BrowserShimAllowed() && sb.Helper == nil && sb.Builder == nil
@@ -599,7 +605,11 @@ func (m *manager) registryMirror() string {
 // In clone mode, the owner of the host repository runs the agent, so that
 // git in the guest can read the repository. In review mode, the owner of
 // the workspace runs the agent, as in direct mode.
+// A setup sandbox has the user of the sandbox that the image is for.
 func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
+	if s := sb.Setup; s != nil {
+		return s.User, s.Home, s.UID, s.GID
+	}
 	if m.uid != 0 {
 		return agentUser, agentHome, m.uid, m.gid
 	}

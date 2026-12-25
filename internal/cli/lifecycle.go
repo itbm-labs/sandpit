@@ -61,6 +61,9 @@ type createFlags struct {
 	sshConfirm bool
 	// noMCP turns the MCP gateway off for the sandbox (SandboxCreate.mcp).
 	noMCP bool
+	// noPersonal leaves the personal setup of the settings out
+	// (SandboxCreate.personal).
+	noPersonal bool
 	// display is the screen size of --display, WIDTHxHEIGHT, or "" for no
 	// display (SandboxCreate.display).
 	display string
@@ -77,6 +80,9 @@ type createFlags struct {
 	// The flags of run for one run of the agent (see agentRun).
 	prompt string
 	resume bool
+	// devcontainer is the path of a devcontainer.json file, or
+	// devcontainerFind (see devcontainer.go).
+	devcontainer string
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
 	// The model server and the permission prompts (see modelFlags).
@@ -84,7 +90,7 @@ type createFlags struct {
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "env-file", "workdir", "pull", "worktree", "from", "include", "include-uncommitted", "no-origin", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm", "allow-sensitive-folders", agentConfigFlag}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "env-file", "workdir", "pull", "worktree", "from", "include", "include-uncommitted", "no-origin", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "no-personal", "display", "restart", "idle-timeout", "rm", "allow-sensitive-folders", agentConfigFlag}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -110,6 +116,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
 	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
 	fs.BoolVar(&f.noMCP, "no-mcp", false, "turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp)")
+	fs.BoolVar(&f.noPersonal, "no-personal", false, "make the sandbox without your personal setup: no dotfiles, packages, shell, Git identity or environment values of the setting personal")
 	fs.StringVar(&f.display, "display", "", fmt.Sprintf("give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from %s to %s; --display alone gives %s (see sandpit display)",
 		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
@@ -532,6 +539,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	if f.noMCP {
 		req.Mcp = ptr(false)
 	}
+	if f.noPersonal {
+		req.Personal = ptr(false)
+	}
 	if err := modelRequest(cmd, &f.model, &req); err != nil {
 		return req, err
 	}
@@ -770,6 +780,9 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 		return nil, err
 	}
 	if err := a.checkAgentConfig(ctx, c, &req); err != nil {
+		return nil, err
+	}
+	if err := a.checkPersonal(ctx, c, &req); err != nil {
 		return nil, err
 	}
 	kits := a.requestKits(ctx, c, req)
@@ -1099,6 +1112,7 @@ sandbox.`,
   sandpit run claude --prompt "fix the failing test"
   git diff | sandpit run claude --prompt "review this change"
   sandpit run codex ~/src/api ~/src/shared
+  sandpit run claude --devcontainer
   sandpit run claude --mode mountless --name scratch
   sandpit run claude --mode clone
   sandpit run claude --mode review
@@ -1120,6 +1134,8 @@ sandbox.`,
 	cmd.Flags().StringVar(&f.prompt, "prompt", "", "give the agent this one task, with no terminal, and end; - reads the task from the input")
 	cmd.Flags().BoolVar(&f.resume, "continue", false, "go on with the last conversation of the agent in the sandbox; a new sandbox gets it from the history")
 	a.addDetachKeys(cmd)
+	cmd.Flags().StringVar(&f.devcontainer, devcontainerFlag, "", "make the sandbox with the devcontainer.json file of the workspace, or with the file of --devcontainer=PATH")
+	cmd.Flags().Lookup(devcontainerFlag).NoOptDefVal = devcontainerFind
 	return cmd
 }
 
@@ -1448,6 +1464,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 			refs = append(refs, kitCell(r))
 		}
 		t.row("Kits:", strings.Join(refs, ", "))
+		if val(k.AgentBase) {
+			t.row("Kits add to:", "the agent "+clean(sb.Agent)+" ("+clean(orNone(str(k.AgentTemplate)))+")")
+		}
 		if k.Phase != nil && *k.Phase != "" {
 			t.row("Kit phase:", kitCell(string(*k.Phase)))
 		}
@@ -1513,6 +1532,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	}
 	if sb.AgentConfig != nil && *sb.AgentConfig {
 		t.row("Agent config:", "a copy of your instructions, skills and commands")
+	}
+	if sb.Personal != nil && !*sb.Personal {
+		t.row("Personal setup:", "off (the sandbox was made with --no-personal)")
 	}
 	mcpRow(t, sb, m)
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))

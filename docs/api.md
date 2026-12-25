@@ -393,8 +393,8 @@ The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `worktree_from`, `include`,
 `include_uncommitted`, `clone_origin`, `ssh_agent`, `env`, `agent_args`,
-`agent_config`, `allow_sensitive_folders`, `ports`, `workdir`, `pull`,
-`allow_network`, `deny_network`, `labels`, `kits`, `reject_capabilities`,
+`agent_config`, `personal`, `allow_sensitive_folders`, `ports`, `workdir`,
+`pull`, `allow_network`, `deny_network`, `labels`, `kits`, `reject_capabilities`,
 `kit_options`, `mcp`, `credentials`, `accounts`, `restart_policy`,
 `idle_timeout_seconds`, `auto_remove`, `model`, `ask`, `start` (default
 `true`) and `start_agent` (default `true`). If a sandbox for the same
@@ -424,15 +424,19 @@ workspace, agent and mode exists, the operation returns it.
 - `agent_config` gives the sandbox a read-only copy of the user's own
   instructions, skills and commands for the agent, or leaves them out. The
   default is the setting `agent_config`. It needs the `admin` scope. A
-  sandbox with kits, and an agent with no such files (`shell`), give
-  `400 invalid_argument`. See
+  sandbox with a workload kit, and an agent with no such files (`shell`),
+  give `400 invalid_argument`. See
   [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+- `personal: false` makes the sandbox without the personal setup of the
+  settings. The default is `true`. The sandbox then has `personal: false`.
+  See [Your personal setup](personal.md).
 - `allow_sensitive_folders` accepts a home folder, or a folder with keys or
   logins. It needs the `admin` scope. See
   [Sensitive folders](workspaces.md#sensitive-folders).
 - `kits` lists at most 32 kits, the workload kit first. Each item has
-  `ref` and `args`, the arguments of the kit. A sandbox with kits cannot
-  have a `template`. `reject_capabilities` lists the optional capability
+  `ref` and `args`, the arguments of the kit. With no workload kit, the
+  kits add to the template of the agent, or to `template`. A sandbox with a
+  workload kit cannot have a `template`. `reject_capabilities` lists the optional capability
   types to turn off, for example `clipboard@1`. `kit_options` gives host
   values for some capability types, for example `ssh_agent_socket`. A
   kit option that is a host path needs the `admin` scope. See
@@ -469,9 +473,13 @@ workspace, agent and mode exists, the operation returns it.
   `{"io.sandpit.env.key": "web"}`. A sandbox has at most 32 labels. A key
   has 1 to 128 characters: lower-case letters, digits, `.`, `_`, `/` and
   `-`. It starts and ends with a letter or a digit. A value has at most
-  512 bytes of printable text. The labels are fixed when the sandbox is
-  made. A request with other labels for an existing sandbox gives
-  `409 conflict`: "sandbox NAME exists with other labels".
+  512 bytes of printable text. A create with other labels for an existing
+  sandbox gives `409 conflict`: "sandbox NAME exists with other labels". To
+  change labels, see [Change a sandbox](#change-a-sandbox).
+- `base_image` is the registry reference of an image of your own, for example
+  the image of a dev container. The daemon makes the official template of the
+  agent on this image. It does not work with `template`. The daemon needs the
+  function `base-image`.
 - `mode: "clone"` needs a `workspace` that is the top folder of a Git
   repository, and no `shadows` and no `worktree`. Otherwise the request
   gives `400 invalid_argument`. When the host repository has a remote
@@ -620,11 +628,13 @@ $ curl --unix-socket "$SOCK" -X PATCH \
 
 The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
 `remove_mounts`, `allow_sensitive_folders`, `add_shadows`, `remove_shadows`,
-`restart_policy`, `idle_timeout_seconds` and `auto_remove`.
+`restart_policy`, `idle_timeout_seconds`, `auto_remove`, `labels` and
+`remove_labels`.
 
-- `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at once. The
-  other settings apply at the next start. While the sandbox runs, `pending`
-  has the settings that wait, with only the names of the environment variables.
+- `restart_policy`, `idle_timeout_seconds`, `auto_remove`, `labels` and
+  `remove_labels` apply at once. The other settings apply at the next start.
+  While the sandbox runs, `pending` has the settings that wait, with only the
+  names of the environment variables.
 - The disk limit of a microVM can only grow: a smaller `disk_bytes` gives
   `400 invalid_argument`.
 - `add_mounts` replaces the extra mount with the same `destination`.
@@ -635,6 +645,8 @@ The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
   pattern gives a shadow to each path that matches at the update.
   `remove_shadows` takes paths only.
 - The mounts and the shadows of a sandbox with kits cannot change.
+- `labels` sets the labels in the body, and the other labels stay.
+  `remove_labels` lists keys. The daemon needs the function `update-labels`.
 
 ### The sandbox object
 
@@ -1053,6 +1065,7 @@ names in `features` of `GET /v1/system/info` before you use them:
 | `agent-run` | `agent_args`, `resume`, `prompt` and `headless` of an exec, and `start_agent` of a create and a start |
 | `sensitive-folders` | `allow_sensitive_folders` of a create and an update |
 | `agent-config` | `agent_config` of a create |
+| `personal` | `personal` of a create |
 
 ### Attach
 
@@ -1111,7 +1124,7 @@ also links that point out of the target folder, as tar does.
 The guest agent of each sandbox has an SSH server. Editors such as VS Code
 and Cursor use it for remote sessions. The SSH server has no network port:
 a client reaches it only through the API. See
-[Open sandboxes in VS Code and Cursor](editors.md).
+[Open sandboxes in an editor](editors.md).
 
 | Task | Request |
 | --- | --- |
@@ -1638,6 +1651,9 @@ the template tells it. It also gives these sizes:
 - `shared_bytes` is the part of `disk_bytes` that other templates or kits
   also use. A removal of the template frees `disk_bytes` minus
   `shared_bytes`.
+- `signed_by` has the fingerprints of the keys whose signatures the daemon
+  checked at the pull. It is not there when no rule asked for a signature.
+  A kit has this field too. See [Signatures](configuration.md#signatures).
 - `shares` lists the parts of `shared_bytes`. The templates that use the same
   part have it with the same `id`. For the disk space of all templates, add
   `disk_bytes` minus `shared_bytes` of each template, and the `bytes` of each
@@ -2127,6 +2143,31 @@ the commands.
   its kit volumes. See
   [Make a sandbox again](kits.md#make-a-sandbox-again-recreate).
 
+## Skills
+
+The daemon keeps the skills that `sandpit skill add` sends, and gives them to
+the sandboxes. See [Skills](skills.md).
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| List the skills | `GET /v1/skills` | `read` |
+| Add or replace a skill | `POST /v1/skills?source=SOURCE` with a tar stream | `admin` |
+| Remove a skill | `DELETE /v1/skills/{skill}?scope=user` | `admin` |
+
+- The body of `POST /v1/skills` is a tar stream (`application/x-tar`) with
+  the files of one skill. `SKILL.md` is in its top folder. The daemon reads
+  the name, the description and the license from the files. It refuses a link
+  and a path that leaves the skill.
+- `source` names the folder or the Git URL. `commit`, `ref` and `path` are the
+  other fields of a Git source. The daemon does not get the source itself.
+- `scope` is `user` (the default) or `project`. The scope `project` needs
+  `workspace`, an absolute path on the daemon host.
+- `agents` lists the agents with commas. The default is all agents.
+- A skill with the same name in the same scope gives `409 conflict`. With
+  `replace=true`, the new skill replaces it.
+- The name, the description and the license come from the author of the skill.
+  Show them only as escaped text.
+
 ## MCP servers
 
 The MCP gateway gives the agents in a sandbox the tools of MCP servers.
@@ -2522,6 +2563,7 @@ endpoints:
 | List, give and remove kit grants | `ListKitGrants(ctx)`, `PutKitGrant(ctx, api.KitGrantRequest{...})`, `DeleteKitGrant(ctx, id)` |
 | List and remove the volumes and host folders of kits | `ListVolumes(ctx, params)`, `RemoveVolume(ctx, name, params)`, `ListHostMounts(ctx, params)`, `RemoveHostMount(ctx, id)` |
 | Get the kit state of a sandbox, or make it again | `SandboxKit(ctx, id)`, `RecreateSandbox(ctx, id, api.SandboxRecreate{...})` |
+| List, add and remove skills | `ListSkills(ctx)`, `AddSkill(ctx, api.AddSkillParams{Source: ...}, files)`, `DeleteSkill(ctx, name, scope, workspace)` |
 | Manage MCP servers | `ListMCPServers(ctx, params)`, `MCPServer(ctx, scope, name)`, `PutMCPServer(ctx, scope, name, api.McpServerSpec{...})`, `DeleteMCPServer(ctx, scope, name)`, `ApproveMCPServer(ctx, scope, name)` |
 | Start or remove the OAuth login of an MCP server | `StartMCPLogin(ctx, scope, name, api.McpLoginRequest{...})`, `DeleteMCPLogin(ctx, scope, name)` |
 | Get the MCP state of a sandbox | `SandboxMCP(ctx, id, tools)` |

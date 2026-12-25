@@ -78,14 +78,15 @@ var (
 			documents(".claude/agents", ".md"),
 		},
 	}
-	// Codex CLI 0.172.0. Earlier versions also read the prompts.
+	// Codex CLI 0.172.0. Its documentation gives the shared folder for the
+	// skills. Earlier versions also read the prompts.
 	codexConfig = &UserConfig{
 		Instructions: []string{".codex/AGENTS.override.md", ".codex/AGENTS.md"},
 		Target:       ".codex/AGENTS.md",
 		Folders: []UserFolder{
 			documents(".codex/prompts", ".md"),
-			skills(".codex/skills"),
 			skills(sharedSkills),
+			skills(".codex/skills"),
 		},
 	}
 	// Gemini CLI 0.71.1.
@@ -205,3 +206,17 @@ var (
 		},
 	}
 )
+
+// SkillFolder returns the skills folder that a sandbox of the agent gets for
+// the skills of Sandpit: the first one that the agent reads. ok is false for an
+// agent that reads no skills.
+func SkillFolder(ag Agent) (d UserFolder, ok bool) {
+	if ag.UserConfig == nil {
+		return UserFolder{}, false
+	}
+	i := slices.IndexFunc(ag.UserConfig.Folders, func(d UserFolder) bool { return d.Skills })
+	if i < 0 {
+		return UserFolder{}, false
+	}
+	return ag.UserConfig.Folders[i], true
+}

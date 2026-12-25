@@ -176,7 +176,7 @@ func TestEditorsTable(t *testing.T) {
 	if e, ok := ByProgram("vim"); ok {
 		t.Errorf("ByProgram(vim) = %s", e.Name)
 	}
-	if got, want := NameList(), "code, cursor, code-insiders, codium or windsurf"; got != want {
+	if got, want := NameList(), "code, cursor, code-insiders, codium, windsurf or zed"; got != want {
 		t.Errorf("NameList = %q, want %q", got, want)
 	}
 }
@@ -286,6 +286,36 @@ func TestRenderConfigGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "config-windows.golden", wcfg)
+}
+
+func TestRenderWildcards(t *testing.T) {
+	entries := testEntries(t)
+	b, err := RenderWildcards(testFiles(), entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "wildcards.golden", b)
+	// The blocks are not entries.
+	if got, err := ParseConfig(b); err != nil || len(got) != 0 {
+		t.Errorf("ParseConfig = %+v, %v", got, err)
+	}
+
+	f := testFiles()
+	if b, err := RenderWildcards(f, nil); err != nil || b != nil {
+		t.Errorf("no program: %q, %v", b, err)
+	}
+	f.CLI = "/opt/sandpit"
+	if b, err := RenderWildcards(f, nil); err != nil || !strings.Contains(string(b), `ProxyCommand "/opt/sandpit" --host "local" editor proxy --alias -- '%h'`) {
+		t.Errorf("no entry: %q, %v", b, err)
+	}
+	f.CLI = "/opt/$(x)/sandpit"
+	if _, err := RenderWildcards(f, nil); err == nil {
+		t.Error("a program path that a shell reads: no error")
+	}
+	f.GOOS = "windows"
+	if b, err := RenderWildcards(f, entries); err != nil || b != nil {
+		t.Errorf("Windows: %q, %v", b, err)
+	}
 }
 
 func TestRenderConfigRefuses(t *testing.T) {
@@ -791,6 +821,20 @@ func TestLaunchAndExtensions(t *testing.T) {
 	}
 	if err := Launch(ctx, "/usr/bin/code", "vscode-remote://ssh-remote+x.example.com/", r); err == nil {
 		t.Error("Launch with a URI that FolderURI does not make: no error")
+	}
+	zed, _ := Lookup("zed")
+	uri, err := zed.URI("box.sandpit", "/home/agent/my project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Launch(ctx, "/usr/bin/zed", uri, r); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/usr/bin/zed", "ssh://box.sandpit/home/agent/my%20project"}; !slices.Equal(r.started[1], want) {
+		t.Errorf("started %q, want %q", r.started[1], want)
+	}
+	if err := Launch(ctx, "/usr/bin/zed", "ssh://x.example.com/", r); err == nil {
+		t.Error("Launch with a URL that Editor.URI does not make: no error")
 	}
 	r.err = errors.New("exec failed")
 	if err := Launch(ctx, "/usr/bin/code", uri, r); err == nil || !strings.Contains(err.Error(), "start the editor code") {

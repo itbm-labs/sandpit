@@ -572,6 +572,15 @@ export type SettingsList = components["schemas"]["SettingsList"];
 /** The schema ShutdownResult of the API. */
 export type ShutdownResult = components["schemas"]["ShutdownResult"];
 
+/** The schema Skill of the API. */
+export type Skill = components["schemas"]["Skill"];
+
+/** The schema SkillList of the API. */
+export type SkillList = components["schemas"]["SkillList"];
+
+/** The schema SkillScope of the API. */
+export type SkillScope = components["schemas"]["SkillScope"];
+
 /** The schema SystemInfo of the API. */
 export type SystemInfo = components["schemas"]["SystemInfo"];
 

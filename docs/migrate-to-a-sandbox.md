@@ -206,8 +206,8 @@ templates. See [Use another base template](templates.md#use-another-base-templat
 | --- | --- |
 | `image`, `build.dockerfile` | A [custom template](templates.md#make-a-custom-template), and the key `template`. |
 | `build.args`, `build.target` | `sandpit template build --build-arg NAME=VALUE --target STAGE` |
-| `features` | `RUN` lines in the Dockerfile, or a [kit](kits.md). |
-| `containerEnv`, `remoteEnv` | `env`. A `${localEnv:NAME}` value has no equal in the file. For a key, use `secrets`. |
+| `features` | `RUN` lines in the Dockerfile, or a [mixin kit](kits.md#add-kits-to-an-agent) with the key `kits`. |
+| `containerEnv`, `remoteEnv` | `env`. For a `${localEnv:NAME}` value, use an [argument](environment-files.md#arguments) or `sandpit.local.yaml`. For a key, use `secrets`. |
 | `forwardPorts`, `appPort` | `ports: ["3000:3000"]`, on `127.0.0.1` of the host. |
 | `mounts` with `type=bind` | `mounts` |
 | `mounts` with `type=volume` | `shadows` for a folder of the project. The disk of the sandbox keeps all other folders. |

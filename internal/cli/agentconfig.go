@@ -44,6 +44,19 @@ func (a *app) checkAgentConfig(ctx context.Context, c *client.Client, req *api.S
 	return nil
 }
 
+// checkPersonal checks personal of a create request with the daemon. An
+// earlier daemon has no personal setup, and it refuses the field.
+func (a *app) checkPersonal(ctx context.Context, c *client.Client, req *api.SandboxCreate) error {
+	if req.Personal == nil {
+		return nil
+	}
+	ok, err := a.hasFeature(ctx, c, api.FeaturePersonal)
+	if err == nil && !ok {
+		req.Personal = nil
+	}
+	return err
+}
+
 // offerAgentConfig offers the setting agent_config before the create of a
 // sandbox. The answer goes to the settings file, so the question comes one
 // time. A problem with the settings never stops the create.

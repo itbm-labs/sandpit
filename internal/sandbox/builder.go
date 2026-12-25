@@ -145,7 +145,7 @@ func checkBuilderRequest(req *CreateRequest) *Error {
 	if req.Agent == "" {
 		req.Agent = "shell"
 	}
-	if req.Agent != "shell" || req.Name != "" || req.Workspace != "" || (req.Mode != "" && req.Mode != ModeMountless) ||
+	if req.Agent != "shell" || req.BaseImage != "" || req.Model != nil || req.Ask != nil || req.Name != "" || req.Workspace != "" || (req.Mode != "" && req.Mode != ModeMountless) ||
 		req.Worktree != "" || req.Workdir != "" || len(req.Mounts) > 0 || len(req.Shadows) > 0 || len(req.Ports) > 0 ||
 		len(req.Labels) > 0 || len(req.Env) > 0 || len(req.AgentArgs) > 0 || len(req.AllowNetwork) > 0 || len(req.DenyNetwork) > 0 ||
 		len(req.Kits) > 0 || req.SSHAgent != nil || !req.Display.IsZero() || req.helper != nil ||

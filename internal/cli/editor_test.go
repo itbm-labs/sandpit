@@ -4,15 +4,19 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +25,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/itbm-labs/sandpit/internal/editor"
+	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -65,9 +70,9 @@ func (r *fakeEditorRunner) starts() [][]string {
 type editorEnv struct {
 	*harness
 	runner *fakeEditorRunner
-	// code and cursor are the paths of the fake editor programs; "" for
+	// code, cursor and zed are the paths of the fake editor programs; "" for
 	// none.
-	code, cursor string
+	code, cursor, zed string
 	// other are the paths of more fake editor programs, by their names.
 	other      map[string]string
 	cli        string
@@ -138,6 +143,8 @@ func (e *editorEnv) deps() Deps {
 			return e.cursor, nil
 		case e.other[name] != "":
 			return e.other[name], nil
+		case name == "zed" && e.zed != "":
+			return e.zed, nil
 		}
 		return "", exec.ErrNotFound
 	}
@@ -418,7 +425,7 @@ func TestEditorOpenCursor(t *testing.T) {
 	}
 	e.cursor = ""
 	e.mustRun(125, "editor", "open", "box")
-	if !strings.Contains(e.errs(), "Hint: Install one of the editors, for example VS Code or Cursor") {
+	if !strings.Contains(e.errs(), "Hint: Install one of the editors, for example VS Code, Cursor or Zed") {
 		t.Errorf("stderr: %s", e.errs())
 	}
 	if len(e.runner.starts()) != 1 {
@@ -481,6 +488,118 @@ func TestEditorOpenOtherEditors(t *testing.T) {
 	}
 }
 
+// Zed runs ssh itself: it gets an ssh:// URL, and it needs no extension. With
+// no --editor, open uses Zed when no other editor is on this computer.
+func TestEditorOpenZed(t *testing.T) {
+	e := newEditorEnv(t)
+	e.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", Workdir: ptr("/w")})
+	e.code = ""
+	e.zed = fakeProgram(t, filepath.Dir(e.cli), "zed")
+	e.runner.exts = ""
+	e.addPath("/srv/My App", tar.TypeDir)
+	for _, args := range [][]string{nil, {"--editor", "zed"}} {
+		e.mustRun(0, append([]string{"editor", "open", "box", "--yes", "--path", "/srv/My App"}, args...)...)
+		want := []string{e.zed, "ssh://box.sandpit/srv/My%20App"}
+		if got := e.runner.starts(); !slices.Equal(got[len(got)-1], want) {
+			t.Fatalf("started %q, want %q", got, want)
+		}
+		if strings.Contains(e.errs(), "extension") {
+			t.Errorf("stderr: %s", e.errs())
+		}
+	}
+}
+
+// proxyMain is the sandpit program of TestEditorNewSandboxSSH.
+func proxyMain(args []string) int {
+	dir := os.Getenv("SANDPIT_TEST_DIR")
+	return Run(Deps{
+		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+		Getenv:     func(string) string { return "" },
+		Getwd:      os.Getwd,
+		NewClient:  func(string) (*client.Client, error) { return client.New(os.Getenv("SANDPIT_TEST_DAEMON")) },
+		Terminal:   &fakeTerm{},
+		Notify:     func(chan<- os.Signal, ...os.Signal) {},
+		StopNotify: func(chan<- os.Signal) {},
+		Executable: func() (string, error) { return os.Getenv("SANDPIT_TEST_CLI"), nil },
+		Paths: func() (paths.Paths, error) {
+			return paths.Paths{ConfigDir: filepath.Join(dir, "config"), DataDir: filepath.Join(dir, "data"), StateDir: filepath.Join(dir, "state"), RuntimeDir: filepath.Join(dir, "run")}, nil
+		},
+	}, args)
+}
+
+// After one setup, the ssh program connects to a sandbox that the user made
+// later, and to a new sandbox with the name of an old one.
+func TestEditorNewSandboxSSH(t *testing.T) {
+	prog, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("no ssh program")
+	}
+	if _, err := user.LookupId(strconv.Itoa(os.Getuid())); err != nil {
+		t.Skip("the ssh program needs an account for the user ID: ", err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEditorEnv(t)
+	script := fmt.Sprintf("#!/bin/sh\nexec env %s=proxy SANDPIT_TEST_DAEMON='%s' SANDPIT_TEST_DIR='%s' SANDPIT_TEST_CLI='%s' '%s' \"$@\"\n", fakeDaemonEnv, e.srv.Host(), e.wd, e.cli, self)
+	if err := os.WriteFile(e.cli, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRun(0, "editor", "setup", "--yes")
+	connect := func(host string) (string, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, prog, "-F", e.files.Config, host, "whoami").CombinedOutput()
+		return string(out), err
+	}
+
+	e.srv.AddSandbox(api.Sandbox{Name: "new-box", Agent: "claude"})
+	e.srv.AddSandbox(api.Sandbox{Name: "Box", Agent: "claude"})
+	e.srv.SetSSHHandler(sshServer(t, e.srv.SSHHostKey()))
+	for alias, name := range map[string]string{"new-box": "new-box", "Box": "Box"} {
+		host, err := editor.Alias("", alias)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := connect(host); err != nil || out != "agent@"+name+": whoami\n" {
+			t.Fatalf("ssh %s: %v\n%s", host, err, out)
+		}
+	}
+
+	// The new key of the daemon replaces the old one.
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.srv.SetSSHHandler(sshServer(t, key))
+	if out, err := connect("new-box.sandpit"); err == nil {
+		t.Fatalf("ssh took a key that the daemon does not have:\n%s", out)
+	}
+	e.srv.SetSSHHostKey(key)
+	if out, err := connect("new-box.sandpit"); err != nil || out != "agent@new-box: whoami\n" {
+		t.Fatalf("ssh to the new sandbox: %v\n%s", err, out)
+	}
+
+	if out, err := connect("other.sandpit"); err == nil || !strings.Contains(out, "no sandbox has the SSH host name other.sandpit") {
+		t.Errorf("ssh to no sandbox: %v\n%s", err, out)
+	}
+	// A host name is never a part of a shell command.
+	for _, host := range []string{"$(touch hit).sandpit", "`touch hit`.sandpit", "a;touch hit;.sandpit", "a'$(touch hit)'.sandpit"} {
+		if _, err := connect(host); err == nil {
+			t.Errorf("ssh to %q worked", host)
+		}
+	}
+	if _, err := os.Stat("hit"); err == nil {
+		_ = os.Remove("hit")
+		t.Error("a host name ran a command")
+	}
+}
+
 func TestEditorOpenErrors(t *testing.T) {
 	e := newEditorEnv(t)
 	e.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
@@ -490,7 +609,7 @@ func TestEditorOpenErrors(t *testing.T) {
 		code int
 		want string
 	}{
-		{[]string{"editor", "open", "box", "--editor", "vim"}, 125, `unknown editor "vim": use code, cursor, code-insiders, codium or windsurf`},
+		{[]string{"editor", "open", "box", "--editor", "vim"}, 125, `unknown editor "vim": use code, cursor, code-insiders, codium, windsurf or zed`},
 		{[]string{"editor", "open", "box", "--path", "work"}, 125, `--path "work" is not an absolute folder`},
 		{[]string{"editor", "open", "box", "--yes"}, 125, "sandbox box has no working folder"},
 		{[]string{"editor", "open", "box-mcp", "--yes"}, 125, "box-mcp is a helper sandbox"},

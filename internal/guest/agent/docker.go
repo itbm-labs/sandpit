@@ -133,8 +133,9 @@ func (a *agent) setupDocker() {
 	if !a.cfg.Docker {
 		return
 	}
-	if a.cfg.Kit != nil {
-		// A kit sandbox gets the Docker Engine only from dockerd@1.
+	if kc := a.cfg.Kit; kc != nil && (!kc.AgentBase || kc.Dockerd != nil) {
+		// A kit sandbox gets the Docker Engine only from dockerd@1, unless
+		// its kits only add to the template of a built-in agent.
 		a.setupKitDocker()
 		return
 	}

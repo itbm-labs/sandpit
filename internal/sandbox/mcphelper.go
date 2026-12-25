@@ -262,20 +262,25 @@ func checkHelperDefaults(def mcpdef.Resources, res backend.Resources) *Error {
 	return nil
 }
 
-// checkHelperLabels refuses the labels of a helper, LabelMCPParent and
-// LabelMCPServer, in a create request that is not the create of a helper.
-// Other keys that start with "sandpit.mcp." stay allowed: "sandpit mcp
-// serve" gives each sandbox that it makes the label sandpit.mcp.created.
-func checkHelperLabels(plan *helperPlan, labels map[string]string) *Error {
-	if plan != nil {
-		return nil
-	}
-	for _, k := range []string{LabelMCPParent, LabelMCPServer} {
+// reservedLabels are the labels that only the daemon sets: those of an MCP
+// helper and of the sandbox of the personal setup. Other keys that start with
+// "sandpit.mcp." stay allowed: "sandpit mcp serve" gives each sandbox that it
+// makes the label sandpit.mcp.created.
+var reservedLabels = []string{LabelMCPParent, LabelMCPServer, LabelPersonal}
+
+// checkReservedLabels refuses the reserved labels in the labels of a request
+// that does not come from the daemon itself.
+func checkReservedLabels(labels map[string]string) *Error {
+	for _, k := range reservedLabels {
 		if _, ok := labels[k]; ok {
-			return errInvalid("Only the daemon sets the labels sandpit.mcp.parent and sandpit.mcp.server of an MCP helper sandbox.", "the label key %s is reserved", k)
+			return errReservedLabel(k)
 		}
 	}
 	return nil
+}
+
+func errReservedLabel(key string) *Error {
+	return errInvalid("Only the daemon sets this label, for a sandbox that it makes itself. Use another label.", "the label key %s is reserved", key)
 }
 
 // setHelperFields sets the helper fields of a new sandbox: the helper info

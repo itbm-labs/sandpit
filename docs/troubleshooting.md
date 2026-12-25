@@ -2052,9 +2052,8 @@ An MCP server gets the error -32003 in place of HTTP 429. See
 See [Correct problems](editors.md#correct-problems) in the page about the
 editors.
 
-- `ssh` shows "Host key verification failed" after you made a new sandbox
-  with an old name. Run `sandpit editor open NAME` or
-  `sandpit editor setup` again. See
+- `ssh` shows "Host key verification failed". Run `sandpit editor setup`
+  again. An SSH entry of your own keeps the key of an old sandbox. See
   [A new sandbox with an old name](editors.md#a-new-sandbox-with-an-old-name).
 - The editor stops while it downloads its server. The network policy
   blocks the download hosts. See

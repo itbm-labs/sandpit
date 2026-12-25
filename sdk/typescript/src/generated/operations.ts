@@ -25,6 +25,7 @@ export const API_VERSION = "1.0.0";
 export const operations = {
   acceptGuardAlert: { method: "POST", path: "/v1/guard/alerts/{id}/accept", scope: "admin", idempotencyKey: false },
   addAgent: { method: "POST", path: "/v1/agents", scope: "admin", idempotencyKey: true },
+  addSkill: { method: "POST", path: "/v1/skills", scope: "admin", idempotencyKey: false },
   answerApproval: { method: "POST", path: "/v1/approvals/{id}", scope: "admin", idempotencyKey: false },
   applySandboxChanges: { method: "POST", path: "/v1/sandboxes/{id}/apply", scope: "run", idempotencyKey: true },
   approveMcpServer: { method: "POST", path: "/v1/mcp/servers/{scope}/{name}/approve", scope: "admin", idempotencyKey: true },
@@ -54,6 +55,7 @@ export const operations = {
   deleteSandbox: { method: "DELETE", path: "/v1/sandboxes/{id}", scope: "run", idempotencyKey: false },
   deleteSandboxBudget: { method: "DELETE", path: "/v1/sandboxes/{id}/budget", scope: "run", idempotencyKey: false },
   deleteSecret: { method: "DELETE", path: "/v1/secrets/{scope}/{name}", scope: "admin", idempotencyKey: false },
+  deleteSkill: { method: "DELETE", path: "/v1/skills/{skill}", scope: "admin", idempotencyKey: false },
   deleteTemplate: { method: "DELETE", path: "/v1/templates/{id}", scope: "run", idempotencyKey: false },
   deleteToken: { method: "DELETE", path: "/v1/tokens/{id}", scope: "admin", idempotencyKey: false },
   exportSandbox: { method: "GET", path: "/v1/sandboxes/{id}/export", scope: "admin", idempotencyKey: false },
@@ -111,6 +113,7 @@ export const operations = {
   listSecrets: { method: "GET", path: "/v1/secrets", scope: "read", idempotencyKey: false },
   listServices: { method: "GET", path: "/v1/services", scope: "read", idempotencyKey: false },
   listSettings: { method: "GET", path: "/v1/system/settings/keys", scope: "admin", idempotencyKey: false },
+  listSkills: { method: "GET", path: "/v1/skills", scope: "read", idempotencyKey: false },
   listTemplates: { method: "GET", path: "/v1/templates", scope: "read", idempotencyKey: false },
   listTokens: { method: "GET", path: "/v1/tokens", scope: "admin", idempotencyKey: false },
   listVolumes: { method: "GET", path: "/v1/volumes", scope: "read", idempotencyKey: false },

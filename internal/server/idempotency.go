@@ -221,6 +221,7 @@ var idemSecretRoutes = map[string]idemSecretAnswer{
 // body can be larger than the limit of the cache.
 var idemStreamRoutes = map[string]bool{
 	"POST /v1/templates/import": true,
+	"POST /v1/skills":           true,
 	"POST /v1/sandboxes/import": true,
 }
 

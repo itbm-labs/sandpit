@@ -193,7 +193,7 @@ func definitionKits(def *agentdef.Definition) []kits.RefArgs {
 // because the paths of the workspace make them too large, the log has the
 // error, and the sandbox starts with no such files.
 func (m *manager) seedFiles(sb *Sandbox) []guestproto.SeedFile {
-	if sb.Definition == nil || sb.Helper != nil || sb.Kit != nil {
+	if sb.Definition == nil || sb.Helper != nil || hasWorkloadKit(sb) {
 		return nil
 	}
 	_, home, _, _ := m.agentIdentity(sb)

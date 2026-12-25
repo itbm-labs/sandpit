@@ -118,6 +118,7 @@ These messages are in the output of a program in the sandbox, or in
 | `is a host folder, and the token has no roots` | The token cannot use folders of the server. | Make a token with `--root` for the folder. See [Run sandboxes on a remote server](guides/remote-server.md). |
 | `http is allowed only with an IP address` | An MCP server with a name needs `https`. | Use `https`, or the IP address of the server. See [Add a remote MCP server](mcp.md#add-a-remote-mcp-server). |
 | `that no grant covers, and approvals are off` | A kit wants new permissions, and nobody can approve them. | Examine the kit, then run `sandpit kit grant REF`. See [Permissions](kits.md#permissions-grants-and-approvals). |
+| `the signature rules need a signature for ..., and no allowed key signed it` | A signature rule of your settings or of your company names this image. | Ask the publisher for a signed image, or correct the key. See [Signatures](configuration.md#signatures). |
 | `the organisation policy is not valid or expired, so Sandpit starts no sandbox:` | The signed policy of your company does not work. | Ask your administrator. See [The organisation policy is not valid](troubleshooting.md#the-organisation-policy-is-not-valid). |
 
 When your message is not on this page, search for it in

@@ -512,6 +512,7 @@ code.
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
 | `internal/daemon` | `FuzzParseMacProxy`, `FuzzParseWinProxy` |
 | `internal/daemonlog` | `FuzzFormatter` |
+| `internal/devcontainer` | `FuzzRead` |
 | `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
 | `internal/envfile` | `FuzzLoad`, `FuzzParseWithLocal` |
@@ -519,6 +520,7 @@ code.
 | `internal/gateway` | `FuzzDNS`, `FuzzNarrowOnce` |
 | `internal/gateway/netstack` | `FuzzClassify`, `FuzzDgramFrame`, `FuzzEchoRequest`, `FuzzReadDNSTCPMessage`, `FuzzStreamLink` |
 | `internal/gateway/sniff` | `FuzzParseClientHello`, `FuzzParseHTTPHead`, `FuzzSniff` |
+| `internal/gitsource` | `FuzzParse` |
 | `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzBundle`, `FuzzConfineConfig`, `FuzzConversationContains`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzRestartInfo`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzSetTOMLKeys`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
 | `internal/guest/runcwrap` | `FuzzEditSpec`, `FuzzParseArgs` |
 | `internal/guestproto` | `FuzzAgentConfig`, `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadAgentState`, `FuzzReadNetFrame`, `FuzzReadPortList`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzRemoveKitProfile`, `FuzzReviewSync`, `FuzzSSHServe`, `FuzzSpliceKitProfile`, `FuzzValidateSeeds` |
@@ -536,6 +538,7 @@ code.
 | `internal/oauth` | `FuzzCallbackQuery`, `FuzzCredentialFile`, `FuzzDeviceAnswer`, `FuzzKitSwap`, `FuzzKitTokenResponse`, `FuzzManualCode`, `FuzzManualCodeOnly`, `FuzzMatchAuthorize`, `FuzzParseBrowserURL`, `FuzzParseToken`, `FuzzParseTokenRequest`, `FuzzParseTokenResponse`, `FuzzPlaceholderJWT`, `FuzzProxyRoundTrip` |
 | `internal/ocsf` | `FuzzFromAudit`, `FuzzFromEvent` |
 | `internal/orgpolicy` | `FuzzParseDocument`, `FuzzParsePublicKey`, `FuzzVerifyBundle` |
+| `internal/osc52` | `FuzzFilter` |
 | `internal/overlay` | `FuzzOverlayWalk`, `FuzzWriteLayer` |
 | `internal/policy` | `FuzzDecide`, `FuzzDecideOrg`, `FuzzDestMatcher`, `FuzzParseFile`, `FuzzParsePattern`, `FuzzPathPattern` |
 | `internal/portfwd` | `FuzzMappingJSON`, `FuzzParseHostIP`, `FuzzParseSpec`, `FuzzReverseFrame` |
@@ -549,7 +552,9 @@ code.
 | `internal/server` | `FuzzBearer`, `FuzzCheckClientFrame`, `FuzzDecodeJSON`, `FuzzParseCheck`, `FuzzParseExit`, `FuzzPutCustomSecret` |
 | `internal/service` | `FuzzSystemdUnit` |
 | `internal/shellquote` | `FuzzPosixWord` |
+| `internal/signing` | `FuzzVerify` |
 | `internal/sinks` | `FuzzOTLPRecord`, `FuzzSinkEndpoint`, `FuzzSyslogFrame` |
+| `internal/skills` | `FuzzParseHead`, `FuzzPut` |
 | `internal/sshagent` | `FuzzAgentFrame`, `FuzzBoundedSign`, `FuzzKnownHosts`, `FuzzParseSignData`, `FuzzSessionBind` |
 | `internal/templates` | `FuzzKitManifest` |
 | `internal/templates/agentlayer` | `FuzzArchive` |

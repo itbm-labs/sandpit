@@ -36,6 +36,8 @@ class OrgConstraints:
             the feature off.
         kits_allowed (list[str] | Unset): Patterns of the kit references that sandboxes can use.
         denied_kit_capabilities (list[str] | Unset): Kit capability types that sandboxes cannot use.
+        signed_images (list[str] | Unset): Patterns of the kit and template references that need a signature of a key of
+            the organisation policy.
         sinks (list[str] | Unset): The names of the event sinks of the organisation policy. The user cannot remove them.
     """
 
@@ -51,6 +53,7 @@ class OrgConstraints:
     import_env: OrgSwitch | Unset = UNSET
     kits_allowed: list[str] | Unset = UNSET
     denied_kit_capabilities: list[str] | Unset = UNSET
+    signed_images: list[str] | Unset = UNSET
     sinks: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -103,6 +106,10 @@ class OrgConstraints:
         if not isinstance(self.denied_kit_capabilities, Unset):
             denied_kit_capabilities = self.denied_kit_capabilities
 
+        signed_images: list[str] | Unset = UNSET
+        if not isinstance(self.signed_images, Unset):
+            signed_images = self.signed_images
+
         sinks: list[str] | Unset = UNSET
         if not isinstance(self.sinks, Unset):
             sinks = self.sinks
@@ -134,6 +141,8 @@ class OrgConstraints:
             field_dict["kits_allowed"] = kits_allowed
         if denied_kit_capabilities is not UNSET:
             field_dict["denied_kit_capabilities"] = denied_kit_capabilities
+        if signed_images is not UNSET:
+            field_dict["signed_images"] = signed_images
         if sinks is not UNSET:
             field_dict["sinks"] = sinks
 
@@ -201,6 +210,8 @@ class OrgConstraints:
 
         denied_kit_capabilities = cast(list[str], d.pop("denied_kit_capabilities", UNSET))
 
+        signed_images = cast(list[str], d.pop("signed_images", UNSET))
+
         sinks = cast(list[str], d.pop("sinks", UNSET))
 
         org_constraints = cls(
@@ -216,6 +227,7 @@ class OrgConstraints:
             import_env=import_env,
             kits_allowed=kits_allowed,
             denied_kit_capabilities=denied_kit_capabilities,
+            signed_images=signed_images,
             sinks=sinks,
         )
 

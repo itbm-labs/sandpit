@@ -53,6 +53,12 @@ import (
 // bounded host also opens it for all traffic, because a local allow rule
 // can widen the kit rules (step 6).
 
+// Added kit rules. A sandbox with mixin kits on a built-in agent keeps the
+// rules of the agent. AddKitRules then sets the kit rules in place of
+// SetKitRules: steps 1 to 6 are the same, but the preset stays, and step 7
+// is the default of the preset. A bounded kit allow rule never narrows a
+// host that the preset allows. In the install phase, no one is asked.
+
 // maxKitRules is the largest number of kit rules of one phase.
 const maxKitRules = 4096
 
@@ -62,7 +68,14 @@ type kitLayer struct {
 	phase   KitPhase
 	install kitRules
 	runtime kitRules
+	// added tells that the rules add to the preset (AddKitRules). Without
+	// it, the default deny of the kits replaces the preset.
+	added bool
 }
+
+// replacesPreset tells if the default deny of the kits replaces the
+// preset. k can be nil.
+func (k *kitLayer) replacesPreset() bool { return k != nil && !k.added }
 
 // kitRules are the compiled kit rules of one phase.
 type kitRules struct {
@@ -105,7 +118,14 @@ func (k *kitLayer) has(id string) bool {
 // written to the policy file: the sandbox manager sets them again at each
 // start. Rules lists the kit rules of the current phase.
 func (e *Engine) SetKitRules(sandbox string, install, runtime []Rule) error {
-	return e.impl.setKitRules(sandbox, install, runtime)
+	return e.impl.setKitRules(sandbox, install, runtime, false)
+}
+
+// AddKitRules is SetKitRules for mixin kits on a built-in agent: the kit
+// rules add to the other rules of the sandbox, and the preset and its
+// default still apply. A deny rule of the kits wins, as with SetKitRules.
+func (e *Engine) AddKitRules(sandbox string, install, runtime []Rule) error {
+	return e.impl.setKitRules(sandbox, install, runtime, true)
 }
 
 // CheckKitRules tells if SetKitRules accepts the kit rules of a sandbox.
@@ -159,7 +179,7 @@ func (e *Engine) KitHTTPOnly(sandbox, host string, port uint16) bool {
 	return st.kitBounded(k, sandbox, &t)
 }
 
-func (e *engine) setKitRules(sandbox string, install, runtime []Rule) error {
+func (e *engine) setKitRules(sandbox string, install, runtime []Rule, added bool) error {
 	if err := validateSandboxName(sandbox); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
@@ -173,7 +193,7 @@ func (e *engine) setKitRules(sandbox string, install, runtime []Rule) error {
 		return err
 	}
 	return e.change(false, func(st *state) (bool, error) {
-		k := &kitLayer{phase: KitPhaseInstall, install: in, runtime: rt}
+		k := &kitLayer{phase: KitPhaseInstall, install: in, runtime: rt, added: added}
 		if old := st.kit[sandbox]; old != nil {
 			k.phase = old.phase
 			keepCreated(&k.install, &old.install)
@@ -419,7 +439,13 @@ func (k *kitLayer) findHTTPAllow(t *target, req *Request, forms []string) *cRule
 // rule and no local allow rule matches it.
 func (st *state) kitBounded(k *kitLayer, sandbox string, t *target) bool {
 	m, ok := k.findAllow(t)
-	return ok && m.bounded && st.findAllow(sandbox, t) == nil
+	return ok && m.bounded && !st.opensBounded(k, sandbox, t)
+}
+
+// opensBounded tells if a local allow rule, or the allow-all preset under
+// added kit rules, opens a bounded host for all traffic.
+func (st *state) opensBounded(k *kitLayer, sandbox string, t *target) bool {
+	return k.added && st.effectivePreset() == PresetAllowAll || st.findAllow(sandbox, t) != nil
 }
 
 // allowsName tells if a kit network allow rule of the current phase can
@@ -482,7 +508,7 @@ func (e *engine) kitAllow(st *state, k *kitLayer, req *Request, t *target, forms
 		return k.markHTTP(dt, e.narrow(st, req, dt, forms, d)), true
 	}
 	// A bounded host. A local allow rule opens it for all traffic.
-	if st.findAllow(req.Sandbox, t) != nil {
+	if st.opensBounded(k, req.Sandbox, t) {
 		return Decision{}, false
 	}
 	if req.Phase != PhaseHTTP {

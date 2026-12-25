@@ -441,6 +441,29 @@ CASES = [
         "/v1/system/sinks/otlp/credential",
     ),
     Case("list_driver_plugins", 200, lambda s: s.driver_plugins(), "/v1/system/plugins"),
+    Case("list_skills", 200, lambda s: s.list_skills(), "/v1/skills"),
+    Case(
+        "add_skill",
+        200,
+        lambda s: s.add_skill(
+            TAR, source="/s", scope="project", workspace="/w", agents=["claude", "codex"], replace=True
+        ),
+        "/v1/skills",
+        [
+            ("source", "/s"),
+            ("scope", "project"),
+            ("workspace", "/w"),
+            ("agents", "claude,codex"),
+            ("replace", "true"),
+        ],
+    ),
+    Case(
+        "delete_skill",
+        204,
+        lambda s: s.remove_skill("pdf", scope="project", workspace="/w"),
+        "/v1/skills/pdf",
+        [("scope", "project"), ("workspace", "/w")],
+    ),
     Case("get_agent", 200, lambda s: s.agent("claude"), "/v1/agents/claude"),
     Case(
         "add_agent",

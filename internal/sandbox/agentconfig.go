@@ -31,8 +31,9 @@ import (
 //     never writes these files to the host.
 //   - The copy follows no link that a program in a sandbox can make
 //     (writableFolders, and links.go of package agentconfig).
-//   - A kit sandbox has no agent of an adapter that Sandpit can rely on, and
-//     a helper sandbox has no agent: they get no configuration.
+//   - A sandbox with a workload kit has no agent of an adapter that Sandpit
+//     can rely on, and a helper sandbox has no agent: they get no
+//     configuration.
 //   - An error does not stop the start. The sandbox gets a warning.
 
 // agentConfigPrefix starts each warning about the configuration of the user.
@@ -41,7 +42,7 @@ const agentConfigPrefix = "Your configuration of the agent: "
 // takesAgentConfig tells if the sandbox can get the configuration of the
 // user.
 func takesAgentConfig(sb *Sandbox) (*agents.UserConfig, bool) {
-	if sb.Helper != nil || sb.Kit != nil {
+	if sb.Helper != nil || hasWorkloadKit(sb) {
 		return nil, false
 	}
 	ag, ok := sb.adapter(nil)
@@ -83,13 +84,19 @@ func checkAgentConfigRequest(req CreateRequest, ag agents.Agent) *Error {
 	if req.AgentConfig == nil || !*req.AgentConfig {
 		return nil
 	}
-	if len(req.Kits) > 0 || req.helper != nil {
-		return errInvalid("Leave out --agent-config (agent_config in the API).", "a sandbox with kits cannot get your configuration of the agent")
+	if req.helper != nil {
+		return errKitAgentConfig()
 	}
 	if ag.UserConfig == nil {
 		return errInvalid("Leave out --agent-config (agent_config in the API).", "the agent %s has no configuration that Sandpit can share", ag.Name)
 	}
 	return nil
+}
+
+// errKitAgentConfig is the error for a sandbox whose workload is not a
+// built-in agent.
+func errKitAgentConfig() *Error {
+	return errInvalid("Leave out --agent-config (agent_config in the API).", "a sandbox with a workload kit cannot get your configuration of the agent")
 }
 
 // checkReuseAgentConfig refuses a create that gives another value than the
@@ -132,13 +139,18 @@ func (m *manager) addAgentConfig(e *entry, spec *backend.Spec) {
 		}
 	}
 	spec.Guest.AgentConfig = cfg
-	if !m.sharesAgentConfig(sb) {
-		return
+	var res agentconfig.Result
+	if m.sharesAgentConfig(sb) {
+		var err error
+		if res, err = m.stageAgentConfig(uc, dir); err != nil {
+			m.log.Warn("cannot copy the configuration of the user for the agent", "sandbox", sb.Name, "err", err)
+			m.setAgentConfigWarnings(e, []string{"the sandbox does not get it, because the copy failed: " + err.Error()})
+			res = agentconfig.Result{}
+			_ = os.RemoveAll(dir) // No half copy under the skills.
+		}
 	}
-	res, err := m.stageAgentConfig(uc, dir)
-	if err != nil {
-		m.log.Warn("cannot copy the configuration of the user for the agent", "sandbox", sb.Name, "err", err)
-		m.setAgentConfigWarnings(e, []string{"the sandbox does not get it, because the copy failed: " + err.Error()})
+	m.addSkills(e, sb, dir, &res)
+	if res.Text == "" && len(res.Links) == 0 && len(res.Notes) == 0 {
 		return
 	}
 	notes := res.Notes

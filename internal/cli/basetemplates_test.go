@@ -85,7 +85,7 @@ func TestTemplateBuildBase(t *testing.T) {
 		{"registry.example.com/mine:1", "registry.example.com/mine:1"},
 	} {
 		h.mustRun(0, "template", "build", "-t", "my-tools:1", "--base", tc.base, "app")
-		if bc := builderCreates(t, h); len(bc) != i+1 || *bc[i].Template != tc.want {
+		if bc := builderCreates(t, h); len(bc) != i+1 || *bc[i].Template != tc.want || bc[i].Builder == nil {
 			t.Errorf("--base %s: builder creates = %+v", tc.base, bc)
 		}
 	}

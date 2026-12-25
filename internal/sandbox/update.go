@@ -74,6 +74,10 @@ type UpdateRequest struct {
 	RestartPolicy *RestartPolicy
 	IdleTimeout   *time.Duration
 	AutoRemove    *bool
+	// Labels are labels to set, and RemoveLabels are keys to remove. The
+	// other labels stay. CheckLabels checks the result.
+	Labels       map[string]string
+	RemoveLabels []string
 }
 
 // currentSettings returns the settings that sb has now.
@@ -237,6 +241,10 @@ func (m *manager) updateSettings(ctx context.Context, key string, req UpdateRequ
 	if xerr := checkLifecycle(policy, idle, remove); xerr != nil {
 		return nil, xerr
 	}
+	labels, xerr := newLabels(sb.Labels, req)
+	if xerr != nil {
+		return nil, xerr
+	}
 	next, warnings, xerr := m.newSettings(ctx, e, sb, req)
 	if xerr != nil {
 		return nil, xerr
@@ -248,6 +256,7 @@ func (m *manager) updateSettings(ctx context.Context, key string, req UpdateRequ
 	s := e.sb
 	old := *s
 	s.RestartPolicy, s.IdleTimeout, s.AutoRemove = normalPolicy(policy), idle, remove
+	s.Labels = labels
 	if liveDisk && s.Resources.DiskBytes != next.Resources.DiskBytes {
 		// diskLoop reads the limit at each check. newSettings refused a
 		// limit below the use, so no margin is necessary.
@@ -271,6 +280,7 @@ func (m *manager) updateSettings(ctx context.Context, key string, req UpdateRequ
 		// and changes nothing.
 		m.mu.Lock()
 		s.RestartPolicy, s.IdleTimeout, s.AutoRemove = old.RestartPolicy, old.IdleTimeout, old.AutoRemove
+		s.Labels = old.Labels
 		s.DiskStop, s.Pending = old.DiskStop, old.Pending
 		s.setSettings(old.currentSettings())
 		m.mu.Unlock()
@@ -306,6 +316,28 @@ func (m *manager) keepsSettings(ctx context.Context, e *entry) bool {
 	}
 	st, err := drv.Status(ctx, id)
 	return err != nil || st.State == backend.StateRunning
+}
+
+// newLabels returns the labels of a sandbox with the labels have after req.
+func newLabels(have map[string]string, req UpdateRequest) (map[string]string, *Error) {
+	if len(req.Labels)+len(req.RemoveLabels) == 0 {
+		return have, nil
+	}
+	for _, k := range reservedLabels {
+		if _, ok := req.Labels[k]; ok || slices.Contains(req.RemoveLabels, k) {
+			return nil, errReservedLabel(k)
+		}
+	}
+	next := map[string]string{}
+	maps.Copy(next, have)
+	for _, k := range req.RemoveLabels {
+		if _, ok := req.Labels[k]; ok {
+			return nil, errInvalid("", "the label %q is to set and to remove", cleanText(k, 64))
+		}
+		delete(next, k)
+	}
+	maps.Copy(next, req.Labels)
+	return checkLabels(next)
 }
 
 // changedNames returns the names of the variables that are not the same in

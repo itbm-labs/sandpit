@@ -55,6 +55,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/server"
+	"github.com/itbm-labs/sandpit/internal/skills"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/internal/usage"
@@ -537,6 +538,10 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	go d.usage.Watch(mctx, d.bus)
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
+	skillStore := skills.NewStore(p.SkillsDir())
+	if err := skillStore.Clean(); err != nil {
+		log.Warn("cannot remove the half skills of an earlier daemon", "err", err)
+	}
 	userAgents := agentdef.NewStore(p.AgentsDir())
 	var mcpLink atomic.Pointer[mcpgw.Service]
 	d.manager, err = newManager(mctx, sandbox.Options{
@@ -585,6 +590,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Mirror: d.mirror,
 		// Kits that ask for more than their grant are a kit approval.
 		KitGrants: kitGrants,
+		Skills:    skillStore,
 		AskKit:    d.appr.AskKit,
 		// An agent update writes the version into the settings file.
 		SetAgentVersion: d.live.SetAgentVersion,
@@ -686,6 +692,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Mirror: d.mirror,
 		// GET /v1/kits/grants and DELETE /v1/kits/grants/{id}.
 		KitGrants: kitGrants,
+		// The routes /v1/skills.
+		Skills: skillStore,
 		// GET /v1/policy/org and POST /v1/policy/org/reload.
 		Org: d.org,
 		// The tokens of the API, and SystemInfo.daemon_id.

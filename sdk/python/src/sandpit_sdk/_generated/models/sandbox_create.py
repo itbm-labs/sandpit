@@ -67,6 +67,13 @@ class SandboxCreate:
             the agent. For the agent `shell`, it selects the template. When
             the request finds a sandbox that exists and whose base template
             has less than the short name asks for, the error is `conflict`.
+        base_image (str | Unset): An image of your own that gets the files of the agent, for
+            example the image of a dev container. The daemon makes the
+            official template of the agent on this image, in the place of
+            the base image of the settings. The value is a registry
+            reference. An image that you imported needs no registry. It does
+            not work with `template`. For the agent `shell`, it is the
+            template. The daemon has the function `base-image`.
         backend (str | Unset): Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
             `microvm`. The default comes from the settings. `auto` selects
             the microVM backend of the host when it is available, and
@@ -151,6 +158,11 @@ class SandboxCreate:
             sandbox, read-only: the instructions, the skills, the commands
             and the subagents. Never a login, a hook, a plug-in or an MCP
             server. The default comes from the setting `agent_config`.
+        personal (bool | Unset): Give the sandbox the personal setup of the settings (`personal`):
+            the packages, the dotfiles, the shell, the Git identity and the
+            environment values of the user. The default is true. A daemon
+            with no personal setup ignores the value. The daemon has the
+            function `personal`.
         labels (SandboxCreateLabels | Unset): Labels of the sandbox, for tools such as `sandpit env up`. A
             sandbox has at most 32 labels. A key has 1 to 128 characters:
             lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
@@ -158,7 +170,9 @@ class SandboxCreate:
             of printable text.
         start (bool | Unset):  Default: True.
         kits (list[KitRefArgs] | Unset): The kits of the sandbox: the workload kit first, then the mixin
-            kits. Each reference is a registry reference or
+            kits. With mixin kits only, the built-in agent of the request
+            takes the place of the workload kit, and the kits add to its
+            template. Each reference is a registry reference or
             `oci-layout:PATH[:TAG]` on the daemon host. Build a kit folder
             first with `sandpit kit build`.
         reject_capabilities (list[str] | Unset): Optional capability types of the kits to turn off, for example `ssh-
@@ -212,6 +226,7 @@ class SandboxCreate:
     workspace: str | Unset = UNSET
     mode: WorkspaceMode | Unset = UNSET
     template: str | Unset = UNSET
+    base_image: str | Unset = UNSET
     backend: str | Unset = UNSET
     resources: Resources | Unset = UNSET
     mounts: list[Mount] | Unset = UNSET
@@ -233,6 +248,7 @@ class SandboxCreate:
     start_agent: bool | Unset = UNSET
     allow_sensitive_folders: bool | Unset = UNSET
     agent_config: bool | Unset = UNSET
+    personal: bool | Unset = UNSET
     labels: SandboxCreateLabels | Unset = UNSET
     start: bool | Unset = True
     kits: list[KitRefArgs] | Unset = UNSET
@@ -261,6 +277,8 @@ class SandboxCreate:
             mode = self.mode.value
 
         template = self.template
+
+        base_image = self.base_image
 
         backend = self.backend
 
@@ -334,6 +352,8 @@ class SandboxCreate:
 
         agent_config = self.agent_config
 
+        personal = self.personal
+
         labels: dict[str, Any] | Unset = UNSET
         if not isinstance(self.labels, Unset):
             labels = self.labels.to_dict()
@@ -396,6 +416,8 @@ class SandboxCreate:
             field_dict["mode"] = mode
         if template is not UNSET:
             field_dict["template"] = template
+        if base_image is not UNSET:
+            field_dict["base_image"] = base_image
         if backend is not UNSET:
             field_dict["backend"] = backend
         if resources is not UNSET:
@@ -438,6 +460,8 @@ class SandboxCreate:
             field_dict["allow_sensitive_folders"] = allow_sensitive_folders
         if agent_config is not UNSET:
             field_dict["agent_config"] = agent_config
+        if personal is not UNSET:
+            field_dict["personal"] = personal
         if labels is not UNSET:
             field_dict["labels"] = labels
         if start is not UNSET:
@@ -499,6 +523,8 @@ class SandboxCreate:
             mode = WorkspaceMode(_mode)
 
         template = d.pop("template", UNSET)
+
+        base_image = d.pop("base_image", UNSET)
 
         backend = d.pop("backend", UNSET)
 
@@ -581,6 +607,8 @@ class SandboxCreate:
 
         agent_config = d.pop("agent_config", UNSET)
 
+        personal = d.pop("personal", UNSET)
+
         _labels = d.pop("labels", UNSET)
         labels: SandboxCreateLabels | Unset
         if isinstance(_labels, Unset):
@@ -652,6 +680,7 @@ class SandboxCreate:
             workspace=workspace,
             mode=mode,
             template=template,
+            base_image=base_image,
             backend=backend,
             resources=resources,
             mounts=mounts,
@@ -673,6 +702,7 @@ class SandboxCreate:
             start_agent=start_agent,
             allow_sensitive_folders=allow_sensitive_folders,
             agent_config=agent_config,
+            personal=personal,
             labels=labels,
             start=start,
             kits=kits,

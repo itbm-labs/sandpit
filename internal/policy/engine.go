@@ -218,8 +218,9 @@ func (e *engine) rules(sandbox string, includePreset bool) []Rule {
 		for _, r := range k.active().rules {
 			out = append(out, cloneRule(r.Rule))
 		}
-		// The preset does not apply to a sandbox with kit rules.
-		includePreset = false
+		// The default deny of the kits replaces the preset, unless the
+		// kit rules only add to it.
+		includePreset = includePreset && k.added
 	}
 	if includePreset {
 		switch st.effectivePreset() {

@@ -520,7 +520,13 @@ func TestApplySetupFails(t *testing.T) {
 	if ri := res.Items[0]; ri.Action != ResultCreated || ri.Setup != 1 || ri.Error == "" {
 		t.Fatalf("result %+v", ri)
 	}
-	// The sandbox stays, and the setup does not run again.
+	// The sandbox stays. With a daemon that cannot keep the state of the
+	// setup, the setup does not run again.
+	e.srv.Lock()
+	for _, sb := range e.srv.Sandboxes {
+		delete(*sb.Labels, LabelSetup)
+	}
+	e.srv.Unlock()
 	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{value: secretValue}})
 	if err != nil || res.Items[0].Action != ResultUnchanged {
 		t.Fatalf("second Apply = %+v, %v", res.Items, err)

@@ -1600,6 +1600,24 @@ func (e ShutdownResultStatus) Valid() bool {
 	}
 }
 
+// Defines values for SkillScope.
+const (
+	SkillScopeProject SkillScope = "project"
+	SkillScopeUser    SkillScope = "user"
+)
+
+// Valid indicates whether the value is a known member of the SkillScope enum.
+func (e SkillScope) Valid() bool {
+	switch e {
+	case SkillScopeProject:
+		return true
+	case SkillScopeUser:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TLSClientBundleFormat.
 const (
 	TLSClientBundleFormatV1 TLSClientBundleFormat = "sandpit-tls-client/1"
@@ -3100,7 +3118,11 @@ type Kit struct {
 	Ref string `json:"ref"`
 
 	// Refs All references of the kit image on the host.
-	Refs      *[]string `json:"refs,omitempty"`
+	Refs *[]string `json:"refs,omitempty"`
+
+	// SignedBy The fingerprints of the allowed keys that signed the image. Not
+	// set when no signature rule names the image.
+	SignedBy  *[]string `json:"signed_by,omitempty"`
 	SizeBytes int64     `json:"size_bytes"`
 	SourceUrl *string   `json:"source_url,omitempty"`
 	Version   *string   `json:"version,omitempty"`
@@ -3186,6 +3208,10 @@ type KitGrantRequest struct {
 	// in it, the daemon stores no grant and the answer is `conflict`.
 	Accept *[]string `json:"accept,omitempty"`
 
+	// Agent The built-in agent that takes the place of the workload kit when
+	// no kit is one, for example `claude`. The default is `shell`.
+	Agent *string `json:"agent,omitempty"`
+
 	// Kits The workload kit first, then the mixin kits.
 	Kits []KitRefArgs `json:"kits"`
 
@@ -3195,6 +3221,10 @@ type KitGrantRequest struct {
 
 // KitInspectRequest defines model for KitInspectRequest.
 type KitInspectRequest struct {
+	// Agent The built-in agent that takes the place of the workload kit when
+	// no kit is one, for example `claude`. The default is `shell`.
+	Agent *string `json:"agent,omitempty"`
+
 	// Kits The workload kit first, then the mixin kits.
 	Kits []KitRefArgs `json:"kits"`
 
@@ -3927,6 +3957,9 @@ type OrgConstraints struct {
 
 	// Plugins `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
 	Plugins *OrgSwitch `json:"plugins,omitempty"`
+
+	// SignedImages Patterns of the kit and template references that need a signature of a key of the organisation policy.
+	SignedImages *[]string `json:"signed_images,omitempty"`
 
 	// Sinks The names of the event sinks of the organisation policy. The user cannot remove them.
 	Sinks *[]string `json:"sinks,omitempty"`
@@ -4858,6 +4891,9 @@ type Sandbox struct {
 	// `shadow_files` has the items of the new `shadows` that are files.
 	Pending *SandboxPending `json:"pending,omitempty"`
 
+	// Personal False when the sandbox was made without the personal setup of the settings. Else the field is not there.
+	Personal *bool `json:"personal,omitempty"`
+
 	// Ports The published ports of the sandbox, with their live state.
 	Ports *[]Port `json:"ports,omitempty"`
 
@@ -5052,6 +5088,15 @@ type SandboxCreate struct {
 	// host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
 	Backend *string `json:"backend,omitempty"`
 
+	// BaseImage An image of your own that gets the files of the agent, for
+	// example the image of a dev container. The daemon makes the
+	// official template of the agent on this image, in the place of
+	// the base image of the settings. The value is a registry
+	// reference. An image that you imported needs no registry. It does
+	// not work with `template`. For the agent `shell`, it is the
+	// template. The daemon has the function `base-image`.
+	BaseImage *string `json:"base_image,omitempty"`
+
 	// Builder Makes the sandbox a builder sandbox for one build of an image. The
 	// client has a lease on it. When the client does not renew the lease in
 	// time (`renewLease`), the daemon ends the build. End the lease with
@@ -5104,7 +5149,9 @@ type SandboxCreate struct {
 	KitOptions *KitOptions `json:"kit_options,omitempty"`
 
 	// Kits The kits of the sandbox: the workload kit first, then the mixin
-	// kits. Each reference is a registry reference or
+	// kits. With mixin kits only, the built-in agent of the request
+	// takes the place of the workload kit, and the kits add to its
+	// template. Each reference is a registry reference or
 	// `oci-layout:PATH[:TAG]` on the daemon host. Build a kit folder
 	// first with `sandpit kit build`.
 	Kits *[]KitRefArgs `json:"kits,omitempty"`
@@ -5157,6 +5204,13 @@ type SandboxCreate struct {
 
 	// Name Sandbox name. The default is `<agent>-<workspace folder name>`.
 	Name *string `json:"name,omitempty"`
+
+	// Personal Give the sandbox the personal setup of the settings (`personal`):
+	// the packages, the dotfiles, the shell, the Git identity and the
+	// environment values of the user. The default is true. A daemon
+	// with no personal setup ignores the value. The daemon has the
+	// function `personal`.
+	Personal *bool `json:"personal,omitempty"`
 
 	// Ports Guest ports to publish on the host, as for `POST
 	// /v1/sandboxes/{id}/ports`. The daemon reserves the host ports
@@ -5387,6 +5441,13 @@ type SandboxKit struct {
 
 // SandboxKitSummary The kits of a sandbox. Set only for a sandbox with kits.
 type SandboxKitSummary struct {
+	// AgentBase True when the kits are mixin kits on the template of the built-in
+	// agent of the sandbox. False when a workload kit gives the image.
+	AgentBase *bool `json:"agent_base,omitempty"`
+
+	// AgentTemplate The template of the agent under the mixin kits, of the last create or recreate.
+	AgentTemplate *string `json:"agent_template,omitempty"`
+
 	// Phase `install`: the install hooks of the kits run. `runtime`: the install is complete.
 	Phase *KitPhase `json:"phase,omitempty"`
 
@@ -5494,8 +5555,16 @@ type SandboxUpdate struct {
 	// IdleTimeoutSeconds See `SandboxCreate`. 0 turns the idle timeout off.
 	IdleTimeoutSeconds *int64 `json:"idle_timeout_seconds,omitempty"`
 
+	// Labels Labels to set, by key, with the rules of `SandboxCreate`. The
+	// other labels stay. They apply at once. The daemon has the
+	// function `update-labels`.
+	Labels *map[string]string `json:"labels,omitempty"`
+
 	// RemoveEnv Names of environment variables to remove.
 	RemoveEnv *[]string `json:"remove_env,omitempty"`
+
+	// RemoveLabels Keys of labels to remove. A key that the sandbox does not have is not an error.
+	RemoveLabels *[]string `json:"remove_labels,omitempty"`
 
 	// RemoveMounts Guest paths of the extra mounts to remove.
 	RemoveMounts *[]string `json:"remove_mounts,omitempty"`
@@ -5877,6 +5946,44 @@ type ShutdownResult struct {
 // ShutdownResultStatus defines model for ShutdownResult.Status.
 type ShutdownResultStatus string
 
+// Skill A skill of the store. `name`, `description` and `license` come from
+// the author of the skill, so they are untrusted text.
+type Skill struct {
+	AddedAt time.Time `json:"added_at"`
+
+	// Agents The agents that get the skill. It is absent when all agents get it.
+	Agents *[]string `json:"agents,omitempty"`
+	Bytes  int64     `json:"bytes"`
+
+	// Commit The full commit of a Git source.
+	Commit      *string `json:"commit,omitempty"`
+	Description *string `json:"description,omitempty"`
+
+	// Digest The digest of the names, the modes and the content of the files.
+	Digest string `json:"digest"`
+	Files  int    `json:"files"`
+
+	// License The license of `SKILL.md`, or the name and the first line of the license file.
+	License *string    `json:"license,omitempty"`
+	Name    string     `json:"name"`
+	Path    *string    `json:"path,omitempty"`
+	Ref     *string    `json:"ref,omitempty"`
+	Scope   SkillScope `json:"scope"`
+
+	// Source The folder or the Git URL. A folder is a path on the computer that added the skill.
+	Source    string    `json:"source"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Workspace *string   `json:"workspace,omitempty"`
+}
+
+// SkillList defines model for SkillList.
+type SkillList struct {
+	Items []Skill `json:"items"`
+}
+
+// SkillScope defines model for SkillScope.
+type SkillScope string
+
 // SystemInfo defines model for SystemInfo.
 type SystemInfo struct {
 	// ApiAddress The address of the API: `unix:///path/to/sandpitd.sock`, or `npipe:////./pipe/NAME` on Windows.
@@ -5906,6 +6013,9 @@ type SystemInfo struct {
 	// `sensitive-folders`: a create and an update have
 	// `allow_sensitive_folders`.
 	// `agent-config`: a create has `agent_config`.
+	// `update-labels`: an update has `labels` and `remove_labels`.
+	// `base-image`: a create has `base_image`.
+	// `personal`: a create has `personal`.
 	Features *[]string `json:"features,omitempty"`
 
 	// KitCapabilities The capability types of kits that this daemon supports, for example `network-policy@2`.
@@ -6045,6 +6155,10 @@ type Template struct {
 	// `disk_bytes` minus `shared_bytes` of each one, and add the share
 	// of each `id` one time.
 	Shares *[]TemplateShare `json:"shares,omitempty"`
+
+	// SignedBy The fingerprints of the allowed keys that signed the image. Not
+	// set when no signature rule names the image.
+	SignedBy *[]string `json:"signed_by,omitempty"`
 
 	// SizeBytes The size of the unpacked root file system, also of the parts that
 	// other templates share. It is 0 when the template has only a base
@@ -6916,6 +7030,45 @@ type StartSecretLoginParams struct {
 	// repeated key returns the first response again (the API description
 	// gives the exceptions). The daemon ignores the key on a `PUT`.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// AddSkillParams defines parameters for AddSkill.
+type AddSkillParams struct {
+	// Source The folder or the Git URL that the skill comes from. A URL must not hold a password.
+	Source string `form:"source" json:"source"`
+
+	// Name The name of the skill. The default is the name in `SKILL.md`.
+	Name *string `form:"name,omitempty" json:"name,omitempty"`
+
+	// Commit The full commit of a Git source.
+	Commit *string `form:"commit,omitempty" json:"commit,omitempty"`
+
+	// Ref The branch, the tag or the commit that the user gave for a Git source.
+	Ref *string `form:"ref,omitempty" json:"ref,omitempty"`
+
+	// Path The folder of the skill in the repository.
+	Path *string `form:"path,omitempty" json:"path,omitempty"`
+
+	// Scope `user` gives the skill to each sandbox. `project` gives it to the sandboxes of `workspace`.
+	Scope *SkillScope `form:"scope,omitempty" json:"scope,omitempty"`
+
+	// Workspace The absolute path of the project folder on the daemon host, for the scope `project`.
+	Workspace *string `form:"workspace,omitempty" json:"workspace,omitempty"`
+
+	// Agents The agents that get the skill, with commas. The default is all agents.
+	Agents *string `form:"agents,omitempty" json:"agents,omitempty"`
+
+	// Replace Replace the skill with the same name in the same scope. Without it, such a skill gives `conflict`.
+	Replace *bool `form:"replace,omitempty" json:"replace,omitempty"`
+}
+
+// DeleteSkillParams defines parameters for DeleteSkill.
+type DeleteSkillParams struct {
+	// Scope The scope of the skill. The default is `user`.
+	Scope *SkillScope `form:"scope,omitempty" json:"scope,omitempty"`
+
+	// Workspace The project folder, for the scope `project`.
+	Workspace *string `form:"workspace,omitempty" json:"workspace,omitempty"`
 }
 
 // GetDaemonProfileParams defines parameters for GetDaemonProfile.
@@ -8956,6 +9109,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/services (the `ListServices` operationId).
 	ListServices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSkills List the skills on the host.
+	//
+	// The name, the description and the license of a skill come from its
+	// author, so they are untrusted. Show them only as escaped text.
+	//
+	// Corresponds with GET /v1/skills (the `ListSkills` operationId).
+	ListSkills(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddSkillWithBody Add a skill, or replace one.
+	//
+	// The body is a tar stream with the files of one skill. `SKILL.md` is
+	// in the top folder. The stream has only files and folders, at most
+	// 2000 files and 64 MiB. A sandbox gets the skill read-only at its next
+	// start.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/skills (the `AddSkill` operationId).
+	AddSkillWithBody(ctx context.Context, params *AddSkillParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteSkill Remove a skill.
+	//
+	// Corresponds with DELETE /v1/skills/{skill} (the `DeleteSkill` operationId).
+	DeleteSkill(ctx context.Context, skill string, params *DeleteSkillParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ClearBuildCache Remove the build cache.
 	//
@@ -12432,6 +12610,61 @@ func (c *Client) VerifySecret(ctx context.Context, scope string, name string, re
 // Corresponds with GET /v1/services (the `ListServices` operationId).
 func (c *Client) ListServices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListServicesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListSkills List the skills on the host.
+//
+// The name, the description and the license of a skill come from its
+// author, so they are untrusted. Show them only as escaped text.
+//
+// Corresponds with GET /v1/skills (the `ListSkills` operationId).
+func (c *Client) ListSkills(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSkillsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddSkillWithBody Add a skill, or replace one.
+//
+// The body is a tar stream with the files of one skill. `SKILL.md` is
+// in the top folder. The stream has only files and folders, at most
+// 2000 files and 64 MiB. A sandbox gets the skill read-only at its next
+// start.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/skills (the `AddSkill` operationId).
+func (c *Client) AddSkillWithBody(ctx context.Context, params *AddSkillParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddSkillRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteSkill Remove a skill.
+//
+// Corresponds with DELETE /v1/skills/{skill} (the `DeleteSkill` operationId).
+func (c *Client) DeleteSkill(ctx context.Context, skill string, params *DeleteSkillParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteSkillRequest(c.Server, skill, params)
 	if err != nil {
 		return nil, err
 	}
@@ -18557,6 +18790,254 @@ func NewListServicesRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListSkillsRequest constructs an http.Request for the ListSkills method
+func NewListSkillsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/skills"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddSkillRequestWithBody constructs an http.Request for the AddSkill method, with any body, and a specified content type
+func NewAddSkillRequestWithBody(server string, params *AddSkillParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/skills"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "source", params.Source, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.Name != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "name", *params.Name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Commit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "commit", *params.Commit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Ref != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "ref", *params.Ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Path != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "path", *params.Path, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Scope != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "scope", *params.Scope, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Workspace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "workspace", *params.Workspace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Agents != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agents", *params.Agents, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Replace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "replace", *params.Replace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteSkillRequest constructs an http.Request for the DeleteSkill method
+func NewDeleteSkillRequest(server string, skill string, params *DeleteSkillParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "skill", skill, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/skills/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Scope != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "scope", *params.Scope, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Workspace != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "workspace", *params.Workspace, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewClearBuildCacheRequest constructs an http.Request for the ClearBuildCache method
 func NewClearBuildCacheRequest(server string) (*http.Request, error) {
 	var err error
@@ -21823,6 +22304,35 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/services (the `ListServices` operationId).
 	ListServicesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListServicesResponse, error)
+
+	// ListSkillsWithResponse List the skills on the host.
+	//
+	// The name, the description and the license of a skill come from its
+	// author, so they are untrusted. Show them only as escaped text.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/skills (the `ListSkills` operationId).
+	ListSkillsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSkillsResponse, error)
+
+	// AddSkillWithBodyWithResponse Add a skill, or replace one.
+	//
+	// The body is a tar stream with the files of one skill. `SKILL.md` is
+	// in the top folder. The stream has only files and folders, at most
+	// 2000 files and 64 MiB. A sandbox gets the skill read-only at its next
+	// start.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/skills (the `AddSkill` operationId).
+	AddSkillWithBodyWithResponse(ctx context.Context, params *AddSkillParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddSkillResponse, error)
+
+	// DeleteSkillWithResponse Remove a skill.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/skills/{skill} (the `DeleteSkill` operationId).
+	DeleteSkillWithResponse(ctx context.Context, skill string, params *DeleteSkillParams, reqEditors ...RequestEditorFn) (*DeleteSkillResponse, error)
 
 	// ClearBuildCacheWithResponse Remove the build cache.
 	//
@@ -26958,6 +27468,143 @@ func (r ListServicesResponse) ContentType() string {
 	return ""
 }
 
+type ListSkillsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SkillList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListSkillsResponse) GetJSON200() *SkillList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListSkillsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListSkillsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSkillsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSkillsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListSkillsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AddSkillResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Skill
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r AddSkillResponse) GetJSON200() *Skill {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AddSkillResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddSkillResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddSkillResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddSkillResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddSkillResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteSkillResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DeleteSkillResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteSkillResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteSkillResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteSkillResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteSkillResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ClearBuildCacheResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -31080,6 +31727,53 @@ func (c *ClientWithResponses) ListServicesWithResponse(ctx context.Context, reqE
 	return ParseListServicesResponse(rsp)
 }
 
+// ListSkillsWithResponse List the skills on the host.
+//
+// The name, the description and the license of a skill come from its
+// author, so they are untrusted. Show them only as escaped text.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/skills (the `ListSkills` operationId).
+func (c *ClientWithResponses) ListSkillsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSkillsResponse, error) {
+	rsp, err := c.ListSkills(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSkillsResponse(rsp)
+}
+
+// AddSkillWithBodyWithResponse Add a skill, or replace one.
+//
+// The body is a tar stream with the files of one skill. `SKILL.md` is
+// in the top folder. The stream has only files and folders, at most
+// 2000 files and 64 MiB. A sandbox gets the skill read-only at its next
+// start.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/skills (the `AddSkill` operationId).
+func (c *ClientWithResponses) AddSkillWithBodyWithResponse(ctx context.Context, params *AddSkillParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddSkillResponse, error) {
+	rsp, err := c.AddSkillWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddSkillResponse(rsp)
+}
+
+// DeleteSkillWithResponse Remove a skill.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/skills/{skill} (the `DeleteSkill` operationId).
+func (c *ClientWithResponses) DeleteSkillWithResponse(ctx context.Context, skill string, params *DeleteSkillParams, reqEditors ...RequestEditorFn) (*DeleteSkillResponse, error) {
+	rsp, err := c.DeleteSkill(ctx, skill, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteSkillResponse(rsp)
+}
+
 // ClearBuildCacheWithResponse Remove the build cache.
 //
 // Removes the builder sandboxes that keep the build cache and that no
@@ -35034,6 +35728,101 @@ func ParseListServicesResponse(rsp *http.Response) (*ListServicesResponse, error
 	return response, nil
 }
 
+// ParseListSkillsResponse parses an HTTP response from a ListSkillsWithResponse call
+func ParseListSkillsResponse(rsp *http.Response) (*ListSkillsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSkillsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SkillList
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddSkillResponse parses an HTTP response from a AddSkillWithResponse call
+func ParseAddSkillResponse(rsp *http.Response) (*AddSkillResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddSkillResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Skill
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteSkillResponse parses an HTTP response from a DeleteSkillWithResponse call
+func ParseDeleteSkillResponse(rsp *http.Response) (*DeleteSkillResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteSkillResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseClearBuildCacheResponse parses an HTTP response from a ClearBuildCacheWithResponse call
 func ParseClearBuildCacheResponse(rsp *http.Response) (*ClearBuildCacheResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -36359,6 +37148,15 @@ type ServerInterface interface {
 	// ListServices List the built-in credential services.
 	// (GET /v1/services)
 	ListServices(w http.ResponseWriter, r *http.Request)
+	// ListSkills List the skills on the host.
+	// (GET /v1/skills)
+	ListSkills(w http.ResponseWriter, r *http.Request)
+	// AddSkill Add a skill, or replace one.
+	// (POST /v1/skills)
+	AddSkill(w http.ResponseWriter, r *http.Request, params AddSkillParams)
+	// DeleteSkill Remove a skill.
+	// (DELETE /v1/skills/{skill})
+	DeleteSkill(w http.ResponseWriter, r *http.Request, skill string, params DeleteSkillParams)
 	// ClearBuildCache Remove the build cache.
 	// (DELETE /v1/system/build-cache)
 	ClearBuildCache(w http.ResponseWriter, r *http.Request)
@@ -40419,6 +41217,212 @@ func (siw *ServerInterfaceWrapper) ListServices(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// ListSkills operation middleware
+func (siw *ServerInterfaceWrapper) ListSkills(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSkills(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddSkill operation middleware
+func (siw *ServerInterfaceWrapper) AddSkill(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AddSkillParams
+
+	// ------------- Required query parameter "source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "source", r.URL.Query(), &params.Source, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "source"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "name" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "name", r.URL.Query(), &params.Name, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "name"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "commit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "commit", r.URL.Query(), &params.Commit, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "commit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "commit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ref" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ref", r.URL.Query(), &params.Ref, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ref"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "scope" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "scope", r.URL.Query(), &params.Scope, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "scope"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "workspace" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "workspace", r.URL.Query(), &params.Workspace, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "workspace"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "workspace", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "agents" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "agents", r.URL.Query(), &params.Agents, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agents"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agents", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "replace" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "replace", r.URL.Query(), &params.Replace, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "replace"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "replace", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddSkill(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteSkill operation middleware
+func (siw *ServerInterfaceWrapper) DeleteSkill(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "skill" -------------
+	var skill string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "skill", r.PathValue("skill"), &skill, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "skill", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteSkillParams
+
+	// ------------- Optional query parameter "scope" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "scope", r.URL.Query(), &params.Scope, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "scope"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "workspace" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "workspace", r.URL.Query(), &params.Workspace, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "workspace"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "workspace", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteSkill(w, r, skill, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ClearBuildCache operation middleware
 func (siw *ServerInterfaceWrapper) ClearBuildCache(w http.ResponseWriter, r *http.Request) {
 
@@ -41495,6 +42499,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/push", wrapper.PushTemplate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/templates/{id}/archive", wrapper.ExportTemplate)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/templates/{id}", wrapper.DeleteTemplate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/skills", wrapper.ListSkills)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/skills", wrapper.AddSkill)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/skills/{skill}", wrapper.DeleteSkill)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/events", wrapper.GetEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/info", wrapper.GetSystemInfo)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/health", wrapper.GetHealth)

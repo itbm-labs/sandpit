@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..models.mount import Mount
     from ..models.resources import Resources
     from ..models.sandbox_update_env import SandboxUpdateEnv
+    from ..models.sandbox_update_labels import SandboxUpdateLabels
 
 
 T = TypeVar("T", bound="SandboxUpdate")
@@ -43,6 +44,11 @@ class SandboxUpdate:
             before and nobody stopped it.
         idle_timeout_seconds (int | Unset): See `SandboxCreate`. 0 turns the idle timeout off.
         auto_remove (bool | Unset): See `SandboxCreate`.
+        labels (SandboxUpdateLabels | Unset): Labels to set, by key, with the rules of `SandboxCreate`. The
+            other labels stay. They apply at once. The daemon has the
+            function `update-labels`.
+        remove_labels (list[str] | Unset): Keys of labels to remove. A key that the sandbox does not have is not an
+            error.
     """
 
     resources: Resources | Unset = UNSET
@@ -56,6 +62,8 @@ class SandboxUpdate:
     restart_policy: RestartPolicy | Unset = UNSET
     idle_timeout_seconds: int | Unset = UNSET
     auto_remove: bool | Unset = UNSET
+    labels: SandboxUpdateLabels | Unset = UNSET
+    remove_labels: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,6 +108,14 @@ class SandboxUpdate:
 
         auto_remove = self.auto_remove
 
+        labels: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.labels, Unset):
+            labels = self.labels.to_dict()
+
+        remove_labels: list[str] | Unset = UNSET
+        if not isinstance(self.remove_labels, Unset):
+            remove_labels = self.remove_labels
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -125,6 +141,10 @@ class SandboxUpdate:
             field_dict["idle_timeout_seconds"] = idle_timeout_seconds
         if auto_remove is not UNSET:
             field_dict["auto_remove"] = auto_remove
+        if labels is not UNSET:
+            field_dict["labels"] = labels
+        if remove_labels is not UNSET:
+            field_dict["remove_labels"] = remove_labels
 
         return field_dict
 
@@ -133,6 +153,7 @@ class SandboxUpdate:
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
         from ..models.sandbox_update_env import SandboxUpdateEnv  # noqa: PLC0415
+        from ..models.sandbox_update_labels import SandboxUpdateLabels  # noqa: PLC0415
 
         d = dict(src_dict)
         _resources = d.pop("resources", UNSET)
@@ -179,6 +200,15 @@ class SandboxUpdate:
 
         auto_remove = d.pop("auto_remove", UNSET)
 
+        _labels = d.pop("labels", UNSET)
+        labels: SandboxUpdateLabels | Unset
+        if isinstance(_labels, Unset):
+            labels = UNSET
+        else:
+            labels = SandboxUpdateLabels.from_dict(_labels)
+
+        remove_labels = cast(list[str], d.pop("remove_labels", UNSET))
+
         sandbox_update = cls(
             resources=resources,
             env=env,
@@ -191,6 +221,8 @@ class SandboxUpdate:
             restart_policy=restart_policy,
             idle_timeout_seconds=idle_timeout_seconds,
             auto_remove=auto_remove,
+            labels=labels,
+            remove_labels=remove_labels,
         )
 
         sandbox_update.additional_properties = d

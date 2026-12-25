@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -234,6 +235,9 @@ func (v *validator) spec(s *Spec, field string) {
 	if s.Template != "" && v.text(field+".template", s.Template, maxShortText, false) && strings.ContainsAny(s.Template, " \t") {
 		v.add(field+".template", "the template must have no spaces")
 	}
+	if s.Devcontainer != "" {
+		v.text(field+".devcontainer", s.Devcontainer, maxText, false)
+	}
 	// The file does not know the driver plug-ins of the daemon, so it
 	// accepts each name that can be a plug-in name. The create then
 	// tells when the daemon has no such backend.
@@ -255,6 +259,7 @@ func (v *validator) spec(s *Spec, field string) {
 	v.secrets(s, field+".secrets")
 	v.sshAgent(s, field+".ssh_agent")
 	v.mcpSelect(s, field+".mcp")
+	v.kits(s, field)
 	if s.Display != "" {
 		if _, err := display.ParseSize(s.Display); err != nil {
 			v.add(field+".display", "%s", err.Error())
@@ -492,9 +497,25 @@ func (v *validator) hosts(field string, hosts []string) {
 			continue
 		}
 		if _, err := policy.ParsePattern(h); err != nil {
+			if host := urlHost(h); host != "" {
+				v.add(sub, "bad host pattern %s: it is a URL; give only the host: %s", quote(h, 128), host)
+				continue
+			}
 			v.add(sub, "bad host pattern %s: %s", quote(h, 128), cleanText(err.Error(), 256))
 		}
 	}
+}
+
+// urlHost returns the host pattern of a URL, or "".
+func urlHost(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	if _, err := policy.ParsePattern(u.Host); err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // loopback refuses the hosts of an allow rule that no rule can open, as the

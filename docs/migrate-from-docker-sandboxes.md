@@ -202,7 +202,8 @@ that work.
 | `sbx kit pack`, `sbx kit push`, `sbx kit pull` | No equal: these commands are for kits of version 1 and 2. For a kit of version 3, use the commands above and `sandpit kit pull REF`. |
 | `sbx kit validate ./DIR`, `sbx kit inspect REF` | `sandpit kit inspect ./DIR`, `sandpit kit inspect REF` |
 | `sbx kit sign --key FILE REF` | `sandpit kit push --key FILE DIR REF`. Sandpit signs only with a key. |
-| `sbx kit add my-sandbox KIT` | Make the sandbox again with `--kit`. |
+| `sbx kit add my-sandbox KIT` | `sandpit recreate my-sandbox --kit REF` changes the kits of a sandbox that has kits. For a sandbox with no kits, make a new sandbox with `--kit`. |
+| A mixin kit on a built-in agent | `sandpit run claude --kit REF`. See [Add kits to an agent](kits.md#add-kits-to-an-agent). |
 
 ## MCP servers
 

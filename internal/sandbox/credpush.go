@@ -245,6 +245,7 @@ func (m *manager) pushCredentialTo(ctx context.Context, e *entry, c CredentialCh
 	if err != nil {
 		return "", guestError(sb.Name, err)
 	}
+	ag.Env = m.personalEnv(sb, ag.Env)
 	// The guest gets only the variables of the credential, so the values for
 	// the time zone and Docker Engine have no effect here.
 	env := guestEnv(sb, ag, m.sec, m.custom, "", m.browserShim(), false, m.mcpGuestEnv(sb))
@@ -364,7 +365,7 @@ func (m *manager) pushCredentialFiles(ctx context.Context, e *entry, rt *runtime
 	login := len(files) > 0
 	first := login && len(m.oauth.Placeholders(sb.Name)) > known
 	var launch []string
-	if sb.Kit == nil {
+	if !hasWorkloadKit(sb) {
 		launch = sb.agentCommand(ag)
 	}
 	setup, left := m.setupFiles(sb, launch, maps.Clone(env), login)

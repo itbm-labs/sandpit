@@ -21,7 +21,8 @@ import (
 )
 
 // This file has the commands of "sandpit editor" (package editor). They
-// open a sandbox in an editor over SSH. ssh connects to the guest agent
+// open a sandbox in an editor over SSH, and they set up ssh for each other
+// program that uses it. ssh connects to the guest agent
 // through the daemon API, with "sandpit editor proxy NAME" as the
 // ProxyCommand.
 
@@ -43,10 +44,11 @@ func entryJSON(e editor.Entry) editorEntryJSON {
 }
 
 func (a *app) editorCmd() *cobra.Command {
-	cmd := groupCmd("editor", "Open sandboxes in VS Code, Cursor and other editors over SSH")
-	cmd.Long = `Editor connects VS Code, Cursor and editors of the same family to
-sandboxes over SSH. The editor runs its server and its extensions in the
-sandbox, not on this computer.
+	cmd := groupCmd("editor", "Open sandboxes in VS Code, Cursor, Zed and other editors, and set up SSH")
+	cmd.Long = `Editor connects VS Code, Cursor, Zed and similar editors to sandboxes over
+SSH. The editor runs its server and its extensions in the sandbox, not on
+this computer. Other programs that read ~/.ssh/config, for example
+JetBrains Gateway and Neovim, can use the same SSH hosts.
 
 The guest agent of the sandbox is the SSH server. ssh connects to it
 through the daemon API with "sandpit editor proxy", so no network port
@@ -57,8 +59,9 @@ and it does not forward your SSH agent.
 Sandpit writes one SSH host entry for each sandbox into its own SSH
 configuration file, in the folder ssh of the Sandpit configuration folder.
 The host alias is NAME.sandpit for the local daemon, and
-NAME.HOST-XXXXXXXX.sandpit for another daemon. Your ~/.ssh/config gets
-one Include line for the file of Sandpit. Sandpit asks before it adds the
+NAME.HOST-XXXXXXXX.sandpit for another daemon. The file also has an entry
+for the sandboxes that you make later, so you run setup only one time.
+Your ~/.ssh/config gets one Include line for the file of Sandpit. Sandpit asks before it adds the
 line. Sandpit does not change a ~/.ssh/config that is a symbolic link: it
 shows the line to add.`
 	cmd.Example = `  sandpit editor open claude-my-app
@@ -84,7 +87,7 @@ func (a *app) editorOpenCmd() *cobra.Command {
 	var o editorOpenOptions
 	cmd := &cobra.Command{
 		Use:   "open NAME",
-		Short: "Open a sandbox in VS Code, Cursor or another editor",
+		Short: "Open a sandbox in VS Code, Cursor, Zed or another editor",
 		Long: `Open opens a sandbox in one of these editors:
 ` + editorList() + `
 Open does these steps:
@@ -181,8 +184,13 @@ func (a *app) editorOpen(ctx context.Context, name string, o editorOpenOptions) 
 		return &sandpitError{msg: fmt.Sprintf("%s is a helper sandbox of the MCP gateway: it cannot open in an editor", clean(sb.Name))}
 	}
 	ed, prog, err := a.editorFinder().Find(o.editor)
+	if errors.Is(err, editor.ErrNoEditor) {
+		if zed, p, zerr := a.editorFinder().Find("zed"); zerr == nil {
+			ed, prog, err = zed, p, nil
+		}
+	}
 	if err != nil {
-		return &sandpitError{msg: err.Error(), hint: "Install one of the editors, for example VS Code or Cursor, and make sure that its command-line program is in PATH."}
+		return &sandpitError{msg: err.Error(), hint: "Install one of the editors, for example VS Code, Cursor or Zed, and make sure that its command-line program is in PATH. For another program, use ssh: " + a.sandpitCmd("editor setup")}
 	}
 	files, err := a.editorFiles()
 	if err != nil {
@@ -202,7 +210,7 @@ func (a *app) editorOpen(ctx context.Context, name string, o editorOpenOptions) 
 	if folder == "" {
 		return &sandpitError{msg: fmt.Sprintf("sandbox %s has no working folder", clean(sb.Name)), hint: "Give the folder to open with --path."}
 	}
-	uri, err := editor.FolderURI(e.Alias, folder)
+	uri, err := ed.URI(e.Alias, folder)
 	if err != nil {
 		return &sandpitError{msg: err.Error(), hint: "Give another folder with --path."}
 	}
@@ -248,8 +256,8 @@ func (a *app) warnServerHosts(ed editor.Editor, sandbox string, blocked []string
 		b.WriteString("\n  " + a.sandpitCmd(strings.TrimPrefix(cmd, "sandpit ")))
 	}
 	if ed.LocalDownloadSetting != "" {
-		fmt.Fprintf(&b, "\nOr set %s to always in %s: then %s downloads the server on this computer and copies it into the sandbox.",
-			ed.LocalDownloadSetting, ed.Title, ed.Title)
+		fmt.Fprintf(&b, "\nOr set %s to %s in %s: then %s downloads the server on this computer and copies it into the sandbox.",
+			ed.LocalDownloadSetting, ed.LocalDownload, ed.Title, ed.Title)
 	}
 	a.warnf("%s", b.String())
 }
@@ -320,7 +328,11 @@ func (a *app) editorFiles() (editor.Files, error) {
 	if err != nil {
 		return editor.Files{}, &sandpitError{msg: err.Error()}
 	}
-	return editor.DefaultFiles(p), nil
+	files := editor.DefaultFiles(p)
+	if files.CLI, err = a.cliPath(); err != nil {
+		return editor.Files{}, err
+	}
+	return files, nil
 }
 
 // editorFinder returns the finder of the editor programs.
@@ -478,7 +490,9 @@ The entries of other daemons stay. Then setup adds the Include line to
 --no-input, or with no terminal, it stops and shows the command to run.
 
 After setup, ssh and the SSH extensions of the editors can connect to each
-sandbox with its host alias.`,
+sandbox with its host alias. On macOS and Linux, they can also connect to
+a sandbox that you make later: ssh NAME.sandpit. Run setup again to show
+the new sandboxes in the host list of an editor.`,
 		Example: `  sandpit editor setup --yes
   ssh claude-my-app.sandpit`,
 		Args: noArgs,
@@ -664,7 +678,7 @@ symbolic link: it shows the line to remove.`,
 }
 
 func (a *app) editorProxyCmd() *cobra.Command {
-	var noStart bool
+	var noStart, alias bool
 	cmd := &cobra.Command{
 		Use:   "proxy NAME",
 		Short: "Connect stdin and stdout to the SSH server of a sandbox",
@@ -672,13 +686,16 @@ func (a *app) editorProxyCmd() *cobra.Command {
 the daemon API. ssh runs it as the ProxyCommand of the entries of sandpit
 editor, so you do not usually run it yourself. Proxy starts a stopped
 sandbox, except with --no-start. It exits with 0 when the connection
-closes, and with 255 for an error, as ssh does.`,
+closes, and with 255 for an error, as ssh does.
+
+Proxy also writes the host key of the sandbox into the known_hosts file of
+Sandpit, so that ssh knows a new sandbox. The key comes from the daemon.`,
 		Example: `  # ssh runs: sandpit --host local editor proxy claude-my-app
   ssh claude-my-app.sandpit`,
 		Args:              exactArgs(1, "one sandbox NAME"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			err := a.editorProxy(cmd.Context(), args[0], noStart)
+			err := a.editorProxy(cmd.Context(), args[0], alias, noStart)
 			if err == nil {
 				return nil
 			}
@@ -687,20 +704,77 @@ closes, and with 255 for an error, as ssh does.`,
 		},
 	}
 	cmd.Flags().BoolVar(&noStart, "no-start", false, "fail when the sandbox is not running; do not start it")
+	cmd.Flags().BoolVar(&alias, "alias", false, "NAME is the SSH host alias of the sandbox, for example claude-my-app.sandpit")
 	return cmd
 }
 
+// aliasSandbox returns the name of the sandbox with the SSH host alias.
+func (a *app) aliasSandbox(ctx context.Context, c *client.Client, alias string) (string, error) {
+	list, err := c.ListSandboxes(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	for _, sb := range list {
+		if has, err := editor.Alias(a.editorHost(), sb.Name); err == nil && sb.Helper == nil && strings.EqualFold(has, alias) {
+			return sb.Name, nil
+		}
+	}
+	return "", &sandpitError{msg: fmt.Sprintf("no sandbox has the SSH host name %s", clean(truncate(alias, 256))), hint: "To see the SSH host names of the sandboxes, run: " + a.sandpitCmd("editor setup")}
+}
+
+// updateEntry writes the SSH entry of the sandbox name when the files of
+// sandpit editor have no entry for it, or an entry with another host key: a
+// new sandbox can have the name of an old one. The ssh program that runs this
+// proxy reads the known_hosts file only after the first bytes of the SSH
+// server. So updateEntry must run before the connection. When it cannot write
+// the entry, ssh tells that it does not know the host key.
+func (a *app) updateEntry(ctx context.Context, c *client.Client, name string) {
+	files, err := a.editorFiles()
+	if err != nil {
+		return
+	}
+	if _, err := os.Stat(files.Config); err != nil {
+		return // the user does not use the files
+	}
+	e, _, err := a.editorEntry(ctx, c, name)
+	if err != nil {
+		return
+	}
+	old, err := editor.ReadEntries(files)
+	if err != nil {
+		return
+	}
+	for _, o := range old {
+		if o.Alias == e.Alias {
+			// Another sandpit program, for example of the desktop app, can
+			// have made the entry.
+			e.CLI = o.CLI
+			if o == e {
+				return
+			}
+		}
+	}
+	_ = editor.WriteEntries(files, []editor.Entry{e})
+}
+
 // editorProxy connects stdin and stdout to the SSH server of the sandbox
-// name. It does not read the SSH data.
-func (a *app) editorProxy(ctx context.Context, name string, noStart bool) error {
+// name. With alias, name is the SSH host alias. It does not read the SSH
+// data.
+func (a *app) editorProxy(ctx context.Context, name string, alias, noStart bool) error {
 	c, err := a.client()
 	if err != nil {
 		return err
+	}
+	if alias {
+		if name, err = a.aliasSandbox(ctx, c, name); err != nil {
+			return err
+		}
 	}
 	sb, err := c.GetSandbox(ctx, name)
 	if err != nil {
 		return err
 	}
+	a.updateEntry(ctx, c, sb.Name)
 	if sb.State != api.SandboxStateRunning {
 		if noStart {
 			return &sandpitError{msg: fmt.Sprintf("sandbox %s is not running", clean(sb.Name)), hint: "Start it with: " + a.sandpitCmd("start "+sb.Name)}

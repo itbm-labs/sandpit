@@ -13,19 +13,26 @@ the permissions that you accept for a set of kits. Without a grant, a
 create asks for a kit approval.
 
 A kit folder on this computer (a reference that starts with ".", "/" or
-"~/") builds first: see sandpit kit build.
+"~/") or a Git URL builds first: see sandpit kit build.
 
 The display names, the descriptions and the permissions come from the
 kits. The commands show them as escaped text.
 
 == sandpit kit build ==
-Use: build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR
+Use: build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR|URL
 Short: Build a kit from a kit folder
 
 Build builds a kit image from the kit folder DIR, so that the host needs no
 Docker. DIR is a folder with a kit descriptor, or the descriptor file. In a
 folder, build uses NAME.yaml, where NAME is the name of the folder. If that
 file does not exist, build uses the only descriptor in the folder.
+
+For a kit in a Git repository, give a URL: https://HOST/PATH#REF or
+https://HOST/PATH#ref=REF&path=FOLDER (also with ssh://, or git@HOST:PATH).
+REF is a branch, a tag or a full commit. Build gets the commit with the git
+program and your logins, and runs nothing of the repository on this
+computer. Only a full commit always gives the same kit. The reference of
+the kit is then sandpit.invalid/kit/NAME:COMMIT-HASH.
 
 Build makes a builder sandbox from the base template, copies DIR into it
 and runs docker buildx build with the kit frontend of the Kit
@@ -55,13 +62,14 @@ org.opencontainers.image.ref.name names the kit with the reference of -t, or
 with the default reference. Tools that read the layout find the kit by this
 name, for example kit-tck validate --layout OUT NAME.
 
-You can also give a kit folder to --kit of run, create and recreate, and
-to kit inspect and kit grant. The command then builds the folder first.
+You can also give a kit folder or a Git URL to --kit of run, create and recreate, and
+to kit inspect and kit grant. The command then builds the kit first.
 
 Examples:
   sandpit kit build ./hello
   sandpit kit build -t my-kit:1 --arg greeting=there ./hello
   sandpit kit build --layout ./out ./team
+  sandpit kit build "https://github.com/acme/kits#ref=v1&path=lint"
   sandpit run shell --kit ./hello,greeting=there
 
 Flags:
@@ -73,13 +81,14 @@ Flags:
   -t, --tag string        reference of the kit, for example my-kit:1 (default sandpit.invalid/kit/NAME:HASH)
 
 == sandpit kit grant ==
-Use: grant REF[,NAME=VALUE...]... [--reject-capability TYPE]... [--yes]
+Use: grant REF[,NAME=VALUE...]... [--agent AGENT] [--reject-capability TYPE]... [--yes]
 Short: Store a grant for the permissions of kits
 
 Grant composes kits as a create does, shows their permissions, and asks
 before it stores a grant for them. Then a create with these kits needs no
 kit approval. Give the workload kit first, then the mixin kits, as at the
-create. A grant replaces the grant of the same kits.
+create. With mixin kits only, --agent names the agent of the create. A
+grant replaces the grant of the same kits.
 
 With --yes, grant does not ask. With --no-input, or when stdin is not a
 terminal, grant needs --yes when the kits have new permissions. A grant
@@ -87,9 +96,11 @@ needs the admin scope.
 
 Examples:
   sandpit kit grant ghcr.io/acme/agent-kit:1
+  sandpit kit grant --agent claude ghcr.io/acme/tools-kit:2
   sandpit kit grant ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2 --reject-capability clipboard@1
 
 Flags:
+      --agent string                    built-in agent that mixin kits add to, for example claude (default shell)
       --reject-capability stringArray   optional capability type of the kits to turn off, for example volume@1 (repeatable)
   -y, --yes                             store the grant and do not ask
 
@@ -126,12 +137,13 @@ Short: Remove host folders of kits and their data
 Rm removes host folders of kits and their data. A running sandbox cannot lose a folder.
 
 == sandpit kit inspect ==
-Use: inspect REF[,NAME=VALUE...]... [--reject-capability TYPE]...
+Use: inspect REF[,NAME=VALUE...]... [--agent AGENT] [--reject-capability TYPE]...
 Short: Show the capabilities and the permissions of kits
 
 Inspect composes kits as a create does, and shows the result. It makes
 no sandbox and no grant. Give the workload kit first, then the mixin kits.
-Give the arguments of a kit after its reference, for example
+With mixin kits only, --agent names the agent that they add to. Give the
+arguments of a kit after its reference, for example
 ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
 layouts on the daemon host. A kit folder on this computer (./DIR) builds
 first and goes into the kit store, as with sandpit kit build.
@@ -142,9 +154,11 @@ grant covers. A create with new permissions asks for a kit approval.
 
 Examples:
   sandpit kit inspect ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2
+  sandpit kit inspect --agent claude ghcr.io/acme/tools-kit:2
   sandpit kit inspect ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1
 
 Flags:
+      --agent string                    built-in agent that mixin kits add to, for example claude (default shell)
       --reject-capability stringArray   optional capability type of the kits to turn off, for example volume@1 (repeatable)
 
 == sandpit kit ls ==
@@ -163,6 +177,33 @@ relative PATH starts at the current folder.
 Examples:
   sandpit kit pull ghcr.io/acme/agent-kit:1
   sandpit kit pull oci-layout:./build/kit:1
+
+== sandpit kit push ==
+Use: push [--key FILE] [--arg NAME=VALUE...] DIR|URL|oci-layout:PATH[:TAG] REF
+Short: Push a kit to a registry
+
+Push publishes a kit as REF, for example ghcr.io/acme/lint-kit:1. Give a kit
+folder or a Git URL, which push builds first (see sandpit kit build), or an
+OCI layout on this computer.
+
+Push uses the registry logins of the Docker configuration on this
+computer, also when the daemon is on another host.
+
+--key signs the kit with a private key: an OpenSSH key file or a PEM file
+with no passphrase. The signature has the format of cosign, so "cosign
+verify --key" accepts it. The key stays on this computer. Give the public
+key to the users, for the key signatures in their settings.yaml or in the
+organisation policy.
+
+Examples:
+  sandpit kit push ./lint ghcr.io/acme/lint-kit:1
+  sandpit kit push --key ~/.ssh/kit_signing ./lint ghcr.io/acme/lint-kit:1
+  sandpit kit push oci-layout:./out ghcr.io/acme/lint-kit:1
+
+Flags:
+      --arg stringArray   build argument of the kit NAME=VALUE (repeatable)
+      --base string       template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, but docker in the place of slim)
+      --key string        sign the kit with the private key in FILE (OpenSSH or PEM)
 
 == sandpit kit revoke ==
 Use: revoke ID...
@@ -242,7 +283,7 @@ Examples:
   sandpit recreate my-kit-box --reject-capability ''
 
 Flags:
-      --kit stringArray                  new kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR builds first
+      --kit stringArray                  new kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR or a Git URL builds first
       --kit-clipboard-isolated           give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard (default true)
       --kit-docker-auth-config string    host Docker configuration file with registry credentials for docker-auth@1
       --kit-git-identity-config string   host Git configuration file for git-identity@1, or off

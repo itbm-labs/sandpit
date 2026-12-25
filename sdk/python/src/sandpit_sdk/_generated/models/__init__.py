@@ -234,6 +234,7 @@ from .sandbox_repair import SandboxRepair
 from .sandbox_state import SandboxState
 from .sandbox_update import SandboxUpdate
 from .sandbox_update_env import SandboxUpdateEnv
+from .sandbox_update_labels import SandboxUpdateLabels
 from .sandbox_usage import SandboxUsage
 from .secret import Secret
 from .secret_helper import SecretHelper
@@ -262,6 +263,9 @@ from .settings_change_result import SettingsChangeResult
 from .settings_list import SettingsList
 from .shutdown_result import ShutdownResult
 from .shutdown_result_status import ShutdownResultStatus
+from .skill import Skill
+from .skill_list import SkillList
+from .skill_scope import SkillScope
 from .ssh_agent_config import SSHAgentConfig
 from .ssh_agent_info import SSHAgentInfo
 from .ssh_endpoint import SSHEndpoint
@@ -535,6 +539,7 @@ __all__ = (
     "SandboxState",
     "SandboxUpdate",
     "SandboxUpdateEnv",
+    "SandboxUpdateLabels",
     "SandboxUsage",
     "Secret",
     "SecretHelper",
@@ -563,6 +568,9 @@ __all__ = (
     "SettingValue",
     "ShutdownResult",
     "ShutdownResultStatus",
+    "Skill",
+    "SkillList",
+    "SkillScope",
     "SSHAgentConfig",
     "SSHAgentInfo",
     "SSHEndpoint",

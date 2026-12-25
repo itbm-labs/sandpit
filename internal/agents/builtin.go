@@ -26,12 +26,22 @@ const (
 	maxItems = 256
 )
 
-// ShellCommand returns the command of the shell agent. A template with no
-// Bash, for example Alpine, gets sh. The arguments after the command go to
-// that shell, for example -c and a command line. The last item is the name
-// ($0) of the script.
+// ShellCommand returns the command of the shell agent: the login shell of
+// the user when it is Zsh or fish (see config.Personal), else Bash. A
+// template with no Bash, for example Alpine, gets sh. The arguments after
+// the command go to that shell, for example -c and a command line. The last
+// item is the name ($0) of the script.
 func ShellCommand() []string {
-	return []string{"/bin/sh", "-c", `command -v bash >/dev/null 2>&1 && exec bash -l "$@"; exec sh -l "$@"`, "sh"}
+	return []string{"/bin/sh", "-c", `case "$SHELL" in */zsh|*/fish) [ -x "$SHELL" ] && exec "$SHELL" -l "$@";; esac; ` + bashCommand, "sh"}
+}
+
+// bashCommand starts Bash, or sh in a template with no Bash.
+const bashCommand = `command -v bash >/dev/null 2>&1 && exec bash -l "$@"; exec sh -l "$@"`
+
+// BashCommand is the ShellCommand of earlier versions, which did not look at
+// the login shell. The state files of sandboxes can have it.
+func BashCommand() []string {
+	return []string{"/bin/sh", "-c", bashCommand, "sh"}
 }
 
 // defaultBase is the base image of the templates in the table of the

@@ -37,7 +37,7 @@ seconds. To change this time, use `--refresh`. The minimum is 500ms:
 $ sandpit tui --refresh 5s
 ```
 
-The key `e` opens a sandbox in VS Code, Cursor or a similar editor. To
+The key `e` opens a sandbox in VS Code, Cursor, Zed or a similar editor. To
 choose the editor, use `--editor` with a name of the table in
 [Before you start](editors.md#before-you-start). With no `--editor`, the
 dashboard uses the first editor of the table that is on this computer:

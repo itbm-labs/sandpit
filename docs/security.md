@@ -43,7 +43,7 @@ The table shows the controls of this version.
 | Access to a published port | A published port listens on `127.0.0.1` by default. Only the API and the CLI publish ports, unless `ports.auto_publish` is `on`. The guest agent connects only to the loopback address of the guest. | Other users and programs of the host can connect to a loopback port. On another host address, other computers can connect. Browsers send the cookies of other local services on the same host name to the server in the sandbox. |
 | Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. On Windows, the API is a named pipe that only your user and LocalSystem can open, and the daemon refuses restricted and AppContainer clients (see [The API on Windows](#the-api-on-windows)). The gateway refuses each connection from a sandbox to the TLS listener of the daemon (`builtin:daemon-api`). The daemon also refuses a kit host port (`host-port@1`) to the TLS listener. | Other processes of the same host user can use the API, as with the Docker socket. |
 | Use of the daemon API from another computer | The remote socket and the TLS listener need a token for each request. The TLS listener also needs a client certificate of the daemon CA. A token has a scope (`read`, `run` or `admin`), and a `run` token has more limits. After 20 failed authentications from one source in a minute, the daemon blocks that source for 30 seconds. See [Remote access](#remote-access). | A token with the `admin` scope can do all that the local user can do. A stolen token, or a stolen client bundle, works until it expires or you revoke it. |
-| A malicious template or kit | Signed base templates. A release of Sandpit pins them by digest, so the registry can give another image only when you ask for a newer build. The daemon makes the agent templates on your computer. It accepts only the packages with the checksums in the Sandpit binaries, runs no program from them, and never pulls an official agent template name. For an [agent version](templates.md#agent-versions) that is not the pinned version, the checksums come from the vendor through HTTPS, and the daemon records them. A kit gets only the permissions that you approve: a create with new permissions waits for a kit approval or needs a grant. The workload of a kit runs with the default capabilities of Docker and a seccomp filter. See [Kits](#kits). | The Sandpit project does not review an agent version that is not the pinned version: with the setting `latest`, new sandboxes get each new version of the vendor. Sandpit does not check template or kit signatures when it pulls. A template or a kit that you choose runs with the rights of a sandbox. The install hooks of a kit have no confinement in the guest. |
+| A malicious template or kit | Signed base templates. A release of Sandpit pins them by digest, so the registry can give another image only when you ask for a newer build. The daemon makes the agent templates on your computer. It accepts only the packages with the checksums in the Sandpit binaries, runs no program from them, and never pulls an official agent template name. For an [agent version](templates.md#agent-versions) that is not the pinned version, the checksums come from the vendor through HTTPS, and the daemon records them. A kit gets only the permissions that you approve: a create with new permissions waits for a kit approval or needs a grant. The workload of a kit runs with the default capabilities of Docker and a seccomp filter. See [Kits](#kits). | The Sandpit project does not review an agent version that is not the pinned version: with the setting `latest`, new sandboxes get each new version of the vendor. Sandpit checks the signature of a template or a kit only when a rule of the setting `signatures` or of the organisation policy names it (see [Signatures](configuration.md#signatures)). A template or a kit that you choose runs with the rights of a sandbox. The install hooks of a kit have no confinement in the guest. |
 | A malicious MCP server or tool result | The credentials of a remote server stay on the host. A local server runs in a helper sandbox, never on the host. The gateway removes known credential values from the answers, and blocks a secret in tool arguments. Sampling and elicitation are off by default. See [MCP servers](#mcp-servers). | A tool result can hold text that tells the agent to do something (prompt injection). The gateway finds a credential value only in its plain and JSON forms. |
 | A changed or missing organisation policy | A minisign signature, owner checks of the files, a serial and an expiry date. When the bundle is not valid or expired, Sandpit fails closed. See [Organisation policy](#organisation-policy). | A user with administrator rights, or a user who runs a changed Sandpit program. |
 | Code that the daemon runs on the host | Only the settings file can add driver plug-ins and lifecycle hooks. Only the settings file and the organisation policy can add decision hooks. The daemon runs a credential helper only from the folders of the settings and from its own folder. The daemon checks the owner and the mode of each program before it runs it, and gives it a small environment. A plug-in must have the SHA-256 digest of the settings. See [Credential helpers](#credential-helpers), [Driver plug-ins](#driver-plug-ins) and [Hooks](#hooks). | These programs are trusted code. They run as the daemon user, with all the rights of that user. |
@@ -522,6 +522,27 @@ such a workspace:
 On your host, do not trust such a workspace. The hooks of the workspace then
 run with your rights.
 
+## Skills
+
+A [skill](skills.md) is text that an agent follows, and scripts that it can
+run in its sandbox.
+
+- Only you can add a skill: a change of the skill store needs the `admin`
+  scope. A workspace, a kit or `sandpit.yaml` cannot add one.
+- The daemon keeps a copy of the files. A later change of the source has no
+  effect until you run `sandpit skill update`. For a Git source, the daemon
+  records the full commit.
+- The daemon runs nothing from a skill. It refuses links, paths that leave the
+  skill, and streams over the limits.
+- The `sandpit` command gets a Git source with `git` on your computer. It uses
+  only `https://` and `ssh://`, and turns off the hooks, the file system
+  monitor, submodules and LFS filters.
+- The sandbox sees the copy read-only.
+
+Risk that stays: a skill can tell an agent to do harm with all rights of its
+sandbox. Sandpit does not examine the text of a skill. Read a skill before you
+add it, and look at the changes before an update.
+
 ## Your configuration of an agent
 
 With `agent_config: share` or `--agent-config`, a sandbox gets your own
@@ -556,6 +577,47 @@ instructions, skills and commands for its agent. See
   that the network policy allows. Do not turn this on when your instructions
   are secret.
 - `sandpit template save` leaves the copy out of the template.
+
+## Your personal setup
+
+With the key `personal` of the settings, each new sandbox gets your
+dotfiles, packages, shell, Git identity and variables. See
+[Your personal setup](personal.md).
+
+- Only the settings file can turn it on or change it. A token, a workspace,
+  a kit or `sandpit.yaml` cannot.
+- The install command and the packages run in a sandbox of their own, never
+  on the host. This sandbox has the network policy of a usual sandbox and no
+  workspace.
+- The daemon copies the dotfiles from a folder with no link that leaves the
+  folder, and with no file that has a usual name of a login or a key. For a
+  Git repository, it runs `git` as for the source of a skill.
+- The daemon saves the result as a template, with the scan for secrets of
+  [Template saves](#template-saves). The image has no Git identity and no
+  variable of `personal`, and its labels have only hashes.
+- Each program in a sandbox can read your dotfiles, your Git identity and the
+  variables. Do not put a secret there.
+- `personal.git.sign` gives no new access: Git asks the forwarded SSH agent
+  for each signature, with the approvals of
+  [SSH agent forwarding](#ssh-agent-forwarding).
+
+## The clipboard
+
+A terminal session can carry requests for the clipboard of your computer. The
+CLI takes them out of the output of the sandbox:
+
+- A sandbox can never read the clipboard. The CLI drops each request to
+  read, also one in parts or in another sequence, and also those of kitty and
+  iTerm2.
+- A sandbox can write text only as `clipboard.copy` says. With the default
+  `ask`, you press Ctrl-Y first. A text has at most 1 MiB and no control
+  characters, and it must come in the 15 seconds after your last input.
+- The CLI reads the clipboard only when you press Ctrl-V, or paste with your
+  terminal, in the session of an agent. It reads only an image, and copies
+  it into that sandbox. `clipboard.paste_images: false` turns this off.
+
+A kit with the capability `clipboard@1` has rules of its own. See
+[Kits](#kits).
 
 ## OAuth logins and the browser shim
 
@@ -737,8 +799,16 @@ in the workspace. See [Trust and the plan](environment-files.md#trust-and-the-pl
 - The trust store `<config>/env-trust.json` (mode 0600) keeps a digest of
   the decoded file and of the real host paths of the workspaces and the
   mounts.
-- The plan marks with `!` each item that widens what a sandbox can do.
+- The plan shows all parts of each entry. It marks with `!` each item that
+  widens what a sandbox can do.
   See [Sensitive items](environment-files.md#sensitive-items).
+- The digest and the plan are of the merged result: they have the values of
+  the arguments, the local file (`sandpit.local.yaml`), and the content of
+  a `devcontainer.json` file and its Dockerfile.
+- A file cannot read an environment variable of the host.
+- A `devcontainer.json` file has no effect outside the sandbox: no command
+  of it runs on the host, and it can share only folders of the workspace.
+  See [Dev containers](devcontainers.md#security).
 - When a real path changes after the plan, `env up` refuses to make the
   sandbox.
 
@@ -899,6 +969,11 @@ credential, a host port or a Docker Engine. See [Kits](kits.md).
 - The daemon applies only the capability types that it supports. It
   refuses `usb-device@1` and `kvm@1` by name, with the reason
   `kit_capability_unsupported`.
+- Mixin kits on a built-in agent add to the template of the agent. The
+  network rules of the kits add to the preset, and a kit rule never opens a
+  host that the organisation policy denies. The image of the kits runs in
+  the same sandbox as the agent, so a kit can read the files and use the
+  login of the agent there. Trust such a kit as you trust the agent.
 - The selected requests of the kits give a permission surface: the hosts,
   the credentials, the ports, the host paths and the other services. A
   create with an entry that no grant covers waits for a kit approval.
@@ -968,7 +1043,15 @@ Risks that stay:
 - When the Docker Engine of the builder uses the classic image store,
   `sandpit kit build` makes a BuildKit container builder. Docker then
   pulls the `moby/buildkit` image with no pinned digest.
-- Sandpit does not check the signatures of kits.
+- For a kit in a Git repository, the CLI runs the `git` program of your
+  computer with your Git logins. It accepts only `https` and `ssh`, and turns
+  off hooks, submodules, Git LFS and the file system monitor. The build of the
+  kit runs in a builder sandbox. A branch or a tag can move, so give a full
+  commit.
+- Sandpit checks the signature of a kit only when a
+  [signature rule](configuration.md#signatures) names its reference. The
+  rule compares the public key. It does not look in a transparency log, so
+  it cannot find that a key was stolen. Remove such a key from the rule.
 
 ## Remote access
 
@@ -1271,8 +1354,8 @@ Risks that stay:
 
 ## SSH and editors
 
-VS Code and Cursor can open a sandbox over SSH. See
-[Open sandboxes in VS Code and Cursor](editors.md#security).
+VS Code, Cursor, Zed and other programs can open a sandbox over SSH. See
+[Open sandboxes in an editor](editors.md#security).
 
 - The SSH server has no network listener. The guest agent serves SSH only
   on the guest channel of the daemon.
@@ -1282,6 +1365,13 @@ VS Code and Cursor can open a sandbox over SSH. See
   sandbox, with mode 0600.
 - The host entry sets `ForwardAgent no`, and the server refuses agent
   forwarding, `-R` and X11.
+- The proxy of `ssh` writes the host key of the sandbox into the
+  `known_hosts` file of Sandpit. The key comes from the daemon, never from
+  the sandbox.
+- One host entry is for the sandboxes that you make later. It gives the host
+  name to a shell in single quotes, and it does not take a host name with a
+  single quote. So a host name, for example in the URL of a Git submodule,
+  cannot run a command.
 - `ssh -L` and `ssh -D` reach only the loopback addresses of the sandbox.
 - The SFTP server runs in a child process with `no_new_privs`. It changes
   to the SSH user and checks that it cannot become root again.

@@ -52,10 +52,12 @@ func (a *app) argCompletions() map[string]cobra.CompletionFunc {
 		"history show":       firstArg(a.completeHistory),
 		"host rm":            a.completeSavedHosts,
 		"host use":           firstArg(a.completeHosts),
+		"init":               firstArg(completeFolders),
 		"kit build":          firstArg(completeFolders),
 		"kit grant":          kits,
 		"kit host-mounts rm": a.completeHostMounts,
 		"kit inspect":        kits,
+		"kit push":           firstArg(completeFolders),
 		"kit revoke":         a.completeKitGrants,
 		"kit rm":             a.completeKits,
 		"kit volumes rm":     a.completeVolumes,
@@ -78,6 +80,7 @@ func (a *app) argCompletions() map[string]cobra.CompletionFunc {
 		"secret set":              firstArg(a.completeServices(nil)),
 		"secret set-custom":       firstArg(a.completeSecrets(func(s api.Secret) bool { return s.Kind == api.SecretKindCustom })),
 		"secret verify":           firstArg(a.completeSecrets(func(s api.Secret) bool { return s.Kind == api.SecretKindService })),
+		"skill add":               firstArg(completeFolders),
 		"system sinks credential": firstArg(a.completeSinks),
 		"template build":          firstArg(completeFolders),
 		"template load":           firstArg(completeFiles),
@@ -271,8 +274,10 @@ func (a *app) completeSavedHosts(cmd *cobra.Command, args []string, word string)
 
 // completeEnvKeys completes the entries of the environment file.
 func (a *app) completeEnvKeys(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
-	file, _ := cmd.Flags().GetString("file")
-	f, err := a.loadEnvFile(cmd, file, nil)
+	o := envFileFlags{file: flagText(cmd, "file"), lookup: true}
+	o.args, _ = cmd.Flags().GetStringArray("arg")
+	o.noLocal, _ = cmd.Flags().GetBool("no-local")
+	f, err := a.loadEnvFile(cmd, &o, nil)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}

@@ -74,6 +74,9 @@ type derivation struct {
 	Base       string `json:"base"`
 	BaseDigest string `json:"base_digest"`
 	BaseConfig string `json:"base_config"`
+	// BaseSignedBy are the IDs of the keys whose signatures of the base image
+	// the checks found (SignatureCheck).
+	BaseSignedBy []string `json:"base_signed_by,omitempty"`
 	// Layer describes the layer that Derive added, and DiffID is the
 	// digest of its tar bytes.
 	Layer  v1.Descriptor `json:"layer"`
@@ -97,6 +100,9 @@ type derivation struct {
 // template o.Ref does not have yet, Derive uses that one. Thus a base image
 // that a user imported works too, also when no registry has it. Derive does
 // the same when the registry does not give the image of o.BaseDigest.
+//
+// Derive checks the signature of the base image (SetSignatureCheck), also of
+// one that the store has, except for the image of o.BaseDigest.
 //
 // Concurrent calls with the same references and artefacts share one run. The
 // run stops when the contexts of all callers end.
@@ -161,6 +167,8 @@ type deriveBase struct {
 	// It is nil when the store has the blobs.
 	img           v1.Image
 	rawMf, rawCfg []byte
+	// signed are the IDs of the keys that signed the image (checkBase).
+	signed []string
 	// release ends the lease that keeps the blobs of the store, or the
 	// requests to the registry.
 	release func()
@@ -168,7 +176,14 @@ type deriveBase struct {
 
 func (s *store) doDerive(ctx context.Context, ref string, src source, o DeriveOptions, emit func(string)) (*Template, error) {
 	if !o.Refresh {
-		if d, _ := s.derivedDigest(ref, src.norm, o.Key, ""); d != "" {
+		if d, from := s.derivedDigest(ref, src.norm, o.Key, ""); d != "" {
+			signed, err := s.checkBase(ctx, src.norm, from, o.BaseDigest, emit)
+			if err == nil {
+				err = s.setBaseSigned(d, signed)
+			}
+			if err != nil {
+				return nil, err
+			}
 			return s.commitArtefacts(ctx, d, o.Artefacts, emit)
 		}
 	}
@@ -188,7 +203,13 @@ func (s *store) doDerive(ctx context.Context, ref string, src source, o DeriveOp
 		emit(fmt.Sprintf("using the base image of the store (%s), because the registry gave an error: %v", shortID(base.digest.String()), err))
 	}
 	defer base.release()
+	if base.signed, err = s.checkBase(ctx, src.norm, base.digest.String(), o.BaseDigest, emit); err != nil {
+		return nil, err
+	}
 	if d, _ := s.derivedDigest(ref, src.norm, o.Key, base.digest.String()); d != "" {
+		if err := s.setBaseSigned(d, base.signed); err != nil {
+			return nil, err
+		}
 		s.touch(d)
 		emit(fmt.Sprintf("template %s is up to date", shortID(d)))
 		return s.commitArtefacts(ctx, d, o.Artefacts, emit)
@@ -431,7 +452,7 @@ func (s *store) deriveImage(ctx context.Context, ref string, src source, base *d
 	r.PulledAt = time.Now().UTC()
 	r.Derived = &derivation{
 		Key: o.Key, Base: src.norm, BaseDigest: base.digest.String(), BaseConfig: base.mf.Config.Digest.String(),
-		Layer: layer.desc, DiffID: layer.diffID.String(),
+		BaseSignedBy: base.signed, Layer: layer.desc, DiffID: layer.diffID.String(),
 	}
 	dangling := s.addRefLocked(r, ref)
 	return digest, dangling, s.saveLocked()

@@ -27,8 +27,8 @@ import (
 //     with the default template of an agent. It reads agent_models and
 //     agent_ask each time it makes a sandbox, and the sandbox keeps the
 //     values. It reads templates.build_cache_size each time a build ends.
-//     It reads
-//     ports.auto_publish each time the listening ports of a sandbox change.
+//     It reads ports.auto_publish each time the listening ports of a sandbox
+//     change.
 //     It reads oauth.open_command each time it opens a login URL on the
 //     host. The registry mirror reads mirror.max_size and
 //     mirror.host_credentials each time it uses them. The MCP gateway reads
@@ -36,6 +36,9 @@ import (
 //     mcp.helper.idle_timeout each time it examines the helper sandboxes.
 //     The daemon reads mcp.helper.resources each time it makes a helper
 //     sandbox. The event sinks apply a change of event_sinks at the reload.
+//     The daemon reads signatures at each pull and at each create. It reads
+//     personal at each create, and personal.git and personal.env also at each
+//     start of a sandbox. The CLI reads clipboard at each attach.
 //     The gateway reads credentials.rate_limits for each request into which
 //     it writes a credential, credentials.only_injected and
 //     credentials.own_key_hosts for each request to a host that they name,

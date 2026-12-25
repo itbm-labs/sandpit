@@ -22,10 +22,11 @@ Sandbox Kit Specification v3. This version of Sandpit uses version
 There are two kinds of kit:
 
 - A **workload kit** gives the image of the sandbox: its root file system,
-  its environment and its command. Each kit sandbox has one workload kit,
-  and it is the first kit of the list.
+  its environment and its command. A set of kits has at most one workload
+  kit, and it is the first kit of the list.
 - A **mixin kit** adds to the workload kit, for example files or
-  capability requests.
+  capability requests. A mixin kit can also add to a built-in agent, such
+  as `claude`. See [Add kits to an agent](#add-kits-to-an-agent).
 
 A kit asks for **capabilities**. Each capability request has a type, for
 example `network-policy@2` or `credential@1`. The daemon applies only the
@@ -205,7 +206,7 @@ secret as an argument value on the command line.
 
 `sandpit run AGENT --kit REF` makes the sandbox and attaches to it. With no
 AGENT, `sandpit run --kit REF` uses the sandbox of the folder that has
-these kits. `--template` does not work with `--kit`, and
+these kits. `--template` does not work with a workload kit, and
 `--reject-capability` and the `--kit-*` flags need `--kit`. A relative
 path in an `oci-layout:` reference starts at the current folder.
 
@@ -238,10 +239,11 @@ op, err := c.CreateSandbox(ctx, api.SandboxCreate{
 
 A kit reference is a registry reference, or `oci-layout:/path[:tag]` for
 an OCI layout on the daemon host. An `oci-layout:` reference needs the
-`admin` scope. A sandbox with kits cannot also have a template: the image
-comes from the workload kit.
+`admin` scope. A sandbox with a workload kit cannot also have a template:
+the image comes from the workload kit.
 
-The permissions of a kit sandbox come only from the kit descriptors. The
+The permissions of a sandbox with a workload kit come only from the kit
+descriptors. The
 daemon does not use the `io.sandpit.agent.*` labels of a kit image, so a
 kit image cannot add network rules or credential services. The sandbox
 gets the default rules and services of its agent.
@@ -274,6 +276,66 @@ create with the name of a kit sandbox and other kits, other arguments,
 other `reject_capabilities` or other `kit_options` fails with the code
 `conflict`. To change the kits, recreate the sandbox (see
 [Recreate](#make-a-sandbox-again-recreate)).
+
+## Add kits to an agent
+
+You can add mixin kits to a built-in agent, and to an agent of an
+[agent file](agents.md) that has no kits of its own. Do not give a workload
+kit. The agent takes its place:
+
+```sh
+sandpit run claude --kit ./lint-kit --kit ghcr.io/acme/tools-kit:2
+```
+
+The sandbox uses the template of the agent, and the files of the kits come
+on top of it. To use other tools of your own, also give `--template`. That
+template must not come from a workload kit.
+
+The kits add to the agent, and take nothing away:
+
+- The agent keeps its login, its command, its default network rules and its
+  setup. `kit.start` hooks of the kits run before the agent starts.
+- The network rules of a kit add to the network preset of the sandbox. In a
+  sandbox with a workload kit, the rules of the kits replace the preset.
+- A skill of a kit (`agent-skill@1`) goes in the skills folder of the agent,
+  for example `~/.claude/skills`.
+- The template of the agent keeps its Docker Engine. A kit with `dockerd@1`
+  or `privileged@1` gives the options of the engine.
+- Your [personal setup](personal.md) and the option `--ask` work as in a
+  sandbox with no kits.
+
+The permissions work as for each other kit. Sandpit shows them one time,
+and stores the answer as a grant with the digest of each kit. When a new
+version of a kit asks for more, Sandpit asks again. See
+[Permissions](#permissions-grants-and-approvals).
+
+The agent has a name in the set of kits: `sandpit.invalid/agent/NAME:base`.
+The lock file and the API of the kit state show it. You cannot give this
+reference to `--kit`. The composition sees the agent as a kit that provides
+`NAME` with the version of the agent. So a mixin kit that requires `claude`
+works with `sandpit run claude`. It also works with an agent file that has
+`extends: claude`.
+
+To see the permissions, or to store a grant before the create, give the
+agent:
+
+```sh
+sandpit kit inspect --agent claude ghcr.io/acme/tools-kit:2
+sandpit kit grant --agent claude ghcr.io/acme/tools-kit:2
+```
+
+A project can name the kits in its `sandpit.yaml`. See
+[Kits of an entry](environment-files.md#kits-of-an-entry).
+
+Limits:
+
+- Each kit is an image with a full descriptor, for the same architecture as
+  the template of the agent.
+- The composition finds a file that two kits have. It does not compare the
+  files of a kit with the files of the agent template: the kit wins.
+- `sandpit recreate NAME --kit REF` can change the mixin kits. It cannot
+  change from an agent to a workload kit, or back. Make a new sandbox.
+- `--pull` does not work with `--kit`.
 
 ## Build a kit from a folder
 
@@ -356,12 +418,60 @@ the layout find the kit by the name. For example, give the folder and the
 name to `kit-tck validate --layout OUT NAME` (see
 [Conformance](#conformance)). You can also copy the folder to another host.
 
-You can give a kit folder to `--kit` of `run`, `create` and `recreate`,
-and to `kit inspect` and `kit grant`. A value that starts with `.`, `/` or
-`~/` is a kit folder. The command builds the folder first. The build
+You can give a kit folder or a Git URL to `--kit` of `run`, `create` and
+`recreate`, and to `kit inspect` and `kit grant`. A value that starts with
+`.`, `/` or `~/` is a kit folder. The command builds the folder first. The build
 arguments go to the build. The other arguments go to the daemon with the
 reference of the build. Two commands never build the same folder at the
 same time: the second command waits, and then uses the first build.
+
+### Kits in a Git repository
+
+Give the URL of the repository in the place of the folder:
+
+```sh
+sandpit run claude --kit "https://github.com/acme/kits#ref=COMMIT&path=lint"
+sandpit kit build git@github.com:acme/lint-kit.git
+```
+
+- The URL starts with `https://` or `ssh://`, or it has the form
+  `git@HOST:PATH`. After `#`, give a ref, or `ref=REF&path=FOLDER`. A ref is
+  a branch, a tag or a full commit. With no ref, the kit comes from the
+  default branch.
+- The CLI gets the commit with the `git` program of your computer, so your
+  Git logins work. It uses no hook, no submodule and no Git LFS file. Then
+  it builds the folder in a builder sandbox, as each other kit folder.
+- The CLI shows the full commit. The reference of the kit is
+  `sandpit.invalid/kit/NAME:COMMIT-HASH`, with the first 12 characters of the
+  commit.
+- A branch or a tag can move to other content. A full commit always gives the
+  same content. In `sandpit.yaml`, a Git kit needs a full commit.
+
+### Publish a kit
+
+`sandpit kit push` builds a kit and pushes it to an OCI registry:
+
+```sh
+sandpit kit push ./lint ghcr.io/acme/lint-kit:1
+sandpit kit push --key ~/.ssh/kit_signing ./lint ghcr.io/acme/lint-kit:1
+sandpit kit push oci-layout:./out ghcr.io/acme/lint-kit:1
+```
+
+- The first argument is a kit folder, a Git URL or an OCI layout on this
+  computer. Push builds a folder and a Git URL first.
+- The CLI pushes, not the daemon. It uses the registry logins of the Docker
+  configuration on this computer.
+- The image is for the architecture of the daemon host. For a kit with more
+  architectures, use `docker buildx build`.
+- `--key FILE` signs the kit with an OpenSSH private key, or with a PEM key
+  that has no passphrase. The key stays on this computer. The signature has
+  the format of cosign: `cosign verify --key` accepts it.
+
+To make a key for signatures, run `ssh-keygen -t ed25519 -f kit_signing`.
+Give the text of `kit_signing.pub` to the users of the kit, for their
+[signature rules](#signatures). You cannot use an encrypted cosign key with
+`--key`. Push the kit, then run `cosign sign --key cosign.key
+REF@sha256:DIGEST`.
 
 ## Permissions: grants and approvals
 
@@ -1093,7 +1203,8 @@ An import refuses a bundle whose template is a kit.
 | Command | What it does |
 | --- | --- |
 | `sandpit kit pull REF` | Pulls a kit into the kit store. |
-| `sandpit kit build DIR` | Builds a kit from a kit folder in a builder sandbox, and puts it in the kit store. |
+| `sandpit kit build DIR\|URL` | Builds a kit from a kit folder or a Git repository in a builder sandbox, and puts it in the kit store. |
+| `sandpit kit push DIR\|URL\|oci-layout:PATH REF` | Pushes a kit to a registry, and signs it with `--key`. |
 | `sandpit kit ls` | Lists the kits in the kit store. |
 | `sandpit kit inspect REF...` | Shows the capabilities and the permissions of kits. |
 | `sandpit kit rm REF\|ID...` | Removes kits that no sandbox uses. |
@@ -1112,6 +1223,22 @@ kits. The commands show each control character and each bidi control in
 them as an escape, for example `\x1b` or `\u202e`. See
 [the command reference](cli.md) for all the flags.
 
+## Signatures
+
+A signature rule says that the kits of a publisher need a signature of a key
+that you know. Put the rule in `settings.yaml`:
+
+```yaml
+signatures:
+  - images: ["ghcr.io/acme/**"]
+    keys: ["ssh-ed25519 AAAA..."]
+```
+
+The daemon then refuses a kit with a reference that matches and with no
+signature of the key: at a pull, and at a create with a kit that is in the
+store. The same rule applies to templates. See
+[Signatures](configuration.md#signatures).
+
 ## Organisation policy
 
 The organisation policy can limit kits:
@@ -1125,6 +1252,10 @@ The daemon checks these limits at each create, start and recreate. A kit
 or a type that the policy does not allow gives the code `forbidden` and
 the reason `org_locked`. When the policy changes after the create, the
 sandbox cannot start. Recreate it with other kits, or turn the type off.
+
+The policy can also have [signature rules](#signatures). They add to the
+rules of the user. The daemon checks them at each pull, create and recreate,
+not at a start.
 
 ## Limits
 

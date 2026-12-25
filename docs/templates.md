@@ -138,7 +138,8 @@ About the images:
 - CI builds the base templates again each week, so that they get security
   fixes.
 - The images are for `linux/amd64` and `linux/arm64`.
-- The images have a keyless cosign (Sigstore) signature.
+- The images have a keyless cosign (Sigstore) signature. Sandpit does not
+  check it, because it pins the digests of the images.
 - The images share their lower layers. A registry mirror stores these
   layers one time.
 - The layers have zstd compression. To use the images outside Sandpit, you

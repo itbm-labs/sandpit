@@ -39,6 +39,8 @@ class Template:
             nothing. For the disk space of several templates, add
             `disk_bytes` minus `shared_bytes` of each one, and add the share
             of each `id` one time.
+        signed_by (list[str] | Unset): The fingerprints of the allowed keys that signed the image. Not
+            set when no signature rule names the image.
         agent (str | Unset):
         agent_version (str | Unset): The version of the agent. Not set when the template does not tell it.
         workdir (str | Unset):
@@ -58,6 +60,7 @@ class Template:
     disk_bytes: int | Unset = UNSET
     shared_bytes: int | Unset = UNSET
     shares: list[TemplateShare] | Unset = UNSET
+    signed_by: list[str] | Unset = UNSET
     agent: str | Unset = UNSET
     agent_version: str | Unset = UNSET
     workdir: str | Unset = UNSET
@@ -93,6 +96,10 @@ class Template:
                 shares_item = shares_item_data.to_dict()
                 shares.append(shares_item)
 
+        signed_by: list[str] | Unset = UNSET
+        if not isinstance(self.signed_by, Unset):
+            signed_by = self.signed_by
+
         agent = self.agent
 
         agent_version = self.agent_version
@@ -125,6 +132,8 @@ class Template:
             field_dict["shared_bytes"] = shared_bytes
         if shares is not UNSET:
             field_dict["shares"] = shares
+        if signed_by is not UNSET:
+            field_dict["signed_by"] = signed_by
         if agent is not UNSET:
             field_dict["agent"] = agent
         if agent_version is not UNSET:
@@ -171,6 +180,8 @@ class Template:
 
                 shares.append(shares_item)
 
+        signed_by = cast(list[str], d.pop("signed_by", UNSET))
+
         agent = d.pop("agent", UNSET)
 
         agent_version = d.pop("agent_version", UNSET)
@@ -197,6 +208,7 @@ class Template:
             disk_bytes=disk_bytes,
             shared_bytes=shared_bytes,
             shares=shares,
+            signed_by=signed_by,
             agent=agent,
             agent_version=agent_version,
             workdir=workdir,

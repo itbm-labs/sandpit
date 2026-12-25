@@ -17,7 +17,7 @@ import (
 // nobody can answer.
 
 // planAsk returns the value of Sandbox.Ask for a new sandbox. kit tells that
-// the sandbox has kits: its command then comes from the workload kit.
+// the command of the sandbox comes from a workload kit.
 func planAsk(ag agents.Agent, kit bool, req *bool, s config.Settings) (bool, *Error) {
 	if req == nil {
 		ask, _ := s.AskFor(ag.Name)
@@ -52,7 +52,7 @@ func (m *manager) reuseAsk(e *entry, req *bool) *Error {
 		if !ok {
 			return nil
 		}
-		if xerr := checkAsk(ag, sb.Kit != nil); xerr != nil {
+		if xerr := checkAsk(ag, hasWorkloadKit(sb)); xerr != nil {
 			return xerr
 		}
 	}

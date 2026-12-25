@@ -1,13 +1,15 @@
-# Open sandboxes in VS Code and Cursor
+# Open sandboxes in an editor
 
-This page explains how to open a sandbox in VS Code, Cursor or a similar
-editor over SSH. It also covers `ssh` and `sftp`, the SSH files of Sandpit,
-the limits, the security rules and how to correct problems.
+This page explains how to open a sandbox in VS Code, Cursor, Zed or a similar
+editor over SSH, and how to use JetBrains Gateway, Neovim, `ssh` and `sftp`
+with a sandbox. It also covers the SSH files of Sandpit, the limits, the
+security rules and how to correct problems.
 
 ## How the connection works
 
-VS Code, Cursor and similar editors can open a folder over SSH. Then the
-editor runs its server and its extensions in the sandbox, not on this
+VS Code, Cursor and similar editors can open a folder over SSH. Zed needs no
+extension for this. The editor runs its server and its extensions in the
+sandbox, not on this
 computer. The editor shows the files of the sandbox. So it also works for a
 sandbox with no folder on the host.
 
@@ -120,8 +122,59 @@ daemon. It also removes the entries of the sandboxes that do not exist now.
 You can also connect from the editor. In VS Code, run the command
 **Remote-SSH: Connect to Host**, and type the host alias.
 
-Run `sandpit editor setup` again after you make or remove sandboxes.
-`sandpit editor open` writes only the entry of its sandbox.
+On macOS and Linux, one setup is enough. The SSH file also has an entry for
+the sandboxes that you make later, so `ssh NEW-NAME.sandpit` works at once.
+The first connection writes the entry of the new sandbox.
+
+Run `sandpit editor setup` again to show the new sandboxes in the host list
+of an editor before the first connection, and to remove the entries of old
+sandboxes. On Windows, run it after you make a sandbox.
+
+## Use another program
+
+Each program that runs `ssh`, or that reads `~/.ssh/config` with its
+`ProxyCommand`, can connect to a sandbox. Run `sandpit editor setup` one
+time, then use the host alias, for example `claude-my-app.sandpit`.
+
+### JetBrains Gateway
+
+1. Run `sandpit editor setup`.
+2. In JetBrains Gateway, make a new SSH connection.
+3. For the host, type the host alias. For the user name, type `agent`.
+4. For the authentication type, select **OpenSSH config and authentication
+   agent**. The other types do not use the `ProxyCommand`.
+5. Select the IDE and the folder of the project in the sandbox.
+
+Gateway downloads the IDE into the sandbox, or uploads it from this
+computer. For the download, allow the hosts that the policy log shows. See
+[The server download](#the-server-download). The IDE needs more memory than
+an agent: give the sandbox 8 GiB or more with `--memory`.
+
+Sandpit has no test with JetBrains Gateway.
+
+### Zed
+
+`sandpit editor open NAME --editor zed` opens the working folder. You can
+also open another folder:
+
+```console
+$ zed ssh://claude-my-app.sandpit/home/agent/workspace
+```
+
+### Neovim
+
+To edit one file of the sandbox with the Neovim of this computer:
+
+```console
+$ nvim scp://claude-my-app.sandpit//home/agent/workspace/README.md
+```
+
+To run Neovim in the sandbox, with your own configuration, add `neovim` and
+your dotfiles to [your personal setup](personal.md):
+
+```console
+$ ssh -t claude-my-app.sandpit nvim
+```
 
 ## Host aliases
 
@@ -152,7 +205,7 @@ configuration folder:
 
 | File | Contents |
 | --- | --- |
-| `config` | One `Host` block for each sandbox. |
+| `config` | One `Host` block for each sandbox, and on macOS and Linux one block for the new sandboxes of each daemon. |
 | `known_hosts` | The host key of each sandbox, from the daemon. |
 
 The files have mode 0600, and the folder has mode 0700. Sandpit replaces
@@ -201,7 +254,19 @@ Host claude-my-app.sandpit
 ```
 
 `User` is the agent user of the sandbox. `ssh` checks the host key with
-the `known_hosts` file of Sandpit, and it refuses a different key.
+the `known_hosts` file of Sandpit, and it refuses a different key. The proxy
+writes the key of the daemon into this file before `ssh` reads it.
+
+After the entries of the sandboxes, the file has the entry for new sandboxes:
+
+```text
+Host *.sandpit "!*'*"
+  User agent
+  ProxyCommand "/usr/local/bin/sandpit" --host "local" editor proxy --alias -- '%h'
+```
+
+It has the other options too, except `HostKeyAlias`. The first connection to
+a sandbox whose agent user is not `agent` can fail. Then connect again.
 
 ### Set up SSH by hand
 
@@ -239,6 +304,7 @@ these hosts, on port 443:
 | VS Code Insiders | `update.code.visualstudio.com`, `vscode.download.prss.microsoft.com` |
 | VSCodium | `github.com`, `release-assets.githubusercontent.com` |
 | Windsurf (Devin Desktop) | `windsurf-stable.codeiumdata.com` |
+| Zed | `zed.dev`, and the hosts to which it sends the download |
 
 The `balanced` preset of the network policy allows only the hosts of
 VSCodium.
@@ -276,6 +342,9 @@ does not need the download hosts. To use this method:
 
 VS Code then downloads the server on this computer and copies it into the
 sandbox over SSH.
+
+Zed has the setting `upload_binary_over_ssh` for the same purpose. Set it to
+`true` for the host in `ssh_connections` of the Zed settings.
 
 The extensions that the editor installs in the sandbox can need other
 hosts. To find the blocked hosts, read the policy log of the sandbox:
@@ -372,22 +441,13 @@ The token of the host needs the scope `run` or `admin`. See
 ## A new sandbox with an old name
 
 Each sandbox has its own host key. If you remove a sandbox and make a new
-sandbox with the same name, the new sandbox has a new key. `ssh` then
-refuses the connection, with the message `Host key verification failed`.
+sandbox with the same name, the new sandbox has a new key. The proxy gets the
+key from the daemon and writes it into the `known_hosts` file of Sandpit at
+the next connection, so you do nothing.
 
-To write the new key:
-
-1. Open the sandbox again:
-
-   ```console
-   $ sandpit editor open claude-my-app
-   ```
-
-2. Or, to write the keys of all the sandboxes, run setup again:
-
-   ```console
-   $ sandpit editor setup
-   ```
+An entry in an SSH configuration of your own, with another `known_hosts`
+file, keeps the old key. Then `ssh` shows `Host key verification failed`. To
+get the new entry, run `sandpit editor config claude-my-app`.
 
 ## Stop, start and limits
 
@@ -479,8 +539,8 @@ VS Code names another file, add the line to that file.
 
 ### ssh shows "Host key verification failed"
 
-The sandbox has a new host key, because it is a new sandbox with an old
-name. Run `sandpit editor open NAME` or `sandpit editor setup` again. See
+The `known_hosts` file does not have the host key of the sandbox. Run
+`sandpit editor setup` again. With an SSH entry of your own, see
 [A new sandbox with an old name](#a-new-sandbox-with-an-old-name).
 
 ### The editor stops while it downloads its server

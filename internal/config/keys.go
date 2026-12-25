@@ -99,6 +99,17 @@ var keyInfo = map[string]struct {
 	"host_time_zone":                  {AppliesStart, "Give the name of the time zone of the host to the sandbox, in the variable TZ."},
 	"agent_setup":                     {AppliesStart, "Answer the questions of the first start of each agent. The name * is for all other agents."},
 	"agent_config":                    {AppliesStart, "share gives the sandbox a read-only copy of your own instructions, skills and commands for its agent. off gives no copy."},
+	"personal.enabled":                {AppliesNew, "Use your personal setup. false keeps the other keys."},
+	"personal.dotfiles":               {AppliesNew, "A Git repository, or a folder of the host, with your dotfiles."},
+	"personal.install":                {AppliesNew, "The command that installs the dotfiles in the sandbox."},
+	"personal.packages":               {AppliesNew, "Packages of the Linux distribution of the template."},
+	"personal.shell":                  {AppliesNew, "The login shell, for example zsh."},
+	"personal.git.name":               {AppliesStart, "The name of your Git identity. Empty means the name of the Git configuration of the host."},
+	"personal.git.email":              {AppliesStart, "The e-mail address of your Git identity. Empty means the address of the Git configuration of the host."},
+	"personal.git.sign":               {AppliesStart, "Sign commits and tags with the first key of your SSH agent."},
+	"personal.env":                    {AppliesStart, "Environment variables for each sandbox. A variable of the sandbox wins."},
+	"clipboard.copy":                  {AppliesNow, "What to do when a program in a sandbox copies text in a terminal session: ask, on or off."},
+	"clipboard.paste_images":          {AppliesNow, "Paste the image of your clipboard into an agent with Ctrl-V."},
 	"runsc.path":                      {AppliesStart, "The runsc binary of gVisor. Empty means the binary of the package."},
 	"runsc.platform":                  {AppliesStart, "The gVisor platform."},
 	"runsc.extra_flags":               {AppliesStart, "Extra flags of each runsc command."},
@@ -159,6 +170,7 @@ var keyInfo = map[string]struct {
 	"mcp.helper.resources.memory":     {AppliesNow, "The memory limit of a new MCP helper sandbox. 0 means resources.memory."},
 	"mcp.helper.resources.disk":       {AppliesNow, "The disk limit of a new MCP helper sandbox. 0 means resources.disk."},
 	"mcp.helper.idle_timeout":         {AppliesNow, "Stop an MCP helper sandbox after this time with no request. 0 means never."},
+	"signatures":                      {AppliesNow, "The keys that must sign the images of kits and templates."},
 	"event_sinks":                     {AppliesNow, "The places that get a copy of the daemon events."},
 	"credentials.rate_limits":         {AppliesNow, "The largest number of requests with each credential, for each sandbox."},
 	"credentials.only_injected":       {AppliesNow, "Let sandboxes use model APIs and code hosts only with the credentials that Sandpit writes."},
@@ -177,12 +189,15 @@ var keyInfo = map[string]struct {
 // daemon runs the programs, reads the files and opens the listeners of
 // these keys with the rights of its user. An event sink of the type jsonl
 // writes to a file. guard.host_files is the check of the files that run
-// programs on the host. With agent_hooks off, the user of the host can miss
-// that an agent waits.
+// programs on the host. The personal setup copies a folder of the host into
+// each new sandbox, and runs a command there. The clipboard is the one of the
+// host. With agent_hooks off, the user of the host can miss that an agent
+// waits.
 var hostOnlyKeys = []string{
 	"runsc.path", "runsc.extra_flags", "guard.host_files", "hooks", "decision_hooks", "network.upstream_ca_file", "microvm",
 	"ssh_agent.socket", "oauth.open_command", "remote", "event_sinks", "credential_helpers.dirs",
 	"credential_helpers.pass_env", "credential_helpers.commands", "drivers.plugins", "agent_hooks",
+	"personal", "clipboard",
 }
 
 func hostOnly(name string) bool {
@@ -418,6 +433,9 @@ func (s Settings) Resolved() Settings {
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
 	s.Clone.AutoFetch = ptrTo(s.CloneAutoFetch())
 	s.Clone.Origin = ptrTo(s.CloneOrigin())
+	s.Personal.Enabled = ptrTo(s.Personal.Enabled == nil || *s.Personal.Enabled)
+	s.Clipboard.Copy = s.Clipboard.CopyMode()
+	s.Clipboard.PasteImages = ptrTo(s.Clipboard.PastesImages())
 	s.Guard.RevertGitConfig = ptrTo(s.GuardRevertGitConfig())
 	s.Guard.HostFiles = ptrTo(s.GuardHostFiles())
 	s.OAuth.BrowserShim = ptrTo(s.BrowserShimEnabled())

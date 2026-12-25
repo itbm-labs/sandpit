@@ -557,6 +557,12 @@ type Sandbox struct {
 	Warnings  []string          `json:"warnings,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
 	AgentArgs []string          `json:"agent_args,omitempty"`
+	// NoPersonal tells that the sandbox gets no part of the personal setup of
+	// the user (personal.go). It is fixed at create.
+	NoPersonal bool `json:"no_personal,omitempty"`
+	// Setup tells that the sandbox makes a personal image (personal.go). The
+	// manager removes it after that, and also when a daemon starts.
+	Setup *SetupInfo `json:"setup,omitempty"`
 	// AgentConfig tells if the sandbox gets the configuration of the user
 	// for the agent at each start (agentconfig.go). Nil means the setting
 	// agent_config. Get and List give the value for the next start.
@@ -813,8 +819,12 @@ type CreateRequest struct {
 	// ModeClone needs a Workspace that is the top folder of a Git
 	// repository, and no Shadows and no Worktree. ModeReview needs a
 	// Workspace, and accepts only read-only Mounts.
-	Mode      Mode
-	Template  string
+	Mode     Mode
+	Template string
+	// BaseImage is an image that gets the files of the agent, in the place
+	// of the base image of the settings (baseimage.go). It does not work
+	// with Template.
+	BaseImage string
 	Backend   string
 	Resources backend.Resources
 	Mounts    []backend.Mount
@@ -926,6 +936,12 @@ type CreateRequest struct {
 	IdleTimeout   time.Duration
 	AutoRemove    bool
 
+	// NoPersonal makes the sandbox with no part of the personal setup of the
+	// user (personal.go).
+	NoPersonal bool
+
+	// setup makes the request the create of a setup sandbox (personal.go).
+	setup *SetupInfo
 	// Model is the model server of the agent. Nil means the server of the
 	// setting agent_models, or else the model service of the agent. When a
 	// sandbox for the same workspace and agent exists, the values that are
@@ -1263,6 +1279,9 @@ type Options struct {
 	// to a kit approval write it. Give the same store to the API server.
 	// Nil means no grants: the kits of each sandbox need an approval.
 	KitGrants *kits.GrantStore
+	// Skills gives the skills of the store (skills.Store). Nil means no
+	// skills.
+	Skills SkillSource
 	// AskKit asks the user to approve kits that ask for more than their
 	// grant. The daemon gives approvals.Manager.AskKit. The manager uses
 	// it only when approvals are on. With nil, such kits need a grant
@@ -1616,6 +1635,10 @@ type SaveRequest struct {
 	// path is absolute or starts with "~/", the home folder of the agent
 	// user. At most 64 paths.
 	Exclude []string
+
+	// labels and createdBy go into the config of the image (personal.go).
+	labels    map[string]string
+	createdBy string
 }
 
 // SaveTemplate starts an operation of the kind OpTemplateSave, which saves

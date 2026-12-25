@@ -88,6 +88,8 @@ import type {
   SettingsChange,
   SettingsChangeResult,
   SettingsList,
+  Skill,
+  SkillScope,
   SSHEndpoint,
   SystemInfo,
   Template,
@@ -438,6 +440,36 @@ export interface ImportTemplateOptions extends CallOptions {
   tag?: string;
 }
 
+/** The options of addSkill. */
+export interface AddSkillOptions extends CallOptions {
+  /** The folder or the Git URL that the skill comes from. */
+  source: string;
+  /** The name of the skill. The default is the name in SKILL.md. */
+  name?: string;
+  /** The full commit of a Git source. */
+  commit?: string;
+  /** The branch, the tag or the commit that the user gave for a Git source. */
+  ref?: string;
+  /** The folder of the skill in the repository. */
+  path?: string;
+  /** "user" (the default), or "project" for the sandboxes of workspace. */
+  scope?: SkillScope;
+  /** The absolute path of the project folder on the daemon host. */
+  workspace?: string;
+  /** The agents that get the skill. The default is all agents. */
+  agents?: string[];
+  /** Replace the skill with the same name in the same scope. */
+  replace?: boolean;
+}
+
+/** The options of removeSkill. */
+export interface RemoveSkillOptions extends CallOptions {
+  /** The scope of the skill. The default is "user". */
+  scope?: SkillScope;
+  /** The project folder, for the scope "project". */
+  workspace?: string;
+}
+
 /** The query of policyLogOCSF. */
 export type PolicyLogOCSFParams = Query<"getPolicyLogOCSF">;
 
@@ -684,23 +716,29 @@ export class Sandpit {
   // #operation reads the Operation of a 202 answer of fetch, up to the
   // limit of a JSON answer.
   async #operation(res: UndiciResponse, signal?: AbortSignal): Promise<Operation> {
-    if (res.status !== 202) {
+    return this.#object<Operation>(res, 202, "an operation", signal);
+  }
+
+  // #object returns the JSON object of an answer with the status ok. what
+  // names it in an error.
+  async #object<T>(res: UndiciResponse, ok: number, what: string, signal?: AbortSignal): Promise<T> {
+    if (res.status !== ok) {
       throw await readError(res, signal);
     }
     const { data, over } = await readBody(res, this.#maxResponseBytes, signal);
     if (over) {
       throw new RequestError(`the answer of the daemon is larger than ${this.#maxResponseBytes} bytes`);
     }
-    let op: unknown;
+    let v: unknown;
     try {
-      op = JSON.parse(Buffer.from(data).toString("utf8"));
+      v = JSON.parse(Buffer.from(data).toString("utf8"));
     } catch {
       throw new RequestError("the answer of the daemon is not valid JSON");
     }
-    if (typeof op !== "object" || op === null || Array.isArray(op)) {
-      throw new RequestError("the answer of the daemon is not an operation");
+    if (typeof v !== "object" || v === null || Array.isArray(v)) {
+      throw new RequestError(`the answer of the daemon is not ${what}`);
     }
-    return op as Operation;
+    return v as T;
   }
 
   // #json returns the body of a JSON answer with the status ok.
@@ -1747,6 +1785,51 @@ export class Sandpit {
   /** driverPlugins lists the driver plug-ins of the daemon. */
   async driverPlugins(o: CallOptions = {}): Promise<DriverPlugin[]> {
     return (await this.#json(200, this.api.GET("/v1/system/plugins", { signal: o.signal }))).items;
+  }
+
+  // Skills.
+
+  /**
+   * listSkills lists the skills on the host. The name, the description and
+   * the license come from the author of the skill, so they are untrusted
+   * text.
+   */
+  async listSkills(o: CallOptions = {}): Promise<Skill[]> {
+    return (await this.#json(200, this.api.GET("/v1/skills", { signal: o.signal }))).items;
+  }
+
+  /**
+   * addSkill adds a skill, or replaces one. body is a tar stream with the
+   * files of the skill, with SKILL.md in its top folder. The call sends no
+   * Idempotency-Key and does not send the stream again.
+   */
+  async addSkill(body: TarBody, o: AddSkillOptions): Promise<Skill> {
+    const q = new URLSearchParams({ source: o.source });
+    const { name, commit, ref, path, scope, workspace } = o;
+    for (const [k, v] of Object.entries({ name, commit, ref, path, scope, workspace, agents: o.agents?.join(",") })) {
+      if (v) {
+        q.set(k, v);
+      }
+    }
+    if (o.replace) {
+      q.set("replace", "true");
+    }
+    const res = await this.fetch(withQuery("/v1/skills", q), {
+      method: "POST",
+      headers: { "content-type": "application/x-tar" },
+      body,
+      duplex: "half",
+      signal: o.signal,
+    });
+    return this.#object<Skill>(res, 200, "a skill", o.signal);
+  }
+
+  /** removeSkill removes a skill. */
+  async removeSkill(skill: string, o: RemoveSkillOptions = {}): Promise<void> {
+    const { scope, workspace, signal } = o;
+    return this.#empty(
+      this.api.DELETE("/v1/skills/{skill}", { params: { path: { skill }, query: { scope, workspace } }, signal }),
+    );
   }
 
   // Agents.

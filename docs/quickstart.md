@@ -305,7 +305,7 @@ To remove the conversations too, use `sandpit rm --forget-history`. See
 | Use an SSH key of the host agent | `sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub` (see [SSH agent forwarding](credentials.md#ssh-agent-forwarding)) |
 | Change the limits | `sandpit run claude --cpus 4 --memory 8g` |
 | Watch all sandboxes in a terminal dashboard | `sandpit tui` (see [The terminal dashboard](tui.md)) |
-| Open the sandbox in VS Code or Cursor | `sandpit editor open claude-my-app` (see [Editors](editors.md)) |
+| Open the sandbox in VS Code, Cursor or Zed | `sandpit editor open claude-my-app` (see [Editors](editors.md)) |
 
 The options that change a sandbox apply only when `sandpit run` makes a new
 sandbox. If the sandbox exists, the command shows a warning. Remove the
@@ -482,8 +482,11 @@ references of your own kits. To write a kit, see
 
 - Other processes on the host can read the command line. Do not give a
   secret as an argument of a kit.
-- `--template` does not work with `--kit`. The image comes from the
-  workload kit.
+- To add mixin kits to a built-in agent, give no workload kit:
+  `sandpit run claude --kit REF`. See
+  [Add kits to an agent](kits.md#add-kits-to-an-agent).
+- `--template` does not work with a workload kit, because the image comes
+  from the workload kit.
 - To make kit sandboxes with no question, store a grant first with
   `sandpit kit grant REF...`. This needs the `admin` scope.
 - The kits are fixed when you make the sandbox. To use other kits, run

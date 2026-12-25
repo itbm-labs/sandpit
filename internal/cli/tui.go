@@ -14,6 +14,7 @@ import (
 	"github.com/muesli/cancelreader"
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/detachkeys"
 	"github.com/itbm-labs/sandpit/internal/editor"
 	"github.com/itbm-labs/sandpit/internal/tui"
@@ -215,9 +216,10 @@ dashboard with no colours.`,
 	return cmd
 }
 
-// tuiShell is the command of a shell from the dashboard: a login shell,
-// bash when the image has it. The desktop app uses the same command.
-var tuiShell = []string{"/bin/sh", "-c", "if command -v bash >/dev/null 2>&1; then exec bash -l; fi; exec sh -l"}
+// tuiShell is the command of a shell from the dashboard: the login shell of
+// the user, or bash when the image has it. The desktop app uses the same
+// command.
+var tuiShell = agents.ShellCommand()
 
 // tuiInputWait is the longest time that tuiAttach waits for the read of
 // stdin of an attach to stop.

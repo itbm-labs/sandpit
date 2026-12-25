@@ -55,8 +55,12 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	opts.CloseStdin = o.stdin && o.closeStdin
 	isTerm := a.term.StdinIsTerminal()
 	var modes *modeWriter
+	var clip *sessionClipboard
 	if o.tty && a.term.StdoutIsTerminal() {
 		modes = newModeWriter(a.out)
+		clip = a.newSessionClipboard(ctx, c, x.SandboxId, o, modes)
+		defer clip.close()
+		modes.clip = clip
 		opts.Stdout = modes
 	}
 	if o.tty {
@@ -70,7 +74,11 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	var in *sessionInput
 	switch {
 	case o.stdin && o.tty:
-		in = newSessionInput(a.stdin, opts.DetachKeys)
+		stdin := a.stdin
+		if clip != nil && isTerm {
+			stdin = clip.reader(stdin)
+		}
+		in = newSessionInput(stdin, opts.DetachKeys)
 		defer in.close()
 		opts.Stdin = in.next()
 	case o.stdin:
@@ -120,6 +128,9 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	var sent os.Signal
 	var sig os.Signal
 	for short := 0; ; {
+		if clip != nil {
+			clip.session.Store(s)
+		}
 		start := time.Now()
 		code, sig, err = a.waitSession(s, o, sigs, winch, &sent)
 		if !o.tty || sig != nil || !errors.Is(err, client.ErrNoExitCode) {

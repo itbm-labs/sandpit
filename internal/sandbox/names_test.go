@@ -238,6 +238,7 @@ func TestParseStateOldShell(t *testing.T) {
 	}{
 		{"no arguments", oldShellCommand, nil, agents.ShellCommand(), false},
 		{"arguments", oldShellCommand, []string{"-c", "echo private"}, agents.ShellCommand(), true},
+		{"no login shell", agents.BashCommand(), []string{"-c", "x"}, agents.ShellCommand(), false},
 		{"new", agents.ShellCommand(), []string{"-c", "x"}, agents.ShellCommand(), false},
 		{"own command", []string{"/bin/sh", "-c", "exec sh -l"}, []string{"x"}, []string{"/bin/sh", "-c", "exec sh -l"}, false},
 	} {

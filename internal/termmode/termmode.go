@@ -526,6 +526,14 @@ func (t *Tracker) command() {
 	}
 }
 
+// Ground tells that the output is not in the middle of a sequence, so that
+// another output can come between.
+func (t *Tracker) Ground() bool { return t.state == ground && !t.c2 }
+
+// BracketedPaste tells that the program asked for bracketed pastes: it can
+// tell a paste from the keys of the user.
+func (t *Tracker) BracketedPaste() bool { return t.modes&bracketedPaste != 0 }
+
 // Alternate tells if the program shows the alternate screen.
 func (t *Tracker) Alternate() bool { return t.alt != 0 }
 

@@ -119,6 +119,9 @@ port on a loopback address only.
 | `startSecretLogin` | POST | `/v1/secrets/{scope}/{name}/login` | `admin` |
 | `verifySecret` | POST | `/v1/secrets/{scope}/{name}/verify` | `admin` |
 | `listServices` | GET | `/v1/services` | `read` |
+| `listSkills` | GET | `/v1/skills` | `read` |
+| `addSkill` | POST | `/v1/skills` | `admin` |
+| `deleteSkill` | DELETE | `/v1/skills/{skill}` | `admin` |
 | `clearBuildCache` | DELETE | `/v1/system/build-cache` | `admin` |
 | `getDiskUsage` | GET | `/v1/system/df` | `read` |
 | `getHealth` | GET | `/v1/system/health` | `read` |

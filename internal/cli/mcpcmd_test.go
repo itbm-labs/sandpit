@@ -797,6 +797,25 @@ func TestMCPNoMCPFlag(t *testing.T) {
 	}
 }
 
+// The flag --no-personal goes to a daemon that has the personal setup. An
+// earlier daemon refuses the field, and it has no personal setup.
+func TestNoPersonalFlag(t *testing.T) {
+	h := newHarness(t)
+	h.mustRun(0, "create", "claude", "--name", "plain", "--no-personal")
+	var req api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.Personal == nil || *req.Personal {
+		t.Errorf("create body personal = %v", req.Personal)
+	}
+	h.srv.Info.Features = &[]string{api.FeatureAgentConfig}
+	h.mustRun(0, "create", "claude", "--name", "old", "--no-personal")
+	req = api.SandboxCreate{}
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.Personal != nil {
+		t.Errorf("an earlier daemon got personal = %v", *req.Personal)
+	}
+}
+
 func TestMCPInspectAndLsRows(t *testing.T) {
 	h := newHarness(t)
 	box := h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})

@@ -236,6 +236,7 @@ func cleanOrgPolicy(p *api.OrgPolicy) *api.OrgPolicy {
 		oc.DeniedKitCapabilities = cleanOrgList(c.DeniedKitCapabilities, maxOrgList, maxOrgItem)
 		oc.Helpers = cleanOrgList(c.Helpers, maxOrgList, maxOrgItem)
 		oc.KitsAllowed = cleanOrgList(c.KitsAllowed, maxOrgList, maxOrgItem)
+		oc.SignedImages = cleanOrgList(c.SignedImages, maxOrgList, maxOrgItem)
 		oc.Sinks = cleanOrgList(c.Sinks, maxOrgList, maxOrgItem)
 		oc.WorkspaceModes = cleanOrgList(c.WorkspaceModes, maxOrgList, maxOrgItem)
 		oc.BrowserShim = cleanWord(c.BrowserShim)

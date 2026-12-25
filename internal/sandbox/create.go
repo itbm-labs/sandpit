@@ -26,7 +26,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
+	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/policy"
@@ -88,11 +90,16 @@ type createPlan struct {
 	// version is the version of the agent that the create asks the vendor
 	// for, or nil (agentversions.go). tplRef is then empty until the answer.
 	version *agentVersion
+	// personal selects the template again on an image with the personal setup
+	// of the user, or nil (personal.go).
+	personal *personalRequest
 	// move is the move import that makes the sandbox, or nil
 	// (move_import.go).
 	move *moveCreate
 	// model is the plan of the model server, or nil (model.go).
 	model *modelPlan
+	// ask is CreateRequest.Ask.
+	ask *bool
 }
 
 func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, error) {
@@ -129,9 +136,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		def  *agentdef.Definition
 		xerr *Error
 	)
-	if req.helper != nil || req.Builder != nil {
-		// An agent file of the user does not change a helper sandbox or a
-		// builder sandbox.
+	// Such a sandbox runs no agent.
+	noAgent := req.helper != nil || req.Builder != nil || req.setup != nil
+	if noAgent {
+		// An agent file of the user does not change a helper sandbox, a
+		// builder sandbox or a setup sandbox.
 		ag, xerr = lookupAgent(req.Agent)
 	} else {
 		ag, def, xerr = m.resolveAgent(req.Agent)
@@ -187,7 +196,14 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr := checkLifecycle(req.RestartPolicy, req.IdleTimeout, req.AutoRemove); xerr != nil {
 		return nil, xerr
 	}
-	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
+	if req.helper == nil && req.setup == nil {
+		if xerr := checkReservedLabels(labels); xerr != nil {
+			return nil, xerr
+		}
+	}
+	// The settings that select the template of the agent.
+	ts, xerr := m.withBaseImage(s, ag.Name, def, req.BaseImage, req.Template)
+	if xerr != nil {
 		return nil, xerr
 	}
 	// A moved sandbox keeps its accounts, also when this host does not have
@@ -213,31 +229,32 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		if req.helper != nil {
 			return nil, errInvalid("", "an MCP helper sandbox cannot have kits")
 		}
-		if req.Template != "" {
-			return nil, errInvalid("Give a template or kits, not both. The image of a sandbox with kits comes from its workload kit.",
-				"a sandbox with kits cannot have a template")
-		}
 		if kitReq, xerr = checkKitRequest(oc, req.Kits, req.RejectCapabilities, req.KitOptions); xerr != nil {
 			return nil, xerr
+		}
+		// The template of the agent counts only when no kit is a workload
+		// kit (kit_base.go). The kits of an agent file have one.
+		if mv == nil && (def == nil || len(def.Kits) == 0) {
+			kitReq.base = m.newKitBaseRequest(ag, def, ts, req.Template, disp)
+			kitReq.base.image = req.BaseImage
 		}
 	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
-	// The model server and the permission prompts of the agent. A helper
-	// sandbox and a builder sandbox run no agent.
+	// The model server and the permission prompts of the agent.
 	var (
 		model     *modelPlan
 		modelNote string
 		ask       bool
 	)
-	if req.helper == nil && req.Builder == nil {
+	if !noAgent {
 		if model, modelNote, xerr = planModel(ag, req.Model, s); xerr != nil {
 			return nil, xerr
 		}
 		if model != nil {
 			model.noCredentials = req.NoCredentials
 		}
-		if ask, xerr = planAsk(ag, kitReq != nil || mv.hasKits(), req.Ask, s); xerr != nil {
+		if ask, xerr = planAsk(ag, kitReq != nil && kitReq.base == nil || mv.hasKits(), req.Ask, s); xerr != nil {
 			return nil, xerr
 		}
 	}
@@ -250,25 +267,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		// The import put the template in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
-		ref := req.Template
-		if b, ok := officialtemplates.LookupBase(ref); ok {
-			ref, wantBase = "", b.Name
+		c, base, xerr := m.createTemplate(ag, def, ts, req.Template, disp)
+		if xerr != nil {
+			return nil, xerr
 		}
-		if ref == "" {
-			c, xerr := m.defaultTemplate(ag, def, s, wantBase, disp)
-			if xerr != nil {
-				return nil, xerr
-			}
-			ref, version, build = c.ref, c.version, c.build
-		}
-		if version == nil {
-			r, err := templates.NormaliseRef(ref)
-			if err != nil {
-				return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
-					"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
-			}
-			tplRef = r
-		}
+		tplRef, version, build, wantBase = c.ref, c.version, c.build, base
 	}
 	if xerr := checkPullPolicy(req.Pull, len(req.Kits) > 0); xerr != nil {
 		return nil, xerr
@@ -396,8 +399,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// The Docker Engine is on when the setting and the organisation
 	// policy allow it. A helper sandbox has none. A kit sandbox gets it
 	// only from dockerd@1 (kit_dockerd.go).
-	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && kitReq == nil && !mv.hasKits()
+	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && req.setup == nil && kitReq == nil && !mv.hasKits()
 	limited := slices.Clone(chk.Limited)
+	if kitReq != nil {
+		kitReq.dockerLimited = slices.Contains(limited, featureDocker)
+	}
 	if !docker {
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
@@ -415,7 +421,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, xerr
 	}
 	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows.paths, start: req.Start,
-		workdir: req.Workdir, pull: req.Pull, helper: req.helper, def: def, version: version, build: build, kits: kitReq, move: mv, model: model}
+		workdir: req.Workdir, pull: req.Pull, helper: req.helper, def: def, version: version, build: build, kits: kitReq, move: mv, model: model, ask: req.Ask}
+	if kitReq == nil && mv == nil {
+		plan.personal = &personalRequest{agent: ag, def: def, settings: ts, template: req.Template, pull: req.Pull}
+	}
 	// An official agent template that the daemon cannot make stops a new
 	// sandbox, not the reuse of an existing one.
 	var missing *Error
@@ -593,6 +602,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		IdleTimeout:   req.IdleTimeout,
 		AutoRemove:    req.AutoRemove,
 		AgentConfig:   copyBool(req.AgentConfig),
+		NoPersonal:    req.NoPersonal,
+		Setup:         req.setup,
 
 		// The store made the definition for this request, so nobody else
 		// changes it.
@@ -722,6 +733,46 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	return op, nil
 }
 
+// createTemplate returns the template of a new sandbox of the agent ag with
+// the agent file def, or nil. s are the settings, with the base image of the
+// request. ref is the template that the user gave, or "". wantBase is the
+// short name of a base template that ref gave. The reference of the result is
+// normalised. It is empty until the vendor answers when the result has a
+// version (resolveVersion).
+//
+// Each way to a template uses it: a create, the template under mixin kits
+// (kit_base.go) and the template on the personal setup (personal.go).
+func (m *manager) createTemplate(ag agents.Agent, def *agentdef.Definition, s config.Settings, ref string, disp display.Size) (c templateChoice, wantBase string, xerr *Error) {
+	if b, ok := officialtemplates.LookupBase(ref); ok {
+		ref, wantBase = "", b.Name
+	}
+	c.ref = ref
+	if ref == "" {
+		if c, xerr = m.defaultTemplate(ag, def, s, wantBase, disp); xerr != nil {
+			return templateChoice{}, "", xerr
+		}
+	}
+	if c.version != nil {
+		return c, wantBase, nil
+	}
+	r, err := templates.NormaliseRef(c.ref)
+	if err != nil {
+		return templateChoice{}, "", errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
+			"bad template reference %q: %s", cleanText(c.ref, 256), cleanText(err.Error(), maxErrText))
+	}
+	c.ref = r
+	return c, wantBase, nil
+}
+
+// adapterWith returns the adapter ag with the labels of a template. def is the
+// agent file of the agent, or nil.
+func adapterWith(ag agents.Agent, def *agentdef.Definition, labels map[string]string) agents.Agent {
+	if def != nil {
+		return def.Adapter(labels)
+	}
+	return ag.WithLabels(labels)
+}
+
 // checkNameLocked checks the name that a create request gives. It returns
 // the sandbox with the name when the request can use it, or nil when no
 // sandbox has the name. The caller holds m.mu.
@@ -819,9 +870,24 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		tpl     *templates.Template
 		release func()
 		cp      *composed
-		err     error
 	)
 	var warnings []string
+	if p.build == nil {
+		// The personal setup is under the files of the agent.
+		pr, notes, ok, err := m.personalTemplate(ctx, e, p.personal, progress)
+		if err != nil {
+			return fail(err)
+		}
+		warnings = append(warnings, notes...)
+		if ok {
+			c, _, xerr := m.createTemplate(pr.agent, pr.def, pr.settings, pr.template, snap.Display)
+			if xerr != nil {
+				return fail(xerr)
+			}
+			p.tplRef, p.version = c.ref, c.version
+		}
+	}
+	var err error
 	if p.version != nil {
 		var warning string
 		if p.tplRef, warning, err = m.resolveVersion(ctx, e, p.version, progress); err != nil {
@@ -844,11 +910,21 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		tpl, release = cp.tpl, cp.release
 		p.tplRef = composedRef(cp)
-	} else if p.build != nil {
-		// The first use of an agent with install lines makes its template.
-		if tpl, release, err = m.buildAgentTemplate(ctx, e, p.build, p.tplRef, p.pull, progress); err != nil {
+		if err := m.useKitBase(e, p, cp); err != nil {
+			release()
 			return fail(err)
 		}
+		snap, _ = m.snapshot(e)
+		if cp.base != nil {
+			warnings = append(warnings, cp.base.warnings...)
+		}
+	} else if p.build != nil {
+		// The first use of an agent with install lines makes its template.
+		var notes []string
+		if tpl, p.tplRef, notes, release, err = m.buildPersonal(ctx, e, p.personal, p.build, p.tplRef, p.pull, progress); err != nil {
+			return fail(err)
+		}
+		warnings = append(warnings, notes...)
 	} else {
 		var got pulled
 		if got, release, err = m.resolveTemplate(ctx, e, p.tplRef, p.pull, progress); err != nil {
@@ -872,11 +948,11 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		// The agent labels of a kit image do not apply: they could add
 		// network rules and credential services that no kit approval
 		// covers. ensureServices has the same rule.
-		if p.def != nil {
-			ag = p.def.Adapter(tpl.Config.Labels)
-		} else {
-			ag = ag.WithLabels(tpl.Config.Labels)
-		}
+		ag = adapterWith(ag, p.def, tpl.Config.Labels)
+	} else if cp != nil && cp.base != nil {
+		// The labels of the template of the agent apply, and never those
+		// of a mixin kit.
+		ag = adapterWith(ag, p.def, cp.base.Template.Config.Labels)
 	}
 	ag = snap.Model.apply(ag)
 	services, skipped := availableServices(ag.Services)
@@ -944,6 +1020,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	}
 	m.mu.Lock()
 	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest, Base: baseOf(tpl)}
+	if cp != nil && cp.base != nil {
+		e.sb.Template.Base = baseOf(cp.base.Template)
+	}
 	if p.mode == ModeMountless {
 		e.sb.Workdir = templateWorkdir(tpl)
 		if p.move != nil && p.move.workdir != "" {
@@ -1182,12 +1261,24 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pul
 		return pulled{}, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
 	name, _, official := officialtemplates.ParseRef(ref)
-	if _, built := agentdef.IsBuildRef(ref); pull != PullAlways || official || built {
+	var unsigned *Error
+	if pull != PullAlways || official || madeHere(ref) {
 		if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
-			return pulled{tpl: t, ref: ref}, release, nil
+			if unsigned = m.checkSigned(ref, t, "sandpit template pull"); unsigned == nil {
+				return pulled{tpl: t, ref: ref}, release, nil
+			}
+			release()
+			if _, _, ok := m.officialTemplate(ref); !ok {
+				return pulled{}, nil, unsigned
+			}
+			// The registry can have a signature of the base image, or a
+			// newer base image with one.
 		}
 	}
 	if pull == PullNever {
+		if unsigned != nil {
+			return pulled{}, nil, unsigned
+		}
 		get := "sandpit template pull " + ref
 		if official {
 			get = "sandpit template build --official " + name
@@ -1196,7 +1287,10 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pul
 			"the template %s is not on this host, and the pull policy is never", cleanText(ref, 256))
 	}
 	progress(fetchText(ref))
-	if got, err = m.pull(ctx, e, ref, pull == PullAlways && !official, progress); err != nil {
+	if got, err = m.pull(ctx, e, ref, unsigned != nil || pull == PullAlways && !official, progress); err != nil {
+		if unsigned != nil && ctx.Err() == nil {
+			return pulled{}, nil, unsigned
+		}
 		return pulled{}, nil, err
 	}
 	// A removal can delete the template between the pull and Acquire.
@@ -1304,8 +1398,9 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, 
 // pullError maps an error of a template pull.
 func pullError(ref string, err error) *Error {
 	var xerr *Error
-	if errors.As(err, &xerr) && xerr.Code == CodeNotImplemented {
-		// The error of a host with no backend (NoBackendError).
+	if errors.As(err, &xerr) && (xerr.Code == CodeNotImplemented || xerr.Code == CodeForbidden) {
+		// The error of a host with no backend (NoBackendError), or of the
+		// signature rules (errUnsigned).
 		return xerr
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -2477,7 +2572,7 @@ func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info, kr
 			broken = append(broken, e)
 			continue
 		}
-		if (kr == nil) != (e.sb.Kit == nil) || kr != nil && (e.kit == nil || !sameRefArgs(e.kit.Refs, kr.refs)) {
+		if (kr == nil) != (e.sb.Kit == nil) || kr != nil && (e.kit == nil || !sameRefArgs(kits.UserRefs(e.kit.Refs), kr.refs)) {
 			continue
 		}
 		found = append(found, e)

@@ -140,6 +140,7 @@ Some helpers send or return a tar stream, a file or a stream of lines:
 | `history_transcript` | Returns a conversation in the history as Markdown. |
 | `import_sandbox` | Sends a move bundle, and returns the operation. |
 | `import_template` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
+| `add_skill` | Sends the tar stream of a skill, and returns the skill. |
 | `policy_log_ocsf` | Returns the network log as OCSF records, one JSON object on each line. |
 | `sandbox_patch` | Returns the patch of a sandbox in review or clone mode. |
 

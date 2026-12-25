@@ -41,7 +41,7 @@
 // of one person. Load merges it with the shared file before the decode, so
 // all checks, the plan and the digest are of the merged file. An error
 // names the file that has the bad value. See LocalFileName for the merge
-// rules.
+// rules, and LoadOptions for a load with no local file.
 //
 // # Plan and apply
 //
@@ -57,13 +57,13 @@
 //     and start the agent with no terminal attached. When a step before
 //     the setup fails, Apply removes the new sandbox again, so that the
 //     next Apply runs the setup. When a setup line fails, the sandbox
-//     stays and the setup does not run again.
+//     stays, and the next Apply continues with that line (setup.go).
 //   - A sandbox that exists: the create-time fields that differ from the
 //     file are drift (Item.Drift). Apply warns, or with
 //     ApplyOptions.Recreate removes the sandbox and makes it again. Apply
 //     reconciles the env rules, the published ports and the custom
-//     secrets, starts a stopped sandbox and starts the agent. The setup
-//     lines do not run again.
+//     secrets, starts a stopped sandbox and starts the agent. Setup
+//     lines that ran do not run again, except after Plan.RerunSetup.
 //
 // The env rules of a sandbox are the policy rules with the source env and
 // the sandbox scope. Apply removes the env rules that the file does not
@@ -75,7 +75,8 @@
 // can do: a workspace or a mount outside the folder of the file, network
 // rules, secrets, SSH agent forwarding, a published port on an address
 // that is not a loopback address, the gvisor backend and each MCP server.
-// The caller shows them before it asks the user.
+// Item.Settings lists the other parts. The caller shows all of them before it
+// asks the user (Item.Changes, Item.Details).
 //
 // Down stops the sandboxes of a file, or removes them with
 // DownOptions.Remove. A missing sandbox is not an error.
@@ -142,6 +143,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/itbm-labs/sandpit/internal/devcontainer"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
@@ -191,8 +193,8 @@ type File struct {
 	// Dir is the folder of the file. Relative paths in the file are
 	// relative to it.
 	Dir string `json:"-"`
-	// Local is the absolute path of the local file (LocalFileName) that
-	// Load merged. Empty means that there is none.
+	// Local is the absolute path of the local file (LocalPath) that LoadWith
+	// merged. Empty means that there is none.
 	Local string `json:"-"`
 	// Version is the schema version. It must be 1.
 	Version int `json:"version"`
@@ -202,6 +204,8 @@ type File struct {
 	// the digest that it had before the key existed.
 	MCP MCP `json:"mcp,omitzero"`
 
+	// args are the arguments with their values (args.go).
+	args []Arg
 	// pos holds the position of each field in the file, by field path,
 	// for example "sandboxes.web.ports[0]".
 	pos map[string]Pos
@@ -254,6 +258,18 @@ type Spec struct {
 	// WIDTHxHEIGHT. Empty means no display. "display: true" in the file
 	// gives the default size.
 	Display string `json:"display,omitempty"`
+	// Kits are the kits of the sandbox. Mixin kits add to the agent. A
+	// workload kit comes first and replaces it.
+	Kits []Kit `json:"kits,omitempty"`
+	// Devcontainer uses the devcontainer.json file of the workspace: "."
+	// looks for the file, and all other values are its path.
+	Devcontainer string `json:"devcontainer,omitempty"`
+	// Dev is the content of that file. Its variables, ports, mounts and
+	// commands are in the entry too (devcontainer.go).
+	Dev *devcontainer.Config `json:"devcontainer_file,omitempty"`
+	// RejectCapabilities are the optional capability types of the kits to
+	// turn off.
+	RejectCapabilities []string `json:"reject_capabilities,omitempty"`
 	// Model is the model server of the agent. Nil means the setting
 	// agent_models of the user.
 	Model *ModelServer `json:"model,omitempty"`
@@ -486,7 +502,11 @@ type Error struct {
 // Error returns "file:line:col: field: message".
 func (e *Error) Error() string {
 	var b strings.Builder
-	b.WriteString(e.File)
+	if e.Pos.File != "" {
+		b.WriteString(e.Pos.File)
+	} else {
+		b.WriteString(e.File)
+	}
 	if e.Pos.Line > 0 {
 		fmt.Fprintf(&b, ":%d", e.Pos.Line)
 		if e.Pos.Col > 0 {

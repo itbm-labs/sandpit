@@ -82,6 +82,9 @@
 //	kits:
 //	  allowed: ["ghcr.io/acme/kits/**"] # true or empty: all; false: none
 //	  denied_capabilities: [docker-auth@1]
+//	signatures:                        # kits and templates that need a signature
+//	  - images: ["ghcr.io/acme/**"]
+//	    keys: ["ssh-ed25519 AAAA..."]  # SSH or PEM public keys: one is enough
 //	mirror:
 //	  host_credentials: allowed
 //	event_sinks:                       # the format of the settings

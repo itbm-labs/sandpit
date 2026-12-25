@@ -1,6 +1,11 @@
 package envfile
 
 import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -11,9 +16,10 @@ import (
 	"github.com/itbm-labs/sandpit/internal/portfwd"
 )
 
-// LocalFileName is the name of the local file: an optional file next to
-// sandpit.yaml with the values of one person. It has the same keys. The
-// user keeps it out of version control. ParseWithLocal merges it with the
+// LocalFileName is the name of the local file of sandpit.yaml: an optional
+// file in the same folder with the values of one person. It has the same
+// keys. The user keeps it out of version control. For an environment file
+// with another name, LocalPath gives the name. LoadWith merges it with the
 // shared file:
 //
 //   - A mapping is merged key by key. A key with no value (null) changes
@@ -28,36 +34,149 @@ import (
 //   - A port replaces the ports of the shared file with the same guest
 //     port, and a mount replaces the mount with the same target.
 //   - An MCP server is merged with the server of the same name.
+//   - The tag !override replaces a value in full:
+//     "ports: !override []".
+//
+// The trust question covers the two files, because the trust digest is of
+// the result.
 const LocalFileName = "sandpit.local.yaml"
 
-// ParseWithLocal is Parse with the content of the local file. The local
-// file is in the folder of path. A local file that is empty or has only
-// comments changes nothing.
+// localSuffix is in the name of a local file, before the extension.
+const localSuffix = ".local"
+
+// overrideTag is the YAML tag that replaces a value in full.
+const overrideTag = "!override"
+
+// LoadOptions change LoadWith.
+type LoadOptions struct {
+	// Args are the values of the arguments of the file, by name.
+	Args map[string]string
+	// NoLocal ignores the local file.
+	NoLocal bool
+	// Lookup loads the file only to find its sandboxes. An argument with no
+	// value is then not an error: the values that need it are missing in
+	// the result, and Validate does not check them.
+	Lookup bool
+}
+
+// LocalPath returns the path of the local file of the environment file path:
+// LocalFileName for FileName.
+func LocalPath(path string) string {
+	ext := filepath.Ext(path)
+	return strings.TrimSuffix(path, ext) + localSuffix + ext
+}
+
+// Load reads and checks the environment file at path, and its local file. It
+// is LoadWith with no options.
+func Load(path string) (*File, error) { return LoadWith(path, LoadOptions{}) }
+
+// LoadWith reads and checks the environment file at path. It merges the local
+// file (LocalPath) when there is one. It reads at most MaxFileSize bytes of
+// each file. The error of a bad file is an *Error, or several joined with
+// errors.Join, each with the file, the line and the column.
+func LoadWith(path string, o LoadOptions) (*File, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	data, err := readFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	var local *source
+	if !o.NoLocal && !strings.HasSuffix(strings.TrimSuffix(abs, filepath.Ext(abs)), localSuffix) {
+		p := LocalPath(abs)
+		b, err := readFile(p)
+		switch {
+		case err == nil:
+			local = &source{p, b}
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, err
+		default:
+			if _, err := os.Lstat(p); err == nil {
+				return nil, &Error{File: p, Msg: "the file is a symbolic link to a file that does not exist"}
+			}
+		}
+	}
+	return parseFile(source{abs, data}, local, o)
+}
+
+// source is the content of a file.
+type source struct {
+	path string
+	data []byte
+}
+
+// readFile reads at most MaxFileSize+1 bytes of an environment file or a
+// local file.
+func readFile(abs string) ([]byte, error) {
+	// Check the type before the open: the open of a named pipe waits
+	// until a program writes to it, and an agent can make one in the
+	// workspace.
+	if fi, err := os.Stat(abs); err == nil && !fi.Mode().IsRegular() {
+		return nil, &Error{File: abs, Msg: "the environment file is not a regular file"}
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, &Error{File: abs, Msg: "the environment file is not a regular file"}
+	}
+	return io.ReadAll(io.LimitReader(f, MaxFileSize+1))
+}
+
+// ParseWithLocal is Parse with the content of the local file (LocalPath).
+// A local file that is empty or has only comments changes nothing.
 func ParseWithLocal(path string, data, local []byte) (*File, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	d := &decoder{file: abs, pos: map[string]Pos{}}
-	root, err := d.root(data)
+	return parseFile(source{abs, data}, &source{LocalPath(abs), local}, LoadOptions{})
+}
+
+// mergeLocal parses the local file and returns the tree root of the shared
+// file with its values. It marks the nodes of the local file, so that an
+// error and a position name that file.
+func (d *decoder) mergeLocal(root *yaml.Node, local source) (*yaml.Node, error) {
+	ld := &decoder{file: local.path, override: map[*yaml.Node]bool{}}
+	lroot, err := ld.tree(local.data)
 	if err != nil {
 		return nil, err
 	}
-	ld := &decoder{file: filepath.Join(filepath.Dir(abs), LocalFileName)}
-	lroot, err := ld.tree(local)
-	if err != nil {
-		return nil, err
+	d.local = local.path
+	if isNull(lroot) {
+		return root, nil
 	}
-	d.local = ld.file
-	if !isNull(lroot) {
-		if lroot.Kind != yaml.MappingNode {
-			return nil, ld.errAt(lroot, "", "the file must be a mapping of keys and values, as %s", FileName)
-		}
-		d.localNodes = map[*yaml.Node]bool{}
-		addNodes(d.localNodes, lroot)
-		root = mergeNode(root, lroot, "")
+	if lroot.Kind != yaml.MappingNode {
+		return nil, ld.errAt(lroot, "", "the file must be a mapping of keys and values, as %s", FileName)
 	}
-	return d.finish(root)
+	d.localNodes, d.override = map[*yaml.Node]bool{}, ld.override
+	addNodes(d.localNodes, lroot)
+	return d.mergeNode(root, lroot, ""), nil
+}
+
+// takeOverride removes the tag !override of the node n of a local file, and
+// records it.
+func (d *decoder) takeOverride(n *yaml.Node) {
+	if n.Tag != overrideTag || d.override == nil {
+		return
+	}
+	d.override[n] = true
+	switch n.Kind {
+	case yaml.MappingNode:
+		n.Tag = "!!map"
+	case yaml.SequenceNode:
+		n.Tag = "!!seq"
+	default:
+		n.Tag = ""
+	}
 }
 
 // addNodes adds n and all nodes under it to set.
@@ -72,14 +191,16 @@ func addNodes(set map[*yaml.Node]bool, n *yaml.Node) {
 // local file. schema is the path of the value in the schema (see
 // schemaPath). It does not change its arguments. It leaves a bad value for
 // the decoder, which reports it at its position.
-func mergeNode(shared, local *yaml.Node, schema string) *yaml.Node {
+func (d *decoder) mergeNode(shared, local *yaml.Node, schema string) *yaml.Node {
 	switch {
+	case d.override[local]:
+		return local
 	case isNull(local):
 		return shared
 	case shared.Kind == yaml.MappingNode && local.Kind == yaml.MappingNode:
-		return mergeMapping(shared, local, schema)
+		return d.mergeMapping(shared, local, schema)
 	case shared.Kind == yaml.SequenceNode && local.Kind == yaml.SequenceNode:
-		return mergeList(shared, local, schema)
+		return d.mergeList(shared, local, schema)
 	}
 	return local
 }
@@ -108,7 +229,7 @@ func schemaPath(parent, key string) string {
 // mergeMapping merges two mappings key by key. The keys of the shared file
 // come first. A key that a file gives twice stays there twice, so that the
 // decoder refuses it.
-func mergeMapping(shared, local *yaml.Node, schema string) *yaml.Node {
+func (d *decoder) mergeMapping(shared, local *yaml.Node, schema string) *yaml.Node {
 	at := make(map[string]int, len(local.Content)/2)
 	for i := 0; i+1 < len(local.Content); i += 2 {
 		if k := local.Content[i]; k.Kind == yaml.ScalarNode {
@@ -123,7 +244,7 @@ func mergeMapping(shared, local *yaml.Node, schema string) *yaml.Node {
 		k, v := shared.Content[i], shared.Content[i+1]
 		if j, ok := at[k.Value]; ok && k.Kind == yaml.ScalarNode && !used[j] {
 			used[j] = true
-			v = mergeNode(v, local.Content[j+1], schemaPath(schema, k.Value))
+			v = d.mergeNode(v, local.Content[j+1], schemaPath(schema, k.Value))
 		}
 		out = append(out, k, v)
 	}
@@ -136,7 +257,7 @@ func mergeMapping(shared, local *yaml.Node, schema string) *yaml.Node {
 }
 
 // mergeList merges two lists with the rules of LocalFileName.
-func mergeList(shared, local *yaml.Node, schema string) *yaml.Node {
+func (d *decoder) mergeList(shared, local *yaml.Node, schema string) *yaml.Node {
 	switch schema {
 	case "sandboxes.*.agent_args", "sandboxes.*.mcp", "sandboxes.*.ssh_agent.keys":
 		return local
@@ -145,7 +266,7 @@ func mergeList(shared, local *yaml.Node, schema string) *yaml.Node {
 	case "sandboxes.*.mounts":
 		return mergeMounts(shared, local)
 	case "mcp.servers":
-		return mergeServers(shared, local)
+		return d.mergeServers(shared, local)
 	}
 	if strings.HasPrefix(schema, "mcp.servers.") {
 		return local
@@ -170,7 +291,13 @@ func guestPorts(n *yaml.Node) []uint16 {
 	if n.Kind != yaml.ScalarNode {
 		return nil
 	}
-	specs, err := portfwd.ParseSpec(n.Value)
+	// The merge comes before the values of the arguments (args.go). Only an
+	// argument in the guest port makes the guest port unknown.
+	host, guest := "", n.Value
+	if i := strings.LastIndexByte(guest, ':'); i >= 0 {
+		host, guest = argRefRe.ReplaceAllString(guest[:i+1], "1"), guest[i+1:]
+	}
+	specs, err := portfwd.ParseSpec(host + guest)
 	if err != nil {
 		return nil
 	}
@@ -239,7 +366,7 @@ func mergeMounts(shared, local *yaml.Node) *yaml.Node {
 // mergeServers merges two lists of MCP servers by the name of the server.
 // The other servers of the local file come last. A second server of the
 // local file with the same name stays, so that Validate refuses it.
-func mergeServers(shared, local *yaml.Node) *yaml.Node {
+func (d *decoder) mergeServers(shared, local *yaml.Node) *yaml.Node {
 	out := slices.Clone(shared.Content)
 	at := map[string]int{}
 	for i, n := range out {
@@ -253,10 +380,18 @@ func mergeServers(shared, local *yaml.Node) *yaml.Node {
 		name := scalarKey(n, "name")
 		if i, ok := at[name]; ok && name != "" {
 			delete(at, name)
-			out[i] = mergeNode(out[i], n, "mcp.servers.*")
+			out[i] = d.mergeNode(out[i], n, "mcp.servers.*")
 			continue
 		}
 		out = append(out, n)
 	}
 	return withContent(shared, out)
+}
+
+// Title names the file, and its local file when it has one, for a message.
+func (f *File) Title() string {
+	if f.Local == "" {
+		return f.Path
+	}
+	return fmt.Sprintf("%s with your local file %s", f.Path, f.Local)
 }

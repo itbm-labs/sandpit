@@ -449,3 +449,31 @@ func TestMoveShadowDirs(t *testing.T) {
 	var none *moveCreate
 	none.moveShadowDirs(sb)
 }
+
+// TestUpdateLabels checks that an update changes the labels at once, also of
+// a sandbox that runs, and that it keeps the other labels.
+func TestUpdateLabels(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Mode: ModeMountless, Labels: map[string]string{"a": "1", "b": "2"}, Start: true})
+	got, err := te.m.Update(bg, sb.ID, UpdateRequest{Labels: map[string]string{"b": "3", "c": "4"}, RemoveLabels: []string{"a", "none"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"b": "3", "c": "4"}
+	if !maps.Equal(got.Labels, want) || got.Pending != nil {
+		t.Fatalf("labels %v with the pending settings %+v, want %v", got.Labels, got.Pending, want)
+	}
+	for _, bad := range []UpdateRequest{
+		{Labels: map[string]string{"Bad": "1"}},
+		{Labels: map[string]string{"x": "a\nb"}},
+		{Labels: map[string]string{"b": "1"}, RemoveLabels: []string{"b"}},
+		{Labels: map[string]string{LabelMCPParent: "x"}},
+		{RemoveLabels: []string{LabelPersonal}},
+	} {
+		_, err := te.m.Update(bg, sb.ID, bad)
+		wantCode(t, err, CodeInvalid)
+	}
+	if got := te.get(sb.ID); !maps.Equal(got.Labels, want) {
+		t.Errorf("a refused update changed the labels: %v", got.Labels)
+	}
+}

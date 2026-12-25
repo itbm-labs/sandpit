@@ -56,6 +56,8 @@ Work with sandboxes:
 
 - [Agents](agents.md): start an agent, give it a task with no terminal, and
   go on with a conversation.
+- [Your personal setup](personal.md): your dotfiles, packages, shell and
+  Git identity in each sandbox, and the clipboard.
 - [Workspaces](workspaces.md): direct mode, clone mode, review mode, mounts
   and Git protection.
 - [Environment files](environment-files.md): the sandboxes of a project in
@@ -63,8 +65,10 @@ Work with sandboxes:
 - [Published ports](ports.md): use a server in a sandbox from the host, or
   from your computer.
 - [Display](display.md): give a sandbox a virtual screen.
-- [Editors](editors.md): open a sandbox in VS Code, Cursor or a similar
-  editor.
+- [Dev containers](devcontainers.md): make a sandbox with the
+  `devcontainer.json` file of a project.
+- [Editors](editors.md): open a sandbox in VS Code, Cursor, Zed or a similar
+  editor, and use SSH.
 - [Agent status and notifications](agent-status.md): see which agent needs
   you, and wait for an agent in a script.
 - [Conversation history](history.md): read and continue a conversation after
@@ -95,6 +99,7 @@ Change what is in a sandbox:
 - [Templates](templates.md): the images of the sandboxes, your own images
   and the registry mirror.
 - [Kits](kits.md): add tools, rules and credentials to a sandbox.
+- [Skills](skills.md): give skills to the agents.
 
 Run Sandpit for a team:
 

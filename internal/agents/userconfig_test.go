@@ -79,3 +79,22 @@ func TestUserConfig(t *testing.T) {
 		t.Error("a caller changed the list")
 	}
 }
+
+// TestSkillFolder checks the folder that each agent gets the skills of
+// Sandpit in. The table in docs/skills.md has the same folders.
+func TestSkillFolder(t *testing.T) {
+	for agent, want := range map[string]string{
+		"claude": ".claude/skills", "codex": ".agents/skills", "gemini": ".gemini/skills", "copilot": ".copilot/skills",
+		"opencode": ".config/opencode/skills", "kiro": ".kiro/skills", "docker-agent": ".agents/skills", "shell": "",
+		"antigravity": ".gemini/antigravity-cli/skills", "cursor": ".cursor/skills", "droid": ".factory/skills",
+		"goose": ".config/goose/skills", "grok": ".grok/skills", "pi": ".pi/agent/skills",
+	} {
+		ag, ok := Lookup(agent)
+		if !ok {
+			t.Fatalf("no agent %s", agent)
+		}
+		if d, ok := SkillFolder(ag); d.Path != want || ok != (want != "") {
+			t.Errorf("%s: %+v, %v, want %q", agent, d, ok, want)
+		}
+	}
+}

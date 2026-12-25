@@ -17,6 +17,20 @@
 //	  "*": true
 //	  codex: false
 //	agent_config: off        # share | off: your skills and instructions
+//	personal:                # your setup for all new sandboxes
+//	  dotfiles: ~/dotfiles   # a folder, or the URL of a Git repository
+//	  install: ./install.sh
+//	  packages: [fzf, tmux]
+//	  shell: zsh
+//	  git:
+//	    name: Mia Example
+//	    email: mia@example.com
+//	    sign: false          # with the SSH agent
+//	  env:
+//	    EDITOR: vim
+//	clipboard:
+//	  copy: ask              # ask | on | off: text from the sandbox
+//	  paste_images: true     # Ctrl-V in an agent session
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -96,6 +110,9 @@
 //	  - name: local
 //	    type: jsonl           # jsonl | syslog | otlp | http
 //	    path: /home/me/.local/state/sandpit/events.jsonl
+//	signatures:               # kits and templates that need a signature
+//	  - images: ["ghcr.io/acme/**"]
+//	    keys: ["ssh-ed25519 AAAA..."] # SSH or PEM public keys
 //	credentials:
 //	  rate_limits:            # N/s, N/m or N/h for each sandbox
 //	    anthropic: 600/m
@@ -141,6 +158,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/detachkeys"
 	"github.com/itbm-labs/sandpit/internal/registrymap"
+	"github.com/itbm-labs/sandpit/internal/signing"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -217,6 +235,12 @@ type Settings struct {
 	// AgentConfigOff. Empty means that the user made no choice, and has the
 	// effect of AgentConfigOff. Use AgentConfigShared to read it.
 	AgentConfig string `yaml:"agent_config,omitempty" json:"agent_config,omitempty"`
+	// Personal is the personal setup of the user for the sandboxes
+	// (personal.go).
+	Personal Personal `yaml:"personal" json:"personal"`
+	// Clipboard configures the clipboard for terminal sessions
+	// (personal.go).
+	Clipboard Clipboard `yaml:"clipboard" json:"clipboard"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -250,6 +274,10 @@ type Settings struct {
 	// EventSinks are the places outside the daemon that get a copy of
 	// the daemon events.
 	EventSinks []EventSink `yaml:"event_sinks,omitempty" json:"event_sinks,omitempty"`
+	// Signatures are the signature rules for the images of kits and
+	// templates: an image that a rule names needs a signature of one of its
+	// keys.
+	Signatures []signing.Rule `yaml:"signatures,omitempty" json:"signatures,omitempty"`
 	// Credentials configures the credential bindings of the gateway.
 	Credentials Credentials `yaml:"credentials" json:"credentials"`
 	// CredentialHelpers configures the programs that get secret values
@@ -1364,6 +1392,15 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := s.MCP.validate(); err != nil {
+		return err
+	}
+	if err := signing.CheckRules(s.Signatures); err != nil {
+		return err
+	}
+	if err := s.Personal.validate(); err != nil {
+		return err
+	}
+	if err := s.Clipboard.validate(); err != nil {
 		return err
 	}
 	if err := s.Credentials.validate(); err != nil {

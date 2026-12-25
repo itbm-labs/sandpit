@@ -341,6 +341,9 @@ func fillSandboxKit(out *api.Sandbox, sb *sandbox.Sandbox) {
 		p := api.KitPhase(sb.Kit.Phase)
 		k.Phase = &p
 	}
+	if sb.Kit.OnAgent() {
+		k.AgentBase, k.AgentTemplate = ptr(true), ptrIf(sb.Kit.Base.Ref)
+	}
 	out.Kit = k
 }
 

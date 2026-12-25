@@ -122,6 +122,8 @@ class Sandbox:
         agent_args (list[str] | Unset): The arguments that the sandbox keeps for each start of the agent.
         agent_config (bool | Unset): True when the sandbox gets the configuration files of the user for the agent at its
             next start.
+        personal (bool | Unset): False when the sandbox was made without the personal setup of the settings. Else the
+            field is not there.
         started_at (datetime.datetime | None | Unset):
         limited (list[str] | Unset): Features that work only partly in this sandbox:
 
@@ -237,6 +239,7 @@ class Sandbox:
     workdir: str | Unset = UNSET
     agent_args: list[str] | Unset = UNSET
     agent_config: bool | Unset = UNSET
+    personal: bool | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     limited: list[str] | Unset = UNSET
     warnings: list[str] | Unset = UNSET
@@ -328,6 +331,8 @@ class Sandbox:
             agent_args = self.agent_args
 
         agent_config = self.agent_config
+
+        personal = self.personal
 
         started_at: None | str | Unset
         if isinstance(self.started_at, Unset):
@@ -501,6 +506,8 @@ class Sandbox:
             field_dict["agent_args"] = agent_args
         if agent_config is not UNSET:
             field_dict["agent_config"] = agent_config
+        if personal is not UNSET:
+            field_dict["personal"] = personal
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
         if limited is not UNSET:
@@ -653,6 +660,8 @@ class Sandbox:
         agent_args = cast(list[str], d.pop("agent_args", UNSET))
 
         agent_config = d.pop("agent_config", UNSET)
+
+        personal = d.pop("personal", UNSET)
 
         def _parse_started_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -872,6 +881,7 @@ class Sandbox:
             workdir=workdir,
             agent_args=agent_args,
             agent_config=agent_config,
+            personal=personal,
             started_at=started_at,
             limited=limited,
             warnings=warnings,

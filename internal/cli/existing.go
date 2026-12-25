@@ -70,8 +70,13 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 	if pathGiven && req.Workspace != nil && !remote && !sameHostFolder(str(sb.Workspace), *req.Workspace) {
 		add(otherOption{flag: "the PATH " + *req.Workspace, now: orNone(str(sb.Workspace))})
 	}
-	if req.Template != nil && normalKitRef(sb.Template.Ref) != normalKitRef(*req.Template) {
-		o := otherOption{flag: "--template " + *req.Template, now: orNone(sb.Template.Ref)}
+	have := sb.Template.Ref
+	if sb.Kit != nil && val(sb.Kit.AgentBase) {
+		// The template under the mixin kits.
+		have = str(sb.Kit.AgentTemplate)
+	}
+	if req.Template != nil && normalKitRef(have) != normalKitRef(*req.Template) {
+		o := otherOption{flag: "--template " + *req.Template, now: orNone(have)}
 		base, short := officialtemplates.LookupBase(*req.Template)
 		short = short && sb.Template.Base != nil
 		if short {
@@ -185,6 +190,9 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 	}
 	if f.noMCP {
 		add(otherOption{flag: "--no-mcp", unknown: true})
+	}
+	if f.noPersonal && (sb.Personal == nil || *sb.Personal) {
+		add(otherOption{flag: "--no-personal"})
 	}
 	for _, n := range append([]string{"reject-capability"}, kitOptionFlags...) {
 		if flagChanged(fs, n) {

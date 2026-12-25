@@ -212,6 +212,11 @@ func (g *Grant) DisplayIdentity() string {
 func DisplayIdentity(kits []GrantKit) string {
 	parts := make([]string, 0, len(kits))
 	for _, k := range kits {
+		if IsAgentRef(k.Reference) {
+			// The template of a built-in agent asks for no permission.
+			parts = append(parts, "agent "+AgentOf([]RefArgs{{Ref: k.Reference}}))
+			continue
+		}
 		id, err := KitIdentity(k.Reference)
 		if err != nil {
 			id = k.Reference

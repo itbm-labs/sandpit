@@ -475,6 +475,13 @@ func TestTemplateLsShared(t *testing.T) {
 	if !slices.EqualFunc(got, want, strings.HasPrefix) {
 		t.Errorf("ls = %q, want lines that start with %q", got, want)
 	}
+	h.srv.Lock()
+	h.srv.Templates[1].SignedBy = &[]string{"SHA256:abc"}
+	h.srv.Unlock()
+	h.mustRun(0, "template", "ls")
+	if ls := strings.Split(h.out(), "\n"); !strings.HasSuffix(ls[0], "SIGNED BY") || !strings.HasSuffix(ls[2], "SHA256:abc") {
+		t.Errorf("ls = %q", ls)
+	}
 	h.mustRun(0, "template", "ls", "-q")
 	if strings.Contains(h.out(), "total") {
 		t.Errorf("ls -q = %q", h.out())
