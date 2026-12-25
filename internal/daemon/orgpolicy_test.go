@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -185,17 +186,17 @@ func wantEvents(t *testing.T, evs []events.Event, types ...string) (events.OrgPo
 }
 
 func TestOrgFor(t *testing.T) {
-	if o := orgFor(nil, orgpolicy.Status{State: orgpolicy.StateNone}); o != nil {
+	if o := orgFor(nil, orgpolicy.Status{State: orgpolicy.StateNone}, slog.New(slog.DiscardHandler)); o != nil {
 		t.Errorf("none: %+v", o)
 	}
-	if o := orgFor(nil, orgpolicy.Status{State: orgpolicy.StateExpired, Name: "acme", Serial: 2}); o == nil || o.State != policy.OrgExpired || o.Name != "acme" || o.Serial != 2 {
+	if o := orgFor(nil, orgpolicy.Status{State: orgpolicy.StateExpired, Name: "acme", Serial: 2}, slog.New(slog.DiscardHandler)); o == nil || o.State != policy.OrgExpired || o.Name != "acme" || o.Serial != 2 {
 		t.Errorf("expired: %+v", o)
 	}
-	if o := orgFor(nil, orgpolicy.Status{State: orgpolicy.StateInvalid}); o == nil || o.State != policy.OrgInvalid {
+	if o := orgFor(nil, orgpolicy.Status{State: orgpolicy.StateInvalid}, slog.New(slog.DiscardHandler)); o == nil || o.State != policy.OrgInvalid {
 		t.Errorf("invalid: %+v", o)
 	}
 	// An active state with no bundle fails closed.
-	if o := orgFor(nil, orgpolicy.Status{State: orgpolicy.StateActive}); o == nil || o.State != policy.OrgInvalid {
+	if o := orgFor(nil, orgpolicy.Status{State: orgpolicy.StateActive}, slog.New(slog.DiscardHandler)); o == nil || o.State != policy.OrgInvalid {
 		t.Errorf("active with no bundle: %+v", o)
 	}
 	b, st := testOrgBundle(true)
@@ -203,7 +204,7 @@ func TestOrgFor(t *testing.T) {
 		{URL: "https://hook.example/decide", Timeout: config.Duration(2 * time.Second)},
 		{Exec: "/usr/local/bin/hook"},
 	}
-	o := orgFor(b, st)
+	o := orgFor(b, st, slog.New(slog.DiscardHandler))
 	if o.State != policy.OrgActive || o.Name != "acme" || o.Serial != 4 || o.Mode != policy.OrgModeClosed ||
 		o.Preset != "" || o.MaxPreset != policy.PresetBalanced || o.Approvals != policy.OrgApprovalsOff {
 		t.Errorf("active: %+v", o)
@@ -222,7 +223,7 @@ func TestOrgFor(t *testing.T) {
 		t.Error("orgFor shares the hosts of the bundle")
 	}
 	b2, st2 := testOrgBundle(false)
-	if o := orgFor(b2, st2); o.Approvals != policy.OrgApprovalsAllowed {
+	if o := orgFor(b2, st2, slog.New(slog.DiscardHandler)); o.Approvals != policy.OrgApprovalsAllowed {
 		t.Errorf("approvals %q", o.Approvals)
 	}
 }
