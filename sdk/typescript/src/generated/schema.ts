@@ -762,7 +762,8 @@ export interface paths {
          *     `approval.resolved`, `alert`, `operation`, `port.state`,
          *     `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
          *     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
-         *     `org.policy`, `display.connected` and `display.disconnected`.
+         *     `org.policy`, `display.connected`, `display.disconnected`,
+         *     `agent.state` and `notification`.
          *
          *     With `format=ocsf`, the answer is not SSE: it is
          *     `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -823,6 +824,21 @@ export interface paths {
          *     name, the certificate subject or the transport of the API client),
          *     `viewers` (the open viewers after the change), `bytes_in`,
          *     `bytes_out`, `duration_ms` and `error`. They never have RFB data.
+         *
+         *     `agent.state` tells that the agent of a sandbox changed its state.
+         *     Its data has `sandbox`, `agent`, `state` and `previous` (values of
+         *     `AgentState`), `since`, `source` and `guess` (see `AgentStatus`), and
+         *     `message`. `previous` is not set for the first state after a start
+         *     of the sandbox or of the daemon.
+         *
+         *     `notification` tells the user something about an agent, for example
+         *     that it waits. The settings select the events. Its data has
+         *     `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+         *     `finished`, `failed`, `idle` or `approval`), `title`, `message`,
+         *     `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
+         *     shows the notification, `desktop` when the daemon showed it on the
+         *     desktop of its host, and `none` when no desktop shows it. `terminal`
+         *     is true when a terminal that is attached to the agent must show it.
          *
          *     A `kit` approval uses the events `approval.requested` and
          *     `approval.resolved` with the kind `kit`.
@@ -2090,6 +2106,49 @@ export interface components {
             running: boolean;
             exit_code?: number | null;
         };
+        /**
+         * @description What the agent of a sandbox does now:
+         *
+         *     - `starting`: the agent program started.
+         *     - `working`: the agent works on a task.
+         *     - `waiting-input`: the agent asked a question and waits for the
+         *       answer of the user.
+         *     - `waiting-permission`: the agent waits for the permission of the
+         *       user to use a tool.
+         *     - `finished`: the agent completed its task, or its program ended
+         *       with no error.
+         *     - `failed`: an error stopped the task, or the program of the agent
+         *       ended with an error.
+         *     - `idle`: the agent has no task.
+         * @enum {string}
+         */
+        AgentState: "starting" | "working" | "waiting-input" | "waiting-permission" | "finished" | "failed" | "idle";
+        /**
+         * @description The state of the agent of a running sandbox. It comes from programs
+         *     in the sandbox, so use it only as information for the user. It is
+         *     not set when the sandbox does not run, before the agent starts, and
+         *     when the sandbox started with an older version of Sandpit.
+         */
+        AgentStatus: {
+            state: components["schemas"]["AgentState"];
+            /**
+             * Format: date-time
+             * @description The start of the state.
+             */
+            since: string;
+            /**
+             * @description How Sandpit knows the state. `hook`: a hook of the agent
+             *     program. `terminal`: a notification in the terminal output.
+             *     `process`: the end of the program or a command of a shell.
+             *     `output`: the terminal output goes on, or it stopped.
+             * @enum {string}
+             */
+            source: "hook" | "terminal" | "process" | "output";
+            /** @description True when the state can be wrong, for example because the agent only stopped its output. */
+            guess: boolean;
+            /** @description A short text of the agent in one line, for example its question or the first line of its answer. Sandpit removed the control characters. */
+            message?: string;
+        };
         Sandbox: {
             id: string;
             name: string;
@@ -2132,6 +2191,7 @@ export interface components {
              */
             memory_usage_bytes?: number;
             agent_session?: components["schemas"]["AgentSession"];
+            agent_status?: components["schemas"]["AgentStatus"];
             /** @description Credential services with a placeholder in this sandbox. */
             services?: string[];
             /** @description The published ports of the sandbox, with their live state. */
@@ -2615,6 +2675,21 @@ export interface components {
             kit_spec_version?: string;
             mcp?: components["schemas"]["SystemMcpInfo"];
             org_policy?: components["schemas"]["SystemOrgPolicyInfo"];
+            notifications?: components["schemas"]["NotificationInfo"];
+        };
+        /** @description How the daemon shows the notifications about the agents. */
+        NotificationInfo: {
+            /**
+             * @description The program that shows the next notification. `app`: the desktop
+             *     app. `desktop`: the daemon, on the desktop of its host. `none`:
+             *     no desktop shows it, so only an attached terminal can.
+             * @enum {string}
+             */
+            shown_by: "app" | "desktop" | "none";
+            /** @description Why no desktop shows the notifications, and what to do. */
+            reason?: string;
+            /** @description The events that cause a notification (`notifications.events` in the settings). */
+            events: string[];
         };
         /** @description A public key in the SSH agent of the host. No field holds private data. */
         SSHKey: {
@@ -5046,6 +5121,13 @@ export interface operations {
                 sandbox?: string;
                 /** @description `sandpit` (the default): server-sent events. `ocsf`: OCSF records as JSON lines. */
                 format?: "sandpit" | "ocsf";
+                /**
+                 * @description True tells that this client shows each `notification` event with
+                 *     `shown_by` `app` on the desktop of the user. While such a stream
+                 *     is open, the daemon shows no desktop notification itself. The
+                 *     desktop app uses it.
+                 */
+                shows_notifications?: boolean;
             };
             header?: {
                 "Last-Event-ID"?: string;

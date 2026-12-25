@@ -150,6 +150,17 @@ called before each new connection. Give `last_event_id` to start after a
 known event. The first connection is made in the call, so an error of the
 daemon, for example a missing scope, raises there.
 
+To know what an agent does now, read `agent_status` of a sandbox. It is not
+set when the daemon does not know the state. An `agent.state` event tells
+each change:
+
+```python
+with sp.events(types=["agent.state"], sandbox="my-box") as stream:
+    for event in stream:
+        if event.data["state"] in ("finished", "failed", "waiting-input", "waiting-permission"):
+            break
+```
+
 The stream has no read time limit. A line of the stream can have at most
 1 MiB, an event at most 4 MiB, and an OCSF record at most 4 MiB. Close the
 stream from any thread to stop a loop that waits. The events hold data

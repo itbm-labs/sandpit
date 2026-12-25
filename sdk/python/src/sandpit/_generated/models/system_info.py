@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..models.backend_info import BackendInfo
     from ..models.client_access import ClientAccess
     from ..models.mirror_info import MirrorInfo
+    from ..models.notification_info import NotificationInfo
     from ..models.ssh_agent_info import SSHAgentInfo
     from ..models.system_info_paths import SystemInfoPaths
     from ..models.system_mcp_info import SystemMcpInfo
@@ -55,6 +56,7 @@ class SystemInfo:
             `3.0.0-m.14`.
         mcp (SystemMcpInfo | Unset):
         org_policy (SystemOrgPolicyInfo | Unset):
+        notifications (NotificationInfo | Unset): How the daemon shows the notifications about the agents.
     """
 
     version: str
@@ -81,6 +83,7 @@ class SystemInfo:
     kit_spec_version: str | Unset = UNSET
     mcp: SystemMcpInfo | Unset = UNSET
     org_policy: SystemOrgPolicyInfo | Unset = UNSET
+    notifications: NotificationInfo | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -147,6 +150,10 @@ class SystemInfo:
         if not isinstance(self.org_policy, Unset):
             org_policy = self.org_policy.to_dict()
 
+        notifications: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.notifications, Unset):
+            notifications = self.notifications.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -190,6 +197,8 @@ class SystemInfo:
             field_dict["mcp"] = mcp
         if org_policy is not UNSET:
             field_dict["org_policy"] = org_policy
+        if notifications is not UNSET:
+            field_dict["notifications"] = notifications
 
         return field_dict
 
@@ -199,6 +208,7 @@ class SystemInfo:
         from ..models.backend_info import BackendInfo  # noqa: PLC0415
         from ..models.client_access import ClientAccess  # noqa: PLC0415
         from ..models.mirror_info import MirrorInfo  # noqa: PLC0415
+        from ..models.notification_info import NotificationInfo  # noqa: PLC0415
         from ..models.ssh_agent_info import SSHAgentInfo  # noqa: PLC0415
         from ..models.system_info_paths import SystemInfoPaths  # noqa: PLC0415
         from ..models.system_mcp_info import SystemMcpInfo  # noqa: PLC0415
@@ -283,6 +293,13 @@ class SystemInfo:
         else:
             org_policy = SystemOrgPolicyInfo.from_dict(_org_policy)
 
+        _notifications = d.pop("notifications", UNSET)
+        notifications: NotificationInfo | Unset
+        if isinstance(_notifications, Unset):
+            notifications = UNSET
+        else:
+            notifications = NotificationInfo.from_dict(_notifications)
+
         system_info = cls(
             version=version,
             os=os,
@@ -308,6 +325,7 @@ class SystemInfo:
             kit_spec_version=kit_spec_version,
             mcp=mcp,
             org_policy=org_policy,
+            notifications=notifications,
         )
 
         system_info.additional_properties = d

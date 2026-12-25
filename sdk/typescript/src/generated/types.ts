@@ -5,6 +5,12 @@ import type { components } from "./schema.js";
 /** The schema AgentSession of the API. */
 export type AgentSession = components["schemas"]["AgentSession"];
 
+/** The schema AgentState of the API. */
+export type AgentState = components["schemas"]["AgentState"];
+
+/** The schema AgentStatus of the API. */
+export type AgentStatus = components["schemas"]["AgentStatus"];
+
 /** The schema Approval of the API. */
 export type Approval = components["schemas"]["Approval"];
 
@@ -196,6 +202,9 @@ export type Mount = components["schemas"]["Mount"];
 
 /** The schema NetworkRecord of the API. */
 export type NetworkRecord = components["schemas"]["NetworkRecord"];
+
+/** The schema NotificationInfo of the API. */
+export type NotificationInfo = components["schemas"]["NotificationInfo"];
 
 /** The schema Operation of the API. */
 export type Operation = components["schemas"]["Operation"];

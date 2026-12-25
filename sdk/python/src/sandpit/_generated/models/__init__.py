@@ -1,6 +1,9 @@
 """Contains all the data models used in inputs/outputs"""
 
 from .agent_session import AgentSession
+from .agent_state import AgentState
+from .agent_status import AgentStatus
+from .agent_status_source import AgentStatusSource
 from .approval import Approval
 from .approval_answer import ApprovalAnswer
 from .approval_answer_decision import ApprovalAnswerDecision
@@ -102,6 +105,8 @@ from .mirror_info import MirrorInfo
 from .mount import Mount
 from .network_record import NetworkRecord
 from .network_record_decision import NetworkRecordDecision
+from .notification_info import NotificationInfo
+from .notification_info_shown_by import NotificationInfoShownBy
 from .operation import Operation
 from .operation_kind import OperationKind
 from .operation_state import OperationState
@@ -211,6 +216,9 @@ from .workspace_mode import WorkspaceMode
 
 __all__ = (
     "AgentSession",
+    "AgentState",
+    "AgentStatus",
+    "AgentStatusSource",
     "Approval",
     "ApprovalAnswer",
     "ApprovalAnswerDecision",
@@ -312,6 +320,8 @@ __all__ = (
     "Mount",
     "NetworkRecord",
     "NetworkRecordDecision",
+    "NotificationInfo",
+    "NotificationInfoShownBy",
     "Operation",
     "OperationKind",
     "OperationState",

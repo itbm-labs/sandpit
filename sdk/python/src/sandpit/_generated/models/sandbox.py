@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
+    from ..models.agent_status import AgentStatus
     from ..models.clone_info import CloneInfo
     from ..models.display_size import DisplaySize
     from ..models.mount import Mount
@@ -84,6 +85,10 @@ class Sandbox:
         memory_usage_bytes (int | Unset): The memory that the sandbox uses on the host while it runs. Not set when the
             daemon cannot measure it.
         agent_session (AgentSession | Unset):
+        agent_status (AgentStatus | Unset): The state of the agent of a running sandbox. It comes from programs
+            in the sandbox, so use it only as information for the user. It is
+            not set when the sandbox does not run, before the agent starts, and
+            when the sandbox started with an older version of Sandpit.
         services (list[str] | Unset): Credential services with a placeholder in this sandbox.
         ports (list[Port] | Unset): The published ports of the sandbox, with their live state.
         clone (CloneInfo | Unset): The clone of a sandbox in `clone` mode. Set only in `clone` mode.
@@ -123,6 +128,7 @@ class Sandbox:
     disk_usage_bytes: int | Unset = UNSET
     memory_usage_bytes: int | Unset = UNSET
     agent_session: AgentSession | Unset = UNSET
+    agent_status: AgentStatus | Unset = UNSET
     services: list[str] | Unset = UNSET
     ports: list[Port] | Unset = UNSET
     clone: CloneInfo | Unset = UNSET
@@ -192,6 +198,10 @@ class Sandbox:
         agent_session: dict[str, Any] | Unset = UNSET
         if not isinstance(self.agent_session, Unset):
             agent_session = self.agent_session.to_dict()
+
+        agent_status: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.agent_status, Unset):
+            agent_status = self.agent_status.to_dict()
 
         services: list[str] | Unset = UNSET
         if not isinstance(self.services, Unset):
@@ -270,6 +280,8 @@ class Sandbox:
             field_dict["memory_usage_bytes"] = memory_usage_bytes
         if agent_session is not UNSET:
             field_dict["agent_session"] = agent_session
+        if agent_status is not UNSET:
+            field_dict["agent_status"] = agent_status
         if services is not UNSET:
             field_dict["services"] = services
         if ports is not UNSET:
@@ -296,6 +308,7 @@ class Sandbox:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
+        from ..models.agent_status import AgentStatus  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
@@ -373,6 +386,13 @@ class Sandbox:
             agent_session = UNSET
         else:
             agent_session = AgentSession.from_dict(_agent_session)
+
+        _agent_status = d.pop("agent_status", UNSET)
+        agent_status: AgentStatus | Unset
+        if isinstance(_agent_status, Unset):
+            agent_status = UNSET
+        else:
+            agent_status = AgentStatus.from_dict(_agent_status)
 
         services = cast(list[str], d.pop("services", UNSET))
 
@@ -457,6 +477,7 @@ class Sandbox:
             disk_usage_bytes=disk_usage_bytes,
             memory_usage_bytes=memory_usage_bytes,
             agent_session=agent_session,
+            agent_status=agent_status,
             services=services,
             ports=ports,
             clone=clone,

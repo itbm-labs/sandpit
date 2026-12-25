@@ -124,6 +124,19 @@ error and closes. Call `close`, stop the loop, or abort the `signal` to end
 the stream. `Sandpit.close` also ends each open event stream with a
 `RequestError`.
 
+To know what an agent does now, read `agent_status` of a sandbox. It is not
+set when the daemon does not know the state. An `agent.state` event tells
+each change:
+
+```ts
+const states = await sandpit.events({ types: ["agent.state"], sandbox: "my-box" });
+for await (const ev of states) {
+  if (["finished", "failed", "waiting-input", "waiting-permission"].includes(String(ev.data.state))) {
+    break;
+  }
+}
+```
+
 The SDK refuses a line longer than 1 MiB and event data larger than 4 MiB.
 
 `ocsfEvents` returns the same events as OCSF records. It takes `types`,
