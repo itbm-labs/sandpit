@@ -35,6 +35,7 @@ Do not edit this page. The command `make docs` writes it from the code.
 | --- | --- |
 | 0 | The command was successful. |
 | 1 | The command failed on the host, or you did not confirm a question. |
+| 124 | The time of `wait --timeout` is over. |
 | 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox was not found. |
@@ -201,6 +202,11 @@ Aliases: `list`.
 List shows the sandboxes that are not stopped. Use -a to show all
 sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
 servers (AGENT "MCP helper").
+
+ACTIVITY tells what the agent does now, and since when: starting, working,
+waits for input, waits for permission, finished, failed or idle. A question
+mark, as in "idle? (3m)", tells that Sandpit guesses the state from the
+terminal output of the agent.
 
 Options:
 
@@ -408,6 +414,51 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; at most 86400). The default is `10`. |
+
+### sandpit wait
+
+Wait until the agent of a sandbox finishes or needs you.
+
+```text
+sandpit wait NAME [flags]
+```
+
+Wait blocks until the agent of a sandbox gets to a state. It does not attach
+to the agent, and it changes nothing. If the agent has the state already,
+the command returns immediately.
+
+--for tells what to wait for:
+
+  finished   the agent completed its task (the default)
+  input      the agent waits for your answer or for your permission
+
+Give the two values with a comma to wait for the first one of them.
+
+The command writes the state on stdout: finished, idle, waiting-input,
+waiting-permission or failed. With --format json, it writes the agent_status
+object of the API. While the command waits for finished, it writes a line on
+stderr each time the agent waits for you.
+
+Some agents do not tell Sandpit when they finish. Sandpit then uses the
+silence of the terminal output as a guess, and the state is idle.
+
+The exit code is 0 when the agent got to the state, 1 when the agent failed
+or the sandbox stopped, and 124 when the time of --timeout is over.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--for STRING` | What to wait for: finished, input, or finished,input. The default is `[finished]`. |
+| `--timeout DURATION` | The longest time to wait, for example 30m (default: no limit). |
+
+Examples:
+
+```console
+$ sandpit run --detach claude ~/src/api -- "Fix the failing tests"
+$ sandpit wait claude-api && git -C ~/src/api diff
+$ sandpit wait claude-api --for input,finished --timeout 30m
+```
 
 ## Commands and files
 
@@ -3617,7 +3668,8 @@ time, or give a list with commas. The event types are:
   sandbox.state, network.decision, approval.requested, approval.resolved,
   alert, operation, port.state, ssh.signature, review, oauth.browser,
   oauth.login, oauth.refresh, token, kit.phase, ssh.session, mcp.server,
-  org.policy, display.connected, display.disconnected.
+  org.policy, display.connected, display.disconnected, agent.state,
+  notification.
 
 Options:
 

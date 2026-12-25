@@ -1009,7 +1009,12 @@ func (a *app) lsCmd() *cobra.Command {
 		Short:   "List sandboxes",
 		Long: `List shows the sandboxes that are not stopped. Use -a to show all
 sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper").`,
+servers (AGENT "MCP helper").
+
+ACTIVITY tells what the agent does now, and since when: starting, working,
+waits for input, waits for permission, finished, failed or idle. A question
+mark, as in "idle? (3m)", tells that Sandpit guesses the state from the
+terminal output of the agent.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1040,13 +1045,13 @@ servers (AGENT "MCP helper").`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "CREATED")
+			t := newTable(a.out, "NAME", "AGENT", "STATE", "ACTIVITY", "MODE", "WORKSPACE", "BACKEND", "CREATED")
 			for _, sb := range out {
 				agent := sb.Agent
 				if sb.Helper != nil {
 					agent = "MCP helper"
 				}
-				t.row(sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
+				t.row(sb.Name, agent, string(sb.State), activityText(sb.AgentStatus), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
 			}
 			return t.flush()
 		},
@@ -1114,6 +1119,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	if e := str(sb.Error); e != "" {
 		t.row("Error:", oneLine(e))
 	}
+	activityRows(t, sb.AgentStatus)
 	t.row("Mode:", string(sb.Mode))
 	t.row("Workspace:", str(sb.Workspace))
 	t.row("Workdir:", str(sb.Workdir))

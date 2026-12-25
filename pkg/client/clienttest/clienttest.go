@@ -165,7 +165,9 @@ type Server struct {
 	events       []api.Event
 	seq          int64
 	eventSubs    map[chan struct{}]struct{}
-	idSeq        int
+	// showStreams is the result of NotificationStreams.
+	showStreams int
+	idSeq       int
 
 	srv *http.Server
 	ln  net.Listener
@@ -1367,11 +1369,18 @@ func (s *Server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 	drop := s.DropEventsAfter
 	s.DropEventsAfter = 0
 	s.eventSubs[notify] = struct{}{}
+	shows := params.ShowsNotifications != nil && *params.ShowsNotifications
+	if shows {
+		s.showStreams++
+	}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		if _, ok := s.eventSubs[notify]; ok {
 			delete(s.eventSubs, notify)
+		}
+		if shows {
+			s.showStreams--
 		}
 		s.mu.Unlock()
 	}()

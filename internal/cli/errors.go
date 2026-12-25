@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,10 +41,12 @@ type usageError struct {
 
 func (e *usageError) Error() string { return e.msg }
 
-// cmdError is a command that failed (exit 1), with an optional hint.
+// cmdError is a command that failed (exit 1), with an optional hint. code
+// is another exit code, or zero.
 type cmdError struct {
 	msg  string
 	hint string
+	code int
 }
 
 func (e *cmdError) Error() string { return e.msg }
@@ -184,7 +187,7 @@ func classify(err error) (code int, msg, hint string) {
 	case errors.As(err, &se):
 		return exitSandpit, err.Error(), se.hint
 	case errors.As(err, &ce):
-		return exitFailed, err.Error(), ce.hint
+		return cmp.Or(ce.code, exitFailed), err.Error(), ce.hint
 	case errors.As(err, &ref):
 		hint := "The tar stream from the sandbox has an unsafe entry. Nothing was written out of the target folder."
 		if strings.Contains(ref.Reason, "link") {
