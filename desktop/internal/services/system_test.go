@@ -13,6 +13,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/service"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // downClient is a client of a daemon that does not run.
@@ -370,5 +371,38 @@ func TestDaemonStartState(t *testing.T) {
 	defer e.emitter.mu.Unlock()
 	if s := e.emitter.starts; len(s) != 4 || !s[0].Running || s[1].Error == nil || !s[2].Running || s[3] != (DaemonStart{}) {
 		t.Errorf("events %+v", s)
+	}
+}
+
+// The error of a failed start is gone after a daemon has answered, also
+// when that daemon stops again: it is not the reason any more.
+func TestDaemonStartErrorGoes(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "d.sock")
+	c, err := client.New("unix://" + socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(t, func(d *Deps) { d.Client = c })
+	ctx := context.Background()
+	e.cli.output = func([]string) (CLIResult, error) {
+		return CLIResult{Stderr: "Error: no runsc\n", Code: 1}, nil
+	}
+	if err := AutoStartDaemon(ctx, e.set.System); err == nil {
+		t.Fatal("AutoStartDaemon gave no error")
+	}
+	if st := e.set.System.State(ctx); st.Start.Error == nil {
+		t.Fatalf("the state after the failed start: %+v", st)
+	}
+	srv, err := clienttest.StartAt(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := e.set.System.State(ctx)
+	srv.Close()
+	if !st.Connected || st.Start.Error != nil {
+		t.Errorf("the state with a daemon: %+v", st)
+	}
+	if st := e.set.System.State(ctx); st.Connected || st.Start.Error != nil {
+		t.Errorf("the state after the daemon stopped: %+v", st)
 	}
 }

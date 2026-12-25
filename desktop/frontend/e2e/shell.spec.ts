@@ -54,18 +54,35 @@ test("the approval window route has no sidebar", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "Screens" })).toHaveCount(0);
 });
 
-test("the banner shows while the daemon is down, and Start starts it", async ({ page }) => {
+test("a page takes the place of the screen while the daemon is down, and Start starts it", async ({ page }) => {
   await page.goto("/?mock=down#/sandboxes");
-  const banner = page.getByTestId("daemon-banner");
-  await expect(banner).toBeVisible();
-  await expect(banner).toContainText("The app cannot reach the Sandpit daemon.");
+  const down = page.getByTestId("no-daemon");
+  await expect(down).toBeVisible();
+  await expect(down.getByRole("heading", { level: 1 })).toHaveText("The daemon does not run");
   await expect(page.getByTestId("daemon-status")).toContainText("Daemon not reachable");
-  await expect(page.getByRole("button", { name: "New sandbox" })).toBeDisabled();
-  await banner.getByRole("button", { name: "Start the daemon" }).click();
-  await expect(banner).toHaveCount(0);
+  await expect(page.getByText("Loading")).toHaveCount(0);
+  await page.screenshot({ path: "test-results/screens/no-daemon.png" });
+  await down.getByRole("button", { name: "Start the daemon" }).click();
+  await expect(down).toHaveCount(0);
   await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
   const calls = await page.evaluate(() => window.__sandpitMock!.calls("SystemService.StartDaemon").length);
   expect(calls).toBe(1);
+});
+
+test("a start that fails shows the reason and what to do", async ({ page }) => {
+  await page.goto("/?mock=down#/secrets");
+  const down = page.getByTestId("no-daemon");
+  await expect(down).toBeVisible();
+  await page.evaluate(() => {
+    window.__sandpitMock!.state().startError = { code: "unavailable", message: "cannot start the daemon: no runsc", hint: "Install runsc, then try again." };
+  });
+  await down.getByRole("button", { name: "Start the daemon" }).click();
+  await expect(down.getByRole("heading", { level: 1 })).toHaveText("The daemon did not start");
+  await expect(down.getByTestId("error-note")).toContainText("cannot start the daemon: no runsc");
+  await expect(down.getByTestId("error-note")).toContainText("Install runsc, then try again.");
+  await page.screenshot({ path: "test-results/screens/no-daemon-failed.png" });
+  await down.getByRole("link", { name: "check this computer" }).click();
+  await expect(page.getByTestId("doctor-table")).toBeVisible();
 });
 
 test("a daemon event shows the banner at once", async ({ page }) => {

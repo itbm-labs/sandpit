@@ -156,10 +156,11 @@ describe("App part", () => {
     fireEvent.click(screen.getByTestId("app-channel-beta"));
     fireEvent.click(screen.getByTestId("app-notifications"));
     fireEvent.click(screen.getByTestId("app-start-at-login"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Start the daemon when the app starts" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByTestId("app-note")).toBeTruthy());
     expect(mockCalls("PrefsService.Set").map((c) => c.args)).toEqual([
-      [{ update_channel: "beta", editor: "zed", editor_remote: true, notifications: false, start_at_login: true, close_to_tray: true }],
+      [{ update_channel: "beta", editor: "zed", editor_remote: true, notifications: false, start_at_login: true, close_to_tray: true, start_daemon: false }],
     ]);
   });
 

@@ -74,7 +74,7 @@ test("the App part saves the preferences", async ({ page }) => {
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByTestId("app-note")).toBeVisible();
   expect(await calls(page, "PrefsService.Set")).toEqual([
-    [{ update_channel: "beta", editor: "code", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true }],
+    [{ update_channel: "beta", editor: "code", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true, start_daemon: true }],
   ]);
 });
 

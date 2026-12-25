@@ -143,10 +143,11 @@ func checkSettingsUpdate(u api.DaemonSettingsUpdate) error {
 
 // State tells if the daemon answers.
 func (s *SystemService) State(ctx context.Context) DaemonState {
-	st := DaemonState{Socket: s.d.Client.Socket(), Start: s.startState()}
+	st := DaemonState{Socket: s.d.Client.Socket()}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	info, err := s.d.Client.SystemInfo(ctx)
+	st.Start = s.startState(err == nil)
 	if err != nil {
 		st.Error = AsError(err).Message
 		return st
@@ -262,9 +263,15 @@ func AutoStartDaemon(ctx context.Context, s *SystemService) error {
 	return err
 }
 
-func (s *SystemService) startState() DaemonStart {
+// startState returns the state of the last start. When the daemon answers,
+// the error of an old start is gone: after the next stop of the daemon, it
+// is not the reason any more.
+func (s *SystemService) startState(connected bool) DaemonStart {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if connected {
+		s.start.Error = nil
+	}
 	return s.start
 }
 

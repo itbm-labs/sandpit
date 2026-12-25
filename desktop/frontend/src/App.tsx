@@ -1,9 +1,17 @@
-// The shell of the app: the sidebar, the daemon banner and the screen of
-// the route. The approval window route has no sidebar.
+// The shell of the app: the sidebar, the screen of the route, and the
+// messages about the jobs. The approval window route has no sidebar.
+//
+// While the daemon does not answer, a page with a Start button takes the
+// place of the screen (NoDaemon.tsx). Two screens stay, with a banner over
+// them: the settings, which start and check the daemon, and the screen that
+// showed when the daemon went away, so that the user can still read it.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DaemonBanner } from "./components/DaemonBanner.tsx";
 import { Nav } from "./components/Nav.tsx";
+import { NoDaemon } from "./components/NoDaemon.tsx";
+import { Toasts } from "./components/Toasts.tsx";
+import { useDaemon } from "./lib/daemon.ts";
 import { currentPath, navigate, useRoutePath } from "./lib/router.ts";
 import { AppService } from "./lib/services.ts";
 import { defaultPath, resolve, RouteView } from "./routes.tsx";
@@ -26,6 +34,18 @@ export function App() {
     );
   }, []);
   const r = resolve(path);
+  const daemon = useDaemon();
+  // loaded is the screen that showed while the daemon answered.
+  const loaded = useRef("");
+  const screen = r ? `${r.route.screen} ${r.params.id ?? ""}` : "";
+  useEffect(() => {
+    if (daemon.connected) {
+      loaded.current = screen;
+    } else if (loaded.current !== screen) {
+      loaded.current = "";
+    }
+  }, [daemon.connected, screen]);
+  const down = daemon.known && !daemon.connected && r !== null && r.route.screen !== "settings" && loaded.current !== screen;
   if (r?.route.bare) {
     return (
       <main className="bare">
@@ -37,9 +57,16 @@ export function App() {
     <div className="shell">
       <Nav active={r?.route ?? null} appVersion={appVersion} />
       <main className="main">
-        <DaemonBanner />
-        {path === "/" ? null : <RouteView path={path} />}
+        {down ? (
+          <NoDaemon />
+        ) : (
+          <>
+            <DaemonBanner />
+            {path === "/" ? null : <RouteView path={path} />}
+          </>
+        )}
       </main>
+      <Toasts />
     </div>
   );
 }

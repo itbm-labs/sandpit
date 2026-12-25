@@ -23,7 +23,8 @@ function same(a: prefs.Prefs, b: prefs.Prefs): boolean {
     a.editor_remote === b.editor_remote &&
     a.notifications === b.notifications &&
     a.start_at_login === b.start_at_login &&
-    a.close_to_tray === b.close_to_tray
+    a.close_to_tray === b.close_to_tray &&
+    a.start_daemon === b.start_daemon
   );
 }
 
@@ -221,6 +222,15 @@ export function AppSection() {
 
           <fieldset className="settings-choice">
             <legend>Behaviour</legend>
+            <label>
+              <input
+                type="checkbox"
+                checked={form.start_daemon}
+                onChange={(e) => change({ start_daemon: e.target.checked })}
+                data-testid="app-start-daemon"
+              />{" "}
+              Start the daemon when the app starts
+            </label>
             <label>
               <input
                 type="checkbox"

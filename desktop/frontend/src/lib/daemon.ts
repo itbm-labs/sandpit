@@ -1,12 +1,14 @@
 // The state of the daemon connection. The store asks SystemService.State
 // at the start, takes each "sandpit:daemon" event, and asks again every
-// few seconds while the daemon does not answer. The shell shows a banner
-// with a Start button while the daemon is down.
+// few seconds while the daemon does not answer. The app starts the daemon
+// when it starts (Settings > App), and "sandpit:daemon-start" tells about
+// this start. While the daemon is down, the shell shows a page
+// (NoDaemon.tsx) or a banner (DaemonBanner.tsx) with a Start button.
 
 import { useSyncExternalStore } from "react";
-import { type DaemonConnection, onDaemonState } from "./events.ts";
+import { type AppError, Codes, toAppError } from "./errors.ts";
+import { type DaemonConnection, type DaemonStart, onDaemonStart, onDaemonState, parseDaemonStart } from "./events.ts";
 import { SystemService } from "./services.ts";
-import { toAppError } from "./errors.ts";
 
 /** DaemonView is the state that the shell shows. */
 export interface DaemonView {
@@ -17,6 +19,8 @@ export interface DaemonView {
   error: string;
   /** starting tells that a start of the daemon has not ended. */
   starting: boolean;
+  /** startError is the error of the last start, or null. */
+  startError: AppError | null;
 }
 
 /** Intervals of the state check in milliseconds. */
@@ -25,10 +29,13 @@ export const DaemonPoll = {
   up: 30000,
 } as const;
 
-let view: DaemonView = { known: false, connected: false, version: "", error: "", starting: false };
+const unknown: DaemonView = { known: false, connected: false, version: "", error: "", starting: false, startError: null };
+
+let view: DaemonView = unknown;
 const subs = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let offEvents: (() => void) | null = null;
+let offStart: (() => void) | null = null;
 let checking = false;
 
 function set(next: Partial<DaemonView>): void {
@@ -44,8 +51,18 @@ function apply(st: DaemonConnection): void {
     connected: st.connected,
     version: st.version ?? "",
     error: st.connected ? "" : (st.error ?? ""),
+    // The error of an old start is not the cause of a later stop.
+    startError: st.connected ? null : view.startError,
   });
   schedule();
+}
+
+function applyStart(st: DaemonStart): void {
+  const ended = view.starting && !st.running;
+  set({ starting: st.running, startError: view.connected ? null : st.error });
+  if (ended && !st.error && !view.connected) {
+    void checkDaemon();
+  }
 }
 
 function schedule(): void {
@@ -65,7 +82,12 @@ export async function checkDaemon(): Promise<void> {
   }
   checking = true;
   try {
-    apply(await SystemService.State());
+    const st = await SystemService.State();
+    const start = parseDaemonStart(st.start);
+    if (start) {
+      set({ starting: start.running, startError: start.error });
+    }
+    apply(st);
   } catch (err) {
     apply({ connected: false, error: toAppError(err).message });
   } finally {
@@ -79,6 +101,7 @@ export function startDaemonWatch(): void {
     return;
   }
   offEvents = onDaemonState(apply);
+  offStart = onDaemonStart(applyStart);
   void checkDaemon();
 }
 
@@ -86,34 +109,41 @@ export function startDaemonWatch(): void {
 export function stopDaemonWatch(): void {
   offEvents?.();
   offEvents = null;
+  offStart?.();
+  offStart = null;
   if (timer !== null) {
     clearTimeout(timer);
     timer = null;
   }
-  view = { known: false, connected: false, version: "", error: "", starting: false };
+  view = unknown;
   checking = false;
 }
 
 /**
  * startDaemon starts the daemon with SystemService.StartDaemon. It returns
- * the error text when the start fails, else "".
+ * the error when the start fails, else null. The error is also in the
+ * state (startError).
  */
-export async function startDaemon(): Promise<string> {
-  set({ starting: true });
+export async function startDaemon(): Promise<AppError | null> {
+  set({ starting: true, startError: null });
+  let error: AppError | null = null;
   try {
     const st = await SystemService.StartDaemon();
     if (st) {
       apply(st);
     }
     if (st && !st.connected) {
-      return st.error || "The daemon did not start.";
+      error = {
+        code: Codes.unavailable,
+        message: st.error || "The daemon did not start.",
+        hint: "Look at the daemon log in Settings.",
+      };
     }
-    return "";
   } catch (err) {
-    return toAppError(err).message;
-  } finally {
-    set({ starting: false });
+    error = toAppError(err);
   }
+  set({ starting: false, startError: error });
+  return error;
 }
 
 function subscribe(cb: () => void): () => void {
