@@ -200,6 +200,10 @@ func (p Paths) OAuthStateFile() string {
 // and blobs, which the mirror finds by their digests.
 func (p Paths) MirrorDir() string { return filepath.Join(p.DataDir, "mirror") }
 
+// HistoryDir returns the folder of the conversations of the agents that the
+// daemon keeps (package history).
+func (p Paths) HistoryDir() string { return filepath.Join(p.DataDir, "history") }
+
 // EnvTrustFile holds the environment files (sandpit.yaml) that the user
 // trusts: the absolute path and the SHA-256 digest of each file. The file
 // has mode 0600.

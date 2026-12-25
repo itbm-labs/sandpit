@@ -40,6 +40,10 @@
 //	  enabled: true
 //	  max_size: 20GiB         # 0 or at least 1GiB; 0 turns the cache off
 //	  host_credentials: true
+//	history:                  # the conversations of the agents
+//	  keep: true
+//	  max_size: 1GiB          # 0 or at least 16MiB; 0: no limit
+//	  max_age: 720h           # 0: no limit
 //	remote:
 //	  ssh: true               # the remote socket for clients over SSH
 //	  tls:
@@ -149,6 +153,9 @@ type Settings struct {
 	OAuth OAuth `yaml:"oauth" json:"oauth"`
 	// Mirror configures the pull-through registry mirror of the daemon.
 	Mirror Mirror `yaml:"mirror" json:"mirror"`
+	// History configures the conversations of the agents that the daemon
+	// keeps on the host.
+	History History `yaml:"history" json:"history"`
 	// Remote configures the access to the daemon from other hosts: the
 	// remote socket for SSH and the TLS listener.
 	Remote Remote `yaml:"remote" json:"remote"`
@@ -894,6 +901,7 @@ func Defaults() Settings {
 		Runsc:      Runsc{Platform: "systrap"},
 		FileEvents: FileEvents{MaxWatches: DefaultMaxWatches},
 		Mirror:     Mirror{MaxSize: DefaultMirrorSize},
+		History:    History{MaxSize: DefaultHistorySize, MaxAge: Duration(DefaultHistoryAge)},
 		MCP: MCP{
 			CallTimeout: Duration(DefaultMCPCallTimeout),
 			MaxResult:   DefaultMCPMaxResult,
@@ -974,6 +982,9 @@ func (s Settings) Validate() error {
 	}
 	if m := s.Mirror.MaxSize; m < 0 || (m > 0 && m < MinMirrorSize) {
 		return fmt.Errorf("mirror.max_size must be 0 or at least 1GiB, not %s", formatSize(int64(m)))
+	}
+	if err := s.History.validate(); err != nil {
+		return err
 	}
 	if w := s.FileEvents.MaxWatches; w < 1 || w > MaxWatchesLimit {
 		return fmt.Errorf("file_events.max_watches must be from 1 to %d, not %d", MaxWatchesLimit, w)

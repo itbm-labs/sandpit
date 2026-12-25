@@ -23,6 +23,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/history"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/mirror"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
@@ -202,6 +203,9 @@ type manager struct {
 	// (presence.go).
 	present presence
 
+	// hist holds the conversations of the agents (history.go).
+	hist *history.Store
+
 	checkMu sync.Mutex
 	checks  map[string]*checkState
 
@@ -340,6 +344,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	// The staging folders of the imports that a stopped daemon left
 	// (move_import.go).
 	m.cleanImportDir()
+	m.openHistory()
 	if m.tpl != nil {
 		m.tpl.SetInUse(m.digestInUse)
 	}
@@ -357,6 +362,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	// The helper sandboxes follow their sandboxes (mcphelper.go).
 	m.goBackground(m.helperLoop)
+	m.goBackground(m.historyLoop)
 	return &Manager{impl: m}, nil
 }
 

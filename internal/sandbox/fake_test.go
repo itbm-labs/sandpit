@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -407,6 +410,10 @@ type fakeGuest struct {
 	// (kit_ports_test.go). The calls need guestproto.FeaturePortReverse in
 	// features. Nil refuses the calls.
 	reverse func(req guestproto.Request, st net.Conn)
+	// files, when it is not nil, holds the files that OpFilesGet and
+	// OpFilesPut use, by path (history_test.go). Nil gives a file for each
+	// path.
+	files map[string]string
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -622,6 +629,13 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			fail("%s: no such file or folder", req.Path)
 			return
 		}
+		g.mu.Lock()
+		files := maps.Clone(g.files)
+		g.mu.Unlock()
+		if files != nil {
+			g.sendFiles(st, req.Path, files)
+			return
+		}
 		_ = guestproto.WriteJSON(st, ok)
 		tw := tar.NewWriter(st)
 		body := []byte("data of " + req.Path)
@@ -650,6 +664,12 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 				break
 			}
 			names = append(names, h.Name)
+			g.mu.Lock()
+			if g.files != nil {
+				b, _ := io.ReadAll(tr)
+				g.files[path.Join(req.Path, h.Name)] = string(b)
+			}
+			g.mu.Unlock()
 		}
 		_, _ = io.Copy(io.Discard, st)
 		g.mu.Lock()
@@ -724,6 +744,25 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 	default:
 		fail("unknown operation %q", req.Op)
 	}
+}
+
+// sendFiles answers OpFilesGet from files, which are guest files by path.
+func (g *fakeGuest) sendFiles(st net.Conn, root string, files map[string]string) {
+	names := slices.DeleteFunc(slices.Sorted(maps.Keys(files)), func(p string) bool {
+		return p != root && !strings.HasPrefix(p, root+"/")
+	})
+	if len(names) == 0 {
+		_ = guestproto.WriteJSON(st, guestproto.Response{Error: root + ": no such file or folder"})
+		return
+	}
+	_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
+	tw := tar.NewWriter(st)
+	for _, p := range names {
+		name := path.Base(root) + strings.TrimPrefix(p, root)
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(files[p])), Typeflag: tar.TypeReg, ModTime: time.Unix(1e9, 0)})
+		_, _ = io.WriteString(tw, files[p])
+	}
+	_ = tw.Close()
 }
 
 // fakeGateway records the helper sessions that the manager serves.

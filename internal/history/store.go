@@ -771,7 +771,7 @@ func (s *Store) openFile(e Entry, f File) (*os.File, error) {
 // Export writes the files of the conversation as a tar stream, with their
 // paths in the home folder of the agent user.
 func (s *Store) Export(e Entry, w io.Writer) error {
-	return s.write(e, w, func(rel string) string { return rel }, nil, time.Time{})
+	return s.write(e, w, func(rel string) string { return rel }, "", time.Time{})
 }
 
 // RestorePaths returns the paths that the files of the conversation get in
@@ -798,11 +798,22 @@ func (e Entry) RestorePaths(workdir string) ([]string, error) {
 	return out, nil
 }
 
+// Marker returns the path of the file in the home folder of the agent user
+// that tells the agent the working folder of the conversation, or "" for an
+// agent with no such file.
+func (e Entry) Marker() string {
+	l := layouts[e.Agent]
+	if l.marker == nil {
+		return ""
+	}
+	return path.Join(l.root, l.marker(e.main().Path))
+}
+
 // Restore writes the tar stream that puts the conversation in the home
 // folder of the agent user of a sandbox with the working folder workdir. The
 // files get the present time, so that the agent sees the conversation as its
-// last one.
-func (s *Store) Restore(e Entry, workdir string, w io.Writer) error {
+// last one. With marker, the stream has the file of Marker too.
+func (s *Store) Restore(e Entry, workdir string, marker bool, w io.Writer) error {
 	if _, err := e.RestorePaths(workdir); err != nil {
 		return err
 	}
@@ -813,34 +824,36 @@ func (s *Store) Restore(e Entry, workdir string, w io.Writer) error {
 		}
 		return rel
 	}
-	var extra map[string]string
-	if l.extra != nil {
-		extra = l.extra(e.main().Path, workdir)
+	text := ""
+	if marker {
+		text = workdir
 	}
-	return s.write(e, w, name, extra, s.now())
+	return s.write(e, w, name, text, s.now())
 }
 
-func (s *Store) write(e Entry, w io.Writer, name func(string) string, extra map[string]string, mod time.Time) error {
+// write writes the files of e, and the file of Marker with the text marker
+// when that is not empty.
+func (s *Store) write(e Entry, w io.Writer, name func(string) string, marker string, mod time.Time) error {
 	root := layouts[e.Agent].root
 	tw := tar.NewWriter(w)
-	header := func(rel string, size int64, t time.Time) error {
+	header := func(name string, size int64, t time.Time) error {
 		if !mod.IsZero() {
 			t = mod
 		}
 		return tw.WriteHeader(&tar.Header{
-			Typeflag: tar.TypeReg, Name: path.Join(root, rel), Mode: 0o600, Size: size, ModTime: t.Truncate(time.Second),
+			Typeflag: tar.TypeReg, Name: name, Mode: 0o600, Size: size, ModTime: t.Truncate(time.Second),
 		})
 	}
 	for _, f := range e.Files {
-		if err := s.writeFile(tw, e, f, func(size int64) error { return header(name(f.Path), size, f.Modified) }); err != nil {
+		if err := s.writeFile(tw, e, f, func(size int64) error { return header(path.Join(root, name(f.Path)), size, f.Modified) }); err != nil {
 			return err
 		}
 	}
-	for rel, text := range extra {
-		if err := header(rel, int64(len(text)), s.now()); err != nil {
+	if m := e.Marker(); m != "" && marker != "" {
+		if err := header(m, int64(len(marker)), mod); err != nil {
 			return err
 		}
-		if _, err := io.WriteString(tw, text); err != nil {
+		if _, err := io.WriteString(tw, marker); err != nil {
 			return err
 		}
 	}

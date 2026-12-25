@@ -22,11 +22,11 @@ type layout struct {
 	// file.
 	files []fileForm
 	// restore changes the path of a file for a sandbox with another working
-	// folder, and adds files. Nil means that the path stays.
+	// folder. Nil means that the path stays.
 	restore func(rel, workdir string) (string, bool)
-	// extra returns files that the agent needs to find the conversation in
-	// the folder workdir, by path relative to root.
-	extra func(rel, workdir string) map[string]string
+	// marker returns the path of the file with the working folder that the
+	// agent needs to find the conversation rel.
+	marker func(rel string) string
 }
 
 type fileForm struct {
@@ -69,9 +69,9 @@ var layouts = map[string]layout{
 		files: []fileForm{
 			{regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}/chats/session-([0-9A-Za-z-]{8,80})\.jsonl?$`), true},
 		},
-		extra: func(rel, workdir string) map[string]string {
+		marker: func(rel string) string {
 			project, _, _ := strings.Cut(rel, "/")
-			return map[string]string{project + "/.project_root": workdir}
+			return project + "/.project_root"
 		},
 	},
 	// ID/events.jsonl, with the working folder and the plan next to it.

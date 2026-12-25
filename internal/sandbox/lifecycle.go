@@ -663,6 +663,10 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	if drv == nil {
 		return newError(CodeUnavailable, "", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
 	}
+	if timeout > 0 {
+		// A stop with a timeout of 0 kills the guest at once.
+		m.saveHistory(ctx, e)
+	}
 	m.setState(e, StateStopping, "")
 	if rt != nil {
 		// Before the guest shutdown: the guest can close the SSH
@@ -808,6 +812,12 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	// and the helpers of a sandbox go with it (mcphelper.go).
 	m.markHelperStop(e)
 	defer m.kickHelpers()
+	// The disk goes, so this is the last time that Sandpit can keep the
+	// conversations of the agent.
+	historyWarning := ""
+	if running {
+		historyWarning = m.saveHistory(ctx, e)
+	}
 	m.setState(e, StateRemoving, "")
 	failHint := func(hint, format string, args ...any) error {
 		xerr := newError(CodeInternal, hint, format, args...)
@@ -881,6 +891,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	warnings := m.removeRemoteWarnings(sb)
 	if w := reviewRemoveWarning(sb); w != "" {
 		warnings = append(warnings, w)
+	}
+	if historyWarning != "" {
+		warnings = append(warnings, historyWarning)
 	}
 	warnings = append(warnings, m.kitStorageRemoved(ctx, sb)...)
 	m.kitRemoved(e)

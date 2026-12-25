@@ -281,14 +281,14 @@ func TestRestoreAndExport(t *testing.T) {
 	if mod := got[".claude/projects/-src-app/"+sessionA+".jsonl"]; len(got) != 2 || !mod.Equal(clockNow.Add(-time.Hour)) {
 		t.Errorf("Export = %v", got)
 	}
-	got = read(func(w io.Writer) error { return s.Restore(e, "/work/new.app", w) })
+	got = read(func(w io.Writer) error { return s.Restore(e, "/work/new.app", true, w) })
 	if mod := got[".claude/projects/-work-new-app/"+sessionA+".jsonl"]; len(got) != 2 || !mod.Equal(clockNow) {
 		t.Errorf("Restore = %v", got)
 	}
 	if p, err := e.RestorePaths("/src/app"); err != nil || p[0] != ".claude/projects/-src-app/"+sessionA+".jsonl" {
 		t.Errorf("RestorePaths = %v, %v", p, err)
 	}
-	if err := s.Restore(e, "/"+strings.Repeat("x", 300), io.Discard); !errors.Is(err, ErrWorkdir) {
+	if err := s.Restore(e, "/"+strings.Repeat("x", 300), true, io.Discard); !errors.Is(err, ErrWorkdir) {
 		t.Errorf("Restore in a long folder: %v", err)
 	}
 
@@ -296,7 +296,7 @@ func TestRestoreAndExport(t *testing.T) {
 	src.Agent = "gemini"
 	save(t, s, src, noLimits, entry{name: "tmp/app/chats/session-2026-12-25T10-00-12345678.jsonl", body: "{}\n"}, entry{name: "tmp/app/logs.json", body: "{}"})
 	e = s.List(Filter{Agent: "gemini"})[0]
-	got = read(func(w io.Writer) error { return s.Restore(e, "/src/app", w) })
+	got = read(func(w io.Writer) error { return s.Restore(e, "/src/app", true, w) })
 	if _, ok := got[".gemini/tmp/app/.project_root"]; len(got) != 2 || !ok {
 		t.Errorf("Restore of Gemini CLI = %v", got)
 	}
