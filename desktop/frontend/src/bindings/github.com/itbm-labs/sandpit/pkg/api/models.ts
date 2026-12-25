@@ -557,6 +557,23 @@ export interface GetPolicyLogParams {
     "sandbox"?: string | null;
     "decision"?: GetPolicyLogParamsDecision | null;
     "since"?: string | null;
+
+    /**
+     * Host Show only the records of this host. The value is a host pattern
+     * as in a rule, for example `*.example.com` or `example.com:443`,
+     * or an IP address or range.
+     */
+    "host"?: string | null;
+
+    /**
+     * Rule Show only the records of the rule with this ID, for example `preset:default-deny`.
+     */
+    "rule"?: string | null;
+
+    /**
+     * Limit The largest number of records. The value 0 means the default. A
+     * value above 10000 counts as 10000.
+     */
     "limit"?: number | null;
 }
 
@@ -1413,8 +1430,31 @@ export enum PolicyCheckResultDecision {
  */
 export interface PolicyRule {
     "decision": RuleDecision;
+
+    /**
+     * Existed True in the answer of `POST /v1/policy/rules` when the policy had
+     * the same rule already. The daemon then adds no second rule.
+     */
+    "existed"?: boolean | null;
+
+    /**
+     * Groups The names of the groups. Set only for the kind `group`.
+     */
+    "groups"?: string[] | null;
+
+    /**
+     * Hosts The host patterns. For the kind `group`, these are all hosts of
+     * the groups. A group can allow only some downloads from a host:
+     * see `downloads` of `GET /v1/policy/groups`.
+     */
     "hosts": string[] | null;
     "id": string;
+
+    /**
+     * Kind `network` allows or denies connections to hosts. `http` narrows an
+     * allowed host to some methods and paths. `group` allows the hosts of
+     * groups (see `GET /v1/policy/groups`).
+     */
     "kind": RuleKind;
 
     /**
@@ -1443,6 +1483,13 @@ export interface PolicyRule {
      * sandbox.
      */
     "source": PolicyRuleSource;
+
+    /**
+     * Warnings The reasons why the rule has no effect now, or not the effect
+     * that the user expects. Only the answer of
+     * `POST /v1/policy/rules` has them.
+     */
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -1450,7 +1497,23 @@ export interface PolicyRule {
  */
 export interface PolicyRuleCreate {
     "decision": RuleDecision;
+
+    /**
+     * Groups The names of groups, for the kind `group`.
+     */
+    "groups"?: string[] | null;
+
+    /**
+     * Hosts The host patterns. The kinds `network` and `http` need at least
+     * one. For the kind `group`, send an empty list.
+     */
     "hosts": string[] | null;
+
+    /**
+     * Kind `network` allows or denies connections to hosts. `http` narrows an
+     * allowed host to some methods and paths. `group` allows the hosts of
+     * groups (see `GET /v1/policy/groups`).
+     */
     "kind": RuleKind;
     "methods"?: string[] | null;
     "paths"?: string[] | null;
@@ -2032,7 +2095,9 @@ export enum RuleDecision {
 };
 
 /**
- * RuleKind defines model for RuleKind.
+ * RuleKind `network` allows or denies connections to hosts. `http` narrows an
+ * allowed host to some methods and paths. `group` allows the hosts of
+ * groups (see `GET /v1/policy/groups`).
  */
 export enum RuleKind {
     /**
@@ -2043,6 +2108,7 @@ export enum RuleKind {
     /**
      * Defines values for RuleKind.
      */
+    Group = "group",
     Http = "http",
     Network = "network",
 };
