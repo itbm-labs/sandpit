@@ -953,7 +953,8 @@ A custom secret is a value of the user for one host. Its definition
 `custom-secrets.json` with no value. The value stays in the secret store.
 One `CustomStore` serves the gateway, the sandbox manager and the API, so
 that a change has an effect at once. `EnsureCustom` gives a sandbox a
-binding for each custom secret at create and at start.
+binding for each custom secret at create, at start and after a change of a
+custom secret.
 
 For a TLS request to the host, the proxy replaces the placeholder in the
 header values (also in decoded Basic credentials), in the query and in the
@@ -1241,6 +1242,31 @@ have at most 4 MiB, because Claude Code keeps its own data in
 The versions of the agents that Sandpit tests are in the comments of
 `internal/agents/setup.go`. A new version of an agent can have a new
 question. Then the user sees this question and answers it.
+
+## New credentials in running sandboxes
+
+A process gets its variables at its start, and an agent reads its credential
+files at its start. So a new value of a secret needs nothing in the guest,
+but a new secret does. After each change of a secret, the API server calls
+`Manager.PushCredential`. The manager finds the running sandboxes that use
+the secret, and does these steps for each of them:
+
+1. It makes a binding for a new custom secret (`EnsureCustom`), and gives the
+   bindings to the gateway (`gateway.Sandbox.SetCreds`). A connection that is
+   open keeps its bindings until it ends.
+2. It sends the credential variables with `agent.env`. The guest agent
+   changes the environment of the sessions that start later. The variables of
+   the user (`--env`) win, as at a start. When the store or a helper gives an
+   error, the daemon does not take a variable away.
+3. It sends the credential files of the agent with `agent.files`, when the
+   secret belongs to the login adapter of the agent.
+
+The result for each sandbox tells what the user must do: `none`, `agent` (the
+agent session runs since before the change) or `sandbox` (an older guest
+agent with no `agent-env`, or a sandbox that did not answer). A secret `PUT`
+waits at most 10 seconds for the sandboxes. The work then goes on in the
+background for at most 2 minutes. The files and the variables hold only
+placeholders, as at a start.
 
 ## Official agent templates
 

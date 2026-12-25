@@ -611,12 +611,20 @@ of this file.
 
 2. Set the secret if it is missing, for example with
    `sandpit secret set anthropic`.
-3. Restart the sandbox. A sandbox gets the placeholder of a new service
-   only at start:
+3. Start the agent again. A running sandbox gets the placeholder of a new
+   service at once, but an agent reads its credential only at its start.
+   Exit the agent, then run:
+
+   ```console
+   $ sandpit attach NAME
+   ```
+
+   If `sandpit secret set` tells you that the sandbox gets the credential at
+   its next start, restart the sandbox:
 
    ```console
    $ sandpit stop NAME
-   $ sandpit run claude
+   $ sandpit start NAME
    ```
 
 4. Look for `credential-misuse` records in the policy log. The gateway
@@ -740,12 +748,13 @@ value.
 3. Make sure that the placeholder is in a header value, in the query or in
    the body. The gateway does not change the URL path, the header names or
    a compressed body.
-4. Restart the sandbox after a new custom secret, new variables or a new
-   prefix. A sandbox gets the variables and the placeholder at start:
+4. Start the program again after a new custom secret, new variables or a new
+   prefix. A running sandbox gets the variables and the placeholder at
+   once, but a program that runs keeps the variables of its start. For the
+   agent, exit it, then run:
 
    ```console
-   $ sandpit stop NAME
-   $ sandpit start NAME
+   $ sandpit attach NAME
    ```
 
 5. Make sure that the network policy allows the host.

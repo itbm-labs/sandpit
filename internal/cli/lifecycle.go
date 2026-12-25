@@ -831,6 +831,10 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+When the host has no credential for the agent of a new sandbox, run asks you
+to log in or to set a key. With no terminal, or with --no-input, it shows a
+warning.
+
 In review mode (--mode review), the writes of the sandbox go to an overlay,
 and the host folder does not change. See the changes with sandpit diff NAME.
 Copy them to the host with sandpit apply NAME. Extra mounts must be
@@ -931,6 +935,9 @@ func (a *app) createCmd() *cobra.Command {
 		Short: "Create a sandbox and do not attach",
 		Long: `Create makes a sandbox for a folder (default: the current folder) and an
 agent, and starts it. If the sandbox exists, create returns it.
+
+When the host has no credential for the agent, create asks you to log in or
+to set a key. With no terminal, or with --no-input, it shows a warning.
 
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the

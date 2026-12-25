@@ -901,6 +901,14 @@ example `anthropic`, or the name of a custom secret.
   See [Kit credentials](credentials.md#kit-credentials).
 - Else a `PUT` with no `custom` to a name with no definition gives
   `400 invalid_argument` with the hint `sandpit secret set-custom`.
+- The answer of a `PUT` has `sandboxes`: the running sandboxes that use the
+  secret, each with a `name` and a `restart` field. With `none`, the agent
+  can use the secret now. With `agent`, the agent runs since before the
+  change: exit it and start it again. With `sandbox`, only the next start
+  of the sandbox has the secret. A sandbox that does not run is not in the
+  list. The answer of an earlier version of the daemon has no `sandboxes`.
+  The daemon waits at most 10 seconds for the sandboxes. See
+  [New credentials and running sandboxes](credentials.md#new-credentials-and-running-sandboxes).
 - `PUT /v1/secrets/{scope}/{name}/helper` makes a helper secret. The daemon
   runs the program `sandpit-credential-<helper>` with `key` when it needs
   the value. It keeps the value in memory for `cache_seconds`; 0 means the
@@ -985,7 +993,9 @@ The answer is `202` with an operation of the kind `secret.login`. Its
   `400 invalid_argument`, and the login continues to wait.
 - The daemon never puts the code in a log, an event or an error.
 - After the login, the daemon sends the agent files with the new
-  placeholders to the running sandboxes that use the login.
+  placeholders to the running sandboxes that use the login. `login` then
+  has `sandboxes`, with the same fields as the answer of a `PUT` of a
+  secret.
 
 ## Approvals
 

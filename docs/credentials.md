@@ -15,8 +15,8 @@ and only with the hosts of its service. It can never read the real value.
 1. You put a secret in the store, for example with
    `sandpit secret set anthropic`. For a host that has no built-in
    service, you make a custom secret with `sandpit secret set-custom`.
-2. At start, the sandbox gets a placeholder in the variables of the service,
-   for example `ANTHROPIC_API_KEY=sk-ant-sandpit-<32 random characters>`.
+2. The sandbox gets a placeholder in the variables of the service, for
+   example `ANTHROPIC_API_KEY=sk-ant-sandpit-<32 random characters>`.
    Each sandbox gets different placeholders. A placeholder stays the same
    when the sandbox restarts.
 3. For a request to a host of the service, the gateway decrypts TLS. It
@@ -28,12 +28,60 @@ and only with the hosts of its service. It can never read the real value.
    gateway blocks the request.
 
 The gateway reads the secrets at request time. A new value of a secret has
-an effect at once, with no restart. A sandbox gets the placeholder of a new
-service only at start, because the agent reads its variables at start.
-Restart the sandbox after you set a secret for a new service.
+an effect at once, with no restart. For a new secret, see
+[New credentials and running sandboxes](#new-credentials-and-running-sandboxes).
 
 The gateway never writes a real value into a plain HTTP request. Only
 requests over TLS get real values.
+
+### New credentials and running sandboxes
+
+You can add a credential while a sandbox runs. A running sandbox gets the
+placeholder of a new secret at once, with no restart. The new sessions of
+the sandbox have it, for example the next `sandpit exec`.
+
+A program that runs keeps the variables of its start, and an agent reads
+its credential at its start. So `sandpit secret set`, `set-custom` and
+`login` name each running sandbox where a step is necessary:
+
+- The agent of a sandbox runs since before the change. Exit the agent, then
+  start it again with `sandpit attach NAME`. The sandbox and the other
+  programs in it run on.
+- A sandbox gets the credential at its next start. This is a sandbox that
+  started with an earlier version of Sandpit, or a sandbox that did not
+  answer. Run `sandpit stop NAME`, then `sandpit start NAME`.
+
+When you remove a secret, the new sessions of the running sandboxes do not
+have its variables.
+
+A sandbox that is stopped gets the placeholder at its next start.
+
+### A new sandbox with no credential
+
+An agent with no credential shows its own login page in the sandbox, or it
+stops. So `sandpit run` and `sandpit create` look for the credential of the
+agent before they make a sandbox. In a terminal, they ask you what to do
+when the host has none:
+
+```console
+$ sandpit run claude
+The agent claude needs a credential, and the host has no secret for the service anthropic:
+  1) Log in on the host (sandpit secret login anthropic)
+  2) Set an API key (sandpit secret set anthropic)
+  3) Continue with no credential
+Choice [1]:
+```
+
+- When the variable of the service is set in your shell, for example
+  `ANTHROPIC_API_KEY`, you can also select its value.
+- OpenCode and Docker Agent work with many model providers. For these
+  agents, type the name of a service to set its key.
+- The credential goes into the global scope, for all sandboxes.
+- With no terminal, and with `--no-input`, `--quiet` or `--format json`, the
+  command shows a warning with the commands, and makes the sandbox.
+- The command asks nothing when you give the agent a credential or another
+  provider with `--env`, for example `--env CLAUDE_CODE_USE_BEDROCK=1`. It
+  also asks nothing for a sandbox with kits.
 
 ## Built-in services
 
@@ -525,12 +573,12 @@ their files. Sandpit writes the placeholder of the key into
 
 - The files go to the home folder of the agent user. Sandpit does not
   follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
-- Each object that Sandpit writes for `claude` and `codex` has the key
-  `"sandpit_placeholders": true`. When a key holds a value that Sandpit did
+- Each object of a login that Sandpit writes for `claude` and `codex` has the
+  key `"sandpit_placeholders": true`. When a key holds a value that Sandpit did
   not write, the guest agent keeps the file. An example is a login or an
   API key that you made in the sandbox.
 - When you replace an API key with a login, or a login with an API key,
-  Codex gets the new credential at the next start of the sandbox.
+  Sandpit also replaces its value in the file of Codex.
 - The files of `gemini` have no such key. Sandpit writes a key of these
   files only when the file does not have the key. So a login that you made
   in the sandbox stays.
@@ -538,8 +586,9 @@ their files. Sandpit writes the placeholder of the key into
   login, Gemini CLI uses the login. After you set an API key in its place,
   Gemini CLI uses the key. Another auth type that you selected in Gemini CLI
   stays, for example Vertex AI.
-- A running sandbox gets new files at once after a login on the host. A
-  stopped sandbox gets them at its next start.
+- A running sandbox gets new files at once after a login on the host, or
+  after you set an API key. An agent reads the files at its start. A stopped
+  sandbox gets the files at its next start.
 - With a login, the sandbox gets no `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
   `GEMINI_API_KEY` or `GOOGLE_API_KEY` variable for that service.
 - The access placeholder of `anthropic` starts with
@@ -676,8 +725,9 @@ To make a custom secret:
    $ sandpit policy allow network api.stripe.com
    ```
 
-4. Restart the sandboxes that use the secret. A sandbox gets the
-   placeholder at start.
+4. If the command names a running sandbox, start the agent of that sandbox
+   again. See
+   [New credentials and running sandboxes](#new-credentials-and-running-sandboxes).
 
 To give the value on stdin, add `--value-stdin`:
 
@@ -780,10 +830,12 @@ The daemon holds at most 1024 custom secrets.
 - To change the definition, run `sandpit secret set-custom` again. The new
   definition replaces the old one. With no `--env` or `--prefix`, the
   defaults apply again. A new host and a new value have an effect at once.
-  New variables and a new prefix apply at the next start of a sandbox. A
-  new prefix gives the sandbox a new placeholder.
+  New variables and a new prefix apply at once to the new sessions of a
+  running sandbox. A new prefix gives the sandbox a new placeholder. The
+  gateway does not replace the old placeholder any more, so start the agent
+  again.
 - To remove the custom secret, run `sandpit secret rm NAME`. This removes
-  the value and the definition. A running sandbox keeps the placeholder,
+  the value and the definition. A program that runs keeps the placeholder,
   but the gateway then does not replace it.
 
 ## Kit credentials

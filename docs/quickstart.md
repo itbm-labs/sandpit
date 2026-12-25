@@ -127,6 +127,10 @@ The command does these steps:
 3. It mounts `~/src/my-app` in the sandbox at the same path.
 4. It starts Claude Code in that folder and attaches your terminal.
 
+When the host has no credential for the agent, the command first asks you to
+log in or to set a key. See
+[A new sandbox with no credential](credentials.md#a-new-sandbox-with-no-credential).
+
 The base template is a large download: 1.47 GB for x86-64, and 5.72 GB on
 the disk when it is unpacked. It has Docker Engine, Git, GitHub CLI,
 Node.js, Python, Go, PHP, Ruby, Java, Rust, the database servers
