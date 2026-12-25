@@ -79,6 +79,16 @@ describe("History screen", () => {
     expect(screen.queryByText(/\.tar/)).toBeNull();
   });
 
+  it("copies a conversation, and tells when the app cannot", async () => {
+    show("3f9a2c41d0be");
+    fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+    expect(await screen.findByText("The conversation is in the clipboard.")).toBeTruthy();
+    expect(mockCalls("HistoryService.Copy").map((c) => c.args)).toEqual([["3f9a2c41d0be"]]);
+    mockState().history = [];
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText("Cannot copy the conversation")).toBeTruthy();
+  });
+
   it("tells that Sandpit cannot read the conversations of an agent", async () => {
     show("5d20e4f7a913");
     expect((await screen.findByTestId("talk-none")).textContent).toContain("gemini");
@@ -105,7 +115,8 @@ describe("History screen", () => {
     fireEvent.click(within(dialog).getByLabelText(/^A sandbox that exists/));
     expect(dialog.textContent).toContain("for example /resume");
     fireEvent.click(screen.getByTestId("continue-go"));
-    expect(await screen.findByText("The conversation is in the sandbox codex-webapp.")).toBeTruthy();
+    // The conversation is from this sandbox, so there was nothing to copy.
+    expect(await screen.findByText("The sandbox codex-webapp has this conversation already.")).toBeTruthy();
     expect(continues("sb-2b81d0")).toBe(false);
   });
 

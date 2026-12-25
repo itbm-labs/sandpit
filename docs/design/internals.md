@@ -2963,7 +2963,9 @@ a React front end in `desktop/frontend`. The user guide is
 - `HistoryService` (`services/history.go`) reads the original files of a
   conversation, not the Markdown, and gives the page a list of messages and
   tool calls with limits. The page gets no path. An export goes to the path
-  that the user selects in a native dialogue.
+  that the user selects in a native dialogue. The app writes a copy to the
+  clipboard itself, because WebKit lets a page write the clipboard only
+  during a click, and the text comes later.
 - `SystemService.ChangeSettings` (`services/settingkeys.go`) changes only the
   keys of a fixed list. Do not add a key that names a program, a file or a
   host, because a page can call the method.

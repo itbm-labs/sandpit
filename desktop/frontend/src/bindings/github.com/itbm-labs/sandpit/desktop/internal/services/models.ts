@@ -330,8 +330,8 @@ export interface Computer {
 }
 
 /**
- * ContinueResult tells how the user goes on with a conversation that
- * ContinueIn copied to a sandbox.
+ * ContinueResult tells how the user goes on with a conversation after
+ * ContinueIn.
  */
 export interface ContinueResult {
     /**
@@ -340,11 +340,19 @@ export interface ContinueResult {
     "sandbox": string;
 
     /**
-     * AgentRuns tells that the sandbox ran before, so its agent has another
-     * conversation open. The user must end the agent, or use the command of
-     * the agent that opens an earlier conversation.
+     * Had tells that the conversation is from this sandbox and that it is
+     * still there, so ContinueIn copied nothing.
      */
-    "agent_runs": boolean;
+    "had": boolean;
+
+    /**
+     * Opens tells that TerminalService.Continue opens this conversation. It
+     * is false when the sandbox ran before, because its agent then has
+     * another conversation open, and when the agent opens a later
+     * conversation of the sandbox. The user must then use the command of the
+     * agent that opens an earlier conversation.
+     */
+    "opens": boolean;
 }
 
 /**

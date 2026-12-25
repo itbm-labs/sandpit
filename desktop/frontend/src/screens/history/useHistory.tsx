@@ -5,7 +5,6 @@ import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import type { MenuItem } from "../../components/Menu.tsx";
 import { attempt } from "../../lib/call.ts";
-import { copyText } from "../../lib/copy.ts";
 import { type api, HistoryService } from "../../lib/services.ts";
 import { showError, showToast } from "../../lib/toasts.ts";
 import { ContinueDialog } from "./ContinueDialog.tsx";
@@ -13,13 +12,11 @@ import { titleOf } from "./model.ts";
 
 /** copyConversation puts a conversation into the clipboard, as Markdown. */
 export async function copyConversation(e: api.HistoryEntry): Promise<void> {
-  const r = await attempt(HistoryService.Markdown(e.id));
+  const r = await attempt(HistoryService.Copy(e.id));
   if (r.error) {
     showError("Cannot copy the conversation", r.error);
-  } else if (copyText(r.value ?? "")) {
-    showToast({ kind: "ok", title: "The conversation is in the clipboard.", message: "It can have secrets. Read it before you share it." });
   } else {
-    showToast({ kind: "error", title: "Cannot copy the conversation", message: "The app cannot write to the clipboard." });
+    showToast({ kind: "ok", title: "The conversation is in the clipboard.", message: "It can have secrets. Read it before you share it." });
   }
 }
 

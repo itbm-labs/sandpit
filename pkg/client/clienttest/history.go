@@ -177,7 +177,7 @@ func (s *Server) RestoreHistory(w http.ResponseWriter, r *http.Request, id api.H
 		writeError(w, http.StatusConflict, "conflict", "sandbox "+sb.Name+" is not running", "sandpit start "+sb.Name)
 	case sb.Agent != s.history[i].Agent:
 		writeError(w, http.StatusConflict, "conflict", "the conversation is from another agent", "")
-	case slices.Contains(s.history[i].restored, sb.Id):
+	case s.history[i].SandboxId == sb.Id, slices.Contains(s.history[i].restored, sb.Id):
 		writeError(w, http.StatusConflict, "conflict", "sandbox "+sb.Name+" has this conversation already", "")
 	default:
 		s.history[i].restored = append(s.history[i].restored, sb.Id)

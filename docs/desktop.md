@@ -625,17 +625,23 @@ To continue a conversation:
 2. Select where the agent continues:
 
    - **A new sandbox** makes a sandbox with the same agent in the same
-     folder.
+     folder. When you have a sandbox for this agent and this folder already,
+     give the new one a name.
    - **A sandbox that exists** copies the conversation to a sandbox with
      the same agent and with no kits. Sandpit starts the sandbox when it is
-     stopped.
+     stopped. You can also select the sandbox that the conversation is from.
+     It still has the conversation, so Sandpit copies nothing.
 
 3. Select **Continue**. The terminal of the sandbox opens with the
    conversation.
 
-When the agent of the sandbox already works on something, the app does not
-stop it. The app then tells you how to open the conversation, for example
-with `/resume`.
+In these cases, the terminal does not open with the conversation:
+
+- The sandbox runs already. The app does not stop its agent.
+- The conversation is from this sandbox, and it is not the last one there.
+
+The app then tells you how to open the conversation, for example with
+`/resume`.
 
 To set the limits of the history or to turn it off, go to **Settings** >
 **History**. See [Settings and limits](history.md#settings-and-limits).
@@ -1363,12 +1369,12 @@ With no tray, the app works without the icon:
 - The page of the app cannot read the clipboard of your computer. **Paste**
   in the menu of a terminal shows the text in a native dialog first, and
   the page gets the text only when you confirm it. **Copy** writes only a
-  text that the page shows. A command in a terminal cannot read or write
-  the clipboard.
+  text that the page shows, or the conversation of the history that the page
+  shows. A command in a terminal cannot read or write the clipboard.
 - The app shows a conversation of the history and the logs of a sandbox only
   as plain text, with no links and no pictures. It removes the control
-  characters. A native dialog selects the file of an export, and only your
-  user can read the file.
+  characters. You select the file of an export in a native dialog, and only
+  your user can read the file.
 - The page can change only the settings of the history and of the
   notifications in `settings.yaml` by their keys. None of these keys names a
   program, a file or a host.

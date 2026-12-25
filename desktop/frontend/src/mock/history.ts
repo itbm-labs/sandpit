@@ -118,7 +118,9 @@ export function historyService(h: HistoryHost): Record<string, (...args: never[]
       return h.state().history;
     },
     Transcript: (id: string) => ({ items: items(id), earlier: 0 }),
-    Markdown: (id: string) => items(id).map((i) => i.text).join("\n\n"),
+    Copy: (id: string) => {
+      items(id);
+    },
     Export: (id: string, format: string) => {
       find(id);
       const { saveFolder } = h.state();
@@ -138,10 +140,15 @@ export function historyService(h: HistoryHost): Record<string, (...args: never[]
       if (!runs) {
         h.startSandbox(sb);
       }
-      return { sandbox: sb.id, agent_runs: runs };
+      const had = e.sandbox_id === sb.id;
+      const later = had && h.state().history.some((x) => x.sandbox_id === sb.id && x.can_continue && x.updated_at > e.updated_at);
+      return { sandbox: sb.id, had, opens: !runs && e.can_continue && !later };
     },
     ContinueInNew: (id: string, name: string) => {
       const e = find(id);
+      if (!name && h.state().sandboxes.some((sb) => sb.agent === e.agent && sb.workspace === e.workspace && String(sb.mode) === "direct")) {
+        throw new MockError("conflict", "you have a sandbox for this agent and this folder already", "Give the new sandbox a name, or copy the conversation to the sandbox that exists.");
+      }
       const job = h.createSandbox({ agent: e.agent, workspace: e.workspace, name: name || undefined, start: true } as api.SandboxCreate, "");
       job.continue = !job.reused;
       return job;

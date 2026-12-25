@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,27 +96,27 @@ func (s *HistoryService) List(ctx context.Context) ([]api.HistoryEntry, error) {
 	return list, nil
 }
 
-// entry returns the conversation id.
-func (s *HistoryService) entry(ctx context.Context, id string) (*api.HistoryEntry, error) {
+// entry returns the conversation id, and the list with all conversations.
+func (s *HistoryService) entry(ctx context.Context, id string) (*api.HistoryEntry, []api.HistoryEntry, error) {
 	if err := checkHistoryID(id); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	list, err := s.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for i := range list {
 		if list[i].Id == id {
-			return &list[i], nil
+			return &list[i], list, nil
 		}
 	}
-	return nil, &Error{Code: CodeNotFound, Message: "the history does not have this conversation any more"}
+	return nil, nil, &Error{Code: CodeNotFound, Message: "the history does not have this conversation any more"}
 }
 
 // Transcript returns the messages and the tool calls of a conversation. It
 // works for the agents whose format Sandpit knows (HistoryEntry.transcript).
 func (s *HistoryService) Transcript(ctx context.Context, id string) (*Transcript, error) {
-	e, err := s.entry(ctx, id)
+	e, _, err := s.entry(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -177,24 +178,32 @@ func readTranscript(agent string, r io.Reader) (*Transcript, error) {
 	return out, nil
 }
 
-// Markdown returns a conversation as Markdown, for the clipboard.
-func (s *HistoryService) Markdown(ctx context.Context, id string) (string, error) {
+// Copy puts a conversation into the clipboard, as Markdown. The app writes
+// the clipboard itself: a web view lets a page write it only during a click,
+// and the text comes later.
+func (s *HistoryService) Copy(ctx context.Context, id string) error {
 	if err := checkHistoryID(id); err != nil {
-		return "", err
+		return err
+	}
+	if s.d.Clipboard == nil {
+		return errorf(CodeUnavailable, "the app cannot write to the clipboard")
 	}
 	body, err := s.d.Client.HistoryTranscript(ctx, id)
 	if err != nil {
-		return "", historyError(err)
+		return historyError(err)
 	}
 	defer body.Close()
 	b, err := io.ReadAll(io.LimitReader(body, maxHistoryCopy+1))
 	if err != nil {
-		return "", errorf(CodeUnavailable, "the conversation is not complete: %v", err)
+		return errorf(CodeUnavailable, "the conversation is not complete: %v", err)
 	}
 	if len(b) > maxHistoryCopy {
-		return "", &Error{Code: CodeInvalid, Message: "the conversation is too long for the clipboard", Hint: "Export it to a file."}
+		return &Error{Code: CodeInvalid, Message: "the conversation is too long for the clipboard", Hint: "Export it to a file."}
 	}
-	return string(b), nil
+	if !s.d.Clipboard.SetText(string(b)) {
+		return &Error{Code: CodeUnavailable, Message: "the app cannot write to the clipboard", Hint: "Export the conversation to a file."}
+	}
+	return nil
 }
 
 // The formats of HistoryService.Export.
@@ -290,26 +299,32 @@ func (s *HistoryService) Remove(ctx context.Context, ids []string) error {
 	return nil
 }
 
-// ContinueResult tells how the user goes on with a conversation that
-// ContinueIn copied to a sandbox.
+// ContinueResult tells how the user goes on with a conversation after
+// ContinueIn.
 type ContinueResult struct {
 	// Sandbox is the ID of the sandbox.
 	Sandbox string `json:"sandbox"`
-	// AgentRuns tells that the sandbox ran before, so its agent has another
-	// conversation open. The user must end the agent, or use the command of
-	// the agent that opens an earlier conversation.
-	AgentRuns bool `json:"agent_runs"`
+	// Had tells that the conversation is from this sandbox and that it is
+	// still there, so ContinueIn copied nothing.
+	Had bool `json:"had"`
+	// Opens tells that TerminalService.Continue opens this conversation. It
+	// is false when the sandbox ran before, because its agent then has
+	// another conversation open, and when the agent opens a later
+	// conversation of the sandbox. The user must then use the command of the
+	// agent that opens an earlier conversation.
+	Opens bool `json:"opens"`
 }
 
 // ContinueIn copies a conversation to a sandbox with the same agent, as
-// "sandpit history restore" does. It starts a stopped sandbox with no agent
-// session: the front end then calls TerminalService.Continue, which starts
-// the agent with this conversation.
+// "sandpit history restore" does. The sandbox of the conversation itself
+// needs no copy. ContinueIn starts a stopped sandbox with no agent session:
+// the front end then calls TerminalService.Continue, which starts the agent
+// with this conversation.
 func (s *HistoryService) ContinueIn(ctx context.Context, id, sandbox string) (*ContinueResult, error) {
 	if err := checkID("sandbox", sandbox); err != nil {
 		return nil, err
 	}
-	e, err := s.entry(ctx, id)
+	e, list, err := s.entry(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -324,10 +339,10 @@ func (s *HistoryService) ContinueIn(ctx context.Context, id, sandbox string) (*C
 	case sb.Agent != e.Agent:
 		return nil, errorf(CodeConflict, "the conversation is from the agent %s, and the sandbox %s has another agent", quoteText(e.Agent), quoteText(sb.Name))
 	}
-	out := &ContinueResult{Sandbox: sb.Id}
+	out := &ContinueResult{Sandbox: sb.Id, Opens: e.CanContinue}
 	switch sb.State {
 	case api.SandboxStateRunning:
-		out.AgentRuns = true
+		out.Opens = false
 	case api.SandboxStateStopped, api.SandboxStateError:
 		if err := checkAgentRun(ctx, s.d.Client); err != nil {
 			return nil, err
@@ -342,7 +357,17 @@ func (s *HistoryService) ContinueIn(ctx context.Context, id, sandbox string) (*C
 	default:
 		return nil, &Error{Code: CodeConflict, Message: "the sandbox " + quoteText(sb.Name) + " is not ready", Hint: "Wait until it runs or stops, then try again."}
 	}
-	if err := s.d.Client.RestoreHistory(ctx, e.Id, sb.Id); err != nil {
+	err = s.d.Client.RestoreHistory(ctx, e.Id, sb.Id)
+	switch {
+	case err == nil:
+	case e.SandboxId == sb.Id && AsError(err).Code == CodeConflict:
+		// The daemon does not replace the conversation of the sandbox. The
+		// agent opens the last one.
+		out.Had = true
+		out.Opens = out.Opens && !slices.ContainsFunc(list, func(x api.HistoryEntry) bool {
+			return x.SandboxId == sb.Id && x.CanContinue && x.UpdatedAt.After(e.UpdatedAt)
+		})
+	default:
 		return nil, historyError(err)
 	}
 	return out, nil
@@ -354,10 +379,10 @@ func (s *HistoryService) ContinueIn(ctx context.Context, id, sandbox string) (*C
 // default name. The field continue of the finished job tells that the
 // sandbox has the conversation.
 //
-// A daemon that has a sandbox for the agent and the folder already needs a
-// name: with no name, it gives that sandbox, and the job copies nothing.
+// When there is a sandbox for the agent and the folder already, the new one
+// needs a name: with no name, ContinueInNew gives an error.
 func (s *HistoryService) ContinueInNew(ctx context.Context, id, name string) (*Job, error) {
-	e, err := s.entry(ctx, id)
+	e, _, err := s.entry(ctx, id)
 	if err != nil {
 		return nil, err
 	}

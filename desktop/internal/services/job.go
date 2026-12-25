@@ -633,11 +633,12 @@ func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network
 	// Only the user can accept a folder with private data (Deps.createSandbox).
 	req.AllowSensitiveFolders = nil
 	key := jobKey{kind: JobSandbox, request: req, network: network, history: history}
-	return s.begin(ctx, key, func() (Job, func(*job) error, error) { return s.prepareCreate(ctx, req, network) })
+	return s.begin(ctx, key, func() (Job, func(*job) error, error) { return s.prepareCreate(ctx, req, network, history) })
 }
 
-// prepareCreate makes the sandbox of a JobSandbox. It returns the job.
-func (s *jobs) prepareCreate(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (Job, func(*job) error, error) {
+// prepareCreate makes the sandbox of a JobSandbox. It returns the job. A
+// sandbox that existed before does not get the conversation history.
+func (s *jobs) prepareCreate(ctx context.Context, req api.SandboxCreate, network NetworkAccess, history string) (Job, func(*job) error, error) {
 	// The image of a sandbox with kits comes from its workload kit.
 	var need templateNeed
 	var host *hostTemplates
@@ -662,6 +663,10 @@ func (s *jobs) prepareCreate(ctx context.Context, req api.SandboxCreate, network
 			err = s.oldDaemon(ctx, err)
 		}
 		return Job{}, nil, err
+	}
+	if made.reused && history != "" {
+		return Job{}, nil, &Error{Code: CodeConflict, Message: "you have a sandbox for this agent and this folder already",
+			Hint: "Give the new sandbox a name, or copy the conversation to the sandbox that exists."}
 	}
 	switch {
 	case made.reused:
@@ -820,10 +825,6 @@ func (s *jobs) finishCreate(j *job, made *madeSandbox) error {
 // new sandbox. The user asked for a sandbox with this conversation, so the
 // sandbox does not stay when the copy fails.
 func (s *jobs) addConversation(j *job, made *madeSandbox) error {
-	if made.reused {
-		s.update(j, func(i *Job) { i.Note = "The sandbox existed before, so Sandpit did not copy the conversation." })
-		return nil
-	}
 	if err := s.d.Client.RestoreHistory(j.ctx, j.key.history, made.id); err != nil {
 		if j.ctx.Err() == nil && s.removeSandbox(made.id) != nil {
 			s.update(j, func(i *Job) { i.Note = "Sandpit did not remove the new sandbox. Remove it in Sandboxes." })

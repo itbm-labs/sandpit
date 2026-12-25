@@ -58,8 +58,14 @@ func TestHistoryTranscript(t *testing.T) {
 	if !slices.Equal(got.Items, want) || got.Earlier != 0 {
 		t.Errorf("Transcript = %+v", got)
 	}
-	if md, err := e.set.History.Markdown(ctx, talkID); err != nil || md != talk {
-		t.Errorf("Markdown = %q, %v", md, err)
+	clip := &fakeClipboard{}
+	e.set.History.d.Clipboard = clip
+	if err := e.set.History.Copy(ctx, talkID); err != nil || clip.text != talk {
+		t.Errorf("Copy = %q, %v", clip.text, err)
+	}
+	clip.none = true
+	if err := e.set.History.Copy(ctx, talkID); errCode(err) != CodeUnavailable {
+		t.Errorf("Copy with no clipboard = %v", err)
 	}
 	for id, code := range map[string]string{"aaaa2c41d0be": CodeNotImplemented, "bbbb2c41d0be": CodeNotFound, "../x": CodeInvalid} {
 		if _, err := e.set.History.Transcript(ctx, id); errCode(err) != code {
@@ -166,11 +172,11 @@ func TestHistoryContinueIn(t *testing.T) {
 	kits := e.srv.AddSandbox(api.Sandbox{Name: "kits", Agent: "claude", State: api.SandboxStateStopped, Kit: &api.SandboxKitSummary{}})
 
 	got, err := e.set.History.ContinueIn(ctx, talkID, stopped.Id)
-	if err != nil || got.AgentRuns || got.Sandbox != stopped.Id {
+	if err != nil || !got.Opens || got.Had || got.Sandbox != stopped.Id {
 		t.Errorf("a stopped sandbox: %+v, %v", got, err)
 	}
 	got, err = e.set.History.ContinueIn(ctx, talkID, running.Id)
-	if err != nil || !got.AgentRuns {
+	if err != nil || got.Opens || got.Had {
 		t.Errorf("a running sandbox: %+v, %v", got, err)
 	}
 	if ids := e.srv.Restored(talkID); !slices.Equal(ids, []string{stopped.Id, running.Id}) {
@@ -182,6 +188,34 @@ func TestHistoryContinueIn(t *testing.T) {
 		}
 		if sb, _ := e.set.Sandbox.Get(ctx, id); sb.State != api.SandboxStateStopped {
 			t.Errorf("the refused sandbox %s is %s", sb.Name, sb.State)
+		}
+	}
+}
+
+// The sandbox of a conversation still has it: there is nothing to copy, and
+// its agent opens only the last one.
+func TestHistoryContinueInOwnSandbox(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	own := e.srv.AddSandbox(api.Sandbox{Name: "own", Agent: "claude", State: api.SandboxStateStopped})
+	at := time.Now()
+	e.addTalk(talkID, "/src/app", func(h *api.HistoryEntry) { h.SandboxId, h.UpdatedAt = own.Id, at })
+	e.addTalk("aaaa2c41d0be", "/src/app", func(h *api.HistoryEntry) { h.SandboxId, h.UpdatedAt = own.Id, at.Add(-time.Hour) })
+	for _, tt := range []struct {
+		id    string
+		state api.SandboxState
+		opens bool
+	}{
+		{talkID, api.SandboxStateStopped, true},
+		{"aaaa2c41d0be", api.SandboxStateStopped, false},
+		{talkID, api.SandboxStateRunning, false},
+	} {
+		e.srv.Lock()
+		own.State = tt.state
+		e.srv.Unlock()
+		got, err := e.set.History.ContinueIn(ctx, tt.id, own.Id)
+		if err != nil || !got.Had || got.Opens != tt.opens {
+			t.Errorf("ContinueIn(%s) of a sandbox that is %s = %+v, %v", tt.id, tt.state, got, err)
 		}
 	}
 }
@@ -210,6 +244,21 @@ func TestHistoryContinueInNew(t *testing.T) {
 		if _, err := e.set.History.ContinueInNew(ctx, id, ""); errCode(err) != code {
 			t.Errorf("ContinueInNew(%s) = %v, want %s", id, err, code)
 		}
+	}
+
+	// With no name, the daemon gives the sandbox that exists. It does not get
+	// the conversation.
+	req := api.SandboxCreate{Agent: "claude", Workspace: &ws}
+	if first, err := e.set.Job.CreateSandbox(ctx, req, NetworkDefault); err != nil {
+		t.Fatal(err)
+	} else if end := e.end(first.ID); end.State != JobSucceeded {
+		t.Fatalf("the job %+v, %+v", end, end.Error)
+	}
+	if j, err := e.set.History.ContinueInNew(ctx, talkID, ""); errCode(err) != CodeConflict {
+		t.Errorf("ContinueInNew with a second sandbox = %+v, %v", j, err)
+	}
+	if ids := e.srv.Restored(talkID); len(ids) != 1 {
+		t.Errorf("the sandboxes %q got the conversation", ids)
 	}
 
 	// The conversation goes while the daemon makes the sandbox: the new

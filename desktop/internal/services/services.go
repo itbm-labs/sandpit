@@ -17,6 +17,8 @@
 //     in a native dialog before it changes ~/.ssh/config.
 //   - HistoryService.Export and SandboxService.SaveLogs write only the file
 //     that the user selects in a native dialog.
+//   - HistoryService.Copy writes the text of a conversation to the
+//     clipboard. The page gives only the ID of the conversation.
 //   - SystemService.ChangeSettings changes only the keys of a fixed list. No
 //     key of the list names a program, a file or a host.
 //   - SandboxService.Create and JobService.CreateSandbox ask in a native
@@ -98,11 +100,13 @@ type Windows interface {
 	ShowMain(route string) error
 }
 
-// Clipboard reads the clipboard of the host.
+// Clipboard reads and writes the clipboard of the host.
 type Clipboard interface {
 	// Text returns the text of the clipboard. ok is false when the
 	// clipboard has no text.
 	Text() (text string, ok bool)
+	// SetText puts a text into the clipboard. It tells if that worked.
+	SetText(text string) bool
 }
 
 // Autostart starts the app at login.
@@ -132,7 +136,8 @@ type Deps struct {
 	Opener *opener.Opener
 	// Dialogs shows native dialogs. Nil: every dialog fails.
 	Dialogs Dialogs
-	// Clipboard reads the clipboard. Nil: TerminalService.Paste fails.
+	// Clipboard reads and writes the clipboard. Nil: TerminalService.Paste
+	// and HistoryService.Copy fail.
 	Clipboard Clipboard
 	// Windows controls the windows. Nil: ShowMain fails.
 	Windows Windows

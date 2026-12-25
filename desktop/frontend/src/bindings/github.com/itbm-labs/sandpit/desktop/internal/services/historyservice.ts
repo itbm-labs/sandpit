@@ -22,9 +22,10 @@ import * as $models from "./models.js";
 
 /**
  * ContinueIn copies a conversation to a sandbox with the same agent, as
- * "sandpit history restore" does. It starts a stopped sandbox with no agent
- * session: the front end then calls TerminalService.Continue, which starts
- * the agent with this conversation.
+ * "sandpit history restore" does. The sandbox of the conversation itself
+ * needs no copy. ContinueIn starts a stopped sandbox with no agent session:
+ * the front end then calls TerminalService.Continue, which starts the agent
+ * with this conversation.
  */
 export function ContinueIn(id: string, sandbox: string): $CancellablePromise<$models.ContinueResult | null> {
     return $Call.ByID(1264208180, id, sandbox);
@@ -37,11 +38,20 @@ export function ContinueIn(id: string, sandbox: string): $CancellablePromise<$mo
  * default name. The field continue of the finished job tells that the
  * sandbox has the conversation.
  * 
- * A daemon that has a sandbox for the agent and the folder already needs a
- * name: with no name, it gives that sandbox, and the job copies nothing.
+ * When there is a sandbox for the agent and the folder already, the new one
+ * needs a name: with no name, ContinueInNew gives an error.
  */
 export function ContinueInNew(id: string, name: string): $CancellablePromise<$models.Job | null> {
     return $Call.ByID(676701298, id, name);
+}
+
+/**
+ * Copy puts a conversation into the clipboard, as Markdown. The app writes
+ * the clipboard itself: a web view lets a page write it only during a click,
+ * and the text comes later.
+ */
+export function Copy(id: string): $CancellablePromise<void> {
+    return $Call.ByID(162359243, id);
 }
 
 /**
@@ -59,13 +69,6 @@ export function Export(id: string, format: string): $CancellablePromise<string> 
  */
 export function List(): $CancellablePromise<api$0.HistoryEntry[] | null> {
     return $Call.ByID(1292706082);
-}
-
-/**
- * Markdown returns a conversation as Markdown, for the clipboard.
- */
-export function Markdown(id: string): $CancellablePromise<string> {
-    return $Call.ByID(2197910067, id);
 }
 
 /**

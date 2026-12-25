@@ -1,7 +1,8 @@
 // The dialog "Continue in a sandbox". A new sandbox gets the folder and the
 // agent of the conversation, as "sandpit run --continue" does. A sandbox
-// that exists gets a copy, as "sandpit history restore" does. Its terminal
-// then opens the conversation (lib/continue.ts).
+// that exists gets a copy, as "sandpit history restore" does, when it does
+// not have the conversation. Its terminal then opens the conversation
+// (lib/continue.ts).
 
 import { useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
@@ -69,10 +70,11 @@ export function ContinueDialog({ entry: e, sandboxes, onClose }: ContinueDialogP
       return;
     }
     const sandbox = r.value.sandbox;
-    if (r.value.agent_runs || !e.can_continue) {
-      showToast({ kind: "info", title: `The conversation is in the sandbox ${cleanText(chosen?.name, 64)}.`, message: resumeHint });
-    } else {
+    if (r.value.opens) {
       continueNext(sandbox);
+    } else {
+      const box = cleanText(chosen?.name, 64);
+      showToast({ kind: "info", title: r.value.had ? `The sandbox ${box} has this conversation already.` : `The conversation is in the sandbox ${box}.`, message: resumeHint });
     }
     onClose();
     navigate(pathFor("/sandboxes/:id/:tab", { id: sandbox, tab: "terminal" }));

@@ -1049,6 +1049,12 @@ func (w *wiring) Text() (string, bool) {
 	return app.Clipboard.Text()
 }
 
+// SetText puts a text into the clipboard, for HistoryService.Copy.
+func (w *wiring) SetText(text string) bool {
+	app, _ := w.get()
+	return app != nil && app.Clipboard.SetText(text)
+}
+
 // PickFolder shows a native dialog that selects one folder.
 func (w *wiring) PickFolder(_ context.Context, title string) (string, error) {
 	app, win := w.get()
