@@ -324,11 +324,11 @@ func TestDiffStatScale(t *testing.T) {
 func TestDiffPathsAndContext(t *testing.T) {
 	h, ws := newReviewHarness(t)
 	h.mustRun(0, "diff", "box", "./src/", ws+"/old.txt", "-U", "7")
-	if q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff"); !reflect.DeepEqual(q["path"], []string{"src", ws + "/old.txt"}) {
+	if q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff"); !reflect.DeepEqual(q["path"], []string{"src", absInAPI(t, ws+"/old.txt")}) {
 		t.Errorf("diff paths = %v", q["path"])
 	}
 	q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff/patch")
-	if !reflect.DeepEqual(q["path"], []string{"src", ws + "/old.txt"}) || q.Get("context") != "7" {
+	if !reflect.DeepEqual(q["path"], []string{"src", absInAPI(t, ws+"/old.txt")}) || q.Get("context") != "7" {
 		t.Errorf("patch query = %v", q)
 	}
 	if strings.Contains(h.out(), "README.md") || !strings.Contains(h.out(), "diff --git a/old.txt b/old.txt") || !strings.Contains(h.out(), "+package main") {
