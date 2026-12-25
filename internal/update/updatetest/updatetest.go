@@ -131,9 +131,11 @@ func (s *Server) Sign(t testing.TB, version string) {
 	s.latest = version
 }
 
-// Add adds a signed release with a tarball for this computer.
+// Add adds a signed release with a tarball for this computer. Each release
+// also has the tarball for Linux on x86-64.
 func (s *Server) Add(t testing.TB, version string) {
 	t.Helper()
+	s.Set(version, "sandpit_"+version+"_linux_amd64.tar.gz", []byte("the tarball for Linux"))
 	s.Set(version, top(version)+".tar.gz", Tar(t, Release(version, version)))
 	s.Sign(t, version)
 }
