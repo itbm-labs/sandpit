@@ -507,10 +507,19 @@ func TestKitBuildFails(t *testing.T) {
 	if code := h.run("kit", "build", "./hello"); code == 0 || !strings.Contains(h.errs(), "docker buildx build failed with exit code 1") {
 		t.Fatalf("exit %d, stderr %q", code, h.errs())
 	}
+	if !strings.Contains(h.errs(), "Use --keep") {
+		t.Errorf("no hint for --keep: %q", h.errs())
+	}
 	if n := len(h.srv.Imports()); n != 0 {
 		t.Errorf("%d imports", n)
 	}
 	wantReleased(t, h)
+	// create has no flag --keep, so the hint names the command that has it. The
+	// value of an argument stays private.
+	code := h.run("create", "shell", "--name", "k1", "--no-start", "--kit", "./hello,greeting=there")
+	if want := "run: sandpit kit build --keep --arg greeting=VALUE ./hello"; code == 0 || !strings.Contains(h.errs(), want) || strings.Contains(h.errs(), "Use --keep") {
+		t.Errorf("exit %d, stderr %q, want %q", code, h.errs(), want)
+	}
 	if _, err := os.Stat(h.paths.KitBuildsFile()); err == nil {
 		t.Error("a failed build is in kit-builds.json")
 	}

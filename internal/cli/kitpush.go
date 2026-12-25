@@ -153,6 +153,7 @@ func (a *app) pushKit(cmd *cobra.Command, src, to string, o kitPushOpts) (*pushe
 		defer os.RemoveAll(tmp)
 		b := o.build
 		b.dir, b.commit, b.cache, b.tag, b.layout = from.dir, from.commit, from.cache, norm, filepath.Join(tmp, "layout")
+		b.setKeepCmd(src)
 		if _, err := a.buildKit(cmd, b); err != nil {
 			return nil, err
 		}
