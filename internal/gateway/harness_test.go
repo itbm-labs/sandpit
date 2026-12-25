@@ -146,6 +146,10 @@ type harness struct {
 	res             *fakeResolver
 	sb              *Sandbox
 	helper          *helperproto.Session
+	// inMemory gives the streams to the gateway with no helper session. A
+	// test with synctest needs it: yamux keeps timers for all sessions of
+	// the process.
+	inMemory bool
 
 	mu        sync.Mutex
 	routes    map[string]string // "ip:port" to a local test server
@@ -234,8 +238,31 @@ func newHarness(t *testing.T, policyYAML string, opts ...harnessOpt) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.startSession()
+	if !h.inMemory {
+		h.startSession()
+	}
 	return h
+}
+
+// stream opens a stream of the guest.
+func (h *harness) stream(hdr helperproto.StreamHeader) (net.Conn, error) {
+	if !h.inMemory {
+		return h.helper.Open(hdr)
+	}
+	guest, conn := newHalfPipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer conn.Close()
+		h.gw.HandleStream(ctx, h.sb, hdr, conn)
+	}()
+	h.t.Cleanup(func() {
+		cancel()
+		guest.Close()
+		<-done
+	})
+	return guest, nil
 }
 
 // startSession connects a helper session to the gateway.
@@ -349,7 +376,7 @@ var srcPort atomic.Uint32
 func (h *harness) open(dst string) net.Conn {
 	h.t.Helper()
 	port := uint16(40000 + srcPort.Add(1)%20000)
-	c, err := h.helper.Open(helperproto.StreamHeader{
+	c, err := h.stream(helperproto.StreamHeader{
 		Type: helperproto.TypeTCP,
 		Src:  netip.AddrPortFrom(netconf.GuestIP, port),
 		Dst:  netip.MustParseAddrPort(dst),
@@ -398,7 +425,7 @@ func (h *harness) query(m *dns.Msg, transport string) *dns.Msg {
 
 func (h *harness) queryRaw(b []byte, transport string) []byte {
 	h.t.Helper()
-	c, err := h.helper.Open(helperproto.StreamHeader{
+	c, err := h.stream(helperproto.StreamHeader{
 		Type:      helperproto.TypeDNS,
 		Src:       netip.AddrPortFrom(netconf.GuestIP, 5353),
 		Dst:       netip.AddrPortFrom(netconf.GatewayIP, 53),

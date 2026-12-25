@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"crypto/tls"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/net/http2"
@@ -21,8 +23,7 @@ import (
 )
 
 const (
-	// readStall is the stall time for a guest that reads. It is long, so
-	// that a busy host does not look like a guest that takes no data.
+	// readStall is the stall time for a guest that reads.
 	readStall = 2 * time.Second
 	// slowRead is the pause of a slow guest after each read of 32 KiB. A
 	// guest that reads 4 MiB needs longer than readStall.
@@ -122,14 +123,25 @@ func TestGuestWriteStall(t *testing.T) {
 }
 
 // TestGuestReadsSlowly checks that a guest that reads, slowly, is not
-// stopped by guestWriteStall.
-func TestGuestReadsSlowly(t *testing.T) {
+// stopped by guestWriteStall. It has its own clock: a pause of a busy host
+// looks like a guest that takes no data.
+func TestGuestReadsSlowly(t *testing.T) { synctest.Test(t, testGuestReadsSlowly) }
+
+func testGuestReadsSlowly(t *testing.T) {
 	shortStall(t, readStall)
-	h := newHarness(t, testPolicy)
 	const size = 4 << 20
-	h.upstreamTLS(ipAllowed, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ln := newPipeListener()
+	h := newHarness(t, testPolicy, inMemory(ln))
+	cfg, err := h.upCA.ServerConfig("", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.res.set("allowed.example", ipAllowed)
+	srv := &http.Server{TLSConfig: cfg, ErrorLog: log.New(io.Discard, "", 0), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(bytes.Repeat([]byte("z"), size))
-	}), "allowed.example")
+	})}
+	go func() { _ = srv.ServeTLS(ln, "", "") }()
+	t.Cleanup(func() { srv.Close() })
 	c := h.open("192.168.127.1:3128")
 	_ = c.SetDeadline(time.Now().Add(waittest.Limit))
 	if _, err := io.WriteString(c, "GET https://allowed.example/slow HTTP/1.1\r\nHost: allowed.example\r\nConnection: close\r\n\r\n"); err != nil {
@@ -167,36 +179,53 @@ func TestGuestReadsSlowly(t *testing.T) {
 func TestSpliceHalfClosedStall(t *testing.T) {
 	const size = 4 << 20
 	// start starts a gateway with an upstream that reads the request to its
-	// end, then sends data. end gets the result of the upstream.
-	start := func(t *testing.T, stall time.Duration, send func(c *net.TCPConn) error) (conn net.Conn, end chan error) {
+	// end, then sends data. end gets the result of the upstream. With ln,
+	// there is no real network.
+	start := func(t *testing.T, stall time.Duration, ln *pipeListener, send func(c net.Conn) error) (conn net.Conn, end chan error) {
 		t.Helper()
+		var opts []harnessOpt
+		if ln != nil {
+			opts = append(opts, inMemory(ln))
+		}
 		shortStall(t, stall)
-		h := newHarness(t, testPolicy)
+		h := newHarness(t, testPolicy, opts...)
 		h.res.set("ssh.example", ipSSH)
 		if _, ok := h.guestLookup("ssh.example"); !ok {
 			t.Fatal("lookup")
 		}
 		end = make(chan error, 1)
-		rawServer(t, h, ipSSH+":22", func(c *net.TCPConn) {
+		serve := func(c net.Conn) {
 			_, err := io.ReadAll(c)
 			if err == nil {
 				err = send(c)
 			}
 			end <- err
-		})
+		}
+		if ln == nil {
+			rawServer(t, h, ipSSH+":22", func(c *net.TCPConn) { serve(c) })
+		} else {
+			t.Cleanup(func() { ln.Close() })
+			go func() {
+				if c, err := ln.Accept(); err == nil {
+					defer c.Close()
+					serve(c)
+				}
+			}()
+		}
 		conn = h.open(ipSSH + ":22")
 		_ = conn.SetDeadline(time.Now().Add(waittest.Limit))
 		_, _ = io.WriteString(conn, "SSH-2.0-a\r\n")
-		conn.Close() // The write side only.
+		_ = closeWrite(conn)
 		return conn, end
 	}
 
-	// The guest gets all data, also after the stall time.
-	t.Run("reads", func(t *testing.T) {
+	// The guest gets all data, also after the stall time. The test has its
+	// own clock, as TestGuestReadsSlowly.
+	reads := func(t *testing.T) {
 		began := time.Now()
-		conn, end := start(t, readStall, func(c *net.TCPConn) error {
+		conn, end := start(t, readStall, newPipeListener(), func(c net.Conn) error {
 			_, err := c.Write(bytes.Repeat([]byte("d"), size))
-			_ = c.CloseWrite()
+			_ = closeWrite(c)
 			return err
 		})
 		var n int64
@@ -218,11 +247,12 @@ func TestSpliceHalfClosedStall(t *testing.T) {
 		if d := time.Since(began); d <= readStall {
 			t.Fatalf("the guest read all data in %s, which is less than the stall time %s", d, readStall)
 		}
-	})
+	}
+	t.Run("reads", func(t *testing.T) { synctest.Test(t, reads) })
 
 	// The gateway ends the connection, and the upstream write fails.
 	t.Run("takes no data", func(t *testing.T) {
-		_, end := start(t, 500*time.Millisecond, func(c *net.TCPConn) error {
+		_, end := start(t, 500*time.Millisecond, nil, func(c net.Conn) error {
 			// Up to 1 GiB, far more than the windows and the socket
 			// buffers, until a write fails.
 			chunk := bytes.Repeat([]byte("e"), 1<<20)
