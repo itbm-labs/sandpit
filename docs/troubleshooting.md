@@ -77,6 +77,9 @@ one of your sandboxes uses gVisor.
 Doctor ends with exit code 1 when a check fails or when new sandboxes do not
 work, else with exit code 0.
 
+To test the isolation of the sandboxes, use `sandpit doctor --isolation`. See
+[Check the isolation yourself](security.md#check-the-isolation-yourself).
+
 ### Use the result in a script
 
 `sandpit doctor --json` prints a list of checks. Each check has the fields

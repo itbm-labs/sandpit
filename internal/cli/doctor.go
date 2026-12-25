@@ -156,7 +156,10 @@ type check struct {
 }
 
 func (a *app) doctorCmd() *cobra.Command {
-	var format, bundle string
+	var (
+		format, bundle, backend string
+		isolation               bool
+	)
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check the host for Sandpit",
@@ -189,6 +192,14 @@ sandboxes. Both replace secrets, the name of the user, the names of the
 sandboxes and private paths. Doctor sends nothing: look at the result, and
 share it yourself. With these flags, the exit code does not tell the result
 of the checks.
+
+With --isolation, doctor starts two small sandboxes and tries to leave the
+first one as root: it looks for the files, the servers and the kernel of this
+computer, the metadata address of a cloud, the other sandbox, a blocked host
+and the value of a secret. It prints a table with pass or fail for each
+check, and removes the sandboxes. Exit code 1 tells that a check failed. The
+result "skip" tells that a check could not prove something. See "Check the
+isolation yourself" in docs/security.md.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -243,6 +254,14 @@ Run sandpit doctor on the server for the host checks.`,
 			default:
 				return usagef(cmd, "unknown format %q: use table, json or markdown", format)
 			}
+			switch {
+			case isolation && (format == "markdown" || cmd.Flags().Changed("bundle")):
+				return usagef(cmd, "--isolation does not work with --bundle or --format markdown")
+			case isolation:
+				return a.isolationCmd(cmd, backend, format == "json")
+			case backend != "":
+				return usagef(cmd, "--backend needs --isolation")
+			}
 			if cmd.Flags().Changed("bundle") {
 				if format == "markdown" {
 					return usagef(cmd, "--bundle and --format markdown do not work together: run the command two times")
@@ -266,6 +285,8 @@ Run sandpit doctor on the server for the host checks.`,
 	}
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table, json, or markdown for a bug report")
 	cmd.Flags().StringVar(&bundle, "bundle", "", "write the diagnostics for a bug report to this new `.tar.gz` file, with no secrets")
+	cmd.Flags().BoolVar(&isolation, "isolation", false, "start two small sandboxes, and check that the first one cannot reach this computer, the other sandbox, blocked hosts and secrets")
+	cmd.Flags().StringVar(&backend, "backend", "", "backend of the sandboxes of --isolation (the default is the backend of new sandboxes)")
 	return cmd
 }
 

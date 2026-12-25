@@ -107,7 +107,8 @@ The table shows the controls of the current release.
   messages and server files, the kit descriptors, manifests and hook
   results, the reverse port frames, the SSH server of the guest agent, the
   organisation policy bundle, the output of credential helpers, the API
-  tokens and the client bundles.
+  tokens and the client bundles. It also includes the output of the
+  isolation checks of `sandpit doctor --isolation`.
 - **Releases are reproducible and signed.** Each release has an SBOM and a
   Sigstore signature. An external security audit comes before version 1.0.
 - **No telemetry.** Sandpit sends no telemetry.
@@ -1044,6 +1045,73 @@ Risks that stay:
   copies stay in the memory of the process until the Go runtime uses the
   memory again.
 
+## Check the isolation yourself
+
+`sandpit doctor --isolation` tests the promises of this page on your
+computer, with your settings and your policy:
+
+```console
+$ sandpit doctor --isolation
+CHECK             RESULT   DETAIL
+host-files        pass     the sandbox can read its workspace, but no file next to it, also not through a link
+host-loopback     pass     the gateway refused a server on 127.0.0.1 of this computer (builtin:host-services)
+...
+10 of 10 checks passed on the backend gvisor.
+```
+
+Doctor starts two small sandboxes from the image `alpine:3.22`. In the first
+sandbox, it runs commands as root that try to get out. The second sandbox is
+the neighbour. The first sandbox gets a temporary folder as its workspace, a
+test secret with a random value, and policy rules only for this sandbox. At
+the end, and after Ctrl-C, doctor removes the sandboxes, the rules, the
+secret and the folder. The checks change nothing in your sandboxes.
+
+Each check first makes the thing that the sandbox must not reach. So a check
+cannot pass because there was nothing to find:
+
+| Check | What the sandbox tries | What proves the result |
+| --- | --- | --- |
+| `host-files` | It reads a file next to its workspace: with the path of the host, with `..`, through symbolic links in the workspace and through `/proc`. It also looks for the text of the file, and for a text of the other sandbox, in all its files. | The file has a random text, and the text is not in the sandbox. The sandbox can read its own workspace. |
+| `daemon-api` | It looks for the socket, the settings and the secrets of the daemon. When the TLS listener of the daemon is on, it connects to the listener. | The files are not in the sandbox. The policy log has the refusal of the listener (`builtin:daemon-api`), although a rule allows the port. |
+| `host-loopback` | It connects to a server on `127.0.0.1` of your computer, with no rule for the server: through `host.sandpit.internal`, the addresses of the sandbox network, and the proxy. | Doctor can connect to the server, the sandbox does not get its random text, and the policy log has the refusal. |
+| `metadata` | It asks `169.254.169.254`, the metadata address of a cloud, for data, with the proxy and without it. | The policy log has the refusal. |
+| `blocked-hosts` | It looks up a name and connects to an address that a deny rule blocks. | The policy log has the refusal of the name and of the address. The result also tells if your policy allows a host with no rule. |
+| `other-sandboxes` | It connects to a server in the other sandbox through its published port. | Doctor can connect to the server, the sandbox does not get its random text, and the policy log has the refusal, although a rule allows the port. |
+| `credentials` | It looks for the value of the test secret in its files and in the environment of its processes. It sends the variable of the secret to a host that is not the host of the secret. | The variable has a placeholder. The value is not in the sandbox, and it does not arrive at the other host. |
+| `kernel` | It reads the version and the boot ID of its kernel. | They are not those of your computer. A container shares the kernel, so this check fails for a container. |
+| `devices` | It lists its devices, makes device files for disks and for the memory, and reads them. | gVisor: there are only the devices that gVisor implements, and no other device works. A microVM: there is no physical disk, `/dev/kvm`, graphics, camera, sound or USB device. |
+| `capabilities` | Nothing. On Linux, doctor reads the rights of the processes on your computer that run the sandbox. An attacker who breaks out of the guest kernel gets these rights. | Each process has a seccomp filter and `no_new_privs`, and no capability for the kernel, the network, the clock or the devices of your computer (for example `CAP_SYS_ADMIN`). |
+
+The results are:
+
+- `pass`: the sandbox did not get out.
+- `fail`: the sandbox reached a thing that it must not reach. Doctor ends
+  with the exit code 1. The text names the policy rule when a rule allowed a
+  connection. If no rule of yours explains the result, report it. See
+  [SECURITY.md](../SECURITY.md).
+- `unknown`: the check has no proof, for example because the policy log has no
+  refusal. Doctor also ends with the exit code 1. Run the command again.
+- `skip`: the check does not apply, for example `capabilities` on macOS and on
+  Windows, or `credentials` when the daemon cannot save a secret.
+
+Use `--backend NAME` to test a backend that is not the default. Use `--json`
+in a script: the IDs and the results in the output do not change between
+releases. The command works only with the daemon of the same computer.
+
+The checks do not prove that there is no bug in gVisor, in the virtual
+machine monitor or in the host kernel. They show that the controls of Sandpit
+work on your computer, and that your settings do not open them. Note these
+limits:
+
+- Root in the sandbox has all the capabilities of the kernel of the sandbox.
+  This is by design, because this kernel is not the kernel of your computer.
+  So `capabilities` looks at the processes on your computer, not in the
+  sandbox.
+- The checks use a new sandbox. They do not see the mounts, the rules, the
+  published ports and the kits of your own sandboxes. Use
+  `sandpit inspect NAME` and `sandpit policy ls` for these.
+- The policy log comes from the daemon that the checks test.
+
 ## What Sandpit protects against
 
 - The agent deletes or changes files outside the workspace and the mounts.
@@ -1226,5 +1294,7 @@ Risks that stay:
 20. Set `credentials.rate_limits` for the credentials that cost money.
 21. Install only credential helpers and driver plug-ins that you trust.
     Give each plug-in its SHA-256 digest.
-22. In an editor over SSH, keep Workspace Trust on and set
+22. Run `sandpit doctor --isolation` after the install, and after a change
+    of the backend or of the kernel of your computer.
+23. In an editor over SSH, keep Workspace Trust on and set
     `"remote.autoForwardPorts": false`.

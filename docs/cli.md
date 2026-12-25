@@ -3564,6 +3564,14 @@ sandboxes and private paths. Doctor sends nothing: look at the result, and
 share it yourself. With these flags, the exit code does not tell the result
 of the checks.
 
+With --isolation, doctor starts two small sandboxes and tries to leave the
+first one as root: it looks for the files, the servers and the kernel of this
+computer, the metadata address of a cloud, the other sandbox, a blocked host
+and the value of a secret. It prints a table with pass or fail for each
+check, and removes the sandboxes. Exit code 1 tells that a check failed. The
+result "skip" tells that a check could not prove something. See "Check the
+isolation yourself" in docs/security.md.
+
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
 the "backend libkrun" line shows the result. On Linux, the backend auto
@@ -3613,8 +3621,10 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--backend STRING` | Backend of the sandboxes of --isolation (the default is the backend of new sandboxes). |
 | `--bundle STRING` | Write the diagnostics for a bug report to this new `.tar.gz` file, with no secrets. |
 | `--format STRING` | Output format: table, json, or markdown for a bug report. The default is `table`. |
+| `--isolation` | Start two small sandboxes, and check that the first one cannot reach this computer, the other sandbox, blocked hosts and secrets. |
 
 ### sandpit host
 

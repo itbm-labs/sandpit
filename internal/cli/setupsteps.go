@@ -469,7 +469,7 @@ func (s *setupRun) testSandbox(ctx context.Context, tpl string) (took time.Durat
 		return 0, err
 	}
 	defer func() {
-		if rerr := s.removeTest(ctx, op.Id, name); rerr != nil {
+		if rerr := a.removeTest(ctx, c, op.Id, name); rerr != nil {
 			a.warnf("cannot remove the test sandbox %s: %s. Remove it with: sandpit rm -f %s", name, apiMessage(rerr), name)
 		}
 	}()
@@ -521,16 +521,16 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 
 // removeTest removes the test sandbox, also after Ctrl-C. The daemon can
 // remove a sandbox only after the end of its create.
-func (s *setupRun) removeTest(ctx context.Context, create, name string) error {
+func (a *app) removeTest(ctx context.Context, c *client.Client, create, name string) error {
 	if ctx.Err() != nil {
-		fmt.Fprintln(s.a.errOut, "Removing the test sandbox...")
+		fmt.Fprintln(a.errOut, "Removing the test sandbox...")
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
-	_, _ = s.c.Wait(cctx, create)
-	op, err := s.c.RemoveSandbox(cctx, name, true)
+	_, _ = c.Wait(cctx, create)
+	op, err := c.RemoveSandbox(cctx, name, true)
 	if err == nil {
-		_, err = s.c.Wait(cctx, op.Id)
+		_, err = c.Wait(cctx, op.Id)
 	}
 	if client.IsNotFound(err) {
 		return nil
