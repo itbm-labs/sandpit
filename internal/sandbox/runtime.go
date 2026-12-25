@@ -854,10 +854,17 @@ func (m *manager) guestRuntime(e *entry) (*runtime, *Error) {
 	if e.gone {
 		return nil, newError(CodeNotFound, "", "sandbox %s was removed", e.sb.Name)
 	}
-	if e.rt == nil || e.sb.State != StateRunning && (e.sb.State != StateStarting || e.sb.Kit == nil) {
+	if e.rt == nil || !guestServes(e.sb) {
 		return nil, errNotRunning(e.sb.Name)
 	}
 	return e.rt, nil
+}
+
+// guestServes tells if a sandbox that has a runtime serves its guest: it
+// runs, or its kits start. A kit sandbox keeps the state starting until its
+// hooks end (kitphase.go), and the hooks can use what the agent can use.
+func guestServes(sb *Sandbox) bool {
+	return sb.State == StateRunning || sb.State == StateStarting && sb.Kit != nil
 }
 
 // guestError maps an error of a guest call.

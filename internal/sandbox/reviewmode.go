@@ -735,7 +735,7 @@ func (m *manager) openReview(ctx context.Context, e *entry, locked, running bool
 		if xerr != nil {
 			return fail(xerr)
 		}
-		if sb.State == StateRunning && rt != nil {
+		if guestServes(sb) && rt != nil {
 			// The guest agent reads the upper layer of a running
 			// sandbox, so the run needs no lock.
 			if unlock != nil {

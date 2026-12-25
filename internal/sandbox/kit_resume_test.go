@@ -12,6 +12,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
 )
@@ -125,6 +126,59 @@ func TestKitPhaseState(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A hook of a kit can use a stdio MCP server of the sandbox: the helper
+// sandbox of the server starts while the kits start, and stays.
+func TestKitPhaseMCPServer(t *testing.T) {
+	for _, op := range []string{guestproto.OpKitInstall, guestproto.OpKitStart} {
+		t.Run(op, func(t *testing.T) {
+			te := newTestEnv(t, withKitGrants)
+			sb, _, release, start := gatedBox(te, op)
+			h := ensureHelper(te, sb.Name, stdioServer("fs"))
+			if h.State != StateRunning {
+				t.Errorf("the helper is %s during %s", h.State, op)
+			}
+			te.mi.checkHelpers()
+			release(guestproto.Response{OK: true})
+			te.mustOp(start, nil)
+			te.mi.checkHelpers()
+			if got := ensureHelper(te, sb.Name, stdioServer("fs")); got.ID != h.ID || te.drv.startCount(h.ID) != 1 {
+				t.Errorf("after the start: helper %s (first %s), %d starts", got.ID, h.ID, te.drv.startCount(h.ID))
+			}
+		})
+	}
+}
+
+// The user can see the changes of a sandbox in review mode, and the state
+// of its display, while its kits start.
+func TestKitPhaseReviewAndDisplay(t *testing.T) {
+	ds := newDispState()
+	te := newTestEnv(t, withKitGrants, withDisplayDriver(ds))
+	ws := workspaceDir(t, "proj")
+	writeText(t, filepath.Join(ws, "a.txt"), "hello\n")
+	sb := te.create(CreateRequest{Agent: "shell", Name: "kitty", Workspace: ws, Mode: ModeReview,
+		Display: display.Size{Width: 800, Height: 600}, Kits: []kits.RefArgs{{Ref: hookKit(te)}}})
+	g := &kitGate{}
+	guest := te.setKitGuest(sb.ID, g.serve)
+	guest.mu.Lock()
+	guest.features = append(guest.features, guestproto.FeatureReview)
+	guest.mu.Unlock()
+	release := g.hold(guestproto.OpKitStart)
+	start, err := te.m.Start(bg, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	te.waitStep(g, guestproto.OpKitStart)
+	guest.upper.file("a.txt", "changed by a hook\n")
+	if d, err := te.m.Diff(bg, sb.ID, DiffOptions{}); err != nil || !slices.Equal(changePaths(d), []string{"a.txt"}) {
+		t.Errorf("the changes while the kits start: %+v, %v", d, err)
+	}
+	if st, err := te.m.DisplayStatus(bg, sb.ID); err != nil || st.State != guestproto.DisplayReady {
+		t.Errorf("the display while the kits start: %+v, %v", st, err)
+	}
+	release(guestproto.Response{OK: true})
+	te.mustOp(start, nil)
 }
 
 // A daemon that dies in a kit phase does not leave a sandbox that says

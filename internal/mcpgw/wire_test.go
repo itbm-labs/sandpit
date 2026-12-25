@@ -678,7 +678,8 @@ func TestServiceConnect(t *testing.T) {
 func TestServiceHelperError(t *testing.T) {
 	h := newServiceHarness(t, nil,
 		&sandbox.Sandbox{ID: "id1", Name: "box", State: sandbox.StateRunning},
-		&sandbox.Sandbox{ID: "id2", Name: "off", State: sandbox.StateStopped})
+		&sandbox.Sandbox{ID: "id2", Name: "off", State: sandbox.StateStopped},
+		&sandbox.Sandbox{ID: "id3", Name: "kits", State: sandbox.StateStarting})
 	for _, tc := range []struct {
 		parent string
 		err    error
@@ -687,6 +688,9 @@ func TestServiceHelperError(t *testing.T) {
 	}{
 		{"id1", &sandbox.Error{Code: sandbox.CodeConflict, Message: "the helper stops"}, StateStarting, "the helper stops"},
 		{"id2", &sandbox.Error{Code: sandbox.CodeConflict, Message: "the sandbox does not run"}, StateStopped, "does not run"},
+		// The kits of the sandbox start, and a hook uses the server.
+		{"id3", &sandbox.Error{Code: sandbox.CodeConflict, Message: "the helper stops"}, StateStarting, "the helper stops"},
+		{"id3", &sandbox.Error{Code: sandbox.CodeNotFound, Message: "cannot pull the template x"}, StateFailed, "cannot pull"},
 		{"gone", &sandbox.Error{Code: sandbox.CodeNotFound, Message: "no sandbox"}, StateStopped, "no sandbox"},
 		{"id2", &sandbox.Error{Code: sandbox.CodeNotFound, Message: "no helper"}, StateStopped, "no helper"},
 		// An image that is not found is a failure of the server, so the
