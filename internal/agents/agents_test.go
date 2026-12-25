@@ -2,9 +2,12 @@ package agents
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
 	"path"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -512,5 +515,20 @@ func TestDockerAgentFile(t *testing.T) {
 	// The file holds no token: the guest token is only in the variable.
 	if strings.Contains(df, "MCP_SENTINEL_TOKEN_NAME=") || strings.Contains(df, "ENV MCP_") {
 		t.Error("the Dockerfile sets an MCP variable")
+	}
+}
+
+// The arguments of a run of the shell agent go to the shell:
+// sandpit run shell -- -c 'make test'.
+func TestShellCommandArguments(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the command is for the guest")
+	}
+	cmd := append(ShellCommand(), "-c", `printf '%s|' "$0" "$@"`, "name", "a b", "$c")
+	c := exec.Command(cmd[0], cmd[1:]...)
+	c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+	out, err := c.Output()
+	if err != nil || !strings.HasSuffix(string(out), "name|a b|$c|") {
+		t.Errorf("%q: got %q, %v", cmd, out, err)
 	}
 }

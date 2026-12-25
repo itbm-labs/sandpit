@@ -27,9 +27,10 @@ const (
 )
 
 // ShellCommand returns the command of the shell agent. A template with no
-// Bash, for example Alpine, gets sh.
+// Bash, for example Alpine, gets sh. The arguments after the command go to
+// that shell. The last item is the name ($0) of the script.
 func ShellCommand() []string {
-	return []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l"}
+	return []string{"/bin/sh", "-c", `command -v bash >/dev/null 2>&1 && exec bash -l "$@"; exec sh -l "$@"`, "sh"}
 }
 
 // officialRef returns the derived name of an official agent template for
