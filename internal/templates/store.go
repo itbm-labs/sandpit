@@ -48,6 +48,8 @@ type record struct {
 	ManifestSize int64  `json:"manifest_size,omitempty"`
 	// Blobs are the digests of the manifest, the config and the layers.
 	Blobs []string `json:"blobs"`
+	// Derived is set for a template that Derive made.
+	Derived *derivation `json:"derived,omitempty"`
 }
 
 type indexDoc struct {
@@ -92,6 +94,9 @@ type store struct {
 	// layer with no lock of the blobs (stageLayer). While it is not
 	// zero, GC keeps the temporary layer files.
 	layerWrites int
+	// holds counts the uses of blobs that have no record yet, by digest
+	// (holdBlobs). No removal and no GC deletes them.
+	holds map[string]int
 }
 
 func open(dir string, u Unpacker) (*Store, error) {
@@ -118,6 +123,7 @@ func open(dir string, u Unpacker) (*Store, error) {
 		claims:     map[string]chan struct{}{},
 		diskCalls:  map[string]*call{},
 		diskBuilds: map[string]int{},
+		holds:      map[string]int{},
 	}
 	for _, d := range []string{dir, filepath.Join(s.layoutPath, "blobs", "sha256"), s.rootfsPath} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -610,9 +616,13 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 }
 
 // usedBlobsLocked returns the digests of all blobs that a record uses,
-// also the image indexes of a kit.
+// also the image indexes of a kit and the base of a derived template, and
+// of the blobs that holdBlobs keeps.
 func (s *store) usedBlobsLocked() map[string]bool {
 	used := map[string]bool{}
+	for d := range s.holds {
+		used[d] = true
+	}
 	for _, r := range s.recs {
 		for _, b := range r.allBlobs() {
 			used[b] = true

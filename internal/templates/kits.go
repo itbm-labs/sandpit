@@ -108,15 +108,23 @@ func (k *KitInfo) clone() *KitInfo {
 	return &c
 }
 
-// allBlobs returns the blobs of r and the image indexes of a kit. A
-// template pull of the same image replaces r.Blobs, but each index stays a
-// blob of the kit until the record goes.
+// allBlobs returns the blobs of r, the image indexes of a kit, and the
+// manifest and the config of the base of a derived template. A template
+// pull of the same image replaces r.Blobs, but the other blobs stay until
+// the record goes.
 func (r *record) allBlobs() []string {
-	if r.Kit == nil || len(r.Kit.Indexes) == 0 {
+	var more []string
+	if r.Kit != nil {
+		more = slices.Collect(maps.Values(r.Kit.Indexes))
+	}
+	if r.Derived != nil {
+		more = append(more, r.Derived.BaseDigest, r.Derived.BaseConfig)
+	}
+	if len(more) == 0 {
 		return r.Blobs
 	}
 	out := slices.Clone(r.Blobs)
-	for _, d := range r.Kit.Indexes {
+	for _, d := range more {
 		if !slices.Contains(out, d) {
 			out = append(out, d)
 		}

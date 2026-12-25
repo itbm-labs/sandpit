@@ -17,6 +17,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/klauspost/compress/gzip"
+	"github.com/klauspost/compress/zstd"
 )
 
 // Labels of a saved template.
@@ -91,9 +92,9 @@ func (s *Store) Commit(ctx context.Context, o CommitOptions, progress func(strin
 
 // layerBlob is the result of writeLayerBlob.
 type layerBlob struct {
-	digest v1.Hash // of the gzip bytes
+	digest v1.Hash // of the compressed bytes
 	diffID v1.Hash // of the tar bytes
-	size   int64   // of the gzip bytes
+	size   int64   // of the compressed bytes
 	raw    int64   // of the tar bytes
 }
 
@@ -183,7 +184,7 @@ func (s *store) commitBlobs(ctx context.Context, o CommitOptions, ref, createdBy
 		s.mu.Unlock()
 	}()
 	emit("writing the layer")
-	lb, tmp, err := s.stageLayer(ctx, o.Layer)
+	lb, tmp, err := s.stageLayer(ctx, o.Layer, types.OCILayer)
 	if err != nil {
 		return nil, nil, fmt.Errorf("write the layer: %w", err)
 	}
@@ -450,12 +451,14 @@ func (s *store) readBlobVerified(h v1.Hash, max int64) ([]byte, error) {
 // layerTmpPrefix starts the name of the temporary file of stageLayer.
 const layerTmpPrefix = "layer" + tmpSuffix + "-"
 
-// stageLayer gzips the tar stream r into a temporary file in the blob
-// folder, and returns the digests and the path of the file. It hashes the
-// gzip bytes and the tar bytes, and reads at most maxBlobSize tar bytes.
+// stageLayer compresses the tar stream r into a temporary file in the blob
+// folder, and returns the digests and the path of the file. mt gives the
+// compression: gzip for types.OCILayer, and zstd for types.OCILayerZStd. It
+// hashes the compressed bytes and the tar bytes, and reads at most
+// maxBlobSize tar bytes.
 // It needs no lock of the blobs, but the caller must count the write in
 // layerWrites until linkLayer, so that GC keeps the file.
-func (s *store) stageLayer(ctx context.Context, r io.Reader) (layerBlob, string, error) {
+func (s *store) stageLayer(ctx context.Context, r io.Reader, mt types.MediaType) (layerBlob, string, error) {
 	dir := filepath.Join(s.layoutPath, "blobs", "sha256")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return layerBlob{}, "", err
@@ -476,7 +479,7 @@ func (s *store) stageLayer(ctx context.Context, r io.Reader) (layerBlob, string,
 	}()
 	zh, dh := sha256.New(), sha256.New()
 	zc := &countWriter{}
-	zw, err := gzip.NewWriterLevel(io.MultiWriter(f, zh, zc), commitLevel)
+	zw, err := layerCompressor(io.MultiWriter(f, zh, zc), mt)
 	if err != nil {
 		return layerBlob{}, "", err
 	}
@@ -506,6 +509,17 @@ func (s *store) stageLayer(ctx context.Context, r io.Reader) (layerBlob, string,
 		size:   zc.n,
 		raw:    n,
 	}, tmp, nil
+}
+
+// layerCompressor returns the compressor of a new layer with the media type
+// mt. The same tar bytes always give the same compressed bytes: the zstd
+// encoder uses one goroutine. An agent layer uses zstd, because each
+// sandbox backend unpacks it some times faster than gzip.
+func layerCompressor(w io.Writer, mt types.MediaType) (io.WriteCloser, error) {
+	if mt == types.OCILayerZStd {
+		return zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedFastest), zstd.WithEncoderConcurrency(1))
+	}
+	return gzip.NewWriterLevel(w, commitLevel)
 }
 
 // linkLayer gives the temporary file tmp of stageLayer the digest name of
