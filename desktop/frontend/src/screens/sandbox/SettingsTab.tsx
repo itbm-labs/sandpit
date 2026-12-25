@@ -14,6 +14,7 @@ import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt, useCall } from "../../lib/call.ts";
+import { cloneWork } from "../../lib/clone.ts";
 import { type AppError, toAppError } from "../../lib/errors.ts";
 import { formatAge, formatBytes, formatTime, plural } from "../../lib/format.ts";
 import { href } from "../../lib/router.ts";
@@ -99,6 +100,28 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
       {sb.clone?.source ? (
         <Detail label="Source repository">
           <Untrusted value={sb.clone.source} max={Limits.path} className="mono" />
+        </Detail>
+      ) : null}
+      {sb.clone?.origin ? (
+        <Detail label="Remote origin">
+          <Untrusted value={sb.clone.origin} max={Limits.path} className="mono" />
+        </Detail>
+      ) : null}
+      {sb.clone?.ready ? (
+        <Detail label="Work in the clone" testId="sandbox-clone-work">
+          {cloneWork(sb.clone) || "None"}
+          {sb.clone.checked_at ? <span className="muted"> (checked {formatTime(sb.clone.checked_at)})</span> : <span className="muted"> (not checked)</span>}
+        </Detail>
+      ) : null}
+      {sb.worktree ? (
+        <Detail label="Git worktree">
+          Branch <Untrusted value={sb.worktree.branch} max={Limits.short} className="mono" /> of{" "}
+          <Untrusted value={sb.worktree.repository} max={Limits.path} className="mono" />
+        </Detail>
+      ) : null}
+      {(sb.shared_with ?? []).length > 0 ? (
+        <Detail label="Shared with" testId="sandbox-shared">
+          <Untrusted value={(sb.shared_with ?? []).join(", ")} max={Limits.message} /> <span className="muted">(the same folder)</span>
         </Detail>
       ) : null}
       {sb.workdir ? (

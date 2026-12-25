@@ -8,7 +8,6 @@
 // a change of a sandbox state, or when an operation starts or ends.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
@@ -22,7 +21,8 @@ import { type api, type EditorResult, PrefsService, SandboxService, type Sandbox
 import { Limits } from "../../lib/text.ts";
 import type { ScreenProps } from "../../routes.tsx";
 import { NewSandboxDialog } from "./NewSandboxDialog.tsx";
-import { type Action, isRunning, listChanges, PollInterval, sortRows, summary } from "./model.ts";
+import { type Action, listChanges, PollInterval, sortRows, summary } from "./model.ts";
+import { RemoveDialog, removeSandbox } from "./RemoveDialog.tsx";
 import { SandboxTable } from "./SandboxTable.tsx";
 
 interface Failure {
@@ -185,13 +185,13 @@ export default function SandboxesScreen(_props: ScreenProps) {
     }
   };
 
-  const confirmRemove = () => {
+  const confirmRemove = (worktree: boolean) => {
     const sb = removing;
     if (!sb) {
       return;
     }
     setRemoving(null);
-    void runOp(sb, "Removing", "Cannot remove the sandbox", () => SandboxService.Remove(sb.id, isRunning(sb) || sb.state === "starting"));
+    void runOp(sb, "Removing", "Cannot remove the sandbox", () => removeSandbox(sb, worktree));
   };
 
   const onCreated = async (op: api.Operation, name: string) => {
@@ -269,24 +269,7 @@ export default function SandboxesScreen(_props: ScreenProps) {
       ) : null}
       <SandboxTable rows={sorted} loaded={rows !== null} busy={busy} onAction={(a, sb) => void onAction(a, sb)} ssh={ssh} />
       {removing ? (
-        <ConfirmDialog
-          title="Remove the sandbox?"
-          confirmLabel="Remove"
-          danger
-          onConfirm={confirmRemove}
-          onCancel={() => setRemoving(null)}
-        >
-          <p>
-            Sandpit removes the sandbox <strong><Untrusted value={removing.name} max={64} /></strong> and its disk.
-            {isRunning(removing) ? " The sandbox runs now. Sandpit stops it first." : ""}
-          </p>
-          {removing.mode === "review" ? (
-            <p className="muted">The changes that you did not apply go away with the sandbox.</p>
-          ) : null}
-          {removing.mode === "direct" ? (
-            <p className="muted">The files in the workspace folder on the host stay.</p>
-          ) : null}
-        </ConfirmDialog>
+        <RemoveDialog sandbox={removing} onConfirm={confirmRemove} onCancel={() => setRemoving(null)} />
       ) : null}
       {creating ? <NewSandboxDialog onClose={() => setCreating(false)} onCreated={(op, name) => void onCreated(op, name)} /> : null}
     </Page>

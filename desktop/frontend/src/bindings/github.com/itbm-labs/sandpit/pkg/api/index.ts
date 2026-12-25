@@ -53,7 +53,10 @@ export type {
     BackendInfo,
     BrowserApproval,
     ClientAccess,
+    CloneBranch,
+    CloneDiff,
     CloneInfo,
+    CopiedFiles,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -128,5 +131,6 @@ export type {
     TemplateRef,
     TemplateSave,
     Token,
-    Volume
+    Volume,
+    WorktreeInfo
 } from "./models.js";

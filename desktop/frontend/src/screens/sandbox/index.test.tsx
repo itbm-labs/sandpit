@@ -107,6 +107,12 @@ describe("Sandbox screen", () => {
     expect(mockCalls("SandboxService.Diff")).toEqual([]);
   });
 
+  it("names the command for the changes of a clone", async () => {
+    renderScreen({ id: "sb-c4e512", tab: "diff" });
+    await loaded();
+    expect(screen.getByTestId("diff-not-review").textContent).toContain("run sandpit diff gemini-docs in a terminal");
+  });
+
   it("opens the terminal by default and keeps it when another tab shows", async () => {
     const view = renderScreen({ id: "sb-7f3a9c" });
     await loaded();

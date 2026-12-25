@@ -9,7 +9,6 @@
 // use the ID that the daemon gives back.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
@@ -22,6 +21,7 @@ import { href, navigate, pathFor } from "../../lib/router.ts";
 import { type api, SandboxService } from "../../lib/services.ts";
 import { cleanText } from "../../lib/text.ts";
 import type { SandboxTab, ScreenProps } from "../../routes.tsx";
+import { RemoveDialog, removeSandbox } from "../sandboxes/RemoveDialog.tsx";
 import { DiffTab } from "./DiffTab.tsx";
 import { DisplayTab } from "./DisplayTab.tsx";
 import { canStart, hasDisplay, isOfSandbox, isReview, isRunning, isTab, PollInterval, tabLabels, visibleTabs } from "./model.ts";
@@ -167,14 +167,13 @@ function SandboxDetail({ params }: ScreenProps) {
       void runOp("Stopping", "Cannot stop the sandbox", () => SandboxService.Stop(sb.id));
     }
   };
-  const confirmRemove = async () => {
+  const confirmRemove = async (worktree: boolean) => {
     const target = sb;
     setRemoving(false);
     if (!target) {
       return;
     }
-    const force = isRunning(target) || target.state === ("starting" as api.SandboxState);
-    const ok = await runOp("Removing", "Cannot remove the sandbox", () => SandboxService.Remove(target.id, force));
+    const ok = await runOp("Removing", "Cannot remove the sandbox", () => removeSandbox(target, worktree));
     if (ok && live.current) {
       navigate("/sandboxes");
     }
@@ -259,7 +258,20 @@ function SandboxDetail({ params }: ScreenProps) {
           {tab === "diff" && isReview(sb) && diffSupported ? <DiffTab key={sb.id} sandbox={sb} onUnsupported={() => setDiffSupported(false)} /> : null}
           {tab === "diff" && !isReview(sb) ? (
             <div className="note info" data-testid="diff-not-review">
-              <p>The Changes view is only for a sandbox in review mode. This sandbox writes to the workspace directly.</p>
+              <p>
+                The Changes view is only for a sandbox in review mode.{" "}
+                {sb.clone ? (
+                  <>
+                    This sandbox works in a clone. To see its changes, run{" "}
+                    <code>
+                      sandpit diff <Untrusted value={sb.name} max={64} />
+                    </code>{" "}
+                    in a terminal.
+                  </>
+                ) : (
+                  "This sandbox writes to the workspace directly."
+                )}
+              </p>
             </div>
           ) : null}
           {tab === "diff" && isReview(sb) && !diffSupported ? (
@@ -273,18 +285,7 @@ function SandboxDetail({ params }: ScreenProps) {
         </>
       ) : null}
       {removing && sb ? (
-        <ConfirmDialog title="Remove the sandbox?" confirmLabel="Remove" danger onConfirm={() => void confirmRemove()} onCancel={() => setRemoving(false)}>
-          <p>
-            Sandpit removes the sandbox{" "}
-            <strong>
-              <Untrusted value={sb.name} max={64} />
-            </strong>{" "}
-            and its disk.
-            {isRunning(sb) ? " The sandbox runs now. Sandpit stops it first." : ""}
-          </p>
-          {isReview(sb) ? <p className="muted">The changes that you did not apply go away with the sandbox.</p> : null}
-          {sb.mode === ("direct" as api.WorkspaceMode) ? <p className="muted">The files in the workspace folder on the host stay.</p> : null}
-        </ConfirmDialog>
+        <RemoveDialog sandbox={sb} onConfirm={(worktree) => void confirmRemove(worktree)} onCancel={() => setRemoving(false)} />
       ) : null}
     </Page>
   );

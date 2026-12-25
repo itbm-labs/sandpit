@@ -225,9 +225,84 @@ export enum ClientAccessTransport {
 };
 
 /**
+ * CloneBranch defines model for CloneBranch.
+ */
+export interface CloneBranch {
+    /**
+     * Commit The commit ID.
+     */
+    "commit": string;
+
+    /**
+     * Name The name of the branch, for example `main`.
+     */
+    "name": string;
+}
+
+/**
+ * CloneDiff The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode.
+ */
+export interface CloneDiff {
+    /**
+     * Base The newest commit of the clone that the host repository also has outside the remote of the sandbox. Empty when there is none.
+     */
+    "base": string;
+
+    /**
+     * Branch The branch of the clone. Not set for a detached `HEAD`.
+     */
+    "branch"?: string | null;
+
+    /**
+     * Commits The number of commits from `base` to `head`.
+     */
+    "commits": number;
+
+    /**
+     * Head The commit of the `HEAD` of the clone. Empty when the clone has no commits.
+     */
+    "head": string;
+
+    /**
+     * Uncommitted True when the changes have also the files that are not committed. False for a stopped sandbox.
+     */
+    "uncommitted": boolean;
+}
+
+/**
  * CloneInfo The clone of a sandbox in `clone` mode. Set only in `clone` mode.
  */
 export interface CloneInfo {
+    /**
+     * Branch The branch of the clone. Not set when the HEAD of the clone is detached.
+     */
+    "branch"?: string | null;
+
+    /**
+     * Branches The branches of the clone. Not set when the clone has more than 200 branches.
+     */
+    "branches"?: CloneBranch[] | null;
+
+    /**
+     * CheckedAt The time of the last check of the clone. The numbers of the fields below are from this check.
+     */
+    "checked_at"?: string | null;
+
+    /**
+     * Head The commit ID of the HEAD of the clone.
+     */
+    "head"?: string | null;
+
+    /**
+     * Note Why the last check of the clone, or the last automatic fetch of its commits, did not work.
+     */
+    "note"?: string | null;
+
+    /**
+     * Origin The URL of the remote `origin` in the clone, with no credentials. Not set when the clone got no `origin`.
+     */
+    "origin"?: string | null;
+
     /**
      * Path The path of the clone in the guest.
      */
@@ -247,6 +322,48 @@ export interface CloneInfo {
      * Source The host repository. The guest gets it read-only at `/run/sandbox/source`.
      */
     "source": string;
+
+    /**
+     * Stashes The number of Git stash entries in the clone. They are lost when you remove the sandbox.
+     */
+    "stashes"?: number | null;
+
+    /**
+     * Unchecked True when the clone can have more commits and changes than the
+     * numbers tell: the sandbox runs, or the daemon could not check
+     * the clone before the stop.
+     */
+    "unchecked"?: boolean | null;
+
+    /**
+     * UncommittedFiles The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox.
+     */
+    "uncommitted_files"?: number | null;
+
+    /**
+     * UnfetchedCommits The number of commits that are only on the disk of the sandbox. They are lost when you remove the sandbox.
+     */
+    "unfetched_commits"?: number | null;
+
+    /**
+     * UnmergedCommits The number of commits that the host repository has only in the branches of `remote`.
+     */
+    "unmerged_commits"?: number | null;
+}
+
+/**
+ * CopiedFiles The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+ */
+export interface CopiedFiles {
+    /**
+     * Count The number of files.
+     */
+    "count": number;
+
+    /**
+     * Names The paths of the first files, relative to the top folder of the repository.
+     */
+    "names": string[] | null;
 }
 
 /**
@@ -1936,10 +2053,15 @@ export enum ReviewChangeKind {
 };
 
 /**
- * ReviewDiff The changes of a sandbox in review mode.
+ * ReviewDiff The changes of a sandbox in review or clone mode.
  */
 export interface ReviewDiff {
     "changes": ReviewChange[] | null;
+
+    /**
+     * Clone The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode.
+     */
+    "clone"?: CloneDiff | null;
 
     /**
      * Git The changes in the `.git` folders of the sandbox that are not in the
@@ -2288,6 +2410,11 @@ export interface Sandbox {
     "clone"?: CloneInfo | null;
 
     /**
+     * CopiedFiles The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+     */
+    "copied_files"?: CopiedFiles | null;
+
+    /**
      * CpuUsageNs The CPU time that the sandbox used on the host since it started,
      * in nanoseconds. Not set when the daemon cannot measure it.
      */
@@ -2389,6 +2516,13 @@ export interface Sandbox {
     "shadows"?: string[] | null;
 
     /**
+     * SharedWith The names of the other running sandboxes that can write files in
+     * the workspace of this sandbox. Not set when there is none. For
+     * parallel agents, use the mode `clone` or `worktree`.
+     */
+    "shared_with"?: string[] | null;
+
+    /**
      * SshAgent SSH agent forwarding for a sandbox. The settings are fixed when the
      * sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
      * keys in `keys`. The private keys stay in the agent of the host.
@@ -2408,6 +2542,11 @@ export interface Sandbox {
      * Workspace Empty for a mountless sandbox.
      */
     "workspace"?: string | null;
+
+    /**
+     * Worktree The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace.
+     */
+    "worktree"?: WorktreeInfo | null;
 }
 
 /**
@@ -2430,10 +2569,35 @@ export interface SandboxCreate {
     "backend"?: string | null;
 
     /**
+     * CloneOrigin Give the clone the remote `origin` of the host repository, with no
+     * credentials in the URL. Only for the mode `clone`. The default is
+     * the setting `clone.origin`.
+     */
+    "clone_origin"?: boolean | null;
+
+    /**
      * Display Turns on the virtual display with this screen size. The display is fixed at create.
      */
     "display"?: DisplaySize | null;
     "env"?: { [_ in string]?: string } | null;
+
+    /**
+     * Include Files of the workspace that Git does not track, for the new clone
+     * (mode `clone`) or the new `worktree`. Each item is a pattern in
+     * the syntax of `.gitignore`, for example `.env`. A clone and a new
+     * worktree always get the ignored files that the file
+     * `.worktreeinclude` of the repository selects.
+     */
+    "include"?: string[] | null;
+
+    /**
+     * IncludeUncommitted Copy the changes of the workspace that are not committed into the
+     * new clone or the new `worktree`: the changed files, and the new
+     * files that Git does not ignore. Files that you deleted are also
+     * deleted there. When it is false, a sandbox in the mode `clone`
+     * gets a warning with the names of these files.
+     */
+    "include_uncommitted"?: boolean | null;
 
     /**
      * KitOptions Host values for some kit capabilities. Each host path needs the
@@ -2529,9 +2693,19 @@ export interface SandboxCreate {
     "workspace"?: string | null;
 
     /**
-     * Worktree Make a Git worktree and a branch with this name on the host, and use it as the workspace.
+     * Worktree Make a Git worktree and a branch with this name on the host, and
+     * use it as the workspace. The folder is
+     * `REPOSITORY.worktrees/BRANCH`, next to the main work tree. A
+     * worktree that has the branch is used as it is.
      */
     "worktree"?: string | null;
+
+    /**
+     * WorktreeFrom The commit, the branch or the tag at which the new branch of
+     * `worktree` starts. The default is the `HEAD` of `workspace`. When
+     * the branch exists, it must contain the commit.
+     */
+    "worktree_from"?: string | null;
 }
 
 /**
@@ -3207,3 +3381,23 @@ export enum WorkspaceMode {
     Mountless = "mountless",
     Review = "review",
 };
+
+/**
+ * WorktreeInfo The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace.
+ */
+export interface WorktreeInfo {
+    /**
+     * Branch The branch of the create. The agent can change to another branch.
+     */
+    "branch": string;
+
+    /**
+     * NewBranch True when Sandpit made the branch.
+     */
+    "new_branch": boolean;
+
+    /**
+     * Repository The folder of the main work tree of the repository. The folder of the worktree is `Sandbox.workspace`.
+     */
+    "repository": string;
+}
