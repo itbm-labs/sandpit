@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -19,6 +20,15 @@ func TestInspectMemory(t *testing.T) {
 	h.mustRun(0, "inspect", "mem")
 	if !strings.Contains(h.out(), "Memory:") || !strings.Contains(h.out(), "300.0 MiB in use") {
 		t.Errorf("inspect has no memory row:\n%s", h.out())
+	}
+	if strings.Contains(h.out(), "Memory stops:") {
+		t.Errorf("inspect tells about killed processes:\n%s", h.out())
+	}
+	h.srv.AddSandbox(api.Sandbox{Name: "killed", Agent: "claude", Workspace: &ws, Mode: api.Direct, State: api.SandboxStateRunning,
+		MemoryKill: &api.MemoryKill{Reason: "memory-limit", Count: 2, At: time.Now().Add(-3 * time.Minute)}})
+	h.mustRun(0, "inspect", "killed")
+	if !strings.Contains(h.out(), "the kernel of the host stopped 2 processes because of the memory limit, the last one 3 minutes ago") {
+		t.Errorf("inspect does not tell about killed processes:\n%s", h.out())
 	}
 	h.mustRun(0, "inspect", "nomem")
 	if strings.Contains(h.out(), "Memory:") {
@@ -53,8 +63,8 @@ func TestDoctorLibkrun(t *testing.T) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
 		}
 	}
-	if strings.Contains(h.out(), "phase 2") {
-		t.Errorf("doctor output names phase 2:\n%s", h.out())
+	if strings.Contains(strings.ToLower(h.out()), "phase") {
+		t.Errorf("the doctor output names a phase:\n%s", h.out())
 	}
 
 	// The default backend fails.

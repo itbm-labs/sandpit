@@ -36,6 +36,8 @@ func unavailable(feature string) error { return &unavailableError{feature: featu
 type usageError struct {
 	msg string
 	cmd string
+	// hint comes before the hint to run --help.
+	hint string
 }
 
 func (e *usageError) Error() string { return e.msg }
@@ -165,7 +167,11 @@ func classify(err error) (code int, msg, hint string) {
 	case errors.As(err, &ua):
 		return exitSandpit, ua.Error(), ""
 	case errors.As(err, &ue):
-		return exitSandpit, ue.msg, fmt.Sprintf("Run '%s --help'.", ue.cmd)
+		hint := fmt.Sprintf("Run '%s --help'.", ue.cmd)
+		if ue.hint != "" {
+			hint = ue.hint + " " + hint
+		}
+		return exitSandpit, ue.msg, hint
 	case errors.As(err, &un):
 		var fd *client.ForeignDaemonError
 		if errors.As(err, &fd) {

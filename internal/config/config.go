@@ -910,27 +910,32 @@ func (s Settings) CredentialHelperCacheTTL() time.Duration {
 	return s.CredentialHelpers.CacheTTL.D()
 }
 
+// defaultMemory returns the default memory limit of a sandbox on a host with
+// host bytes of memory: half of it, from 512 MiB to 32 GiB. On macOS, it is
+// a quarter, but at least 4 GiB or the half: Virtualization.framework does
+// not give the memory of a guest back to macOS before the sandbox stops, so
+// two sandboxes with half of the memory each can fill the computer.
+func defaultMemory(goos string, host int64) int64 {
+	mem := host / 2
+	if goos == "darwin" {
+		mem = min(mem, max(host/4, 4<<30))
+	}
+	return min(max(mem, 512<<20), 32<<30)
+}
+
 // Defaults returns the default settings for this host.
 //
 // The defaults answer an open question of the design: half of the host CPUs
-// (at least 1), half of the host memory clamped to 512 MiB to 32 GiB, and a
-// 64 GiB disk.
+// (at least 1), a part of the host memory (defaultMemory), and a 64 GiB
+// disk.
 func Defaults() Settings {
 	cpus := runtime.NumCPU() / 2
 	if cpus < 1 {
 		cpus = 1
 	}
-	mem := hostMemory() / 2
-	const minMem, maxMem = 512 << 20, 32 << 30
-	if mem < minMem {
-		mem = minMem
-	}
-	if mem > maxMem {
-		mem = maxMem
-	}
 	return Settings{
 		Backend:    "auto",
-		Resources:  Resources{CPUs: cpus, Memory: ByteSize(mem), Disk: 64 << 30},
+		Resources:  Resources{CPUs: cpus, Memory: ByteSize(defaultMemory(runtime.GOOS, hostMemory())), Disk: 64 << 30},
 		Approvals:  Approvals{Enabled: false, Timeout: Duration(30 * time.Second)},
 		Runsc:      Runsc{Platform: "systrap"},
 		FileEvents: FileEvents{MaxWatches: DefaultMaxWatches},

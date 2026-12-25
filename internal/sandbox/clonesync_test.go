@@ -433,6 +433,43 @@ func TestCloneForcedRemove(t *testing.T) {
 	}
 }
 
+// TestCloneAutoRemove checks that the automatic removal of a sandbox gets the
+// commits first, and that it keeps a sandbox whose clone has other work.
+func TestCloneAutoRemove(t *testing.T) {
+	te, d := newGitEnv(t)
+	auto := func(name string) string {
+		clone := startClone(te, d, name)
+		yes := true
+		if _, err := te.m.Update(bg, name, UpdateRequest{AutoRemove: &yes}); err != nil {
+			t.Fatal(err)
+		}
+		return clone
+	}
+	stays := func(name string, timeout time.Duration, want string) {
+		t.Helper()
+		op := te.mustOp(te.m.Stop(bg, name, timeout))
+		if op.Sandbox == nil || op.Sandbox.State != StateStopped {
+			t.Fatalf("%s: the daemon removed the sandbox", name)
+		}
+		if w := op.Sandbox.Warnings; len(w) == 0 || !strings.Contains(w[len(w)-1], want) || !strings.Contains(w[len(w)-1], "sandpit rm "+name) {
+			t.Errorf("%s: warnings %q", name, w)
+		}
+	}
+	one := commit(t, auto("commits"), "one")
+	if op := te.mustOp(te.m.Stop(bg, "commits", time.Second)); op.Sandbox != nil {
+		t.Errorf("a sandbox whose commits are on the host stays: %q", op.Sandbox.Warnings)
+	}
+	if got := strings.TrimSpace(runGitT(t, d.repo, "rev-parse", "sandpit-commits/main")); got != one {
+		t.Errorf("the commit on the host: %s", got)
+	}
+	// Also a stop with a timeout of 0 checks the clone first.
+	writeFiles(t, auto("files"), "x")
+	stays("files", 0, "because its clone has 1 file that is not committed")
+	auto("broken")
+	d.set(func(string, []string) ([]byte, int) { return nil, 127 })
+	stays("broken", time.Second, "could not check the commits and the files of its clone")
+}
+
 // TestCloneUnknown checks a sandbox that stopped with no check: a crash, a
 // kill or a guest whose git does not work.
 func TestCloneUnknown(t *testing.T) {

@@ -3,7 +3,6 @@
 package agent
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/sys/unix"
@@ -382,13 +380,17 @@ func (s *sshSession) onExit(ws syscall.WaitStatus) {
 // channel when the process exits. The request loop calls it after the
 // answer to the start request.
 func (s *sshSession) run() {
-	var pumps sync.WaitGroup
+	var pipes []*outPipe
 	pump := func(dst io.Writer, src *os.File) {
-		pumps.Add(1)
+		p := newOutPipe(src)
+		pipes = append(pipes, p)
 		go func() {
-			defer pumps.Done()
 			defer recoverLog(s.c.a.log, "ssh output")
-			if _, err := io.Copy(dst, src); err != nil && isChannelWriteErr(err) {
+			err := p.copyTo(func(b []byte) error {
+				_, err := dst.Write(b)
+				return err
+			})
+			if err != nil {
 				// The client is gone: the process gets EPIPE, or a
 				// hang-up from the PTY.
 				_ = src.Close()
@@ -406,16 +408,7 @@ func (s *sshSession) run() {
 	go func() {
 		defer recoverLog(s.c.a.log, "ssh exit")
 		<-s.exited
-		drained := make(chan struct{})
-		go func() {
-			pumps.Wait()
-			close(drained)
-		}()
-		select {
-		case <-drained:
-		case <-time.After(drainTimeout):
-			// A background process keeps the output open.
-		}
+		drainOutput(pipes, s.c.a.drainTimeout())
 		s.sendExit()
 		_ = s.ch.CloseWrite()
 		_ = s.ch.Close()
@@ -432,15 +425,6 @@ func (s *sshSession) copyInput(dst *os.File, closeAtEOF bool) {
 	if err == nil && closeAtEOF {
 		_ = dst.Close()
 	}
-}
-
-// isChannelWriteErr tells if err comes from a write to the channel, not
-// from a read of the process output. A read of a PTY master gives EIO
-// when the last process closes the terminal: that is the end of the
-// output.
-func isChannelWriteErr(err error) bool {
-	var pe *os.PathError
-	return !errors.As(err, &pe) && !errors.Is(err, os.ErrClosed)
 }
 
 // sendExit sends the exit-status or exit-signal request of the process.

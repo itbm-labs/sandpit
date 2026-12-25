@@ -70,6 +70,7 @@ const (
 const (
 	// maxStreamPath is the largest length of a stream path that the
 	// Source reads. A longer path gives an FSOverflow event.
+	//lint:ignore U1000 fsevents_darwin.go uses it, and it needs cgo.
 	maxStreamPath = 64 << 10
 	// streamReadBatch is the number of folder entries that reportTree
 	// reads at a time.

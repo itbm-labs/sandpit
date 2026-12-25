@@ -92,6 +92,60 @@ func cpBox(h *harness) {
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", Workspace: ptr("/home/agent/workspace"), Workdir: ptr("/home/agent/workspace")})
 }
 
+// Cp starts a sandbox that does not run, as exec does. A wrong path on the
+// host does not start it, and a copy from stdin reads stdin only once.
+func TestCpStarts(t *testing.T) {
+	h := newHarness(t)
+	h.workspace("dest")
+	if err := os.WriteFile(filepath.Join(h.wd, "a.txt"), []byte("A"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stream := tarOf(t, ent{name: "x.txt", body: "X"})
+	h.srv.Lock()
+	h.srv.Files["box:/out"] = tarOf(t, ent{name: "out", body: "O"})
+	h.srv.Files["box:/tmp"] = tarOf(t, ent{name: "tmp/", typ: tar.TypeDir})
+	h.srv.Unlock()
+	box := h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})
+	state := func() api.SandboxState {
+		h.srv.Lock()
+		defer h.srv.Unlock()
+		return box.State
+	}
+	for _, tc := range []struct {
+		args  []string
+		code  int
+		state api.SandboxState
+	}{
+		{[]string{"cp", "--no-start", "box:/out", "dest"}, 125, api.SandboxStateStopped},
+		{[]string{"cp", "--no-start", "-", "box:/tmp"}, 125, api.SandboxStateStopped},
+		{[]string{"cp", "nothere", "box:/tmp"}, 1, api.SandboxStateStopped},
+		{[]string{"cp", "box:/out", "missing/x"}, 1, api.SandboxStateStopped},
+		{[]string{"cp", "box:/out", "dest"}, 0, api.SandboxStateRunning},
+		{[]string{"cp", "a.txt", "box:/tmp"}, 0, api.SandboxStateRunning},
+		{[]string{"cp", "-", "box:/tmp"}, 0, api.SandboxStateRunning},
+	} {
+		h.srv.Lock()
+		box.State, box.StopReason = api.SandboxStateStopped, ptr("disk-limit")
+		h.srv.Puts = nil
+		h.srv.Unlock()
+		h.stdin = bytes.NewReader(stream)
+		if code := h.run(tc.args...); code != tc.code || state() != tc.state {
+			t.Errorf("%q: exit %d, state %s, want %d, %s: %s", tc.args, code, state(), tc.code, tc.state, h.errs())
+		}
+		if started := strings.Contains(h.errs(), "Sandbox box stopped before") && strings.Contains(h.errs(), "Starting sandbox box..."); started != (tc.state == api.SandboxStateRunning) {
+			t.Errorf("%q: stderr %q", tc.args, h.errs())
+		}
+	}
+	if got := readFile(t, filepath.Join(h.wd, "dest", "out")); got != "O" {
+		t.Errorf("the copy out has %q", got)
+	}
+	h.srv.Lock()
+	defer h.srv.Unlock()
+	if len(h.srv.Puts) != 1 || !bytes.Equal(h.srv.Puts[0].Tar, stream) {
+		t.Errorf("the copy from stdin sent %+v", h.srv.Puts)
+	}
+}
+
 func TestCpOut(t *testing.T) {
 	h := newHarness(t)
 	cpBox(h)

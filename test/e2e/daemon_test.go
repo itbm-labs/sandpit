@@ -20,6 +20,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -167,8 +168,12 @@ func newDaemon(name string, opts ...DaemonOption) (*Daemon, error) {
 	if err := d.writeSettings(d.settings); err != nil {
 		return nil, err
 	}
-	if err := prepareSecretStore(d.Paths.SecretsFile()); err != nil {
-		return nil, err
+	// The secrets of the daemon, and the credentials that the CLI keeps for
+	// remote hosts.
+	for _, f := range []string{d.Paths.SecretsFile(), hostcreds.SecretsFile(d.Paths)} {
+		if err := prepareSecretStore(f); err != nil {
+			return nil, err
+		}
 	}
 	return d, nil
 }
@@ -247,7 +252,8 @@ func (d *Daemon) writeSettings(s map[string]any) error {
 
 // env returns the environment of the daemon and of the CLI: the
 // environment of the test without the Sandpit, XDG, D-Bus and home
-// variables, plus the home folder and the folders of the daemon.
+// variables, plus the home folder and the folders of the daemon. The CLI
+// does not start a daemon: the harness starts and stops it.
 func (d *Daemon) env() []string {
 	var out []string
 	for _, kv := range os.Environ() {
@@ -265,6 +271,7 @@ func (d *Daemon) env() []string {
 		"SANDPIT_DATA_DIR="+d.Paths.DataDir,
 		"SANDPIT_STATE_DIR="+d.Paths.StateDir,
 		"SANDPIT_RUNTIME_DIR="+d.Paths.RuntimeDir,
+		"SANDPIT_AUTOSTART=0",
 	)
 }
 

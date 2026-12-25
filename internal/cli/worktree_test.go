@@ -77,7 +77,7 @@ func TestLsChanges(t *testing.T) {
 	}
 	h.srv.AddSandbox(api.Sandbox{Name: "rev", Agent: "shell", Mode: api.Review, State: api.SandboxStateStopped, Review: &api.ReviewInfo{Pending: 5}})
 	h.mustRun(0, "ls")
-	if strings.Contains(h.out(), "CHANGES") || !strings.Contains(h.errs(), "1 stopped sandbox is not in the list. To see it, run: sandpit ls -a") {
+	if strings.Contains(h.out(), "CHANGES") || !strings.Contains(h.errs(), "1 stopped sandbox is not in this list. To show all sandboxes, run: sandpit ls -a") {
 		t.Errorf("table %q, stderr %q", h.out(), h.errs())
 	}
 	h.srv.AddSandbox(cloneSandbox("work", func(c *api.CloneInfo) {
@@ -86,7 +86,7 @@ func TestLsChanges(t *testing.T) {
 	h.srv.AddSandbox(cloneSandbox("unknown", func(c *api.CloneInfo) { c.Unchecked = ptr(true) }))
 	h.srv.AddSandbox(cloneSandbox("done", nil))
 	h.mustRun(0, "ls")
-	if !strings.Contains(h.errs(), "4 stopped sandboxes are not in the list. To see them, run: sandpit ls -a") {
+	if !strings.Contains(h.errs(), "4 stopped sandboxes are not in this list. To show all sandboxes, run: sandpit ls -a") {
 		t.Errorf("stderr %q", h.errs())
 	}
 	h.mustRun(0, "ls", "-q")

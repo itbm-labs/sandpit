@@ -355,7 +355,7 @@ func (x *extractor) entry(tr *tar.Reader, hdr *tar.Header) error {
 	switch hdr.Typeflag {
 	case tar.TypeDir:
 		return x.dir(hdr, rel)
-	case tar.TypeReg, tar.TypeRegA, tar.TypeGNUSparse:
+	case tar.TypeReg, tar.TypeGNUSparse:
 		if rel == "." {
 			return refuse(hdr.Name, "a file cannot replace the target folder")
 		}

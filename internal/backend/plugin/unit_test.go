@@ -34,7 +34,7 @@ func TestCleanText(t *testing.T) {
 	}{
 		{"plain text", 100, "plain text"},
 		{"a\x1b[31mb\nc\td", 100, "a [31mb c d"},
-		{"bidi‮evil x", 100, "bidi evil x"},
+		{"bidi\u202eevil x", 100, "bidi evil x"},
 		{"bad \xff byte", 100, "bad   byte"},
 		{"abcdefghij", 8, "abcde..."},
 		{"ééééé", 7, "éé..."},
@@ -152,7 +152,7 @@ func TestCheckEndpoint(t *testing.T) {
 		{dir + "/a//b", false},
 		{dir + "/./b", false},
 		{dir + "/he\nlper", false},
-		{dir + "/he‮lper", false},
+		{dir + "/he\u202elper", false},
 		{dir + "/" + strings.Repeat("a", driverplugin.MaxPath), false},
 		{"", false},
 	} {
@@ -235,7 +235,7 @@ func TestCheckFromPlugin(t *testing.T) {
 	c := checkFromPlugin("fake", driverplugin.Check{
 		Reason:  "no\x1b[31m kvm",
 		Limited: []string{"cpu\n", "", strings.Repeat("l", 100)},
-		Details: map[string]string{"k\x1b": "v‮", "": "dropped"},
+		Details: map[string]string{"k\x1b": "v\u202e", "": "dropped"},
 	})
 	if c.Name != "fake" || c.Available || c.Reason != "no [31m kvm" {
 		t.Fatalf("checkFromPlugin = %+v", c)
@@ -475,7 +475,7 @@ func TestLogWriter(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	w := newLogWriter(log)
 	lines := `{"@level":"debug","@message":"starting plugin","@module":"driver-plugin","path":"/p","args":["-token","s3cr3t"]}` + "\n" +
-		`{"@level":"error","@message":"bad\u001b[31m thing","@module":"driver-plugin.fake","detail":"x‮y"}` + "\n" +
+		`{"@level":"error","@message":"bad\u001b[31m thing","@module":"driver-plugin.fake","detail":"x` + "\u202e" + `y"}` + "\n" +
 		"not json \x1b[2J line\n" +
 		`{"@level":"warn","@message":"part`
 	if _, err := io.WriteString(w, lines); err != nil {

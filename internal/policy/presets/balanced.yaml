@@ -16,7 +16,7 @@
 #     in the preset. Add a rule for them.
 #
 # Versions:
-#   1  The rules of phase 1.
+#   1  The first rules.
 #   2  Adds the Amazon Bedrock runtime API (rule aws-bedrock).
 #   3  Adds cdn.alpinelinux.org, the package host of Alpine 3.23 and later
 #      (rule alpine).

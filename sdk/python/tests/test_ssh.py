@@ -9,7 +9,7 @@ import anyio
 import pytest
 
 from conftest import Fake, TestServer, upgrade, ws_frame
-from sandpit import MAX_SSH_MESSAGE, AsyncClient, Client, RequestError, SandpitError
+from sandpit_sdk import MAX_SSH_MESSAGE, AsyncClient, Client, RequestError, SandpitError
 
 pytestmark = pytest.mark.anyio
 

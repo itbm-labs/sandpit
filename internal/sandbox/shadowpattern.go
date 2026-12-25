@@ -44,15 +44,7 @@ func splitShadows(in []string, ws workspace.Info) (paths []string, patterns []sh
 			return nil, nil, errInvalid("Give the pattern without "+shadowFileSuffix+". The type of each path comes from the host.",
 				"the shadow %q is a pattern, so it cannot have %s", cleanText(name, 256), shadowFileSuffix)
 		}
-		// A pattern with a slash starts at the workspace, as "./.env*" does.
-		text, dir := strings.CutSuffix(filepath.ToSlash(name), "/")
-		if strings.Contains(text, "/") {
-			rel = "/" + rel
-		}
-		if dir {
-			rel += "/"
-		}
-		p, err := review.ParsePattern(rel)
+		p, err := workspace.ShadowPattern(name, rel)
 		if err != nil {
 			return nil, nil, errInvalid("Give a pattern such as \".env*\" or \"config/*.pem\".", "bad shadow pattern %q: %v", cleanText(name, 256), err)
 		}
@@ -85,6 +77,10 @@ func (s *shadowSet) addMatches(ctx context.Context, patterns []shadowPattern, ws
 		return nil, errInvalid("Give the path of each file.", "cannot search the workspace %s for a shadow pattern: %s", ws.Path, cleanText(err.Error(), maxErrText))
 	}
 	used := make([]bool, len(patterns))
+	for i, p := range patterns {
+		// A path that has a shadow already.
+		used[i] = slices.ContainsFunc(hidden, func(h string) bool { return p.pattern.Match(h, !slices.Contains(s.files, prefix+h)) })
+	}
 	var links []string
 	for _, f := range found {
 		used[f.Pattern] = true

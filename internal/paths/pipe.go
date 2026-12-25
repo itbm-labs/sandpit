@@ -38,7 +38,8 @@ const (
 	maxWindowsSocketPath = 107
 	// sandboxSocketRoom is the room that the sandbox sockets need after
 	// the runtime folder: \sb\, a sandbox ID of 12 hex digits, \ and a
-	// socket name of up to 24 bytes.
+	// socket name of up to 24 bytes. The path on macOS has the same length
+	// (macRuntimeDir).
 	sandboxSocketRoom = len(`\sb\`) + 12 + len(`\`) + 24
 )
 

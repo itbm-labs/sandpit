@@ -22,15 +22,19 @@ import (
 
 func (a *app) execCmd() *cobra.Command {
 	var (
-		interactive, tty, detachFlag bool
-		env                          []string
-		workdir, user                string
+		interactive, tty, detachFlag, noStart bool
+		env                                   []string
+		workdir, user                         string
 	)
 	cmd := &cobra.Command{
 		Use:   "exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME [--] CMD [ARGS...]",
 		Short: "Run a command in a sandbox",
-		Long: `Exec runs a command in a running sandbox and returns its exit code. Put the
-options before NAME.
+		Long: `Exec runs a command in a sandbox and returns its exit code. Put the options
+before NAME.
+
+If the sandbox does not run, exec starts it first and tells you so on
+stderr. The sandbox then keeps running. With --no-start, exec fails for a
+sandbox that does not run.
 
 With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. A
 signal to the CLI, for example when the terminal closes, also detaches: the
@@ -38,9 +42,10 @@ command keeps running. Without -t, the CLI sends signals (for example
 Ctrl-C) to the command.`,
 		Example: `  sandpit exec -it claude-my-app -- bash
   sandpit exec claude-my-app -- git status
-  echo data | sandpit exec -i claude-my-app -- wc -c`,
+  echo data | sandpit exec -i claude-my-app -- wc -c
+  sandpit exec --no-start claude-my-app -- git status`,
 		Args:              minArgs(2, "a sandbox NAME and a command"),
-		ValidArgsFunction: a.completeSandboxes,
+		ValidArgsFunction: a.completeFirstSandbox,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name, command := args[0], args[1:]
 			if len(command) > 0 && command[0] == "--" {
@@ -88,6 +93,9 @@ Ctrl-C) to the command.`,
 			}
 			ctx := cmd.Context()
 			x, err := c.CreateExec(ctx, name, req)
+			if !noStart && client.IsConflict(err) {
+				x, err = a.startAndExec(ctx, c, name, req, err)
+			}
 			if err != nil {
 				// With -d, the guest starts the command now.
 				return startErr(err)
@@ -112,7 +120,24 @@ Ctrl-C) to the command.`,
 	cmd.Flags().StringArrayVarP(&env, "env", "e", nil, "environment variable K=V (repeatable)")
 	cmd.Flags().StringVarP(&workdir, "workdir", "w", "", "working folder in the sandbox")
 	cmd.Flags().StringVarP(&user, "user", "u", "", "user name or UID in the sandbox (default: the agent user)")
+	cmd.Flags().BoolVar(&noStart, "no-start", false, "fail when the sandbox is not running; do not start it")
 	return cmd
+}
+
+// startAndExec starts a sandbox that does not run and creates the exec
+// again. execErr is the error of the first try.
+func (a *app) startAndExec(ctx context.Context, c *client.Client, name string, req api.ExecCreate, execErr error) (*api.Exec, error) {
+	sb, err := c.GetSandbox(ctx, name)
+	if err != nil {
+		return nil, execErr
+	}
+	// The sandbox can run now, for example after a start by another client.
+	if sb.State != api.SandboxStateRunning {
+		if _, err := a.ensureRunning(ctx, c, sb); err != nil {
+			return nil, err
+		}
+	}
+	return c.CreateExec(ctx, name, req)
 }
 
 // cpArg is one side of sandpit cp.
@@ -135,13 +160,17 @@ func parseCpArg(s string) cpArg {
 }
 
 func (a *app) cpCmd() *cobra.Command {
-	var follow bool
+	var follow, noStart bool
 	cmd := &cobra.Command{
 		Use:   "cp [-L] SRC DST",
 		Short: "Copy files between a sandbox and the host",
 		Long: `Cp copies files and folders between a sandbox and the host, as docker cp
 does. One side is NAME:PATH. A relative PATH in the sandbox starts at the
 workdir of the sandbox.
+
+If the sandbox does not run, cp starts it first and tells you so on stderr.
+The sandbox then keeps running. With --no-start, cp fails for a sandbox that
+does not run.
 
   - SRC is a folder and DST is a folder that exists: cp copies SRC into DST.
   - SRC ends with "/.": cp copies the contents of SRC.
@@ -163,7 +192,8 @@ the folder.`,
 		Example: `  sandpit cp claude-my-app:/home/agent/workspace/out ./out
   sandpit cp ./fixtures claude-my-app:/tmp/
   sandpit cp claude-my-app:/var/log - > logs.tar`,
-		Args: exactArgs(2, "SRC and DST"),
+		Args:              exactArgs(2, "SRC and DST"),
+		ValidArgsFunction: a.completeCp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			src, dst := parseCpArg(args[0]), parseCpArg(args[1])
 			switch {
@@ -181,16 +211,45 @@ the folder.`,
 				if src.path, err = a.guestPath(ctx, c, src); err != nil {
 					return err
 				}
-				return a.copyOut(ctx, c, src, dst.path, follow)
+				return a.startAndCopy(ctx, c, src.sandbox, noStart, false, func() error {
+					return a.copyOut(ctx, c, src, dst.path, follow)
+				})
 			}
 			if dst.path, err = a.guestPath(ctx, c, dst); err != nil {
 				return err
 			}
-			return a.copyIn(ctx, c, src.path, dst, follow)
+			return a.startAndCopy(ctx, c, dst.sandbox, noStart, src.path == "-", func() error {
+				return a.copyIn(ctx, c, src.path, dst, follow)
+			})
 		},
 	}
 	cmd.Flags().BoolVarP(&follow, "follow-link", "L", false, "follow a symbolic link at SRC")
+	cmd.Flags().BoolVar(&noStart, "no-start", false, "fail when the sandbox is not running; do not start it")
 	return cmd
+}
+
+// startAndCopy runs copy, and starts the sandbox when it does not run. copy
+// runs first, so that a wrong path on the host does not start the sandbox. A
+// copy from stdin can run only once: it runs after the start.
+func (a *app) startAndCopy(ctx context.Context, c *client.Client, name string, noStart, once bool, copy func() error) error {
+	if noStart {
+		return copy()
+	}
+	if !once {
+		if err := copy(); !client.IsConflict(err) {
+			return err
+		}
+	}
+	sb, err := c.GetSandbox(ctx, name)
+	if err != nil {
+		return err
+	}
+	if sb.State != api.SandboxStateRunning {
+		if _, err := a.ensureRunning(ctx, c, sb); err != nil {
+			return err
+		}
+	}
+	return copy()
 }
 
 // guestPath makes a sandbox path absolute: a relative path starts at the

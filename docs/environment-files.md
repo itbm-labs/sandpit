@@ -364,9 +364,10 @@ remove the sandbox (`sandpit rm -f NAME`) and run `env up` again.
 
 When a step before the setup fails, for example a network rule or the
 start, `env up` removes the new sandbox again. So the next `env up` runs
-the setup. When you press Ctrl-C during the create, the daemon continues
-the create. `env up` waits for the end of the create, for at most 5
-minutes, and then removes the new sandbox.
+the setup. When you press Ctrl-C during the create, `env up` cancels the
+create, and the daemon removes the new sandbox. A daemon of an older version
+continues the create. Then `env up` waits for the end of the create, for at
+most 5 minutes, and removes the new sandbox.
 
 The output of the setup lines comes from the guest. The CLI writes it to
 stderr, and escapes the control characters in it.
@@ -585,6 +586,10 @@ line separators, so that a value cannot hide a part of the plan in a
 terminal. A setup line and an agent argument can have tabs.
 
 ## Examples
+
+[examples/web-project](../examples/web-project/README.md) is a complete
+project with an environment file. It has a published port, a database and a
+secret.
 
 A web project with a database client in a second sandbox:
 

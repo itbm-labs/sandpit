@@ -149,3 +149,61 @@ func TestMoveShadowFile(t *testing.T) {
 		t.Errorf("shadows %v, files %v", got.Shadows, got.ShadowFiles)
 	}
 }
+
+// TestUpdateShadowFiles checks that an update adds and removes shadow files, and
+// that no shadow gets the data of a shadow with another type.
+func TestUpdateShadowFiles(t *testing.T) {
+	te := newTestEnv(t)
+	ws := shadowWorkspace(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Shadows: []string{"new.env", "node_modules"}, Start: true})
+	step := func(add, remove []string, want string) *Sandbox {
+		t.Helper()
+		got, err := te.m.Update(bg, sb.ID, UpdateRequest{AddShadows: add, RemoveShadows: remove})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Pending != nil {
+			te.mustOp(te.m.Restart(bg, sb.ID, 0))
+		}
+		var list []string
+		for _, s := range te.drv.spec(sb.ID).Shadows {
+			kind := "folder"
+			if s.File {
+				kind = "file"
+			}
+			list = append(list, strings.TrimPrefix(s.GuestPath, ws+"/")+" "+filepath.Base(s.HostDir)+" "+kind)
+		}
+		if l := strings.Join(list, ", "); l != want {
+			t.Errorf("add %q, remove %q: shadows %s, want %s", add, remove, l, want)
+		}
+		return got
+	}
+	// The host has the file .env. The first shadow of new.env was a folder by
+	// mistake: the file does not get its data.
+	step([]string{".env", "new.env:file"}, nil, ".env 2 file, new.env 3 file, node_modules 1 folder")
+	step(nil, []string{".env", "new.env:file"}, "node_modules 1 folder")
+	// The host does not have new.env, so it keeps its type.
+	step([]string{"new.env"}, nil, "new.env 3 file, node_modules 1 folder")
+	got := step([]string{".env*", "*.key"}, []string{"node_modules"}, ".env 2 file, new.env 3 file")
+	if n := len(got.Warnings); n == 0 || !strings.Contains(got.Warnings[n-1], "No file of the workspace matches the shadow pattern *.key") {
+		t.Errorf("warnings %q", got.Warnings)
+	}
+	// The pattern matches only a shadow that is there: nothing changes.
+	if got := step([]string{".env*"}, nil, ".env 2 file, new.env 3 file"); got.Pending != nil || strings.Contains(strings.Join(got.Warnings, " "), "No file") {
+		t.Errorf("the same pattern again: pending %+v, warnings %q", got.Pending, got.Warnings)
+	}
+	if _, err := te.m.Update(bg, sb.ID, UpdateRequest{AddShadows: []string{"new.env/x"}}); err == nil || !strings.Contains(err.Error(), "is a file") {
+		t.Errorf("a shadow in a shadow file: %v", err)
+	}
+	// The state file and a manifest keep the types.
+	step(nil, []string{".env"}, "new.env 3 file")
+	te.reopen()
+	step([]string{"node_modules"}, nil, "new.env 3 file, node_modules 1 folder")
+	now := te.get(sb.ID)
+	if files := now.currentSettings().shadowFiles(); !slices.Equal(files, []string{ws + "/new.env"}) {
+		t.Errorf("files %q", files)
+	}
+	if want := []string{oldShadowPath(0), ws + "/node_modules", oldShadowPath(2), ws + "/new.env"}; !slices.Equal(exportShadowDirs(now), want) {
+		t.Errorf("folders of the manifest %q, want %q", exportShadowDirs(now), want)
+	}
+}

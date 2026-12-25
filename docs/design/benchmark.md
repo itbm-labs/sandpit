@@ -1,10 +1,10 @@
-# Sandpit benchmark (phase 2)
+# Sandpit benchmark
 
-This document is for contributors. It tells what the phase 2 benchmarks
-measure, how they measure it, how to run them and how to compare two
-results. It also records the results. The benchmarks give the numbers for
-the decisions of phase 2 that depend on speed and memory, for example the
-choice between libkrun and Virtualization.framework on macOS.
+This document is for contributors. It tells what the benchmarks measure,
+how they measure it, how to run them and how to compare two results. It
+also records the results. The benchmarks give the numbers for the
+decisions that depend on speed and memory, for example the choice between
+libkrun and Virtualization.framework on macOS.
 
 ## What the benchmarks measure
 
@@ -141,7 +141,7 @@ guest keeps its page cache in its own memory. Thus
 ## Run the benchmarks
 
 The benchmarks need the same tools and variables as the end-to-end tests.
-See "Benchmarks" in [CONTRIBUTING.md](../../CONTRIBUTING.md).
+See [Benchmarks](../dev/testing.md#benchmarks).
 
 1. Set the variables of the end-to-end tests, for example
    `SANDPIT_E2E_RUNSC`.
@@ -335,9 +335,9 @@ Notes on the numbers:
 There are no results yet. The development container has no `/dev/kvm`, so
 the libkrun numbers come from the `libkrun` job of `bench.yml`.
 
-The vz numbers need a Mac with Apple silicon, and `bench.yml` has no job
-for macOS. `make bench` runs `make build`, which works only on Linux. On a
-Mac, build the programs as in
+The vz numbers need a Mac, and `bench.yml` has no job for macOS. `make
+bench` runs `make build`, which works only on Linux. On a Mac, build the
+programs as in
 [Build the vz backend from source](../install.md#build-the-vz-backend-from-source),
 and give their folder in `SANDPIT_E2E_BIN`. Then run the benchmarks by
 hand, with the time limit of `make bench`. `TMPDIR=/tmp` keeps the paths of
@@ -347,6 +347,7 @@ the test sockets short: a Unix socket path has at most 104 bytes on macOS.
 $ TMPDIR=/tmp SANDPIT_E2E_BIN=$PWD/out SANDPIT_E2E_BACKEND=vz go test -tags 'e2e bench' -run '^$' -bench . -count 10 -timeout 3h ./test/e2e
 ```
 
-The vz backend reports no `memory_usage_bytes`, so `BenchmarkMemory` gives
-no `host-MiB` on vz. Its log then says that the daemon does not report the
-value.
+On vz, `memory_usage_bytes` comes from the guest agent: it is the memory
+that programs in the sandbox use, with no page cache. Thus `host-MiB` of
+`BenchmarkMemory` does not show the memory that the microVM uses on the
+host. Do not compare this value with the value of another backend.

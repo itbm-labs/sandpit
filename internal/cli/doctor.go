@@ -23,7 +23,9 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -67,6 +69,9 @@ type probes struct {
 	// sameContent tells if two files have the same bytes. When it is nil,
 	// doctor uses sameFileContent.
 	sameContent func(a, b string) (bool, error)
+	// diskFree returns the free disk space of the file system of a folder.
+	// When it is nil, doctor does not check the disk space.
+	diskFree func(dir string) (int64, error)
 }
 
 func defaultProbes() *probes {
@@ -102,6 +107,7 @@ func defaultProbes() *probes {
 		goos:         runtime.GOOS,
 		whp:          checkHypervisor,
 		sameContent:  sameFileContent,
+		diskFree:     diskspace.Free,
 	}
 }
 
@@ -130,10 +136,10 @@ func (a *app) doctorCmd() *cobra.Command {
 		Long: `Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
-Git and the Git remote helper git-remote-sandpit, the daemon, the
-backends, the resource limits, the secret store, the registry mirror and
-the SSH agent of the host. Each check shows ok, warn, fail or info, and a
-hint. Doctor returns exit code 1 when a check fails.
+Git and the Git remote helper git-remote-sandpit, the free disk space, the
+daemon, the backends, the resource limits, the secret store, the registry
+mirror and the SSH agent of the host. Each check shows ok, warn, fail or
+info, and a hint. Doctor returns exit code 1 when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -163,6 +169,13 @@ Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
 warning, because only clone mode needs it.
+
+The "disk space" line shows the free space of the disk with the data
+folder: the templates and the disks of the sandboxes. Below 10 GiB it is a
+warning. When the disk is full, it is a failure: a sandbox cannot start.
+
+The "settings" lines show an error in settings.yaml, and each key in it
+that Sandpit does not know, with its line number. Such a key has no effect.
 
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
@@ -233,6 +246,8 @@ func (a *app) runChecks(ctx context.Context) []check {
 		out = append(out, check{Name: "host", Status: checkInfo,
 			Message: "Windows: the daemon has only the openvmm backend. The line \"backend openvmm\" tells if it works."})
 		out = append(out, a.checkWHP(), a.checkGit(), a.checkGitHelper())
+		out = append(out, a.checkDiskSpace()...)
+		out = append(out, a.checkSettings()...)
 		return append(out, a.checkDaemon(ctx)...)
 	}
 	if p.goos == "darwin" {
@@ -243,6 +258,8 @@ func (a *app) runChecks(ctx context.Context) []check {
 		out = append(out, check{Name: "host", Status: checkInfo,
 			Message: "macOS: the daemon has only the vz backend. The line \"backend vz\" tells if it works."})
 		out = append(out, a.checkGit(), a.checkGitHelper())
+		out = append(out, a.checkDiskSpace()...)
+		out = append(out, a.checkSettings()...)
 		return append(out, a.checkDaemon(ctx)...)
 	}
 	root := p.uid() == 0
@@ -259,8 +276,110 @@ func (a *app) runChecks(ctx context.Context) []check {
 	}
 	out = append(out, a.checkKVM())
 	out = append(out, a.checkGit(), a.checkGitHelper())
+	out = append(out, a.checkDiskSpace()...)
+	out = append(out, a.checkSettings()...)
 	out = append(out, a.checkDaemon(ctx)...)
 	return out
+}
+
+// checkSettings checks settings.yaml: an error in the file, and keys that
+// have no effect. With no file, it has no line.
+func (a *app) checkSettings() []check {
+	p, err := a.d.Paths()
+	if err != nil {
+		// The daemon check gives this error.
+		return nil
+	}
+	file := p.SettingsFile()
+	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	c := check{Name: "settings"}
+	if _, err := config.Load(file); err != nil {
+		c.Status, c.Message = checkFail, "the settings file has an error: "+err.Error()
+		c.Hint = "Correct the file. A daemon that runs keeps the old settings, and a new daemon does not start."
+		return []check{c}
+	}
+	keys, err := config.UnknownKeys(file)
+	if err != nil {
+		c.Status, c.Message = checkInfo, err.Error()
+		return []check{c}
+	}
+	var out []check
+	for i, k := range keys {
+		c.Status, c.Message = checkWarn, file+": "+k.String()
+		c.Hint = "Correct the key, or remove it. See the list of the keys in docs/configuration.md."
+		if i == maxSettingsLines {
+			c.Message, c.Hint = fmt.Sprintf("%s has %d more unknown keys", file, len(keys)-i), ""
+			return append(out, c)
+		}
+		out = append(out, c)
+	}
+	if out == nil {
+		c.Status, c.Message = checkOK, file
+		out = append(out, c)
+	}
+	return out
+}
+
+// maxSettingsLines is the largest number of unknown settings keys that
+// doctor shows one by one.
+const maxSettingsLines = 10
+
+// checkDiskSpace checks the free disk space of the folders of the daemon.
+// The data folder always has a line. The other folders have a line only
+// when their disk is full.
+func (a *app) checkDiskSpace() []check {
+	if a.probes.diskFree == nil {
+		return nil
+	}
+	p, err := a.d.Paths()
+	if err != nil {
+		// The daemon check gives this error.
+		return nil
+	}
+	c := check{Name: "disk space"}
+	free, err := a.freeSpace(p.DataDir)
+	if err != nil {
+		c.Status, c.Message = checkInfo, "the free space for "+p.DataDir+" is not known: "+err.Error()
+		return []check{c}
+	}
+	c.Message = fmt.Sprintf("%s free for the data folder %s", termtext.Size(free), p.DataDir)
+	switch {
+	case free < diskspace.FullBytes:
+		c.Status, c.Message = checkFail, diskspace.Message+": "+c.Message
+		c.Hint = diskspace.Hint
+	case free < diskspace.LowBytes:
+		c.Status = checkWarn
+		c.Hint = "The templates and the disks of the sandboxes can need more. Free some disk space. To see what Sandpit uses, run: sandpit df"
+	default:
+		c.Status = checkOK
+	}
+	out := []check{c}
+	if c.Status == checkFail {
+		return out
+	}
+	for _, dir := range []string{p.ConfigDir, p.StateDir, p.RuntimeDir} {
+		if free, err := a.freeSpace(dir); err == nil && free < diskspace.SmallFullBytes {
+			out = append(out, check{Name: c.Name, Status: checkFail,
+				Message: fmt.Sprintf("%s: %s free for the folder %s", diskspace.Message, termtext.Size(free), dir),
+				Hint:    "Free some disk space in the file system of this folder, then restart the daemon."})
+		}
+	}
+	return out
+}
+
+// freeSpace returns the free disk space for dir. A folder that does not
+// exist yet gets the disk of its first parent folder that exists.
+func (a *app) freeSpace(dir string) (int64, error) {
+	for {
+		n, err := a.probes.diskFree(dir)
+		up := filepath.Dir(dir)
+		if err == nil || !errors.Is(err, fs.ErrNotExist) || up == dir {
+			return n, err
+		}
+		dir = up
+	}
 }
 
 func (a *app) checkRunsc() check {
@@ -368,7 +487,15 @@ func (a *app) checkSubIDs(file string, root bool) check {
 	}
 	name := a.probes.username()
 	uid := a.probes.uid()
-	hint := fmt.Sprintf("Run: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 %s", name)
+	// The hint gives a range that no other user has in one of the files. A
+	// file that the CLI cannot read counts as empty.
+	uids, _ := a.probes.readFile("/etc/subuid")
+	gids, _ := a.probes.readFile("/etc/subgid")
+	own := []int{uid}
+	if a.probes.gid != nil {
+		own = append(own, a.probes.gid())
+	}
+	hint := "Run: sudo " + userns.AddCommand(name, userns.FreeRange(uids, gids, own...))
 	data, err := a.probes.readFile(file)
 	if err != nil {
 		c.Status, c.Message, c.Hint = checkFail, "cannot read "+file+": "+err.Error(), hint
@@ -792,9 +919,15 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 		d.Status, d.Message = checkFail, err.Error()
 		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	info, err := cl.SystemInfo(cctx)
+	// The state comes from a health check, which a daemon that works
+	// answers at once: a daemon that hangs is not a missing daemon.
+	state, err := probeDaemon(ctx, cl, answerWait)
+	var info *api.SystemInfo
+	if err == nil {
+		cctx, cancel := context.WithTimeout(ctx, answerWait)
+		defer cancel()
+		info, err = cl.SystemInfo(cctx)
+	}
 	if err != nil {
 		var fe *client.ForeignDaemonError
 		if errors.As(err, &fe) {
@@ -804,11 +937,34 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			d.Hint = "Stop that process. Then start the daemon with: sandpit daemon start"
 			return []check{d, a.checkSSHAgent(ctx, nil)}
 		}
-		d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
+		var long *sandpitError
+		if a.isLocal(cl) && errors.As(a.checkRuntimeDir(), &long) {
+			d.Status, d.Message, d.Hint = checkFail, clean(long.msg), long.hint
+			return []check{d, a.checkSSHAgent(ctx, nil)}
+		}
+		switch state {
+		case daemonMissing:
+			d.Status, d.Message, d.Hint = checkWarn, "does not run: no process listens at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
+		case daemonHangs:
+			d.Status, d.Message, d.Hint = checkFail, "runs, but it did not answer within "+answerWait.String()+" at "+cl.Socket(), "Restart it with: sandpit daemon restart. The sandboxes keep running."
+			if pid := a.daemonPID(); pid > 0 {
+				d.Message = fmt.Sprintf("runs with PID %d, but it did not answer within %s at %s", pid, answerWait, cl.Socket())
+			}
+		default:
+			_, msg, _ := classify(err)
+			d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket()+": "+msg, "Look at the log: sandpit daemon logs --tail 20"
+		}
 		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
 	d.Status, d.Message = checkOK, fmt.Sprintf("version %s at %s", info.Version, cl.Socket())
 	out := []check{d}
+	if a.isLocal(cl) && info.Version != version.Version {
+		out = append(out, check{Name: "version", Status: checkWarn, Hint: versionHint,
+			Message: fmt.Sprintf("the CLI has version %s and the daemon has version %s", version.Version, info.Version)})
+	}
+	if a.isLocal(cl) && a.probes.uid() == 0 {
+		out = append(out, check{Name: "daemon user", Status: checkWarn, Message: "the daemon runs as root", Hint: rootDaemonHint})
+	}
 	if a.probes.goos == "windows" {
 		out = append(out, checkPipe(cl.Socket(), info))
 	}

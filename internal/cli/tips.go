@@ -18,7 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
-// This file has the tips about the option --shadow for a new sandbox.
+// This file has the tips about the option --shadow.
 
 // depFolders are the usual dependency folders at the top of a project, with
 // the files that tell that the project uses them.
@@ -60,7 +60,7 @@ func (a *app) createTips(ctx context.Context, c *client.Client, sb *api.Sandbox)
 	}
 	if sb.Mode == api.Review {
 		if args := missingDepShadows(ws, strs(sb.Shadows)); len(args) > 0 {
-			a.infof("Tip: %s keeps the dependencies out of the review. It is an option for a new sandbox.", shellquote.Command(args...))
+			a.infof("Tip: %s keeps the dependencies out of the review.%s", shadowCommand(sb, args), newSandboxOnly(sb))
 		}
 	}
 }
@@ -128,8 +128,30 @@ func (a *app) secretTip(ctx context.Context, c *client.Client, sb *api.Sandbox, 
 	for i := range names {
 		names[i] = clean(names[i])
 	}
-	a.infof("Tip: the agent can read %s that can have secrets: %s. To hide %s, make the sandbox with %s.",
-		plural(n, "file"), cloneinfo.List(names), map[bool]string{true: "it", false: "them"}[n == 1], shellquote.Command(args...))
+	how := "run"
+	if sb.Kit != nil {
+		how = "make a new sandbox with"
+	}
+	a.infof("Tip: the agent can read %s that can have secrets: %s. To hide %s, %s: %s",
+		plural(n, "file"), cloneinfo.List(names), map[bool]string{true: "it", false: "them"}[n == 1], how, shadowCommand(sb, args))
+}
+
+// shadowCommand is the command that gives the sandbox sb the shadows of args.
+// The shadows of a sandbox with kits cannot change, so for such a sandbox it is
+// only the options.
+func shadowCommand(sb *api.Sandbox, args []string) string {
+	if sb.Kit == nil {
+		args = append([]string{"sandpit", "update", sb.Name}, args...)
+	}
+	return shellquote.Command(args...)
+}
+
+// newSandboxOnly is the sentence after shadowCommand for a sandbox with kits.
+func newSandboxOnly(sb *api.Sandbox) string {
+	if sb.Kit == nil {
+		return ""
+	}
+	return " It is an option for a new sandbox."
 }
 
 // missingDepShadows returns the --shadow options for the dependency folders
@@ -172,15 +194,15 @@ func gitIgnores(dir, name string) bool {
 }
 
 // ignoredTip gives the tip after the line about the changes in ignored paths.
-// A dependency folder usually has most of them.
-func (a *app) ignoredTip(ignored *api.ReviewIgnoredChanges) {
+// A dependency folder usually has most of them. name is the sandbox.
+func (a *app) ignoredTip(name string, ignored *api.ReviewIgnoredChanges) {
 	if ignored.Changes < manyIgnored {
 		return
 	}
 	for _, p := range ignored.Paths {
 		for _, d := range depFolders {
 			if path.Base(p.Path) == d.name {
-				a.infof("Tip: %s keeps the dependencies out of the review. It is an option for a new sandbox.", shellquote.Command("--shadow", p.Path))
+				a.infof("Tip: %s keeps the dependencies out of the review.", shadowCommand(&api.Sandbox{Name: name}, []string{"--shadow", p.Path}))
 				return
 			}
 		}

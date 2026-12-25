@@ -13,6 +13,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/nsexec"
 	"github.com/itbm-labs/sandpit/internal/ownership"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/shellquote"
 )
 
@@ -177,7 +178,7 @@ func (a *app) ownershipPaths(args []string) ([]string, error) {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(wd, p)
 		}
-		real, err := filepath.EvalSymlinks(p)
+		real, err := realpath.Eval(p)
 		if errors.Is(err, fs.ErrPermission) {
 			return nil, &sandpitError{msg: "cannot open " + clean(arg) + ": permission denied", hint: "Give the first folder of the path that belongs to you."}
 		}
@@ -216,12 +217,12 @@ func (a *app) ownershipProtected() (dirs []string, home string, err error) {
 		data = filepath.Join(home, ".local", "share")
 	}
 	for _, d := range []string{p.DataDir, p.StateDir, filepath.Join(data, "containers"), filepath.Join(data, "docker")} {
-		if real, err := filepath.EvalSymlinks(d); err == nil {
+		if real, err := realpath.Eval(d); err == nil {
 			d = real
 		}
 		dirs = append(dirs, d)
 	}
-	if real, err := filepath.EvalSymlinks(home); err == nil {
+	if real, err := realpath.Eval(home); err == nil {
 		home = real
 	}
 	return dirs, home, nil

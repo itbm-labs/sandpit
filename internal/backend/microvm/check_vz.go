@@ -23,7 +23,24 @@ const (
 	// at arm64ImageMagicOffset (see Documentation/arch/arm64/booting.rst).
 	arm64ImageMagic       = "ARM\x64"
 	arm64ImageMagicOffset = 56
+
+	// An x86-64 bzImage has the boot flag 0xaa55 at bootFlagOffset and the
+	// magic number bzHeaderMagic at bzHeaderMagicOffset (see
+	// Documentation/arch/x86/boot.rst).
+	bootFlagOffset      = 0x1fe
+	bzHeaderMagic       = "HdrS"
+	bzHeaderMagicOffset = 0x202
 )
+
+// VZKernelName returns the file name of the guest kernel of the vz backend
+// for the architecture arch (a Go name). Virtualization.framework boots an
+// uncompressed kernel image on Apple silicon and a bzImage on an Intel Mac.
+func VZKernelName(arch string) string {
+	if arch == "amd64" {
+		return "bzImage"
+	}
+	return "Image"
+}
 
 // parseVZProbe reads the output of "sandpit-vmm vz --probe": one JSON
 // object. The error does not quote the output. A JSON null is not a
@@ -103,10 +120,6 @@ func openVMMProbeProblems(k *checker, r vmmconf.OpenVMMProbeResult) {
 	}
 }
 
-// checkGuestBinary checks that the file p is a program for the guest: a
-// Linux ELF executable for arm64.
-func checkGuestBinary(p string) error { return checkGuestBinaryArch(p, "arm64") }
-
 // guestMachines are the ELF machines of the guest architectures, by their
 // Go names.
 var guestMachines = map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}
@@ -151,6 +164,37 @@ func checkKernelFor(p, arch string) error {
 	defer f.Close()
 	if f.Class != elf.ELFCLASS64 || f.Machine != elf.EM_X86_64 || f.Type != elf.ET_EXEC {
 		return fmt.Errorf("the file is an ELF file for %s, not an x86-64 Linux kernel (vmlinux)", f.Machine)
+	}
+	return nil
+}
+
+// checkVZKernel checks the header of the guest kernel of the vz backend at
+// p for the architecture arch: an uncompressed kernel image on arm64, and a
+// bzImage on amd64.
+func checkVZKernel(p, arch string) error {
+	switch arch {
+	case "arm64":
+		return checkKernelImage(p)
+	case "amd64":
+		return checkBzImage(p)
+	}
+	return fmt.Errorf("the guest architecture %s is not supported", arch)
+}
+
+// checkBzImage checks the header of the guest kernel at p: an x86-64
+// bzImage.
+func checkBzImage(p string) error {
+	f, err := os.Open(p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	hdr := make([]byte, bzHeaderMagicOffset+len(bzHeaderMagic))
+	if _, err := io.ReadFull(f, hdr); err != nil {
+		return errors.New("the file is too short for a kernel image")
+	}
+	if hdr[bootFlagOffset] != 0x55 || hdr[bootFlagOffset+1] != 0xaa || string(hdr[bzHeaderMagicOffset:]) != bzHeaderMagic {
+		return errors.New("the file is not an x86-64 Linux kernel in the bzImage format")
 	}
 	return nil
 }

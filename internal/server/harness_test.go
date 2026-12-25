@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -259,6 +260,13 @@ type fakeManager struct {
 	review fakeReview
 	// host holds the host operations (login_test.go).
 	host fakeHostOps
+	// lastUpdate is the request of the last Update.
+	lastUpdate sandbox.UpdateRequest
+	// lastLogs is the request of the last Logs. Logs gives each element of
+	// logEntries in one call, and then logErr.
+	lastLogs   sandbox.LogRequest
+	logEntries [][]sandbox.LogEntry
+	logErr     error
 }
 
 type fakePut struct {
@@ -367,6 +375,43 @@ func (m *fakeManager) Stop(_ context.Context, key string, timeout time.Duration)
 	m.stopT = timeout
 	m.mu.Unlock()
 	return m.lifecycle("Stop", sandbox.OpStop, key)
+}
+
+func (m *fakeManager) Restart(_ context.Context, key string, timeout time.Duration) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.stopT = timeout
+	m.mu.Unlock()
+	return m.lifecycle("Restart", sandbox.OpRestart, key)
+}
+
+// Logs gives logEntries one after the other, and logErr at the end.
+func (m *fakeManager) Logs(_ context.Context, key string, req sandbox.LogRequest, emit func([]sandbox.LogEntry) error) error {
+	if err := m.check("Logs"); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.lastLogs = req
+	entries, err, sb := m.logEntries, m.logErr, m.findLocked(key)
+	m.mu.Unlock()
+	if sb == nil {
+		return notFoundErr("sandbox", key)
+	}
+	for _, l := range entries {
+		if err := emit(l); err != nil {
+			return err
+		}
+	}
+	return err
+}
+
+func (m *fakeManager) Update(ctx context.Context, key string, req sandbox.UpdateRequest) (*sandbox.Sandbox, error) {
+	if err := m.check("Update"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.lastUpdate = req
+	m.mu.Unlock()
+	return m.Get(ctx, key)
 }
 
 func (m *fakeManager) Remove(_ context.Context, key string, force bool) (*sandbox.Operation, error) {
@@ -605,13 +650,33 @@ func (m *fakeManager) Templates() []sandbox.TemplateInfo {
 
 func (m *fakeManager) RemoveTemplate(key string) error { return m.check("RemoveTemplate") }
 
+func (m *fakeManager) PruneTemplates(_ context.Context, req sandbox.TemplatePrune) (*sandbox.TemplatePruneResult, error) {
+	if err := m.check("PruneTemplates"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	res := &sandbox.TemplatePruneResult{LeftoverBytes: 7, FreedBytes: 7}
+	if req.All {
+		res.Templates, res.FreedBytes = append(res.Templates, m.tmpls...), 1007
+		if !req.DryRun {
+			m.tmpls = nil
+		}
+	}
+	return res, nil
+}
+
+func (m *fakeManager) TemplateLeftovers() (int64, bool) { return 7, true }
+
 func (m *fakeManager) DiskUsage(context.Context) (int64, []sandbox.Usage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var u []sandbox.Usage
 	for _, sb := range m.sandboxes {
-		u = append(u, sandbox.Usage{ID: sb.ID, Name: sb.Name, Bytes: 1000})
+		u = append(u, sandbox.Usage{ID: sb.ID, Name: sb.Name, Bytes: 1000, Limit: 9000, State: sb.State, LastUsedAt: sb.LastUsedAt})
 	}
+	// The real manager sorts by the name too.
+	slices.SortFunc(u, func(a, b sandbox.Usage) int { return cmp.Compare(a.Name, b.Name) })
 	return 5000, u
 }
 

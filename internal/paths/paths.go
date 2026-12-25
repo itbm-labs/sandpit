@@ -17,7 +17,10 @@
 //     placeholders, the state of the organisation policy).
 //   - Runtime: $XDG_RUNTIME_DIR/sandpit (API socket, remote socket, helper and
 //     guest sockets). With no XDG_RUNTIME_DIR, /run/user/<uid>/sandpit when
-//     /run/user/<uid> is a folder of the user, else /tmp/sandpit-<uid>.
+//     /run/user/<uid> is a folder of the user, else on macOS
+//     ~/.sandpit/run, else /tmp/sandpit-<uid>. A long home folder on macOS
+//     also gives the temporary folder, because the path of a Unix socket
+//     has a limit.
 //
 // On Windows, the folders are config, data, state and run in
 // %LOCALAPPDATA%\sandpit. The XDG variables do not apply. When the
@@ -57,10 +60,14 @@ type Paths struct {
 	DataDir    string `json:"data"`
 	StateDir   string `json:"state"`
 	RuntimeDir string `json:"runtime"`
+	// Earlier are the default runtime folders of earlier versions of
+	// Sandpit, when the default changed. A daemon or a sandbox that
+	// started before an update still uses them.
+	Earlier []string `json:"-"`
 }
 
 // Default returns the folders for the current user. It does not make them.
-func Default() (Paths, error) { return defaultPaths() }
+func Default() (Paths, error) { return defaultPaths(os.Getenv) }
 
 // UnsafeDirError tells that a runtime folder is not safe to use: another
 // user can own it, or change what is in it.
@@ -179,6 +186,16 @@ func (p Paths) SandboxRuntimeDir(id string) string {
 	return filepath.Join(p.RuntimeDir, "sb", id)
 }
 
+// EarlierSandboxRuntimeDirs are the folders of SandboxRuntimeDir in the
+// runtime folders of earlier versions (Earlier).
+func (p Paths) EarlierSandboxRuntimeDirs(id string) []string {
+	var out []string
+	for _, d := range p.Earlier {
+		out = append(out, Paths{RuntimeDir: d}.SandboxRuntimeDir(id))
+	}
+	return out
+}
+
 // AuditLog is the network decision log, one JSON record on each line.
 func (p Paths) AuditLog() string { return filepath.Join(p.StateDir, "audit.jsonl") }
 
@@ -188,6 +205,16 @@ func (p Paths) DaemonLog() string { return filepath.Join(p.StateDir, "sandpitd.l
 // GuardDir holds the alerts of the workspace guards, and the copies of the Git
 // hooks and config values that they removed. The folder has mode 0700.
 func (p Paths) GuardDir() string { return filepath.Join(p.StateDir, "guard") }
+
+// SandboxLogsDir holds one folder with logs for each sandbox. They are not in
+// the data folder of the sandbox, because its helper process can write there:
+// a link in place of a log could then send the output of a guest to another
+// file of the user.
+func (p Paths) SandboxLogsDir() string { return filepath.Join(p.StateDir, "sandboxes") }
+
+// SandboxLogDir holds the logs of one sandbox: the output of its agent and
+// the log of its helper.
+func (p Paths) SandboxLogDir(id string) string { return filepath.Join(p.SandboxLogsDir(), id) }
 
 // HooksDir holds lifecycle hook scripts that the user adds.
 func (p Paths) HooksDir() string { return filepath.Join(p.ConfigDir, "hooks") }

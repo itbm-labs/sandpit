@@ -26,8 +26,7 @@ With no systemd user service, for example on macOS or Windows, restart the
 daemon. Windows has no signal for a reload.
 
 ```console
-$ sandpit daemon stop
-$ sandpit daemon start
+$ sandpit daemon restart
 ```
 
 The desktop app and the API can change some settings with no reload. See
@@ -39,6 +38,11 @@ memory and process limits only with cgroup v2 and the systemd user manager.
 See
 [Troubleshooting](troubleshooting.md#a-sandbox-uses-more-cpu-or-memory-than-its-limits).
 The approval settings have an effect at once.
+
+A key that Sandpit does not know, for example a key with a typing error, has
+no effect. The daemon log shows a warning with the line number and the name
+of the nearest key, at the start and at a reload. `sandpit doctor` shows the
+same warning.
 
 A reload also reads `policy.yaml`, the organisation policy, the event
 sinks and `mcp.yaml` again.
@@ -56,7 +60,7 @@ reloaded, but the changes of KEY apply only after a restart of the
 daemon". To restart the daemon:
 
 ```console
-$ systemctl --user restart sandpitd
+$ sandpit daemon restart
 ```
 
 The sandboxes continue to run when the daemon restarts.
@@ -144,8 +148,8 @@ drivers:
 | --- | --- | --- |
 | `backend` | `auto` | The backend of new sandboxes: `auto`, `gvisor`, `libkrun`, `vz`, `microvm`, `openvmm` or the name of a driver plug-in of `drivers.plugins`. `auto` never selects a driver plug-in. `auto` selects the first backend that works on the host: `libkrun`, then `vz`, then `openvmm`, then `gvisor`. When no backend works, `auto` selects `gvisor` when the daemon has it, else the first backend of the daemon. The error of the create then tells why that backend does not work. The daemon keeps the result of the check of a backend for 10 minutes when the backend works, and for 15 seconds when it does not. `microvm` selects the microVM backend of the host: `libkrun` on Linux, `vz` on macOS, `openvmm` on Windows. On Linux, `vz` and `openvmm` give an error. On macOS, `gvisor`, `libkrun` and `openvmm` give an error. On Windows, `gvisor`, `libkrun` and `vz` give an error. The releases have no macOS or Windows files yet (see [macOS](install.md#macos) and [Windows](install.md#windows)). A sandbox keeps the backend of its create, so a change applies only to new sandboxes. |
 | `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
-| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. Sandpit reads the memory of the host only on Linux. On macOS and Windows, the default is 4 GiB. |
-| `resources.disk` | `64GiB` | The disk limit of a new sandbox. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. On the microVM backends (`libkrun`, `vz` and `openvmm`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
+| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB. On macOS, a quarter, but at least 4 GiB | The memory limit of a new sandbox. On macOS, a sandbox keeps the memory that it used until it stops. On Windows, Sandpit does not read the memory of the host, and the default is 4 GiB. |
+| `resources.disk` | `64GiB` | The disk limit of a new sandbox. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. See [A sandbox stops at its disk limit](troubleshooting.md#a-sandbox-stops-at-its-disk-limit). On the microVM backends (`libkrun`, `vz` and `openvmm`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
 | `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
@@ -153,7 +157,7 @@ drivers:
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
 | `microvm.libkrun_path` | empty | The libkrun library, for development builds only. Empty means `libkrun.so.1` of the Sandpit release. See [The files of the libkrun backend](install.md#the-files-of-the-libkrun-backend) for the folders that the daemon examines. Give an absolute path. A change applies at the next start of a sandbox. |
-| `microvm.kernel_path` | empty | The guest kernel, for development builds: `libkrunfw.so.5` on Linux, an uncompressed kernel `Image` on macOS, or on Windows an uncompressed kernel (`vmlinux` on x64, `Image` on Arm64). Empty means the kernel of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
+| `microvm.kernel_path` | empty | The guest kernel, for development builds: `libkrunfw.so.5` on Linux, the uncompressed kernel `Image` on a Mac with Apple silicon, `bzImage` on an Intel Mac, or on Windows an uncompressed kernel (`vmlinux` on x64, `Image` on Arm64). Empty means the kernel of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
 | `microvm.openvmm_path` | empty | The `openvmm.exe` program of the OpenVMM backend on Windows. Empty means the `openvmm.exe` of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. See [The OpenVMM backend](#the-openvmm-backend). |
 | `microvm.windows_appcontainer` | `false` | Run the processes of the OpenVMM backend in an AppContainer, in addition to the restricted token and the job object. This key applies only on Windows. A change applies at the next start of a sandbox. See [The OpenVMM backend](#the-openvmm-backend). |
 | `hooks.create` | empty | Programs that run when a sandbox is made. Give absolute paths. See [Lifecycle hooks](#lifecycle-hooks). |
@@ -550,7 +554,7 @@ variables, for example `HTTPS_PROXY`, add a drop-in file:
 3. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 The proxy in `HTTPS_PROXY` and `HTTP_PROXY` must be an `http://` or
@@ -567,7 +571,12 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
 | Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `guard/` |
-| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
+| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `~/.sandpit/run` on macOS, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
+
+macOS removes old files from the temporary folder. For this reason, the
+runtime folder is in your home folder on macOS. The path of a Unix socket
+has a limit of 103 bytes there. If the path of your home folder has more
+than 49 bytes, Sandpit uses `$TMPDIR/sandpit-<uid>`.
 
 The daemon makes the folders with mode 0700. It does not start if the
 runtime folder is a symbolic link, belongs to another user, or other users
@@ -628,6 +637,7 @@ read the XDG variables there.
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
 | `<config>/tokens.json` | The API tokens of the daemon: the ID, the name, the scope and a SHA-256 hash of each token, with no token value. Mode 0600. |
 | `<config>/hosts.yaml` | The remote hosts of the CLI: the name and the URL of each host, and the references of its credentials in the secret store. It holds no token or private key. |
+| `<config>/host-secrets.json`, `<config>/host-secrets-index.json` | The credentials of the saved hosts when the keychain does not work, mode 0600, and the names of these credentials. |
 | `<config>/mcp.yaml` | The MCP server definitions, with no secret values. Mode 0600. |
 | `<config>/kit-grants.json` | The kit grants: the permissions of each kit that you approved. Mode 0600. |
 | `<config>/secret-helpers.json` | The credential helper of each secret that a helper gives, and the key of the secret in the helper, with no values. Mode 0600. |
@@ -645,7 +655,9 @@ read the XDG variables there.
 | `<data>/host-mounts/` | The host mounts of kits. |
 | `<data>/plugins/` | The sockets and the logs of the driver plug-ins (`drivers.plugins`). |
 | `<state>/audit.jsonl` | The policy log, one JSON record on each line. |
-| `<state>/sandpitd.log` | The daemon log, one JSON record on each line. |
+| `<state>/sandpitd.log` | The daemon log, one JSON record on each line. At 10 MiB, the daemon copies it to `sandpitd.log.1` and empties it. It keeps two old files, `sandpitd.log.1` and `sandpitd.log.2`. |
+| `<state>/sandboxes/<id>/` | The logs of each sandbox: `agent.log` (the output of the agent session) and `helper.log` (the log of the helper process), with two old files each. `sandpit rm` removes them. Mode 0600. See [Logs](concepts.md#logs). |
+| `<state>/version-check.json` | The time of the last check of the CLI for a daemon with another version. |
 | `<state>/oauth-placeholders.json` | The OAuth placeholders that the daemon gave to the sandboxes, with no tokens. The tokens stay in the secret store. Mode 0600. |
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
 | `<state>/guard/` | The alerts of the workspace guards and the copies of the hooks and files, mode 0700. They stay when a sandbox is removed. See [Alerts](workspaces.md#alerts). |
@@ -681,7 +693,10 @@ socket in the runtime folder. For the systemd service, use a drop-in file
 (see [Settings in the daemon environment](#settings-in-the-daemon-environment)).
 
 Keep the runtime folder path short. Unix socket paths must be shorter than
-108 bytes, and the runtime folder holds the sockets of each sandbox.
+108 bytes on Linux and 104 bytes on macOS, and the runtime folder holds the
+sockets of each sandbox. So the path of the runtime folder can have at most
+79 bytes on Linux and 75 bytes on macOS. With a longer path, the daemon does
+not start, and the error tells the limit.
 
 ### Other variables
 
@@ -691,6 +706,7 @@ Keep the runtime folder path short. Unix socket paths must be shorter than
 | `SANDPIT_TLS_BUNDLE` | The client bundle file of a `tcp://` daemon. It replaces the saved bundle of the host. |
 | `SANDPIT_SSH_COMMAND` | The `ssh` program for an `ssh://` daemon. The default is `ssh` in `PATH`. |
 | `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. `sandpit daemon start` and `stop` manage only the local daemon, so they refuse another socket: set `SANDPIT_RUNTIME_DIR` instead. An `ssh://` or `tcp://` value, or the name of a saved host, selects a remote daemon (see [`sandpit host`](cli.md#sandpit-host)). The desktop app refuses a remote daemon (see [desktop.md](desktop.md#start-the-app-for-the-first-time)). |
+| `SANDPIT_AUTOSTART` | With the value `0`, `false`, `no` or `off`, the CLI does not start the local daemon for a command that needs it. See [Daemon](concepts.md#daemon). |
 | `SANDPIT_E2E_RUNSC` | The `runsc` binary for the end-to-end tests. The default is `runsc` in `PATH`. A path that is not an executable file counts as no `runsc` (see `SANDPIT_E2E_REQUIRE`). For contributors only. |
 | `SANDPIT_E2E_REQUIRE` | When the value is `1`, the end-to-end tests fail if they find no `runsc`. Else they skip. For contributors only. |
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file that the end-to-end tests write to `network.upstream_ca_file`, for a TLS proxy on the test host. For contributors only. |

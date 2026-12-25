@@ -33,6 +33,12 @@ const quiesceSlack = 5 * time.Second
 // can be nil. The caller holds the operation lock of e, and stops the sandbox
 // next: the sandbox starts no process any more.
 func (m *manager) checkAtStop(ctx context.Context, e *entry, timeout, cloneTimeout time.Duration, progress func(string)) {
+	m.checkAtStopFor(ctx, e, timeout, cloneTimeout, "", "", progress)
+}
+
+// checkAtStopFor is checkAtStop before a doStopFor with the same reason and
+// msg.
+func (m *manager) checkAtStopFor(ctx context.Context, e *entry, timeout, cloneTimeout time.Duration, reason, msg string, progress func(string)) {
 	sb, _ := m.snapshot(e)
 	m.mu.Lock()
 	rt := e.rt
@@ -42,8 +48,9 @@ func (m *manager) checkAtStop(ctx context.Context, e *entry, timeout, cloneTimeo
 		return
 	}
 	// The sessions end now, because of the stop (doStop). A client that then
-	// asks for a check of the clone waits for this one (checkCloneNow).
-	m.setState(e, StateStopping, "")
+	// asks for a check of the clone waits for this one (checkCloneNow). A
+	// daemon that ends during the checks does not start the sandbox again.
+	m.update(e, func(s *Sandbox) { s.State, s.Error, s.StopReason, s.KeepRunning = StateStopping, msg, reason, false })
 	rt.stopping.Store(true)
 	last := rt.quiesce(ctx, timeout)
 	if clone {
@@ -68,7 +75,7 @@ func (rt *runtime) quiesce(ctx context.Context, timeout time.Duration) bool {
 	}
 	var resp guestproto.Response
 	if err == nil {
-		resp, err = rt.call(ctx, guestproto.Request{Op: guestproto.OpQuiesce, TimeoutMS: int(timeout / time.Millisecond)})
+		resp, err = rt.call(ctx, guestproto.Request{Op: guestproto.OpQuiesce, TimeoutMS: guestproto.ShutdownTimeoutMS(timeout)})
 	}
 	switch {
 	case err != nil:

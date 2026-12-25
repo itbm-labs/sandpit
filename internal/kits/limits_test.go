@@ -60,7 +60,7 @@ func TestError(t *testing.T) {
 	if got := wrapError(ReasonInvalid, inner, nil); got != inner {
 		t.Errorf("wrapError replaced an *Error: %v", got)
 	}
-	if got := errorf(ReasonInvalid, "a\nb‮c"); got.Error() != "a b c" {
+	if got := errorf(ReasonInvalid, "a\nb\u202ec"); got.Error() != "a b c" {
 		t.Errorf("errorf = %q", got)
 	}
 }
@@ -91,7 +91,7 @@ func TestCleanText(t *testing.T) {
 		want string
 	}{
 		{"plain", 100, "plain"},
-		{"a\x00b\tc d e‏f", 100, "a b c d e f"},
+		{"a\x00b\tc d e\u200ff", 100, "a b c d e f"},
 		{"bad \xff utf8", 100, "bad   utf8"},
 		{"  trim  ", 100, "trim"},
 		{"abcdef", 3, "abc..."},

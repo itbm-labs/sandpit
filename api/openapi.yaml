@@ -191,6 +191,35 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Sandbox"}
         default: {$ref: "#/components/responses/Error"}
+    patch:
+      tags: [sandboxes]
+      operationId: updateSandbox
+      x-sandpit-scope: run
+      summary: Change the settings of a sandbox.
+      description: |
+        Changes the settings that are in the body. The other settings stay.
+
+        `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at
+        once. The other settings apply at the next start: a stopped sandbox
+        has them at once, and a sandbox that runs shows them in `pending`
+        until it stops or starts again. On a backend that measures the disk
+        (`gvisor`), a new disk limit also applies at once.
+
+        The disk limit of a microVM sandbox can only grow. A mount or a
+        shadow of a sandbox with kits cannot change. With a `run` token,
+        the sources of `add_mounts` must be in the roots of the token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SandboxUpdate"}
+      responses:
+        "200":
+          description: The sandbox with the new settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Sandbox"}
+        default: {$ref: "#/components/responses/Error"}
     delete:
       tags: [sandboxes]
       operationId: deleteSandbox
@@ -246,6 +275,11 @@ paths:
       operationId: stopSandbox
       x-sandpit-scope: run
       summary: Stop a sandbox. The disk stays.
+      description: |
+        Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+        operation also removes it, and then has no `sandbox` at its end. When
+        the daemon keeps such a sandbox, a warning of the `sandbox` of the
+        operation tells why. A sandbox that does not run stays.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - name: timeout
@@ -261,6 +295,80 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/restart:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [sandboxes]
+      operationId: restartSandbox
+      x-sandpit-scope: run
+      summary: Stop a sandbox and start it again.
+      description: |
+        Stops the sandbox if it runs, and starts it. The disk stays. The new
+        run has the settings that wait in `pending`. A sandbox with
+        `auto_remove` stays too.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: timeout
+          in: query
+          description: >-
+            Seconds to wait before the daemon kills the guest, as for a stop. A
+            value above 86400 (24 hours) counts as 86400.
+          schema: {type: integer, minimum: 0, default: 10}
+      responses:
+        "202":
+          description: The operation that restarts the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/logs:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [sandboxes]
+      operationId: getSandboxLogs
+      x-sandpit-scope: run
+      summary: Read the logs of a sandbox.
+      description: |
+        Gives the output of the agent session and the log of the helper
+        process of the sandbox, sorted by time. Each line of the answer is one
+        `SandboxLogEntry`. The daemon keeps the logs after the sandbox stops,
+        and removes them with the sandbox. It keeps only the last output, up
+        to 12 MiB for the agent and 3 MiB for the helper.
+
+        The agent output has the text of the terminal, with no control
+        characters and no terminal commands. A line that the agent writes again
+        and again, for example a progress bar, is there one time. The last
+        entries are the lines that are on the terminal now.
+
+        The agent output is untrusted data of the sandbox. It can have what the
+        user typed and what the agent showed, so the route needs the scope
+        `run`.
+      parameters:
+        - name: source
+          in: query
+          description: Give only the entries of this source.
+          schema: {$ref: "#/components/schemas/SandboxLogSource"}
+        - name: tail
+          in: query
+          description: Give only the last entries, this number of each source. The default is all entries.
+          schema: {type: integer, minimum: 0}
+        - name: follow
+          in: query
+          description: |
+            Keep the connection open and send new entries as they come. The
+            answer ends when the sandbox stops. An entry for the text that a
+            full-screen program shows comes when the text scrolls off the
+            screen, or when the program ends.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: The log entries, one `SandboxLogEntry` as a JSON object on each line.
+          content:
+            application/x-ndjson:
+              schema: {type: string}
         default: {$ref: "#/components/responses/Error"}
   /v1/sandboxes/{id}/exec:
     parameters:
@@ -842,13 +950,17 @@ paths:
       summary: Cancel a long operation.
       description: |
         Cancels an operation that has not ended. These kinds can be
-        cancelled: `secret.login`, `template.save`, `template.import`,
-        `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-        ends in the state `failed`, with the error code `conflict` and the
-        message "the operation was cancelled". An operation of another kind,
-        or an operation that has ended, gives `conflict`. To cancel a
-        `secret.login` or an `mcp.login` operation, a token needs the scope
-        `admin`.
+        cancelled: `sandbox.create`, `secret.login`, `template.save`,
+        `template.import`, `sandbox.import`, `kit.pull` and `mcp.login`. The
+        operation then ends in the state `failed`, with the error code
+        `conflict` and the message "the operation was cancelled". An
+        operation of another kind, or an operation that has ended, gives
+        `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
+        a token needs the scope `admin`.
+
+        The cancel of a `sandbox.create` removes the new sandbox. When the
+        create found a sandbox that exists, the sandbox stays, and only its
+        start stops.
       responses:
         "202":
           description: The operation. It ends soon after the answer.
@@ -1273,6 +1385,29 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Operation"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/templates/prune:
+    post:
+      tags: [templates]
+      operationId: pruneTemplates
+      x-sandpit-scope: run
+      summary: Remove templates and files that no sandbox uses.
+      description: |
+        Removes the templates that have no reference any more and the files
+        that a pull left when it stopped. With `all`, it also removes each
+        template that no sandbox uses. Kits stay. While a pull or a create
+        runs, the answer is `409 conflict`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TemplatePrune"}
+      responses:
+        "200":
+          description: What the daemon removed, or removes without `dry_run`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TemplatePruneResult"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/templates/{id}:
     parameters:
       - name: id
@@ -1376,8 +1511,9 @@ paths:
         `credential-helper` (a credential helper failed or did not answer
         in time), `driver-plugin` (a driver plug-in stopped or failed its
         health check), `auth-blocked` (20 failed authentications in one
-        minute from one source) and `credential-rate` (a credential binding
-        of a sandbox is over its rate limit).
+        minute from one source), `credential-rate` (a credential binding
+        of a sandbox is over its rate limit) and `auto-remove` (the daemon
+        did not remove a sandbox with `auto_remove` after its stop).
 
         No event has a token, an authorisation code or the content of a
         file.
@@ -2762,6 +2898,121 @@ components:
             Give the sandbox the MCP gateway (`MCP_GATEWAY_URL`) when the
             setting `mcp.gateway` is on. False turns the gateway off for
             this sandbox.
+        restart_policy: {$ref: "#/components/schemas/RestartPolicy"}
+        idle_timeout_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Stop the sandbox when nobody uses it for this time. 0, the
+            default, turns it off. The smallest time is 60 seconds.
+        auto_remove:
+          type: boolean
+          default: false
+          description: |
+            Remove the sandbox and its disk when it stops: after a stop, after
+            the idle timeout, and when the agent ends. It stays when it stopped
+            because of an error, when it has changes of review mode that are
+            not applied, and when it has work of clone mode that is not on the
+            host. It does not work with the restart policy `unless-stopped`.
+    RestartPolicy:
+      type: string
+      description: |
+        What the daemon does when it starts and the sandbox does not run, for
+        example after a restart of the computer. `no`: the sandbox stays
+        stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+        before and nobody stopped it.
+      enum: ["no", unless-stopped]
+      x-enum-varnames: [RestartNo, RestartUnlessStopped]
+    SandboxUpdate:
+      type: object
+      description: The settings to change. A field that is not set does not change.
+      properties:
+        resources:
+          description: New limits. A value of 0 does not change the limit.
+          allOf:
+            - {$ref: "#/components/schemas/Resources"}
+        env:
+          type: object
+          description: Environment variables to set, by name.
+          additionalProperties: {type: string}
+        remove_env:
+          type: array
+          description: Names of environment variables to remove.
+          items: {type: string}
+        add_mounts:
+          type: array
+          description: Mounts to add. A mount with the guest path of an extra mount replaces that mount.
+          items: {$ref: "#/components/schemas/Mount"}
+        remove_mounts:
+          type: array
+          description: Guest paths of the extra mounts to remove.
+          items: {type: string}
+        add_shadows:
+          type: array
+          description: >-
+            Workspace-relative paths that get a sandbox-local folder or file, as
+            `shadows` of a create. A pattern gives a shadow to each path that
+            matches at the update.
+          items: {type: string}
+        remove_shadows:
+          type: array
+          description: |
+            Shadow folders and files to remove, as workspace-relative or guest
+            paths, not patterns. The guest then sees the folder or the file of
+            the host. The data of the shadow stays, and comes back when you add
+            the shadow again.
+          items: {type: string}
+        restart_policy: {$ref: "#/components/schemas/RestartPolicy"}
+        idle_timeout_seconds:
+          type: integer
+          format: int64
+          minimum: 0
+          description: See `SandboxCreate`. 0 turns the idle timeout off.
+        auto_remove:
+          type: boolean
+          description: See `SandboxCreate`.
+    SandboxPending:
+      type: object
+      description: |
+        Settings of an update that wait for the next start of the sandbox. A
+        field that is not set does not change. `resources` has only the limits
+        that change. `mounts` and `shadows` have the full new lists, and
+        `shadow_files` has the items of the new `shadows` that are files.
+      properties:
+        resources: {$ref: "#/components/schemas/Resources"}
+        mounts:
+          type: array
+          items: {$ref: "#/components/schemas/Mount"}
+        shadows:
+          type: array
+          items: {type: string}
+        shadow_files:
+          type: array
+          items: {type: string}
+        env:
+          type: array
+          description: The names of the environment variables that change. The values never show.
+          items: {type: string}
+    SandboxLogSource:
+      type: string
+      description: |
+        `agent`: the output of the agent session. `helper`: the log of the
+        helper process, which runs the sandbox on the host.
+      enum: [agent, helper]
+      x-enum-varnames: [LogSourceAgent, LogSourceHelper]
+    SandboxLogEntry:
+      type: object
+      required: [source, message]
+      properties:
+        time:
+          type: string
+          format: date-time
+          description: Not set when the line has no time.
+        source: {$ref: "#/components/schemas/SandboxLogSource"}
+        message:
+          type: string
+          description: One line of text with no control characters.
     SSHAgentConfig:
       type: object
       description: |
@@ -2976,6 +3227,21 @@ components:
         template: {$ref: "#/components/schemas/TemplateRef"}
         state: {$ref: "#/components/schemas/SandboxState"}
         error: {type: string}
+        stop_reason:
+          type: string
+          description: |
+            Why the sandbox stopped, when no user stopped it. It is also
+            there while the daemon stops the sandbox. `error` has the text
+            for the user. A later version can have more reasons.
+
+            - `disk-limit`: the disk used more than its limit, and the
+              daemon stopped the sandbox.
+            - `memory-limit`: the sandbox needed more than its memory limit,
+              and the kernel of the host stopped it.
+            - `host-memory`: the host had no free memory, and its kernel
+              stopped the sandbox.
+            - `idle-timeout`: nobody used the sandbox for its idle timeout,
+              and the daemon stopped it.
         resources: {$ref: "#/components/schemas/Resources"}
         mounts:
           type: array
@@ -3009,10 +3275,24 @@ components:
           type: array
           items: {type: string}
         disk_usage_bytes: {type: integer, format: int64}
+        disk_stop_bytes:
+          type: integer
+          format: int64
+          description: |
+            Set only for a running sandbox that started above its disk limit.
+            The daemon stops the sandbox when the disk uses more than this
+            number of bytes. Delete files in the sandbox, or copy your work
+            out of it.
         memory_usage_bytes:
           type: integer
           format: int64
-          description: The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
+          description: |
+            The memory that the sandbox uses while it runs, in bytes. On
+            gVisor and libkrun, this is the memory on the host. On vz and
+            openvmm, the guest reports the memory that its programs use, and
+            the microVM can use more memory on the host. Not set when the
+            daemon cannot measure it.
+        memory_kill: {$ref: "#/components/schemas/MemoryKill"}
         agent_session: {$ref: "#/components/schemas/AgentSession"}
         services:
           type: array
@@ -3055,11 +3335,42 @@ components:
           format: int64
           readOnly: true
           description: |
-            The CPU time that the sandbox used on the host since it started,
-            in nanoseconds. Not set when the daemon cannot measure it.
+            The CPU time that the sandbox used since it started, in
+            nanoseconds. On vz and openvmm, the guest reports the time that
+            its CPUs did work. Not set when the daemon cannot measure it.
         review: {$ref: "#/components/schemas/ReviewInfo"}
         kit: {$ref: "#/components/schemas/SandboxKitSummary"}
         helper: {$ref: "#/components/schemas/SandboxHelper"}
+        network_received_bytes:
+          type: integer
+          format: int64
+          readOnly: true
+          description: |
+            The bytes that the sandbox received from the network since the
+            daemon connected to this run. Not set for a sandbox that does not
+            run.
+        network_sent_bytes:
+          type: integer
+          format: int64
+          readOnly: true
+          description: The bytes that the sandbox sent, as `network_received_bytes`.
+        last_used_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: |
+            The last time that somebody or the agent used the sandbox. The
+            daemon measures it about each 30 seconds. Not set for a sandbox
+            that never ran.
+        restart_policy: {$ref: "#/components/schemas/RestartPolicy"}
+        idle_timeout_seconds:
+          type: integer
+          format: int64
+          description: The daemon stops the sandbox when nobody uses it for this time. Not set when the idle timeout is off.
+        auto_remove:
+          type: boolean
+          description: The daemon removes the sandbox when it stops.
+        pending: {$ref: "#/components/schemas/SandboxPending"}
     TemplateRef:
       type: object
       required: [ref]
@@ -3076,7 +3387,7 @@ components:
         id: {type: string}
         kind:
           type: string
-          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login]
+          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login, sandbox.restart]
         target:
           type: string
           description: |
@@ -3380,7 +3691,7 @@ components:
         custom: {$ref: "#/components/schemas/CustomSecretSpec"}
     Service:
       type: object
-      required: [name, env, hosts, phase]
+      required: [name, env, hosts]
       properties:
         name: {type: string}
         env:
@@ -3390,9 +3701,6 @@ components:
           type: array
           items: {type: string}
         injection: {type: string}
-        phase:
-          type: integer
-          description: The phase of the Sandpit plan that added the service.
         available:
           type: boolean
           description: True when this version of the daemon supports the service. False when this version cannot use the service.
@@ -3509,6 +3817,32 @@ components:
           type: integer
           format: int64
           description: The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+    TemplatePrune:
+      type: object
+      properties:
+        all:
+          type: boolean
+          default: false
+          description: Remove each template that no sandbox uses, also when it has a reference.
+        dry_run:
+          type: boolean
+          default: false
+          description: Tell what the daemon would remove, and remove nothing.
+    TemplatePruneResult:
+      type: object
+      required: [templates, leftover_bytes, freed_bytes]
+      properties:
+        templates:
+          type: array
+          items: {$ref: "#/components/schemas/Template"}
+        leftover_bytes:
+          type: integer
+          format: int64
+          description: The part of `freed_bytes` that no template used, for example the files of a pull that stopped.
+        freed_bytes:
+          type: integer
+          format: int64
+          description: The disk space that the prune frees.
     TemplatePull:
       type: object
       required: [ref]
@@ -3624,6 +3958,16 @@ components:
         id: {type: string}
         name: {type: string}
         bytes: {type: integer, format: int64}
+        state: {$ref: "#/components/schemas/SandboxState"}
+        last_used_at: {type: string, format: date-time}
+        limit_bytes: {type: integer, format: int64, description: The disk limit of the sandbox.}
+    VolumeUsage:
+      type: object
+      required: [name, sandbox, bytes]
+      properties:
+        name: {type: string}
+        sandbox: {type: string}
+        bytes: {type: integer, format: int64}
     DiskUsage:
       type: object
       required: [templates_bytes, sandboxes, total_bytes]
@@ -3636,6 +3980,24 @@ components:
           type: integer
           format: int64
           description: The size of the cache of the registry mirror. `total_bytes` includes it.
+        templates:
+          type: array
+          description: |
+            The templates, as in `GET /v1/templates`. `templates_bytes` also
+            includes the downloaded layers and the kits.
+          items: {$ref: "#/components/schemas/Template"}
+        leftover_bytes:
+          type: integer
+          format: int64
+          description: |
+            The files in the template store that no template uses, for example
+            from a pull that stopped. `templates_bytes` includes them.
+            `POST /v1/templates/prune` removes them. Not set while a pull
+            runs, because the files can be of that pull.
+        volumes:
+          type: array
+          description: The volumes of kits. `total_bytes` includes them.
+          items: {$ref: "#/components/schemas/VolumeUsage"}
         total_bytes: {type: integer, format: int64}
     ReviewSide:
       type: object
@@ -3892,6 +4254,27 @@ components:
         conflicts: {type: integer, minimum: 0}
         git: {$ref: "#/components/schemas/ReviewGitChanges"}
         ignored: {$ref: "#/components/schemas/ReviewIgnoredChanges"}
+    MemoryKill:
+      type: object
+      readOnly: true
+      description: |
+        The processes in a running sandbox that the kernel of the host
+        stopped because of the memory, since the sandbox started. The sandbox
+        continues to run. Only the gVisor backend can tell it. Not set when
+        there is no such process. When the kernel stops the sandbox itself,
+        see `stop_reason`.
+      required: [reason, count, at]
+      properties:
+        reason:
+          type: string
+          description: |
+            Why the kernel stopped the processes. A later version can have
+            more reasons.
+
+            - `memory-limit`: the sandbox needed more than its memory limit.
+            - `host-memory`: the host had no free memory.
+        count: {type: integer, format: int64, minimum: 1, description: The number of processes.}
+        at: {type: string, format: date-time, description: The time of the last one.}
     ReviewInfo:
       type: object
       readOnly: true
@@ -4646,6 +5029,12 @@ components:
         display:
           $ref: "#/components/schemas/DisplaySize"
           description: The virtual display of the sandbox. The target daemon refuses the move when its organisation policy does not allow a display.
+        shadow_dirs:
+          type: array
+          description: The guest paths of the shadow folders and files on the disk image, by their number. Not set means the order of `shadows`.
+          items: {type: string}
+        restart_policy: {$ref: "#/components/schemas/RestartPolicy"}
+        idle_timeout_seconds: {type: integer, format: int64}
     BundleDisk:
       type: object
       required: [formats, layer_bytes]

@@ -60,7 +60,7 @@ func (m *manager) copyFrom(ctx context.Context, key, p string, followLinks bool)
 	if err != nil {
 		return nil, guestCallError(rt.name, resp, err)
 	}
-	return newCtxStream(ctx, st), nil
+	return newCtxStream(ctx, &useConn{Conn: st, done: m.use(e)}), nil
 }
 
 // ctxStream is a guest stream that closes when ctx ends.
@@ -99,6 +99,7 @@ func (m *manager) copyTo(ctx context.Context, key, p string, tr io.Reader) error
 	if xerr != nil {
 		return xerr
 	}
+	defer m.use(e)()
 	return putTar(ctx, rt, gp, tr)
 }
 

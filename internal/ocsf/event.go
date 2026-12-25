@@ -143,6 +143,7 @@ var alertSeverity = map[string]int{
 	events.AlertGitConfig:        severityMedium,
 	events.AlertHostFile:         severityMedium,
 	events.AlertDiskLimit:        severityMedium,
+	events.AlertMemoryLimit:      severityMedium,
 }
 
 // alertTitles are the finding titles of the alert kinds. Another kind
@@ -155,6 +156,8 @@ var alertTitles = map[string]string{
 	events.AlertHardLink:         "Hard link in the workspace",
 	events.AlertNetworkFolder:    "Network folder",
 	events.AlertDiskLimit:        "Disk limit",
+	events.AlertDiskUsage:        "Disk use near the limit",
+	events.AlertMemoryLimit:      "Memory limit",
 	events.AlertOAuthNeedsLogin:  "OAuth login needed",
 	events.AlertOrgPolicy:        "Organisation policy",
 	events.AlertEventSink:        "Event sink failure",

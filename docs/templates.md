@@ -28,6 +28,10 @@ The daemon pulls a template the first time that a sandbox needs it. A
 sandbox keeps the template digest that it started with. To get a new
 version for an existing sandbox, remove the sandbox and make a new one.
 
+To use exactly one version of an image, add its digest to the reference, for
+example `debian:13-slim@sha256:...`. The digest can be the one of an image
+for one platform, or the one of an index with an image for each platform.
+
 ## Official templates
 
 The base template `ghcr.io/itbm-labs/sandpit/base:1` is on `ghcr.io/itbm-labs/sandpit`. The
@@ -305,9 +309,15 @@ version, and the builder sandbox does not have the image.
 | Build an official agent template | `sandpit template build --official claude-code` |
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
+| Remove all templates that no sandbox uses | `sandpit template prune --all` |
 | Show the disk use | `sandpit df` |
+| Show the disk use of each template | `sandpit df --verbose` |
 
 `sandpit df` counts the base disks in the disk use of the templates.
+
+A pull that stops, for example because you press Ctrl+C, keeps the layers that
+it has. A new pull of the same template goes on from there. The daemon removes
+these files after one hour. `sandpit template prune` removes them at once.
 
 When you pull a tag again and it points to a new image, the old template
 loses the tag. The daemon removes it at once if no sandbox uses it. Else it
@@ -423,6 +433,9 @@ $ sandpit template build -t claude-pg:1 .
 To make a template from the changes on the disk of a sandbox, use
 `sandpit template save`. See
 [Save a sandbox as a template](#save-a-sandbox-as-a-template).
+
+For a complete example, see
+[examples/custom-template](../examples/custom-template/README.md).
 
 ### Rules for a custom template
 
@@ -585,7 +598,8 @@ again.
 - A save has a time limit of 3 hours, with the stop and the start of the
   sandbox. On a microVM backend, the export VM has a limit of 2 hours.
 - The new layer can have at most 2,000,000 entries. Its size can be at most
-  the disk limit of the sandbox, or 64 GiB when that is smaller.
+  the disk limit of the sandbox, or 64 GiB when that is smaller. On the
+  gVisor backend, you can also save a sandbox above its disk limit.
 - The templates folder must have free disk space for the disk use of the
   sandbox, plus 1 GiB.
 - The save stops when the upper layer has an overlay redirect or metacopy
@@ -672,10 +686,11 @@ The policy log shows these requests with the path type `mirror`. See
 | Check the mirror | `sandpit doctor` (the `mirror` line) |
 | Empty the cache, and remove all sandboxes | `sandpit reset` |
 
-To empty only the cache, send a request to the API:
+To empty only the cache, send a request to the API. Set `SOCK` to the
+socket of the daemon, as in [Use the API with curl](api.md#use-the-api-with-curl):
 
 ```console
-$ curl --unix-socket "$XDG_RUNTIME_DIR/sandpit/sandpitd.sock" -X DELETE http://sandpitd/v1/system/mirror
+$ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
 {"freed_bytes":1073741824}
 ```
 

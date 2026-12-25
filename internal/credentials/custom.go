@@ -598,7 +598,6 @@ func compileCustom(c Custom) (*compiledService, bool) {
 		Hosts:             []string{c.Host},
 		Inject:            []InjectRule{{Kind: InjectReplace}},
 		PlaceholderFormat: c.Prefix + "%s",
-		Phase:             2,
 		available:         true,
 	}
 	return &compiledService{svc: svc, hosts: []hostPattern{p}, rules: [][]hostPattern{nil}}, true

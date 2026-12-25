@@ -81,6 +81,9 @@ const (
 	DockerDir     = "docker"
 	ShadowDir     = "shadow"
 	GuestFilesDir = "guest-files"
+	// LockFile is the lock of the running helper (LockData). It has the
+	// PID of the helper.
+	LockFile = "helper.lock"
 )
 
 // StageDir is the folder in the data folder with the stage mounts of a
@@ -174,7 +177,7 @@ type Config struct {
 	// MTU is the MTU of the guest link. 0 means netconf.MTU.
 	MTU int `json:"mtu,omitempty"`
 	// Kind is the kind of helper: KindGVisor, KindLibkrun, KindVZ or
-	// KindOpenVMM. Empty means KindGVisor, so that a vmm.json of phase 1
+	// KindOpenVMM. Empty means KindGVisor, so that an old vmm.json
 	// stays valid.
 	Kind string `json:"kind,omitempty"`
 	// VM is the microVM of a KindLibkrun, KindVZ or KindOpenVMM helper. A

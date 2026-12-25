@@ -287,7 +287,7 @@ func TestSIGHUPReloads(t *testing.T) {
 	if err := os.WriteFile(p.PolicyFile(), []byte("default: deny-all\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.SettingsFile(), []byte("approvals:\n  enabled: true\n  timeout: 12s\n"), 0o600); err != nil {
+	if err := os.WriteFile(p.SettingsFile(), []byte("approvals:\n  enabled: true\n  timeout: 12s\nresources:\n  memroy: 8GiB\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	raise(t, syscall.SIGHUP)
@@ -314,6 +314,13 @@ func TestSIGHUPReloads(t *testing.T) {
 			t.Fatalf("no reload: %+v", pol)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	log, err := os.ReadFile(p.DaemonLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `line 5 has the unknown key \"resources.memroy\", which has no effect. Did you mean \"resources.memory\"?`; !strings.Contains(string(log), want) {
+		t.Errorf("the log has no warning %s:\n%s", want, log)
 	}
 	if err := stop(); err != nil {
 		t.Fatal(err)

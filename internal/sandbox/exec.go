@@ -122,6 +122,8 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 		if err != nil {
 			return nil, guestCallError(sb.Name, resp, err)
 		}
+		m.logBook(e).resize(req.Cols, req.Rows)
+		rt.wakeLog()
 		return &Exec{
 			ID:        sb.ID + "." + guestproto.AgentExecID,
 			SandboxID: sb.ID,
@@ -179,6 +181,9 @@ func pruneExecsLocked(execs map[string]*execEntry) {
 	}
 }
 
+// startRequest is the guest request that starts x. The client of an exec
+// that is not detached attaches at once, so its output waits for the
+// client.
 func startRequest(x *execEntry) guestproto.Request {
 	return guestproto.Request{
 		Op:     guestproto.OpExecStart,
@@ -191,6 +196,8 @@ func startRequest(x *execEntry) guestproto.Request {
 		Stdin:  x.req.Stdin,
 		Rows:   x.req.Rows,
 		Cols:   x.req.Cols,
+
+		Foreground: !x.req.Detach && !x.req.TTY,
 	}
 }
 
@@ -281,7 +288,11 @@ func (m *manager) attach(ctx context.Context, execID string) (net.Conn, error) {
 		}
 		return nil, xerr
 	}
-	return st, nil
+	c := &useConn{Conn: st, done: m.use(e)}
+	if gid == guestproto.AgentExecID {
+		c.resized = m.logBook(e).resize
+	}
+	return c, nil
 }
 
 // agentStatus returns the agent session of a running sandbox for Get, or

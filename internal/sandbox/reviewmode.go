@@ -1366,28 +1366,42 @@ func (m *manager) publishReview(name string, discard bool, res *review.ApplyResu
 
 // reviewAtStop updates the summary of the review state of a sandbox in review
 // mode before a stop (checkAtStop), so that inspect and remove show the number
-// of changes while the sandbox is stopped. It lists the changes for at most
-// reviewStopTimeout, and gives up on an error: the state then stays Unchecked.
-// last tells that no process of the sandbox runs.
+// of changes while the sandbox is stopped. It gives up on an error: the state
+// then stays Unchecked. last tells that no process of the sandbox runs.
 func (m *manager) reviewAtStop(ctx context.Context, e *entry, last bool) {
+	m.observeSandbox(ctx, e, true, last)
+}
+
+// countReview is reviewAtStop for a sandbox in review mode that stopped before
+// the manager could count its changes. It works when the driver reads the
+// upper layer of a stopped sandbox (backend.ReviewReader).
+func (m *manager) countReview(ctx context.Context, e *entry) {
+	m.observeSandbox(ctx, e, false, true)
+}
+
+// observeSandbox lists the changes of a sandbox in review mode one time, for at
+// most reviewStopTimeout, and puts their number in the review state. running
+// and last are as for openReview and observeReview. The caller holds the
+// operation lock of e.
+func (m *manager) observeSandbox(ctx context.Context, e *entry, running, last bool) {
 	sb, _ := m.snapshot(e)
 	ctx, cancel := context.WithTimeout(ctx, reviewStopTimeout)
 	defer cancel()
-	r, xerr := m.openReview(ctx, e, true, true)
+	r, xerr := m.openReview(ctx, e, true, running)
 	if xerr != nil {
-		m.log.Info("cannot count the review changes of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
+		m.log.Info("cannot count the review changes of a sandbox", "sandbox", sb.Name, "err", xerr.Message)
 		return
 	}
 	defer r.close()
 	d, xerr := r.compare(ctx, compareOptions{})
 	if xerr != nil {
-		m.log.Info("cannot count the review changes of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
+		m.log.Info("cannot count the review changes of a sandbox", "sandbox", sb.Name, "err", xerr.Message)
 		return
 	}
 	// The caller holds the operation lock, so no apply changes the state in the
 	// meantime. Only a long scan can hold the review lock.
 	if !r.observeReview(ctx, d, last) {
-		m.log.Info("cannot keep the number of the review changes of a sandbox before its stop", "sandbox", sb.Name)
+		m.log.Info("cannot keep the number of the review changes of a sandbox", "sandbox", sb.Name)
 	}
 }
 

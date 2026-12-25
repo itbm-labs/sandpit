@@ -13,8 +13,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from conftest import Fake, TestServer, upgrade, ws_frame
-from sandpit import DEFAULT_DETACH_KEYS, MAX_FRAME, AsyncClient, Client, DetachedError, RequestError, SandpitError
-from sandpit.attach import (
+from sandpit_sdk import DEFAULT_DETACH_KEYS, MAX_FRAME, AsyncClient, Client, DetachedError, RequestError, SandpitError
+from sandpit_sdk.attach import (
     FRAME_EXIT,
     FRAME_RESIZE,
     FRAME_STDERR,

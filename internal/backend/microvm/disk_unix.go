@@ -21,6 +21,12 @@ func openNoFollow(p string) (*os.File, error) {
 	return os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 }
 
+// openWriteNoFollow opens the file p for writing. It does not follow a
+// symbolic link at p.
+func openWriteNoFollow(p string) (*os.File, error) {
+	return os.OpenFile(p, os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+}
+
 // setSparse marks the new file f as a sparse file. On Unix, a file with a
 // hole is sparse with no mark, so setSparse does nothing.
 func setSparse(*os.File) error { return nil }

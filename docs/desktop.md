@@ -17,8 +17,8 @@ The app needs the CLI and the daemon of the same version. The app is in the
 code, but the releases have no desktop files yet. The project publishes them
 when the app is ready. Until then, build the packages from the source with
 `make desktop-deb`, `make desktop-rpm` or `make desktop-tarball` (see
-[CONTRIBUTING.md](../CONTRIBUTING.md)). The steps below are for the release
-packages.
+[Build the desktop app](dev/building.md#build-the-desktop-app)). The steps
+below are for the release packages.
 
 ### Linux
 
@@ -79,12 +79,17 @@ To install the app for your user only, use the tarball
 
 ### macOS
 
-The app needs macOS 13 or later on a Mac with Apple silicon. The disk
-image `Sandpit_<version>_darwin_arm64.dmg` holds `Sandpit.app`. The app
-bundle also holds the CLI, the daemon and the guest files of the vz
-backend.
+The app needs macOS 13 or later. The disk image holds `Sandpit.app`. Each
+type of Mac has its own disk image:
 
-1. Open the disk image.
+- `Sandpit_<version>_darwin_arm64.dmg` is for a Mac with Apple silicon.
+- `Sandpit_<version>_darwin_amd64.dmg` is for an Intel Mac.
+
+The app bundle also holds the CLI, the daemon, the credential helpers and
+the guest files of the vz backend. For the status of the vz backend on each
+type of Mac, see [macOS](install.md#macos).
+
+1. Open the disk image of your Mac.
 2. Drag `Sandpit.app` to the Applications folder.
 3. Start Sandpit from the Applications folder.
 

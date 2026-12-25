@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestDefaultWindows(t *testing.T) {
 	t.Setenv("SANDPIT_CONFIG_DIR", `D:\config`)
 	t.Setenv("SANDPIT_STATE_DIR", `D:\state`)
 	want := Paths{ConfigDir: `D:\config`, DataDir: `D:\data`, StateDir: `D:\state`, RuntimeDir: `D:\run`}
-	if p, err = Default(); err != nil || p != want {
+	if p, err = Default(); err != nil || !reflect.DeepEqual(p, want) {
 		t.Errorf("all overrides: %+v, %v", p, err)
 	}
 }

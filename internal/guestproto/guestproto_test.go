@@ -7,6 +7,7 @@ import (
 	"net"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -496,4 +497,27 @@ func FuzzReadTyped(f *testing.F) {
 		var end LayerEnd
 		_ = ReadJSON(bytes.NewReader(b), &end)
 	})
+}
+
+// A stop timeout of 0 must reach the guest agent: a request with 0 has no
+// timeout, and the guest agent then waits for its default of 10 seconds.
+func TestShutdownTimeoutMS(t *testing.T) {
+	for _, tt := range []struct {
+		in   time.Duration
+		want int
+	}{
+		{0, 1},
+		{-time.Second, 1},
+		{time.Microsecond, 1},
+		{time.Second, 1000},
+		{24 * time.Hour, 86400000},
+	} {
+		if got := ShutdownTimeoutMS(tt.in); got != tt.want {
+			t.Errorf("ShutdownTimeoutMS(%v) = %d, want %d", tt.in, got, tt.want)
+		}
+	}
+	b, err := json.Marshal(Request{Op: OpShutdown, TimeoutMS: ShutdownTimeoutMS(0)})
+	if err != nil || !strings.Contains(string(b), `"timeout_ms":1`) {
+		t.Errorf("the request with a timeout of 0 is %s, %v", b, err)
+	}
 }

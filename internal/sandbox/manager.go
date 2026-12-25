@@ -18,6 +18,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/fsevents"
 	"github.com/itbm-labs/sandpit/internal/gateway"
@@ -53,8 +54,10 @@ const (
 	// more disk than its limit.
 	diskStopTimeout    = time.Second
 	defaultHookTimeout = 30 * time.Second
-	// removeStopTimeout is the stop timeout of a forced remove.
-	removeStopTimeout = 3 * time.Second
+	// removeStopTimeout is the stop timeout of a forced remove. It is
+	// short, because the user asked for the end of the sandbox. It is not
+	// 0, so that a program can finish a write to the workspace on the host.
+	removeStopTimeout = time.Second
 	// closeWait is the time that Close waits for running operations.
 	closeWait = 15 * time.Second
 	// usageTTL is the age of a cached disk usage value that Get and List
@@ -97,6 +100,15 @@ type entry struct {
 	// usageDone is not nil while a disk usage measurement runs. It closes
 	// when the measurement ends.
 	usageDone chan struct{}
+	// diskLevel is the last alert level of the disk use (diskLevel).
+	diskLevel int
+	// users is the number of clients that use the sandbox now
+	// (activity.go).
+	users int
+
+	// logs are the logs of the sandbox (logs.go), or nil. It is guarded by
+	// manager.mu.
+	logs *logBook
 
 	// cancelPull stops the template pull of the running operation, or is
 	// nil. removeWanted is true while a forced remove waits for the
@@ -249,6 +261,8 @@ type manager struct {
 	startTimeout   time.Duration
 	pullTimeout    time.Duration
 	diskInterval   time.Duration
+	clockInterval  time.Duration
+	useInterval    time.Duration
 	hookTimeout    time.Duration
 	backoffMin     time.Duration
 	backoffMax     time.Duration
@@ -309,13 +323,15 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		startTimeout:   defaultStartTimeout,
 		pullTimeout:    defaultPullTimeout,
 		diskInterval:   defaultDiskInterval,
+		clockInterval:  defaultClockInterval,
+		useInterval:    defaultUseInterval,
 		hookTimeout:    defaultHookTimeout,
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,
 		gitIdentity:    workspace.GitIdentity,
 		createWorktree: workspace.CreateWorktree,
 		saveTimeout:    defaultSaveTimeout,
-		diskFree:       diskFree,
+		diskFree:       diskspace.Free,
 		helperLocks:    map[string]*keyLock{},
 		helperJobs:     map[string]bool{},
 		helperKick:     make(chan struct{}, 1),
@@ -343,7 +359,13 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	} else {
 		m.gw = dropGateway{}
 	}
-	for _, d := range []string{opts.Paths.ConfigDir, opts.Paths.DataDir, opts.Paths.StateDir, opts.Paths.RuntimeDir} {
+	folders := []string{opts.Paths.ConfigDir, opts.Paths.DataDir, opts.Paths.StateDir, opts.Paths.RuntimeDir}
+	for _, d := range opts.Paths.Earlier {
+		if _, err := os.Lstat(d); err == nil {
+			folders = append(folders, d)
+		}
+	}
+	for _, d := range folders {
 		if d == "" {
 			continue
 		}
@@ -374,8 +396,12 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		return nil, err
 	}
 	// Templates that lost their last reference while a sandbox of an
-	// earlier daemon used them.
-	m.goBackground(m.pruneTemplates)
+	// earlier daemon used them, and root file systems that no template
+	// names.
+	m.goBackground(func() {
+		m.pruneTemplates()
+		m.removeOrphanRootfs()
+	})
 	// Warm the cache of the backend checks, so that the first create does
 	// not wait for a slow check.
 	for _, d := range m.drivers {
@@ -439,6 +465,10 @@ func (m *manager) load(ctx context.Context) error {
 			docker := m.settings().DockerEnabled()
 			sb.Docker, migrate = &docker, true
 		}
+		if sb.LastUsedAt.IsZero() {
+			sb.LastUsedAt = oldLastUse(dir, sb.CreatedAt)
+			migrate = migrate || !sb.LastUsedAt.IsZero()
+		}
 		m.reservePorts(sb)
 		e := newEntry(sb, ag)
 		if sb.Mode == ModeReview {
@@ -478,7 +508,20 @@ func (m *manager) load(ctx context.Context) error {
 	if len(orphans) > 0 {
 		m.goBackground(func() { m.removeOrphans(orphans) })
 	}
+	m.goBackground(m.removeOldLogs)
 	return nil
+}
+
+// oldLastUse returns the last use of a sandbox of an older daemon, which did
+// not record it: the time of the last change of its state, for example the
+// last stop. It returns zero when the state did not change after the create,
+// because the sandbox then never ran.
+func oldLastUse(dir string, created time.Time) time.Time {
+	fi, err := os.Stat(filepath.Join(dir, stateFileName))
+	if err != nil || created.IsZero() || fi.ModTime().Sub(created) < time.Minute {
+		return time.Time{}
+	}
+	return fi.ModTime().UTC()
 }
 
 // recover sets the template rules of a loaded sandbox and fixes its state:
@@ -488,6 +531,7 @@ func (m *manager) load(ctx context.Context) error {
 func (m *manager) recover(ctx context.Context, e *entry) {
 	sb, ag := m.snapshot(e)
 	m.setTemplateRules(sb.Name, ag.Rules)
+	m.addBaselineRun(sb)
 	drv := m.drivers[sb.Backend]
 	st := backend.Status{State: backend.StateStopped}
 	var statusErr error
@@ -507,7 +551,11 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		}
 		return
 	}
-	state, msg, startedAt := sb.State, sb.Error, sb.StartedAt
+	if st.State == backend.StateRunning && st.Unreachable && sb.State != StateCreating {
+		m.recoverUnreachable(e, drv, sb)
+		return
+	}
+	state, msg, startedAt, reason := sb.State, sb.Error, sb.StartedAt, ""
 	reconnect, unguarded := false, false
 	switch {
 	case sb.State == StateCreating:
@@ -538,28 +586,40 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		// The sandbox stopped while no daemon watched its Git
 		// directories.
 		state, startedAt = StateStopped, time.Time{}
+		if st.StopReason != "" {
+			reason, msg = endedBy(sb, st)
+		}
 		unguarded = true
+		m.logBook(e).endRun()
 	}
 	if state != sb.State || msg != sb.Error || !startedAt.Equal(sb.StartedAt) {
 		m.log.Info("sandbox state fixed after a restart", "sandbox", sb.Name, "old", sb.State, "state", state)
 		m.mu.Lock()
 		e.sb.State, e.sb.Error, e.sb.StartedAt = state, msg, startedAt
+		if state != StateStopped || reason != "" {
+			e.sb.StopReason = reason
+		}
+		e.sb.settle()
 		m.mu.Unlock()
 		if err := m.save(e); err != nil {
 			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
 		}
 	}
+	m.alertEnded(sb, reason, msg)
 	if unguarded {
-		// auto-restart@1 starts the sandbox again later (kit_restart.go).
-		// sb has the state of the state file.
-		m.kitAutoRestart(e, sb.Name, sb.State)
 		// Restore the Git directories now, before the user runs Git on
-		// the host, and not only at the next start.
-		sb, _ := m.snapshot(e)
+		// the host, and not only at the next start. sb has the mounts of
+		// the run that ended, and e.sb can have those of an update.
 		m.restoreAfterOutage(sb)
 		m.endHostFiles(e)
 		// In the background: a walk of a large folder can take some seconds.
 		m.goBackground(func() { m.giveBackAtStop(m.ctx, e) })
+	}
+	if !reconnect && drv != nil && statusErr == nil && (state == StateStopped || state == StateError) {
+		// The restart policy (restart.go) and auto-restart@1
+		// (kit_restart.go) start the sandbox again later. sb has the state
+		// of the state file.
+		m.restartAtLoad(e, sb.Name, sb.State)
 	}
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
@@ -581,6 +641,71 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		// A clone that the last daemon did not finish.
 		m.resumeClone(e)
 	}
+}
+
+// recoverUnreachable stops the helper of a loaded sandbox that runs with no
+// runtime files. A stop can take some seconds, so it runs in the
+// background: the API of the daemon must answer soon after the start, also
+// when many sandboxes are in this state. The sandbox has the state stopping
+// until then. The state file keeps the state sb, so that the next daemon
+// does the same if this one stops first.
+func (m *manager) recoverUnreachable(e *entry, drv backend.Driver, sb *Sandbox) {
+	m.mu.Lock()
+	e.sb.State, e.sb.Error = StateStopping, ""
+	m.mu.Unlock()
+	m.goBackground(func() {
+		if err := lockEntry(m.ctx, e); err != nil {
+			return
+		}
+		defer unlockEntry(e)
+		// Another operation, for example a start, can have the sandbox now.
+		m.mu.Lock()
+		done := e.gone || e.rt != nil || e.sb.State != StateStopping
+		m.mu.Unlock()
+		if done {
+			return
+		}
+		state, msg, startedAt, ended := StateStopped, "", time.Time{}, true
+		ran := sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping
+		if !ran {
+			state, msg, startedAt = sb.State, sb.Error, sb.StartedAt
+		}
+		if st, err := drv.Status(m.ctx, sb.ID); err == nil && st.State == backend.StateRunning && !m.stopUnreachable(m.ctx, drv, sb, st) {
+			if m.ctx.Err() != nil {
+				return
+			}
+			state, startedAt, ended = StateError, time.Time{}, false
+			msg = "another program removed the runtime files of the sandbox, and its helper did not stop; try again: sandpit stop " + sb.Name
+		}
+		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = state, msg, startedAt })
+		if !ended {
+			return
+		}
+		// The rest is as in recover: no daemon watched the logs and the Git
+		// directories, and the restart policy can start the sandbox again.
+		if ran {
+			m.logBook(e).endRun()
+			m.restoreAfterOutage(sb)
+		}
+		m.restartAtLoad(e, sb.Name, sb.State)
+	})
+}
+
+// stopUnreachable stops a helper that runs with no runtime files (see
+// backend.Status), and tells if it did so. No new daemon can connect to such
+// a helper, and a second helper cannot start while it has the disk.
+func (m *manager) stopUnreachable(ctx context.Context, drv backend.Driver, sb *Sandbox, st backend.Status) bool {
+	if drv == nil || st.State != backend.StateRunning || !st.Unreachable {
+		return false
+	}
+	m.log.Warn("the runtime files of a running sandbox are gone; the manager stops it", "sandbox", sb.Name)
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := drv.Stop(cctx, sb.ID, defaultStopTimeout); err != nil {
+		m.log.Warn("cannot stop a sandbox", "sandbox", sb.Name, "err", err)
+		return false
+	}
+	return true
 }
 
 // finishCreate finishes a create that a crash interrupted: when the
@@ -631,6 +756,21 @@ func (m *manager) removeOrphans(ids []string) {
 		}
 		_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 		_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
+	}
+}
+
+// removeOrphanRootfs removes the root file systems in the template store
+// that no template names and that no sandbox uses.
+func (m *manager) removeOrphanRootfs() {
+	if m.tpl == nil {
+		return
+	}
+	n, err := m.tpl.RemoveOrphans(m.ctx, m.digestInUse)
+	switch {
+	case err != nil:
+		m.log.Debug("cannot look for root file systems that no template names", "err", err)
+	case n > 0:
+		m.log.Info("removed root file systems that no template names", "bytes", n)
 	}
 }
 
@@ -702,7 +842,14 @@ func (m *manager) lookup(key string) (*entry, *Error) {
 func (m *manager) snapshot(e *entry) (*Sandbox, agentState) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return cloneSandbox(e.sb), e.ag.clone()
+	sb := cloneSandbox(e.sb)
+	if e.users > 0 {
+		sb.LastUsedAt = time.Now()
+	}
+	if e.rt != nil {
+		sb.NetReceived, sb.NetSent = e.rt.gsb.Traffic.Received(), e.rt.gsb.Traffic.Sent()
+	}
+	return sb, e.ag.clone()
 }
 
 // lockEntry takes the operation lock of a sandbox.
@@ -749,6 +896,14 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	}
 	oldState, oldErr := e.sb.State, e.sb.Error
 	f(e.sb)
+	if e.sb.State != StateStopped && e.sb.State != StateStopping {
+		e.sb.StopReason = ""
+	}
+	e.sb.settle()
+	if e.sb.State == StateRunning && oldState != StateRunning {
+		// A start counts as a use.
+		e.sb.LastUsedAt = time.Now()
+	}
 	changed := e.sb.State != oldState || e.sb.Error != oldErr
 	id, name, state, msg := e.sb.ID, e.sb.Name, e.sb.State, e.sb.Error
 	m.mu.Unlock()
@@ -760,11 +915,22 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	}
 }
 
+// settle changes the fields of sb that follow from its state. A sandbox that
+// runs keeps running after a restart of the daemon (Sandbox.KeepRunning),
+// and a stopped sandbox gets the settings that waited for its stop.
+func (sb *Sandbox) settle() {
+	switch sb.State {
+	case StateRunning:
+		sb.KeepRunning = true
+	case StateStopped:
+		sb.applyPending()
+	}
+}
+
 // setState sets the state and the error of a sandbox.
 func (m *manager) setState(e *entry, s State, msg string) {
 	m.update(e, func(sb *Sandbox) {
-		sb.State = s
-		sb.Error = msg
+		sb.State, sb.Error, sb.StopReason = s, msg, ""
 	})
 }
 
@@ -824,14 +990,9 @@ func (m *manager) pruneTemplatesAfter(opID string) {
 	if m.tpl == nil {
 		return
 	}
-	m.mu.Lock()
-	for _, e := range m.byID {
-		if !e.gone && e.sb.State == StateCreating {
-			m.mu.Unlock()
-			return
-		}
+	if m.creating() != "" {
+		return
 	}
-	m.mu.Unlock()
 	freed, err := m.tpl.PruneDangling(m.digestInUse)
 	if err != nil {
 		m.log.Warn("cannot remove the templates that no sandbox uses", "err", err)
@@ -906,15 +1067,10 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	if sb.State == StateRunning {
 		// The two calls go to different processes, so they run at the
 		// same time.
-		type usage struct{ mem, cpu int64 }
-		u := make(chan usage, 1)
-		go func() {
-			mem, cpu := m.helperUsage(ctx, e)
-			u <- usage{mem, cpu}
-		}()
+		u := make(chan hostUse, 1)
+		go func() { u <- m.helperUsage(ctx, e) }()
 		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
-		got := <-u
-		sb.MemoryUsage, sb.CPUUsage = got.mem, got.cpu
+		sb.setHostUse(<-u)
 	}
 	sb.PortStatus = m.portStatus(e)
 	sb.SharedWith = m.sharedWith(sb)
@@ -934,37 +1090,54 @@ const maxCPUUsage = 1 << 62
 // memoryUsage returns the bytes of memory that a running sandbox uses on
 // the host, from the helper (OpStats), or 0 when the helper cannot tell.
 func (m *manager) memoryUsage(ctx context.Context, e *entry) int64 {
-	mem, _ := m.helperUsage(ctx, e)
-	return mem
+	return m.helperUsage(ctx, e).mem
+}
+
+// hostUse is what a sandbox uses on the host, as its helper tells it.
+type hostUse struct {
+	// mem is the memory in bytes and cpu the CPU time in nanoseconds. A
+	// value is 0 when the helper cannot tell.
+	mem, cpu int64
+	// kill is nil when the kernel killed no process, or when the helper
+	// cannot tell.
+	kill *MemoryKill
+}
+
+// setHostUse sets the fields of sb that come from the helper.
+func (sb *Sandbox) setHostUse(u hostUse) {
+	sb.MemoryUsage, sb.CPUUsage, sb.MemoryKill = u.mem, u.cpu, u.kill
 }
 
 // helperUsage asks the helper of a running sandbox for its counters
-// (OpStats), and returns the bytes of memory that the sandbox uses on the
-// host and the CPU time in nanoseconds that it used. A value is 0 when the
-// helper cannot tell. The answer comes from the helper, so helperUsage
-// accepts only a known source and a value that can be real.
-func (m *manager) helperUsage(ctx context.Context, e *entry) (mem, cpu int64) {
+// (OpStats). The answer comes from the helper, so helperUsage accepts only a
+// known source and a value that can be real. When the helper cannot measure
+// a microVM, the values come from its guest (guestUsage).
+func (m *manager) helperUsage(ctx context.Context, e *entry) (u hostUse) {
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
-		return 0, 0
+		return u
 	}
 	resp, ok := rt.helperStats(ctx)
 	if !ok {
-		return 0, 0
+		return u
+	}
+	if resp.MemorySource == "" && resp.CPUSource == "" {
+		u.mem, u.cpu = rt.guestUsage(ctx)
 	}
 	switch resp.MemorySource {
 	case helperproto.MemorySourceCgroup, helperproto.MemorySourcePSS, helperproto.MemorySourceRSS:
 		if resp.MemoryBytes > 0 && resp.MemoryBytes <= maxMemoryUsage {
-			mem = resp.MemoryBytes
+			u.mem = resp.MemoryBytes
 		}
 	}
 	switch resp.CPUSource {
 	case helperproto.CPUSourceCgroup, helperproto.CPUSourceProc, helperproto.CPUSourceRusage:
 		if resp.CPUNanos > 0 && resp.CPUNanos <= maxCPUUsage {
-			cpu = resp.CPUNanos
+			u.cpu = resp.CPUNanos
 		}
 	}
-	return mem, cpu
+	u.kill = memoryKill(resp, time.Now())
+	return u
 }
 
 // maxUsageCalls is the largest number of helpers that List with Usage asks
@@ -985,7 +1158,7 @@ func (m *manager) listUsage(ctx context.Context, es []*entry, out []*Sandbox) {
 		sem <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-sem }()
-			sb.MemoryUsage, sb.CPUUsage = m.helperUsage(ctx, e)
+			sb.setHostUse(m.helperUsage(ctx, e))
 		})
 	}
 	wg.Wait()
@@ -1183,7 +1356,7 @@ func (m *manager) diskUsage(ctx context.Context) (int64, []Usage) {
 	for _, e := range es {
 		n := m.usageFor(ctx, e, true)
 		m.mu.Lock()
-		out = append(out, Usage{ID: e.sb.ID, Name: e.sb.Name, Bytes: n})
+		out = append(out, Usage{ID: e.sb.ID, Name: e.sb.Name, Bytes: n, Limit: e.sb.Resources.DiskBytes, State: e.sb.State, LastUsedAt: e.sb.LastUsedAt})
 		m.mu.Unlock()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

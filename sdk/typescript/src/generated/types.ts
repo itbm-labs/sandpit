@@ -203,6 +203,9 @@ export type McpTool = components["schemas"]["McpTool"];
 /** The schema McpTransport of the API. */
 export type McpTransport = components["schemas"]["McpTransport"];
 
+/** The schema MemoryKill of the API. */
+export type MemoryKill = components["schemas"]["MemoryKill"];
+
 /** The schema MirrorClear of the API. */
 export type MirrorClear = components["schemas"]["MirrorClear"];
 
@@ -277,6 +280,9 @@ export type RemoteTLSAccess = components["schemas"]["RemoteTLSAccess"];
 
 /** The schema Resources of the API. */
 export type Resources = components["schemas"]["Resources"];
+
+/** The schema RestartPolicy of the API. */
+export type RestartPolicy = components["schemas"]["RestartPolicy"];
 
 /** The schema ReviewApply of the API. */
 export type ReviewApply = components["schemas"]["ReviewApply"];
@@ -368,14 +374,26 @@ export type SandboxKit = components["schemas"]["SandboxKit"];
 /** The schema SandboxKitSummary of the API. */
 export type SandboxKitSummary = components["schemas"]["SandboxKitSummary"];
 
+/** The schema SandboxLogEntry of the API. */
+export type SandboxLogEntry = components["schemas"]["SandboxLogEntry"];
+
+/** The schema SandboxLogSource of the API. */
+export type SandboxLogSource = components["schemas"]["SandboxLogSource"];
+
 /** The schema SandboxMcp of the API. */
 export type SandboxMcp = components["schemas"]["SandboxMcp"];
+
+/** The schema SandboxPending of the API. */
+export type SandboxPending = components["schemas"]["SandboxPending"];
 
 /** The schema SandboxRecreate of the API. */
 export type SandboxRecreate = components["schemas"]["SandboxRecreate"];
 
 /** The schema SandboxState of the API. */
 export type SandboxState = components["schemas"]["SandboxState"];
+
+/** The schema SandboxUpdate of the API. */
+export type SandboxUpdate = components["schemas"]["SandboxUpdate"];
 
 /** The schema SandboxUsage of the API. */
 export type SandboxUsage = components["schemas"]["SandboxUsage"];
@@ -437,6 +455,12 @@ export type TLSClientCreate = components["schemas"]["TLSClientCreate"];
 /** The schema Template of the API. */
 export type Template = components["schemas"]["Template"];
 
+/** The schema TemplatePrune of the API. */
+export type TemplatePrune = components["schemas"]["TemplatePrune"];
+
+/** The schema TemplatePruneResult of the API. */
+export type TemplatePruneResult = components["schemas"]["TemplatePruneResult"];
+
 /** The schema TemplatePull of the API. */
 export type TemplatePull = components["schemas"]["TemplatePull"];
 
@@ -469,6 +493,9 @@ export type VolumeList = components["schemas"]["VolumeList"];
 
 /** The schema VolumeStorage of the API. */
 export type VolumeStorage = components["schemas"]["VolumeStorage"];
+
+/** The schema VolumeUsage of the API. */
+export type VolumeUsage = components["schemas"]["VolumeUsage"];
 
 /** The schema WorkspaceMode of the API. */
 export type WorkspaceMode = components["schemas"]["WorkspaceMode"];

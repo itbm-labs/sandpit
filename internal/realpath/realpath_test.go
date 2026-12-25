@@ -15,12 +15,12 @@ import (
 var directOK = map[string]bool{
 	"internal/realpath/realpath_other.go":            true,
 	"internal/realpath/realpath_windows.go":          true,
-	"internal/backend/gvisor/find_linux.go":          true,
 	"internal/backend/gvisor/runscpath/runscpath.go": true,
 	"internal/cli/doctor.go":                         true,
 	"internal/daemon/drivers_plugin_unix.go":         true,
 	"internal/guest/agent/files.go":                  true,
 	"internal/guest/agent/fsutil.go":                 true,
+	"internal/nsexec/nsexec.go":                      true,
 	"internal/vmm/vz/profile.go":                     true,
 	"test/kittck/adapter/state.go":                   true,
 	"desktop/internal/locate/locate.go":              true,

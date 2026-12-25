@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
@@ -498,7 +499,7 @@ func TestReviewHiddenNotice(t *testing.T) {
 				if got := h.errs(); !strings.Contains(got, want) || want == "" && strings.Contains(got, ".git") {
 					t.Errorf("%s, %q with %d changes: stderr %q, want %q", tc.name, args, len(changes), got, want)
 				}
-				tip := "Tip: --shadow node_modules keeps the dependencies out of the review. It is an option for a new sandbox.\n"
+				tip := "Tip: sandpit update box --shadow node_modules keeps the dependencies out of the review.\n"
 				if got := h.errs(); strings.Contains(got, tip) != (tc.name == "ignored") {
 					t.Errorf("%s, %q: stderr %q, want the tip only for many ignored changes", tc.name, args, got)
 				}
@@ -892,13 +893,16 @@ func TestApplyMerge(t *testing.T) {
 // TestApplyOldDaemon checks the error of a daemon that does not know an
 // option.
 func TestApplyOldDaemon(t *testing.T) {
-	err := oldDaemonError(&client.Error{Code: client.CodeInvalid, Message: `bad JSON body: unknown field "merge"`})
-	var ce *sandpitError
-	if !errors.As(err, &ce) || !strings.Contains(ce.msg, "the daemon is older than this command") || !strings.Contains(ce.hint, "sandpit daemon stop") {
-		t.Errorf("error %#v", err)
+	a := &app{host: "local"}
+	for field, want := range map[string]string{"merge": "use --merge", "conflict_markers": "use --conflict-markers", "expect": `use the setting "expect"`} {
+		err := a.applyError(&client.Error{Status: http.StatusBadRequest, Code: client.CodeInvalid, Message: fmt.Sprintf("bad JSON body: unknown field %q", field)})
+		var ce *sandpitError
+		if !errors.As(err, &ce) || !strings.Contains(ce.msg, "the daemon is older than this CLI and cannot "+want) || !strings.Contains(ce.hint, "sandpit daemon restart") {
+			t.Errorf("%s: error %#v", field, err)
+		}
 	}
 	other := &client.Error{Code: client.CodeInvalid, Message: "no change matches the path"}
-	if err := oldDaemonError(other); err != error(other) {
+	if err := a.applyError(other); err != error(other) {
 		t.Errorf("error %#v", err)
 	}
 }

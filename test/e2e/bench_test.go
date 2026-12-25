@@ -2,11 +2,11 @@
 
 package e2e
 
-// The benchmarks of phase 2 measure one backend: the start of a sandbox,
-// exec, file operations, the time until the guest sees a change of the
-// host, the replay of host file events, and memory. docs/design/benchmark.md
-// gives the method and the results. Run them with "make bench" (see
-// CONTRIBUTING.md), for example:
+// The benchmarks measure one backend: the start of a sandbox, exec, file
+// operations, the time until the guest sees a change of the host, the replay
+// of host file events, and memory. docs/design/benchmark.md gives the method
+// and the results. Run them with "make bench" (see docs/dev/testing.md), for
+// example:
 //
 //	make bench BENCH_BACKEND=gvisor BENCH_COUNT=10
 //
@@ -199,47 +199,6 @@ func benchBox(b *testing.B, d *Daemon) (name, ws string) {
 		b.Fatal(box.err)
 	}
 	return box.name, box.ws
-}
-
-// The programs that hostProgram built in this run.
-var hostPrograms struct {
-	mu    sync.Mutex
-	built map[string]string
-}
-
-// hostProgram returns a build of the program in testdata/NAME for the
-// host, for the host baseline. On Linux, the static build of staticProgram
-// runs on the host too. On another system, hostProgram builds the program
-// with the go command, one time for each run. It skips the benchmark when
-// there is no go command.
-func hostProgram(b testing.TB, name string) string {
-	b.Helper()
-	if runtime.GOOS == "linux" {
-		return staticProgram(b, name)
-	}
-	goTool, err := exec.LookPath("go")
-	if err != nil {
-		b.Skipf("the host baseline builds testdata/%s and needs the go command", name)
-	}
-	hostPrograms.mu.Lock()
-	defer hostPrograms.mu.Unlock()
-	if bin, ok := hostPrograms.built[name]; ok {
-		return bin
-	}
-	dir := filepath.Join(suite.tmp, "programs-host")
-	mkdir(b, dir)
-	bin := filepath.Join(dir, name)
-	build := exec.Command(goTool, "build", "-trimpath", "-o", bin, ".")
-	build.Dir = filepath.Join(packageDir(), "testdata", name)
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		b.Fatalf("build the test program testdata/%s for the host: %v\n%s", name, err, out)
-	}
-	if hostPrograms.built == nil {
-		hostPrograms.built = map[string]string{}
-	}
-	hostPrograms.built[name] = bin
-	return bin
 }
 
 // fsResult is the output of "fsbench run".

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -37,6 +38,20 @@ type ShadowMatch struct {
 	Type fs.FileMode
 	// Pattern is the index of the first pattern that matches.
 	Pattern int
+}
+
+// ShadowPattern returns the pattern of a value of --shadow. text is the value,
+// and rel is its clean path relative to the workspace, with slashes. A pattern
+// with a slash starts at the workspace, as "./.env*" does.
+func ShadowPattern(text, rel string) (review.Pattern, error) {
+	text, dir := strings.CutSuffix(filepath.ToSlash(text), "/")
+	if strings.Contains(text, "/") {
+		rel = "/" + rel
+	}
+	if dir {
+		rel += "/"
+	}
+	return review.ParsePattern(rel)
 }
 
 // FindShadows returns the paths in dir that one of the patterns matches, the

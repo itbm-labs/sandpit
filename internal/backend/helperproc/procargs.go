@@ -49,5 +49,15 @@ func parseProcArgs(data []byte) ([]string, error) {
 // matchHelperArgs tells if args are "<program> <subcommand> --config
 // <config>".
 func matchHelperArgs(args []string, subcommand, config string) bool {
-	return len(args) == 4 && args[1] == subcommand && args[2] == "--config" && args[3] == config
+	c, ok := helperArg(args, subcommand)
+	return ok && c == config
+}
+
+// helperArg returns the config of the arguments "<program> <subcommand>
+// --config <config>". It returns false for other arguments.
+func helperArg(args []string, subcommand string) (string, bool) {
+	if len(args) != 4 || args[1] != subcommand || args[2] != "--config" {
+		return "", false
+	}
+	return args[3], true
 }

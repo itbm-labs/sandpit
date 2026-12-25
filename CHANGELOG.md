@@ -1,0 +1,77 @@
+# Changelog
+
+This file lists the changes that a user of Sandpit can see. The format
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
+version numbers follow [Semantic Versioning](https://semver.org/). Before
+version 1.0, a minor version can have a change that is not compatible. The
+entry then says so.
+
+## [Unreleased]
+
+There is no release yet. The `main` branch has the features in this
+section.
+
+### Added
+
+Sandboxes and workspaces:
+
+- Sandboxes for coding agents on Linux: microVMs with libkrun on hosts with
+  KVM, and gVisor on other hosts. The setting `auto` selects the backend.
+- The agents Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode, Kiro
+  CLI and Docker Agent, and a plain shell.
+- The workspace modes direct, mountless, clone and review. In review mode,
+  `sandpit diff` shows the changes and `sandpit apply` copies them to the
+  host.
+- Checks of the Git hooks and the Git configuration that a sandbox can
+  write.
+- Docker Engine in each sandbox, with a registry mirror on the host.
+- Published ports, a virtual screen and the replay of host file events.
+- Environment files (`sandpit.yaml`), saved templates and kits.
+- `sandpit move`, which moves a sandbox to another daemon.
+
+Network and credentials:
+
+- A gateway for all network traffic, with presets, rules for hosts, CIDR
+  ranges, HTTP methods and paths, DNS filtering, approvals and a policy
+  log.
+- Credential injection on the host for built-in services and custom
+  secrets, with rate limits. The sandbox sees only placeholders.
+- OAuth logins for Claude Code, Codex and Gemini CLI, with the tokens on
+  the host.
+- SSH agent forwarding with an approval for each signature.
+- Credential helpers for 1Password, HashiCorp Vault, AWS, Google Cloud and
+  Azure.
+- The MCP gateway, which keeps the credentials of MCP servers on the host.
+
+Clients and administration:
+
+- The CLI, the terminal dashboard (`sandpit tui`) and `sandpit mcp serve`.
+- The REST API, with an OpenAPI file and SDKs for Go, TypeScript and
+  Python. The import name of the Python SDK is `sandpit_sdk`.
+- VS Code and Cursor in a sandbox over SSH.
+- Remote daemons over SSH and TLS, with API tokens that have a scope.
+- A signed organisation policy, event sinks, hooks and driver plug-ins.
+
+Releases and security:
+
+- Signed checksums, SBOMs and an attestation of the build for the files of a
+  release. See [Verify a release](docs/install.md#verify-a-release).
+- [Examples](examples/README.md): an environment file, a template, a program
+  with the Python SDK and a CI job.
+
+In the code, but not in the release files yet:
+
+- The vz backend for macOS and the openvmm backend for Windows.
+- The desktop app for Linux, macOS and Windows.
+
+### Known limits
+
+- No macOS or Windows packages, and no apt or dnf repository. See
+  [Install Sandpit](docs/install.md).
+- The npm and PyPI packages of the SDKs are not published. See
+  [Install the SDKs](docs/sdks.md#install-the-sdks).
+- No test boots a libkrun microVM on Arm64.
+- [What Sandpit does not protect against](docs/security.md#what-sandpit-does-not-protect-against)
+  lists the limits of the isolation.
+
+[Unreleased]: https://github.com/itbm-labs/sandpit/commits/main

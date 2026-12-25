@@ -3,7 +3,9 @@ package agent
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -135,13 +137,18 @@ func TestProbeDisk(t *testing.T) {
 // sysRecorder is a fake vmSys. It records each call, with the boot share
 // as "B" and the new root as "R".
 type sysRecorder struct {
-	mu       sync.Mutex
-	calls    []string
-	boot     string
-	root     string
-	mounted  map[string]bool
-	mkfsErr  error
+	mu      sync.Mutex
+	calls   []string
+	boot    string
+	root    string
+	mounted map[string]bool
+	mkfsErr error
+	// resizeErr is the error of a resize.
+	resizeErr error
+	// mountErr has the errors of mounts, by the target or by the options.
 	mountErr map[string]error
+	// rootFiles tells that vmSys.ownedByRoot answers yes.
+	rootFiles bool
 }
 
 func (r *sysRecorder) rel(p string) string {
@@ -166,7 +173,7 @@ func (r *sysRecorder) sys() vmSys {
 	return vmSys{
 		mount: func(source, target, fstype string, flags uintptr, data string) error {
 			r.add("mount %s %s %s %s %s", dash(fstype), dash(r.rel(source)), r.rel(target), dash(flagNames(flags)), dash(r.relList(data)))
-			return r.mountErr[r.rel(target)]
+			return cmp.Or(r.mountErr[r.rel(target)], r.mountErr[data])
 		},
 		unmount: func(target string, flags int) error {
 			r.add("unmount %s", r.rel(target))
@@ -187,6 +194,11 @@ func (r *sysRecorder) sys() vmSys {
 		chown: func(p string, uid, gid int) error {
 			r.add("chown %s %d:%d", r.rel(p), uid, gid)
 			return nil
+		},
+		ownedByRoot: func(fs.FileInfo) bool { return r.rootFiles },
+		resize: func(dir string, blocks uint64) error {
+			r.add("resize %s %d", r.rel(dir), blocks)
+			return r.resizeErr
 		},
 	}
 }
@@ -547,6 +559,116 @@ func TestStage0SandboxSecondBoot(t *testing.T) {
 	}
 }
 
+// testExt4 returns the start of an ext4 file system of blocks blocks of
+// 4 KiB: only the fields of the superblock that stage 0 reads.
+func testExt4(blocks uint64) []byte {
+	b := make([]byte, 8192)
+	b[ext4MagicOffset], b[ext4MagicOffset+1] = 0x53, 0xef
+	binary.LittleEndian.PutUint32(b[1024+0x04:], uint32(blocks))
+	binary.LittleEndian.PutUint32(b[1024+0x18:], 2)
+	binary.LittleEndian.PutUint32(b[1024+0x60:], 0x2c2)
+	binary.LittleEndian.PutUint32(b[1024+0x150:], uint32(blocks>>32))
+	return b
+}
+
+// When the disk is larger than its file system, stage 0 makes the file
+// system larger. A failure does not stop the boot.
+func TestStage0GrowDisk(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		blocks uint64
+		size   int64
+		err    error
+		want   string
+		log    string
+	}{
+		{"same size", 256, 1 << 20, nil, "", ""},
+		{"larger", 256, 3<<20 + 512, nil, "resize B/mnt/rw 768", "from 256 to 768 blocks"},
+		{"more than 32 bits", 1 << 32, 1<<44 + 8192, nil, "resize B/mnt/rw 4294967298", ""},
+		{"failure", 256, 2 << 20, unix.EPERM, "resize B/mnt/rw 512", "cannot make the file system of the disk larger: operation not permitted"},
+		{"bad superblock", 0, 2 << 20, nil, "", "the superblock is not valid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newFakeVM(t, sandboxBootConfig(), guestproto.Config{})
+			disk := filepath.Join(v.boot, "dev/vdb")
+			if err := os.WriteFile(disk, testExt4(tc.blocks), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(disk, tc.size); err != nil {
+				t.Skipf("the file system has no file of %d bytes: %v", tc.size, err)
+			}
+			v.rec.resizeErr = tc.err
+			if _, err := v.s.stage0(); err != nil {
+				t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+			}
+			var got string
+			for _, c := range v.rec.calls {
+				if strings.HasPrefix(c, "resize ") {
+					got += c
+				}
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+			if tc.log != "" && !strings.Contains(v.log.String(), tc.log) {
+				t.Errorf("no %q in the log:\n%s", tc.log, v.log.String())
+			}
+		})
+	}
+}
+
+// The real kernel makes a mounted ext4 file system larger. The test needs
+// root, a loop device and mkfs.ext4.
+func TestResizeExt4(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root")
+	}
+	dir := t.TempDir()
+	img, mnt := filepath.Join(dir, "disk"), filepath.Join(dir, "mnt")
+	if err := os.WriteFile(img, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(img, 256<<20); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("mkfs.ext4", "-q", "-F", "-m", "0", "-E", "nodiscard,assume_storage_prezeroed=1", img).CombinedOutput(); err != nil {
+		t.Skipf("mkfs.ext4: %v: %s", err, out)
+	}
+	if err := os.Truncate(img, 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(mnt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("losetup", "--show", "-f", img).CombinedOutput()
+	if err != nil {
+		t.Skipf("losetup: %v: %s", err, out)
+	}
+	dev := strings.TrimSpace(string(out))
+	defer exec.Command("losetup", "-d", dev).Run()
+	if err := unix.Mount(dev, mnt, "ext4", 0, ""); err != nil {
+		t.Skipf("mount: %v", err)
+	}
+	defer unix.Unmount(mnt, 0)
+	now, max, err := ext4Blocks(dev)
+	if err != nil || now != 65536 || max != 262144 {
+		t.Fatalf("ext4Blocks: %d, %d, %v", now, max, err)
+	}
+	if err := resizeExt4(mnt, max); err != nil {
+		if errors.Is(err, unix.EPERM) {
+			t.Skip("needs CAP_SYS_RESOURCE")
+		}
+		t.Fatal(err)
+	}
+	var st unix.Statfs_t
+	if err := unix.Statfs(mnt, &st); err != nil {
+		t.Fatal(err)
+	}
+	if n := st.Blocks * uint64(st.Bsize); n < 900<<20 {
+		t.Errorf("the file system has %d bytes after the resize", n)
+	}
+}
+
 // With ResetRoot, stage 0 removes upper/ and work/ of the read-write disk
 // before it mounts the overlay, and keeps the other folders of the disk.
 func TestStage0SandboxResetRoot(t *testing.T) {
@@ -653,6 +775,25 @@ func TestStage0SandboxErrors(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
+	t.Run("old kernel", func(t *testing.T) {
+		bc := sandboxBootConfig()
+		for i := range bc.Shares {
+			bc.Shares[i].AgentOwner = true
+		}
+		v := newFakeVM(t, bc, guestproto.Config{AgentUID: 4321, AgentGID: 5432})
+		// A kernel without the patch refuses the options.
+		v.rec.mountErr = map[string]error{"uid=4321,gid=5432": unix.EINVAL}
+		if _, err := v.s.stage0(); err != nil {
+			t.Fatal(err)
+		}
+		first := slices.Index(v.rec.calls, "mount virtiofs m0 R/home/me/src/app - uid=4321,gid=5432")
+		if first < 0 || v.rec.calls[first+1] != "mount virtiofs m0 R/home/me/src/app - -" {
+			t.Errorf("calls:\n%s", strings.Join(v.rec.calls, "\n"))
+		}
+		if !strings.Contains(v.log.String(), "cannot set the owner of the share /home/me/src/app") {
+			t.Errorf("no log line:\n%s", v.log.String())
+		}
+	})
 	t.Run("optional mount", func(t *testing.T) {
 		v := newFakeVM(t, sandboxBootConfig(), guestproto.Config{})
 		v.rec.mountErr = map[string]error{"R/sys/fs/cgroup": unix.ENODEV}
@@ -663,6 +804,72 @@ func TestStage0SandboxErrors(t *testing.T) {
 			t.Fatalf("no log line:\n%s", v.log.String())
 		}
 	})
+}
+
+// With an sbx@1 kit, the image user runs the workload, and not the agent
+// user. The shares and the shadow folders must belong to it.
+func TestStage0ImageUser(t *testing.T) {
+	const passwd = "root:x:0:0:root:/root:/bin/sh\nnode:x:1200:1300:node:/home/node:/bin/bash\n"
+	tests := []struct {
+		name, user    string
+		prepare       func(root string) error
+		uid, gid, log string
+	}{
+		{name: "image user", user: "node", uid: "1200", gid: "1300"},
+		{name: "with a group", user: "1200:staff", uid: "1200", gid: "50"},
+		{name: "root", user: "root", uid: "0", gid: "0"},
+		{name: "unknown user", user: "nobody-here", uid: "501", gid: "20", log: "is not a valid user of /etc/passwd; the shares belong to the agent user"},
+		{name: "no user", uid: "501", gid: "20", log: "the image config of the kit has no user"},
+		{name: "FIFO", user: "node", uid: "501", gid: "20", log: "/etc/passwd is not a regular file", prepare: func(root string) error {
+			p := filepath.Join(root, "etc/passwd")
+			return cmp.Or(os.Remove(p), unix.Mkfifo(p, 0o644))
+		}},
+		{name: "large file", user: "node", uid: "501", gid: "20", log: "/etc/group has more than", prepare: func(root string) error {
+			return os.Truncate(filepath.Join(root, "etc/group"), maxAccountFile+1)
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			bc := sandboxBootConfig()
+			bc.Shares[0].AgentOwner = true
+			v := newFakeVM(t, bc, guestproto.Config{
+				AgentUser: "agent", AgentUID: 501, AgentGID: 20,
+				Kit: &guestproto.KitConfig{ImageUser: true, User: tc.user},
+			})
+			writeTestFile(t, filepath.Join(v.root, "etc/passwd"), passwd, 0o644)
+			writeTestFile(t, filepath.Join(v.root, "etc/group"), "staff:x:50:node\n", 0o644)
+			if tc.prepare != nil {
+				if err := tc.prepare(v.root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := v.s.stage0(); err != nil {
+				t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+			}
+			for _, want := range []string{
+				"mount virtiofs m0 R/home/me/src/app - uid=" + tc.uid + ",gid=" + tc.gid,
+				"chown R/.sandpit/shadow/0 " + tc.uid + ":" + tc.gid,
+			} {
+				if !slices.Contains(v.rec.calls, want) {
+					t.Errorf("no call %q in:\n%s", want, strings.Join(v.rec.calls, "\n"))
+				}
+			}
+			if log := v.log.String(); !strings.Contains(log, tc.log) || tc.log == "" && strings.Contains(log, "owner of the shares") {
+				t.Errorf("log, want %q:\n%s", tc.log, log)
+			}
+		})
+	}
+	// A kit without sbx@1 runs as the agent user.
+	bc := sandboxBootConfig()
+	bc.Shares[0].AgentOwner = true
+	v := newFakeVM(t, bc, guestproto.Config{AgentUser: "agent", AgentUID: 501, AgentGID: 20, Kit: &guestproto.KitConfig{User: "node"}})
+	writeTestFile(t, filepath.Join(v.root, "etc/passwd"), passwd, 0o644)
+	if _, err := v.s.stage0(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(v.rec.calls, "mount virtiofs m0 R/home/me/src/app - uid=501,gid=20") {
+		t.Errorf("calls:\n%s", strings.Join(v.rec.calls, "\n"))
+	}
 }
 
 // reviewBootConfig is the boot configuration of a sandbox in review mode:
@@ -843,6 +1050,53 @@ func TestStage0ReviewPrune(t *testing.T) {
 			t.Errorf("log:\n%s", v.log.String())
 		}
 	})
+}
+
+// The upper folder of a review sandbox of an earlier version belongs to
+// root. With Share.AgentOwner, stage 0 gives it to the agent user at the
+// next boot, so that the agent user can write to the root folder of the
+// workspace.
+func TestStage0ReviewUpperOwner(t *testing.T) {
+	const chown = "chown R/.sandpit/review/upper 4321:5432"
+	tests := []struct {
+		name          string
+		root          bool // the upper folder belongs to root
+		owner, refuse bool // Share.AgentOwner; the kernel refuses uid= and gid=
+		want          bool
+	}{
+		{"earlier version", true, true, false, true},
+		{"the user changed the owner", false, true, false, false},
+		{"old kernel", true, true, true, false},
+		{"another backend", true, false, false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			bc := reviewBootConfig()
+			for i := range bc.Shares {
+				bc.Shares[i].AgentOwner = tc.owner
+			}
+			v := newFakeVM(t, bc, guestproto.Config{AgentUID: 4321, AgentGID: 5432})
+			if tc.refuse {
+				v.rec.mountErr = map[string]error{"uid=4321,gid=5432": unix.EINVAL}
+			}
+			sb := make([]byte, 8192)
+			sb[ext4MagicOffset], sb[ext4MagicOffset+1] = 0x53, 0xef
+			if err := os.WriteFile(filepath.Join(v.boot, "dev/vdb"), sb, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			upper := filepath.Join(v.root, ".sandpit/review/upper")
+			if err := os.MkdirAll(upper, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			v.rec.rootFiles = tc.root
+			if _, err := v.s.stage0(); err != nil {
+				t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+			}
+			if got := slices.Contains(v.rec.calls, chown); got != tc.want {
+				t.Errorf("chown %v, want %v:\n%s", got, tc.want, strings.Join(v.rec.calls, "\n"))
+			}
+		})
+	}
 }
 
 func TestStage0ReviewErrors(t *testing.T) {

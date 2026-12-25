@@ -129,6 +129,11 @@ func (s *store) run(ctx context.Context, src source, key string, opts PullOption
 		delete(s.inflight, key)
 	}
 	s.mu.Unlock()
+	if err != nil {
+		// Before the waiters go on: during the sweep, the store looks busy
+		// (LeftoverBytes).
+		s.sweep()
+	}
 	c.tmpl, c.err = t, err
 	close(c.done)
 	c.cancel()
@@ -146,9 +151,6 @@ func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit f
 	}
 	if !validHash(h) {
 		return nil, fmt.Errorf("pull %s: invalid manifest digest %q", src.norm, h.String())
-	}
-	if src.digest != "" && src.digest != h.String() {
-		return nil, fmt.Errorf("pull %s: the manifest has digest %s", src.norm, h)
 	}
 	emit("resolved " + src.norm + " to " + h.String())
 	if src.kind == kindArchive {

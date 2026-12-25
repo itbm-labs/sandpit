@@ -393,7 +393,10 @@ workload, the hooks and the execs:
   a direct, review or clone sandbox stays at its host path. A sandbox
   with no workspace uses the `WORKDIR` of the image, or
   `/home/agent/workspace` when the image has no absolute `WORKDIR`.
-  Sandpit does not map the UID of the image user to the host user.
+- Sandpit does not map the UID of the image user to the host user. On
+  Linux, the image user can write to the workspace only when the mode of
+  the files permits it. On macOS, all files of the workspace belong to the
+  image user in the sandbox, and to you on the host.
 
 The hooks and the files of `lifecycle@1` apply in the guest, never on the
 host:
@@ -995,7 +998,7 @@ The Kit Specification has two conformance suites, in the program
 ### Run the suites
 
 The suites need the setup of `make e2e` (see
-[End-to-end tests](../CONTRIBUTING.md#end-to-end-tests)). They also need
+[End-to-end tests](dev/testing.md#end-to-end-tests)). They also need
 the network: the builder sandboxes pull the kit frontend and the base
 images, and the network checks connect to `example.com`. The runtime suite
 takes hours. It also needs much free disk space, because seven test kits

@@ -569,7 +569,7 @@ func (a *app) hiddenNotice(git *api.ReviewGitChanges, ignored *api.ReviewIgnored
 		in += fmt.Sprintf(" and %d more", n)
 	}
 	a.infof("%s in ignored paths (%s) %s not in the list. %s", plural(ignored.Changes, "change"), in, isOrAre(ignored.Changes), hint)
-	a.ignoredTip(ignored)
+	a.ignoredTip(name, ignored)
 }
 
 // isOrAre returns "is" for 1, else "are".
@@ -964,7 +964,7 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 		dry.DryRun = ptr(true)
 		res, err := a.sendApply(ctx, c, name, dry)
 		if err != nil {
-			return oldDaemonError(err)
+			return a.applyError(err)
 		}
 		if res.Conflicts > 0 && !o.skip || res.Applied == 0 {
 			return a.applyResult(res, name, d.Workspace, o)
@@ -1237,7 +1237,7 @@ func (a *app) chooseChanges(ctx context.Context, c *client.Client, name string, 
 func (a *app) doApply(ctx context.Context, c *client.Client, name, workspace string, req api.ReviewApply, o *applyFlags) error {
 	res, err := a.sendApply(ctx, c, name, req)
 	if err != nil {
-		return oldDaemonError(err)
+		return a.applyError(err)
 	}
 	return a.applyResult(res, name, workspace, o)
 }
@@ -1258,17 +1258,16 @@ func (a *app) sendApply(ctx context.Context, c *client.Client, name string, req 
 	return res, err
 }
 
-// oldDaemonError gives a clear error when the daemon does not know a field of
-// the request, because it is older than this command. The exit code stays that
-// of an API error.
-func oldDaemonError(err error) error {
-	var ce *client.Error
-	if !errors.As(err, &ce) || ce.Code != client.CodeInvalid || !strings.Contains(ce.Message, "bad JSON body: unknown field") {
+// applyError gives a clear error when the daemon does not know a field of the
+// apply request, because it is older than this CLI.
+func (a *app) applyError(err error) error {
+	switch f := client.UnknownField(err); f {
+	case "":
 		return err
-	}
-	return &sandpitError{
-		msg:  "the daemon is older than this command, and does not know an option of it (" + oneLine(ce.Message) + ")",
-		hint: "Stop the daemon and start it again, so that it has the version of this command: sandpit daemon stop, then sandpit daemon start",
+	case "merge", "conflict_markers", "skip_conflicts", "ignored":
+		return a.oldDaemon("use --" + strings.ReplaceAll(f, "_", "-"))
+	default:
+		return a.oldDaemon(fmt.Sprintf("use the setting %q of an apply", clean(f)))
 	}
 }
 

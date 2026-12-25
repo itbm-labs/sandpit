@@ -73,7 +73,8 @@ func GitRemoteMain(args []string) int {
 // runGitRemote runs the Git remote helper with d.
 func runGitRemote(d Deps, args []string) int {
 	a := newApp(d)
-	return a.report(a.gitRemote(context.Background(), args))
+	a.ctx = context.Background()
+	return a.report(a.gitRemote(a.ctx, args))
 }
 
 const gitRemoteHelp = `git-remote-sandpit is the Git remote helper of Sandpit. Git runs it for a

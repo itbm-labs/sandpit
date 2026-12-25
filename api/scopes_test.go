@@ -37,7 +37,7 @@ var wantScopes = map[string][]string{
 		"getSandboxDisplay", "listGuardAlerts",
 	},
 	"run": {
-		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "checkSandboxClone", "createExec", "attachExec",
+		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "restartSandbox", "updateSandbox", "checkSandboxClone", "getSandboxLogs", "pruneTemplates", "createExec", "attachExec",
 		"getFiles", "putFiles", "getSandboxPatch", "postSandboxPatch", "applySandboxChanges",
 		"publishPort", "unpublishPort", "cancelOperation", "pullTemplate", "saveTemplate",
 		"deleteTemplate",
@@ -72,7 +72,7 @@ var readOnlyBodies = []string{"checkPolicy", "inspectKit"}
 // method.
 func scopedOps(t *testing.T) []scopedOp {
 	t.Helper()
-	doc, err := api.GetSwagger()
+	doc, err := api.GetSpec()
 	if err != nil {
 		t.Fatal(err)
 	}

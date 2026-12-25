@@ -3,6 +3,7 @@ package microvm
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,8 +28,9 @@ func TestDiskFile(t *testing.T) {
 	}
 }
 
-// TestPrepareKeepsMovedDisk checks that Prepare keeps the disk image that
-// a move import wrote at DiskFile, with its size and its data.
+// TestPrepareKeepsMovedDisk checks that Prepare keeps the data of the disk
+// image that a move import wrote at DiskFile. Prepare only adds free space
+// up to the disk limit.
 func TestPrepareKeepsMovedDisk(t *testing.T) {
 	d := testDriver(t)
 	spec := testSpec(t, d)
@@ -48,11 +50,19 @@ func TestPrepareKeepsMovedDisk(t *testing.T) {
 	if err := d.Prepare(context.Background(), spec); err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(p)
+	f, err := os.Open(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got, img) {
-		t.Errorf("Prepare changed the moved disk image: %d bytes", len(got))
+	defer f.Close()
+	got := make([]byte, 2*len(img))
+	if _, err := io.ReadFull(f, got); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, append(img, make([]byte, len(img))...)) {
+		t.Error("Prepare changed the data of the moved disk image")
+	}
+	if fi, _ := f.Stat(); fi.Size() != spec.Resources.DiskBytes {
+		t.Errorf("the disk has %d bytes, not the disk limit", fi.Size())
 	}
 }

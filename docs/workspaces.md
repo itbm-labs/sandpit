@@ -321,10 +321,10 @@ $ sandpit run claude --mode review --shadow node_modules
   [shadow folders](#shadow-folders), so that the dependencies of the host and
   of the sandbox stay apart. When a project has `package.json`,
   `pyproject.toml` or a similar file, and Git ignores its dependency folder,
-  `sandpit run` and `sandpit create` show a tip with the option:
+  `sandpit run` and `sandpit create` show a tip with the command:
 
   ```text
-  Tip: --shadow node_modules keeps the dependencies out of the review. It is an option for a new sandbox.
+  Tip: sandpit update claude-my-app --shadow node_modules keeps the dependencies out of the review.
   ```
 
 - The sandbox cannot write the Git files of the host, so Sandpit does not
@@ -456,7 +456,7 @@ questions, in the exit code and in the number of changes that
 
   To select these changes, add `--ignored` to `sandpit diff` or
   `sandpit apply`. Or give the PATH, for example `sandpit apply NAME dist`.
-  To keep a dependency folder out of the review, make the sandbox with
+  To keep a dependency folder out of the review, use
   `--shadow node_modules` (see [Shadow folders](#shadow-folders)).
 
 The daemon uses the rules of Git to find the ignored paths. It reads each
@@ -815,6 +815,10 @@ The full 5 seconds can thus apply in these conditions:
 - Too many files change at the same time (more than 4096 paths).
 
 The `vz` and `openvmm` backends can also use old data for a short time.
+On the `vz` backend, the kernel can also use the old size of a file. A
+program that reads the file immediately after a host change can thus get
+only a part of the new data. The file watcher usually corrects this in less
+than one second.
 
 A program that has the old file open continues to use the old file, as on
 Linux without a sandbox.
@@ -923,6 +927,11 @@ Thus a write in the workspace by another guest user, or by a process with
 another group ID, gives the error "Operation not permitted". A change of
 the owner to root or to another guest user, for example
 `sudo chown root:root FILE`, gives the error "Invalid argument".
+
+On the vz backend, all files of the workspace belong to your user on the
+host, and to the `agent` user in the sandbox. A change of the owner in the
+sandbox, for example `sudo chown root:root FILE`, gives no error and has no
+effect.
 
 A daemon that runs as root gives the sandbox no user namespace. Root in
 the sandbox then makes files that belong to root on the host, in the
@@ -1175,6 +1184,10 @@ says that the sandbox wrote it.
   a crash, the daemon restores the snapshot when it starts again. A sandbox
   that stopped while the daemon watched it gets a new snapshot at its next
   start, so a hook that you add between two sessions stays.
+- When a shared folder is not there at that time, for example because a disk
+  is not connected, the daemon sends an alert with the action `failed`. It
+  keeps the snapshot, and restores the hooks before the next start of the
+  sandbox. Do not run Git in that repository before.
 
 ## Linked worktrees
 
@@ -1293,6 +1306,25 @@ $ sandpit run claude --shadow node_modules --shadow .venv
 - You can delete the folder on the host and make it again, for example with
   `rm -rf node_modules` and `npm install`. The sandbox keeps its own folder.
 
+### Change the shadows of a sandbox
+
+`sandpit update` adds and removes shadows of a sandbox that exists:
+
+```console
+$ sandpit update claude-my-app --shadow .env --rm-shadow .venv
+$ sandpit restart claude-my-app
+```
+
+- `--shadow` takes a folder, a [file](#shadow-files) or a
+  [pattern](#the-files-with-secrets-of-a-project), as for a new sandbox. A
+  pattern hides the files that match now.
+- `--rm-shadow` takes the path of one shadow. The sandbox then sees the folder
+  or the file of the host. The data of the shadow stays on the sandbox disk, and
+  comes back when you add the shadow again.
+- The change applies at the next start. Until then, the agent can still read
+  the file.
+- The shadows of a sandbox with [kits](kits.md) cannot change.
+
 ### Shadow files
 
 `--shadow` also takes a file. Use it to hide a file from the agent, for
@@ -1312,9 +1344,9 @@ $ sandpit run claude --shadow .env --shadow config/key.pem
   and it cannot rename another file over it: the error is
   `Device or resource busy`. Thus `sed -i` and `git checkout` fail on it.
 
-The type of the path comes from the host when you make the sandbox. When the
-host does not have the path, Sandpit makes a folder. To get a file, put
-`:file` at the end of the path:
+The type of the path comes from the host when you make the sandbox, or when you
+add the shadow with `sandpit update`. When the host does not have the path,
+Sandpit makes a folder. To get a file, put `:file` at the end of the path:
 
 ```console
 $ sandpit run claude --shadow .env:file
@@ -1338,14 +1370,16 @@ $ sandpit run claude --shadow '.env*' --shadow 'config/*.pem'
   matches in each folder. A pattern with a slash starts at the workspace:
   `./.env*` matches only at the top. The case of the letters does not count.
 - Sandpit looks for the files one time, when you make the sandbox. It does not
-  hide a file that you add later. To hide it too, give its path with `:file`.
-  `sandpit inspect <name>` shows the result.
+  hide a file that you add later. To hide it too, give the pattern again to
+  [`sandpit update`](#change-the-shadows-of-a-sandbox). Or give the path of the
+  file with `:file` before you make it. `sandpit inspect <name>` shows the
+  result.
 - A pattern does not match example files: the names that end with `.example`,
   `.sample`, `.template` or `.dist`. It does not look in `.git`,
   `node_modules`, `site-packages`, `vendor`, `.venv`, `venv` and `.tox`. For
   such a file, give the path.
 - When no file matches, or when a pattern matches only a symbolic link to a
-  file that Sandpit does not hide, the create shows a warning.
+  file that Sandpit does not hide, a warning tells you.
 - A sandbox can have at most 32 shadows. The create refuses a pattern that
   gives more.
 
@@ -1361,10 +1395,10 @@ sandboxes:
 
 `sandpit run` and `sandpit create` look for the usual files with secrets:
 `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx` and SSH keys. When the folder has
-such files and no sandbox yet, they show one line with the options:
+such files and no sandbox yet, they show one line with the command:
 
 ```text
-Tip: the agent can read 3 files that can have secrets: .env, .env.local and web/.env. To hide them, make the sandbox with --shadow '.env*'.
+Tip: the agent can read 3 files that can have secrets: .env, .env.local and web/.env. To hide them, run: sandpit update claude-my-app --shadow '.env*'
 ```
 
 The modes are different:
@@ -1404,8 +1438,9 @@ repository read-only, with the files that `.gitignore` ignores.
 
 ## Copy files
 
-`sandpit cp` copies files and folders between the host and a running
-sandbox. The sandbox name and a colon come before a sandbox path:
+`sandpit cp` copies files and folders between the host and a sandbox. If the
+sandbox does not run, `cp` starts it first, and the sandbox then keeps
+running. The sandbox name and a colon come before a sandbox path:
 
 ```console
 $ sandpit cp claude-my-app:/home/agent/workspace/report.txt ./report.txt

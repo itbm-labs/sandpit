@@ -181,3 +181,47 @@ func TestLinkedExtraMount(t *testing.T) {
 		t.Fatalf("mounts %+v", sb.Mounts)
 	}
 }
+
+// TestPruneTemplates checks the prune that the user asks for.
+func TestPruneTemplates(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "prune")})
+	used := sb.Template.Digest
+
+	// The tag moves. No sandbox uses the new template.
+	moveShellTag(t, te)
+	free := te.mustOp(te.m.PullTemplate(bg, sb.Template.Ref)).Template.Digest
+	res, err := te.m.PruneTemplates(bg, TemplatePrune{})
+	if err != nil || len(res.Templates) != 0 {
+		t.Fatalf("prune = %+v, %v", res, err)
+	}
+	dry, err := te.m.PruneTemplates(bg, TemplatePrune{All: true, DryRun: true})
+	if err != nil || len(dry.Templates) != 1 || dry.Templates[0].Digest != free || dry.FreedBytes <= 0 {
+		t.Fatalf("dry run = %+v, %v", dry, err)
+	}
+
+	// A create can use a template before the sandbox records it.
+	e, xerr := te.mi.lookup(sb.ID)
+	if xerr != nil {
+		t.Fatal(xerr)
+	}
+	te.mi.update(e, func(s *Sandbox) { s.State = StateCreating })
+	_, err = te.m.PruneTemplates(bg, TemplatePrune{All: true})
+	wantCode(t, err, CodeConflict)
+	te.mi.update(e, func(s *Sandbox) { s.State = StateRunning })
+
+	res, err = te.m.PruneTemplates(bg, TemplatePrune{All: true})
+	if err != nil || len(res.Templates) != 1 || res.Templates[0].Digest != free || res.FreedBytes != dry.FreedBytes {
+		t.Errorf("prune = %+v, %v, dry run %+v", res, err, dry)
+	}
+	if _, err := te.tpl.Get(used); err != nil {
+		t.Errorf("the template of the sandbox: %v", err)
+	}
+	if n, ok := te.m.TemplateLeftovers(); n != 0 || !ok {
+		t.Errorf("%d leftover bytes, %v", n, ok)
+	}
+	_, usage := te.m.DiskUsage(bg)
+	if len(usage) != 1 || usage[0].State != StateRunning || usage[0].Limit != sb.Resources.DiskBytes || usage[0].LastUsedAt.IsZero() {
+		t.Errorf("disk usage %+v", usage)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // The sandbox tools: sandbox_list, sandbox_get, sandbox_create,
@@ -458,7 +459,7 @@ func parseSize(s string) (int64, error) {
 
 type stateOut struct {
 	Name  string `json:"name"`
-	State string `json:"state" jsonschema:"The state after the call. removed for a sandbox that sandbox_remove removed."`
+	State string `json:"state" jsonschema:"The state after the call. removed for a sandbox that sandbox_remove removed, and for a sandbox that the daemon removes when it stops."`
 }
 
 func (s *Server) sandboxStart(ctx context.Context, in nameIn) (stateOut, error) {
@@ -492,7 +493,12 @@ func (s *Server) sandboxStop(ctx context.Context, in sandboxStopIn) (stateOut, e
 	if err != nil {
 		return stateOut{}, err
 	}
-	return s.waitState(ctx, in.Name, op)
+	out, err := s.waitState(ctx, in.Name, op)
+	if client.IsNotFound(err) {
+		// The daemon removes a sandbox with auto_remove after its stop.
+		return stateOut{Name: cleanText(in.Name, maxName), State: "removed"}, nil
+	}
+	return out, err
 }
 
 type sandboxRemoveIn struct {

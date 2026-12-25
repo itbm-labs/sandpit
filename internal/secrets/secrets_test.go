@@ -604,10 +604,11 @@ func TestKeychainNegativeCacheExpires(t *testing.T) {
 
 func withProbes(t *testing.T, keychainErr error, crypters []crypter) {
 	t.Helper()
-	oldP, oldF := probeKeychainFn, findCryptersFn
+	oldP, oldF, oldW := probeKeychainFn, findCryptersFn, probeWriteFn
 	probeKeychainFn = func() error { return keychainErr }
+	probeWriteFn = func() error { return nil }
 	findCryptersFn = func() []crypter { return crypters }
-	t.Cleanup(func() { probeKeychainFn, findCryptersFn = oldP, oldF })
+	t.Cleanup(func() { probeKeychainFn, findCryptersFn, probeWriteFn = oldP, oldF, oldW })
 }
 
 func TestOpenChoice(t *testing.T) {

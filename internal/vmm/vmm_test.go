@@ -879,7 +879,7 @@ func reviewMountChild() int {
 	put("read_keep", err)
 	_, err = os.Lstat(filepath.Join(merged, "pruned.txt"))
 	put("pruned_merged", err)
-	b, err = os.ReadFile(filepath.Join(merged, "stale.txt"))
+	b, _ = os.ReadFile(filepath.Join(merged, "stale.txt"))
 	res["stale"] = string(b)
 	var st unix.Stat_t
 	if err := unix.Lstat(filepath.Join(upper, "del.txt"), &st); err == nil {

@@ -522,14 +522,26 @@ func (t *sandboxesTab) rowLine(r row, c columns, selected bool, w int) string {
 	return strings.Join(cells, " ")
 }
 
-// info tells the number of sandboxes, or the error or the open alerts of the
-// selected sandbox.
+// problem returns the error of a sandbox that does not run, or "". For a
+// sandbox that stopped with no request of a user, for example at its memory
+// limit, it tells the reason.
+func problem(sb *api.Sandbox) string {
+	if (sb.State != api.SandboxStateError && sb.State != api.SandboxStateStopped) || sb.Error == nil {
+		return ""
+	}
+	return termtext.OneLine(*sb.Error, maxErrorText)
+}
+
+// info tells the number of sandboxes, or why the selected sandbox does not
+// run, or its open alerts.
 func (t *sandboxesTab) info() string {
 	if !t.e.loaded {
 		return ""
 	}
-	if r := t.selected(); r != nil && r.sb.State == api.SandboxStateError && r.sb.Error != nil && *r.sb.Error != "" {
-		return termtext.OneLine(r.sb.Name, maxText) + ": " + termtext.OneLine(*r.sb.Error, maxErrorText)
+	if r := t.selected(); r != nil {
+		if why := problem(&r.sb); why != "" {
+			return termtext.OneLine(r.sb.Name, maxText) + ": " + why
+		}
 	}
 	if r := t.selected(); r != nil && r.sb.Guard != nil && r.sb.Guard.Open > 0 {
 		return fmt.Sprintf("%s: %s of the workspace guards. Press Enter to see them.", termtext.OneLine(r.sb.Name, maxText),

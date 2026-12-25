@@ -128,7 +128,7 @@ func TestSetDefaultsPlugin(t *testing.T) {
 	}
 }
 
-// The defaults of the phase 2 keys, when the file does not set them.
+// The defaults of the optional keys, when the file does not set them.
 func TestNewKeyDefaults(t *testing.T) {
 	for _, in := range []string{"", "backend: gvisor\n", "microvm:\nssh_agent:\nfile_events:\n", "file_events: {}\n", "file_events:\n  enabled: ~\n  max_watches: ~\n"} {
 		p := filepath.Join(t.TempDir(), "settings.yaml")
@@ -300,7 +300,7 @@ func TestReloadNewKeys(t *testing.T) {
 	}
 }
 
-// SetApprovals keeps the phase 2 keys of the file.
+// SetApprovals keeps the other keys of the file.
 func TestSetApprovalsKeepsNewKeys(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.yaml")
 	in := "backend: microvm\nmicrovm:\n  kernel_path: /opt/Image # dev\nssh_agent:\n  socket: /run/a.sock\nfile_events:\n  enabled: false\n  max_watches: 4096\n"
@@ -1196,6 +1196,28 @@ func TestShortText(t *testing.T) {
 	} {
 		if got := shortText(c.in); got != c.want {
 			t.Errorf("shortText(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestDefaultMemory(t *testing.T) {
+	const gib = 1 << 30
+	for _, tt := range []struct {
+		goos       string
+		host, want int64
+	}{
+		{"linux", 512 << 20, 512 << 20},
+		{"linux", 16 * gib, 8 * gib},
+		{"linux", 128 * gib, 32 * gib},
+		{"windows", 8 * gib, 4 * gib},
+		{"darwin", 4 * gib, 2 * gib},
+		{"darwin", 8 * gib, 4 * gib},
+		{"darwin", 16 * gib, 4 * gib},
+		{"darwin", 36 * gib, 9 * gib},
+		{"darwin", 192 * gib, 32 * gib},
+	} {
+		if got := defaultMemory(tt.goos, tt.host); got != tt.want {
+			t.Errorf("%s with %d MiB: %d MiB, want %d MiB", tt.goos, tt.host>>20, got>>20, tt.want>>20)
 		}
 	}
 }

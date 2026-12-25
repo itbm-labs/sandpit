@@ -112,6 +112,18 @@ func removeCommand(sb *api.Sandbox) string {
 	return s
 }
 
+// worktreeNotes is worktreeNote for the sandboxes of list, one time for each
+// folder. An item can be nil.
+func (a *app) worktreeNotes(ctx context.Context, c *client.Client, list []*api.Sandbox) {
+	seen := map[string]bool{}
+	for _, sb := range list {
+		if sb != nil && !seen[str(sb.Workspace)] {
+			seen[str(sb.Workspace)] = true
+			a.worktreeNote(ctx, c, sb)
+		}
+	}
+}
+
 // worktreeNote tells how to remove the worktree of the sandbox sb, which rm
 // removed. It prints nothing when another sandbox uses the folder, or when
 // the folder is gone.
@@ -168,36 +180,6 @@ func pathExists(p string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// removeOne removes one sandbox for rm. It asks first when the sandbox has
-// work that is lost, unless force is set. With worktree, it also removes the
-// Git worktree that is the workspace.
-func (a *app) removeOne(ctx context.Context, c *client.Client, name string, force, worktree bool) (*api.Operation, error) {
-	sb, err := a.beforeRemove(ctx, c, name, force)
-	if err != nil {
-		return nil, err
-	}
-	if !force {
-		if err := a.confirmPending(sb, name, worktree); err != nil {
-			return nil, err
-		}
-	}
-	remove := c.RemoveSandbox
-	if worktree {
-		remove = c.RemoveSandboxAndWorktree
-	}
-	op, err := a.removeSandbox(ctx, c, name, force, remove)
-	if err != nil {
-		return nil, err
-	}
-	switch {
-	case !worktree:
-		a.worktreeNote(ctx, c, sb)
-	case op.Sandbox == nil || len(strs(op.Sandbox.Warnings)) == 0:
-		a.worktreeGone(sb)
-	}
-	return op, nil
-}
-
 // beforeRemove gets the sandbox that rm removes. With force, it gives nil for
 // a sandbox that it cannot get in a short time, so that a guest that does not
 // answer cannot stop the remove.
@@ -237,16 +219,15 @@ func changesCell(sb *api.Sandbox) string {
 	return s
 }
 
-// printSandboxTable writes the table of ls. The CHANGES column is there only
-// when a sandbox has something in it. hidden is the number of stopped
-// sandboxes that the table does not have.
-func (a *app) printSandboxTable(list []api.Sandbox, hidden int) error {
-	head := []string{"NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "CREATED"}
-	changes := make([]string, len(list))
+// printSandboxTable writes the table of ls. The columns CHANGES and ALERTS are
+// there only when a sandbox has something in them. hidden is the number of
+// stopped sandboxes that the table does not have, and total the number of all
+// sandboxes.
+func (a *app) printSandboxTable(list []api.Sandbox, hidden, total int) error {
+	head := []string{"NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "PORTS", "LAST USED", "CREATED"}
 	some, alerts := false, false
 	for i := range list {
-		changes[i] = changesCell(&list[i])
-		some = some || changes[i] != ""
+		some = some || changesCell(&list[i]) != ""
 		alerts = alerts || alertsCell(&list[i]) != ""
 	}
 	if some {
@@ -256,17 +237,18 @@ func (a *app) printSandboxTable(list []api.Sandbox, hidden int) error {
 		head = append(head, "ALERTS")
 	}
 	t := newTable(a.out, head...)
-	for i, sb := range list {
+	for i := range list {
+		sb := &list[i]
 		agent := sb.Agent
 		if sb.Helper != nil {
 			agent = "MCP helper"
 		}
-		row := []string{sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt)}
+		row := []string{sb.Name, agent, stateText(sb), string(sb.Mode), str(sb.Workspace), sb.Backend, portList(sb), lastUsed(sb), ago(sb.CreatedAt)}
 		if some {
-			row = append(row, changes[i])
+			row = append(row, changesCell(sb))
 		}
 		if alerts {
-			row = append(row, alertsCell(&list[i]))
+			row = append(row, alertsCell(sb))
 		}
 		t.row(row...)
 	}
@@ -274,10 +256,12 @@ func (a *app) printSandboxTable(list []api.Sandbox, hidden int) error {
 		return err
 	}
 	switch {
+	case total == 0 && a.term.StdoutIsTerminal():
+		a.infof("There are no sandboxes. To make one, go to a project folder and run: sandpit run claude")
 	case hidden == 1:
-		a.infof("1 stopped sandbox is not in the list. To see it, run: sandpit ls -a")
+		a.infof("1 stopped sandbox is not in this list. To show all sandboxes, run: sandpit ls -a")
 	case hidden > 1:
-		a.infof("%d stopped sandboxes are not in the list. To see them, run: sandpit ls -a", hidden)
+		a.infof("%d stopped sandboxes are not in this list. To show all sandboxes, run: sandpit ls -a", hidden)
 	}
 	return nil
 }
