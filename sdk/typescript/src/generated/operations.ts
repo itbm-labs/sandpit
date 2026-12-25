@@ -29,6 +29,7 @@ export const operations = {
   attachExec: { method: "GET", path: "/v1/execs/{id}/attach", scope: "run", idempotencyKey: false },
   cancelOperation: { method: "DELETE", path: "/v1/operations/{id}", scope: "run", idempotencyKey: false },
   checkPolicy: { method: "POST", path: "/v1/policy/check", scope: "read", idempotencyKey: false },
+  checkSandboxClone: { method: "POST", path: "/v1/sandboxes/{id}/clone/check", scope: "run", idempotencyKey: false },
   checkSandboxImport: { method: "POST", path: "/v1/sandboxes/import/check", scope: "admin", idempotencyKey: true },
   clearMirror: { method: "DELETE", path: "/v1/system/mirror", scope: "admin", idempotencyKey: false },
   connectSandboxDisplay: { method: "GET", path: "/v1/sandboxes/{id}/display/connect", scope: "run", idempotencyKey: false },

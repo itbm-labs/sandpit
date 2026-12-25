@@ -210,6 +210,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes/{id}/clone/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Count the commits and the changes of a sandbox in clone mode.
+         * @description Counts the commits that only the clone in the sandbox has, and the
+         *     files with changes that are not committed. With the setting
+         *     `clone.auto_fetch`, the daemon first gets the commits into the host
+         *     repository, as the branches `sandpit-<name>/*`. The answer is the
+         *     sandbox, with the numbers in `clone`.
+         *
+         *     The daemon does the same check when the sandbox stops, and before a
+         *     remove with `force`. For a stopped sandbox, the answer has the
+         *     numbers of the last check.
+         *
+         *     The sandbox must be in `clone` mode (else `invalid_argument`).
+         */
+        post: operations["checkSandboxClone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sandboxes/{id}/diff": {
         parameters: {
             query?: never;
@@ -221,8 +254,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the changes of a sandbox in review mode.
-         * @description Compares the upper layer of the review overlay with the host
+         * List the changes of a sandbox in review or clone mode.
+         * @description This text is for the mode `review`. See the end for the mode `clone`.
+         *
+         *     Compares the upper layer of the review overlay with the host
          *     workspace now. A sandbox entry that is the same as the host file is
          *     not a change. The paths, link targets and line counts come from the
          *     guest, so they are untrusted data. Show them only as escaped text.
@@ -233,9 +268,20 @@ export interface paths {
          *     them in `changes`, use the parameters `git` and `ignored`, or give
          *     a `path` that is in a `.git` folder or that is ignored.
          *
-         *     The sandbox must be in `review` mode (else `invalid_argument`).
-         *     A stopped gVisor sandbox works. A stopped microVM sandbox gives
-         *     `conflict`: start it first.
+         *     In the mode `review`, a stopped gVisor sandbox works. A stopped
+         *     microVM sandbox gives `conflict`: start it first.
+         *
+         *     In the mode `clone`, the answer has the difference between the newest
+         *     commit that the host repository also has and the files of the clone,
+         *     with the files that are not committed. `clone` tells the commits. The
+         *     request fetches no commits into the host repository: `POST
+         *     /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+         *     answer has only the commits that the daemon fetched before. The
+         *     changes have no digests, and `git` and `ignored` are not set. The
+         *     parameters `git` and `ignored` give `invalid_argument`.
+         *
+         *     A sandbox in another mode gives `invalid_argument`: it writes to the
+         *     host folder itself, or it has no workspace.
          */
         get: operations["getSandboxDiff"];
         put?: never;
@@ -257,7 +303,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get the changes of a sandbox in review mode as a patch.
+         * Get the changes of a sandbox in review or clone mode as a patch.
          * @description Streams the changes as a patch in the format of `git diff`. `git
          *     apply` can read it. The daemon finds the changes and reads the first
          *     4 MiB of the patch before it sends the status, so an error in that
@@ -2027,8 +2073,41 @@ export interface components {
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description Turns on the virtual display with this screen size. The display is fixed at create. */
             display?: components["schemas"]["DisplaySize"];
-            /** @description Make a Git worktree and a branch with this name on the host, and use it as the workspace. */
+            /**
+             * @description Make a Git worktree and a branch with this name on the host, and
+             *     use it as the workspace. The folder is
+             *     `REPOSITORY.worktrees/BRANCH`, next to the main work tree. A
+             *     worktree that has the branch is used as it is.
+             */
             worktree?: string;
+            /**
+             * @description The commit, the branch or the tag at which the new branch of
+             *     `worktree` starts. The default is the `HEAD` of `workspace`. When
+             *     the branch exists, it must contain the commit.
+             */
+            worktree_from?: string;
+            /**
+             * @description Files of the workspace that Git does not track, for the new clone
+             *     (mode `clone`) or the new `worktree`. Each item is a pattern in
+             *     the syntax of `.gitignore`, for example `.env`. A clone and a new
+             *     worktree always get the ignored files that the file
+             *     `.worktreeinclude` of the repository selects.
+             */
+            include?: string[];
+            /**
+             * @description Copy the changes of the workspace that are not committed into the
+             *     new clone or the new `worktree`: the changed files, and the new
+             *     files that Git does not ignore. Files that you deleted are also
+             *     deleted there. When it is false, a sandbox in the mode `clone`
+             *     gets a warning with the names of these files.
+             */
+            include_uncommitted?: boolean;
+            /**
+             * @description Give the clone the remote `origin` of the host repository, with no
+             *     credentials in the URL. Only for the mode `clone`. The default is
+             *     the setting `clone.origin`.
+             */
+            clone_origin?: boolean;
             env?: {
                 [key: string]: string;
             };
@@ -2092,6 +2171,57 @@ export interface components {
             path: string;
             /** @description True when the clone is complete. The daemon makes the clone at the first start. */
             ready: boolean;
+            /** @description The URL of the remote `origin` in the clone, with no credentials. Not set when the clone got no `origin`. */
+            readonly origin?: string;
+            /**
+             * Format: date-time
+             * @description The time of the last check of the clone. The numbers of the fields below are from this check.
+             */
+            readonly checked_at?: string;
+            /**
+             * @description True when the clone can have more commits and changes than the
+             *     numbers tell: the sandbox runs, or the daemon could not check
+             *     the clone before the stop.
+             */
+            readonly unchecked?: boolean;
+            /** @description The number of commits that are only on the disk of the sandbox. They are lost when you remove the sandbox. */
+            readonly unfetched_commits?: number;
+            /** @description The number of commits that the host repository has only in the branches of `remote`. */
+            readonly unmerged_commits?: number;
+            /** @description The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox. */
+            readonly uncommitted_files?: number;
+            /** @description The number of Git stash entries in the clone. They are lost when you remove the sandbox. */
+            readonly stashes?: number;
+            /** @description The branch of the clone. Not set when the HEAD of the clone is detached. */
+            readonly branch?: string;
+            /** @description The commit ID of the HEAD of the clone. */
+            readonly head?: string;
+            /** @description The branches of the clone. Not set when the clone has more than 200 branches. */
+            readonly branches?: components["schemas"]["CloneBranch"][];
+            /** @description Why the last check of the clone, or the last automatic fetch of its commits, did not work. */
+            readonly note?: string;
+        };
+        /** @description The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace. */
+        WorktreeInfo: {
+            /** @description The folder of the main work tree of the repository. The folder of the worktree is `Sandbox.workspace`. */
+            repository: string;
+            /** @description The branch of the create. The agent can change to another branch. */
+            branch: string;
+            /** @description True when Sandpit made the branch. */
+            new_branch: boolean;
+        };
+        /** @description The files that Git does not have, or that were not committed, and that the daemon copied from the workspace into the new clone or worktree. Set only when there is one. */
+        CopiedFiles: {
+            /** @description The number of files. */
+            count: number;
+            /** @description The paths of the first files, relative to the top folder of the repository. */
+            names: string[];
+        };
+        CloneBranch: {
+            /** @description The name of the branch, for example `main`. */
+            name: string;
+            /** @description The commit ID. */
+            commit: string;
         };
         AgentSession: {
             exec_id: string;
@@ -2145,6 +2275,14 @@ export interface components {
             /** @description The published ports of the sandbox, with their live state. */
             ports?: components["schemas"]["Port"][];
             clone?: components["schemas"]["CloneInfo"];
+            worktree?: components["schemas"]["WorktreeInfo"];
+            copied_files?: components["schemas"]["CopiedFiles"];
+            /**
+             * @description The names of the other running sandboxes that can write files in
+             *     the workspace of this sandbox. Not set when there is none. For
+             *     parallel agents, use the mode `clone` or `worktree`.
+             */
+            readonly shared_with?: string[];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description The screen size of the virtual display. Not set for a sandbox with no display. */
             display?: components["schemas"]["DisplaySize"];
@@ -2736,7 +2874,7 @@ export interface components {
             lines_added: number;
             lines_deleted: number;
         };
-        /** @description The changes of a sandbox in review mode. */
+        /** @description The changes of a sandbox in review or clone mode. */
         ReviewDiff: {
             /** @description The name of the sandbox. */
             sandbox: string;
@@ -2750,7 +2888,21 @@ export interface components {
             hidden?: number;
             git?: components["schemas"]["ReviewGitChanges"];
             ignored?: components["schemas"]["ReviewIgnoredChanges"];
+            clone?: components["schemas"]["CloneDiff"];
             warnings?: string[];
+        };
+        /** @description The commits that the changes of a sandbox in clone mode compare. Set only in `clone` mode. */
+        CloneDiff: {
+            /** @description The newest commit of the clone that the host repository also has outside the remote of the sandbox. Empty when there is none. */
+            base: string;
+            /** @description The commit of the `HEAD` of the clone. Empty when the clone has no commits. */
+            head: string;
+            /** @description The branch of the clone. Not set for a detached `HEAD`. */
+            branch?: string;
+            /** @description The number of commits from `base` to `head`. */
+            commits: number;
+            /** @description True when the changes have also the files that are not committed. False for a stopped sandbox. */
+            uncommitted: boolean;
         };
         /**
          * @description The changes in the `.git` folders of the sandbox that are not in the
@@ -4076,6 +4228,18 @@ export interface operations {
             query?: {
                 /** @description Remove the sandbox also when it runs. */
                 force?: boolean;
+                /**
+                 * @description Remove also the Git worktree that is the workspace of the
+                 *     sandbox, and its branch when Sandpit made the branch
+                 *     (`Sandbox.worktree`). The request fails with `conflict` and
+                 *     removes nothing when work would be lost: a file is not
+                 *     committed, no other ref has a commit, the worktree is locked or
+                 *     has submodules, or another sandbox has a mount in it. Ignored
+                 *     files go with the worktree. When the sandbox changes the
+                 *     worktree after this check, the worktree stays, and
+                 *     `Operation.sandbox.warnings` tells why.
+                 */
+                worktree?: boolean;
             };
             header?: never;
             path: {
@@ -4295,6 +4459,30 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkSandboxClone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
             };
             default: components["responses"]["Error"];
         };

@@ -77,7 +77,7 @@ def sync_detailed(
     git: bool | Unset = False,
     ignored: bool | Unset = False,
 ) -> Response[Error | str]:
-    """Get the changes of a sandbox in review mode as a patch.
+    """Get the changes of a sandbox in review or clone mode as a patch.
 
      Streams the changes as a patch in the format of `git diff`. `git
     apply` can read it. The daemon finds the changes and reads the first
@@ -131,7 +131,7 @@ def sync(
     git: bool | Unset = False,
     ignored: bool | Unset = False,
 ) -> Error | str | None:
-    """Get the changes of a sandbox in review mode as a patch.
+    """Get the changes of a sandbox in review or clone mode as a patch.
 
      Streams the changes as a patch in the format of `git diff`. `git
     apply` can read it. The daemon finds the changes and reads the first
@@ -180,7 +180,7 @@ async def asyncio_detailed(
     git: bool | Unset = False,
     ignored: bool | Unset = False,
 ) -> Response[Error | str]:
-    """Get the changes of a sandbox in review mode as a patch.
+    """Get the changes of a sandbox in review or clone mode as a patch.
 
      Streams the changes as a patch in the format of `git diff`. `git
     apply` can read it. The daemon finds the changes and reads the first
@@ -232,7 +232,7 @@ async def asyncio(
     git: bool | Unset = False,
     ignored: bool | Unset = False,
 ) -> Error | str | None:
-    """Get the changes of a sandbox in review mode as a patch.
+    """Get the changes of a sandbox in review or clone mode as a patch.
 
      Streams the changes as a patch in the format of `git diff`. `git
     apply` can read it. The daemon finds the changes and reads the first

@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.clone_diff import CloneDiff
     from ..models.review_change import ReviewChange
     from ..models.review_git_changes import ReviewGitChanges
     from ..models.review_ignored_changes import ReviewIgnoredChanges
@@ -20,7 +21,7 @@ T = TypeVar("T", bound="ReviewDiff")
 
 @_attrs_define
 class ReviewDiff:
-    """The changes of a sandbox in review mode.
+    """The changes of a sandbox in review or clone mode.
 
     Attributes:
         sandbox (str): The name of the sandbox.
@@ -35,6 +36,8 @@ class ReviewDiff:
             applies them. The counts come from the guest, so they are untrusted.
         ignored (ReviewIgnoredChanges | Unset): The changes of the paths that `.gitignore` ignores and that are not in
             the list.
+        clone (CloneDiff | Unset): The commits that the changes of a sandbox in clone mode compare. Set only in `clone`
+            mode.
         warnings (list[str] | Unset):
     """
 
@@ -46,6 +49,7 @@ class ReviewDiff:
     hidden: int | Unset = UNSET
     git: ReviewGitChanges | Unset = UNSET
     ignored: ReviewIgnoredChanges | Unset = UNSET
+    clone: CloneDiff | Unset = UNSET
     warnings: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -73,6 +77,10 @@ class ReviewDiff:
         if not isinstance(self.ignored, Unset):
             ignored = self.ignored.to_dict()
 
+        clone: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.clone, Unset):
+            clone = self.clone.to_dict()
+
         warnings: list[str] | Unset = UNSET
         if not isinstance(self.warnings, Unset):
             warnings = self.warnings
@@ -95,6 +103,8 @@ class ReviewDiff:
             field_dict["git"] = git
         if ignored is not UNSET:
             field_dict["ignored"] = ignored
+        if clone is not UNSET:
+            field_dict["clone"] = clone
         if warnings is not UNSET:
             field_dict["warnings"] = warnings
 
@@ -102,6 +112,7 @@ class ReviewDiff:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.clone_diff import CloneDiff  # noqa: PLC0415
         from ..models.review_change import ReviewChange  # noqa: PLC0415
         from ..models.review_git_changes import ReviewGitChanges  # noqa: PLC0415
         from ..models.review_ignored_changes import ReviewIgnoredChanges  # noqa: PLC0415
@@ -139,6 +150,13 @@ class ReviewDiff:
         else:
             ignored = ReviewIgnoredChanges.from_dict(_ignored)
 
+        _clone = d.pop("clone", UNSET)
+        clone: CloneDiff | Unset
+        if isinstance(_clone, Unset):
+            clone = UNSET
+        else:
+            clone = CloneDiff.from_dict(_clone)
+
         warnings = cast(list[str], d.pop("warnings", UNSET))
 
         review_diff = cls(
@@ -150,6 +168,7 @@ class ReviewDiff:
             hidden=hidden,
             git=git,
             ignored=ignored,
+            clone=clone,
             warnings=warnings,
         )
 

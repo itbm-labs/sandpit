@@ -201,7 +201,7 @@ Some helpers send or return a tar stream or a stream of lines:
 | `importTemplate` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
 | `ocsfEvents` | Returns the event stream as OCSF records, one JSON object on each line. The stream stays open. See [Events](#events). |
 | `policyLogOCSF` | Returns the network log as OCSF records, one JSON object on each line. |
-| `sandboxPatch` | Returns the patch of a sandbox in review mode. |
+| `sandboxPatch` | Returns the patch of a sandbox in review or clone mode. |
 
 A returned stream is a web `ReadableStream`. Read it to the end, or cancel
 it. An import does not send its stream again when the connection breaks.

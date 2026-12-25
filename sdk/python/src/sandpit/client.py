@@ -752,9 +752,24 @@ class Client(_Common):
         """
         return self._retry(lambda key: _ops.stop_sandbox(id, timeout, key), idempotency_key)
 
-    def remove_sandbox(self, id: str, *, force: bool = False) -> Operation:
-        """Start the operation that removes a sandbox and its disk. force also removes a sandbox that runs."""
-        return self._execute(_ops.remove_sandbox(id, force))
+    def remove_sandbox(self, id: str, *, force: bool = False, worktree: bool = False) -> Operation:
+        """Start the operation that removes a sandbox and its disk.
+
+        force also removes a sandbox that runs. worktree also removes the
+        Git worktree that is the workspace, and its branch when Sandpit
+        made it. The daemon refuses this when work is lost, also with
+        force. An older daemon ignores worktree.
+        """
+        return self._execute(_ops.remove_sandbox(id, force, worktree))
+
+    def check_sandbox_clone(self, id: str) -> Sandbox:
+        """Count the commits and the files that only the clone of a sandbox has.
+
+        The sandbox must be in clone mode. The daemon first gets the
+        commits into the host repository, unless the setting
+        clone.auto_fetch is off. The answer is the sandbox.
+        """
+        return self._execute(_ops.check_sandbox_clone(id))
 
     def recreate_sandbox(
         self, id: str, req: SandboxRecreate | Mapping[str, Any], *, idempotency_key: str | None = None
@@ -994,7 +1009,7 @@ class Client(_Common):
         git: bool = False,
         ignored: bool = False,
     ) -> ReviewDiff:
-        """List the changes of a sandbox in review mode.
+        """List the changes of a sandbox in review or clone mode.
 
         paths selects the changes at these paths, or in these folders. stat
         counts the added and the deleted lines of each text file. The list
@@ -1013,7 +1028,7 @@ class Client(_Common):
         binary: bool = False,
         ignored: bool = False,
     ) -> ByteStream:
-        """Return the changes of a sandbox in review mode as a patch in the format of git diff.
+        """Return the changes of a sandbox in review or clone mode as a patch in the format of git diff.
 
         context is the number of context lines, from 0 to 100. expect has
         the digests of the changes that you saw, from sandbox_diff: the
@@ -1578,9 +1593,13 @@ class AsyncClient(_Common):
         """Start the operation that stops a sandbox. See Client.stop_sandbox."""
         return await self._retry(lambda key: _ops.stop_sandbox(id, timeout, key), idempotency_key)
 
-    async def remove_sandbox(self, id: str, *, force: bool = False) -> Operation:
-        """Start the operation that removes a sandbox and its disk."""
-        return await self._execute(_ops.remove_sandbox(id, force))
+    async def remove_sandbox(self, id: str, *, force: bool = False, worktree: bool = False) -> Operation:
+        """Start the operation that removes a sandbox and its disk. See Client.remove_sandbox."""
+        return await self._execute(_ops.remove_sandbox(id, force, worktree))
+
+    async def check_sandbox_clone(self, id: str) -> Sandbox:
+        """Count the commits and the files that only the clone of a sandbox has. See Client.check_sandbox_clone."""
+        return await self._execute(_ops.check_sandbox_clone(id))
 
     async def recreate_sandbox(
         self, id: str, req: SandboxRecreate | Mapping[str, Any], *, idempotency_key: str | None = None
@@ -1764,7 +1783,7 @@ class AsyncClient(_Common):
         git: bool = False,
         ignored: bool = False,
     ) -> ReviewDiff:
-        """List the changes of a sandbox in review mode."""
+        """List the changes of a sandbox in review or clone mode."""
         return await self._execute(_ops.sandbox_diff(sandbox, paths, stat, git, ignored))
 
     async def sandbox_patch(
@@ -1777,7 +1796,7 @@ class AsyncClient(_Common):
         binary: bool = False,
         ignored: bool = False,
     ) -> AsyncByteStream:
-        """Return the changes of a sandbox in review mode as a patch. See Client.sandbox_patch."""
+        """Return the changes of a sandbox in review or clone mode as a patch. See Client.sandbox_patch."""
         return await self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect, binary, ignored))
 
     async def sandbox_patch_text(

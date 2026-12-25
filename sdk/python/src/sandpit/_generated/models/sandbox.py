@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
     from ..models.clone_info import CloneInfo
+    from ..models.copied_files import CopiedFiles
     from ..models.display_size import DisplaySize
     from ..models.mount import Mount
     from ..models.port import Port
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from ..models.sandbox_labels import SandboxLabels
     from ..models.ssh_agent_config import SSHAgentConfig
     from ..models.template_ref import TemplateRef
+    from ..models.worktree_info import WorktreeInfo
 
 
 T = TypeVar("T", bound="Sandbox")
@@ -87,6 +89,13 @@ class Sandbox:
         services (list[str] | Unset): Credential services with a placeholder in this sandbox.
         ports (list[Port] | Unset): The published ports of the sandbox, with their live state.
         clone (CloneInfo | Unset): The clone of a sandbox in `clone` mode. Set only in `clone` mode.
+        worktree (WorktreeInfo | Unset): The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the
+            workspace.
+        copied_files (CopiedFiles | Unset): The files that Git does not have, or that were not committed, and that the
+            daemon copied from the workspace into the new clone or worktree. Set only when there is one.
+        shared_with (list[str] | Unset): The names of the other running sandboxes that can write files in
+            the workspace of this sandbox. Not set when there is none. For
+            parallel agents, use the mode `clone` or `worktree`.
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.
@@ -126,6 +135,9 @@ class Sandbox:
     services: list[str] | Unset = UNSET
     ports: list[Port] | Unset = UNSET
     clone: CloneInfo | Unset = UNSET
+    worktree: WorktreeInfo | Unset = UNSET
+    copied_files: CopiedFiles | Unset = UNSET
+    shared_with: list[str] | Unset = UNSET
     ssh_agent: SSHAgentConfig | Unset = UNSET
     display: DisplaySize | Unset = UNSET
     labels: SandboxLabels | Unset = UNSET
@@ -208,6 +220,18 @@ class Sandbox:
         if not isinstance(self.clone, Unset):
             clone = self.clone.to_dict()
 
+        worktree: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.worktree, Unset):
+            worktree = self.worktree.to_dict()
+
+        copied_files: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.copied_files, Unset):
+            copied_files = self.copied_files.to_dict()
+
+        shared_with: list[str] | Unset = UNSET
+        if not isinstance(self.shared_with, Unset):
+            shared_with = self.shared_with
+
         ssh_agent: dict[str, Any] | Unset = UNSET
         if not isinstance(self.ssh_agent, Unset):
             ssh_agent = self.ssh_agent.to_dict()
@@ -276,6 +300,12 @@ class Sandbox:
             field_dict["ports"] = ports
         if clone is not UNSET:
             field_dict["clone"] = clone
+        if worktree is not UNSET:
+            field_dict["worktree"] = worktree
+        if copied_files is not UNSET:
+            field_dict["copied_files"] = copied_files
+        if shared_with is not UNSET:
+            field_dict["shared_with"] = shared_with
         if ssh_agent is not UNSET:
             field_dict["ssh_agent"] = ssh_agent
         if display is not UNSET:
@@ -297,6 +327,7 @@ class Sandbox:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
+        from ..models.copied_files import CopiedFiles  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
@@ -307,6 +338,7 @@ class Sandbox:
         from ..models.sandbox_labels import SandboxLabels  # noqa: PLC0415
         from ..models.ssh_agent_config import SSHAgentConfig  # noqa: PLC0415
         from ..models.template_ref import TemplateRef  # noqa: PLC0415
+        from ..models.worktree_info import WorktreeInfo  # noqa: PLC0415
 
         d = dict(src_dict)
         id = d.pop("id")
@@ -392,6 +424,22 @@ class Sandbox:
         else:
             clone = CloneInfo.from_dict(_clone)
 
+        _worktree = d.pop("worktree", UNSET)
+        worktree: WorktreeInfo | Unset
+        if isinstance(_worktree, Unset):
+            worktree = UNSET
+        else:
+            worktree = WorktreeInfo.from_dict(_worktree)
+
+        _copied_files = d.pop("copied_files", UNSET)
+        copied_files: CopiedFiles | Unset
+        if isinstance(_copied_files, Unset):
+            copied_files = UNSET
+        else:
+            copied_files = CopiedFiles.from_dict(_copied_files)
+
+        shared_with = cast(list[str], d.pop("shared_with", UNSET))
+
         _ssh_agent = d.pop("ssh_agent", UNSET)
         ssh_agent: SSHAgentConfig | Unset
         if isinstance(_ssh_agent, Unset):
@@ -460,6 +508,9 @@ class Sandbox:
             services=services,
             ports=ports,
             clone=clone,
+            worktree=worktree,
+            copied_files=copied_files,
+            shared_with=shared_with,
             ssh_agent=ssh_agent,
             display=display,
             labels=labels,

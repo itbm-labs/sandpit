@@ -93,8 +93,13 @@ CASES = [
     Case("start_sandbox", 202, lambda s: s.start_sandbox("sb1"), "/v1/sandboxes/sb1/start"),
     Case("stop_sandbox", 202, lambda s: s.stop_sandbox("sb1", timeout=7), "/v1/sandboxes/sb1/stop", [("timeout", "7")]),
     Case(
-        "delete_sandbox", 202, lambda s: s.remove_sandbox("sb1", force=True), "/v1/sandboxes/sb1", [("force", "true")]
+        "delete_sandbox",
+        202,
+        lambda s: s.remove_sandbox("sb1", force=True, worktree=True),
+        "/v1/sandboxes/sb1",
+        [("force", "true"), ("worktree", "true")],
     ),
+    Case("check_sandbox_clone", 200, lambda s: s.check_sandbox_clone("sb1"), "/v1/sandboxes/sb1/clone/check"),
     Case("recreate_sandbox", 202, lambda s: s.recreate_sandbox("sb1", {}), "/v1/sandboxes/sb1/recreate", body={}),
     Case("get_sandbox_kit", 200, lambda s: s.sandbox_kit("sb1"), "/v1/sandboxes/sb1/kit"),
     Case(

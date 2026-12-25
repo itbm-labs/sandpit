@@ -75,9 +75,11 @@ def sync_detailed(
     git: bool | Unset = False,
     ignored: bool | Unset = False,
 ) -> Response[Error | ReviewDiff]:
-    """List the changes of a sandbox in review mode.
+    """List the changes of a sandbox in review or clone mode.
 
-     Compares the upper layer of the review overlay with the host
+     This text is for the mode `review`. See the end for the mode `clone`.
+
+    Compares the upper layer of the review overlay with the host
     workspace now. A sandbox entry that is the same as the host file is
     not a change. The paths, link targets and line counts come from the
     guest, so they are untrusted data. Show them only as escaped text.
@@ -88,9 +90,20 @@ def sync_detailed(
     them in `changes`, use the parameters `git` and `ignored`, or give
     a `path` that is in a `.git` folder or that is ignored.
 
-    The sandbox must be in `review` mode (else `invalid_argument`).
-    A stopped gVisor sandbox works. A stopped microVM sandbox gives
-    `conflict`: start it first.
+    In the mode `review`, a stopped gVisor sandbox works. A stopped
+    microVM sandbox gives `conflict`: start it first.
+
+    In the mode `clone`, the answer has the difference between the newest
+    commit that the host repository also has and the files of the clone,
+    with the files that are not committed. `clone` tells the commits. The
+    request fetches no commits into the host repository: `POST
+    /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+    answer has only the commits that the daemon fetched before. The
+    changes have no digests, and `git` and `ignored` are not set. The
+    parameters `git` and `ignored` give `invalid_argument`.
+
+    A sandbox in another mode gives `invalid_argument`: it writes to the
+    host folder itself, or it has no workspace.
 
     Args:
         id (str):
@@ -131,9 +144,11 @@ def sync(
     git: bool | Unset = False,
     ignored: bool | Unset = False,
 ) -> Error | ReviewDiff | None:
-    """List the changes of a sandbox in review mode.
+    """List the changes of a sandbox in review or clone mode.
 
-     Compares the upper layer of the review overlay with the host
+     This text is for the mode `review`. See the end for the mode `clone`.
+
+    Compares the upper layer of the review overlay with the host
     workspace now. A sandbox entry that is the same as the host file is
     not a change. The paths, link targets and line counts come from the
     guest, so they are untrusted data. Show them only as escaped text.
@@ -144,9 +159,20 @@ def sync(
     them in `changes`, use the parameters `git` and `ignored`, or give
     a `path` that is in a `.git` folder or that is ignored.
 
-    The sandbox must be in `review` mode (else `invalid_argument`).
-    A stopped gVisor sandbox works. A stopped microVM sandbox gives
-    `conflict`: start it first.
+    In the mode `review`, a stopped gVisor sandbox works. A stopped
+    microVM sandbox gives `conflict`: start it first.
+
+    In the mode `clone`, the answer has the difference between the newest
+    commit that the host repository also has and the files of the clone,
+    with the files that are not committed. `clone` tells the commits. The
+    request fetches no commits into the host repository: `POST
+    /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+    answer has only the commits that the daemon fetched before. The
+    changes have no digests, and `git` and `ignored` are not set. The
+    parameters `git` and `ignored` give `invalid_argument`.
+
+    A sandbox in another mode gives `invalid_argument`: it writes to the
+    host folder itself, or it has no workspace.
 
     Args:
         id (str):
@@ -182,9 +208,11 @@ async def asyncio_detailed(
     git: bool | Unset = False,
     ignored: bool | Unset = False,
 ) -> Response[Error | ReviewDiff]:
-    """List the changes of a sandbox in review mode.
+    """List the changes of a sandbox in review or clone mode.
 
-     Compares the upper layer of the review overlay with the host
+     This text is for the mode `review`. See the end for the mode `clone`.
+
+    Compares the upper layer of the review overlay with the host
     workspace now. A sandbox entry that is the same as the host file is
     not a change. The paths, link targets and line counts come from the
     guest, so they are untrusted data. Show them only as escaped text.
@@ -195,9 +223,20 @@ async def asyncio_detailed(
     them in `changes`, use the parameters `git` and `ignored`, or give
     a `path` that is in a `.git` folder or that is ignored.
 
-    The sandbox must be in `review` mode (else `invalid_argument`).
-    A stopped gVisor sandbox works. A stopped microVM sandbox gives
-    `conflict`: start it first.
+    In the mode `review`, a stopped gVisor sandbox works. A stopped
+    microVM sandbox gives `conflict`: start it first.
+
+    In the mode `clone`, the answer has the difference between the newest
+    commit that the host repository also has and the files of the clone,
+    with the files that are not committed. `clone` tells the commits. The
+    request fetches no commits into the host repository: `POST
+    /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+    answer has only the commits that the daemon fetched before. The
+    changes have no digests, and `git` and `ignored` are not set. The
+    parameters `git` and `ignored` give `invalid_argument`.
+
+    A sandbox in another mode gives `invalid_argument`: it writes to the
+    host folder itself, or it has no workspace.
 
     Args:
         id (str):
@@ -236,9 +275,11 @@ async def asyncio(
     git: bool | Unset = False,
     ignored: bool | Unset = False,
 ) -> Error | ReviewDiff | None:
-    """List the changes of a sandbox in review mode.
+    """List the changes of a sandbox in review or clone mode.
 
-     Compares the upper layer of the review overlay with the host
+     This text is for the mode `review`. See the end for the mode `clone`.
+
+    Compares the upper layer of the review overlay with the host
     workspace now. A sandbox entry that is the same as the host file is
     not a change. The paths, link targets and line counts come from the
     guest, so they are untrusted data. Show them only as escaped text.
@@ -249,9 +290,20 @@ async def asyncio(
     them in `changes`, use the parameters `git` and `ignored`, or give
     a `path` that is in a `.git` folder or that is ignored.
 
-    The sandbox must be in `review` mode (else `invalid_argument`).
-    A stopped gVisor sandbox works. A stopped microVM sandbox gives
-    `conflict`: start it first.
+    In the mode `review`, a stopped gVisor sandbox works. A stopped
+    microVM sandbox gives `conflict`: start it first.
+
+    In the mode `clone`, the answer has the difference between the newest
+    commit that the host repository also has and the files of the clone,
+    with the files that are not committed. `clone` tells the commits. The
+    request fetches no commits into the host repository: `POST
+    /v1/sandboxes/{id}/clone/check` does that. For a stopped sandbox, the
+    answer has only the commits that the daemon fetched before. The
+    changes have no digests, and `git` and `ignored` are not set. The
+    parameters `git` and `ignored` give `invalid_argument`.
+
+    A sandbox in another mode gives `invalid_argument`: it writes to the
+    host folder itself, or it has no workspace.
 
     Args:
         id (str):

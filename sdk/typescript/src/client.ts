@@ -232,6 +232,12 @@ export interface StopSandboxOptions extends IdempotentCallOptions {
 export interface RemoveSandboxOptions extends CallOptions {
   /** Also remove a sandbox that runs. */
   force?: boolean;
+  /**
+   * Also remove the Git worktree that is the workspace, and its branch when
+   * Sandpit made it. The daemon refuses this when work is lost, also with
+   * force. An older daemon ignores the option.
+   */
+  worktree?: boolean;
 }
 
 /** The options of unpublishPort. */
@@ -680,13 +686,21 @@ export class Sandpit {
 
   /** removeSandbox starts the operation that removes a sandbox and its disk. */
   async removeSandbox(id: string, o: RemoveSandboxOptions = {}): Promise<Operation> {
-    return this.#json(
-      202,
-      this.api.DELETE("/v1/sandboxes/{id}", {
-        params: { path: { id }, query: { force: o.force ?? false } },
-        signal: o.signal,
-      }),
-    );
+    const query: Query<"deleteSandbox"> = { force: o.force ?? false };
+    if (o.worktree) {
+      query.worktree = true;
+    }
+    return this.#json(202, this.api.DELETE("/v1/sandboxes/{id}", { params: { path: { id }, query }, signal: o.signal }));
+  }
+
+  /**
+   * checkSandboxClone counts the commits and the files that only the clone
+   * of a sandbox in clone mode has, and returns the sandbox. The daemon
+   * first gets the commits into the host repository, unless the setting
+   * clone.auto_fetch is off.
+   */
+  async checkSandboxClone(id: string, o: CallOptions = {}): Promise<Sandbox> {
+    return this.#json(200, this.api.POST("/v1/sandboxes/{id}/clone/check", { params: { path: { id } }, signal: o.signal }));
   }
 
   /**
@@ -861,9 +875,12 @@ export class Sandpit {
     );
   }
 
-  // Review mode. The paths, link targets and patches come from the guest.
+  // Review and clone mode. The paths, link targets and patches come from the guest.
 
-  /** sandboxDiff lists the changes of a sandbox in review mode. */
+  /**
+   * sandboxDiff lists the changes of a sandbox in review or clone mode. In
+   * clone mode, the answer has the field clone.
+   */
   async sandboxDiff(sandbox: string, o: DiffOptions = {}): Promise<ReviewDiff> {
     const query: Query<"getSandboxDiff"> = {};
     if (o.paths && o.paths.length > 0) {
@@ -885,7 +902,7 @@ export class Sandpit {
   }
 
   /**
-   * sandboxPatch returns the changes of a sandbox in review mode as a
+   * sandboxPatch returns the changes of a sandbox in review or clone mode as a
    * patch in the format of git diff. The patch comes from the guest:
    * escape the control characters before you show it on a terminal. When
    * a large patch fails after the start, the daemon breaks the

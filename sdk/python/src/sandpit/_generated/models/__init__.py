@@ -21,7 +21,10 @@ from .bundle_sandbox_labels import BundleSandboxLabels
 from .bundle_source import BundleSource
 from .client_access import ClientAccess
 from .client_access_transport import ClientAccessTransport
+from .clone_branch import CloneBranch
+from .clone_diff import CloneDiff
 from .clone_info import CloneInfo
+from .copied_files import CopiedFiles
 from .custom_secret_spec import CustomSecretSpec
 from .daemon_settings import DaemonSettings
 from .daemon_settings_agents import DaemonSettingsAgents
@@ -211,6 +214,7 @@ from .volume import Volume
 from .volume_list import VolumeList
 from .volume_storage import VolumeStorage
 from .workspace_mode import WorkspaceMode
+from .worktree_info import WorktreeInfo
 
 __all__ = (
     "AgentSession",
@@ -234,7 +238,10 @@ __all__ = (
     "BundleSource",
     "ClientAccess",
     "ClientAccessTransport",
+    "CloneBranch",
+    "CloneDiff",
     "CloneInfo",
+    "CopiedFiles",
     "CustomSecretSpec",
     "DaemonSettings",
     "DaemonSettingsAgents",
@@ -424,4 +431,5 @@ __all__ = (
     "VolumeList",
     "VolumeStorage",
     "WorkspaceMode",
+    "WorktreeInfo",
 )

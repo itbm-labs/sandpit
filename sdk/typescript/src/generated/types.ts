@@ -41,8 +41,17 @@ export type BundleSource = components["schemas"]["BundleSource"];
 /** The schema ClientAccess of the API. */
 export type ClientAccess = components["schemas"]["ClientAccess"];
 
+/** The schema CloneBranch of the API. */
+export type CloneBranch = components["schemas"]["CloneBranch"];
+
+/** The schema CloneDiff of the API. */
+export type CloneDiff = components["schemas"]["CloneDiff"];
+
 /** The schema CloneInfo of the API. */
 export type CloneInfo = components["schemas"]["CloneInfo"];
+
+/** The schema CopiedFiles of the API. */
+export type CopiedFiles = components["schemas"]["CopiedFiles"];
 
 /** The schema CustomSecretSpec of the API. */
 export type CustomSecretSpec = components["schemas"]["CustomSecretSpec"];
@@ -454,3 +463,6 @@ export type VolumeStorage = components["schemas"]["VolumeStorage"];
 
 /** The schema WorkspaceMode of the API. */
 export type WorkspaceMode = components["schemas"]["WorkspaceMode"];
+
+/** The schema WorktreeInfo of the API. */
+export type WorktreeInfo = components["schemas"]["WorktreeInfo"];

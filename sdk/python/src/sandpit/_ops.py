@@ -67,6 +67,7 @@ from ._generated.api.remote import get_remote_access as _get_remote_access
 from ._generated.api.remote import get_sandbox_export_manifest as _get_sandbox_export_manifest
 from ._generated.api.remote import import_sandbox as _import_sandbox
 from ._generated.api.remote import list_tokens as _list_tokens
+from ._generated.api.sandboxes import check_sandbox_clone as _check_sandbox_clone
 from ._generated.api.sandboxes import create_sandbox as _create_sandbox
 from ._generated.api.sandboxes import delete_sandbox as _delete_sandbox
 from ._generated.api.sandboxes import get_sandbox as _get_sandbox
@@ -284,8 +285,13 @@ def stop_sandbox(id: str, timeout: int | None, key: str) -> Call[Operation]:
     return _json(_stop_sandbox._get_kwargs(id, timeout=_u(timeout), **_key(key)), 202, Operation.from_dict)
 
 
-def remove_sandbox(id: str, force: bool) -> Call[Operation]:
-    return _json(_delete_sandbox._get_kwargs(id, force=force), 202, Operation.from_dict)
+def remove_sandbox(id: str, force: bool, worktree: bool) -> Call[Operation]:
+    kw = _delete_sandbox._get_kwargs(id, force=force, worktree=True if worktree else UNSET)
+    return _json(kw, 202, Operation.from_dict)
+
+
+def check_sandbox_clone(id: str) -> Call[Sandbox]:
+    return _json(_check_sandbox_clone._get_kwargs(id), 200, Sandbox.from_dict)
 
 
 def recreate_sandbox(id: str, req: SandboxRecreate | Mapping[str, Any], key: str) -> Call[Operation]:
