@@ -16,7 +16,8 @@ import (
 // the home folder of the process.
 func testHome(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
+	// The messages have the real path.
+	home := realTempDir(t)
 	for _, d := range []string{".ssh", "code/app"} {
 		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
 			t.Fatal(err)
