@@ -172,6 +172,35 @@ func TestDockerfile(t *testing.T) {
 	}
 }
 
+// The Dockerfile, the build context and the sources of the mounts can change
+// after Load.
+func TestChanged(t *testing.T) {
+	c, ws, err := load(t, `{"build": {"dockerfile": "Dockerfile"}, "mounts": ["source=${localWorkspaceFolder}/cache,target=/cache,type=bind"]}`,
+		map[string]string{".devcontainer/Dockerfile": "FROM golang\n", "cache/x": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := c.Build.ReadDockerfile(); err != nil || string(b) != "FROM golang\n" || c.CheckPaths() != nil {
+		t.Fatalf("%q, %v, %v", b, err, c.CheckPaths())
+	}
+	if err := os.WriteFile(c.Build.Dockerfile, []byte("FROM other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Build.ReadDockerfile(); err == nil {
+		t.Error("ReadDockerfile takes another file")
+	}
+	cache := filepath.Join(ws, "cache")
+	if err := os.RemoveAll(cache); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), cache); err != nil {
+		t.Skip(err)
+	}
+	if c.CheckPaths() == nil {
+		t.Error("CheckPaths takes a link")
+	}
+}
+
 func TestErrors(t *testing.T) {
 	for _, tt := range []struct{ name, text, want string }{
 		{"compose", `{"dockerComposeFile": "docker-compose.yml", "service": "app"}`, "uses Docker Compose"},

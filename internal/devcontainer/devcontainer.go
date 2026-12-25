@@ -163,6 +163,39 @@ func (c *Config) ImageKey() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// CheckPaths returns an error when the build context or the source of a mount
+// is not the folder that Load found. An agent in the workspace can put a link
+// in the place of one while the command runs, so call it directly before the
+// use of the folders.
+func (c *Config) CheckPaths() error {
+	var paths []string
+	if c.Build != nil {
+		paths = append(paths, c.Build.Context)
+	}
+	for _, m := range c.Mounts {
+		paths = append(paths, m.Source)
+	}
+	for _, p := range paths {
+		if real, err := realpath.Eval(p); err != nil || real != p {
+			return fmt.Errorf("the folder %s of the dev container changed while the command ran", termtext.OneLine(p, 512))
+		}
+	}
+	return nil
+}
+
+// ReadDockerfile returns the Dockerfile, when it still has the digest that
+// Load found.
+func (b *Build) ReadDockerfile() ([]byte, error) {
+	data, err := readFile(b.Dockerfile)
+	if err != nil {
+		return nil, err
+	}
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != b.Digest {
+		return nil, fmt.Errorf("the Dockerfile %s changed while the command ran", termtext.OneLine(b.Dockerfile, 512))
+	}
+	return data, nil
+}
+
 // Lines returns the texts of lines.
 func Lines(lines []Line) []string {
 	out := make([]string, 0, len(lines))

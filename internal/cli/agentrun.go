@@ -195,6 +195,11 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 		if sb, err = a.createSandbox(ctx, c, req); err != nil {
 			return err
 		}
+		if dev != nil {
+			if err := a.checkDevMounts(ctx, c, sb, dev); err != nil {
+				return err
+			}
+		}
 	} else {
 		a.warnOtherOptions(sb, a.otherOptions(cmd, f, &req, sb, len(paths) > 0))
 	}

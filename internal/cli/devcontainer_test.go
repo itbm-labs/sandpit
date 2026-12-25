@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // devHarness is envHarness with a devcontainer.json file and other files, by
@@ -145,6 +147,36 @@ func TestRunDevcontainerBuild(t *testing.T) {
 	h.mustRun(0, "run", "claude", "--devcontainer", "--detach")
 	if !strings.Contains(h.errs(), "Using the image "+ref+" of an earlier build") {
 		t.Errorf("stderr:\n%s", h.errs())
+	}
+}
+
+// An agent in the workspace changes the build context while the build starts.
+func TestRunDevcontainerSwappedContext(t *testing.T) {
+	h, rec := devHarness(t, map[string]string{
+		".devcontainer.json": `{"build": {"dockerfile": "Dockerfile", "context": "ctx"}}`,
+		"Dockerfile":         "FROM debian\nCOPY . /src\n",
+		"ctx/a":              "",
+	})
+	ctx, outside := filepath.Join(h.wd, "ctx"), t.TempDir()
+	if err := os.Symlink(outside, ctx+".link"); err != nil {
+		t.Skip(err)
+	}
+	h.srv.Lock()
+	h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
+		if len(x.Cmd) > 0 && x.Cmd[0] == "mkdir" {
+			if err := errors.Join(os.RemoveAll(ctx), os.Rename(ctx+".link", ctx)); err != nil {
+				t.Error(err)
+			}
+		}
+		return rec.run(x)
+	}
+	h.srv.Unlock()
+	h.mustRun(exitSandpit, "run", "claude", "--devcontainer", "--detach")
+	if !strings.Contains(h.errs(), "changed while the command ran") {
+		t.Errorf("stderr:\n%s", h.errs())
+	}
+	if slices.ContainsFunc(rec.list(), func(c string) bool { return strings.Contains(c, "docker build") }) || len(h.envSandboxes()) != 0 {
+		t.Errorf("commands %q, sandboxes %q", rec.list(), h.envSandboxes())
 	}
 }
 

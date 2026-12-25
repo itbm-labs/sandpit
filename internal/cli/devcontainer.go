@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -12,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -127,7 +126,41 @@ func (a *app) applyDevcontainer(ctx context.Context, cmd *cobra.Command, c *clie
 		}
 	}
 	req.BaseImage = &image
+	// The build can take minutes.
+	if err := dev.CheckPaths(); err != nil {
+		return devChanged(err)
+	}
 	return nil
+}
+
+// devChanged is the error for a file or a folder of a dev container that
+// changed after the command read the configuration.
+func devChanged(err error) error {
+	return &cmdError{msg: err.Error(), hint: "Examine the workspace and the devcontainer.json file, and run the command again."}
+}
+
+// checkDevMounts removes the new sandbox sb when it has a mount of another
+// folder than the dev container. The daemon resolves the links of the request
+// again, and an agent can change a link after CheckPaths.
+func (a *app) checkDevMounts(ctx context.Context, c *client.Client, sb *api.Sandbox, dev *devcontainer.Config) error {
+	i := slices.IndexFunc(dev.Mounts, func(m devcontainer.Mount) bool {
+		at := envfile.MountAt(sb.Mounts, m.Target)
+		return at >= 0 && sb.Mounts[at].Source != m.Source
+	})
+	if i < 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	err := devChanged(fmt.Errorf("the folder %s of the dev container changed while the command ran", clean(dev.Mounts[i].Source)))
+	op, rerr := c.RemoveSandbox(ctx, sb.Name, true)
+	if rerr == nil {
+		_, rerr = c.Wait(ctx, op.Id)
+	}
+	if rerr != nil {
+		a.warnf("cannot remove the new sandbox: %s. Remove it: sandpit rm %s", oneLine(apiMessage(rerr)), clean(sb.Name))
+	}
+	return err
 }
 
 // devCreated does the work after the create of a sandbox with a dev container:
@@ -237,12 +270,9 @@ func (a *app) buildDevImage(ctx context.Context, cmd *cobra.Command, c *client.C
 		return "", &sandpitError{msg: err.Error()}
 	}
 	defer os.RemoveAll(tmp)
-	data, err := os.ReadFile(b.Dockerfile)
+	data, err := b.ReadDockerfile()
 	if err != nil {
-		return "", &cmdError{msg: err.Error()}
-	}
-	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != b.Digest {
-		return "", &cmdError{msg: "the Dockerfile " + clean(b.Dockerfile) + " changed while the command ran", hint: "Examine the file, and run the command again."}
+		return "", devChanged(err)
 	}
 	dockerfile := filepath.Join(tmp, "Dockerfile")
 	if err := os.WriteFile(dockerfile, data, 0o600); err != nil {
@@ -254,8 +284,15 @@ func (a *app) buildDevImage(ctx context.Context, cmd *cobra.Command, c *client.C
 		}
 		if b.NeedsContext {
 			a.infof("Copying the build context %s...", clean(b.Context))
+			if err := dev.CheckPaths(); err != nil {
+				return nil, devChanged(err)
+			}
 			if err := a.sendTar(ctx, c, name, b.Context, ".", "/work"); err != nil {
 				return nil, fmt.Errorf("copy the build context: %w", err)
+			}
+			// A link can also come during the copy.
+			if err := dev.CheckPaths(); err != nil {
+				return nil, devChanged(err)
 			}
 		}
 		if err := a.sendTar(ctx, c, name, dockerfile, "Dockerfile", "/tmp/sandpit-build"); err != nil {
