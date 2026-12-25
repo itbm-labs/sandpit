@@ -1,0 +1,55 @@
+package templates
+
+import (
+	"context"
+	"crypto/tls"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/google/go-containerregistry/pkg/registry"
+
+	"github.com/itbm-labs/sandpit/internal/registrymap"
+)
+
+// With mirror.upstreams, a pull goes to the target with TLS, and the
+// template keeps the name that the user gave.
+func TestPullUpstreams(t *testing.T) {
+	s, _, _ := openStore(t)
+	reg := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+	plain := httptest.NewServer(reg)
+	defer plain.Close()
+	srv := httptest.NewTLSServer(reg)
+	defer srv.Close()
+	push(t, strings.TrimPrefix(plain.URL, "http://")+"/hub/library/app:1", testImage(t, runtime.GOARCH, nil, nil))
+	s.SetTransport(&http.Transport{TLSClientConfig: &tls.Config{RootCAs: srv.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}})
+	m, err := registrymap.Parse(map[string]string{"docker.io": srv.URL + "/hub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetUpstreams(func() registrymap.Map { return m })
+
+	tpl, err := s.Pull(context.Background(), "app:1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tpl.Ref != "docker.io/library/app:1" {
+		t.Errorf("ref %q", tpl.Ref)
+	}
+	// A digest pin goes to the same repository, and the store checks it.
+	if tpl, err = s.Pull(context.Background(), "app@"+tpl.Digest, nil); err != nil {
+		t.Errorf("pull with a digest: %v (%+v)", err, tpl)
+	}
+	_, err = s.Pull(context.Background(), "app:none", nil)
+	if err == nil || !strings.Contains(err.Error(), "docker.io/library/app:none") || !strings.Contains(err.Error(), "mirror.upstreams") {
+		t.Errorf("an image that the target does not have: %v", err)
+	}
+	// The image is no kit, so only the place of the requests matters.
+	if _, err := s.PullKit(context.Background(), "app:1", nil); err == nil || strings.Contains(err.Error(), "index.docker.io") {
+		t.Errorf("kit: %v", err)
+	}
+}

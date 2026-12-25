@@ -21,6 +21,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(EnvMarker) == "1" && len(os.Args) == 2 {
 		os.Exit(fakeMain())
 	}
+	if os.Getenv(EnvMarker) == "1" && len(os.Args) == 3 && os.Args[1] == "command" {
+		os.Exit(commandMain(os.Args[2]))
+	}
 	code := m.Run()
 	if fakeRoot != "" {
 		os.RemoveAll(fakeRoot)

@@ -4362,9 +4362,10 @@ components:
             Where the value comes from. `organisation`: the organisation
             policy does not permit the value of the file or the default.
             `environment`: a variable of the daemon, for example
-            `HTTPS_PROXY`.
-          enum: [default, file, environment, organisation]
-          x-enum-varnames: [SettingSourceDefault, SettingSourceFile, SettingSourceEnvironment, SettingSourceOrganisation]
+            `HTTPS_PROXY`. `system`: the settings of the operating system,
+            for the proxy.
+          enum: [default, file, environment, organisation, system]
+          x-enum-varnames: [SettingSourceDefault, SettingSourceFile, SettingSourceEnvironment, SettingSourceOrganisation, SettingSourceSystem]
         applies:
           type: string
           description: "When a change applies: `at once`, `to new sandboxes`, `at the next start of a sandbox` or `after a restart of the daemon`."

@@ -147,6 +147,9 @@ func (h *handler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		h.refuse(w, a, err)
 		return
 	}
+	if req.Kind != KindPing && h.m.opts.Upstreams != nil {
+		req.Registry, req.Repo, _ = h.m.opts.Upstreams().Place(req.Registry, req.Repo)
+	}
 	a.Kind, a.Registry, a.Repo, a.Ref = req.Kind, req.Registry, req.Repo, req.Ref
 	switch req.Kind {
 	case KindPing:

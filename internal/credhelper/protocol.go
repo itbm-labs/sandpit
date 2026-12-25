@@ -37,6 +37,9 @@
 // then in the folder of the daemon binary (Config). The helper file and
 // its folder must belong to the daemon user or root, and the group and
 // other users must not be able to write to them (see Runner.Find).
+//
+// The helper ExecName has no program. It runs a command of the setting
+// credential_helpers.commands, which does not know the protocol (exec.go).
 package credhelper
 
 import (

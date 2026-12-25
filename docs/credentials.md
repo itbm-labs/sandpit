@@ -1768,6 +1768,55 @@ $ sandpit secret set openai --helper 1password --key op://Work/OpenAI/credential
   characters `"&|<>^%!()`. The exit code is `4`. The keys of the `azure`
   and `gcp` helpers cannot have these characters.
 
+### A secret from a command
+
+Many tools print a token. The helper `exec` runs such a tool, and the output
+of the tool is the value of the secret. You do not write a helper program.
+
+1. Add the command to the settings on the host of the daemon. Give the
+   absolute path of the program, then its arguments:
+
+   ```console
+   $ sandpit settings set credential_helpers.commands.ci-token -- /usr/local/bin/get-token --scope read
+   ```
+
+2. Link a secret to the command. The key is the name that you gave the
+   command:
+
+   ```console
+   $ sandpit secret set github --helper exec --key ci-token
+   ```
+
+- The daemon runs the command with no shell. So `~`, `$NAME`, pipes and
+  quotes have no effect. For more than one step, write a script, and give the
+  script as the command.
+- The command gets the variables of a helper, and no stdin. When the tool
+  needs more variables, add them to `credential_helpers.pass_env`.
+- The value is the output with no line end. An empty output, an output of
+  more than 64 KiB and an exit code other than 0 are errors.
+- The [cache](#the-cache), the time limit and the
+  [error rules](#when-a-helper-fails) of the helpers apply.
+- The program must belong to the user of the daemon or to root, and other
+  users must not be able to write to it.
+- Do not put a secret into the arguments. The process list of the host shows
+  them.
+- A client on another host can link a secret to a command, but it cannot add
+  or change a command.
+
+For example, `gh auth token` prints the token of the GitHub CLI:
+
+```console
+$ sandpit settings set credential_helpers.commands.gh /usr/bin/gh auth token
+$ sandpit secret set github --helper exec --key gh
+```
+
+> **Warning:** This token has wide rights. It can usually read and write each
+> repository that you can, also private repositories and the repositories of
+> your organisations. The agent does not see the token, but the gateway sends
+> it with the requests of the agent. Use a
+> [fine-grained token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+> for only the repositories of the task when you can.
+
 ### The organisation policy
 
 An organisation policy can limit the helpers with the list `helpers` of

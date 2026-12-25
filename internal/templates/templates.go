@@ -44,6 +44,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/registrymap"
 )
 
 // Labels.
@@ -195,6 +197,11 @@ func (s *Store) SetInUse(inUse func(digest string) bool) { s.impl.setInUse(inUse
 // from a registry. With none, a pull uses the proxy of the environment and
 // the certificates of the system. Call it before the first pull.
 func (s *Store) SetTransport(rt http.RoundTripper) { s.impl.transport = rt }
+
+// SetUpstreams sets the function that gives the registries that replace
+// others for the pulls of templates and kits (mirror.upstreams). A template
+// keeps the name that the user gave. Call it before the first pull.
+func (s *Store) SetUpstreams(f func() registrymap.Map) { s.impl.upstreams = f }
 
 // NormaliseRef returns the normalised form of a template reference, for
 // example "docker.io/library/ubuntu:latest" for "ubuntu", and

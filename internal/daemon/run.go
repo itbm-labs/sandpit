@@ -83,8 +83,8 @@ var (
 	newManager  = sandbox.NewManager
 	openSecrets = secrets.Open
 	newFSEvents = fsevents.New
-	// systemProxy returns the proxy function of the system settings, or
-	// nil when the system has none (see upstreamProxyOS).
+	// systemProxy returns the proxy settings of the system, or nil when the
+	// system has none (see upstreamProxyOS).
 	systemProxy = upstreamProxyOS
 )
 
@@ -206,6 +206,8 @@ type daemon struct {
 	// mcp is the MCP gateway, or nil when the file of the MCP server
 	// definitions does not open. close closes it before the manager.
 	mcp *mcpgw.Service
+	// sysProxy are the proxy settings of the system, or nil.
+	sysProxy *sysProxyCache
 	// remote is the remote socket and the TLS listener (remote.go).
 	remote *remote
 	// plugins are the driver plug-ins (drivers_plugin.go). close stops
@@ -394,11 +396,13 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// the settings: a TLS-inspecting company proxy signs the connections
 	// that the gateway does not intercept, and the guest sees them.
 	guestCAs := append(slices.Clone(authority.CertPEM()), upstreamPEM...)
-	proxy, err := upstreamProxy(d.live.Get)
+	d.sysProxy = systemProxy()
+	proxy, err := upstreamProxy(d.live.Get, d.sysProxy)
 	if err != nil {
 		return nil, err
 	}
 	tmpl.SetTransport(registryTransport(d.live.Get, proxy, roots))
+	tmpl.SetUpstreams(mirrorUpstreams(d.live.Get))
 	// One registry of the published ports for the manager and the
 	// gateway. The manager reserves the host addresses, and the gateway
 	// refuses guest connections to them, so that there is no route
@@ -619,6 +623,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Shutdown: d.requestStop,
 		// POST /v1/system/reload does the same as SIGHUP.
 		Reload:      func() server.ReloadReport { return d.reload("api") },
+		SystemProxy: d.sysProxy.describe,
 		RestartKeys: func() []string { return changedRestartKeys(d.started, d.live.Get()) },
 		LogLevel:    func() *slog.LevelVar { return d.logLevel },
 		// The OAuth logins on the host (secret login) and the revoke of
@@ -849,7 +854,8 @@ func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgp
 		HostCredentials: func() bool {
 			return settings().MirrorHostCredentials() && org().MirrorHostCredentialsAllowed()
 		},
-		Logger: log,
+		Upstreams: mirrorUpstreams(settings),
+		Logger:    log,
 	})
 	if err != nil {
 		log.Warn("the registry mirror is off, because its cache does not open; sandboxes pull images from the registries themselves", "error", err)
@@ -920,18 +926,19 @@ func oauthClient(proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) *
 
 // registryTransport returns the HTTP transport of the pulls of templates and
 // kits. It uses the upstream proxy and the upstream roots of the gateway, so
-// that a pull works where the gateway works. The proxy of the settings has
-// no list of exceptions, so the pulls use NO_PROXY of the daemon with it. A
-// registry on the loopback address never uses a proxy.
+// that a pull works where the gateway works. With the proxy of the settings,
+// the pulls use network.no_proxy and also NO_PROXY of the daemon. A registry
+// on the loopback address never uses a proxy.
 func registryTransport(settings func() config.Settings, proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) http.RoundTripper {
 	tr := registry.DefaultTransport.(*http.Transport).Clone()
 	noProxy := httpproxy.FromEnvironment().NoProxy
 	tr.Proxy = func(r *http.Request) (*url.URL, error) {
-		s := settings().Network.UpstreamProxy
+		n := settings().Network
+		s := n.UpstreamProxy
 		if s == "" {
 			return proxy(r.URL)
 		}
-		c := httpproxy.Config{HTTPProxy: s, HTTPSProxy: s, NoProxy: noProxy}
+		c := httpproxy.Config{HTTPProxy: s, HTTPSProxy: s, NoProxy: strings.Join(append([]string{noProxy}, n.NoProxy...), ",")}
 		return c.ProxyFunc()(r.URL)
 	}
 	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
@@ -1020,21 +1027,20 @@ func upstreamRoots(caFile string) (*x509.CertPool, []byte, error) {
 
 // upstreamProxy returns the proxy function of the gateway: the proxy of the
 // settings when it is set, else the proxy of the daemon environment
-// (HTTPS_PROXY, HTTP_PROXY and NO_PROXY), else the proxy of the system
-// settings (upstreamProxyOS, only on Windows). It reads the settings at each
-// call, so a reload changes the proxy. The gateway connects through HTTP
-// and HTTPS proxies only: upstreamProxy refuses another proxy of the
-// settings, and of the environment when the settings have no proxy.
-func upstreamProxy(settings func() config.Settings) (func(*url.URL) (*url.URL, error), error) {
+// (HTTPS_PROXY, HTTP_PROXY and NO_PROXY), else the proxy sys of the system
+// settings (upstreamProxyOS, only on macOS and Windows). A host of
+// network.no_proxy gets none of them. It reads the settings at each call, so
+// a reload changes the proxy. It refuses a proxy of the settings with a
+// scheme that the gateway does not support, and such a proxy of the
+// environment when the settings have no proxy.
+func upstreamProxy(settings func() config.Settings, sys *sysProxyCache) (func(*url.URL) (*url.URL, error), error) {
 	envCfg := httpproxy.FromEnvironment()
 	env := envCfg.ProxyFunc()
 	// With no proxy variables, the gateway uses the proxy of the system
-	// settings of the user, when the system has one (Windows). A daemon
-	// that the start-up entry starts at login has no proxy variables.
-	if envCfg.HTTPProxy == "" && envCfg.HTTPSProxy == "" {
-		if sys := systemProxy(); sys != nil {
-			env = sys
-		}
+	// settings of the user, when the system has one (macOS and Windows). A
+	// daemon that the system starts at login has no proxy variables.
+	if envCfg.HTTPProxy == "" && envCfg.HTTPSProxy == "" && sys != nil {
+		env = sys.proxyFor
 	}
 	if s := settings().Network.UpstreamProxy; s != "" {
 		if _, err := parseProxyURL(s); err != nil {
@@ -1048,9 +1054,14 @@ func upstreamProxy(settings func() config.Settings) (func(*url.URL) (*url.URL, e
 		cached string
 		curl   *url.URL
 		cerr   error
+		direct noProxyList
 	)
 	return func(u *url.URL) (*url.URL, error) {
-		s := settings().Network.UpstreamProxy
+		n := settings().Network
+		if direct.has(n.NoProxy, u) {
+			return nil, nil
+		}
+		s := n.UpstreamProxy
 		if s == "" {
 			return env(u)
 		}
@@ -1088,8 +1099,8 @@ func checkEnvProxy(env func(*url.URL) (*url.URL, error)) error {
 		if pu == nil {
 			continue
 		}
-		if pu.Scheme != "http" && pu.Scheme != "https" {
-			return fmt.Errorf("the proxy of the daemon environment (HTTPS_PROXY or HTTP_PROXY) uses the scheme %s://; the gateway supports only http:// and https:// proxies", pu.Scheme)
+		if !config.ValidProxyScheme(pu.Scheme) {
+			return fmt.Errorf("the proxy of the daemon environment (HTTPS_PROXY or HTTP_PROXY) uses the scheme %s://; the gateway supports http://, https:// and socks5h:// proxies", pu.Scheme)
 		}
 	}
 	return nil

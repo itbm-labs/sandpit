@@ -426,8 +426,7 @@ the probe.
 
 - The daemon uses the manual proxy of the Windows proxy settings of your
   user when `network.upstream_proxy` and the proxy variables are not set.
-  It reads these settings again each 30 seconds. It ignores a setup script
-  (PAC), the automatic detection of a proxy (WPAD) and SOCKS proxies.
+  See [The proxy of the operating system](configuration.md#the-proxy-of-the-operating-system).
 - The workspace has some limits on Windows. See
   [Workspaces on Windows](workspaces.md#workspaces-on-windows).
 - By default, SSH agent forwarding uses the pipe of the OpenSSH agent of

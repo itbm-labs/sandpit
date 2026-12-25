@@ -101,6 +101,8 @@ type app struct {
 	tgt target
 	// sysInfo is the answer of the daemon to the checks of doctor, or nil.
 	sysInfo *api.SystemInfo
+	// proxyHost is the host of the proxy that doctor names, or empty.
+	proxyHost string
 	// started is the time at which this command made or started the sandbox,
 	// on the clock of the daemon. It is zero when the sandbox ran before
 	// (see blockWatch).

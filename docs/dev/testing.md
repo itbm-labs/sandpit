@@ -418,7 +418,7 @@ code.
 | `internal/credentials` | `FuzzBindingKey`, `FuzzDockerChallenge`, `FuzzDockerConfig`, `FuzzHostPattern`, `FuzzParseAWSSecret`, `FuzzPrepare`, `FuzzPrepareAWS`, `FuzzPrepareGuest`, `FuzzPrepareOAuth`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzReplacer`, `FuzzScrubHost`, `FuzzServiceFromKit`, `FuzzSigV4Canonical` |
 | `internal/credhelper` | `FuzzHelperOutput`, `FuzzParseGetOutput`, `FuzzParseListOutput`, `FuzzParseVersionOutput` |
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
-| `internal/daemon` | `FuzzParseWinProxy` |
+| `internal/daemon` | `FuzzParseMacProxy`, `FuzzParseWinProxy` |
 | `internal/daemonlog` | `FuzzFormatter` |
 | `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
@@ -445,6 +445,7 @@ code.
 | `internal/policy` | `FuzzDecide`, `FuzzDecideOrg`, `FuzzDestMatcher`, `FuzzParseFile`, `FuzzParsePattern`, `FuzzPathPattern` |
 | `internal/portfwd` | `FuzzMappingJSON`, `FuzzParseHostIP`, `FuzzParseSpec`, `FuzzReverseFrame` |
 | `internal/recordrule` | `FuzzRule` |
+| `internal/registrymap` | `FuzzParse` |
 | `internal/remotetls` | `FuzzParseClientBundle` |
 | `internal/review` | `FuzzApplyRequest`, `FuzzCompare`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzUnified` |
 | `internal/sandbox` | `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzValidateName`, `FuzzVolumeName` |

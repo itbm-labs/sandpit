@@ -121,6 +121,7 @@ check of the resource limits. A check that does not apply is not in the list.
 | `secret-store` | Where the daemon keeps the secrets. |
 | `secrets` | Each secret that a server refused, or that the daemon cannot get. |
 | `mirror` | The registry mirror. |
+| `proxy` | The proxy that the daemon uses, a proxy that only your shell knows, or a proxy script of the operating system. |
 | `ssh-agent` | The SSH agent of the host. |
 | `version` | A daemon with another version than the CLI. |
 | `transport`, `scope` | The connection to a remote daemon. |
@@ -631,9 +632,16 @@ log then has a warning, and `sandpit inspect` shows `resource-limits` in
 
    The pulls and the traffic of the sandboxes then use this proxy. If the
    proxy signs the TLS connections with its own CA, also set
-   `network.upstream_ca_file` and restart the daemon. For a list of hosts
-   that need no proxy, see
-   [Settings in the daemon environment](configuration.md#settings-in-the-daemon-environment).
+   `network.upstream_ca_file` and restart the daemon. For the hosts that need
+   no proxy, set `network.no_proxy`:
+
+   ```console
+   $ sandpit settings set network.no_proxy intranet.example.com 10.0.0.0/8
+   ```
+
+   `sandpit doctor` shows the proxy that the daemon uses. If your company has
+   its own registry for public images, see
+   [Pull through the registry of your company](templates.md#pull-through-the-registry-of-your-company).
 4. The host must resolve each name that a sandbox sends to the proxy.
    The daemon refuses a name that the host cannot resolve, because it must
    check the addresses of the name first. If only the proxy resolves

@@ -54,7 +54,7 @@ func (s *server) settingsList() ([]api.Setting, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := settings.Effective{Getenv: os.Getenv}
+	e := settings.Effective{Getenv: os.Getenv, SystemProxy: s.opts.SystemProxy}
 	if s.opts.Org != nil {
 		e.Bundle, e.Status = s.opts.Org.Current()
 	}

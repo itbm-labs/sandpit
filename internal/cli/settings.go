@@ -174,7 +174,8 @@ func (a *app) list(ctx context.Context, f *settingsFile) (*settingsList, error) 
 		if err != nil {
 			continue // An older daemon does not have the key.
 		}
-		if d.Source == api.SettingSourceOrganisation || d.Source == api.SettingSourceEnvironment {
+		switch d.Source {
+		case api.SettingSourceOrganisation, api.SettingSourceEnvironment, api.SettingSourceSystem:
 			all[i] = d
 		}
 		all[i].Note = d.Note
@@ -573,6 +574,8 @@ func settingText(x api.Setting) string {
 		v += " (organisation policy)"
 	case api.SettingSourceEnvironment:
 		v += " (environment of the daemon)"
+	case api.SettingSourceSystem:
+		v += " (settings of the operating system)"
 	}
 	return v
 }

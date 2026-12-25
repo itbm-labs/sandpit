@@ -400,7 +400,7 @@ func TestHelpers(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	s := config.Settings{}
-	fn, err := upstreamProxy(func() config.Settings { return s })
+	fn, err := upstreamProxy(func() config.Settings { return s }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestHelpers(t *testing.T) {
 	}
 	if _, err := upstreamProxy(func() config.Settings {
 		return config.Settings{Network: config.Network{UpstreamProxy: "ftp://x"}}
-	}); err == nil {
+	}, nil); err == nil {
 		t.Error("no error for a bad proxy URL")
 	}
 

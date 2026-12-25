@@ -692,7 +692,12 @@ another sandbox is not possible.
 With an upstream proxy (`network.upstream_proxy`, or the proxy variables
 of the daemon), the gateway resolves each name on the host first. It
 checks the addresses, and then sends the name to the proxy. By default, it
-refuses a name that the host cannot resolve.
+refuses a name that the host cannot resolve. A SOCKS proxy gets the same
+checks as an HTTP proxy.
+
+The gateway connects to the hosts of `network.no_proxy` with no proxy. The
+host must then resolve the name itself, and it must have a route to the
+address.
 
 In some company networks, only the proxy resolves external names. For such
 a network, do these steps:

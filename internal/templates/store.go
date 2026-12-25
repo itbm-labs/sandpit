@@ -20,6 +20,8 @@ import (
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+
+	"github.com/itbm-labs/sandpit/internal/registrymap"
 )
 
 const (
@@ -67,6 +69,9 @@ type store struct {
 	// transport is the HTTP transport of the registry pulls, or nil. Only
 	// SetTransport writes it, before the first pull.
 	transport http.RoundTripper
+	// upstreams gives the registries that replace others, or is nil. Only
+	// SetUpstreams writes it, before the first pull.
+	upstreams func() registrymap.Map
 	// openErr is the error of the index write of open (Store.OpenErr).
 	openErr error
 

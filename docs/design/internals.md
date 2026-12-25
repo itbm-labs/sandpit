@@ -1488,6 +1488,11 @@ is [Templates](../templates.md).
   unless the configuration file of `dockerd` sets them. With no mirror, it
   removes a file with the marker. `NO_PROXY` in the guest has
   `registry.sandpit.internal`.
+- Package `registrymap` has the targets of `mirror.upstreams`. The mirror
+  replaces the registry and the repository right after it reads the request,
+  so the policy, the login, the cache and the records use the target. The
+  pulls of templates and kits replace only the place of the pull, and keep
+  the name of the image (`templates.Store.SetUpstreams`).
 - The mirror serves only `GET` and `HEAD` of manifests and blobs, from
   HTTPS registries only. It answers 404 for other paths and for a
   registry on a local or private address, so that Docker Engine pulls from
@@ -2041,7 +2046,8 @@ OpenVMM on the Windows Hypervisor Platform (WHP). The user guide is
 - System proxy: when `network.upstream_proxy` and the proxy variables are
   empty, the gateway uses the proxy settings of the user
   (`WinHttpGetIEProxyConfigForCurrentUser`). It does not run a proxy
-  script (PAC).
+  script (PAC). On macOS, the daemon reads the output of `scutil --proxy`
+  (`internal/daemon/macproxy.go`).
 - Secrets: Credential Manager keeps the secrets. A value of more than
   1,800 bytes goes in more items, and the main item holds a header with
   the SHA-256 of the value. When Credential Manager does not work, for
@@ -2596,6 +2602,13 @@ secret values to the daemon (package `credhelper`):
   `DBUS_SESSION_BUS_ADDRESS` (and some system variables on Windows), the
   variables that `credential_helpers.pass_env` names, and
   `SANDPIT_CREDENTIAL_HELPER=1`.
+
+The helper `exec` (`credhelper.ExecName`) is a part of the daemon. Its keys
+name the commands of `credential_helpers.commands`. The daemon runs a command
+with the environment, the time limit, the output limit and the process group
+of a helper. The output with no line end is the value. The key is in
+`hostOnlyKeys` of `internal/config/keys.go`, so a remote client cannot change
+a command.
 
 `secrets.HelperStore` wraps the secret store. The reference file
 `secret-helpers.json` (mode 0600) names the helper and the key of each

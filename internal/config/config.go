@@ -103,6 +103,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/itbm-labs/sandpit/internal/detachkeys"
+	"github.com/itbm-labs/sandpit/internal/registrymap"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -208,6 +209,11 @@ type Mirror struct {
 	// HostCredentials lets the mirror use the registry credentials of the
 	// host user. Nil means on. Use MirrorHostCredentials to read it.
 	HostCredentials *bool `yaml:"host_credentials,omitempty" json:"host_credentials,omitempty"`
+	// Upstreams are the registries from which the daemon pulls in place of
+	// others, for example docker.io: https://mirror.example.com/hub. They
+	// apply to the pulls of templates and kits and to the mirror. See
+	// package registrymap.
+	Upstreams map[string]string `yaml:"upstreams,omitempty" json:"upstreams,omitempty"`
 }
 
 const (
@@ -588,10 +594,19 @@ type CredentialHelpers struct {
 	// that a helper gets, for example VAULT_ADDR, at most
 	// MaxHelperPassEnv.
 	PassEnv []string `yaml:"pass_env,omitempty" json:"pass_env,omitempty"`
+	// Commands are the commands of the helper exec, by the key that a
+	// secret gives: the absolute path of a program, then its arguments. The
+	// daemon runs one with no shell, and its output is the value.
+	Commands map[string][]string `yaml:"commands,omitempty" json:"commands,omitempty"`
 }
 
 // Defaults and limits of the credential_helpers keys.
 const (
+	// MaxHelperCommands is the largest number of
+	// credential_helpers.commands, and MaxHelperArgs the largest number of
+	// items of one command.
+	MaxHelperCommands = 64
+	MaxHelperArgs     = 64
 	// MaxHelperDirs is the largest number of credential_helpers.dirs.
 	MaxHelperDirs = 16
 	// MaxHelperPassEnv is the largest number of
@@ -729,10 +744,16 @@ type Network struct {
 	// example for a company TLS proxy.
 	UpstreamCAFile string `yaml:"upstream_ca_file,omitempty" json:"upstream_ca_file,omitempty"`
 	// UpstreamProxy is the proxy for outbound connections, for example
-	// "http://proxy.example.com:3128". The scheme is http or https. Empty
-	// means the system proxy from HTTPS_PROXY, HTTP_PROXY and NO_PROXY of
-	// the daemon.
+	// "http://proxy.example.com:3128" or "socks5h://proxy.example.com:1080".
+	// Empty means the proxy from HTTPS_PROXY, HTTP_PROXY and NO_PROXY of the
+	// daemon, else the proxy of the system settings on macOS and Windows.
 	UpstreamProxy string `yaml:"upstream_proxy,omitempty" json:"upstream_proxy,omitempty"`
+	// NoProxy are the hosts that the daemon connects to with no proxy, in
+	// the form of one entry of NO_PROXY each: a host name, which also means
+	// its subdomains, ".example.com" for the subdomains only, an IP address,
+	// a CIDR block, each with an optional port, or "*". It applies to the
+	// proxy of each source.
+	NoProxy []string `yaml:"no_proxy,omitempty" json:"no_proxy,omitempty"`
 	// UpstreamProxyResolves is for networks where only the upstream proxy
 	// resolves external names. The gateway then sends a name that the host
 	// cannot resolve to the proxy, when an allow rule names the host. It
@@ -1043,6 +1064,12 @@ func (s Settings) Validate() error {
 		if _, err := ParseUpstreamProxy(s.Network.UpstreamProxy); err != nil {
 			return err
 		}
+	}
+	if err := validateNoProxy(s.Network.NoProxy); err != nil {
+		return err
+	}
+	if _, err := registrymap.Parse(s.Mirror.Upstreams); err != nil {
+		return err
 	}
 	for _, p := range []struct{ key, path string }{
 		{"microvm.libkrun_path", s.MicroVM.LibkrunPath},
@@ -1481,7 +1508,38 @@ func (h CredentialHelpers) validate() error {
 			return fmt.Errorf("credential_helpers.pass_env[%d] must be a variable name of letters, digits and \"_\" that does not start with a digit, not %q", i, shortText(n))
 		}
 	}
+	return h.validateCommands()
+}
+
+// validateCommands checks credential_helpers.commands. The errors do not
+// hold the arguments, because an argument can be private.
+func (h CredentialHelpers) validateCommands() error {
+	if len(h.Commands) > MaxHelperCommands {
+		return fmt.Errorf("credential_helpers.commands has %d commands; the limit is %d", len(h.Commands), MaxHelperCommands)
+	}
+	for _, k := range slices.Sorted(maps.Keys(h.Commands)) {
+		argv := h.Commands[k]
+		switch {
+		case !validCommandKey(k):
+			return fmt.Errorf("credential_helpers.commands: the key %q must have 1 to 64 letters, digits, \"-\", \"_\" and \".\"", shortText(k))
+		case len(argv) == 0:
+			return fmt.Errorf("credential_helpers.commands.%s is empty; give the program and its arguments as a list, for example [/usr/bin/gh, auth, token]", k)
+		case len(argv) > MaxHelperArgs:
+			return fmt.Errorf("credential_helpers.commands.%s has %d items; the limit is %d", k, len(argv), MaxHelperArgs)
+		case !filepath.IsAbs(argv[0]):
+			return fmt.Errorf("credential_helpers.commands.%s must start with the absolute path of a program, not %q; the daemon runs it with no shell and does not search PATH", k, shortText(argv[0]))
+		case slices.ContainsFunc(argv, func(s string) bool { return strings.ContainsRune(s, 0) }):
+			return fmt.Errorf("credential_helpers.commands.%s has an item with a NUL character", k)
+		}
+	}
 	return nil
+}
+
+// validCommandKey tells if s is a key of credential_helpers.commands.
+func validCommandKey(s string) bool {
+	return s != "" && len(s) <= 64 && !strings.ContainsFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.')
+	})
 }
 
 // validate checks the drivers keys. The error does not hold the
@@ -1709,20 +1767,73 @@ func validateResources(r Resources) error {
 }
 
 // ParseUpstreamProxy checks network.upstream_proxy and returns its URL. The
-// gateway connects through an HTTP or an HTTPS proxy, so the scheme must be
-// http or https. The error does not hold the value, because the value can
-// hold a password.
+// scheme must be one of ProxySchemes. The error does not hold the value,
+// because the value can hold a password.
 func ParseUpstreamProxy(s string) (*url.URL, error) {
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" || u.Hostname() == "" {
 		return nil, errors.New("network.upstream_proxy is not a valid URL; use for example http://proxy.example.com:3128")
 	}
-	switch u.Scheme {
-	case "http", "https":
-	default:
-		return nil, fmt.Errorf("network.upstream_proxy must start with http:// or https://, not %s://; the gateway supports only HTTP and HTTPS proxies", u.Scheme)
+	if !ValidProxyScheme(u.Scheme) {
+		return nil, fmt.Errorf("network.upstream_proxy must start with http://, https:// or socks5h://, not %s://", u.Scheme)
+	}
+	if u.User != nil && IsSOCKS(u) {
+		// The lengths of the user name and the password have one byte in
+		// the protocol (RFC 1929).
+		pw, _ := u.User.Password()
+		if n := len(u.User.Username()); n == 0 || n > 255 || len(pw) == 0 || len(pw) > 255 {
+			return nil, errors.New("network.upstream_proxy: a SOCKS proxy needs a user name and a password of 1 to 255 bytes, or neither of them")
+		}
 	}
 	return u, nil
+}
+
+// ValidProxyScheme tells if the daemon can use a proxy with the URL scheme s.
+// socks5 and socks5h mean the same: the proxy gets the name of the host.
+func ValidProxyScheme(s string) bool {
+	return s == "http" || s == "https" || s == "socks5" || s == "socks5h"
+}
+
+// IsSOCKS tells if u is the URL of a SOCKS proxy.
+func IsSOCKS(u *url.URL) bool { return u != nil && (u.Scheme == "socks5" || u.Scheme == "socks5h") }
+
+// MaxNoProxy is the largest number of entries of network.no_proxy.
+const MaxNoProxy = 256
+
+// validateNoProxy checks network.no_proxy. The library that reads the
+// entries ignores a bad one, and the user then sees only a connection that
+// fails.
+func validateNoProxy(list []string) error {
+	if len(list) > MaxNoProxy {
+		return fmt.Errorf("network.no_proxy has %d entries; the limit is %d", len(list), MaxNoProxy)
+	}
+	for i, e := range list {
+		bad := func(format string, args ...any) error {
+			return fmt.Errorf("network.no_proxy[%d]: %q "+format, append([]any{i, shortText(e)}, args...)...)
+		}
+		switch {
+		case strings.TrimSpace(e) == "":
+			return fmt.Errorf("network.no_proxy[%d] is empty", i)
+		case strings.Contains(e, ","):
+			return bad("has a comma; give each host as its own entry")
+		case strings.Contains(e, "://"):
+			return bad("is a URL; give only the host, for example intranet.example.com")
+		case strings.ContainsFunc(e, func(r rune) bool { return r <= ' ' || r == 0x7f }):
+			return bad("has a space")
+		case e == "*":
+			continue
+		}
+		if strings.Contains(e, "/") {
+			if _, err := netip.ParsePrefix(e); err != nil {
+				return bad("is not a block of addresses, for example 10.0.0.0/8, and not a host")
+			}
+			continue
+		}
+		if strings.Contains(strings.TrimPrefix(strings.TrimPrefix(e, "*"), "."), "*") {
+			return bad(`has a "*" that is not at the start; use for example *.example.com`)
+		}
+	}
+	return nil
 }
 
 // Duration is a time.Duration that YAML reads from text such as "30s".

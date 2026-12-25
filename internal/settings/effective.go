@@ -15,6 +15,10 @@ import (
 type Effective struct {
 	// Getenv reads a variable of the environment of the daemon.
 	Getenv func(string) string
+	// SystemProxy returns the proxy of the settings of the operating system
+	// for an HTTPS connection, or "", and tells if these settings have a
+	// proxy script (PAC). Nil means that the system has no such settings.
+	SystemProxy func() (proxy string, script bool)
 	// Bundle and Status are the organisation policy that the daemon
 	// applies. Bundle is nil when the state is not StateActive.
 	Bundle *orgpolicy.Bundle
@@ -22,7 +26,7 @@ type Effective struct {
 }
 
 // Apply changes the settings of list to the values that the daemon uses: a
-// proxy of the environment, and the limits of the organisation policy. A
+// proxy of the environment or of the system, and the limits of the organisation policy. A
 // setting that keeps its value can get a note.
 func (e Effective) Apply(list []api.Setting) {
 	at := map[string]*api.Setting{}
@@ -50,8 +54,9 @@ func EnvProxy(getenv func(string) string) (name, value string) {
 	return "", ""
 }
 
-// applyEnv gives network.upstream_proxy the proxy of the environment. The
-// gateway uses it when the settings have no proxy.
+// applyEnv gives network.upstream_proxy the proxy of the environment, else
+// the proxy of the system. The gateway uses it when the settings have no
+// proxy.
 func (e Effective) applyEnv(at map[string]*api.Setting) {
 	x := at["network.upstream_proxy"]
 	if x == nil || e.Getenv == nil {
@@ -59,6 +64,7 @@ func (e Effective) applyEnv(at map[string]*api.Setting) {
 	}
 	name, value := EnvProxy(e.Getenv)
 	if name == "" {
+		e.applySystemProxy(x)
 		return
 	}
 	if x.Text != "" {
@@ -68,6 +74,24 @@ func (e Effective) applyEnv(at map[string]*api.Setting) {
 	x.Value, x.Text, x.Summary = value, value, value
 	x.Source = api.SettingSourceEnvironment
 	note(x, "The value is from the variable %s of the daemon.", name)
+}
+
+// applySystemProxy gives x the proxy of the system when the settings and the
+// environment have none. A setting with no value and with a note means that
+// the system has a proxy script, which the daemon does not run.
+func (e Effective) applySystemProxy(x *api.Setting) {
+	if x.Text != "" || e.SystemProxy == nil {
+		return
+	}
+	value, script := e.SystemProxy()
+	switch {
+	case value != "":
+		x.Value, x.Text, x.Summary = value, value, value
+		x.Source = api.SettingSourceSystem
+		note(x, "The value is from the proxy settings of the operating system.")
+	case script:
+		note(x, "The operating system has a proxy script (PAC), and the daemon does not run proxy scripts. When your network needs a proxy, set this key.")
+	}
 }
 
 // applyOrg applies the limits of the organisation policy.

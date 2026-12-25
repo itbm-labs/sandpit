@@ -180,8 +180,8 @@ newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
 Git and the Git remote helper git-remote-sandpit, the free disk space, the
 settings, the daemon, the backends, the resource limits, the organisation
-policy, the secret store, the secrets, the registry mirror and the SSH
-agent of the host. Each check shows ok, warn, fail or info, and a hint.
+policy, the secret store, the secrets, the registry mirror, the proxy and
+the SSH agent of the host. Each check shows ok, warn, fail or info, and a hint.
 
 The last line tells what new sandboxes are, for example "Ready: new
 sandboxes are microVMs (libkrun)." Doctor returns exit code 1 when a check
