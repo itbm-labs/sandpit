@@ -65,6 +65,11 @@ class OrgPolicy:
     constraints: OrgConstraints | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
+    @property
+    def dir(self) -> str:
+        """The JSON name of the field dir_ (read-only)."""
+        return self.dir_
+
     def to_dict(self) -> dict[str, Any]:
         state = self.state.value
 

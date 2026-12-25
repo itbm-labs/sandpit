@@ -29,6 +29,11 @@ class SettingsChange:
     unset: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
+    @property
+    def set(self) -> list[SettingValue] | Unset:
+        """The JSON name of the field set_ (read-only)."""
+        return self.set_
+
     def to_dict(self) -> dict[str, Any]:
         set_: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.set_, Unset):

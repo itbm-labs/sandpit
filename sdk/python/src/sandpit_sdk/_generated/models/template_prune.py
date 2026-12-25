@@ -23,6 +23,11 @@ class TemplatePrune:
     dry_run: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
+    @property
+    def all(self) -> bool | Unset:
+        """The JSON name of the field all_ (read-only)."""
+        return self.all_
+
     def to_dict(self) -> dict[str, Any]:
         all_ = self.all_
 

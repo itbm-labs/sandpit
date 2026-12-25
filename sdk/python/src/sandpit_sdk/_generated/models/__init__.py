@@ -90,6 +90,8 @@ from .mcp_login_request_method import McpLoginRequestMethod
 from .mcp_server import McpServer
 from .mcp_server_auth_state import McpServerAuthState
 from .mcp_server_list import McpServerList
+from .mcp_server_result import McpServerResult
+from .mcp_server_result_state import McpServerResultState
 from .mcp_server_source import McpServerSource
 from .mcp_server_spec import McpServerSpec
 from .mcp_server_spec_env import McpServerSpecEnv
@@ -330,6 +332,8 @@ __all__ = (
     "McpServer",
     "McpServerAuthState",
     "McpServerList",
+    "McpServerResult",
+    "McpServerResultState",
     "McpServerSource",
     "McpServerSpec",
     "McpServerSpecEnv",

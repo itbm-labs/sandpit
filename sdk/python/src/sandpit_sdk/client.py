@@ -100,6 +100,7 @@ from ._generated.models import (
     Volume,
 )
 from ._generated.types import Unset
+from ._opening import opening
 from ._ops import Call
 from ._version import __version__
 from .attach import MAX_FRAME, AsyncAttachSession, AttachSession
@@ -1692,6 +1693,7 @@ class AsyncClient(_Common):
         """Change the settings of a sandbox, and return the sandbox. See Client.update_sandbox."""
         return await self._execute(_ops.update_sandbox(id, req))
 
+    @opening
     async def sandbox_logs(
         self, id: str, *, source: str | None = None, tail: int | None = None, follow: bool = False
     ) -> AsyncLogStream:
@@ -1731,6 +1733,7 @@ class AsyncClient(_Common):
         """Get the manifest of the move bundle of a stopped sandbox."""
         return await self._execute(_ops.export_manifest(id))
 
+    @opening
     async def export_sandbox(
         self, id: str, *, template: bool | None = None, disk: str | None = None
     ) -> AsyncByteStream:
@@ -1770,6 +1773,7 @@ class AsyncClient(_Common):
 
     # Streams: the events of the daemon, attach, SSH, the display and files.
 
+    @opening
     async def events(
         self,
         *,
@@ -1790,6 +1794,7 @@ class AsyncClient(_Common):
         await stream._connect()
         return stream
 
+    @opening
     async def ocsf_events(
         self,
         *,
@@ -1810,6 +1815,7 @@ class AsyncClient(_Common):
         await stream._connect()
         return stream
 
+    @opening
     async def attach(self, exec_id: str, *, cols: int | None = None, rows: int | None = None) -> AsyncAttachSession:
         """Attach to a command session, and return an AsyncAttachSession. See Client.attach."""
         key, headers = _ws.handshake()
@@ -1824,12 +1830,14 @@ class AsyncClient(_Common):
                 raise
         return session
 
+    @opening
     async def dial_ssh(self, sandbox: str) -> AsyncSSHConnection:
         """Open a byte stream to the SSH server of a running sandbox. See Client.dial_ssh."""
         key, headers = _ws.handshake()
         req = self._build(self._http, {**_connect_ssh._get_kwargs(sandbox), "headers": headers}, None)
         return AsyncSSHConnection(await _ws.connect_async(self._transport, req, key, MAX_SSH_MESSAGE, self.host))
 
+    @opening
     async def dial_display(self, sandbox: str) -> AsyncDisplayConnection:
         """Open a VNC viewer connection to the display of a sandbox. See Client.dial_display."""
         key, headers = _ws.handshake()
@@ -1838,6 +1846,7 @@ class AsyncClient(_Common):
             await _ws.connect_async(self._transport, req, key, MAX_DISPLAY_MESSAGE, self.host)
         )
 
+    @opening
     async def copy_from(self, sandbox: str, path: str, *, follow_links: bool = False) -> AsyncByteStream:
         """Return a tar stream of path in a sandbox. See Client.copy_from.
 
@@ -1882,6 +1891,7 @@ class AsyncClient(_Common):
         """List the changes of a sandbox in review mode."""
         return await self._execute(_ops.sandbox_diff(sandbox, paths, stat))
 
+    @opening
     async def sandbox_patch(
         self,
         sandbox: str,
@@ -2006,6 +2016,7 @@ class AsyncClient(_Common):
         """List the open connections, oldest first. See Client.policy_connections."""
         return await self._execute(_ops.policy_connections(sandbox))
 
+    @opening
     async def policy_log_ocsf(
         self,
         *,

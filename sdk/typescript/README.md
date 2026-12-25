@@ -164,7 +164,9 @@ answer that is not JSON lines, for example from an older daemon, gives a
 `attach` connects to a command session of `createExec`:
 
 ```ts
-const exec = await sandpit.createExec(id, { cmd: ["sh"], tty: true, stdin: true });
+import { DEFAULT_DETACH_KEYS } from "sandpit-sdk";
+
+const exec = await sandpit.createExec("my-box", { cmd: ["sh"], tty: true, stdin: true });
 const session = await sandpit.attach(exec.id, {
   stdin: process.stdin,
   stdout: process.stdout,

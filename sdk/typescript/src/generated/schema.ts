@@ -1320,8 +1320,9 @@ export interface paths {
         /**
          * Get the MCP gateway state of a sandbox.
          * @description Returns the MCP servers that the sandbox can use, with their state.
-         *     With `tools`, the daemon also lists the tools of each server that
-         *     is ready. The list of tools can take up to 30 seconds. Tool names
+         *     With `tools`, the daemon also connects to each server and lists its
+         *     tools. The list of tools can take up to 30 seconds. A server that
+         *     does not answer in this time has the state `failed`. Tool names
          *     and descriptions come from the MCP servers, so they are untrusted.
          *     Show them only as escaped text.
          */
@@ -4456,6 +4457,29 @@ export interface components {
             helper?: string;
             /** Format: date-time */
             last_call_at?: string;
+            /**
+             * @description The last known result of a server with the state `stopped`, from
+             *     an earlier request with `tools`. Not set when there is none.
+             */
+            last_result?: components["schemas"]["McpServerResult"];
+        };
+        /**
+         * @description The last known result of an MCP server in a sandbox. The error can
+         *     come from the server, so it is untrusted. The daemon forgets the
+         *     result when the sandbox stops, when the definition changes and when
+         *     the daemon stops.
+         */
+        McpServerResult: {
+            /** @enum {string} */
+            state: "ready" | "starting" | "stopped" | "failed" | "needs_login" | "denied";
+            error?: string;
+            /** @description The number of tools that agents can use. */
+            tools: number;
+            /**
+             * Format: date-time
+             * @description The time of the result.
+             */
+            at: string;
         };
         /** @description A tool of an MCP server. The name and the description come from the server, so they are untrusted. */
         McpTool: {

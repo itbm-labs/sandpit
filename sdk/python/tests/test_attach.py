@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import threading
@@ -247,6 +248,22 @@ async def test_async_attach(fake: Fake) -> None:
         async with await c.attach(str(ex.id)) as a:
             with anyio.fail_after(5), pytest.raises(DetachedError):
                 await a.run(stdin=detach(), detach_keys=DEFAULT_DETACH_KEYS)
+
+
+async def test_async_attach_with_no_await(fake: Fake) -> None:
+    async with AsyncClient(fake.host) as c:
+        ex = await c.create_exec("sdk-claude", {"cmd": ["echo", "hi"]})
+        async with c.attach(str(ex.id)) as a:
+            assert await a.recv() == (FRAME_STDOUT, b"hi\n")
+        assert a._ws.closed
+        # An error of the daemon comes from the start of the block.
+        with pytest.raises(SandpitError):
+            async with c.attach("no-such-exec"):
+                pytest.fail("the block ran")
+        # The call is a coroutine, for example for a task.
+        ex = await c.create_exec("sdk-claude", {"cmd": ["echo", "hi"]})
+        a = await asyncio.create_task(c.attach(str(ex.id)))
+        await a.aclose()
 
 
 async def test_async_resize_and_signal(fake: Fake) -> None:
