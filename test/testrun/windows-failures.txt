@@ -12,16 +12,13 @@
 internal/backend/plugin TestCheckAddr TestCheckEndpoint TestCheckPlugin TestMemCalls # Unix paths, which are not absolute on Windows.
 internal/backend/plugin TestSpecToPlugin # Unix paths, which are not absolute on Windows.
 
-internal/cli TestAttachTTYSignalsEndAttach TestDaemonStartStopLaunchd TestDaemonStopPIDFile # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestDaemonStopShutdownAPI TestDaemonStopStartupEntry TestDaemonStopWaitsForProcess # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
+internal/cli TestAttachTTYSignalsEndAttach TestDaemonStopPIDFile # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
 internal/cli TestDoctorSSHAgentNoDaemon # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestAutostart TestAutostartLine TestAutostartService TestDaemonRestart # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestDaemonStartRootWarning TestUninstall TestUninstallCustomFolders # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestUninstallProblems TestUninstallSandboxStays TestUninstallStartsDaemon # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
-internal/cli TestVersionWarning # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
+internal/cli TestAutostart # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
+internal/cli TestUninstall # The fake daemon has a Unix socket, or the test runs Unix programs and signals.
 internal/cli TestAttachInput # Windows cannot stop a read of a pipe that waits.
 internal/cli TestCpOutDestinationLinks TestCpOutOneTopEntry TestKitBuild TestSplitLayoutSpec # File modes, file names or link errors of Unix.
-internal/cli TestDoctorSSHAgent TestEnvUpAsksForNewFile # Unix paths, or error texts of Unix.
+internal/cli TestDoctorSSHAgent # Unix paths, or error texts of Unix.
 internal/cli TestImportImageNotFile TestKitBuildErrors TestMoveCredentials # Unix paths, or error texts of Unix.
 
 internal/config TestCredentialHelperKeys TestDriverPluginKeys TestEventSinkKeys TestHookKeys # Unix paths, which are not absolute on Windows.
@@ -30,15 +27,14 @@ internal/config TestRemoteKeys TestSetApprovalsKeepsNewKeys TestSetDefaults # Un
 internal/config TestSetDefaultsKeepsOtherKeys TestSetDefaultsPlugin TestValidateBackendPlugin # Unix paths, which are not absolute on Windows.
 internal/config TestValidateEventSinks # Unix paths, which are not absolute on Windows.
 
-internal/daemon TestNotifyReady TestOrgPolicySIGHUP TestRefusesFileAtSocketPath TestRun # The test uses the Unix socket of the daemon, or a signal.
-internal/daemon TestRunTokens TestStaleSocketAndPID TestStopEndsEventStream # The test uses the Unix socket of the daemon, or a signal.
+internal/daemon TestNotifyReady TestRefusesFileAtSocketPath TestRun # The test uses the Unix socket of the daemon, or a signal.
+internal/daemon TestStaleSocketAndPID # The test uses the Unix socket of the daemon, or a signal.
 
 internal/sandbox TestAgentLog TestCreateStartStopRemove TestDirClipboard # File modes of Unix.
 internal/sandbox TestGitGuardBaselineAfterRestart # File modes of Unix.
 internal/sandbox TestKitCreateRestartRecreate TestKitDockerAuthStart TestKitGitIdentity # File modes of Unix.
 internal/sandbox TestKitHostMount TestKitVolumeLifecycle # File modes of Unix.
 internal/sandbox TestHooks TestKitHooksNeverHost # The hook of the test is a shell script.
-internal/sandbox TestCreateFinished TestKitPhaseResume # The hook of the test is a batch file on Windows, which no Windows host ran before.
 internal/sandbox TestKitSSHInstallOnly TestKitSSHNeedsGuest TestKitSSHOrg TestKitSSHRuntime # The SSH agent of the test has a Unix socket.
 internal/sandbox TestSSHAgentApprovals TestSSHAgentConfirmGrants TestSSHAgentConnectionLimit # The SSH agent of the test has a Unix socket.
 internal/sandbox TestSSHAgentDaemonRestart TestSSHAgentForwarding TestSSHAgentHostUnavailable # The SSH agent of the test has a Unix socket.
