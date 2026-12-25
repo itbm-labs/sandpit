@@ -424,6 +424,10 @@ target. `--drop-mounts` leaves them out.
   host files of the SSH agent or the Git identity.
 - An MCP helper sandbox cannot move.
 
+A sandbox that was created through the API with `credentials: false` or
+`mcp: false` keeps this value on the target. A target with an earlier version
+of Sandpit refuses the move of such a sandbox.
+
 When only the changes move as a layer, these parts also stay behind:
 
 - The files in `/tmp`, `/var/tmp` and `/run`.
