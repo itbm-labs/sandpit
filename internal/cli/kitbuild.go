@@ -128,6 +128,9 @@ type kitBuildOpts struct {
 // names.
 func (o *kitBuildOpts) setKeepCmd(src string) {
 	o.noKeepFlag, o.keepCmd = true, []string{"sandpit", "kit", "build", "--keep"}
+	if o.base != "" {
+		o.keepCmd = append(o.keepCmd, "--base", oneLine(o.base))
+	}
 	for _, name := range slices.Sorted(maps.Keys(o.args)) {
 		o.keepCmd = append(o.keepCmd, "--arg", name+"=VALUE")
 	}

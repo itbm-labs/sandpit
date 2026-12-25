@@ -520,6 +520,12 @@ func TestKitBuildFails(t *testing.T) {
 	if want := "run: sandpit kit build --keep --arg greeting=VALUE ./hello"; code == 0 || !strings.Contains(h.errs(), want) || strings.Contains(h.errs(), "Use --keep") {
 		t.Errorf("exit %d, stderr %q, want %q", code, h.errs(), want)
 	}
+	// kit push has the flag --base, so its hint names the same base.
+	o := kitBuildOpts{base: "slim"}
+	o.setKeepCmd("./hello")
+	if got, want := shellQuote(o.keepCmd), "sandpit kit build --keep --base slim ./hello"; got != want {
+		t.Errorf("the command is %q, want %q", got, want)
+	}
 	if _, err := os.Stat(h.paths.KitBuildsFile()); err == nil {
 		t.Error("a failed build is in kit-builds.json")
 	}
