@@ -61,10 +61,13 @@ type ApplyOptions struct {
 	// CreateError, when set, changes the error of a create. The caller can
 	// so tell the user what to do with an older daemon.
 	CreateError func(ctx context.Context, err error) error
-	// WaitKits, when set, waits for the create operation of a sandbox with
-	// kits, and asks the user to approve the permissions of the kits. Else
-	// the approval waits in the daemon.
-	WaitKits func(ctx context.Context, op *api.Operation) (*api.Operation, error)
+	// RunCreate, when set, runs the create req of the entry key: it calls
+	// send, waits for the end of the operation, and asks the user to approve
+	// the permissions of the kits. After an answer it can change req and call
+	// send one more time. It returns the last operation, or nil when no
+	// create started. Without RunCreate, Apply asks nothing, and an approval
+	// waits in the daemon.
+	RunCreate func(ctx context.Context, key string, req *api.SandboxCreate, send func() (*api.Operation, error)) (*api.Operation, error)
 	// beforeCreate, when set, runs before each create. The tests use it to
 	// change the host between the plan and the create.
 	beforeCreate func(ctx context.Context, req api.SandboxCreate) error
@@ -363,8 +366,14 @@ func (a *applier) run(ctx context.Context, key string, sb *api.Sandbox, ri *Resu
 }
 
 // startAgent starts the agent session of sb when it does not run, with no
-// terminal attached, and reads the sandbox again.
+// terminal attached, and reads the sandbox again. The list of the sandboxes
+// does not have the agent session, so startAgent reads the sandbox first.
 func (a *applier) startAgent(ctx context.Context, key string, sb *api.Sandbox, ri *ResultItem) error {
+	if sb.AgentSession == nil {
+		if nsb, err := a.c.GetSandbox(ctx, sb.Name); err == nil {
+			sb = nsb
+		}
+	}
 	if s := sb.AgentSession; s == nil || !s.Running {
 		a.out.Progress(key, "Starting the agent")
 		if _, err := a.c.CreateExec(ctx, sb.Name, api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}); err != nil {
@@ -405,24 +414,17 @@ func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sa
 		}
 		return err
 	}
-	op, err := a.c.CreateSandbox(ctx, it.Request)
-	if err != nil {
-		return nil, createError(oldModelErr(err))
+	send := func() (*api.Operation, error) {
+		op, err := a.c.CreateSandbox(ctx, it.Request)
+		return op, oldModelErr(err)
 	}
-	wait := func() (*api.Operation, error) { return a.wait(ctx, it.Key, op) }
-	if it.Request.Kits != nil && a.o.WaitKits != nil {
-		wait = func() (*api.Operation, error) { return a.o.WaitKits(ctx, op) }
-	}
-	done, err := wait()
+	done, err := a.runCreate(ctx, it, send)
 	if err != nil {
-		if done != nil && done.State == api.OperationStateFailed {
-			// The daemon removed the sandbox again.
+		if done == nil || done.State == api.OperationStateFailed {
+			// No create started, or the daemon removed the sandbox again.
 			return nil, createError(err)
 		}
 		// Ctrl-C or a failed poll: the daemon continues the create.
-		if done == nil {
-			done = op
-		}
 		a.discard(ctx, it.Key, done, ri)
 		return nil, err
 	}
@@ -435,6 +437,23 @@ func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sa
 		return nil, err
 	}
 	return sb, nil
+}
+
+// runCreate runs the create of it with send, and waits for its end. The
+// operation is nil when no create started.
+func (a *applier) runCreate(ctx context.Context, it *Item, send func() (*api.Operation, error)) (*api.Operation, error) {
+	if a.o.RunCreate != nil {
+		return a.o.RunCreate(ctx, it.Key, &it.Request, send)
+	}
+	op, err := send()
+	if err != nil {
+		return nil, err
+	}
+	done, err := a.wait(ctx, it.Key, op)
+	if done == nil {
+		done = op
+	}
+	return done, err
 }
 
 // newSandbox returns the sandbox of a create operation that succeeded.
@@ -598,6 +617,15 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		} else if got != nil && p.HostPort == 0 {
 			// The daemon selected the host port.
 			a.out.Progress(s.Key, "Published "+portText(*got))
+		}
+		changed = true
+	}
+	for _, p := range live.RetryPorts {
+		a.out.Progress(s.Key, "Trying again to open the published port "+portText(p))
+		// The port stays failed when this does not work, as after a start.
+		if _, err := a.c.PublishPort(ctx, name, p); err != nil {
+			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(p)+": "+cleanText(err.Error(), 512))
+			continue
 		}
 		changed = true
 	}

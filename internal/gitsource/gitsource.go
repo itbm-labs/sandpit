@@ -247,7 +247,7 @@ func inside(dir, p string) (string, error) {
 	for part := range strings.SplitSeq(p, "/") {
 		at = filepath.Join(at, part)
 		if fi, err := os.Lstat(at); err != nil || !fi.IsDir() {
-			return "", fmt.Errorf("the repository has no folder %s", p)
+			return "", fmt.Errorf("the repository has no folder %s at this ref; check the path in the URL", p)
 		}
 	}
 	return at, nil

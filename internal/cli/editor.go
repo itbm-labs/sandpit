@@ -551,7 +551,11 @@ the new sandboxes in the host list of an editor.`,
 			if err := a.printEditorEntries(written); err != nil {
 				return err
 			}
-			a.infof("Wrote %d SSH entries to %s.", len(written), files.Config)
+			n := fmt.Sprintf("%d SSH entries", len(written))
+			if len(written) == 1 {
+				n = "1 SSH entry"
+			}
+			a.infof("Wrote %s to %s.", n, files.Config)
 			return a.editorInclude(files, yes, a.sandpitCmd("editor setup --yes"))
 		},
 	}

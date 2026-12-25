@@ -146,6 +146,25 @@ sandboxes:
 	if !slices.Equal(got, want) || len(it.RemovePorts) != 0 {
 		t.Fatalf("ports add %q remove %+v", got, it.RemovePorts)
 	}
+
+	// A port that the daemon could not open: up tries it again, with the
+	// host port that the daemon selected.
+	e.srv.Lock()
+	for _, sb := range e.srv.Sandboxes {
+		ports := *sb.Ports
+		ports[0].Auto, ports[1].Auto = nil, nil
+		ports[0].State, ports[2].State = ptr(api.PortStateFailed), ptr(api.PortStateFailed)
+	}
+	e.srv.Unlock()
+	it = e.plan(t, f).Item("web")
+	got = nil
+	for _, p := range it.RetryPorts {
+		got = append(got, portText(p))
+	}
+	want = []string{"127.0.0.1:8001 -> 9001/tcp", "127.0.0.1:49152 -> 3000/tcp"}
+	if !slices.Equal(got, want) || len(it.AddPorts) != 1 || len(it.RemovePorts) != 0 {
+		t.Fatalf("ports retry %q add %+v remove %+v", got, it.AddPorts, it.RemovePorts)
+	}
 }
 
 func TestPlanNew(t *testing.T) {
@@ -392,6 +411,54 @@ sandboxes:
 	})
 	if it := e2.plan(t, f2).Item("web"); len(it.Drift) != 0 {
 		t.Fatalf("drift %+v", it.Drift)
+	}
+}
+
+// TestPlanDriftEnv checks that a changed env is drift, with no variable and
+// no value in the text, and that a sandbox with no label of its env has no
+// such drift.
+func TestPlanDriftEnv(t *testing.T) {
+	e := newTestEnv(t)
+	load := func(env string) *File {
+		return e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n"+env)
+	}
+	f := load("    env: {A: one, B: two}\n")
+	req, err := f.request(f.Lookup("web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (*req.Labels)[LabelVars]; len(got) != 4 {
+		t.Errorf("label %q", got)
+	}
+	sb := api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct, Labels: req.Labels}
+	e.srv.AddSandbox(sb)
+	for _, tt := range []struct {
+		env   string
+		drift bool
+	}{
+		{"    env: {B: two, A: one}\n", false},
+		{"    env: {A: one, B: secret-three}\n", true},
+		{"    env: {A: one}\n", true},
+		{"", true},
+	} {
+		it := e.plan(t, load(tt.env)).Item("web")
+		if got := len(it.Drift) == 1 && it.Drift[0].Field == "env"; got != tt.drift || !tt.drift && len(it.Drift) > 0 {
+			t.Errorf("%q: drift %+v", tt.env, it.Drift)
+		}
+		for _, d := range it.Drift {
+			if s := d.String(); strings.Contains(s, "three") || strings.Contains(s, "one") {
+				t.Errorf("the drift shows a value: %s", s)
+			}
+		}
+	}
+
+	// A sandbox of an earlier version.
+	e = newTestEnv(t)
+	f = load("    env: {A: one}\n")
+	sb.Workspace, sb.Labels = ptr(e.dir), labels(f, "web")
+	e.srv.AddSandbox(sb)
+	if it := e.plan(t, f).Item("web"); len(it.Drift) != 0 {
+		t.Errorf("no label: drift %+v", it.Drift)
 	}
 }
 

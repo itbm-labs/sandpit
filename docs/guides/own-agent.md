@@ -93,10 +93,10 @@ its keys.
 
    ```console
    $ sandpit agent ls
-   AGENT          SOURCE       TEMPLATE             DESCRIPTION
-   antigravity    built-in     build at first use   Antigravity CLI, the coding agent of Google for personal accounts
+   AGENT          SOURCE       VERSION   SETTING           NEWEST   CHECKED   TEMPLATE
+   antigravity    built-in     1.6.4     pinned            -        -         build at first use
    ...
-   my-agent       agent file   ready                The agent of my team
+   my-agent       agent file   -         custom template   -        -         ready
    ```
 
 2. Check that the sandbox can reach the host of the model:

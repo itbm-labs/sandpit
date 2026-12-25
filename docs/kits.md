@@ -510,15 +510,15 @@ When the kits of a create have widenings:
   turn off optional capabilities. A deny stops the create.
 - With approvals off, which is the default, the daemon refuses the create
   with the code `forbidden` and the reason `kit_approval_required`. In a
-  terminal, `sandpit create`, `sandpit run` and `sandpit recreate --kit`
-  then show the widenings and ask one time. After `y`, the command stores a
-  grant, as `sandpit kit grant` does, and makes the sandbox. Next, it asks
-  about each optional type. An optional type stays off when you do not
-  answer `y`. With no terminal, or with `--no-input`, the command fails.
-  The hint gives the kits to approve.
+  terminal, `sandpit create`, `sandpit run`, `sandpit env up` and
+  `sandpit recreate --kit` then show the widenings and ask one time. After
+  `y`, the command asks about each optional type. An optional type stays off
+  when you do not answer `y`. Then the command stores a grant, as `sandpit
+  kit grant` does, and makes the sandbox. With no terminal, or with
+  `--no-input`, the command fails. The hint gives the kits to approve.
 
-When `sandpit create`, `sandpit run` or `sandpit recreate` waits for a
-kit approval of its sandbox:
+When `sandpit create`, `sandpit run`, `sandpit env up` or `sandpit recreate`
+waits for a kit approval of its sandbox:
 
 - In a terminal, the command shows the widenings and asks. `y` allows
   this create only. `a` allows and stores a grant. `N`, the default,
@@ -700,6 +700,8 @@ host:
   0700. A file with `overwrite: false` stays when it exists.
 - Sandpit refuses a kit file with the setuid, setgid or sticky bit, and a
   file in a system path.
+- A kit file cannot go into a folder of another user than the user of the
+  agent or root. When the agent runs as root, all folders are permitted.
 
 The agent session runs the `Entrypoint` and the interactive tail of
 `lifecycle@1`. Without a tail, it runs the `Entrypoint` and the `Cmd` of

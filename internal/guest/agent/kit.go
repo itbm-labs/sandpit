@@ -402,7 +402,9 @@ func (a *agent) writeKitFiles(files []guestproto.KitFile) error {
 
 // writeKitFile writes the kit file f below the folder root (a real path),
 // for uid and gid. f must be valid. It returns false when it keeps a file
-// that exists (KitFile.Overwrite false).
+// that exists (KitFile.Overwrite false). It refuses a folder of another user
+// than uid or root, but root can write to the folder of each user: for
+// example, the image user of a kit is root and the path is in /home/agent.
 func writeKitFile(root string, uid, gid int, f guestproto.KitFile) (bool, error) {
 	if !path.IsAbs(f.Path) || path.Clean(f.Path) != f.Path || f.Path == "/" {
 		return false, errors.New("the path is not an absolute, clean path")
@@ -412,9 +414,13 @@ func writeKitFile(root string, uid, gid int, f guestproto.KitFile) (bool, error)
 		return false, fmt.Errorf("open the root folder: %w", err)
 	}
 	defer func() { unix.Close(dirfd) }()
+	openDir := openAgentDir
+	if uid == 0 {
+		openDir = openOrMakeDir
+	}
 	if dir := path.Dir(f.Path); dir != "/" {
 		for _, name := range strings.Split(strings.TrimPrefix(dir, "/"), "/") {
-			next, err := openAgentDir(dirfd, name, uid, gid)
+			next, err := openDir(dirfd, name, uid, gid)
 			if err != nil {
 				return false, fmt.Errorf("a folder of the path: %w", err)
 			}

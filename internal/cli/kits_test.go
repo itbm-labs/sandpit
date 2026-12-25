@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/gitsource"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -142,6 +143,8 @@ func TestSplitKitArg(t *testing.T) {
 		{in: "acme/kit:1,a=1,2,b=x=y", ref: "acme/kit:1", names: []string{"a", "b"}, values: []string{"1,2", "x=y"}},
 		{in: "acme/kit:1,a=1,,b=", ref: "acme/kit:1", names: []string{"a", "b"}, values: []string{"1,", ""}},
 		{in: "oci-layout:/k:1,token=s3cret", ref: "oci-layout:/k:1", names: []string{"token"}, values: []string{"s3cret"}},
+		{in: "https://github.com/acme/kits#ref=v1&path=lint,level=strict", ref: "https://github.com/acme/kits#ref=v1&path=lint", names: []string{"level"}, values: []string{"strict"}},
+		{in: "git@github.com:acme/kits.git#path=lint", ref: "git@github.com:acme/kits.git#path=lint"},
 		{in: "", err: "the kit reference is missing"},
 		{in: " ,a=1", err: "the kit reference is missing"},
 		{in: "a=s3cret", err: "the value must start with the kit reference"},
@@ -179,6 +182,7 @@ func FuzzParseKitArg(f *testing.F) {
 	for _, s := range []string{
 		"acme/kit:1", "acme/kit:1,a=1,b=2", "acme/kit:1,a=1,2", "a=1", ",", "acme/kit:1,=x",
 		"oci-layout:./k:1,token=s3cret", "acme/kit:1,a=1,a=2", "acme/kit:1,a=1,,b=", "\x00,\xff=\u202e",
+		"https://github.com/acme/kits#ref=v1&path=lint,level=strict",
 	} {
 		f.Add(s)
 	}
@@ -194,7 +198,7 @@ func FuzzParseKitArg(f *testing.F) {
 			}
 			return
 		}
-		if strings.TrimSpace(ref) == "" || strings.ContainsAny(ref, ",=") || k.Ref != ref {
+		if strings.TrimSpace(ref) == "" || strings.Contains(ref, ",") || strings.Contains(ref, "=") && !gitsource.Is(ref) || k.Ref != ref {
 			t.Fatalf("ref %q (kit %q)", ref, k.Ref)
 		}
 		if len(names) != len(values) {

@@ -300,9 +300,11 @@ sandboxes:
 - Do not write a secret in `args`.
 
 `env up` shows each kit in the plan. The trust question covers the text of
-the file, not the content of a kit. For the content, the daemon asks a
-second question: it shows the permissions of the kits that no grant covers.
-See [Permissions](kits.md#permissions-grants-and-approvals).
+the file, not the content of a kit. For the content, `env up` asks a second
+question in a terminal: it shows the permissions of the kits that no grant
+covers. `--yes` does not answer this question. With no terminal, store a grant
+first with `sandpit kit grant`. See
+[Permissions](kits.md#permissions-grants-and-approvals).
 
 ### Ports
 
@@ -672,6 +674,7 @@ These are the sensitive items:
 | --- | --- |
 | `io.sandpit.env.file` | The absolute path of the file. |
 | `io.sandpit.env.key` | The key of the entry. |
+| `io.sandpit.env.vars` | The version of `env`: 4 hex digits of its digest. |
 | `io.sandpit.env.setup` | How many setup lines ran, for an entry with setup lines. |
 
 `sandpit inspect --format json NAME` shows them. `env up` and `env down`
@@ -689,7 +692,8 @@ For a sandbox that exists, `env up` does these steps:
 2. It removes the `env` rules that the file does not have, and adds the
    missing ones.
 3. It removes a published port only when it overlaps a port of the file,
-   and publishes the missing ports. It keeps the other ports.
+   and publishes the missing ports. It also tries again to open a port of
+   the file with the state [`failed`](ports.md). It keeps the other ports.
 4. It removes the MCP server definitions with the source `env` that the
    file does not have, and puts each server that is new or that changed.
    See [MCP servers](#mcp-servers).
@@ -710,19 +714,21 @@ Warning: web: drift: shadows is none in the sandbox, and node_modules in the fil
 
 These fields can drift: `name` (for a sandbox found by its labels),
 `agent`, `mode`, `workspace`, `template`, `kits`, `devcontainer`, `backend`,
-`resources.cpus`, `resources.memory`, `resources.disk`, `mounts`, `shadows`,
-`caches`, `agent_args`, `ssh_agent.enabled`, `ssh_agent.keys`,
+`env`, `resources.cpus`, `resources.memory`, `resources.disk`, `mounts`,
+`shadows`, `caches`, `agent_args`, `ssh_agent.enabled`, `ssh_agent.keys`,
 `ssh_agent.confirm`, `display`, `model` and `ask`. The backend `microvm`
 matches each microVM backend, and `auto` matches all backends. Extra mounts
 of the sandbox are not drift. `model` and `ask` drift only when the file has
 the key. For a pattern in `shadows`, `env up` compares only the paths that the
 sandbox has. It does not look for new files that match the pattern.
 
-The API does not show `env`, so `env up` does not find a change of it. The
-prefix of a custom secret is not compared either. The places of a custom
-secret are compared only when the file has `in`. For `kits`, `env up` compares
-the references, not the `args` and not the content of a kit folder.
-Recreate the sandbox to apply such a change.
+The API does not show `env`. `env up` compares its version in the label
+`io.sandpit.env.vars`, so the warning about a change of it names no
+variable and no value. A sandbox of an earlier version has no such label, so
+there `env up` does not find the change. The prefix of a custom secret is not
+compared. The places of a custom secret are compared only when the file has
+`in`. For `kits`, `env up` compares the references, not the `args` and not the
+content of a kit folder. Recreate the sandbox to apply such a change.
 
 With `--recreate`, `env up` asks for each sandbox with drift. Then it
 removes the sandbox and creates it again, and runs the setup lines. The

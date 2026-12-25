@@ -1140,7 +1140,7 @@ The new layer never has these paths:
 | `/proc`, `/sys`, `/dev`, `/run`, `/var/run`, `/tmp`, `/var/tmp` | Mount points and temporary files. |
 | `/.sandpit`, `/etc/hosts`, `/etc/resolv.conf`, `/etc/hostname`, `/var/lib/sandpit`, the Sandpit CA files and the other files that `sandpit-init` writes | `sandpit-init` writes them again at each start. |
 | `/var/lib/docker` | The Docker images, containers and volumes of the sandbox. |
-| Shell and tool history files, for example `.bash_history`, `.zsh_history`, `.python_history` and `.viminfo`, in the home folders | They can hold commands with secret values. |
+| Shell and tool history files, for example `.bash_history`, `.zsh_history`, `.ash_history`, `.python_history`, `.psql_history` and `.viminfo`, in the home folders | They can hold commands with secret values. |
 | The state of the agent | The sessions, the logs and the login files of the agent (see the next table). |
 | The mounts | They are host folders, not the disk of the sandbox. |
 | The [shadow folders](workspaces.md#shadow-folders) | They belong to the workspace. |

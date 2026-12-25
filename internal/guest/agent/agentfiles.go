@@ -337,6 +337,19 @@ func openAgentHome(home string, uid int) (int, error) {
 // does not exist, it makes it with mode 0700 for uid and gid. It refuses
 // a symbolic link and a folder of another user than uid or root.
 func openAgentDir(dirfd int, name string, uid, gid int) (int, error) {
+	fd, err := openOrMakeDir(dirfd, name, uid, gid)
+	if err != nil {
+		return -1, err
+	}
+	if err := checkAgentDirOwner(fd, uid); err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
+// openOrMakeDir is openAgentDir with no check of the owner of the folder.
+func openOrMakeDir(dirfd int, name string, uid, gid int) (int, error) {
 	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	fd, err := unix.Openat(dirfd, name, flags, 0)
 	made := false
@@ -364,10 +377,6 @@ func openAgentDir(dirfd int, name string, uid, gid int) (int, error) {
 				return -1, fmt.Errorf("set the owner of the folder: %w", err)
 			}
 		}
-	}
-	if err := checkAgentDirOwner(fd, uid); err != nil {
-		unix.Close(fd)
-		return -1, err
 	}
 	return fd, nil
 }

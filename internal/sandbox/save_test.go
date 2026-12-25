@@ -243,6 +243,8 @@ func TestSaveTemplate(t *testing.T) {
 		reg("etc/resolv.conf", "nameserver 1.1.1.1\n"),
 		reg("home/agent/.bash_history", "ls\n"),
 		reg("root/.zsh_history", "ls\n"),
+		reg("home/agent/.ash_history", "ls\n"),
+		reg("home/agent/.local/share/fish/fish_history", "- cmd: ls\n"),
 		reg("home/agent/.claude/projects/p.json", "{}"),
 		reg("home/agent/.claude/.credentials.json", "{}"),
 		reg("home/agent/.claude/settings.json", "{}"),
@@ -295,7 +297,7 @@ func TestSaveTemplate(t *testing.T) {
 	}
 	for _, name := range []string{
 		"proc/1/status", "tmp/scratch", "run/sandpit/agent.sock", "etc/resolv.conf",
-		"home/agent/.bash_history", "root/.zsh_history",
+		"home/agent/.bash_history", "root/.zsh_history", "home/agent/.ash_history", "home/agent/.local/share/fish/fish_history",
 		"home/agent/.claude/projects/p.json", "home/agent/.claude/.credentials.json",
 		"home/agent/project/main.go", "srv/skip/a.txt", "srv/null",
 		"etc/docker/certs.d/_default/hosts.toml",

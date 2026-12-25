@@ -665,7 +665,8 @@ func (s *Server) publish(typ, sandbox string, data map[string]any) api.Event {
 // ListSandboxes implements api.ServerInterface. As in the daemon, each
 // label parameter is key=value, and a sandbox must have all of them. With
 // usage=true, the fake sets cpu_usage_ns of the running sandboxes from
-// CPUUsage.
+// CPUUsage. The list never has agent_session: only GET /v1/sandboxes/{id}
+// asks the guest agent.
 func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params api.ListSandboxesParams) {
 	var filter [][2]string
 	if params.Label != nil {
@@ -700,11 +701,12 @@ func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params ap
 		if !hasLabels(sb, filter) {
 			continue
 		}
+		item := *sb
 		if params.Usage != nil && *params.Usage {
-			out = append(out, s.withCPUUsage(sb))
-		} else {
-			out = append(out, *sb)
+			item = s.withCPUUsage(sb)
 		}
+		item.AgentSession = nil
+		out = append(out, item)
 	}
 	// The helpers parameter is in mcp.go.
 	out = s.filterHelpers(params, out)
@@ -1020,7 +1022,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		return
 	}
 	fail := s.FailCreate
-	if e := s.kitGrantError(deref(req.Kits)); e != nil {
+	if e := s.kitGrantError(req.Agent, deref(req.Kits)); e != nil {
 		// The daemon removes the sandbox of a create that fails.
 		delete(s.Sandboxes, created.Id)
 		op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {

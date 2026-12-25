@@ -11,6 +11,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Builder sandboxes (see the section Builder sandboxes of the package
@@ -222,8 +223,16 @@ func (m *manager) createBuilder(ctx context.Context, req CreateRequest) (*Operat
 // request b, and starts it. It returns no operation when no kept builder is
 // free. A kept builder whose template is not the current one for ref goes:
 // its cache belongs to another version of Docker.
+//
+// The builder of a base template that the registry does not have runs from
+// the full one (baseFallback), so its template is the full one until the
+// store has ref.
 func (m *manager) takeBuilder(b *BuilderRequest, ref, be string, res backend.Resources) (*Operation, error) {
-	digest := m.storeDigest(ref)
+	digest, instead := m.storeDigest(ref), insteadRef(ref)
+	insteadDigest := ""
+	if instead != "" {
+		insteadDigest = m.storeDigest(instead)
+	}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -232,11 +241,21 @@ func (m *manager) takeBuilder(b *BuilderRequest, ref, be string, res backend.Res
 	var found *entry
 	var stale []*entry
 	for _, e := range m.byID {
-		if !e.idleBuilderLocked() || e.sb.Builder.Cache != b.Cache || e.sb.Backend != be || e.sb.Template.Ref != ref {
+		if !e.idleBuilderLocked() || e.sb.Builder.Cache != b.Cache || e.sb.Backend != be {
+			continue
+		}
+		want := digest
+		switch e.sb.Template.Ref {
+		case ref:
+		case instead:
+			if want == "" {
+				want = insteadDigest
+			}
+		default:
 			continue
 		}
 		switch {
-		case digest != "" && e.sb.Template.Digest != digest, e.sb.State == StateError:
+		case want != "" && e.sb.Template.Digest != want, e.sb.State == StateError:
 			stale = append(stale, e)
 		case found == nil || e.sb.Builder.UsedAt.After(found.sb.Builder.UsedAt):
 			found = e
@@ -274,6 +293,17 @@ func (m *manager) takeBuilder(b *BuilderRequest, ref, be string, res backend.Res
 	return op, nil
 }
 
+// insteadRef returns the reference of the base template that the daemon uses
+// when the registry does not have the base template ref, or "".
+func insteadRef(ref string) string {
+	if b, ok := officialtemplates.BaseByRef(ref); ok {
+		if full, ok := b.Fallback(); ok {
+			return full.Ref
+		}
+	}
+	return ""
+}
+
 // info returns the BuilderInfo of a builder that starts to work for b.
 func (b *BuilderRequest) info() *BuilderInfo {
 	info := &BuilderInfo{Cache: b.Cache, InUse: true, Lease: b.Lease, LeaseSeconds: int(b.LeaseTime / time.Second),
@@ -289,10 +319,10 @@ func (b *BuilderRequest) info() *BuilderInfo {
 // the request, the new builder gets no cache: it is a temporary builder for
 // a build that runs at the same time. The caller holds m.mu.
 func (m *manager) newBuilderInfoLocked(b *BuilderRequest, ref, be string) *BuilderInfo {
-	info := b.info()
+	info, instead := b.info(), insteadRef(ref)
 	for _, e := range m.byID {
 		if o := e.sb.Builder; !e.gone && o != nil && o.busy() && info.Cache != "" && o.Cache == info.Cache &&
-			e.sb.Backend == be && e.sb.Template.Ref == ref {
+			e.sb.Backend == be && (e.sb.Template.Ref == ref || e.sb.Template.Ref == instead) {
 			info.Cache, info.CacheLimit = "", 0
 		}
 	}

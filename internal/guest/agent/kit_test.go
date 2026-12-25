@@ -355,8 +355,35 @@ func TestKitSbxFails(t *testing.T) {
 	}
 }
 
+// TestWriteKitFileOwner checks the folders of other users: root writes to
+// them, for example to /home/agent when the image user of a kit is root.
+// Another user does not.
+func TestWriteKitFileOwner(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root can make the folder of another user")
+	}
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.Mkdir(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(home, 1000, 1000); err != nil {
+		t.Fatal(err)
+	}
+	f := guestproto.KitFile{Path: "/home/sub/.tool.cfg", Content: []byte("kit")}
+	if _, err := writeKitFile(root, 1001, 1001, f); err == nil || !strings.Contains(err.Error(), "another user") {
+		t.Errorf("a user in the folder of another user: %v", err)
+	}
+	if ok, err := writeKitFile(root, 0, 0, f); err != nil || !ok {
+		t.Errorf("root in the folder of another user: %v %v", ok, err)
+	}
+	if got := readTestFile(t, filepath.Join(home, "sub", ".tool.cfg")); got != "kit" {
+		t.Errorf("the file has %q", got)
+	}
+}
+
 // TestWriteKitFile checks that a kit file never follows a symbolic link
-// and never goes into a folder of another user.
+// and never replaces a folder.
 func TestWriteKitFile(t *testing.T) {
 	root := t.TempDir()
 	uid, gid := os.Getuid(), os.Getgid()

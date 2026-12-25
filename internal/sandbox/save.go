@@ -108,7 +108,9 @@ var saveSystemPaths = []string{
 // saveHistoryFiles are the shell and tool history files in a home folder.
 // A template never holds them.
 var saveHistoryFiles = []string{
-	".bash_history", ".zsh_history", ".python_history", ".node_repl_history",
+	".bash_history", ".zsh_history", ".ash_history", ".sh_history", ".local/share/fish/fish_history",
+	".python_history", ".node_repl_history", ".irb_history", ".php_history",
+	".psql_history", ".mysql_history", ".mariadb_history", ".sqlite_history", ".rediscli_history", ".valkeycli_history",
 	".lesshst", ".viminfo", ".wget-hsts", ".sudo_as_admin_successful",
 }
 

@@ -77,6 +77,10 @@ func TestCreateKitGrantQuestion(t *testing.T) {
 	if len(r.Kits) != 1 || r.Kits[0].Args == nil || (*r.Kits[0].Args)["token"] != "s3cret" {
 		t.Errorf("grant kits %+v", r.Kits)
 	}
+	// The grant of mixin kits counts only for the agent of the sandbox.
+	if r.Agent == nil || *r.Agent != "claude" {
+		t.Errorf("grant agent %v", r.Agent)
+	}
 	if r.RejectCapabilities == nil || !slices.Equal(*r.RejectCapabilities, []string{"port@1"}) ||
 		r.Accept == nil || slices.Contains(*r.Accept, "port@1") || !slices.Contains(*r.Accept, "volume@1") {
 		t.Errorf("grant request %+v %+v", r.RejectCapabilities, r.Accept)
@@ -141,5 +145,42 @@ func TestRecreateKitGrantQuestion(t *testing.T) {
 	h.mustRun(0, "recreate", "box", "--kit", "acme/other:1")
 	if n := len(h.srv.KitGrants()); n != 2 || !strings.Contains(h.errs(), "Stored grant ") {
 		t.Errorf("%d grants, stderr %q", n, h.errs())
+	}
+}
+
+// TestEnvUpKitGrantQuestion checks that env up asks the same question for
+// the kits of an entry while the approvals are off, with the key of the
+// entry before the progress. With the answer no, no sandbox stays, and with
+// no terminal the hint gives the command that stores a grant.
+func TestEnvUpKitGrantQuestion(t *testing.T) {
+	h := kitAskHarness(t)
+	h.wd = h.workspace("proj")
+	h.writeEnv(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: box\n    kits: [acme/kit:1]\n")
+	if code := h.run("env", "up", "--yes"); code != exitSandpit || !strings.Contains(h.errs(), "sandpit kit grant acme/kit:1") || strings.Contains(h.errs(), "store a grant for these kits") {
+		t.Errorf("no terminal: exit %d, %q", code, h.errs())
+	}
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("\n")
+	if code := h.run("env", "up"); code != exitFailed || !strings.Contains(h.errs(), "you did not approve the permissions") {
+		t.Errorf("answer no: exit %d, %q", code, h.errs())
+	}
+	if n, sb := len(h.srv.KitGrantRequests()), h.envSandboxes(); n != 0 || len(sb) != 0 {
+		t.Fatalf("%d grants, sandboxes %v", n, sb)
+	}
+	h.stdin = strings.NewReader("y\ny\n\n")
+	h.mustRun(0, "env", "up")
+	if n, sb := len(h.srv.KitGrantRequests()), h.envSandboxes(); n != 1 || !slices.Equal(sb, []string{"box"}) {
+		t.Errorf("%d grants, sandboxes %v, stderr %q", n, sb, h.errs())
+	}
+	if got := h.srv.SandboxKitRejects("box"); !slices.Equal(got, []string{"port@1"}) {
+		t.Errorf("the create turned off %v", got)
+	}
+	if strings.Contains(h.errs(), "Creating the sandbox: ") {
+		t.Errorf("a progress line has no key of the entry:\n%s", h.errs())
+	}
+	h.stdin = strings.NewReader("")
+	h.mustRun(0, "env", "up")
+	if !strings.Contains(h.out(), "unchanged") {
+		t.Errorf("the second env up: %q", h.out())
 	}
 }

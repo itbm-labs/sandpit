@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/itbm-labs/sandpit/internal/gitsource"
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -204,15 +205,17 @@ func rejectList(values []string) []string {
 // splitKitArg splits a kit value REF[,NAME=VALUE...] into the reference,
 // the argument names and the argument values, in order. Each comma that
 // comes before NAME= starts a new argument. Another comma is part of the
-// value before it. The error never has a part of s, because an argument
-// value can be a secret. It tells only the place of the problem.
+// value before it. The reference has "=" only in a Git URL, for example
+// https://HOST/PATH#ref=REF&path=FOLDER. The error never has a part of s,
+// because an argument value can be a secret. It tells only the place of the
+// problem.
 func splitKitArg(s string) (ref string, names, values []string, err error) {
 	parts := strings.Split(s, ",")
 	ref = parts[0]
 	switch {
 	case strings.TrimSpace(ref) == "":
 		return "", nil, nil, errors.New("the kit reference is missing")
-	case strings.Contains(ref, "="):
+	case strings.Contains(ref, "=") && !gitsource.Is(ref):
 		return "", nil, nil, errors.New("the value must start with the kit reference, before the arguments")
 	}
 	seen := map[string]bool{}
@@ -1526,9 +1529,15 @@ recreate shows the new permissions and asks.`,
 				return err
 			}
 			ctx := cmd.Context()
+			agent := ""
+			if len(kits) > 0 {
+				if sb, err := c.GetSandbox(ctx, name); err == nil {
+					agent = sb.Agent
+				}
+			}
 			a.infof("Making sandbox %s again...", clean(name))
 			op, err := a.runKitOp(ctx, c, kitOp{
-				name: name, kits: kits, reject: &req.RejectCapabilities,
+				name: name, agent: agent, kits: kits, reject: &req.RejectCapabilities,
 				run: func() (*api.Operation, bool, error) {
 					op, err := c.RecreateSandbox(ctx, name, req)
 					if err != nil {
