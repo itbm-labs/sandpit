@@ -290,7 +290,7 @@ These options are useful:
 | `--message` | Sets the message of the commit with the files that are not in a commit. |
 | `--base` | Sets the branch that gets the changes. |
 | `--draft` | Opens the pull request as a draft. |
-| `--remote` | Selects the Git remote for the push, for example your fork. |
+| `--remote` | Selects the Git remote for the push, for example your fork. The URL of the remote must be HTTPS, SSH or an absolute path. |
 | `--committed` | Leaves out the files that are not in a commit. |
 | `--from` | For the sandbox of a task: `result` (the saved result) or `sandbox` (the files that the sandbox has now). |
 | `--no-push` | Only makes the branch. |
