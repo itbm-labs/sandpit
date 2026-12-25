@@ -38,14 +38,18 @@ var (
 	copilotPlaceholderRE = regexp.MustCompile(`^github_pat_sandpit[A-Za-z0-9]{32}$`)
 	kiroPlaceholderRE    = regexp.MustCompile(`^ksk_sandpit[A-Za-z0-9]{32}$`)
 	openaiPlaceholderRE  = regexp.MustCompile(`^sk-sandpit-[A-Za-z0-9]{32}$`)
+	cursorPlaceholderRE  = regexp.MustCompile(`^crsr_sandpit[A-Za-z0-9]{32}$`)
+	factoryPlaceholderRE = regexp.MustCompile(`^fk-sandpit[A-Za-z0-9]{32}$`)
 )
 
-// The hosts of the phase 2 agents that FakeNet serves (see fakeNames).
+// The hosts of the agents that FakeNet serves (see fakeNames).
 const (
 	copilotAPIHost = "api.individual.githubcopilot.com"
 	kiroAPIHost    = "q.us-east-1.amazonaws.com"
 	catalogueHost  = "models.opencode.ai"
 	zenHost        = "opencode.ai"
+	cursorAPIHost  = "api2.cursor.sh"
+	factoryAPIHost = "api.factory.ai"
 )
 
 // agentWant is what a sandbox of an agent gets on the test template. The
@@ -72,10 +76,31 @@ type agentWant struct {
 	allowed, intercepted []string
 	// open is a URL of a FakeNet host that the template rules open.
 	open string
+	// mcpFile is the file in the home folder with the entry of the MCP
+	// gateway, or "" when the test does not check it.
+	mcpFile string
 }
 
+// The services with no secret in the test of an agent that works with each
+// model provider, and the variables of the services with a secret.
+var (
+	providerNoVars = []string{
+		"GEMINI_API_KEY", "GOOGLE_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "OPENROUTER_API_KEY",
+		"GROQ_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY", "COPILOT_GITHUB_TOKEN", "KIRO_API_KEY", "CURSOR_API_KEY", "FACTORY_API_KEY",
+	}
+	providerVars = map[string]*regexp.Regexp{
+		"ANTHROPIC_API_KEY": placeholderRE,
+		"OPENAI_API_KEY":    openaiPlaceholderRE,
+		"GH_TOKEN":          githubPlaceholderRE,
+	}
+	providerRules = []string{
+		"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+		"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+	}
+)
+
 // testAgents are the agents of TestAgents: the agents that phase 2 adds,
-// and Docker Agent.
+// Docker Agent, and the agents that came after it.
 var testAgents = []agentWant{
 	{
 		agent:      "copilot",
@@ -177,6 +202,83 @@ var testAgents = []agentWant{
 		intercepted: []string{"https://api.openai.com/v1/chat/completions"},
 		open:        "https://api.openai.com/v1/models",
 	},
+	{
+		agent:      "antigravity",
+		withSecret: []string{"github"},
+		vars:       map[string]*regexp.Regexp{"GH_TOKEN": githubPlaceholderRE},
+		noVars:     []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY"},
+		env:        map[string]string{"AGY_CLI_DISABLE_AUTO_UPDATE": "1"},
+		rules: []string{
+			"generativelanguage.googleapis.com:443", "oauth2.googleapis.com:443",
+			"cloudcode-pa.googleapis.com:443", "daily-cloudcode-pa.googleapis.com:443",
+		},
+		allowed: []string{
+			"https://generativelanguage.googleapis.com/v1beta/models", "https://oauth2.googleapis.com/token",
+			"https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+		},
+		open:    "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+		mcpFile: ".gemini/config/mcp_config.json",
+	},
+	{
+		agent:      "cursor",
+		withSecret: []string{"cursor", "github"},
+		vars:       map[string]*regexp.Regexp{"CURSOR_API_KEY": cursorPlaceholderRE, "GH_TOKEN": githubPlaceholderRE},
+		noVars:     []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "FACTORY_API_KEY"},
+		rules:      []string{"api2.cursor.sh:443"},
+		allowed:    []string{"https://" + cursorAPIHost + "/auth/exchange_user_api_key"},
+		intercepted: []string{
+			"https://" + cursorAPIHost + "/auth/exchange_user_api_key",
+		},
+		open:    "https://" + cursorAPIHost + "/aiserver.v1.DashboardService/GetMe",
+		mcpFile: ".cursor/mcp.json",
+	},
+	{
+		agent:       "droid",
+		withSecret:  []string{"factory", "github"},
+		vars:        map[string]*regexp.Regexp{"FACTORY_API_KEY": factoryPlaceholderRE, "GH_TOKEN": githubPlaceholderRE},
+		noVars:      []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CURSOR_API_KEY"},
+		env:         map[string]string{"FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"},
+		rules:       []string{"api.factory.ai:443"},
+		allowed:     []string{"https://" + factoryAPIHost + "/api/cli/whoami"},
+		intercepted: []string{"https://" + factoryAPIHost + "/api/cli/whoami"},
+		open:        "https://" + factoryAPIHost + "/api/cli/whoami",
+		mcpFile:     ".factory/mcp.json",
+	},
+	{
+		agent:       "goose",
+		withSecret:  []string{"anthropic", "github", "openai"},
+		vars:        providerVars,
+		noVars:      providerNoVars,
+		env:         map[string]string{"GOOSE_MODE": "auto", "GOOSE_DISABLE_KEYRING": "1", "GOOSE_TELEMETRY_OFF": "1"},
+		rules:       providerRules,
+		allowed:     []string{"https://api.openai.com/v1/chat/completions", "https://openrouter.ai/api/v1/chat/completions"},
+		intercepted: []string{"https://api.openai.com/v1/chat/completions"},
+		open:        "https://api.openai.com/v1/models",
+		mcpFile:     ".config/goose/sandpit.json",
+	},
+	{
+		agent:      "grok",
+		withSecret: []string{"github"},
+		vars:       map[string]*regexp.Regexp{"GH_TOKEN": githubPlaceholderRE},
+		noVars:     []string{"XAI_API_KEY", "ANTHROPIC_API_KEY"},
+		env:        map[string]string{"GROK_DISABLE_AUTOUPDATER": "1", "GROK_TELEMETRY_ENABLED": "0", "DISABLE_TELEMETRY": "1"},
+		rules:      []string{"api.x.ai:443"},
+		allowed:    []string{"https://api.x.ai/v1/chat/completions"},
+		open:       "https://api.x.ai/v1/models",
+		mcpFile:    ".grok/config.toml",
+	},
+	{
+		agent:       "pi",
+		withSecret:  []string{"anthropic", "github", "openai"},
+		vars:        providerVars,
+		noVars:      providerNoVars,
+		env:         map[string]string{"PI_SKIP_VERSION_CHECK": "1"},
+		rules:       append([]string{"pi.dev:443"}, providerRules...),
+		allowed:     []string{"https://api.openai.com/v1/responses", "https://pi.dev/api/models"},
+		intercepted: []string{"https://api.openai.com/v1/responses"},
+		open:        "https://api.openai.com/v1/models",
+		mcpFile:     ".pi/agent/mcp.json",
+	},
 }
 
 // guestVars returns the values of the guest variables names in the
@@ -252,15 +354,14 @@ func (n *valueNames) values() []string {
 	return out
 }
 
-// TestAgents checks the adapters of the phase 2 agents (copilot, opencode
-// and kiro) and of Docker Agent (docker-agent) on the test template,
-// against FakeNet: the placeholders and the environment of each agent, the
+// TestAgents checks the adapters of the agents of testAgents on the test
+// template, against FakeNet: the placeholders and the environment of each agent, the
 // template rules and policy check with the deny-all preset, the selection
 // of one owner for api.github.com (copilot and github), the injection for
-// Kiro CLI, OpenCode and Docker Agent, the blocks for misuse, the warning
-// for a copilot sandbox with no copilot secret, the MCP variables that the
-// agent file of Docker Agent reads, and that no log, record or event has a
-// real value of the new services.
+// Kiro CLI, OpenCode, Docker Agent, Factory Droid, Goose and Pi, the session
+// tokens of Cursor CLI, the blocks for misuse, the warning for a copilot
+// sandbox with no copilot secret, the MCP entry of each agent, and that no
+// log, record or event has a real value of the new services.
 func TestAgents(t *testing.T) {
 	d, f := netDaemon(t, nil)
 	private := f.servePrivateAddresses(t, "api.github.com", "github.com")
@@ -271,14 +372,19 @@ func TestAgents(t *testing.T) {
 	realKiro := fakeSecret("ksk_e2e")
 	realAnt := fakeSecret("sk-ant-api03-e2e-")
 	realOAI := fakeSecret("sk-proj-e2e-")
+	realCursor := fakeSecret("crsr_e2e")
+	realFactory := fakeSecret("fk-e2e")
 	names := &valueNames{reals: map[string]string{
 		realGH: "the github secret", realCP: "the copilot secret", realKiro: "the kiro secret",
 		realAnt: "the anthropic secret", realOAI: "the openai secret",
+		realCursor: "the cursor secret", realFactory: "the factory secret",
 	}}
 	d.setSecret(t, "github", realGH)
 	d.setSecret(t, "anthropic", realAnt)
 	d.setSecret(t, "openai", realOAI)
 	d.setSecret(t, "kiro", realKiro)
+	d.setSecret(t, "cursor", realCursor)
+	d.setSecret(t, "factory", realFactory)
 
 	// A copilot sandbox with a github secret and no copilot secret: create
 	// warns, and the guest has no copilot variable.
@@ -593,6 +699,85 @@ func TestAgents(t *testing.T) {
 		}
 	})
 
+	t.Run("droid", func(t *testing.T) {
+		sb := sbs["droid"].Name
+		req := call(t, sb, factoryAPIHost, fetch{URL: "https://" + factoryAPIHost + "/api/cli/whoami", Direct: true,
+			Headers: []string{"Authorization: Bearer $FACTORY_API_KEY"}})
+		wantHeader(t, "factory placeholder in a droid sandbox", req, "Authorization", "Bearer "+realFactory)
+		wantMisuse(t, sb, "factory", fetch{URL: "https://api.github.com/droid-misuse", Headers: []string{"Authorization: Bearer $FACTORY_API_KEY"}})
+	})
+
+	t.Run("goose and pi", func(t *testing.T) {
+		for _, name := range []string{"goose", "pi"} {
+			sb := sbs[name].Name
+			req := call(t, sb, "api.anthropic.com", fetch{URL: "https://api.anthropic.com/v1/messages?agent=" + name,
+				Headers: []string{"x-api-key: $ANTHROPIC_API_KEY", "anthropic-version: 2023-06-01"}})
+			wantHeader(t, "anthropic placeholder in a "+name+" sandbox", req, "X-Api-Key", realAnt)
+			req = call(t, sb, "api.openai.com", fetch{URL: "https://api.openai.com/v1/models?agent=" + name, Direct: true,
+				Headers: []string{"Authorization: Bearer $OPENAI_API_KEY"}})
+			wantHeader(t, "openai placeholder in a "+name+" sandbox", req, "Authorization", "Bearer "+realOAI)
+		}
+	})
+
+	// Cursor CLI exchanges its API key for session tokens. The guest gets
+	// sealed copies of them, and the server gets the real ones.
+	t.Run("cursor", func(t *testing.T) {
+		sb := sbs["cursor"].Name
+		realAccess, realRefresh := fakeSecret("e2e-cursor-access-"), fakeSecret("e2e-cursor-refresh-")
+		names.reals[realAccess], names.reals[realRefresh] = "the access token of Cursor", "the refresh token of Cursor"
+		var keys []string
+		var mu sync.Mutex
+		f.Handle(cursorAPIHost, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			keys = append(keys, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"accessToken": realAccess, "refreshToken": realRefresh, "apiKey": realCursor})
+		}))
+		g := d.wantStatus(t, sb, fetch{URL: "https://" + cursorAPIHost + "/auth/exchange_user_api_key", Direct: true,
+			PostData: "{}", Headers: []string{"Authorization: Bearer $CURSOR_API_KEY", "Content-Type: application/json"}}, http.StatusOK)
+		// The echo handler answers the next requests.
+		f.Handle(cursorAPIHost, nil)
+		mu.Lock()
+		if len(keys) != 1 || keys[0] != "POST /auth/exchange_user_api_key Bearer "+realCursor {
+			t.Errorf("the server got %d requests, want one exchange with the cursor secret", len(keys))
+		}
+		mu.Unlock()
+		var tok struct{ AccessToken, RefreshToken, APIKey string }
+		if err := json.Unmarshal([]byte(g.Body), &tok); err != nil {
+			t.Fatalf("the answer of the exchange is not JSON: %v", err)
+		}
+		if tok.AccessToken == "" || tok.RefreshToken == "" || tok.APIKey != "" {
+			t.Errorf("the guest got the fields access token %t, refresh token %t, API key %t; want only the two tokens", tok.AccessToken != "", tok.RefreshToken != "", tok.APIKey != "")
+		}
+		for _, v := range names.values() {
+			if strings.Contains(g.Body, v) {
+				t.Errorf("the guest got %s in the answer of the exchange", names.describe(v))
+			}
+		}
+		names.placeholders = append(names.placeholders, tok.AccessToken, tok.RefreshToken)
+		req := call(t, sb, cursorAPIHost, fetch{URL: "https://" + cursorAPIHost + "/aiserver.v1.DashboardService/GetMe", Direct: true,
+			Headers: []string{"Authorization: Bearer " + tok.AccessToken}})
+		wantHeader(t, "session token in a cursor sandbox", req, "Authorization", "Bearer "+realAccess)
+		// The API key is only for the exchange, and a session token is only
+		// for the host of the service.
+		wantMisuse(t, sb, "cursor", fetch{URL: "https://api.github.com/cursor-misuse", Headers: []string{"Authorization: Bearer $CURSOR_API_KEY"}})
+	})
+
+	// The guest agent writes the entry of the MCP gateway into the
+	// configuration file of the agent, and into no other file.
+	t.Run("MCP entry", func(t *testing.T) {
+		for _, w := range testAgents {
+			if w.mcpFile == "" {
+				continue
+			}
+			got := strings.TrimSpace(d.Sh(t, sbs[w.agent].Name, `cd "$HOME" && grep -rl mcp-gateway . 2>/dev/null; exit 0`))
+			if got != "./"+w.mcpFile {
+				t.Errorf("%s: the files with the MCP entry are %q, want ./%s", w.agent, got, w.mcpFile)
+			}
+		}
+	})
+
 	t.Run("no secret in logs", func(t *testing.T) {
 		check := func(what, s string) {
 			t.Helper()
@@ -636,7 +821,7 @@ var offlineNames = []string{
 	"runtime.us-east-1.kiro.dev", "management.us-east-1.kiro.dev",
 	"runtime.eu-central-1.kiro.dev", "management.eu-central-1.kiro.dev",
 	"api.githubcopilot.com",
-	"openrouter.ai", "api.groq.com", "api.mistral.ai", "api.x.ai",
+	"openrouter.ai", "api.groq.com", "api.mistral.ai",
 }
 
 // offlineProxy is the upstream proxy of the gateway in the smoke tests. It
@@ -811,6 +996,8 @@ func pinnedVersion(t testing.TB, tmpl officialtemplates.Template) string {
 var smokeSecretPrefix = map[string]string{
 	"anthropic":  "sk-ant-api03-e2e-",
 	"copilot":    "github_pat_e2e_",
+	"cursor":     "crsr_e2e",
+	"factory":    "fk-e2e",
 	"github":     "ghp_e2e",
 	"google":     "AIzaE2E",
 	"groq":       "gsk_e2e",
@@ -827,7 +1014,8 @@ var smokeSecretPrefix = map[string]string{
 // serves. The answer is not a valid answer of the API, so the agent fails
 // after the request. OPENCODE_DISABLE_MODELS_FETCH makes OpenCode use the
 // model catalogue in its binary, because FakeNet cannot serve a valid
-// catalogue. Docker Agent runs the agent file of its template.
+// catalogue. Docker Agent runs the agent file of its template. Goose has no
+// default model, so GOOSE_MODEL names one.
 var smokeCalls = map[string][]string{
 	"claude":       {"claude", "--dangerously-skip-permissions", "-p", "Say hi"},
 	"codex":        {"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "Say hi"},
@@ -836,6 +1024,12 @@ var smokeCalls = map[string][]string{
 	"kiro":         {"kiro-cli", "chat", "--trust-all-tools", "--no-interactive", "Say hi"},
 	"opencode":     {"env", "OPENCODE_DISABLE_MODELS_FETCH=1", "opencode", "run", "Say hi"},
 	"docker-agent": {"docker-agent", "run", "--exec", "--yolo", agents.DockerAgentFile, "Say hi"},
+	"antigravity":  {"agy", "--dangerously-skip-permissions", "-p", "Say hi"},
+	"cursor":       {"cursor-agent", "--force", "--trust", "--approve-mcps", "-p", "Say hi"},
+	"droid":        {"droid", "exec", "--skip-permissions-unsafe", "Say hi"},
+	"goose":        {"env", "GOOSE_MODEL=e2e-model", "goose", "run", "-t", "Say hi"},
+	"grok":         {"grok", "--always-approve", "-p", "Say hi"},
+	"pi":           {"pi", "--approve", "-p", "Say hi"},
 }
 
 // smokeVersionArgs are the arguments of the agent command that show its
@@ -877,6 +1071,23 @@ var smokeHits = map[string][]smokeHit{
 		{"api.openai.com", "Authorization", "openai"},
 		{"api.anthropic.com", "X-Api-Key", "anthropic"},
 		{"generativelanguage.googleapis.com", "X-Goog-Api-Key", "google"},
+	},
+	"antigravity": {{"generativelanguage.googleapis.com", "X-Goog-Api-Key", "google"}},
+	"cursor":      {{cursorAPIHost, "Authorization", "cursor"}},
+	"droid":       {{factoryAPIHost, "Authorization", "factory"}},
+	// The goose script of the template selects the first provider that has a
+	// key.
+	"goose": {{"api.anthropic.com", "X-Api-Key", "anthropic"}},
+	"grok":  {{"api.x.ai", "Authorization", "xai"}},
+	// Pi selects a provider of the services that have a secret.
+	"pi": {
+		{"api.anthropic.com", "X-Api-Key", "anthropic"},
+		{"api.openai.com", "Authorization", "openai"},
+		{"generativelanguage.googleapis.com", "X-Goog-Api-Key", "google"},
+		{"openrouter.ai", "Authorization", "openrouter"},
+		{"api.groq.com", "Authorization", "groq"},
+		{"api.mistral.ai", "Authorization", "mistral"},
+		{"api.x.ai", "Authorization", "xai"},
 	},
 }
 
