@@ -13,6 +13,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/recordrule"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -305,15 +306,10 @@ func (a *app) allowHint(r api.NetworkRecord) allowHint {
 			return network
 		}
 		return allowHint{text: "The address is in a blocked range. Only a rule with the IP address can allow it."}
-	case id == policy.RulePresetDefault || id == policy.RuleKitDefaultDeny || id == policy.RuleApprovalDenied ||
-		id == policy.RuleApprovalTimeout || id == policy.RuleApprovalLimit || strings.HasPrefix(id, policy.RuleHookPrefix):
-		p := uint16(port)
-		if dns {
-			p = 443
-		}
-		if names := policy.GroupsFor(host, p, str(r.Path)); len(names) > 0 {
-			network.groupName = names[0]
-			network.group = a.sandpitCmd("policy allow group " + names[0] + scope)
+	case policy.AllowRuleHelps(id):
+		if g := recordrule.AllowGroup(r); g != "" {
+			network.groupName = g
+			network.group = a.sandpitCmd("policy allow group " + g + scope)
 		}
 		return network
 	case id == policy.RuleHostServices:

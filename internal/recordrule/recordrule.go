@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -166,6 +167,32 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 		return rule, invalid("the scope must be sandbox or global")
 	}
 	return rule, nil
+}
+
+// AllowGroup returns the name of the group of hosts whose rule opens the
+// destination of a denied record, or "". It is the smallest group with the
+// host. A group rule does not open a destination that a deny rule or the
+// organisation policy blocks, a blocked secret, UDP or ping.
+func AllowGroup(r api.NetworkRecord) string {
+	if r.Decision != api.NetworkRecordDecisionDeny || r.Kind != nil && *r.Kind != "" && *r.Kind != "network" ||
+		r.PathType == api.PathTypeUdp || r.PathType == api.PathTypeIcmp || !policy.AllowRuleHelps(r.RuleId) {
+		return ""
+	}
+	port, path := r.Port, ""
+	if r.PathType == api.PathTypeDns {
+		port = 443 // The record does not have the port of the destination.
+	}
+	if port < 1 || port > 65535 {
+		return ""
+	}
+	if r.Path != nil {
+		path = *r.Path
+	}
+	names := policy.GroupsFor(r.Host, uint16(port), path)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
 }
 
 // checkSandbox checks the sandbox of a rule for one sandbox: not empty, at

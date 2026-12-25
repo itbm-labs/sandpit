@@ -51,6 +51,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -169,6 +170,17 @@ func clipText(s string) string {
 // ErrLocked is returned for a change of a setting or a rule that the
 // organisation policy locks. Use errors.Is.
 var ErrLocked = errors.New("locked by the organisation policy")
+
+// AllowRuleHelps tells if a new allow rule for the destination changes a deny
+// with this rule ID: the default of the preset or of the kits, an approval
+// that no person gave, or a hook.
+func AllowRuleHelps(ruleID string) bool {
+	switch ruleID {
+	case RulePresetDefault, RuleKitDefaultDeny, RuleApprovalDenied, RuleApprovalTimeout, RuleApprovalLimit:
+		return true
+	}
+	return strings.HasPrefix(ruleID, RuleHookPrefix)
+}
 
 // Built-in rule IDs for decisions that no explicit rule made.
 const (

@@ -13,7 +13,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/itbm-labs/sandpit/internal/events"
-	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/recordrule"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -730,11 +729,13 @@ func (v *logView) recordLines(r api.NetworkRecord, w int) []string {
 	add("Decision", decision, style)
 	add("Reason", termtext.OneLine(orEmpty(r.Reason), maxErrorText), nil)
 	add("Rule", termtext.OneLine(r.RuleId, maxErrorText), nil)
-	if r.Decision == api.NetworkRecordDecisionDeny && r.Port > 0 && r.Port <= 65535 {
-		if g := policy.GroupsFor(r.Host, uint16(r.Port), orEmpty(r.Path)); len(g) > 0 {
-			// The reason names the group.
-			add("Group", "To allow the group "+g[0]+", run: sandpit policy allow group "+g[0], nil)
+	if g := recordrule.AllowGroup(r); g != "" {
+		cmd := "sandpit policy allow group " + g
+		if sb := termtext.OneLine(r.Sandbox, maxText); sb != "" {
+			cmd += " --sandbox " + sb
 		}
+		// The reason names the group.
+		add("Group", "To allow the group "+g+", run: "+cmd, nil)
 	}
 	if m := termtext.OneLine(orEmpty(r.Method), maxText); m != "" {
 		text := strings.TrimSpace(m + " " + termtext.OneLine(orEmpty(r.Path), maxURLText))

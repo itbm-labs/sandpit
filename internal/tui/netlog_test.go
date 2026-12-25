@@ -345,6 +345,40 @@ func TestNarrowLog(t *testing.T) {
 	}
 }
 
+// TestRecordGroupHint checks that the details give the command for a group
+// only when a group rule opens the destination, as sandpit policy log does.
+func TestRecordGroupHint(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	h.waitReady()
+	h.press("3")
+	h.waitFor("the network tab", func(m *model) bool { return topLog(m) != nil })
+	denied := func(f func(*api.NetworkRecord)) api.NetworkRecord {
+		r := netRecord("claude-app", "cdn.playwright.dev", 443, api.NetworkRecordDecisionDeny, 0)
+		r.RuleId = "preset:default-deny"
+		f(&r)
+		return r
+	}
+	for _, c := range []struct {
+		name string
+		rec  api.NetworkRecord
+		want bool
+	}{
+		{"default", denied(func(*api.NetworkRecord) {}), true},
+		{"UDP", denied(func(r *api.NetworkRecord) { r.PathType = api.PathTypeUdp }), false},
+		{"ping", denied(func(r *api.NetworkRecord) { r.PathType, r.Port = api.PathTypeIcmp, 0 }), false},
+		{"deny rule", denied(func(r *api.NetworkRecord) { r.RuleId = "r-1" }), false},
+		{"misuse", denied(func(r *api.NetworkRecord) { r.Kind = ptr("credential-misuse") }), false},
+	} {
+		h.inspect(func(m *model) {
+			text := strings.Join(topLog(m).recordLines(c.rec, 200), "\n")
+			if got := strings.Contains(text, "To allow the group playwright, run: sandpit policy allow group playwright --sandbox claude-app"); got != c.want {
+				t.Errorf("%s: the command shows: %v, want %v:\n%s", c.name, got, c.want, text)
+			}
+		})
+	}
+}
+
 // TestNetworkDetails checks the details of a record: Enter shows and hides
 // them, they follow the selection, and they have the full text of each
 // field with no control character.
@@ -358,6 +392,7 @@ func TestNetworkDetails(t *testing.T) {
 	long.BytesSent, long.BytesReceived, long.DurationMs = ptr(int64(2048)), ptr(int64(10)), ptr(int64(1500))
 	long.Ip = ptr("203.0.113.9")
 	known := netRecord("claude-app", "cdn.playwright.dev", 443, api.NetworkRecordDecisionDeny, 6)
+	known.RuleId = "preset:default-deny"
 	h.srv.Lock()
 	h.srv.LogRecords = []api.NetworkRecord{netRecord("claude-app", "api.anthropic.com", 443, api.NetworkRecordDecisionAllow, 0), long, known}
 	h.srv.Unlock()
@@ -370,7 +405,7 @@ func TestNetworkDetails(t *testing.T) {
 		t.Fatal("the details show before Enter")
 	}
 	h.press("enter")
-	h.waitText("To allow the group playwright, run: sandpit policy allow group playwright")
+	h.waitText("To allow the group playwright, run: sandpit policy allow group playwright --sandbox")
 	h.press("k")
 	h.waitText("sent 2.0 KiB, received 10 B")
 	f := h.frame()
