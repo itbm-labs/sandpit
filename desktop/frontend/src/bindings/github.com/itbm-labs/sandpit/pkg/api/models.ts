@@ -521,9 +521,22 @@ export interface CheckpointChange {
     "lines_deleted"?: number | null;
 
     /**
+     * NewMode The permission bits in the second state. Set together with `old_mode`.
+     */
+    "new_mode"?: number | null;
+
+    /**
      * NewSize The size of the file in the second state in bytes.
      */
     "new_size"?: number | null;
+
+    /**
+     * OldMode The permission bits in the first state, for example 420 (octal
+     * 0644). Set only when the daemon knows that the permission bits
+     * changed. The copy of the workspace knows only if a file is
+     * executable (0755) or not (0644).
+     */
+    "old_mode"?: number | null;
 
     /**
      * OldSize The size of the file in the first state in bytes.
@@ -5604,6 +5617,11 @@ export interface Task {
     "id": string;
 
     /**
+     * KeepRunning True when the sandboxes run on after the end of their attempts.
+     */
+    "keep_running"?: boolean | null;
+
+    /**
      * Mode `direct`, `mountless`, `clone` and `review` are available.
      * 
      * In `review` mode, the host workspace is the read-only lower layer of
@@ -5636,6 +5654,11 @@ export interface Task {
      * Repository The folder of the host repository.
      */
     "repository": string;
+
+    /**
+     * Resources The limits that the request gave for each sandbox. A limit that is not set has its default value.
+     */
+    "resources"?: Resources | null;
     "timeout_s"?: number | null;
 }
 

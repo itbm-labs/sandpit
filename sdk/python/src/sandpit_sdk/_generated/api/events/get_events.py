@@ -160,9 +160,10 @@ def sync_detailed(
     `message`. `previous` is not set for the first state after a start
     of the sandbox or of the daemon.
 
-    `notification` tells the user something about an agent, for example
-    that it waits. The settings select the events. Its data has
-    `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+    `notification` tells the user something about an agent or a task,
+    for example that an agent waits. The settings select the events. Its
+    data has `sandbox`, or `task` (the name) for the end of a task,
+    `agent`, `event` (`waiting-permission`, `waiting-input`,
     `finished`, `failed`, `idle` or `approval`), `title`, `message`,
     `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
     shows the notification, `desktop` when the daemon showed it on the
@@ -316,9 +317,10 @@ def sync(
     `message`. `previous` is not set for the first state after a start
     of the sandbox or of the daemon.
 
-    `notification` tells the user something about an agent, for example
-    that it waits. The settings select the events. Its data has
-    `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+    `notification` tells the user something about an agent or a task,
+    for example that an agent waits. The settings select the events. Its
+    data has `sandbox`, or `task` (the name) for the end of a task,
+    `agent`, `event` (`waiting-permission`, `waiting-input`,
     `finished`, `failed`, `idle` or `approval`), `title`, `message`,
     `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
     shows the notification, `desktop` when the daemon showed it on the
@@ -467,9 +469,10 @@ async def asyncio_detailed(
     `message`. `previous` is not set for the first state after a start
     of the sandbox or of the daemon.
 
-    `notification` tells the user something about an agent, for example
-    that it waits. The settings select the events. Its data has
-    `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+    `notification` tells the user something about an agent or a task,
+    for example that an agent waits. The settings select the events. Its
+    data has `sandbox`, or `task` (the name) for the end of a task,
+    `agent`, `event` (`waiting-permission`, `waiting-input`,
     `finished`, `failed`, `idle` or `approval`), `title`, `message`,
     `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
     shows the notification, `desktop` when the daemon showed it on the
@@ -621,9 +624,10 @@ async def asyncio(
     `message`. `previous` is not set for the first state after a start
     of the sandbox or of the daemon.
 
-    `notification` tells the user something about an agent, for example
-    that it waits. The settings select the events. Its data has
-    `sandbox`, `agent`, `event` (`waiting-permission`, `waiting-input`,
+    `notification` tells the user something about an agent or a task,
+    for example that an agent waits. The settings select the events. Its
+    data has `sandbox`, or `task` (the name) for the end of a task,
+    `agent`, `event` (`waiting-permission`, `waiting-input`,
     `finished`, `failed`, `idle` or `approval`), `title`, `message`,
     `shown_by` and `terminal`. `shown_by` is `app` when the desktop app
     shows the notification, `desktop` when the daemon showed it on the
