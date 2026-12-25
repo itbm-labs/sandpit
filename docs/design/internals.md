@@ -515,6 +515,22 @@ does not know which template such a sandbox uses. A folder with no state
 file whose helper runs is in the list too. A folder with no state file and
 no helper is left over, and the manager removes it.
 
+### The clock of the host
+
+The clock of the host can jump: the computer sleeps, or it gets the time
+from the network after the daemon starts. The rules are:
+
+- A time limit, a rate limit and the age of an operation use the monotonic
+  clock of Go. Do not call `UTC()` before such a comparison: it removes the
+  monotonic reading.
+- The end of an OAuth token, of a certificate and of an organisation policy
+  uses the clock of the host, because another computer gives the time.
+- A clock before `clockFloor` (`internal/ca`) is wrong for sure. The daemon
+  then does not replace a CA certificate that is not valid yet, and it makes
+  a new certificate that is valid also after the clock is right.
+- The CA certificate cache makes a new leaf certificate when the clock went
+  back to a time before the start of the old one.
+
 ## OCI spec
 
 - Process: `/.sandpit/bin/sandpit-init` as UID 0, cwd `/`, the image

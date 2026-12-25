@@ -36,8 +36,8 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 	m.wg.Add(1)
 	m.mu.Unlock()
 
-	now := time.Now().UTC()
-	op := &Operation{ID: "op-" + randHex(8), Kind: kind, Target: target, State: OpPending, CreatedAt: now}
+	now := time.Now()
+	op := &Operation{ID: "op-" + randHex(8), Kind: kind, Target: target, State: OpPending, CreatedAt: now.UTC()}
 	ctx, cancel := context.WithCancelCause(m.ctx)
 	m.opMu.Lock()
 	m.pruneOpsLocked(now)
@@ -60,7 +60,8 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 			// So a cancel either comes before this point and counts, or
 			// finds the operation ended.
 			delete(m.opCancels, o.ID)
-			o.FinishedAt = time.Now().UTC()
+			o.ended = time.Now()
+			o.FinishedAt = o.ended.UTC()
 			o.Sandbox = publicSandbox(sb)
 			o.Template = cloneTemplate(tpl)
 			switch {
@@ -193,21 +194,23 @@ func (m *manager) publishOp(sandbox string, op *Operation) {
 }
 
 // pruneOpsLocked removes finished operations that are older than opKeep,
-// and the oldest finished operations when there are too many. The caller
-// holds m.opMu.
+// and the oldest finished operations when there are too many. The age comes
+// from the monotonic clock: a client that waits for an operation must still
+// get its result when the clock of the host jumps, for example after the
+// computer slept. The caller holds m.opMu.
 func (m *manager) pruneOpsLocked(now time.Time) {
 	for id, op := range m.ops {
-		if !op.FinishedAt.IsZero() && now.Sub(op.FinishedAt) > opKeep {
+		if !op.ended.IsZero() && now.Sub(op.ended) > opKeep {
 			delete(m.ops, id)
 		}
 	}
 	for len(m.ops) >= maxOps {
 		var oldest *Operation
 		for _, op := range m.ops {
-			if op.FinishedAt.IsZero() {
+			if op.ended.IsZero() {
 				continue
 			}
-			if oldest == nil || op.FinishedAt.Before(oldest.FinishedAt) {
+			if oldest == nil || op.ended.Before(oldest.ended) {
 				oldest = op
 			}
 		}
@@ -221,7 +224,7 @@ func (m *manager) pruneOpsLocked(now time.Time) {
 func (m *manager) operation(id string) (*Operation, error) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
-	m.pruneOpsLocked(time.Now().UTC())
+	m.pruneOpsLocked(time.Now())
 	op := m.ops[id]
 	if op == nil {
 		return nil, newError(CodeNotFound, "A finished operation stays for 1 hour.", "no operation %s", quoteKey(id))

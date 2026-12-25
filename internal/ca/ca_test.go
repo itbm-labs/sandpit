@@ -192,6 +192,89 @@ func TestReloadNearExpiry(t *testing.T) {
 	}
 }
 
+// A daemon that starts with a wrong clock keeps the certificate, and makes
+// one that is valid also after the clock is right.
+func TestWrongClock(t *testing.T) {
+	store := secrets.NewMemory()
+	certPath := filepath.Join(t.TempDir(), "ca.pem")
+	epoch := time.Date(1970, 1, 1, 0, 0, 20, 0, time.UTC)
+	verify := func(a *authority, at time.Time) {
+		t.Helper()
+		leaf, err := a.makeLeaf("example.com", nil, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := leaf.Leaf.Verify(x509.VerifyOptions{DNSName: "example.com", Roots: pool(t, a.certPEM()), CurrentTime: at}); err != nil {
+			t.Errorf("a leaf of %s: %v", at.Format(time.DateOnly), err)
+		}
+	}
+
+	// The first start of the daemon has the wrong clock.
+	a, err := loadOrCreateAt(store, certPath, epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify(a, epoch)
+	verify(a, time.Now())
+
+	// The daemon made the certificate with the right clock, and starts
+	// again with the wrong clock.
+	if err := os.Remove(certPath); err != nil {
+		t.Fatal(err)
+	}
+	if a, err = loadOrCreateAt(store, certPath, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	b, err := loadOrCreateAt(store, certPath, epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a.certPEM(), b.certPEM()) {
+		t.Error("a start with a wrong clock replaced the certificate")
+	}
+	verify(b, time.Now())
+
+	// The clock was in the future when the daemon made the certificate.
+	if err := os.Remove(certPath); err != nil {
+		t.Fatal(err)
+	}
+	if a, err = loadOrCreateAt(store, certPath, time.Now().AddDate(50, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = loadOrCreateAt(store, certPath, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(a.certPEM(), b.certPEM()) {
+		t.Error("a certificate that is not valid yet stays")
+	}
+	verify(b, time.Now())
+}
+
+// The cache gives no leaf that is not valid yet after the clock went back.
+func TestLeafClockBack(t *testing.T) {
+	a, err := loadOrCreateAt(secrets.NewMemory(), filepath.Join(t.TempDir(), "ca.pem"), time.Now().AddDate(-1, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a.now = func() time.Time { return now }
+	first, err := a.leaf("example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The monotonic clock goes on when the clock goes back, so the age of
+	// the entry stays positive.
+	now = now.Add(-3 * time.Hour)
+	a.cache["example.com"].Value.(*leafEntry).made = now.Add(-time.Second)
+	second, err := a.leaf("example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if now.Before(second.Leaf.NotBefore) || first == second {
+		t.Errorf("the leaf starts at %s, and the clock is %s", second.Leaf.NotBefore, now)
+	}
+}
+
 func TestBadKey(t *testing.T) {
 	store := secrets.NewMemory()
 	certPath := filepath.Join(t.TempDir(), "ca.pem")

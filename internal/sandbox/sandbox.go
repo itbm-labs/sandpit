@@ -675,6 +675,10 @@ type Operation struct {
 	// not in the JSON form of the operation, and an operation event never
 	// shows it. Only the API answers of the operation show it.
 	Login *oauth.HostLogin `json:"-"`
+
+	// ended is FinishedAt with the reading of the monotonic clock, for the
+	// age of the operation (pruneOpsLocked).
+	ended time.Time
 }
 
 // ExecRequest is the input of Exec.
