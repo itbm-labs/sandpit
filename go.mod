@@ -31,7 +31,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/muesli/cancelreader v0.2.2
 	github.com/oapi-codegen/oapi-codegen/v2 v2.9.0
-	github.com/oapi-codegen/runtime v1.9.1
+	github.com/oapi-codegen/runtime v1.10.0
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/opencontainers/runtime-spec v1.3.0
