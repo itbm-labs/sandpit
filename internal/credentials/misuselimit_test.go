@@ -2,22 +2,41 @@ package credentials
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 )
 
+// summaryLog holds the summaries that a limiter reported, from its timer or
+// from Flush, with the host of the last misuse.
+type summaryLog struct {
+	mu    sync.Mutex
+	list  []MisuseSummary
+	hosts []string
+}
+
+func (l *summaryLog) add(s MisuseSummary, host string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.list = append(l.list, s)
+	l.hosts = append(l.hosts, host)
+}
+
+func (l *summaryLog) all() ([]MisuseSummary, []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.list), slices.Clone(l.hosts)
+}
+
 func TestMisuseLimiter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var l MisuseLimiter
-		var got []MisuseSummary
-		var hosts []string
+		var log summaryLog
 		misuse := func(service, host string) bool {
-			return l.Allow(time.Now(), service, host, func(s MisuseSummary) {
-				got = append(got, s)
-				hosts = append(hosts, host)
-			})
+			return l.Allow(time.Now(), service, host, func(s MisuseSummary) { log.add(s, host) })
 		}
 		if !l.Idle(time.Now()) {
 			t.Fatal("a new limiter is not idle")
@@ -36,11 +55,12 @@ func TestMisuseLimiter(t *testing.T) {
 				t.Fatalf("misuse %d after the first ones is reported in full", i)
 			}
 		}
-		if len(got) != 0 {
+		if got, _ := log.all(); len(got) != 0 {
 			t.Fatalf("summary before the end of the window: %+v", got)
 		}
 		time.Sleep(misuseWindow/2 + time.Second)
 		synctest.Wait()
+		got, hosts := log.all()
 		if len(got) != 1 || got[0].Count != 500 || hosts[0] != "h499.example" {
 			t.Fatalf("summaries %+v, hosts %v", got, hosts)
 		}
@@ -66,18 +86,19 @@ func TestMisuseLimiter(t *testing.T) {
 func TestMisuseLimiterFlush(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var l MisuseLimiter
-		var got []MisuseSummary
+		var log summaryLog
 		for range misuseBurst + 1 {
-			l.Allow(time.Now(), "github", "a.example", func(s MisuseSummary) { got = append(got, s) })
+			l.Allow(time.Now(), "github", "a.example", func(s MisuseSummary) { log.add(s, "a.example") })
 		}
 		l.Flush()
 		l.Flush()
+		got, _ := log.all()
 		if len(got) != 1 || got[0].Count != 1 || !strings.Contains(got[0].Text(), "blocked 1 more request in") {
 			t.Fatalf("summaries %+v", got)
 		}
 		time.Sleep(2 * misuseWindow)
 		synctest.Wait()
-		if len(got) != 1 {
+		if got, _ = log.all(); len(got) != 1 {
 			t.Fatalf("the timer reported again: %+v", got)
 		}
 	})
