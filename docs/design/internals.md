@@ -526,6 +526,16 @@ does not know which template such a sandbox uses. A folder with no state
 file whose helper runs is in the list too. A folder with no state file and
 no helper is left over, and the manager removes it.
 
+### Left-over files
+
+At its start, the daemon removes the files that a killed daemon left and that
+belong to no sandbox (`internal/daemon/leftovers.go`): the test folders of
+the backend checks, and the temporary files of atomic writes in the config,
+data, state and template folders. A file goes only when it is older than 10
+minutes, because the CLI writes files in the same folders. The template
+store, the registry mirror and the imports remove the temporary files of
+their downloads.
+
 ### The data folder of a newer version
 
 A user can install an earlier version of Sandpit again. The daemon must then

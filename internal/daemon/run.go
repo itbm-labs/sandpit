@@ -144,6 +144,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	if err := checkDataLayout(p, log); err != nil {
 		return err
 	}
+	removeLeftovers(p, time.Now(), log)
 
 	d, err := assemble(ctx, p, log)
 	if err != nil {
