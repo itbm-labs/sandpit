@@ -26,8 +26,9 @@ There is no release yet, so you build Sandpit from source. See
 
 The commands are similar, and Sandpit runs the same OCI images. Sandpit is
 open source, needs no account, and also works on a Linux host with no KVM.
-Docker Sandboxes has a release for each system, a company behind it and GPU
-support. See [Comparison with other products](comparison.md) and
+Docker Sandboxes has releases for macOS, Windows and Ubuntu, a company behind
+it, cloud sandboxes and experimental GPU support on Linux. See
+[Comparison with other products](comparison.md) and
 [Move from Docker Sandboxes](migrate-from-docker-sandboxes.md).
 
 ## Isolation
