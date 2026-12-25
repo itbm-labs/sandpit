@@ -531,7 +531,9 @@ The package installs these files:
 | `/usr/share/sandpit/apparmor/sandpit` | The AppArmor profiles. The package copies them to `/etc/apparmor.d/sandpit` when the host has AppArmor 4.0 or later. |
 | `/usr/share/doc/sandpit/` | This documentation and the licence. |
 
-The package also installs shell completion for Bash, Zsh and fish.
+The package also installs shell completion for Bash, Zsh and fish. The Tab
+key completes the commands, the flags and the names that the daemon knows,
+for example sandboxes, secrets, tokens, MCP servers and policy rules.
 
 The `.deb` package needs `libc6` 2.34 or later and `libgcc-s1`. The `.rpm`
 package needs `glibc` 2.34 or later and `libgcc`. libkrun needs

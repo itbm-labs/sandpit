@@ -67,7 +67,7 @@ func (a *app) completeFrom(cmd *cobra.Command, args []string, list func(ctx cont
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 	// A name that is on the command line already is not a new name.
-	names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(args, n) })
+	names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(args, completionName(n)) })
 	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
