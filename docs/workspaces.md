@@ -530,6 +530,10 @@ The full 5 seconds can thus apply in these conditions:
 - Too many files change at the same time (more than 4096 paths).
 
 The `vz` and `openvmm` backends can also use old data for a short time.
+On the `vz` backend, the kernel can also use the old size of a file. A
+program that reads the file immediately after a host change can thus get
+only a part of the new data. The file watcher usually corrects this in less
+than one second.
 
 A program that has the old file open continues to use the old file, as on
 Linux without a sandbox.
