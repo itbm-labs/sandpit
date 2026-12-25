@@ -100,6 +100,7 @@ from .mcp_transport import McpTransport
 from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
 from .mount import Mount
+from .network_log_info import NetworkLogInfo
 from .network_record import NetworkRecord
 from .network_record_decision import NetworkRecordDecision
 from .operation import Operation
@@ -164,6 +165,7 @@ from .sandbox_kit_surface import SandboxKitSurface
 from .sandbox_labels import SandboxLabels
 from .sandbox_mcp import SandboxMcp
 from .sandbox_recreate import SandboxRecreate
+from .sandbox_repair import SandboxRepair
 from .sandbox_state import SandboxState
 from .sandbox_usage import SandboxUsage
 from .secret import Secret
@@ -310,6 +312,7 @@ __all__ = (
     "MirrorClear",
     "MirrorInfo",
     "Mount",
+    "NetworkLogInfo",
     "NetworkRecord",
     "NetworkRecordDecision",
     "Operation",
@@ -374,6 +377,7 @@ __all__ = (
     "SandboxLabels",
     "SandboxMcp",
     "SandboxRecreate",
+    "SandboxRepair",
     "SandboxState",
     "SandboxUsage",
     "Secret",
