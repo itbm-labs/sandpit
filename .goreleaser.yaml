@@ -625,7 +625,7 @@ release:
     ```
 
     The script checks the files before it installs them. To update an
-    install, run `sandpit upgrade`.
+    install to the latest final release, run `sandpit upgrade`.
 
     ## Verify this release
 
