@@ -92,9 +92,14 @@ holds a credential value.`,
 				if e.LastSuccess != nil {
 					last = ago(*e.LastSuccess)
 				}
+				// The daemon keeps the last error of a sink that works again.
+				why := ""
+				if e.State != api.EventSinkStateOk {
+					why = oneLine(str(e.LastError))
+				}
 				t.row(e.Name, source, typ, string(e.Format), string(e.State),
 					count(e.Delivered), count(e.Dropped), count(e.Failed), count(e.Queued),
-					last, oneLine(str(e.LastError)))
+					last, why)
 			}
 			return t.flush()
 		},
