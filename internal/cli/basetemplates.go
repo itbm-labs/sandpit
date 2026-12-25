@@ -19,7 +19,7 @@ import (
 // a template pull. The CLI resolves them for the builder sandbox.
 
 // baseFlagHelp is the help of --base for the builder sandbox.
-const baseFlagHelp = "template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, or docker when that is slim)"
+const baseFlagHelp = "template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, but docker in the place of slim)"
 
 // checkBaseTemplate returns an error when template is the short name of a
 // base template and the daemon is too old to know it: that daemon pulls the

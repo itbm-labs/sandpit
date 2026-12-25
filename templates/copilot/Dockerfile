@@ -11,14 +11,14 @@
 # the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template slim. CI builds this image on the base-slim target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 #
 # The licence of Copilot CLI allows redistribution only with a copy of its
 # LICENSE.md. The image keeps the LICENSE.md files of the npm packages, and
 # the build stops if one is missing.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-slim
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 # The npm version of Copilot CLI. Change it only when you upgrade Sandpit.

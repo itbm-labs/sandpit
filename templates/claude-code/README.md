@@ -1,7 +1,7 @@
 # Sandpit template for Claude Code
 
 The official template `claude-code` adds Claude Code to the
-[base template](../base/README.md) `slim`. The `claude` agent of Sandpit uses this
+[base template](../base/README.md) `docker`. The `claude` agent of Sandpit uses this
 template. Sandpit does not publish the image. The Sandpit binaries contain
 this folder, and the first `sandpit run claude` makes the template on your
 computer. See

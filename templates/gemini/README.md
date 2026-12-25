@@ -1,7 +1,7 @@
 # Sandpit template for Gemini CLI
 
 The official template `gemini` adds Gemini CLI to the
-[base template](../base/README.md) `slim`. The `gemini` agent of Sandpit uses this
+[base template](../base/README.md) `docker`. The `gemini` agent of Sandpit uses this
 template. Sandpit does not publish the image. The Sandpit binaries contain
 this folder, and the first `sandpit run gemini` makes the template on your
 computer. See

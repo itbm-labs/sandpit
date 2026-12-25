@@ -50,7 +50,7 @@ func defaultAgents() []api.AgentInfo {
 	return []api.AgentInfo{
 		agent("claude", "Claude Code", "2.1.0"),
 		agent("codex", "OpenAI Codex CLI", "0.100.0"),
-		{Name: "shell", Description: "A shell with no agent", Template: ptr("ghcr.io/itbm-labs/sandpit/base:1-slim")},
+		{Name: "shell", Description: "A shell with no agent", Template: ptr(officialtemplates.DefaultBaseImage())},
 	}
 }
 

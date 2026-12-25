@@ -631,7 +631,7 @@ type Templates struct {
 	// BaseImage is the base image: the template of the shell agent and the
 	// base of the official agent templates. It is the short name of a base
 	// template ("slim", "docker" or "full") or a registry reference. Empty
-	// means slim, ghcr.io/itbm-labs/sandpit/base:1-slim (see package
+	// means docker, ghcr.io/itbm-labs/sandpit/base:1-docker (see package
 	// officialtemplates). The builder sandbox uses it too, but gets docker
 	// in the place of slim. The reference is part of the name of each
 	// official agent template, so a new value gives new names, and the

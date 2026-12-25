@@ -126,7 +126,7 @@ func TestOfficialBuilder(t *testing.T) {
 	h.mustRun(0, "template", "build", "--official", "claude-code", "-t", "my-claude:1")
 	for _, want := range []string{
 		"Building the claude-code template.\n",
-		"Copying the base image ghcr.io/itbm-labs/sandpit/base:1-slim from the template store into the builder...\n",
+		"Copying the base image ghcr.io/itbm-labs/sandpit/base:1-docker from the template store into the builder...\n",
 		"Building my-claude:1...\n",
 		"Importing my-claude:1 (2.0 KiB)...\n",
 	} {
@@ -138,8 +138,7 @@ func TestOfficialBuilder(t *testing.T) {
 		t.Errorf("output = %q", h.out())
 	}
 
-	// The base image slim has no Docker, so the builder sandbox runs from
-	// the base template docker.
+	// The builder sandbox runs from the base image, which has Docker.
 	bc := builderCreates(t, h)
 	if len(bc) != 1 || bc[0].Agent != "shell" || bc[0].Template == nil || *bc[0].Template != "ghcr.io/itbm-labs/sandpit/base:1-docker" {
 		t.Fatalf("builder creates = %+v", bc)
@@ -293,7 +292,7 @@ func TestOfficialBuilderBaseFallback(t *testing.T) {
 	h.srv.Unlock()
 	h.mustRun(1, build...)
 	for _, want := range []string{
-		"The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1-slim again: the CLI cannot read the template store: no such file or directory.\n",
+		"The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1-docker again: the CLI cannot read the template store: no such file or directory.\n",
 		"Error: the network policy does not allow ghcr.io:443, pkg-containers.githubusercontent.com:443, which the download of the base image needs\n",
 	} {
 		if !strings.Contains(h.errs(), want) {
@@ -355,7 +354,7 @@ func TestOfficialBuilderBadStore(t *testing.T) {
 			b, st := officialHost(t, h, base, "my-opencode:1")
 			change(t, st)
 			h.mustRun(0, "template", "build", "--official", "opencode", "-t", "my-opencode:1")
-			if !strings.Contains(h.errs(), "The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1-slim again: ") {
+			if !strings.Contains(h.errs(), "The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1-docker again: ") {
 				t.Errorf("stderr = %q", h.errs())
 			}
 			if cmds := b.commands(); len(cmds) != 2 || cmds[1][8] != "docker-image://"+base {

@@ -6,12 +6,12 @@ folder makes them all. Each one has all that the ones before it have:
 
 | Name | Image | Target | Contents |
 | --- | --- | --- | --- |
-| `slim` | `ghcr.io/itbm-labs/sandpit/base:1-slim` | `slim` | The tools that each agent needs. Sandpit uses it when you do not select another one. |
-| `docker` | `ghcr.io/itbm-labs/sandpit/base:1-docker` | `docker` | `slim` and Docker Engine. The builder sandbox uses it. |
+| `slim` | `ghcr.io/itbm-labs/sandpit/base:1-slim` | `slim` | The tools that each agent needs. The smallest download. |
+| `docker` | `ghcr.io/itbm-labs/sandpit/base:1-docker` | `docker` | `slim` and Docker Engine. Sandpit uses it when you do not select another one. |
 | `full` | `ghcr.io/itbm-labs/sandpit/base:1` | `full` | `docker`, languages, databases, a browser and a display. |
 
 To select one for a sandbox, use its name, for example
-`sandpit run claude --template docker`. See
+`sandpit run claude --template full`. See
 [Base templates](../../docs/templates.md#base-templates).
 
 ## Contents
@@ -237,7 +237,7 @@ The build checks each download:
 CI builds the images again each week, so that they get the security fixes of
 Debian, Node.js, Go and Rust. See `.github/workflows/templates.yml`.
 
-To build all the official templates, each agent template on the image `slim`,
+To build all the official templates, each agent template on the image `docker`,
 run this command from the root of the repository:
 
 ```console
@@ -268,16 +268,17 @@ $ docker buildx bake --file templates/docker-bake.hcl
 
 ## Custom templates
 
-Start your Dockerfile with one of the base templates:
+Start your Dockerfile with one of the base templates. The image
+`base:1-slim` is smaller, but it has no Docker Engine:
 
 ```dockerfile
-FROM ghcr.io/itbm-labs/sandpit/base:1-slim
+FROM ghcr.io/itbm-labs/sandpit/base:1-docker
 ```
 
 Change to `root` to install packages, and change back to `agent` at the end:
 
 ```dockerfile
-FROM ghcr.io/itbm-labs/sandpit/base:1-slim
+FROM ghcr.io/itbm-labs/sandpit/base:1-docker
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends libpq-dev \
  && rm -rf /var/lib/apt/lists/*

@@ -309,9 +309,9 @@ func TestTemplatesBaseImage(t *testing.T) {
 	for _, tc := range []struct {
 		in, want, err string
 	}{
-		{"", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
-		{"templates:\n", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
-		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
+		{"", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
 		{"templates:\n  base_image: slim\n", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
 		{"templates:\n  base_image: docker\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
 		{"templates:\n  base_image: full\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
@@ -337,7 +337,7 @@ func TestTemplatesBaseImage(t *testing.T) {
 			t.Errorf("%q: BaseImage = %q, want %q", tc.in, s.BaseImage(), tc.want)
 		}
 	}
-	if (Settings{}).BaseImage() != "ghcr.io/itbm-labs/sandpit/base:1-slim" {
+	if (Settings{}).BaseImage() != "ghcr.io/itbm-labs/sandpit/base:1-docker" {
 		t.Errorf("zero settings: BaseImage = %q", (Settings{}).BaseImage())
 	}
 }

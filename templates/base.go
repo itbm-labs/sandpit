@@ -21,13 +21,19 @@ import (
 // and of templates.base_image. For an agent with an official template, the
 // short name selects the base image of that template.
 //
-// The default is slim, so that the first run of an agent downloads little.
+// The default is docker: each sandbox can run a Docker Engine of its own, with
+// no option. A user with a slow connection or a small disk can select slim.
 
 // The short names of the base templates.
 const (
 	BaseSlim   = "slim"
 	BaseDocker = "docker"
 	BaseFull   = "full"
+
+	// DefaultBase is the base template of a sandbox when the user and the
+	// settings do not select one. The agent Dockerfiles and docker-bake.hcl
+	// name it too.
+	DefaultBase = BaseDocker
 )
 
 // LabelBase is the image label with the short name of the base template that
@@ -196,9 +202,13 @@ func BaseCovers(have, want string) bool {
 	return h < 0 || w < 0 || h >= w
 }
 
-// DefaultBaseImage returns the default base image reference,
-// "ghcr.io/itbm-labs/sandpit/base:1-slim" unless the build changed it.
-func DefaultBaseImage() string { return bases[0].Ref }
+// DefaultBaseImage returns the reference of DefaultBase,
+// "ghcr.io/itbm-labs/sandpit/base:1-docker" unless the build changed it.
+func DefaultBaseImage() string { return baseRef(DefaultBase) }
+
+// baseRef returns the reference of the base template with the short name name,
+// which must exist.
+func baseRef(name string) string { return bases[slices.Index(baseNames, name)].Ref }
 
 // BaseImage returns the reference of the base image for setting, the value of
 // templates.base_image: a short name, a reference, or empty for
@@ -215,13 +225,14 @@ func BaseImage(setting string) string {
 }
 
 // BuilderImage returns the reference of the template of the builder sandbox
-// for setting, the value of templates.base_image. The builder sandbox needs
-// Docker, so the slim base template gives the docker one. Another image must
-// have Docker itself.
+// for setting, the value of templates.base_image: the base image, as for each
+// other sandbox. Only for the slim base template it is the docker one, because
+// the builder sandbox needs Docker. An image of the user must have Docker
+// itself.
 func BuilderImage(setting string) string {
 	base := BaseImage(setting)
 	if b, ok := BaseByRef(base); ok && b.Name == BaseSlim {
-		return bases[slices.Index(baseNames, BaseDocker)].Ref
+		return baseRef(BaseDocker)
 	}
 	return base
 }

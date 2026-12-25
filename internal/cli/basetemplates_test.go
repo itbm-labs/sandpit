@@ -100,15 +100,23 @@ func TestTemplateBuildBase(t *testing.T) {
 	}
 
 	// An official template on each base template: the daemon makes it.
-	ref := mustOfficialRef(t, "claude-code", "docker")
+	ref := mustOfficialRef(t, "claude-code", "slim")
 	before := len(b.commands())
-	h.mustRun(0, "template", "build", "--official", "claude-code", "--base", "docker")
-	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{"claude@ghcr.io/itbm-labs/sandpit/base:1-docker"}) || len(b.commands()) != before || !strings.HasPrefix(h.out(), "Built "+ref+" ") {
+	h.mustRun(0, "template", "build", "--official", "claude-code", "--base", "slim")
+	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{"claude@ghcr.io/itbm-labs/sandpit/base:1-slim"}) || len(b.commands()) != before || !strings.HasPrefix(h.out(), "Built "+ref+" ") {
 		t.Errorf("pulls = %q, %d commands, stdout %q", pulls, len(b.commands())-before, h.out())
 	}
 
-	// The build of a template on slim: the builder sandbox has docker, and
-	// the daemon pulls slim when the store does not have it.
+	// The user sets slim: each builder sandbox has docker. For the build of
+	// an official template on slim, the daemon also pulls slim when the store
+	// does not have it.
+	h.srv.Lock()
+	h.srv.Settings.TemplatesBaseImage = ptr("slim")
+	h.srv.Unlock()
+	h.mustRun(0, "template", "build", "-t", "my-tools:1", "app")
+	if bc := builderCreates(t, h); *bc[len(bc)-1].Template != "ghcr.io/itbm-labs/sandpit/base:1-docker" {
+		t.Errorf("with the setting slim, the builder sandbox runs from %s", *bc[len(bc)-1].Template)
+	}
 	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["my-claude:1"],"Layers":[]}]`)
 	h.srv.Lock()
 	h.srv.PullDigest = st.manifest
@@ -140,12 +148,12 @@ func TestTemplateBuildBase(t *testing.T) {
 // gets no name of another one: the builder sandbox makes that template.
 func TestTemplateBuildBaseOldDaemon(t *testing.T) {
 	h := newHarness(t)
-	ref := mustOfficialRef(t, "claude-code", "docker")
-	b, _ := officialHost(t, h, officialtemplates.BuilderImage(""), ref)
+	ref := mustOfficialRef(t, "claude-code", "full")
+	b, _ := officialHost(t, h, officialtemplates.BaseImage("full"), ref)
 	h.srv.Lock()
 	h.srv.Info.Features = &[]string{api.FeatureOfficialTemplates}
 	h.srv.Unlock()
-	h.mustRun(0, "template", "build", "--official", "claude-code", "--base", "docker")
+	h.mustRun(0, "template", "build", "--official", "claude-code", "--base", "full")
 	if _, pulls, _ := record(t, h); len(pulls) != 0 || len(b.commands()) != 2 {
 		t.Errorf("pulls = %q, commands %q", pulls, b.commands())
 	}
@@ -155,7 +163,7 @@ func TestTemplateBuildBaseOldDaemon(t *testing.T) {
 // of template build --official is the one that the agent uses.
 func TestTemplateBuildOfficialAgentBase(t *testing.T) {
 	h := newHarness(t)
-	ref := mustOfficialRef(t, "claude-code", "docker")
+	ref := mustOfficialRef(t, "claude-code", "full")
 	h.srv.Lock()
 	h.srv.Agents[0].Template = &ref
 	h.srv.Unlock()

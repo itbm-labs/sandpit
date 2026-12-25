@@ -153,28 +153,28 @@ func TestMakeAgentTemplate(t *testing.T) {
 		}
 		return op.Template
 	}
-	if got := made("claude", ""); got.Ref != be.official("claude", "slim") {
+	if got := made("claude", ""); got.Ref != be.official("claude", "docker") {
 		t.Errorf("template %s", got.Ref)
 	}
 	be.setSettings(func(s *config.Settings) {
-		s.Agents = map[string]config.Agent{"claude": {Template: "docker", Version: config.VersionLatest}}
+		s.Agents = map[string]config.Agent{"claude": {Template: "slim", Version: config.VersionLatest}}
 	})
-	docker := made("claude", "")
-	if v := docker.Config.Labels[templates.LabelAgentVersion]; v != "99.9.9" || docker.Config.Labels[officialtemplates.LabelBase] != "docker" {
-		t.Errorf("labels %v", docker.Config.Labels)
-	}
-	slim := made("claude", " slim ")
+	slim := made("claude", "")
 	if v := slim.Config.Labels[templates.LabelAgentVersion]; v != "99.9.9" || slim.Config.Labels[officialtemplates.LabelBase] != "slim" {
 		t.Errorf("labels %v", slim.Config.Labels)
 	}
+	docker := made("claude", " docker ")
+	if v := docker.Config.Labels[templates.LabelAgentVersion]; v != "99.9.9" || docker.Config.Labels[officialtemplates.LabelBase] != "docker" {
+		t.Errorf("labels %v", docker.Config.Labels)
+	}
 	// A new sandbox needs no download.
 	n := be.layers.count()
-	if sb := be.create(CreateRequest{Agent: "claude", Mode: ModeMountless}); sb.Template.Digest != docker.Digest || be.layers.count() != n {
-		t.Errorf("template %+v, want %s; %d layers made", sb.Template, docker.Ref, be.layers.count()-n)
+	if sb := be.create(CreateRequest{Agent: "claude", Mode: ModeMountless}); sb.Template.Digest != slim.Digest || be.layers.count() != n {
+		t.Errorf("template %+v, want %s; %d layers made", sb.Template, slim.Ref, be.layers.count()-n)
 	}
 	// It makes the template again on a newer base image.
-	be.pushBase("docker", "second")
-	if got := made("claude", "docker"); got.Digest == docker.Digest || got.Ref != docker.Ref {
+	be.pushBase("slim", "second")
+	if got := made("claude", "slim"); got.Digest == slim.Digest || got.Ref != slim.Ref {
 		t.Errorf("template %s with the digest %s", got.Ref, got.Digest)
 	}
 
@@ -208,7 +208,7 @@ func TestMakeAgentTemplateFallback(t *testing.T) {
 	if op.Template.Ref != be.official("kiro", "full") || len(op.Warnings) != 1 || !strings.Contains(op.Warnings[0], "so Sandpit uses "+be.ref("full")) {
 		t.Errorf("template %s, warnings %q", op.Template.Ref, op.Warnings)
 	}
-	if a := be.agent("kiro", false); a.Template != be.official("kiro", "slim") || a.TemplateID != "" || strings.Join(a.Bases, ",") != "full" {
+	if a := be.agent("kiro", false); a.Template != be.official("kiro", "docker") || a.TemplateID != "" || strings.Join(a.Bases, ",") != "full" {
 		t.Errorf("agent %+v", a)
 	}
 	if a := be.agent("gemini", false); len(a.Bases) != 0 {

@@ -99,7 +99,7 @@ func (be *baseEnv) wantTemplate(sb *Sandbox, ref, base string) {
 }
 
 // A short name selects the base image of the template of an agent, or the
-// template of the shell agent. The default is slim.
+// template of the shell agent. The default is docker.
 func TestBaseTemplateSelect(t *testing.T) {
 	be := newBaseEnv(t, "slim", "docker", "full")
 	n := 0
@@ -108,11 +108,11 @@ func TestBaseTemplateSelect(t *testing.T) {
 		return be.create(CreateRequest{Agent: agent, Mode: ModeMountless, Name: fmt.Sprintf("box-%d", n), Template: template, Display: d})
 	}
 	none := display.Size{}
-	be.wantTemplate(create("kiro", "", none), be.official("kiro", "slim"), "slim")
-	be.wantTemplate(create("kiro", "docker", none), be.official("kiro", "docker"), "docker")
+	be.wantTemplate(create("kiro", "", none), be.official("kiro", "docker"), "docker")
+	be.wantTemplate(create("kiro", "slim", none), be.official("kiro", "slim"), "slim")
 	be.wantTemplate(create("kiro", " full ", none), be.official("kiro", "full"), "full")
-	be.wantTemplate(create("shell", "", none), be.ref("slim"), "slim")
-	be.wantTemplate(create("shell", "docker", none), be.ref("docker"), "docker")
+	be.wantTemplate(create("shell", "", none), be.ref("docker"), "docker")
+	be.wantTemplate(create("shell", "slim", none), be.ref("slim"), "slim")
 
 	// The settings: one agent, all the agents, and the request before them.
 	be.setSettings(func(s *config.Settings) {
@@ -156,15 +156,15 @@ func TestBaseTemplateVersion(t *testing.T) {
 	be.vendors.Add(tp, "99.9.9")
 	be.vendors.SetLatest(tp, "99.9.9")
 	be.setSettings(func(s *config.Settings) {
-		s.Agents = map[string]config.Agent{"claude": {Template: "docker", Version: config.VersionLatest}}
+		s.Agents = map[string]config.Agent{"claude": {Template: "slim", Version: config.VersionLatest}}
 	})
 	sb := be.create(CreateRequest{Agent: "claude", Mode: ModeMountless, Name: "one"})
-	pinned := be.official("claude", "docker")
-	if sb.Template.Base != "docker" || sb.Template.Ref == pinned {
+	pinned := be.official("claude", "slim")
+	if sb.Template.Base != "slim" || sb.Template.Ref == pinned {
 		t.Errorf("template %+v; the one with the pinned version is %s", sb.Template, pinned)
 	}
-	two := be.create(CreateRequest{Agent: "claude", Mode: ModeMountless, Name: "two", Template: "slim"})
-	if two.Template.Base != "slim" || two.Template.Ref == sb.Template.Ref || two.Template.Ref == be.official("claude", "slim") {
+	two := be.create(CreateRequest{Agent: "claude", Mode: ModeMountless, Name: "two", Template: "docker"})
+	if two.Template.Base != "docker" || two.Template.Ref == sb.Template.Ref || two.Template.Ref == be.official("claude", "docker") {
 		t.Errorf("template %+v", two.Template)
 	}
 }
@@ -176,7 +176,7 @@ func TestBaseTemplateFallback(t *testing.T) {
 	op, err := be.m.Create(bg, CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "one"})
 	sb := be.mustOp(op, err).Sandbox
 	be.wantTemplate(sb, be.official("kiro", "full"), "full")
-	want := "the registry does not have the image " + be.ref("slim") + ", so Sandpit uses " + be.ref("full")
+	want := "the registry does not have the image " + be.ref("docker") + ", so Sandpit uses " + be.ref("full")
 	if log := be.log.String(); strings.Count(log, want) != 1 || !strings.Contains(log, "level=WARN") {
 		t.Errorf("log %q", log)
 	}
@@ -197,14 +197,14 @@ func TestBaseTemplateFallback(t *testing.T) {
 	if n := be.layers.count(); n != layers {
 		t.Errorf("%d layers made", n-layers)
 	}
-	if log := be.log.String(); !strings.Contains(log, "the registry did not give the image "+be.ref("slim")) {
+	if log := be.log.String(); !strings.Contains(log, "the registry did not give the image "+be.ref("docker")) {
 		t.Errorf("log %q", log)
 	}
 	// An agent with no template on this computer, and an explicit pull,
 	// need the registry.
 	if o, err := be.m.Create(bg, CreateRequest{Agent: "gemini", Mode: ModeMountless}); err != nil {
 		t.Error(err)
-	} else if o = be.wait(o); o.State != OpFailed || !strings.Contains(o.Err.Message, "the base image "+be.ref("slim")) {
+	} else if o = be.wait(o); o.State != OpFailed || !strings.Contains(o.Err.Message, "the base image "+be.ref("docker")) {
 		t.Errorf("operation %+v", o)
 	}
 	if o, err := be.m.PullTemplate(bg, "slim"); err != nil {
@@ -215,9 +215,9 @@ func TestBaseTemplateFallback(t *testing.T) {
 	be.down.Store(0)
 
 	// The image is there now, so a new sandbox gets it.
-	be.pushBase("slim", "first")
-	be.wantTemplate(be.create(CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "six"}), be.official("kiro", "slim"), "slim")
-	be.wantTemplate(be.create(CreateRequest{Agent: "shell", Mode: ModeMountless, Name: "seven"}), be.ref("slim"), "slim")
+	be.pushBase("docker", "first")
+	be.wantTemplate(be.create(CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "six"}), be.official("kiro", "docker"), "docker")
+	be.wantTemplate(be.create(CreateRequest{Agent: "shell", Mode: ModeMountless, Name: "seven"}), be.ref("docker"), "docker")
 }
 
 // The registry has only the full base image, and its tag moved. A create uses
@@ -241,7 +241,7 @@ func TestBaseTemplateFallbackStored(t *testing.T) {
 	if err != nil || tm.Config.Labels["version"] != "old" {
 		t.Errorf("template %+v, %v", tm, err)
 	}
-	if want := "the registry does not have the image " + be.ref("slim"); len(sb.Warnings) != 1 || !strings.Contains(sb.Warnings[0], want) {
+	if want := "the registry does not have the image " + be.ref("docker"); len(sb.Warnings) != 1 || !strings.Contains(sb.Warnings[0], want) {
 		t.Errorf("warnings %q", sb.Warnings)
 	}
 	// The next sandbox uses the same template, with no warning.
@@ -257,7 +257,7 @@ func TestBaseTemplateFallbackStored(t *testing.T) {
 // Only a missing base image selects the full one: not a base image of the
 // user, and not an error of the vendor of the agent.
 func TestBaseTemplateNoFallback(t *testing.T) {
-	be := newBaseEnv(t, "slim", "full")
+	be := newBaseEnv(t, "docker", "full")
 	be.create(CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "full", Template: "full"})
 	vendorErr := &agentlayer.Error{Reason: agentlayer.ReasonNetwork, Name: "Gemini CLI", Host: "vendor.example.com", Err: errors.New("no route")}
 	be.layers.setErr(vendorErr)
@@ -274,11 +274,11 @@ func TestBaseTemplateNoFallback(t *testing.T) {
 	fail(CreateRequest{Agent: "gemini", Mode: ModeMountless}, CodeUnavailable, "vendor.example.com")
 	be.layers.setErr(nil)
 	tp := kiroTemplate(t)
-	if f, ok := be.mi.baseFallback(&tp, be.ref("slim"), false, errors.New("no route")); !ok || f.stored == nil || f.ref != be.official("kiro", "full") {
+	if f, ok := be.mi.baseFallback(&tp, be.ref("docker"), false, errors.New("no route")); !ok || f.stored == nil || f.ref != be.official("kiro", "full") {
 		t.Errorf("fallback %+v, %v", f, ok)
 	}
 	for _, err := range []error{vendorErr, syscall.ENOSPC} {
-		if f, ok := be.mi.baseFallback(&tp, be.ref("slim"), false, fmt.Errorf("make it: %w", err)); ok {
+		if f, ok := be.mi.baseFallback(&tp, be.ref("docker"), false, fmt.Errorf("make it: %w", err)); ok {
 			t.Errorf("%v: fallback %+v", err, f)
 		}
 	}
@@ -302,12 +302,12 @@ func TestBaseTemplatePin(t *testing.T) {
 			pins = append(pins, b+"/"+a+"="+digests[b])
 		}
 	}
-	noPin := be.official("kiro", "slim")
+	noPin := be.official("kiro", "docker")
 	be.setBases(strings.Join(pins, ","))
-	newest := be.pushBase("slim", "newest")
-	be.pushBase("docker", "newest")
+	newest := be.pushBase("docker", "newest")
+	be.pushBase("slim", "newest")
 
-	ref := be.official("kiro", "slim")
+	ref := be.official("kiro", "docker")
 	if ref == noPin {
 		t.Fatalf("the name %s has no pin", ref)
 	}
@@ -320,15 +320,15 @@ func TestBaseTemplatePin(t *testing.T) {
 		return tm.Config.Labels["version"]
 	}
 	sb := be.create(CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "one"})
-	be.wantTemplate(sb, ref, "slim")
+	be.wantTemplate(sb, ref, "docker")
 	if v := version(sb.Template.Digest); v != "pinned" {
 		t.Errorf("the agent has the base image %q", v)
 	}
 	sb = be.create(CreateRequest{Agent: "shell", Mode: ModeMountless, Name: "two"})
-	if sb.Template.Digest != digests["slim"] || sb.Template.Ref != be.ref("slim") {
-		t.Errorf("template %+v, want the digest %s", sb.Template, digests["slim"])
+	if sb.Template.Digest != digests["docker"] || sb.Template.Ref != be.ref("docker") {
+		t.Errorf("template %+v, want the digest %s", sb.Template, digests["docker"])
 	}
-	if o := be.mustOp(be.m.PullTemplate(bg, "slim")); o.Template.Digest != newest || o.Target != be.ref("slim") {
+	if o := be.mustOp(be.m.PullTemplate(bg, "docker")); o.Template.Digest != newest || o.Target != be.ref("docker") {
 		t.Errorf("the pull gave %+v", o.Template)
 	}
 	if o := be.mustOp(be.m.PullTemplate(bg, ref)); version(o.Template.Digest) != "newest" {
@@ -337,20 +337,20 @@ func TestBaseTemplatePin(t *testing.T) {
 
 	// A registry that does not have the pinned image cannot select another
 	// one. The hint tells how the user can.
-	be.setBases(strings.ReplaceAll(strings.Join(pins, ","), digests["docker"], "sha256:"+strings.Repeat("0", 64)))
+	be.setBases(strings.ReplaceAll(strings.Join(pins, ","), digests["slim"], "sha256:"+strings.Repeat("0", 64)))
 	for _, agent := range []string{"kiro", "shell"} {
-		o, err := be.m.Create(bg, CreateRequest{Agent: agent, Mode: ModeMountless, Name: "three-" + agent, Template: "docker"})
+		o, err := be.m.Create(bg, CreateRequest{Agent: agent, Mode: ModeMountless, Name: "three-" + agent, Template: "slim"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if o = be.wait(o); o.State != OpFailed || o.Err.Code != CodeNotFound || !strings.Contains(o.Err.Hint, "Upgrade Sandpit, or get the newest image: sandpit template pull "+be.ref("docker")) {
+		if o = be.wait(o); o.State != OpFailed || o.Err.Code != CodeNotFound || !strings.Contains(o.Err.Hint, "Upgrade Sandpit, or get the newest image: sandpit template pull "+be.ref("slim")) {
 			t.Errorf("%s: operation %+v, error %+v", agent, o, o.Err)
 		}
 	}
-	be.mustOp(be.m.PullTemplate(bg, "docker"))
+	be.mustOp(be.m.PullTemplate(bg, "slim"))
 	for _, agent := range []string{"kiro", "shell"} {
-		sb := be.create(CreateRequest{Agent: agent, Mode: ModeMountless, Name: "four-" + agent, Template: "docker"})
-		if v := version(sb.Template.Digest); v != "newest" || sb.Template.Base != "docker" {
+		sb := be.create(CreateRequest{Agent: agent, Mode: ModeMountless, Name: "four-" + agent, Template: "slim"})
+		if v := version(sb.Template.Digest); v != "newest" || sb.Template.Base != "slim" {
 			t.Errorf("%s: base image %q, template %+v", agent, v, sb.Template)
 		}
 	}
@@ -361,7 +361,7 @@ func TestBaseTemplatePin(t *testing.T) {
 func TestBaseTemplateReuse(t *testing.T) {
 	be := newBaseEnv(t, "slim", "docker", "full")
 	ws := workspaceDir(t, "app")
-	sb := be.create(CreateRequest{Agent: "kiro", Workspace: ws})
+	sb := be.create(CreateRequest{Agent: "kiro", Workspace: ws, Template: "slim"})
 	for _, tpl := range []string{"", "slim"} {
 		if again := be.create(CreateRequest{Agent: "kiro", Workspace: ws, Template: tpl}); again.ID != sb.ID {
 			t.Errorf("--template %q made the sandbox %s", tpl, again.Name)

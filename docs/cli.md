@@ -1813,7 +1813,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--arg STRING` | Build argument of the kit NAME=VALUE (repeatable). |
-| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, or docker when that is slim). |
+| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, but docker in the place of slim). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
 | `--layout STRING` | Also write the kit as an OCI layout to the folder OUT on this computer. |
 | `--no-cache` | Build again, also when the kit store has the kit of an earlier build. |
@@ -2083,15 +2083,15 @@ templates on the host.
 Sandpit has three base templates. Each one has all that the ones before it
 have:
 
-  slim    Git, GitHub CLI, Python and Node.js (the default)
-  docker  slim, and Docker Engine
+  slim    Git, GitHub CLI, Python and Node.js
+  docker  slim, and Docker Engine (the default)
   full    docker, and more languages, databases, a browser and a display
 
 To select one for a new sandbox, use --template, for example:
-sandpit run claude --template docker. To change the default for all new
+sandpit run claude --template full. To change the default for all new
 sandboxes, set templates.base_image in the settings. For a template of your
-own, start the Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1-slim.
-The other two images are base:1-docker and base:1 (full).
+own, start the Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1-docker.
+The other two images are base:1-slim and base:1 (full).
 
 The official agent templates are not published. The daemon makes each one
 from the base template and the packages of the vendor, the first time that a
@@ -2107,12 +2107,12 @@ sandpit template build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME [flags
 ```
 
 Build builds a template image from a Dockerfile, so that the host needs no
-Docker. It makes a builder sandbox (mountless, from the base template
-docker), copies CONTEXT into it, runs docker build there, copies the image
-out to this computer and sends it to the daemon (a template import). At
-the end it removes the builder sandbox. The builder sandbox uses the
-network policy of the host, so the policy must allow the registries of the
-FROM images.
+Docker. It makes a builder sandbox (mountless, by default from the base
+template docker), copies CONTEXT into it, runs docker build there, copies
+the image out to this computer and sends it to the daemon (a template
+import). At the end it removes the builder sandbox. The builder sandbox
+uses the network policy of the host, so the policy must allow the
+registries of the FROM images.
 
 CONTEXT and the Dockerfile are on this computer, also when the daemon is
 on a remote host. The image then goes from the server to this computer
@@ -2127,8 +2127,7 @@ template, for example sandpit.invalid/claude-code:<hash>, and an older image
 with that name loses it.
 
 --base slim, --base docker and --base full make the template on that base
-template. A sandbox with --template docker uses the template of --base
-docker.
+template. A sandbox with --template slim uses the template of --base slim.
 
 With --official and -t, --build-arg, --keep or a --base image of your own,
 build builds the official Dockerfile in a builder sandbox. The image then has
@@ -2142,7 +2141,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, or docker when that is slim). With --official, the base image of the new template: slim, docker, full or another image (default templates.base_image). |
+| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, but docker in the place of slim). With --official, the base image of the new template: slim, docker, full or another image (default templates.base_image). |
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
@@ -2155,7 +2154,7 @@ Examples:
 $ sandpit template build -t my-template:1 .
 $ sandpit template build -t my-tools -f docker/Dockerfile.agent .
 $ sandpit template build --official claude-code
-$ sandpit template build --official claude-code --base docker
+$ sandpit template build --official claude-code --base slim
 $ sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1
 ```
 

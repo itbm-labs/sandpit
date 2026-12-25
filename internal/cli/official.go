@@ -37,9 +37,9 @@ import (
 // With a change that the daemon cannot make (a build argument, a name, a
 // base image of the user) or with --keep, template build --official builds
 // the Dockerfile of the template with the machinery of template build: a
-// builder sandbox from the base image, or from the base template docker when
-// the base image is slim, BuildKit in the sandbox, the archive check and the
-// import. The builder runs the target of the template in the embedded bake
+// builder sandbox from the base image, BuildKit in the sandbox, the archive
+// check and the import. Only for the base image slim, which has no Docker, the
+// builder sandbox has the base template docker. The builder runs the target of the template in the embedded bake
 // file, as CI does, and gives the copy of the base image in the template
 // store to the build as the build context "sandpit-base".
 

@@ -19,7 +19,7 @@ import (
 // agent with an official template, the short name selects the base image of
 // that template. For the shell agent, it selects the template itself. With
 // no short name, agents.<name>.template or templates.base_image decide, and
-// the default is slim.
+// the default is docker (officialtemplates.DefaultBase).
 //
 // The images slim and docker are newer than full. A registry mirror can have
 // only full, which has all that the other ones have. So when the registry

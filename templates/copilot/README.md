@@ -1,7 +1,7 @@
 # Sandpit template for GitHub Copilot CLI
 
 The official template `copilot` adds GitHub Copilot CLI to the
-[base template](../base/README.md) `slim`. The `copilot` agent of Sandpit uses this
+[base template](../base/README.md) `docker`. The `copilot` agent of Sandpit uses this
 template. Sandpit does not publish the image. The Sandpit binaries contain
 this folder, and the first `sandpit run copilot` makes the template on your
 computer. See

@@ -12,10 +12,10 @@
 # push or sign the agent templates.
 #
 # The workflow runs each week, so that the base templates get security
-# fixes and the agents job checks the agent Dockerfiles on the new slim
-# image. It also runs on changes in templates/.
+# fixes and the agents job checks the agent Dockerfiles on the new docker
+# image, the default base template. It also runs on changes in templates/.
 #   - A pull request builds all the templates with templates/docker-bake.hcl,
-#     each agent template on the base-slim target of the same run. It does
+#     each agent template on the base-docker target of the same run. It does
 #     not push or sign an image.
 #   - On all events, the base-test job builds the three base templates for
 #     linux/amd64 and runs TestBaseTemplates (test/e2e) on them: the
@@ -24,10 +24,10 @@
 #   - On main, on the schedule and on a manual run, the base job then
 #     builds, pushes and signs the base images. The agents job builds each
 #     agent template with templates/docker-bake.hcl on the exact digest of
-#     the new slim image.
+#     the new docker image.
 #     When this repository cannot push to the registry (see Set-up), the
 #     base job only builds the base images and shows a warning. The agents
-#     job then builds each agent template on the base-slim target of the
+#     job then builds each agent template on the base-docker target of the
 #     bake file. So the checks of the Dockerfiles also run before the
 #     registry is ready.
 #   - On all events, the smoke job builds each agent template for
@@ -215,8 +215,8 @@ jobs:
     outputs:
       # "true" when the job pushed and signed the images.
       published: ${{ steps.publish.outputs.publish }}
-      # The digest of the slim image, the base of the agent templates.
-      digest: ${{ steps.build.outputs.slim }}
+      # The digest of the docker image, the base of the agent templates.
+      digest: ${{ steps.build.outputs.docker }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -309,9 +309,9 @@ jobs:
               done
           done
 
-  # Builds each agent template FROM the slim image that the base job
+  # Builds each agent template FROM the docker image that the base job
   # pushed, and does not push it. When the base job did not push the image,
-  # the job builds the base-slim target of the bake file first. The matrix
+  # the job builds the base-docker target of the bake file first. The matrix
   # lists all the agent templates in templates/docker-bake.hcl (a test in
   # internal/agents checks this).
   agents:
@@ -352,9 +352,9 @@ jobs:
           registry: ghcr.io
           username: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && vars.GHCR_USER || github.actor }}
           password: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
-      # The context "sandpit-base" replaces the base-slim target of the bake
+      # The context "sandpit-base" replaces the base-docker target of the bake
       # file, so the job does not build the base again. With no published
-      # base image, BASE is empty and bake builds the base-slim target. Bake
+      # base image, BASE is empty and bake builds the base-docker target. Bake
       # reads PLATFORMS from the environment. The image stays in the build
       # cache.
       - name: Build
@@ -368,7 +368,7 @@ jobs:
           fi
           docker buildx bake --progress plain --pull --file templates/docker-bake.hcl "$@" "${TEMPLATE}"
 
-  # Builds the slim base template and one agent template, compares the image
+  # Builds the docker base template and one agent template, compares the image
   # with the layer that the daemon makes, and runs the agent smoke test and
   # the agent OAuth test on the agent image. The OAuth test skips for an
   # agent that has no OAuth login in Sandpit. The matrix lists all the agent
@@ -405,7 +405,7 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Bake builds the base-slim target and then the agent target on it. The
+      # Bake builds the base-docker target and then the agent target on it. The
       # docker output writes the agent image to a Docker archive, and does
       # not load it into Docker. The image name gives the archive a tag, as
       # docker save does. Bake writes outside the current folder only to a

@@ -25,7 +25,7 @@ import (
 const (
 	// baseImage is the default base template, the default of
 	// ARG BASE_IMAGE in each agent Dockerfile.
-	baseImage    = "ghcr.io/itbm-labs/sandpit/base:1-slim"
+	baseImage    = "ghcr.io/itbm-labs/sandpit/base:1-docker"
 	baseTemplate = "base"
 	bakeFile     = "templates/docker-bake.hcl"
 	workflowFile = ".github/workflows/templates.yml"
@@ -254,8 +254,8 @@ func TestTemplateLabels(t *testing.T) {
 }
 
 // checkAgentDockerfile checks the start of an agent template: the base
-// image comes from BASE_IMAGE, so that the bake file can give the base-slim
-// target, and the default is the published base template.
+// image comes from BASE_IMAGE, so that the bake file can give the base-docker
+// target, and the default is the published base template docker.
 func checkAgentDockerfile(t *testing.T, data string) {
 	t.Helper()
 	lines := strings.Split(data, "\n")

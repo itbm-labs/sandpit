@@ -1,7 +1,7 @@
 # Sandpit template for Docker Agent
 
 The official template `docker-agent` adds Docker Agent to the
-[base template](../base/README.md) `slim`. The `docker-agent` agent of Sandpit uses
+[base template](../base/README.md) `docker`. The `docker-agent` agent of Sandpit uses
 this template. Sandpit does not publish the image. The Sandpit binaries
 contain this folder, and the first `sandpit run docker-agent` makes the
 template on your computer. See

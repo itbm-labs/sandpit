@@ -63,6 +63,10 @@ func TestBases(t *testing.T) {
 	if !slices.Equal(refs, want) || !slices.Equal(BaseNames(), []string{"slim", "docker", "full"}) {
 		t.Errorf("bases %q, names %q", refs, BaseNames())
 	}
+	// Each sandbox can run a Docker Engine with no option.
+	if b, ok := BaseByRef(DefaultBaseImage()); !ok || b.Name != DefaultBase || !BaseCovers(b.Name, BaseDocker) {
+		t.Errorf("the default base is %+v, %v", b, ok)
+	}
 	for _, n := range []string{"", "Docker", "docker:latest", "base", "1-slim"} {
 		if b, ok := LookupBase(n); ok {
 			t.Errorf("LookupBase(%q) = %+v", n, b)
@@ -137,8 +141,8 @@ func TestBaseOneImage(t *testing.T) {
 			t.Errorf("base %+v, fallback %v", b, ok)
 		}
 	}
-	if b, ok := BaseByRef(image); !ok || b.Name != BaseFull || BuilderImage("") != image {
-		t.Errorf("BaseByRef = %+v, %v; BuilderImage = %q", b, ok, BuilderImage(""))
+	if b, ok := BaseByRef(image); !ok || b.Name != BaseFull || DefaultBaseImage() != image || BuilderImage("") != image {
+		t.Errorf("BaseByRef = %+v, %v; DefaultBaseImage = %q; BuilderImage = %q", b, ok, DefaultBaseImage(), BuilderImage(""))
 	}
 }
 
@@ -235,8 +239,9 @@ func TestBaseWorkflow(t *testing.T) {
 	}
 	var wf struct {
 		Jobs map[string]struct {
-			Needs any `yaml:"needs"`
-			Steps []struct {
+			Needs   any               `yaml:"needs"`
+			Outputs map[string]string `yaml:"outputs"`
+			Steps   []struct {
 				Name string `yaml:"name"`
 				Run  string `yaml:"run"`
 			} `yaml:"steps"`
@@ -256,6 +261,10 @@ func TestBaseWorkflow(t *testing.T) {
 	}
 	if wf.Jobs["base"].Needs != "base-test" {
 		t.Errorf("the job base needs %v, not base-test: it must not publish images that no test has checked", wf.Jobs["base"].Needs)
+	}
+	// The agents job builds the agent templates on this image.
+	if got := wf.Jobs["base"].Outputs["digest"]; got != "${{ steps.build.outputs."+DefaultBase+" }}" {
+		t.Errorf("the job base gives the digest %s, not the one of the default base template %s", got, DefaultBase)
 	}
 	for _, s := range []string{run("base-test", "Build"), run("base", "Build, and push if possible")} {
 		if !regexp.MustCompile(`(?m)"\$@" base-slim base-docker base$`).MatchString(s) {

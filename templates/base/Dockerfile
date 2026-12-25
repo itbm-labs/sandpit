@@ -9,11 +9,10 @@
 #   Target   Tag        Contents
 #   slim     1-slim     Debian stable with the tools that each agent needs:
 #                       Git, GitHub CLI, make, jq, ripgrep, curl, CA
-#                       certificates, Python 3 with uv and Node.js LTS. The
-#                       agents use this image if the user does not select
-#                       another one.
+#                       certificates, Python 3 with uv and Node.js LTS.
 #   docker   1-docker   slim, and Docker Engine with the Buildx and Compose
-#                       plugins. The builder sandbox uses it.
+#                       plugins. The agents and the builder sandbox use this
+#                       image if the user does not select another one.
 #   full     1          docker, and:
 #     - Languages: Go, PHP with Composer, Ruby with Bundler, Java (OpenJDK)
 #       with Maven, and Rust with rustup. The C compiler and linker
