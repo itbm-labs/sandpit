@@ -15,6 +15,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // SSH agent forwarding in the CLI: the flags of run and create, the
@@ -203,6 +204,45 @@ func (a *app) sameSocket(x, y string) bool {
 	rx, err1 := a.probes.evalSymlinks(x)
 	ry, err2 := a.probes.evalSymlinks(y)
 	return err1 == nil && err2 == nil && rx == ry
+}
+
+// sshCreateWarnings warns before the create of a sandbox with SSH agent
+// forwarding, when the daemon has no agent to forward, and when the agent has
+// no key for an --ssh-key. The sandbox still works, and a later agent or key
+// works too, so nothing is an error here. A daemon that does not tell about
+// its agent gives no warning.
+func (a *app) sshCreateWarnings(ctx context.Context, c *client.Client, cfg *api.SSHAgentConfig) {
+	if cfg == nil || cfg.Enabled == nil || !*cfg.Enabled {
+		return
+	}
+	info, err := c.SystemInfo(ctx)
+	if err != nil || info.SshAgent == nil {
+		return
+	}
+	ag := sshInfoFromAPI(info.SshAgent)
+	if !ag.Available {
+		if c.Remote() {
+			a.warnf("the server has no SSH agent that the daemon can use, so SSH does not work with your keys in the sandbox: %s", oneLine(ag.Error))
+			return
+		}
+		ck := a.checkSSHAgent(ctx, info.SshAgent)
+		a.warnf("the daemon has no SSH agent to forward, so SSH does not work with your keys in the sandbox: %s. %s Then restart the sandbox.", ck.Message, ck.Hint)
+		return
+	}
+	for _, sel := range strs(cfg.Keys) {
+		if sshagent.Selects(sel, ag.Keys) {
+			continue
+		}
+		if c.Remote() && strings.HasPrefix(sel, "/") {
+			// The CLI cannot read a key file of the server.
+			continue
+		}
+		have := "The agent has no keys. Add a key with ssh-add."
+		if len(ag.Keys) > 0 {
+			have = "To see the keys of the agent, run: sandpit doctor. To add a key, use ssh-add."
+		}
+		a.warnf("the SSH agent of the host has no key for --ssh-key %s, so the sandbox cannot use it. %s", oneLine(sel), have)
+	}
 }
 
 // sshInfoFromAPI converts the SSH agent of the system information to the
