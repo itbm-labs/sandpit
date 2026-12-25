@@ -58,10 +58,12 @@ func (c *slowFirst) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
+// shortSniff makes the waits for the bytes of the guest short, so that a
+// silent stream goes raw soon.
 func shortSniff(t *testing.T) {
-	old := sniffTimeout
-	sniffTimeout = 300 * time.Millisecond
-	t.Cleanup(func() { sniffTimeout = old })
+	oldSniff, oldFirst := sniffTimeout, firstByteTimeout
+	sniffTimeout, firstByteTimeout = 300*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { sniffTimeout, firstByteTimeout = oldSniff, oldFirst })
 }
 
 // bigProtos returns ALPN values that make a ClientHello larger than one
@@ -253,8 +255,8 @@ func TestConnectPlainHostHeader(t *testing.T) {
 	}
 }
 
-// TestSilentGuest checks that a guest that sends nothing in the sniff time
-// cannot then send TLS or HTTP on the raw path, and that a protocol where
+// TestSilentGuest checks that a guest that sends nothing until the stream
+// goes raw cannot then send TLS or HTTP on the raw path, and that a protocol where
 // the server speaks first still works.
 func TestSilentGuest(t *testing.T) {
 	shortSniff(t)
@@ -279,7 +281,8 @@ func TestSilentGuest(t *testing.T) {
 			t.Fatalf("the request reached the upstream: %q", b)
 		}
 		h.waitRecord("late http", func(r audit.Record) bool {
-			return r.PathType == audit.PathTCP && r.Host == "plain.example" && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest
+			return r.PathType == audit.PathTCP && r.Host == "plain.example" && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest &&
+				strings.Contains(r.Reason, "because the guest sent nothing for 300ms")
 		})
 	})
 

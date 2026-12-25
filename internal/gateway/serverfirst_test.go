@@ -31,12 +31,12 @@ rules:
     methods: [GET]
 `
 
-// longSniff makes the sniff time longer than each test, so that a
-// connection that waits for it fails the test.
+// longSniff makes the waits for the bytes of the guest longer than each test,
+// so that a connection that waits for them fails the test.
 func longSniff(t *testing.T) {
-	old := sniffTimeout
-	sniffTimeout = time.Minute
-	t.Cleanup(func() { sniffTimeout = old })
+	oldSniff, oldFirst := sniffTimeout, firstByteTimeout
+	sniffTimeout, firstByteTimeout = time.Minute, time.Minute
+	t.Cleanup(func() { sniffTimeout, firstByteTimeout = oldSniff, oldFirst })
 }
 
 // banner sends a line as soon as a client connects, then an echo.
@@ -187,6 +187,111 @@ func TestSilentGuestPolicy(t *testing.T) {
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status %d", resp.StatusCode)
 		}
+	})
+}
+
+// TestSlowGuest checks a guest that needs longer than sniffTimeout for its
+// first bytes, for example on a loaded computer. The gateway checks the name
+// in these bytes, as for a guest that sends them at once.
+func TestSlowGuest(t *testing.T) {
+	old := sniffTimeout
+	sniffTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { sniffTimeout = old })
+	const pause = time.Second
+	h := newHarness(t, serverFirstPolicy)
+	h.upstreamTLS(ipAllowed, http.HandlerFunc(echo), "allowed.example")
+	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
+	h.upstreamTLS(ipRules, http.HandlerFunc(echo), "rules.example")
+	for _, name := range []string{"allowed.example", "plain.example", "rules.example"} {
+		if _, ok := h.guestLookup(name); !ok {
+			t.Fatalf("lookup %s", name)
+		}
+	}
+	handshake := func(conn net.Conn, name string) error {
+		roots := h.upRoots
+		if name == "rules.example" {
+			roots = h.roots // The gateway decrypts TLS.
+		}
+		tc := tls.Client(conn, &tls.Config{ServerName: name, RootCAs: roots})
+		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
+		defer tc.Close()
+		return tc.Handshake()
+	}
+	for _, c := range []struct {
+		name, addr, sni string
+		ok              bool
+	}{
+		{"TLS", ipAllowed + ":443", "allowed.example", true},
+		{"TLS that the gateway decrypts", ipRules + ":443", "rules.example", true},
+		{"TLS for a denied name", ipAllowed + ":443", "denied.example", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			conn := h.open(c.addr)
+			time.Sleep(pause)
+			if err := handshake(conn, c.sni); (err == nil) != c.ok {
+				t.Fatalf("handshake: %v", err)
+			}
+		})
+		t.Run("CONNECT, "+c.name, func(t *testing.T) {
+			target := "allowed.example:443"
+			if c.sni == "rules.example" {
+				target = "rules.example:443"
+			}
+			conn, br := connectTunnel(t, h, target)
+			time.Sleep(pause)
+			if err := handshake(&bufConn{Conn: conn, r: br}, c.sni); (err == nil) != c.ok {
+				t.Fatalf("handshake: %v", err)
+			}
+		})
+	}
+	t.Run("HTTP", func(t *testing.T) {
+		for host, status := range map[string]int{"plain.example": http.StatusOK, "denied.example": http.StatusForbidden} {
+			conn := h.open(ipPlain + ":80")
+			time.Sleep(pause)
+			resp, _ := rawRequest(t, conn, bufio.NewReader(conn), "GET / HTTP/1.1\r\nHost: "+host+"\r\n\r\n")
+			if resp.StatusCode != status {
+				t.Errorf("status %d for %s", resp.StatusCode, host)
+			}
+		}
+	})
+	t.Run("another protocol", func(t *testing.T) {
+		rawServer(t, h, ipDB+":3306", func(c *net.TCPConn) { _, _ = io.Copy(c, c) })
+		h.res.set("db.example", ipDB)
+		if _, ok := h.guestLookup("db.example"); !ok {
+			t.Fatal("lookup")
+		}
+		conn := h.open(ipDB + ":3306")
+		time.Sleep(pause)
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		_, _ = io.WriteString(conn, "login\n")
+		if line, err := bufio.NewReader(conn).ReadString('\n'); err != nil || line != "login\n" {
+			t.Fatalf("echo %q %v", line, err)
+		}
+	})
+	// No record tells of a request that is not valid.
+	for _, r := range h.records(func(r audit.Record) bool { return r.RuleID == policy.RuleInvalidRequest }) {
+		t.Errorf("record %+v", r)
+	}
+}
+
+// TestLateGuardReason checks that the record of a stream that the guard
+// stopped tells why the stream was raw.
+func TestLateGuardReason(t *testing.T) {
+	h := newHarness(t, serverFirstPolicy)
+	rawServer(t, h, ipOther+":25", func(c *net.TCPConn) { _ = c.CloseWrite(); _, _ = io.Copy(io.Discard, c) })
+	h.res.set("closed.example", ipOther)
+	if _, ok := h.guestLookup("closed.example"); !ok {
+		t.Fatal("lookup")
+	}
+	conn := h.open(ipOther + ":25")
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := conn.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("read: %v, want the end of the data", err)
+	}
+	_, _ = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: denied.example\r\n\r\n")
+	h.waitRecord("late", func(r audit.Record) bool {
+		return r.Host == "closed.example" && r.Decision == "deny" && r.RuleID == policy.RuleInvalidRequest &&
+			strings.Contains(r.Reason, "because the server closed its side first")
 	})
 }
 

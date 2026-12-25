@@ -16,7 +16,7 @@ import (
 // The client of MySQL, SMTP, FTP or SSH can wait for the first bytes of the
 // server. The gateway cannot find a host name in the first bytes of such a
 // client. If it only waits for them, each connection starts after the full
-// sniff time.
+// wait.
 //
 // So the gateway looks at both sides. When the guest is silent for
 // speakWait, the gateway dials the destination that the DNS map or the
@@ -27,8 +27,10 @@ import (
 //     dial.
 //   - The server speaks first: it is not a TLS or HTTP server, so there is
 //     no name to check. The stream goes raw.
-//   - No side speaks in the sniff time: the stream goes raw with the guard
-//     of guardSilent.
+//   - No side speaks in firstByteTimeout: the stream goes raw with the guard
+//     of guardSilent. The gateway does not do this earlier: a guest on a
+//     loaded computer can need some seconds for its ClientHello, and the
+//     gateway cannot check a name in a raw stream.
 //
 // The early dial needs the same decision as the raw path. The gateway makes
 // it only when the policy allows the destination with no question to the
@@ -72,6 +74,25 @@ func (e *earlyDial) same(u *upstream) bool {
 	return e.u.host == u.host && e.u.ip == u.ip && e.u.port == u.port
 }
 
+// firstByteWait returns the time that a silent guest gets for its first byte
+// when the gateway has no connection to the server. After this time, the
+// raw path decides: it can deny the connection, ask the user, or connect to a
+// server that speaks first. On the ports of HTTPS and HTTP, the guest speaks
+// first, so a long wait delays no protocol. With HTTP rules, the raw path
+// refuses the connection, so an earlier end does not help the guest.
+func firstByteWait(port uint16, httpRules bool) time.Duration {
+	if port == 443 || port == 80 || httpRules {
+		return firstByteTimeout
+	}
+	return min(sniffTimeout, firstByteTimeout)
+}
+
+// untilEnd returns the time that is left until end. It is never zero or
+// less, so that bytes of the guest that are there already count.
+func untilEnd(end time.Time) time.Duration {
+	return max(time.Until(end), time.Millisecond)
+}
+
 // guestSpeaks waits up to wait for the first byte of the guest. It returns
 // false only when the guest is silent for that time: a guest that closed
 // its side has nothing more to say.
@@ -82,17 +103,12 @@ func guestSpeaks(conn net.Conn, br *bufio.Reader, wait time.Duration) bool {
 	return err == nil || !isTimeout(err)
 }
 
-// untilEnd returns the time that is left until end, for sniff.Sniff: it is
-// never zero, because Sniff then waits with no limit.
-func untilEnd(end time.Time) time.Duration {
-	return max(time.Until(end), time.Millisecond)
-}
-
 // dialSilent dials the destination of a transparent connection whose guest
 // is silent, and waits until end for the first side that speaks. name is
 // the host name of the DNS map, and dst the address that the guest chose.
 // It returns nil when the policy does not allow an early dial. When the dial
-// failed, the result has only the error (see earlyDial.failed).
+// failed, the result has only the error (see earlyDial.failed). In these two
+// cases, dialSilent does not wait for the guest.
 func (f *flow) dialSilent(conn net.Conn, br *bufio.Reader, name string, dst netip.Addr, port uint16, end time.Time) (*earlyDial, speaker) {
 	req := policy.Request{Sandbox: f.sb.Name, Host: name, IP: dst, Port: port}
 	d := f.g.opts.Policy.Decide(f.ctx, req)

@@ -33,7 +33,7 @@ import (
 // waits for the first side that speaks (see dialSilent).
 func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 	br := bufio.NewReaderSize(conn, sniff.MaxPeek)
-	end := time.Now().Add(sniffTimeout)
+	start := time.Now()
 	name, placeholder := f.st.dns.entry(ip, time.Now())
 	dst := ip
 	if placeholder {
@@ -41,19 +41,30 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 	}
 	guest := newPeekedConn(conn, br, conn)
 	var early *earlyDial
-	if !guestSpeaks(conn, br, min(speakWait, sniffTimeout)) {
+	wait := firstByteTimeout
+	spoke := guestSpeaks(conn, br, min(speakWait, wait))
+	if !spoke {
 		var first speaker
-		early, first = f.dialSilent(conn, br, name, dst, port, end)
+		early, first = f.dialSilent(conn, br, name, dst, port, start.Add(wait))
 		switch first {
 		case serverSpoke:
 			f.splice(guest, early.up, early.u, audit.PathTCP)
 			return
 		case serverEnded:
-			f.splice(guardSilent(guest, br), early.up, early.u, audit.PathTCP)
+			f.splice(guardSilent(guest, br, serverEndedFirst), early.up, early.u, audit.PathTCP)
 			return
 		}
+		spoke = first == guestSpoke
+		if early == nil || early.err != nil {
+			// There is no server that can speak.
+			wait = firstByteWait(port, false)
+			spoke = guestSpeaks(conn, br, untilEnd(start.Add(wait)))
+		}
 	}
-	res := sniff.Sniff(br, conn.SetReadDeadline, untilEnd(end))
+	var res sniff.Result
+	if spoke {
+		res = sniff.Sniff(br, conn.SetReadDeadline, sniffTimeout)
+	}
 	switch {
 	case res.Protocol == sniff.HTTP:
 		early.close(f, "HTTP host", cmp.Or(transparentHost(res.Host), name, addrString(dst)))
@@ -99,7 +110,7 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 				f.dialFailed(audit.PathTCP, early.u, early.err)
 				return
 			}
-			f.splice(guardSilent(guest, br), early.up, early.u, audit.PathTCP)
+			f.splice(guardSilent(guest, br, guestSilent(wait)), early.up, early.u, audit.PathTCP)
 			return
 		}
 		u := &upstream{host: name, ip: dst, port: port, tls: true}
@@ -115,7 +126,7 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 			f.denyConn(audit.PathTCP, name, dst, port, u.dec)
 			return
 		}
-		f.spliceUpstream(guardSilent(guest, br), u, audit.PathTCP)
+		f.spliceUpstream(guardSilent(guest, br, guestSilent(wait)), u, audit.PathTCP)
 	}
 }
 
@@ -124,12 +135,12 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 const sniName = "TLS server name"
 
 // errLateProtocol stops a raw stream whose guest sent TLS or HTTP after the
-// sniff time.
-var errLateProtocol = errors.New("the guest sent TLS or HTTP after the sniff time")
+// stream went raw.
+var errLateProtocol = errors.New("the guest sent TLS or HTTP on a raw stream")
 
 // lateGuard is the guest side of a raw stream when the guest sent nothing
-// in the sniff time. The server can speak first (as in SMTP or MySQL), so
-// the stream goes raw. But a guest can also wait, and then send TLS or HTTP
+// before the stream went raw. The server can speak first (as in SMTP or
+// MySQL). But a guest can also wait, and then send TLS or HTTP
 // that the gateway did not check. When the guest sends its first bytes
 // before the server sent anything, the guard reads them as Sniff does, and
 // stops the stream for TLS or HTTP. A server that speaks first is not a
@@ -137,6 +148,8 @@ var errLateProtocol = errors.New("the guest sent TLS or HTTP after the sniff tim
 type lateGuard struct {
 	net.Conn // the guest
 	br       *bufio.Reader
+	// why tells why the stream went raw, for the audit record.
+	why string
 	// upData tells if the upstream sent data. splice sets it.
 	upData  func() bool
 	checked bool
@@ -144,12 +157,20 @@ type lateGuard struct {
 }
 
 // guardSilent returns the guest for the raw path: a lateGuard when the
-// guest sent nothing in the sniff time. br is the reader of the sniff.
-func guardSilent(guest net.Conn, br *bufio.Reader) net.Conn {
+// guest sent nothing until now. br is the reader of the sniff. why tells why
+// the stream goes raw (see guestSilent).
+func guardSilent(guest net.Conn, br *bufio.Reader, why string) net.Conn {
 	if br.Buffered() > 0 {
 		return guest
 	}
-	return &lateGuard{Conn: guest, br: br}
+	return &lateGuard{Conn: guest, br: br, why: why}
+}
+
+// serverEndedFirst and guestSilent are the values of lateGuard.why.
+const serverEndedFirst = "the server closed its side first"
+
+func guestSilent(wait time.Duration) string {
+	return fmt.Sprintf("the guest sent nothing for %s", wait)
 }
 
 func (g *lateGuard) Read(p []byte) (int, error) {
@@ -260,7 +281,7 @@ func (f *flow) splice(guest, up net.Conn, u *upstream, pt audit.PathType) {
 	if lg != nil && lg.blocked.Load() {
 		r.Decision = string(policy.Deny)
 		r.RuleID = policy.RuleInvalidRequest
-		r.Reason = fmt.Sprintf("The guest sent nothing for %s, then TLS or HTTP. The gateway checks the server name and the Host header only at the start of a connection, so it closed the connection.", sniffTimeout)
+		r.Reason = fmt.Sprintf("The guest sent TLS or HTTP too late: the connection was raw TCP already, because %s. The gateway checks the server name and the Host header only at the start of a connection, so it closed the connection.", lg.why)
 	}
 	f.audit(r)
 }
@@ -281,7 +302,10 @@ func (f *flow) serveHostService(conn net.Conn, port uint16) {
 	}
 	// HTTP rules apply: only plain HTTP can be checked.
 	br := bufio.NewReaderSize(conn, sniff.MaxPeek)
-	res := sniff.Sniff(br, conn.SetReadDeadline, sniffTimeout)
+	var res sniff.Result
+	if guestSpeaks(conn, br, firstByteWait(port, true)) {
+		res = sniff.Sniff(br, conn.SetReadDeadline, sniffTimeout)
+	}
 	if res.Protocol != sniff.HTTP {
 		f.denyConn(audit.PathTCP, netconf.HostName, ip, port, noInterception(netconf.HostName, port))
 		return
@@ -412,21 +436,28 @@ func (f *flow) connectFailed(w http.ResponseWriter, u *upstream, err error) {
 // tunnel handles the stream in a CONNECT tunnel. up is the dialled
 // upstream, or nil when the gateway intercepts the tunnel.
 func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn, intercept bool) {
-	end := time.Now().Add(sniffTimeout)
+	wait, spoke := firstByteTimeout, false
 	if up != nil {
 		// The server can speak first (see serverfirst.go).
 		var first speaker
-		up, first = firstSpeaker(guest, br, up, end)
+		up, first = firstSpeaker(guest, br, up, time.Now().Add(wait))
 		switch first {
 		case serverSpoke:
 			f.splice(guest, up, u, audit.PathForward)
 			return
 		case serverEnded:
-			f.splice(guardSilent(guest, br), up, u, audit.PathForward)
+			f.splice(guardSilent(guest, br, serverEndedFirst), up, u, audit.PathForward)
 			return
 		}
+		spoke = first == guestSpoke
+	} else {
+		wait = firstByteWait(u.port, u.dec.HTTPRules)
+		spoke = guestSpeaks(guest, br, wait)
 	}
-	res := sniff.Sniff(br, guest.SetReadDeadline, untilEnd(end))
+	var res sniff.Result
+	if spoke {
+		res = sniff.Sniff(br, guest.SetReadDeadline, sniffTimeout)
+	}
 	closeUp := func() {
 		if up != nil {
 			up.Close()
@@ -484,7 +515,7 @@ func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn
 			f.denyConn(audit.PathForward, u.label(), u.ip, u.port, f.notHTTP(u))
 			return
 		}
-		guest = guardSilent(guest, br)
+		guest = guardSilent(guest, br, guestSilent(wait))
 		if up == nil {
 			f.spliceUpstream(guest, u, audit.PathForward)
 			return

@@ -63,12 +63,18 @@ var upstreamLimit int64 = MaxStreams
 
 // Timeouts. They are variables so that tests can change them.
 var (
-	// sniffTimeout is the time that the client gets to send its first
-	// bytes on the transparent path.
+	// sniffTimeout is the time that the client gets to send a complete
+	// ClientHello or request line after its first byte. It is also the time
+	// for the first byte when the gateway cannot wait longer (see
+	// firstByteWait).
 	sniffTimeout = 3 * time.Second
+	// firstByteTimeout is the longest time that the client gets to send its
+	// first byte. A client on a loaded computer can need some seconds
+	// between the connection and its ClientHello.
+	firstByteTimeout = 30 * time.Second
 	// speakWait is the time that a transparent client gets to send its
 	// first byte before the gateway dials an allowed destination (see
-	// dialSilent). It is a part of sniffTimeout.
+	// dialSilent). It is a part of the wait for the first byte.
 	speakWait = 100 * time.Millisecond
 	// dialTimeout is the default timeout of an upstream dial.
 	dialTimeout = 15 * time.Second

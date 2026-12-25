@@ -44,9 +44,16 @@ SMTP and FTP. When a program connects and sends nothing for 0.1 seconds, the
 gateway connects to the server if a rule or the preset allows the
 destination. It then sends the first bytes of the server to the program. If
 the program sends the first bytes, the gateway reads the host name from them
-and decides as usual. The gateway waits 3 seconds for the program when the
-decision needs an approval, when an HTTP rule or a credential applies, and
-when no rule allows the destination.
+and decides as usual.
+
+On a loaded computer, a program can need some seconds for its first bytes.
+The gateway waits up to 30 seconds for them when it is connected to the
+server, and for each connection to port 443 or 80. In other cases, it waits
+3 seconds. These are the cases when the decision needs an approval, when a
+credential applies, and when no rule allows the destination. After the wait,
+the gateway can no longer check a host name in the connection. If the program
+then sends TLS or HTTP, the gateway closes the connection, with the rule ID
+`builtin:invalid-request`.
 
 The gateway blocks all UDP traffic except DNS, and all ICMP. No rule can
 allow it. For a UDP packet, the sandbox gets the ICMP message "port
