@@ -5,20 +5,63 @@ body:
   - type: markdown
     attributes:
       value: |
-        Read the README and the open issues first. Sandpit may already have the feature, or an issue may already ask for it.
+        Read the [documentation](https://github.com/itbm-labs/sandpit/blob/main/docs/index.md), the [roadmap](https://github.com/itbm-labs/sandpit/blob/main/ROADMAP.md) and the open issues first. Sandpit may already have the feature, or an issue may already ask for it.
   - type: textarea
     id: problem
     attributes:
       label: What problem do you want to solve?
+      description: Tell us about your work, and what stops you today.
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
       label: What do you suggest?
+      description: For example a command, an option or a screen.
     validations:
       required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Part of Sandpit
+      options:
+        - A new agent or service
+        - CLI
+        - Daemon or API
+        - Backends and isolation
+        - Workspaces, clone mode or review mode
+        - Network policy or gateway
+        - Credentials or logins
+        - Templates or Docker in the sandbox
+        - Kits
+        - MCP servers
+        - Remote daemons
+        - Editors or display
+        - Terminal dashboard
+        - Desktop app
+        - SDKs
+        - Install or packages
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Host operating system
+      multiple: true
+      options:
+        - Linux
+        - macOS
+        - Windows
   - type: textarea
     id: alternatives
     attributes:
       label: What other solutions did you look at?
+      description: For example a workaround, or the same feature in another tool.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can work on this feature.

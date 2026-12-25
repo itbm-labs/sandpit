@@ -95,17 +95,14 @@ time, or give a list with commas. The event types are:
 			if ocsfOut {
 				stream, err := c.OCSFEvents(ctx, filter)
 				if err != nil {
-					return err
+					return followErr(ctx, true, err)
 				}
 				defer stream.Close()
 				w := &ocsfLines{a: a}
 				for {
 					raw, err := stream.Next()
 					if err != nil {
-						if ctx.Err() != nil {
-							return nil
-						}
-						return err
+						return followErr(ctx, true, err)
 					}
 					if err := w.write(raw); err != nil {
 						return err
@@ -114,16 +111,13 @@ time, or give a list with commas. The event types are:
 			}
 			stream, err := c.Events(ctx, filter)
 			if err != nil {
-				return err
+				return followErr(ctx, true, err)
 			}
 			defer stream.Close()
 			for {
 				ev, err := stream.Next()
 				if err != nil {
-					if ctx.Err() != nil {
-						return nil
-					}
-					return err
+					return followErr(ctx, true, err)
 				}
 				if err := a.printJSONLine(ev); err != nil {
 					return err

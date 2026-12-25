@@ -8,8 +8,24 @@ transports, the token, the errors and a helper for each operation.
 
 ## Install
 
+This package is not on npm yet. Do not run `npm install sandpit-sdk`
+before the project says that the package is there. The package `sandpit` on
+npm is another project.
+
+Build the package from the repository. You need Git, Node.js and npm:
+
 ```sh
-npm install sandpit-sdk
+git clone https://github.com/itbm-labs/sandpit.git
+cd sandpit/sdk/typescript
+npm ci
+npm pack
+```
+
+`npm pack` writes the file `sandpit-sdk-VERSION.tgz`. Install that file in
+your project:
+
+```sh
+npm install /path/to/sandpit-sdk-VERSION.tgz
 ```
 
 ## Connect

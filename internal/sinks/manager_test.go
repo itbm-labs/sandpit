@@ -705,7 +705,7 @@ func TestSeverity(t *testing.T) {
 }
 
 func TestCleanText(t *testing.T) {
-	if got := cleanText("a\nb\x00c‮d", 100); got != "a b c d" {
+	if got := cleanText("a\nb\x00c\u202ed", 100); got != "a b c d" {
 		t.Errorf("cleanText() = %q", got)
 	}
 	if got := cleanText(strings.Repeat("é", 10), 5); got != "éé..." {

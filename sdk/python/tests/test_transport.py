@@ -17,7 +17,7 @@ import httpx2
 import pytest
 
 from conftest import DROP, Answer, Raw, Recorded, TestServer, error_text, json_answer
-from sandpit import (
+from sandpit_sdk import (
     Client,
     DaemonTransport,
     RequestError,
@@ -25,7 +25,7 @@ from sandpit import (
     is_browser_header,
     parse_host,
 )
-from sandpit._generated.api.system import get_health
+from sandpit_sdk._generated.api.system import get_health
 
 OPERATION = {"id": "op-1", "kind": "sandbox.create", "state": "running", "created_at": "2026-01-01T00:00:00Z"}
 

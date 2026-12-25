@@ -475,7 +475,6 @@ func (s *server) ListServices(w http.ResponseWriter, _ *http.Request) {
 			Env:       nonNil(append([]string(nil), svc.EnvVars...)),
 			Hosts:     nonNil(append([]string(nil), svc.Hosts...)),
 			Injection: ptrIf(injectionText(svc)),
-			Phase:     svc.Phase,
 			Available: ptr(svc.Available()),
 		}
 		if s.logins != nil && svc.Available() {

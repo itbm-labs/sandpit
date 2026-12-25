@@ -4,216 +4,94 @@ This document is for contributors. It records the decisions that connect the
 packages. The package documentation in each `doc` comment is the contract of
 that package. The user documentation is in the other files of `docs/`.
 
-## Scope of phase 1
+## The parts and their sections
 
-Phase 1 is a Linux release with the gVisor backend, the egress gateway, the
-credential proxy, the local API, the Go SDK and the CLI. Phase 1 also enforces
-HTTP method and path rules, because the proxy already decrypts TLS for bound
-hosts and the policy file example uses an HTTP rule.
+This page is long. Search in it, or start with the section of the part
+that you change:
+
+| Part | Sections |
+| --- | --- |
+| Backends | [gVisor](#oci-spec), [microVMs](#microvm-backend), [Windows](#windows), [driver plug-ins](#driver-plug-ins) |
+| Docker Engine in a sandbox | [Docker Engine on gVisor](#docker-engine-on-gvisor), [registry mirror](#registry-mirror) |
+| Workspaces | [File event replay](#file-event-replay), [clone mode](#clone-mode), [review mode](#review-mode) |
+| Templates and kits | [Official agent templates](#official-agent-templates), [template save](#template-save), [kits](#kits) |
+| Network | [Published ports](#published-ports), [organisation policy and hooks](#organisation-policy-and-hooks) |
+| Credentials | [Credential services](#credential-services), [rate limits](#rate-limits-of-bindings), [OAuth logins](#oauth-logins), [credential helpers](#credential-helpers), [SSH agent forwarding](#ssh-agent-forwarding) |
+| MCP | [MCP gateway](#mcp-gateway), [MCP server](#mcp-server) |
+| Other computers | [API tokens and scopes](#api-tokens-and-scopes), [remote daemons](#remote-daemons), [move](#move) |
+| Clients | [Desktop app](#desktop-app), [terminal dashboard and SDKs](#terminal-dashboard-and-sdks), [SSH endpoint and editors](#ssh-endpoint-and-editors), [display](#display) |
+| Administration | [Environment files and labels](#environment-files-and-labels), [daemon settings](#daemon-settings-cpu-use-and-stop), [event sinks and OCSF](#event-sinks-and-ocsf) |
+
+The gateway enforces HTTP method and path rules, because the proxy already
+decrypts TLS for the bound hosts.
+
+The backend `auto` selects libkrun on Linux and `openvmm` on Windows when
+it works on the host. On Linux, it else selects gVisor.
+
+## Features that this version does not have
 
 A command or an API call for a feature that this version does not have
 gives a clear error: API code `not_implemented` (HTTP 501), CLI exit code
 125, and the message "<feature> is not available in this version of
-Sandpit." In phases 1 to 3, the message also named the phase of the
-feature. Phase 4 removed these gates (see
-[Scope of phase 4](#scope-of-phase-4)).
+Sandpit." (see [Errors](#errors)).
 
-Phase 1 publishes the `.deb` and `.rpm` packages and the tarballs only as
-assets of a GitHub release (`.goreleaser.yaml`). The release signs
-`checksums.txt` with a keyless cosign (Sigstore) signature; the packages
-themselves have no package signature. Sandpit has no apt or dnf repository
-yet. The repositories of the design need signed repository metadata, a
-repository key, a host for the repositories and a signing key in the CI
-secrets. Updates through the system package manager need them too.
+[ROADMAP.md](../../ROADMAP.md) lists the planned work. These parts are
+missing for a technical reason, so read this list before you add one:
 
-## Scope of phase 2
-
-Phase 2 adds the microVM backends: libkrun on Linux and vz
-(Virtualization.framework) on macOS (see [MicroVM backend](#microvm-backend)).
-The backend `auto` selects libkrun when it works on the host, else gVisor.
-
-Phase 2 also adds these features. They work on the gVisor backend and on
-the microVM backends:
-
-- Docker Engine in the sandbox with bridge networks and Compose DNS (see
-  [Docker Engine on gVisor](#docker-engine-on-gvisor)).
-- Published ports (see [Published ports](#published-ports)).
-- The credential services `aws` (Bedrock with SigV4), `copilot` and `kiro`,
-  and custom secrets (see [Credential services](#credential-services)).
-- The agents `copilot`, `opencode` and `kiro`, with official templates that
-  Sandpit builds on the host at the first use (see
-  [Official agent templates](#official-agent-templates)).
-- SSH agent forwarding with an approval for each signature (see
-  [SSH agent forwarding](#ssh-agent-forwarding)).
-- The replay of host file events in the guest (see
-  [File event replay](#file-event-replay)).
-- Clone mode (see [Clone mode](#clone-mode)).
-- The memory use of a running sandbox in `GET /v1/sandboxes/{id}` (see
-  [OCI spec](#oci-spec) for gVisor, and
-  [The libkrun helper and its jail](#the-libkrun-helper-and-its-jail)),
-  and the benchmarks of [benchmark.md](benchmark.md). The vz backend
-  does not report the memory use.
-
-Only CI can boot a microVM, because a boot needs a hypervisor:
-
-- libkrun needs `/dev/kvm`. The `kvm-smoke` job of
-  `.github/workflows/guest.yml` boots the guest kernel with a test init.
-  The `e2e-libkrun` job of `ci.yml` runs the whole end-to-end suite on
-  libkrun. The development container of the project has no `/dev/kvm`.
-- The `macos` job of `ci.yml` builds the vz backend, signs and probes the
-  helper, and runs the unit tests of the macOS code. The GitHub macOS
-  runners have no nested virtualisation, so only `e2e-vz.yml` on a
-  self-hosted Mac with Apple silicon boots a vz VM.
-- The release publishes no macOS files until `e2e-vz.yml` has passed once
-  (see [Releases](../../CONTRIBUTING.md#releases)).
-
-## Scope of phase 3
-
-Phase 3 adds the microVM backend `openvmm`: OpenVMM on the Windows
-Hypervisor Platform (WHP), with the Windows daemon, CLI and SDK (see
-[Windows](#windows)). The backend `auto` selects `openvmm` on Windows
-when it works on the host.
-
-Phase 3 also adds these features:
-
-- Review mode: the host workspace is the lower layer of an overlay, and
-  `sandpit apply` copies the changes of the sandbox to the host (see
-  [Review mode](#review-mode)).
-- OAuth logins for Claude Code, Codex and Gemini CLI. The tokens stay on
-  the host, and the guest gets placeholders (see
-  [OAuth logins](#oauth-logins)).
-- `sandpit template save`: a stopped sandbox becomes a new template (see
-  [Template save](#template-save)).
-- The pull-through registry mirror of the daemon for Docker Engine in the
-  guest (see [Registry mirror](#registry-mirror)).
-- Environment files (`sandpit.yaml`), sandbox labels and the policy rule
-  source `env` (see
-  [Environment files and labels](#environment-files-and-labels)).
-- The desktop app, the per-user daemon service, the daemon settings API,
-  the stop of the daemon over the API, and the CPU use of a sandbox (see
-  [Desktop app](#desktop-app) and
-  [Daemon settings, CPU use and stop](#daemon-settings-cpu-use-and-stop)).
-
-These parts are not in phase 3:
-
-- The fallbacks of the Windows spike: WSL 2 with gVisor, the Host Compute
-  Service (HCS), and an OpenVMM `stream:` network endpoint. The
+- **An apt or dnf repository.** The release publishes the `.deb` and
+  `.rpm` packages and the tarballs only as assets of a GitHub release
+  (`.goreleaser.yaml`). It signs `checksums.txt` with a keyless cosign
+  (Sigstore) signature. The packages themselves have no package signature.
+  A repository needs signed repository metadata, a repository key, a host
+  and a signing key in the CI secrets. Updates through the system package
+  manager need them too.
+- **The fallbacks of the Windows spike:** WSL 2 with gVisor, the Host
+  Compute Service (HCS), and an OpenVMM `stream:` network endpoint. The
   [fallback rule](#the-windows-spike-and-the-fallback-rule) tells when
   they are necessary.
-- The diff and apply of a stopped microVM sandbox. The upper layer is in
-  the disk of the VM. The error tells the user to start the sandbox.
-- The copy of Git commits out of a review sandbox. Apply never writes
+- **The diff and apply of a stopped microVM sandbox.** The upper layer is
+  in the disk of the VM. The error tells the user to start the sandbox.
+- **The copy of Git commits out of a review sandbox.** Apply never writes
   `.git`. Use clone mode for commits.
-- The released GTK 3 (WebKit2GTK 4.1) build of the desktop app.
-- The CPU use on the vz and openvmm backends.
-- A Task Scheduler start-up task on Windows. The service of the daemon on
-  Windows is a value in the Run key of the user.
-- The features of phase 4 (see [Scope of phase 4](#scope-of-phase-4)).
+- **The CPU use and the memory use** on the vz and openvmm backends.
+- **A Task Scheduler start-up task on Windows.** The service of the daemon
+  on Windows is a value in the Run key of the user.
+- **The released GTK 3 (WebKit2GTK 4.1) build** of the desktop app.
+- **The kit types `usb-device@1` and `kvm@1`.** Sandpit does not claim
+  them, so a required request of these types stops the create with the
+  reason `kit_capability_unsupported`.
+- **Kit workloads in a macOS guest.** Each guest is Linux.
+- **Driver plug-ins for other microVM monitors.** The repository has the
+  SDK (`pkg/driverplugin`) and a test plug-in (`gvisorplug`).
+- **A desktop app for a remote daemon.** The app uses the local socket
+  only. It shows the remote access state of the local daemon.
+- **The move of kit volumes, kit host-mount folders, MCP definitions of
+  the sandbox scope and MCP helper sandboxes.** `sandpit move` refuses a
+  helper sandbox.
 
-The release jobs of the Windows files and the desktop files are in
-`release.yml`, but they are off (see
-[Releases](../../CONTRIBUTING.md#releases)). These parts cannot run in
-the development container of the project, so only CI or a person on a
-real host tests them:
+The release jobs for macOS, Windows, the desktop app and the SDK packages
+are in `release.yml`, but they are off. See
+[Release Sandpit](../dev/releasing.md).
 
-- The openvmm backend needs Windows with WHP. The `windows` job of
-  `ci.yml` runs the unit tests of the Windows code on GitHub runners, which
-  have no WHP. `e2e-openvmm.yml` boots the backend on a self-hosted runner.
-- The review overlay and the export VM of libkrun need `/dev/kvm`. The
-  `kvm-smoke` job of `guest.yml` runs `TestKVMReviewOverlay` and
-  `TestKVMExportVM`.
-- The macOS keychain, the launchd agent, `Sandpit.app` and the tray of
-  macOS: the `macos` job of `ci.yml` and the `desktop-macos` job of
-  `desktop.yml`.
-- The real OAuth providers and the real agents after a login: the
-  `TestAgentOAuth` smoke test, `agents-latest.yml` with
-  `scripts/oauth-drift.sh`, and a login check by a maintainer before a
-  release.
-- The trays of GNOME and KDE and the systemd user service: the jobs
-  `desktop-linux` and `service-linux` of `desktop.yml`.
-- The install and the rollback of an update of the desktop app: a check
-  by a maintainer on the first beta release.
+## Tests that need a special host
 
-## Scope of phase 4
+A usual development container has no `/dev/kvm`. Only a CI job, a
+self-hosted runner or a person on a real host tests these parts:
 
-Phase 4 adds these features:
-
-- Kits of the Kit Specification v3: the kit store, the grants and the kit
-  approvals, the install and runtime phases, a handler for each claimed
-  capability type, the `sandpit kit` commands, `run --kit`, `recreate`
-  and the conformance adapter (see [Kits](#kits)).
-- API tokens with the scopes `read`, `run` and `admin`, the remote socket
-  for SSH and the TLS listener with client certificates (see
-  [API tokens and scopes](#api-tokens-and-scopes) and
-  [Remote daemons](#remote-daemons)).
-- `sandpit move` and the template import (see [Move](#move)).
-- The MCP gateway with its broker, guest sessions and helper sandboxes for
-  local servers, and `sandpit mcp serve` (see [MCP gateway](#mcp-gateway)
-  and [MCP server](#mcp-server)).
-- The organisation policy, and the changes of the hooks (see
-  [Organisation policy and hooks](#organisation-policy-and-hooks)).
-- Event sinks and the OCSF export (see
-  [Event sinks and OCSF](#event-sinks-and-ocsf)).
-- Credential helpers and the rate limits of the credential bindings (see
-  [Credential helpers](#credential-helpers) and
-  [Rate limits of bindings](#rate-limits-of-bindings)).
-- Driver plug-ins (see [Driver plug-ins](#driver-plug-ins)).
-- The SSH endpoint of a sandbox and `sandpit editor` (see
-  [SSH endpoint and editors](#ssh-endpoint-and-editors)).
-- The display of a sandbox, `sandpit display` and the Display tab of the
-  desktop app (see [Display](#display)).
-- The terminal dashboard `sandpit tui`, the TypeScript and Python SDKs
-  (see [Terminal dashboard and SDKs](#terminal-dashboard-and-sdks)), and
-  the agent `docker-agent` with its official template (see
-  [Official agent templates](#official-agent-templates)).
-
-Phase 4 also removes the gates of the earlier phases. The gate code is
-gone. A feature that this version does not have gives the message
-"<feature> is not available in this version of Sandpit." (see
-[Errors](#errors)). The package `internal/deps` is gone too. It held blank
-imports that kept the modules of later features in `go.mod`. Now the code
-imports each module itself, and `go mod tidy` keeps `go.mod` correct.
-
-These parts are not in phase 4:
-
-- The apt and dnf repositories (see [Scope of phase 1](#scope-of-phase-1)).
-- Published npm and PyPI packages. The release jobs of the SDKs are in
-  `release.yml`, but they are off (see
-  [Releases](../../CONTRIBUTING.md#releases)).
-- The kit types `usb-device@1` and `kvm@1`. Sandpit does not claim them,
-  so a required request of these types stops the create with the reason
-  `kit_capability_unsupported`.
-- Driver plug-ins for other microVM monitors. Phase 4 has the SDK
-  (`pkg/driverplugin`) and a test plug-in (`gvisorplug`).
-- A desktop app for a remote daemon. The app uses the local socket only.
-  It shows the remote access state of the local daemon.
-- The move of kit volumes, kit host-mount folders, MCP definitions of the
-  sandbox scope and MCP helper sandboxes. `sandpit move` refuses a helper
-  sandbox.
-- Kit workloads in a macOS guest. Each guest is Linux.
-
-These parts cannot run in the development container of the project, so
-only CI, a self-hosted runner or a person on a real host tests them:
-
-- Kits, MCP helpers and the move of a disk image on a microVM backend need
-  a hypervisor. The `e2e-libkrun` job of `ci.yml`, `e2e-vz.yml` and
-  `e2e-openvmm.yml` run `TestKit*`, `TestMove*` and
-  `TestMCPGatewayStdio`. The `kit-tck-microvm` job of `kits.yml` runs the
-  kit conformance suite on a self-hosted KVM runner.
-- The Windows parts (the remote named pipe, the owner checks of the
-  organisation folder with access lists, the plug-in transport over TCP,
-  the named pipe transports of the SDKs) and the macOS parts (the owner
-  checks, the keychain service of the host credentials): the `windows` and
-  `macos` jobs of `ci.yml`.
-- The real agents with the MCP gateway, a real OAuth MCP server, real
-  OpenTelemetry collectors and SIEM tools, and the real password managers
-  and cloud secret managers: `agents-latest.yml`, `ocsf-drift.yml`,
-  `helpers-latest.yml`, and a check by a maintainer before a release.
-- VS Code and Cursor over SSH, remote access between two hosts, and an
-  organisation bundle from device management: a check by a maintainer
-  before a release.
-- The publish of the SDK packages: the `sdk-npm` and `sdk-pypi` jobs of
-  `release.yml`, which are off.
+| Part | Test |
+| --- | --- |
+| The libkrun backend, which needs `/dev/kvm` | The `kvm-smoke` job of `guest.yml` boots the guest kernel with a test init. It also runs `TestKVMReviewOverlay` and `TestKVMExportVM`. The `e2e-libkrun` job of `ci.yml` runs the whole end-to-end suite. |
+| The vz backend | The `macos` job of `ci.yml` builds it, signs and probes the helper, and runs the unit tests of the macOS code. The GitHub macOS runners have no nested virtualisation, so only `e2e-vz.yml` on a self-hosted Mac boots a vz VM. |
+| The openvmm backend, which needs the Windows Hypervisor Platform | The `windows` job of `ci.yml` runs the unit tests of the Windows code on GitHub runners, which have no WHP. `e2e-openvmm.yml` boots the backend on a self-hosted runner. |
+| Kits, MCP helpers and the move of a disk image on a microVM backend | The end-to-end jobs above run `TestKit*`, `TestMove*` and `TestMCPGatewayStdio`. The `kit-tck-microvm` job of `kits.yml` runs the kit conformance suite on a self-hosted KVM runner. |
+| The Windows parts: the remote named pipe, the owner checks of the organisation folder with access lists, the plug-in transport over TCP, and the named pipe transports of the SDKs | The `windows` job of `ci.yml`. |
+| The macOS parts: the keychain, the keychain service of the host credentials, the owner checks, the launchd agent, `Sandpit.app` and the tray | The `macos` job of `ci.yml` and the `desktop-macos` job of `desktop.yml`. |
+| The trays of GNOME and KDE, and the systemd user service | The jobs `desktop-linux` and `service-linux` of `desktop.yml`. |
+| The real OAuth providers, and the real agents after a login and with the MCP gateway | The `TestAgentOAuth` smoke test, `agents-latest.yml` with `scripts/oauth-drift.sh`, and a check by a maintainer before a release. |
+| A real OAuth MCP server, OpenTelemetry collectors, SIEM tools, password managers and cloud secret managers | `ocsf-drift.yml`, `helpers-latest.yml`, and a check by a maintainer before a release. |
+| VS Code and Cursor over SSH, remote access between two hosts, and an organisation bundle from device management | A check by a maintainer before a release. |
+| The install and the rollback of an update of the desktop app | A check by a maintainer on the first beta release. |
+| The publish of the SDK packages | The `sdk-npm` and `sdk-pypi` jobs of `release.yml`, which are off. |
 
 ## Processes
 
@@ -627,7 +505,8 @@ wait until the boot steps end, for at most 5 minutes. The daemon sends
 
 ### Protocol
 
-The guest protocol version stays 1. Phase 2 adds four optional calls:
+The guest protocol version stays 1. The microVM backends, published ports,
+SSH agent forwarding and the file event replay add four optional calls:
 
 | Call | Feature | Use |
 | --- | --- | --- |
@@ -833,12 +712,12 @@ it.
 
 `agents.Agent.Available()` and `credentials.Service.Available()` decide if
 Sandpit supports an entry. An unexported flag in the built-in tables backs
-them. `Phase` is data for the documentation and the API only. A feature
-package turns on its own entries in `internal/agents/builtin.go` or
-`internal/credentials/services.go`. An unavailable service gets no binding,
-no guest variable, no TLS decryption and no injection. Its placeholder still
-counts as a value that must not leave the sandbox. All built-in agents and
-services of phases 1 and 2 are available in this version.
+them. A feature package turns on its own entries in
+`internal/agents/builtin.go` or `internal/credentials/services.go`. An
+unavailable service gets no binding, no guest variable, no TLS decryption
+and no injection. Its placeholder still counts as a value that must not
+leave the sandbox. All built-in agents and services are available in this
+version.
 
 ### Order of the request changes
 
@@ -1230,9 +1109,9 @@ and package `review` compares it with the host workspace.
   of more than 8 MiB (`DefaultMaxFileBytes`) shows as a binary file. The
   line diff is a copy of the diff package of Go (`internal/review/udiff.go`,
   see `NOTICE`).
-- `review.Apply` works in two phases. Phase 1 plans each item and changes
-  nothing. When a change is in conflict and the request has no
-  `overwrite`, apply writes nothing. Phase 2 removes entries, makes
+- `review.Apply` works in two passes. The first pass plans each item and
+  changes nothing. When a change is in conflict and the request has no
+  `overwrite`, apply writes nothing. The second pass removes entries, makes
   folders, and writes each file to a temporary name with `O_EXCL`. It
   checks the SHA-256 of the file against the list of the sandbox, and
   renames the file over the target. Apply never writes through a symbolic
@@ -2139,7 +2018,7 @@ for a person. In the runtime phase, with approvals on, the user is asked.
 `test/kittck/adapter` runs each step of the runtime suite of the
 specification with the CLI and the Go SDK. `scripts/kit-tck.sh` runs both
 suites (see
-[The kit conformance suites](../../CONTRIBUTING.md#the-kit-conformance-suites)).
+[The kit conformance suites](../dev/testing.md#the-kit-conformance-suites)).
 
 ## API tokens and scopes
 
@@ -2770,7 +2649,8 @@ the sandbox in them with `[redacted]` before it writes a record
 the secrets once (`Injector.Load`): the request, the scrub of its response
 and its record use the same values.
 
-The phase 2 features follow the same rule:
+Published ports, SSH agent forwarding and the file event replay follow the
+same rule:
 
 - A published port gives one debug log line for each connection, with the
   addresses, the byte counts, the duration and the reason of the end. No
@@ -2841,14 +2721,16 @@ the same rule:
   kit states and grants, move bundles and OCI layouts, MCP files and
   messages, the organisation bundle, the SSH payloads, the output of the
   credential helpers, the plug-in messages, the sink frames, tokens and
-  client bundles. CONTRIBUTING.md lists all fuzz targets.
+  client bundles. [Fuzz targets](../dev/testing.md#fuzz-targets) lists all
+  fuzz targets.
 - `test/e2e` has end-to-end tests with build tag `e2e`. They need `runsc`
   (set `SANDPIT_E2E_RUNSC` or put it in `PATH`) and network access. Each
   test daemon has its own folders. `Shared` gives the daemon that most tests
   share, and `NewDaemon` gives a daemon for one test, for example a test
   that restarts the daemon. `SANDPIT_E2E_BACKEND` selects the backend, and
-  `requireBackend` marks a test for one backend only. CONTRIBUTING.md lists
-  the variables of the tests.
+  `requireBackend` marks a test for one backend only.
+  [Test Sandpit](../dev/testing.md#the-variables-of-the-end-to-end-tests)
+  lists the variables of the tests.
 - The unit tests of `internal/vmm` and `internal/vmm/krun` use a fake
   libkrun that they build with the C compiler. They check that TSI is off,
   the read-only disks and shares, and the order of the calls.
@@ -2887,7 +2769,8 @@ the same rule:
   registry for kits, a local `sshd`, two daemons for a move, a fake MCP
   server and authorisation server, fake collectors, fake command-line
   tools of the secret managers (or moto), and the test plug-in
-  `gvisorplug`. So they need no real account. CONTRIBUTING.md lists the
+  `gvisorplug`. So they need no real account.
+  [Test Sandpit](../dev/testing.md#the-tests-of-each-feature) lists the
   tests and their variables.
 - The SDKs have unit tests against `test/sdkfake` (`make sdk-test`) and
   end-to-end tests in `test/e2e` against a real daemon. The kit

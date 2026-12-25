@@ -131,6 +131,11 @@ func parseLayoutRef(s string) (Ref, error) {
 	if strings.Contains(filepath.Base(clean), ":") {
 		return Ref{}, errorf(ReasonInvalid, "the kit reference %q has a colon in the last folder name; rename the folder", s)
 	}
+	// Image is parsed again later, and ParseRef removes spaces at the end.
+	// Then it would name a different folder.
+	if tag == "" && strings.TrimSpace(clean) != clean {
+		return Ref{}, errorf(ReasonInvalid, "the kit reference %q has a folder name with a space at the end; rename the folder", s)
+	}
 	r := Ref{Kind: RefLayout, Raw: s, Dir: clean, Tag: tag}
 	r.Image = PrefixLayout + r.Dir
 	if tag != "" {

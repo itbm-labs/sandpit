@@ -865,11 +865,10 @@ example `anthropic`, or the name of a custom secret.
   - `needs_login`: true when the tokens do not work any more.
 - `GET /v1/services` gives `available` for each service. It is `true` when
   this version of the daemon supports the service, and `false` when this
-  version cannot use it. `phase` is a number that tells which part of the
-  Sandpit plan added the service. `login_methods` lists the OAuth login
-  methods of the service: `browser` and `manual` for `anthropic` and
-  `google`, and `browser` and `device` for `openai`. It is empty for a
-  service with no OAuth login.
+  version cannot use it. `login_methods` lists the OAuth login methods of
+  the service: `browser` and `manual` for `anthropic` and `google`, and
+  `browser` and `device` for `openai`. It is empty for a service with no
+  OAuth login.
 - A `DELETE` of a secret of an `openai` OAuth login also revokes the tokens
   at the provider, for at most 15 seconds. When the revoke fails, the
   daemon still removes the secret. The other providers get no revoke.

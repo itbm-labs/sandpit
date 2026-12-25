@@ -56,16 +56,6 @@ func (r *sshReader) uint32() uint32 {
 	return v
 }
 
-func (r *sshReader) bool() bool {
-	if r.bad || len(r.b) < 1 {
-		r.bad = true
-		return false
-	}
-	v := r.b[0] != 0
-	r.b = r.b[1:]
-	return v
-}
-
 // bytes reads a string field of at most max bytes.
 func (r *sshReader) bytes(max int) []byte {
 	n := r.uint32()

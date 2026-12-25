@@ -14,7 +14,7 @@ func TestLineLog(t *testing.T) {
 	var out bytes.Buffer
 	w := &lineLog{out: &out, prefix: "console: "}
 	long := strings.Repeat("é", maxLogLine) // 2 bytes for each rune
-	for _, p := range []string{"boot\r\n", "par", "tial\n\n  \n", "\x1b[31mred\x1b[0m\ttab‮evil x\xff \n", long + "\n", "end"} {
+	for _, p := range []string{"boot\r\n", "par", "tial\n\n  \n", "\x1b[31mred\x1b[0m\ttab\u202eevil x\xff \n", long + "\n", "end"} {
 		if n, err := w.Write([]byte(p)); n != len(p) || err != nil {
 			t.Fatalf("Write %d %v", n, err)
 		}
@@ -90,7 +90,7 @@ func TestCappedLogNoTruncate(t *testing.T) {
 }
 
 func TestCleanText(t *testing.T) {
-	if got := cleanText("a\x1b[1mb‮c\nd\xff", 100); got != "a [1mb c d" {
+	if got := cleanText("a\x1b[1mb\u202ec\nd\xff", 100); got != "a [1mb c d" {
 		t.Errorf("cleanText = %q", got)
 	}
 	if got := cleanText(strings.Repeat("é", 100), 11); got != strings.Repeat("é", 5) {

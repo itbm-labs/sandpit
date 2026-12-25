@@ -65,7 +65,7 @@ func TestCheckOK(t *testing.T) {
 func TestCheckProbeProblems(t *testing.T) {
 	stubKVM(t, nil)
 	d := testDriver(t)
-	c := checkWithProbe(t, d, `{"kvm":"no \u001b[2Jkvm","libkrun":"dlopen failed","config":"krun_set_vm_config: -22","jail":"landlock: ‮bad\u0007","landlock_abi":0}`)
+	c := checkWithProbe(t, d, `{"kvm":"no \u001b[2Jkvm","libkrun":"dlopen failed","config":"krun_set_vm_config: -22","jail":"landlock: `+"\u202e"+`bad\u0007","landlock_abi":0}`)
 	if c.Available {
 		t.Fatalf("Check = %+v", c)
 	}
@@ -79,7 +79,7 @@ func TestCheckProbeProblems(t *testing.T) {
 			t.Errorf("Reason = %q, want %q", c.Reason, want)
 		}
 	}
-	for _, bad := range []string{"\x1b", "\x07", "‮"} {
+	for _, bad := range []string{"\x1b", "\x07", "\u202e"} {
 		if strings.Contains(c.Reason, bad) {
 			t.Errorf("Reason has the character %q: %q", bad, c.Reason)
 		}
@@ -212,7 +212,7 @@ func TestParseProbe(t *testing.T) {
 
 func FuzzParseProbe(f *testing.F) {
 	for _, s := range []string{`{"landlock_abi":5}`, `{"kvm":"x","libkrun":"y","config":"z","jail":"w","landlock_abi":0}`, `{}{}`, `{"landlock_abi":-3}`, "\x00\xff", "null",
-		"{\"kvm\":\"\xff‮\u0085\",\"landlock_abi\":1}"} {
+		"{\"kvm\":\"\xff\u202e\u0085\",\"landlock_abi\":1}"} {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, out []byte) {

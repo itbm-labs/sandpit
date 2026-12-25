@@ -584,6 +584,10 @@ terminal. A setup line and an agent argument can have tabs.
 
 ## Examples
 
+[examples/web-project](../examples/web-project/README.md) is a complete
+project with an environment file. It has a published port, a database and a
+secret.
+
 A web project with a database client in a second sandbox:
 
 ```yaml

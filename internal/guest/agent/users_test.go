@@ -220,8 +220,9 @@ func TestEnsureUserBadInput(t *testing.T) {
 func TestLookupUser(t *testing.T) {
 	root := t.TempDir()
 	s := sysRoot(root)
-	writeTestFile(t, s.path("/etc/passwd"), debianPasswd, 0o644)
-	writeTestFile(t, s.path("/etc/group"), debianGroup, 0o644)
+	writeTestFile(t, s.path("/etc/passwd"), debianPasswd+
+		"wideuid:x:4294967296:1000::/:/bin/sh\nwidegid:x:1001:4294967296::/:/bin/sh\n", 0o644)
+	writeTestFile(t, s.path("/etc/group"), debianGroup+"widegroup:x:4294967296:ubuntu\n", 0o644)
 	tests := []struct {
 		spec    string
 		uid     int
@@ -239,6 +240,15 @@ func TestLookupUser(t *testing.T) {
 		{spec: "nobody", wantErr: true},
 		{spec: "root:nogroup", wantErr: true},
 		{spec: "", wantErr: true},
+		// The kernel keeps 32 bits of an ID, so these would be root. The ID
+		// 4294967295 is -1, which tells the kernel to change nothing.
+		{spec: "4294967296", wantErr: true},
+		{spec: "4294967295", wantErr: true},
+		{spec: "ubuntu:4294967296", wantErr: true},
+		{spec: "ubuntu:4294967295", wantErr: true},
+		{spec: "wideuid", wantErr: true},
+		{spec: "widegid", wantErr: true},
+		{spec: "ubuntu:widegroup", wantErr: true},
 	}
 	for _, tt := range tests {
 		u, err := s.lookupUser(tt.spec)

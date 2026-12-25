@@ -162,7 +162,7 @@ func TestCleanText(t *testing.T) {
 		{"plain text", 100, "plain text"},
 		{"a\x1b[31mred", 100, "a [31mred"},
 		{"line\nbreak\r", 100, "line break"},
-		{"bidi‮evil", 100, "bidi evil"},
+		{"bidi\u202eevil", 100, "bidi evil"},
 		{"sep x", 100, "sep x"},
 		{"bad\xffutf8", 100, "bad utf8"},
 		{"abcdefghij", 5, "abcde..."},
@@ -336,7 +336,7 @@ func FuzzParseExecID(f *testing.F) {
 }
 
 func FuzzCleanText(f *testing.F) {
-	for _, s := range []string{"plain", "a\x1b[2Jb", "‮", "\xff\xfe", "ééé", "line\nbreak"} {
+	for _, s := range []string{"plain", "a\x1b[2Jb", "\u202e", "\xff\xfe", "ééé", "line\nbreak"} {
 		f.Add(s, 10)
 	}
 	f.Fuzz(func(t *testing.T, s string, max int) {
