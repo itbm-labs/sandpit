@@ -148,7 +148,7 @@ export function Advanced({ form, onChange, problems, info, open, onToggle, onErr
                   ? "The agent cannot reach its model either. Use this for a shell with no network."
                   : undefined
             }
-            help="The choice becomes a rule for this sandbox only. You can remove it in Network policy."
+            help="The choice becomes a rule for this sandbox only. You can remove it on the Settings tab of the sandbox."
           >
             {(control) => (
               <select {...control} className="input" value={form.network} onChange={(e) => onChange({ network: e.target.value as Form["network"] })}>

@@ -369,3 +369,7 @@ th[aria-sort="descending"] .th-sort::after {
   align-items: flex-start;
   gap: 10px;
 }
+
+.setup-problems .badge {
+  flex: none;
+}

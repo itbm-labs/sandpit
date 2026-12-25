@@ -27,9 +27,34 @@ describe("the commands of the CLI", () => {
 
   it("names another daemon in each command", () => {
     expect(of({ workspace: "/srv/app" }, { host: "unix:///run/my box.sock", network: "deny-all" }).lines).toEqual([
-      "sandpit --host 'unix:///run/my box.sock' create claude /srv/app --name claude-app --no-start",
-      "sandpit --host 'unix:///run/my box.sock' policy deny network '**' --sandbox claude-app",
+      "sandpit --host 'unix:///run/my box.sock' create claude /srv/app --name claude-app --no-start &&",
+      "sandpit --host 'unix:///run/my box.sock' policy deny network '**' --sandbox claude-app &&",
       "sandpit --host 'unix:///run/my box.sock' start claude-app",
+    ]);
+  });
+
+  // The rule and the start must never go to another sandbox.
+  it("takes a name that no other sandbox has", () => {
+    const names = (taken: string[], over = {}) => of({ workspace: "/srv/app", ...over }, { network: "allow-all", taken }).lines.map((l) => /(?:--name|--sandbox|start) (\S+)/.exec(l)?.[1]);
+    expect(names(["claude-other"])).toEqual(["claude-app", "claude-app", "claude-app"]);
+    expect(names(["claude-app", "claude-app-2"])).toEqual(["claude-app-3", "claude-app-3", "claude-app-3"]);
+    // The dialog has a note about a typed name, and the create fails.
+    expect(names(["box"], { name: "box" })).toEqual(["box", "box", "box"]);
+    expect(of({ workspace: "/srv/app" }, { taken: ["claude-app"] }).lines).toEqual(["sandpit create claude /srv/app"]);
+  });
+
+  it("stops after a command that fails, also in PowerShell", () => {
+    expect(of({ workspace: "C:\\app" }, { network: "deny-all", windows: true }).lines).toEqual([
+      "sandpit create claude C:\\app --name claude-app --no-start; if ($?) {",
+      "  sandpit policy deny network '**' --sandbox claude-app; if ($?) {",
+      "    sandpit start claude-app",
+      "  }",
+      "}",
+    ]);
+    expect(of({ workspace: "C:\\app", start: false }, { network: "deny-all", windows: true }).lines).toEqual([
+      "sandpit create claude C:\\app --name claude-app --no-start; if ($?) {",
+      "  sandpit policy deny network '**' --sandbox claude-app",
+      "}",
     ]);
   });
 

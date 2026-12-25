@@ -3,7 +3,7 @@
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { Modal, modalOpen, type ModalProps } from "./Modal.tsx";
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -164,5 +164,33 @@ describe("<Modal>", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "blog" } });
     fireEvent.mouseDown(backdrop());
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // jsdom has no layout, so the test gives the sizes.
+  it("marks the body while it has more content below", () => {
+    let height = 900;
+    const sizes = { scrollHeight: () => height, clientHeight: () => 400 };
+    for (const [key, get] of Object.entries(sizes)) {
+      Object.defineProperty(HTMLElement.prototype, key, { configurable: true, get });
+    }
+    onTestFinished(() => {
+      for (const key of Object.keys(sizes)) {
+        Reflect.deleteProperty(HTMLElement.prototype, key);
+      }
+    });
+    const dialog = () => (
+      <Modal title="Long" onClose={() => undefined} footer={<button type="button">Create</button>}>
+        <input aria-label="Name" />
+      </Modal>
+    );
+    const view = render(dialog());
+    const body = document.querySelector<HTMLElement>(".dialog-body")!;
+    expect(body.dataset.more).toBe("true");
+    body.scrollTop = 500;
+    fireEvent.scroll(body);
+    expect(body.dataset.more).toBe("false");
+    height = 1200;
+    view.rerender(dialog());
+    expect(body.dataset.more).toBe("true");
   });
 });

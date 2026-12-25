@@ -116,8 +116,8 @@
     "network": "allow-all",
     "request": { "agent": "claude", "mode": "direct", "start": true, "workspace": "/home/dev/src/My App" },
     "commands": [
-      "sandpit create claude '/home/dev/src/My App' --name claude-my-app --no-start",
-      "sandpit policy allow network '**' --sandbox claude-my-app",
+      "sandpit create claude '/home/dev/src/My App' --name claude-my-app --no-start &&",
+      "sandpit policy allow network '**' --sandbox claude-my-app &&",
       "sandpit start claude-my-app"
     ],
     "sent": { "agent": "claude", "mode": "direct", "start": false, "workspace": "/home/dev/src/My App", "name": "claude-my-app" }
@@ -126,6 +126,6 @@
     "name": "no host for a sandbox that does not start",
     "network": "deny-all",
     "request": { "agent": "shell", "mode": "mountless", "start": false, "name": "box" },
-    "commands": ["sandpit create shell --mode mountless --name box --no-start", "sandpit policy deny network '**' --sandbox box"]
+    "commands": ["sandpit create shell --mode mountless --name box --no-start &&", "sandpit policy deny network '**' --sandbox box"]
   }
 ]

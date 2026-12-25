@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,11 +54,17 @@ func TestDesktopCommand(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, c := range tc.Commands {
-				args := shellArgs(t, home, c)
+			script := strings.Join(tc.Commands, "\n")
+			calls := shellCalls(t, home, script, 0)
+			for _, args := range calls {
 				if code := h.run(args...); code != 0 {
-					t.Fatalf("%s: exit code %d\n%s", c, code, h.errs())
+					t.Fatalf("%q: exit code %d\n%s", args, code, h.errs())
 				}
+			}
+			// A command that fails stops the next ones: they would
+			// change the sandbox that has the name already.
+			if n := len(shellCalls(t, home, script, 1)); n != 1 {
+				t.Errorf("the shell ran %d commands after a failed one, want none:\n%s", n-1, script)
 			}
 			var got api.SandboxCreate
 			h.body("POST", "/v1/sandboxes", &got)
@@ -99,17 +106,27 @@ func jsonText(t *testing.T, v any) string {
 	return string(b)
 }
 
-// shellArgs returns the arguments that a shell gives to sandpit for a
-// command line.
-func shellArgs(t *testing.T, home, line string) []string {
+// shellCalls returns the arguments of each call of sandpit in a script. code
+// is the exit code of each call.
+func shellCalls(t *testing.T, home, script string, code int) [][]string {
 	t.Helper()
-	cmd := exec.Command("sh", "-c", `sandpit() { printf '%s\0' "$@"; }`+"\n"+line)
+	// An argument has no control character, so a call ends with one.
+	const end = "\x1e"
+	cmd := exec.Command("sh", "-c", fmt.Sprintf(`sandpit() { printf '%%s\0' "$@" "$(printf '\036')"; return %d; }`, code)+"\n"+script)
 	cmd.Dir = home
 	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
 	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("%s: %v", line, err)
+	if err != nil && code == 0 {
+		t.Fatalf("%s: %v", script, err)
 	}
-	args := strings.Split(string(out), "\x00")
-	return args[:len(args)-1]
+	var calls [][]string
+	args := []string{}
+	for _, a := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		if a != end {
+			args = append(args, a)
+			continue
+		}
+		calls, args = append(calls, args), nil
+	}
+	return calls
 }

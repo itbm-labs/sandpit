@@ -237,6 +237,29 @@ describe("New sandbox dialog", () => {
     expect(describedBy(name)).toContain("A sandbox has this name already.");
     type(dialog, "Name", "other");
     expect(describedBy(name)).toBe("Leave the name empty to use the default name.");
+    // The daemon has the absolute path of the folder.
+    type(dialog, "Name", "");
+    type(dialog, "Workspace folder", "~/src/sandpit");
+    await waitFor(() => expect(describedBy(name)).toContain("Create opens it."));
+  });
+
+  it("shows the default name after the folder, and tells when another sandbox has it", async () => {
+    mockState().sandboxes[0].name = "claude-api";
+    renderScreen();
+    const dialog = await openDialog();
+    const name = within(dialog).getByLabelText("Name") as HTMLInputElement;
+    expect(name.placeholder).toBe("");
+    type(dialog, "Workspace folder", "~/src/new");
+    expect(name.placeholder).toBe("claude-new");
+    expect(describedBy(name)).toBe("Leave the name empty to use the default name.");
+    type(dialog, "Workspace folder", "/srv/api");
+    expect(name.placeholder).toBe("claude-api");
+    expect(describedBy(name)).toContain("Another sandbox has the name claude-api, so Sandpit adds a suffix to it.");
+    // The commands need the name for the rule, so they take a free one.
+    fireEvent.change(within(dialog).getByLabelText("Network"), { target: { value: "deny-all" } });
+    expect(commandText(dialog)).toContain("--name claude-api-2 --no-start &&\n");
+    fireEvent.change(within(dialog).getByLabelText("Mode"), { target: { value: "mountless" } });
+    expect(name.placeholder).toBe("claude-mountless");
   });
 
   it("copies the command of the CLI", async () => {
@@ -402,7 +425,7 @@ describe("the guide to the first sandbox", () => {
     await waitFor(() => expect(within(el).getByTestId("setup-check").textContent).toBe("This computer is ready, with 1 warning."));
     // Only the problems show, with what to do.
     expect(within(el).getAllByTestId("setup-problem").map((p) => p.textContent)).toEqual([
-      "Warning/dev/kvm is not available.Turn on virtualisation in the firmware settings.",
+      "Warningkvm: /dev/kvm is not available.Turn on virtualisation in the firmware settings.",
     ]);
     expect(card(el, "claude").textContent).toContain("First download");
     await waitFor(() => expect(within(el).getByTestId("setup-secret").textContent).toBe("Claude Code needs an account or an API key of Anthropic."));

@@ -22,7 +22,7 @@ import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
-import { href } from "../../lib/router.ts";
+import { href, pathFor } from "../../lib/router.ts";
 import { type api, NetworkService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { ApprovalsOffer, useApprovalSettings } from "../approvals/ApprovalsOff.tsx";
@@ -186,8 +186,9 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
           Refresh
         </button>
         <span className="muted">
-          The list shows the last {LogLimit} decisions, then new ones as they come. Manage all rules on the{" "}
-          <a href={href("/policy")}>Network policy</a> screen.
+          The list shows the last {LogLimit} decisions, then new ones as they come. The rules of this sandbox are on its{" "}
+          <a href={href(pathFor("/sandboxes/:id/:tab", { id: sandboxID, tab: "settings" }))}>Settings</a> tab. The rules for all sandboxes are on the <a href={href("/policy")}>Network policy</a>{" "}
+          screen.
         </span>
       </div>
       {error ? <ErrorNote error={error} title="Cannot load the network decisions" /> : null}

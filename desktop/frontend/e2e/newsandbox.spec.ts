@@ -49,6 +49,22 @@ test("the Advanced section is closed, and Create opens it at a mistake", async (
   ]);
 });
 
+test("a line over the buttons tells that the dialog has more below", async ({ page }) => {
+  const dialog = await open(page);
+  const body = dialog.locator(".dialog-body");
+  const foot = dialog.locator(".dialog-foot");
+  const shadow = () => foot.evaluate((el) => getComputedStyle(el).boxShadow);
+  await dialog.getByTestId("advanced").locator("summary").click();
+  await expect(body).toHaveAttribute("data-more", "true");
+  expect(await shadow()).not.toBe("none");
+  await body.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(body).toHaveAttribute("data-more", "false");
+  expect(await shadow()).toBe("none");
+  // A section that opens makes the content longer.
+  await dialog.getByText("Command of the CLI").click();
+  await expect(body).toHaveAttribute("data-more", "true");
+});
+
 test("a problem that shows does not move the button under the mouse", async ({ page }) => {
   const dialog = await open(page);
   await dialog.getByTestId("advanced").locator("summary").click();

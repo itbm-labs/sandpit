@@ -14,9 +14,12 @@ export interface CommandOptions {
   host: string;
   /** windows tells that the terminal of this computer has PowerShell. */
   windows: boolean;
+  /** taken are the names of the sandboxes that the daemon has. */
+  taken?: readonly string[];
 }
 
 export interface Commands {
+  /** lines are one text for a shell: a command that fails stops the next ones. */
   lines: string[];
   /** problem tells why the CLI cannot do the same. The lines are then empty. */
   problem: string;
@@ -65,8 +68,31 @@ function withoutDrive(path: string, windows: boolean): string {
   return windows ? path.replace(/^[A-Za-z]:(?=[\\/])/, "") : path;
 }
 
+/** freeName returns a name, or the name with the first number that no other sandbox has. The daemon leaves 5 characters for a suffix. */
+function freeName(name: string, taken: readonly string[]): string {
+  let free = name;
+  for (let i = 2; taken.includes(free); i++) {
+    free = `${name}-${i}`;
+  }
+  return free;
+}
+
+/**
+ * chain returns the lines of commands that depend on each other. When the
+ * create fails, for example because another sandbox has the name, the next
+ * commands must not change that sandbox. Windows PowerShell 5 has no "&&".
+ */
+function chain(commands: readonly string[], windows: boolean): string[] {
+  const last = commands.length - 1;
+  if (!windows) {
+    return commands.map((c, i) => (i < last ? `${c} &&` : c));
+  }
+  const pad = (n: number) => "  ".repeat(n);
+  return [...commands.map((c, i) => pad(i) + (i < last ? `${c}; if ($?) {` : c)), ...commands.slice(1).map((_, i) => `${pad(last - 1 - i)}}`)];
+}
+
 /** commandsOf returns the commands for a create request of the dialog. */
-export function commandsOf({ request: r, network, host, windows }: CommandOptions): Commands {
+export function commandsOf({ request: r, network, host, windows, taken = [] }: CommandOptions): Commands {
   const q = (s: string) => quote(s, windows);
   const sandpit = host ? ["sandpit", "--host", q(host)] : ["sandpit"];
   const mode = r.mode || "direct";
@@ -78,8 +104,9 @@ export function commandsOf({ request: r, network, host, windows }: CommandOption
   if (mode !== "direct") {
     words.push("--mode", q(mode));
   }
-  // A rule needs the name of the sandbox.
-  const name = r.name || (network ? defaultName(r.agent, folder) : "");
+  // A rule needs the name of the sandbox. The name must be free, because the
+  // daemon adds a suffix only to a name that it makes itself.
+  const name = r.name || (network ? freeName(defaultName(r.agent, folder), taken) : "");
   const flag = (f: string, v: string | null | undefined) => {
     if (v) {
       words.push(f, q(v));
@@ -135,12 +162,12 @@ export function commandsOf({ request: r, network, host, windows }: CommandOption
   if (r.agent_args?.length) {
     words.push("--", ...r.agent_args.map(q));
   }
-  const lines = [words.join(" ")];
+  const commands = [words.join(" ")];
   if (network) {
-    lines.push([...sandpit, "policy", network === "allow-all" ? "allow" : "deny", "network", q("**"), "--sandbox", q(name)].join(" "));
+    commands.push([...sandpit, "policy", network === "allow-all" ? "allow" : "deny", "network", q("**"), "--sandbox", q(name)].join(" "));
     if (r.start !== false) {
-      lines.push([...sandpit, "start", q(name)].join(" "));
+      commands.push([...sandpit, "start", q(name)].join(" "));
     }
   }
-  return { lines, problem: "" };
+  return { lines: chain(commands, windows), problem: "" };
 }

@@ -16,7 +16,7 @@ import { Limits } from "../../lib/text.ts";
 import { doctorBadge, DoctorStatusText } from "../settings/model.ts";
 import { AgentPicker, useAgentTemplates } from "./AgentPicker.tsx";
 import { appliesTo, checkForm, newForm } from "./create.ts";
-import { useComputer } from "./folder.ts";
+import { useComputer, useFolder } from "./folder.ts";
 import { FolderField } from "./FolderField.tsx";
 import { Modes } from "./model.ts";
 import { createSandbox } from "./NewSandboxDialog.tsx";
@@ -84,7 +84,10 @@ function HostCheck() {
             <li key={i} data-testid="setup-problem">
               <span className={`badge ${doctorBadge(c.status)}`}>{DoctorStatusText[c.status] ?? DoctorStatusText.warn}</span>
               <div>
-                <Untrusted value={c.message} max={Limits.message} />
+                <strong>
+                  <Untrusted value={c.name} max={Limits.short} />
+                </strong>
+                : <Untrusted value={c.message} max={Limits.message} />
                 {c.hint ? (
                   <p className="muted">
                     <Untrusted value={c.hint} max={Limits.message} />
@@ -123,6 +126,7 @@ export function Setup({ onCreated }: SetupProps) {
   const [saving, setSaving] = useState(false);
   const id = useId();
   const facts = useComputer();
+  const found = useFolder(folder, facts);
   const { problems, missing, request } = checkForm({ ...newForm(), agent, mode, workspace: folder }, facts);
   const ready = !problems.workspace && !missing.workspace;
 
@@ -157,7 +161,7 @@ export function Setup({ onCreated }: SetupProps) {
       <Step n={4} title="Select a folder" testId="setup-step-folder">
         <form id={`${id}-form`} className="setup-form" onSubmit={(e) => void submit(e)}>
           {appliesTo(mode).folder ? (
-            <FolderField id="setup-workspace" value={folder} onChange={setFolder} onError={setError} mode={mode} problem={problems.workspace} facts={facts} />
+            <FolderField id="setup-workspace" value={folder} onChange={setFolder} onError={setError} mode={mode} problem={problems.workspace} folder={found} />
           ) : null}
           <div className="field">
             <label htmlFor={`${id}-mode`}>Mode</label>

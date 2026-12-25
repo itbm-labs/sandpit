@@ -239,7 +239,9 @@ shows what to change. The daemon then checks all values again. The dialog
 keeps your values after an error.
 
 If a sandbox has the same agent, folder and mode, **Create** opens that
-sandbox. To make another sandbox, type a name.
+sandbox. To make another sandbox, type a name. The grey text in **Name**
+shows the default name. When another sandbox has this name, Sandpit adds a
+suffix to it.
 
 #### The other options of a new sandbox
 
@@ -258,7 +260,7 @@ The title shows how many options you changed.
 | **More folders** | More folders of your computer that the sandbox gets. A new row is read-only. |
 | **Shadow folders** | Paths in the workspace that get their own folder in the sandbox, for example `node_modules`. |
 | **Branch of a new Git worktree** | Sandpit makes a Git worktree with this branch, and the sandbox uses it as its workspace. |
-| **Network** | The policy of this computer, all hosts or no hosts. All hosts and no hosts add a rule for this sandbox before it starts. |
+| **Network** | The policy of this computer, all hosts or no hosts. All hosts and no hosts add a rule for this sandbox before it starts. You can remove the rule on the **Settings** tab of the sandbox. |
 | **Let the agent sign with SSH keys of this computer** | The sandbox can use the keys that you select. Sandpit asks you before each signature. |
 | **Give the agent the MCP servers of Sandpit** | Clear the box to turn the MCP gateway off for this sandbox. |
 
@@ -267,7 +269,7 @@ The dialog shows only the options that the workspace mode has.
 **Command of the CLI** shows the command that makes the same sandbox in a
 terminal. **Copy** copies the command. With a choice in **Network**, there
 are more commands: one makes the sandbox, one adds the rule, and one starts
-the sandbox.
+the sandbox. When one of them fails, the next ones do not run.
 
 #### Agents that need a first download
 
@@ -425,8 +427,9 @@ row has one button: **Allow** for a host that Sandpit denies, and **Deny**
 for a host that it allows. The button adds a rule for the host and port of
 the row, for this sandbox or for all sandboxes. The rule applies to new
 connections, and the row shows what Sandpit does now. A deny rule always
-wins. To allow its host, remove the rule on the **Network policy** screen or
-on the **Settings** tab.
+wins. To allow its host, remove the rule. The rules of the sandbox are on its
+**Settings** tab, and the rules for all sandboxes are on the
+**Network policy** screen.
 
 A network rule does not change some rows. Such a row has no button:
 

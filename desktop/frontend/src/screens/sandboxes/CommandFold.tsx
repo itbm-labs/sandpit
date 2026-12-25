@@ -40,7 +40,7 @@ export function CommandFold({ commands }: CommandFoldProps) {
         ) : (
           <>
             <label htmlFor="ns-command" className="help">
-              {commands.lines.length > 1 ? "These commands make the same sandbox in a terminal." : "This command makes the same sandbox in a terminal."}
+              {commands.lines.length > 1 ? "These commands make the same sandbox in a terminal. When one of them fails, the next ones do not run." : "This command makes the same sandbox in a terminal."}
             </label>
             <textarea
               id="ns-command"

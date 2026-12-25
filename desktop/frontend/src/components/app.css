@@ -1222,7 +1222,15 @@ table.table {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 0 20px;
+  margin-top: -15px;
+  padding: 14px 20px 0;
+  border-top: 1px solid transparent;
+}
+
+/* The body has more content below its lower edge. */
+.dialog-body[data-more="true"] ~ .dialog-foot {
+  border-top-color: var(--border);
+  box-shadow: 0 -9px 9px -9px rgb(0 0 0 / 45%);
 }
 
 .dialog-held {

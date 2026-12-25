@@ -1,16 +1,15 @@
 // <FolderField> is the field for the workspace folder of a new sandbox, with
 // a button that opens the folder dialog of the computer and a list of the
-// last folders. It looks at the folder and tells what does not fit the mode.
+// last folders. It tells what does not fit the mode.
 
 import { Field } from "../../components/Field.tsx";
 import { Menu } from "../../components/Menu.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt, useCall } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
-import { AppService } from "../../lib/services.ts";
+import { AppService, type Folder } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import type { Facts } from "./create.ts";
-import { folderNote, useFolder } from "./folder.ts";
+import { folderNote } from "./folder.ts";
 
 /** maxRecent is the most folders in the list. */
 const maxRecent = 10;
@@ -25,11 +24,11 @@ export interface FolderFieldProps {
   /** worktree tells that the sandbox gets a new Git worktree of the folder. */
   worktree?: boolean;
   problem?: string;
-  facts: Facts;
+  /** folder is what the app found at the path (useFolder), or null. */
+  folder: Folder | null;
 }
 
-export function FolderField({ id, value, onChange, onError, mode, worktree = false, problem, facts }: FolderFieldProps) {
-  const folder = useFolder(value, facts);
+export function FolderField({ id, value, onChange, onError, mode, worktree = false, problem, folder }: FolderFieldProps) {
   const note = folderNote(folder, mode, worktree);
   const { data: recent } = useCall(() => AppService.RecentFolders(), []);
   const folders = (recent ?? []).slice(0, maxRecent);

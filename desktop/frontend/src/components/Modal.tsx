@@ -1,6 +1,7 @@
 // <Modal> is a dialog in the page, for forms and questions that do not
 // need a native dialog. The title and the buttons always show; only the
-// part between them scrolls.
+// part between them scrolls. A line over the buttons tells that this part
+// has more content below.
 //
 // The focus goes to the first field, or to the element with data-autofocus.
 // It stays in the dialog, and goes back to the element that opened the
@@ -185,6 +186,29 @@ export function Modal({ title, children, footer, onClose, wide, className, hideT
     } else {
       el.removeAttribute("tabindex");
     }
+  });
+
+  // The attribute data-more tells the CSS that there is more below. The
+  // content can grow with no render of the dialog, for example when the user
+  // opens a section.
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el) {
+      return;
+    }
+    const look = () => {
+      el.dataset.more = String(el.scrollHeight - el.scrollTop - el.clientHeight > 2);
+    };
+    look();
+    el.addEventListener("scroll", look, { passive: true });
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(look);
+    for (const part of [el, ...el.children]) {
+      ro?.observe(part);
+    }
+    return () => {
+      el.removeEventListener("scroll", look);
+      ro?.disconnect();
+    };
   });
 
   return createPortal(

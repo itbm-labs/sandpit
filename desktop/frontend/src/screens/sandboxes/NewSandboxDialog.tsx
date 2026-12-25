@@ -22,7 +22,7 @@ import { AgentPicker, useAgentTemplates } from "./AgentPicker.tsx";
 import { commandsOf } from "./command.ts";
 import { CommandFold } from "./CommandFold.tsx";
 import { appliesTo, checkForm, type Field as FieldName, fieldOrder, type Form, isAdvanced, newForm, type Problems } from "./create.ts";
-import { useComputer } from "./folder.ts";
+import { useComputer, useFolder } from "./folder.ts";
 import { FolderField } from "./FolderField.tsx";
 import { defaultName, hostFolder, Modes } from "./model.ts";
 import { SignIn } from "./SignIn.tsx";
@@ -46,18 +46,28 @@ export async function createSandbox(req: api.SandboxCreate, network: NetworkAcce
   return job ? { job } : { error: { code: Codes.internal, message: "The app did not start the job.", hint: "Try again." } };
 }
 
-/** nameNote tells about a sandbox that the daemon has already: with the name, or for the same agent, folder and mode. */
-export function nameNote(form: Form, sandboxes: readonly api.Sandbox[]): string {
+/**
+ * nameNote tells about a sandbox that the daemon has already: with the name,
+ * or for the same agent, folder and mode. path is the absolute path of the
+ * folder, for example for "~/project", or "" when the app does not know it.
+ */
+export function nameNote(form: Form, sandboxes: readonly api.Sandbox[], path = ""): string {
   const name = form.name.trim();
   if (name !== "") {
     return sandboxes.some((s) => s.name === name) ? "A sandbox has this name already. Use another name." : "";
   }
-  const folder = form.workspace.trim().replace(/(.)\/+$/, "$1");
+  const folder = (path || form.workspace.trim()).replace(/(.)\/+$/, "$1");
   if (form.mode === "mountless" || form.worktree.trim() !== "" || folder === "") {
     return "";
   }
   const same = sandboxes.find((s) => s.agent === form.agent && s.mode === form.mode && hostFolder(s) === folder);
   return same ? `The sandbox ${cleanText(same.name, MaxName)} has this agent, folder and mode. Create opens it. To make another sandbox, type a name.` : "";
+}
+
+/** nameHelp is the help of the field for the name. name is the default name, or "" while the app does not know it. */
+export function nameHelp(name: string, sandboxes: readonly api.Sandbox[]): string {
+  const help = "Leave the name empty to use the default name.";
+  return name !== "" && sandboxes.some((s) => s.name === name) ? `${help} Another sandbox has the name ${name}, so Sandpit adds a suffix to it.` : help;
 }
 
 /**
@@ -127,6 +137,12 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
     }
   }
   const needsFolder = appliesTo(form.mode).folder;
+  const folder = useFolder(needsFolder ? form.workspace : "", facts);
+  const sandboxes = (rows ?? []).map((r) => r.sandbox);
+  // The default name comes from the folder, so there is none before it.
+  const workspace = needsFolder ? folder?.path || form.workspace.trim() : "";
+  const byDefault = needsFolder && workspace === "" ? "" : defaultName(form.agent, workspace);
+  const sameSandbox = nameNote(form, sandboxes, folder?.path);
   const backends = (info?.backends ?? []).filter((b) => b.available);
 
   useEffect(() => {
@@ -174,7 +190,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
     ? { lines: [], problem: "Correct the marked fields to see the command." }
     : Object.keys(checked.missing).length > 0
       ? { lines: [], problem: "Select a workspace folder to see the command." }
-      : commandsOf({ request: checked.request, network: checked.network, host: facts.host, windows: facts.windows });
+      : commandsOf({ request: checked.request, network: checked.network, host: facts.host, windows: facts.windows, taken: sandboxes.map((s) => s.name) });
   return (
     <Modal
       title="New sandbox"
@@ -228,15 +244,15 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
             mode={form.mode}
             worktree={form.worktree.trim() !== "" && appliesTo(form.mode).worktree}
             problem={visible.workspace}
-            facts={facts}
+            folder={folder}
           />
         ) : null}
         <Field
           id="ns-name"
           label="Name"
           problem={visible.name}
-          warning={nameNote(form, (rows ?? []).map((r) => r.sandbox)) || undefined}
-          help="Leave the name empty to use the default name."
+          warning={sameSandbox || undefined}
+          help={form.name.trim() === "" && sameSandbox === "" ? nameHelp(byDefault, sandboxes) : nameHelp("", [])}
         >
           {(control) => (
             <input
@@ -244,7 +260,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
               className="input"
               value={form.name}
               onChange={(e) => change({ name: e.target.value })}
-              placeholder={defaultName(form.agent, needsFolder ? form.workspace.trim() : "")}
+              placeholder={byDefault}
               autoComplete="off"
               autoCapitalize="off"
               spellCheck={false}
