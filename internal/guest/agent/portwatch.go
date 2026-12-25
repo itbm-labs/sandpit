@@ -30,8 +30,8 @@ import (
 //   - It reads the files only while the stream is open.
 //   - It waits portWatchActive between two reads while the guest has
 //     output or requests, and portWatchIdle when there is none for
-//     portWatchCalm. A program that starts to listen mostly tells it on its
-//     output.
+//     portWatchCalm. New output and a new request end the long wait: a
+//     program that starts to listen mostly tells it on its output.
 //   - It waits at least portWatchCostFactor times the duration of the last
 //     read, for a guest with many connections.
 //   - It looks for the program of a socket one time only, when the socket
@@ -109,16 +109,11 @@ func (a *agent) portWatch(st net.Conn) {
 	var (
 		seen   = a.activity.Load()
 		active = time.Now()
-		wait   = portWatchActive
+		least  = portWatchActive
+		most   = portWatchActive
+		busy   = func() bool { return a.activity.Load() != seen }
 	)
-	for {
-		select {
-		case <-closed:
-			return
-		case <-a.quit:
-			return
-		case <-time.After(wait):
-		}
+	for portWatchPause(least, most, portWatchActive, busy, closed, a.quit) {
 		start := time.Now()
 		list, err := s.next(last)
 		if err != nil {
@@ -139,19 +134,37 @@ func (a *agent) portWatch(st net.Conn) {
 		if n := a.activity.Load(); n != seen {
 			seen, active = n, start
 		}
-		wait = portWatchWait(start.Sub(active), cost)
+		least, most = portWatchWait(start.Sub(active), cost)
 	}
 }
 
-// portWatchWait returns the time until the next read. calm is the time
-// with no activity in the guest, and cost is the duration of the last
-// read.
-func portWatchWait(calm, cost time.Duration) time.Duration {
-	wait := portWatchActive
-	if calm >= portWatchCalm {
-		wait = portWatchIdle
+// portWatchWait returns the shortest and the longest time until the next
+// read. calm is the time with no activity in the guest, and cost is the
+// duration of the last read.
+func portWatchWait(calm, cost time.Duration) (least, most time.Duration) {
+	least = max(portWatchActive, min(cost*portWatchCostFactor, time.Minute))
+	if calm < portWatchCalm {
+		return least, least
 	}
-	return max(wait, min(cost*portWatchCostFactor, time.Minute))
+	return least, max(least, portWatchIdle)
+}
+
+// portWatchPause waits for the time least, and then until busy returns
+// true. It waits at most for the time most, and calls busy after each step.
+// It returns false when closed or end closes.
+func portWatchPause(least, most, step time.Duration, busy func() bool, closed, end <-chan struct{}) bool {
+	for wait := least; ; wait = min(step, most) {
+		select {
+		case <-closed:
+			return false
+		case <-end:
+			return false
+		case <-time.After(wait):
+		}
+		if most -= wait; most <= 0 || busy() {
+			return true
+		}
+	}
 }
 
 // agentPID returns the PID of the agent session, or 0 when it does not

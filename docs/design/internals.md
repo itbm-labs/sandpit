@@ -930,7 +930,7 @@ The runtime of each sandbox keeps one `port.watch` stream open
 sockets from `/proc/net/tcp` and `/proc/net/tcp6` and sends the full list
 again when it changes, with at most 64 ports. It looks each 2 seconds after
 an exec, an attach or data of a session, and each 10 seconds when nothing
-occurred for one minute. When a scan is slow, it waits at least 100 times
+occurred for one minute. New activity ends the long wait. When a scan is slow, it waits at least 100 times
 the time of the scan. It looks for the program of a socket in `/proc/*/fd`
 only when a new socket is in the list. So a sandbox in which nothing changes
 has almost no cost. With no open stream, the guest agent looks at nothing.

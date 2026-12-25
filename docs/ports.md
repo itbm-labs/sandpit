@@ -209,7 +209,8 @@ These rules apply:
   loopback address of the guest and on all addresses.
 - The list has at most 64 ports for each sandbox.
 - The guest agent looks for new ports each 2 seconds while something
-  occurs in the sandbox. In a quiet sandbox, it looks each 10 seconds.
+  occurs in the sandbox. In a quiet sandbox, it looks each 10 seconds, until
+  a program writes output or a command starts.
 - The CLI does not show the ports that the coding agent itself listens on,
   for example for its login.
 - The program name comes from the sandbox. A program can select its own

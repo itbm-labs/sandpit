@@ -158,17 +158,42 @@ func TestPortProcessName(t *testing.T) {
 }
 
 func TestPortWatchWait(t *testing.T) {
-	for _, tc := range []struct{ calm, cost, want time.Duration }{
-		{0, 0, portWatchActive},
-		{portWatchCalm - 1, time.Millisecond, portWatchActive},
-		{portWatchCalm, time.Millisecond, portWatchIdle},
-		{0, 50 * time.Millisecond, 5 * time.Second},
-		{portWatchCalm, 50 * time.Millisecond, portWatchIdle},
-		{0, time.Hour, time.Minute},
+	for _, tc := range []struct{ calm, cost, least, most time.Duration }{
+		{0, 0, portWatchActive, portWatchActive},
+		{portWatchCalm - 1, time.Millisecond, portWatchActive, portWatchActive},
+		{portWatchCalm, time.Millisecond, portWatchActive, portWatchIdle},
+		{0, 50 * time.Millisecond, 5 * time.Second, 5 * time.Second},
+		{portWatchCalm, 50 * time.Millisecond, 5 * time.Second, portWatchIdle},
+		{0, time.Hour, time.Minute, time.Minute},
+		{portWatchCalm, time.Hour, time.Minute, time.Minute},
 	} {
-		if got := portWatchWait(tc.calm, tc.cost); got != tc.want {
-			t.Errorf("portWatchWait(%v, %v) = %v, want %v", tc.calm, tc.cost, got, tc.want)
+		if least, most := portWatchWait(tc.calm, tc.cost); least != tc.least || most != tc.most {
+			t.Errorf("portWatchWait(%v, %v) = %v, %v, want %v, %v", tc.calm, tc.cost, least, most, tc.least, tc.most)
 		}
+	}
+}
+
+// Activity ends the long wait of a quiet guest, but not the shortest wait.
+func TestPortWatchPause(t *testing.T) {
+	const ms = time.Millisecond
+	open := make(chan struct{})
+	yes, no := func() bool { return true }, func() bool { return false }
+	start := time.Now()
+	if !portWatchPause(30*ms, 10*time.Minute, ms, yes, open, open) || time.Since(start) < 30*ms || time.Since(start) > 5*time.Minute {
+		t.Errorf("with activity: %v", time.Since(start))
+	}
+	n := 0
+	if !portWatchPause(ms, 10*time.Minute, ms, func() bool { n++; return n == 5 }, open, open) || n != 5 {
+		t.Errorf("activity after some time: %d questions", n)
+	}
+	start = time.Now()
+	if !portWatchPause(10*ms, 50*ms, 20*ms, no, open, open) || time.Since(start) < 50*ms {
+		t.Errorf("with no activity: %v", time.Since(start))
+	}
+	shut := make(chan struct{})
+	close(shut)
+	if portWatchPause(time.Hour, time.Hour, time.Hour, no, shut, open) || portWatchPause(time.Hour, time.Hour, time.Hour, no, open, shut) {
+		t.Error("the wait does not end with the stream or the guest")
 	}
 }
 
