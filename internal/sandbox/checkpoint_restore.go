@@ -232,6 +232,9 @@ func (m *manager) restoreCheckpoint(_ context.Context, req RestoreRequest) (*Ope
 		out, _ := m.snapshot(e)
 		out.PortStatus = m.portStatus(e)
 		out.Warnings = append(out.Warnings, r.warnings...)
+		if err != nil && r.changing {
+			err = &pastCancelError{err}
+		}
 		return out, nil, err
 	})
 }
@@ -260,7 +263,10 @@ type restore struct {
 	disk, ws bool
 	progress func(string)
 
-	stopped  bool
+	stopped bool
+	// changing tells that the restore changes the sandbox (step 5). A
+	// cancel has no effect any more.
+	changing bool
 	safety   *Checkpoint
 	warnings []string
 }
@@ -383,6 +389,7 @@ func (r *restore) locked(ctx context.Context) error {
 	journal = true
 	m.step("restore-journal")
 	// From here on, a cancel has no effect: the restore runs to its end.
+	r.changing = true
 	ctx = context.WithoutCancel(ctx)
 	if r.disk {
 		r.progress("changing the disk of the sandbox")
