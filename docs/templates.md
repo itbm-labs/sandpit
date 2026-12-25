@@ -239,8 +239,8 @@ $ sandpit template build --official claude-code
 The daemon looks for a new base template, and downloads only the layers
 that changed. It does not download the agent again. The new image gets the
 name of the official template, and the old image loses it. New sandboxes
-use the new image. Remove and make a sandbox again
-to give it the new image.
+use the new image. To give the new image to an existing sandbox, remove the
+sandbox and make it again.
 
 ### Use another base template
 
