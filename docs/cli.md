@@ -2131,6 +2131,66 @@ Prune removes the builder sandboxes that keep a build cache. It does not
 remove a builder sandbox that a build uses now. The next build starts with
 an empty cache. Templates and kits stay.
 
+### sandpit template export
+
+Export a template to an image archive.
+
+```text
+sandpit template export REF -o FILE [flags]
+```
+
+Export writes a template to the image archive FILE on this computer. REF is
+the name or the ID of a template. With -o -, export writes the archive to
+its standard output.
+
+The archive is an OCI image layout and also a Docker archive. On another
+computer, use sandpit template load FILE or docker load -i FILE.
+
+First, the daemon examines the complete image for secret material: the
+secrets that Sandpit stores, and the placeholders of the sandboxes. When it
+finds secret material, export stops and names the files. The daemon cannot
+find a secret that it does not store, so examine an image with private
+data yourself before you give it to another person.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-o, --output STRING` | Image archive FILE to write, or - for the standard output. |
+
+Examples:
+
+```console
+$ sandpit template export my-tools:1 -o my-tools.tar
+$ sandpit template export my-tools:1 -o - | gzip > my-tools.tar.gz
+```
+
+### sandpit template load
+
+Load a template from an image archive.
+
+```text
+sandpit template load [--tag NAME] FILE [flags]
+```
+
+Load makes a template from the image archive FILE on this computer: a file
+of sandpit template export or docker save, or the tar file of an OCI image
+layout. The archive must have one image. The template gets the name in the
+archive, or the name NAME.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--tag STRING` | Name of the new template, for example my-template:1. |
+
+Examples:
+
+```console
+$ sandpit template load my-tools.tar
+$ sandpit template load --tag my-tools:2 my-tools.tar
+```
+
 ### sandpit template ls
 
 List the templates on the host.
@@ -2177,6 +2237,34 @@ Examples:
 $ sandpit template pull registry.example.com/team/codex:1
 $ sandpit template pull docker-archive:/tmp/my-template.tar
 $ sandpit --host build template pull --tag my-template:1 oci-layout:./out:1
+```
+
+### sandpit template push
+
+Push a template to a registry.
+
+```text
+sandpit template push REF REGISTRY/NAME[:TAG]
+```
+
+Push copies a template to a registry. REF is the name or the ID of a
+template, and REGISTRY/NAME:TAG is the new name in the registry. The
+default TAG is latest.
+
+The daemon pushes from its host with the registry logins of the host user:
+the file of docker login, and its credential helpers. On another computer,
+use sandpit template pull REGISTRY/NAME:TAG.
+
+First, the daemon examines the complete image for secret material, as
+sandpit template export does. When it finds secret material, push stops and
+names the files.
+
+Press Ctrl-C to cancel the push.
+
+Examples:
+
+```console
+$ sandpit template push my-tools:1 ghcr.io/acme/my-tools:1
 ```
 
 ### sandpit template rm

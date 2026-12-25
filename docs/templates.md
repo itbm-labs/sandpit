@@ -307,6 +307,9 @@ version, and the builder sandbox does not have the image.
 | Pull a template | `sandpit template pull ghcr.io/itbm-labs/sandpit/base:1` |
 | Build an official agent template | `sandpit template build --official claude-code` |
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
+| Write a template to a file | `sandpit template export my-template:1 -o my-template.tar` |
+| Load a template from a file | `sandpit template load my-template.tar` |
+| Push a template to a registry | `sandpit template push my-template:1 ghcr.io/acme/my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
 | Show the disk use | `sandpit df` |
 | Show the builder sandboxes with the build cache | `sandpit template cache ls` |
@@ -378,6 +381,42 @@ only that image.
 $ sandpit --host build template pull --tag claude-pg:1 docker-archive:/tmp/claude-pg.tar
 $ sandpit --host build template pull oci-layout:./out:1
 ```
+
+### Give a template to another computer
+
+With a file:
+
+```console
+$ sandpit template export my-template:1 -o my-template.tar
+$ scp my-template.tar other:
+$ ssh other sandpit template load my-template.tar
+```
+
+The file is an OCI image layout and also a Docker archive, so
+`docker load -i my-template.tar` works too. `sandpit template load` also
+reads a file of `docker save`. `--tag NAME` gives the template another name.
+
+With a registry:
+
+```console
+$ sandpit template push my-template:1 ghcr.io/acme/my-template:1
+$ ssh other sandpit template pull ghcr.io/acme/my-template:1
+```
+
+The daemon pushes on its host. It uses the registry logins of the host user:
+`~/.docker/config.json` and the Docker credential helpers. Log in first, for
+example with `docker login ghcr.io`.
+
+Before the export and the push, the daemon looks in all the layers and in the
+configuration of the image for these values:
+
+- each secret in the [secret store](credentials.md), in all scopes, with 8
+  bytes or more
+- the placeholders of your sandboxes
+
+When it finds one, the command stops and names the files. Nothing leaves the
+host. The daemon cannot find a secret that it does not store. Examine a
+template with private data yourself before you give it to another person.
 
 ### Base disks
 

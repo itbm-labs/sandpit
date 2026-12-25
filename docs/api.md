@@ -288,6 +288,8 @@ with an operation object:
 | `template.save` | `POST /v1/templates/save` | The full reference of the new template, for example `docker.io/library/my-template:1`. |
 | `secret.login` | `POST /v1/secrets/{scope}/{name}/login` | The secret, as `<scope>/<name>`. |
 | `template.import` | `POST /v1/templates/import` | The reference of the new template. |
+| `template.push` | `POST /v1/templates/push` | The full reference in the registry. |
+| `builder.release` | `POST /v1/sandboxes/{id}/release` | The ID of the builder sandbox. |
 | `kit.pull` | `POST /v1/kits/pull` | The kit reference. |
 | `sandbox.recreate` | `POST /v1/sandboxes/{id}/recreate` | The sandbox ID. |
 | `sandbox.import` | `POST /v1/sandboxes/import` | The name of the new sandbox. |
@@ -313,15 +315,15 @@ time between two requests. The SDKs do all of this in their `wait` function.
 
 - A failed operation has `error`, with the fields of an error answer.
 - When it ends, an operation has `sandbox` with the sandbox, and a
-  `template.pull`, a `template.save` or a `template.import` has `template`
-  with the template.
+  `template.pull`, a `template.save`, a `template.import` or a
+  `template.push` has `template` with the template.
 - A `secret.login` or an `mcp.login` has `login`, which tells you what to
   do. Only the answers of the API have `login`, and only for a caller with
   the `admin` scope. The `operation` events never have it. See
   [OAuth logins](#oauth-logins).
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
   has not ended: `secret.login`, `mcp.login`, `template.save`,
-  `template.import`, `kit.pull` and `sandbox.import`. A cancel of a login
+  `template.import`, `template.push`, `kit.pull` and `sandbox.import`. A cancel of a login
   needs the `admin` scope. The answer is `202` with the operation. The
   operation then ends in the state `failed`, with the code `conflict` and
   the message "the operation was cancelled". An operation of another kind,
@@ -1084,6 +1086,8 @@ An approval has a `kind`:
 | List the templates | `GET /v1/templates` |
 | Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/itbm-labs/sandpit/base:1"}`. The daemon does not pull or build an official agent template (`sandpit.invalid/...`): the CLI builds it (see [Templates](templates.md#agent-templates-on-first-use)). |
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
+| Export a template as a tar stream | `GET /v1/templates/{id}/archive` |
+| Push a template to a registry | `POST /v1/templates/push` with `{"template": "my-template:1", "destination": "ghcr.io/acme/my-template:1"}` |
 | Import a template from a tar stream | `POST /v1/templates/import?format=docker-archive&tag=my-template:1` with an `application/x-tar` body |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
 | Daemon and host information | `GET /v1/system/info` |
@@ -1221,6 +1225,20 @@ $ docker save my-template:1 | curl --unix-socket "$SOCK" -X POST \
 - The stream is untrusted data. The daemon checks each digest and size.
 - A `run` token must give `tag`. An `admin` token can use the names in
   the image.
+
+### Export and push a template
+
+`GET /v1/templates/{id}/archive` gives an `application/x-tar` stream that is
+an OCI image layout and also a Docker archive. `POST /v1/templates/push`
+copies the template to a registry with the registry credentials of the daemon
+host. The answer is `202` with an operation of the kind `template.push`, which
+you can cancel. The two need the scope `admin`, because the image and the
+registry credentials belong to the host user.
+
+First, the daemon looks for the stored secrets and the placeholders in the
+image. When it finds one, the answer of the export is `409 conflict` with the
+names of the files, and the push operation fails with the same error. An
+error in the middle of the export breaks the connection.
 
 ### The registry mirror
 
@@ -1797,6 +1815,9 @@ endpoints:
 | Empty the cache of the registry mirror | `ClearMirror(ctx)`, which returns the freed bytes |
 | Get or change the defaults of new sandboxes | `DaemonSettings(ctx)`, `UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{...})` |
 | Stop the daemon | `ShutdownDaemon(ctx)` |
+| Export a template as a tar stream | `ExportTemplate(ctx, id)` |
+| Push a template to a registry | `PushTemplate(ctx, id, destination)` |
+| Renew and release a builder sandbox, and remove the build cache | `RenewLease(ctx, id, lease)`, `ReleaseBuilder(ctx, id, lease, keep)`, `ClearBuildCache(ctx)` |
 | Import a template from a tar stream | `ImportTemplate(ctx, r, client.ImportTemplateOptions{Format: ..., Tag: ...})` |
 | List, pull, inspect and remove kits | `ListKits(ctx)`, `PullKit(ctx, ref)`, `InspectKit(ctx, api.KitInspectRequest{...})`, `RemoveKit(ctx, id)` |
 | List, give and remove kit grants | `ListKitGrants(ctx)`, `PutKitGrant(ctx, api.KitGrantRequest{...})`, `DeleteKitGrant(ctx, id)` |
@@ -1817,7 +1838,7 @@ endpoints:
 | Use a credential helper | `SetSecretHelper(ctx, scope, name, api.SecretHelperRef{...})`, `SecretHelpers(ctx)`, `SecretHelperKeys(ctx, name)` |
 | List the driver plug-ins | `DriverPlugins(ctx)` |
 
-`SandboxPatch`, `ExportSandbox` and `PolicyLogOCSF` return a stream. Close
+`SandboxPatch`, `ExportSandbox`, `ExportTemplate` and `PolicyLogOCSF` return a stream. Close
 it after use. When a read of the stream returns an error, the data is not
 complete: do not use it.
 
