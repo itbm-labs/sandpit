@@ -16,6 +16,7 @@
   --link: #2560c8;
   --hover: #e6eaf1;
   --danger: #c4372f;
+  --danger-text: #ffffff;
   --danger-bg: #fdecea;
   --warn: #9a6200;
   --warn-bg: #fff5d6;
@@ -39,6 +40,7 @@
     --link: #7aa5f5;
     --hover: #262c37;
     --danger: #f0756c;
+    --danger-text: #2a0907;
     --danger-bg: #3a1f1d;
     --warn: #f0c060;
     --warn-bg: #352a12;
@@ -202,7 +204,7 @@ kbd {
   padding: 0 6px;
   border-radius: 10px;
   background: var(--danger);
-  color: #fff;
+  color: var(--danger-text);
   font-size: 12px;
   text-align: center;
 }
@@ -326,7 +328,7 @@ main:focus {
 .btn.danger.solid {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--danger-text);
 }
 
 .btn.small {

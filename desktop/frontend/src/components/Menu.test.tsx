@@ -99,4 +99,22 @@ describe("<Menu>", () => {
     press("Escape");
     expect(document.activeElement).toBe(trigger());
   });
+
+  // A screen reader reads nothing outside a dialog with aria-modal.
+  it("is a part of the dialog that has its button, and Escape closes only the menu", () => {
+    const onClose = vi.fn();
+    render(
+      <Modal title="Box" onClose={onClose}>
+        <Menu label="More" items={items()} />
+      </Modal>,
+    );
+    fireEvent.click(trigger());
+    expect(screen.getByRole("dialog").contains(screen.getByRole("menu"))).toBe(true);
+    press("ArrowDown");
+    expect(focused()).toBe("Network");
+    press("Escape");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger());
+  });
 });

@@ -233,10 +233,6 @@ th[aria-sort="descending"] .th-sort::after {
 }
 
 .form-group {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -247,10 +243,8 @@ th[aria-sort="descending"] .th-sort::after {
   border-top: 1px solid var(--border);
 }
 
-.form-group > legend {
-  float: left;
-  width: 100%;
-  padding: 0;
+.form-group > h3 {
+  margin: 0;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.03em;

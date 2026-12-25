@@ -2,7 +2,7 @@
 // "sandpit create" has too. It is closed at first. The summary tells how many
 // options the user changed, so that a closed section hides nothing.
 
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 import { Field } from "../../components/Field.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt, useCall } from "../../lib/call.ts";
@@ -38,11 +38,12 @@ function sizeDefault(bytes: number | null | undefined): string {
 }
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <fieldset className="form-group">
-      <legend>{title}</legend>
+    <div className="form-group" role="group" aria-labelledby={id}>
+      <h3 id={id}>{title}</h3>
       {children}
-    </fieldset>
+    </div>
   );
 }
 

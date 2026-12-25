@@ -49,6 +49,21 @@ test("the Advanced section is closed, and Create opens it at a mistake", async (
   ]);
 });
 
+test("a problem that shows does not move the button under the mouse", async ({ page }) => {
+  const dialog = await open(page);
+  await dialog.getByTestId("advanced").locator("summary").click();
+  await dialog.getByLabel("CPUs").fill("99");
+  const add = dialog.getByRole("button", { name: "Add a folder" });
+  await add.scrollIntoViewIfNeeded();
+  const box = (await add.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(200);
+  await page.mouse.up();
+  await expect(dialog.getByTestId("mount-row")).toHaveCount(1);
+  await expect(dialog.getByText("This computer has 8 CPUs.")).toBeVisible();
+});
+
 test("the network choice becomes a rule of the new sandbox", async ({ page }) => {
   const dialog = await open(page);
   await dialog.getByLabel("Workspace folder").fill("~/src/api");

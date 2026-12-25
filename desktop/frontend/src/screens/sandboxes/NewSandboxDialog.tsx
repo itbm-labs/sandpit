@@ -7,7 +7,7 @@
 // daemon checks every value before the job starts, so the dialog shows a
 // mistake and keeps the values. The job then shows its own progress.
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Field } from "../../components/Field.tsx";
 import { Modal } from "../../components/Modal.tsx";
@@ -60,6 +60,47 @@ export function nameNote(form: Form, sandboxes: readonly api.Sandbox[]): string 
   return same ? `The sandbox ${cleanText(same.name, MaxName)} has this agent, folder and mode. Create opens it. To make another sandbox, type a name.` : "";
 }
 
+/**
+ * useLeft returns the fields that the user left, and a function that adds
+ * one. A field shows its problem after the user leaves it. The text of the
+ * problem moves the fields below it, so it waits until the mouse button is
+ * up: a click that leaves the field would miss its target.
+ */
+function useLeft(): [ReadonlySet<string>, (id: string) => void] {
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  const pressed = useRef(false);
+  const waiting = useRef<string[]>([]);
+  useEffect(() => {
+    const down = () => {
+      pressed.current = true;
+    };
+    const up = () => {
+      pressed.current = false;
+      const ids = waiting.current.splice(0);
+      if (ids.length > 0) {
+        // The click comes after this event.
+        setTimeout(() => setLeft((l) => new Set([...l, ...ids])));
+      }
+    };
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointerup", up, true);
+    document.addEventListener("pointercancel", up, true);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointerup", up, true);
+      document.removeEventListener("pointercancel", up, true);
+    };
+  }, []);
+  const leave = useCallback((id: string) => {
+    if (pressed.current) {
+      waiting.current.push(id);
+    } else {
+      setLeft((l) => (l.has(id) ? l : new Set(l).add(id)));
+    }
+  }, []);
+  return [left, leave];
+}
+
 export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) {
   const templates = useAgentTemplates();
   const facts = useComputer();
@@ -70,7 +111,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
   const [saving, setSaving] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   // A field shows its problem after the user leaves it, or after Create.
-  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  const [left, leave] = useLeft();
   const [tried, setTried] = useState(false);
   // focus is the field that gets the focus after a Create with a mistake.
   const [focus, setFocus] = useState<{ field: FieldName } | null>(null);
@@ -158,8 +199,8 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
         onSubmit={(e) => void submit(e)}
         onBlur={(e) => {
           const id = e.target.closest<HTMLElement>("[data-field]")?.dataset.field;
-          if (id && !left.has(id)) {
-            setLeft(new Set(left).add(id));
+          if (id) {
+            leave(id);
           }
         }}
       >

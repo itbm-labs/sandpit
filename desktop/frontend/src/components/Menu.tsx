@@ -1,7 +1,8 @@
 // <Menu> is a button that opens a short list of actions. The list is on top
 // of the page, at the button, so that a scrolled table does not cut it.
 // It follows the button when the page scrolls. Escape and a click outside
-// close it.
+// close it. The list is an element of the dialog or of the main part that has
+// the button, because a screen reader reads nothing outside an open dialog.
 //
 // The keys are those of a menu in a native app: the arrow keys, Home and End
 // move, a letter goes to the next item that starts with it, and Tab closes
@@ -69,10 +70,15 @@ function wanted(key: string, at: number, labels: string[]): number {
 export function Menu({ label, ariaLabel, items, disabled, large }: MenuProps) {
   // open is the end of the list that gets the focus when the menu opens.
   const [open, setOpen] = useState<"first" | "last" | null>(null);
+  const [host, setHost] = useState<Element | null>(null);
   const [pos, setPos] = useState<Position | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
+  const show = (end: "first" | "last") => {
+    setHost(button.current?.closest('[role="dialog"], main') ?? null);
+    setOpen(end);
+  };
   const enabled = () => Array.from(list.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
 
   useLayoutEffect(() => {
@@ -164,11 +170,11 @@ export function Menu({ label, ariaLabel, items, disabled, large }: MenuProps) {
         aria-controls={open ? id : undefined}
         aria-label={ariaLabel}
         disabled={disabled}
-        onClick={() => setOpen((o) => (o ? null : "first"))}
+        onClick={() => (open ? setOpen(null) : show("first"))}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
-            setOpen(e.key === "ArrowUp" ? "last" : "first");
+            show(e.key === "ArrowUp" ? "last" : "first");
           }
         }}
       >
@@ -206,7 +212,7 @@ export function Menu({ label, ariaLabel, items, disabled, large }: MenuProps) {
                 </button>
               ))}
             </div>,
-            document.body,
+            host ?? document.body,
           )
         : null}
     </>
