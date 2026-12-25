@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -30,6 +31,20 @@ func openTest(t *testing.T, opts Options) *Log {
 	return l
 }
 
+// checkPrivate checks that only the user can read and write the log. Windows
+// has no such file mode: Go gives 0666 there for each file that is not
+// read-only.
+func checkPrivate(t *testing.T, fi os.FileInfo) {
+	t.Helper()
+	want := os.FileMode(0o600)
+	if runtime.GOOS == "windows" {
+		want = 0o666
+	}
+	if got := fi.Mode().Perm(); got != want {
+		t.Errorf("mode of %s: %v, want %v", fi.Name(), got, want)
+	}
+}
+
 func TestWriteAndQuery(t *testing.T) {
 	bus := events.NewBus(0)
 	evs, cancel := bus.Subscribe(events.Filter{Types: []string{events.TypeNetworkDecision}})
@@ -47,9 +62,7 @@ func TestWriteAndQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v, want 0600", fi.Mode().Perm())
-	}
+	checkPrivate(t, fi)
 	data, _ := os.ReadFile(path)
 	if strings.Contains(string(data), "secret") || strings.Contains(string(data), "frag") {
 		t.Errorf("the log has the query string:\n%s", data)
@@ -165,9 +178,8 @@ func TestRotation(t *testing.T) {
 	if cur.Size() > 2000 || old.Size() > 2000 {
 		t.Errorf("sizes %d and %d, limit 2000", cur.Size(), old.Size())
 	}
-	if old.Mode().Perm() != 0o600 || cur.Mode().Perm() != 0o600 {
-		t.Errorf("modes %v %v", old.Mode().Perm(), cur.Mode().Perm())
-	}
+	checkPrivate(t, old)
+	checkPrivate(t, cur)
 	got, err := l.Query(Query{Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
@@ -275,9 +287,11 @@ func TestReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	l2 := openTest(t, Options{Path: path})
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v after open", fi.Mode().Perm())
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
 	}
+	checkPrivate(t, fi)
 	l2.Write(Record{Sandbox: "box", Host: "b.example", Decision: "deny"})
 	got, err := l2.Query(Query{})
 	if err != nil {

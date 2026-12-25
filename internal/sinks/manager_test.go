@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -185,7 +187,10 @@ func testManager(t *testing.T, tm *timing) (*Manager, *events.Bus, *fakeSenders)
 }
 
 func jsonlSpec(name string, types ...string) Spec {
-	return Spec{EventSink: config.EventSink{Name: name, Type: config.SinkJSONL, Path: "/var/log/" + name + ".jsonl", Types: types}}
+	// A sink needs an absolute path of the host. The fake senders write no
+	// file.
+	path := filepath.Join(os.TempDir(), name+".jsonl")
+	return Spec{EventSink: config.EventSink{Name: name, Type: config.SinkJSONL, Path: path, Types: types}}
 }
 
 // status returns the status of the sink of this name.
