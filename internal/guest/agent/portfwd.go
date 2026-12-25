@@ -26,7 +26,9 @@ import (
 // Thus a server that listens only on [::1] also works. Many development
 // servers do this, because the guest /etc/hosts can map localhost to ::1.
 // The guest agent connects to no other address, and it does not resolve
-// names. Thus the guest and the request cannot select the address.
+// names. Thus the guest and the request cannot select the address. When
+// dockerd is about to start a container that publishes the port, the guest
+// agent waits for it (dialGuestPort in dockerrestart.go).
 //
 // When the connection is open, the guest agent answers OK. Then it carries
 // the bytes in both directions with a guestproto.ForwardConn. The end of
@@ -147,9 +149,7 @@ func (a *agent) portForward(req guestproto.Request, st net.Conn) {
 	}
 	defer f.release()
 
-	ctx, cancel := context.WithTimeout(f.ctx, portDialTimeout)
-	c, err := dialLoopback(ctx, dialTCP, req.GuestPort)
-	cancel()
+	c, err := a.dialGuestPort(f.ctx, req.GuestPort)
 	if err != nil {
 		_ = guestproto.WriteJSON(st, errResp("%v", err))
 		return

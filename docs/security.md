@@ -307,9 +307,11 @@ out. The rule is only in the guest. The gateway, the policy and the policy
 log treat this traffic as traffic of the sandbox. The policy log cannot
 tell which container made a connection.
 
-Containers do not trust the Sandpit CA. HTTPS from a container to a host
-that the gateway decrypts fails, so the container cannot use an injected
-credential.
+Each container gets the Sandpit CA in a read-only folder, and variables that
+name it. Thus a container can use an injected credential, with the same
+policy as the sandbox. It sees only the placeholder. Set
+`docker_container_ca: false` in `settings.yaml` when your containers must
+not trust the Sandpit CA.
 
 ## Review mode
 

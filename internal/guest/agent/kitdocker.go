@@ -75,8 +75,8 @@ const (
 	kitPingFast    = 200 * time.Millisecond
 	kitPingFastFor = 30 * time.Second
 	kitPingSlow    = time.Second
-	// maxPingResponse is the most that sandpit-init reads of an answer to
-	// GET /_ping, with its header.
+	// maxPingResponse is the most that sandpit-init reads of an answer of
+	// the engine, with its header.
 	maxPingResponse = 64 << 10
 	// kitEngineMaxBackoff is the longest wait before a new start of a
 	// dockerd that stopped.
@@ -131,7 +131,7 @@ func (a *agent) setupKitDocker() {
 		loopDone: make(chan struct{}),
 	}
 	d.kit = &kitEngine{d: d, ready: make(chan struct{})}
-	a.docker = d
+	a.setDockerSup(d)
 	a.log.printf("dockerd@1: the Docker Engine starts at kit.start")
 }
 
@@ -141,7 +141,7 @@ func (a *agent) startKitDockerd(kd *guestproto.KitDockerd) error {
 	if kd == nil || !kd.AutoStart {
 		return nil
 	}
-	d := a.docker
+	d := a.dockerSup()
 	if d == nil || d.kit == nil {
 		return errors.New("dockerd@1: the sandbox has no Docker support")
 	}
@@ -299,27 +299,34 @@ func (k *kitEngine) answered() {
 }
 
 // pingEngine sends GET /_ping to the engine on the Unix socket sock. It
-// tells if the answer has the status 200. It reads at most
-// maxPingResponse bytes.
+// tells if the answer has the status 200.
 func pingEngine(sock string) bool {
+	_, ok := engineGet(sock, "/_ping")
+	return ok
+}
+
+// engineGet sends a GET request for path to the engine on the Unix socket
+// sock. It returns the body, and tells if the answer has the status 200. It
+// reads at most maxPingResponse bytes.
+func engineGet(sock, path string) ([]byte, bool) {
 	c, err := net.DialTimeout("unix", sock, kitPingTimeout)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	defer c.Close()
 	if err := c.SetDeadline(time.Now().Add(kitPingTimeout)); err != nil {
-		return false
+		return nil, false
 	}
-	if _, err := io.WriteString(c, "GET /_ping HTTP/1.1\r\nHost: docker\r\nUser-Agent: sandpit-init\r\nConnection: close\r\n\r\n"); err != nil {
-		return false
+	if _, err := io.WriteString(c, "GET "+path+" HTTP/1.1\r\nHost: docker\r\nUser-Agent: sandpit-init\r\nConnection: close\r\n\r\n"); err != nil {
+		return nil, false
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(io.LimitReader(c, maxPingResponse)), nil)
 	if err != nil {
-		return false
+		return nil, false
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	return body, err == nil && resp.StatusCode == http.StatusOK
 }
 
 // shareSocket makes the socket p usable by the user u: when u cannot read

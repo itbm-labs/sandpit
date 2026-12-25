@@ -16,9 +16,12 @@
 //  2. Prepare Docker when Config.Docker is set. Remove the state of a
 //     dockerd of an earlier boot. Prepare the network of the Docker
 //     containers when Config.DockerSNAT and Config.DockerLegacyIPTables
-//     ask for it. Make /var/run/docker.sock, so that dockerd starts at its
-//     first use. This step runs before the agent listens, so that the
-//     first hello answer has its result in Response.Limited.
+//     ask for it. Make the runc wrapper when Config.DockerContainerCA or
+//     Config.DockerAnnounce asks for it. Make /var/run/docker.sock, so that
+//     dockerd starts at its first use, or after the boot steps when a
+//     container has a restart policy. This step runs before the agent
+//     listens, so that the first hello answer has its result in
+//     Response.Limited.
 //  3. Listen for the connections of the daemon: they come from the helper
 //     on the gVisor backend (guestproto.ConnsFDFlag), and from a vsock
 //     listener in a microVM.

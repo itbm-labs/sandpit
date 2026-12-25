@@ -737,29 +737,63 @@ sandbox, and Compose service names do not resolve. Containers with
 `iptables-legacy` programs of the template for the bridge networks. The
 base template has them.
 
-1. Install `iptables-legacy` in the sandbox. The package stays on the
-   sandbox disk. On Debian and Ubuntu, install the `iptables` package. Most
-   images have no package lists, so get them first:
+Install `iptables-legacy` in the sandbox. The package stays on the sandbox
+disk. On Debian and Ubuntu, install the `iptables` package. Most images have
+no package lists, so get them first:
 
-   ```console
-   $ sandpit exec -u root NAME -- apt-get update
-   $ sandpit exec -u root NAME -- apt-get install -y iptables
-   ```
+```console
+$ sandpit exec -u root NAME -- apt-get update
+$ sandpit exec -u root NAME -- apt-get install -y iptables
+```
 
-   On Alpine, install the `iptables-legacy` package:
+On Alpine, install the `iptables-legacy` package:
 
-   ```console
-   $ sandpit exec -u root NAME -- apk add iptables-legacy
-   ```
+```console
+$ sandpit exec -u root NAME -- apk add iptables-legacy
+```
 
-2. Restart the sandbox:
+Some seconds later, the containers can connect out. You do not have to
+restart the sandbox. `sandpit inspect` shows `docker-network` until the next
+start of the sandbox.
 
-   ```console
-   $ sandpit stop NAME
-   $ sandpit start NAME
-   ```
+If containers run during the installation, Compose service names still do not
+resolve. Restart `dockerd` for this. This stops the containers that run:
+
+```console
+$ sandpit exec -u root NAME -- pkill dockerd
+```
+
+`dockerd` starts again at the next Docker command.
 
 For new sandboxes, add the package to your template.
+
+### Install Docker in a sandbox
+
+When the template has no Docker Engine, install it in the sandbox:
+
+- On Alpine, install `docker` and `iptables-legacy`:
+
+  ```console
+  $ sandpit exec -u root NAME -- apk add docker iptables-legacy
+  ```
+
+- On Debian and Ubuntu, install `docker.io` and `iptables`:
+
+  ```console
+  $ sandpit exec -u root NAME -- apt-get update
+  $ sandpit exec -u root NAME -- apt-get install -y docker.io iptables
+  ```
+
+  On Debian 13 and later, also install `docker-cli` for the `docker`
+  command.
+
+Do not start `dockerd` yourself. Some seconds after the installation,
+`sandpit-init` makes `/var/run/docker.sock`, and `dockerd` starts at the
+first Docker command. The packages stay on the sandbox disk. For new
+sandboxes, add the packages to your template.
+
+A sandbox that you made with `docker: false` in `settings.yaml` does not
+start `dockerd`. Set `docker: true`, then make a new sandbox.
 
 ### HTTPS fails in a container
 

@@ -211,7 +211,7 @@ one host address cannot forward to two guest ports.
 | --- | --- |
 | Published ports in each sandbox | 32 |
 | Open connections in each sandbox, for all its ports | 256 |
-| Time to open the stream to the guest agent | 10 seconds |
+| Time to open the stream to the guest agent | 30 seconds |
 | Time for the guest agent to connect to the guest port | 5 seconds |
 | Idle time of a connection | No limit |
 

@@ -123,6 +123,9 @@ type agent struct {
 	imageEnv []string
 	caEnv    map[string]string
 	execs    *execManager
+	// docker is the supervisor of dockerd, or nil. dockerMu guards it: the
+	// user can install dockerd in a sandbox that runs (dockerwatch.go).
+	dockerMu sync.Mutex
 	docker   *dockerd
 	// kit is the kit state of this boot (kit.go).
 	kit kitRuntime
@@ -628,8 +631,9 @@ func (a *agent) shutdown(timeout time.Duration) {
 		deadline := time.Now().Add(timeout)
 		waits, groups := a.execs.terminate()
 		var dockerExited <-chan struct{}
-		if a.docker != nil {
-			if ch := a.docker.terminate(); ch != nil {
+		docker := a.dockerSup()
+		if docker != nil {
+			if ch := docker.terminate(); ch != nil {
 				waits = append(waits, ch)
 				dockerExited = ch
 			}
@@ -648,8 +652,8 @@ func (a *agent) shutdown(timeout time.Duration) {
 			a.log.printf("shutdown: %d processes did not stop in time; sending SIGKILL", left)
 		}
 		a.execs.kill()
-		if a.docker != nil {
-			a.docker.kill()
+		if docker != nil {
+			docker.kill()
 		}
 		if disp != nil {
 			disp.kill()

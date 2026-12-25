@@ -28,6 +28,7 @@ const fakeDockerd = `#!/bin/sh
   echo "args=$*"
   echo "fd3=$(readlink /proc/$$/fd/3)"
   echo "path=$PATH"
+  echo "notify=$NOTIFY_SOCKET"
 } > "$FAKE_OUT.tmp"
 mv "$FAKE_OUT.tmp" "$FAKE_OUT"
 trap 'echo stopped >> "$FAKE_OUT"; exit 0' TERM
@@ -52,8 +53,8 @@ type dockerTest struct {
 }
 
 // startDockerGuest starts a guest with Docker on. setup can add files to
-// the test root before the agent starts.
-func startDockerGuest(t *testing.T, cfg guestproto.Config, setup func(root sysRoot)) *dockerTest {
+// the test root before the agent starts, and opts can change the options.
+func startDockerGuest(t *testing.T, cfg guestproto.Config, setup func(root sysRoot), opts ...func(*options)) *dockerTest {
 	t.Helper()
 	bin := t.TempDir()
 	writeTestFile(t, filepath.Join(bin, "dockerd"), fakeDockerd, 0o755)
@@ -70,6 +71,9 @@ func startDockerGuest(t *testing.T, cfg guestproto.Config, setup func(root sysRo
 		}
 		if setup != nil {
 			setup(o.root)
+		}
+		for _, f := range opts {
+			f(o)
 		}
 	})
 	return &dockerTest{testGuest: g, out: out}
@@ -103,6 +107,13 @@ func (g *dockerTest) startDockerd() map[string]string {
 		g.t.Fatal(err)
 	}
 	g.t.Cleanup(func() { c.Close() })
+	return g.waitDockerd()
+}
+
+// waitDockerd waits for the start of the fake dockerd, and returns its
+// record.
+func (g *dockerTest) waitDockerd() map[string]string {
+	g.t.Helper()
 	var data string
 	for deadline := time.Now().Add(5 * time.Second); ; {
 		b, err := os.ReadFile(g.out)
@@ -151,7 +162,7 @@ func TestDockerLazyStart(t *testing.T) {
 		t.Fatalf("PATH %q has %s with no legacy iptables step", vals["path"], dockerBinDir)
 	}
 	pid, _ := strconv.Atoi(vals["pid"])
-	if g.agent.docker == nil || g.agent.docker.pidOf() != pid {
+	if d := g.agent.dockerSup(); d == nil || d.pidOf() != pid {
 		t.Fatal("the agent does not know the dockerd PID")
 	}
 	logData := readTestFile(t, g.opts.dockerLog)

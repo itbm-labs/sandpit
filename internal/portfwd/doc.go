@@ -71,7 +71,7 @@
 //   - MaxConns (256) open connections for each sandbox. The Forwarder
 //     accepts a connection over the limit and resets it at once. It
 //     writes a warning at most one time in 10 seconds.
-//   - DialTimeout (10 s) to open a guest stream.
+//   - DialTimeout (30 s) to open a guest stream.
 //   - No idle time limit, because the connections of a development server
 //     (for example a WebSocket) can stay open for a long time without
 //     data. The accepted connections use TCP keepalive.

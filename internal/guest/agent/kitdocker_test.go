@@ -186,7 +186,7 @@ func TestKitDockerdStart(t *testing.T) {
 	}
 
 	// A shutdown stops the engine.
-	pid := g.agent.docker.pidOf()
+	pid := g.agent.dockerSup().pidOf()
 	g.stop()
 	if err := syscall.Kill(pid, 0); err == nil {
 		t.Errorf("the engine (pid %d) runs after the shutdown", pid)

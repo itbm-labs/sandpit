@@ -486,6 +486,17 @@ Each sandbox can run its own Docker Engine. `sandpit-init` starts `dockerd`
 on the first use of `/var/run/docker.sock`. Docker data stays on the sandbox
 disk, and sandboxes do not share images.
 
+A container with a restart policy (`always`, `unless-stopped` or
+`on-failure`) comes back after `sandpit start`, by the rules of Docker
+Engine. `sandpit-init` then starts `dockerd` in the background when the
+sandbox starts. A connection to a [published port](ports.md) of such a
+container waits for the container for up to 25 seconds. Other containers do
+not start again.
+
+You can also install Docker Engine in a sandbox that runs, for example with
+the package manager of the template. You do not have to restart the sandbox.
+See [Install Docker in a sandbox](troubleshooting.md#install-docker-in-a-sandbox).
+
 In a microVM, the guest runs the full Docker Engine with its own network
 rules.
 
@@ -501,7 +512,7 @@ sandbox, and Compose service names resolve. `sandpit-init` uses the
 them. With a template that does not have them, the sandbox gets the limited
 feature `docker-network`: containers on a bridge network cannot connect
 out, and containers with `--network=host` still work. See
-[Docker in the sandbox fails](troubleshooting.md#docker-in-the-sandbox-fails).
+[Containers on a bridge network cannot connect out](troubleshooting.md#containers-on-a-bridge-network-cannot-connect-out).
 
 The containers use the same network path as the sandbox. The policy log
 shows their connections as connections of the sandbox.

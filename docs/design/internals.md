@@ -759,10 +759,28 @@ Before it listens, `sandpit-init`:
    `sandpit-init` in the same folder (see [The runc wrapper](#the-runc-wrapper)),
    and empties `/var/lib/sandpit/container-ca`.
 5. Makes `/var/run/docker.sock`. `dockerd` starts at the first connection.
+   `sandpit-init` also reads `hostconfig.json` and `config.v2.json` of each
+   container in the data folder of `dockerd`. When `dockerd` would start one
+   of them again by its restart policy, `dockerd` starts after the boot
+   steps with no connection, and again when it stops. After 5 short runs in
+   sequence, only a connection starts it.
 
 When the template has no `iptables-legacy`, or a step fails, the guest
 reports `docker-network` in `limited`. Containers with `--network=host`
 still work.
+
+When the template has no `dockerd` or no `iptables-legacy`, `sandpit-init`
+watches the program folders with inotify. After an installation, it does the
+missing steps. The Docker socket then belongs to the group of the agent
+user, because the processes of the sandbox are not in the new group
+`docker`. `dockerd` looks for the iptables programs only at its start. Thus,
+when `iptables-legacy` comes later and no container runs, `sandpit-init`
+stops `dockerd`, which starts again at its next use.
+
+A port forward to a port with no listener waits when `dockerd` is about to
+start a container that publishes this port. The wait ends when the port
+opens, when `dockerd` sends `READY=1` to `NOTIFY_SOCKET` (it then has
+started all the containers), or after 25 seconds.
 
 The source NAT makes the traffic of the containers leave the guest with the
 guest address. The gateway, the policy and the policy log treat it as
@@ -815,7 +833,7 @@ Package `portfwd` has no code of a backend:
 - Each running sandbox has one `Forwarder`. `Open` binds the listener at
   once, so that the caller gets the bind error. Each accepted connection
   gets one guest stream through a `Dialer`.
-- Limits: 32 mappings and 256 open connections for each sandbox, and 10 s
+- Limits: 32 mappings and 256 open connections for each sandbox, and 30 s
   to open a guest stream. There is no idle time limit.
 - Errors: `EADDRINUSE` gives a conflict (409). `EACCES` and `EPERM` give
   forbidden (403). `EADDRNOTAVAIL` and `EAFNOSUPPORT` give invalid (400).
