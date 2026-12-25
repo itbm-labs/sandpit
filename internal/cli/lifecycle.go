@@ -731,6 +731,9 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		a.warnFailedPorts(sb)
 		return sb, nil
 	case api.SandboxStateStopped, api.SandboxStateError:
+		if why := stoppedBecause(sb); why != "" {
+			a.infof("Sandbox %s stopped before, because %s.", clean(sb.Name), why)
+		}
 		a.infof("Starting sandbox %s...", clean(sb.Name))
 		op, err := c.StartSandbox(ctx, sb.Name)
 		if err != nil {
@@ -754,6 +757,27 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		return nil, &sandpitError{msg: msg, hint: "sandpit inspect " + sb.Name}
 	}
 	return sb, nil
+}
+
+// stoppedBecause tells why a sandbox stopped with no request of a user, or
+// "". A user who starts the sandbox again must know it: the same can occur
+// again.
+func stoppedBecause(sb *api.Sandbox) string {
+	limit := func(n *int64) string {
+		if n == nil || *n <= 0 {
+			return ""
+		}
+		return " of " + humanSize(*n)
+	}
+	switch str(sb.StopReason) {
+	case "memory-limit":
+		return "it needed more than its memory limit" + limit(sb.Resources.MemoryBytes)
+	case "disk-limit":
+		return "its disk used more than its limit" + limit(sb.Resources.DiskBytes)
+	case "host-memory":
+		return "the host had no free memory"
+	}
+	return ""
 }
 
 // startAgent starts the agent of a running sandbox when it does not run,
@@ -1046,13 +1070,22 @@ servers (AGENT "MCP helper").`,
 				if sb.Helper != nil {
 					agent = "MCP helper"
 				}
-				t.row(sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
+				t.row(sb.Name, agent, stateText(&sb), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
 			}
 			return t.flush()
 		},
 	}
 	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers")
 	return cmd
+}
+
+// stateText returns the state of a sandbox. When a sandbox stopped with no
+// request of a user, the text has the reason: "stopped (memory limit)".
+func stateText(sb *api.Sandbox) string {
+	if r := str(sb.StopReason); r != "" && sb.State == api.SandboxStateStopped {
+		return string(sb.State) + " (" + strings.ReplaceAll(r, "-", " ") + ")"
+	}
+	return string(sb.State)
 }
 
 func (a *app) inspectCmd() *cobra.Command {
@@ -1110,7 +1143,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	t.row("Name:", sb.Name)
 	t.row("ID:", sb.Id)
 	t.row("Agent:", sb.Agent)
-	t.row("State:", string(sb.State))
+	t.row("State:", stateText(sb))
 	if e := str(sb.Error); e != "" {
 		t.row("Error:", oneLine(e))
 	}

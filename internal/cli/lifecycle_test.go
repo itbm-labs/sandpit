@@ -394,6 +394,37 @@ func TestExecStartsSandbox(t *testing.T) {
 	}
 }
 
+// The CLI tells why a sandbox stopped when no user stopped it.
+func TestStopReason(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped,
+		StopReason: ptr("memory-limit"), Error: ptr("the sandbox needed more memory"),
+		Resources: api.Resources{MemoryBytes: ptr(int64(256 << 20))}})
+	h.srv.AddSandbox(api.Sandbox{Name: "new", Agent: "shell", State: api.SandboxStateStopped, StopReason: ptr("new-reason\x1b[2J")})
+	h.srv.AddSandbox(api.Sandbox{Name: "plain", Agent: "shell", State: api.SandboxStateStopped})
+	h.mustRun(0, "ls", "-a")
+	for _, w := range []string{"stopped (memory limit)", "stopped (new reason", "stopped  "} {
+		if !strings.Contains(h.out(), w) {
+			t.Errorf("ls -a does not have %q:\n%s", w, h.out())
+		}
+	}
+	if strings.Contains(h.out(), "\x1b") {
+		t.Errorf("ls -a has a control character: %q", h.out())
+	}
+	h.mustRun(0, "inspect", "box")
+	if !strings.Contains(h.out(), "stopped (memory limit)") || !strings.Contains(h.out(), "the sandbox needed more memory") {
+		t.Errorf("inspect:\n%s", h.out())
+	}
+	h.mustRun(0, "exec", "box", "--", "echo", "a")
+	if !strings.Contains(h.errs(), "Sandbox box stopped before, because it needed more than its memory limit of 256.0 MiB.") || h.out() != "a\n" {
+		t.Errorf("exec: stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "exec", "plain", "--", "echo", "a")
+	if strings.Contains(h.errs(), "stopped before") {
+		t.Errorf("exec in a sandbox that a user stopped: stderr %q", h.errs())
+	}
+}
+
 func TestExecSignal(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})

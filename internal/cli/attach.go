@@ -120,22 +120,73 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 		a.detached(x, o)
 		return nil
 	case errors.Is(err, client.ErrNoExitCode):
-		gctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if ex, gerr := c.GetExec(gctx, x.Id); gerr == nil && ex.ExitCode != nil {
-			// The command exited, but the stream ended before its exit
-			// frame, so the output can be incomplete. A silent exit code
-			// would hide that.
-			return &sandpitError{
-				msg:  fmt.Sprintf("the connection to the session closed before all the output came; the command exited with code %d", *ex.ExitCode),
-				hint: "The output can be incomplete. A reader that stops for a long time (for example a pager) can make the guest drop the session.",
-			}
-		}
-		return &sandpitError{msg: "the connection to the session closed before the command exited"}
+		return lostSession(c, x, o)
 	case err != nil:
 		return err
 	}
 	return exitFor(code)
+}
+
+// lostSessionWait is how long lostSession waits for the daemon to see that
+// a sandbox stopped. The connection of a session closes a moment before.
+const lostSessionWait = 5 * time.Second
+
+// lostSession returns the error for a session whose connection closed with
+// no exit code. It asks the daemon what happened, so that the user knows if
+// the command still runs, and why a sandbox stopped.
+func lostSession(c *client.Client, x *api.Exec, o attachOpts) error {
+	// The context of the command can be at its end.
+	ctx, cancel := context.WithTimeout(context.Background(), lostSessionWait)
+	defer cancel()
+	name, what := o.name, "the command"
+	if name == "" {
+		name = x.SandboxId
+	}
+	if o.agent {
+		what = "the agent"
+	}
+	for {
+		ex, err := c.GetExec(ctx, x.Id)
+		switch {
+		case err == nil && ex.ExitCode != nil:
+			// The command exited, but the stream ended before its exit
+			// frame, so the output can be incomplete. A silent exit code
+			// would hide that.
+			return &sandpitError{
+				msg:  fmt.Sprintf("the connection to the session closed before all the output came; %s exited with code %d", what, *ex.ExitCode),
+				hint: "The output can be incomplete. If an older version of Sandpit started the sandbox, stop it and start it again: the old version drops a slow reader.",
+			}
+		case err == nil && ex.Running:
+			hint := "To see its processes, run: sandpit exec " + name + " -- ps"
+			if o.agent {
+				hint = "Attach again with: sandpit attach " + name
+			}
+			return &sandpitError{msg: fmt.Sprintf("the connection to the session closed, but %s still runs in sandbox %s", what, name), hint: hint}
+		}
+		sb, serr := c.GetSandbox(ctx, x.SandboxId)
+		switch {
+		case client.IsNotFound(serr):
+			return &sandpitError{msg: fmt.Sprintf("sandbox %s was removed before %s exited", name, what)}
+		case serr == nil && (sb.State == api.SandboxStateStopped || sb.State == api.SandboxStateError):
+			msg := fmt.Sprintf("sandbox %s stopped before %s exited", name, what)
+			if e := str(sb.Error); e != "" && str(sb.StopReason) != "" {
+				// The text has the next step.
+				return &sandpitError{msg: msg + ": " + e}
+			}
+			return &sandpitError{msg: msg, hint: "Start it again with: sandpit start " + name}
+		}
+		select {
+		case <-ctx.Done():
+			if serr == nil {
+				return &sandpitError{msg: fmt.Sprintf("the connection to the session closed before %s exited", what), hint: "Look at the sandbox with: sandpit inspect " + name}
+			}
+			return &sandpitError{
+				msg:  fmt.Sprintf("the connection to the daemon closed before %s exited", what),
+				hint: "A sandbox keeps running when the daemon stops. Look at the daemon with: sandpit daemon status",
+			}
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // detached tells the user that the attach ended and the session runs.
