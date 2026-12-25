@@ -1,0 +1,8 @@
+name: vz diagnosis uploader
+description: Temporary. Uploads the diagnosis folder every 20 seconds.
+inputs:
+  dir: {description: folder, required: true}
+  name: {description: artifact prefix, required: true}
+runs:
+  using: node24
+  main: index.js

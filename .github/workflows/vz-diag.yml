@@ -1,0 +1,75 @@
+# Temporary: finds why the Mac runners die in the end-to-end tests. Remove
+# this file and .github/vzdiag before the merge.
+name: vz diagnosis
+on:
+  push:
+    branches: [claude/macos-vz-ci]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: vz-diag-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  diag:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: small, runner: macos-15-intel, cpus: 1, mem: 1GiB, shard: 1}
+          - {name: default, runner: macos-15-intel, cpus: 2, mem: 4GiB, shard: 2}
+          - {name: small-e2e, runner: macos-15-intel, cpus: 1, mem: 1GiB, shard: 3, only: e2e}
+          - {name: macos26, runner: macos-26-intel, cpus: 2, mem: 4GiB, shard: 4}
+    env:
+      TMPDIR: /tmp
+      D: /tmp/diag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Host
+        run: |
+          mkdir -p "$D"
+          sw_vers; sysctl machdep.cpu.brand_string hw.ncpu hw.memsize kern.hv_support kern.hv_vmm_present || true; df -h
+      - uses: ./.github/vzdiag
+        with:
+          dir: /tmp/diag
+          name: diag-${{ matrix.name }}
+      - name: Monitor
+        run: nohup env RUNNER_TRACKING_ID= .github/vzdiag/monitor.sh "$D/monitor.log" >/dev/null 2>&1 &
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-guest-linux-amd64
+          path: ${{ runner.temp }}/guest-download
+          run-id: 51691012902
+          github-token: ${{ github.token }}
+      - name: Build
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/sandpit"; mkdir -p "$work/guest"
+          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-amd64.tar.gz" -C "$work/guest"
+          sh packaging/macos/build-tarball.sh folder -v 0.0.0-e2e -c "$(git rev-parse HEAD)" -g "$work/guest" "$work"
+          bin="$work/sandpit_0.0.0-e2e_darwin_amd64"
+          sh packaging/macos/build-tarball.sh sign "$bin"
+          echo "SANDPIT_E2E_BIN=$bin" >> "$GITHUB_ENV"
+          go test -c -tags e2e -o "$RUNNER_TEMP/e2e.test" ./test/e2e
+      - name: Scenario
+        if: ${{ matrix.only != 'e2e' }}
+        timeout-minutes: 15
+        continue-on-error: true
+        run: |
+          .github/vzdiag/scenario.sh "$D" ${{ matrix.cpus }} ${{ matrix.mem }}
+          tail -200 "$D/scenario.log"
+      - name: Tests one by one
+        if: always()
+        timeout-minutes: 45
+        run: .github/vzdiag/e2e.sh "$D" ${{ matrix.shard }}; cat "$D/results.txt"
+      - name: Last upload
+        if: always()
+        run: sleep 40; tail -5 "$RUNNER_TEMP/vzdiag-up/up.log"
