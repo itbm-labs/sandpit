@@ -110,7 +110,7 @@ export function CachesDialog({ onClose }: { onClose: () => void }) {
                     </span>
                     {isForAll(c) ? null : <Untrusted value={c.project} max={Limits.path} className="mono" empty="Unknown project" />}
                     <span className="muted">
-                      {(c.sandboxes ?? []).length > 0 ? `Sandboxes: ${cleanText((c.sandboxes ?? []).join(", "), 300)}` : "No sandbox has this cache."} Last use: <Ago value={c.used_at} empty="not known" />
+                      {(c.sandboxes ?? []).length > 0 ? `Sandboxes: ${cleanText((c.sandboxes ?? []).join(", "), 300)}` : "No sandbox has this cache"} · Last use: <Ago value={c.used_at} empty="not known" />
                     </span>
                   </span>
                   <span className="cache-size">{formatBytes(c.size_bytes) || <span className="muted">-</span>}</span>

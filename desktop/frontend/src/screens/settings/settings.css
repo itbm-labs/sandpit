@@ -139,6 +139,11 @@
   overflow-wrap: anywhere;
 }
 
+/* A link beside a number: the colour alone does not show it. */
+.settings-facts dd a {
+  text-decoration: underline;
+}
+
 .settings-log {
   max-height: 460px;
   overflow: auto;

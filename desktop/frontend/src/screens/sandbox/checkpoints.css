@@ -14,6 +14,10 @@
   flex: 1;
 }
 
+.checkpoints-tab .note.info {
+  align-items: center;
+}
+
 .cp-intro {
   max-width: 90ch;
 }

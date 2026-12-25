@@ -6,13 +6,15 @@
 //
 // The paths and the patch come from the sandbox: they show only as text.
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Icon } from "../../components/Icon.tsx";
+import { modalOpen } from "../../components/Modal.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { useCall } from "../../lib/call.ts";
 import { formatBytes, formatTime, plural } from "../../lib/format.ts";
 import { type api, SandboxService } from "../../lib/services.ts";
+import { plainKey } from "../../lib/shortcuts.ts";
 import { Limits } from "../../lib/text.ts";
 import { ChangeList, openTo } from "./ChangeList.tsx";
 import { changesOf, nameOf, newestFirst, Now, type Part, partLabels, partsWith, patchesOf } from "./checkpoints.ts";
@@ -153,6 +155,23 @@ function PartView({ sandbox: sb, checkpoint: cp, to, part, list, patches, patchC
       show(next.path);
     }
   };
+  // The keys j and k go to the next and the previous file, as in the
+  // Changes tab.
+  const stepNow = useRef(step);
+  useEffect(() => {
+    stepNow.current = step;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const key = plainKey(e);
+      if ((key === "j" || key === "k") && !modalOpen()) {
+        e.preventDefault();
+        stepNow.current(key === "j" ? 1 : -1);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   const choose = (v: View) => {
     setView(v);
     storeView(v);
@@ -190,10 +209,10 @@ function PartView({ sandbox: sb, checkpoint: cp, to, part, list, patches, patchC
               )}
             </div>
             <div className="review-tools">
-              <button type="button" className="btn small icon-btn" disabled={at <= 0} onClick={() => step(-1)} aria-label="Previous file" title="Previous file">
+              <button type="button" className="btn small icon-btn" disabled={at <= 0} onClick={() => step(-1)} aria-label="Previous file" title="Previous file (k)" aria-keyshortcuts="k">
                 <Icon name="up" />
               </button>
-              <button type="button" className="btn small icon-btn" disabled={at >= files.length - 1} onClick={() => step(1)} aria-label="Next file" title="Next file">
+              <button type="button" className="btn small icon-btn" disabled={at >= files.length - 1} onClick={() => step(1)} aria-label="Next file" title="Next file (j)" aria-keyshortcuts="j">
                 <Icon name="down" />
               </button>
               <span className="muted nowrap">

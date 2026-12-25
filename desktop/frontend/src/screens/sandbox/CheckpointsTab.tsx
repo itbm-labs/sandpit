@@ -286,7 +286,7 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
           <p>
             <strong>No checkpoints yet.</strong>
           </p>
-          <p>Make one before the agent starts a large change. Sandpit also makes one before each apply and before each restore.</p>
+          <p>Make one before the agent starts a large change. Sandpit also makes one before each {sb.mode === "review" ? "apply and before each restore" : "restore"}.</p>
         </div>
       ) : (
         <div className="table-wrap">
