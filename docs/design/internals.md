@@ -1479,6 +1479,12 @@ is [Templates](../templates.md).
   same specificity, the rank of the rule decides: a sandbox rule gets 8
   more, then the sources user (4), env (3), approval (2), template (1) and
   preset (0).
+- A rule of the kind `group` keeps only the names of its groups in
+  `policy.yaml`. The engine expands them to host rules when it loads the
+  file. The hosts are in `internal/policy/groups/groups.yaml`. For a host
+  where each person can have a bucket, a group has `downloads`: the engine
+  then makes a network rule and a `GET` and `HEAD` rule for the named
+  paths.
 
 ## Daemon settings, CPU use and stop
 
@@ -1489,6 +1495,17 @@ is [Templates](../templates.md).
   of 0 removes the key, and the default of the host applies. The server
   refuses more than 256 CPUs, a memory of less than 256 MiB and a disk of
   less than 1 GiB.
+- `sandpit settings` changes the same file from the CLI. The package
+  `config` has a table of all keys (`config.Keys`) with the time when a
+  change applies. A test compares the table with the struct and with
+  `docs/configuration.md`. A change edits the YAML nodes, checks the
+  result with the parser of the daemon, and replaces the file by rename. It
+  starts again when another program changed the file in the meantime.
+- `POST /v1/system/reload` and `SIGHUP` run the same code. Each part (the
+  settings, the policy, the organisation policy, the event sinks, the MCP
+  servers) reloads on its own, so an error in one part does not stop the
+  others. The answer has the error of each part, and the changed keys that
+  need a restart. The API answers 200 also when a part has an error.
 - `POST /v1/system/shutdown` stops the daemon as `SIGTERM` does. The
   server answers 202, then the daemon closes the API. The sandboxes keep
   running. Windows has no `SIGTERM`, so `sandpit daemon stop` uses this

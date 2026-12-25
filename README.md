@@ -64,8 +64,9 @@ The current release is for Linux on x86-64 and Arm64. It has:
 
 - the libkrun microVM backend for hosts with KVM, and the gVisor backend
   for all Linux hosts,
-- the egress gateway with presets, host, CIDR, HTTP method and path rules,
-  DNS filtering, approvals and a policy log,
+- the egress gateway with presets, groups of hosts for common tools, host,
+  CIDR, HTTP method and path rules, DNS filtering, approvals and a policy
+  log,
 - credential injection for the built-in services (Anthropic, OpenAI, Google,
   GitHub, GitHub Copilot, Kiro, Mistral, Groq, xAI, OpenRouter, and Amazon
   Bedrock with AWS SigV4), and custom secrets for one host,

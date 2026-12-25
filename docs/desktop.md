@@ -314,6 +314,11 @@ to change the preset and to add or remove rules. See
 
 ![The Network policy screen](images/desktop/policy.png)
 
+A rule with the kind **Group** allows the hosts of
+[groups for common tools](network-policy.md#groups-of-hosts). The app shows
+these rules and can remove them. To add one, use
+`sandpit policy allow group NAME`.
+
 #### An organisation policy
 
 Your organisation can install a signed policy on this computer. See
