@@ -111,17 +111,45 @@ daemon, as in the CLI. To use a remote daemon, use the CLI with `--host`.
 Programs on other computers can still use the daemon of this computer.
 See [Remote access](#remote-access).
 
-When the daemon does not run, the app shows the message "The app cannot
-reach the Sandpit daemon." To start the daemon:
+The app starts the daemon when the daemon does not run. It uses the
+service manager when the service is installed. Else it starts `sandpitd`
+as a background process. The app does this one time, at its own start. It
+does not start a daemon again that you stopped. It also does not start a
+daemon when `--host` or `SANDPIT_HOST` selects another socket.
 
-1. Select **Start the daemon**.
-2. Wait until the message goes away.
+When the daemon does not run, the screens show this. To start the daemon,
+select **Start the daemon**. When the start fails, the screen shows the
+reason and the next step.
 
-The app starts the daemon with the service manager when the service is
-installed. Else it starts `sandpitd` as a background process.
+To stop the automatic start of the daemon:
+
+1. Go to **Settings** > **App**.
+2. Clear **Start the daemon when the app starts**.
+3. Select **Save**.
 
 When you start the app again while it runs, the app that runs shows its
 main window. The second start does nothing more.
+
+### Make the first sandbox
+
+While you have no sandboxes, the **Sandboxes** screen shows a guide with
+four steps:
+
+1. **Check this computer**: the app runs the checks of `sandpit doctor`,
+   and shows the problems with their solutions. Correct each problem that
+   has the mark **Failed**.
+2. **Select an agent**: each card shows if the agent is ready (see
+   [Agents that need a first download](#agents-that-need-a-first-download)).
+3. **Sign in**: sign in to the account of the agent, or set an API key.
+   Sandpit keeps the secret on your computer. The sandbox gets only a
+   placeholder. You can skip this step.
+4. **Select a folder**: select the folder of your project and the
+   workspace mode. Then select **Create the sandbox**.
+
+![The guide to the first sandbox](images/desktop/setup.png)
+
+The app then shows the progress (see
+[The progress of a new sandbox](#the-progress-of-a-new-sandbox)).
 
 ## Start the daemon at login
 
@@ -175,7 +203,47 @@ To make a sandbox:
 
 ![The New sandbox dialog](images/desktop/new-sandbox.png)
 
-See [workspaces.md](workspaces.md) for the workspace modes.
+See [workspaces.md](workspaces.md) for the workspace modes. The daemon
+checks your values first. When a value is not correct, the dialog shows the
+error and keeps your values.
+
+#### Agents that need a first download
+
+The card of each agent shows one of these marks:
+
+| Mark | Meaning |
+| --- | --- |
+| **Ready** | The template of the agent is on this computer. A new sandbox starts in seconds. |
+| **First build** | Sandpit builds the template before the first sandbox. This takes some minutes. |
+| **First download** | Sandpit downloads an image before the first sandbox: the base image of the agent templates, or the template of the agent. Then it builds the template, if the agent needs this. |
+| **Not available** | The settings of the daemon select a template that this version of Sandpit cannot build. |
+
+You do not have to prepare an agent. After you select **Create**, the app
+downloads and builds the template, and then makes the sandbox. See
+[Agent templates on first use](templates.md#agent-templates-on-first-use).
+
+#### The progress of a new sandbox
+
+After you select **Create**, the app shows a page with the steps of the
+work: the download, the build and the create. The page shows the size of
+the download, and the step of the build. **Show the build output** shows
+the output of the build.
+
+![The progress of a new sandbox](images/desktop/job.png)
+
+- When the sandbox is ready, the page opens the terminal of the sandbox.
+- You can open other screens. The work goes on. The **Sandboxes** screen
+  shows the progress in a row of its table. A message in the corner of the
+  window tells you when the sandbox is ready.
+- **Cancel** stops the download or the build, and removes the new sandbox.
+  It never removes a sandbox that existed before. Sandpit keeps the parts
+  that it downloaded, so the next download is shorter.
+- When the work fails, a message shows the error on each screen, and stays
+  until you close it. Select **Show the job** to see the step that failed.
+  Select **Try again** to start the work again.
+
+When you quit the app, the app stops the build. The daemon continues a
+download and a create.
 
 #### Open a sandbox in an editor
 
@@ -367,11 +435,13 @@ also reads the policy again when the daemon sends a change event.
   [MCP servers](#mcp-servers)).
 - **Templates** lists the templates and the saved templates. The
   **Kits** tab of the screen shows the kits (see [Kits](#kits)). Use
-  **Pull a template** and **Build a template** to get a template, and
-  **Remove** to remove one. Use **Save a sandbox** to save a sandbox as a template. You
-  can stop a running sandbox first, leave out paths, and also save the
-  workspace of a sandbox in mountless or clone mode. You can cancel a save
-  or a build. See [templates.md](templates.md) and
+  **Add a template** to get a template (see
+  [Add a template](#add-a-template)). Use **Build a template** to build a
+  template from your Dockerfile, and **Remove** to remove a template. Use
+  **Save a sandbox** to save a sandbox as a template. You can stop a
+  running sandbox first, leave out paths, and also save the workspace of a
+  sandbox in mountless or clone mode. You can cancel a save or a build. See
+  [templates.md](templates.md) and
   [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
 - **Settings** has the settings of the daemon and of the app, the remote
   access of the daemon (see [Remote access](#remote-access)), the event
@@ -382,6 +452,27 @@ also reads the policy again when the daemon sends a change event.
 ![The Secrets screen](images/desktop/secrets.png)
 
 ![The Templates screen](images/desktop/templates.png)
+
+### Add a template
+
+The template of an agent is not in a registry. Sandpit builds it on your
+computer. The app does this before the first sandbox of the agent. To
+build the template before you need it:
+
+1. On the **Templates** screen, select **Add a template**.
+2. In the row of the agent, select **Build**.
+
+To download a template from a registry:
+
+1. On the **Templates** screen, select **Add a template**.
+2. Type the reference of the template, for example
+   `ghcr.io/itbm-labs/sandpit/base:1`.
+3. Select **Pull**.
+
+![The Add a template dialog](images/desktop/template-add.png)
+
+The **Templates** screen shows the progress of each build and download.
+You can cancel it.
 
 ### Credential helpers
 
@@ -698,7 +789,16 @@ On GNOME, the tray icon needs an extension (see
 
 With approvals on, a sandbox asks you before it connects to a host that no
 rule allows. The connection waits for your answer. When the time ends, the
-daemon denies the connection. To turn approvals on, and to set the time:
+daemon denies the connection.
+
+Approvals are off until you turn them on. With approvals off, the daemon
+denies each connection to a host that no rule allows, and it does not ask
+you. The **Approvals** screen then shows this, with the button **Turn on
+approvals**.
+
+![The Approvals screen with approvals off](images/desktop/approvals-off.png)
+
+To turn approvals on, and to set the time to answer:
 
 1. Go to **Settings** > **Approvals**.
 2. Select **Ask before a sandbox connects to a host that no rule allows**.
@@ -900,10 +1000,23 @@ The window of the app is empty or white on Linux.
     $ WEBKIT_DISABLE_DMABUF_RENDERER=1 sandpit-desktop
     ```
 
-The app shows "The app cannot reach the Sandpit daemon".
-:   Select **Start the daemon**. If the daemon does not start, run
-    `sandpit doctor`, and read the daemon log in **Settings** > **Daemon
-    log**. See [troubleshooting.md](troubleshooting.md).
+The app shows "The daemon does not run" or "The app cannot reach the Sandpit daemon".
+:   Select **Start the daemon**.
+
+The app shows "The daemon did not start".
+:   Read the error on the screen, and do the step that it gives. If the
+    error does not help, select **check this computer** to see the results
+    of `sandpit doctor`, or select **open the daemon log**. See
+    [troubleshooting.md](troubleshooting.md).
+
+A new sandbox stops at "Build the agent template".
+:   Select **Show the build output** on the page of the work, and read the
+    last lines. A common cause is a network connection that does not work.
+    Correct the problem, then select **Try again**.
+
+The message "This version of the daemon cannot stop a download" shows after a cancel.
+:   The daemon that runs is older than the app. The daemon continues the
+    download. Restart the daemon in **Settings** > **Daemon**.
 
 The tray icon does not show.
 :   Install a tray extension on GNOME (see
@@ -948,8 +1061,9 @@ The app does not start on Ubuntu 22.04 or Red Hat Enterprise Linux 9.
 ## Test the app
 
 The end-to-end tests of the app run the real app under Xvfb on Linux. The
-tests use a fake daemon, and two tests use a real daemon with the gVisor
-backend. The screenshots on this page come from these tests.
+tests use a fake daemon, two tests use a real daemon with no sandbox, and
+two tests use a real daemon with the gVisor backend. The screenshots on
+this page come from these tests.
 
 The fake daemon (`sandpit-desktop-fake`) gives the sandbox `claude-my-app`
 a demo desktop, so that you can try the **Display** tab with no real
