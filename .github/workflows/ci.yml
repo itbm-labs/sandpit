@@ -17,16 +17,26 @@
 # failed test fails the job. Some tests were written for Linux and fail on
 # Windows: test/testrun/windows-failures.txt names them, with the reason.
 # No job runs a failed test again. test/testrun runs the tests: it writes
-# the failed tests at the end of the log and on the page of the job.
+# the failed tests at the end of the log and on the page of the job. The
+# macos-intel job is new: a failure of it does not fail the run of a pull
+# request.
 #
 # The end-to-end tests on gVisor and on libkrun run in shards, which are
 # parallel jobs. test/e2e/times.txt has the times of the tests, so that each
 # shard needs about the same time. The e2e and e2e-libkrun jobs have the
-# result of all shards: give these names to a branch protection rule. The
-# free plan of GitHub runs 20 jobs at the same time, 5 of them on macOS. A
-# full run starts with 22 jobs, so two of them wait until a short job ends,
-# and 5 more start after the guest job. Think of this limit before you add a
-# shard.
+# result of all shards: give these names to a branch protection rule.
+#
+# The free plan of GitHub runs 20 jobs at the same time, 5 of them on macOS.
+# This limit is for all runs of the account. Think of it before you add a job
+# or a shard. A pull request that changes internal/ or pkg/ starts 29 jobs,
+# 4 of them on macOS, so 9 jobs wait until a short job ends:
+#
+#   ci.yml       22 jobs. 5 more start after the guest job (e2e-libkrun and
+#                its KVM smoke test).
+#   desktop.yml  7 jobs, one of them on macOS.
+#
+# A change in the paths of guest.yml, for example internal/vmm, starts 2 more
+# jobs, and one after them.
 #
 # When an end-to-end test fails, the job keeps the logs of its daemon and of
 # its helpers in the artefact e2e-<name>-logs-<shard> for 7 days.
@@ -418,6 +428,10 @@ jobs:
 
   # The unit tests on an Intel Mac. The macos job has the checks of the vz
   # helper and the tests with the race detector.
+  #
+  # The job is new, and the Intel runners are slow. In a pull request, a
+  # failure shows on the job, but it does not fail the run. When the job has
+  # passed on main for some weeks, remove continue-on-error.
   macos-intel:
     name: macOS (Intel, unit tests)
     if: >-
@@ -425,7 +439,8 @@ jobs:
       contains(format(' {0} ', inputs.jobs), ' all ') ||
       contains(format(' {0} ', inputs.jobs), ' macos-intel ') }}
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     env:
       # The tests make Unix sockets in temporary folders. A socket path has
       # at most 104 bytes on macOS, and the default TMPDIR of macOS is long.
@@ -440,8 +455,11 @@ jobs:
           go-version-file: go.mod
       - name: Build all programs
         run: go build ./cmd/...
+      # The time limit of a package is longer than the default of 10 minutes,
+      # and shorter than the time limit of the job: a test that hangs then
+      # shows its goroutines.
       - name: All unit tests
-        run: go run ./test/testrun run -title 'Unit tests on macOS (Intel)' -- -count=1 ./...
+        run: go run ./test/testrun run -title 'Unit tests on macOS (Intel)' -- -count=1 -timeout 20m ./...
 
   windows:
     name: Windows (${{ matrix.arch }})
