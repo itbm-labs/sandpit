@@ -1803,8 +1803,9 @@ and `GET /v1/system/info` show the store that the daemon uses.
   `system`. `sandpit secret ls` does not show it.
 - On a headless server, the store is a file. Protect the home folder of the
   user. Do not put it in backups that other people can read. When the store
-  is `file`, `sandpit secret set` and the other commands that store a key
-  warn you. `sandpit doctor` tells how to get a store that is encrypted.
+  is `file`, `sandpit secret set`, `sandpit secret login` and the other
+  commands that store a key or a login warn you. `sandpit doctor` tells how to
+  get a store that is encrypted.
 
 A secret can also get its value from a credential helper. The value then
 stays in your password manager or secret manager, and the store keeps only
