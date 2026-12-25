@@ -21,6 +21,13 @@ import (
 // does not exist. On other systems, Eval is filepath.EvalSymlinks.
 func Eval(p string) (string, error) { return eval(p) }
 
+// Long returns the path p with each short name of Windows (8.3), for example
+// RUNNER~1, changed to the long name of the same entry, and with the folder
+// behind the drive letter when the letter is from subst. It does not follow a
+// symbolic link or a junction: the name of the link stays in the path. When
+// Windows cannot expand p, and on other systems, Long returns p.
+func Long(p string) string { return long(p) }
+
 // MayLink tells if an entry with the mode m from Lstat can be a link to
 // another path: a symbolic link, or on Windows an entry that can be a
 // junction. os.Readlink gives the target of a junction, and an error for an

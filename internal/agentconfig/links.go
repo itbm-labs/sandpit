@@ -72,7 +72,9 @@ func (s *stage) resolve(rel string) (string, error) {
 			return "", err
 		}
 		if !isLink(fi.Mode()) {
-			cur = p
+			// The target of a link can have a short name of Windows, and the
+			// paths of the shared folders have long names.
+			cur = realpath.Long(p)
 			continue
 		}
 		if n++; n > maxLinks {
