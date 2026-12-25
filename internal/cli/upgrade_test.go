@@ -72,13 +72,6 @@ func (m upgradeManager) Start(ctx context.Context) error {
 	return nil
 }
 
-func setVersion(t *testing.T, v string) {
-	t.Helper()
-	old := version.Version
-	version.Version = v
-	t.Cleanup(func() { version.Version = old })
-}
-
 // newUpgradeHost makes the computer with the version 0.1.0.
 func newUpgradeHost(t *testing.T) *upgradeHost {
 	t.Helper()

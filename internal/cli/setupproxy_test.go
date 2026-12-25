@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"encoding/pem"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +38,9 @@ func (s *setupHost) network() config.Network {
 func TestSetupProxy(t *testing.T) {
 	const skip = "linger,preset,credentials,agent,completion,updates,test"
 	certs := filepath.Join(t.TempDir(), "corp ca.pem")
-	if err := os.WriteFile(certs, []byte(newTestCA(t).pem), 0o600); err != nil {
+	srv := httptest.NewTLSServer(nil)
+	defer srv.Close()
+	if err := os.WriteFile(certs, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

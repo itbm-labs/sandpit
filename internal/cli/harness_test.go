@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
@@ -92,6 +93,14 @@ type harness struct {
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
+}
+
+// setVersion changes the version of the program for one test.
+func setVersion(t *testing.T, v string) {
+	t.Helper()
+	old := version.Version
+	version.Version = v
+	t.Cleanup(func() { version.Version = old })
 }
 
 func newHarness(t *testing.T) *harness {
