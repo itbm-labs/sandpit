@@ -260,7 +260,9 @@ func (s *server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 			types = append(types, t)
 		}
 	}
-	if deref(params.ShowsNotifications) && s.opts.Notifications != nil {
+	// A client on another computer does not show the notifications on this
+	// desktop, and a token must not turn them off here.
+	if deref(params.ShowsNotifications) && s.opts.Notifications != nil && transportOf(r) == TransportLocal {
 		defer s.opts.Notifications.AddApp()()
 	}
 	ctx := r.Context()

@@ -5125,7 +5125,8 @@ export interface operations {
                  * @description True tells that this client shows each `notification` event with
                  *     `shown_by` `app` on the desktop of the user. While such a stream
                  *     is open, the daemon shows no desktop notification itself. The
-                 *     desktop app uses it.
+                 *     desktop app uses it. It has an effect only on the local socket or
+                 *     named pipe of the daemon.
                  */
                 shows_notifications?: boolean;
             };

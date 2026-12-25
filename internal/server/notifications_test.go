@@ -11,6 +11,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/agentstate"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -52,10 +53,12 @@ func TestAgentStateValues(t *testing.T) {
 	}
 }
 
-type fakeNotifications struct{ apps atomic.Int32 }
+// fakeNotifications counts the apps that are connected now, and all of them.
+type fakeNotifications struct{ apps, all atomic.Int32 }
 
 func (f *fakeNotifications) AddApp() func() {
 	f.apps.Add(1)
+	f.all.Add(1)
 	return func() { f.apps.Add(-1) }
 }
 
@@ -113,4 +116,25 @@ func TestShowsNotifications(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	h.expectError(http.StatusBadRequest, "invalid_argument", "GET", "/v1/events?shows_notifications=maybe", nil)
+}
+
+// TestShowsNotificationsRemote: a client on another computer, for example
+// with a token for reading only, cannot turn off the notifications on the
+// desktop of the daemon.
+func TestShowsNotificationsRemote(t *testing.T) {
+	f := &fakeNotifications{}
+	th := newTokenHarness(t, func(o *Options) { o.Notifications = f })
+	_, value := th.token("reader", tokens.ScopeRead)
+	const path = "/v1/events?shows_notifications=true"
+	for _, transport := range []string{TransportSSH, TransportTLS} {
+		if a := th.send(transport, "GET", path, value, nil); a.status != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", transport, a.status, a.body)
+		}
+		if n := f.all.Load(); n != 0 {
+			t.Errorf("%s: the client counts as the app", transport)
+		}
+	}
+	if a := th.send(TransportLocal, "GET", path, "", nil); a.status != http.StatusOK || f.all.Load() != 1 {
+		t.Errorf("local: status %d, %d apps", a.status, f.all.Load())
+	}
 }
