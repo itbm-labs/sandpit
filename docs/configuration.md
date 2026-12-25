@@ -73,6 +73,7 @@ approvals:
   enabled: false
   timeout: 30s
 docker: true
+docker_container_ca: true
 runsc:
   path: /usr/lib/sandpit/runsc
   platform: systrap
@@ -143,6 +144,7 @@ drivers:
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
 | `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
+| `docker_container_ca` | `true` | Give the CA certificate of Sandpit to each container and to each `RUN` step of an image build in a sandbox. Then HTTPS to a host with a credential works in them. Sandpit does not change the images. A change applies at the next start of a sandbox. See [Docker in the sandbox](concepts.md#docker-in-the-sandbox). |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |

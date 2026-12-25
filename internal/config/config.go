@@ -116,6 +116,11 @@ type Settings struct {
 	// Docker turns on the Docker Engine in the guest. On the gVisor backend
 	// this mode is limited.
 	Docker *bool `yaml:"docker,omitempty" json:"docker,omitempty"`
+	// DockerContainerCA gives the CA certificate of Sandpit to each
+	// container and to each RUN step of a build that the Docker Engine of
+	// a sandbox runs. Nil means on. Use DockerContainerCAEnabled to read
+	// it.
+	DockerContainerCA *bool `yaml:"docker_container_ca,omitempty" json:"docker_container_ca,omitempty"`
 	// Runsc configures the gVisor backend.
 	Runsc Runsc `yaml:"runsc" json:"runsc"`
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
@@ -748,6 +753,12 @@ const (
 
 // DockerEnabled tells if the Docker Engine is on in new sandboxes.
 func (s Settings) DockerEnabled() bool { return s.Docker == nil || *s.Docker }
+
+// DockerContainerCAEnabled tells if the containers in the sandboxes that
+// start get the CA certificate of Sandpit.
+func (s Settings) DockerContainerCAEnabled() bool {
+	return s.DockerContainerCA == nil || *s.DockerContainerCA
+}
 
 // FileEventsEnabled tells if the replay of host file events is on for the
 // sandboxes that start.

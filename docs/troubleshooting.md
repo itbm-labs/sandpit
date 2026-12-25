@@ -539,10 +539,8 @@ Some programs use their own trust store or pin their certificates:
   host. A host with a credential binding is always intercepted.
 - A program that replaces `SSL_CERT_FILE` or the other variables does not
   see the Sandpit CA. Do not change these variables in your scripts.
-- Containers that the agent starts in the sandbox do not trust the Sandpit
-  CA. HTTPS from a container to an intercepted host fails. To use such a
-  host from a container, add the Sandpit CA (`/.sandpit/ca.pem` in the
-  sandbox) to the trust store of the container image.
+- For containers and image builds in the sandbox, see
+  [HTTPS fails in a container](#https-fails-in-a-container).
 
 If the upstream server uses a company CA, for example behind a TLS proxy,
 set `network.upstream_ca_file` in `settings.yaml`. Then restart the daemon
@@ -763,13 +761,47 @@ base template has them.
 
 For new sandboxes, add the package to your template.
 
+### HTTPS fails in a container
+
+Each container, and each `RUN` step of an image build, gets the Sandpit CA
+and the same CA variables as the sandbox. See
+[Docker in the sandbox](concepts.md#docker-in-the-sandbox). A program in a
+container can still give a certificate error on an
+[intercepted host](#tls-errors-on-intercepted-hosts):
+
+- The program does not read the CA variables, or it has its own trust
+  store. For Java, import the certificate when the container starts:
+
+  ```console
+  $ keytool -importcert -noprompt -cacerts -alias sandpit -file /dev/.sandpit/sandpit-ca.crt
+  ```
+
+- The container or the image sets one of the CA variables to its own file.
+  Sandpit does not change this value. Remove the variable in the sandbox,
+  or add `/dev/.sandpit/sandpit-ca.crt` to your file when the container
+  starts.
+- The container started before the sandbox had this function. Stop and start
+  the sandbox, then start the container again.
+- The build runs in a BuildKit container, for example of
+  `docker buildx create`. That container has its own runtime, so its `RUN`
+  steps do not get the Sandpit CA. Use the default builder:
+  `docker buildx use default`.
+- The container uses another runtime than `runc`, or it has its own `/dev`
+  folder.
+- The setting `docker_container_ca` is `false`. Set it to `true` in
+  `settings.yaml`, then stop and start the sandbox.
+
+Look for the reason in `/var/log/sandpit-dockerd.log` in the sandbox.
+
+An image with no CA certificates gets the public CA certificates of the
+sandbox. Outside of the sandbox, HTTPS fails in a container of such an
+image. Install the CA certificates in your image, for example with the
+package `ca-certificates`.
+
 ### Other Docker problems
 
 - `ping` from a container does not work. The gateway blocks ICMP, and the
   source NAT rule of the guest changes only TCP and UDP.
-- HTTPS from a container to an intercepted host fails, because the
-  container does not trust the Sandpit CA. See
-  [TLS errors on intercepted hosts](#tls-errors-on-intercepted-hosts).
 - On gVisor, a container start can fail, rarely, with the error
   "bind-mount /proc/PID/ns/net -> /var/run/docker/netns/ID: no such file or
   directory". Start the container again. `docker compose up` starts only

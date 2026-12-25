@@ -374,7 +374,7 @@ func TestBootShare(t *testing.T) {
 	if err := json.Unmarshal(data, &g); err != nil {
 		t.Fatal(err)
 	}
-	if !g.Docker || len(g.DockerArgs) != 0 || g.DockerSNAT || g.DockerLegacyIPTables {
+	if !g.Docker || len(g.DockerArgs) != 0 || g.DockerSNAT || g.DockerLegacyIPTables || g.DockerAnnounce {
 		t.Errorf("config.json Docker settings: docker %v, args %q, snat %v, legacy %v", g.Docker, g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables)
 	}
 	if g.SandboxID != testID || g.Name != "test-box" || g.Hostname != "test-box" || g.Env["HTTPS_PROXY"] == "" {

@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/guest/runcwrap"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
@@ -33,8 +34,9 @@ const dockerScript = `LISTEN_PID=$$ LISTEN_FDS=1 exec dockerd -H fd:// "$@"`
 // Guest paths and limits of the Docker set-up.
 const (
 	// dockerBinDir holds links with the names of the iptables programs to
-	// the legacy iptables programs. It comes first in the PATH of dockerd.
-	// It is on the sandbox disk.
+	// the legacy iptables programs, and the link "runc" to sandpit-init
+	// (package runcwrap). It comes first in the PATH of dockerd. It is on
+	// the sandbox disk.
 	dockerBinDir = "/var/lib/sandpit/docker-bin"
 	// ipForwardPath is the switch for IP forwarding.
 	ipForwardPath = "/proc/sys/net/ipv4/ip_forward"
@@ -132,7 +134,7 @@ func (a *agent) setupDocker() {
 		logPath:  a.opts.dockerLog,
 		shell:    shell,
 		args:     args,
-		binDir:   a.prepareDockerNetwork(),
+		binDir:   a.prepareDockerPrograms(),
 		gid:      a.sys.lookupGroupID("docker"),
 		stop:     make(chan struct{}),
 		loopDone: make(chan struct{}),
@@ -603,6 +605,68 @@ func (a *agent) prepareDockerNetwork() string {
 		a.limited.add(guestproto.LimitedDockerNetwork)
 	}
 	return binDir
+}
+
+// prepareDockerPrograms prepares the network of the Docker containers and
+// the runc wrapper. It returns the folder of the links for the PATH of
+// dockerd, or "" when there are none.
+func (a *agent) prepareDockerPrograms() string {
+	binDir := a.prepareDockerNetwork()
+	linked, err := a.linkRunc()
+	if err != nil {
+		a.log.printf("make the runc link in %s: %v; the containers do not get the Sandpit CA, "+
+			"and a connection to a container that starts again can wait for up to 30 seconds", dockerBinDir, err)
+	}
+	if linked {
+		return dockerBinDir
+	}
+	return binDir
+}
+
+// linkRunc makes the link "runc" to sandpit-init in dockerBinDir when the
+// config asks for some work of the wrapper (package runcwrap), else it
+// removes the link. It also removes the CA files of the containers of an
+// earlier boot. It tells if the link exists. It works in an os.Root of the
+// guest root, as linkLegacyTools.
+func (a *agent) linkRunc() (bool, error) {
+	root, err := os.OpenRoot(a.sys.path("/"))
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	if err := root.RemoveAll(strings.TrimPrefix(runcwrap.StoreDir, "/")); err != nil {
+		a.log.printf("remove the old CA files of the containers: %v", err)
+	}
+	rel := strings.TrimPrefix(dockerBinDir, "/")
+	want := a.cfg.DockerContainerCA || a.cfg.DockerAnnounce
+	if !want {
+		if _, err := realDir(root, rel); err != nil {
+			return false, nil
+		}
+	} else if err := mkdirReal(root, rel); err != nil {
+		return false, err
+	}
+	bin, err := root.Open(rel)
+	if err != nil {
+		return false, err
+	}
+	defer bin.Close()
+	fd := int(bin.Fd())
+	if err := unix.Unlinkat(fd, runcwrap.Name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return false, err
+	}
+	if !want {
+		return false, nil
+	}
+	// As for the BROWSER shim, a copy is necessary when the guest has no
+	// path to the running sandpit-init.
+	exe, _ := os.Executable()
+	if shimLinkOK(a.sys.path(dockerBinDir), exe, "/proc/self/exe") {
+		err = unix.Symlinkat(exe, fd, runcwrap.Name)
+	} else {
+		err = copyShim(fd, runcwrap.Name, "/proc/self/exe")
+	}
+	return err == nil, err
 }
 
 // findTool returns the guest path of the program name of the template, or

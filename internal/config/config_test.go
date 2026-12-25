@@ -376,6 +376,9 @@ func TestOAuthMirrorDefaults(t *testing.T) {
 	// A Settings value that Load did not make has the same switches. Its
 	// zero mirror.max_size means no cache.
 	var zero Settings
+	if !zero.DockerContainerCAEnabled() || !Defaults().DockerContainerCAEnabled() {
+		t.Error("docker_container_ca is not on by default")
+	}
 	if !zero.BrowserShimEnabled() || !zero.MirrorEnabled() || !zero.MirrorHostCredentials() || zero.WindowsAppContainerEnabled() || zero.MirrorMaxBytes() != 0 {
 		t.Errorf("zero settings: %v %v %v %v %d", zero.BrowserShimEnabled(), zero.MirrorEnabled(), zero.MirrorHostCredentials(), zero.WindowsAppContainerEnabled(), zero.MirrorMaxBytes())
 	}
@@ -388,6 +391,8 @@ func TestOAuthMirrorKeys(t *testing.T) {
 		want func(Settings) bool
 		err  string
 	}{
+		{"container CA off", "docker_container_ca: false\n",
+			func(s Settings) bool { return !s.DockerContainerCAEnabled() && s.DockerEnabled() }, ""},
 		{"browser shim off", "oauth:\n  browser_shim: false\n",
 			func(s Settings) bool { return !s.BrowserShimEnabled() }, ""},
 		{"browser shim on", "oauth:\n  browser_shim: true\n",

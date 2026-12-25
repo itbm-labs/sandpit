@@ -731,10 +731,12 @@ of a Docker sandbox has:
 
 - `docker_args`: `--iptables=false`, `--ip6tables=false` and `--mtu=1500`;
 - `docker_snat`: true;
-- `docker_legacy_iptables`: true.
+- `docker_legacy_iptables`: true;
+- `docker_announce`: true.
 
 A microVM driver sets none of them, so the guest runs the full `dockerd`
-with its own netfilter rules.
+with its own netfilter rules. The daemon sets `docker_container_ca` for all
+backends, from the setting with the same name.
 
 Before it listens, `sandpit-init`:
 
@@ -753,7 +755,10 @@ Before it listens, `sandpit-init`:
    `dockerd`. The DNS server of `dockerd` for user-defined networks
    (Compose service names) needs these programs on gVisor. The folder is on
    the sandbox disk.
-4. Makes `/var/run/docker.sock`. `dockerd` starts at the first connection.
+4. With `docker_announce` or `docker_container_ca`: makes the link `runc` to
+   `sandpit-init` in the same folder (see [The runc wrapper](#the-runc-wrapper)),
+   and empties `/var/lib/sandpit/container-ca`.
+5. Makes `/var/run/docker.sock`. `dockerd` starts at the first connection.
 
 When the template has no `iptables-legacy`, or a step fails, the guest
 reports `docker-network` in `limited`. Containers with `--network=host`
@@ -762,6 +767,34 @@ still work.
 The source NAT makes the traffic of the containers leave the guest with the
 guest address. The gateway, the policy and the policy log treat it as
 traffic of the sandbox. The rules are only in the guest kernel.
+
+### The runc wrapper
+
+`dockerd`, the containerd shim and BuildKit run `runc` from the `PATH` of
+`dockerd`. There they find `sandpit-init` with the name `runc` (package
+`internal/guest/runcwrap`). The wrapper does its work for the command, then
+it executes the `runc` of the template with the same arguments. It changes
+only the OCI bundle, which the Docker Engine makes again at each start of a
+container. An error in the wrapper gives a line in the log of `dockerd`, and
+`runc` runs as without the wrapper.
+
+- `create` and `run`, with `docker_container_ca`: the wrapper reads the CA
+  bundles in the root file system of the container and in the volumes over
+  it. It follows symbolic links as the container does, and never out of the
+  root file system. It writes the CA files to
+  `/var/lib/sandpit/container-ca/<hash>/`, and adds a read-only bind mount
+  at `/dev/.sandpit` and the CA variables to `config.json`. `/dev` is a
+  tmpfs, so the mount point does not go into a layer of an image.
+- `exec`, with `docker_container_ca`: adds the variables to the process
+  file, when the state of the container has the mount.
+- `start`, with `docker_announce`: in the network namespace of the
+  container, sends an empty UDP datagram to each neighbour: the addresses
+  of the sandbox and of the other containers on its networks. The neighbour
+  table of the container is empty, so the kernel first sends an ARP request
+  to the neighbour. From this request, the netstack of gVisor learns the
+  new link address of the container. It ignores the gratuitous ARP requests
+  of Docker Engine. Without the datagrams, a connection to a container that
+  started again waited for 20 to 30 seconds.
 
 ## Published ports
 

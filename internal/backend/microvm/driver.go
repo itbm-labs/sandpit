@@ -568,6 +568,7 @@ func guestConfig(spec *backend.Spec) guestproto.Config {
 	g.DockerArgs = slices.Clone(g.DockerArgs)
 	g.DockerSNAT = false
 	g.DockerLegacyIPTables = false
+	g.DockerAnnounce = false
 	g.Review = nil
 	if m, ok := reviewMount(spec); ok {
 		g.Review = &guestproto.ReviewConfig{Path: m.Destination, Upper: guestproto.ReviewUpperDir}

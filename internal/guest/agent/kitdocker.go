@@ -115,7 +115,7 @@ func (a *agent) setupKitDocker() {
 		a.log.printf("dockerd@1: dockerd gets no argument, so the registry mirror applies only through %s/%s",
 			mirrorHostsDir, mirrorHostsName)
 	}
-	binDir := a.prepareDockerNetwork()
+	binDir := a.prepareDockerPrograms()
 	if !kd.AutoStart {
 		a.log.printf("dockerd@1 does not start the Docker Engine (autoStart is false); the kits start it")
 		return

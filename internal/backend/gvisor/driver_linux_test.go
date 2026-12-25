@@ -262,8 +262,8 @@ func TestPrepareAndGuestFiles(t *testing.T) {
 	}
 	// The driver sets the Docker flags of gVisor. The spec keeps its own.
 	if want := []string{"--iptables=false", "--ip6tables=false", "--mtu=1500"}; !slices.Equal(g.DockerArgs, want) ||
-		!g.DockerSNAT || !g.DockerLegacyIPTables {
-		t.Errorf("Docker config = %q, SNAT %v, legacy iptables %v", g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables)
+		!g.DockerSNAT || !g.DockerLegacyIPTables || !g.DockerAnnounce {
+		t.Errorf("Docker config = %q, SNAT %v, legacy iptables %v, announce %v", g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables, g.DockerAnnounce)
 	}
 	if spec.Guest.DockerArgs != nil || spec.Guest.DockerSNAT {
 		t.Errorf("writeGuestFiles changed the spec: %+v", spec.Guest)
@@ -275,7 +275,7 @@ func TestPrepareAndGuestFiles(t *testing.T) {
 	}
 	raw, _ = os.ReadFile(filepath.Join(gf, vmmconf.GuestConfigFile))
 	g = guestproto.Config{}
-	if err := json.Unmarshal(raw, &g); err != nil || g.Docker || g.DockerArgs != nil || g.DockerSNAT || g.DockerLegacyIPTables {
+	if err := json.Unmarshal(raw, &g); err != nil || g.Docker || g.DockerArgs != nil || g.DockerSNAT || g.DockerLegacyIPTables || g.DockerAnnounce {
 		t.Errorf("guest config with no Docker = %+v (%v)", g, err)
 	}
 	if err := writeGuestFiles(gf, spec); err != nil {

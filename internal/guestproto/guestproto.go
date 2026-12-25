@@ -270,6 +270,14 @@ type Config struct {
 	DockerSNAT bool `json:"docker_snat"`
 	// DockerLegacyIPTables makes dockerd use the legacy iptables programs.
 	DockerLegacyIPTables bool `json:"docker_legacy_iptables"`
+	// DockerAnnounce makes each container announce its network address to
+	// its neighbours when it starts. The netstack of gVisor needs it (see
+	// package runcwrap).
+	DockerAnnounce bool `json:"docker_announce,omitempty"`
+	// DockerContainerCA gives each container and each RUN step of a build
+	// the Sandpit CA, with a read-only mount and variables (see package
+	// runcwrap).
+	DockerContainerCA bool `json:"docker_container_ca,omitempty"`
 	// Review turns on review mode: the workspace is an overlay, and the
 	// guest agent serves OpReviewList and OpReviewGet. Nil is direct
 	// mode.

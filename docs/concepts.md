@@ -504,10 +504,27 @@ out, and containers with `--network=host` still work. See
 [Docker in the sandbox fails](troubleshooting.md#docker-in-the-sandbox-fails).
 
 The containers use the same network path as the sandbox. The policy log
-shows their connections as connections of the sandbox. The containers do
-not trust the Sandpit CA, so HTTPS from a container to a host that the
-gateway decrypts fails. See
-[TLS errors on intercepted hosts](troubleshooting.md#tls-errors-on-intercepted-hosts).
+shows their connections as connections of the sandbox.
+
+The gateway decrypts HTTPS to some hosts, for example to a host with a
+credential. Thus each container needs the Sandpit CA. When a container or a
+`RUN` step of an image build starts, Sandpit adds these items to it:
+
+- the read-only folder `/dev/.sandpit`, with a CA bundle
+  (`ca-certificates.crt`) and the Sandpit CA (`sandpit-ca.crt`). The bundle
+  has the CA certificates of the image and the Sandpit CA. For an image
+  with no CA certificates, the bundle has the ones of the sandbox.
+- the variables `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and
+  `REQUESTS_CA_BUNDLE` with the path of the bundle, and
+  `NODE_EXTRA_CA_CERTS` with the path of the Sandpit CA. A variable that
+  the container sets itself keeps its value. The only exception is the path
+  of a system CA bundle, which some images set.
+
+Sandpit does not change the images: an image that you build in the sandbox
+has none of these items. `docker inspect` does not show them. To turn this
+function off, set `docker_container_ca: false`. When a container still
+gives a certificate error, see
+[HTTPS fails in a container](troubleshooting.md#https-fails-in-a-container).
 
 ## Desktop app
 

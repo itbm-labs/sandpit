@@ -52,6 +52,30 @@ func TestDockerSettingFixedAtCreate(t *testing.T) {
 	te.mustOp(te.m.Stop(bg, off.ID, time.Second))
 }
 
+// The setting docker_container_ca applies at the next start of a sandbox
+// that has Docker.
+func TestDockerContainerCASetting(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "ca"), Start: true})
+	if !te.drv.spec(sb.ID).Guest.DockerContainerCA {
+		t.Error("the containers get no CA with the default setting")
+	}
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+	off := false
+	te.setSettings(func(s *config.Settings) { s.DockerContainerCA = &off })
+	te.mustOp(te.m.Start(bg, sb.ID))
+	if te.drv.spec(sb.ID).Guest.DockerContainerCA {
+		t.Error("the containers get the CA with the setting off")
+	}
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+	te.setSettings(func(s *config.Settings) { s.DockerContainerCA = nil })
+	setDocker(te, false)
+	no := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "no"), Start: true})
+	if te.drv.spec(no.ID).Guest.DockerContainerCA {
+		t.Error("a sandbox with no Docker has docker_container_ca")
+	}
+}
+
 // A state file of an older daemon has no Docker value. The manager sets
 // the value of the setting once, and keeps it.
 func TestDockerSettingMigration(t *testing.T) {

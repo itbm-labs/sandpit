@@ -19,6 +19,10 @@
 // (guestproto.SFTPServerName), sandpit-init runs as the SFTP child of the
 // SSH server of the guest agent. The child changes to the SSH user, then
 // serves SFTP on its stdin and stdout.
+//
+// When the program name is "runc" (runcwrap.Name), sandpit-init runs as the
+// runc of the Docker Engine. The wrapper prepares the container, then it
+// runs the runc of the template.
 package main
 
 import (
@@ -26,6 +30,7 @@ import (
 	"path/filepath"
 
 	"github.com/itbm-labs/sandpit/internal/guest/agent"
+	"github.com/itbm-labs/sandpit/internal/guest/runcwrap"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
@@ -34,6 +39,8 @@ func main() {
 		switch filepath.Base(os.Args[0]) {
 		case filepath.Base(guestproto.BrowserShim), filepath.Base(guestproto.KitOpenURLHelper):
 			os.Exit(agent.BrowserShim(os.Args[1:]))
+		case runcwrap.Name:
+			os.Exit(runcwrap.Main(os.Args))
 		}
 		if name := filepath.Base(os.Args[0]); guestproto.IsKitClipboardHelper(name) {
 			os.Exit(agent.ClipboardHelper(name, os.Args[1:]))

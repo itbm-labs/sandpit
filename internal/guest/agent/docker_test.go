@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/guest/runcwrap"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
@@ -296,11 +297,55 @@ func TestDockerSNATFails(t *testing.T) {
 	}
 }
 
+// The link of the runc wrapper is there when the config asks for its work,
+// also with no iptables programs. The boot removes the CA files of the
+// containers of an earlier boot.
+func TestDockerRuncLink(t *testing.T) {
+	stale := runcwrap.StoreDir + "/old/ca-certificates.crt"
+	for name, cfg := range map[string]guestproto.Config{
+		"CA":       {DockerContainerCA: true},
+		"announce": {DockerAnnounce: true},
+		"off":      {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := startDockerGuest(t, cfg, func(root sysRoot) {
+				writeTestFile(t, root.path(stale), "old", 0o644)
+				writeTestFile(t, root.path(dockerBinDir+"/runc"), "an old copy", 0o755)
+			})
+			g.waitSocket()
+			vals := g.startDockerd()
+			link := g.agent.sys.path(dockerBinDir + "/runc")
+			if name == "off" {
+				if _, err := os.Lstat(link); err == nil {
+					t.Error("the runc link is there with the settings off")
+				}
+				if strings.Contains(vals["path"], dockerBinDir) {
+					t.Errorf("PATH %q has %s", vals["path"], dockerBinDir)
+				}
+			} else {
+				exe, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.Readlink(link); err != nil || got != exe {
+					t.Errorf("the runc link goes to %q (%v), want %s", got, err, exe)
+				}
+				if !strings.HasPrefix(vals["path"], dockerBinDir+":") {
+					t.Errorf("the PATH of dockerd %q does not start with %s", vals["path"], dockerBinDir)
+				}
+			}
+			if g.agent.sys.exists(runcwrap.StoreDir) {
+				t.Errorf("%s of an earlier boot is still there", runcwrap.StoreDir)
+			}
+		})
+	}
+}
+
 // The links are not made through a symbolic link in the path of their
 // folder, for example to a host folder.
 func TestDockerLinksRefuseSymlink(t *testing.T) {
 	outside := t.TempDir()
-	cfg := guestproto.Config{DockerLegacyIPTables: true}
+	cfg := guestproto.Config{DockerLegacyIPTables: true, DockerContainerCA: true}
 	g := startDockerGuest(t, cfg, func(root sysRoot) {
 		setupIPTables(t, root, "iptables-legacy")
 		if err := os.MkdirAll(root.path("/var/lib"), 0o755); err != nil {
