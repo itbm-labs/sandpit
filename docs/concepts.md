@@ -821,7 +821,7 @@ opens on the host or in the sandbox.
   policy of the sandbox applies to them, also to the download of the
   editor server.
 
-See [Open sandboxes in VS Code and Cursor](editors.md).
+See [Open sandboxes in an editor](editors.md).
 
 ## SDKs
 

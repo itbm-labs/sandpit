@@ -273,7 +273,7 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | Use an SSH key of the host agent | `sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub` (see [SSH agent forwarding](credentials.md#ssh-agent-forwarding)) |
 | Change the limits | `sandpit run claude --cpus 4 --memory 8g` |
 | Watch all sandboxes in a terminal dashboard | `sandpit tui` (see [The terminal dashboard](tui.md)) |
-| Open the sandbox in VS Code or Cursor | `sandpit editor open claude-my-app` (see [Editors](editors.md)) |
+| Open the sandbox in VS Code, Cursor or Zed | `sandpit editor open claude-my-app` (see [Editors](editors.md)) |
 
 The options that change a sandbox apply only when `sandpit run` makes a new
 sandbox. If the sandbox exists, the command shows a warning. Remove the

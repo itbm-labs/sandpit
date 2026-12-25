@@ -81,6 +81,13 @@ host_time_zone: true
 agent_setup:
   "*": true
 agent_config: off        # share | off
+personal:
+  dotfiles: https://github.com/me/dotfiles
+  packages: [ripgrep]
+  shell: zsh
+clipboard:
+  copy: ask              # ask | on | off
+  paste_images: true
 runsc:
   path: /usr/lib/sandpit/runsc
   platform: systrap
@@ -159,6 +166,9 @@ drivers:
 | `host_time_zone` | `true` | Give the name of the time zone of the host, for example `Europe/London`, to each sandbox in the variable `TZ`. See [Time zone](#time-zone). A change applies at the next start of a sandbox. |
 | `agent_setup` | empty | For each agent, `true` or `false`: answer the questions of the first start of the agent. The key is an agent name, or `"*"` for each other agent. An agent with no value gets the answers. See [First start of an agent](#first-start-of-an-agent). A change applies at the next start of a sandbox. |
 | `agent_config` | empty | `share` gives each sandbox a read-only copy of your own instructions, skills and commands for its agent, for example `~/.claude/CLAUDE.md`. `off` gives no copy. Empty has the effect of `off`, but the CLI asks one time if it can share them. `--agent-config` of `sandpit run` and `sandpit create` changes the value for one sandbox. See [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent). A change applies at the next start of a sandbox. |
+| `personal` | empty | Your dotfiles, packages, shell, Git identity and variables for each new sandbox: `enabled`, `dotfiles`, `install`, `packages`, `shell`, `git.name`, `git.email`, `git.sign` and `env`. `--no-personal` of `sandpit run` and `sandpit create` makes one sandbox without them. See [Your personal setup](personal.md). |
+| `clipboard.copy` | `ask` | What occurs when a program in a sandbox copies text in a terminal session: `ask`, `on` or `off`. The CLI reads this key from the settings file of its own computer, also with a remote daemon. See [Copy text from a sandbox](personal.md#copy-text-from-a-sandbox). |
+| `clipboard.paste_images` | `true` | Ctrl-V in the session of an agent pastes the image of your clipboard. The CLI reads this key, as for `clipboard.copy`. See [Paste an image into an agent](personal.md#paste-an-image-into-an-agent). |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |

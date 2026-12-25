@@ -1244,6 +1244,33 @@ save leaves them out. An error never stops the start: the sandbox gets a
 warning that starts with "Your configuration of the agent:". The CLI shows
 each of these warnings one time.
 
+## The personal setup
+
+With the key `personal` of the settings, each new sandbox gets the dotfiles,
+the packages, the shell, the Git identity and the variables of the user
+(`internal/sandbox/personal.go`, package `personal`):
+
+1. A create finds the image that gets the setup: the base image of the
+   official agent template, or the template of the user.
+2. The key of the setup is a hash of the scripts, the packages, the shell,
+   the install command, the files or the commit of the dotfiles, the digest of
+   the image and the agent user. When the template store has an image with
+   this key, the create uses it.
+3. Else the daemon makes a setup sandbox (`Sandbox.Setup`): a mountless
+   sandbox with the network policy of a usual sandbox and no hooks. It copies
+   the dotfiles, runs the scripts, and saves the result as a layer
+   (`sandpit.invalid/personal/<name>`). The labels have only hashes. Then it
+   removes the setup sandbox, and the older images for the same base image and
+   user.
+4. The agent layer goes on top of the image, as on a base image of the user.
+   So a new version of an agent needs no new setup.
+
+An error gives a warning, and the create goes on without the image. After a
+crash, the daemon removes the setup sandbox at its next start. The Git
+identity and the variables are not in the image: they apply at each start.
+Sandboxes with a workload kit, helper sandboxes, setup sandboxes and
+sandboxes with `Sandbox.NoPersonal` get nothing.
+
 ## New credentials in running sandboxes
 
 A process gets its variables at its start, and an agent reads its credential
@@ -3049,8 +3076,8 @@ listens on no socket in the guest or on the host:
 - Each connection gives an `ssh.session` event when it opens and when it
   closes, with the byte counts and no content.
 
-`sandpit editor` (package `editor`) opens a sandbox in VS Code or Cursor
-over this endpoint:
+`sandpit editor` (package `editor`) opens a sandbox in VS Code, Cursor or
+Zed over this endpoint:
 
 - Each sandbox gets the host alias `<name>.sandpit` in the SSH
   configuration of Sandpit (`<config>/ssh/config`, mode 0600). The
@@ -3059,10 +3086,35 @@ over this endpoint:
 - The public host key goes into `<config>/ssh/known_hosts`, and `ssh`
   checks it (`StrictHostKeyChecking yes`). `ssh` offers no key and no
   password, and forwards no agent.
+- After the entries of the sandboxes, the file has one block for the new
+  sandboxes of each daemon (`Host *.sandpit`, not on Windows). Its
+  `ProxyCommand` is `sandpit editor proxy --alias -- '%h'`, which finds the
+  sandbox of the host alias. The pattern excludes each name with a single
+  quote, so the shell of the `ProxyCommand` reads no part of a name.
+- `sandpit editor proxy` writes the entry and the host key of the sandbox
+  before it connects, when the files do not have them. `ssh` reads the
+  `known_hosts` file after the first bytes of the server, so it finds the
+  new key.
 - `~/.ssh/config` gets one `Include` line, only after a question. The
   package never changes a `~/.ssh/config` that is a symbolic link.
-- The editor gets the folder as one argument (`--folder-uri`), never
-  through a shell.
+- The editor gets the folder as one argument, never through a shell:
+  `--folder-uri` for VS Code and Cursor, and an `ssh://` URL for Zed.
+
+## Clipboard of a terminal session
+
+The CLI joins the clipboard of its computer with a TTY session
+(`internal/cli/clipboard.go`):
+
+- Package `osc52` takes the clipboard sequences out of the output, before the
+  terminal gets it. It drops each read. It gives the texts of the writes to
+  the CLI, which follows `clipboard.copy`.
+- Package `hostclip` runs the clipboard programs of the computer. With no
+  program, the CLI writes the sequence again in a form of its own.
+- In an agent session, the reader of the input looks for Ctrl-V in each form
+  of a key, and for an empty paste. Only then `hostclip` reads the image. The
+  CLI sends it with the files API and gives the path to the agent as a
+  bracketed paste. This needs no program in the guest, and it is the same for
+  each agent.
 
 ## Display
 

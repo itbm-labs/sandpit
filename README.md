@@ -100,7 +100,7 @@ first one is the next item of the [roadmap](ROADMAP.md). It will have:
 - remote daemons over SSH or mutual TLS, API tokens with scopes, and
   `sandpit move`, which moves a sandbox to another daemon,
 - the terminal dashboard (`sandpit tui`),
-- VS Code and Cursor in a sandbox over SSH (`sandpit editor open`),
+- VS Code, Cursor and Zed in a sandbox over SSH (`sandpit editor open`),
 - the organisation policy: a signed policy that an administrator puts on
   each computer,
 - event sinks (a file, syslog, OpenTelemetry logs and HTTP), and the OCSF
@@ -267,10 +267,11 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
 | [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, kits, the daemon, the gateway, remote daemons and the other parts of Sandpit. |
 | [Agents](docs/agents.md) | Start an agent, give it a task, continue a conversation, and share your own instructions and skills. |
+| [Your personal setup](docs/personal.md) | Your dotfiles, packages, shell and Git identity in each sandbox. Copy text from a sandbox, and paste images into an agent. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
 | [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
 | [Dev containers](docs/devcontainers.md) | `sandpit run --devcontainer`: a sandbox with the `devcontainer.json` file of a project. |
-| [Editors](docs/editors.md) | Open a sandbox in VS Code or Cursor over SSH. |
+| [Editors](docs/editors.md) | Open a sandbox in VS Code, Cursor or Zed over SSH, and use JetBrains Gateway, Neovim and `ssh`. |
 | [Network policy](docs/network-policy.md) | Presets, rules, DNS, host services, the registry mirror, approvals and the policy log. |
 | [Credentials](docs/credentials.md) | Built-in services, OAuth logins, custom secrets, placeholders, the secret store and SSH agent forwarding. |
 | [Workspaces](docs/workspaces.md) | Workspace modes, clone mode, review mode, mounts, Git protection, worktrees and file watchers. |

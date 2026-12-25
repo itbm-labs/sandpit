@@ -143,6 +143,7 @@ Options:
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox. |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--no-personal` | Make the sandbox without your personal setup: no dotfiles, packages, shell, Git identity or environment values of the setting personal. |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
@@ -510,6 +511,7 @@ Options:
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox. |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--no-personal` | Make the sandbox without your personal setup: no dotfiles, packages, shell, Git identity or environment values of the setting personal. |
 | `--prompt STRING` | Give the agent this one task, with no terminal, and end; - reads the task from the input. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--restart STRING` | What the daemon does with the sandbox when it starts: no (the default) or unless-stopped, which starts a sandbox that ran before and that nobody stopped. |
@@ -2786,14 +2788,16 @@ $ sandpit run claude --template my-claude:1
 
 ### sandpit editor
 
-Open sandboxes in VS Code or Cursor over SSH.
+Open sandboxes in VS Code, Cursor or Zed, and set up SSH.
 
 ```text
 sandpit editor
 ```
 
-Editor connects VS Code and Cursor to sandboxes over SSH. The editor runs
-its server and its extensions in the sandbox, not on this computer.
+Editor connects VS Code, Cursor and Zed to sandboxes over SSH. The editor
+runs its server and its extensions in the sandbox, not on this computer.
+Other programs that read ~/.ssh/config, for example JetBrains Gateway and
+Neovim, can use the same SSH hosts.
 
 The guest agent of the sandbox is the SSH server. ssh connects to it
 through the daemon API with "sandpit editor proxy", so no network port
@@ -2804,8 +2808,9 @@ and it does not forward your SSH agent.
 Sandpit writes one SSH host entry for each sandbox into its own SSH
 configuration file, in the folder ssh of the Sandpit configuration folder.
 The host alias is NAME.sandpit for the local daemon, and
-NAME.HOST-XXXXXXXX.sandpit for another daemon. Your ~/.ssh/config gets
-one Include line for the file of Sandpit. Sandpit asks before it adds the
+NAME.HOST-XXXXXXXX.sandpit for another daemon. The file also has an entry
+for the sandboxes that you make later, so you run setup only one time.
+Your ~/.ssh/config gets one Include line for the file of Sandpit. Sandpit asks before it adds the
 line. Sandpit does not change a ~/.ssh/config that is a symbolic link: it
 shows the line to add.
 
@@ -2842,14 +2847,14 @@ $ sandpit editor config >> ~/.ssh/sandpit-hosts
 
 ### sandpit editor open
 
-Open a sandbox in VS Code or Cursor.
+Open a sandbox in VS Code, Cursor or Zed.
 
 ```text
 sandpit editor open NAME [flags]
 ```
 
-Open opens a sandbox in VS Code (code) or Cursor (cursor). It does these
-steps:
+Open opens a sandbox in VS Code (code), Cursor (cursor) or Zed (zed). It
+does these steps:
   1. It writes the SSH host entry and the host key of the sandbox.
   2. It adds the Include line to ~/.ssh/config, after a question. With
      --yes, it does not ask. With --no-input, or with no terminal, it stops
@@ -2857,21 +2862,21 @@ steps:
   3. It starts the sandbox if the sandbox is stopped.
   4. It shows a warning if the editor does not have its SSH extension:
      Remote - SSH (ms-vscode-remote.remote-ssh) for VS Code, and Remote SSH
-     (anysphere.remote-ssh) for Cursor.
+     (anysphere.remote-ssh) for Cursor. Zed needs no extension.
   5. It shows a warning if the network policy of the sandbox does not allow
      the hosts from which the editor downloads its server into the
      sandbox. The warning shows the commands that allow the hosts.
   6. It opens the working folder of the sandbox in the editor. Use --path
      to open another folder in the sandbox.
 
-With no --editor, open uses VS Code if it is on this computer, else
-Cursor.
+With no --editor, open uses the first of VS Code, Cursor and Zed that is
+on this computer.
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `--editor STRING` | The editor: code (VS Code) or cursor (Cursor); the default is the first of these on this computer. |
+| `--editor STRING` | The editor: code (VS Code), cursor (Cursor) or zed (Zed); the default is the first of these on this computer. |
 | `--path STRING` | The folder in the sandbox to open (default: the working folder of the sandbox). |
 | `-y, --yes` | Add the Include line to ~/.ssh/config with no question. |
 
@@ -2896,10 +2901,14 @@ editor, so you do not usually run it yourself. Proxy starts a stopped
 sandbox, except with --no-start. It exits with 0 when the connection
 closes, and with 255 for an error, as ssh does.
 
+Proxy also writes the host key of the sandbox into the known_hosts file of
+Sandpit, so that ssh knows a new sandbox. The key comes from the daemon.
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--alias` | NAME is the SSH host alias of the sandbox, for example claude-my-app.sandpit. |
 | `--no-start` | Fail when the sandbox is not running; do not start it. |
 
 Examples:
@@ -2950,7 +2959,9 @@ The entries of other daemons stay. Then setup adds the Include line to
 --no-input, or with no terminal, it stops and shows the command to run.
 
 After setup, ssh and the SSH extensions of the editors can connect to each
-sandbox with its host alias.
+sandbox with its host alias. On macOS and Linux, they can also connect to
+a sandbox that you make later: ssh NAME.sandpit. Run setup again to show
+the new sandboxes in the host list of an editor.
 
 Options:
 
@@ -3919,7 +3930,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--editor STRING` | The editor of the key e: code (VS Code) or cursor (Cursor); the default is the first of these on this computer. |
+| `--editor STRING` | The editor of the key e: code (VS Code), cursor (Cursor) or zed (Zed); the default is the first of these on this computer. |
 | `--refresh DURATION` | Time between two reads of the CPU and memory use (at least 500ms). The default is `2s`. |
 | `--sandbox STRING` | Show this sandbox first. |
 

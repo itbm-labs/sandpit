@@ -24,6 +24,8 @@ Work with sandboxes:
 
 - [Agents](agents.md): start an agent, give it a task with no terminal, and
   go on with a conversation.
+- [Your personal setup](personal.md): your dotfiles, packages, shell and
+  Git identity in each sandbox, and the clipboard.
 - [Workspaces](workspaces.md): direct mode, clone mode, review mode, mounts
   and Git protection.
 - [Environment files](environment-files.md): the sandboxes of a project in
@@ -32,7 +34,8 @@ Work with sandboxes:
 - [Display](display.md): give a sandbox a virtual screen.
 - [Dev containers](devcontainers.md): make a sandbox with the
   `devcontainer.json` file of a project.
-- [Editors](editors.md): open a sandbox in VS Code or Cursor.
+- [Editors](editors.md): open a sandbox in VS Code, Cursor or Zed, and use
+  SSH.
 - [Terminal dashboard](tui.md): use `sandpit tui`.
 - [Desktop app](desktop.md): install and use the app.
 

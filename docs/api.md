@@ -361,8 +361,8 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `agent_config`, `allow_sensitive_folders`, `labels`, `kits`,
-`reject_capabilities`, `kit_options`, `mcp`, `restart_policy`,
+`agent_args`, `agent_config`, `personal`, `allow_sensitive_folders`,
+`labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`, `restart_policy`,
 `idle_timeout_seconds`, `auto_remove`, `start` (default `true`) and
 `start_agent` (default `true`). If a sandbox for the same workspace, agent
 and mode exists, the operation returns it.
@@ -392,6 +392,9 @@ and mode exists, the operation returns it.
   sandbox with a workload kit, and an agent with no such files (`shell`),
   give `400 invalid_argument`. See
   [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+- `personal: false` makes the sandbox without the personal setup of the
+  settings. The default is `true`. The sandbox then has `personal: false`.
+  See [Your personal setup](personal.md).
 - `allow_sensitive_folders` accepts a home folder, or a folder with keys or
   logins. It needs the `admin` scope. See
   [Sensitive folders](workspaces.md#sensitive-folders).
@@ -831,6 +834,7 @@ names in `features` of `GET /v1/system/info` before you use them:
 | `agent-run` | `agent_args`, `resume`, `prompt` and `headless` of an exec, and `start_agent` of a create and a start |
 | `sensitive-folders` | `allow_sensitive_folders` of a create and an update |
 | `agent-config` | `agent_config` of a create |
+| `personal` | `personal` of a create |
 
 ### Attach
 
@@ -889,7 +893,7 @@ also links that point out of the target folder, as tar does.
 The guest agent of each sandbox has an SSH server. Editors such as VS Code
 and Cursor use it for remote sessions. The SSH server has no network port:
 a client reaches it only through the API. See
-[Open sandboxes in VS Code and Cursor](editors.md).
+[Open sandboxes in an editor](editors.md).
 
 | Task | Request |
 | --- | --- |

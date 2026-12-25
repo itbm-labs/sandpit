@@ -465,6 +465,47 @@ instructions, skills and commands for its agent. See
   are secret.
 - `sandpit template save` leaves the copy out of the template.
 
+## Your personal setup
+
+With the key `personal` of the settings, each new sandbox gets your
+dotfiles, packages, shell, Git identity and variables. See
+[Your personal setup](personal.md).
+
+- Only the settings file can turn it on or change it. A token, a workspace,
+  a kit or `sandpit.yaml` cannot.
+- The install command and the packages run in a sandbox of their own, never
+  on the host. This sandbox has the network policy of a usual sandbox and no
+  workspace.
+- The daemon copies the dotfiles from a folder with no link that leaves the
+  folder, and with no file that has a usual name of a login or a key. For a
+  Git repository, it runs `git` as for the source of a skill.
+- The daemon saves the result as a template, with the scan for secrets of
+  [Template saves](#template-saves). The image has no Git identity and no
+  variable of `personal`, and its labels have only hashes.
+- Each program in a sandbox can read your dotfiles, your Git identity and the
+  variables. Do not put a secret there.
+- `personal.git.sign` gives no new access: Git asks the forwarded SSH agent
+  for each signature, with the approvals of
+  [SSH agent forwarding](#ssh-agent-forwarding).
+
+## The clipboard
+
+A terminal session can carry requests for the clipboard of your computer. The
+CLI takes them out of the output of the sandbox:
+
+- A sandbox can never read the clipboard. The CLI drops each request to
+  read, also one in parts or in another sequence, and also those of kitty and
+  iTerm2.
+- A sandbox can write text only as `clipboard.copy` says. With the default
+  `ask`, you press Ctrl-Y first. A text has at most 1 MiB and no control
+  characters, and it must come in the 15 seconds after your last input.
+- The CLI reads the clipboard only when you press Ctrl-V, or paste with your
+  terminal, in the session of an agent. It reads only an image, and copies
+  it into that sandbox. `clipboard.paste_images: false` turns this off.
+
+A kit with the capability `clipboard@1` has rules of its own. See
+[Kits](#kits).
+
 ## OAuth logins and the browser shim
 
 The real OAuth tokens stay on the host. See
@@ -1090,8 +1131,8 @@ Risks that stay:
 
 ## SSH and editors
 
-VS Code and Cursor can open a sandbox over SSH. See
-[Open sandboxes in VS Code and Cursor](editors.md#security).
+VS Code, Cursor, Zed and other programs can open a sandbox over SSH. See
+[Open sandboxes in an editor](editors.md#security).
 
 - The SSH server has no network listener. The guest agent serves SSH only
   on the guest channel of the daemon.
@@ -1101,6 +1142,13 @@ VS Code and Cursor can open a sandbox over SSH. See
   sandbox, with mode 0600.
 - The host entry sets `ForwardAgent no`, and the server refuses agent
   forwarding, `-R` and X11.
+- The proxy of `ssh` writes the host key of the sandbox into the
+  `known_hosts` file of Sandpit. The key comes from the daemon, never from
+  the sandbox.
+- One host entry is for the sandboxes that you make later. It gives the host
+  name to a shell in single quotes, and it does not take a host name with a
+  single quote. So a host name, for example in the URL of a Git submodule,
+  cannot run a command.
 - `ssh -L` and `ssh -D` reach only the loopback addresses of the sandbox.
 - The SFTP server runs in a child process with `no_new_privs`. It changes
   to the SSH user and checks that it cannot become root again.
