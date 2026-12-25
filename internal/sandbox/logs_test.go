@@ -475,6 +475,8 @@ func TestAgentLogLateReplay(t *testing.T) {
 		{"late", []part{{3 * logReplayWait, "one\r\ntwo\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
 		{"in parts", []part{{0, "one\r\n"}, {3 * logReplayWait, "two\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
 		{"slow", []part{{0, "one\r\n"}, {logReplayMax * 2 / 3, "two"}, {logReplayMax * 2 / 3, "\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
+		{"a long pause", []part{{0, "one\r\nt"}, {time.Hour, "wo\r\nthree\r\n"}}, errAgentEnded, "", []string{"one", "two", "three"}},
+		{"closed after a long pause", []part{{0, "one\r\n"}, {3 * logReplayMax, ""}}, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
 		{"not at all", []part{{2 * logReplayMax, "one\r\n"}}, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
 		{"closed", []part{{0, "one\r\n"}}, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
 		{"closed at once", nil, errLost, "one\r\ntwo\r\nthree\r\n", []string{"one", "two", "three"}},
@@ -526,6 +528,77 @@ func TestAgentLogLateReplay(t *testing.T) {
 				}
 				if !slices.Equal(got, tc.want) {
 					t.Errorf("log %q, want %q", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// TestAgentLogPause checks a guest that stops for a minute while it sends the
+// output that it kept. The log has each line one time, and the helper log goes
+// on in the pause.
+func TestAgentLogPause(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// lines are the lines that the log has, and more the lines that the
+		// session wrote while the daemon did not run.
+		lines, more int
+	}{
+		{"all the output", 400, 5},
+		{"the last output", 9000, 5},
+		{"the last output with much new output", 4000, 3000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rt := &runtime{ctx: t.Context(), run: time.Now()}
+				dir, helperDir := t.TempDir(), t.TempDir()
+				open := func() *logBook {
+					return &logBook{dir: dir, helperDir: helperDir, warn: func(msg string, err error) { t.Error(msg, err) }}
+				}
+				var want []string
+				var out strings.Builder
+				for i := range tc.lines + tc.more {
+					want = append(want, fmt.Sprintf("line %06d %s", i, strings.Repeat("x", 40)))
+					out.WriteString(want[i] + "\r\n")
+				}
+				size := len(want[0]) + 2
+				b := open()
+				b.session(rt.run, 7, []byte(out.String()[:tc.lines*size]))
+				b.pause()
+
+				// The next daemon.
+				b = open()
+				defer func() { _ = b.remove() }()
+				ring := out.String()[max(0, out.Len()-agentRing):]
+				frames, readErr, done := make(chan []byte), make(chan error, 1), make(chan error, 1)
+				go func() { done <- rt.recordFrames(b, 7, frames, readErr) }()
+				half := min(len(ring), tc.lines*size) / 2
+				frames <- []byte(ring[:half])
+				time.Sleep(30 * time.Second)
+				if err := os.WriteFile(filepath.Join(helperDir, vmmLogFile), []byte("msg=hello\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(30 * time.Second)
+				if list, err := readLogFiles(filepath.Join(dir, helperLogFile), LogHelper, -1); err != nil || len(list) != 1 {
+					t.Errorf("the helper log in the pause: %v, %v", list, err)
+				}
+				frames <- []byte(ring[half:])
+				time.Sleep(time.Second)
+				readErr <- errAgentEnded
+				close(frames)
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				list, err := readLogFiles(filepath.Join(dir, agentLogFile), LogAgent, -1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, e := range list {
+					got = append(got, e.Message)
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%d lines, want %d", len(got), len(want))
 				}
 			})
 		})

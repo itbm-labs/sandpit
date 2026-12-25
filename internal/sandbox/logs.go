@@ -59,7 +59,8 @@ const (
 	// logReplayWait and logReplayMax limit the wait for the output that the
 	// guest agent kept: the time with no output, and the time in all. Before
 	// the output has all that the log has already, logReplayMax is the time
-	// with no output. Then the time in all starts again.
+	// with no output, and the wait goes on after it when a part of the output
+	// came. Then the time in all starts again.
 	logReplayWait = 300 * time.Millisecond
 	logReplayMax  = 3 * time.Second
 
@@ -329,6 +330,19 @@ func (b *logBook) kept(run time.Time, pid int) int {
 		return 0
 	}
 	return int(min(b.st.Total, agentRing))
+}
+
+// partial tells if replay, which is shorter than the output that the guest
+// agent kept of the session in the log, can be the start of this output. A new
+// session can have the same process ID. The log then knows it only when the log
+// has the output from its start.
+func (b *logBook) partial(replay []byte) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if int64(len(b.st.Tail)) < b.st.Total {
+		return len(replay) > 0
+	}
+	return len(replay) > 0 && bytes.HasPrefix(b.st.Tail, replay)
 }
 
 // have returns the number of bytes at the start of replay that the log has.
@@ -859,7 +873,13 @@ func (rt *runtime) recordFrames(b *logBook, pid int, frames <-chan []byte, readE
 				quiet.Reset(pause())
 			}
 		case <-quiet.C:
-			wait = false
+			// The guest can stop in the middle of this output for a long
+			// time, for example while it has no CPU time. The rest comes
+			// when it goes on.
+			if wait = len(replay) < kept && b.partial(replay); wait {
+				quiet.Reset(pause())
+				b.tick(true)
+			}
 		case <-latest.C:
 			wait = len(replay) < kept
 		}

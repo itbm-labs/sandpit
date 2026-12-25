@@ -307,6 +307,55 @@ func TestPROfTask(t *testing.T) {
 	}
 }
 
+// The daemon does not move a branch that has newer work of the sandbox than
+// the saved result. Then pr does not publish the newer work as the result.
+func TestPROfTaskWithNewerWork(t *testing.T) {
+	e := newPREnv(t)
+	e.gh("[]")
+	task := e.taskSandbox()
+	e.srv.SetTasks(task)
+	head := func(repo string) string {
+		t.Helper()
+		return e.git(repo, "for-each-ref", "--format=%(objectname)", "refs/heads/sandpit/fix-1")
+	}
+	commit := func(body, message string) string {
+		t.Helper()
+		writeFileT(t, filepath.Join(e.repo, "b.txt"), body, 0o644)
+		e.git(e.repo, "commit", "-q", "-a", "-m", message)
+		return e.git(e.repo, "rev-parse", "HEAD")
+	}
+	// An earlier pr --from sandbox made the branch from later work.
+	e.git(e.repo, "checkout", "-q", "-b", "sandpit/fix-1", e.tip)
+	newer := commit("newer\n", "Later work")
+	work := func(tip string, n int) api.SandboxWork {
+		return api.SandboxWork{Repository: e.repo, Base: e.base, Commit: tip, CommitCount: n, Commits: []api.WorkCommit{{Id: tip, Author: "Agent", Subject: "Later work"}},
+			Warnings: []string{"The branch sandpit/fix-1 has newer work of the sandbox, so it stays as it is."}}
+	}
+	e.git(e.repo, "checkout", "-q", "main")
+	e.srv.SetNewerWork(work(newer, 2))
+	for _, args := range []string{"--yes --from result", "--yes", "--no-push", "--no-push --json"} {
+		e.mustRun(125, append([]string{"pr", "fix-1"}, strings.Fields(args)...)...)
+		wantTexts(t, "pr "+args, e.errs(), "the branch sandpit/fix-1 has newer work of the sandbox than the saved result of attempt 1 of task fix",
+			"Nothing was pushed", "--from sandbox", "--branch NAME")
+		if strings.Contains(e.errs(), "The branch has the saved result") || strings.Contains(e.stdout.String(), "Later work") {
+			t.Errorf("pr %s shows the newer work as the result:\n%s%s", args, e.stdout, e.errs())
+		}
+	}
+	if head(e.bare) != "" || e.calls() != "" || head(e.repo) != newer {
+		t.Errorf("pushed %q, gh calls %q, the branch has %s, want %s", head(e.bare), e.calls(), head(e.repo), newer)
+	}
+
+	// A later commit with the files of the result is not newer work.
+	e.git(e.repo, "checkout", "-q", "sandpit/fix-1")
+	same := commit("b\n", "The files of the result")
+	e.git(e.repo, "checkout", "-q", "main")
+	e.srv.SetNewerWork(work(same, 3))
+	e.mustRun(0, "pr", "fix-1", "--yes", "--from", "result")
+	if head(e.bare) != same {
+		t.Errorf("pushed %q, want %s", head(e.bare), same)
+	}
+}
+
 // When the agent made no commit, the message of the commit of Sandpit is not a
 // good title.
 func TestPRTitle(t *testing.T) {

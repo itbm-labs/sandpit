@@ -24,6 +24,7 @@ type taskState struct {
 	list   []api.Task
 	texts  map[string]string
 	branch api.SandboxBranch
+	newer  *api.SandboxWork
 	fail   *api.Error
 }
 
@@ -58,6 +59,15 @@ func (s *Server) SetBranch(b api.SandboxBranch, fail *api.Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tasks.branch, s.tasks.fail = b, fail
+}
+
+// SetNewerWork sets the work of a branch that has newer work of its sandbox
+// than each result. As the daemon does, a pick then gives this work, and does
+// not make or move the branch.
+func (s *Server) SetNewerWork(w api.SandboxWork) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tasks.newer = &w
 }
 
 // CreateSandboxBranch implements api.ServerInterface.
@@ -274,6 +284,9 @@ func (s *Server) PickTaskAttempt(w http.ResponseWriter, r *http.Request, task st
 	res := s.pickedLocked(req.Branch, "sandpit/"+a.Sandbox)
 	if a.Result != nil {
 		res.Work = a.Result.Work
+	}
+	if n := s.tasks.newer; n != nil {
+		res.Work, res.Created, res.Moved = *n, false, false
 	}
 	if res.Branch == "" {
 		res.Branch = "sandpit/" + a.Sandbox

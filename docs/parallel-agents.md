@@ -234,8 +234,9 @@ $ sandpit pr fix-login-1 --branch fix-login --from sandbox
 ```
 
 When you then use the saved result for the same branch, the branch keeps this
-newer work, and Sandpit shows a warning. To get the files of the saved result,
-give another name with `--branch`.
+newer work. `sandpit task pick` shows a warning. `sandpit pr` without
+`--from sandbox` stops with an error and pushes nothing. To get the files of the
+saved result, give another name with `--branch`.
 
 With `--from sandbox`, the branch also has the files that the check made, when
 Git does not ignore them. To leave out all files that are not in a commit, add
