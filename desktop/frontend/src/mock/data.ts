@@ -4,6 +4,7 @@
 // a guest. The scenario "org" adds an organisation policy that is in use.
 
 import type { AgentChoice, Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, TranscriptItem, update, UsagePoint } from "../lib/services.ts";
+import { demoCaches, demoCheckpoints } from "./checkpoints.ts";
 import { demoHistory, demoTranscript, xssHistory } from "./history.ts";
 import { demoLogs, xssLogs } from "./logs.ts";
 import { probes, probeText } from "./probes.ts";
@@ -63,6 +64,10 @@ export interface MockState {
   ports: Record<string, api.Port[]>;
   /** checkpoints are the checkpoints of each sandbox, by sandbox ID, the oldest first. */
   checkpoints: Record<string, api.Checkpoint[]>;
+  /** beforeApply are the changes of a review before an apply, by the ID of the checkpoint of the apply. */
+  beforeApply: Record<string, api.ReviewDiff>;
+  /** caches are the package caches. */
+  caches: api.PackageCache[];
   /** conversation tells that the agents have an earlier conversation (TerminalService.Continue). */
   conversation: boolean;
   /** usage are the samples of SandboxService.Usage, by sandbox ID. */
@@ -420,6 +425,8 @@ export function demoState(now: number): MockState {
   const sandboxes: api.Sandbox[] = [
     sandbox(now, {
       id: "sb-7f3a9c",
+      checkpoints: 3,
+      caches: { names: ["go" as api.PackageCacheName], scope: "project" as api.PackageCacheScope, project: "/home/dev/src/sandpit" },
       name: "claude-sandpit",
       agent: "claude",
       workspace: "/home/dev/src/sandpit",
@@ -438,6 +445,7 @@ export function demoState(now: number): MockState {
     }),
     sandbox(now, {
       id: "sb-2b81d0",
+      checkpoints: 2,
       name: "codex-webapp",
       agent: "codex",
       backend: "libkrun",
@@ -621,7 +629,7 @@ export function demoState(now: number): MockState {
         { name: "vz", kind: "microvm" as api.BackendInfoKind, available: false, reason: "vz runs only on macOS" },
       ],
       default_backend: "gvisor",
-      features: ["official-templates", "agent-versions", "base-templates", "agent-run", "sensitive-folders", "agent-config"],
+      features: ["official-templates", "agent-versions", "base-templates", "agent-run", "sensitive-folders", "agent-config", "package-caches"],
       paths: { daemon_log: "/home/dev/.local/state/sandpit/sandpitd.log", config: "/home/dev/.config/sandpit" },
       preset: "balanced" as api.Preset,
       approvals: { enabled: true, timeout_seconds: 60 },
@@ -662,7 +670,9 @@ export function demoState(now: number): MockState {
     builds: [],
     diffs: { "sb-2b81d0": review.diff },
     patches: { "sb-2b81d0": review.patches },
-    checkpoints: {},
+    checkpoints: demoCheckpoints(now),
+    beforeApply: {},
+    caches: demoCaches(now),
     ports: {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },
@@ -1049,6 +1059,12 @@ export function xssState(now: number): MockState {
   Object.assign(c, { name: probes.isolate, workspace: probes.control, state: probes.img });
   Object.assign(d, { name: probes.control + " " + probes.zeroWidth, error: probeText, agent: probes.link });
   s.cpu = { [a.id]: 12.5, [b.id]: 3 };
+  for (const cp of Object.values(s.checkpoints).flat()) {
+    Object.assign(cp, { name: probes.img, reason: probes.bidi, warnings: [probeText] });
+  }
+  for (const pc of s.caches) {
+    Object.assign(pc, { name: probes.script, project: probes.bidi, sandboxes: [probes.img] });
+  }
   s.usageRows = xssUsageRows(now);
   s.history = xssHistory(now);
   s.transcripts = { [s.history[0].id]: Object.values(probes).flatMap((text) => ["user", "agent", "tool", "result", "note"].map((kind) => ({ kind, text, tool: text }))) };

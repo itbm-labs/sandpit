@@ -2630,6 +2630,56 @@ export enum OrgSwitch {
 };
 
 /**
+ * PackageCache defines model for PackageCache.
+ */
+export interface PackageCache {
+    "created_at": string;
+
+    /**
+     * Id The ID, for example `npm-0123456789abcdef`.
+     */
+    "id": string;
+
+    /**
+     * InUse A running sandbox uses the cache.
+     */
+    "in_use": boolean;
+
+    /**
+     * Name A package manager. Only one running sandbox can use a cache of
+     * `cargo`, `maven` or `gradle` at the same time.
+     */
+    "name": PackageCacheName;
+
+    /**
+     * Project The host folder of the project. Only in the scope `project`.
+     */
+    "project"?: string | null;
+
+    /**
+     * Sandboxes The names of the sandboxes that have the cache.
+     */
+    "sandboxes": string[] | null;
+
+    /**
+     * Scope The sandboxes that share a package cache. `project` (the default):
+     * the sandboxes of the same workspace folder or of the same Git
+     * repository with its worktrees. `all`: each sandbox with this scope.
+     */
+    "scope": PackageCacheScope;
+
+    /**
+     * SizeBytes The size of the files. Not set when the daemon cannot find it.
+     */
+    "size_bytes"?: number | null;
+
+    /**
+     * UsedAt The time of the last start of a sandbox with the cache.
+     */
+    "used_at": string;
+}
+
+/**
  * PackageCacheName A package manager. Only one running sandbox can use a cache of
  * `cargo`, `maven` or `gradle` at the same time.
  */

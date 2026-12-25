@@ -10,6 +10,7 @@
 
 import { defaultName } from "../lib/names.ts";
 import type { api, ApprovalItem, ApprovalQueue, Job, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
+import { demoCheckpointDiff } from "./checkpoints.ts";
 import { agentRef, baseImage, kitApproval, mcpServer, type MockState, officialNames, type Scenario, scenarios, stateFor } from "./data.ts";
 import { historyService } from "./history.ts";
 import { hasTemplate, jobService } from "./jobs.ts";
@@ -130,11 +131,12 @@ function findCheckpoint(sb: api.Sandbox, key: string): api.Checkpoint {
   return cp;
 }
 
-function addCheckpoint(sb: api.Sandbox, reason: string, name?: string | null): api.Checkpoint {
+function addCheckpoint(sb: api.Sandbox, reason: string, name?: string | null, parts?: api.CheckpointPart[] | null): api.Checkpoint {
+  const has = (part: string) => !parts?.length || parts.some((p) => String(p) === part);
   const cp: api.Checkpoint = {
     id: nextID("cp"),
     created_at: now(),
-    disk: { bytes: 64 << 20 },
+    disk: has("disk") ? { bytes: 64 << 20 } : undefined,
     reason: reason as api.CheckpointReason,
     sandbox: sb.name,
     sandbox_id: sb.id,
@@ -142,7 +144,7 @@ function addCheckpoint(sb: api.Sandbox, reason: string, name?: string | null): a
   if (name) {
     cp.name = name;
   }
-  if (sb.workspace && sb.mode !== "clone") {
+  if (sb.workspace && sb.mode !== "clone" && has("workspace")) {
     cp.workspace = { path: sb.workspace, files: 12, bytes: 48 << 10 };
   }
   sb.checkpoints = checkpointsOf(sb).push(cp);
@@ -404,14 +406,38 @@ service("SandboxService", {
     if (req.name && checkpointsOf(sb).some((c) => c.name === req.name)) {
       throw new MockError("conflict", `sandbox "${sb.name}" has a checkpoint with the name "${req.name}"`, "Give another name.");
     }
-    return runOp("checkpoint.create", sb.id, () => void addCheckpoint(sb, "manual", req.name));
+    const op = runOp("checkpoint.create", sb.id, () => {
+      op.checkpoint = addCheckpoint(sb, "manual", req.name, req.parts);
+    });
+    return op;
   },
-  RestoreCheckpoint: (id: string, checkpoint: string) => {
+  RestoreCheckpoint: (id: string, checkpoint: string, req: api.CheckpointRestore) => {
     needDaemon();
     const sb = findSandbox(id);
-    findCheckpoint(sb, checkpoint);
-    // As the daemon: the state of now stays in a new checkpoint.
-    return runOp("checkpoint.restore", sb.id, () => void addCheckpoint(sb, "restore"));
+    const cp = findCheckpoint(sb, checkpoint);
+    const op = runOp("checkpoint.restore", sb.id, () => {
+      // As the daemon: the state of now stays in a new checkpoint.
+      op.checkpoint = addCheckpoint(sb, "restore", null, req.parts);
+      op.sandbox = sb;
+      const before = state.beforeApply[cp.id];
+      if (before && sb.review) {
+        state.diffs[sb.id] = before;
+        sb.review.pending = (before.changes ?? []).length;
+        sb.review.files = filesOf(before.changes ?? []);
+        sendEvents([{ type: "review", sandbox: sb.id }]);
+      }
+    });
+    return op;
+  },
+  CancelCheckpoint: (id: string) => {
+    needDaemon();
+    const op = state.operations.find((o) => o.id === id);
+    if (!op || op.finished_at) {
+      throw new MockError("conflict", `operation ${id} has ended, so it cannot be cancelled`);
+    }
+    op.state = "failed" as api.OperationState;
+    op.error = { code: "conflict", message: "the operation was cancelled" };
+    op.finished_at = now();
   },
   RemoveCheckpoint: (id: string, checkpoint: string) => {
     needDaemon();
@@ -425,17 +451,18 @@ service("SandboxService", {
     needDaemon();
     const sb = findSandbox(id);
     const from = findCheckpoint(sb, checkpoint);
+    const target = to && to !== "current" ? findCheckpoint(sb, to) : null;
     const d: api.CheckpointDiff = {
       from: from.id,
-      to: to && to !== "current" ? findCheckpoint(sb, to).id : "current",
-      disk: { changes: [{ kind: "added" as api.CheckpointChangeKind, path: "/home/agent/.cache/build.log", new_size: 512 }] },
+      to: target?.id ?? "current",
+      ...demoCheckpointDiff({
+        disk: !!from.disk && (!target || !!target.disk),
+        workspace: !!from.workspace && (!target || !!target.workspace),
+        review: sb.mode === "review" && !!from.disk && (!target || !!target.disk),
+        patch,
+        xss: state.scenario === "xss",
+      }),
     };
-    if (from.workspace) {
-      d.workspace = { changes: [{ kind: "modified" as api.CheckpointChangeKind, path: "src/app.ts", old_size: 120, new_size: 131, lines_added: 1, lines_deleted: 1 }] };
-      if (patch) {
-        d.patch = "diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1 @@\n-old\n+new line\n";
-      }
-    }
     return d;
   },
   Fork: (id: string, req: api.SandboxFork) => {
@@ -458,15 +485,18 @@ service("SandboxService", {
       ports: undefined,
       started_at: null,
       state: "creating" as api.SandboxState,
-      workspace: req.workspace || src.workspace,
+      workspace: req.workspace || (req.worktree ? `${src.workspace}.worktrees/${req.worktree}` : src.workspace),
+      worktree: req.worktree ? { branch: req.worktree, repository: src.workspace ?? "", new_branch: true } : undefined,
     };
     state.sandboxes.push(sb);
-    return runOp("sandbox.fork", sb.id, () => {
+    const op = runOp("sandbox.fork", sb.id, () => {
       if (req.start) {
         sb.started_at = now();
       }
       setSandboxState(sb, req.start ? "running" : "stopped");
+      op.sandbox = sb;
     });
+    return op;
   },
   Usage: (id: string) => {
     needDaemon();
@@ -609,7 +639,12 @@ service("SandboxService", {
       action: (req.discard ? "discard" : c.kind === "deleted" ? "delete" : "write") as api.ReviewApplyItemAction,
       status: (req.dry_run ? "planned" : "applied") as api.ReviewApplyItemStatus,
     }));
+    let checkpoint: string | undefined;
     if (!req.dry_run) {
+      if (!req.discard) {
+        checkpoint = addCheckpoint(sb, "apply", null, ["workspace" as api.CheckpointPart]).id;
+        state.beforeApply[checkpoint] = structuredClone(d);
+      }
       // The daemon makes the missing parent folders of a file, so these
       // are not changes any more.
       const made = (c: api.ReviewChange) => !req.discard && isFolder(c) && chosen.some((x) => x.path.startsWith(`${c.path}/`));
@@ -621,7 +656,7 @@ service("SandboxService", {
       }
       sendEvents([{ type: "review", sandbox: sb.id, data: { action: req.discard ? "discard" : "apply", applied: items.length } }]);
     }
-    return { items, dry_run: !!req.dry_run, applied: req.dry_run ? 0 : items.length, refused: 0, conflicts: 0 };
+    return { items, dry_run: !!req.dry_run, applied: req.dry_run ? 0 : items.length, refused: 0, conflicts: 0, checkpoint };
   },
 });
 
@@ -2005,13 +2040,30 @@ service("SystemService", {
   },
   DiskUsage: () => {
     needDaemon();
-    const sandboxes = state.sandboxes.map((s, i) => ({ id: s.id, name: s.name, bytes: (i + 1) * 700 * 1024 * 1024 }));
+    const saved = (id: string) => (state.checkpoints[id] ?? []).reduce((n, c) => n + (c.disk?.bytes ?? 0) + (c.workspace?.bytes ?? 0), 0);
+    const sandboxes = state.sandboxes.map((s, i) => ({ id: s.id, name: s.name, bytes: (i + 1) * 700 * 1024 * 1024, checkpoint_bytes: saved(s.id) || undefined }));
+    const caches = state.caches.reduce((n, c) => n + (c.size_bytes ?? 0), 0);
     const shares = new Map(state.templates.flatMap((t) => t.shares ?? []).map((s) => [s.id, s.bytes]));
     const own = state.templates.reduce((n, t) => n + (t.disk_bytes ?? t.size_bytes) - (t.shared_bytes ?? 0), 0);
     const templates = [...shares.values()].reduce((n, b) => n + b, own);
     const volumes = state.volumes.map((v, i) => ({ name: v.name, sandbox: v.sandbox, bytes: (i + 1) * 340 * 1024 * 1024 }));
-    const total = [...sandboxes, ...volumes].reduce((n, s) => n + s.bytes, templates);
-    return { sandboxes, volumes, templates_bytes: templates, mirror_bytes: 0, total_bytes: total };
+    const total = [...sandboxes, ...volumes].reduce((n, s) => n + s.bytes, templates + caches) + sandboxes.reduce((n, s) => n + (s.checkpoint_bytes ?? 0), 0);
+    return { sandboxes, volumes, templates_bytes: templates, mirror_bytes: 0, package_cache_bytes: caches || undefined, total_bytes: total };
+  },
+  PackageCaches: () => {
+    needDaemon();
+    return state.caches;
+  },
+  RemovePackageCache: (id: string) => {
+    needDaemon();
+    const pc = state.caches.find((c) => c.id === id);
+    if (!pc) {
+      throw new MockError("not_found", `no package cache ${id}`);
+    }
+    if (pc.in_use) {
+      throw new MockError("conflict", `a sandbox uses the package cache ${id}`, "Stop the sandbox first.");
+    }
+    state.caches = state.caches.filter((c) => c !== pc);
   },
   Settings: () => {
     needDaemon();

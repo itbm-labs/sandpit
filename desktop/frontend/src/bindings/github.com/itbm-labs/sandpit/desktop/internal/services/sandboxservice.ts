@@ -35,6 +35,15 @@ export function Apply(id: string, req: api$0.ReviewApply): $CancellablePromise<a
 }
 
 /**
+ * CancelCheckpoint cancels the operation op of CreateCheckpoint,
+ * RestoreCheckpoint or Fork. Wait then fails with the code conflict, and the
+ * sandbox is as before.
+ */
+export function CancelCheckpoint(op: string): $CancellablePromise<void> {
+    return $Call.ByID(3358420133, op);
+}
+
+/**
  * Checkpoints returns the checkpoints of a sandbox, the oldest first.
  */
 export function Checkpoints(id: string): $CancellablePromise<api$0.Checkpoint[] | null> {
@@ -81,7 +90,8 @@ export function DiffCheckpoint(id: string, checkpoint: string, to: string, patch
 
 /**
  * Fork makes a new sandbox from the state of a sandbox or of one of its
- * checkpoints. It returns the operation; give its ID to Wait.
+ * checkpoints. It returns the operation; give its ID to Wait. The path of the
+ * new workspace can start with "~", for the home folder.
  */
 export function Fork(id: string, req: api$0.SandboxFork): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(1069637605, id, req);
