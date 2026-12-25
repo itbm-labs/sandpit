@@ -386,7 +386,11 @@ th[aria-sort="descending"] .th-sort::after {
 }
 
 /* The state of the agent is below the state of the sandbox, so that the
-   column stays narrow. */
+   column stays narrow. In a narrow table, the time goes on its own line. */
 .agent-line:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
   margin-top: 4px;
 }

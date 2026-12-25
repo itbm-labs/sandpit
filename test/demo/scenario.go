@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func (sc *scenario) check() error {
 		return errors.New("the terminal must have 40 to 200 columns and 5 to 60 rows")
 	case sc.Key <= 0 || sc.Line <= 0 || sc.Wait <= 0 || sc.Pause <= 0 || sc.Hold <= 0:
 		return errors.New("each of key, line, wait, pause and hold must be more than zero")
-	case !filepath.IsAbs(sc.Folder) || sc.Folder != filepath.Clean(sc.Folder):
+	case !path.IsAbs(sc.Folder) || sc.Folder != path.Clean(sc.Folder):
 		return errors.New("folder must be an absolute path")
 	case sc.Title == "" || len(sc.Steps) == 0:
 		return errors.New("the scenario needs a title and steps")

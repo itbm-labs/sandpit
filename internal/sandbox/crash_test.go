@@ -478,7 +478,6 @@ func (ct *crashTest) restore(t *testing.T, old *testEnv, p crashPoint, r *crashR
 		te.drv.mu.Unlock()
 	}
 	te.open(o)
-	te.mi.diskFree = func(string) (int64, error) { return 1 << 40, nil }
 	return te
 }
 

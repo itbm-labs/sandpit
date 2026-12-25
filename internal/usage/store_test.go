@@ -15,6 +15,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 type clock struct{ t time.Time }
@@ -130,13 +131,13 @@ func TestFilesOnDisk(t *testing.T) {
 	list, _ := os.ReadDir(dir)
 	var names []string
 	for _, e := range list {
-		fi, _ := e.Info()
-		names = append(names, fmt.Sprint(e.Name(), " ", fi.Mode().Perm()))
+		names = append(names, e.Name())
 	}
 	// The old day is gone, and the damaged file of today is still there.
-	if len(names) != 2 || !strings.HasPrefix(names[0], "2026-03-10.json -rw-------") || !strings.HasPrefix(names[1], "2026-03-10.json.damaged") {
+	if len(names) != 2 || names[0] != "2026-03-10.json" || !strings.HasPrefix(names[1], "2026-03-10.json.damaged") {
 		t.Errorf("files: %q", names)
 	}
+	hosttest.CheckMode(t, filepath.Join(dir, "2026-03-10.json"), 0o600)
 	r, err := s.Report(Query{By: ByModel})
 	if err != nil || len(r.Items) != maxModels+1 || r.Total.Requests != maxModels+20 {
 		t.Errorf("%d models, %d requests, %v", len(r.Items), r.Total.Requests, err)

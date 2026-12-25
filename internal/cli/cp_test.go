@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/hosttest"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -323,7 +324,7 @@ func TestCpOutSkipsUnsafeLinks(t *testing.T) {
 	h.srv.Unlock()
 	h.mustRun(0, "cp", "box:/venv", "out")
 	// The message has the real path.
-	out, err := filepath.EvalSymlinks(filepath.Join(h.wd, "out"))
+	out, err := realpath.Eval(filepath.Join(h.wd, "out"))
 	if err != nil {
 		t.Fatal(err)
 	}

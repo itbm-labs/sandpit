@@ -1718,8 +1718,8 @@ func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Che
 	return m.checkSince(ctx, d, time.Time{})
 }
 
-// checkSince returns a check of a driver that began at since or later. With
-// the zero time, it returns the cached check while that is not too old.
+// checkSince returns a check of a driver that began after since. With the zero
+// time, it returns the cached check while that is not too old.
 func (m *manager) checkSince(ctx context.Context, d backend.Driver, since time.Time) backend.Check {
 	name := d.Name()
 	for {
@@ -1736,7 +1736,9 @@ func (m *manager) checkSince(ctx context.Context, d backend.Driver, since time.T
 			}
 			good := time.Since(cs.at) < ttl
 			if !since.IsZero() {
-				good = !cs.began.Before(since)
+				// A clock with large steps gives a check that began
+				// before the call the time of the call.
+				good = cs.began.After(since)
 			}
 			if !cs.at.IsZero() && good {
 				res := cs.res

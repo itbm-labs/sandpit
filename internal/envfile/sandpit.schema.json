@@ -79,6 +79,7 @@
             }
           }
         },
+        "caches": {"description": "Package caches that the sandbox shares with the other sandboxes of the project. Read docs/package-caches.md first: a cache can bring a changed package from one sandbox to another.", "type": "array", "items": {"enum": ["npm", "pip", "uv", "go", "cargo", "maven", "gradle"]}},
         "shadows": {"description": "Workspace paths that get a folder or a file on the disk of the sandbox, for example node_modules or .env:file, or a pattern such as .env*.", "$ref": "#/definitions/texts"},
         "env": {"description": "Environment variables. Do not put a secret here: use secrets.", "$ref": "#/definitions/textMap"},
         "agent_args": {"description": "Arguments of the agent.", "$ref": "#/definitions/texts"},

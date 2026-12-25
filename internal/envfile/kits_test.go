@@ -1,6 +1,7 @@
 package envfile
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,7 +33,7 @@ func TestPlanKits(t *testing.T) {
 		t.Fatalf("request %+v", it.Request)
 	}
 	ks := *it.Request.Kits
-	folder, layout := e.dir+"/kits/lint", "oci-layout:"+e.dir+"/out/kit:1"
+	folder, layout := filepath.Join(e.dir, "kits", "lint"), "oci-layout:"+filepath.Join(e.dir, "out", "kit:1")
 	if ks[0].Ref != "ghcr.io/acme/tools:2" || ks[1].Ref != folder || (*ks[1].Args)["level"] != "strict" || ks[2].Ref != layout {
 		t.Errorf("kits %+v", ks)
 	}

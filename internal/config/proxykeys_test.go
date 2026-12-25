@@ -43,7 +43,7 @@ func TestValidateHelperCommands(t *testing.T) {
 	check := func(c map[string][]string) error {
 		return with(func(s *Settings) { s.CredentialHelpers.Commands = c })
 	}
-	if err := check(map[string][]string{"gh": {"/usr/bin/gh", "auth", "token"}, "a.b-c_1": {"/bin/true"}}); err != nil {
+	if err := check(map[string][]string{"gh": {absPath("/usr/bin/gh"), "auth", "token"}, "a.b-c_1": {absPath("/bin/true")}}); err != nil {
 		t.Error(err)
 	}
 	for _, tc := range []struct {
@@ -51,11 +51,11 @@ func TestValidateHelperCommands(t *testing.T) {
 		argv []string
 		want string
 	}{
-		{"a/b", []string{"/bin/true"}, "the key"},
-		{"", []string{"/bin/true"}, "the key"},
+		{"a/b", []string{absPath("/bin/true")}, "the key"},
+		{"", []string{absPath("/bin/true")}, "the key"},
 		{"x", nil, "is empty"},
 		{"x", []string{"gh", "hunter2"}, "absolute path"},
-		{"x", []string{"/bin/true", "hunter2\x00"}, "NUL"},
+		{"x", []string{absPath("/bin/true"), "hunter2\x00"}, "NUL"},
 		{"x", make([]string, MaxHelperArgs+1), "the limit is"},
 	} {
 		err := check(map[string][]string{tc.key: tc.argv})

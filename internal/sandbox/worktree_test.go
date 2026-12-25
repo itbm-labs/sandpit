@@ -29,7 +29,7 @@ func TestWorktreeCreate(t *testing.T) {
 
 	// The whole branch gives the name, and the ignored file comes along.
 	a := te.create(CreateRequest{Agent: "shell", Workspace: repo, Worktree: "feat/y"})
-	if want := repo + ".worktrees/feat/y"; a.Name != "shell-feat-y" || a.Workspace != want {
+	if want := filepath.Join(repo+".worktrees", "feat", "y"); a.Name != "shell-feat-y" || a.Workspace != want {
 		t.Errorf("name %q, workspace %q", a.Name, a.Workspace)
 	}
 	if a.Worktree == nil || *a.Worktree != (WorktreeState{Repo: repo, Branch: "feat/y", NewBranch: true}) {
@@ -50,7 +50,7 @@ func TestWorktreeCreate(t *testing.T) {
 	}
 	// A worktree of a worktree is next to the repository.
 	d := te.create(CreateRequest{Agent: "shell", Workspace: a.Workspace, Worktree: "zz"})
-	if d.Workspace != repo+".worktrees/zz" {
+	if d.Workspace != filepath.Join(repo+".worktrees", "zz") {
 		t.Errorf("workspace %q", d.Workspace)
 	}
 	// From an older commit. A pattern does not replace a file of the branch.

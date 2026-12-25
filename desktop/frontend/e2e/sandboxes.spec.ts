@@ -35,7 +35,7 @@ test("the table shows the columns of each sandbox", async ({ page }) => {
   await expect(claude.locator("td").nth(1)).toHaveText("claude");
   await expect(claude.locator("td").nth(2)).toHaveText("/home/dev/src/sandpit");
   await expect(claude.locator("td").nth(3)).toHaveText("gvisor");
-  await expect(claude.locator("td").nth(4)).toHaveText("Running");
+  await expect(claude.locator("td").nth(4)).toContainText("Running");
   await expect(claude.getByTestId("sandbox-cpu")).toHaveText("23 %");
   await expect(claude.getByTestId("sandbox-memory")).toHaveText("1.40 GiB");
 
@@ -103,7 +103,7 @@ test("Stop stops a running sandbox and Start starts it again", async ({ page }) 
   expect(await calls(page, "SandboxService.Stop")).toEqual([["sb-7f3a9c"]]);
   await expect(claude.getByRole("button", { name: /^Open a terminal/ })).toBeDisabled();
   await claude.getByRole("button", { name: "Start claude-sandpit" }).click();
-  await expect(claude.locator("td").nth(4)).toHaveText("Running");
+  await expect(claude.locator("td").nth(4)).toContainText("Running");
   expect(await calls(page, "SandboxService.Start")).toEqual([["sb-7f3a9c"]]);
 });
 

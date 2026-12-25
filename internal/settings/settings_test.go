@@ -290,7 +290,7 @@ func TestEffectiveSystemProxy(t *testing.T) {
 
 // The arguments of a command of the helper exec can be private.
 func TestHideCommands(t *testing.T) {
-	all := list(t, "credential_helpers:\n  commands:\n    gh: [/usr/bin/gh, auth, my-private-word]\n    one: [/usr/bin/one]\n")
+	all := list(t, "credential_helpers:\n  commands:\n    gh: ["+absPath("/usr/bin/gh")+", auth, my-private-word]\n    one: ["+absPath("/usr/bin/one")+"]\n")
 	n := 0
 	for i := range all {
 		x := &all[i]
@@ -305,7 +305,7 @@ func TestHideCommands(t *testing.T) {
 			t.Errorf("%s: %s", x.Key, s)
 		}
 	}
-	if x := find(t, all, "credential_helpers.commands"); n < 1 || !strings.Contains(x.Text, "/usr/bin/gh") {
+	if x := find(t, all, "credential_helpers.commands"); n < 1 || !strings.Contains(x.Text, absPath("/usr/bin/gh")) {
 		t.Errorf("%d keys, %q", n, x.Text)
 	}
 }

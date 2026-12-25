@@ -2,6 +2,8 @@ package envfile
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -60,9 +62,9 @@ func (v *validator) kits(s *Spec, field string) {
 			continue
 		}
 		ref := k.Ref
-		if rest, ok := strings.CutPrefix(ref, kits.PrefixLayout); ok && rest != "" && rest[0] != '/' {
+		if rest, ok := strings.CutPrefix(ref, kits.PrefixLayout); ok && rest != "" && !filepath.IsAbs(rest) {
 			// The plan makes the path absolute.
-			ref = kits.PrefixLayout + "/" + rest
+			ref = kits.PrefixLayout + filepath.VolumeName(os.TempDir()) + "/" + rest
 		}
 		if gitsource.Is(ref) {
 			// The trust question covers the text of the file, so the text must

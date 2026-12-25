@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -342,6 +343,9 @@ func TestDiffPathsAndContext(t *testing.T) {
 	h.mustRun(125, "diff", "box", "../x")
 	if !strings.Contains(h.errs(), "Error: the PATH ../x is not in the workspace "+ws) {
 		t.Errorf("stderr = %q", h.errs())
+	}
+	if runtime.GOOS == "windows" {
+		return // a\b is the path a/b
 	}
 	h.mustRun(125, "diff", "box", "a\\b")
 	if !strings.Contains(h.errs(), "Error: path 1:") {

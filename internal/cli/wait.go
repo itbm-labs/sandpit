@@ -200,10 +200,23 @@ func (w *agentWait) run(ctx context.Context, key string) (*api.AgentStatus, erro
 		}()
 	}
 
-	next := time.NewTimer(0)
+	next := time.NewTimer(poll)
 	defer next.Stop()
+	// Read the sandbox again first: it can have changed before the start of
+	// the stream.
+	read := true
 	for {
-		read := false
+		if read {
+			if err := w.read(ctx); err != nil {
+				return nil, err
+			}
+		}
+		done, err := w.check()
+		if done || err != nil {
+			return w.st, err
+		}
+		next.Reset(w.pause(poll))
+		read = false
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -223,16 +236,6 @@ func (w *agentWait) run(ctx context.Context, key string) (*api.AgentStatus, erro
 		case <-next.C:
 			read = true
 		}
-		if read {
-			if err := w.read(ctx); err != nil {
-				return nil, err
-			}
-		}
-		done, err := w.check()
-		if done || err != nil {
-			return w.st, err
-		}
-		next.Reset(w.pause(poll))
 	}
 }
 

@@ -24,7 +24,7 @@ func TestNotificationKeys(t *testing.T) {
 		{"no events", "notifications:\n  events: []\n", func(s Settings) bool {
 			return !slices.ContainsFunc(NotifyEvents(), s.Notifications.Wants)
 		}, ""},
-		{"notify hook", "hooks:\n  notify: [/usr/local/bin/n]\n", func(s Settings) bool { return s.Hooks.Notify[0] == "/usr/local/bin/n" }, ""},
+		{"notify hook", "hooks:\n  notify: [" + absPath("/usr/local/bin/n") + "]\n", func(s Settings) bool { return s.Hooks.Notify[0] == absPath("/usr/local/bin/n") }, ""},
 		{"bad desktop", "notifications:\n  desktop: always\n", nil, `notifications.desktop must be auto or off, not "always"`},
 		{"bad terminal", "notifications:\n  terminal: bell\n", nil, `notifications.terminal must be auto, on or off, not "bell"`},
 		{"bad event", "notifications:\n  events: [finished, starting]\n", nil, `notifications.events[1] must be one of waiting-permission, waiting-input, finished, failed, idle, approval, not "starting"`},

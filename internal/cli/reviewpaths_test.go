@@ -50,7 +50,7 @@ func TestReviewPathsRelative(t *testing.T) {
 		{filepath.Join(link, "src"), []string{"main.go"}, []string{"src/main.go"}},
 		{inLink, []string{"main.go"}, []string{"src/main.go"}},
 	} {
-		if runtime.GOOS == "windows" && strings.Contains(strings.Join(append(c.args, c.wd), " "), "link") {
+		if runtime.GOOS == "windows" && (c.wd == inLink || strings.HasPrefix(c.wd, link)) {
 			continue
 		}
 		h.wd = c.wd

@@ -36,7 +36,7 @@ func (te *testEnv) ownAgent() string {
 	return `version: 1
 name: mine
 description: My agent
-image: "oci-layout:` + te.layout + `:claude"
+image: 'oci-layout:` + te.layout + `:claude'
 command: [mine, "{permission_flags}", chat]
 permission_flags: [--yes]
 prompt: [mine, --once, "{prompt}"]
@@ -187,7 +187,7 @@ func TestUserAgentImageLabels(t *testing.T) {
 	te.setSecret("openai", "sk-REALOPENAIREALOPENAI")
 	te.setSecret("google", "AIzaREALGOOGLEREALGOOGLE")
 	for _, tag := range []string{"claude", "codex"} {
-		info := te.putAgent("version: 1\nname: review\nextends: gemini\nservices: [\"{builtin}\"]\nimage: \"oci-layout:" + te.layout + ":" + tag + "\"\n")
+		info := te.putAgent("version: 1\nname: review\nextends: gemini\nservices: [\"{builtin}\"]\nimage: 'oci-layout:" + te.layout + ":" + tag + "'\n")
 		sb := te.create(CreateRequest{Agent: "review", Workspace: workspaceDir(t, tag), Start: true})
 		check := func(when string) {
 			t.Helper()
@@ -269,7 +269,7 @@ func TestListAgents(t *testing.T) {
 	te.setSettings(func(s *config.Settings) { delete(s.Agents, "codex") })
 	te.putAgent(te.ownAgent())
 	te.putAgent("version: 1\nname: review\nextends: codex\npermission_flags: []\n")
-	te.putAgent("version: 1\nname: built\nbuild: {base: \"oci-layout:" + te.layout + ":shell\", install: [true]}\ncommand: [x]\n")
+	te.putAgent("version: 1\nname: built\nbuild: {base: 'oci-layout:" + te.layout + ":shell', install: [true]}\ncommand: [x]\n")
 	te.putAgent("version: 1\nname: kitted\nkits: [ghcr.io/acme/kit:1]\n")
 	te.create(CreateRequest{Agent: "mine"})
 	list, err := te.m.Agents(bg, false)

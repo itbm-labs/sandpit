@@ -81,7 +81,7 @@ describe("the view of the sandbox list", () => {
 
   it("leaves out columns in a narrow window", () => {
     expect(columnsFor(Infinity)).toEqual(["name", "agent", "folder", "backend", "state", "cpu", "memory"]);
-    expect(columnsFor(800)).toEqual(["name", "agent", "folder", "state", "cpu", "memory"]);
+    expect(columnsFor(900)).toEqual(["name", "agent", "folder", "state", "cpu", "memory"]);
     expect(columnsFor(700)).toEqual(["name", "agent", "folder", "state"]);
     expect(columnsFor(540)).toEqual(["name", "agent", "state"]);
   });
