@@ -277,7 +277,9 @@ The command does these steps:
    comparison uses the state of the remote at your last `git fetch`.
 3. After your yes, it pushes the branch with your Git credentials. When you give
    `--base`, it checks first that the remote has this branch. If not, it pushes
-   nothing.
+   nothing. When Git must ask you for a login or for a host key, `sandpit pr`
+   does not make this check, and a message tells you. Thus Git asks only one
+   time, at the push.
 4. It opens the pull request with [`gh`](https://cli.github.com), when `gh` is
    installed and has a login for the host. Else, it prints the URL of the page
    for a new pull request on GitHub, GitLab or Bitbucket.
