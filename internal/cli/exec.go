@@ -378,7 +378,9 @@ func (a *app) copyOut(ctx context.Context, c *client.Client, src cpArg, dst stri
 		return fmt.Errorf("copy %s:%s: %w", src.sandbox, srcPath, err)
 	}
 	skipped.warn(a)
-	a.infof("Copied %s:%s to %s", clean(src.sandbox), clean(srcPath), hostDst)
+	// The path in the form of the working folder. hostDst has no links, for
+	// example /private/tmp for /tmp on macOS.
+	a.infof("Copied %s:%s to %s", clean(src.sandbox), clean(srcPath), lexical)
 	return nil
 }
 

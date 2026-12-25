@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/hosttest"
-	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -323,11 +322,8 @@ func TestCpOutSkipsUnsafeLinks(t *testing.T) {
 	h.srv.Files["box:/py"] = tarOf(t, ent{name: "py", typ: tar.TypeSymlink, link: "/usr/bin/python3"})
 	h.srv.Unlock()
 	h.mustRun(0, "cp", "box:/venv", "out")
-	// The message has the real path.
-	out, err := realpath.Eval(filepath.Join(h.wd, "out"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The message has the path in the form of the working folder.
+	out := filepath.Join(h.wd, "out")
 	if readFile(t, filepath.Join(out, "a.txt")) != "A" || readFile(t, filepath.Join(out, "z.txt")) != "Z" || readFile(t, filepath.Join(out, "python3")) != "A" {
 		t.Error("cp did not copy the files after a skipped link")
 	}
