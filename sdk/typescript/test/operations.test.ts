@@ -47,7 +47,7 @@ const cases: Case[] = [
   { op: "getSandboxDisplay", status: 200, call: (s) => s.sandboxDisplay("sb1"), path: "/v1/sandboxes/sb1/display" },
   { op: "getSandboxExportManifest", status: 200, call: (s) => s.exportManifest("sb1"), path: "/v1/sandboxes/sb1/export/manifest" },
   { op: "exportSandbox", status: 200, call: (s) => s.exportSandbox("sb 1", { template: false, disk: "disk-image" }).then(readAll), path: "/v1/sandboxes/sb%201/export", query: "template=false&disk=disk-image" },
-  { op: "importSandbox", status: 202, call: (s) => s.importSandbox(tar, { name: "n", workspace: "/w", backend: "gvisor", dropMounts: true, start: true }), path: "/v1/sandboxes/import", query: "name=n&workspace=%2Fw&backend=gvisor&drop_mounts=true&start=true" },
+  { op: "importSandbox", status: 202, call: (s) => s.importSandbox(tar, { name: "n", workspace: "/w", backend: "gvisor", dropMounts: true, allowSensitiveFolders: true, start: true }), path: "/v1/sandboxes/import", query: "name=n&workspace=%2Fw&backend=gvisor&drop_mounts=true&allow_sensitive_folders=true&start=true" },
   { op: "checkSandboxImport", status: 200, call: (s) => s.checkImport({ manifest: {} as never }), path: "/v1/sandboxes/import/check" },
   { op: "createExec", status: 201, call: (s) => s.createExec("sb1", { cmd: ["true"] }), path: "/v1/sandboxes/sb1/exec", body: { cmd: ["true"] } },
   { op: "getExec", status: 200, call: (s) => s.getExec("ex1"), path: "/v1/execs/ex1" },
@@ -251,5 +251,13 @@ describe("helpers", () => {
     const before = srv.requests.length;
     await sp.startSandbox("sb1", { idempotencyKey: "my-key-1" });
     expect(srv.requests[before].headers["idempotency-key"]).toBe("my-key-1");
+  });
+
+  it("send start_agent only when the caller sets it", async () => {
+    status = 202;
+    const before = srv.requests.length;
+    await sp.startSandbox("sb1");
+    await sp.startSandbox("sb1", { startAgent: false });
+    expect(srv.requests.slice(before).map((r) => r.url.split("?")[1] ?? "")).toEqual(["", "start_agent=false"]);
   });
 });

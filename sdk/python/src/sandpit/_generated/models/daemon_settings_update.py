@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.daemon_settings_update_agent_config import DaemonSettingsUpdateAgentConfig
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -22,11 +23,14 @@ class DaemonSettingsUpdate:
         backend (str | Unset): The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
         resources (Resources | Unset):
         mcp_gateway (bool | Unset): Turn the MCP gateway of new sandboxes on or off (`mcp.gateway`).
+        agent_config (DaemonSettingsUpdateAgentConfig | Unset): `share` gives the sandboxes the configuration files of
+            the user for the agent, read-only (`agent_config`). `off` does not.
     """
 
     backend: str | Unset = UNSET
     resources: Resources | Unset = UNSET
     mcp_gateway: bool | Unset = UNSET
+    agent_config: DaemonSettingsUpdateAgentConfig | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +42,10 @@ class DaemonSettingsUpdate:
 
         mcp_gateway = self.mcp_gateway
 
+        agent_config: str | Unset = UNSET
+        if not isinstance(self.agent_config, Unset):
+            agent_config = self.agent_config.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -47,6 +55,8 @@ class DaemonSettingsUpdate:
             field_dict["resources"] = resources
         if mcp_gateway is not UNSET:
             field_dict["mcp_gateway"] = mcp_gateway
+        if agent_config is not UNSET:
+            field_dict["agent_config"] = agent_config
 
         return field_dict
 
@@ -66,10 +76,18 @@ class DaemonSettingsUpdate:
 
         mcp_gateway = d.pop("mcp_gateway", UNSET)
 
+        _agent_config = d.pop("agent_config", UNSET)
+        agent_config: DaemonSettingsUpdateAgentConfig | Unset
+        if isinstance(_agent_config, Unset):
+            agent_config = UNSET
+        else:
+            agent_config = DaemonSettingsUpdateAgentConfig(_agent_config)
+
         daemon_settings_update = cls(
             backend=backend,
             resources=resources,
             mcp_gateway=mcp_gateway,
+            agent_config=agent_config,
         )
 
         daemon_settings_update.additional_properties = d

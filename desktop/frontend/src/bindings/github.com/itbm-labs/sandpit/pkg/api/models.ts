@@ -2399,7 +2399,7 @@ export interface SandboxCreate {
      * AllowSensitiveFolders Accept a workspace or a mount that is the home folder of the
      * user, that holds it, or that has keys or logins. Without it,
      * such a create gives `forbidden` with the reason
-     * `sensitive_folder`.
+     * `sensitive_folder`. The default is false.
      */
     "allow_sensitive_folders"?: boolean | null;
 
@@ -2505,7 +2505,7 @@ export interface SandboxCreate {
      * StartAgent False starts the sandbox with no agent session. `createExec`
      * with `agent` starts the session later, for example with
      * `agent_args` or `resume`. The next start of the sandbox starts
-     * the agent again.
+     * the agent again. The default is true.
      */
     "start_agent"?: boolean | null;
 

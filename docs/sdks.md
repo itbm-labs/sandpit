@@ -184,6 +184,48 @@ with sandpit.Client.from_env() as sp:
 The async client of the Python SDK has the same helpers. Use it with
 `async with sandpit.AsyncClient.from_env() as sp:`.
 
+## Give an agent one task
+
+An agent can do one task with no terminal, and then end. The prompt goes to
+`createExec` or `create_exec` with `agent`. The daemon selects the right
+command for each agent. The exit code of the session is the exit code of
+the agent.
+
+TypeScript:
+
+```ts
+const op = await sp.createSandbox({ agent: "claude", workspace: "/home/me/src/app", start: true, start_agent: false });
+const name = (await sp.wait(op.id)).sandbox!.name;
+const task = await sp.createExec(name, { agent: true, prompt: "fix the failing test" });
+const session = await sp.attach(task.id, { stdout: process.stdout, stderr: process.stderr });
+console.log("exit code", await session.wait());
+```
+
+Python:
+
+```python
+op = sp.create_sandbox(
+    {"agent": "claude", "workspace": "/home/me/src/app", "start": True, "start_agent": False}
+)
+name = sp.wait(op.id).sandbox.name
+task = sp.create_exec(name, {"agent": True, "prompt": "fix the failing test"})
+with sp.attach(task.id) as session:
+    print("exit code", session.run(stdout=sys.stdout.buffer, stderr=sys.stderr.buffer))
+```
+
+- `start_agent: false` starts the sandbox with no agent session in a
+  terminal. To start a stopped sandbox in this way, use
+  `startSandbox(id, { startAgent: false })` or
+  `start_sandbox(id, start_agent=False)`.
+- With `resume: true`, the agent goes on with its last conversation. If
+  there is none, the agent starts a new one, and `resumed` of the answer is
+  false.
+- A daemon that has these fields has `agent-run` in the `features` of
+  `systemInfo` or `system_info`. A daemon of an earlier version refuses
+  them.
+
+See [Run an agent](api.md#run-an-agent) for all the fields.
+
 ## Text and files from a sandbox
 
 Some data comes from the guest, for example the output of a command, the

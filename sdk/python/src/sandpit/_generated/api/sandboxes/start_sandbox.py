@@ -13,6 +13,7 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     id: str,
     *,
+    start_agent: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
     sandpit_terminal: str | Unset = UNSET,
 ) -> dict[str, Any]:
@@ -23,11 +24,18 @@ def _get_kwargs(
     if not isinstance(sandpit_terminal, Unset):
         headers["Sandpit-Terminal"] = sandpit_terminal
 
+    params: dict[str, Any] = {}
+
+    params["start_agent"] = start_agent
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
+
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/v1/sandboxes/{id}/start".format(
             id=quote(str(id), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["headers"] = headers
@@ -58,6 +66,7 @@ def sync_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    start_agent: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
     sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Operation]:
@@ -65,6 +74,7 @@ def sync_detailed(
 
     Args:
         id (str):
+        start_agent (bool | Unset):
         idempotency_key (str | Unset):
         sandpit_terminal (str | Unset):
 
@@ -78,6 +88,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+        start_agent=start_agent,
         idempotency_key=idempotency_key,
         sandpit_terminal=sandpit_terminal,
     )
@@ -93,6 +104,7 @@ def sync(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    start_agent: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
     sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Operation | None:
@@ -100,6 +112,7 @@ def sync(
 
     Args:
         id (str):
+        start_agent (bool | Unset):
         idempotency_key (str | Unset):
         sandpit_terminal (str | Unset):
 
@@ -114,6 +127,7 @@ def sync(
     return sync_detailed(
         id=id,
         client=client,
+        start_agent=start_agent,
         idempotency_key=idempotency_key,
         sandpit_terminal=sandpit_terminal,
     ).parsed
@@ -123,6 +137,7 @@ async def asyncio_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    start_agent: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
     sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Operation]:
@@ -130,6 +145,7 @@ async def asyncio_detailed(
 
     Args:
         id (str):
+        start_agent (bool | Unset):
         idempotency_key (str | Unset):
         sandpit_terminal (str | Unset):
 
@@ -143,6 +159,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+        start_agent=start_agent,
         idempotency_key=idempotency_key,
         sandpit_terminal=sandpit_terminal,
     )
@@ -156,6 +173,7 @@ async def asyncio(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    start_agent: bool | Unset = UNSET,
     idempotency_key: str | Unset = UNSET,
     sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Operation | None:
@@ -163,6 +181,7 @@ async def asyncio(
 
     Args:
         id (str):
+        start_agent (bool | Unset):
         idempotency_key (str | Unset):
         sandpit_terminal (str | Unset):
 
@@ -178,6 +197,7 @@ async def asyncio(
         await asyncio_detailed(
             id=id,
             client=client,
+            start_agent=start_agent,
             idempotency_key=idempotency_key,
             sandpit_terminal=sandpit_terminal,
         )

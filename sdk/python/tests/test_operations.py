@@ -127,9 +127,24 @@ CASES = [
     Case(
         "import_sandbox",
         202,
-        lambda s: s.import_sandbox(TAR, name="n", workspace="/w", backend="gvisor", drop_mounts=True, start=True),
+        lambda s: s.import_sandbox(
+            TAR,
+            name="n",
+            workspace="/w",
+            backend="gvisor",
+            drop_mounts=True,
+            start=True,
+            allow_sensitive_folders=True,
+        ),
         "/v1/sandboxes/import",
-        [("name", "n"), ("workspace", "/w"), ("drop_mounts", "true"), ("backend", "gvisor"), ("start", "true")],
+        [
+            ("name", "n"),
+            ("workspace", "/w"),
+            ("drop_mounts", "true"),
+            ("allow_sensitive_folders", "true"),
+            ("backend", "gvisor"),
+            ("start", "true"),
+        ],
     ),
     Case(
         "check_sandbox_import",
@@ -494,6 +509,33 @@ def test_idempotency_key_of_the_caller(sp: Client, server: TestServer) -> None:
     with pytest.raises(RequestError):
         sp.start_sandbox("sb1", idempotency_key="my-key-1")
     assert server.requests[before].headers["idempotency-key"] == "my-key-1"
+
+
+def test_start_agent(sp: Client, server: TestServer) -> None:
+    # The default sends no start_agent: an old daemon does not know it.
+    sp.status.value = 202  # type: ignore[attr-defined]
+    before = len(server.requests)
+    for agent in (None, False):
+        with pytest.raises(RequestError):
+            sp.start_sandbox("sb1", start_agent=agent)
+    assert [r.query for r in server.requests[before:]] == ["", "start_agent=false"]
+
+
+def test_model_objects_send_no_new_fields(sp: Client, server: TestServer) -> None:
+    # An old daemon refuses a field that it does not know, so an object sends
+    # a new field only when the caller sets it.
+    from sandpit.models import ExecCreate, SandboxCreate
+
+    sp.status.value = 202  # type: ignore[attr-defined]
+    before = len(server.requests)
+    with pytest.raises(RequestError):
+        sp.create_sandbox(SandboxCreate(agent="shell"))
+    sp.status.value = 201  # type: ignore[attr-defined]
+    with pytest.raises(RequestError):
+        sp.create_exec("sb1", ExecCreate(cmd=["true"]))
+    sent = [set(json.loads(r.body)) for r in server.requests[before:]]
+    assert not sent[0] & {"start_agent", "allow_sensitive_folders", "agent_config"}
+    assert not sent[1] & {"agent_args", "resume", "prompt", "headless"}
 
 
 def test_model_objects_and_bad_mappings(sp: Client, server: TestServer) -> None:

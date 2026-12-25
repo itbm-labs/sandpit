@@ -16,7 +16,8 @@ class Mount:
     """
     Attributes:
         source (str): Absolute host path.
-        destination (str): Absolute guest path.
+        destination (str): Absolute guest path. In a create request, a path that starts
+            with `~/` is in the home folder of the sandbox user.
         read_only (bool | Unset):  Default: False.
         review (bool | Unset): True when the mount is the read-only lower layer of the review overlay.
     """

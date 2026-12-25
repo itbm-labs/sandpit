@@ -69,6 +69,9 @@ class Sandbox:
         error (str | Unset):
         shadows (list[str] | Unset):
         workdir (str | Unset): The folder where the agent starts.
+        agent_args (list[str] | Unset): The arguments that the sandbox keeps for each start of the agent.
+        agent_config (bool | Unset): True when the sandbox gets the configuration files of the user for the agent at its
+            next start.
         started_at (datetime.datetime | None | Unset):
         limited (list[str] | Unset): Features that work only partly in this sandbox:
 
@@ -117,6 +120,8 @@ class Sandbox:
     error: str | Unset = UNSET
     shadows: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
+    agent_args: list[str] | Unset = UNSET
+    agent_config: bool | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     limited: list[str] | Unset = UNSET
     warnings: list[str] | Unset = UNSET
@@ -168,6 +173,12 @@ class Sandbox:
             shadows = self.shadows
 
         workdir = self.workdir
+
+        agent_args: list[str] | Unset = UNSET
+        if not isinstance(self.agent_args, Unset):
+            agent_args = self.agent_args
+
+        agent_config = self.agent_config
 
         started_at: None | str | Unset
         if isinstance(self.started_at, Unset):
@@ -258,6 +269,10 @@ class Sandbox:
             field_dict["shadows"] = shadows
         if workdir is not UNSET:
             field_dict["workdir"] = workdir
+        if agent_args is not UNSET:
+            field_dict["agent_args"] = agent_args
+        if agent_config is not UNSET:
+            field_dict["agent_config"] = agent_config
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
         if limited is not UNSET:
@@ -341,6 +356,10 @@ class Sandbox:
         shadows = cast(list[str], d.pop("shadows", UNSET))
 
         workdir = d.pop("workdir", UNSET)
+
+        agent_args = cast(list[str], d.pop("agent_args", UNSET))
+
+        agent_config = d.pop("agent_config", UNSET)
 
         def _parse_started_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -451,6 +470,8 @@ class Sandbox:
             error=error,
             shadows=shadows,
             workdir=workdir,
+            agent_args=agent_args,
+            agent_config=agent_config,
             started_at=started_at,
             limited=limited,
             warnings=warnings,

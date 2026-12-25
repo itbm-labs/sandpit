@@ -233,6 +233,7 @@ Some errors also have `reason`, a stable detail code. Use it together with
 | `kit_credential_missing` | A kit needs a credential that has no secret. |
 | `display_off` | The sandbox has no display. The code is `conflict`. |
 | `sensitive_folder` | The workspace or a mount is the home folder of the user, holds it, or has keys or logins. The code is `forbidden`. The message names what an agent can read there. Ask the user, then send the request again with `allow_sensitive_folders`. See [Sensitive folders](workspaces.md#sensitive-folders). |
+| `agent_running` | The agent session runs already, so the request cannot give it arguments or an earlier conversation. The code is `conflict`. Attach to the session with no `agent_args` and no `resume`, or wait until the agent ends. |
 
 ### The terminal of the client
 

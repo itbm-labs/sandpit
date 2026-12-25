@@ -74,9 +74,16 @@ def sync_detailed(
     create fails with `forbidden` and the reason
     `kit_approval_required`.
 
+    A workspace or a mount that is the home folder of the user, that
+    holds it, or that has keys or logins, gives `forbidden` with the
+    reason `sensitive_folder`. The message names what an agent can read
+    there. Ask the user, then send the request again with
+    `allow_sensitive_folders`.
+
     Some fields need the scope `admin`, also with a `run` token:
-    `ssh_agent.enabled`, a `template` that is not a registry reference,
-    and the host paths of `kit_options`. With a `run` token, the
+    `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+    `template` that is not a registry reference, and the host paths of
+    `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 
@@ -124,9 +131,16 @@ def sync(
     create fails with `forbidden` and the reason
     `kit_approval_required`.
 
+    A workspace or a mount that is the home folder of the user, that
+    holds it, or that has keys or logins, gives `forbidden` with the
+    reason `sensitive_folder`. The message names what an agent can read
+    there. Ask the user, then send the request again with
+    `allow_sensitive_folders`.
+
     Some fields need the scope `admin`, also with a `run` token:
-    `ssh_agent.enabled`, a `template` that is not a registry reference,
-    and the host paths of `kit_options`. With a `run` token, the
+    `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+    `template` that is not a registry reference, and the host paths of
+    `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 
@@ -169,9 +183,16 @@ async def asyncio_detailed(
     create fails with `forbidden` and the reason
     `kit_approval_required`.
 
+    A workspace or a mount that is the home folder of the user, that
+    holds it, or that has keys or logins, gives `forbidden` with the
+    reason `sensitive_folder`. The message names what an agent can read
+    there. Ask the user, then send the request again with
+    `allow_sensitive_folders`.
+
     Some fields need the scope `admin`, also with a `run` token:
-    `ssh_agent.enabled`, a `template` that is not a registry reference,
-    and the host paths of `kit_options`. With a `run` token, the
+    `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+    `template` that is not a registry reference, and the host paths of
+    `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 
@@ -217,9 +238,16 @@ async def asyncio(
     create fails with `forbidden` and the reason
     `kit_approval_required`.
 
+    A workspace or a mount that is the home folder of the user, that
+    holds it, or that has keys or logins, gives `forbidden` with the
+    reason `sensitive_folder`. The message names what an agent can read
+    there. Ask the user, then send the request again with
+    `allow_sensitive_folders`.
+
     Some fields need the scope `admin`, also with a `run` token:
-    `ssh_agent.enabled`, a `template` that is not a registry reference,
-    and the host paths of `kit_options`. With a `run` token, the
+    `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+    `template` that is not a registry reference, and the host paths of
+    `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 

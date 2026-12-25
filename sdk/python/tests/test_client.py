@@ -16,6 +16,7 @@ from sandpit import (
     Client,
     Code,
     HostError,
+    Reason,
     SandpitError,
     TLSBundleError,
     TLSOptions,
@@ -120,6 +121,20 @@ def test_command_session(sp: Client) -> None:
     ex = sp.create_exec("sdk-claude", {"cmd": ["echo", "hi"]})
     assert ex.id
     assert sp.get_exec(ex.id).id == ex.id
+
+
+def test_agent_runs(sp: Client) -> None:
+    assert "agent-run" in (sp.system_info().features or [])
+    sp.wait(sp.start_sandbox("sdk-codex", start_agent=False).id)
+    session = sp.create_exec("sdk-codex", {"agent": True, "resume": True, "tty": True})
+    assert session.started
+    with pytest.raises(SandpitError) as info:
+        sp.create_exec("sdk-codex", {"agent": True, "agent_args": ["--model", "x"]})
+    assert info.value.reason == Reason.AGENT_RUNNING
+    task = sp.create_exec("sdk-codex", {"agent": True, "prompt": "fix the failing test"})
+    assert task.id != session.id
+    assert not task.tty
+    sp.wait(sp.stop_sandbox("sdk-codex", timeout=5).id)
 
 
 def test_templates_rules_log_and_secrets(sp: Client) -> None:

@@ -74,6 +74,16 @@ def sync_detailed(
     agent session of the sandbox and starts the agent if it does not run.
     A session with `detach: false` starts when the first client attaches.
 
+    `agent_args` and `resume` change how the agent starts. They are for
+    one run, and the sandbox does not keep them. When the agent session
+    runs already, the answer is `conflict` with the reason
+    `agent_running`: attach to the session with no `agent_args` and no
+    `resume`, or wait until the agent ends.
+
+    With `prompt` or `headless`, the agent runs as a command of its own
+    and not as the agent session: with no terminal, so that the output
+    is clean and the exit code is the exit code of the agent.
+
     Args:
         id (str):
         idempotency_key (str | Unset):
@@ -116,6 +126,16 @@ def sync(
     agent session of the sandbox and starts the agent if it does not run.
     A session with `detach: false` starts when the first client attaches.
 
+    `agent_args` and `resume` change how the agent starts. They are for
+    one run, and the sandbox does not keep them. When the agent session
+    runs already, the answer is `conflict` with the reason
+    `agent_running`: attach to the session with no `agent_args` and no
+    `resume`, or wait until the agent ends.
+
+    With `prompt` or `headless`, the agent runs as a command of its own
+    and not as the agent session: with no terminal, so that the output
+    is clean and the exit code is the exit code of the agent.
+
     Args:
         id (str):
         idempotency_key (str | Unset):
@@ -152,6 +172,16 @@ async def asyncio_detailed(
      Creates a command session. When `agent` is true, the daemon returns the
     agent session of the sandbox and starts the agent if it does not run.
     A session with `detach: false` starts when the first client attaches.
+
+    `agent_args` and `resume` change how the agent starts. They are for
+    one run, and the sandbox does not keep them. When the agent session
+    runs already, the answer is `conflict` with the reason
+    `agent_running`: attach to the session with no `agent_args` and no
+    `resume`, or wait until the agent ends.
+
+    With `prompt` or `headless`, the agent runs as a command of its own
+    and not as the agent session: with no terminal, so that the output
+    is clean and the exit code is the exit code of the agent.
 
     Args:
         id (str):
@@ -192,6 +222,16 @@ async def asyncio(
      Creates a command session. When `agent` is true, the daemon returns the
     agent session of the sandbox and starts the agent if it does not run.
     A session with `detach: false` starts when the first client attaches.
+
+    `agent_args` and `resume` change how the agent starts. They are for
+    one run, and the sandbox does not keep them. When the agent session
+    runs already, the answer is `conflict` with the reason
+    `agent_running`: attach to the session with no `agent_args` and no
+    `resume`, or wait until the agent ends.
+
+    With `prompt` or `headless`, the agent runs as a command of its own
+    and not as the agent session: with no terminal, so that the output
+    is clean and the exit code is the exit code of the agent.
 
     Args:
         id (str):

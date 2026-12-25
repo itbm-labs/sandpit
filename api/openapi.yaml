@@ -229,8 +229,8 @@ paths:
           description: |
             False starts the sandbox with no agent session. `createExec`
             with `agent` starts the session later, for example with
-            `agent_args` or `resume`.
-          schema: {type: boolean, default: true}
+            `agent_args` or `resume`. The default is true.
+          schema: {type: boolean}
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/ClientTerminal"
       responses:
@@ -1627,8 +1627,8 @@ paths:
           schema: {type: boolean, default: false}
         - name: allow_sensitive_folders
           in: query
-          description: Accept a workspace or a mount that is the home folder of the user, that holds it, or that has keys or logins.
-          schema: {type: boolean, default: false}
+          description: Accept a workspace or a mount that is the home folder of the user, that holds it, or that has keys or logins. The default is false.
+          schema: {type: boolean}
         - name: backend
           in: query
           description: The backend of the new sandbox. The default is the backend in the manifest.
@@ -2534,22 +2534,24 @@ components:
             keeps them. For the arguments of one run, use `agent_args` of
             `createExec`.
           items: {type: string}
+        # The fields for one run of an agent, for sensitive folders and for
+        # the agent configuration have no "default": the Python SDK sends
+        # each default value, and an old daemon refuses a field that it does
+        # not know.
         start_agent:
           type: boolean
-          default: true
           description: |
             False starts the sandbox with no agent session. `createExec`
             with `agent` starts the session later, for example with
             `agent_args` or `resume`. The next start of the sandbox starts
-            the agent again.
+            the agent again. The default is true.
         allow_sensitive_folders:
           type: boolean
-          default: false
           description: |
             Accept a workspace or a mount that is the home folder of the
             user, that holds it, or that has keys or logins. Without it,
             such a create gives `forbidden` with the reason
-            `sensitive_folder`.
+            `sensitive_folder`. The default is false.
         agent_config:
           type: boolean
           description: |
@@ -2773,12 +2775,12 @@ components:
           items: {type: string}
         resume:
           type: boolean
-          default: false
           description: |
             With `agent`: continue the last conversation of the agent in the
             folder of the sandbox. When the sandbox has no conversation, or
             the agent cannot continue one, the agent starts a new
-            conversation, and `resumed` of the answer is false.
+            conversation, and `resumed` of the answer is false. The default
+            is false.
         prompt:
           type: string
           maxLength: 65536
@@ -2789,10 +2791,10 @@ components:
             `invalid_argument`.
         headless:
           type: boolean
-          default: false
           description: |
             With `agent`: run the command of the agent as a command of its
-            own, with no terminal. `prompt` needs no `headless`.
+            own, with no terminal. `prompt` needs no `headless`. The default
+            is false.
         cmd:
           type: array
           items: {type: string}
@@ -4388,8 +4390,7 @@ components:
         drop_mounts: {type: boolean, default: false}
         allow_sensitive_folders:
           type: boolean
-          default: false
-          description: Accept a workspace or a mount that is the home folder of the user, that holds it, or that has keys or logins.
+          description: Accept a workspace or a mount that is the home folder of the user, that holds it, or that has keys or logins. The default is false.
         backend: {type: string}
     ImportProblem:
       type: object

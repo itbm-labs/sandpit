@@ -52,6 +52,14 @@ export const Reason = {
   KitCredentialMissing: "kit_credential_missing",
   /** With the code conflict: the sandbox has no display. The display is fixed at create. */
   DisplayOff: "display_off",
+  /**
+   * With the code forbidden: the workspace or a mount is the home folder of
+   * the user, holds it, or has keys or logins. The create needs
+   * allow_sensitive_folders.
+   */
+  SensitiveFolder: "sensitive_folder",
+  /** With the code conflict: the agent session runs already, so it cannot get arguments. */
+  AgentRunning: "agent_running",
 } as const;
 
 // maxMessage limits the message and the hint of an API error.

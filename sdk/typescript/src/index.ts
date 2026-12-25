@@ -30,6 +30,7 @@ export {
   type RemoveVolumeOptions,
   type SandboxMCPOptions,
   type SandpitOptions,
+  type StartSandboxOptions,
   type StopSandboxOptions,
   type TarBody,
   type UnpublishPortOptions,

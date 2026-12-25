@@ -22,9 +22,16 @@ export interface paths {
          *     create fails with `forbidden` and the reason
          *     `kit_approval_required`.
          *
+         *     A workspace or a mount that is the home folder of the user, that
+         *     holds it, or that has keys or logins, gives `forbidden` with the
+         *     reason `sensitive_folder`. The message names what an agent can read
+         *     there. Ask the user, then send the request again with
+         *     `allow_sensitive_folders`.
+         *
          *     Some fields need the scope `admin`, also with a `run` token:
-         *     `ssh_agent.enabled`, a `template` that is not a registry reference,
-         *     and the host paths of `kit_options`. With a `run` token, the
+         *     `ssh_agent.enabled`, `allow_sensitive_folders`, `agent_config`, a
+         *     `template` that is not a registry reference, and the host paths of
+         *     `kit_options`. With a `run` token, the
          *     workspace, the sources of `mounts` and the base of `worktree` must
          *     be in the roots of the token.
          */
@@ -113,6 +120,16 @@ export interface paths {
          * @description Creates a command session. When `agent` is true, the daemon returns the
          *     agent session of the sandbox and starts the agent if it does not run.
          *     A session with `detach: false` starts when the first client attaches.
+         *
+         *     `agent_args` and `resume` change how the agent starts. They are for
+         *     one run, and the sandbox does not keep them. When the agent session
+         *     runs already, the answer is `conflict` with the reason
+         *     `agent_running`: attach to the session with no `agent_args` and no
+         *     `resume`, or wait until the agent ends.
+         *
+         *     With `prompt` or `headless`, the agent runs as a command of its own
+         *     and not as the agent session: with no terminal, so that the output
+         *     is clean and the exit code is the exit code of the agent.
          */
         post: operations["createExec"];
         delete?: never;
@@ -1949,6 +1966,11 @@ export interface components {
              *       the operation needs.
              *     - `display_off`: the sandbox has no display. The display is
              *       fixed at create.
+             *     - `sensitive_folder`: the workspace or a mount is the home folder
+             *       of the user, holds it, or has keys or logins. The message
+             *       names what an agent can read there.
+             *     - `agent_running`: the agent session runs already, so a request
+             *       cannot give it arguments.
              */
             reason?: string;
         };
@@ -1983,7 +2005,10 @@ export interface components {
         Mount: {
             /** @description Absolute host path. */
             source: string;
-            /** @description Absolute guest path. */
+            /**
+             * @description Absolute guest path. In a create request, a path that starts
+             *     with `~/` is in the home folder of the sandbox user.
+             */
             destination: string;
             /** @default false */
             read_only?: boolean;
@@ -2028,7 +2053,33 @@ export interface components {
             env?: {
                 [key: string]: string;
             };
+            /**
+             * @description Arguments for the command of the agent at each start. The sandbox
+             *     keeps them. For the arguments of one run, use `agent_args` of
+             *     `createExec`.
+             */
             agent_args?: string[];
+            /**
+             * @description False starts the sandbox with no agent session. `createExec`
+             *     with `agent` starts the session later, for example with
+             *     `agent_args` or `resume`. The next start of the sandbox starts
+             *     the agent again. The default is true.
+             */
+            start_agent?: boolean;
+            /**
+             * @description Accept a workspace or a mount that is the home folder of the
+             *     user, that holds it, or that has keys or logins. Without it,
+             *     such a create gives `forbidden` with the reason
+             *     `sensitive_folder`. The default is false.
+             */
+            allow_sensitive_folders?: boolean;
+            /**
+             * @description Share the configuration files of the user for the agent with the
+             *     sandbox, read-only: the instructions, the skills, the commands
+             *     and the subagents. Never a login, a hook, a plug-in or an MCP
+             *     server. The default comes from the setting `agent_config`.
+             */
+            agent_config?: boolean;
             /**
              * @description Labels of the sandbox, for tools such as `sandpit env up`. A
              *     sandbox has at most 32 labels. A key has 1 to 128 characters:
@@ -2111,6 +2162,10 @@ export interface components {
             shadows?: string[];
             /** @description The folder where the agent starts. */
             workdir?: string;
+            /** @description The arguments that the sandbox keeps for each start of the agent. */
+            agent_args?: string[];
+            /** @description True when the sandbox gets the configuration files of the user for the agent at its next start. */
+            agent_config?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -2197,6 +2252,33 @@ export interface components {
              * @default false
              */
             agent?: boolean;
+            /**
+             * @description With `agent`: the arguments of the agent for this run. They take
+             *     the place of the `agent_args` of the sandbox, and an empty list
+             *     gives no arguments. The sandbox does not keep them.
+             */
+            agent_args?: string[];
+            /**
+             * @description With `agent`: continue the last conversation of the agent in the
+             *     folder of the sandbox. When the sandbox has no conversation, or
+             *     the agent cannot continue one, the agent starts a new
+             *     conversation, and `resumed` of the answer is false. The default
+             *     is false.
+             */
+            resume?: boolean;
+            /**
+             * @description With `agent`: run this one task with no terminal, and end. The
+             *     agent gets the prompt with its own command for a script, for
+             *     example `claude -p`. An agent with no such command gives
+             *     `invalid_argument`.
+             */
+            prompt?: string;
+            /**
+             * @description With `agent`: run the command of the agent as a command of its
+             *     own, with no terminal. `prompt` needs no `headless`. The default
+             *     is false.
+             */
+            headless?: boolean;
             cmd?: string[];
             env?: {
                 [key: string]: string;
@@ -2225,6 +2307,16 @@ export interface components {
             exit_code?: number | null;
             /** Format: date-time */
             created_at: string;
+            /** @description In the answer of `createExec` with `agent`: true when the request started the agent, and false when the agent session ran already. */
+            started?: boolean;
+            /** @description In the answer of `createExec` with `resume`: true when the agent continues its last conversation. */
+            resumed?: boolean;
+            /**
+             * @description In the answer of `createExec` with `agent`: true when the agent
+             *     started and an earlier conversation of the agent is in the
+             *     sandbox. `resume` continues it at the next start.
+             */
+            conversation?: boolean;
         };
         /**
          * @description The live state of a published port. `listening`: the host port is
@@ -2638,6 +2730,16 @@ export interface components {
             kit_spec_version?: string;
             mcp?: components["schemas"]["SystemMcpInfo"];
             org_policy?: components["schemas"]["SystemOrgPolicyInfo"];
+            /**
+             * @description The names of the functions that a client can look for before it
+             *     uses them. A daemon that does not have a function leaves its
+             *     name out, and an old daemon does not send the field.
+             *     `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+             *     and `headless`, and a create and a start have `start_agent`.
+             *     `sensitive-folders`: a create has `allow_sensitive_folders`.
+             *     `agent-config`: a create has `agent_config`.
+             */
+            features?: string[];
         };
         /** @description A public key in the SSH agent of the host. No field holds private data. */
         SSHKey: {
@@ -2969,6 +3071,12 @@ export interface components {
             };
             /** @description True when new sandboxes get the MCP gateway (`mcp.gateway`). */
             mcp_gateway?: boolean;
+            /**
+             * @description `share` when the sandboxes get the configuration files of the
+             *     user for the agent (`agent_config`), else `off`. Not set when the
+             *     settings file has no value, which means `off`.
+             */
+            agent_config?: string;
         };
         DaemonSettingsUpdate: {
             /** @description The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`. */
@@ -2976,6 +3084,11 @@ export interface components {
             resources?: components["schemas"]["Resources"];
             /** @description Turn the MCP gateway of new sandboxes on or off (`mcp.gateway`). */
             mcp_gateway?: boolean;
+            /**
+             * @description `share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not.
+             * @enum {string}
+             */
+            agent_config?: "off" | "share";
         };
         ShutdownResult: {
             /** @enum {string} */
@@ -3509,6 +3622,8 @@ export interface components {
             workspace?: string;
             /** @default false */
             drop_mounts?: boolean;
+            /** @description Accept a workspace or a mount that is the home folder of the user, that holds it, or that has keys or logins. The default is false. */
+            allow_sensitive_folders?: boolean;
             backend?: string;
         };
         ImportProblem: {
@@ -3516,7 +3631,7 @@ export interface components {
              * @description `name_taken`, `workspace_missing`, `workspace_in_use`,
              *     `mount_missing`, `agent_unknown`, `backend_unavailable`,
              *     `review_changes`, `format_unknown`, `no_space`,
-             *     `kit_missing` or `kit_approval_required`.
+             *     `kit_missing`, `kit_approval_required` or `sensitive_folder`.
              */
             code: string;
             message: string;
@@ -4067,7 +4182,14 @@ export interface operations {
     };
     startSandbox: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description False starts the sandbox with no agent session. `createExec`
+                 *     with `agent` starts the session later, for example with
+                 *     `agent_args` or `resume`. The default is true.
+                 */
+                start_agent?: boolean;
+            };
             header?: {
                 /**
                  * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
@@ -5577,6 +5699,8 @@ export interface operations {
                 workspace?: string;
                 /** @description Leave out the extra mounts of the sandbox. */
                 drop_mounts?: boolean;
+                /** @description Accept a workspace or a mount that is the home folder of the user, that holds it, or that has keys or logins. The default is false. */
+                allow_sensitive_folders?: boolean;
                 /** @description The backend of the new sandbox. The default is the backend in the manifest. */
                 backend?: string;
                 /** @description Start the sandbox after the import. */

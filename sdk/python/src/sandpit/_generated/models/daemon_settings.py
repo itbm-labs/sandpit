@@ -29,6 +29,9 @@ class DaemonSettings:
         agents (DaemonSettingsAgents | Unset): The template of each agent that the settings change (`agents`): agent
             name to template reference.
         mcp_gateway (bool | Unset): True when new sandboxes get the MCP gateway (`mcp.gateway`).
+        agent_config (str | Unset): `share` when the sandboxes get the configuration files of the
+            user for the agent (`agent_config`), else `off`. Not set when the
+            settings file has no value, which means `off`.
     """
 
     backend: str
@@ -37,6 +40,7 @@ class DaemonSettings:
     templates_base_image: str | Unset = UNSET
     agents: DaemonSettingsAgents | Unset = UNSET
     mcp_gateway: bool | Unset = UNSET
+    agent_config: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -54,6 +58,8 @@ class DaemonSettings:
 
         mcp_gateway = self.mcp_gateway
 
+        agent_config = self.agent_config
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -69,6 +75,8 @@ class DaemonSettings:
             field_dict["agents"] = agents
         if mcp_gateway is not UNSET:
             field_dict["mcp_gateway"] = mcp_gateway
+        if agent_config is not UNSET:
+            field_dict["agent_config"] = agent_config
 
         return field_dict
 
@@ -95,6 +103,8 @@ class DaemonSettings:
 
         mcp_gateway = d.pop("mcp_gateway", UNSET)
 
+        agent_config = d.pop("agent_config", UNSET)
+
         daemon_settings = cls(
             backend=backend,
             resources=resources,
@@ -102,6 +112,7 @@ class DaemonSettings:
             templates_base_image=templates_base_image,
             agents=agents,
             mcp_gateway=mcp_gateway,
+            agent_config=agent_config,
         )
 
         daemon_settings.additional_properties = d

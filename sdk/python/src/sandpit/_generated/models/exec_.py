@@ -23,6 +23,13 @@ class Exec:
         running (bool):
         created_at (datetime.datetime):
         exit_code (int | None | Unset):
+        started (bool | Unset): In the answer of `createExec` with `agent`: true when the request started the agent, and
+            false when the agent session ran already.
+        resumed (bool | Unset): In the answer of `createExec` with `resume`: true when the agent continues its last
+            conversation.
+        conversation (bool | Unset): In the answer of `createExec` with `agent`: true when the agent
+            started and an earlier conversation of the agent is in the
+            sandbox. `resume` continues it at the next start.
     """
 
     id: str
@@ -32,6 +39,9 @@ class Exec:
     running: bool
     created_at: datetime.datetime
     exit_code: int | None | Unset = UNSET
+    started: bool | Unset = UNSET
+    resumed: bool | Unset = UNSET
+    conversation: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +63,12 @@ class Exec:
         else:
             exit_code = self.exit_code
 
+        started = self.started
+
+        resumed = self.resumed
+
+        conversation = self.conversation
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -67,6 +83,12 @@ class Exec:
         )
         if exit_code is not UNSET:
             field_dict["exit_code"] = exit_code
+        if started is not UNSET:
+            field_dict["started"] = started
+        if resumed is not UNSET:
+            field_dict["resumed"] = resumed
+        if conversation is not UNSET:
+            field_dict["conversation"] = conversation
 
         return field_dict
 
@@ -94,6 +116,12 @@ class Exec:
 
         exit_code = _parse_exit_code(d.pop("exit_code", UNSET))
 
+        started = d.pop("started", UNSET)
+
+        resumed = d.pop("resumed", UNSET)
+
+        conversation = d.pop("conversation", UNSET)
+
         exec_ = cls(
             id=id,
             sandbox_id=sandbox_id,
@@ -102,6 +130,9 @@ class Exec:
             running=running,
             created_at=created_at,
             exit_code=exit_code,
+            started=started,
+            resumed=resumed,
+            conversation=conversation,
         )
 
         exec_.additional_properties = d
