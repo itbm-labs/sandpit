@@ -40,12 +40,12 @@ func (m *manager) setupFiles(sb *Sandbox, launch []string, env map[string]string
 	if sb.Helper != nil || !m.settings().AgentSetupEnabled(sb.Agent) {
 		return nil, nil
 	}
-	ag, ok := agents.Lookup(sb.Agent)
+	ag, ok := sb.adapter(nil)
 	if !ok || ag.Setup == nil {
 		return nil, nil
 	}
 	info := agents.SetupInfo{
-		Workdir: sb.Workdir,
+		Workdir: sb.WorkFolder(),
 		Command: slices.Clone(launch),
 		Env:     maps.Clone(env),
 		Login:   login,
@@ -71,7 +71,7 @@ func (m *manager) setupFiles(sb *Sandbox, launch []string, env map[string]string
 // setupInHostFolder tells if the file rel of the home folder is in a folder of
 // the host.
 func setupInHostFolder(sb *Sandbox, home, rel string) bool {
-	if inHostFolder(sb, path.Join(home, rel)) {
+	if onHost(sb, path.Join(home, rel)) {
 		return true
 	}
 	if !hasWorkloadKit(sb) {

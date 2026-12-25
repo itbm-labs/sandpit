@@ -117,6 +117,10 @@ func TestRunSSHAgentExisting(t *testing.T) {
 	if !strings.Contains(h.errs(), "sandbox claude-app exists, so these options have no effect: --ssh-agent.") {
 		t.Errorf("no warning about the SSH flags: %q", h.errs())
 	}
+	// With no -f, so that rm asks before it deletes work of the agent.
+	if !strings.Contains(h.errs(), "remove this sandbox first with: sandpit rm claude-app\n") {
+		t.Errorf("the hint is not the remove with a question: %q", h.errs())
+	}
 	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
 		t.Errorf("%d create requests", n)
 	}
@@ -226,7 +230,7 @@ func TestDoctorSSHAgent(t *testing.T) {
 	h.env["SSH_AUTH_SOCK"] = "/tmp/ssh-abc/agent.42"
 	c = sshCheck(t, h)
 	if c.Status != checkWarn || !strings.Contains(c.Hint, "the daemon does not read SSH_AUTH_SOCK") ||
-		!strings.Contains(c.Hint, "set ssh_agent.socket in settings.yaml to /tmp/ssh-abc/agent.42.") {
+		!strings.Contains(c.Hint, "run: sandpit settings set ssh_agent.socket /tmp/ssh-abc/agent.42") {
 		t.Errorf("another agent in the shell: %+v", c)
 	}
 
@@ -255,12 +259,12 @@ func TestDoctorSSHAgent(t *testing.T) {
 	h.srv.Unlock()
 	sshHost(t, h, noneFound, sshagent.Socket{}, &sshagent.DiscoverError{Tried: []sshagent.Attempt{{Socket: sshagent.Socket{Path: sock}, Err: notExist}}})
 	c = sshCheck(t, h)
-	if c.Status != checkInfo || !strings.Contains(c.Message, "found no SSH agent socket") || !strings.HasPrefix(c.Hint, "Start an SSH agent, or set ssh_agent.socket") {
+	if c.Status != checkInfo || !strings.Contains(c.Message, "found no SSH agent socket") || !strings.HasPrefix(c.Hint, "Start an SSH agent, or give the socket of your agent: sandpit settings set ssh_agent.socket ") {
 		t.Errorf("no socket: %+v", c)
 	}
 	h.env["SSH_AUTH_SOCK"] = "/tmp/ssh-abc/agent.42"
 	c = sshCheck(t, h)
-	if c.Status != checkInfo || c.Hint != "The daemon does not read SSH_AUTH_SOCK. To forward the agent of this shell, set ssh_agent.socket in settings.yaml to /tmp/ssh-abc/agent.42." {
+	if c.Status != checkInfo || c.Hint != "The daemon does not read SSH_AUTH_SOCK. To forward the agent of this shell, run: sandpit settings set ssh_agent.socket /tmp/ssh-abc/agent.42" {
 		t.Errorf("no socket, SSH_AUTH_SOCK set: %+v", c)
 	}
 	delete(h.env, "SSH_AUTH_SOCK")
@@ -279,7 +283,7 @@ func TestDoctorSSHAgent(t *testing.T) {
 	sshHost(t, h, noneFound, sshagent.Socket{Path: "/run/user/1000/gcr/ssh", Source: sshagent.SourceGCR}, nil)
 	c = sshCheck(t, h)
 	if c.Status != checkWarn || !strings.Contains(c.Message, "but doctor finds /run/user/1000/gcr/ssh from GNOME Keyring") ||
-		!strings.Contains(c.Hint, "Set ssh_agent.socket in settings.yaml to /run/user/1000/gcr/ssh.") {
+		!strings.Contains(c.Hint, "Run: sandpit settings set ssh_agent.socket /run/user/1000/gcr/ssh") {
 		t.Errorf("different views: %+v", c)
 	}
 
@@ -296,7 +300,7 @@ func TestDoctorSSHAgent(t *testing.T) {
 	h.env["SSH_AUTH_SOCK"] = "/tmp/ssh-abc/agent.42"
 	c = sshCheck(t, h)
 	if c.Status != checkWarn || !strings.Contains(c.Message, "/nonexistent/agent.sock does not exist") ||
-		!strings.HasPrefix(c.Hint, "Correct ssh_agent.socket in settings.yaml") || !strings.Contains(c.Hint, "/tmp/ssh-abc/agent.42") {
+		!strings.HasPrefix(c.Hint, "Correct the setting ssh_agent.socket.") || !strings.Contains(c.Hint, "/tmp/ssh-abc/agent.42") {
 		t.Errorf("bad setting: %+v", c)
 	}
 	// With a setting, a socket that the shell does not use is no warning.

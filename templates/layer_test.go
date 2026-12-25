@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"maps"
 	"path"
 	"reflect"
@@ -55,19 +56,38 @@ func TestLayerDownloads(t *testing.T) {
 			t.Fatal("no downloads")
 		}
 		first := l.Downloads[0]
+		// sums has the integrity values of the lock file.
+		sums := map[string]bool{}
 		if m := npmInstall.FindStringSubmatch(df); m != nil {
 			version := d.args[m[2]]
 			if first.Name != m[1]+" "+version || first.URL != NPMTarball(m[1], version) || first.Dir != path.Join(globalDir, m[1]) {
 				t.Errorf("the Dockerfile installs %s@%s, the layer has %+v", m[1], version, first)
+			}
+		} else if lock, ok := fl[strings.TrimSuffix(tp.Dockerfile(), "Dockerfile")+lockName]; ok {
+			// npm ci installs the packages of the lock file.
+			var lf lockFile
+			if err := json.Unmarshal(lock, &lf); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(df, "npm ci ") || len(l.Downloads) != len(lf.Packages)-1 {
+				t.Errorf("%d downloads, and %d packages in the lock file", len(l.Downloads), len(lf.Packages)-1)
+			}
+			for _, k := range lf.Packages {
+				sums[k.Integrity] = true
 			}
 		} else {
 			m := curlURL.FindStringSubmatch(df)
 			if m == nil {
 				t.Fatal("no npm install and no download in the Dockerfile")
 			}
-			arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[p.Arch]
-			file := map[string]string{"kiro": "kirocli-" + arch + "-linux.tar.gz", "docker-agent": "docker-agent-linux-" + p.Arch}[tp.Name]
+			// The values of the shell variables of the Dockerfiles.
+			long := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[p.Arch]
+			short := map[string]string{"amd64": "x64", "arm64": "arm64"}[p.Arch]
+			file := map[string]string{"kiro": "kirocli-" + long + "-linux.tar.gz", "docker-agent": "docker-agent-linux-" + p.Arch}[tp.Name]
 			url := strings.ReplaceAll(m[1], "${file}", file)
+			url = strings.ReplaceAll(url, "${arch}", map[string]string{"grok": long, "cursor": short}[tp.Name])
+			url = strings.ReplaceAll(url, "${pkg}", map[string]string{"droid": "cli-linux-" + short, "goose": "goose-binary-linux-" + short}[tp.Name])
+			url = strings.ReplaceAll(url, "${path}", map[string]string{"amd64": "linux-x64/cli_linux_x64", "arm64": "linux-arm/cli_linux_arm64"}[p.Arch])
 			for k, v := range d.args {
 				url = strings.ReplaceAll(url, "${"+k+"}", v)
 			}
@@ -90,7 +110,8 @@ func TestLayerDownloads(t *testing.T) {
 				t.Errorf("%s: checksum %s:%s", dl.Name, dl.Algorithm, dl.Digest)
 			}
 			raw, _ := hex.DecodeString(dl.Digest)
-			if !strings.Contains(df, "="+dl.Digest+"\n") && !strings.Contains(df, "=sha512-"+base64.StdEncoding.EncodeToString(raw)+"\n") {
+			sri := "sha512-" + base64.StdEncoding.EncodeToString(raw)
+			if !strings.Contains(df, "="+dl.Digest+"\n") && !strings.Contains(df, "="+sri+"\n") && !sums[sri] {
 				t.Errorf("%s: the Dockerfile does not have the checksum %s", dl.Name, dl.Digest)
 			}
 			if (dl.Dir == "") == (len(dl.Pick) == 0) {
@@ -130,7 +151,7 @@ func TestLayerUsesEachPin(t *testing.T) {
 			}
 		}
 		for k, v := range d.args {
-			if (strings.Contains(k, "_INTEGRITY") || strings.Contains(k, "_SHA256")) && !used[v] {
+			if (strings.Contains(k, "_INTEGRITY") || strings.Contains(k, "_SHA256") || strings.Contains(k, "_SHA512")) && !used[v] {
 				t.Errorf("%s: no layer uses ARG %s", tp.Name, k)
 			}
 		}
@@ -150,7 +171,11 @@ func TestLayerFiles(t *testing.T) {
 		var got []string
 		for _, f := range l.Files {
 			got = append(got, string(f.Data))
-			if !strings.HasPrefix(f.Path, "/etc/") || f.Mode != 0o644 {
+			mode := fs.FileMode(0o644)
+			if strings.HasPrefix(f.Path, "/usr/local/bin/") {
+				mode = 0o755
+			}
+			if !strings.HasPrefix(f.Path, "/etc/") && !strings.HasPrefix(f.Path, "/usr/local/") || fs.FileMode(f.Mode) != mode {
 				t.Errorf("file %s with mode %o", f.Path, f.Mode)
 			}
 			if strings.HasSuffix(f.Path, ".json") && !json.Valid(f.Data) {
@@ -180,7 +205,8 @@ func TestLayerConfig(t *testing.T) {
 		}
 		// The layer has the command of the label.
 		bin := "/usr/local/bin/" + cmd[0]
-		found := slices.ContainsFunc(l.Links, func(k Link) bool { return k.Path == bin })
+		found := slices.ContainsFunc(l.Links, func(k Link) bool { return k.Path == bin }) ||
+			slices.ContainsFunc(l.Files, func(f File) bool { return f.Path == bin && f.Mode == 0o755 })
 		for _, d := range l.Downloads {
 			found = found || slices.ContainsFunc(d.Pick, func(k Pick) bool { return k.Target == bin && k.Mode == 0o755 })
 		}

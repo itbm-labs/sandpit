@@ -9,29 +9,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
-func TestListAgents(t *testing.T) {
+// The list has the version of each agent, and a check asks the vendors.
+func TestListAgentVersions(t *testing.T) {
 	h := newHarness(t)
 	h.expectError(http.StatusServiceUnavailable, "unavailable", http.MethodGet, "/v1/agents", nil)
 	m := h.withFakeManager()
 	at := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	m.agents = []sandbox.AgentInfo{
-		{Name: "claude", Description: "Claude Code", Setting: "latest", Version: "2.2.0", PinnedVersion: "2.1.0", LatestVersion: "2.2.0", CheckedAt: at,
-			CheckError: &sandbox.Error{Code: "unavailable", Message: "no answer"}, Template: "sandpit.invalid/claude-code:1", TemplateID: "abc", Bases: []string{"slim", "full"}},
-		{Name: "shell", Description: "A shell", Template: "example.com/base:1"},
+		{Name: "claude", Agent: agents.Agent{Description: "Claude Code"}, Setting: "latest", Version: "2.2.0", PinnedVersion: "2.1.0", LatestVersion: "2.2.0", CheckedAt: at,
+			CheckError: &sandbox.Error{Code: "unavailable", Message: "no answer"}, Template: "sandpit.invalid/claude-code:1", TemplateReady: true, TemplateID: "abc", Bases: []string{"slim", "full"}},
+		{Name: "shell", Agent: agents.Agent{Description: "A shell"}, Template: "example.com/base:1"},
 	}
 	var got []api.AgentInfo
 	h.expect(http.StatusOK, http.MethodGet, "/v1/agents", nil, &got)
 	want := []api.AgentInfo{
-		{Name: "claude", Description: "Claude Code", VersionSetting: ptr("latest"), Version: ptr("2.2.0"), PinnedVersion: ptr("2.1.0"), LatestVersion: ptr("2.2.0"),
+		{Name: "claude", Description: "Claude Code", Source: api.AgentSourceBuiltin, VersionSetting: ptr("latest"), Version: ptr("2.2.0"), PinnedVersion: ptr("2.1.0"), LatestVersion: ptr("2.2.0"),
 			CheckedAt: &at, CheckError: ptr("no answer"), Template: ptr("sandpit.invalid/claude-code:1"), TemplateReady: true, TemplateId: ptr("abc"),
 			TemplateBases: &[]string{"slim", "full"}},
-		{Name: "shell", Description: "A shell", Template: ptr("example.com/base:1")},
+		{Name: "shell", Description: "A shell", Source: api.AgentSourceBuiltin, Template: ptr("example.com/base:1")},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("agents %+v, want %+v", got, want)

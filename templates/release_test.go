@@ -25,6 +25,8 @@ func testRelease(t *testing.T, tp Template, v string) Release {
 			r.Args[k] = v
 		case strings.HasPrefix(old, "sha512-"):
 			r.Args[k] = "sha512-" + base64.StdEncoding.EncodeToString(sum[:])
+		case strings.Contains(k, "_SHA512"):
+			r.Args[k] = strings.Repeat("0a", 64)
 		case strings.Contains(k, "_SHA256"):
 			r.Args[k] = strings.Repeat("0a", 32)
 		}
@@ -81,6 +83,12 @@ func TestReleaseWith(t *testing.T) {
 		}
 		r := testRelease(t, tp, v)
 		other, err := tp.With(r)
+		if tp.Fixed {
+			if err == nil {
+				t.Errorf("%s: no error for the version %s of an agent with one version", tp.Name, v)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,6 +146,41 @@ func TestReleaseErrors(t *testing.T) {
 	}
 	if _, err := tp.With(testRelease(t, tp, "9.8.7")); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestReleaseNumber(t *testing.T) {
+	tp, _ := Lookup("antigravity")
+	for v, ok := range map[string]bool{"1234": true, "": false, "12a": false, "../1": false} {
+		r := testRelease(t, tp, "9.8.7")
+		r.Args["ANTIGRAVITY_CLI_BUILD"] = v
+		if _, err := tp.With(r); (err == nil) != ok {
+			t.Errorf("build %q: %v", v, err)
+		}
+	}
+}
+
+// An agent with one version accepts only this version.
+func TestParseVersionFixed(t *testing.T) {
+	n := 0
+	for _, tp := range All() {
+		if !tp.Fixed {
+			continue
+		}
+		n++
+		r, err := tp.Release()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := tp.ParseVersion(r.Version); err != nil || got != r.Version {
+			t.Errorf("%s: ParseVersion(%q) = %q, %v", tp.Name, r.Version, got, err)
+		}
+		if got, err := tp.ParseVersion("9.8.7"); err == nil || !strings.Contains(err.Error(), "only the version "+r.Version) {
+			t.Errorf("%s: ParseVersion gives %q, %v", tp.Name, got, err)
+		}
+	}
+	if n == 0 {
+		t.Error("no agent with one version")
 	}
 }
 

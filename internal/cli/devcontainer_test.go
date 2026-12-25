@@ -175,8 +175,10 @@ func TestRunDevcontainerSwappedContext(t *testing.T) {
 	if !strings.Contains(h.errs(), "changed while the command ran") {
 		t.Errorf("stderr:\n%s", h.errs())
 	}
-	if slices.ContainsFunc(rec.list(), func(c string) bool { return strings.Contains(c, "docker build") }) || len(h.envSandboxes()) != 0 {
-		t.Errorf("commands %q, sandboxes %q", rec.list(), h.envSandboxes())
+	// The builder with the build cache can stay for the next build.
+	others := slices.DeleteFunc(h.envSandboxes(), func(n string) bool { return strings.HasPrefix(n, "sandpit-build-") })
+	if slices.ContainsFunc(rec.list(), func(c string) bool { return strings.Contains(c, "docker build") }) || len(others) != 0 {
+		t.Errorf("commands %q, sandboxes %q", rec.list(), others)
 	}
 }
 

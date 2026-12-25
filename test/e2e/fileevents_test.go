@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -177,14 +178,21 @@ func TestFileEvents(t *testing.T) {
 	t.Run("guest write", func(t *testing.T) {
 		from := log.count(t)
 		d.shArgs(t, sb.Name, `echo guest >"$1"`, filepath.Join(dir, "guest.txt"))
-		// The events of the guest write and of its replay come in this
-		// time.
 		got := log.wait(t, from, "the guest events of a guest write", "w\t"+dir+"\tguest.txt")
-		time.Sleep(time.Second)
+		// The events of the guest write and of its replay end. A loop never
+		// has a quiet time.
 		n := log.count(t)
-		time.Sleep(quietTime)
-		if more := log.linesFrom(t, n); len(more) > 0 {
-			t.Errorf("a guest write causes a stream of events: %d more lines in %v: %q (first lines %q)", len(more), quietTime, more, got)
+		Poll(t, time.Minute, "no more guest events after a guest write", func() error {
+			time.Sleep(quietTime)
+			more := log.linesFrom(t, n)
+			n += len(more)
+			if len(more) > 0 {
+				return fmt.Errorf("%d more lines in %v: %q (first lines %q)", len(more), quietTime, more, got)
+			}
+			return nil
+		})
+		if got := log.linesFrom(t, from); !slices.Equal(got, []string{"w\t" + dir + "\tguest.txt"}) {
+			t.Errorf("one guest write gives the events %q, want one", got)
 		}
 	})
 }
@@ -202,13 +210,18 @@ func TestFileEventsSettings(t *testing.T) {
 		got := d.Inspect(t, sb.Name).Limited
 		return got != nil && slices.Contains(*got, "file-events")
 	}
-	// The workspace has four folders, more than the cap.
-	Poll(t, replayTimeout, "the file-events limitation", func() error {
-		if !hasLimit() {
-			return errors.New("no file-events in the limited features")
-		}
-		return nil
-	})
+	// The workspace has four folders, more than the cap. The cap is only for
+	// inotify: FSEvents and ReadDirectoryChangesW watch a folder with all its
+	// subfolders.
+	capped := goruntime.GOOS == "linux"
+	if capped {
+		Poll(t, replayTimeout, "the file-events limitation", func() error {
+			if !hasLimit() {
+				return errors.New("no file-events in the limited features")
+			}
+			return nil
+		})
+	}
 	// The root folder has a watch.
 	log := startInotifyd(t, d, sb.Name, ws+":ew")
 	log.waitReplay(t, ws, "capped")
@@ -219,8 +232,8 @@ func TestFileEventsSettings(t *testing.T) {
 	d.Restart(t)
 	d.WaitState(t, sb.Name, api.SandboxStateRunning, stateTimeout)
 	log.waitReplay(t, ws, "restarted")
-	if !hasLimit() {
-		t.Error("the file-events limitation went after a restart of the daemon")
+	if got := hasLimit(); got != capped {
+		t.Errorf("the file-events limitation after a restart of the daemon: %v, want %v", got, capped)
 	}
 
 	d.MustRun(t, "stop", "-t", "1", sb.Name)

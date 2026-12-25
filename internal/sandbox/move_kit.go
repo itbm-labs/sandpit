@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/resolve"
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/move"
 	"github.com/itbm-labs/sandpit/internal/templates"
@@ -83,9 +83,10 @@ type moveKitSpec struct {
 	// reference with the digest of the lock when the kit store of the
 	// target does not have the reference of the source at that digest.
 	refs []kits.RefArgs
-	// agent is the built-in agent under mixin kits, or "". refs then has its
-	// base first (kit_base.go).
+	// agent is the agent under mixin kits, or "". refs then has its base
+	// first (kit_base.go). def is its agent file on this host, or nil.
 	agent string
+	def   *agentdef.Definition
 	// digests are the digests of the lock, in the order of refs.
 	digests []string
 	// pull are the references of refs that the import pulls first.
@@ -246,12 +247,14 @@ func (m *manager) planKits(ctx context.Context, pl *planner, ext *move.KitExtens
 	const hint = "Export the sandbox again."
 	refs := make([]kits.RefArgs, 0, len(ext.Refs))
 	agent := ""
+	var def *agentdef.Definition
 	for i, r := range ext.Refs {
 		if i == 0 && kits.IsAgentRef(r.Ref) && len(r.Args) == 0 {
 			if agent = kits.AgentOf([]kits.RefArgs{{Ref: r.Ref}}); r.Ref != kits.AgentRef(agent) {
 				return nil, errInvalid(hint, "the kit extension of the bundle has an agent that is not valid")
 			}
-			if _, xerr := lookupAgent(agent); xerr != nil {
+			var xerr *Error
+			if _, def, xerr = m.resolveAgent(agent); xerr != nil {
 				return nil, xerr
 			}
 			continue
@@ -284,7 +287,7 @@ func (m *manager) planKits(ctx context.Context, pl *planner, ext *move.KitExtens
 	if xerr != nil {
 		return nil, xerr
 	}
-	ks := &moveKitSpec{agent: agent, digests: digests, reject: kr.reject, surface: ext.SurfaceSHA256, phase: ext.Phase}
+	ks := &moveKitSpec{agent: agent, def: def, digests: digests, reject: kr.reject, surface: ext.SurfaceSHA256, phase: ext.Phase}
 	for _, r := range kr.refs {
 		for _, v := range r.Args {
 			ks.private = append(ks.private, v)
@@ -433,10 +436,10 @@ func (m *manager) planKitGrant(ctx context.Context, pl *planner, ks *moveKitSpec
 	switch {
 	case !plan.NeedsApproval():
 	case m.kitApprovalsOn():
-		pl.warn("The kits ask for %d permissions that no grant on this host covers. The import asks you to approve them.", len(plan.Widenings))
+		pl.warn("The kits ask for %s that no grant on this host covers. The import asks you to approve them.", permissionCount(len(plan.Widenings)))
 	default:
 		pl.problem(ProblemKitApprovalRequired, kitGrantHint(c),
-			"the kits ask for %d permissions that no grant on this host covers, and approvals are off", len(plan.Widenings))
+			"the kits ask for %s that no grant on this host covers, and approvals are off", permissionCount(len(plan.Widenings)))
 	}
 	return nil
 }
@@ -465,9 +468,9 @@ func (ks *moveKitSpec) source(src kits.Source) (kits.Source, *Error) {
 	if ks.agent == "" {
 		return src, nil
 	}
-	st, err := kits.PlanBase(ks.agent, pinnedAgentVersion(ks.agent), goruntime.GOARCH)
-	if err != nil {
-		return nil, asError(grantKitError(err), CodeInvalid)
+	st, xerr := planBase(ks.agent, ks.def)
+	if xerr != nil {
+		return nil, xerr
 	}
 	return kits.WithBase(src, kits.AgentRef(ks.agent), st), nil
 }

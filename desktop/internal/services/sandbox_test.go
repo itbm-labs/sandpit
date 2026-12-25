@@ -234,6 +234,36 @@ func TestSandboxLifecycle(t *testing.T) {
 	}
 }
 
+func TestSandboxRemoveWithWorktree(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.srv.AddSandbox(api.Sandbox{Name: "wt", Agent: "shell", State: api.SandboxStateStopped, Workspace: ptr("/src/app.worktrees/x")})
+	e.srv.Lock()
+	e.srv.WorktreeRefusal = "the worktree has 1 file that is not committed: a.txt"
+	e.srv.Unlock()
+	if _, err := e.set.Sandbox.RemoveWithWorktree(ctx, "wt", true); errCode(err) != CodeConflict {
+		t.Fatalf("RemoveWithWorktree of a worktree with work = %v", err)
+	}
+	e.srv.Lock()
+	e.srv.WorktreeRefusal = ""
+	e.srv.Unlock()
+	op, err := e.set.Sandbox.RemoveWithWorktree(ctx, "wt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.set.Sandbox.Wait(ctx, op.Id); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.Lock()
+	defer e.srv.Unlock()
+	if len(e.srv.RemovedWorktrees) != 1 {
+		t.Errorf("removed worktrees %v", e.srv.RemovedWorktrees)
+	}
+	if _, err := e.set.Sandbox.RemoveWithWorktree(ctx, "", false); errCode(err) != CodeInvalid {
+		t.Errorf("RemoveWithWorktree with no ID = %v", err)
+	}
+}
+
 // TestCreateSensitiveFolder checks that the user accepts a folder with
 // private data in a native dialog, and that the front end cannot.
 func TestCreateSensitiveFolder(t *testing.T) {

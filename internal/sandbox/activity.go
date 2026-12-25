@@ -36,8 +36,10 @@ import (
 // run, after an idle stop, and when its agent ended and nobody uses the
 // sandbox: no client is connected, and the sandbox did not work for a
 // useInterval. In review mode, it first counts the changes that the user did not
-// apply. When there are changes, or when it cannot count them, the sandbox
-// stays, and the user gets a warning. The sandbox also stays when it ended
+// apply. In clone mode, it counts the commits that the host does not have and
+// the files that are not committed (stopcheck.go). When there is such work, or
+// when it cannot count it, the sandbox stays, and the user gets a warning. The
+// sandbox also stays when it ended
 // with an error or at a limit, or because the computer stopped: the user can
 // need its files then. A later stop does not remove it, because it does not
 // run.
@@ -46,7 +48,8 @@ const (
 	// defaultUseInterval is the time between two measurements of the use.
 	defaultUseInterval = 30 * time.Second
 	// useSaveInterval is the time after which a new LastUsedAt goes to the
-	// state file. Each other change of the state saves it too.
+	// state file. Each other change of the state saves it too, and so does
+	// the close of the manager.
 	useSaveInterval = 5 * time.Minute
 
 	// The work that counts as use, for each second: CPU time (a part of one
@@ -103,7 +106,8 @@ func (c *useConn) Close() error {
 type useSample struct {
 	at time.Time
 	// cpu is the CPU time in nanoseconds. Zero means that nobody can tell.
-	// With guestCPU, it is the value of the guest and not of the helper.
+	// With guestCPU, it is the value of a health answer of the guest and
+	// not of helperUsage.
 	cpu      int64
 	guestCPU bool
 	// net is the number of bytes of the network connections.
@@ -210,9 +214,7 @@ func (rt *runtime) useLoop() {
 		m.mu.Unlock()
 		if last.After(saw) && time.Since(saved) >= useSaveInterval {
 			saw, saved = last, time.Now()
-			if err := m.save(e); err != nil {
-				m.log.Warn("cannot write the last use of a sandbox", "sandbox", rt.name, "err", err)
-			}
+			rt.saveUse()
 		}
 		idle := rt.idleTime()
 		if rt.wantsIdleStop(idle) {
@@ -226,6 +228,25 @@ func (rt *runtime) useLoop() {
 		if ended && wasEnded {
 			m.goBackground(func() { m.stopEnded(e, rt) })
 		}
+	}
+}
+
+// saveUse writes the last use of the sandbox to the state file. A client that
+// is connected uses the sandbox now. After the end of the run, saveUse does
+// nothing: the operation that ended the run saves the state, or removes it.
+func (rt *runtime) saveUse() {
+	m, e := rt.m, rt.e
+	m.mu.Lock()
+	if e.rt != rt {
+		m.mu.Unlock()
+		return
+	}
+	if e.users > 0 {
+		e.sb.LastUsedAt = time.Now()
+	}
+	m.mu.Unlock()
+	if err := m.save(e); err != nil {
+		m.log.Warn("cannot write the last use of a sandbox", "sandbox", rt.name, "err", err)
 	}
 }
 
@@ -274,19 +295,16 @@ func (m *manager) stopIdle(e *entry, rt *runtime) {
 		// Somebody used the sandbox, or an operation stopped it.
 		return
 	}
-	reviewed := m.reviewAtStop(m.ctx, e)
-	if !rt.wantsIdleStop(rt.idleTime()) {
-		return
-	}
 	sb, _ := m.snapshot(e)
 	m.log.Info("the idle timeout of a sandbox ended: stopping the sandbox", "sandbox", sb.Name, "timeout", sb.IdleTimeout, "last_used", sb.LastUsedAt)
 	msg := fmt.Sprintf("the daemon stopped the sandbox because nobody used it for %s, its idle timeout; start it again with sandpit start %s, or change the timeout with sandpit update %[2]s --idle-timeout TIME",
 		shortDuration(sb.IdleTimeout), sb.Name)
+	m.checkAtStopFor(m.ctx, e, idleStopTimeout, cloneStopTimeout, StopReasonIdleTimeout, msg, nil)
 	if err := m.doStopFor(m.ctx, e, idleStopTimeout, StopReasonIdleTimeout, msg); err != nil {
 		m.log.Warn("cannot stop an idle sandbox", "sandbox", sb.Name, "err", err)
 		return
 	}
-	m.autoRemoveLater(e, reviewed)
+	m.autoRemoveLater(e)
 }
 
 // stopEnded stops and removes a sandbox with AutoRemove whose agent ended.
@@ -301,20 +319,20 @@ func (m *manager) stopEnded(e *entry, rt *runtime) {
 	if !current || rt.idleTime() < m.useInterval || !rt.agentEnded() {
 		return
 	}
-	reviewed := m.reviewAtStop(m.ctx, e)
 	m.log.Info("the agent of a sandbox with automatic removal ended: stopping the sandbox", "sandbox", rt.name)
+	m.checkAtStop(m.ctx, e, idleStopTimeout, cloneStopTimeout, nil)
 	if err := m.doStopFor(m.ctx, e, idleStopTimeout, "", ""); err != nil {
 		m.log.Warn("cannot stop a sandbox whose agent ended", "sandbox", rt.name, "err", err)
 		return
 	}
-	m.autoRemoveLater(e, reviewed)
+	m.autoRemoveLater(e)
 }
 
 // autoRemoveLater is autoRemove for a stop with no operation: a reason to
 // keep the sandbox goes to the user as an alert.
-func (m *manager) autoRemoveLater(e *entry, reviewed bool) {
+func (m *manager) autoRemoveLater(e *entry) {
 	sb, _ := m.snapshot(e)
-	_, keep, err := m.autoRemove(m.ctx, e, reviewed)
+	_, keep, err := m.autoRemove(m.ctx, e)
 	if err != nil {
 		m.log.Warn("cannot remove a sandbox after its stop", "sandbox", sb.Name, "err", err)
 		keep = "Sandpit cannot remove sandbox " + sb.Name + " after its stop: " + asError(err, CodeInternal).Message + ". Remove it: sandpit rm -f " + sb.Name
@@ -325,24 +343,29 @@ func (m *manager) autoRemoveLater(e *entry, reviewed bool) {
 }
 
 // autoRemove removes the sandbox of e after a stop when it has AutoRemove.
-// reviewed tells if reviewAtStop counted the changes before the stop. It
-// returns a text for the user when the sandbox stays although it has
-// AutoRemove. The caller holds the operation lock.
-func (m *manager) autoRemove(ctx context.Context, e *entry, reviewed bool) (removed bool, keep string, err error) {
+// The stop counted the work that is only on the sandbox disk (checkAtStop).
+// autoRemove returns a text for the user when the sandbox stays although it
+// has AutoRemove. The caller holds the operation lock.
+func (m *manager) autoRemove(ctx context.Context, e *entry) (removed bool, keep string, err error) {
 	sb, _ := m.snapshot(e)
 	if !sb.AutoRemove || sb.State != StateStopped {
 		return false, "", nil
 	}
-	if sb.Mode == ModeReview && !reviewed {
-		reviewed = m.countReview(ctx, e)
+	unchecked := func() bool { return sb.Review == nil || sb.Review.Unchecked }
+	if sb.Mode == ModeReview && unchecked() {
+		m.countReview(ctx, e)
 		sb, _ = m.snapshot(e)
 	}
 	next := fmt.Sprintf(" To see them, run: sandpit diff %[1]s. To remove the sandbox, run: sandpit rm %[1]s", sb.Name)
 	switch {
+	case sb.Clone.Lost() != "":
+		return false, fmt.Sprintf("The daemon did not remove sandbox %s, because its clone has %s.%s", sb.Name, sb.Clone.Lost(), next), nil
+	case sb.Clone.Unknown():
+		return false, fmt.Sprintf("The daemon did not remove sandbox %s, because it could not check the commits and the files of its clone.%s", sb.Name, next), nil
 	case sb.Mode != ModeReview:
 	case sb.Review != nil && sb.Review.Pending > 0:
 		return false, fmt.Sprintf("The daemon did not remove sandbox %s, because you did not apply %s of review mode.%s", sb.Name, countChanges(sb.Review.Pending), next), nil
-	case !reviewed:
+	case unchecked():
 		return false, fmt.Sprintf("The daemon did not remove sandbox %s, because it could not count the changes of review mode.%s", sb.Name, next), nil
 	}
 	m.log.Info("removing a stopped sandbox (automatic removal)", "sandbox", sb.Name)

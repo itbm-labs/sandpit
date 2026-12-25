@@ -16,27 +16,36 @@ same.
 
 ## Before you start
 
-1. Install Sandpit. See [Install](install.md).
-2. Make sure that the daemon runs:
+1. Install Sandpit. There is no release yet, so build it from source on
+   Linux. See [Install from source](install.md#install-from-source).
+2. Prepare your computer:
 
    ```console
-   $ systemctl --user status sandpitd
+   $ sandpit setup
    ```
 
-3. Check the host:
+   Setup starts the daemon, looks for problems of the host, asks for the
+   network preset, imports your API keys and prepares an agent. At the end,
+   it shows the command to run in the folder of your project. See
+   [Set up Sandpit](install.md#set-up-sandpit).
+
+3. Optional: look at all checks of the host:
 
    ```console
    $ sandpit doctor
    ```
 
-   The `backend` lines show the backends that work on the host. With the
-   default setting `backend: auto`, each new sandbox is a microVM when the
-   line `backend libkrun` shows `available`. Else, new sandboxes use
-   gVisor. On Windows, see
+   The last line tells what new sandboxes are, for example
+   `Ready: new sandboxes are microVMs (libkrun).` With the default setting
+   `backend: auto`, each new sandbox is a microVM when the libkrun backend
+   works. Else, new sandboxes use gVisor. On Windows, see
    [Use Sandpit in PowerShell on Windows](#use-sandpit-in-powershell-on-windows).
    See [Backend](concepts.md#backend).
 
 ## Put your API key in the keychain
+
+If `sandpit setup` imported your key or logged you in, go to
+[Start the agent in your project](#start-the-agent-in-your-project).
 
 1. Run this command:
 
@@ -52,11 +61,12 @@ key. It sees a placeholder, such as `sk-ant-sandpit-...`, in
 `ANTHROPIC_API_KEY`. The gateway writes the real key into each request to
 `api.anthropic.com`. See [Credentials](credentials.md).
 
-If the key is already in a variable of your shell, you can copy it into the
-keychain one time:
+If the key is already in a variable of your shell or in a file of an agent,
+Sandpit can find it. This command shows the names of the keys that it finds,
+and asks before it copies each one into the keychain:
 
 ```console
-$ sandpit secret import-env ANTHROPIC_API_KEY
+$ sandpit secret import
 ```
 
 ## Log in with your account in place of an API key
@@ -190,6 +200,10 @@ If the agent needs a host that the policy blocks, add a rule.
    $ sandpit policy allow network api.stripe.com --sandbox claude-my-app
    ```
 
+   To allow all hosts of a common tool, use a group, for example
+   `sandpit policy allow group playwright`. `sandpit policy groups` lists the
+   groups.
+
 2. Check the decision for a URL:
 
    ```console
@@ -255,10 +269,13 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | --- | --- |
 | Start Codex | `sandpit secret set openai` or `sandpit secret login openai`, then `sandpit run codex` |
 | Start Gemini CLI | `sandpit secret set google` with a paid API key, or `sandpit secret login google` with a [Gemini Code Assist licence](credentials.md#google-accounts-and-gemini-cli), then `sandpit run gemini` |
+| Start the Antigravity CLI, for a personal Google account | `sandpit run antigravity`, then log in from the CLI (see [Antigravity](agents.md#antigravity)) |
 | Start Copilot CLI | `sandpit secret set copilot`, then `sandpit run copilot` |
 | Start OpenCode | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run opencode` |
 | Start Kiro CLI | `sandpit secret set kiro`, `sandpit policy allow network prod.download.cli.kiro.dev:443` for the first build, then `sandpit run kiro` |
 | Start Docker Agent | Set the secret of a model provider, for example `sandpit secret set openai`, then `sandpit run docker-agent` |
+| Start Pi or Goose | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run pi` or `sandpit run goose` |
+| Start Cursor CLI, Grok Build or Factory Droid | `sandpit secret set cursor`, then `sandpit run cursor`; `sandpit secret set xai`, then `sandpit run grok`; `sandpit secret set factory`, then `sandpit run droid` (see [Agents](agents.md)) |
 | Start a shell with no agent | `sandpit run shell` |
 | Start in the background | `sandpit run claude --detach`, then `sandpit attach claude-my-app` |
 | Continue the last conversation | `sandpit run claude --continue` |
@@ -290,8 +307,17 @@ example, publish the guest port 3000 on the host port 8080:
 $ sandpit port publish claude-my-app 8080:3000
 ```
 
-Then open `http://127.0.0.1:8080` on the host. See
-[Published ports](ports.md).
+Then open `http://127.0.0.1:8080` on the host. To publish the port when you
+make the sandbox, use `-p`:
+
+```console
+$ sandpit run claude -p 8080:3000
+```
+
+When a program in the sandbox listens on a port that is not published,
+`sandpit run` and `sandpit attach` show the port and the command that
+publishes it when they end. See
+[Ports that programs listen on](ports.md#ports-that-programs-listen-on).
 
 ## Review the changes before they reach your files
 
@@ -391,6 +417,9 @@ in the team can make the same sandboxes with one command.
 - The file holds no secret values. It can only name secrets. `env up`
   asks in the terminal for the value of each new custom secret of the
   file.
+- For your own values, for example another host port, write
+  `sandpit.local.yaml` next to the file. See
+  [Your own values](environment-files.md#your-own-values-in-sandpitlocalyaml).
 - `env up` asks again when the file changes. An agent in direct mode can
   change the file, so examine each new plan.
 - `sandpit env down --rm` removes the sandboxes and their disks.
@@ -403,7 +432,8 @@ A kit is an OCI image that adds tools, files, network rules, credentials
 and other capabilities to a sandbox. A sandbox gets the permissions of
 its kits only after you approve them. The examples use the kits
 `ghcr.io/acme/agent-kit:1` and `ghcr.io/acme/tools-kit:2`. Use the
-references of your own kits.
+references of your own kits. To write a kit, see
+[Your first kit](kits.md#your-first-kit).
 
 1. Show the capabilities and the permissions of the kits. Give the
    workload kit first. The command makes nothing:
@@ -421,12 +451,13 @@ references of your own kits.
 
 3. Examine the permissions that the command shows. Then answer:
 
-   - Type `y` to allow the permissions for this sandbox only.
-   - Type `a` to allow them and store a grant for these kits.
+   - Type `y` to allow the permissions. The command stores a grant for
+     these kits.
    - Press Enter to deny them. The command then makes no sandbox.
 
    After an allow, the command asks about each optional capability. Type
-   `y` to turn it on.
+   `y` to turn it on. With `approvals.enabled: true`, `y` allows the
+   permissions for this sandbox only, and `a` also stores a grant.
 
 4. Show the kits and the capabilities of the sandbox:
 
@@ -457,16 +488,11 @@ the server `build.example.com` and the user `me`.
 Do these steps on the server:
 
 1. Install Sandpit. See [Install](install.md).
-2. Start the daemon as a systemd user service:
+2. Prepare the server. This command starts the daemon as a systemd user
+   service, and keeps it running when you are not logged in:
 
    ```console
-   $ systemctl --user enable --now sandpitd
-   ```
-
-3. Keep the daemon running when you are not logged in:
-
-   ```console
-   $ loginctl enable-linger "$(id -un)"
+   $ sandpit setup --linger
    ```
 
 See [Prepare the server](remote.md#prepare-the-server) for the other
@@ -569,8 +595,8 @@ prompt.
   > sandpit secret import-env ANTHROPIC_API_KEY
   ```
 
-- Windows has no signal for a reload. After a change of `policy.yaml` or
-  `settings.yaml`, run `sandpit daemon restart`. The sandboxes keep running.
+- After you change `policy.yaml` or `settings.yaml` in an editor, run
+  `sandpit daemon reload`. Windows has no signal for a reload.
 - To complete the commands with the Tab key, run this command, or add it
   to your PowerShell profile:
 

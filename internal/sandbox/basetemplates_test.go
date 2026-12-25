@@ -124,7 +124,11 @@ func TestBaseTemplateSelect(t *testing.T) {
 	be.wantTemplate(create("shell", "", none), be.ref("full"), "full")
 	be.wantTemplate(create("gemini", "", none), be.ref("slim"), "slim")
 	be.wantTemplate(create("gemini", "docker", none), be.official("gemini", "docker"), "docker")
-	for _, a := range be.m.Agents(bg, false) {
+	list, err := be.m.Agents(bg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range list {
 		if a.Name == "kiro" && (a.CustomTemplate || a.Template != be.official("kiro", "docker") || a.Setting != config.VersionPinned) || a.Name == "gemini" && !a.CustomTemplate {
 			t.Errorf("agent %+v", a)
 		}
@@ -138,7 +142,7 @@ func TestBaseTemplateSelect(t *testing.T) {
 	be.wantTemplate(create("kiro", "", d), be.official("kiro", "full"), "full")
 	be.wantTemplate(create("shell", "", d), be.ref("full"), "full")
 	be.wantTemplate(create("shell", "full", d), be.ref("full"), "full")
-	_, err := be.m.Create(bg, CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "box-d", Template: "docker", Display: d})
+	_, err = be.m.Create(bg, CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "box-d", Template: "docker", Display: d})
 	if e := wantCode(t, err, CodeInvalid); !strings.Contains(e.Message, "docker has no display") || !strings.Contains(e.Hint, "--template full") {
 		t.Errorf("error %q, hint %q", e.Message, e.Hint)
 	}

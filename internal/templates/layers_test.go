@@ -501,7 +501,9 @@ func TestLayerGroups(t *testing.T) {
 // layer one time.
 func TestSharedLayersConcurrent(t *testing.T) {
 	s, u, _ := openStackStore(t)
-	u.delay = 20 * time.Millisecond
+	// The first unpack waits, so that the pulls run at the same time.
+	u.hold = make(chan struct{})
+	time.AfterFunc(100*time.Millisecond, func() { close(u.hold) })
 	src := filepath.Join(t.TempDir(), "layout")
 	writeLayout(t, src, layerImages(t))
 	var wg sync.WaitGroup

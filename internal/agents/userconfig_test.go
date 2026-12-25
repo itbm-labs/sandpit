@@ -12,7 +12,8 @@ import (
 // agent.
 func TestUserConfig(t *testing.T) {
 	// The folders that hold logins, settings and conversations as a whole.
-	private := []string{".", ".claude", ".codex", ".gemini", ".copilot", ".config", ".config/opencode", ".kiro", ".cagent", ".config/cagent", ".agents"}
+	private := []string{".", ".claude", ".codex", ".gemini", ".copilot", ".config", ".config/opencode", ".kiro", ".cagent", ".config/cagent", ".agents",
+		".gemini/antigravity-cli", ".gemini/config", ".cursor", ".factory", ".config/goose", ".grok", ".pi", ".pi/agent"}
 	never := []string{"settings", "config.", "hook", "plugin", "mcp", "history", "session", "auth", "credential", "oauth", "extension", "tool", "projects"}
 	for _, ag := range Builtin() {
 		uc := ag.UserConfig
@@ -85,6 +86,8 @@ func TestSkillFolder(t *testing.T) {
 	for agent, want := range map[string]string{
 		"claude": ".claude/skills", "codex": ".agents/skills", "gemini": ".gemini/skills", "copilot": ".copilot/skills",
 		"opencode": ".config/opencode/skills", "kiro": ".kiro/skills", "docker-agent": ".agents/skills", "shell": "",
+		"antigravity": ".gemini/antigravity-cli/skills", "cursor": ".cursor/skills", "droid": ".factory/skills",
+		"goose": ".config/goose/skills", "grok": ".grok/skills", "pi": ".pi/agent/skills",
 	} {
 		ag, ok := Lookup(agent)
 		if !ok {

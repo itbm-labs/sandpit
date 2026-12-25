@@ -124,7 +124,7 @@ func TestHelloFeatures(t *testing.T) {
 	if err := <-errc; err != nil {
 		t.Fatal(err)
 	}
-	if h.Backend != "libkrun" || !slices.Equal(h.Features, []string{FeatureHalfClose, FeatureVM}) {
+	if h.Backend != "libkrun" || !slices.Equal(h.Features, []string{FeatureHalfClose, FeatureDropReport, FeatureVM}) {
 		t.Errorf("hello %+v", h)
 	}
 }

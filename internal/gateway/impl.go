@@ -6,14 +6,17 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
@@ -38,6 +41,11 @@ const (
 	// ruleDNSApprovals is the rule ID of a DNS answer that the gateway
 	// gives because approvals are on.
 	ruleDNSApprovals = "builtin:dns-approvals"
+
+	// ruleUDPBlocked and ruleICMPBlocked are the rule IDs of packets that
+	// the network stack dropped.
+	ruleUDPBlocked  = "builtin:udp-blocked"
+	ruleICMPBlocked = "builtin:icmp-blocked"
 )
 
 // streamLimit is MaxStreams. Tests change it.
@@ -57,14 +65,27 @@ var upstreamLimit int64 = MaxStreams
 
 // Timeouts. They are variables so that tests can change them.
 var (
-	// sniffTimeout is the time that the client gets to send its first
-	// bytes on the transparent path.
+	// sniffTimeout is the time that the client gets to send a complete
+	// ClientHello or request line after its first byte. It is also the time
+	// for the first byte when the gateway cannot wait longer (see
+	// firstByteWait).
 	sniffTimeout = 3 * time.Second
+	// firstByteTimeout is the longest time that the client gets to send its
+	// first byte. A client on a loaded computer can need some seconds
+	// between the connection and its ClientHello.
+	firstByteTimeout = 30 * time.Second
+	// speakWait is the time that a transparent client gets to send its
+	// first byte before the gateway dials an allowed destination (see
+	// dialSilent). It is a part of the wait for the first byte.
+	speakWait = 100 * time.Millisecond
 	// dialTimeout is the default timeout of an upstream dial.
 	dialTimeout = 15 * time.Second
 	// spliceIdle closes a spliced connection with no data in either
 	// direction for this time.
 	spliceIdle = 30 * time.Minute
+	// refuseTimeout is the time that the guest gets to take the answer of
+	// a refused connection.
+	refuseTimeout = 10 * time.Second
 	// headTimeout is the time that the guest gets to send a request head.
 	headTimeout = 30 * time.Second
 	// keepAliveIdle closes a guest HTTP connection with no request for
@@ -97,8 +118,11 @@ type gw struct {
 	log     *slog.Logger
 	httpLog *log.Logger
 	res     Resolver
-	dialFn  func(ctx context.Context, network, addr string) (net.Conn, error)
-	hostFn  func(ctx context.Context, port uint16) (net.Conn, error)
+	// unresolved holds the names that the host cannot resolve (see
+	// lookupUnlessProxy).
+	unresolved nameCache
+	dialFn     func(ctx context.Context, network, addr string) (net.Conn, error)
+	hostFn     func(ctx context.Context, port uint16) (net.Conn, error)
 	// mcp is the handler of the MCP gateway (see SetMCP), or nil.
 	mcp     atomic.Pointer[mcpHolder]
 	mu      sync.Mutex
@@ -111,14 +135,31 @@ type sbState struct {
 	streams atomic.Int64
 	// upstreams counts the open upstream connections.
 	upstreams atomic.Int64
-	// limiter limits the rate of the audit records of the sandbox.
-	limiter auditLimiter
+	// limiter limits the rate of the audit records of the sandbox. It is nil
+	// when the gateway has no audit log.
+	limiter *audit.Limiter
+	// misuse limits the reports of credential misuse.
+	misuse credentials.MisuseLimiter
+	// ownKeys has the time of the last own-credential alert for each host.
+	ownKeyMu sync.Mutex
+	ownKeys  map[string]time.Time
+	// records limits the lookups of DNS records other than addresses.
+	records tokenBucket
+	// open holds the open connections.
+	open openConns
 
 	dropMu    sync.Mutex
 	lastDrop  time.Time
-	dropped   int
-	dropHdr   helperproto.StreamHeader
+	dropped   drops
 	dropTimer *time.Timer
+}
+
+// drops counts the streams over the limit that no record has yet.
+type drops struct {
+	n     int
+	since time.Time // the time of the first one
+	hdr   helperproto.StreamHeader
+	many  bool // the streams are for more than one destination
 }
 
 func newGateway(opts Options) (*Gateway, error) {
@@ -156,7 +197,7 @@ func (g *gw) state(id string) *sbState {
 	defer g.mu.Unlock()
 	st := g.sandbox[id]
 	if st == nil {
-		st = &sbState{}
+		st = &sbState{limiter: g.newAuditLimiter()}
 		g.sandbox[id] = st
 	}
 	return st
@@ -164,8 +205,30 @@ func (g *gw) state(id string) *sbState {
 
 func (g *gw) forget(id string) {
 	g.mu.Lock()
+	st := g.sandbox[id]
 	delete(g.sandbox, id)
 	g.mu.Unlock()
+	if st != nil {
+		st.flushRecords()
+	}
+}
+
+// flushRecords writes the summaries of the records that the limits of the
+// sandbox held back.
+func (st *sbState) flushRecords() {
+	st.misuse.Flush()
+	if st.limiter != nil {
+		st.limiter.Flush()
+	}
+}
+
+func (g *gw) flushRecords() {
+	g.mu.Lock()
+	states := slices.Collect(maps.Values(g.sandbox))
+	g.mu.Unlock()
+	for _, st := range states {
+		st.flushRecords()
+	}
 }
 
 // streamSet holds the open streams of one session.
@@ -266,27 +329,37 @@ accept:
 	return err
 }
 
+// dropGap is the shortest time between two records of dropStream. Tests
+// change it.
+var dropGap = time.Minute
+
 // dropStream writes the audit record of a stream over the limit. It writes
-// at most one record each second, with the number of dropped streams, so
+// at most one record in each dropGap, with the number of dropped streams, so
 // that a flood of connections does not flood the log. A timer writes the
 // count of the streams that the gateway closed after the last record.
 func (g *gw) dropStream(sb *Sandbox, st *sbState, h helperproto.StreamHeader) {
 	st.dropMu.Lock()
-	st.dropped++
-	st.dropHdr = h
 	now := time.Now()
-	if wait := time.Second - now.Sub(st.lastDrop); wait > 0 {
+	d := &st.dropped
+	if d.n == 0 {
+		d.since = now
+	} else if d.hdr.Dst != h.Dst {
+		d.many = true
+	}
+	d.n++
+	d.hdr = h
+	if wait := dropGap - now.Sub(st.lastDrop); wait > 0 {
 		if st.dropTimer == nil {
 			st.dropTimer = time.AfterFunc(wait, func() { g.flushDrops(sb, st) })
 		}
 		st.dropMu.Unlock()
 		return
 	}
-	n := st.dropped
-	st.dropped = 0
+	rec := *d
+	*d = drops{}
 	st.lastDrop = now
 	st.dropMu.Unlock()
-	g.writeDrop(sb, h, n)
+	g.writeDrop(sb, rec)
 }
 
 // flushDrops writes the record of the streams that the gateway closed and
@@ -297,32 +370,39 @@ func (g *gw) flushDrops(sb *Sandbox, st *sbState) {
 		st.dropTimer.Stop()
 		st.dropTimer = nil
 	}
-	n, h := st.dropped, st.dropHdr
-	st.dropped = 0
-	if n > 0 {
+	d := st.dropped
+	st.dropped = drops{}
+	if d.n > 0 {
 		st.lastDrop = time.Now()
 	}
 	st.dropMu.Unlock()
-	if n > 0 {
-		g.writeDrop(sb, h, n)
+	if d.n > 0 {
+		g.writeDrop(sb, d)
 	}
 }
 
-func (g *gw) writeDrop(sb *Sandbox, h helperproto.StreamHeader, n int) {
+func (g *gw) writeDrop(sb *Sandbox, d drops) {
 	pt := audit.PathTCP
-	if h.Type == helperproto.TypeDNS {
+	if d.hdr.Type == helperproto.TypeDNS {
 		pt = audit.PathDNS
 	}
-	g.audit(audit.Record{
+	r := audit.Record{
 		Sandbox:  sb.Name,
-		IP:       addrString(h.Dst.Addr()),
-		Port:     h.Dst.Port(),
+		IP:       addrString(d.hdr.Dst.Addr()),
+		Port:     d.hdr.Dst.Port(),
 		PathType: pt,
 		Decision: string(policy.Deny),
 		RuleID:   ruleStreamLimit,
-		Reason:   fmt.Sprintf("The sandbox has %d open connections, the limit. The gateway closed %d new connections.", streamLimit, n),
-	})
-	g.log.Warn("gateway: stream limit reached", "sandbox", sb.Name, "dropped", n)
+		Reason:   fmt.Sprintf("The sandbox has %d open connections, the limit. The gateway closed %d new connections.", streamLimit, d.n),
+	}
+	if d.n > 1 {
+		r.Count, r.Since = d.n, d.since.UTC()
+	}
+	if d.many {
+		r.Host, r.IP, r.Port = audit.ManyHosts, "", 0
+	}
+	g.audit(r)
+	g.log.Warn("gateway: stream limit reached", "sandbox", sb.Name, "dropped", d.n)
 }
 
 func (g *gw) handleStream(ctx context.Context, sb *Sandbox, h helperproto.StreamHeader, conn net.Conn) {
@@ -357,6 +437,8 @@ func (g *gw) serveStream(ctx context.Context, sb *Sandbox, h helperproto.StreamH
 	case helperproto.TypeTCP:
 		f := newFlow(ctx, g, sb, st, h)
 		f.handleTCP(&guestConn{Conn: conn})
+	case helperproto.TypeDrop:
+		newFlow(ctx, g, sb, st, h).packetsDropped()
 	default:
 		g.log.Debug("gateway: stream of unknown type", "sandbox", sb.Name, "type", h.Type)
 	}

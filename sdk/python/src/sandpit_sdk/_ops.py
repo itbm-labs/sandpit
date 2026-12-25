@@ -13,7 +13,11 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
 
+from ._generated.api.agents import add_agent as _add_agent
+from ._generated.api.agents import check_model as _check_model
+from ._generated.api.agents import get_agent as _get_agent
 from ._generated.api.agents import list_agents as _list_agents
+from ._generated.api.agents import remove_agent as _remove_agent
 from ._generated.api.agents import update_agent as _update_agent
 from ._generated.api.approvals import answer_approval as _answer_approval
 from ._generated.api.approvals import list_approvals as _list_approvals
@@ -23,6 +27,12 @@ from ._generated.api.files import apply_sandbox_changes as _apply_sandbox_change
 from ._generated.api.files import get_sandbox_diff as _get_sandbox_diff
 from ._generated.api.files import get_sandbox_patch as _get_sandbox_patch
 from ._generated.api.files import post_sandbox_patch as _post_sandbox_patch
+from ._generated.api.guard import accept_guard_alert as _accept_guard_alert
+from ._generated.api.guard import check_sandbox_guards as _check_sandbox_guards
+from ._generated.api.guard import delete_guard_alert as _delete_guard_alert
+from ._generated.api.guard import get_guard_alert as _get_guard_alert
+from ._generated.api.guard import list_guard_alerts as _list_guard_alerts
+from ._generated.api.guard import restore_guard_alert as _restore_guard_alert
 from ._generated.api.kits import delete_kit_grant as _delete_kit_grant
 from ._generated.api.kits import get_sandbox_kit as _get_sandbox_kit
 from ._generated.api.kits import inspect_kit as _inspect_kit
@@ -55,6 +65,8 @@ from ._generated.api.policy import delete_policy_rules as _delete_policy_rules
 from ._generated.api.policy import get_policy as _get_policy
 from ._generated.api.policy import get_policy_log as _get_policy_log
 from ._generated.api.policy import get_policy_log_ocsf as _get_policy_log_ocsf
+from ._generated.api.policy import list_policy_connections as _list_policy_connections
+from ._generated.api.policy import list_policy_groups as _list_policy_groups
 from ._generated.api.policy import list_policy_rules as _list_policy_rules
 from ._generated.api.policy import update_policy as _update_policy
 from ._generated.api.ports import list_ports as _list_ports
@@ -69,6 +81,7 @@ from ._generated.api.remote import get_remote_access as _get_remote_access
 from ._generated.api.remote import get_sandbox_export_manifest as _get_sandbox_export_manifest
 from ._generated.api.remote import import_sandbox as _import_sandbox
 from ._generated.api.remote import list_tokens as _list_tokens
+from ._generated.api.sandboxes import check_sandbox_clone as _check_sandbox_clone
 from ._generated.api.sandboxes import create_sandbox as _create_sandbox
 from ._generated.api.sandboxes import delete_sandbox as _delete_sandbox
 from ._generated.api.sandboxes import get_sandbox as _get_sandbox
@@ -76,6 +89,8 @@ from ._generated.api.sandboxes import get_sandbox_display as _get_sandbox_displa
 from ._generated.api.sandboxes import get_sandbox_logs as _get_sandbox_logs
 from ._generated.api.sandboxes import get_sandbox_ssh as _get_sandbox_ssh
 from ._generated.api.sandboxes import list_sandboxes as _list_sandboxes
+from ._generated.api.sandboxes import release_builder as _release_builder
+from ._generated.api.sandboxes import renew_lease as _renew_lease
 from ._generated.api.sandboxes import restart_sandbox as _restart_sandbox
 from ._generated.api.sandboxes import start_sandbox as _start_sandbox
 from ._generated.api.sandboxes import stop_sandbox as _stop_sandbox
@@ -88,30 +103,43 @@ from ._generated.api.secrets import list_services as _list_services
 from ._generated.api.secrets import put_secret as _put_secret
 from ._generated.api.secrets import put_secret_helper as _put_secret_helper
 from ._generated.api.secrets import start_secret_login as _start_secret_login
+from ._generated.api.secrets import verify_secret as _verify_secret
 from ._generated.api.skills import add_skill as _add_skill
 from ._generated.api.skills import delete_skill as _delete_skill
 from ._generated.api.skills import list_skills as _list_skills
+from ._generated.api.system import change_settings as _change_settings
+from ._generated.api.system import clear_build_cache as _clear_build_cache
 from ._generated.api.system import clear_mirror as _clear_mirror
+from ._generated.api.system import get_daemon_profile as _get_daemon_profile
 from ._generated.api.system import get_daemon_settings as _get_daemon_settings
 from ._generated.api.system import get_disk_usage as _get_disk_usage
 from ._generated.api.system import get_health as _get_health
 from ._generated.api.system import get_system_info as _get_system_info
 from ._generated.api.system import list_driver_plugins as _list_driver_plugins
 from ._generated.api.system import list_event_sinks as _list_event_sinks
+from ._generated.api.system import list_settings as _list_settings
 from ._generated.api.system import put_event_sink_credential as _put_event_sink_credential
+from ._generated.api.system import reload_daemon as _reload_daemon
+from ._generated.api.system import set_log_level as _set_log_level
 from ._generated.api.system import shutdown_daemon as _shutdown_daemon
 from ._generated.api.system import update_daemon_settings as _update_daemon_settings
 from ._generated.api.templates import delete_template as _delete_template
+from ._generated.api.templates import export_template as _export_template
 from ._generated.api.templates import import_template as _import_template
 from ._generated.api.templates import list_templates as _list_templates
 from ._generated.api.templates import prune_templates as _prune_templates
 from ._generated.api.templates import pull_template as _pull_template
+from ._generated.api.templates import push_template as _push_template
 from ._generated.api.templates import save_template as _save_template
 from ._generated.models import (
+    AgentAdd,
     AgentInfo,
     AgentUpdate,
     Approval,
     ApprovalAnswer,
+    BuildCacheClear,
+    BuilderLease,
+    BuilderRelease,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -124,8 +152,11 @@ from ._generated.models import (
     Exec,
     ExecCreate,
     ExportSandboxDisk,
+    GetDaemonProfileKind,
     GetPolicyLogDecision,
     GetPolicyLogOcsfDecision,
+    GuardAlert,
+    GuardChange,
     Health,
     HostMount,
     HostMountList,
@@ -139,21 +170,27 @@ from ._generated.models import (
     KitList,
     KitPull,
     LoginCode,
+    LogLevelSettings,
     McpLoginRequest,
     McpServer,
     McpServerList,
     McpServerSpec,
     MirrorClear,
+    ModelCheck,
+    ModelCheckResult,
+    NetworkConnection,
     NetworkRecord,
     Operation,
     OrgPolicy,
     Policy,
     PolicyCheckRequest,
     PolicyCheckResult,
+    PolicyGroup,
     PolicyRule,
     PolicyRuleCreate,
     PolicyUpdate,
     Port,
+    ReloadResult,
     RemoteAccess,
     ReviewApply,
     ReviewApplyResult,
@@ -179,7 +216,11 @@ from ._generated.models import (
     SecretHelperRef,
     SecretLoginRequest,
     SecretValue,
+    SecretVerification,
     Service,
+    SettingsChange,
+    SettingsChangeResult,
+    SettingsList,
     ShutdownResult,
     Skill,
     SkillList,
@@ -190,6 +231,7 @@ from ._generated.models import (
     TemplatePrune,
     TemplatePruneResult,
     TemplatePull,
+    TemplatePush,
     TemplateSave,
     TLSClientBundle,
     TLSClientCreate,
@@ -322,12 +364,26 @@ def sandbox_logs(id: str, source: str | None, tail: int | None, follow: bool) ->
     return kw
 
 
-def remove_sandbox(id: str, force: bool) -> Call[Operation]:
-    return _json(_delete_sandbox._get_kwargs(id, force=force), 202, Operation.from_dict)
+def remove_sandbox(id: str, force: bool, worktree: bool) -> Call[Operation]:
+    kw = _delete_sandbox._get_kwargs(id, force=force, worktree=True if worktree else UNSET)
+    return _json(kw, 202, Operation.from_dict)
+
+
+def check_sandbox_clone(id: str) -> Call[Sandbox]:
+    return _json(_check_sandbox_clone._get_kwargs(id), 200, Sandbox.from_dict)
 
 
 def recreate_sandbox(id: str, req: SandboxRecreate | Mapping[str, Any], key: str) -> Call[Operation]:
     kw = _recreate_sandbox._get_kwargs(id, body=model(SandboxRecreate, req), **_key(key))
+    return _json(kw, 202, Operation.from_dict)
+
+
+def renew_lease(id: str, lease_id: str) -> Call[None]:
+    return _empty(_renew_lease._get_kwargs(id, body=BuilderLease(lease_id=lease_id)))
+
+
+def release_builder(id: str, lease_id: str, keep: bool) -> Call[Operation]:
+    kw = _release_builder._get_kwargs(id, body=BuilderRelease(lease_id=lease_id, keep=keep))
     return _json(kw, 202, Operation.from_dict)
 
 
@@ -410,8 +466,14 @@ def unpublish_port(sandbox: str, host_port: int, host_ip: str | None) -> Call[No
     return _empty(_unpublish_port._get_kwargs(sandbox, host_port=host_port, host_ip=_u(host_ip)))
 
 
-def sandbox_diff(sandbox: str, paths: Sequence[str] | None, stat: bool) -> Call[ReviewDiff]:
-    kw = _get_sandbox_diff._get_kwargs(sandbox, path=list(paths) if paths else UNSET, stat=stat or UNSET)
+def sandbox_diff(sandbox: str, paths: Sequence[str] | None, stat: bool, git: bool, ignored: bool) -> Call[ReviewDiff]:
+    kw = _get_sandbox_diff._get_kwargs(
+        sandbox,
+        path=list(paths) if paths else UNSET,
+        stat=stat or UNSET,
+        git=git or UNSET,
+        ignored=ignored or UNSET,
+    )
     return _json(kw, 200, ReviewDiff.from_dict)
 
 
@@ -420,6 +482,8 @@ def sandbox_patch(
     paths: Sequence[str] | None,
     context: int | None,
     expect: Sequence[ReviewExpect | Mapping[str, Any]] | None,
+    binary: bool,
+    ignored: bool,
 ) -> dict[str, Any]:
     """Return the arguments of the stream request of sandbox_patch.
 
@@ -433,8 +497,19 @@ def sandbox_patch(
             body.context = context
         else:
             body.context = UNSET
+        if binary:
+            body.binary = True
+        if ignored:
+            body.ignored = True
         return _post_sandbox_patch._get_kwargs(sandbox, body=body)
-    return _get_sandbox_patch._get_kwargs(sandbox, path=list(paths) if paths else UNSET, context=_u(context))
+    return _get_sandbox_patch._get_kwargs(
+        sandbox,
+        path=list(paths) if paths else UNSET,
+        context=_u(context),
+        binary=binary or UNSET,
+        git=UNSET,
+        ignored=ignored or UNSET,
+    )
 
 
 def apply_sandbox_changes(sandbox: str, req: ReviewApply | Mapping[str, Any], key: str) -> Call[ReviewApplyResult]:
@@ -445,8 +520,8 @@ def apply_sandbox_changes(sandbox: str, req: ReviewApply | Mapping[str, Any], ke
 # Long operations.
 
 
-def get_operation(id: str) -> Call[Operation]:
-    return _json(_get_operation._get_kwargs(id), 200, Operation.from_dict)
+def get_operation(id: str, wait: int | None = None, revision: int | None = None) -> Call[Operation]:
+    return _json(_get_operation._get_kwargs(id, wait=_u(wait), revision=_u(revision)), 200, Operation.from_dict)
 
 
 def cancel_operation(id: str) -> Call[Operation]:
@@ -479,6 +554,10 @@ def create_policy_rule(r: PolicyRuleCreate | Mapping[str, Any], key: str) -> Cal
     return _json(kw, 201, PolicyRule.from_dict)
 
 
+def policy_groups() -> Call[list[PolicyGroup]]:
+    return _json(_list_policy_groups._get_kwargs(), 200, _list(PolicyGroup.from_dict))
+
+
 def delete_policy_rules(id: str | None, sandbox: str | None) -> Call[None]:
     return _empty(_delete_policy_rules._get_kwargs(id=_u(id), sandbox=_u(sandbox)))
 
@@ -495,7 +574,12 @@ def _check_time(name: str, t: datetime.datetime | None) -> None:
 
 
 def policy_log(
-    sandbox: str | None, decision: str | None, since: datetime.datetime | None, limit: int | None
+    sandbox: str | None,
+    decision: str | None,
+    since: datetime.datetime | None,
+    limit: int | None,
+    host: str | None = None,
+    rule: str | None = None,
 ) -> Call[list[NetworkRecord]]:
     _check_time("since", since)
     kw = _get_policy_log._get_kwargs(
@@ -503,8 +587,15 @@ def policy_log(
         decision=UNSET if decision is None else GetPolicyLogDecision(decision),
         since=_u(since),
         limit=_u(limit),
+        host=_u(host),
+        rule=_u(rule),
     )
     return _json(kw, 200, _list(NetworkRecord.from_dict))
+
+
+def policy_connections(sandbox: str | None) -> Call[list[NetworkConnection]]:
+    kw = _list_policy_connections._get_kwargs(sandbox=_u(sandbox))
+    return _json(kw, 200, _list(NetworkConnection.from_dict))
 
 
 def policy_log_ocsf(
@@ -513,6 +604,8 @@ def policy_log_ocsf(
     since: datetime.datetime | None,
     until: datetime.datetime | None,
     limit: int | None,
+    host: str | None = None,
+    rule: str | None = None,
 ) -> dict[str, Any]:
     """Return the arguments of the stream request of policy_log_ocsf."""
     _check_time("since", since)
@@ -523,6 +616,8 @@ def policy_log_ocsf(
         since=_u(since),
         until=_u(until),
         limit=_u(limit),
+        host=_u(host),
+        rule=_u(rule),
     )
     kw["headers"] = {**kw.get("headers", {}), "Accept": "application/x-ndjson"}
     return kw
@@ -541,6 +636,15 @@ def put_secret(scope: str, name: str, value: str, spec: CustomSecretSpec | Mappi
     if spec is not None:
         body.custom = model(CustomSecretSpec, spec)
     return _json(_put_secret._get_kwargs(scope, name, body=body), 200, Secret.from_dict)
+
+
+def redefine_custom_secret(scope: str, name: str, spec: CustomSecretSpec | Mapping[str, Any]) -> Call[Secret]:
+    body = SecretValue(value="", keep_value=True, custom=model(CustomSecretSpec, spec))
+    return _json(_put_secret._get_kwargs(scope, name, body=body), 200, Secret.from_dict)
+
+
+def verify_secret(scope: str, name: str) -> Call[SecretVerification]:
+    return _json(_verify_secret._get_kwargs(scope, name), 200, SecretVerification.from_dict)
 
 
 def delete_secret(scope: str, name: str) -> Call[None]:
@@ -580,18 +684,6 @@ def answer_approval(id: str, a: ApprovalAnswer | Mapping[str, Any]) -> Call[Appr
     return _json(_answer_approval._get_kwargs(id, body=model(ApprovalAnswer, a)), 200, Approval.from_dict)
 
 
-# Agents.
-
-
-def list_agents(check: bool) -> Call[list[AgentInfo]]:
-    return _json(_list_agents._get_kwargs(check=check or UNSET), 200, _list(AgentInfo.from_dict))
-
-
-def update_agent(name: str, version: str | None, key: str) -> Call[Operation]:
-    body = AgentUpdate(version=_u(version))
-    return _json(_update_agent._get_kwargs(name, body=body, **_key(key)), 202, Operation.from_dict)
-
-
 # Templates.
 
 
@@ -625,6 +717,16 @@ def save_template(req: TemplateSave | Mapping[str, Any], key: str) -> Call[Opera
     return _json(kw, 202, Operation.from_dict)
 
 
+def export_template(id: str) -> dict[str, Any]:
+    """Return the arguments of the stream request of export_template."""
+    return _export_template._get_kwargs(id)
+
+
+def push_template(template: str, destination: str, key: str) -> Call[Operation]:
+    kw = _push_template._get_kwargs(body=TemplatePush(template=template, destination=destination), **_key(key))
+    return _json(kw, 202, Operation.from_dict)
+
+
 def delete_template(id: str) -> Call[None]:
     return _empty(_delete_template._get_kwargs(id))
 
@@ -645,6 +747,11 @@ def health() -> Call[Health]:
     return _json(_get_health._get_kwargs(), 200, Health.from_dict)
 
 
+def daemon_profile(kind: str, seconds: int | None) -> dict[str, Any]:
+    """Return the arguments of the stream request of daemon_profile."""
+    return _get_daemon_profile._get_kwargs(kind=GetDaemonProfileKind(kind), seconds=_u(seconds))
+
+
 def disk_usage() -> Call[DiskUsage]:
     return _json(_get_disk_usage._get_kwargs(), 200, DiskUsage.from_dict)
 
@@ -656,6 +763,10 @@ def clear_mirror() -> Call[int]:
     return _json(_clear_mirror._get_kwargs(), 200, parse)
 
 
+def clear_build_cache() -> Call[BuildCacheClear]:
+    return _json(_clear_build_cache._get_kwargs(), 200, BuildCacheClear.from_dict)
+
+
 def daemon_settings() -> Call[DaemonSettings]:
     return _json(_get_daemon_settings._get_kwargs(), 200, DaemonSettings.from_dict)
 
@@ -663,6 +774,24 @@ def daemon_settings() -> Call[DaemonSettings]:
 def update_daemon_settings(u: DaemonSettingsUpdate | Mapping[str, Any]) -> Call[DaemonSettings]:
     kw = _update_daemon_settings._get_kwargs(body=model(DaemonSettingsUpdate, u))
     return _json(kw, 200, DaemonSettings.from_dict)
+
+
+def settings() -> Call[SettingsList]:
+    return _json(_list_settings._get_kwargs(), 200, SettingsList.from_dict)
+
+
+def change_settings(c: SettingsChange | Mapping[str, Any]) -> Call[SettingsChangeResult]:
+    kw = _change_settings._get_kwargs(body=model(SettingsChange, c))
+    return _json(kw, 200, SettingsChangeResult.from_dict)
+
+
+def set_log_level(level: str) -> Call[LogLevelSettings]:
+    kw = _set_log_level._get_kwargs(body=model(LogLevelSettings, {"level": str(level)}))
+    return _json(kw, 200, LogLevelSettings.from_dict)
+
+
+def reload_daemon(key: str) -> Call[ReloadResult]:
+    return _json(_reload_daemon._get_kwargs(**_key(key)), 200, ReloadResult.from_dict)
 
 
 def shutdown_daemon(key: str) -> Call[ShutdownResult]:
@@ -730,6 +859,35 @@ def remove_skill(name: str, scope: str | None, workspace: str | None) -> Call[No
     return _empty(kw)
 
 
+# Agents.
+
+
+def list_agents(check: bool) -> Call[list[AgentInfo]]:
+    return _json(_list_agents._get_kwargs(check=check or UNSET), 200, _list(AgentInfo.from_dict))
+
+
+def update_agent(name: str, version: str | None, key: str) -> Call[Operation]:
+    body = AgentUpdate(version=_u(version))
+    return _json(_update_agent._get_kwargs(name, body=body, **_key(key)), 202, Operation.from_dict)
+
+
+def agent(name: str) -> Call[AgentInfo]:
+    return _json(_get_agent._get_kwargs(name), 200, AgentInfo.from_dict)
+
+
+def add_agent(req: AgentAdd | Mapping[str, Any], key: str) -> Call[AgentInfo]:
+    kw = _add_agent._get_kwargs(body=model(AgentAdd, req), **_key(key))
+    return _json(kw, 201, AgentInfo.from_dict)
+
+
+def remove_agent(name: str) -> Call[None]:
+    return _empty(_remove_agent._get_kwargs(name))
+
+
+def check_model(req: ModelCheck | Mapping[str, Any]) -> Call[ModelCheckResult]:
+    return _json(_check_model._get_kwargs(body=model(ModelCheck, req)), 200, ModelCheckResult.from_dict)
+
+
 # Kits.
 
 
@@ -778,6 +936,31 @@ def list_volumes(sandbox: str | None, name: str | None) -> Call[list[Volume]]:
 
 def remove_volume(name: str, sandbox: str | None) -> Call[None]:
     return _empty(_remove_volume._get_kwargs(name, sandbox=_u(sandbox)))
+
+
+def check_sandbox_guards(id: str) -> Call[list[GuardAlert]]:
+    return _json(_check_sandbox_guards._get_kwargs(id), 200, _list(GuardAlert.from_dict))
+
+
+def list_guard_alerts(sandbox: str | None, closed: bool | None) -> Call[list[GuardAlert]]:
+    kw = _list_guard_alerts._get_kwargs(sandbox=_u(sandbox), closed=_u(closed))
+    return _json(kw, 200, _list(GuardAlert.from_dict))
+
+
+def guard_alert(id: str) -> Call[GuardChange]:
+    return _json(_get_guard_alert._get_kwargs(id), 200, GuardChange.from_dict)
+
+
+def restore_guard_alert(id: str) -> Call[GuardAlert]:
+    return _json(_restore_guard_alert._get_kwargs(id), 200, GuardAlert.from_dict)
+
+
+def accept_guard_alert(id: str) -> Call[GuardAlert]:
+    return _json(_accept_guard_alert._get_kwargs(id), 200, GuardAlert.from_dict)
+
+
+def delete_guard_alert(id: str) -> Call[None]:
+    return _empty(_delete_guard_alert._get_kwargs(id))
 
 
 # API tokens.

@@ -108,8 +108,9 @@ type Options struct {
 	// Approvals asks the user about a URL that is not a login URL. Nil
 	// means that approvals are off for BROWSER URLs.
 	Approvals BrowserApprover
-	// Settings gives the current settings: approvals.enabled and
-	// oauth.open_command. Nil means the default settings.
+	// Settings gives the current settings: approvals.enabled,
+	// oauth.open_command, credentials.only_injected and
+	// credentials.own_key_hosts. Nil means the default settings.
 	Settings func() config.Settings
 	// Opener opens a canonical URL on the host. Nil means package
 	// hostopen with the setting oauth.open_command. Tests give a fake.
@@ -266,6 +267,7 @@ func NewManager(o Options) (*Manager, error) {
 		Bus:          o.Bus,
 		Logger:       o.Logger,
 		OnGuestLogin: m.guestLoginDone,
+		Settings:     m.settings,
 	})
 	if err != nil {
 		return nil, err
@@ -308,6 +310,7 @@ func (m *Manager) HandleBrowser(ctx context.Context, r BrowserRequest) BrowserRe
 		Approvals: m.approver != nil && s.Approvals.Enabled,
 		Limiter:   m.limiter,
 		Grants:    &m.grants,
+		Keys:      s.Credentials,
 	})
 	if d.Login && len(d.Authorize.UnknownScopes) > 0 {
 		// A new version of the agent asks for a new scope. The login goes

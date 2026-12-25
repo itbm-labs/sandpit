@@ -22,13 +22,14 @@ class Template:
     """
     Attributes:
         id (str):
-        ref (str):
+        ref (str): The newest name of the template, or its digest when it has no name.
         digest (str):
         size_bytes (int): The size of the unpacked root file system, also of the parts that
             other templates share. It is 0 when the template has only a base
             disk.
         pulled_at (datetime.datetime):
         in_use (bool):
+        refs (list[str] | Unset): All names of the template, `ref` included.
         disk_bytes (int | Unset): All the disk space that the template uses: the downloaded layers,
             the unpacked root file system and the base disk. It includes
             `shared_bytes`. A removal of the template frees `disk_bytes`
@@ -55,6 +56,7 @@ class Template:
     size_bytes: int
     pulled_at: datetime.datetime
     in_use: bool
+    refs: list[str] | Unset = UNSET
     disk_bytes: int | Unset = UNSET
     shared_bytes: int | Unset = UNSET
     shares: list[TemplateShare] | Unset = UNSET
@@ -78,6 +80,10 @@ class Template:
         pulled_at = self.pulled_at.isoformat()
 
         in_use = self.in_use
+
+        refs: list[str] | Unset = UNSET
+        if not isinstance(self.refs, Unset):
+            refs = self.refs
 
         disk_bytes = self.disk_bytes
 
@@ -118,6 +124,8 @@ class Template:
                 "in_use": in_use,
             }
         )
+        if refs is not UNSET:
+            field_dict["refs"] = refs
         if disk_bytes is not UNSET:
             field_dict["disk_bytes"] = disk_bytes
         if shared_bytes is not UNSET:
@@ -157,6 +165,8 @@ class Template:
 
         in_use = d.pop("in_use")
 
+        refs = cast(list[str], d.pop("refs", UNSET))
+
         disk_bytes = d.pop("disk_bytes", UNSET)
 
         shared_bytes = d.pop("shared_bytes", UNSET)
@@ -194,6 +204,7 @@ class Template:
             size_bytes=size_bytes,
             pulled_at=pulled_at,
             in_use=in_use,
+            refs=refs,
             disk_bytes=disk_bytes,
             shared_bytes=shared_bytes,
             shares=shares,

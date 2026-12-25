@@ -145,11 +145,19 @@ func (a *app) findTemplate(ctx context.Context, c *client.Client, ref string) *a
 		return nil
 	}
 	for i, t := range list {
-		if n, err := imageref.Normalise(t.Ref); err == nil && n == want {
+		if hasRef(t, want) {
 			return &list[i]
 		}
 	}
 	return nil
+}
+
+// hasRef tells if want, in its normal form, is a name of the template t.
+func hasRef(t api.Template, want string) bool {
+	return slices.ContainsFunc(templateNames(t), func(ref string) bool {
+		n, err := imageref.Normalise(ref)
+		return err == nil && n == want
+	})
 }
 
 // lockBuild takes the lock of the build of ref, so that two sandpit
@@ -182,10 +190,17 @@ func (a *app) lockBuild(ctx context.Context, ref, name string) (func(), error) {
 func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	tp, ok := officialtemplates.Lookup(o.official)
 	if !ok {
+		// The name of the agent, for example claude for claude-code.
+		tp, ok = officialtemplates.ForAgent(o.official)
+	}
+	if !ok {
 		return usagef(cmd, "unknown official template %q: use %s", o.official, officialNames())
 	}
 	if o.dockerfile != "" {
 		return usagef(cmd, "--file does not work with --official: the official template has its own Dockerfile")
+	}
+	if o.target != "" || o.pull || len(o.secrets) > 0 {
+		return usagef(cmd, "--target, --pull and --secret do not work with --official: use them with a Dockerfile of your own")
 	}
 	for _, kv := range o.buildArgs {
 		k, _, ok := strings.Cut(kv, "=")
@@ -305,8 +320,7 @@ func (a *app) buildOfficial(ctx context.Context, c *client.Client, v daemonView,
 	if err != nil {
 		return nil, err
 	}
-	hosts := append(officialtemplates.FrontendHosts(), tp.Hosts...)
-	if err := a.checkBuildHosts(ctx, c, "", "the build of the "+tp.Name+" template", hosts); err != nil {
+	if err := a.checkBuildHosts(ctx, c, "", "the build of the "+tp.Name+" template", buildHosts(tp)); err != nil {
 		return nil, err
 	}
 	tmp, err := os.MkdirTemp("", "sandpit-official-")
@@ -349,20 +363,29 @@ func (a *app) buildOfficial(ctx context.Context, c *client.Client, v daemonView,
 	return a.runBuildJob(ctx, c, job)
 }
 
-// checkBuildHosts checks that the network policy allows each host:port of
-// hosts for the builder sandbox (sandbox, or a new sandbox when it is
-// empty). It does not change the policy. It returns an error that names
-// each host that the policy denies, with the command that allows them.
-func (a *app) checkBuildHosts(ctx context.Context, c *client.Client, sandbox, what string, hosts []string) error {
-	var missing, ask []string
+// buildHosts returns the hosts, as host:port, that the first build of an
+// official template needs.
+func buildHosts(tp officialtemplates.Template) []string {
+	return append(officialtemplates.FrontendHosts(), tp.Hosts...)
+}
+
+// allowCommand returns the command that allows the hosts.
+func allowCommand(hosts []string) string {
+	return "sandpit policy allow network " + strings.Join(hosts, " ")
+}
+
+// policyHosts returns the host:port values of hosts that the network policy
+// denies for the sandbox (or for a new sandbox when it is empty), and the
+// ones for which it asks the user.
+func policyHosts(ctx context.Context, c *client.Client, sandbox string, hosts []string) (denied, ask []string, err error) {
 	for _, hp := range hosts {
 		host, ps, err := net.SplitHostPort(hp)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		port, err := strconv.Atoi(ps)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		req := api.PolicyCheckRequest{Host: &host, Port: &port}
 		if sandbox != "" {
@@ -370,19 +393,31 @@ func (a *app) checkBuildHosts(ctx context.Context, c *client.Client, sandbox, wh
 		}
 		res, err := c.CheckPolicy(ctx, req)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		switch res.Decision {
 		case api.PolicyCheckResultDecisionDeny:
-			missing = append(missing, hp)
+			denied = append(denied, hp)
 		case api.PolicyCheckResultDecisionAsk:
 			ask = append(ask, hp)
 		}
 	}
+	return denied, ask, nil
+}
+
+// checkBuildHosts checks that the network policy allows each host:port of
+// hosts for the builder sandbox (sandbox, or a new sandbox when it is
+// empty). It does not change the policy. It returns an error that names
+// each host that the policy denies, with the command that allows them.
+func (a *app) checkBuildHosts(ctx context.Context, c *client.Client, sandbox, what string, hosts []string) error {
+	missing, ask, err := policyHosts(ctx, c, sandbox, hosts)
+	if err != nil {
+		return err
+	}
 	if len(missing) > 0 {
 		return &cmdError{
 			msg:  fmt.Sprintf("the network policy does not allow %s, which %s needs", strings.Join(missing, ", "), what),
-			hint: "Allow the hosts, then run the command again: sandpit policy allow network " + strings.Join(missing, " "),
+			hint: "Allow the hosts, then run the command again: " + allowCommand(missing),
 		}
 	}
 	if len(ask) > 0 {

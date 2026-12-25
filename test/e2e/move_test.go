@@ -750,9 +750,13 @@ func TestMoveKit(t *testing.T) {
 	f := NewFakeNet(t)
 	reg := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
 	f.Handle("ghcr.io", reg)
-	proxy := WithEnv("HTTPS_PROXY="+f.ProxyURL, "https_proxy="+f.ProxyURL, "NO_PROXY=", "no_proxy=", "SSL_CERT_FILE="+f.CAFile)
-	src := NewDaemon(t, proxy)
-	dst := NewDaemon(t, WithoutTemplate(), proxy)
+	proxy := []string{"HTTPS_PROXY=" + f.ProxyURL, "https_proxy=" + f.ProxyURL, "NO_PROXY=", "no_proxy=", "SSL_CERT_FILE=" + f.CAFile}
+	// The source pulls the template of the tests with no proxy, because the
+	// FakeNet has no Docker Hub. Then it starts again with the proxy.
+	src := NewDaemon(t)
+	src.extraEnv = append(src.extraEnv, proxy...)
+	src.Restart(t)
+	dst := NewDaemon(t, WithoutTemplate(), WithEnv(proxy...))
 	dstHost := hostURL(dst.Paths.Socket())
 	ctx, cancel := context.WithTimeout(context.Background(), kitTestTimeout)
 	defer cancel()

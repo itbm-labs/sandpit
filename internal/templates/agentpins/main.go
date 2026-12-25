@@ -2,9 +2,9 @@
 // templates after a change of an agent version. "make agent-pins" runs it.
 //
 // The pins are the build arguments with the names *_INTEGRITY* and
-// *_SHA256* in templates/*/Dockerfile. For an npm package, the value is the
-// integrity value of the registry. For another file, the command downloads
-// the file and computes its SHA-256. The command also checks that the
+// *_SHA256* or *_SHA512* in templates/*/Dockerfile. For an npm package, the
+// value is the integrity value of the registry. For another file, the
+// command downloads the file and computes its checksum. The command also checks that the
 // version of each dependency is the one that the package of the agent
 // needs.
 //
@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -118,7 +119,7 @@ func (u *updater) template(ctx context.Context, file string, pins []officialtemp
 		if !ok {
 			// The vendor can have a checksum next to the file. The file
 			// itself is the better source.
-			if want, err = u.fileSum(ctx, p.URL); err != nil {
+			if want, err = u.fileSum(ctx, p.URL, p.Algorithm); err != nil {
 				return 0, err
 			}
 		}
@@ -142,14 +143,18 @@ func (u *updater) template(ctx context.Context, file string, pins []officialtemp
 	return stale, os.WriteFile(file, []byte(text), 0o644)
 }
 
-// fileSum downloads a file and returns its SHA-256.
-func (u *updater) fileSum(ctx context.Context, url string) (string, error) {
+// fileSum downloads a file and returns its checksum. algorithm is "sha256" or
+// "sha512".
+func (u *updater) fileSum(ctx context.Context, url, algorithm string) (string, error) {
 	body, err := u.get(ctx, url)
 	if err != nil {
 		return "", err
 	}
 	defer body.Close()
 	h := sha256.New()
+	if algorithm == "sha512" {
+		h = sha512.New()
+	}
 	n, err := io.Copy(h, io.LimitReader(body, maxFile+1))
 	if err != nil {
 		return "", fmt.Errorf("download %s: %w", url, err)

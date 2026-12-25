@@ -197,15 +197,20 @@ var errZone = errors.New("an endpoint for gRPC cannot have an IPv6 zone (%25); u
 // validHost tells if host is an IP address, or a DNS name of at most 253
 // letters, digits, "-", "_" and ".".
 func validHost(host string) bool {
-	if _, err := netip.ParseAddr(host); err == nil {
-		return true
+	if a, err := netip.ParseAddr(host); err == nil {
+		// An IPv6 zone can have each byte. Go writes some of them in a form
+		// that it cannot read again, so only the characters of the names of
+		// network interfaces are valid.
+		return plainName(a.Zone(), "-_.~:")
 	}
-	if host == "" || len(host) > 253 {
-		return false
-	}
-	for i := 0; i < len(host); i++ {
-		c := host[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+	return host != "" && len(host) <= 253 && plainName(host, "-_.")
+}
+
+// plainName tells if s has only letters, digits and the characters of more.
+func plainName(s, more string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(more, c) >= 0) {
 			return false
 		}
 	}

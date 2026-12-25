@@ -2,16 +2,21 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
@@ -95,8 +100,27 @@ type harness struct {
 	// folders. Nil: no check in the CLI.
 	homeFolders func(string) []string
 
+	// renewEvery is app.renewEvery, when it is not 0.
+	renewEvery time.Duration
+
+	// ignored are the signals that the process ignores.
+	ignored []os.Signal
+
+	// transport is the transport of the downloads, or nil.
+	transport http.RoundTripper
+
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
+	// giveBack is Deps.GiveBack.
+	giveBack func(ctx context.Context, paths []string, o ownership.Options) (ownership.Report, error)
+}
+
+// setVersion changes the version of the program for one test.
+func setVersion(t *testing.T, v string) {
+	t.Helper()
+	old := version.Version
+	version.Version = v
+	t.Cleanup(func() { version.Version = old })
 }
 
 func newHarness(t *testing.T) *harness {
@@ -131,6 +155,9 @@ func (h *harness) deps() Deps {
 		Getenv: func(k string) string { return h.env[k] },
 		Getwd:  func() (string, error) { return h.wd, nil },
 		NewClient: func(host string) (*client.Client, error) {
+			if host == "" { // The local daemon.
+				host = "unix://" + h.paths.Socket()
+			}
 			return client.New(host, client.WithPollInterval(2*time.Millisecond, 10*time.Millisecond))
 		},
 		Terminal: h.term,
@@ -144,8 +171,12 @@ func (h *harness) deps() Deps {
 			defer h.mu.Unlock()
 			delete(h.notif, c)
 		},
+		Ignored:  func(sig os.Signal) bool { return slices.Contains(h.ignored, sig) },
 		Paths:    func() (paths.Paths, error) { return h.paths, nil },
+		GiveBack: h.giveBack,
 		DiskFree: h.diskFree,
+		// The tests never run the gh program of the computer.
+		HTTPTransport: h.transport,
 	}
 }
 
@@ -163,11 +194,12 @@ func (h *harness) run(args ...string) int {
 	if h.probes != nil {
 		a.probes = h.probes
 	}
+	if h.renewEvery != 0 {
+		a.renewEvery = h.renewEvery
+	}
 	// The home folder of most tests is also the current folder.
 	a.probes.homeFolders = h.homeFolders
-	root := a.rootCmd()
-	root.SetArgs(args)
-	return a.report(root.Execute())
+	return a.run(args)
 }
 
 // signal sends a signal to each channel that subscribed to it. It returns

@@ -1,0 +1,183 @@
+Subject: virtiofs: add the uid= and gid= mount options
+
+The virtio-fs server of Virtualization.framework on macOS runs as the user
+of the Mac. It gives no useful owner of a file: it reports the user of the
+process that asks. The inode then keeps the owner that the first process
+saw, so a file can belong to root for all processes in the guest.
+
+With uid= and gid=, all inodes of the mount belong to one owner. The kernel
+ignores the owner that the server reports, and accepts and ignores a change
+of the owner. The access checks of the guest then use the fixed owner and
+the mode of the file. A mount without the options does not change.
+
+License: GPL-2.0-only, as fs/fuse.
+
+diff --git a/fs/fuse/dir.c b/fs/fuse/dir.c
+index 45cbe0c..b8119e4 100644
+--- a/fs/fuse/dir.c
++++ b/fs/fuse/dir.c
+@@ -1145,9 +1145,9 @@ static void fuse_fillattr(struct mnt_idmap *idmap, struct inode *inode,
+ 	unsigned int blkbits;
+ 	struct fuse_conn *fc = get_fuse_conn(inode);
+ 	vfsuid_t vfsuid = make_vfsuid(idmap, fc->user_ns,
+-				      make_kuid(fc->user_ns, attr->uid));
++				      fuse_attr_uid(fc, attr));
+ 	vfsgid_t vfsgid = make_vfsgid(idmap, fc->user_ns,
+-				      make_kgid(fc->user_ns, attr->gid));
++				      fuse_attr_gid(fc, attr));
+ 
+ 	stat->dev = inode->i_sb->s_dev;
+ 	stat->ino = attr->ino;
+@@ -1931,6 +1931,15 @@ int fuse_do_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
+ 	if (err)
+ 		return err;
+ 
++	if (fc->fixed_owner) {
++		/* The owner does not change: accept and ignore a chown. */
++		attr->ia_valid &= ~(ATTR_UID | ATTR_GID);
++		if (!(attr->ia_valid & (ATTR_MODE | ATTR_SIZE |
++					ATTR_ATIME | ATTR_ATIME_SET |
++					ATTR_MTIME | ATTR_MTIME_SET)))
++			return 0;
++	}
++
+ 	if (attr->ia_valid & ATTR_SIZE) {
+ 		if (WARN_ON(!S_ISREG(inode->i_mode)))
+ 			return -EIO;
+diff --git a/fs/fuse/fuse_i.h b/fs/fuse/fuse_i.h
+index 4518d12..1a63973 100644
+--- a/fs/fuse/fuse_i.h
++++ b/fs/fuse/fuse_i.h
+@@ -587,6 +587,7 @@ struct fuse_fs_context {
+ 	bool no_control:1;
+ 	bool no_force_umount:1;
+ 	bool legacy_opts_show:1;
++	bool fixed_owner:1;
+ 	enum fuse_dax_mode dax_mode;
+ 	unsigned int max_read;
+ 	unsigned int blksize;
+@@ -731,6 +732,12 @@ struct fuse_conn {
+ 	/* show legacy mount options */
+ 	unsigned int legacy_opts_show:1;
+ 
++	/*
++	 * Every inode belongs to user_id and group_id. The owner from the
++	 * server is ignored, and no owner is sent to the server.
++	 */
++	unsigned int fixed_owner:1;
++
+ 	/*
+ 	 * fs kills suid/sgid/cap on write/chown/trunc. suid is killed on
+ 	 * write/trunc only if caller did not have CAP_FSETID.  sgid is killed
+@@ -978,6 +985,18 @@ static inline struct fuse_mount *get_fuse_mount(struct inode *inode)
+ 	return get_fuse_mount_super(inode->i_sb);
+ }
+ 
++static inline kuid_t fuse_attr_uid(struct fuse_conn *fc,
++				   const struct fuse_attr *attr)
++{
++	return fc->fixed_owner ? fc->user_id : make_kuid(fc->user_ns, attr->uid);
++}
++
++static inline kgid_t fuse_attr_gid(struct fuse_conn *fc,
++				   const struct fuse_attr *attr)
++{
++	return fc->fixed_owner ? fc->group_id : make_kgid(fc->user_ns, attr->gid);
++}
++
+ static inline struct fuse_conn *get_fuse_conn(struct inode *inode)
+ {
+ 	return get_fuse_mount_super(inode->i_sb)->fc;
+diff --git a/fs/fuse/inode.c b/fs/fuse/inode.c
+index 08a4756..d29fa4d 100644
+--- a/fs/fuse/inode.c
++++ b/fs/fuse/inode.c
+@@ -239,8 +239,8 @@ void fuse_change_attributes_common(struct inode *inode, struct fuse_attr *attr,
+ 	inode->i_ino     = fuse_squash_ino(attr->ino);
+ 	inode->i_mode    = (inode->i_mode & S_IFMT) | (attr->mode & 07777);
+ 	set_nlink(inode, attr->nlink);
+-	inode->i_uid     = make_kuid(fc->user_ns, attr->uid);
+-	inode->i_gid     = make_kgid(fc->user_ns, attr->gid);
++	inode->i_uid     = fuse_attr_uid(fc, attr);
++	inode->i_gid     = fuse_attr_gid(fc, attr);
+ 	inode->i_blocks  = attr->blocks;
+ 
+ 	/* Sanitize nsecs */
+@@ -905,6 +905,10 @@ static int fuse_show_options(struct seq_file *m, struct dentry *root)
+ 		if (sb->s_bdev && sb->s_blocksize != FUSE_DEFAULT_BLKSIZE)
+ 			seq_printf(m, ",blksize=%lu", sb->s_blocksize);
+ 	}
++	if (fc->fixed_owner)
++		seq_printf(m, ",uid=%u,gid=%u",
++			   from_kuid_munged(fc->user_ns, fc->user_id),
++			   from_kgid_munged(fc->user_ns, fc->group_id));
+ #ifdef CONFIG_FUSE_DAX
+ 	if (fc->dax_mode == FUSE_DAX_ALWAYS)
+ 		seq_puts(m, ",dax=always");
+@@ -1778,6 +1782,7 @@ int fuse_fill_super_common(struct super_block *sb, struct fuse_fs_context *ctx)
+ 	fc->user_id = ctx->user_id;
+ 	fc->group_id = ctx->group_id;
+ 	fc->legacy_opts_show = ctx->legacy_opts_show;
++	fc->fixed_owner = ctx->fixed_owner;
+ 	fc->max_read = max_t(unsigned int, 4096, ctx->max_read);
+ 	fc->destroy = ctx->destroy;
+ 	fc->no_control = ctx->no_control;
+diff --git a/fs/fuse/virtio_fs.c b/fs/fuse/virtio_fs.c
+index c98e48d..aff364e 100644
+--- a/fs/fuse/virtio_fs.c
++++ b/fs/fuse/virtio_fs.c
+@@ -109,11 +109,15 @@ static const struct constant_table dax_param_enums[] = {
+ enum {
+ 	OPT_DAX,
+ 	OPT_DAX_ENUM,
++	OPT_UID,
++	OPT_GID,
+ };
+ 
+ static const struct fs_parameter_spec virtio_fs_parameters[] = {
+ 	fsparam_flag("dax", OPT_DAX),
+ 	fsparam_enum("dax", OPT_DAX_ENUM, dax_param_enums),
++	fsparam_uid("uid", OPT_UID),
++	fsparam_gid("gid", OPT_GID),
+ 	{}
+ };
+ 
+@@ -135,6 +139,18 @@ static int virtio_fs_parse_param(struct fs_context *fsc,
+ 	case OPT_DAX_ENUM:
+ 		ctx->dax_mode = result.uint_32;
+ 		break;
++	case OPT_UID:
++		if (!kuid_has_mapping(fsc->user_ns, result.uid))
++			return invalfc(fsc, "Invalid uid");
++		ctx->user_id = result.uid;
++		ctx->user_id_present = true;
++		break;
++	case OPT_GID:
++		if (!kgid_has_mapping(fsc->user_ns, result.gid))
++			return invalfc(fsc, "Invalid gid");
++		ctx->group_id = result.gid;
++		ctx->group_id_present = true;
++		break;
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -1658,6 +1674,7 @@ static int virtio_fs_test_super(struct super_block *sb,
+ 
+ static int virtio_fs_get_tree(struct fs_context *fsc)
+ {
++	struct fuse_fs_context *ctx = fsc->fs_private;
+ 	struct virtio_fs *fs;
+ 	struct super_block *sb;
+ 	struct fuse_conn *fc = NULL;
+@@ -1668,6 +1685,11 @@ static int virtio_fs_get_tree(struct fs_context *fsc)
+ 	if (!fsc->source)
+ 		return invalf(fsc, "No source specified");
+ 
++	/* uid= and gid= make all inodes belong to one owner */
++	if (ctx->user_id_present != ctx->group_id_present)
++		return invalf(fsc, "uid and gid must be used together");
++	ctx->fixed_owner = ctx->user_id_present;
++
+ 	/* This gets a reference on virtio_fs object. This ptr gets installed
+ 	 * in fc->iq->priv. Once fuse_conn is going away, it calls ->put()
+ 	 * to drop the reference to this object.

@@ -45,7 +45,7 @@ func takesAgentConfig(sb *Sandbox) (*agents.UserConfig, bool) {
 	if sb.Helper != nil || hasWorkloadKit(sb) {
 		return nil, false
 	}
-	ag, ok := agents.Lookup(sb.Agent)
+	ag, ok := sb.adapter(nil)
 	return ag.UserConfig, ok && ag.UserConfig != nil
 }
 
@@ -129,7 +129,7 @@ func (m *manager) addAgentConfig(e *entry, spec *backend.Spec) {
 	}
 	cfg := &guestproto.AgentConfig{}
 	home := spec.Guest.AgentHome
-	free := func(rel string) bool { return home != "" && !inHostFolder(sb, path.Join(home, rel)) }
+	free := func(rel string) bool { return home != "" && !onHost(sb, path.Join(home, rel)) }
 	if uc.Target != "" && free(uc.Target) {
 		cfg.Files = []guestproto.AgentConfigFile{{Path: uc.Target}}
 	}
@@ -202,15 +202,6 @@ func (m *manager) writableFolders() []string {
 		}
 	}
 	return out
-}
-
-// inHostFolder tells if the guest path p is in the workspace of sb or in one
-// of its mounts.
-func inHostFolder(sb *Sandbox, p string) bool {
-	if sb.Workdir != "" && guestWithin(p, sb.Workdir) {
-		return true
-	}
-	return slices.ContainsFunc(sb.Mounts, func(mt backend.Mount) bool { return guestWithin(p, mt.Destination) })
 }
 
 // setAgentConfigWarnings replaces the warnings about the configuration of the

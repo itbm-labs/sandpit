@@ -21,12 +21,49 @@ type State struct {
 	// Compare hides their changes, and the next start removes the entries
 	// from the upper layer.
 	Discarded map[string]Record `json:"discarded,omitempty"`
-	// Pending is the number of changes at the last check.
+	// Base holds the version of the host entry that the sandbox started
+	// from, for each path in the upper layer (see Record). The conflict
+	// check compares the host with it.
+	Base map[string]Base `json:"base,omitempty"`
+	// ScannedAt is the start of the last complete scan of the upper layer
+	// that Record used. Before the first scan, it is the time when the
+	// sandbox was made.
+	ScannedAt time.Time `json:"scanned_at,omitzero"`
+	// Boot is the time before the last start of the sandbox, when nobody
+	// read the list of the upper layer of that start yet
+	// (guestproto.OpReviewBoot). The start pruned the upper layer, so the
+	// records of the pruned paths must go before the next Compare.
+	Boot time.Time `json:"boot,omitzero"`
+	// Unrecorded is the start of the last complete scan before Base had no room
+	// for the record of a path. It is zero while each path has a record.
+	Unrecorded time.Time `json:"unrecorded,omitzero"`
+	// Pending is the number of changes at the last check, with no Git data
+	// and no ignored paths.
 	Pending int `json:"pending"`
+	// Folders is the number of the changes in Pending that are only a
+	// folder (Change.IsFolder) and that hold another change. A folder with
+	// no change in it is a change that the user sees.
+	Folders int `json:"folders,omitempty"`
 	// CheckedAt is the time of the last check of the changes.
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	// AppliedAt is the time of the last apply or discard.
 	AppliedAt time.Time `json:"applied_at,omitzero"`
+	// Unchecked tells that the sandbox could write files after the last check,
+	// so Pending can be too small. The caller sets it at a start.
+	Unchecked bool `json:"unchecked,omitempty"`
+
+	// rev counts the changes of the records (see Rev).
+	rev uint64
+}
+
+// Rev gives a number that changes with each change of the records of s. Clone
+// keeps it, so the caller can tell if a copy still has the same records. It
+// is not in the JSON form.
+func (s *State) Rev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.rev
 }
 
 // Record tells what apply or discard did with one upper entry.
@@ -57,6 +94,7 @@ func (s *State) Clone() *State {
 	c := *s
 	c.Applied = maps.Clone(s.Applied)
 	c.Discarded = maps.Clone(s.Discarded)
+	c.Base = maps.Clone(s.Base)
 	return &c
 }
 
@@ -164,31 +202,66 @@ func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
 
 // Observe updates s after a Compare that gave d, at the time at:
 //
-//   - When the guest list was complete, it drops each record of Applied
-//     and Discarded whose path has no upper entry: the prune removed the
-//     entry, or the sandbox removed it.
+//   - When the guest list was complete, it drops each record of Applied,
+//     Discarded and Base whose path has no upper entry: the prune removed
+//     the entry, or the sandbox removed it. It keeps the records under a
+//     removed folder.
+//   - When the host and the sandbox have the same entry at a path now, that
+//     entry is the new Base.
 //   - When the diff has all paths (no CompareOptions.Paths), it sets
-//     Pending to the number of changes and CheckedAt to at.
+//     Pending and Folders to the number of changes and CheckedAt to at. The
+//     Git data and the ignored paths do not count, also when the diff shows
+//     them. It also clears Unchecked: while the sandbox runs, the caller must
+//     set it again.
 func (s *State) Observe(d *Diff, at time.Time) {
 	if s == nil || d == nil {
 		return
 	}
 	if !d.listTruncated {
-		for p := range s.Applied {
-			if _, ok := d.entries[p]; !ok {
-				delete(s.Applied, p)
-			}
-		}
-		for p := range s.Discarded {
-			if _, ok := d.entries[p]; !ok {
-				delete(s.Discarded, p)
-			}
+		s.dropGone(d.entries, nil)
+	}
+	for p, c := range d.converged {
+		if b, ok := s.Base[p]; ok && b == c.old {
+			c.new.After = at.UnixNano()
+			s.Base[p] = c.new
+			s.rev++
 		}
 	}
 	if !d.filtered {
-		s.Pending = len(d.Changes)
+		s.Pending, s.Folders = d.pending, countFolders(d.Changes)
 		s.CheckedAt = at
+		s.Unchecked = false
 	}
+}
+
+// Files gives the number of the changes in Pending without the folders that
+// only hold other changes.
+func (s *State) Files() int {
+	if s == nil {
+		return 0
+	}
+	return max(0, s.Pending-max(0, s.Folders))
+}
+
+// countFolders gives the number of the changes that are only a folder and
+// that hold another change. It does not look at the Git data and the ignored
+// paths. The changes are sorted by path (Diff.Changes), so the first change in
+// a folder comes directly after the folder.
+func countFolders(changes []Change) int {
+	n, last := 0, ""
+	for i := range changes {
+		c := &changes[i]
+		if c.extra {
+			continue
+		}
+		if last != "" && strings.HasPrefix(c.Path, last+"/") {
+			n++
+		}
+		if last = ""; c.IsFolder() {
+			last = c.Path
+		}
+	}
+	return n
 }
 
 // matches tells if the record r describes the upper entry e now: the same

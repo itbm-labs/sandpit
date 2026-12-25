@@ -114,6 +114,13 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 // isHelper tells if pid is a running "sandpit-vmm krun --config cfg".
 func isHelper(pid int, cfg string) bool { return helperproc.IsHelper(pid, helperCommand, cfg) }
 
+// helperRunDir returns the runtime folder of the running helper pid of
+// sandbox id, or "" when pid is no such helper. An earlier daemon can have
+// started it with another runtime folder than run.
+func helperRunDir(pid int, id, _ string) string {
+	return helperproc.RuntimeDirOf(pid, helperCommand, id)
+}
+
 // dialSocket connects to the Unix socket p. It does not follow a link.
 func dialSocket(ctx context.Context, p string) (net.Conn, error) {
 	return helperproc.DialUnixNoFollow(ctx, p)

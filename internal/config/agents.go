@@ -9,6 +9,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/nearest"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -46,6 +47,67 @@ func (a *Agent) UnmarshalYAML(n *yaml.Node) error {
 	// this function again.
 	type plain Agent
 	return n.Decode((*plain)(a))
+}
+
+// MarshalYAML writes the short form when it is sufficient.
+func (a Agent) MarshalYAML() (any, error) {
+	if a.Version == "" {
+		return a.Template, nil
+	}
+	type plain Agent
+	return plain(a), nil
+}
+
+// agentsKey is the key of Settings.Agents, and agentFields are the keys of
+// an entry.
+const agentsKey = "agents"
+
+var agentFields = []string{"template", "version"}
+
+// agentFieldNames returns the names of the keys of the agent name.
+func agentFieldNames(name string) []string {
+	var out []string
+	for _, f := range agentFields {
+		out = append(out, agentsKey+"."+name+"."+f)
+	}
+	return out
+}
+
+// cutAgentField cuts the name of an entry of agents into the name of the
+// agent and its key, for example claude and version. The name of an agent can
+// have dots: then field is empty. For a typing error in the key, near has the
+// names of the keys.
+func cutAgentField(entry string) (agent, field string, near []string) {
+	if i := strings.LastIndexByte(entry, '.'); i > 0 && slices.Contains(agentFields, entry[i+1:]) {
+		return entry[:i], entry[i+1:], nil
+	}
+	parts := strings.Split(entry, ".")
+	for _, p := range parts[1:] {
+		for _, f := range agentFields {
+			if len(p) <= 64 && nearest.Distance(p, f) <= 2 {
+				return "", "", agentFieldNames(parts[0])
+			}
+		}
+	}
+	return entry, "", nil
+}
+
+// isAgentTemplate tells if path is agents.<name>.template.
+func isAgentTemplate(path []string) bool {
+	return len(path) == 3 && path[0] == agentsKey && path[2] == agentFields[0]
+}
+
+// expandAgent changes an entry of agents from the short form, a text, into a
+// map with the template. The comment of the line stays with the template.
+func expandAgent(a *yaml.Node) {
+	template, comment := a.Value, a.LineComment
+	*a = emptyMap(a)
+	a.LineComment = ""
+	if template == "" {
+		return
+	}
+	mapValue(a, "template").LineComment = comment
+	setScalar(a, "template", template, "!!str")
 }
 
 // AgentTemplate returns the template reference that the settings have for
@@ -88,10 +150,16 @@ func ParseAgentVersion(name, version string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("the agent %q has no version in Sandpit; the agents with a version are %s", shortText(name), strings.Join(versionAgents(), ", "))
 	}
+	if version == VersionLatest && tp.Fixed {
+		return "", fmt.Errorf("Sandpit cannot find the newest version of %s; a new version comes with a new version of Sandpit, so use %s", name, VersionPinned)
+	}
 	if version == VersionPinned || version == VersionLatest {
 		return version, nil
 	}
 	v, err := tp.ParseVersion(version)
+	if err != nil && tp.Fixed {
+		return "", fmt.Errorf("%w; use %s", err, VersionPinned)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%w; use %s, %s or a version number", err, VersionPinned, VersionLatest)
 	}
@@ -160,11 +228,7 @@ func (l *Live) SetAgentVersion(name, version string) error {
 			if !isBaseName(a) {
 				return ErrAgentTemplate
 			}
-			base, comment := a.Value, a.LineComment
-			*a = emptyMap(a)
-			a.LineComment = ""
-			mapValue(a, "template").LineComment = comment
-			setScalar(a, "template", base, "!!str")
+			expandAgent(a)
 		}
 		if a.Kind != yaml.MappingNode {
 			return ErrAgentTemplate

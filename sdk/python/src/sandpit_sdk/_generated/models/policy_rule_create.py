@@ -19,8 +19,12 @@ class PolicyRuleCreate:
     """
     Attributes:
         decision (RuleDecision):
-        kind (RuleKind):
-        hosts (list[str]):
+        kind (RuleKind): `network` allows or denies connections to hosts. `http` narrows an
+            allowed host to some methods and paths. `group` allows the hosts of
+            groups (see `GET /v1/policy/groups`).
+        hosts (list[str]): The host patterns. The kinds `network` and `http` need at least
+            one. For the kind `group`, send an empty list.
+        groups (list[str] | Unset): The names of groups, for the kind `group`.
         methods (list[str] | Unset):
         paths (list[str] | Unset):
         sandbox (str | Unset):
@@ -32,6 +36,7 @@ class PolicyRuleCreate:
     decision: RuleDecision
     kind: RuleKind
     hosts: list[str]
+    groups: list[str] | Unset = UNSET
     methods: list[str] | Unset = UNSET
     paths: list[str] | Unset = UNSET
     sandbox: str | Unset = UNSET
@@ -44,6 +49,10 @@ class PolicyRuleCreate:
         kind = self.kind.value
 
         hosts = self.hosts
+
+        groups: list[str] | Unset = UNSET
+        if not isinstance(self.groups, Unset):
+            groups = self.groups
 
         methods: list[str] | Unset = UNSET
         if not isinstance(self.methods, Unset):
@@ -68,6 +77,8 @@ class PolicyRuleCreate:
                 "hosts": hosts,
             }
         )
+        if groups is not UNSET:
+            field_dict["groups"] = groups
         if methods is not UNSET:
             field_dict["methods"] = methods
         if paths is not UNSET:
@@ -88,6 +99,8 @@ class PolicyRuleCreate:
 
         hosts = cast(list[str], d.pop("hosts"))
 
+        groups = cast(list[str], d.pop("groups", UNSET))
+
         methods = cast(list[str], d.pop("methods", UNSET))
 
         paths = cast(list[str], d.pop("paths", UNSET))
@@ -105,6 +118,7 @@ class PolicyRuleCreate:
             decision=decision,
             kind=kind,
             hosts=hosts,
+            groups=groups,
             methods=methods,
             paths=paths,
             sandbox=sandbox,

@@ -114,6 +114,62 @@ folder. The file must be a regular file of at most 256 KiB.
 Relative paths in the file start at the folder of the file. A path that
 starts with `~/` starts at your home folder.
 
+## Your own values in sandpit.local.yaml
+
+`sandpit.yaml` is for the team. Put your own values, for example another
+host port or more memory, in `sandpit.local.yaml` in the same folder. The
+file is optional. Do not add it to version control:
+
+```console
+$ echo sandpit.local.yaml >> .gitignore
+```
+
+The local file has the same keys as `sandpit.yaml`, but it needs only the
+values that are different. It does not need `version`:
+
+```yaml
+sandboxes:
+  web:
+    resources: {memory: 16GiB}
+    ports: ["18080:3000"]
+    env: {EDITOR: vim}
+```
+
+`sandpit env up` and `sandpit env down` merge the two files with these
+rules:
+
+| Value | What the merge does |
+| --- | --- |
+| A text, a number, `true` or `false` | The value of the local file replaces the value of `sandpit.yaml`. |
+| A map, for example `env`, `resources` or an entry of `sandboxes` | The merge goes key by key. A new key is added. So the local file can also have an entry that `sandpit.yaml` does not have. |
+| A list, for example `network.allow`, `shadows` or `setup` | The items of the local file come after the items of `sandpit.yaml`. An equal item is not added again. |
+| `ports` | A port of the local file replaces a port with the same guest port. It replaces a range only when it has all guest ports of the range. |
+| `mounts` | A mount of the local file replaces the mount with the same `target`. |
+| `agent_args`, `ssh_agent.keys` and `mcp` of an entry | The list of the local file replaces the list. |
+| `mcp.servers` | The merge finds a server by its `name`, and goes key by key. A list of the server in the local file replaces the list. |
+| A key with no value | It changes nothing. To give an empty text, write `""`. |
+| A value with the tag `!override` | The value replaces the value of `sandpit.yaml` in full, also a map or a list. |
+
+- To remove an item of a list or a key of a map, replace the list or the map:
+  `ports: !override ["9090:3000"]`, or `shadows: !override []` for an empty
+  list.
+- Relative paths start at the folder of the files.
+- The CLI checks the merged values. An error names the file with the bad
+  value.
+- The trust and the plan are for the merged values. So `env up` also asks
+  after a change of the local file. The plan names the local file.
+- For another file, the local file has `.local` before the extension:
+  `team.local.yaml` for `-f team.yaml`.
+- The local file can use the [arguments](#arguments) of the file, and give
+  other default values: `args: {region: eu}`.
+- With `--no-local`, the CLI ignores the local file.
+- When Git tracks the local file, `env up` shows a warning. Then remove the
+  file from Git with `git rm --cached sandpit.local.yaml`. The file stays on
+  your disk.
+
+An agent in direct mode can write `sandpit.local.yaml` too, also when the
+file did not exist. Examine the plan before you accept it.
+
 ## The keys of the file
 
 The file is YAML. It has these keys at the top:
@@ -177,29 +233,6 @@ $ sandpit env up --arg region=eu --arg node=24
 
 `env down`, `env exec` and `env logs` need no values.
 
-### Your own changes: sandpit.local.yaml
-
-Each person can put their own changes in `sandpit.local.yaml` in the same
-folder. Add that file to `.gitignore`. The CLI merges it into
-`sandpit.yaml`:
-
-```yaml
-args: {region: eu}
-sandboxes:
-  web:
-    agent: codex
-    ports: !override ["9090:3000"]
-    env: {EDITOR: vim}
-```
-
-- A mapping merges key by key, and the value of the local file wins.
-- A list adds its items to the list of `sandpit.yaml`.
-- The tag `!override` replaces a mapping or a list in full.
-
-The local file can also have more entries. For `-f team.yaml`, the local
-file is `team.local.yaml`. The trust question covers the two files. With
-`--no-local`, the CLI ignores the local file.
-
 ### Keys of an entry
 
 | Key | Value | Default |
@@ -213,16 +246,18 @@ file is `team.local.yaml`. The trust question covers the two files. With
 | `backend` | `auto`, `gvisor`, `libkrun`, `vz`, `microvm`, `openvmm` or the name of a [driver plug-in](plugins.md). | The backend setting of the daemon. |
 | `resources` | `cpus` (0 to 1024), `memory` and `disk` (sizes such as `8GiB`). | The defaults of the daemon. |
 | `mounts` | Extra folders: a list of `{source, target, read_only}`. `source` is a host path. `target` is an absolute guest path. `~/` at its start is the home folder of the sandbox. | None. |
-| `shadows` | Workspace paths that get a folder on the sandbox disk, for example `node_modules`. Not in clone mode. | None. |
+| `shadows` | Workspace paths that get a folder or a file on the sandbox disk, for example `node_modules` or `.env:file`, or a pattern such as `".env*"`. See [Shadow folders](workspaces.md#shadow-folders). Not in clone mode. | None. |
 | `env` | Environment variables of the agent, as a map. | None. |
 | `agent_args` | Arguments of the agent, as a list. | None. |
 | `kits` | The [kits](kits.md) of the sandbox. See [Kits of an entry](#kits-of-an-entry). | None. |
 | `reject_capabilities` | Optional capability types of the kits to turn off, for example `[clipboard@1]`. Needs `kits`. | None. |
-| `ports` | Published ports, with the syntax of `sandpit port publish`. TCP only. See [Published ports](ports.md). | None. |
+| `ports` | Published ports, with the syntax of `sandpit port publish`. TCP only. See [Ports](#ports). | None. |
 | `network` | Network rules of the sandbox. See [Network rules](#network-rules). | None. |
 | `secrets` | Secrets of the sandbox. See [Secrets](#secrets). | None. |
 | `ssh_agent` | SSH agent forwarding: `{enabled, keys, confirm}`. | No forwarding. |
 | `display` | A virtual screen: `true` for 1280x800, or a size such as `1920x1080`. See [The display of a sandbox](display.md). | No display. |
+| `model` | The model server of the agent: `{provider, name, base_url, context_window}`. See [Model server](#model-server). | Your setting `agent_models`. |
+| `ask` | `true` keeps the permission prompts of the agent. See [Permission prompts](agents.md#permission-prompts). | Your setting `agent_ask`. |
 | `setup` | Shell lines that run one time in the guest, after the create. See [Setup lines](#setup-lines). | None. |
 | `mcp` | The names of the MCP servers of the file that the sandbox gets, for example `[github]`. `[]` gives none. See [MCP servers](#mcp-servers). | All MCP servers of the file. |
 
@@ -268,13 +303,35 @@ the file, not the content of a kit. For the content, the daemon asks a
 second question: it shows the permissions of the kits that no grant covers.
 See [Permissions](kits.md#permissions-grants-and-approvals).
 
+### Ports
+
+Each item of `ports` is a [port spec](ports.md#port-specs), as for `sandpit
+port publish` and for `-p` of `sandpit run`:
+
+```yaml
+ports:
+  - "8080:3000"                # 127.0.0.1:8080 to the guest port 3000
+  - "8000-8002:3000-3002"      # three ports
+  - "9229"                     # a free host port for the guest port 9229
+```
+
+- Put each spec in quotes. Some YAML tools read `8080:30` with no quotes as
+  a number.
+- For a guest port with no host port, the daemon selects a
+  [free host port](ports.md#free-host-ports). `env up` shows the port that
+  the daemon selected, and the next `env up` keeps it.
+- An entry has at most 32 ports. Each port of a range counts.
+- A port on an address that is not a loopback address is a
+  [sensitive item](#sensitive-items).
+
 ### Network rules
 
-The `network` key has three lists:
+The `network` key has four lists:
 
 ```yaml
 network:
   allow: ["api.stripe.com:443", "*.npmjs.org"]
+  groups: [playwright]
   deny: ["telemetry.example.com"]
   http:
     - hosts: [api.github.com]
@@ -285,7 +342,13 @@ network:
 ```
 
 - `allow` and `deny` are host patterns, as for `sandpit policy allow
-  network`. Each pattern becomes one network rule.
+  network`. Each pattern becomes one network rule. `allow` cannot have
+  `localhost`, because this name is the sandbox itself. For a service on
+  the host, use `host.sandpit.internal:PORT`.
+- `groups` are the names of [groups of hosts](network-policy.md#groups-of-hosts)
+  that the sandbox can connect to. `sandpit policy groups` lists them. Each
+  name becomes one group rule. A daemon with an earlier version has no
+  groups, and `env up` then stops with an error.
 - Each `http` item becomes one HTTP rule. `decision` is `allow` (the
   default) or `deny`. `methods` are HTTP methods in upper case, or `ANY`.
   Each path starts with `/`. A path has no spaces, `?`, `#`, empty
@@ -327,11 +390,13 @@ secrets:
   scope of the sandbox. Set them first with `sandpit secret set`. When a
   required secret does not exist, `env up` does not change that sandbox.
 - `custom` defines custom secrets in the scope of the sandbox. `host` is
-  the one host that gets the value, with an optional `:port`. `env` lists
-  the guest variables that get the placeholder. With no `env`, the
-  variable is the name in upper case, with `_` for each `-` and `.`.
-  `prefix` is the start of the placeholder. See
-  [Credentials](credentials.md).
+  the host that gets the value, with an optional `:port`. For more than one
+  host, use the list `hosts`. A host can start with `*.` or `**.`. `in`
+  lists the places of a request where the value goes: `header`, `query` and
+  `body`. The default is `[header]`. `env` lists the guest variables that
+  get the placeholder. With no `env`, the variable is the name in upper
+  case, with `_` for each `-` and `.`. `prefix` is the start of the
+  placeholder. See [Credentials](credentials.md#custom-secrets).
 
 `env up` asks for the value of each custom secret that is new, that
 changed, or that has no value. It asks with no echo, before it creates or
@@ -346,6 +411,29 @@ real value in the file would reach the guest.
 
 `env up` never removes a secret. The daemon removes the secrets of the
 scope of a sandbox when it removes the sandbox.
+
+### Model server
+
+```yaml
+model:
+  provider: ollama
+  name: MODEL
+```
+
+The agent uses this model server in the place of its own model service.
+`provider` is `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+`openai-compatible`, `anthropic-compatible` or `openrouter`. `none` means
+the model service of the agent, also when your settings have a model
+server for the agent.
+
+`name` is the name of the model. Without it, the sandbox uses the only
+model of the server. `base_url` is the URL of the server, and
+`context_window` is the context window of the model in tokens. For these
+keys, see [Local models](local-models.md).
+
+The file goes to all persons of the project, but `localhost` is the
+computer of each person. Before the create, `env up` checks that the
+server runs and has the model.
 
 ### SSH agent forwarding
 
@@ -494,12 +582,12 @@ stderr, and escapes the control characters in it.
 ## Trust and the plan
 
 An agent in a sandbox in direct mode can change the files of the
-workspace, also `sandpit.yaml`. A changed file can, for example, allow a
-new host or forward your SSH agent. So `env up` shows the plan and asks
-before it applies a file that is new, or that changed after you accepted
-it. Examine the plan before you accept it. The plan shows all parts of each
-entry: also the template, the limits, the mounts, the variables, the
-arguments of the agent and the setup lines.
+workspace, also `sandpit.yaml` and `sandpit.local.yaml`. A changed file
+can, for example, allow a new host or forward your SSH agent. So `env up`
+shows the plan and asks before it applies a file that is new, or that
+changed after you accepted it. Examine the plan before you accept it. The
+plan shows all parts of each entry: also the template, the limits, the
+mounts, the variables, the arguments of the agent and the setup lines.
 
 Only one `env up` works on a file at a time. A second one waits until the
 first one ends.
@@ -511,10 +599,10 @@ that you accepted (see [Configuration](configuration.md)):
 {"version":1,"files":{"/home/me/src/my-app/sandpit.yaml":{"sha256":"sha256:...","trusted_at":"2026-12-13T10:00:00Z"}}}
 ```
 
-- The digest is of the decoded file and of the real host paths (after
-  symbolic links) of the workspaces and the mount sources. A change of a
-  comment or of the layout does not ask again. A changed symbolic link
-  asks again.
+- The digest is of the decoded file, with the values of
+  `sandpit.local.yaml`, and of the real host paths (after symbolic
+  links) of the workspaces and the mount sources. A change of a comment or
+  of the layout does not ask again. A changed symbolic link asks again.
 - When a real path changes after the plan, `env up` refuses to create the
   sandbox: "make the plan again and examine it".
 - The daemon reads the symbolic links again when it creates the sandbox.
@@ -546,6 +634,10 @@ These are the sensitive items:
 - a published port on an address that is not a loopback address;
 - `backend: gvisor`, which isolates the sandbox less strongly than a
   microVM;
+- a model server, because it gets the prompts and the code;
+- `provider: none` in `model`, because your setting `agent_models` can give
+  a local model;
+- `ask: false`, because your setting `agent_ask` can be `true`;
 - each MCP server of the entry: the host of a remote server, or the
   command and the template of a local server, with the secrets, the hosts
   and the forwarded requests.
@@ -609,17 +701,19 @@ Warning: web: drift: shadows is none in the sandbox, and node_modules in the fil
 ```
 
 These fields can drift: `name` (for a sandbox found by its labels),
-`agent`, `mode`, `workspace`, `template`, `kits`, `backend`, `resources.cpus`,
-`resources.memory`, `resources.disk`, `mounts`, `shadows`, `agent_args`,
-`devcontainer`,
-`ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm` and `display`. The
-backend `microvm` matches each microVM backend, and `auto` matches all
-backends. Extra mounts of the sandbox are not drift.
+`agent`, `mode`, `workspace`, `template`, `kits`, `devcontainer`, `backend`,
+`resources.cpus`, `resources.memory`, `resources.disk`, `mounts`, `shadows`,
+`agent_args`, `ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm`,
+`display`, `model` and `ask`. The backend `microvm` matches each microVM
+backend, and `auto` matches all backends. Extra mounts of the sandbox are not
+drift. `model` and `ask` drift only when the file has the key. For a pattern
+in `shadows`, `env up` compares only the paths that the sandbox has. It does
+not look for new files that match the pattern.
 
 The API does not show `env`, so `env up` does not find a change of it. The
-prefix of a custom secret is not compared either. For
-`kits`, it compares the references, not the `args` and not the content of a
-kit folder.
+prefix of a custom secret is not compared either. The places of a custom
+secret are compared only when the file has `in`. For `kits`, `env up` compares
+the references, not the `args` and not the content of a kit folder.
 Recreate the sandbox to apply such a change.
 
 With `--recreate`, `env up` asks for each sandbox with drift. Then it
@@ -711,9 +805,9 @@ it shows the table and the errors.
 
 | Item | Limit |
 | --- | --- |
-| Size of the file | 256 KiB |
+| Size of the file, and of the local file | 256 KiB each |
 | YAML nesting | 32 levels |
-| Entries | 16 |
+| Entries, with the entries of the local file | 16 |
 | Setup lines of an entry | 16, each at most 4 KiB. The commands of a dev container count too. |
 | Arguments of the file | 32 |
 | Network rules of an entry (`allow`, `deny` and `http` together) | 256 |
@@ -748,7 +842,7 @@ sandboxes:
     name: web-dev
     template: my-tools:1
     resources: {cpus: 4, memory: 8GiB}
-    shadows: [node_modules]
+    shadows: [node_modules, ".env*"]
     env: {NODE_ENV: development}
     ports: ["8080:3000", "127.0.0.1:9229:9229"]
     network:

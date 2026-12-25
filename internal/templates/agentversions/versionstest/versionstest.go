@@ -1,5 +1,6 @@
 // Package versionstest has a fake of the vendors of the agents for tests:
-// the npm registry, the GitHub API and the download host of Kiro CLI.
+// the npm registry, the GitHub API, the download host of Kiro CLI and the
+// update service of the Antigravity CLI.
 package versionstest
 
 import (
@@ -156,6 +157,12 @@ func (r *Registry) Add(tp officialtemplates.Template, version string) officialte
 		r.t.Fatal(err)
 	}
 	args := map[string]string{arg: version}
+	if pinned, err := tp.Release(); err == nil && tp.Name == "antigravity" {
+		args[antigravityBuild] = "1234"
+		if version == pinned.Version {
+			args[antigravityBuild] = pinned.Args[antigravityBuild]
+		}
+	}
 	pins, err := tp.PinsWith(args)
 	if err != nil {
 		r.t.Fatal(err)
@@ -182,12 +189,19 @@ func (r *Registry) Add(tp officialtemplates.Template, version string) officialte
 			sum := sha256.Sum256([]byte(p.URL))
 			value = hex.EncodeToString(sum[:])
 		}
+		if p.Algorithm == "sha512" {
+			value = hex.EncodeToString(sum[:])
+		}
 		if p.URL == old[i].URL {
 			value = p.Value
 		}
 		args[p.Arg] = value
 		if p.VersionArg != "" {
 			args[p.VersionArg] = p.Version
+		}
+		if arch := antigravityArch(p); arch != "" {
+			r.Set(antigravityManifest(version, arch), http.StatusOK, r.json(map[string]string{"version": version, "url": p.URL, "sha512": value}))
+			continue
 		}
 		if p.Package == "" {
 			r.Set(p.URL+".sha256", http.StatusOK, value)
@@ -206,6 +220,27 @@ func (r *Registry) Add(tp officialtemplates.Template, version string) officialte
 	return officialtemplates.Release{Version: version, Args: args}
 }
 
+// antigravityBuild is the build argument with the number of the build of the
+// Antigravity CLI.
+const antigravityBuild = "ANTIGRAVITY_CLI_BUILD"
+
+// antigravityArch returns the architecture of a pin of the Antigravity CLI,
+// or "".
+func antigravityArch(p officialtemplates.Pin) string {
+	arch, ok := strings.CutPrefix(p.Arg, "ANTIGRAVITY_CLI_SHA512_")
+	if !ok {
+		return ""
+	}
+	return strings.ToLower(arch)
+}
+
+// antigravityManifest is the place of the manifest of a version in the
+// Registry. The vendor has only the manifest of the newest version, at the
+// URL with no version.
+func antigravityManifest(version, arch string) string {
+	return "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/" + version + "linux_" + arch + ".json"
+}
+
 const githubReleases = "https://api.github.com/repos/docker/docker-agent/releases/"
 
 // SetLatest makes a version of Add the newest one.
@@ -217,6 +252,10 @@ func (r *Registry) SetLatest(tp officialtemplates.Template, version string) {
 		r.Set(url, http.StatusOK, r.json(map[string]any{"version": version, "packages": []any{}}))
 	case "docker-agent":
 		r.Set(url, http.StatusOK, r.Body(githubReleases+"tags/"+version))
+	case "antigravity":
+		for _, arch := range []string{"amd64", "arm64"} {
+			r.Set(antigravityManifest("", arch), http.StatusOK, r.Body(antigravityManifest(version, arch)))
+		}
 	default:
 		r.Set(url, http.StatusOK, r.Body(strings.TrimSuffix(url, "latest")+version))
 	}
@@ -230,6 +269,8 @@ func LatestURL(t testing.TB, tp officialtemplates.Template) string {
 		return "https://prod.download.cli.kiro.dev/stable/latest/manifest.json"
 	case "docker-agent":
 		return githubReleases + "latest"
+	case "antigravity":
+		return antigravityManifest("", "amd64")
 	}
 	pins, err := tp.Pins()
 	if err != nil {

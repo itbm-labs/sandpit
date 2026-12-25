@@ -233,6 +233,7 @@ type fakeManager struct {
 	creates   int
 	lastReq   sandbox.CreateRequest
 	lastExec  sandbox.ExecRequest
+	lastWait  operationWait
 	// noAgent is IsWithoutAgent of the last create or start.
 	noAgent bool
 	stopT   time.Duration
@@ -261,8 +262,14 @@ type fakeManager struct {
 	// attach makes the guest stream of an exec.
 	attach func(execID string) (net.Conn, error)
 	seq    int
+	// guard are the guard alerts, and guardArgs the arguments of the last
+	// GuardAlerts call.
+	guard     []sandbox.GuardAlert
+	guardArgs string
 	// gets and lookups count the calls of Get and Lookup.
 	gets, lookups int
+	// withTree tells that the last removal was RemoveWithWorktree.
+	withTree bool
 	// review holds the data of review mode (diff_test.go).
 	review fakeReview
 	// host holds the host operations (login_test.go).
@@ -428,9 +435,80 @@ func (m *fakeManager) Update(ctx context.Context, key string, req sandbox.Update
 
 func (m *fakeManager) Remove(_ context.Context, key string, force bool) (*sandbox.Operation, error) {
 	m.mu.Lock()
-	m.force = force
+	m.force, m.withTree = force, false
 	m.mu.Unlock()
 	return m.lifecycle("Remove", sandbox.OpRemove, key)
+}
+
+func (m *fakeManager) RemoveWithWorktree(_ context.Context, key string, force bool) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.force, m.withTree = force, true
+	m.mu.Unlock()
+	return m.lifecycle("RemoveWithWorktree", sandbox.OpRemove, key)
+}
+
+// The guard alerts of the fake manager are in m.guard.
+func (m *fakeManager) GuardAlerts(key string, closed bool) ([]sandbox.GuardAlert, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.guardArgs = fmt.Sprint(key, " ", closed)
+	return slices.Clone(m.guard), nil
+}
+
+func (m *fakeManager) guardAlert(id, state string) (*sandbox.GuardAlert, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.guard {
+		if m.guard[i].ID == id {
+			if state != "" {
+				m.guard[i].State = state
+			}
+			a := m.guard[i]
+			return &a, nil
+		}
+	}
+	return nil, &sandbox.Error{Code: sandbox.CodeNotFound, Message: "there is no guard alert " + id}
+}
+
+func (m *fakeManager) GuardChange(id string) (*sandbox.GuardChange, error) {
+	a, err := m.guardAlert(id, "")
+	if err != nil {
+		return nil, err
+	}
+	return &sandbox.GuardChange{GuardAlert: *a, Diff: "@@ -0,0 +1,1 @@\n+x\n"}, nil
+}
+
+func (m *fakeManager) RestoreGuardAlert(_ context.Context, id string) (*sandbox.GuardAlert, error) {
+	return m.guardAlert(id, "restored")
+}
+
+func (m *fakeManager) AcceptGuardAlert(id string) (*sandbox.GuardAlert, error) {
+	return m.guardAlert(id, "accepted")
+}
+
+func (m *fakeManager) RemoveGuardAlert(id string) error {
+	if _, err := m.guardAlert(id, ""); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.guard = slices.DeleteFunc(m.guard, func(a sandbox.GuardAlert) bool { return a.ID == id })
+	return nil
+}
+
+func (m *fakeManager) CheckGuards(ctx context.Context, key string) ([]sandbox.GuardAlert, error) {
+	if _, err := m.Get(ctx, key); err != nil {
+		return nil, err
+	}
+	return m.GuardAlerts(key, false)
+}
+
+// CheckClone gives the sandbox, as the manager does after a check.
+func (m *fakeManager) CheckClone(ctx context.Context, key string) (*sandbox.Sandbox, error) {
+	if err := m.check("CheckClone"); err != nil {
+		return nil, err
+	}
+	return m.Get(ctx, key)
 }
 
 func (m *fakeManager) Get(_ context.Context, key string) (*sandbox.Sandbox, error) {
@@ -486,6 +564,20 @@ func (m *fakeManager) Operation(id string) (*sandbox.Operation, error) {
 	}
 	c := *op
 	return &c, nil
+}
+
+// WaitOperation records its parameters in lastWait, and does not wait.
+func (m *fakeManager) WaitOperation(_ context.Context, id string, revision int64, timeout time.Duration) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.lastWait = operationWait{revision, timeout}
+	m.mu.Unlock()
+	return m.Operation(id)
+}
+
+// operationWait are the parameters of WaitOperation.
+type operationWait struct {
+	revision int64
+	timeout  time.Duration
 }
 
 func (m *fakeManager) SandboxOperation(id string) string {
@@ -601,11 +693,14 @@ func (m *fakeManager) MakeAgentTemplate(_ context.Context, agent, base string) (
 	return m.newOp(sandbox.OpTemplatePull, agent, nil), nil
 }
 
-func (m *fakeManager) Agents(_ context.Context, check bool) []sandbox.AgentInfo {
+func (m *fakeManager) Agents(_ context.Context, check bool) ([]sandbox.AgentInfo, error) {
+	if err := m.check("Agents"); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.agentCheck = check
-	return m.agents
+	return m.agents, nil
 }
 
 func (m *fakeManager) UpdateAgent(_ context.Context, name, version string) (*sandbox.Operation, error) {

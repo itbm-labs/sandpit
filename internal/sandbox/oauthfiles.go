@@ -83,7 +83,7 @@ func (m *manager) browserShim() bool {
 // oauthAdapter returns the OAuth adapter of the agent of a sandbox when
 // the sandbox binds its service.
 func oauthAdapter(sb *Sandbox) (agents.Agent, bool) {
-	ag, ok := agents.Lookup(sb.Agent)
+	ag, ok := sb.adapter(nil)
 	if !ok || ag.OAuth == nil || sb.Creds == nil {
 		return agents.Agent{}, false
 	}
@@ -196,7 +196,7 @@ func (m *manager) mcpFiles(sb *Sandbox) []guestproto.AgentFile {
 	if sb.Helper != nil {
 		return nil
 	}
-	ag, ok := agents.Lookup(sb.Agent)
+	ag, ok := sb.adapter(nil)
 	if !ok || ag.MCP == nil {
 		return nil
 	}
@@ -269,7 +269,7 @@ func (m *manager) mcpServersChanged(scope string) {
 		if scope != secrets.ScopeGlobal && e.sb.Name != scope {
 			continue
 		}
-		if ag, ok := agents.Lookup(e.sb.Agent); ok && ag.MCP != nil && ag.MCP.NeedsServers {
+		if ag, ok := e.sb.adapter(nil); ok && ag.MCP != nil && ag.MCP.NeedsServers {
 			targets = append(targets, e)
 		}
 	}

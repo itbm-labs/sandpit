@@ -3,6 +3,7 @@ package agent
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -144,7 +145,10 @@ type sysRecorder struct {
 	mkfsErr error
 	// resizeErr is the error of a resize.
 	resizeErr error
-	mountErr  map[string]error
+	// mountErr has the errors of mounts, by the target or by the options.
+	mountErr map[string]error
+	// rootFiles tells that vmSys.ownedByRoot answers yes.
+	rootFiles bool
 }
 
 func (r *sysRecorder) rel(p string) string {
@@ -169,7 +173,7 @@ func (r *sysRecorder) sys() vmSys {
 	return vmSys{
 		mount: func(source, target, fstype string, flags uintptr, data string) error {
 			r.add("mount %s %s %s %s %s", dash(fstype), dash(r.rel(source)), r.rel(target), dash(flagNames(flags)), dash(r.relList(data)))
-			return r.mountErr[r.rel(target)]
+			return cmp.Or(r.mountErr[r.rel(target)], r.mountErr[data])
 		},
 		unmount: func(target string, flags int) error {
 			r.add("unmount %s", r.rel(target))
@@ -191,6 +195,7 @@ func (r *sysRecorder) sys() vmSys {
 			r.add("chown %s %d:%d", r.rel(p), uid, gid)
 			return nil
 		},
+		ownedByRoot: func(fs.FileInfo) bool { return r.rootFiles },
 		resize: func(dir string, blocks uint64) error {
 			r.add("resize %s %d", r.rel(dir), blocks)
 			return r.resizeErr
@@ -385,6 +390,58 @@ func TestStage0SandboxPlan(t *testing.T) {
 	}
 }
 
+// shadowFile gives the boot configuration one shadow file in the workspace.
+func shadowFile(bc *guestproto.BootConfig) {
+	bc.Shadows = []guestproto.Shadow{{Index: 0, GuestPath: "/home/me/src/app/.env", File: true}}
+}
+
+// Stage 0 binds a shadow file over a file of the share. When the share does
+// not have the file, it makes an empty one.
+func TestStage0ShadowFile(t *testing.T) {
+	for _, exists := range []bool{true, false} {
+		bc := sandboxBootConfig()
+		shadowFile(&bc)
+		v := newFakeVM(t, bc, guestproto.Config{AgentUser: "agent", AgentUID: 4321})
+		ws := filepath.Join(v.root, "home/me/src/app")
+		want := ""
+		if exists {
+			want = "SECRET=1"
+			if err := os.MkdirAll(ws, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(ws, ".env"), want, 0o600)
+		}
+		if _, err := v.s.stage0(); err != nil {
+			t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+		}
+		i := slices.Index(v.rec.calls, "mount - R/.sandpit/shadow/0 R/home/me/src/app/.env bind -")
+		if i < 1 || v.rec.calls[i-1] != "chown R/.sandpit/shadow/0 4321:4321" {
+			t.Errorf("calls:\n%s", strings.Join(v.rec.calls, "\n"))
+		}
+		// The calls are fake, so the data is still in the folder of the disk.
+		if fi, err := os.Lstat(filepath.Join(v.root, guestproto.GuestDir, "shadow/0")); err != nil || !fi.Mode().IsRegular() || fi.Size() != 0 {
+			t.Errorf("the data of the shadow: %v, %v", fi, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(ws, ".env")); err != nil || string(b) != want {
+			t.Errorf("the mount point = %q, %v; want %q", b, err, want)
+		}
+	}
+}
+
+// The data of a shadow file on the disk is a folder: the boot stops with an
+// error, and the folder stays.
+func TestStage0ShadowDataType(t *testing.T) {
+	bc := sandboxBootConfig()
+	shadowFile(&bc)
+	v := newFakeVM(t, bc, guestproto.Config{})
+	if err := os.MkdirAll(filepath.Join(v.root, guestproto.GuestDir, "shadow/0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.s.stage0(); err == nil || !strings.Contains(err.Error(), "wrong type for its shadow") {
+		t.Fatalf("stage 0 = %v", err)
+	}
+}
+
 // With a layers disk, its upper folder is a second lower folder above the
 // base disk, and it gives the owner of the root folder.
 func TestStage0SandboxLayersPlan(t *testing.T) {
@@ -453,6 +510,17 @@ func TestStage0MountPointInShare(t *testing.T) {
 		{"shadow on a file", func(root string) error {
 			return os.WriteFile(filepath.Join(root, "home/me/src/app/node_modules"), nil, 0o644)
 		}, nil, "node_modules is a symbolic link or a file", "/home/me/src/app/node_modules"},
+		{"shadow file on a link", func(root string) error {
+			return os.Symlink("/etc/passwd", filepath.Join(root, "home/me/src/app/.env"))
+		}, shadowFile, "/.env is a symbolic link or a folder, not a file", "/home/me/src/app/.env"},
+		{"shadow file on a folder", func(root string) error {
+			return os.Mkdir(filepath.Join(root, "home/me/src/app/.env"), 0o755)
+		}, shadowFile, "/.env is a symbolic link or a folder, not a file", "/home/me/src/app/.env"},
+		{"shadow file under a link", func(root string) error {
+			return os.Symlink("/etc", filepath.Join(root, "home/me/src/app/a"))
+		}, func(bc *guestproto.BootConfig) {
+			bc.Shadows = []guestproto.Shadow{{GuestPath: "/home/me/src/app/a/.env", File: true}}
+		}, "/a is a symbolic link or a file in the share /home/me/src/app", "/home/me/src/app/a/.env"},
 		{"share in a share on a link", func(root string) error {
 			return os.Symlink("/usr", filepath.Join(root, "home/me/src/app/sub"))
 		}, func(bc *guestproto.BootConfig) {
@@ -757,6 +825,25 @@ func TestStage0SandboxErrors(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
+	t.Run("old kernel", func(t *testing.T) {
+		bc := sandboxBootConfig()
+		for i := range bc.Shares {
+			bc.Shares[i].AgentOwner = true
+		}
+		v := newFakeVM(t, bc, guestproto.Config{AgentUID: 4321, AgentGID: 5432})
+		// A kernel without the patch refuses the options.
+		v.rec.mountErr = map[string]error{"uid=4321,gid=5432": unix.EINVAL}
+		if _, err := v.s.stage0(); err != nil {
+			t.Fatal(err)
+		}
+		first := slices.Index(v.rec.calls, "mount virtiofs m0 R/home/me/src/app - uid=4321,gid=5432")
+		if first < 0 || v.rec.calls[first+1] != "mount virtiofs m0 R/home/me/src/app - -" {
+			t.Errorf("calls:\n%s", strings.Join(v.rec.calls, "\n"))
+		}
+		if !strings.Contains(v.log.String(), "cannot set the owner of the share /home/me/src/app") {
+			t.Errorf("no log line:\n%s", v.log.String())
+		}
+	})
 	t.Run("optional mount", func(t *testing.T) {
 		v := newFakeVM(t, sandboxBootConfig(), guestproto.Config{})
 		v.rec.mountErr = map[string]error{"R/sys/fs/cgroup": unix.ENODEV}
@@ -767,6 +854,72 @@ func TestStage0SandboxErrors(t *testing.T) {
 			t.Fatalf("no log line:\n%s", v.log.String())
 		}
 	})
+}
+
+// With an sbx@1 kit, the image user runs the workload, and not the agent
+// user. The shares and the shadow folders must belong to it.
+func TestStage0ImageUser(t *testing.T) {
+	const passwd = "root:x:0:0:root:/root:/bin/sh\nnode:x:1200:1300:node:/home/node:/bin/bash\n"
+	tests := []struct {
+		name, user    string
+		prepare       func(root string) error
+		uid, gid, log string
+	}{
+		{name: "image user", user: "node", uid: "1200", gid: "1300"},
+		{name: "with a group", user: "1200:staff", uid: "1200", gid: "50"},
+		{name: "root", user: "root", uid: "0", gid: "0"},
+		{name: "unknown user", user: "nobody-here", uid: "501", gid: "20", log: "is not a valid user of /etc/passwd; the shares belong to the agent user"},
+		{name: "no user", uid: "501", gid: "20", log: "the image config of the kit has no user"},
+		{name: "FIFO", user: "node", uid: "501", gid: "20", log: "/etc/passwd is not a regular file", prepare: func(root string) error {
+			p := filepath.Join(root, "etc/passwd")
+			return cmp.Or(os.Remove(p), unix.Mkfifo(p, 0o644))
+		}},
+		{name: "large file", user: "node", uid: "501", gid: "20", log: "/etc/group has more than", prepare: func(root string) error {
+			return os.Truncate(filepath.Join(root, "etc/group"), maxAccountFile+1)
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			bc := sandboxBootConfig()
+			bc.Shares[0].AgentOwner = true
+			v := newFakeVM(t, bc, guestproto.Config{
+				AgentUser: "agent", AgentUID: 501, AgentGID: 20,
+				Kit: &guestproto.KitConfig{ImageUser: true, User: tc.user},
+			})
+			writeTestFile(t, filepath.Join(v.root, "etc/passwd"), passwd, 0o644)
+			writeTestFile(t, filepath.Join(v.root, "etc/group"), "staff:x:50:node\n", 0o644)
+			if tc.prepare != nil {
+				if err := tc.prepare(v.root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := v.s.stage0(); err != nil {
+				t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+			}
+			for _, want := range []string{
+				"mount virtiofs m0 R/home/me/src/app - uid=" + tc.uid + ",gid=" + tc.gid,
+				"chown R/.sandpit/shadow/0 " + tc.uid + ":" + tc.gid,
+			} {
+				if !slices.Contains(v.rec.calls, want) {
+					t.Errorf("no call %q in:\n%s", want, strings.Join(v.rec.calls, "\n"))
+				}
+			}
+			if log := v.log.String(); !strings.Contains(log, tc.log) || tc.log == "" && strings.Contains(log, "owner of the shares") {
+				t.Errorf("log, want %q:\n%s", tc.log, log)
+			}
+		})
+	}
+	// A kit without sbx@1 runs as the agent user.
+	bc := sandboxBootConfig()
+	bc.Shares[0].AgentOwner = true
+	v := newFakeVM(t, bc, guestproto.Config{AgentUser: "agent", AgentUID: 501, AgentGID: 20, Kit: &guestproto.KitConfig{User: "node"}})
+	writeTestFile(t, filepath.Join(v.root, "etc/passwd"), passwd, 0o644)
+	if _, err := v.s.stage0(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(v.rec.calls, "mount virtiofs m0 R/home/me/src/app - uid=501,gid=20") {
+		t.Errorf("calls:\n%s", strings.Join(v.rec.calls, "\n"))
+	}
 }
 
 // reviewBootConfig is the boot configuration of a sandbox in review mode:
@@ -947,6 +1100,53 @@ func TestStage0ReviewPrune(t *testing.T) {
 			t.Errorf("log:\n%s", v.log.String())
 		}
 	})
+}
+
+// The upper folder of a review sandbox of an earlier version belongs to
+// root. With Share.AgentOwner, stage 0 gives it to the agent user at the
+// next boot, so that the agent user can write to the root folder of the
+// workspace.
+func TestStage0ReviewUpperOwner(t *testing.T) {
+	const chown = "chown R/.sandpit/review/upper 4321:5432"
+	tests := []struct {
+		name          string
+		root          bool // the upper folder belongs to root
+		owner, refuse bool // Share.AgentOwner; the kernel refuses uid= and gid=
+		want          bool
+	}{
+		{"earlier version", true, true, false, true},
+		{"the user changed the owner", false, true, false, false},
+		{"old kernel", true, true, true, false},
+		{"another backend", true, false, false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			bc := reviewBootConfig()
+			for i := range bc.Shares {
+				bc.Shares[i].AgentOwner = tc.owner
+			}
+			v := newFakeVM(t, bc, guestproto.Config{AgentUID: 4321, AgentGID: 5432})
+			if tc.refuse {
+				v.rec.mountErr = map[string]error{"uid=4321,gid=5432": unix.EINVAL}
+			}
+			sb := make([]byte, 8192)
+			sb[ext4MagicOffset], sb[ext4MagicOffset+1] = 0x53, 0xef
+			if err := os.WriteFile(filepath.Join(v.boot, "dev/vdb"), sb, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			upper := filepath.Join(v.root, ".sandpit/review/upper")
+			if err := os.MkdirAll(upper, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			v.rec.rootFiles = tc.root
+			if _, err := v.s.stage0(); err != nil {
+				t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+			}
+			if got := slices.Contains(v.rec.calls, chown); got != tc.want {
+				t.Errorf("chown %v, want %v:\n%s", got, tc.want, strings.Join(v.rec.calls, "\n"))
+			}
+		})
+	}
 }
 
 func TestStage0ReviewErrors(t *testing.T) {

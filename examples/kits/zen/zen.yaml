@@ -1,0 +1,22 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Zen
+description: The command zen, which prints a line from the GitHub API
+version: "1.0.0"
+provides: ["zen@1.0.0"]
+
+# The files that the mixin adds to the workload.
+build: |
+  FROM scratch
+  COPY --chmod=755 zen /usr/local/bin/zen
+
+capabilities:
+  # The one request that the command makes.
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          - hosts: [api.github.com]
+            methods: [GET]
+            paths: [/zen]

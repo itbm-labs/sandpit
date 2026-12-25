@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -254,8 +255,13 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		return nil, nil, errInvalid("", "the manifest of the bundle is not valid: %s", cleanText(err.Error(), maxErrText))
 	}
 	var kitExt *move.KitExtension
+	var agentExt *move.AgentExtension
+	var access move.AccessExtension
 	if ext := man.Extensions; ext != nil {
-		kitExt = ext.Kit
+		kitExt, agentExt = ext.Kit, ext.Agent
+		if ext.Access != nil {
+			access = *ext.Access
+		}
 		if len(ext.Unknown) > 0 {
 			pl.problem(ProblemFormatUnknown, "Use the same version of Sandpit on the two hosts.",
 				"the bundle has data that this version of Sandpit cannot read: %s", listNames(ext.Unknown))
@@ -291,9 +297,16 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	}
 
 	// The agent and the mode.
-	ag, agErr := lookupAgent(man.Sandbox.Agent)
+	ag, agDef, agErr := m.resolveAgent(man.Sandbox.Agent)
 	if agErr != nil {
+		if a := man.Sandbox.Agent; agentdef.ValidName(a) && !m.agents.Has(a) {
+			// The user of this host decides what an agent gets, so a
+			// bundle does not carry the agent file.
+			agErr.Hint = "If " + a + " is an agent of your own: " + addAgentHint(a)
+		}
 		pl.problem(ProblemAgentUnknown, agErr.Hint, "%s", agErr.Message)
+	} else {
+		checkMovedFile(pl, ag.Name, agentExt, agDef)
 	}
 	mode := Mode(man.Sandbox.Mode)
 	workdir := ""
@@ -391,7 +404,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		pl.problem(ProblemSensitiveFolder, moveSensitiveHint, "%s", xerr.Message)
 	}
 
-	// The shadow folders: paths in the workspace of the source become
+	// The shadows: paths in the workspace of the source become
 	// paths in the workspace of this host.
 	var shadows, shadowDirs []string
 	if mode == ModeDirect || mode == ModeReview {
@@ -402,6 +415,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			if base == "" || !ok || rel == "" {
 				dropped++
 				continue
+			}
+			if slices.Contains(man.Sandbox.ShadowFiles, sh) {
+				rel += shadowFileSuffix
 			}
 			shadows = append(shadows, rel)
 		}
@@ -415,12 +431,33 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			shadowDirs = append(shadowDirs, sh)
 		}
 		if dropped > 0 {
-			pl.warn("%d shadow folders are not in the workspace, so they are left out.", dropped)
+			pl.warn("%d shadow paths are not in the workspace, so they are left out.", dropped)
 		}
 		if ws.Path != "" {
 			if _, xerr := resolveShadows(shadows, ws); xerr != nil {
 				return nil, nil, xerr
 			}
+		}
+	}
+
+	// The start folder: a folder in the workspace of the source becomes the
+	// same folder in the workspace of this host.
+	startDir := movedStartDir(man.Sandbox)
+	if man.Sandbox.StartDir != "" {
+		var guestShadows []string
+		for _, sh := range shadows {
+			if !strings.HasSuffix(sh, shadowFileSuffix) {
+				guestShadows = append(guestShadows, path.Join(guestPath(ws.Path), sh))
+			}
+		}
+		xerr := checkStartDir(startDir)
+		if xerr == nil && startDir != "" && (mode == ModeMountless || ws.Path != "") {
+			_, xerr = resolveStartDir(startDir, mode, ws, extra, guestShadows)
+		}
+		if xerr != nil || startDir == "" {
+			startDir = ""
+			pl.warn("The agent started in the folder %s. This host does not have that folder, so the agent starts in the default folder.",
+				cleanText(man.Sandbox.StartDir, 256))
 		}
 	}
 
@@ -438,6 +475,10 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		pl.warn("The labels of the environment file do not move. The sandbox is not part of an environment on this host.")
 	}
 	labels, xerr := checkLabels(labels)
+	if xerr != nil {
+		return nil, nil, xerr
+	}
+	accounts, xerr := m.checkAccounts(man.Sandbox.Accounts, false)
 	if xerr != nil {
 		return nil, nil, xerr
 	}
@@ -474,6 +515,14 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if xerr := checkOrgDisplay(oc, !disp.IsZero()); xerr != nil {
 		xerr.Hint = "Ask your administrator to allow the display on this host. A display is fixed at create, so the sandbox cannot move without it. Run: sandpit policy org show"
 		return nil, nil, xerr
+	}
+
+	// The model server and the permission prompts.
+	model, ask := movedAgent(agentExt)
+	if agErr == nil {
+		if xerr := checkMovedAgent(pl, ag, model, ask, kitExt != nil, s); xerr != nil {
+			return nil, nil, xerr
+		}
 	}
 
 	// The resources.
@@ -518,7 +567,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			pl.warn("The Docker data of the sandbox does not move. Docker in the sandbox starts with no images and no containers.")
 		}
 		if len(shadows) > 0 {
-			pl.warn("The shadow folders start empty.")
+			pl.warn("The shadow folders and files start empty.")
 		}
 	}
 
@@ -560,9 +609,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	for _, w := range m.secretWarnings(man) {
 		pl.warn("%s", w)
 	}
-	rules, skipped := moveRules(man.Rules, name)
-	if skipped > 0 {
-		pl.warn("%d rules of the sandbox have a source that does not move, so they are left out.", skipped)
+	rules, warnings := moveRules(man.Rules, name)
+	for _, w := range warnings {
+		pl.warn("%s", w)
 	}
 	ports := m.movePorts(man.Sandbox.Ports, pl)
 	pl.warn("MCP servers of the sandbox scope do not move. If the sandbox had them, add them again on this host.")
@@ -616,7 +665,13 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			SSHAgent:  sshCfg,
 			Display:   disp,
 			Labels:    labels,
+			Accounts:  accounts,
+			Workdir:   startDir,
+			NoMCP:     access.NoMCP,
+			Model:     model,
+			Ask:       ask,
 
+			NoCredentials:  access.NoCredentials,
 			RestartPolicy:  policy,
 			IdleTimeout:    idle,
 			AllowSensitive: o.AllowSensitive,
@@ -636,14 +691,31 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	return p, spec, nil
 }
 
+// movedStartDir returns the start folder of a moved sandbox in the form of a
+// create request: relative for a folder in the working folder of the
+// source, else absolute. It is empty when the manifest has no valid path.
+func movedStartDir(sb move.Sandbox) string {
+	switch {
+	case !isAbsClean(sb.StartDir):
+		return ""
+	case sb.Workdir == "" || !guestWithin(sb.StartDir, sb.Workdir):
+		return sb.StartDir
+	case sb.StartDir == sb.Workdir:
+		return "."
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(sb.StartDir, sb.Workdir), "/")
+}
+
 // secretWarnings returns the warnings about the secrets of the manifest:
 // secret values never move.
 func (m *manager) secretWarnings(man *move.Manifest) []string {
 	var out []string
 	globals := map[string]bool{}
+	have := map[[2]string]bool{}
 	if m.sec != nil {
 		if list, err := m.sec.List(); err == nil {
 			for _, en := range list {
+				have[[2]string{en.Scope, en.Name}] = true
 				if en.Scope == secrets.ScopeGlobal {
 					globals[en.Name] = true
 				}
@@ -652,6 +724,12 @@ func (m *manager) secretWarnings(man *move.Manifest) []string {
 	}
 	var services, custom []string
 	for _, s := range man.Services {
+		if a := man.Sandbox.Accounts[s]; a != "" {
+			if !have[[2]string{secrets.AccountScope(a), s}] {
+				out = append(out, fmt.Sprintf("The sandbox uses the account %s for %s, and this host has no secret for it. Set it with: sandpit secret set %s --account %s", a, s, s, a))
+			}
+			continue
+		}
 		if !globals[s] {
 			services = append(services, s)
 		}
@@ -681,8 +759,13 @@ func (m *manager) secretWarnings(man *move.Manifest) []string {
 
 // moveRules converts the rules of the manifest into rules of the scope
 // name. A rule of an environment file becomes a user rule. The engine
-// gives each rule its ID. skipped counts the rules with another source.
-func moveRules(in []move.Rule, name string) (out []policy.Rule, skipped int) {
+// gives each rule its ID. warnings tells about the rules that moveRules
+// leaves out: the rules with another source, the groups that this version
+// does not have, and the allow rules for localhost, which have no effect and
+// which the engine refuses.
+func moveRules(in []move.Rule, name string) (out []policy.Rule, warnings []string) {
+	skipped, loopback := 0, 0
+	var unknown []string
 	for _, r := range in {
 		src := policy.Source(r.Source)
 		switch src {
@@ -693,17 +776,50 @@ func moveRules(in []move.Rule, name string) (out []policy.Rule, skipped int) {
 			skipped++
 			continue
 		}
+		groups := slices.Clone(r.Groups)
+		hosts := slices.Clone(r.Hosts)
+		if policy.Kind(r.Kind) == policy.KindGroup {
+			hosts = nil
+			groups = slices.DeleteFunc(groups, func(g string) bool {
+				if _, ok := policy.GroupByName(g); ok {
+					return false
+				}
+				unknown = append(unknown, g)
+				return true
+			})
+			if len(groups) == 0 {
+				continue
+			}
+		} else if policy.Action(r.Decision) == policy.Allow {
+			hosts = slices.DeleteFunc(hosts, func(h string) bool { return policy.CheckLoopbackHost(h) != nil })
+			if len(hosts) == 0 {
+				loopback++
+				continue
+			}
+		}
 		out = append(out, policy.Rule{
 			Action:  policy.Action(r.Decision),
 			Kind:    policy.Kind(r.Kind),
-			Hosts:   slices.Clone(r.Hosts),
+			Hosts:   hosts,
+			Groups:  groups,
 			Methods: slices.Clone(r.Methods),
 			Paths:   slices.Clone(r.Paths),
 			Sandbox: name,
 			Source:  src,
 		})
 	}
-	return out, skipped
+	if skipped > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d rules of the sandbox have a source that does not move, so they are left out.", skipped))
+	}
+	if loopback > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d rules of the sandbox allow localhost, which is the sandbox itself. They have no effect, so they are left out.", loopback))
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		warnings = append(warnings, "This version of Sandpit does not have these groups of hosts, so the rules for them are left out: "+
+			listNames(slices.Compact(unknown))+". Update Sandpit on this host, or allow the hosts with: sandpit policy allow network HOST --sandbox "+name)
+	}
+	return out, warnings
 }
 
 // movePorts converts the ports of the manifest. A port that is not valid
@@ -1186,10 +1302,18 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	// The import holds the operation lock of e now. Up to runCreate, a
 	// failure removes the sandbox here.
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			unlockEntry(e)
+		}
+	}
+	defer unlock()
 	var made []string
 	fail := func(err error) (*Sandbox, *templates.Template, error) {
 		m.rollback(e, mv.plan.drv, err)
-		unlockEntry(e)
+		unlock()
 		m.removeImported(made)
 		return nil, nil, err
 	}
@@ -1228,7 +1352,7 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	warnings = append(warnings, w...)
 	for _, p := range spec.ports {
-		if _, err := m.publishPortMapping(ctx, id, p); err != nil {
+		if _, err := m.publishPortMapping(ctx, id, p, publishOptions{}); err != nil {
 			warnings = append(warnings, fmt.Sprintf("The port %s is not published: %s", p.HostAddr(), asError(err, CodeInternal).Message))
 		}
 	}
@@ -1247,6 +1371,7 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	// runCreate releases the operation lock, and removes the sandbox when
 	// it fails.
+	locked = false
 	sb, _, err := m.runCreate(ctx, e, mv.plan, opID)
 	release()
 	if err != nil && sb == nil {
@@ -1535,7 +1660,13 @@ func copySparse(src, dst string) (err error) {
 // sandbox sb made (movedTemplate). doRemove runs it after the entry is
 // gone. A template that another sandbox uses stays.
 func (m *manager) removeMovedTemplate(sb *Sandbox) {
-	if m.tpl == nil || sb.Template.Digest == "" {
+	if m.tpl == nil {
+		return
+	}
+	if sb.Template.Digest == "" {
+		// A stop of the daemon during the import left a sandbox that does
+		// not know its template.
+		m.removeLostMoves()
 		return
 	}
 	t, err := m.tpl.Get(sb.Template.Digest)
@@ -1549,6 +1680,65 @@ func (m *manager) removeMovedTemplate(sb *Sandbox) {
 	default:
 		m.log.Warn("cannot remove the template of a moved sandbox", "sandbox", sb.Name, "template", t.ID, "err", cleanText(err.Error(), maxErrText))
 	}
+}
+
+// removeLostMoves removes the templates of moved sandboxes that are gone: a
+// stop of the daemon during an import or a remove leaves them. A template
+// that another sandbox uses stays.
+func (m *manager) removeLostMoves() {
+	if m.tpl == nil {
+		return
+	}
+	for _, t := range m.tpl.List() {
+		id := movedTemplateID(t)
+		if id == "" {
+			continue
+		}
+		m.mu.Lock()
+		used := false
+		for have := range m.byID {
+			used = used || strings.HasPrefix(have, id)
+		}
+		m.mu.Unlock()
+		if used {
+			continue
+		}
+		switch err := m.tpl.Remove(t.Digest, m.digestInUse); {
+		case err == nil:
+			m.log.Info("removed the template of a moved sandbox that is gone", "template", t.ID)
+		case errors.Is(err, templates.ErrNotFound), errors.Is(err, templates.ErrInUse):
+		default:
+			m.log.Warn("cannot remove the template of a moved sandbox that is gone", "template", t.ID, "err", cleanText(err.Error(), maxErrText))
+		}
+	}
+}
+
+// movedTemplateID returns the first 8 digits of the ID of the sandbox
+// whose import made the template t, or "" when no import made it
+// (movedTemplate).
+func movedTemplateID(t *templates.Template) string {
+	id := t.Config.Labels[LabelMovedSandbox]
+	if len(t.Refs) > 0 || t.Ref != "" {
+		ref := t.Ref
+		if len(t.Refs) > 0 {
+			ref = t.Refs[0]
+		}
+		_, id, _ = strings.Cut(strings.TrimPrefix(ref, "docker.io/"), ":")
+	}
+	if len(id) < 8 {
+		return ""
+	}
+	id = id[:8]
+	// movedTemplate checks each reference. It compares the label with the
+	// full ID.
+	full := id
+	if l := t.Config.Labels[LabelMovedSandbox]; strings.HasPrefix(l, id) {
+		full = l
+	}
+	if !movedTemplate(t, full) {
+		return ""
+	}
+	return id
 }
 
 // firstErrWriter keeps the first write error of w. It also counts the

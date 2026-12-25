@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/itbm-labs/sandpit/internal/diskspace"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/vmm/openvmm"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 	"github.com/itbm-labs/sandpit/internal/vmm/vz"
@@ -31,23 +32,29 @@ Commands:
   rm -- <dir>...                      remove sandbox folders
   du -- <dir>                         print the bytes that a folder uses on
                                       the disk
+  give-back --root <uid> [--root-only] [--since <ns>] [--timeout <time>]
+         [--dry-run] [--skip <path>]... -- <path>...
+                                      give files of subordinate IDs back to
+                                      the user (gVisor with no root)
   export --src <dir> --plan <json> [--userxattr] [--exclude <path>]...
          [--max-bytes <n>] [--max-entries <n>] [--stats-fd <n>]
                                       write the changes of a stopped gVisor
                                       sandbox as an image layer (tar) to
                                       standard output
-  review-list --src <dir> --plan <json>
+  review-list --src <dir> --plan <json> [--no-hash]
                                       write the entries of the review
-                                      overlay of a stopped gVisor sandbox
-                                      to standard output
+                                      overlay of a gVisor sandbox to
+                                      standard output
   review-get --src <dir> --plan <json>
                                       read a JSON path list on standard
                                       input and write these entries of the
-                                      review overlay of a stopped gVisor
-                                      sandbox as a tar stream to standard
-                                      output
+                                      review overlay of a gVisor sandbox as
+                                      a tar stream to standard output
   review-refresh                      refresh the review overlay of a running
                                       gVisor sandbox for its helper
+  shadow-keep                         keep the shadow files and folders of a
+                                      running gVisor sandbox over their paths
+                                      for its helper
   probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs
   probe --krun --dir <dir> --libkrun <file> --libkrunfw <file>
                                       check KVM, libkrun and the jail of the
@@ -66,6 +73,9 @@ Commands:
 
 // refreshCommand is the command of the refresher (refresh_linux.go).
 const refreshCommand = "review-refresh"
+
+// keepCommand is the command of the shadow keeper (shadow_linux.go).
+const keepCommand = "shadow-keep"
 
 func main(args []string) int {
 	if len(args) == 0 {
@@ -89,6 +99,8 @@ func main(args []string) int {
 		return runRemove(args[1:])
 	case "du":
 		return runDiskUsage(args[1:])
+	case ownership.Command:
+		return runGiveBack(args[1:])
 	case "export":
 		return runExport(args[1:])
 	case "review-list":
@@ -97,6 +109,8 @@ func main(args []string) int {
 		return runReviewGet(args[1:])
 	case refreshCommand:
 		return runReviewRefresh(args[1:])
+	case keepCommand:
+		return runShadowKeep(args[1:])
 	case "probe":
 		return runProbe(args[1:])
 	case "connect":

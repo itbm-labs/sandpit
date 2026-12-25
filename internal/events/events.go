@@ -30,6 +30,10 @@ const (
 	// "state", "error"}. The state is "listening", "stopped", "failed" or
 	// "removed".
 	TypePortState = "port.state"
+	// TypePortListen is sent when a program in a sandbox starts or stops to
+	// listen on a TCP port that a published port can reach. Data: a
+	// PortListenEvent as JSON.
+	TypePortListen = "port.listen"
 	// TypeSSHSignature is sent for each signature request to the SSH agent
 	// of a sandbox. Data: {"sandbox", "fingerprint", "comment", "purpose",
 	// "decision", "scope"}. The data never contains the data to sign or
@@ -83,9 +87,12 @@ const (
 	AlertCredentialMisuse = "credential-misuse"
 	AlertGitHookRestored  = "git-hook-restored"
 	AlertGitConfig        = "git-config"
-	AlertHardLink         = "hard-link"
-	AlertNetworkFolder    = "network-folder"
-	AlertDiskLimit        = "disk-limit"
+	// AlertHostFile tells that a file of a workspace changed that programs
+	// of the host run commands from, for example .vscode/tasks.json.
+	AlertHostFile      = "host-file"
+	AlertHardLink      = "hard-link"
+	AlertNetworkFolder = "network-folder"
+	AlertDiskLimit     = "disk-limit"
 	// AlertDiskUsage tells that the disk of a sandbox nears its limit, or
 	// that a sandbox starts above its limit.
 	AlertDiskUsage = "disk-usage"
@@ -114,11 +121,41 @@ const (
 	// AlertCredentialRate tells that a credential binding of a sandbox is
 	// over its rate limit.
 	AlertCredentialRate = "credential-rate"
+	// AlertCredentialRejected tells that a server refused a secret that
+	// the gateway wrote into a request, for example with HTTP 401.
+	AlertCredentialRejected = "credential-rejected"
+	// AlertOwnCredential tells that a sandbox used a credential that is not
+	// from the gateway for a model API or a code host, while the
+	// setting credentials.only_injected is on. The gateway blocked the
+	// request.
+	AlertOwnCredential = "own-credential"
 	// AlertAutoRemove tells that the daemon did not remove a sandbox with
 	// automatic removal after its stop, for example because the user did
 	// not apply the changes of review mode.
 	AlertAutoRemove = "auto-remove"
 )
+
+// States of the PortListenEvent.
+const (
+	PortListenOpen   = "open"
+	PortListenClosed = "closed"
+)
+
+// PortListenEvent is the data of a TypePortListen event. The port and the
+// process come from the guest and are untrusted. The process has no control
+// character.
+type PortListenEvent struct {
+	Sandbox string `json:"sandbox"`
+	// GuestPort is the TCP port in the guest.
+	GuestPort uint16 `json:"guest_port"`
+	// State is PortListenOpen or PortListenClosed.
+	State string `json:"state"`
+	// Process is the name of the program, or empty when the guest cannot
+	// tell it.
+	Process string `json:"process,omitempty"`
+	// Agent tells that the coding agent itself listens on the port.
+	Agent bool `json:"agent,omitempty"`
+}
 
 // Review actions of the Review event.
 const (

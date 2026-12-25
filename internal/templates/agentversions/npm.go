@@ -232,7 +232,8 @@ func checkDependencies(pins []officialtemplates.Pin, manifests []*manifest) erro
 		}
 	}
 	for i, m := range manifests {
-		if m == nil {
+		if m == nil || pins[i].Locked {
+			// The lock file has the dependencies of a locked package.
 			continue
 		}
 		for _, name := range slices.Sorted(maps.Keys(m.Dependencies)) {

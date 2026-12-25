@@ -205,8 +205,11 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 			if err := checkPaths(it); err != nil {
 				return ri, err
 			}
+			if err := a.checkModel(ctx, it.Request); err != nil {
+				return ri, err
+			}
 			a.out.Progress(it.Key, "Removing sandbox "+cleanText(sb.Name, 128))
-			if err := a.remove(ctx, sb.Name); err != nil {
+			if err := a.remove(ctx, sb.Name, &ri); err != nil {
 				return ri, err
 			}
 			// The daemon removes the MCP server definitions of the scope
@@ -285,7 +288,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 		// Remove the sandbox also when ctx is cancelled.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if rerr := a.remove(rctx, sb.Name); rerr != nil {
+		if rerr := a.remove(rctx, sb.Name, &ri); rerr != nil {
 			a.warn(&ri, "cannot remove the new sandbox "+cleanText(sb.Name, 128)+": "+cleanText(rerr.Error(), 512))
 			ri.Action = action
 			return ri, err
@@ -404,7 +407,7 @@ func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sa
 	}
 	op, err := a.c.CreateSandbox(ctx, it.Request)
 	if err != nil {
-		return nil, createError(err)
+		return nil, createError(oldModelErr(err))
 	}
 	wait := func() (*api.Operation, error) { return a.wait(ctx, it.Key, op) }
 	if it.Request.Kits != nil && a.o.WaitKits != nil {
@@ -488,7 +491,7 @@ func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri
 	a.out.Progress(key, "Removing the new sandbox "+cleanText(name, 128)+", because it is not complete")
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	if err := a.remove(rctx, name); err != nil {
+	if err := a.remove(rctx, name, ri); err != nil {
 		a.warn(ri, "cannot remove the new sandbox "+cleanText(name, 128)+": "+cleanText(err.Error(), 512))
 	}
 }
@@ -568,8 +571,10 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		changed = true
 	}
 	for _, r := range live.AddRules {
-		a.out.Progress(s.Key, "Adding the env rule: "+ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
-		if _, err := a.c.CreatePolicyRule(ctx, r); err != nil {
+		a.out.Progress(s.Key, "Adding the env rule: "+createRuleText(r))
+		if _, err := a.c.CreatePolicyRule(ctx, r); client.IsNoGroups(err) {
+			return changed, fmt.Errorf("the daemon does not have groups of hosts, because it is older than this CLI; update the daemon, or write the hosts of the group %s in network.allow (sandpit policy groups shows them)", strings.Join(strs(r.Groups), ", "))
+		} else if err != nil {
 			return changed, err
 		}
 		changed = true
@@ -590,6 +595,9 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		}
 		if got != nil && got.State != nil && *got.State == api.PortStateFailed {
 			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(*got)+portError(*got))
+		} else if got != nil && p.HostPort == 0 {
+			// The daemon selected the host port.
+			a.out.Progress(s.Key, "Published "+portText(*got))
 		}
 		changed = true
 	}
@@ -669,7 +677,7 @@ func (a *applier) askSecrets(ctx context.Context, key string, changes []SecretCh
 		if a.o.Prompter == nil {
 			return fmt.Errorf("%w: the custom secret %s of the entry %s needs a value", ErrNeedInput, sc.Name, key)
 		}
-		prompt := fmt.Sprintf("Value of the custom secret %s for the host %s (entry %s)", sc.Name, quote(sc.Spec.Host, 128), key)
+		prompt := fmt.Sprintf("Value of the custom secret %s for %s (entry %s)", sc.Name, customText(specHosts(sc.Spec), nil), key)
 		value, err := a.o.Prompter.Secret(ctx, prompt)
 		if err != nil {
 			return err
@@ -789,13 +797,20 @@ func (a *applier) stop(ctx context.Context, name string) (*api.Sandbox, error) {
 	return sb, err
 }
 
-// remove removes a sandbox and its disk, also when it runs.
-func (a *applier) remove(ctx context.Context, name string) error {
+// remove removes a sandbox and its disk, also when it runs. It adds the
+// warnings of the daemon to ri, for example about commits that the remove
+// deleted.
+func (a *applier) remove(ctx context.Context, name string, ri *ResultItem) error {
 	op, err := a.c.RemoveSandbox(ctx, name, true)
 	if err != nil {
 		return err
 	}
-	_, err = a.c.Wait(ctx, op.Id)
+	op, err = a.c.Wait(ctx, op.Id)
+	if err == nil && op.Sandbox != nil && op.Sandbox.Warnings != nil {
+		for _, w := range *op.Sandbox.Warnings {
+			a.warn(ri, cleanText(w, 1024))
+		}
+	}
 	return err
 }
 
@@ -904,7 +919,7 @@ func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
 	}
 	if remove {
 		a.out.Progress(ri.Key, "Removing sandbox "+cleanText(sb.Name, 128))
-		if err := a.remove(ctx, sb.Name); err != nil {
+		if err := a.remove(ctx, sb.Name, ri); err != nil {
 			return err
 		}
 		ri.Action, ri.State, ri.Sandbox = ResultRemoved, "", nil

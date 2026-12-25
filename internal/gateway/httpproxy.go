@@ -22,6 +22,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
@@ -49,6 +50,9 @@ type plainTarget struct {
 	// the guest connected to a placeholder address.
 	mapIP netip.Addr
 	port  uint16
+	// early is the dial that the gateway made before the guest spoke, or
+	// nil. Only a failed dial counts (see earlyDial.failed).
+	early *earlyDial
 }
 
 // httpProxy serves HTTP requests of one guest connection and sends them
@@ -66,6 +70,11 @@ type httpProxy struct {
 	active activeCount
 	// pins are the addresses of the hosts that the gateway dials by name.
 	pins pins
+	// earlyUsed tells that a request got the error of plainTarget.early.
+	// The next request dials.
+	earlyUsed atomic.Bool
+	// connected tells that a request got a connection to a server.
+	connected atomic.Bool
 }
 
 // reqInfo is the state of one proxied request. The request context
@@ -77,9 +86,12 @@ type reqInfo struct {
 	hostHdr  string
 	credHost string
 	tls      bool
-	strip    bool // remove Accept-Encoding, so that scrubbing sees plain bytes
-	method   string
-	path     string
+	// bound tells that the gateway writes credentials into the requests to
+	// the host. It then asks for a body with no content coding, so that the
+	// scrub of the response sees plain bytes.
+	bound  bool
+	method string
+	path   string
 	// h2c tells that the guest sent the request with HTTP/2 on a plain
 	// connection.
 	h2c bool
@@ -99,13 +111,20 @@ type reqInfo struct {
 
 	mu       sync.Mutex
 	misuseE  *credentials.Misuse
+	placeE   *credentials.PlaceError
 	denied   *dialDenied
+	scrubE   *credentials.ScrubError
 	remote   netip.Addr
 	upSent   atomic.Int64
 	upRecv   atomic.Int64
 	upgraded atomic.Bool
+	// connected tells that the request got a connection to a server.
+	connected atomic.Bool
 	// oauth tells that the OAuth endpoints handled the request.
 	oauth atomic.Bool
+	// note tells what a server or a credential helper did with a
+	// credential of the request, and why the request failed, for the record.
+	note string
 }
 
 func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
@@ -114,6 +133,52 @@ func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
 		ri.misuseE = m
 	}
 	ri.mu.Unlock()
+}
+
+// setPlace keeps the first request place error, and makes the record a
+// deny.
+func (ri *reqInfo) setPlace(e *credentials.PlaceError) {
+	ri.mu.Lock()
+	defer ri.mu.Unlock()
+	if ri.placeE == nil {
+		ri.placeE = e
+		ri.denied = &dialDenied{ruleID: policy.RuleCredentialPlace, reason: placeReason(e)}
+	}
+}
+
+func (ri *reqInfo) getPlace() *credentials.PlaceError {
+	ri.mu.Lock()
+	defer ri.mu.Unlock()
+	return ri.placeE
+}
+
+// placeReason is the reason of a block for e.
+func placeReason(e *credentials.PlaceError) string { return sentence(e.Error()) }
+
+// sentence makes a sentence for a record of the text of an error.
+func sentence(t string) string {
+	return cleanText(strings.ToUpper(t[:1])+t[1:]+".", 600)
+}
+
+// addNote adds a sentence about a credential or a failure to the record.
+func (ri *reqInfo) addNote(s string) {
+	if s == "" {
+		return
+	}
+	ri.mu.Lock()
+	ri.note += " " + s
+	ri.mu.Unlock()
+}
+
+// setScrubError keeps err when it is the error of a response that the
+// gateway cannot check for secret values.
+func (ri *reqInfo) setScrubError(err error) {
+	var se *credentials.ScrubError
+	if errors.As(err, &se) {
+		ri.mu.Lock()
+		ri.scrubE = se
+		ri.mu.Unlock()
+	}
 }
 
 func (ri *reqInfo) getMisuse() *credentials.Misuse {
@@ -213,6 +278,11 @@ func (p *httpProxy) transport() *http.Transport {
 		IdleConnTimeout:       idleConnTimeout,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: time.Second,
+		// The gateway sends the body of the server with no change. With
+		// compression on, the transport asks for gzip when the guest did
+		// not, and decodes the answer: a downloaded file then gets other
+		// bytes and no length.
+		DisableCompression: true,
 		// Responses of model APIs can take minutes, so there is no
 		// response header timeout.
 		MaxResponseHeaderBytes: 1 << 20,
@@ -240,7 +310,13 @@ func (p *httpProxy) proxy(req *http.Request) (*url.URL, error) {
 	if ri == nil || ri.tls || ri.h2c {
 		return nil, nil
 	}
-	proxy, err := p.f.g.plainProxy(req.Context(), p.f.sb, ri.u)
+	u := *ri.u
+	ri.mu.Lock()
+	if ri.pin != nil {
+		u.addrs, u.proxyCheck = ri.pin.addrs, ri.pin.proxyCheck
+	}
+	ri.mu.Unlock()
+	proxy, err := p.f.g.plainProxy(req.Context(), p.f.sb, &u)
 	if err != nil || proxy == nil {
 		return nil, err
 	}
@@ -268,6 +344,11 @@ func (p *httpProxy) dial(ctx context.Context, network, addr string) (net.Conn, e
 		return nil, &dialDenied{ruleID: policy.RuleInvalidRequest, reason: "The gateway has no decision for this destination."}
 	}
 	u := *ri.u
+	if p.pt != nil {
+		if err := p.pt.early.failed(&u); err != nil && p.earlyUsed.CompareAndSwap(false, true) {
+			return nil, err
+		}
+	}
 	if !u.byName() {
 		return p.f.g.dialUpstream(ctx, p.f.sb, &u)
 	}
@@ -277,7 +358,7 @@ func (p *httpProxy) dial(ctx context.Context, network, addr string) (net.Conn, e
 	if pin == nil {
 		return nil, errors.New("the request ended before the gateway connected")
 	}
-	u.addrs = pin.addrs
+	u.addrs, u.proxyCheck = pin.addrs, pin.proxyCheck
 	c, err := p.f.g.dialUpstream(ctx, p.f.sb, &u)
 	if err != nil {
 		p.pins.release(pin)
@@ -298,8 +379,8 @@ func (p *httpProxy) rewrite(pr *httputil.ProxyRequest) {
 			pr.Out.Header[k] = v
 		}
 	}
-	if ri.strip {
-		pr.Out.Header.Del("Accept-Encoding")
+	if ri.bound {
+		pr.Out.Header.Set("Accept-Encoding", "identity")
 	}
 	// A protocol upgrade turns the connection into a stream with no
 	// checks of each request. The gateway allows only WebSocket when HTTP
@@ -334,7 +415,8 @@ func upgradeHasToken(v, proto string) bool {
 // endpoints to Options.OAuth and scrubs responses. The order is: load the
 // values (with a refresh of an OAuth record that expires soon), the
 // credential check and injection, the OAuth endpoints, the upstream
-// request, the scrub of the response.
+// request, the check for a refused credential (sendWithCreds), the scrub of
+// the response.
 type roundTripper struct{ p *httpProxy }
 
 func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -348,13 +430,13 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	// of the same values, so that a store failure or a new value in
 	// between cannot let an injected value through.
 	var vals *credentials.Values
-	if inj != nil && creds != nil {
+	if inj != nil && (creds != nil || inj.HostKeys(ri.credHost) != credentials.KeysAny) {
 		var err error
 		if vals, err = inj.LoadContext(req.Context(), creds); err != nil {
 			return nil, fmt.Errorf("credentials: %w", err)
 		}
 		before := req.Header.Clone()
-		m, err := vals.Prepare(req, ri.credHost, ri.tls)
+		m, err := vals.PrepareGuest(req, ri.credHost, ri.tls)
 		if err != nil {
 			return nil, fmt.Errorf("credentials: %w", err)
 		}
@@ -363,6 +445,9 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		if names := changedHeaders(before, req.Header); len(names) > 0 {
 			p.f.log.Debug("gateway: credentials written", "host", ri.u.label(), "headers", names)
+		}
+		if vals.OwnKeyRemoved() {
+			ri.addNote(ownKeyNote)
 		}
 		if req.Body != nil && req.Body != http.NoBody {
 			req.Body = &misuseBody{ReadCloser: req.Body, ri: ri}
@@ -376,15 +461,30 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
-	send := func(req *http.Request) (*http.Response, error) { return p.send(req, ri, vals) }
+	send := func(req *http.Request) (*http.Response, error) { return p.sendWithCreds(req, ri, vals) }
+	// read is send for an answer that the gateway itself reads. The OAuth
+	// endpoints and docker-auth@1 remove the Accept-Encoding of the guest.
+	read := func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Accept-Encoding") != "" {
+			return send(req)
+		}
+		req.Header.Set("Accept-Encoding", "identity")
+		resp, err := send(req)
+		if err == nil {
+			credentials.DecodeResponse(resp)
+		}
+		return resp, err
+	}
 	var resp *http.Response
 	var err error
 	if kp := p.kitOAuthEndpoint(ri, req); kp != nil {
 		ri.oauth.Store(true)
-		resp, err = p.kitOAuthRoundTrip(req, ri, kp, send)
+		resp, err = p.kitOAuthRoundTrip(req, ri, kp, read)
 	} else if osb := p.oauthSandbox(ri); osb != nil && p.f.g.opts.OAuth.Match(osb, ri.credHost, req) {
 		ri.oauth.Store(true)
-		resp, err = p.f.g.opts.OAuth.RoundTrip(req, osb, ri.credHost, send)
+		resp, err = p.f.g.opts.OAuth.RoundTrip(req, osb, ri.credHost, read)
+	} else if dx.ReadsAnswer() {
+		resp, err = read(req)
 	} else {
 		resp, err = send(req)
 	}
@@ -392,10 +492,18 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		if m := ri.getMisuse(); m != nil {
 			return nil, m
 		}
+		if e := ri.getPlace(); e != nil {
+			return nil, e
+		}
 		return nil, err
 	}
 	if vals != nil {
-		vals.ScrubResponse(resp)
+		if err := vals.ScrubHost(resp, ri.bound); err != nil {
+			return nil, err
+		}
+		if ri.bound && resp.Body != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+			resp.Body = &scrubbedBody{ReadCloser: resp.Body, ri: ri}
+		}
 	}
 	if err := dx.Response(resp); err != nil {
 		_ = resp.Body.Close()
@@ -412,6 +520,54 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// Notes of a Git read that goes with no credential (credentials.Values).
+const (
+	gitRetryNote = "The gateway sent the Git request again with no secret, because the server refused the secret and the repository can be public."
+	gitDropNote  = "The gateway sent the Git request with no secret, because the server refused the github secret before."
+)
+
+// ownKeyNote is the note of a request that lost a credential that is not from
+// the gateway (credentials.Values.OwnKeyRemoved).
+const ownKeyNote = "The request also had a credential that is not from the gateway. The gateway removed it, because the setting credentials.only_injected is on."
+
+// sendWithCreds is send. It also looks for an answer that refuses a
+// credential of the request (credentials.Values.Answered). A Git read whose
+// credential GitHub refuses gets a second try with no credential. When the
+// second try fails too, the guest gets the first answer.
+func (p *httpProxy) sendWithCreds(req *http.Request, ri *reqInfo, vals *credentials.Values) (*http.Response, error) {
+	if vals == nil || ri.oauth.Load() {
+		return p.send(req, ri, vals)
+	}
+	if vals.DropForGitRead(req) {
+		ri.addNote(gitDropNote)
+	}
+	resp, err := p.send(req, ri, vals)
+	if err != nil {
+		return nil, err
+	}
+	// The note of the answer ends with a command, so it is the last note.
+	note := vals.Answered(resp, ri.credHost)
+	defer func() { ri.addNote(note) }()
+	if resp.StatusCode != http.StatusUnauthorized {
+		return resp, nil
+	}
+	again, ok := vals.GitReadRetry(req)
+	if !ok {
+		return resp, nil
+	}
+	second, err := p.send(again, ri, vals)
+	if err != nil {
+		return resp, nil
+	}
+	if second.StatusCode >= 400 {
+		_ = second.Body.Close()
+		return resp, nil
+	}
+	_ = resp.Body.Close()
+	ri.addNote(gitRetryNote)
+	return second, nil
+}
+
 // send sends a request upstream: the address check of the host, then the
 // transport. vals scrub the headers of 1xx answers; the caller scrubs the
 // final answer.
@@ -426,6 +582,8 @@ func (p *httpProxy) send(req *http.Request, ri *reqInfo, vals *credentials.Value
 	// proxyConn). It also scrubs the headers of 1xx answers, which the
 	// reverse proxy copies to the guest before the final answer comes.
 	trace := &httptrace.ClientTrace{GotConn: func(ci httptrace.GotConnInfo) {
+		ri.connected.Store(true)
+		p.connected.Store(true)
 		if ip, ok := remoteIP(ci.Conn); ok && !ri.u.isHostService() {
 			ri.mu.Lock()
 			ri.remote = ip
@@ -478,6 +636,15 @@ func (p *httpProxy) checkAddrs(ctx context.Context, ri *reqInfo) error {
 		ri.pin = pin
 		ri.mu.Unlock()
 	}
+	if len(pin.addrs) == 0 {
+		// Only the upstream proxy resolves the name (see proxyresolve.go).
+		d := ri.dec
+		d.Reason += proxyResolvesNote
+		ri.mu.Lock()
+		ri.addrDec = &d
+		ri.mu.Unlock()
+		return nil
+	}
 	d := p.f.decideAddrs(ri.preq, pin.addrs, ri.dec)
 	if d.Action != policy.Allow {
 		return &dialDenied{ruleID: d.RuleID, reason: d.Reason}
@@ -508,8 +675,8 @@ func changedHeaders(a, b http.Header) []string {
 	return names
 }
 
-// misuseBody keeps the misuse that the credential check finds in a
-// request body.
+// misuseBody keeps the misuse, or the placeholder in the wrong place, that
+// the credential check finds in a request body.
 type misuseBody struct {
 	io.ReadCloser
 	ri *reqInfo
@@ -519,9 +686,27 @@ func (b *misuseBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if err != nil && err != io.EOF {
 		var m *credentials.Misuse
+		var pe *credentials.PlaceError
 		if errors.As(err, &m) {
 			b.ri.setMisuse(m)
+		} else if errors.As(err, &pe) {
+			b.ri.setPlace(pe)
 		}
+	}
+	return n, err
+}
+
+// scrubbedBody keeps the error of a response body that the gateway cannot
+// check for secret values, for the record of the request.
+type scrubbedBody struct {
+	io.ReadCloser
+	ri *reqInfo
+}
+
+func (b *scrubbedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		b.ri.setScrubError(err)
 	}
 	return n, err
 }
@@ -555,7 +740,33 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		if ri != nil {
 			ri.setMisuse(m)
 		}
-		writeBlocked(w, hostLabel(ri), misuseRule(m), m.Error(), true)
+		writeBlocked(w, p.blockOf(ri, misuseRule(m), m.Error()), true)
+		return
+	}
+	var pe *credentials.PlaceError
+	if errors.As(err, &pe) {
+		if ri != nil {
+			ri.setPlace(pe)
+		}
+		b := p.blockOf(ri, policy.RuleCredentialPlace, placeReason(pe))
+		b.place = pe
+		writeBlocked(w, b, false)
+		return
+	}
+	var ok *credentials.OwnKeyError
+	if errors.As(err, &ok) {
+		reason := sentence(ok.Error())
+		if ri != nil {
+			ri.mu.Lock()
+			ri.denied = &dialDenied{ruleID: policy.RuleOnlyInjected, reason: reason}
+			ri.mu.Unlock()
+		}
+		b := p.blockOf(ri, policy.RuleOnlyInjected, reason)
+		b.ownKey = ok
+		writeBlocked(w, b, false)
+		if ok.Own {
+			p.f.ownKeyAlert(ok.Host, reason)
+		}
 		return
 	}
 	if dd := asDialDenied(err); dd != nil {
@@ -564,7 +775,7 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 			ri.denied = dd
 			ri.mu.Unlock()
 		}
-		writeBlocked(w, hostLabel(ri), dd.ruleID, dd.reason, false)
+		writeBlocked(w, p.blockOf(ri, dd.ruleID, dd.reason), false)
 		return
 	}
 	// The OAuth endpoints refuse a request that would give a real
@@ -617,13 +828,48 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		_, _ = io.WriteString(w, msg)
 		return
 	}
+	// The credential helper of the secret of this host failed. The error
+	// of the helper stays on the host: the guest gets the name only.
+	var he *credentials.SecretError
+	if errors.As(err, &he) {
+		text := cleanText(he.Error(), 300)
+		if ri != nil {
+			ri.addNote(strings.ToUpper(text[:1]) + text[1:] + ".")
+		}
+		// The helper store logs the error and sends the alert.
+		p.f.log.Debug("gateway: a credential helper failed, so the request fails", "host", hostLabel(ri), "scope", he.Scope, "name", he.Name, "helper", he.Helper)
+		msg := "Sandpit gateway: " + text + ".\n" + he.Hint() + "\n"
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, msg)
+		return
+	}
+	// The gateway did not send the answer, because it cannot check it.
+	var se *credentials.ScrubError
+	if errors.As(err, &se) {
+		if ri != nil {
+			ri.setScrubError(err)
+		}
+		msg := "Sandpit gateway: " + cleanText(se.Error(), 600) + "\n"
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, msg)
+		return
+	}
 	p.f.log.Debug("gateway: upstream request failed", "host", hostLabel(ri), "err", err)
 	if errors.Is(err, context.Canceled) {
 		// The guest went away.
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
-	msg := "Sandpit gateway: the request to the upstream server failed: " + cleanText(err.Error(), 300) + "\n"
+	text := cleanText(err.Error(), 300)
+	if ri != nil {
+		// The record of the request then tells the cause of the status 502.
+		ri.addNote("The request to the upstream server failed: " + text)
+	}
+	msg := "Sandpit gateway: the request to the upstream server failed: " + text + "\n"
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
 	w.WriteHeader(http.StatusBadGateway)
@@ -657,6 +903,16 @@ func writeRateLimited(w http.ResponseWriter, host, reason string, retryAfter int
 	_, _ = io.WriteString(w, body)
 }
 
+// blockOf returns the block of a request that the gateway did not send.
+func (p *httpProxy) blockOf(ri *reqInfo, ruleID, reason string) block {
+	b := block{sandbox: p.f.sb.Name, ruleID: ruleID, reason: reason}
+	if ri != nil && ri.u != nil {
+		b.host, b.port = ri.u.label(), ri.u.port
+		b.method, b.path = ri.method, ri.path
+	}
+	return b
+}
+
 func hostLabel(ri *reqInfo) string {
 	if ri == nil || ri.u == nil {
 		return ""
@@ -669,7 +925,7 @@ func hostLabel(ri *reqInfo) string {
 type countWriter struct {
 	http.ResponseWriter
 	status int
-	n      int64
+	n      atomic.Int64
 	// busy is the time (Unix nanoseconds) when the write or the flush that
 	// runs began, or 0.
 	busy atomic.Int64
@@ -696,7 +952,7 @@ func (w *countWriter) Write(b []byte) (int, error) {
 	w.begin()
 	n, err := w.ResponseWriter.Write(b)
 	w.end()
-	w.n += int64(n)
+	w.n.Add(int64(n))
 	return n, err
 }
 
@@ -780,7 +1036,8 @@ func requestPath(r *http.Request) string {
 
 // splitHost reads a Host value: "host", "host:port", "[v6]" or
 // "[v6]:port". The host is in lower case with no trailing dot, and an IPv6
-// literal has no brackets. port is 0 when there is none.
+// literal has no brackets. An alias of host.sandpit.internal gives that
+// name. port is 0 when there is none.
 func splitHost(s string) (string, uint16, bool) {
 	if s == "" {
 		return "", 0, true
@@ -807,7 +1064,7 @@ func splitHost(s string) (string, uint16, bool) {
 	if h == "" || strings.ContainsAny(h, "[]:@/ ") {
 		return "", 0, false
 	}
-	return h, port, true
+	return netconf.Canonical(h), port, true
 }
 
 // target finds the destination of one request. It returns an HTTP status
@@ -932,7 +1189,7 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec.Method = cleanText(r.Method, 32)
 	rec.Path = cleanText(path, 2048)
 	if d.Action != policy.Allow {
-		writeBlocked(w, u.label(), d.RuleID, d.Reason, false)
+		writeBlocked(w, f.blocked(u, d).request(r.Method, path), false)
 		rec.Status = http.StatusForbidden
 		rec.DurationMS = time.Since(start).Milliseconds()
 		f.audit(rec)
@@ -959,7 +1216,7 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.ic != nil || u.tls {
 		ri.scheme, ri.tls = "https", true
 		inj := f.g.opts.Injector
-		ri.strip = inj != nil && f.creds != nil && inj.Bound(f.creds, ri.credHost)
+		ri.bound = inj != nil && f.creds != nil && inj.Bound(f.creds, ri.credHost)
 	}
 	cw := &countWriter{ResponseWriter: w}
 	var body *countBody
@@ -967,34 +1224,46 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body = &countBody{ReadCloser: r.Body}
 		r.Body = body
 	}
-	// The record is written also when the reverse proxy aborts the
-	// handler with a panic.
-	defer func() {
+	// live writes the state of the request into its record.
+	live := func(rec *audit.Record) {
 		ri.mu.Lock()
-		p.pins.release(ri.pin)
+		defer ri.mu.Unlock()
 		if ri.addrDec != nil {
 			rec.RuleID = ri.addrDec.RuleID
 			rec.Reason = ri.addrDec.Reason
 		}
+		if ri.remote.IsValid() {
+			rec.IP = ri.remote.String()
+		}
+		if body != nil {
+			rec.BytesSent = body.n.Load()
+		}
+		rec.BytesSent += ri.upSent.Load()
+		rec.BytesReceived = cw.n.Load() + ri.upRecv.Load()
+	}
+	// The record is written also when the reverse proxy aborts the
+	// handler with a panic.
+	defer func() {
+		live(&rec)
+		ri.mu.Lock()
+		p.pins.release(ri.pin)
 		denied := ri.denied != nil
 		if denied {
 			rec.Decision = string(policy.Deny)
 			rec.RuleID = ri.denied.ruleID
 			rec.Reason = ri.denied.reason
 		}
-		if ri.remote.IsValid() {
-			rec.IP = ri.remote.String()
+		if ri.scrubE != nil {
+			rec.Reason = cleanText(rec.Reason+" "+ri.scrubE.Error(), 1000)
+		}
+		if ri.note != "" {
+			rec.Reason = cleanText(rec.Reason+ri.note, 1000)
 		}
 		ri.mu.Unlock()
 		rec.Status = cw.status
 		if rec.Status == 0 && ri.upgraded.Load() {
 			rec.Status = http.StatusSwitchingProtocols
 		}
-		if body != nil {
-			rec.BytesSent = body.n.Load()
-		}
-		rec.BytesSent += ri.upSent.Load()
-		rec.BytesReceived = cw.n + ri.upRecv.Load()
 		rec.DurationMS = time.Since(start).Milliseconds()
 		if ri.oauth.Load() && !denied {
 			rec.Reason = cleanText(rec.Reason+" The gateway handled the OAuth endpoint, so the guest got no real token.", 1000)
@@ -1006,8 +1275,13 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.misuse(rec, m)
 			return
 		}
+		if !denied && !ri.connected.Load() {
+			f.auditFailed(rec)
+			return
+		}
 		f.audit(rec)
 	}()
+	defer f.opened(rec, start, live)()
 	ctx, cancel := f.requestContext(r)
 	defer cancel()
 	stopWatch := cw.watch(guestWriteStall, cancel)
@@ -1101,13 +1375,24 @@ func (f *flow) noCA(u *upstream, why string) policy.Decision {
 // data that it did not check.
 func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	if f.g.opts.CA == nil {
-		f.denyConn(outer, u.label(), u.ip, u.port, f.noCA(u, "The host needs TLS decryption, but the gateway has no CA."))
+		f.denyTLS(guest, outer, u.label(), u.ip, u.port, f.noCA(u, "The host needs TLS decryption, but the gateway has no CA."))
 		return
 	}
 	cfg, err := f.g.opts.CA.ServerConfig(u.label(), true)
 	if err != nil {
-		f.denyConn(outer, u.label(), u.ip, u.port, f.noCA(u, cleanText("The gateway cannot make a certificate for the host: "+err.Error(), 500)))
+		f.denyTLS(guest, outer, u.label(), u.ip, u.port, f.noCA(u, cleanText("The gateway cannot make a certificate for the host: "+err.Error(), 500)))
 		return
+	}
+	if u.host == netconf.HostName {
+		// The guest can use an alias of the name. The certificate then
+		// needs the alias.
+		cfg = cfg.Clone()
+		cfg.GetConfigForClient = func(hi *tls.ClientHelloInfo) (*tls.Config, error) {
+			if name := strings.TrimSuffix(strings.ToLower(hi.ServerName), "."); netconf.IsHostAlias(name) {
+				return f.g.opts.CA.ServerConfig(name, true)
+			}
+			return nil, nil
+		}
 	}
 	cc := &countConn{Conn: guest}
 	tracked := newTrackedConn(cc)
@@ -1117,7 +1402,7 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	cancel()
 	rec := f.record(outer, u.label(), u.ip, u.port, u.dec)
 	if err == nil {
-		if sni := tc.ConnectionState().ServerName; sni != "" && u.host != "" && !strings.EqualFold(strings.TrimSuffix(sni, "."), u.host) {
+		if sni := tc.ConnectionState().ServerName; sni != "" && u.host != "" && netconf.Canonical(strings.TrimSuffix(strings.ToLower(sni), ".")) != strings.ToLower(u.host) {
 			err = errors.New("the server name of the handshake is not the host of the decision")
 		}
 	}
@@ -1132,21 +1417,29 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 			rec.Reason = cleanText(kitHTTPOnlyText(u.label(), u.port)+" The gateway must decrypt TLS to check each request, but the TLS handshake with the guest failed: "+err.Error()+". The guest must trust the Sandpit CA, and it must not pin the certificate of the server.", 500)
 		}
 		rec.DurationMS = time.Since(f.start).Milliseconds()
-		rec = f.audit(rec)
+		rec = f.auditFailed(rec)
 		f.log.Debug("gateway: TLS handshake with the guest failed", "host", rec.Host, "err", rec.Reason)
 		return
 	}
 	p := newHTTPProxy(f, nil, u)
 	defer p.close()
 	if u.byName() {
-		p.pins.seed(u.hostPort(), u.addrs)
+		p.pins.seed(u)
 	}
 	var protos http.Protocols
 	protos.SetHTTP1(true)
 	protos.SetHTTP2(true)
+	live := func(r *audit.Record) { r.BytesSent, r.BytesReceived = cc.read.Load(), cc.written.Load() }
+	remove := f.opened(rec, f.start, live)
 	f.serveHTTP(tc, tracked.done, p, protos)
-	rec.BytesSent, rec.BytesReceived = cc.read.Load(), cc.written.Load()
+	remove()
+	live(&rec)
 	rec.DurationMS = time.Since(f.start).Milliseconds()
+	if !p.connected.Load() {
+		// The connection had no request, or no request got to a server.
+		f.auditFailed(rec)
+		return
+	}
 	f.audit(rec)
 }
 

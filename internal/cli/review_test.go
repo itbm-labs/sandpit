@@ -3,7 +3,9 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
@@ -11,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // The changes of the review sandbox of the tests. The patch has guest
@@ -334,10 +338,65 @@ func TestDiffPathsAndContext(t *testing.T) {
 	if q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff/patch"); q.Get("context") != "0" {
 		t.Errorf("-U 0 query = %v", q)
 	}
-	// A path that the daemon refuses.
+	// A path that is not in the workspace, and a path that the daemon refuses.
 	h.mustRun(125, "diff", "box", "../x")
+	if !strings.Contains(h.errs(), "Error: the PATH ../x is not in the workspace "+ws) {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(125, "diff", "box", "a\\b")
 	if !strings.Contains(h.errs(), "Error: path 1:") {
 		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
+// TestDiffBinary checks --binary, and the warning for a patch that git
+// apply refuses because it does not have the content of a binary file.
+func TestDiffBinary(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	patch := reviewPatch +
+		"diff --git a/img.png b/img.png\nindex 1111111..2222222 100644\nBinary files a/img.png and b/img.png differ\n" +
+		"diff --git a/new.bin b/new.bin\nnew file mode 100644\nindex 0000000..2222222\nBinary files /dev/null and b/new.bin differ\n" +
+		"diff --git a/n b/n\nindex 1111111..2222222 100644\n--- a/n\n+++ b/n\n@@ -1 +1 @@\n-Binary files a and b differ\n+Binary files \n"
+	h.srv.SetReview("box", api.ReviewDiff{Changes: reviewChanges()}, patch)
+	h.mustRun(0, "diff", "box")
+	if h.out() != patch {
+		t.Errorf("patch = %q", h.out())
+	}
+	if !strings.Contains(h.errs(), "2 binary files, so git apply refuses it. Add --binary") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff/patch"); q.Has("binary") {
+		t.Errorf("query = %v", q)
+	}
+	h.mustRun(0, "diff", "box", "--binary")
+	if q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff/patch"); q.Get("binary") != "true" {
+		t.Errorf("query = %v", q)
+	}
+	if !strings.Contains(h.errs(), "2 binary files, because") || strings.Contains(h.errs(), "Add --binary") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.srv.SetReview("box", api.ReviewDiff{Changes: reviewChanges()}, reviewPatch)
+	h.mustRun(0, "diff", "box", "--binary")
+	if strings.Contains(h.errs(), "binary") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
+// TestBinaryLines checks the count with writes of each size.
+func TestBinaryLines(t *testing.T) {
+	const patch = "Binary files a and b differ\n Binary files a\nBinary files c\n\nBinary\n files \nBinary files d"
+	for size := 1; size <= len(patch); size++ {
+		b := &binaryLines{}
+		for p := []byte(patch); len(p) > 0; {
+			n := min(size, len(p))
+			if m, err := b.Write(p[:n]); m != n || err != nil {
+				t.Fatalf("Write = %d, %v", m, err)
+			}
+			p = p[n:]
+		}
+		if b.n != 3 {
+			t.Errorf("size %d: %d lines, want 3", size, b.n)
+		}
 	}
 }
 
@@ -350,6 +409,10 @@ func TestDiffUsage(t *testing.T) {
 		{"diff", "box", "--name-only", "--name-status"},
 		{"diff", "box", "--format", "json", "--name-only"},
 		{"diff", "box", "--stat", "-U", "1"},
+		{"diff", "box", "--stat", "--binary"},
+		{"diff", "box", "--format", "json", "--binary"},
+		{"diff", "box", "--git"},
+		{"diff", "box", "--git", "--binary"},
 		{"diff", "box", "--format", "json", "-U", "1"},
 		{"diff", "box", "-U", "101"},
 		{"diff", "box", "-U", "-1"},
@@ -393,6 +456,142 @@ func TestDiffNoChangesAndErrors(t *testing.T) {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	h.mustRun(125, "diff", "nope")
+}
+
+// setHidden gives box the changes and the counts of the changes that are
+// not in the list.
+func setHidden(h *harness, git *api.ReviewGitChanges, ignored *api.ReviewIgnoredChanges, changes ...api.ReviewChange) {
+	h.srv.SetReview("box", api.ReviewDiff{Changes: changes, Git: git, Ignored: ignored}, reviewPatch)
+}
+
+// TestReviewHiddenNotice checks the lines that tell the commits of the
+// sandbox and the changes of the ignored paths.
+func TestReviewHiddenNotice(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	const useClone = " in its private .git folder. Apply never copies Git data. To get the commits of an agent, use clone mode.\n"
+	paths := []api.ReviewIgnoredPath{{Path: "node_modules", Changes: 8000}, {Path: "di\x1bst", Changes: 200}, {Path: "out", Changes: 7}, {Path: "tmp", Changes: 1}}
+	for _, tc := range []struct {
+		name    string
+		git     *api.ReviewGitChanges
+		ignored *api.ReviewIgnoredChanges
+		want    string
+	}{
+		{"nothing", &api.ReviewGitChanges{Changes: 3}, &api.ReviewIgnoredChanges{}, ""},
+		{"one commit", &api.ReviewGitChanges{Changes: 3, Commits: 1}, nil, "Sandbox box has 1 commit" + useClone},
+		{"unknown commits and a stash", &api.ReviewGitChanges{Commits: 2, CommitsUnknown: true, Stash: true}, nil,
+			"Sandbox box has at least 2 commits and a Git stash" + useClone},
+		{"new Git data", &api.ReviewGitChanges{CommitsUnknown: true}, nil, "Sandbox box has new Git data" + useClone},
+		{"ignored", nil, &api.ReviewIgnoredChanges{Changes: 8210, Paths: paths, MorePaths: 2},
+			"8210 changes in ignored paths (node_modules, \"di\\033st\", out and 3 more) are not in the list. Add --ignored to "},
+		{"one ignored", nil, &api.ReviewIgnoredChanges{Changes: 1, Paths: paths[3:]}, "1 change in ignored paths (tmp) is not in the list. Add --ignored to "},
+	} {
+		for _, changes := range [][]api.ReviewChange{nil, reviewChanges()} {
+			setHidden(h, tc.git, tc.ignored, changes...)
+			verb := map[string]string{"diff": "see them.\n", "apply": "apply them too.\n", "discard": "discard them too.\n"}
+			for name, args := range map[string][]string{
+				"diff": {"diff", "box"}, "apply": {"apply", "box", "--dry-run"}, "discard": {"apply", "box", "--discard", "--dry-run"},
+			} {
+				h.mustRun(0, args...)
+				want := tc.want
+				if strings.HasSuffix(want, "--ignored to ") {
+					want += verb[name]
+				}
+				if got := h.errs(); !strings.Contains(got, want) || want == "" && strings.Contains(got, ".git") {
+					t.Errorf("%s, %q with %d changes: stderr %q, want %q", tc.name, args, len(changes), got, want)
+				}
+				tip := "Tip: sandpit update box --shadow node_modules keeps the dependencies out of the review.\n"
+				if got := h.errs(); strings.Contains(got, tip) != (tc.name == "ignored") {
+					t.Errorf("%s, %q: stderr %q, want the tip only for many ignored changes", tc.name, args, got)
+				}
+				if strings.Contains(h.out(), "private .git") {
+					t.Errorf("%s, %q: stdout %q", tc.name, args, h.out())
+				}
+			}
+			// The JSON output has the counts, and stderr has no line.
+			h.mustRun(0, "diff", "box", "--format", "json")
+			if h.errs() != "" && tc.want != "" && strings.Contains(h.errs(), strings.TrimSuffix(tc.want, "\n")) {
+				t.Errorf("%s: stderr of JSON %q", tc.name, h.errs())
+			}
+			var d api.ReviewDiff
+			if err := json.Unmarshal([]byte(h.out()), &d); err != nil || d.Git == nil || d.Ignored == nil {
+				t.Errorf("%s: JSON %s, %v", tc.name, h.out(), err)
+			}
+		}
+	}
+}
+
+// TestReviewGitAndIgnoredFlags checks the parameters that --git and
+// --ignored send.
+func TestReviewGitAndIgnoredFlags(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	const diffPath, patchPath = "/v1/sandboxes/box/diff", "/v1/sandboxes/box/diff/patch"
+	gitChange := api.ReviewChange{Path: ".git/config", Kind: api.ReviewChangeKindAdded, New: fileSide(3), Refused: ptr("Sandpit does not write in .git folders")}
+	setChanges(h, append(reviewChanges(), gitChange)...)
+	h.mustRun(0, "diff", "box", "--name-only", "--git")
+	if q := queryOf(t, h, "GET", diffPath); q.Get("git") != "true" || q.Has("ignored") {
+		t.Errorf("query %v", q)
+	}
+	// The refusal of a path in a .git folder is no news.
+	if !strings.Contains(h.out(), ".git/config\n") || strings.Contains(h.errs(), ".git/config") {
+		t.Errorf("stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "diff", "box", "--ignored")
+	if q := queryOf(t, h, "GET", diffPath); q.Get("ignored") != "true" || q.Has("git") {
+		t.Errorf("query %v", q)
+	}
+	if q := queryOf(t, h, "GET", patchPath); q.Get("ignored") != "true" {
+		t.Errorf("patch query %v", q)
+	}
+	setChanges(h, reviewChanges()[0])
+	h.mustRun(0, "apply", "box", "--ignored", "-f")
+	if q := queryOf(t, h, "GET", diffPath); q.Get("ignored") != "true" {
+		t.Errorf("query %v", q)
+	}
+	if req := lastApply(t, h); req.Ignored == nil || !*req.Ignored {
+		t.Errorf("apply request %+v", req)
+	}
+	// Without the flag, the request has no field that an older daemon does
+	// not know.
+	setChanges(h, reviewChanges()[0])
+	h.mustRun(0, "apply", "box", "-f")
+	if req := lastApply(t, h); req.Ignored != nil {
+		t.Errorf("apply request %+v", req)
+	}
+}
+
+// TestReviewHostEdited checks the warning for a file that the host changed
+// before the sandbox wrote it.
+func TestReviewHostEdited(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	chs := make([]api.ReviewChange, 7)
+	for i := range chs {
+		chs[i] = reviewChanges()[0]
+		chs[i].Path = fmt.Sprintf("f%d.go", i)
+		chs[i].Notes = &[]string{review.NoteHostEdited}
+	}
+	setChanges(h, chs[:1]...)
+	const text = " while the sandbox ran, before the sandbox wrote the file. Check in the patch that the sandbox version has the change of the host.\n"
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("n\n")
+	h.mustRun(0, "diff", "box", "--name-only")
+	if want := "Warning: the host changed f0.go" + text; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr %q, want %q", h.errs(), want)
+	}
+	// Apply tells it before the question.
+	h.run("apply", "box")
+	if i, j := strings.Index(h.errs(), "Warning: the host changed f0.go"+text), strings.Index(h.errs(), "Apply 1 change to"); i < 0 || j < i {
+		t.Errorf("stderr of apply %q", h.errs())
+	}
+	h.stdin = strings.NewReader("n\n")
+	h.run("apply", "box", "--discard")
+	if strings.Contains(h.errs(), "the host changed") || !strings.Contains(h.errs(), "Discard 1 change") {
+		t.Errorf("stderr of a discard %q", h.errs())
+	}
+	setChanges(h, chs...)
+	h.mustRun(0, "diff", "box", "--stat")
+	if want := "Warning: the host changed f0.go, f1.go, f2.go, f3.go, f4.go and 2 more" + text; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr %q, want %q", h.errs(), want)
+	}
 }
 
 // TestDiffTruncatedAndWarnings checks the warnings of the daemon and of a
@@ -585,12 +784,12 @@ func TestApplyConflict(t *testing.T) {
 	if strings.Contains(h.errs(), "[y/N]") {
 		t.Errorf("apply asked: %q", h.errs())
 	}
-	if !strings.Contains(h.out(), "conflict  write    README.md (the host file changed after the sandbox read it; use --overwrite)\n") ||
+	if !strings.Contains(h.out(), "conflict  write    README.md (the host file changed after the sandbox read it; use --merge or --overwrite)\n") ||
 		!strings.Contains(h.out(), "skipped   write    bin/tool (another change is in conflict, so apply writes nothing)\n") {
 		t.Errorf("stdout = %q", h.out())
 	}
 	if !strings.Contains(h.errs(), "Error: 1 change is in conflict with the host, so apply wrote nothing") ||
-		!strings.Contains(h.errs(), "Hint: Examine the changes with: sandpit diff box. To write over the host versions, add --overwrite.") {
+		!strings.Contains(h.errs(), "Hint: Examine the changes with: sandpit diff box. To put the changes of the host and of the sandbox together in the text files, add --merge. To apply only the other changes, add --skip-conflicts. To write over the host versions, add --overwrite.") {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	// -f sends a real apply, and the daemon writes nothing.
@@ -607,6 +806,104 @@ func TestApplyConflict(t *testing.T) {
 	}
 	if !strings.Contains(h.out(), "applied   write    README.md (overwrite of a conflict: the host file changed after the sandbox read it)") {
 		t.Errorf("stdout = %q", h.out())
+	}
+}
+
+// TestApplyMerge checks --merge, --conflict-markers and --skip-conflicts: the
+// request, the question, the output and the exit code.
+func TestApplyMerge(t *testing.T) {
+	h, ws := newReviewHarness(t)
+	h.term.isTerm = true
+	reset := func(edit func(chs []api.ReviewChange)) {
+		chs := reviewChanges()
+		chs[0].Conflict = ptr("the host file changed after the sandbox read it")
+		if edit != nil {
+			edit(chs)
+		}
+		setChanges(h, chs...)
+	}
+
+	// All conflicts have a merge: a dry run, the question, the apply.
+	reset(nil)
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(0, "apply", "box", "--merge")
+	if !strings.Contains(h.errs(), "Apply 5 changes to "+ws+" (1 merged with the host version)? [y/N] ") ||
+		!strings.Contains(h.errs(), "Applied 5 changes to "+ws+" (1 merged with the host version).") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if !strings.Contains(h.out(), "applied   merge    README.md (the host version has the changes of the host and of the sandbox)\n") {
+		t.Errorf("stdout = %q", h.out())
+	}
+	applies := h.srv.ReviewApplies("box")
+	if len(applies) != 2 || applies[0].DryRun == nil || applies[1].DryRun != nil {
+		t.Fatalf("applies = %+v", applies)
+	}
+	for _, req := range applies {
+		if req.Merge == nil || !*req.Merge || req.ConflictMarkers != nil || req.SkipConflicts != nil || req.Expect == nil {
+			t.Errorf("request = %+v", req)
+		}
+	}
+	reset(nil)
+	h.mustRun(exitSandpit, "apply", "box", "--no-input", "--conflict-markers", "--skip-conflicts", "--ignored")
+	if want := "Hint: Run: sandpit apply box --ignored --conflict-markers --skip-conflicts -f"; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr = %q", h.errs())
+	}
+
+	// The same lines: the merge fails, and nothing is written.
+	sameLines := func(chs []api.ReviewChange) { chs[0].Conflict = ptr("both changed the same lines") }
+	reset(sameLines)
+	h.mustRun(1, "apply", "box", "--merge")
+	if strings.Contains(h.errs(), "[y/N]") || !strings.Contains(h.errs(), "Error: 1 change is in conflict with the host, so apply wrote nothing") ||
+		!strings.Contains(h.errs(), "To write the files with both versions between conflict markers, add --conflict-markers. To apply only the other changes, add --skip-conflicts.") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if !strings.Contains(h.out(), "changed the same lines (1 conflict); use --conflict-markers or --overwrite)\n") {
+		t.Errorf("stdout = %q", h.out())
+	}
+
+	// --skip-conflicts applies the others, and the exit code tells the rest.
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(1, "apply", "box", "--merge", "--skip-conflicts")
+	if !strings.Contains(h.errs(), "Apply 4 changes to "+ws+" (apply leaves out 1 change in conflict)? [y/N] ") ||
+		!strings.Contains(h.errs(), "Applied 4 changes to "+ws+".") ||
+		!strings.Contains(h.errs(), "Error: 1 change is in conflict with the host, and apply left it out") ||
+		strings.Contains(h.errs(), "add --skip-conflicts") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if !strings.Contains(h.out(), "conflict  write    README.md") || !strings.Contains(h.out(), "applied   write    bin/tool\n") {
+		t.Errorf("stdout = %q", h.out())
+	}
+
+	// Conflict markers: the exit code and the hint tell the files to correct.
+	h.mustRun(1, "apply", "box", "--conflict-markers", "--dry-run")
+	if !strings.Contains(h.errs(), "Error: 1 file would get conflict markers") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(1, "apply", "box", "--conflict-markers", "-f")
+	if req := lastApply(t, h); req.Merge == nil || !*req.Merge || req.ConflictMarkers == nil || !*req.ConflictMarkers {
+		t.Errorf("request = %+v", req)
+	}
+	if !strings.Contains(h.errs(), "Applied 1 change to the workspace of sandbox box (1 merged with the host version, 1 with conflict markers).") ||
+		!strings.Contains(h.errs(), "Error: 1 file has conflict markers") ||
+		!strings.Contains(h.errs(), "Hint: Correct on the host: README.md. Each conflict starts with a line <<<<<<< host.") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
+// TestApplyOldDaemon checks the error of a daemon that does not know an
+// option.
+func TestApplyOldDaemon(t *testing.T) {
+	a := &app{host: "local"}
+	for field, want := range map[string]string{"merge": "use --merge", "conflict_markers": "use --conflict-markers", "expect": `use the setting "expect"`} {
+		err := a.applyError(&client.Error{Status: http.StatusBadRequest, Code: client.CodeInvalid, Message: fmt.Sprintf("bad JSON body: unknown field %q", field)})
+		var ce *sandpitError
+		if !errors.As(err, &ce) || !strings.Contains(ce.msg, "the daemon is older than this CLI and cannot "+want) || !strings.Contains(ce.hint, "sandpit daemon restart") {
+			t.Errorf("%s: error %#v", field, err)
+		}
+	}
+	other := &client.Error{Code: client.CodeInvalid, Message: "no change matches the path"}
+	if err := a.applyError(other); err != error(other) {
+		t.Errorf("error %#v", err)
 	}
 }
 
@@ -644,6 +941,15 @@ func TestApplyRefused(t *testing.T) {
 func TestApplyDiscard(t *testing.T) {
 	h, _ := newReviewHarness(t)
 	h.mustRun(125, "apply", "box", "--discard", "--overwrite")
+	for _, args := range [][]string{
+		{"--discard", "--merge"}, {"--discard", "--conflict-markers"}, {"--discard", "--skip-conflicts"},
+		{"--overwrite", "--merge"}, {"--overwrite", "--conflict-markers"}, {"--overwrite", "--skip-conflicts"},
+	} {
+		h.mustRun(125, append([]string{"apply", "box"}, args...)...)
+		if !strings.Contains(h.errs(), "Run 'sandpit apply --help'") {
+			t.Errorf("%v: stderr = %q", args, h.errs())
+		}
+	}
 	h.mustRun(125, "apply", "box", "--discard")
 	if !strings.Contains(h.errs(), "Hint: Run: sandpit apply box --discard -f") {
 		t.Errorf("stderr = %q", h.errs())
@@ -918,6 +1224,9 @@ func TestInspectReview(t *testing.T) {
 	if got := reviewText("box", &api.ReviewInfo{Pending: 1, CheckedAt: &when}); got != "1 change not applied (checked 2020-01-02 03:04)" {
 		t.Errorf("reviewText = %q", got)
 	}
+	if got := reviewText("box", &api.ReviewInfo{Unchecked: ptr(true), CheckedAt: &when}); got != "0 changes not applied (checked 2020-01-02 03:04; there can be more now)" {
+		t.Errorf("reviewText = %q", got)
+	}
 }
 
 // TestRmAsksForPendingChanges checks that rm and prune ask before they
@@ -960,4 +1269,43 @@ func TestRmAsksForPendingChanges(t *testing.T) {
 	if h.out() != "a\nc\n" {
 		t.Errorf("rm -f output = %q", h.out())
 	}
+}
+
+// TestRemoveUncountedChanges checks that rm, prune and reset ask about a
+// sandbox in review mode whose changes the daemon could not count at the stop.
+func TestRemoveUncountedChanges(t *testing.T) {
+	h := newHarness(t)
+	h.term.isTerm = true
+	ws := h.workspace("proj")
+	add := func(name string, state api.SandboxState, pending int, unchecked bool) {
+		h.srv.AddSandbox(api.Sandbox{Id: "id-" + name, Name: name, Agent: "claude", Mode: api.Review, Workspace: &ws, State: state,
+			Review: &api.ReviewInfo{Pending: pending, Unchecked: &unchecked}})
+	}
+	no := func(want string, args ...string) {
+		t.Helper()
+		h.stdin = strings.NewReader("n\n")
+		h.mustRun(1, args...)
+		if !strings.Contains(h.errs(), want) {
+			t.Errorf("%q: stderr %q, want %q", args, h.errs(), want)
+		}
+	}
+	add("a", api.SandboxStateStopped, 0, true)
+	add("b", api.SandboxStateStopped, 2, true)
+	add("c", api.SandboxStateStopped, 1, false)
+	add("d", api.SandboxStateRunning, 4, true)
+	add("e", api.SandboxStateStopped, 0, false)
+	no("Sandpit could not count the changes of sandbox a at its stop, so it can have changes that you did not apply. Remove it and lose them? [y/N]", "rm", "a")
+	no("Sandbox b had 2 changes that you did not apply at the last check, and it can have more. Remove it and lose them? [y/N]", "rm", "b")
+	no("Remove 4 stopped sandboxes and their disks (a, b, c, e), and lose changes of review mode that you did not apply (a: not checked, b: 2 or more, c: 1)? [y/N]", "prune")
+	h.srv.AddSandbox(cloneSandbox("f", func(c *api.CloneInfo) { c.UncommittedFiles = ptr(3) }))
+	no("These sandboxes in clone mode have work that is lost with their disks (f: 3 files that are not committed). "+
+		"Remove all 6 sandboxes and their disks, lose changes of review mode that you did not apply (a: not checked, b: 2 or more, c: 1, d: 4 or more), "+
+		"reset the policy and empty the registry mirror? [y/N]", "reset")
+	h.mustRun(0, "ls", "-a")
+	if n := strings.Count(h.out(), "not checked"); n != 1 {
+		t.Errorf("ls:\n%s", h.out())
+	}
+	h.mustRun(0, "rm", "e")
+	h.mustRun(0, "rm", "-f", "a", "b", "c", "d", "f")
+	no("Remove all 0 sandboxes and their disks, reset the policy and empty the registry mirror? [y/N]", "reset")
 }

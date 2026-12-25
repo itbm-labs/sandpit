@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -46,7 +47,7 @@ func (a *app) firstTime(key string) bool {
 		sf.Shown = sf.Shown[n:]
 	}
 	if b, err := json.MarshalIndent(sf, "", "  "); err == nil && paths.MakeDir(p.StateDir) == nil {
-		_ = writeFileAtomic(file, append(b, '\n'), 0o600)
+		_ = atomicfile.Write(file, append(b, '\n'), 0o600)
 	}
 	return true
 }

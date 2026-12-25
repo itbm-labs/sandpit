@@ -162,13 +162,13 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 			if sig != sigHup {
 				a.detached(x, o)
 			}
-			return &exitError{code: signalExit(sig)}
+			return &exitError{code: signalExit(sig), signal: true}
 		}
 		a.detached(x, o)
 		return nil
 	case errors.Is(err, errWaitStopped):
 		a.detached(x, o)
-		return &exitError{code: signalExit(os.Interrupt)}
+		return &exitError{code: signalExit(os.Interrupt), signal: true}
 	case errors.Is(err, errNoDaemonBack):
 		return noDaemonBack(x, o)
 	case errors.Is(err, client.ErrNoExitCode):

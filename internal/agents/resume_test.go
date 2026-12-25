@@ -18,6 +18,13 @@ func TestResumeTable(t *testing.T) {
 			t.Errorf("%s: no resume adapter", a.Name)
 			continue
 		}
+		if a.Name == "droid" {
+			// droid exec continues only a session with a given ID.
+			if argv, ok := a.ResumePromptArgv("fix the tests"); ok || len(a.Resume.Args) == 0 {
+				t.Errorf("droid: ResumePromptArgv = %q, resume %q", argv, a.Resume.Args)
+			}
+			continue
+		}
 		argv, ok := a.ResumePromptArgv("fix the tests")
 		if !ok || !slices.Contains(argv, "fix the tests") || slices.Contains(argv, PromptPlaceholder) {
 			t.Errorf("%s: ResumePromptArgv = %q, %v", a.Name, argv, ok)

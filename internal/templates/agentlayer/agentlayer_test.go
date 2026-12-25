@@ -321,6 +321,73 @@ func TestWriteBadArchive(t *testing.T) {
 	}
 }
 
+// An archive of FormatFlatTarGzip has no top folder.
+func TestWriteFlatArchive(t *testing.T) {
+	body := makeTgz(t, entry{name: "tool", mode: 0o755, data: "tool"}, entry{name: "share/a", mode: 0o644, data: "a"})
+	_, m := newServer(t, serve(map[string][]byte{"/x.tgz": body}))
+	d := archiveOf(body)
+	d.Format, d.Dir = officialtemplates.FormatFlatTarGzip, ""
+	d.Pick = []officialtemplates.Pick{{Name: "tool", Target: "/usr/local/bin/tool", Mode: 0o755}}
+	var buf bytes.Buffer
+	if err := m.Write(t.Context(), layerOf(d), &buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readTar(t, buf.Bytes()), []entry{{name: "usr/local/bin/tool", mode: 0o755, data: "tool", typ: tar.TypeReg}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("entries:\n%s\nwant:\n%s", lineEach(got), lineEach(want))
+	}
+	for name, e := range map[string]entry{"parent": {name: "../tool", data: "x"}, "absolute": {name: "/tool", data: "x"}, "link": {name: "tool", typ: tar.TypeSymlink, link: "/etc"}} {
+		body := makeTgz(t, e)
+		_, m := newServer(t, serve(map[string][]byte{"/x.tgz": body}))
+		d.Digest = sum512(body)
+		if err := m.Write(t.Context(), layerOf(d), io.Discard, nil); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+// A download with Repeats can have the same file two times, but only with
+// the same content.
+func TestWriteRepeats(t *testing.T) {
+	a := entry{name: "package/dist/a.js", mode: 0o644, data: "a"}
+	for name, c := range map[string]struct {
+		again   entry
+		repeats bool
+		want    string
+	}{
+		"same":            {a, true, ""},
+		"same with a dot": {entry{name: "package/./dist/a.js", mode: 0o644, data: "a"}, true, ""},
+		"other content":   {entry{name: "package/dist/a.js", mode: 0o644, data: "b"}, true, "occurs two times"},
+		"other size":      {entry{name: "package/dist/a.js", mode: 0o644, data: "aa"}, true, "occurs two times"},
+		"parent":          {entry{name: "package/./../a.js", mode: 0o644, data: "a"}, true, "is not valid"},
+		"not permitted":   {a, false, "occurs two times"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := makeTgz(t, a, c.again)
+			_, m := newServer(t, serve(map[string][]byte{"/x.tgz": body}))
+			d := archiveOf(body)
+			d.Repeats = c.repeats
+			var buf bytes.Buffer
+			err := m.Write(t.Context(), layerOf(d), &buf, nil)
+			if c.want != "" {
+				wantReason(t, err, ReasonContent, c.want)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, e := range readTar(t, buf.Bytes()) {
+				if strings.HasSuffix(e.name, "/dist/a.js") {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("%d files", n)
+			}
+		})
+	}
+}
+
 func many(n int) []entry {
 	var out []entry
 	for i := range n {

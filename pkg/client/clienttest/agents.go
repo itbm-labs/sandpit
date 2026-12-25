@@ -3,20 +3,23 @@ package clienttest
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Agents.
 //
-// GET /v1/agents gives Agents. With check=true, each agent of AgentNewest
-// first gets its latest_version, and each agent of AgentCheckErrors its
-// check_error.
+// GET /v1/agents gives all agents (useragents.go). Agents has the versions of
+// the built-in agents, and can give an agent another template. With
+// check=true, each agent of AgentNewest first gets its latest_version, and
+// each agent of AgentCheckErrors its check_error.
 //
 // POST /v1/agents/{name}/update refuses an unknown agent and an agent with
 // no pinned_version (400), and an agent with a custom template (409). The
@@ -41,49 +44,53 @@ type AgentUpdate struct {
 // defaultAgents returns the first value of Agents.
 func defaultAgents() []api.AgentInfo {
 	agent := func(name, description, version string) api.AgentInfo {
-		ref := ""
-		if tp, ok := officialtemplates.ForAgent(name); ok {
-			ref, _ = tp.Ref(officialtemplates.DefaultBaseImage())
-		}
-		return api.AgentInfo{Name: name, Description: description, VersionSetting: ptr("pinned"), Version: &version, PinnedVersion: &version, Template: &ref}
+		return api.AgentInfo{Name: name, Description: description, VersionSetting: ptr("pinned"), Version: &version, PinnedVersion: &version}
 	}
 	return []api.AgentInfo{
 		agent("claude", "Claude Code", "2.1.0"),
 		agent("codex", "OpenAI Codex CLI", "0.100.0"),
-		{Name: "shell", Description: "A shell with no agent", Template: ptr(officialtemplates.DefaultBaseImage())},
 	}
-}
-
-// noAgents answers for an older daemon, which does not have the endpoints
-// of the agents. The caller holds the lock.
-func (s *Server) noAgents(w http.ResponseWriter) bool {
-	if s.Info.Features != nil && slices.Contains(*s.Info.Features, api.FeatureAgentVersions) {
-		return false
-	}
-	writeError(w, http.StatusNotFound, "not_found", "this path does not exist", "")
-	return true
 }
 
 // ListAgents implements api.ServerInterface.
-func (s *Server) ListAgents(w http.ResponseWriter, _ *http.Request, params api.ListAgentsParams) {
+func (s *Server) ListAgents(w http.ResponseWriter, r *http.Request, params api.ListAgentsParams) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.noAgents(w) {
+	if s.noAgents(w, r) {
 		return
 	}
-	out := []api.AgentInfo{}
-	for i := range s.Agents {
-		a := &s.Agents[i]
-		if params.Check != nil && *params.Check {
-			if v := s.AgentNewest[a.Name]; v != "" {
-				a.LatestVersion, a.CheckedAt = &v, ptr(time.Now().UTC())
+	check := params.Check != nil && *params.Check
+	if check {
+		for i := range s.Agents {
+			if v := s.AgentNewest[s.Agents[i].Name]; v != "" {
+				s.Agents[i].LatestVersion, s.Agents[i].CheckedAt = &v, ptr(time.Now().UTC())
 			}
 		}
-		c := *a
-		if e := s.AgentCheckErrors[a.Name]; e != "" && params.Check != nil && *params.Check {
-			c.CheckError = &e
+	}
+	d := s.agentFilesOf()
+	names := map[string]bool{}
+	for _, a := range agents.Builtin() {
+		if a.Available() {
+			names[a.Name] = true
 		}
-		out = append(out, c)
+	}
+	for n := range d.files {
+		names[n] = true
+	}
+	for n := range d.infos {
+		names[n] = true
+	}
+	out := []api.AgentInfo{}
+	for _, n := range slices.Sorted(maps.Keys(names)) {
+		info, ok := s.agentInfo(n)
+		if !ok {
+			continue
+		}
+		info.Definition = nil
+		if e := s.AgentCheckErrors[n]; e != "" && check {
+			info.CheckError = &e
+		}
+		out = append(out, info)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -97,18 +104,19 @@ func (s *Server) UpdateAgent(w http.ResponseWriter, r *http.Request, name string
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.noAgents(w) {
+	if s.noAgents(w, r) {
 		return
 	}
 	i := slices.IndexFunc(s.Agents, func(a api.AgentInfo) bool { return a.Name == name })
+	info, known := s.agentInfo(name)
 	switch {
-	case i < 0:
+	case !known:
 		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("unknown agent %q", name), "")
 		return
-	case s.Agents[i].PinnedVersion == nil:
+	case i < 0 || info.PinnedVersion == nil:
 		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("the agent %s has no version", name), "")
 		return
-	case s.Agents[i].CustomTemplate:
+	case info.CustomTemplate:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("the settings have a template for the agent %s, so Sandpit cannot change its version", name), "")
 		return
 	}
@@ -195,5 +203,5 @@ func (s *Server) pullAgent(w http.ResponseWriter, name, base string) {
 		t.Digest = s.PullDigest
 	}
 	s.Pulls = append(s.Pulls, name+"@"+base)
-	s.pullOp(w, name, t)
+	s.showPull(s.pullOp(w, name, t), &tp)
 }

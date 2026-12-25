@@ -24,7 +24,7 @@ variable "PLATFORMS" {
 }
 
 group "default" {
-  targets = ["base-slim", "base-docker", "base", "claude-code", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode"]
+  targets = ["base-slim", "base-docker", "base", "antigravity", "claude-code", "codex", "copilot", "cursor", "docker-agent", "droid", "gemini", "goose", "grok", "kiro", "opencode", "pi"]
 }
 
 target "_base" {
@@ -59,6 +59,11 @@ target "_agent" {
   }
 }
 
+target "antigravity" {
+  inherits = ["_agent"]
+  context  = "templates/antigravity"
+}
+
 target "claude-code" {
   inherits = ["_agent"]
   context  = "templates/claude-code"
@@ -74,14 +79,34 @@ target "copilot" {
   context  = "templates/copilot"
 }
 
+target "cursor" {
+  inherits = ["_agent"]
+  context  = "templates/cursor"
+}
+
 target "docker-agent" {
   inherits = ["_agent"]
   context  = "templates/docker-agent"
 }
 
+target "droid" {
+  inherits = ["_agent"]
+  context  = "templates/droid"
+}
+
 target "gemini" {
   inherits = ["_agent"]
   context  = "templates/gemini"
+}
+
+target "goose" {
+  inherits = ["_agent"]
+  context  = "templates/goose"
+}
+
+target "grok" {
+  inherits = ["_agent"]
+  context  = "templates/grok"
 }
 
 target "kiro" {
@@ -92,4 +117,9 @@ target "kiro" {
 target "opencode" {
   inherits = ["_agent"]
   context  = "templates/opencode"
+}
+
+target "pi" {
+  inherits = ["_agent"]
+  context  = "templates/pi"
 }

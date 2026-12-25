@@ -108,8 +108,12 @@ func (s *Spec) mergeDevcontainer(c *devcontainer.Config) {
 	}
 	have := desiredPorts(s)
 	for _, p := range c.Ports {
-		sp, err := portfwd.ParseSpec(p.String())
-		if err == nil && !slices.ContainsFunc(have, func(o portfwd.Spec) bool { return o.HostPort == sp.HostPort || o.GuestPort == sp.GuestPort }) {
+		list, err := portfwd.ParseSpec(p.String())
+		if err == nil && !slices.ContainsFunc(list, func(sp portfwd.Spec) bool {
+			return slices.ContainsFunc(have, func(o portfwd.Spec) bool {
+				return sp.HostPort != 0 && o.HostPort == sp.HostPort || o.GuestPort == sp.GuestPort
+			})
+		}) {
 			s.Ports = append(s.Ports, p.String())
 		}
 	}

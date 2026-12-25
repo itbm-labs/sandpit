@@ -46,7 +46,7 @@ async function addSaved(page: Page): Promise<void> {
       in_use: false,
       pulled_at: new Date().toISOString(),
       size_bytes: 1400 << 20,
-      labels: { "org.opencontainers.image.base.name": "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest" },
+      labels: { "org.opencontainers.image.base.name": "sandpit.invalid/claude-code:3f1c9a7be204" },
     });
   });
 }
@@ -57,7 +57,7 @@ test("the Templates screen lists the templates and the saved templates", async (
   await page.goto("/#/templates");
   await expect(page.getByTestId("template-row")).toHaveCount(3);
   await expect(page.getByTestId("saved-row")).toHaveCount(1);
-  await expect(page.getByTestId("saved-base")).toHaveText("ghcr.io/itbm-labs/sandpit-templates/claude-code:latest");
+  await expect(page.getByTestId("saved-base")).toHaveText("claude-code:3f1c9a7be204Built on this computer");
   await page.screenshot({ path: "test-results/screens/templates.png", fullPage: true });
 });
 
@@ -65,16 +65,21 @@ test("a pull shows its progress", async ({ page }) => {
   await page.goto("/#/templates");
   await expect(page.getByTestId("template-row")).toHaveCount(3);
   await page.evaluate(() => {
-    window.__sandpitMock!.state().opDelay = 4000;
+    window.__sandpitMock!.state().jobHold = "download";
   });
-  await page.getByRole("button", { name: "Pull a template" }).click();
+  await page.getByRole("button", { name: "Add a template" }).click();
   await page.getByTestId("pull-ref").fill("ghcr.io/acme/tools:2");
-  await page.screenshot({ path: "test-results/screens/templates-pull-dialog.png" });
+  await expect(page.getByTestId("official-gemini")).toContainText("Not built");
+  await page.screenshot({ path: "test-results/screens/templates-add-dialog.png" });
   await page.getByTestId("pull-dialog").getByRole("button", { name: "Pull" }).click();
-  await expect(page.getByTestId("tpl-op-progress")).toHaveText("downloading layer 2 of 3");
+  await expect(page.getByTestId("tpl-job-progress")).toHaveText("731 MiB of 1.43 GiB (50 %)");
   await page.screenshot({ path: "test-results/screens/templates-pull.png" });
-  await expect(page.getByTestId("template-row")).toHaveCount(4, { timeout: 10_000 });
-  expect(await calls(page, "TemplateService.Pull")).toEqual([["ghcr.io/acme/tools:2"]]);
+  await page.evaluate(() => {
+    window.__sandpitMock!.state().jobHold = "";
+  });
+  await expect(page.getByTestId("template-row")).toHaveCount(4);
+  await expect(page.getByTestId("toast")).toContainText("The template ghcr.io/acme/tools:2 is ready.");
+  expect(await calls(page, "JobService.PullTemplate")).toEqual([["ghcr.io/acme/tools:2"]]);
 });
 
 test("a build shows its live output", async ({ page }) => {
@@ -94,17 +99,17 @@ test("a build shows its live output", async ({ page }) => {
   ]);
 });
 
-test("the save dialog asks to stop a running sandbox", async ({ page }) => {
+test("the save dialog tells that it stops a running sandbox", async ({ page }) => {
   await page.goto("/#/templates");
   await expect(page.getByTestId("template-row")).toHaveCount(3);
   await page.getByRole("button", { name: "Save a sandbox" }).click();
   const dialog = page.getByTestId("save-dialog");
   await expect(dialog.getByTestId("save-ref")).toHaveValue("claude-sandpit:1");
-  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
-  await dialog.getByTestId("save-stop").check();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByTestId("save-stops")).toContainText("Sandpit stops it for the save");
   await dialog.getByTestId("save-exclude").fill("~/.cache");
   await page.screenshot({ path: "test-results/screens/templates-save.png" });
-  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByRole("button", { name: "Stop and save" }).click();
   await expect(page.getByTestId("saved-row")).toHaveCount(1);
   expect(await calls(page, "TemplateService.Save")).toEqual([
     [{ sandbox: "sb-7f3a9c", ref: "claude-sandpit:1", stop: true, include_workspace: false, exclude: ["~/.cache"] }],

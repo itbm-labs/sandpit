@@ -20,12 +20,15 @@ class Port:
     that are read-only come only in answers.
 
         Attributes:
-            host_port (int):
+            host_port (int): The host port. In a request, 0 means that the daemon selects a free host port. It is never 0 in
+                an answer.
             guest_port (int): The TCP port in the guest. The guest agent connects to it on the loopback address of the
                 guest.
             host_ip (str | Unset): The host address, an IPv4 or IPv6 address. The default is
-                `127.0.0.1`, so only programs on the host can connect. An address
-                that is not a loopback address lets other computers connect.
+                `127.0.0.1`, so only programs on the host can connect. In a
+                request, `localhost` is also correct: it is `127.0.0.1`. An
+                address that is not a loopback address lets other computers
+                connect.
                  Default: '127.0.0.1'.
             protocol (PortProtocol | Unset):  Default: PortProtocol.TCP.
             sandbox (str | Unset): The name of the sandbox.
@@ -35,6 +38,10 @@ class Port:
             error (str | Unset): Why the daemon could not open the host port. Set only for the state `failed`.
             created_at (datetime.datetime | Unset):
             connections (int | Unset): The number of open connections through the port.
+            auto (bool | Unset): True when the daemon published the port itself, because a program
+                in the sandbox listens on it (`ports.auto_publish`). The daemon
+                removes the port when the program or the sandbox stops. A publish
+                of the same port keeps it.
     """
 
     host_port: int
@@ -46,6 +53,7 @@ class Port:
     error: str | Unset = UNSET
     created_at: datetime.datetime | Unset = UNSET
     connections: int | Unset = UNSET
+    auto: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -73,6 +81,8 @@ class Port:
 
         connections = self.connections
 
+        auto = self.auto
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -95,6 +105,8 @@ class Port:
             field_dict["created_at"] = created_at
         if connections is not UNSET:
             field_dict["connections"] = connections
+        if auto is not UNSET:
+            field_dict["auto"] = auto
 
         return field_dict
 
@@ -134,6 +146,8 @@ class Port:
 
         connections = d.pop("connections", UNSET)
 
+        auto = d.pop("auto", UNSET)
+
         port = cls(
             host_port=host_port,
             guest_port=guest_port,
@@ -144,6 +158,7 @@ class Port:
             error=error,
             created_at=created_at,
             connections=connections,
+            auto=auto,
         )
 
         port.additional_properties = d

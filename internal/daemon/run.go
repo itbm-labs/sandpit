@@ -26,8 +26,10 @@ import (
 	"syscall"
 	"time"
 
+	registry "github.com/google/go-containerregistry/pkg/v1/remote"
 	"golang.org/x/net/http/httpproxy"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/backend"
@@ -69,9 +71,6 @@ const (
 	// healthTimeout is the time that the health check of another daemon
 	// gets.
 	healthTimeout = 2 * time.Second
-	// defaultApprovalTimeout is the approval timeout when the settings have
-	// none.
-	defaultApprovalTimeout = 30 * time.Second
 	// maxUpstreamCAFile is the largest upstream CA file.
 	maxUpstreamCAFile = 4 << 20
 	// defaultBackendTimeout limits a backend check that the default
@@ -112,10 +111,12 @@ func run(ctx context.Context, opts Options) (err error) {
 	if err := p.Ensure(); err != nil {
 		return err
 	}
-	level, err := parseLevel(opts.LogLevel)
+	first, err := parseLevel(opts.LogLevel)
 	if err != nil {
 		return err
 	}
+	level := new(slog.LevelVar) // The API can change it.
+	level.Set(first)
 	logFile, err := daemonlog.Open(p.DaemonLog(), 0)
 	if err != nil {
 		return err
@@ -137,7 +138,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	logFile.StartRotation()
 
 	log.Info("sandpitd starts", "version", version.String(), "pid", os.Getpid(), "uid", os.Getuid(),
-		"socket", p.Socket(), "log_level", level.String())
+		"socket", p.Socket(), "log_level", first.String())
 	if os.Geteuid() == 0 {
 		log.Warn("sandpitd runs as root; rootless mode (the daemon as a normal user) is recommended")
 	}
@@ -148,6 +149,10 @@ func run(ctx context.Context, opts Options) (err error) {
 			log.Info("sandpitd stopped")
 		}
 	}()
+	if err := checkDataLayout(p, log); err != nil {
+		return err
+	}
+	removeLeftovers(p, time.Now(), log)
 
 	d, err := assemble(ctx, p, log)
 	if err != nil {
@@ -155,6 +160,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	}
 	defer d.close()
 	d.notifySocket = opts.NotifySocket
+	d.logLevel = level
 
 	return d.serve(ctx, inst, logHandler, sigs)
 }
@@ -188,6 +194,9 @@ type daemon struct {
 	manager  *sandbox.Manager
 	handler  http.Handler
 	mgrClose context.CancelFunc
+	// gw is the gateway. After the manager, close writes the records that the
+	// gateway only counted.
+	gw *gateway.Gateway
 	// fsrc is the host file watcher for the replay of file events in all
 	// sandboxes, or nil. close closes it after the manager.
 	fsrc fsevents.Source
@@ -220,6 +229,13 @@ type daemon struct {
 	// (POST /v1/system/shutdown). requestStop closes it.
 	apiStop  chan struct{}
 	stopOnce sync.Once
+	// reloadMu lets only one reload run at a time (reload.go). It guards
+	// closing: after close, no reload runs.
+	reloadMu sync.Mutex
+	closing  bool
+	// logLevel is the level of the daemon log. Run sets it before the API
+	// starts. It is nil in a test that has its own log.
+	logLevel *slog.LevelVar
 }
 
 // requestStop asks the daemon to stop, as SIGTERM does. The shutdown
@@ -235,7 +251,7 @@ func (d *daemon) requestStop() {
 // the folders, the time limit, the variables and the cache time at once.
 // The organisation policy gives the helpers that secrets can use. When
 // it is not valid or expired, it allows no helper.
-func helperStore(base secrets.Store, p paths.Paths, settings func() config.Settings, org *orgPolicy, bus *events.Bus, log *slog.Logger) (*secrets.HelperStore, error) {
+func helperStore(base secrets.Store, p paths.Paths, settings func() config.Settings, org *orgPolicy, accounts *secrets.Accounts, bus *events.Bus, log *slog.Logger) (*secrets.HelperStore, error) {
 	refs, err := secrets.LoadHelperRefs(p.SecretHelpersFile())
 	if err != nil {
 		// The error has no key. A file that is not valid stops the
@@ -249,6 +265,7 @@ func helperStore(base secrets.Store, p paths.Paths, settings func() config.Setti
 	return secrets.NewHelperStore(base, secrets.HelperOptions{
 		Refs:     refs,
 		Runner:   run,
+		Accounts: accounts,
 		Allowed:  func(helper string) bool { return org.Constraints().HelperAllowed(helper) },
 		CacheTTL: func() time.Duration { return settings().CredentialHelperCacheTTL() },
 		Bus:      bus,
@@ -271,7 +288,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	}
 	settings := d.live.Get()
 	d.started = settings
-	d.warnUnknownKeys()
+	d.logSettingsProblems(settings)
 
 	d.store, err = openSecrets(secrets.Options{FilePath: p.SecretsFile(), IndexPath: p.SecretsIndexFile()})
 	if err != nil {
@@ -303,7 +320,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("start the event sinks: %w", err)
 	}
-	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus})
+	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus, Logger: log})
 	if err != nil {
 		return nil, fmt.Errorf("open the audit log: %w", err)
 	}
@@ -340,7 +357,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// store: the gateway, the sandbox manager, the OAuth logins, the MCP
 	// gateway and the API. The CA above uses the store under it, because
 	// the system scope has no helper secrets.
-	d.store, err = helperStore(d.store, p, d.live.Get, d.org, d.bus, log.With("part", "credential-helper"))
+	//
+	// The store also knows the accounts of the sandboxes. The sandbox
+	// manager fills them.
+	accounts := secrets.NewAccounts()
+	d.store, err = helperStore(d.store, p, d.live.Get, d.org, accounts, d.bus, log.With("part", "credential-helper"))
 	if err != nil {
 		return nil, err
 	}
@@ -383,6 +404,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, err
 	}
+	downloads := registryTransport(d.live.Get, proxy, roots)
+	tmpl.SetTransport(downloads)
 	// One registry of the published ports for the manager and the
 	// gateway. The manager reserves the host addresses, and the gateway
 	// refuses guest connections to them, so that there is no route
@@ -423,7 +446,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The mirror reads mirror.max_size and mirror.host_credentials each
 	// time it uses them. It uses the Docker configuration and the
 	// credential helpers of the host user, as the template pulls do.
-	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, log.With("part", "mirror"))
+	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, tmpl, log.With("part", "mirror"))
 
 	// One injector for the gateway and the MCP gateway, so that both
 	// see the same credential bindings and placeholders. They also share
@@ -434,21 +457,40 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Alerts:   d.bus,
 		Logger:   log.With("part", "credentials"),
 	})
+	// The secrets that a server refused, for the alerts and for the state
+	// in the API.
+	rejections := credentials.NewRejections(credentials.RejectionOptions{
+		Bus:    d.bus,
+		Logger: log.With("part", "credentials"),
+		Helper: func(scope, name string) string {
+			hs, ok := d.store.(secrets.HelperLister)
+			if !ok {
+				return ""
+			}
+			ref, _ := hs.HelperRef(scope, name)
+			return ref.Helper
+		},
+	})
 	injector := credentials.NewInjectorOptions(credentials.InjectorOptions{
 		Store:      d.store,
 		Custom:     custom,
 		OAuth:      om.InjectorHooks(),
 		RateLimits: rateLimits,
+		Rejections: rejections,
+		Settings:   d.live.Get,
 	})
 	gw, err := newGateway(gateway.Options{
-		Policy:          d.policy,
-		Approvals:       d.appr,
-		Audit:           d.audit,
-		Bus:             d.bus,
-		Injector:        injector,
-		OAuth:           om.Proxy(),
-		CA:              authority,
-		UpstreamProxy:   proxy,
+		Policy:        d.policy,
+		Approvals:     d.appr,
+		Audit:         d.audit,
+		Bus:           d.bus,
+		Injector:      injector,
+		OAuth:         om.Proxy(),
+		CA:            authority,
+		UpstreamProxy: proxy,
+		UpstreamProxyResolves: func() bool {
+			return d.live.Get().Network.UpstreamProxyResolves
+		},
 		UpstreamRootCAs: roots,
 		PublishedPorts:  ports,
 		ReservedPort:    d.remote.reserved,
@@ -458,6 +500,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("start the gateway: %w", err)
 	}
+	d.gw = gw
 
 	// One file watcher for all sandboxes: on Linux it is one inotify
 	// instance, and the host limit of instances for each user is low.
@@ -474,6 +517,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err := skillStore.Clean(); err != nil {
 		log.Warn("cannot remove the half skills of an earlier daemon", "err", err)
 	}
+	userAgents := agentdef.NewStore(p.AgentsDir())
 	var mcpLink atomic.Pointer[mcpgw.Service]
 	d.manager, err = newManager(mctx, sandbox.Options{
 		Paths:     p,
@@ -484,10 +528,15 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Secrets:   d.store,
 		Bus:       d.bus,
 		Gateway:   gw,
+		// The agents of the official templates come from their vendors, by
+		// the same proxy as the images.
+		Transport: downloads,
 		CACertPEM: guestCAs,
 		Logger:    log.With("part", "manager"),
 		// The same store as the gateway and the API.
 		CustomSecrets: custom,
+		// The accounts for the secret store.
+		Accounts: accounts,
 		// The same registry as the gateway.
 		PortRegistry: ports,
 		// The same TLS listener check as the gateway, for the kit host
@@ -522,6 +571,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		SetAgentVersion: d.live.SetAgentVersion,
 		// The limits of the organisation policy for each create and start.
 		Org: d.org.Constraints,
+		// The agent files of the user.
+		Agents: userAgents,
+		// The check of a model server connects as the gateway does.
+		UpstreamProxy: proxy,
+		UpstreamRoots: roots,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
@@ -547,6 +601,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Changed:  d.manager.MCPServersChanged,
 		OAuth:    mcpgw.NewOAuth(mcpgw.OAuthOptions{Secrets: d.store, Proxy: proxy, RootCAs: roots, Logger: log.With("part", "mcp-oauth")}),
 		Logger:   log.With("part", "mcp"),
+		// A server can name the agents of the user.
+		UserAgent: userAgents.Has,
 	}, log); svc != nil {
 		d.mcp = svc
 		mcpLink.Store(svc)
@@ -583,15 +639,27 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Paths:          p,
 		Drivers:        d.drivers,
 		DefaultBackend: defaultBackend(d.manager),
+		CheckBackend:   d.manager.CheckBackend,
 		Logger:         log.With("part", "api"),
 		// The same store as the gateway and the manager.
 		CustomSecrets: custom,
+		// The same refused secrets as the gateway.
+		Rejections: rejections,
+		// The check of a secret uses the upstream proxy and the upstream CA,
+		// as the requests of the gateway do.
+		VerifyClient: oauthClient(proxy, roots),
 		// POST /v1/system/shutdown stops the daemon as SIGTERM does.
 		// Windows has no SIGTERM.
 		Shutdown: d.requestStop,
+		// POST /v1/system/reload does the same as SIGHUP.
+		Reload:      func() server.ReloadReport { return d.reload("api") },
+		RestartKeys: func() []string { return changedRestartKeys(d.started, d.live.Get()) },
+		LogLevel:    func() *slog.LevelVar { return d.logLevel },
 		// The OAuth logins on the host (secret login) and the revoke of
 		// an OAuth record at secret rm.
 		OAuth: om,
+		// GET /v1/policy/connections.
+		Connections: gw,
 		// The size of the cache of the mirror (system info, df) and
 		// DELETE /v1/system/mirror.
 		Mirror: d.mirror,
@@ -702,21 +770,22 @@ func readDaemonID(path string) (string, error) {
 
 // approvalTimeout returns the current approval timeout.
 func (d *daemon) approvalTimeout() time.Duration {
-	if t := d.live.Get().Approvals.Timeout.D(); t > 0 {
-		return t
-	}
-	return defaultApprovalTimeout
+	return d.live.Get().Approvals.Wait()
 }
 
 // close closes the parts in the reverse order. Sandboxes keep running.
 func (d *daemon) close() {
+	// A reload that runs ends first, and no other reload starts: it uses
+	// the parts that close removes.
+	d.reloadMu.Lock()
+	d.closing = true
+	d.reloadMu.Unlock()
 	// Before the manager: the MCP gateway closes its upstreams, and so
 	// stops the processes in the helper sandboxes.
 	if d.mcp != nil {
 		if err := d.mcp.Close(); err != nil {
 			d.log.Warn("close the MCP gateway", "error", err)
 		}
-		d.mcp = nil
 	}
 	if d.manager != nil {
 		if err := d.manager.Close(); err != nil {
@@ -750,6 +819,23 @@ func (d *daemon) close() {
 		d.fsrc = nil
 	}
 	d.org.close()
+	// After the manager: its Close ends the connections of the sandboxes. The
+	// gateways and the audit log then write the records that they only counted,
+	// before the sinks close, so that the sinks get them too.
+	if d.mcp != nil {
+		d.mcp.FlushRecords()
+		d.mcp = nil
+	}
+	if d.gw != nil {
+		d.gw.FlushRecords()
+		d.gw = nil
+	}
+	if d.audit != nil {
+		if err := d.audit.Close(); err != nil {
+			d.log.Warn("close the audit log", "error", err)
+		}
+		d.audit = nil
+	}
 	// After the other parts: the sinks send the last events.
 	if d.sinks != nil {
 		d.sinks.close()
@@ -761,12 +847,6 @@ func (d *daemon) close() {
 			d.log.Warn("save the token file", "error", err)
 		}
 		d.tokens = nil
-	}
-	if d.audit != nil {
-		if err := d.audit.Close(); err != nil {
-			d.log.Warn("close the audit log", "error", err)
-		}
-		d.audit = nil
 	}
 }
 
@@ -797,14 +877,15 @@ func openMCP(p paths.Paths, opts mcpgw.ServiceOptions, log *slog.Logger) *mcpgw.
 // mirror, and Docker Engine in the sandboxes pulls from the registries
 // itself, through the policy. The mirror uses the registry credentials of
 // the host only when the settings and the organisation policy (org) let
-// it.
-func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, log *slog.Logger) *mirror.Mirror {
+// it. A builder sandbox gets the images of local first.
+func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, local mirror.LocalImages, log *slog.Logger) *mirror.Mirror {
 	m, err := mirror.Open(mirror.Options{
 		Dir:      p.MirrorDir(),
 		MaxBytes: func() int64 { return settings().MirrorMaxBytes() },
 		HostCredentials: func() bool {
 			return settings().MirrorHostCredentials() && org().MirrorHostCredentialsAllowed()
 		},
+		Local:  local,
 		Logger: log,
 	})
 	if err != nil {
@@ -872,6 +953,26 @@ func oauthClient(proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) *
 	tr.Proxy = func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
 	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 	return &http.Client{Transport: tr}
+}
+
+// registryTransport returns the HTTP transport of the pulls of templates and
+// kits, and of the downloads of the agents of the official templates. It uses the upstream proxy and the upstream roots of the gateway, so
+// that a pull works where the gateway works. The proxy of the settings has
+// no list of exceptions, so the pulls use NO_PROXY of the daemon with it. A
+// registry on the loopback address never uses a proxy.
+func registryTransport(settings func() config.Settings, proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) http.RoundTripper {
+	tr := registry.DefaultTransport.(*http.Transport).Clone()
+	noProxy := httpproxy.FromEnvironment().NoProxy
+	tr.Proxy = func(r *http.Request) (*url.URL, error) {
+		s := settings().Network.UpstreamProxy
+		if s == "" {
+			return proxy(r.URL)
+		}
+		c := httpproxy.Config{HTTPProxy: s, HTTPSProxy: s, NoProxy: noProxy}
+		return c.ProxyFunc()(r.URL)
+	}
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return tr
 }
 
 // errNoSandboxManager tells that the OAuth manager needs the sandbox
@@ -1146,7 +1247,7 @@ loop:
 			break loop
 		case sig := <-sigs:
 			if sig == syscall.SIGHUP {
-				d.reload()
+				d.reload("SIGHUP") // The log has the result.
 				continue
 			}
 			d.log.Info("stop signal", "signal", sig.String())
@@ -1199,75 +1300,4 @@ func changedRestartKeys(a, b config.Settings) []string {
 		}
 	}
 	return out
-}
-
-// warnUnknownKeys logs the keys of settings.yaml that have no effect.
-func (d *daemon) warnUnknownKeys() {
-	file := d.paths.SettingsFile()
-	keys, err := config.UnknownKeys(file)
-	if err != nil {
-		// Load read the file a moment before: a user changes it now, and
-		// the next reload checks it.
-		return
-	}
-	for i, k := range keys {
-		if i == maxUnknownKeys {
-			d.log.Warn(fmt.Sprintf("settings.yaml has %d more unknown keys", len(keys)-i), "file", file)
-			return
-		}
-		d.log.Warn("settings.yaml: "+k.String(), "file", file)
-	}
-}
-
-// maxUnknownKeys is the largest number of unknown settings keys that the
-// daemon logs one by one.
-const maxUnknownKeys = 20
-
-// reload reads the settings, the policy file, the organisation policy and
-// the MCP server definitions again. A change of a restart key does not
-// apply until the daemon starts again; the log says so at the error level.
-func (d *daemon) reload() {
-	d.log.Info("reload requested")
-	if err := d.live.Reload(); err != nil {
-		d.log.Error("reload the settings: the old settings stay", "error", err)
-	} else {
-		d.warnUnknownKeys()
-		s := d.live.Get()
-		if keys := changedRestartKeys(d.started, s); len(keys) > 0 {
-			d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+
-				" apply only after a restart of the daemon (sandpit daemon restart); until then the old values stay in use",
-				"restart_keys", keys)
-		} else {
-			d.log.Info("settings reloaded")
-		}
-		if s.Network.UpstreamProxy == "" {
-			// With no proxy in the settings, the gateway uses the proxy of
-			// the environment. The start checked it only when the
-			// settings had no proxy.
-			if err := checkEnvProxy(httpproxy.FromEnvironment().ProxyFunc()); err != nil {
-				d.log.Error("the settings have no network.upstream_proxy, and the gateway cannot use the proxy of the daemon environment; each connection through it fails until you set network.upstream_proxy", "error", err)
-			}
-		}
-	}
-	if err := d.policy.Reload(); err != nil {
-		d.log.Error("reload the policy: the old policy stays", "error", err)
-	} else {
-		d.log.Info("policy reloaded", "preset", string(d.policy.Preset()))
-	}
-	if d.org != nil {
-		_, st := d.org.Reload()
-		d.log.Info("organisation policy reloaded", "state", string(st.State))
-	}
-	// After the settings and the organisation policy: the sinks of both.
-	if d.sinks != nil {
-		d.sinks.apply()
-		d.log.Info("event sinks reloaded", "sinks", len(d.sinks.SinkStatus()))
-	}
-	if d.mcp != nil {
-		if err := d.mcp.Reload(); err != nil {
-			d.log.Error("reload the MCP server definitions: the old definitions stay", "error", err)
-		} else {
-			d.log.Info("MCP server definitions reloaded", "servers", d.mcp.Count())
-		}
-	}
 }

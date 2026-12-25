@@ -180,15 +180,19 @@ func (m *manager) agentCommand(e *entry) []string {
 	if len(e.agentCmd) > 0 {
 		return slices.Clone(e.agentCmd)
 	}
-	return append(slices.Clone(e.ag.Command), e.sb.AgentArgs...)
+	return e.sb.agentCommand(e.ag)
 }
 
 // planAgent makes the command of a new agent session or, with
 // ExecRequest.Headless or Prompt, of a headless run.
 func (m *manager) planAgent(ctx context.Context, e *entry, rt *runtime, sb *Sandbox, ag agentState, req ExecRequest) (agentPlan, *Error) {
-	adapter, known := agents.Lookup(sb.Agent)
+	adapter, known := sb.adapter(nil)
 	headless := req.Headless || req.Prompt != ""
 	command, kc := slices.Clone(ag.Command), (*guestproto.KitConfig)(nil)
+	if !headless {
+		// Nobody can answer the permission prompts of a headless run.
+		command = sb.startCommand(ag)
+	}
 	if sb.Kit != nil {
 		var xerr *Error
 		if command, kc, xerr = m.kitCommand(e, sb, !headless); xerr != nil {
@@ -248,7 +252,7 @@ func (m *manager) planAgent(ctx context.Context, e *entry, rt *runtime, sb *Sand
 		return plan, newError(CodeConflict, "", "sandbox %s has no agent command", sb.Name)
 	}
 	if resume && known {
-		if tail, ok := adapter.ResumeArgs(command, args); ok {
+		if tail, ok := adapter.ResumeArgs(ag.Command, args); ok {
 			plan.argv, plan.resumed = wrap(append(command, tail...)), true
 			return plan, nil
 		}
@@ -290,6 +294,9 @@ func (m *manager) kitCommand(e *entry, sb *Sandbox, tty bool) ([]string, *guestp
 	if kr.tr.Config.AgentBase {
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		if tty {
+			return sb.startCommand(e.ag), &kr.tr.Config, nil
+		}
 		return slices.Clone(e.ag.Command), &kr.tr.Config, nil
 	}
 	tpl, err := kitTemplate(kr)
@@ -314,8 +321,8 @@ func (m *manager) kitCommand(e *entry, sb *Sandbox, tty bool) ([]string, *guestp
 // sure is false when nobody knows: an old guest agent, or an agent whose
 // files Sandpit does not know.
 func (m *manager) findConversation(ctx context.Context, rt *runtime, sb *Sandbox, adapter agents.Agent, prompt bool) (found, sure bool) {
-	files := adapter.Conversations(sb.Workdir, prompt)
-	if sb.Workdir == "" {
+	files := adapter.Conversations(sb.WorkFolder(), prompt)
+	if sb.WorkFolder() == "" {
 		// A mountless sandbox: the agent works in the home folder.
 		_, home, _, _ := m.agentIdentity(sb)
 		files = adapter.Conversations(home, prompt)

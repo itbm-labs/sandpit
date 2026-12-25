@@ -27,6 +27,10 @@ type kitFolder struct {
 	dir string
 	// commit is the full commit of a Git source, or "".
 	commit string
+	// cache is the URL and the folder of a Git source, or nil: the name of
+	// the project for the build cache (projectCache), because each fetch has
+	// another temporary folder.
+	cache []string
 	// clean removes the temporary files.
 	clean func()
 }
@@ -71,7 +75,7 @@ func (a *app) openKitFolder(ctx context.Context, src string) (*kitFolder, error)
 		return nil, err
 	}
 	a.infof("The kit is from the commit %s.", kitLine(commit))
-	return &kitFolder{dir: dir, commit: commit, clean: clean}, nil
+	return &kitFolder{dir: dir, commit: commit, cache: []string{"git " + git.URL, git.Path}, clean: clean}, nil
 }
 
 // gitKitName returns the name of the folder of a repository. A build looks for

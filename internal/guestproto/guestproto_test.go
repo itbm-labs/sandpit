@@ -344,7 +344,7 @@ func TestJSONRoundTripNewTypes(t *testing.T) {
 // The new Config fields have snake_case keys, and an older config with no
 // such keys still parses.
 func TestConfigFields(t *testing.T) {
-	cfg := Config{SSHAgent: true, DockerSNAT: true, DockerLegacyIPTables: true}
+	cfg := Config{SSHAgent: true, DockerSNAT: true, DockerLegacyIPTables: true, DockerAnnounce: true, DockerContainerCA: true}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +353,7 @@ func TestConfigFields(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"ssh_agent", "docker_snat", "docker_legacy_iptables"} {
+	for _, k := range []string{"ssh_agent", "docker_snat", "docker_legacy_iptables", "docker_announce", "docker_container_ca"} {
 		if m[k] != true {
 			t.Errorf("key %q is %v, want true", k, m[k])
 		}
@@ -362,14 +362,14 @@ func TestConfigFields(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatal(err)
 	}
-	if !back.SSHAgent || !back.DockerSNAT || !back.DockerLegacyIPTables {
+	if !back.SSHAgent || !back.DockerSNAT || !back.DockerLegacyIPTables || !back.DockerAnnounce || !back.DockerContainerCA {
 		t.Errorf("got %+v after a round trip", back)
 	}
 	var old Config
 	if err := json.Unmarshal([]byte(`{"sandbox_id":"s1","docker":true}`), &old); err != nil {
 		t.Fatal(err)
 	}
-	if old.SSHAgent || old.DockerSNAT || old.DockerLegacyIPTables || !old.Docker {
+	if old.SSHAgent || old.DockerSNAT || old.DockerLegacyIPTables || old.DockerAnnounce || old.DockerContainerCA || !old.Docker {
 		t.Errorf("an older config gives %+v", old)
 	}
 }
@@ -403,6 +403,10 @@ func TestWireValues(t *testing.T) {
 		{OpReviewList, "review.list"},
 		{OpReviewGet, "review.get"},
 		{FeatureReview, "review"},
+		{FeatureReviewScan, "review-scan"},
+		{OpReviewBoot, "review.boot"},
+		{OpReviewSync, "review.sync"},
+		{FeatureReviewSync, "review-sync"},
 		{ReviewDir, "/run/sandpit-review"},
 		{ReviewUpperDir, "/run/sandpit-review/upper"},
 		{ReviewLowerDir, "/run/sandpit-review/lower"},

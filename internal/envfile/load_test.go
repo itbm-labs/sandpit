@@ -245,6 +245,8 @@ func TestParseErrors(t *testing.T) {
 		{"clone shadows", entry("    mode: clone\n    shadows: [node_modules]\n"), ":5:14: ", "shadows do not work in clone mode"},
 		{"shadow up", entry("    shadows: [../x]\n"), ":4:15: ", "must be a path in the workspace"},
 		{"shadow absolute", entry("    shadows: [/x]\n"), "", "must be a path in the workspace"},
+		{"shadow file up", entry("    shadows: [\"../x:file\"]\n"), ":4:15: ", "must be a path in the workspace"},
+		{"shadow file with no name", entry("    shadows: [\":file\"]\n"), ":4:15: ", "must be a path in the workspace"},
 		{"env name", entry("    env: {1A: x}\n"), "", "the variable name \"1A\" is not valid"},
 		{"env list", entry("    env: [A]\n"), ":4:10: ", "must be a mapping"},
 		{"env control", entry("    env: {A: \"x\\u001by\"}\n"), ":4:14: sandboxes.web.env.A: ", "control character"},
@@ -254,7 +256,16 @@ func TestParseErrors(t *testing.T) {
 		{"bad port", entry("    ports: [\"99999:80\"]\n"), ":4:13: sandboxes.web.ports[0]: ", "bad port"},
 		{"udp port", entry("    ports: [\"80:80/udp\"]\n"), "", "bad port"},
 		{"port overlap", entry("    ports: [\"8080:80\", \"8080:81\"]\n"), ":4:24: ", "overlaps"},
+		{"port overlap in a range", entry("    ports: [\"8080-8082:80-82\", \"8081:90\"]\n"), ":4:32: ", "overlaps"},
+		{"port ranges of two lengths", entry("    ports: [\"8080-8082:80-81\"]\n"), ":4:13: ", "bad port"},
+		{"a free host port for a published port", entry("    ports: [\"8080:3000\", \"3000\"]\n"), ":4:26: ", "the guest port 3000 two times"},
+		{"two free host ports for a guest port", entry("    ports: [3000, \"0:3000\"]\n"), ":4:19: ", "the guest port 3000 two times"},
+		{"too many ports", entry("    ports: [\"8000-8031\", \"9000\"]\n"), "", "the entry has 33 ports; the limit is 32"},
 		{"bad pattern", entry("    network: {allow: [\"http://x.example/\"]}\n"), "", "bad host pattern"},
+		{"localhost", entry("    network: {allow: [a.example, \"localhost:3000\"]}\n"), ":4:34: sandboxes.web.network.allow[1]: ", "allow host.sandpit.internal:3000"},
+		{"http localhost", entry("    network: {http: [{hosts: [localhost]}]}\n"), ":4:31: sandboxes.web.network.http[0].hosts[0]: ", "host.sandpit.internal:PORT"},
+		{"unknown group", entry("    network: {groups: [rust, playwrigth]}\n"), ":4:30: sandboxes.web.network.groups[1]: ", "no group \"playwrigth\""},
+		{"group control character", entry("    network: {groups: [\"a\\u0007\"]}\n"), ":4:24: sandboxes.web.network.groups[0]: ", "control character"},
 		{"allow and deny", entry("    network: {allow: [a.example], deny: [a.example]}\n"), "", "is in allow and in deny"},
 		{"allow and deny canonical", entry("    network: {allow: [a.example], deny: [A.Example.]}\n"), ":4:42: sandboxes.web.network.deny[0]: ", "is in allow and in deny"},
 		{"http allow and deny", entry("    network:\n      http:\n        - {hosts: [a.example, b.example], paths: [/a]}\n        - {decision: deny, hosts: [b.example, a.example], paths: [/b]}\n"),
@@ -606,7 +617,7 @@ func TestCustomEnvRules(t *testing.T) {
 	}
 	names = append(names, reservedCustomEnv...)
 	for _, name := range names {
-		_, err := credentials.ValidateCustom(credentials.Custom{Scope: "global", Name: "x", Host: "a.example", Env: []string{name}})
+		_, err := credentials.ValidateCustom(credentials.Custom{Scope: "global", Name: "x", Hosts: []string{"a.example"}, Env: []string{name}})
 		if got, want := validCustomEnv(name), err == nil; got != want {
 			t.Errorf("validCustomEnv(%q) = %v; the daemon accepts it: %v (%v)", name, got, want, err)
 		}

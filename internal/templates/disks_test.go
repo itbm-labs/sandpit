@@ -14,6 +14,8 @@ import (
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fakeBuilder is a DiskBuilder for the tests. It writes a marker into the
@@ -263,13 +265,14 @@ func TestEnsureDiskShared(t *testing.T) {
 		}()
 	}
 	<-b.started
+	waittest.Blocked(t, 5, "templates.(*store).ensureDisk")
 	// A caller that leaves does not stop the build.
 	cctx, cancel := context.WithCancel(ctx)
 	go func() {
 		_, err := s.EnsureDisk(cctx, a.ID, b, nil)
 		errs <- err
 	}()
-	time.Sleep(50 * time.Millisecond)
+	waittest.Blocked(t, 6, "templates.(*store).ensureDisk")
 	cancel()
 	if err := <-errs; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the canceled caller got %v", err)

@@ -48,6 +48,11 @@ func (a *app) ensureCredential(ctx context.Context, c *client.Client, req api.Sa
 	if !ok || envCredential(need, req.Env) {
 		return nil
 	}
+	// The daemon refuses an account that has no secret for its service.
+	accounts := val(req.Accounts)
+	if slices.ContainsFunc(need.Services, func(s string) bool { return accounts[s] != "" }) {
+		return nil
+	}
 	list, err := c.ListSecrets(ctx)
 	if err != nil {
 		return nil
@@ -156,7 +161,7 @@ func (a *app) offerCredential(ctx context.Context, c *client.Client, ag agents.A
 	if v := a.shellKey(ctx, c, service); v != "" {
 		choices = append(choices, credentialChoice{
 			text: fmt.Sprintf("Use the value of %s in this shell (sandpit secret import-env %s)", v, v),
-			do:   func() error { return a.putSecret(ctx, c, "global", service, a.d.Getenv(v)) },
+			do:   func() error { return a.putSecret(ctx, c, "global", service, a.d.Getenv(v), false) },
 		})
 	}
 	choices = append(choices, credentialChoice{
@@ -281,7 +286,7 @@ func (a *app) enterKey(ctx context.Context, c *client.Client, service string) er
 	if len(v) == 0 {
 		return &cmdError{msg: "the secret is empty"}
 	}
-	return a.putSecret(ctx, c, "global", service, string(v))
+	return a.putSecret(ctx, c, "global", service, string(v), false)
 }
 
 // shellKey returns the name of a variable of the service that is set in this

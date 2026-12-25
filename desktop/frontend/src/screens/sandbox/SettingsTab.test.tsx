@@ -39,6 +39,43 @@ describe("Settings tab", () => {
     expect(details.textContent).toContain("4 CPUs, 8.00 GiB memory, 64.0 GiB disk");
   });
 
+  it("shows the work in a clone, the worktree and who else writes to the folder", () => {
+    const sb = mockState().sandboxes.find((s) => s.id === "sb-c4e512");
+    if (!sb) {
+      throw new Error("no sandbox");
+    }
+    sb.worktree = { branch: probes.img, new_branch: false, repository: "/home/dev/src/main" };
+    sb.shared_with = ["one", "two"];
+    const now = new Date().toISOString();
+    sb.guard = {
+      open: 7,
+      alerts: [
+        {
+          id: "g-1a2b3c4d",
+          sandbox_id: sb.id,
+          sandbox: sb.name,
+          kind: "git-hook-restored",
+          action: "removed",
+          message: "Removed the hook " + probes.img,
+          state: "open",
+          restorable: true,
+          first_at: now,
+          last_at: now,
+          count: 1,
+        },
+      ],
+    };
+    const { container } = renderTab("sb-c4e512");
+    expect(screen.getByTestId("sandbox-clone-work").textContent).toContain("2 commits, 1 file");
+    expect(screen.getByTestId("sandbox-shared").textContent).toContain("one, two");
+    expect(screen.getByTestId("sandbox-alerts").textContent).toContain("Removed the hook " + probes.img);
+    expect(screen.getByTestId("sandbox-alerts").textContent).toContain("7 open");
+    const details = screen.getByTestId("sandbox-details").textContent;
+    expect(details).toContain("https://github.com/acme/docs.git");
+    expect(details).toContain("/home/dev/src/main");
+    expect(container.querySelector("img")).toBeNull();
+  });
+
   it("lists, publishes and removes ports", async () => {
     renderTab();
     await waitFor(() => expect(screen.getAllByTestId("port-row").length).toBe(1));
@@ -138,17 +175,16 @@ describe("Settings tab", () => {
     expect(mockState().templates.some((t) => t.ref === "docs-base:1")).toBe(true);
   });
 
-  it("offers to stop a running sandbox for the save, and not to save its direct workspace", () => {
+  it("stops a running sandbox for the save, and does not offer to save its direct workspace", async () => {
     renderTab("sb-7f3a9c");
     fireEvent.click(screen.getByTestId("save-template-button"));
     const dialog = screen.getByTestId("save-template");
-    const stop = within(dialog).getByLabelText("Stop the sandbox for the save, then start it again") as HTMLInputElement;
     // The daemon refuses to save a running sandbox that it cannot stop.
-    expect(stop.checked).toBe(true);
-    expect(within(dialog).queryByTestId("save-needs-stop")).toBeNull();
-    fireEvent.click(stop);
-    expect(within(dialog).getByTestId("save-needs-stop")).toBeTruthy();
+    expect(within(dialog).getByTestId("save-stops").textContent).toContain("Sandpit stops it for the save, then starts it again.");
     expect(within(dialog).queryByLabelText("Also save the workspace")).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Template reference"), { target: { value: "a:1" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop and save" }));
+    await waitFor(() => expect(mockCalls("TemplateService.Save").map((c) => c.args)).toEqual([[{ sandbox: "sb-7f3a9c", ref: "a:1", stop: true }]]));
   });
 
   it("shows the kits of a sandbox, with the phase and the kept data", async () => {
@@ -165,7 +201,7 @@ describe("Settings tab", () => {
       "Kept volume: /home/agent/.npm (volume 0123456789abcdef, 380 MiB)",
     );
     expect(within(section).getByTestId("sandbox-kit-surface").textContent).toContain("privileged: true");
-    expect(within(section).getByRole("link", { name: "Kits" }).getAttribute("href")).toBe("#/templates/kits");
+    expect(within(section).getByRole("link", { name: "Kits" }).getAttribute("href")).toBe("#/kits");
   });
 
   it("shows no kits for a sandbox with no kits", () => {
@@ -241,8 +277,8 @@ describe("MCP servers of the Settings tab", () => {
     expect(mcpRow("files").textContent).toContain("claude-sandpit-mcp-files");
     expect(within(mcpRow("sentry")).getByTestId("sandbox-mcp-error").textContent).toBe("the server answered with the status 502 Bad Gateway");
     const signIn = within(mcpRow("linear")).getByRole("link", { name: "Sign in" });
-    expect(signIn.getAttribute("href")).toBe("#/secrets/mcp");
-    expect(within(mcpRow("files")).getByRole("link", { name: "Check and approve" }).getAttribute("href")).toBe("#/secrets/mcp");
+    expect(signIn.getAttribute("href")).toBe("#/mcp");
+    expect(within(mcpRow("files")).getByRole("link", { name: "Check and approve" }).getAttribute("href")).toBe("#/mcp");
     expect(screen.queryByTestId("mcp-no-gateway")).toBeNull();
   });
 

@@ -229,6 +229,7 @@ func TestKeyEntryInterrupt(t *testing.T) {
 			go func() { _, _ = io.Copy(out, ptmx) }()
 			h := newHarness(t)
 			h.wd = h.workspace("app")
+			h.srv.Services = append(h.srv.Services, api.Service{Name: "aws"})
 			deps := h.deps()
 			deps.Stdin, deps.Stdout, deps.Stderr = tty, tty, tty
 			deps.Terminal = tm

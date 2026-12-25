@@ -34,7 +34,7 @@ type SkillSource interface {
 func (m *manager) addSkills(e *entry, sb *Sandbox, dir string, res *agentconfig.Result) {
 	var notes []string
 	defer func() { m.replaceWarnings(e, skillsPrefix, notes) }()
-	ag, _ := agents.Lookup(sb.Agent)
+	ag, _ := sb.adapter(nil)
 	d, ok := agents.SkillFolder(ag)
 	if m.skills == nil || !ok {
 		return

@@ -75,10 +75,12 @@ type execSpec struct {
 type execManager struct {
 	a *agent
 
-	mu      sync.Mutex
-	execs   map[string]*session
-	seq     uint64
-	closing bool
+	mu    sync.Mutex
+	execs map[string]*session
+	seq   uint64
+	// closing refuses each new exec, and quiet each one but those of
+	// guestproto.QuietExecPrefix.
+	closing, quiet bool
 }
 
 func newExecManager(a *agent) *execManager {
@@ -117,6 +119,9 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	if m.closing {
 		return errResp("the guest is shutting down")
 	}
+	if m.quiet && !strings.HasPrefix(req.ExecID, guestproto.QuietExecPrefix) {
+		return errResp("%v", errQuiet)
+	}
 	if old := m.execs[req.ExecID]; old != nil {
 		if pid, running := old.runState(); running {
 			if isAgent && req.New {
@@ -134,6 +139,8 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	}
 	m.seq++
 	s := newSession(req.ExecID, spec.tty, m.seq, m.a.log, m.a.reaper)
+	s.procRoot = m.a.opts.procRoot
+	s.activity = &m.a.activity
 	s.foreground = spec.foreground
 	s.drainTimeout = m.a.drainTimeout()
 	s.attachWait = cmp.Or(m.a.opts.attachWait, attachWait)
@@ -257,8 +264,19 @@ func (m *execManager) attach(id string, st net.Conn) {
 // terminate returns a channel for each exec that is closed when it exits,
 // and the process groups that got the signals.
 func (m *execManager) terminate() ([]<-chan struct{}, map[int]bool) {
+	return m.end(func() { m.closing = true })
+}
+
+// quiesce is terminate, but the execs of guestproto.QuietExecPrefix can start
+// after it.
+func (m *execManager) quiesce() ([]<-chan struct{}, map[int]bool) {
+	return m.end(func() { m.quiet = true })
+}
+
+// end calls mark, and then sends SIGTERM to each exec that runs.
+func (m *execManager) end(mark func()) ([]<-chan struct{}, map[int]bool) {
 	m.mu.Lock()
-	m.closing = true
+	mark()
 	list := make([]*session, 0, len(m.execs))
 	for _, s := range m.execs {
 		list = append(list, s)
@@ -395,8 +413,8 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 	}, nil
 }
 
-// workdir returns the working folder: the request folder, else the agent
-// workdir, else the home of the user, else "/".
+// workdir returns the working folder: the request folder, else the start
+// folder, else the agent workdir, else the home of the user, else "/".
 func (a *agent) workdir(cwd string, u userInfo) (string, error) {
 	if cwd != "" {
 		if !filepath.IsAbs(cwd) {
@@ -407,7 +425,7 @@ func (a *agent) workdir(cwd string, u userInfo) (string, error) {
 		}
 		return cwd, nil
 	}
-	for _, d := range []string{a.cfg.Workdir, u.Home} {
+	for _, d := range []string{a.cfg.StartDir, a.cfg.Workdir, u.Home} {
 		if d == "" || !filepath.IsAbs(d) {
 			continue
 		}
@@ -456,6 +474,10 @@ type session struct {
 	seq    uint64
 	log    *logger
 	reaper *reaper
+	// procRoot is the proc file system.
+	procRoot string
+	// activity counts the output, or is nil.
+	activity *atomic.Uint64
 	// foreground tells that the output waits for one client (owner), as
 	// with a pipe. It does not change after the start.
 	foreground bool
@@ -627,6 +649,9 @@ func (s *session) spawn(spec execSpec) (err error) {
 	}
 	for _, p := range pumps {
 		o := newOutPipe(p.f)
+		if s.tty {
+			o.r = newJoinReader(p.f)
+		}
 		s.pipes = append(s.pipes, o)
 		go s.pump(o, p.typ)
 	}
@@ -681,6 +706,9 @@ func (s *session) pump(p *outPipe, typ byte) {
 	defer recoverLog(s.log, "exec output")
 	defer p.f.Close()
 	_ = p.copyTo(func(b []byte) error {
+		if s.activity != nil {
+			s.activity.Add(1)
+		}
 		s.emit(typ, b)
 		return nil
 	})
@@ -960,10 +988,18 @@ func (s *session) resize(rows, cols int) error {
 	return setWinsize(s.ptmx, rows, cols)
 }
 
+// signal sends a signal to the process group of the command. SIGHUP and
+// SIGKILL of a command with a terminal mean that the terminal goes away, so
+// they go to each process of its session, as when the window of a terminal
+// closes. A program that nohup or setsid started keeps running after a
+// SIGHUP.
 func (s *session) signal(sig syscall.Signal) error {
 	pid, running := s.runState()
 	if !running {
 		return fmt.Errorf("exec %s does not run", s.id)
+	}
+	if s.tty && (sig == syscall.SIGHUP || sig == syscall.SIGKILL) {
+		return s.reaper.signalSession(s.procRoot, pid, sig)
 	}
 	return s.reaper.signalGroup(pid, sig)
 }

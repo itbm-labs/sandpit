@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
@@ -46,16 +47,34 @@ func hasTexts(t *testing.T, what, got string, texts ...string) {
 	}
 }
 
+// agentRows returns the rows of a table of agents, by the name of the agent.
+// One space is between the words.
+func agentRows(out string) map[string]string {
+	rows := map[string]string{}
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Fields(l); len(f) > 0 {
+			rows[f[0]] = strings.Join(f[1:], " ")
+		}
+	}
+	return rows
+}
+
 func TestAgentLs(t *testing.T) {
 	h := newHarness(t)
 	h.mustRun(0, "agent", "ls")
-	want := "" +
-		"AGENT    VERSION   SETTING   NEWEST   CHECKED   TEMPLATE\n" +
-		"claude   2.1.0     pinned    -        -         not on the host\n" +
-		"codex    0.100.0   pinned    -        -         not on the host\n" +
-		"shell    -         -         -        -         not on the host\n"
-	if h.out() != want {
-		t.Errorf("stdout:\n%s\nwant:\n%s", h.out(), want)
+	rows := agentRows(h.out())
+	for name, want := range map[string]string{
+		"AGENT":  "SOURCE VERSION SETTING NEWEST CHECKED TEMPLATE",
+		"claude": "built-in 2.1.0 pinned - - build at first use",
+		"codex":  "built-in 0.100.0 pinned - - build at first use",
+		"shell":  "built-in - - - - pull at first use",
+	} {
+		if rows[name] != want {
+			t.Errorf("%s: %q, want %q", name, rows[name], want)
+		}
+	}
+	if len(rows) != len(agents.Builtin())+1 {
+		t.Errorf("%d rows:\n%s", len(rows), h.out())
 	}
 	if h.errs() != "To look for newer versions, run: sandpit agent update --check\n" {
 		t.Errorf("stderr = %q", h.errs())
@@ -72,13 +91,14 @@ func TestAgentLs(t *testing.T) {
 	h.setAgent("codex", func(a *api.AgentInfo) {
 		// A template of the settings. Its version can be newer than the one
 		// of the vendor, and Sandpit cannot update it.
-		a.CustomTemplate, a.VersionSetting, a.Version = true, nil, ptr("0.1.0")
+		a.CustomTemplate, a.VersionSetting, a.Version, a.Template = true, nil, ptr("0.1.0"), ptr("docker.io/acme/codex:1")
 		a.LatestVersion, a.CheckedAt = ptr("0.101.0"), ptr(time.Now())
 	})
 	h.mustRun(0, "agent", "ls")
-	hasTexts(t, "stdout", h.out(),
-		"claude   2.1.0     pinned            2.2.0     3 hours ago   ready\n",
-		"codex    0.1.0     custom template   0.101.0   just now      not on the host\n")
+	rows = agentRows(h.out())
+	if a, b := rows["claude"], rows["codex"]; a != "built-in 2.1.0 pinned 2.2.0 3 hours ago ready" || b != "built-in 0.1.0 custom template 0.101.0 just now pull at first use" {
+		t.Errorf("claude %q, codex %q", a, b)
+	}
 	if h.errs() != "Newer versions: claude 2.2.0. To use the newest version in new sandboxes, run: sandpit agent update claude\n" {
 		t.Errorf("stderr = %q", h.errs())
 	}
@@ -88,15 +108,22 @@ func TestAgentLs(t *testing.T) {
 		a.VersionSetting, a.Version, a.LatestVersion, a.CheckedAt, a.Template = ptr("latest"), nil, nil, nil, nil
 	})
 	h.mustRun(0, "agents", "list")
-	hasTexts(t, "stdout", h.out(), "claude   unknown   latest ")
+	if got := agentRows(h.out())["claude"]; !strings.HasPrefix(got, "built-in unknown latest ") {
+		t.Errorf("claude %q", got)
+	}
 
 	h.mustRun(0, "-q", "agent", "ls")
-	if h.out() != "claude\ncodex\nshell\n" || h.errs() != "" {
+	var names []string
+	for _, ag := range agents.Builtin() {
+		names = append(names, ag.Name)
+	}
+	slices.Sort(names)
+	if h.out() != strings.Join(names, "\n")+"\n" || h.errs() != "" {
 		t.Errorf("quiet: %q, %q", h.out(), h.errs())
 	}
 	h.mustRun(0, "--format", "json", "agent", "ls")
 	var list []api.AgentInfo
-	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != 3 || list[0].Name != "claude" {
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != len(names) || list[1].Name != "claude" {
 		t.Errorf("json: %v, %s", err, h.out())
 	}
 	h.mustRun(125, "agent", "ls", "claude")
@@ -106,7 +133,10 @@ func TestAgentUpdateCheck(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AgentNewest = map[string]string{"claude": "2.2.0", "codex": "0.100.0"}
 	h.mustRun(0, "agent", "update", "--check")
-	hasTexts(t, "stdout", h.out(), "claude   2.1.0     pinned    2.2.0 ", "codex    0.100.0   pinned    0.100.0 ")
+	rows := agentRows(h.out())
+	if a, b := rows["claude"], rows["codex"]; !strings.HasPrefix(a, "built-in 2.1.0 pinned 2.2.0 ") || !strings.HasPrefix(b, "built-in 0.100.0 pinned 0.100.0 ") {
+		t.Errorf("claude %q, codex %q", a, b)
+	}
 	hasTexts(t, "stderr", h.errs(), "Newer versions: claude 2.2.0. To use the newest version in new sandboxes, run: sandpit agent update AGENT\n")
 
 	// The command names only the agents that the user has.
@@ -137,7 +167,7 @@ func TestAgentUpdateCheck(t *testing.T) {
 	hasTexts(t, "stderr", h.errs(), "Error: Sandpit could not get the newest versions\n", "Hint: Check the network")
 
 	h.mustRun(125, "agent", "update", "--check", "nope")
-	hasTexts(t, "stderr", h.errs(), `Error: unknown agent "nope"`, "Use one of these names: claude, codex, shell")
+	hasTexts(t, "stderr", h.errs(), `Error: unknown agent "nope"`, "Use one of these names: antigravity, claude, codex, ")
 	if got := h.updates(); len(got) != 0 {
 		t.Errorf("a check starts updates: %+v", got)
 	}
@@ -213,7 +243,9 @@ func TestAgentUpdateAll(t *testing.T) {
 	hasTexts(t, "stderr", h.errs(), "Error: no agent has a template on the host", "Hint: Name the agent, for example: sandpit agent update claude\n")
 
 	h.setAgent("claude", func(a *api.AgentInfo) { a.TemplateReady = true })
-	h.setAgent("shell", func(a *api.AgentInfo) { a.TemplateReady = true })
+	h.srv.Lock()
+	h.srv.Templates = append(h.srv.Templates, api.Template{Id: "t-base", Ref: officialtemplates.DefaultBaseImage()})
+	h.srv.Unlock()
 	h.mustRun(0, "agent", "update")
 	if got, want := h.updates(), []clienttest.AgentUpdate{{Name: "claude"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("updates = %+v", got)

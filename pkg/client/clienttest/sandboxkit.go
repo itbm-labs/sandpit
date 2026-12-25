@@ -92,6 +92,17 @@ func (s *Server) sandboxKits() map[string]*sandboxKitData {
 	return d
 }
 
+// SandboxKitRejects returns the capability types that the last create or
+// recreate of the sandbox name turned off.
+func (s *Server) SandboxKitRejects(name string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d := s.sandboxKits()[name]; d != nil {
+		return slices.Clone(d.reject)
+	}
+	return nil
+}
+
 // GetSandboxKit implements api.ServerInterface.
 func (s *Server) GetSandboxKit(w http.ResponseWriter, _ *http.Request, id api.SandboxID) {
 	s.mu.Lock()
@@ -156,7 +167,13 @@ func (s *Server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.
 		reject = slices.Clone(*req.RejectCapabilities)
 	}
 	name := sb.Name
+	noGrant := s.kitGrantError(deref(req.Kits))
 	op := s.newOp(api.OperationKindSandboxRecreate, sb.Id, func(op *api.Operation) {
+		if noGrant != nil {
+			op.State = api.OperationStateFailed
+			op.Error = noGrant
+			return
+		}
 		cur := s.Sandboxes[sb.Id]
 		data := kd[name]
 		if cur == nil || data == nil {

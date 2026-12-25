@@ -83,6 +83,9 @@ type refusals struct {
 	// asks that a refusal identifies the request (SPEC-v3 §7.1).
 	unsupportedAt []string
 	rejectedAt    []string
+	// types are the types of all the requests, by the reference of the
+	// kit and the path of the request.
+	types map[string]map[string]string
 }
 
 // maxRefusalPlaces is the largest number of refused requests that an error
@@ -90,9 +93,11 @@ type refusals struct {
 const maxRefusalPlaces = 16
 
 // wrap returns a spec.SelectCapability that calls sel and records each
-// refused request that is required.
+// refused request that is required. It also records the type of each
+// request.
 func (r *refusals) wrap(sel *Selector) spec.SelectCapability {
 	return func(ctx context.Context, target spec.SelectionTarget, kit spec.Descriptor, c spec.Capability) spec.CapabilityDecision {
+		r.addType(target, c.Type)
 		d := sel.Select(ctx, target, kit, c)
 		if d.Accepted || !required(kit, target.Path) {
 			return d
@@ -109,6 +114,28 @@ func (r *refusals) wrap(sel *Selector) spec.SelectCapability {
 		}
 		return d
 	}
+}
+
+// addType records the type t of the request at target.
+func (r *refusals) addType(target spec.SelectionTarget, t string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.types == nil {
+		r.types = map[string]map[string]string{}
+	}
+	m := r.types[target.Reference]
+	if m == nil {
+		m = map[string]string{}
+		r.types[target.Reference] = m
+	}
+	m[target.Path] = ShortType(t)
+}
+
+// memberTypes returns the types that addType recorded.
+func (r *refusals) memberTypes() map[string]map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.types
 }
 
 // refusalPlace names a refused request: "TYPE (request PATH of the kit

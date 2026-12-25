@@ -144,6 +144,67 @@ var (
 		Target:       "AGENTS.md",
 		Folders:      []UserFolder{{Path: sharedSkills, Skills: true, NoDirLinks: true}},
 	}
+	// Antigravity CLI. It reads the same global instructions as Gemini CLI.
+	antigravityConfig = &UserConfig{
+		Instructions: []string{".gemini/GEMINI.md"},
+		Target:       ".gemini/GEMINI.md",
+		Folders: []UserFolder{
+			skills(".gemini/antigravity-cli/skills"),
+			skills(".gemini/skills"),
+			skills(".gemini/config/skills"),
+			skills(sharedSkills),
+		},
+	}
+	// Cursor CLI has no instruction file in the home folder: the rules of
+	// the user are in the settings of the account.
+	cursorConfig = &UserConfig{
+		Folders: []UserFolder{
+			skills(".cursor/skills"),
+			skills(sharedSkills),
+		},
+	}
+	// Factory Droid. A command can also be a script; the list has only the
+	// Markdown files.
+	droidConfig = &UserConfig{
+		Instructions: []string{".factory/AGENTS.md"},
+		Target:       ".factory/AGENTS.md",
+		Folders: []UserFolder{
+			skills(".factory/skills"),
+			documents(".factory/commands", ".md"),
+			documents(".factory/droids", ".md"),
+			skills(sharedSkills),
+		},
+	}
+	// Goose also reads .goosehints in the same folder, where Sandpit writes
+	// its own text (Agent.ContextFile).
+	gooseConfig = &UserConfig{
+		Instructions: []string{".config/goose/AGENTS.md"},
+		Target:       ".config/goose/AGENTS.md",
+		Folders: []UserFolder{
+			skills(".config/goose/skills"),
+			skills(sharedSkills),
+			skills(".claude/skills"),
+		},
+	}
+	// Grok Build.
+	grokConfig = &UserConfig{
+		Instructions: []string{".grok/AGENTS.md"},
+		Target:       ".grok/AGENTS.md",
+		Folders: []UserFolder{
+			skills(".grok/skills"),
+			skills(sharedSkills),
+		},
+	}
+	// Pi. Its extensions are programs, so they are not in the list.
+	piConfig = &UserConfig{
+		Instructions: []string{".pi/agent/AGENTS.md"},
+		Target:       ".pi/agent/AGENTS.md",
+		Folders: []UserFolder{
+			skills(".pi/agent/skills"),
+			documents(".pi/agent/prompts", ".md"),
+			skills(sharedSkills),
+		},
+	}
 )
 
 // SkillFolder returns the skills folder that a sandbox of the agent gets for

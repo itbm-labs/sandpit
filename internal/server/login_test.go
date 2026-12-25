@@ -22,6 +22,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
@@ -493,6 +494,14 @@ func TestSecretLoginClientGone(t *testing.T) {
 		req.Header.Set("Idempotency-Key", "gone-1")
 		return h.ts.Client().Do(req)
 	}
+	// gone closes when the server sees that the first client went away.
+	gone := make(chan struct{})
+	var once sync.Once
+	handler := h.ts.Config.Handler
+	h.ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { context.AfterFunc(r.Context(), func() { close(gone) }) })
+		handler.ServeHTTP(w, r)
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	first := make(chan error, 1)
 	go func() {
@@ -524,8 +533,12 @@ func TestSecretLoginClientGone(t *testing.T) {
 		}
 		again <- resp
 	}()
-	// Give the server the time to see that the first client went away.
-	time.Sleep(100 * time.Millisecond)
+	waittest.Blocked(t, 1, "server.(*idemEntry).wait")
+	select {
+	case <-gone:
+	case <-time.After(waittest.Limit):
+		t.Error("the server did not see that the first client went away")
+	}
 	close(gate)
 	resp := <-again
 	if resp == nil {
@@ -1138,7 +1151,7 @@ func TestSecretLoginSDK(t *testing.T) {
 		c     *client.Client
 		state func(id string) string
 	}{
-		{serveUnix(t, h.harness), func(string) string { return fakeState }},
+		{serveLocal(t, h.harness), func(string) string { return fakeState }},
 		{fc, clienttest.LoginState},
 	} {
 		c := tc.c

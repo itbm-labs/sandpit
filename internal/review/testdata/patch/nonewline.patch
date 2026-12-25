@@ -1,4 +1,5 @@
 diff --git a/m.txt b/m.txt
+index 1b322989b6eea65102d4f5921ccb7df5dc613fe7..b77b4eb1d946f923f61785536da9ca5af6909f06 100644
 --- a/m.txt
 +++ b/m.txt
 @@ -1,2 +1,2 @@
@@ -7,6 +8,7 @@ diff --git a/m.txt b/m.txt
 \ No newline at end of file
 +y
 diff --git a/n.txt b/n.txt
+index 0a207c060e61f3b88eaee0a8cd0696f46fb155eb..817f660e4423f7df2dfc7d4bff0e01b2092a8ce9 100644
 --- a/n.txt
 +++ b/n.txt
 @@ -1,2 +1,2 @@

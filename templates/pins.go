@@ -14,10 +14,14 @@ type Pin struct {
 	URL string
 
 	// Package and Version name the npm package. They are empty for a file
-	// that is not in the npm registry: Value is then the SHA-256 of the
-	// file.
-	Package string
-	Version string
+	// that is not in the npm registry: Value is then the checksum of the
+	// file in hex digits, and Algorithm is "sha256" or "sha512".
+	Package   string
+	Version   string
+	Algorithm string
+	// Locked tells that the template folder has a package-lock.json with
+	// the dependencies of the package.
+	Locked bool
 	// VersionArg is the build argument with Version, for a dependency that
 	// has its own versions. It is empty when Version comes from the
 	// version of the agent.

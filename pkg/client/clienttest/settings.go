@@ -30,6 +30,8 @@ func defaultSettings() api.DaemonSettings {
 		Backend:   "auto",
 		Resources: api.Resources{Cpus: ptr(fakeCPUs), MemoryBytes: ptr(int64(fakeMemory)), DiskBytes: ptr(int64(fakeDisk))},
 		File:      fakeSettingsFile,
+
+		PortsAutoPublish: ptr(api.PortsAutoPublishOff),
 	}
 }
 

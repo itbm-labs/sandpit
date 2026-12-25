@@ -38,7 +38,7 @@ func (h *harness) addSecrets() {
 		h.srv.Secrets[s.Scope+"/"+s.Name] = s
 		h.srv.SecretValues[s.Scope+"/"+s.Name] = "old-value-1234"
 	}
-	h.srv.CustomSecrets["global/corp-api"] = api.CustomSecretSpec{Host: "api.corp.example", Env: &[]string{"CORP_API_KEY"}}
+	h.srv.CustomSecrets["global/corp-api"] = api.CustomSecretSpec{Hosts: &[]string{"api.corp.example"}, Env: &[]string{"CORP_API_KEY"}}
 }
 
 // secretValue returns the value of a secret in the fake daemon.
@@ -197,6 +197,34 @@ func TestSecrets(t *testing.T) {
 		if bytes.Contains(out, []byte(v)) {
 			t.Errorf("the output has the value %q", v)
 		}
+	}
+}
+
+// TestSecretDetails checks the scope of an account and the problem of a
+// secret in the details.
+func TestSecretDetails(t *testing.T) {
+	h := newHarness(t)
+	h.addSecrets()
+	hint := "Make a new token, then run: sandpit secret set github --account work"
+	h.srv.Secrets["account_work/github"] = api.Secret{Scope: "account_work", Name: "github", Kind: api.SecretKindService,
+		Status: &api.SecretStatus{State: api.SecretStateRejected, Message: "api.github.com\x1b[2J refused the credential with HTTP 401.", Hint: &hint}}
+	h.srv.Secrets["global/mistral"] = api.Secret{Scope: "global", Name: "mistral", Kind: api.SecretKindService,
+		Status: &api.SecretStatus{State: api.SecretStateOk, Message: "A server accepted the credential."}}
+	h.start()
+	h.waitReady()
+	h.press("4")
+	h.waitText("account_work")
+	h.selectSecret("account_work", "github")
+	h.waitText("the account work")
+	h.waitText("Problem")
+	h.waitText("refused the credential with HTTP 401. Make a new token")
+	h.selectSecret("global", "mistral")
+	h.waitText("mistral")
+	if f := h.frame(); strings.Contains(f, "Problem") {
+		t.Errorf("a secret that works has a problem:\n%s", f)
+	}
+	if got := scopeFlag("account_work"); got != " --account work" {
+		t.Errorf("scopeFlag = %q", got)
 	}
 }
 

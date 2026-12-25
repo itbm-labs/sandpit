@@ -184,7 +184,7 @@ func TestDesktopRealDisplay(t *testing.T) {
 await waitFor(() => { const b = byText("button", "New sandbox"); return b && !b.disabled; }, 15000, "the New sandbox button");
 click(byText("button", "New sandbox"));
 await waitFor(() => $('[data-testid="new-sandbox"]'), 5000, "the dialog");
-setValue($("#ns-agent"), "shell");
+click(await waitFor(() => $('[data-testid="new-sandbox"] [data-testid="agent-shell"] input'), 5000, "the agent shell"));
 await sleep(100);
 setValue($("#ns-workspace"), cfg.workspace);
 setValue($("#ns-name"), cfg.name);
@@ -203,8 +203,10 @@ return true;`, 3*time.Minute)
 	}
 	t.Logf("the app made the sandbox %s (%s) with a display", name, sb.Id)
 
-	// 2. The template has no VNC server, so the tab shows that the
-	// display is not ready. Install the VNC server of Alpine.
+	// 2. The app opens the terminal of the new sandbox by itself. Then go
+	// to the Display tab. The template has no VNC server, so the tab shows
+	// that the display is not ready. Install the VNC server of Alpine.
+	a.EvalWait(t, "main", `await waitFor(() => location.hash === "#/sandboxes/`+sb.Id+`/terminal", 30000, "the app opens the terminal of the new sandbox"); return true;`, time.Minute)
 	a.Go(t, "/sandboxes/"+sb.Id+"/display", "screen-sandbox")
 	var before string
 	a.EvalInto(t, "main", `return (await waitFor(() => $('[data-testid="display-tab"] [data-testid="display-status"]'), 15000, "the Display tab")).dataset.state;`, &before)

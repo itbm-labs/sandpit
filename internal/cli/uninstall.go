@@ -45,7 +45,8 @@ const uninstallHelp = `removes all that Sandpit keeps for your user:
   - the sandboxes and their disks
   - the templates, the kits and their volumes, and the registry mirror
   - the secrets, also the ones in the keychain
-  - the settings, the policy, the API tokens and the saved hosts
+  - the settings, the agent files, the policy, the API tokens and the
+    saved hosts
   - the user service of the daemon, and the Include line of sandpit editor
     in ~/.ssh/config
   - the logs, and the folders of Sandpit
@@ -87,6 +88,9 @@ type uninstallPlan struct {
 	// offline has the names from the state files.
 	daemon    bool
 	sandboxes []api.Sandbox
+	// builders are the builder sandboxes: the build cache, and the builds
+	// that run now.
+	builders  []api.Sandbox
 	offline   []string
 	templates int
 	volumes   int
@@ -182,6 +186,9 @@ func (a *app) planUninstall(ctx context.Context, c *client.Client, dryRun bool) 
 		if plan.sandboxes, err = c.ListSandboxes(ctx, nil); err != nil {
 			return nil, err
 		}
+		if plan.builders, err = listBuilders(ctx, c); err != nil {
+			return nil, err
+		}
 		if u, err := c.DiskUsage(ctx); err == nil {
 			plan.bytes = u.TotalBytes
 			if u.Volumes != nil {
@@ -191,7 +198,7 @@ func (a *app) planUninstall(ctx context.Context, c *client.Client, dryRun bool) 
 		if l, err := c.ListTemplates(ctx); err == nil {
 			plan.templates = len(l)
 		}
-	} else if ids := liveSandboxes(p); len(ids) > 0 && !dryRun {
+	} else if ids := liveSandboxes(ctx, p); len(ids) > 0 && !dryRun {
 		return nil, &sandpitError{
 			msg:  fmt.Sprintf("there are sandboxes that run (%s), and there is no daemon to stop them", strings.Join(ids, ", ")),
 			hint: "Start the daemon with: sandpit daemon start. Then run the command again.",
@@ -254,8 +261,11 @@ func (p *uninstallPlan) lines() []string {
 		if len(l.running) > 0 {
 			more("Running now: %s.", someNames(l.running))
 		}
-		if l.pending > 0 {
-			more("%s of review mode that you did not apply are lost (%s).", plural(l.pending, "change"), someNames(l.changes))
+		if len(l.review) > 0 {
+			more("%s of review mode that you did not apply are lost (%s).", l.changes, someNames(l.review))
+		}
+		if len(l.work) > 0 {
+			more("Work of clone mode that is not on the host is lost (%s).", someNames(l.work))
 		}
 		if len(l.clones) > 0 {
 			more("The commits of clone mode that you did not fetch are lost (%s).", someNames(l.clones))
@@ -271,11 +281,14 @@ func (p *uninstallPlan) lines() []string {
 	case p.volumes > 0:
 		add("%s of kits", plural(p.volumes, "volume"))
 	}
+	if len(p.builders) > 0 {
+		add("the build cache")
+	}
 	if len(p.secrets) > 0 {
 		add("%s: %s", plural(len(p.secrets), "secret"), someNames(p.secrets))
 	}
 	if len(p.folders) > 0 {
-		add("the settings, the network policy, the hooks, the API tokens, the saved hosts and the logs")
+		add("the settings, the agent files, the network policy, the hooks, the API tokens, the saved hosts and the logs")
 	}
 	if p.service != nil && !p.custom {
 		add("%s", p.serviceText())
@@ -305,6 +318,9 @@ func (p *uninstallPlan) lines() []string {
 func (a *app) runUninstall(ctx context.Context, c *client.Client, plan *uninstallPlan) error {
 	if plan.daemon {
 		if err := a.removeEach(ctx, c, plan.sandboxes); err != nil {
+			return err
+		}
+		if err := a.removeBuilders(ctx, c, plan.builders); err != nil {
 			return err
 		}
 		if err := a.stopDaemonOf(ctx, c, !plan.custom); err != nil {
@@ -412,7 +428,7 @@ func (a *app) removeEach(ctx context.Context, c *client.Client, list []api.Sandb
 	}
 	a.infof("Removing %s...", plural(len(names), "sandbox"))
 	rmErr := eachParallel(a, names, func(name string) (struct{}, error) {
-		_, err := a.removeSandbox(ctx, c, name, true)
+		_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
 		if client.IsNotFound(err) {
 			err = nil
 		}
@@ -431,6 +447,22 @@ func (a *app) removeEach(ctx context.Context, c *client.Client, list []api.Sandb
 		}
 	}
 	return nil
+}
+
+// removeBuilders removes the builder sandboxes, also the ones that a build
+// uses now: the daemon must have no sandbox that runs when it stops.
+func (a *app) removeBuilders(ctx context.Context, c *client.Client, list []api.Sandbox) error {
+	if len(list) == 0 {
+		return nil
+	}
+	a.infof("Removing the build cache...")
+	return eachParallel(a, sandboxNames(list), func(name string) (struct{}, error) {
+		_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
+		if client.IsNotFound(err) {
+			err = nil
+		}
+		return struct{}{}, err
+	}, func(string, struct{}) {})
 }
 
 // removeBase removes the base folder dir when it is empty. Else it tells what
@@ -462,8 +494,11 @@ func (a *app) removeBase(dir string, told map[string]bool) {
 	if target != dir {
 		_ = os.Remove(dir)
 	}
-	// The four folders of Windows are in one folder.
-	if up := filepath.Dir(dir); runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(up), "sandpit") {
+	// The four folders of Windows are in one folder, and the runtime folder
+	// of macOS is ~/.sandpit/run.
+	up := filepath.Dir(dir)
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(up), "sandpit") ||
+		filepath.Base(dir) == "run" && filepath.Base(up) == ".sandpit" {
 		_ = os.Remove(up)
 	}
 }
@@ -479,6 +514,7 @@ func (a *app) removePrograms() string {
 		for _, p := range []struct{ tool, query, remove string }{
 			{"dpkg", "-S", "sudo apt remove sandpit"},
 			{"rpm", "-qf", "sudo dnf remove sandpit"},
+			{"pacman", "-Qo", "sudo pacman -R sandpit-bin"},
 		} {
 			if _, err := a.probes.lookPath(p.tool); err != nil {
 				continue
@@ -597,17 +633,34 @@ func sandboxFiles(p paths.Paths) []string {
 	return out
 }
 
-// liveSandboxes returns the IDs of the sandboxes whose helper runs.
-func liveSandboxes(p paths.Paths) []string {
-	entries, _ := os.ReadDir(filepath.Dir(p.SandboxRuntimeDir("x")))
+// liveSandboxes returns the IDs of the sandboxes whose helper runs: its
+// socket answers, or it holds the lock of the data folder. The socket can be
+// in the runtime folder of an earlier version, or in a runtime folder that p
+// does not name.
+func liveSandboxes(ctx context.Context, p paths.Paths) []string {
 	var out []string
-	for _, e := range entries {
-		conn, err := net.DialTimeout("unix", filepath.Join(p.SandboxRuntimeDir(e.Name()), vmmconf.SocketFile), time.Second)
-		if err != nil {
-			continue
+	add := func(id string) {
+		if id = clean(id); !slices.Contains(out, id) {
+			out = append(out, id)
 		}
-		conn.Close()
-		out = append(out, clean(e.Name()))
+	}
+	for _, d := range append([]string{p.SandboxRuntimeDir("x")}, p.EarlierSandboxRuntimeDirs("x")...) {
+		dir := filepath.Dir(d)
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			conn, err := net.DialTimeout("unix", filepath.Join(dir, e.Name(), vmmconf.SocketFile), time.Second)
+			if err != nil {
+				continue
+			}
+			conn.Close()
+			add(e.Name())
+		}
+	}
+	entries, _ := os.ReadDir(p.SandboxesDir())
+	for _, e := range entries {
+		if errors.Is(vmmconf.WaitUnlocked(ctx, p.SandboxDataDir(e.Name()), 0), vmmconf.ErrLocked) {
+			add(e.Name())
+		}
 	}
 	return out
 }

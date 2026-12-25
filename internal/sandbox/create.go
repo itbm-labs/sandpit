@@ -19,8 +19,10 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/cloneinfo"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
@@ -29,6 +31,8 @@ import (
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -69,8 +73,17 @@ type createPlan struct {
 	ws      workspace.Info
 	shadows []string // guest paths
 	start   bool
+	// workdir is the start folder of the request (startdir.go).
+	workdir string
+	pull    PullPolicy
 	// helper is the plan of a helper sandbox, or nil (mcphelper.go).
 	helper *helperPlan
+	// def is the definition of the agent, or nil for a built-in agent
+	// (useragents.go).
+	def *agentdef.Definition
+	// build makes the template tplRef when the store does not have it, or
+	// is nil (agentbuild.go).
+	build *agentBuild
 	// kits is the checked kit request of a kit sandbox, or nil (kits.go).
 	// tplRef is then empty until the kits are composed.
 	kits *kitRequest
@@ -83,9 +96,16 @@ type createPlan struct {
 	// move is the move import that makes the sandbox, or nil
 	// (move_import.go).
 	move *moveCreate
+	// model is the plan of the model server, or nil (model.go).
+	model *modelPlan
+	// ask is CreateRequest.Ask.
+	ask *bool
 }
 
 func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, error) {
+	if req.Builder != nil {
+		return m.createBuilder(ctx, req)
+	}
 	return m.createWith(ctx, req, nil)
 }
 
@@ -111,7 +131,20 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, errOrgInvalid(oc)
 	}
 
-	ag, xerr := lookupAgent(req.Agent)
+	var (
+		ag   agents.Agent
+		def  *agentdef.Definition
+		xerr *Error
+	)
+	// Such a sandbox runs no agent.
+	noAgent := req.helper != nil || req.Builder != nil || req.setup != nil
+	if noAgent {
+		// An agent file of the user does not change a helper sandbox, a
+		// builder sandbox or a setup sandbox.
+		ag, xerr = lookupAgent(req.Agent)
+	} else {
+		ag, def, xerr = m.resolveAgent(req.Agent)
+	}
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -169,13 +202,28 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 	}
 	// The settings that select the template of the agent.
-	ts, xerr := m.withBaseImage(s, ag.Name, req.BaseImage, req.Template)
+	ts, xerr := m.withBaseImage(s, ag.Name, def, req.BaseImage, req.Template)
+	if xerr != nil {
+		return nil, xerr
+	}
+	// A moved sandbox keeps its accounts, also when this host does not have
+	// their secrets yet.
+	accounts, xerr := m.checkAccounts(req.Accounts, mv == nil)
 	if xerr != nil {
 		return nil, xerr
 	}
 	// The kits: the references, the arguments and kits_allowed of the
 	// organisation policy, before a worktree or a disk exists.
 	var kitReq *kitRequest
+	if def != nil && len(def.Kits) > 0 && mv == nil {
+		// The kits of the agent file come first, because they have the
+		// workload kit.
+		if req.Template != "" {
+			return nil, errInvalid("Remove --template, or change the agent file.",
+				"the image of the agent %s comes from its kits, so the sandbox cannot have a template", ag.Name)
+		}
+		req.Kits = append(definitionKits(def), req.Kits...)
+	}
 	switch {
 	case len(req.Kits) > 0:
 		if req.helper != nil {
@@ -185,23 +233,59 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			return nil, xerr
 		}
 		// The template of the agent counts only when no kit is a workload
-		// kit (kit_base.go).
-		if mv == nil {
-			kitReq.base = m.newKitBaseRequest(ag, ts, req.Template, disp)
+		// kit (kit_base.go). The kits of an agent file have one.
+		if mv == nil && (def == nil || len(def.Kits) == 0) {
+			kitReq.base = m.newKitBaseRequest(ag, def, ts, req.Template, disp)
 			kitReq.base.image = req.BaseImage
 		}
 	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
+	// The model server and the permission prompts of the agent.
+	var (
+		model     *modelPlan
+		modelNote string
+		ask       bool
+	)
+	if !noAgent {
+		if model, modelNote, xerr = planModel(ag, req.Model, s); xerr != nil {
+			return nil, xerr
+		}
+		if model != nil {
+			model.noCredentials = req.NoCredentials
+		}
+		if ask, xerr = planAsk(ag, kitReq != nil && kitReq.base == nil || mv.hasKits(), req.Ask, s); xerr != nil {
+			return nil, xerr
+		}
+	}
 	tplRef, wantBase := "", ""
-	var version *agentVersion
+	var (
+		version *agentVersion
+		build   *agentBuild
+	)
 	if mv != nil {
 		// The import put the template in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
-		if tplRef, wantBase, version, xerr = m.createTemplate(ag, ts, req.Template, disp); xerr != nil {
+		c, base, xerr := m.createTemplate(ag, def, ts, req.Template, disp)
+		if xerr != nil {
 			return nil, xerr
 		}
+		tplRef, version, build, wantBase = c.ref, c.version, c.build, base
+	}
+	if xerr := checkPullPolicy(req.Pull, len(req.Kits) > 0); xerr != nil {
+		return nil, xerr
+	}
+	ports, xerr := checkCreatePorts(req.Ports)
+	if xerr != nil {
+		return nil, xerr
+	}
+	rules, xerr := createRules(req.AllowNetwork, req.DenyNetwork)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := checkStartDir(req.Workdir); xerr != nil {
+		return nil, xerr
 	}
 	extra, xerr := m.checkMounts(req.Mounts, m.guestHome(req, mode))
 	if xerr != nil {
@@ -213,7 +297,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 	}
 	if len(req.Shadows) > maxShadows {
-		return nil, errInvalid("", "too many shadow folders: %d (the limit is %d)", len(req.Shadows), maxShadows)
+		return nil, errInvalid("", "too many shadow paths: %d (the limit is %d)", len(req.Shadows), maxShadows)
 	}
 	if len(req.Shadows) > 0 && mode == ModeClone {
 		return nil, errInvalid("Shadow folders work only in the mode direct. The clone is on the sandbox disk.", "a sandbox in clone mode cannot have shadow folders")
@@ -229,7 +313,19 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, xerr
 	}
 
+	if xerr := checkInclude(req, mode); xerr != nil {
+		return nil, xerr
+	}
+	if req.WorktreeFrom != "" && req.Worktree == "" {
+		return nil, errInvalid("Give the branch with --worktree BRANCH.", "the start commit is for the branch of a new worktree")
+	}
+	if req.CloneOrigin != nil && mode != ModeClone {
+		return nil, errInvalid("Use --mode clone, or remove the option.", "the option for the remote origin is only for clone mode")
+	}
+
 	var ws workspace.Info
+	var wt *madeWorktree
+	var patterns []shadowPattern
 	if mode == ModeClone {
 		// buildMounts checks the Git files of the workspace.
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
@@ -240,10 +336,18 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
 			return nil, xerr
 		}
-		// Check the shadow paths before a worktree exists.
-		if _, xerr := resolveShadows(req.Shadows, ws); xerr != nil {
+		// Check the shadow paths before a worktree exists. The shadows of an
+		// import are paths.
+		if mv == nil {
+			if req.Shadows, patterns, xerr = splitShadows(req.Shadows, ws); xerr != nil {
+				return nil, xerr
+			}
+		}
+		first, xerr := resolveShadows(req.Shadows, ws)
+		if xerr != nil {
 			return nil, xerr
 		}
+		req.Shadows = first.typed
 		if req.Worktree != "" {
 			// A refused create leaves no worktree.
 			if sensitive := m.checkSensitive(req, "", extra); sensitive != nil {
@@ -251,10 +355,22 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			}
 			if kitReq != nil {
 				// A sandbox with kits has no official agent template.
-			} else if xerr := m.checkOfficialWorktree(tplRef, ws, req.Worktree); xerr != nil {
+			} else if xerr := m.checkOfficialWorktree(m.neededTemplate(tplRef, build), ws, req.Worktree); xerr != nil {
 				return nil, xerr
 			}
-			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
+			// Before the worktree exists.
+			next := ws
+			next.Path = predictWorktree(ws, req.Worktree)
+			next.RealPath = next.Path
+			if xerr := m.checkNewModel(ctx, model, req.Name, ag.Name, mode, next, kitReq); xerr != nil {
+				return nil, xerr
+			}
+			// A folder that does not exist fails before git makes the
+			// worktree.
+			if _, xerr := resolveStartDir(req.Workdir, mode, ws, extra, nil); xerr != nil {
+				return nil, xerr
+			}
+			if ws, wt, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
 				return nil, xerr
 			}
 		}
@@ -263,10 +379,18 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr != nil {
 		return nil, xerr
 	}
+	notes, xerr := shadows.addMatches(ctx, patterns, ws)
+	if xerr != nil {
+		if wt != nil {
+			wt.Undo(ctx)
+		}
+		return nil, xerr
+	}
 	mounts, gitDirs, warnings, xerr := m.buildMounts(mode, ws, extra)
 	if xerr != nil {
 		return nil, xerr
 	}
+	warnings = append(warnings, notes...)
 	if beName == backendOpenVMM {
 		if xerr := checkOpenVMMMounts(mounts); xerr != nil {
 			return nil, xerr
@@ -284,15 +408,28 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq, version: version, move: mv}
+	startDir, xerr := resolveStartDir(req.Workdir, mode, ws, mounts, shadows.folders())
+	if xerr != nil {
+		return nil, xerr
+	}
+	if mv != nil {
+		xerr = m.assumeModel(ctx, model)
+	} else {
+		xerr = m.checkNewModel(ctx, model, req.Name, ag.Name, mode, ws, kitReq)
+	}
+	if xerr != nil {
+		return nil, xerr
+	}
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows.paths, start: req.Start,
+		workdir: req.Workdir, pull: req.Pull, helper: req.helper, def: def, version: version, build: build, kits: kitReq, move: mv, model: model, ask: req.Ask}
 	if kitReq == nil && mv == nil {
-		plan.personal = &personalRequest{agent: ag, settings: ts, template: req.Template}
+		plan.personal = &personalRequest{agent: ag, def: def, settings: ts, template: req.Template, pull: req.Pull}
 	}
 	// An official agent template that the daemon cannot make stops a new
 	// sandbox, not the reuse of an existing one.
 	var missing *Error
 	if kitReq == nil && mv == nil {
-		missing = m.checkOfficial(tplRef)
+		missing = m.checkOfficial(m.neededTemplate(tplRef, build))
 	}
 	// A sensitive folder also stops only a new sandbox: the user accepted
 	// the folder of a sandbox that exists.
@@ -302,7 +439,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// that exists.
 	var dockerDirErr *Error
 	if docker && usesBaseDisk(drv) {
-		dockerDirErr = checkDockerDir(mounts, shadows)
+		dockerDirErr = checkDockerDir(mounts, shadows.paths)
 	}
 
 	// Find the sandbox for the same workspace and agent, or add a new one.
@@ -311,9 +448,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		m.mu.Unlock()
 		return nil, errClosed()
 	}
-	if req.helper != nil && m.byName[req.Name] != nil {
+	if (req.helper != nil || req.Builder != nil) && m.byName[req.Name] != nil {
 		// A helper never uses a sandbox that exists: EnsureHelper looks
-		// for the helper first.
+		// for the helper first. createBuilder does the same.
 		m.mu.Unlock()
 		return nil, newError(CodeConflict, "Try again.", "the name %s is taken", req.Name)
 	}
@@ -334,6 +471,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		reuse = e
 	} else {
 		reuse = m.findReuseLocked(ag.Name, mode, ws, kitReq)
+	}
+	// A sandbox whose create did not end gets the settings of this
+	// request, and keeps its ID and its name (repair.go).
+	var broken *entry
+	if reuse != nil && reuse.incompleteLocked() {
+		broken, reuse = reuse, nil
 	}
 	if reuse != nil {
 		// The kits are fixed at create; a recreate changes them.
@@ -357,6 +500,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		if xerr := checkReuseAccounts(reuse.sb, accounts); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		if xerr := m.checkReuseAgentConfig(reuse.sb, req.AgentConfig); xerr != nil {
 			m.mu.Unlock()
 			return nil, xerr
@@ -366,17 +513,34 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		// So is a sandbox with no credentials.
+		if xerr := checkReuseCredentials(reuse.sb, req.NoCredentials); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
+		// The model server is also fixed at create.
+		if xerr := checkReuseModel(reuse.sb, req.Model); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
-		start := req.Start
+		add := reuseAdds{ports: ports, rules: rules, def: def, ask: req.Ask, start: req.Start}
 		m.noteTerminal(ctx, reuse)
-		return m.runOp(OpCreate, id, name, m.withGuestReady(reuse, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runReuse(keepWithoutAgent(from, ctx), reuse, start, opID)
+		reused := true
+		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, m.withGuestReady(reuse, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+			return m.runReuse(keepWithoutAgent(from, ctx), reuse, add, opID)
 		}))
 	}
 	if sensitive != nil {
 		m.mu.Unlock()
 		return nil, sensitive
+	}
+	if model != nil && !model.checked {
+		// A sandbox for the workspace existed, and somebody removed it
+		// after checkNewModel.
+		m.mu.Unlock()
+		return nil, newError(CodeConflict, "Try again.", "the sandbox for the workspace was removed during the create")
 	}
 	if missing != nil {
 		m.mu.Unlock()
@@ -387,6 +551,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, dockerDirErr
 	}
 	name := req.Name
+	if broken != nil {
+		name = broken.sb.Name
+	}
 	if name == "" {
 		if name, xerr = m.allocNameLocked(defaultName(ag.Name, ws.Path)); xerr != nil {
 			m.mu.Unlock()
@@ -394,9 +561,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 	}
 	var id string
-	if mv != nil {
+	switch {
+	case mv != nil:
 		id = mv.id
-	} else {
+	case broken != nil:
+		id = broken.sb.ID
+	default:
 		id = m.allocIDLocked()
 	}
 	sb := &Sandbox{
@@ -408,9 +578,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Backend:   beName,
 		Template:  TemplateRef{Ref: tplRef},
 		State:     StateCreating,
+		Repair:    RepairCreate,
 		Resources: res,
 		Mounts:    mounts,
-		Shadows:   shadows,
+		Shadows:   shadows.paths,
 		CreatedAt: time.Now().UTC(),
 		Limited:   limited,
 		Warnings:  warnings,
@@ -421,8 +592,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		SSHAgent:  sshCfg,
 		Display:   disp,
 		Labels:    labels,
+		Accounts:  accounts,
 		NoMCP:     req.NoMCP,
+		StartDir:  startDir,
 
+		NoCredentials: req.NoCredentials,
 		BaseMounts:    len(mounts) - len(extra),
 		RestartPolicy: normalPolicy(req.RestartPolicy),
 		IdleTimeout:   req.IdleTimeout,
@@ -430,9 +604,33 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		AgentConfig:   copyBool(req.AgentConfig),
 		NoPersonal:    req.NoPersonal,
 		Setup:         req.setup,
+
+		// The store made the definition for this request, so nobody else
+		// changes it.
+		Definition: def,
+		Ask:        ask,
+	}
+	if model != nil {
+		sb.Model = model.cfg.clone()
+		sb.Warnings = append(sb.Warnings, model.warnings...)
+	}
+	if modelNote != "" {
+		sb.Warnings = append(sb.Warnings, modelNote)
+	}
+	sb.ShadowFiles = shadows.files
+	if mv != nil {
+		// The bundle of an import is gone after a stop of the daemon.
+		sb.Repair = RepairRemove
 	}
 	mv.moveShadowDirs(sb)
 	setHelperFields(sb, req.helper)
+	if req.Builder != nil {
+		sb.Builder = m.newBuilderInfoLocked(req.Builder, tplRef, beName)
+		if sb.Builder.Cache != "" && req.Resources.DiskBytes == 0 {
+			// The cache does not take the space of the builds.
+			sb.Resources.DiskBytes += s.BuildCacheMaxBytes()
+		}
+	}
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
 	}
@@ -440,12 +638,42 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		sb.Workdir = guestPath(ws.Path)
 	}
 	if mode == ModeClone {
-		sb.Clone = &CloneState{Source: ws.Path, Remote: cloneRemote(name), Path: guestPath(ws.Path)}
+		sb.Clone = &CloneState{
+			Source: ws.Path, Remote: cloneRemote(name), Path: guestPath(ws.Path),
+			Include: slices.Clone(req.Include), IncludeUncommitted: req.IncludeUncommitted,
+			NoOrigin: !s.CloneOrigin(),
+		}
+		if req.CloneOrigin != nil {
+			sb.Clone.NoOrigin = !*req.CloneOrigin
+		}
+	}
+	if wt != nil {
+		sb.Worktree = m.newWorktreeStateLocked(wt.Worktree, ws)
+		if broken != nil && !wt.New && broken.sb.CopiedFiles != nil {
+			// The create that did not end made the worktree, with the files.
+			sb.CopiedFiles = broken.sb.CopiedFiles
+		} else {
+			sb.CopiedFiles = wt.copied
+			addWarnings(sb, wt.warnings)
+		}
 	}
 	if mode == ModeReview {
 		sb.Review = &review.State{}
 	}
+	if broken != nil {
+		m.mu.Unlock()
+		// The operation makes the sandbox, as for a new one.
+		add := reuseAdds{ports: ports, rules: rules, def: def, ask: req.Ask, start: req.Start}
+		m.noteTerminal(ctx, broken)
+		reused := false
+		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, m.withGuestReady(broken, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+			return m.runRepair(keepWithoutAgent(from, ctx), broken, sb, plan, add, opID)
+		}))
+	}
 	e := newEntry(sb, agentState{})
+	if sb.Builder != nil {
+		m.armLeaseLocked(e)
+	}
 	if mode == ModeReview {
 		e.review = &review.State{}
 	}
@@ -455,6 +683,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	e.lock <- struct{}{}
 	m.byID[id] = e
 	m.byName[name] = e
+	m.accounts.Set(name, accounts)
 	m.mu.Unlock()
 	if mv != nil {
 		// The import operation runs the create.
@@ -463,49 +692,81 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 
 	m.noteTerminal(ctx, e)
-	op, err := m.runOp(OpCreate, id, name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+	// drop removes the entry of a create that does not run.
+	drop := func() {
+		m.mu.Lock()
+		e.gone = true
+		m.stopLeaseLocked(e)
+		delete(m.byID, id)
+		delete(m.byName, name)
+		m.accounts.Set(name, nil)
+		m.mu.Unlock()
+		// A client can publish a port of the new entry before e.gone is
+		// set. That publish holds portsMu.
+		e.portsMu.Lock()
+		m.portReg.ReleaseAll(id)
+		e.portsMu.Unlock()
+		unlockEntry(e)
+	}
+	if xerr := m.reserveCreatePorts(ctx, e, ports, req.Start); xerr != nil {
+		drop()
+		return nil, xerr
+	}
+	undoRules, xerr := m.addCreateRules(name, rules)
+	if xerr != nil {
+		drop()
+		return nil, xerr
+	}
+	reused := false
+	op, err := m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		return m.runCreate(keepWithoutAgent(from, ctx), e, plan, opID)
 	}))
 	if err != nil {
-		m.mu.Lock()
-		e.gone = true
-		delete(m.byID, id)
-		delete(m.byName, name)
-		m.mu.Unlock()
-		unlockEntry(e)
+		undoRules()
+		drop()
 		return nil, err
 	}
 	return op, nil
 }
 
-// createTemplate returns the template of a new sandbox of the agent: ref is
-// the template that the user gave, or "". wantBase is the short name of a
-// base template that ref gave. With a version, tplRef is empty until the
-// vendor answers (resolveVersion).
-func (m *manager) createTemplate(ag agents.Agent, s config.Settings, ref string, disp display.Size) (tplRef, wantBase string, version *agentVersion, xerr *Error) {
+// createTemplate returns the template of a new sandbox of the agent ag with
+// the agent file def, or nil. s are the settings, with the base image of the
+// request. ref is the template that the user gave, or "". wantBase is the
+// short name of a base template that ref gave. The reference of the result is
+// normalised. It is empty until the vendor answers when the result has a
+// version (resolveVersion).
+//
+// Each way to a template uses it: a create, the template under mixin kits
+// (kit_base.go) and the template on the personal setup (personal.go).
+func (m *manager) createTemplate(ag agents.Agent, def *agentdef.Definition, s config.Settings, ref string, disp display.Size) (c templateChoice, wantBase string, xerr *Error) {
 	if b, ok := officialtemplates.LookupBase(ref); ok {
 		ref, wantBase = "", b.Name
-	} else if ref == "" {
-		ref = s.AgentTemplate(ag.Name)
 	}
+	c.ref = ref
 	if ref == "" {
-		base, xerr := selectBase(s, ag.Name, wantBase, disp)
-		if xerr != nil {
-			return "", "", nil, xerr
-		}
-		if ref, version = m.agentTemplate(ag, s, base); version != nil {
-			return "", wantBase, version, nil
+		if c, xerr = m.defaultTemplate(ag, def, s, wantBase, disp); xerr != nil {
+			return templateChoice{}, "", xerr
 		}
 	}
-	if ref == "" {
-		return "", "", nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
+	if c.version != nil {
+		return c, wantBase, nil
 	}
-	r, err := templates.NormaliseRef(ref)
+	r, err := templates.NormaliseRef(c.ref)
 	if err != nil {
-		return "", "", nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
-			"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
+		return templateChoice{}, "", errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
+			"bad template reference %q: %s", cleanText(c.ref, 256), cleanText(err.Error(), maxErrText))
 	}
-	return r, wantBase, nil, nil
+	c.ref = r
+	return c, wantBase, nil
+}
+
+// adapterWith returns the adapter ag with the labels of a template. def is the
+// agent file of the agent, or nil.
+func adapterWith(ag agents.Agent, def *agentdef.Definition, labels map[string]string) agents.Agent {
+	if def != nil {
+		return def.Adapter(labels)
+	}
+	return ag.WithLabels(labels)
 }
 
 // checkNameLocked checks the name that a create request gives. It returns
@@ -519,13 +780,34 @@ func (m *manager) checkNameLocked(name, agent string, mode Mode, ws workspace.In
 	switch {
 	case e.gone || e.sb.State == StateRemoving:
 		return nil, newError(CodeConflict, "Wait for the removal, then try again.", "sandbox %s is being removed", name)
+	case e.sb.Repair == RepairStateFile:
+		return nil, checkRepair(e.sb)
 	case e.sb.Agent != agent || !sameKey(e.sb, mode, ws):
 		return nil, newError(CodeConflict, "Use another name, or remove the sandbox: sandpit rm "+name,
-			"the name %s is taken by a sandbox for another workspace or agent", name)
+			"the name %s is taken by a sandbox with %s", name, keyDifference(e.sb, agent, mode, ws))
 	case e.sb.Helper != nil:
 		return nil, newError(CodeConflict, "Use another name.", "the name %s is taken by an MCP helper sandbox", name)
+	case e.sb.Builder != nil:
+		return nil, newError(CodeConflict, "Use another name.", "the name %s is taken by a builder sandbox", name)
 	}
 	return e, nil
+}
+
+// keyDifference tells how the sandbox sb differs from a create request, for
+// example "another mode (clone, not direct) and another workspace". It does not
+// give the workspace: a client with a scope can have no access to it.
+func keyDifference(sb *Sandbox, agent string, mode Mode, ws workspace.Info) string {
+	var parts []string
+	if sb.Agent != agent {
+		parts = append(parts, fmt.Sprintf("another agent (%s, not %s)", sb.Agent, agent))
+	}
+	if sb.Mode != mode {
+		parts = append(parts, fmt.Sprintf("another mode (%s, not %s)", sb.Mode, mode))
+	}
+	if hasWorkspace(mode) && hasWorkspace(sb.Mode) && !sameWorkspace(sb, ws.Path, ws.RealPath) {
+		parts = append(parts, "another workspace")
+	}
+	return cloneinfo.List(parts)
 }
 
 // runCreate is the create operation of a new sandbox. The caller took the
@@ -556,14 +838,27 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		return fail(newError(CodeInternal, "", "cannot write the state of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
 	}
 	m.publishState(id, name, string(StateCreating), "")
+	if p.move == nil {
+		// reserveCreatePorts sent no events. The import of a moved sandbox
+		// publishes each port itself.
+		for _, pm := range snap.Ports {
+			m.publishPort(name, pm, string(portfwd.StateStopped), "")
+		}
+	}
 	progress := m.progress(opID, name)
 
 	if p.mode == ModeClone {
 		// Before the template pull, so that a remote with another URL
 		// fails the create at once. The rollback removes the remote.
 		progress("adding the Git remote " + cloneRemote(name))
-		if xerr := m.addCloneRemote(ctx, snap); xerr != nil {
+		w, xerr := m.addCloneRemote(ctx, snap)
+		if xerr != nil {
 			return fail(xerr)
+		}
+		if w != "" {
+			m.mu.Lock()
+			e.sb.Warnings = append(e.sb.Warnings, w)
+			m.mu.Unlock()
 		}
 	}
 	var (
@@ -572,17 +867,22 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		cp      *composed
 	)
 	var warnings []string
-	pr, notes, ok, err := m.personalTemplate(ctx, e, p.personal, progress)
-	if err != nil {
-		return fail(err)
-	}
-	warnings = append(warnings, notes...)
-	if ok {
-		var xerr *Error
-		if p.tplRef, _, p.version, xerr = m.createTemplate(pr.agent, pr.settings, pr.template, snap.Display); xerr != nil {
-			return fail(xerr)
+	if p.build == nil {
+		// The personal setup is under the files of the agent.
+		pr, notes, ok, err := m.personalTemplate(ctx, e, p.personal, progress)
+		if err != nil {
+			return fail(err)
+		}
+		warnings = append(warnings, notes...)
+		if ok {
+			c, _, xerr := m.createTemplate(pr.agent, pr.def, pr.settings, pr.template, snap.Display)
+			if xerr != nil {
+				return fail(xerr)
+			}
+			p.tplRef, p.version = c.ref, c.version
 		}
 	}
+	var err error
 	if p.version != nil {
 		var warning string
 		if p.tplRef, warning, err = m.resolveVersion(ctx, e, p.version, progress); err != nil {
@@ -590,6 +890,12 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		if warning != "" {
 			warnings = append(warnings, warning)
+		}
+		if p.build != nil {
+			// The agent file adds its install lines to this version.
+			if p.tplRef, err = p.build.setBase(p.tplRef); err != nil {
+				return fail(err)
+			}
 		}
 	}
 	if p.kits != nil {
@@ -607,9 +913,16 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		if cp.base != nil {
 			warnings = append(warnings, cp.base.warnings...)
 		}
+	} else if p.build != nil {
+		// The first use of an agent with install lines makes its template.
+		var notes []string
+		if tpl, p.tplRef, notes, release, err = m.buildPersonal(ctx, e, p.personal, p.build, p.tplRef, p.pull, progress); err != nil {
+			return fail(err)
+		}
+		warnings = append(warnings, notes...)
 	} else {
 		var got pulled
-		if got, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
+		if got, release, err = m.resolveTemplate(ctx, e, p.tplRef, p.pull, progress); err != nil {
 			return fail(err)
 		}
 		tpl, p.tplRef = got.tpl, got.ref
@@ -630,25 +943,30 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		// The agent labels of a kit image do not apply: they could add
 		// network rules and credential services that no kit approval
 		// covers. ensureServices has the same rule.
-		ag = ag.WithLabels(tpl.Config.Labels)
+		ag = adapterWith(ag, p.def, tpl.Config.Labels)
 	} else if cp != nil && cp.base != nil {
 		// The labels of the template of the agent apply, and never those
 		// of a mixin kit.
-		ag = ag.WithLabels(cp.base.Template.Config.Labels)
+		ag = adapterWith(ag, p.def, cp.base.Template.Config.Labels)
 	}
+	ag = snap.Model.apply(ag)
 	services, skipped := availableServices(ag.Services)
 	if p.helper != nil {
 		// A helper binds only the services of the secrets of its server.
 		services, skipped = helperServices(&p.helper.info), nil
 	}
+	if snap.NoCredentials {
+		services, skipped = nil, nil
+	}
 	creds, err := credentials.NewSandbox(name, services)
 	if err != nil {
 		return fail(newError(CodeInternal, "", "cannot make the credential placeholders: %s", cleanText(err.Error(), maxErrText)))
 	}
+	creds.SetKeyOnly(ag.KeyOnly)
 	// The custom secrets of the global scope. A client can also define
 	// custom secrets of the sandbox scope while the create runs. The start
 	// adds the bindings of later definitions.
-	if m.custom != nil {
+	if m.custom != nil && !snap.NoCredentials {
 		creds.EnsureCustom(m.customFor(snap.Helper))
 	}
 	if p.helper != nil {
@@ -660,6 +978,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if w := copilotSecretWarning(m.sec, name, services); w != "" {
 		warnings = append(warnings, w)
 	}
+	warnings = append(warnings, keyOnlyWarnings(m.sec, name, ag)...)
 	if p.mode == ModeDirect || p.mode == ModeReview {
 		progress("checking the workspace")
 		var rel []string
@@ -677,9 +996,17 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if p.helper != nil {
 		rules = helperRules(rules, p.helper.allow)
 	}
-	if err := m.setTemplateRules(name, rules); err != nil {
+	if err := m.setTemplateRules(name, rules, snap.Model); err != nil {
 		warnings = append(warnings, "The network rules of the template are not valid, so the sandbox has no template rules: "+cleanText(err.Error(), maxErrText))
 		rules = nil
+		if snap.Model != nil {
+			if err := m.setTemplateRules(name, nil, snap.Model); err != nil {
+				return fail(newError(CodeInternal, "", "cannot set the network rules of the model server: %s", cleanText(err.Error(), maxErrText)))
+			}
+		}
+	}
+	if xerr := m.checkModelPolicy(ctx, name, snap.Model); xerr != nil {
+		return fail(xerr)
 	}
 	if cp != nil {
 		if err := m.createKits(ctx, e, snap, p.kits, cp); err != nil {
@@ -696,6 +1023,11 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		if p.move != nil && p.move.workdir != "" {
 			// The clone of a moved sandbox in clone mode.
 			e.sb.Workdir = p.move.workdir
+		}
+		if p.workdir != "" {
+			// A relative folder starts at the working folder, which comes
+			// from the template.
+			e.sb.StartDir = joinStartDir(e.sb.Workdir, p.workdir)
 		}
 	}
 	e.sb.Creds = creds
@@ -721,18 +1053,22 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if p.start && opCancelled(ctx) {
 		return fail(cancelledError())
 	}
-	m.setState(e, StateStopped, "")
-	m.runHooks(hookCreate, e)
+	if err := m.createDone(e); err != nil {
+		return fail(err)
+	}
 	if p.start {
 		if err := m.doStart(ctx, e, opID); err != nil {
 			if p.move == nil && opCancelled(ctx) {
 				return m.removeCancelled(e)
 			}
-			sb, _ := m.snapshot(e)
-			return sb, nil, err
+			return m.answer(e), nil, err
 		}
 	}
-	sb, _ = m.snapshot(e)
+	sb = m.answer(e)
+	if p.start && p.move != nil {
+		// The import did not ask the model server.
+		m.warnModel(ctx, sb)
+	}
 	return sb, nil, nil
 }
 
@@ -751,9 +1087,22 @@ func (m *manager) removeCancelled(e *entry) (*Sandbox, *templates.Template, erro
 	return nil, nil, cancelledError()
 }
 
-// runReuse is the create operation for a sandbox that exists. A cancel
-// stops the start, and the sandbox stays.
-func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID string) (*Sandbox, *templates.Template, error) {
+// reuseAdds are the parts of a create request that also apply to a sandbox
+// that exists.
+type reuseAdds struct {
+	ports []portfwd.Mapping
+	rules []policy.Rule
+	// def is the definition that the agent has now, or nil.
+	def *agentdef.Definition
+	// ask is Ask of the request.
+	ask   *bool
+	start bool
+}
+
+// runReuse is the create operation for a sandbox that exists. It changes the
+// permission prompts, adds the network rules and publishes the ports that the
+// sandbox does not have. A cancel stops the start, and the sandbox stays.
+func (m *manager) runReuse(ctx context.Context, e *entry, add reuseAdds, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
 	}
@@ -761,20 +1110,38 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID strin
 	if xerr := m.checkGone(e); xerr != nil {
 		return nil, nil, xerr
 	}
-	if start {
+	if sb, _ := m.snapshot(e); sb.Repair != "" {
+		return sb, nil, checkRepair(sb)
+	}
+	if xerr := m.reuseAsk(e, add.ask); xerr != nil {
+		return nil, nil, xerr
+	}
+	sb, _ := m.snapshot(e)
+	if _, xerr := m.addCreateRules(sb.Name, add.rules); xerr != nil {
+		return sb, nil, xerr
+	}
+	if err := m.publishMissing(ctx, e, add.ports, add.start); err != nil {
+		return m.answer(e), nil, err
+	}
+	if add.start {
 		if err := m.doStart(ctx, e, opID); err != nil {
 			if opCancelled(ctx) {
 				m.update(e, func(s *Sandbox) {
 					if s.State == StateError {
-						s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+						s.State, s.Error, s.StartedAt, s.KeepRunning = StateStopped, "", time.Time{}, false
 					}
 				})
 			}
-			sb, _ := m.snapshot(e)
-			return sb, nil, err
+			return m.answer(e), nil, err
 		}
 	}
-	sb, _ := m.snapshot(e)
+	sb = m.answer(e)
+	if w := definitionWarning(sb, add.def); w != "" {
+		sb.Warnings = append(sb.Warnings, w)
+	}
+	if add.start {
+		m.warnModel(ctx, sb)
+	}
 	return sb, nil, nil
 }
 
@@ -814,7 +1181,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	m.kitRemoved(e)
 	if snap.Clone != nil {
 		// A remote with another URL stays: the user made it.
-		if w := m.removeCloneRemote(snap); w != "" {
+		if w, _ := m.removeCloneRemote(snap); w != "" {
 			m.log.Info("the Git remote of a sandbox whose create failed stays", "sandbox", name, "reason", w)
 		}
 	}
@@ -826,7 +1193,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 			m.log.Warn("cannot remove the policy rules of a sandbox whose create failed", "sandbox", name, "err", err)
 		}
 	}
-	_ = m.setTemplateRules(name, nil)
+	_ = m.setTemplateRules(name, nil, nil)
 	// As in doRemove, the OAuth placeholders go before the secrets: a
 	// client can start a host login for a sandbox that is being created,
 	// and Forget cancels it, so that a new sandbox with the same name
@@ -841,6 +1208,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	}
 	if m.byName[name] == e {
 		delete(m.byName, name)
+		m.accounts.Set(name, nil)
 	}
 	m.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), time.Minute)
@@ -882,24 +1250,39 @@ type pulled struct {
 // resolveTemplate finds a template in the store, or pulls it for the
 // sandbox e. It holds the template (templates.Store.Acquire) until release
 // runs, so that no removal deletes it before the sandbox records its digest.
-func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, progress func(string)) (got pulled, release func(), err error) {
+// pull tells when it pulls.
+func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pull PullPolicy, progress func(string)) (got pulled, release func(), err error) {
 	if m.tpl == nil {
 		return pulled{}, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
+	name, _, official := officialtemplates.ParseRef(ref)
 	var unsigned *Error
-	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
-		if unsigned = m.checkSigned(ref, t, "sandpit template pull"); unsigned == nil {
-			return pulled{tpl: t, ref: ref}, release, nil
+	if pull != PullAlways || official || madeHere(ref) {
+		if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
+			if unsigned = m.checkSigned(ref, t, "sandpit template pull"); unsigned == nil {
+				return pulled{tpl: t, ref: ref}, release, nil
+			}
+			release()
+			if _, _, ok := m.officialTemplate(ref); !ok {
+				return pulled{}, nil, unsigned
+			}
+			// The registry can have a signature of the base image, or a
+			// newer base image with one.
 		}
-		release()
-		if _, _, ok := m.officialTemplate(ref); !ok {
+	}
+	if pull == PullNever {
+		if unsigned != nil {
 			return pulled{}, nil, unsigned
 		}
-		// The registry can have a signature of the base image, or a newer
-		// base image with one.
+		get := "sandpit template pull " + ref
+		if official {
+			get = "sandpit template build --official " + name
+		}
+		return pulled{}, nil, newError(CodeNotFound, "Get it first: "+get+". Or make the sandbox with no pull policy.",
+			"the template %s is not on this host, and the pull policy is never", cleanText(ref, 256))
 	}
 	progress(fetchText(ref))
-	if got, err = m.pull(ctx, e, ref, unsigned != nil, progress); err != nil {
+	if got, err = m.pull(ctx, e, ref, unsigned != nil || pull == PullAlways && !official, progress); err != nil {
 		if unsigned != nil && ctx.Err() == nil {
 			return pulled{}, nil, unsigned
 		}
@@ -911,6 +1294,22 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 		return pulled{}, nil, newError(CodeConflict, "Make the sandbox again.", "the template %s was removed while the sandbox was being made", cleanText(got.ref, 256))
 	}
 	return got, release, nil
+}
+
+// checkPullPolicy checks the pull policy of a create request.
+func checkPullPolicy(p PullPolicy, hasKits bool) *Error {
+	switch p {
+	case "":
+		return nil
+	case PullMissing, PullAlways, PullNever:
+	default:
+		return errInvalid("Use always, missing or never.", "unknown pull policy %q", cleanText(string(p), 64))
+	}
+	if hasKits {
+		return errInvalid("Leave the pull policy out. The image of a sandbox with kits comes from its workload kit.",
+			"a sandbox with kits has no pull policy")
+	}
+	return nil
 }
 
 // pull pulls a template, or makes it when ref is the name of an official
@@ -927,6 +1326,9 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 // The pull makes the artefact that the backend of e starts a sandbox from
 // (pullOptions).
 func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, progress func(string)) (pulled, error) {
+	if xerr := refuseAgentPull(ref); xerr != nil {
+		return pulled{}, xerr
+	}
 	base := ref
 	var tp *officialtemplates.Template
 	if _, _, ok := officialtemplates.ParseRef(ref); ok {
@@ -945,6 +1347,7 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, 
 	defer cancel()
 	get := func(ref, base string) (*templates.Template, error) {
 		opts := m.pullOptions(ctx, e)
+		opts.Bytes = m.downloadBytes(ctx)
 		if tp != nil {
 			return m.makeOfficial(pctx, *tp, ref, base, refresh, opts, progress)
 		}
@@ -1003,14 +1406,43 @@ func pullError(ref string, err error) *Error {
 	}
 	msg := fmt.Sprintf("cannot pull the template %s: %s", ref, cleanText(err.Error(), maxErrText))
 	hint := "Check the reference and the network, then try: sandpit template pull " + ref
+	official := officialPullHint(ref)
 	var te *transport.Error
 	switch {
 	case errors.As(err, &te) && te.StatusCode == 404, errors.Is(err, fs.ErrNotExist):
-		return &Error{Code: CodeNotFound, Message: msg, Hint: "Check the reference: sandpit template pull " + ref}
+		if official == "" {
+			official = "Check the reference: sandpit template pull " + ref
+		}
+		return &Error{Code: CodeNotFound, Message: msg, Hint: official}
 	case errors.As(err, &te) && (te.StatusCode == 401 || te.StatusCode == 403):
-		return &Error{Code: CodeForbidden, Message: msg, Hint: "Log in to the registry with the Docker credential helper of the host, then try again."}
+		// A registry gives this answer for a private repository, and
+		// Docker Hub also gives it for a repository that does not exist.
+		msg = fmt.Sprintf("cannot pull the template %s: the repository does not exist, or it needs a login: %s", ref, cleanText(err.Error(), maxErrText))
+		if official == "" {
+			official = "Check the name. For a private repository, log in to the registry on the daemon host (docker login), then try again."
+		}
+		return &Error{Code: CodeForbidden, Message: msg, Hint: official}
 	}
 	return &Error{Code: CodeUnavailable, Message: msg, Hint: hint}
+}
+
+// officialPullHint returns the hint for a reference with only the name of an
+// agent or of an official agent template, for example claude-code. Such a
+// name is a repository of Docker Hub, and no registry has the official
+// templates. It returns "" for another reference.
+func officialPullHint(ref string) string {
+	name, ok := strings.CutPrefix(ref, "docker.io/library/")
+	if !ok {
+		return ""
+	}
+	name, _, _ = strings.Cut(name, ":")
+	tp, ok := officialtemplates.Lookup(name)
+	if !ok {
+		if tp, ok = officialtemplates.ForAgent(name); !ok {
+			return ""
+		}
+	}
+	return fmt.Sprintf("The template of the agent %s is not in a registry. Build it with: sandpit template build --official %s", tp.Agent, tp.Name)
 }
 
 // stopOnRemove returns a context that a forced remove of e ends with the
@@ -1204,6 +1636,30 @@ func availableServices(names []string) (ok, skipped []string) {
 	return ok, skipped
 }
 
+// keyOnlyWarnings are the warnings for the secrets that the agent cannot
+// use: an OAuth login of a service whose API key the agent needs (see
+// agents.Agent.KeyOnly).
+func keyOnlyWarnings(store secrets.Store, sandbox string, ag agents.Agent) []string {
+	if store == nil {
+		return nil
+	}
+	var out []string
+	for _, n := range ag.KeyOnly {
+		all, err := credentials.NewSandbox(sandbox, []string{n})
+		if err != nil {
+			continue
+		}
+		keys := &credentials.Sandbox{Name: all.Name, Bindings: slices.Clone(all.Bindings)}
+		keys.SetKeyOnly([]string{n})
+		if len(all.Services(store)) == 0 || len(keys.Services(store)) > 0 {
+			continue
+		}
+		out = append(out, fmt.Sprintf("The %s secret is an OAuth login. The %s agent cannot use this login, so the sandbox does not get it. "+
+			"Log in from the agent, or set an API key for this sandbox: sandpit secret set %s --sandbox %s", n, ag.Name, n, sandbox))
+	}
+	return out
+}
+
 // copilotSecretWarning is the warning for a sandbox with the copilot
 // service when the copilot service has no secret and the github service
 // has one. The copilot service never uses the github secret. When the
@@ -1242,16 +1698,23 @@ func availableAgents() []string {
 // the error for an adapter that is not available.
 var lookupBuiltinAgent = agents.Lookup
 
+// unknownAgentHint is the hint for an agent that is not in names. It starts
+// with the names that the user probably means.
+func unknownAgentHint(name string, names []string) string {
+	hint := "Use one of the agents: " + cleanText(strings.Join(names, ", "), maxErrText) + "."
+	if near := nearest.Matches(name, names); len(near) > 0 {
+		hint = "Did you mean " + cleanText(strings.Join(near, " or "), maxErrText) + "? " + hint
+	}
+	return hint
+}
+
 func lookupAgent(name string) (agents.Agent, *Error) {
-	hint := "Use one of the agents: " + strings.Join(availableAgents(), ", ") + "."
+	hint := unknownAgentHint(name, availableAgents())
 	if name == "" {
 		return agents.Agent{}, errInvalid(hint, "no agent; name the agent of the sandbox")
 	}
 	ag, ok := lookupBuiltinAgent(name)
 	if !ok {
-		if near := nearest.Matches(name, availableAgents()); len(near) > 0 {
-			hint = "Did you mean " + strings.Join(near, " or ") + "? " + hint
-		}
 		return agents.Agent{}, errInvalid(hint, "unknown agent %q", cleanText(name, 64))
 	}
 	if !ag.Available() {
@@ -1479,14 +1942,29 @@ func resolveResources(r backend.Resources, s config.Settings) (backend.Resources
 		if r.MemoryBytes <= 0 {
 			r.MemoryBytes = int64(def.Memory)
 		}
+		if r.MemoryBytes < minMemory {
+			return r, badDefault("resources.memory", "4GiB", "this sandbox", "--memory", r.MemoryBytes)
+		}
 	}
 	if r.DiskBytes == 0 {
 		r.DiskBytes = int64(s.Resources.Disk)
 		if r.DiskBytes <= 0 {
 			r.DiskBytes = int64(def.Disk)
 		}
+		if r.DiskBytes < minDisk {
+			return r, badDefault("resources.disk", "64GiB", "this sandbox", "--disk", r.DiskBytes)
+		}
 	}
 	return r, nil
+}
+
+// badDefault is the error for a default limit in the settings with which no
+// sandbox can start, for example 8 in place of 8GiB. "sandpit settings set"
+// refuses such a value, but a person can write it into the file. good is a
+// good value, and flag sets the limit of what.
+func badDefault(key, good, what, flag string, v int64) *Error {
+	return errInvalid(fmt.Sprintf("Correct the setting, for example: sandpit settings set %s %s. Or give a limit to %s with %s.", key, good, what, flag),
+		"the setting %s is %d bytes, which is too small for a sandbox", key, v)
 }
 
 // validEnvName tells if s is a portable environment variable name.
@@ -1643,6 +2121,18 @@ func checkReuseLabels(sb *Sandbox, want map[string]string) *Error {
 		"sandbox %s exists with other labels", sb.Name)
 }
 
+// checkReuseCredentials refuses a create with no credentials when the
+// sandbox sb exists with credentials: the client wants to run work in it
+// that must not use the secrets of the user.
+func checkReuseCredentials(sb *Sandbox, none bool) *Error {
+	if !none || sb.NoCredentials {
+		return nil
+	}
+	return newError(CodeConflict,
+		"The credentials are fixed at create. Remove the sandbox (sandpit rm "+sb.Name+") and make it again, or give another name.",
+		"sandbox %s exists with credentials", sb.Name)
+}
+
 // inspectWorkspace checks a workspace path and resolves it.
 func (m *manager) inspectWorkspace(p string) (workspace.Info, *Error) {
 	if strings.IndexByte(p, 0) >= 0 {
@@ -1668,39 +2158,58 @@ func (m *manager) inspectWorkspace(p string) (workspace.Info, *Error) {
 	return info, nil
 }
 
-// makeWorktree makes the Git worktree of a create request and returns it as
-// the workspace. Before it runs git, it checks the repository
-// configuration, and it checks the request with the folder that the
-// worktree gets, so that a refused create leaves no worktree and no branch.
-func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent string, mode Mode, repo workspace.Info, extra []backend.Mount) (workspace.Info, *Error) {
+// madeWorktree is the result of makeWorktree.
+type madeWorktree struct {
+	*workspace.Worktree
+	copied   *CopiedFiles
+	warnings []string
+}
+
+// makeWorktree makes the Git worktree of a create request, copies the host
+// files into it (copyIntoWorktree) and returns it as the workspace. Before it
+// runs git, it checks the repository configuration, and it checks the request
+// with the folder that the worktree gets, so that a refused create leaves no
+// worktree and no branch.
+func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent string, mode Mode, repo workspace.Info, extra []backend.Mount) (workspace.Info, *madeWorktree, *Error) {
 	branch := req.Worktree
 	const hint = "Check the branch name and the repository."
 	if !plausibleBranch(branch) {
-		return workspace.Info{}, errInvalid(hint, "invalid branch name %q", cleanText(branch, 128))
+		return workspace.Info{}, nil, errInvalid(hint, "invalid branch name %q", cleanText(branch, 128))
 	}
 	if xerr := checkWorktreeRepo(repo); xerr != nil {
-		return workspace.Info{}, xerr
+		return workspace.Info{}, nil, xerr
 	}
 	if xerr := m.precheckWorktree(req, agent, mode, repo, extra); xerr != nil {
-		return workspace.Info{}, xerr
+		return workspace.Info{}, nil, xerr
 	}
 	wctx, cancel := context.WithTimeout(ctx, worktreeLimit)
-	p, err := m.createWorktree(wctx, repo.RealPath, branch)
-	cancel()
+	defer cancel()
+	wt, err := m.createWorktree(wctx, repo.RealPath, workspace.WorktreeOptions{Branch: branch, From: req.WorktreeFrom})
+	if errors.Is(err, workspace.ErrNoCommits) {
+		return workspace.Info{}, nil, errInvalid("Make a first commit, then try again: "+gitCommand(repo.WorkTree, "commit", "--allow-empty", "-m", "First commit"),
+			"the repository %s has no commits, so Git cannot make a worktree", repo.WorkTree)
+	}
 	if err != nil {
-		return workspace.Info{}, errInvalid(hint, "cannot make the worktree %q: %s",
+		return workspace.Info{}, nil, errInvalid(hint, "cannot make the worktree %q: %s",
 			cleanText(branch, 128), cleanText(err.Error(), maxErrText))
 	}
-	ws, xerr := m.inspectWorkspace(p)
+	ws, xerr := m.inspectWorkspace(wt.Path)
 	if xerr != nil {
-		return workspace.Info{}, xerr
+		return workspace.Info{}, nil, xerr
 	}
 	// The error does not give the folder: the caller must not see it.
 	if req.WorktreeAllowed != nil && !req.WorktreeAllowed(ws) {
-		return workspace.Info{}, newError(CodeForbidden, "Use another branch, or remove the worktree of the branch with git worktree remove.",
+		return workspace.Info{}, nil, newError(CodeForbidden, "Use another branch, or remove the worktree of the branch with git worktree remove.",
 			"the worktree of the branch %q is not in a folder that the request can use", cleanText(branch, 128))
 	}
-	return ws, nil
+	made := &madeWorktree{Worktree: wt}
+	if made.copied, made.warnings, xerr = copyIntoWorktree(wctx, req, repo, wt); xerr != nil {
+		// Without the files, the next create would find the worktree and
+		// copy nothing.
+		wt.Undo(ctx)
+		return workspace.Info{}, nil, xerr
+	}
+	return ws, made, nil
 }
 
 // plausibleBranch refuses branch names that Git never accepts, so that a
@@ -2028,48 +2537,6 @@ func extraGitDirs(dirs []string, mounts, extra []backend.Mount) []string {
 	return dirs
 }
 
-// resolveShadows returns the guest paths of the shadow folders, sorted, so
-// that a parent folder comes before its subfolders. A shadow folder is a
-// path relative to the workspace, a guest path in the workspace, or a host
-// path in the workspace. On Windows, a relative path can have
-// backslashes.
-func resolveShadows(in []string, ws workspace.Info) ([]string, *Error) {
-	var out []string
-	gws := guestPath(ws.Path)
-	for _, s := range in {
-		if s == "" || strings.IndexByte(s, 0) >= 0 {
-			return nil, errInvalid("Give a path in the workspace, for example node_modules.", "bad shadow folder %q", cleanText(s, 256))
-		}
-		var guest string
-		c := path.Clean(filepath.ToSlash(s))
-		h := filepath.Clean(s)
-		switch {
-		case gws != "" && path.IsAbs(c) && strings.HasPrefix(c, gws+"/"):
-			// A guest path. The guest is Linux, so the compare is case
-			// sensitive, also on Windows, where within is not.
-			guest = c
-		case gws != "" && filepath.IsAbs(h) && within(h, ws.RealPath) && h != ws.RealPath:
-			rel, _ := filepath.Rel(ws.RealPath, h)
-			guest = path.Join(gws, filepath.ToSlash(rel))
-		case gws != "" && filepath.IsAbs(h) && within(h, ws.Path) && h != ws.Path:
-			rel, _ := filepath.Rel(ws.Path, h)
-			guest = path.Join(gws, filepath.ToSlash(rel))
-		case gws != "" && !path.IsAbs(c) && !filepath.IsAbs(h) && filepath.VolumeName(h) == "" &&
-			c != "." && c != ".." && !strings.HasPrefix(c, "../"):
-			guest = path.Join(gws, c)
-		default:
-			return nil, errInvalid("Give a path in the workspace, for example node_modules.",
-				"the shadow folder %q is not in the workspace %s", cleanText(s, 256), ws.Path)
-		}
-		if slices.Contains(out, guest) {
-			return nil, errInvalid("", "the shadow folder %s is in the list twice", guest)
-		}
-		out = append(out, guest)
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
 // sameKey tells if a sandbox has the same workspace key: the same mode,
 // and the same workspace for a sandbox in direct, clone or review mode.
 func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
@@ -2087,16 +2554,26 @@ func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
 //
 // A request with kits finds only a sandbox with the same kits and
 // arguments, and a request with no kits finds only a sandbox with no kits.
+// When no sandbox matches, it finds a sandbox whose create did not end,
+// with any kits.
 func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info, kr *kitRequest) *entry {
-	var found []*entry
+	var found, broken []*entry
 	for _, e := range m.byID {
-		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) || e.sb.Helper != nil {
+		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) || e.sb.Helper != nil || e.sb.Builder != nil || e.sb.Repair == RepairStateFile {
+			continue
+		}
+		if e.incompleteLocked() {
+			// The request makes it complete, with the kits of the request.
+			broken = append(broken, e)
 			continue
 		}
 		if (kr == nil) != (e.sb.Kit == nil) || kr != nil && (e.kit == nil || !sameRefArgs(kits.UserRefs(e.kit.Refs), kr.refs)) {
 			continue
 		}
 		found = append(found, e)
+	}
+	if len(found) == 0 {
+		found = broken
 	}
 	if len(found) == 0 {
 		return nil

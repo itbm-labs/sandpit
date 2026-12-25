@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
@@ -36,7 +37,7 @@ const (
 var customPlaceholderRE = regexp.MustCompile(`^sandpit-cs-[A-Za-z0-9]{32}$`)
 
 // customSetup returns a sandbox with oneKeyServices and the custom
-// secret tok for customHost, with the value realCustom.
+// secret tok for customHost, with the value realCustom, in all places.
 func customSetup(t *testing.T) (*Sandbox, secrets.Store, *CustomStore, *Injector) {
 	t.Helper()
 	store := newTestStore(t, allSecrets())
@@ -44,7 +45,7 @@ func customSetup(t *testing.T) (*Sandbox, secrets.Store, *CustomStore, *Injector
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cs.Put(Custom{Scope: secrets.ScopeGlobal, Name: "tok", Host: customHost, Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
+	if _, err := cs.Put(Custom{Scope: secrets.ScopeGlobal, Name: "tok", Hosts: []string{customHost}, Places: CustomPlaces(), Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Set(secrets.ScopeGlobal, "tok", []byte(realCustom)); err != nil {
@@ -87,7 +88,7 @@ func readBody(t *testing.T, r *http.Request) string {
 }
 
 func TestValidateCustom(t *testing.T) {
-	base := Custom{Scope: secrets.ScopeGlobal, Name: "tok", Host: customHost, Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}
+	base := Custom{Scope: secrets.ScopeGlobal, Name: "tok", Hosts: []string{customHost}, Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}
 	hosts := map[string]string{
 		"api.example.com":         "api.example.com",
 		"API.Example.COM.":        "api.example.com",
@@ -101,18 +102,23 @@ func TestValidateCustom(t *testing.T) {
 		"[2001:DB8::1]:443":       "[2001:db8::1]:443",
 		"[::ffff:192.0.2.1]:443":  "192.0.2.1:443",
 		"xn--bcher-kva.example":   "xn--bcher-kva.example",
+		"*.Example.com":           "*.example.com",
+		"**.example.com:8443":     "**.example.com:8443",
+		"**.corp.internal":        "**.corp.internal",
+		"*.name.github.io":        "*.name.github.io",
 		strings.Repeat("a.", 120): strings.Repeat("a.", 119) + "a",
 	}
 	for in, want := range hosts {
 		c := base
-		c.Host = in
+		c.Hosts = []string{in}
 		got, err := ValidateCustom(c)
-		if err != nil || got.Host != want {
-			t.Errorf("host %q: got %q, %v; want %q", in, got.Host, err, want)
+		if err != nil || !slices.Equal(got.Hosts, []string{want}) {
+			t.Errorf("host %q: got %q, %v; want %q", in, got.Hosts, err, want)
 		}
 	}
 	for _, in := range []string{
-		"", "*", "**", "*.example.com", "**.example.com", "api.*.example.com",
+		"", "*", "**", "*.", "**.", "*example.com", "*.*.example.com", "***.example.com", "api.*.example.com",
+		"*.com", "**.co.uk", "*.github.io", "**.internal", "*.localhost", "*.192.0.2.1", "*.[2001:db8::1]:443",
 		"example.com:0", "example.com:65536", "example.com:x", "example.com:",
 		"https://example.com", "example.com/path", "user@example.com",
 		"a..b", ".example.com", "exa mple.com", "a.com,b.com", "a.com b.com",
@@ -122,7 +128,7 @@ func TestValidateCustom(t *testing.T) {
 		"SECRETXYZ*.example.com",
 	} {
 		c := base
-		c.Host = in
+		c.Hosts = []string{in}
 		_, err := ValidateCustom(c)
 		if err == nil {
 			t.Errorf("host %q is valid", in)
@@ -267,31 +273,23 @@ func TestCustomStore(t *testing.T) {
 		}
 		return got
 	}
-	a := put(Custom{Scope: "global", Name: "tok", Host: "API.example.com", Prefix: DefaultCustomPrefix})
-	if a.Host != "api.example.com" || !slices.Equal(a.Env, []string{"TOK"}) || a.UpdatedAt.IsZero() {
+	a := put(Custom{Scope: "global", Name: "tok", Hosts: []string{"API.example.com"}, Prefix: DefaultCustomPrefix})
+	if !slices.Equal(a.Hosts, []string{"api.example.com"}) || !slices.Equal(a.Env, []string{"TOK"}) || a.UpdatedAt.IsZero() {
 		t.Errorf("Put = %+v", a)
 	}
-	put(Custom{Scope: "my-sandbox", Name: "tok", Host: "other.example.com", Env: []string{"TOK"}})
-	put(Custom{Scope: "my-sandbox", Name: "db", Host: "192.0.2.1:5432", Env: []string{"DB_PASS"}})
-	put(Custom{Scope: "other", Name: "x", Host: "x.example.com"})
+	put(Custom{Scope: "my-sandbox", Name: "tok", Hosts: []string{"other.example.com"}, Env: []string{"TOK"}})
+	put(Custom{Scope: "my-sandbox", Name: "db", Hosts: []string{"192.0.2.1:5432"}, Env: []string{"DB_PASS"}})
+	put(Custom{Scope: "other", Name: "x", Hosts: []string{"x.example.com"}})
 
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Errorf("file mode %v, want 0600", fi.Mode().Perm())
-	}
-	if di, _ := os.Stat(filepath.Dir(path)); di.Mode().Perm() != 0o700 {
-		t.Errorf("folder mode %v, want 0700", di.Mode().Perm())
-	}
+	hosttest.CheckMode(t, path, 0o600)
+	hosttest.CheckMode(t, filepath.Dir(path), 0o700)
 	ents, _ := os.ReadDir(filepath.Dir(path))
 	if len(ents) != 1 {
 		t.Errorf("the folder has %d files, want only the file: a temporary file stays", len(ents))
 	}
 
 	got, ok := s.Get("my-sandbox", "tok")
-	if !ok || got.Host != "other.example.com" {
+	if !ok || !slices.Equal(got.Hosts, []string{"other.example.com"}) {
 		t.Errorf("Get = %+v, %v", got, ok)
 	}
 	// Get returns a copy.
@@ -311,17 +309,17 @@ func TestCustomStore(t *testing.T) {
 	}
 
 	// A variable of another definition in the same scope.
-	if _, err := s.Put(Custom{Scope: "my-sandbox", Name: "db2", Host: "h.example", Env: []string{"X", "DB_PASS"}}); err == nil || !strings.Contains(err.Error(), "guest variable 2") {
+	if _, err := s.Put(Custom{Scope: "my-sandbox", Name: "db2", Hosts: []string{"h.example"}, Env: []string{"X", "DB_PASS"}}); err == nil || !strings.Contains(err.Error(), "guest variable 2") {
 		t.Errorf("Put with a variable of the same scope: %v", err)
 	}
 	// The same variable in another scope, and a new definition of the
 	// same name, are allowed.
-	put(Custom{Scope: "global", Name: "db2", Host: "h.example", Env: []string{"DB_PASS"}})
-	put(Custom{Scope: "my-sandbox", Name: "db", Host: "192.0.2.1:5433", Env: []string{"DB_PASS", "PGPASSWORD"}})
+	put(Custom{Scope: "global", Name: "db2", Hosts: []string{"h.example"}, Env: []string{"DB_PASS"}})
+	put(Custom{Scope: "my-sandbox", Name: "db", Hosts: []string{"192.0.2.1:5433"}, Env: []string{"DB_PASS", "PGPASSWORD"}})
 	// A definition that is not valid does not change the store.
 	before := s.List()
-	if _, err := s.Put(Custom{Scope: "global", Name: "tok", Host: "*.example.com"}); err == nil {
-		t.Error("Put with a wildcard host works")
+	if _, err := s.Put(Custom{Scope: "global", Name: "tok", Hosts: []string{"*.com"}}); err == nil {
+		t.Error("Put with a host that is not valid works")
 	}
 	if !slices.EqualFunc(before, s.List(), customEqual) {
 		t.Error("a refused Put changed the store")
@@ -389,22 +387,22 @@ func TestCustomStore(t *testing.T) {
 }
 
 func customEqual(a, b Custom) bool {
-	return a.Scope == b.Scope && a.Name == b.Name && a.Host == b.Host && slices.Equal(a.Env, b.Env) &&
+	return a.Scope == b.Scope && a.Name == b.Name && slices.Equal(a.Hosts, b.Hosts) && slices.Equal(a.Places, b.Places) && slices.Equal(a.Env, b.Env) &&
 		a.Prefix == b.Prefix && a.UpdatedAt.Equal(b.UpdatedAt)
 }
 
 func TestCustomStoreLimit(t *testing.T) {
 	s, _ := OpenCustomStore("")
 	for i := range MaxCustomSecrets {
-		if _, err := s.Put(Custom{Scope: "global", Name: "s" + strconv.Itoa(i), Host: "h.example", Env: []string{"V" + strconv.Itoa(i)}}); err != nil {
+		if _, err := s.Put(Custom{Scope: "global", Name: "s" + strconv.Itoa(i), Hosts: []string{"h.example"}, Env: []string{"V" + strconv.Itoa(i)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.Put(Custom{Scope: "global", Name: "one-more", Host: "h.example", Env: []string{"X"}}); err == nil {
+	if _, err := s.Put(Custom{Scope: "global", Name: "one-more", Hosts: []string{"h.example"}, Env: []string{"X"}}); err == nil {
 		t.Error("Put over the limit works")
 	}
 	// A new definition of a name that exists is not over the limit.
-	if _, err := s.Put(Custom{Scope: "global", Name: "s0", Host: "h2.example", Env: []string{"V0"}}); err != nil {
+	if _, err := s.Put(Custom{Scope: "global", Name: "s0", Hosts: []string{"h2.example"}, Env: []string{"V0"}}); err != nil {
 		t.Error(err)
 	}
 }
@@ -454,9 +452,7 @@ func TestCustomStoreDamagedFile(t *testing.T) {
 	if list := s.List(); len(list) != 1 || list[0].Name != "ok" || list[0].Prefix != "p-" {
 		t.Errorf("List = %+v", list)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v, want 0600", fi.Mode().Perm())
-	}
+	hosttest.CheckMode(t, p, 0o600)
 
 	// A folder, and a file that is too large.
 	if _, err := OpenCustomStore(dir); err == nil {
@@ -484,11 +480,11 @@ func TestEnsureCustom(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(Custom{Scope: "global", Name: "tok", Host: customHost, Prefix: DefaultCustomPrefix})
-	put(Custom{Scope: "global", Name: "both", Host: "global.example", Env: []string{"BOTH"}, Prefix: "g-"})
-	put(Custom{Scope: "my-sandbox", Name: "both", Host: "local.example", Env: []string{"BOTH"}, Prefix: "l-"})
-	put(Custom{Scope: "my-sandbox", Name: "mine", Host: "mine.example", Prefix: ""})
-	put(Custom{Scope: "other", Name: "theirs", Host: "theirs.example"})
+	put(Custom{Scope: "global", Name: "tok", Hosts: []string{customHost}, Prefix: DefaultCustomPrefix})
+	put(Custom{Scope: "global", Name: "both", Hosts: []string{"global.example"}, Env: []string{"BOTH"}, Prefix: "g-"})
+	put(Custom{Scope: "my-sandbox", Name: "both", Hosts: []string{"local.example"}, Env: []string{"BOTH"}, Prefix: "l-"})
+	put(Custom{Scope: "my-sandbox", Name: "mine", Hosts: []string{"mine.example"}, Prefix: ""})
+	put(Custom{Scope: "other", Name: "theirs", Hosts: []string{"theirs.example"}})
 
 	sb := newTestSandbox(t)
 	services := slices.Clone(sb.Bindings)
@@ -530,11 +526,11 @@ func TestEnsureCustom(t *testing.T) {
 
 	// A new definition with the same prefix keeps the placeholder. A new
 	// prefix gives a new placeholder, in a copy of the slice.
-	put(Custom{Scope: "global", Name: "tok", Host: "new.example.com", Prefix: DefaultCustomPrefix})
+	put(Custom{Scope: "global", Name: "tok", Hosts: []string{"new.example.com"}, Prefix: DefaultCustomPrefix})
 	if sb.EnsureCustom(cs) {
 		t.Error("a new host changed the bindings")
 	}
-	put(Custom{Scope: "global", Name: "tok", Host: customHost, Prefix: "sk_live_"})
+	put(Custom{Scope: "global", Name: "tok", Hosts: []string{customHost}, Prefix: "sk_live_"})
 	shared := sb.Bindings
 	if !sb.EnsureCustom(cs) {
 		t.Error("a new prefix did not change the binding")
@@ -624,8 +620,8 @@ func TestEnvWith(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(Custom{Scope: "global", Name: "oai", Host: "proxy.example", Env: []string{"OPENAI_API_KEY", "SHARED"}, Prefix: "g-"}, "global-value-123")
-	put(Custom{Scope: "my-sandbox", Name: "zz", Host: "proxy.example", Env: []string{"SHARED"}, Prefix: "l-"}, "local-value-123")
+	put(Custom{Scope: "global", Name: "oai", Hosts: []string{"proxy.example"}, Env: []string{"OPENAI_API_KEY", "SHARED"}, Prefix: "g-"}, "global-value-123")
+	put(Custom{Scope: "my-sandbox", Name: "zz", Hosts: []string{"proxy.example"}, Env: []string{"SHARED"}, Prefix: "l-"}, "local-value-123")
 	sb.EnsureCustom(cs)
 	env = sb.EnvWith(store, cs)
 	if env["OPENAI_API_KEY"] != customPlaceholder(t, sb, "oai") {
@@ -1054,7 +1050,7 @@ func TestCustomMisuse(t *testing.T) {
 func TestCustomPort(t *testing.T) {
 	sb, _, cs, inj := customSetup(t)
 	ph := customPlaceholder(t, sb, "tok")
-	if _, err := cs.Put(Custom{Scope: "global", Name: "tok", Host: customHost + ":8443", Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
+	if _, err := cs.Put(Custom{Scope: "global", Name: "tok", Hosts: []string{customHost + ":8443"}, Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
 		t.Fatal(err)
 	}
 	req := guestRequest(t, "GET", "/", [][2]string{{"X-Key", ph}}, "", customHost+":8443")
@@ -1086,7 +1082,7 @@ func TestCustomBoundAndLookup(t *testing.T) {
 		t.Error("an injector with a nil store binds the custom host")
 	}
 	// A new host has an effect at once.
-	if _, err := cs.Put(Custom{Scope: "global", Name: "tok", Host: "new.example", Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
+	if _, err := cs.Put(Custom{Scope: "global", Name: "tok", Hosts: []string{"new.example"}, Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
 		t.Fatal(err)
 	}
 	if inj.Bound(sb, customDest) || !inj.Bound(sb, "new.example:443") {
@@ -1119,7 +1115,7 @@ func TestCustomBoundAndLookup(t *testing.T) {
 	}
 	// A sandbox scope definition wins over the global one, with the
 	// value of its own scope.
-	if _, err := cs.Put(Custom{Scope: "my-sandbox", Name: "tok", Host: "local.example", Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
+	if _, err := cs.Put(Custom{Scope: "my-sandbox", Name: "tok", Hosts: []string{"local.example"}, Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
 		t.Fatal(err)
 	}
 	_ = store.Set("global", "tok", []byte(realCustom))
@@ -1151,9 +1147,9 @@ func (f fakeLookup) List() []Custom { return f }
 func TestCustomLookupNotValid(t *testing.T) {
 	store := newTestStore(t, map[string]string{"wild": realCustom, "ok": realCustom})
 	look := fakeLookup{
-		{Scope: "global", Name: "wild", Host: "**", Env: []string{"WILD"}},
-		{Scope: "global", Name: "ok", Host: customHost, Env: []string{"OK", "PATH"}},
-		{Scope: "global", Name: "anthropic", Host: customHost, Env: []string{"A"}},
+		{Scope: "global", Name: "wild", Hosts: []string{"**"}, Env: []string{"WILD"}},
+		{Scope: "global", Name: "ok", Hosts: []string{customHost}, Env: []string{"OK", "PATH"}},
+		{Scope: "global", Name: "anthropic", Hosts: []string{customHost}, Env: []string{"A"}},
 	}
 	sb := &Sandbox{Name: "s1"}
 	if sb.EnsureCustom(look) || len(sb.Bindings) != 0 {
@@ -1173,8 +1169,8 @@ func TestCustomLookupNotValid(t *testing.T) {
 	// A definition of the sandbox scope that is not valid does not hide
 	// the valid definition of the global scope.
 	look = fakeLookup{
-		{Scope: "global", Name: "both", Host: customHost, Env: []string{"BOTH"}, Prefix: "g-"},
-		{Scope: "s1", Name: "both", Host: "**", Env: []string{"BOTH"}, Prefix: "l-"},
+		{Scope: "global", Name: "both", Hosts: []string{customHost}, Env: []string{"BOTH"}, Prefix: "g-"},
+		{Scope: "s1", Name: "both", Hosts: []string{"**"}, Env: []string{"BOTH"}, Prefix: "l-"},
 	}
 	if err := store.Set("global", "both", []byte(realCustom)); err != nil {
 		t.Fatal(err)
@@ -1241,7 +1237,7 @@ func TestCustomScrubAndRedact(t *testing.T) {
 func TestCustomBeforeSigV4(t *testing.T) {
 	sb, store := awsSandbox(t, awsToken)
 	cs, _ := OpenCustomStore("")
-	if _, err := cs.Put(Custom{Scope: "global", Name: "tok", Host: awsHost, Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
+	if _, err := cs.Put(Custom{Scope: "global", Name: "tok", Hosts: []string{awsHost}, Places: CustomPlaces(), Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
 		t.Fatal(err)
 	}
 	_ = store.Set("global", "tok", []byte(realCustom))
@@ -1275,7 +1271,7 @@ func TestCustomBeforeSigV4(t *testing.T) {
 func TestCustomWithServiceOwner(t *testing.T) {
 	store := newTestStore(t, allSecrets())
 	cs, _ := OpenCustomStore("")
-	if _, err := cs.Put(Custom{Scope: "global", Name: "org", Host: "api.openai.com", Env: []string{"OPENAI_ORG"}, Prefix: "org-"}); err != nil {
+	if _, err := cs.Put(Custom{Scope: "global", Name: "org", Hosts: []string{"api.openai.com"}, Places: CustomPlaces(), Env: []string{"OPENAI_ORG"}, Prefix: "org-"}); err != nil {
 		t.Fatal(err)
 	}
 	_ = store.Set("global", "org", []byte("org-REALORGANISATION"))

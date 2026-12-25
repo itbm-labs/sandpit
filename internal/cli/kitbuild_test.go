@@ -137,27 +137,25 @@ func TestKitBuild(t *testing.T) {
 	for _, want := range []string{
 		"Building the kit " + ref + " from " + filepath.ToSlash(dir) + "/hello.yaml...",
 		"Making the builder sandbox",
-		"Removing the builder sandbox",
 		"declares the build secret token",
 	} {
 		if !strings.Contains(h.errs(), want) {
 			t.Errorf("stderr has no %q:\n%s", want, h.errs())
 		}
 	}
+	if r := h.srv.BuilderReleases(); len(r) != 1 {
+		t.Errorf("releases of the builder sandbox: %+v", r)
+	}
 	// The build command: the script, the descriptor file, the frontend,
 	// no storage driver for a workload kit, and the build arguments.
-	var sh []string
 	for _, c := range b.commands() {
-		if len(c) > 2 && c[2] == "sh" {
-			sh = c[2:]
-		}
 		if c[1] != "root" {
 			t.Errorf("command %q runs as %s", c[2:], c[1])
 		}
 	}
 	want := []string{"sh", "-c", kitBuildScript, "sh", "hello.yaml", kits.Frontend, "", "--build-arg", "greeting=there"}
-	if !slices.Equal(sh, want) {
-		t.Errorf("build command %q, want %q", sh, want)
+	if sh := b.builds(); len(sh) != 1 || !slices.Equal(sh[0], want) {
+		t.Errorf("build commands %q, want %q", sh, want)
 	}
 	h.srv.Lock()
 	puts := append([]string(nil), tarNames(t, h.srv.Puts[0].Tar)...)
@@ -436,17 +434,20 @@ kits:
 	h.mustRun(0, "kit", "build", "./team")
 	// A set that names a kit by tag builds each time, with the native
 	// storage driver.
-	n := 0
-	for _, c := range b.commands() {
-		if len(c) > 8 && c[2] == "sh" {
-			n++
-			if c[8] != kitSetStorage {
-				t.Errorf("storage driver %q", c[8])
-			}
+	builds := b.builds()
+	for _, c := range builds {
+		if c[6] != kitSetStorage {
+			t.Errorf("storage driver %q", c[6])
 		}
 	}
-	if n != 2 {
-		t.Errorf("%d builds, want 2", n)
+	if len(builds) != 2 {
+		t.Errorf("%d builds, want 2", len(builds))
+	}
+	// The cache of a set has another key, because of the storage driver.
+	var create api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &create)
+	if create.Builder == nil || *create.Builder.Cache != projectCache(cacheDockerNative, dir) || *create.Builder.LocalImages {
+		t.Errorf("builder %+v", create.Builder)
 	}
 	if _, err := os.Stat(h.paths.KitBuildsFile()); err == nil {
 		t.Error("the build of a set with a tag is in kit-builds.json")
@@ -509,12 +510,7 @@ func TestKitBuildFails(t *testing.T) {
 	if n := len(h.srv.Imports()); n != 0 {
 		t.Errorf("%d imports", n)
 	}
-	h.srv.Lock()
-	left := len(h.srv.Sandboxes)
-	h.srv.Unlock()
-	if left != 0 {
-		t.Errorf("%d sandboxes stay", left)
-	}
+	wantReleased(t, h)
 	if _, err := os.Stat(h.paths.KitBuildsFile()); err == nil {
 		t.Error("a failed build is in kit-builds.json")
 	}

@@ -3,7 +3,9 @@ package server
 import (
 	"bytes"
 	"container/list"
+	"context"
 	"crypto/sha256"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -44,6 +46,22 @@ type idemEntry struct {
 	body    []byte
 	expires time.Time
 	elem    *list.Element
+}
+
+// errIdemWait is the error of a wait that took longer than idemMaxWait.
+var errIdemWait = errors.New("the first request with the key still runs")
+
+// wait waits for the end of the first request with the key. The error is
+// that of ctx, or errIdemWait after a value of timeout.
+func (e *idemEntry) wait(ctx context.Context, timeout <-chan time.Time) error {
+	select {
+	case <-e.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timeout:
+		return errIdemWait
+	}
 }
 
 // idemCache keeps the first response for each Idempotency-Key, method and
@@ -274,24 +292,21 @@ func (s *server) idempotency(next http.Handler) http.Handler {
 					withHint("Use a new key for each new request."))
 				return
 			}
-			select {
-			case <-e.done:
-				if e.stored && e.status == idemSecretMarker {
-					s.writeError(w, r, conflict("%s", secret.message).withHint(secret.hint))
-					return
-				}
-				if e.stored {
-					replay(w, e)
-					return
-				}
-				// The first request kept no response. Run this one.
-			case <-r.Context().Done():
-				return
-			case <-timer.C:
+			switch err := e.wait(r.Context(), timer.C); {
+			case errors.Is(err, errIdemWait):
 				s.writeError(w, r, conflict("a request with the same Idempotency-Key still runs").
 					withHint("Send the request again later with the same key."))
 				return
+			case err != nil:
+				return // the client is gone
+			case e.stored && e.status == idemSecretMarker:
+				s.writeError(w, r, conflict("%s", secret.message).withHint(secret.hint))
+				return
+			case e.stored:
+				replay(w, e)
+				return
 			}
+			// The first request kept no response. Run this one.
 		}
 	})
 }

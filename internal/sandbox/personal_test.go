@@ -192,7 +192,7 @@ func TestPersonalStart(t *testing.T) {
 	if g = spec(&Sandbox{}); g.Env["GIT_CONFIG_COUNT"] != "" || g.Env["EDITOR"] != "vim" {
 		t.Errorf("env %v", g.Env)
 	}
-	for _, sb := range []*Sandbox{{NoPersonal: true}, {Kit: &KitSummary{}}, {Setup: &SetupInfo{User: "agent", Home: "/home/agent"}}} {
+	for _, sb := range []*Sandbox{{NoPersonal: true}, {Kit: &KitSummary{}}, {Builder: &BuilderInfo{}}, {Setup: &SetupInfo{User: "agent", Home: "/home/agent"}}} {
 		if g = spec(sb); g.Env["EDITOR"] != "" || g.GitEmail == "mia@example.com" {
 			t.Errorf("%+v has the personal setup: %v", sb, g.Env)
 		}

@@ -654,6 +654,7 @@ func printable(s string) bool {
 }
 
 func TestCheckImportOptions(t *testing.T) {
+	setHostMemory(t, 64<<30)
 	ctx := context.Background()
 	dst := newMoveTarget(t)
 
@@ -792,6 +793,73 @@ func TestMoveCloneBecomesMountless(t *testing.T) {
 	}
 }
 
+// TestMovedStartDir checks the start folder of a moved sandbox: a folder in
+// the workspace of the source becomes the same folder in the workspace of
+// this host.
+// A move keeps credentials: false and mcp: false. A version of Sandpit that
+// does not know the extension refuses the import (TestCheckImportProblems).
+func TestMoveNoAccess(t *testing.T) {
+	src, _ := newMoveSource(t)
+	dst := newMoveTarget(t)
+	src.create(CreateRequest{Agent: "claude", Name: "closed", NoCredentials: true, NoMCP: true})
+	src.create(CreateRequest{Agent: "claude", Name: "open"})
+	for _, name := range []string{"closed", "open"} {
+		_, bundle, _ := moveSandbox(t, src, dst, name, ImportOptions{})
+		want := name == "closed"
+		got := dst.get(name)
+		none := got.Creds == nil || len(got.Creds.Bindings) == 0
+		if got.NoCredentials != want || got.NoMCP != want || none != want {
+			t.Errorf("%s: NoCredentials %v, NoMCP %v, no bindings %v", name, got.NoCredentials, got.NoMCP, none)
+		}
+		if bytes.Contains(bundle, []byte(`"extensions"`)) != want {
+			t.Errorf("%s: the bundle has extensions: %v", name, !want)
+		}
+	}
+}
+
+func TestMovedStartDir(t *testing.T) {
+	src, _ := newMoveSource(t)
+	dst := newMoveTarget(t)
+	sb := src.create(CreateRequest{Agent: "claude", Name: "mono", Mode: ModeMountless, Workdir: "sub"})
+	if man, err := src.m.ExportManifest(context.Background(), "mono"); err != nil || man.Sandbox.StartDir != sb.StartDir || sb.StartDir == "" {
+		t.Fatalf("the manifest has %+v, %v", man, err)
+	}
+	moveSandbox(t, src, dst, "mono", ImportOptions{})
+	if got := dst.get("mono"); got.WorkFolder() != sb.WorkFolder() {
+		t.Fatalf("mountless: the start folder %q, want %q", got.WorkFolder(), sb.WorkFolder())
+	}
+
+	ws := workspaceDir(t, "here")
+	if err := os.MkdirAll(filepath.Join(ws, "packages", "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	man := baseManifest(sb.Template.Digest)
+	man.Sandbox.Mode, man.Sandbox.Workspace, man.Sandbox.Workdir = "direct", "/home/u/there", "/home/u/there"
+	for _, tt := range []struct {
+		dir, want string
+		warn      bool
+	}{
+		{"/home/u/there/packages/api", "packages/api", false},
+		{"/home/u/there", ".", false},
+		{"/srv/tools", "/srv/tools", false},
+		{"/home/u/there/gone", "", true},
+		{"/home/u/there/../x", "", true},
+		{"/home/u/a\nb", "", true},
+	} {
+		man.Sandbox.StartDir = tt.dir
+		plan, spec, err := dst.mi.checkImport(context.Background(), man, ImportOptions{Workspace: ws})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec == nil {
+			t.Fatalf("%q: the plan has problems: %+v", tt.dir, plan.Problems)
+		}
+		if spec.req.Workdir != tt.want || hasWarning(plan, "This host does not have that folder") != tt.warn {
+			t.Errorf("%q: the start folder %q, warnings %q", tt.dir, spec.req.Workdir, plan.Warnings)
+		}
+	}
+}
+
 func TestImportFailureRollback(t *testing.T) {
 	src, _ := newMoveSource(t)
 	dst := newMoveTarget(t)
@@ -869,6 +937,49 @@ func TestImportRuleFailureRollback(t *testing.T) {
 	}
 	if ents := importDirEntries(t, dst); len(ents) != 0 {
 		t.Fatalf("the import folder has %v", ents)
+	}
+}
+
+// TestMoveRules checks the rules of groups of hosts, and the rules that
+// this version cannot use.
+func TestMoveRules(t *testing.T) {
+	src, _ := newMoveSource(t)
+	dst := newMoveTarget(t)
+	src.create(CreateRequest{Agent: "claude", Name: "grouped"})
+	if _, err := src.pol.AddRule(policy.Rule{Action: policy.Allow, Kind: policy.KindGroup, Groups: []string{"playwright", "rust"}, Sandbox: "grouped"}); err != nil {
+		t.Fatal(err)
+	}
+	man, err := src.m.ExportManifest(context.Background(), "grouped")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(man.Rules) != 1 || man.Rules[0].Kind != "group" || len(man.Rules[0].Hosts) != 0 || !slices.Equal(man.Rules[0].Groups, []string{"playwright", "rust"}) {
+		t.Fatalf("rules %+v", man.Rules)
+	}
+	moveSandbox(t, src, dst, "grouped", ImportOptions{})
+	if rules := dst.pol.Rules("grouped", false); !slices.ContainsFunc(rules, func(r policy.Rule) bool {
+		return r.Sandbox == "grouped" && slices.Equal(r.Groups, []string{"playwright", "rust"})
+	}) {
+		t.Errorf("rules on the target %+v", rules)
+	}
+
+	rule := func(kind string, hosts, groups []string) move.Rule {
+		return move.Rule{Decision: "allow", Kind: kind, Hosts: hosts, Groups: groups, Source: "user"}
+	}
+	rules, warnings := moveRules([]move.Rule{
+		rule("group", nil, []string{"rust", "later-group"}),
+		rule("group", nil, []string{"other\x1b[31m"}),
+		rule("network", []string{"localhost:3000"}, nil),
+		rule("network", []string{"localhost", "a.example"}, nil),
+		{Decision: "deny", Kind: "network", Hosts: []string{"localhost"}, Source: "user"},
+		{Decision: "allow", Kind: "network", Hosts: []string{"b.example"}, Source: "template"},
+	}, "sb")
+	if len(rules) != 3 || !slices.Equal(rules[0].Groups, []string{"rust"}) || !slices.Equal(rules[1].Hosts, []string{"a.example"}) || rules[2].Action != policy.Deny {
+		t.Errorf("rules %+v", rules)
+	}
+	all := strings.Join(warnings, "\n")
+	if len(warnings) != 3 || !strings.Contains(all, "later-group") || !strings.Contains(all, "1 rules of the sandbox allow localhost") || strings.Contains(all, "\x1b") {
+		t.Errorf("warnings %q", warnings)
 	}
 }
 
@@ -1197,7 +1308,10 @@ func FuzzCheckImport(f *testing.F) {
 		man.Sandbox.Workdir = "/home/u/r"
 		man.Sandbox.Mounts = []move.Mount{{Source: "/tmp", Destination: "/data"}}
 		man.Sandbox.Ports = []move.Port{{HostIP: "127.0.0.1", HostPort: 8080, GuestPort: 80}}
-		man.Rules = []move.Rule{{ID: "r", Decision: "deny", Kind: "http", Hosts: []string{"x.example.com"}, Source: "env"}}
+		man.Rules = []move.Rule{
+			{ID: "r", Decision: "deny", Kind: "http", Hosts: []string{"x.example.com"}, Source: "env"},
+			{ID: "g", Decision: "allow", Kind: "group", Groups: []string{"playwright", "other"}, Source: "user"},
+		}
 		man.Sandbox.Labels = map[string]string{"io.sandpit.env.key": "a", "team": "b"}
 		man.Services = []string{"github"}
 		return man

@@ -62,6 +62,12 @@ var agentCredentials = map[string]*Credential{
 	"kiro":         {Services: []string{"kiro"}},
 	"opencode":     modelProviders,
 	"docker-agent": modelProviders,
+	"goose":        modelProviders,
+	"pi":           modelProviders,
+	"antigravity":  {Services: []string{"google"}, KeyFirst: true},
+	"cursor":       {Services: []string{"cursor"}},
+	"droid":        {Services: []string{"factory"}},
+	"grok":         {Services: []string{"xai"}},
 }
 
 // Credential returns how the agent logs in. ok is false for an agent that

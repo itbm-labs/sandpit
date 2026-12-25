@@ -253,17 +253,26 @@ func TestCopyTarStreams(t *testing.T) {
 	sameTree(t, "tar from stdin", guestTree(t, d, n, "/tmp/fromtar"), "in/", "in/deep/", "in/deep/y.txt=y", "in/x.txt=x")
 }
 
-// TestCopyRefusesUnsafeLinks checks that a copy from a sandbox refuses
-// links that point out of the target folder, and that -L follows them.
+// TestCopyRefusesUnsafeLinks checks that a copy from a sandbox makes no
+// links that point out of the target folder: in a folder, cp skips them with
+// a warning and copies the rest, and a copy of only such a link fails. -L
+// follows the link.
 func TestCopyRefusesUnsafeLinks(t *testing.T) {
 	d := Shared(t)
 	sb := d.CreateShell(t, "")
 	n := sb.Name
-	d.Sh(t, n, "mkdir -p /tmp/abs /tmp/up /tmp/safe && echo ok > /tmp/safe/ok && "+
+	d.Sh(t, n, "mkdir -p /tmp/abs /tmp/up /tmp/safe && echo ok > /tmp/safe/ok && echo z > /tmp/abs/z && echo z > /tmp/up/z && "+
 		"ln -s /etc/passwd /tmp/abs/pw && ln -s ../../../../etc/passwd /tmp/up/pw && ln -s ok /tmp/safe/rel")
 	host := NewWorkspace(t)
 
-	for _, src := range []string{"/tmp/abs", "/tmp/up", "/tmp/abs/pw", "/tmp/up/pw"} {
+	for _, src := range []string{"/tmp/abs", "/tmp/up"} {
+		dst := filepath.Join(host, "folder-"+filepath.Base(src))
+		if r := d.MustRun(t, "cp", n+":"+src, dst); !strings.Contains(r.Stderr, "cp skipped the link") || !strings.Contains(r.Stderr, "etc/passwd") {
+			t.Errorf("cp of a folder with a link out of the target: want a warning: %s", r)
+		}
+		sameTree(t, "cp of a folder with a link out of the target", hostTree(t, dst), "z=z")
+	}
+	for _, src := range []string{"/tmp/abs/pw", "/tmp/up/pw"} {
 		dst := filepath.Join(host, "out-"+strings.ReplaceAll(strings.Trim(src, "/"), "/", "-"))
 		r := d.Run(t, "cp", n+":"+src, dst)
 		if r.Code != 125 || !strings.Contains(r.Stderr, "refused tar entry") || !strings.Contains(r.Stderr, "-L") {

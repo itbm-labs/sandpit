@@ -120,6 +120,35 @@ func (e *testEnv) recorder(t *testing.T) *execRecorder {
 	return r
 }
 
+func TestApplyGroups(t *testing.T) {
+	const file = "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: web-dev\n    network: {groups: [playwright]}\n"
+	e := newTestEnv(t)
+	f := e.load(t, file)
+	out := &fakeOutput{}
+	apply := func() error {
+		_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{}, Output: out})
+		return err
+	}
+	// An older daemon has no groups: the error tells what to do.
+	e.srv.Lock()
+	e.srv.NoGroups = true
+	e.srv.Unlock()
+	if err := apply(); err == nil || !strings.Contains(err.Error(), "older than this CLI") || !strings.Contains(err.Error(), "playwright") {
+		t.Errorf("error %v", err)
+	}
+	e.srv.Lock()
+	e.srv.NoGroups = false
+	e.srv.Unlock()
+	if err := apply(); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.Lock()
+	defer e.srv.Unlock()
+	if len(e.srv.Rules) != 1 || e.srv.Rules[0].Kind != api.Group || e.srv.Rules[0].Source != api.PolicyRuleSourceEnv {
+		t.Errorf("rules %+v", e.srv.Rules)
+	}
+}
+
 func TestApplyTwice(t *testing.T) {
 	e := newTestEnv(t)
 	rec := e.recorder(t)
@@ -266,6 +295,24 @@ func TestApplyStopped(t *testing.T) {
 	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
 	if err != nil || res.Items[0].Action != ResultStarted {
 		t.Fatalf("Apply = %+v, %v", res, err)
+	}
+}
+
+// TestApplyFreePort checks that env up tells the host port that the daemon
+// selected, and that the next env up keeps it.
+func TestApplyFreePort(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	out := &fakeOutput{}
+	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, ports: [3000]}\n")
+	if _, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Output: out}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Published 127.0.0.1:3000 -> 3000/tcp"; !strings.Contains(out.text(), want) {
+		t.Fatalf("output %q has no %q", out.text(), want)
+	}
+	if it := e.plan(t, f).Item("web"); it.Action() != ActionNone {
+		t.Fatalf("second plan: %+v, action %s", it, it.Action())
 	}
 }
 

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 )
 
 // Live holds the current settings and reloads them from the file.
@@ -22,34 +24,45 @@ import (
 //   - At once. The daemon reads backend each time it makes a sandbox, and
 //     ssh_agent.socket each time it connects to the host SSH agent. It
 //     reads agents and templates.base_image each time it makes a sandbox
-//     with the default template of an agent. It reads oauth.open_command each time
-//     it opens a login URL on the host. The registry mirror reads
-//     mirror.max_size and mirror.host_credentials each time it uses them.
-//     The MCP gateway reads mcp.call_timeout and mcp.max_result for each
-//     MCP request, and mcp.helper.idle_timeout each time it examines the
-//     helper sandboxes. The daemon reads mcp.helper.resources each time it
-//     makes a helper sandbox. The event sinks apply a change of
-//     event_sinks at the reload. The daemon reads signatures at each pull
-//     and at each create. It reads personal at each create, and personal.git
-//     and personal.env also at each start of a sandbox. The CLI reads
-//     clipboard at each attach. The gateway reads credentials.rate_limits
-//     for each request into which it writes a credential. The daemon reads
-//     the credential_helpers keys each time it calls a credential helper.
+//     with the default template of an agent. It reads agent_models and
+//     agent_ask each time it makes a sandbox, and the sandbox keeps the
+//     values. It reads templates.build_cache_size each time a build ends.
+//     It reads ports.auto_publish each time the listening ports of a sandbox
+//     change.
+//     It reads oauth.open_command each time it opens a login URL on the
+//     host. The registry mirror reads mirror.max_size and
+//     mirror.host_credentials each time it uses them. The MCP gateway reads
+//     mcp.call_timeout and mcp.max_result for each MCP request, and
+//     mcp.helper.idle_timeout each time it examines the helper sandboxes.
+//     The daemon reads mcp.helper.resources each time it makes a helper
+//     sandbox. The event sinks apply a change of event_sinks at the reload.
+//     The daemon reads signatures at each pull and at each create. It reads
+//     personal at each create, and personal.git and personal.env also at each
+//     start of a sandbox. The CLI reads clipboard at each attach.
+//     The gateway reads credentials.rate_limits for each request into which
+//     it writes a credential, credentials.only_injected and
+//     credentials.own_key_hosts for each request to a host that they name,
+//     and network.upstream_proxy_resolves for each connection. The daemon
+//     reads the credential_helpers keys each time it calls a credential
+//     helper. It reads clone.auto_fetch each time it checks a clone, and
+//     clone.origin each time it makes a sandbox in clone mode.
+//     The CLI reads updates.check from the file for each command.
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and
 //     microvm.windows_appcontainer when it starts a sandbox. The daemon
-//     reads host_time_zone, agent_setup, agent_config,
-//     file_events.enabled, file_events.max_watches, oauth.browser_shim,
-//     mirror.enabled and mcp.gateway when a sandbox starts. A running
-//     sandbox keeps the values of its start.
+//     reads docker_container_ca, host_time_zone, agent_setup,
+//     agent_config, file_events.enabled, file_events.max_watches,
+//     oauth.browser_shim, mirror.enabled, mcp.gateway,
+//     guard.revert_git_config and guard.host_files when a sandbox starts.
+//     A running sandbox keeps the values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
 //     (decision_hooks, network.upstream_ca_file, remote.ssh, the
 //     remote.tls keys and drivers.plugins) only when it starts. The
 //     daemon log tells when a reload changes one of them.
 //
-// SetApprovals, SetDefaults, SetMCPGateway, SetAgentVersion and
-// SetAgentConfig change the file and reload it. They keep the comments and
-// the other keys of the file.
+// SetApprovals, SetDefaults, SetMCPGateway, SetAgentVersion, SetAgentConfig
+// and Change change the file and reload it. They keep the comments and the
+// other keys of the file.
 type Live struct {
 	path string
 	// wmu orders Reload and the Set methods: each holds it from
@@ -236,20 +249,85 @@ func (l *Live) write(edit func(root *yaml.Node) error) error {
 	return nil
 }
 
+// updateTries is the number of times that updateFile reads the file again
+// when another program changes it at the same time.
+const updateTries = 5
+
 // updateFile changes the YAML file at path with edit. The root that edit
 // gets is the top-level map of the file. updateFile keeps the comments and
 // the other keys of the file. It writes the new file only when Load
-// accepts its content: first to a temporary file in the same folder, and
-// then it renames that file. An error in the old file is a *FileError.
+// accepts its content, and replaces the old file in one step. When path is
+// a symbolic link, it changes the target of the link. The daemon and the CLI
+// can both change the file, so updateFile holds the lock of the file from
+// the read to the write. An editor of the user has no lock: updateFile calls
+// edit again when the file changed since it read it. An error in the old
+// file is a *FileError, and an error in the new file is a *ValueError.
 func updateFile(path string, edit func(root *yaml.Node) error) error {
-	var doc yaml.Node
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	unlock, err := lockSettings(path)
+	if err != nil {
 		return err
 	}
+	defer unlock()
+	for try := 1; ; try++ {
+		data, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		out, err := editSettings(path, data, edit)
+		if err != nil {
+			return err
+		}
+		// Do not write a file that the daemon cannot read: the next start
+		// of the daemon would fail.
+		if _, err := CheckFile(out); err != nil {
+			return &ValueError{fmt.Errorf("the new settings file is not valid: %w", err)}
+		}
+		if err := replaceFile(path, data, out); !errors.Is(err, ErrFileChanged) || try == updateTries {
+			return err
+		}
+	}
+}
+
+// ErrFileChanged is the error of ReplaceFile for a file that another
+// program changed.
+var ErrFileChanged = errors.New("another program changed the settings file at the same time")
+
+// ReplaceFile writes data to the settings file at path when its content is
+// still old. A missing file has no content. It replaces the file in one
+// step. When path is a symbolic link, for example to a folder of dotfiles,
+// it replaces the target and keeps the link, also when the target does not
+// exist yet. ReplaceFile does not check data: use CheckFile.
+func ReplaceFile(path string, old, data []byte) error {
+	unlock, err := lockSettings(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return replaceFile(path, old, data)
+}
+
+// replaceFile is ReplaceFile for a caller with the lock of the file.
+func replaceFile(path string, old, data []byte) error {
+	// The mode is 0600: the file can hold the password of a proxy.
+	return atomicfile.WriteIf(path, data, 0o600, func() error {
+		cur, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if !bytes.Equal(cur, old) {
+			return ErrFileChanged
+		}
+		return nil
+	})
+}
+
+// editSettings returns data, the content of the settings file at path,
+// with the changes of edit.
+func editSettings(path string, data []byte, edit func(root *yaml.Node) error) ([]byte, error) {
+	var doc yaml.Node
 	if len(data) > 0 {
 		if err := yaml.Unmarshal(data, &doc); err != nil {
-			return &FileError{Path: path, Err: err}
+			return nil, &FileError{Path: path, Err: err}
 		}
 	}
 	var out []byte
@@ -260,11 +338,11 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 		// after it.
 		root := &yaml.Node{Kind: yaml.MappingNode}
 		if err := edit(root); err != nil {
-			return err
+			return nil, err
 		}
 		b, err := marshalYAML(root)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if strings.TrimSpace(string(data)) != "" {
 			out = append(out, data...)
@@ -275,7 +353,7 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 		out = append(out, b...)
 	default:
 		if doc.Kind != yaml.DocumentNode {
-			return &FileError{Path: path, Err: errors.New("the top level is not a map")}
+			return nil, &FileError{Path: path, Err: errors.New("the top level is not a map")}
 		}
 		if len(doc.Content) == 0 || isNull(doc.Content[0]) {
 			// An empty document ("---" or "~") has no keys yet. Make the
@@ -297,29 +375,18 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 		}
 		root := doc.Content[0]
 		if root.Kind != yaml.MappingNode {
-			return &FileError{Path: path, Err: errors.New("the top level is not a map")}
+			return nil, &FileError{Path: path, Err: errors.New("the top level is not a map")}
 		}
 		if err := edit(root); err != nil {
-			return err
+			return nil, err
 		}
-		if out, err = marshalYAML(&doc); err != nil {
-			return err
+		b, err := marshalYAML(&doc)
+		if err != nil {
+			return nil, err
 		}
+		out = b
 	}
-	// Do not write a file that the daemon cannot read: the next start of
-	// the daemon would fail.
-	s := Defaults()
-	if err := yaml.Unmarshal(out, &s); err != nil {
-		return fmt.Errorf("the new settings file is not valid: %w", err)
-	}
-	if err := s.Validate(); err != nil {
-		return fmt.Errorf("the new settings file is not valid: %w", err)
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return out, nil
 }
 
 // isNull tells if n is a null scalar: "", "~" or "null".

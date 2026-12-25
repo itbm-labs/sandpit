@@ -3,6 +3,7 @@ package client
 import (
 	"cmp"
 	"context"
+	"io"
 	"net/http"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -93,6 +94,110 @@ func (c *Client) StopSandbox(ctx context.Context, id string, timeout *int) (*api
 	})
 }
 
+// CheckClone counts the commits and the changes that only the clone of a
+// sandbox in clone mode has, and returns the sandbox. With the setting
+// clone.auto_fetch, the daemon first gets the commits into the host
+// repository. The check of a large clone can take some minutes, so give a
+// context with a deadline when the caller must not wait. A sandbox in
+// another mode gives an *Error with the code invalid_argument, and an older
+// daemon gives one with the HTTP status 404.
+func (c *Client) CheckClone(ctx context.Context, id string) (*api.Sandbox, error) {
+	resp, err := c.api.CheckSandboxCloneWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// CheckGuards compares the files of the workspace of a sandbox that run
+// programs on the host with the start of the session. It returns the open
+// alerts of the workspace guards that no earlier call returned. An older daemon
+// gives an *Error with the HTTP status 404.
+func (c *Client) CheckGuards(ctx context.Context, id string) ([]api.GuardAlert, error) {
+	resp, err := c.api.CheckSandboxGuardsWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// GuardAlerts lists the alerts of the workspace guards, the newest first.
+// sandbox is an ID or a name, or empty for all. With closed, it also lists the
+// alerts that the user accepted or restored.
+func (c *Client) GuardAlerts(ctx context.Context, sandbox string, closed bool) ([]api.GuardAlert, error) {
+	p := &api.ListGuardAlertsParams{}
+	if sandbox != "" {
+		p.Sandbox = &sandbox
+	}
+	if closed {
+		p.Closed = &closed
+	}
+	resp, err := c.api.ListGuardAlertsWithResponse(ctx, p)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// GuardChange returns an alert of the workspace guards with its change. The
+// change is untrusted text.
+func (c *Client) GuardChange(ctx context.Context, id string) (*api.GuardChange, error) {
+	resp, err := c.api.GetGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// RestoreGuardAlert puts the copy of an alert back: a Git hook, a Git config
+// value, or the earlier content of a file.
+func (c *Client) RestoreGuardAlert(ctx context.Context, id string) (*api.GuardAlert, error) {
+	resp, err := c.api.RestoreGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// AcceptGuardAlert closes an alert. The files stay as they are.
+func (c *Client) AcceptGuardAlert(ctx context.Context, id string) (*api.GuardAlert, error) {
+	resp, err := c.api.AcceptGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// DeleteGuardAlert deletes an alert and its copy.
+func (c *Client) DeleteGuardAlert(ctx context.Context, id string) error {
+	resp, err := c.api.DeleteGuardAlertWithResponse(ctx, id)
+	if err != nil {
+		return c.transportErr(err)
+	}
+	if resp.StatusCode() != http.StatusNoContent {
+		return responseError(resp.HTTPResponse, resp.Body)
+	}
+	return nil
+}
+
 // RestartSandbox starts the operation that stops a sandbox and starts it
 // again. timeout is as for StopSandbox. An older daemon does not have the
 // call (IsUnknownCall).
@@ -141,7 +246,7 @@ func AfterStart(sb api.Sandbox) api.Sandbox {
 		sb.Mounts = *p.Mounts
 	}
 	if p.Shadows != nil {
-		sb.Shadows = p.Shadows
+		sb.Shadows, sb.ShadowFiles = p.Shadows, p.ShadowFiles
 	}
 	sb.Pending = nil
 	return sb
@@ -150,7 +255,21 @@ func AfterStart(sb api.Sandbox) api.Sandbox {
 // RemoveSandbox starts the operation that removes a sandbox and its disk.
 // With force, the daemon also removes a sandbox that runs.
 func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api.Operation, error) {
-	resp, err := c.api.DeleteSandboxWithResponse(ctx, id, &api.DeleteSandboxParams{Force: &force})
+	return c.removeSandbox(ctx, id, &api.DeleteSandboxParams{Force: &force})
+}
+
+// RemoveSandboxAndWorktree starts the operation that removes a sandbox and
+// the Git worktree that is its workspace. The daemon refuses it when the
+// removal of the worktree loses work, also with force: force is only for a
+// sandbox that runs. An older daemon ignores the option and removes only the
+// sandbox.
+func (c *Client) RemoveSandboxAndWorktree(ctx context.Context, id string, force bool) (*api.Operation, error) {
+	worktree := true
+	return c.removeSandbox(ctx, id, &api.DeleteSandboxParams{Force: &force, Worktree: &worktree})
+}
+
+func (c *Client) removeSandbox(ctx context.Context, id string, params *api.DeleteSandboxParams) (*api.Operation, error) {
+	resp, err := c.api.DeleteSandboxWithResponse(ctx, id, params)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}
@@ -162,7 +281,11 @@ func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api
 
 // GetOperation gets a long operation.
 func (c *Client) GetOperation(ctx context.Context, id string) (*api.Operation, error) {
-	resp, err := c.api.GetOperationWithResponse(ctx, id)
+	return c.getOperation(ctx, id, nil)
+}
+
+func (c *Client) getOperation(ctx context.Context, id string, params *api.GetOperationParams) (*api.Operation, error) {
+	resp, err := c.api.GetOperationWithResponse(ctx, id, params)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}
@@ -343,6 +466,37 @@ func (c *Client) PolicyLog(ctx context.Context, params *api.GetPolicyLogParams) 
 	return *resp.JSON200, nil
 }
 
+// PolicyConnections lists the open connections of a sandbox, or of all sandboxes
+// when sandbox is empty, oldest first.
+func (c *Client) PolicyConnections(ctx context.Context, sandbox string) ([]api.NetworkConnection, error) {
+	params := &api.ListPolicyConnectionsParams{}
+	if sandbox != "" {
+		params.Sandbox = &sandbox
+	}
+	resp, err := c.api.ListPolicyConnectionsWithResponse(ctx, params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// PolicyGroups lists the groups of hosts of common tools, in the order of
+// their names. A daemon that does not have this call gives an *Error with the
+// code not_found.
+func (c *Client) PolicyGroups(ctx context.Context) ([]api.PolicyGroup, error) {
+	resp, err := c.api.ListPolicyGroupsWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
 // ListSecrets lists secret names and scopes. No call returns a value.
 func (c *Client) ListSecrets(ctx context.Context) ([]api.Secret, error) {
 	resp, err := c.api.ListSecretsWithResponse(ctx)
@@ -355,12 +509,48 @@ func (c *Client) ListSecrets(ctx context.Context) ([]api.Secret, error) {
 	return *resp.JSON200, nil
 }
 
-// PutSecret sets a secret. scope is "global" or a sandbox name. name is a
-// built-in service, or a custom secret with a definition. For a custom
-// secret, the call changes only the value. The daemon keeps the value in the
-// keychain. The value is not in any error that this call returns.
+// AccountScope returns the scope of the secrets of an account, for the calls
+// that take a scope.
+func AccountScope(account string) string { return "account_" + account }
+
+// PutSecret sets a secret. scope is "global", a sandbox name, or the scope
+// of an account (AccountScope). name is a built-in service, or a custom
+// secret with a definition. For a custom secret, the call changes only the
+// value. The daemon keeps the value in the keychain. The value is not in any
+// error that this call returns. The Warnings of the answer tell about a
+// value that does not look correct.
 func (c *Client) PutSecret(ctx context.Context, scope, name, value string) (*api.Secret, error) {
-	resp, err := c.api.PutSecretWithResponse(ctx, scope, name, api.SecretValue{Value: value})
+	return c.putSecret(ctx, scope, name, false, api.SecretValue{Value: value})
+}
+
+// CheckSecret checks if PutSecret can set the secret, before the caller asks
+// the user for the value. With spec, it checks PutCustomSecret. It sends no
+// value and changes nothing. A daemon that is older than this call gives an
+// *Error with the code CodeInvalid and the text "value is required and must
+// not be empty": it checked nothing.
+func (c *Client) CheckSecret(ctx context.Context, scope, name string, spec *api.CustomSecretSpec) error {
+	_, err := c.putSecret(ctx, scope, name, true, api.SecretValue{Custom: spec})
+	return err
+}
+
+// CheckSecretValue checks if PutSecret can set the value, and changes
+// nothing. The Warnings of the answer tell about a value that does not look
+// correct. It first calls CheckSecret, because an older daemon ignores the
+// check and stores the value: for such a daemon, it returns the error of
+// CheckSecret and does not send the value.
+func (c *Client) CheckSecretValue(ctx context.Context, scope, name, value string) (*api.Secret, error) {
+	if err := c.CheckSecret(ctx, scope, name, nil); err != nil {
+		return nil, err
+	}
+	return c.putSecret(ctx, scope, name, true, api.SecretValue{Value: value})
+}
+
+func (c *Client) putSecret(ctx context.Context, scope, name string, dryRun bool, body api.SecretValue) (*api.Secret, error) {
+	params := &api.PutSecretParams{}
+	if dryRun {
+		params.DryRun = &dryRun
+	}
+	resp, err := c.api.PutSecretWithResponse(ctx, scope, name, params, body)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}
@@ -371,12 +561,27 @@ func (c *Client) PutSecret(ctx context.Context, scope, name, value string) (*api
 }
 
 // PutCustomSecret sets a custom secret. scope is "global" or a sandbox
-// name. spec gives the one host that gets the value and the guest variables
-// that get the placeholder. The call makes the definition or replaces it.
-// To change only the value of a definition that exists, use PutSecret. The
-// value is not in any error that this call returns.
+// name. spec gives the hosts that get the value, the places of a request
+// where it goes, and the guest variables that get the placeholder. The call
+// makes the definition or replaces it. To change only the value of a
+// definition that exists, use PutSecret. The value is not in any error that
+// this call returns.
 func (c *Client) PutCustomSecret(ctx context.Context, scope, name, value string, spec api.CustomSecretSpec) (*api.Secret, error) {
-	resp, err := c.api.PutSecretWithResponse(ctx, scope, name, api.SecretValue{Value: value, Custom: &spec})
+	return c.putSecret(ctx, scope, name, false, api.SecretValue{Value: value, Custom: &spec})
+}
+
+// RedefineCustomSecret replaces the definition of a custom secret and keeps
+// its value. A new host of spec gets the value that the secret has.
+func (c *Client) RedefineCustomSecret(ctx context.Context, scope, name string, spec api.CustomSecretSpec) (*api.Secret, error) {
+	keep := true
+	return c.putSecret(ctx, scope, name, false, api.SecretValue{KeepValue: &keep, Custom: &spec})
+}
+
+// VerifySecret asks the server of a built-in service if it accepts the
+// stored secret. The daemon sends one request that costs nothing. A service
+// with no such request gives an *Error with the code not_implemented.
+func (c *Client) VerifySecret(ctx context.Context, scope, name string) (*api.SecretVerification, error) {
+	resp, err := c.api.VerifySecretWithResponse(ctx, scope, name)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}
@@ -472,7 +677,9 @@ func (c *Client) pullTemplate(ctx context.Context, body api.TemplatePull) (*api.
 	})
 }
 
-// ListAgents lists the agents, with the version that a new sandbox gets.
+// ListAgents lists the agents that a create can name, sorted by name: the
+// built-in agents and the agents of the agent files. An agent with an
+// official template has the version that a new sandbox gets.
 // With check, the daemon first asks the vendor of each agent for the newest
 // version, which can take up to one minute. A daemon without the feature
 // api.FeatureAgentVersions gives a 404 error.
@@ -573,6 +780,31 @@ func (c *Client) DiskUsage(ctx context.Context) (*api.DiskUsage, error) {
 	return resp.JSON200, nil
 }
 
+// DaemonProfile records a performance profile of the daemon, and returns it
+// in the format of the Go tool pprof. The caller must close the stream.
+// seconds is the time of a CPU profile, 1 to 120, and the call takes that
+// time; 0 is the default of the daemon (30). The other kinds ignore it. Only
+// a client of the local socket can get a profile: else the call gives an
+// *Error with the code forbidden.
+func (c *Client) DaemonProfile(ctx context.Context, kind api.GetDaemonProfileParamsKind, seconds int) (io.ReadCloser, error) {
+	params := &api.GetDaemonProfileParams{}
+	if kind != "" {
+		params.Kind = &kind
+	}
+	if seconds != 0 {
+		params.Seconds = &seconds
+	}
+	resp, err := c.api.GetDaemonProfile(ctx, params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		return nil, readError(resp)
+	}
+	return resp.Body, nil
+}
+
 // SaveTemplate starts the operation that saves a sandbox as a template.
 // The Template field of the operation has the new template when the
 // operation ends. A running sandbox gives an *Error with the code
@@ -628,6 +860,53 @@ func (c *Client) UpdateDaemonSettings(ctx context.Context, u api.DaemonSettingsU
 		return nil, responseError(resp.HTTPResponse, resp.Body)
 	}
 	return resp.JSON200, nil
+}
+
+// Settings gets the keys of the settings file of the daemon with their
+// values. It needs the scope admin. No value has a password or a token.
+func (c *Client) Settings(ctx context.Context) (*api.SettingsList, error) {
+	resp, err := c.api.ListSettingsWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+}
+
+// ChangeSettings sets or removes keys of the settings file of the daemon in
+// one step. The daemon then reads its files again: an error of that is in
+// the result. The error for a key that only a client on the computer of the
+// daemon can change has the reason ReasonHostOnly.
+func (c *Client) ChangeSettings(ctx context.Context, ch api.SettingsChange) (*api.SettingsChangeResult, error) {
+	resp, err := c.api.ChangeSettingsWithResponse(ctx, ch)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+}
+
+// SetLogLevel changes the level of the daemon log until the daemon stops.
+// SystemInfo has the present level.
+func (c *Client) SetLogLevel(ctx context.Context, level api.LogLevel) error {
+	resp, err := c.api.SetLogLevelWithResponse(ctx, api.LogLevelSettings{Level: level})
+	if err != nil {
+		return c.transportErr(err)
+	}
+	_, err = answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+	return err
+}
+
+// ReloadDaemon tells the daemon to read its settings, the policy and the
+// other files again, as SIGHUP does. An error of one part is in the result,
+// and not an error of the call. A daemon that does not have this call gives
+// an *Error with the code not_found: send it the signal SIGHUP.
+func (c *Client) ReloadDaemon(ctx context.Context) (*api.ReloadResult, error) {
+	return withRetry(ctx, func(key string) (*api.ReloadResult, error) {
+		resp, err := c.api.ReloadDaemonWithResponse(ctx, &api.ReloadDaemonParams{IdempotencyKey: &key})
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+	})
 }
 
 // ShutdownDaemon tells the daemon to stop, as SIGTERM does. The sandboxes

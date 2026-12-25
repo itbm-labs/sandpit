@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -60,6 +61,9 @@ type PutFiles struct {
 	Tar     []byte
 }
 
+// pullBytes is the size of the download of each template pull of the fake.
+const pullBytes = 48 << 20
+
 // Server is a fake sandpitd. Change its fields only under Lock and Unlock,
 // or before the first request.
 type Server struct {
@@ -76,11 +80,46 @@ type Server struct {
 	OpPolls int
 	opSeen  map[string]int
 	opDone  map[string]func(*api.Operation)
+	// opPulls holds the IDs of the operations that show a download.
+	opPulls map[string]bool
+	// opLayers holds the official templates whose agent layer an operation adds
+	// to a base image. The operation shows it after the download.
+	opLayers map[string]string
+	// opReuses holds the IDs of the creates that use a sandbox that existed.
+	opReuses map[string]bool
+	// CloneCheck, if set, changes the sandbox of a clone check. When it
+	// returns a text, the check fails with it.
+	CloneCheck func(sb *api.Sandbox) (failure string)
+	// GuardAlerts are the alerts of the workspace guards, the newest first,
+	// and GuardDiffs their changes by ID. NewGuardAlerts are the IDs that the
+	// next check of the guards returns.
+	GuardAlerts    []api.GuardAlert
+	GuardDiffs     map[string]string
+	NewGuardAlerts []string
+	// OnCreate, if set, changes the sandbox of a create request that the fake
+	// accepted, for example its copied files.
+	OnCreate func(req api.SandboxCreate, sb *api.Sandbox)
+	// WorktreeRefusal, if set, is the message of the conflict for each
+	// DELETE of a sandbox with its worktree.
+	WorktreeRefusal string
+	// RemovedWorktrees records the workspaces of the sandboxes that a DELETE
+	// removed with their worktrees. The fake deletes no folder.
+	RemovedWorktrees []string
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
 	// RefuseCreate, if set, is the answer to each create request. The HTTP
 	// status comes from the code, as in the daemon.
 	RefuseCreate *api.Error
+	// StrictCreate makes a create follow more rules of the daemon (see
+	// create.go): it refuses an official agent template that the daemon
+	// cannot make, it uses the sandbox that exists for the same agent, folder
+	// and mode, and it makes or downloads a template that is not in
+	// Templates.
+	StrictCreate bool
+	// KitsNeedGrant makes a create and a recreate with kits fail with the
+	// reason kit_approval_required when no stored grant covers the kits,
+	// as in a daemon with the approvals off.
+	KitsNeedGrant bool
 	// FailRemove makes the remove operations of the sandboxes with these
 	// names fail with these errors.
 	FailRemove map[string]*api.Error
@@ -105,6 +144,9 @@ type Server struct {
 	// that exists fail with this error. The HTTP status comes from the
 	// code, as in the daemon. See ports.go for the port rules.
 	FailPublish *api.Error
+	// UnknownFields are the fields of the body that POST /v1/sandboxes
+	// refuses, as a daemon of an earlier version does.
+	UnknownFields []string
 	// Execs by ID.
 	Execs map[string]*Exec
 	// ExecFunc runs a command session. The default is DefaultExec.
@@ -118,10 +160,19 @@ type Server struct {
 	Policy api.Policy
 	// Rules are the policy rules.
 	Rules []api.PolicyRule
+	// RuleWarnings are the warnings in the answers of POST /v1/policy/rules.
+	RuleWarnings []string
+	// NoGroups makes the fake a daemon that has no groups of hosts (see
+	// policygroups.go).
+	NoGroups bool
+	// ReloadResult, if set, is the answer of POST /v1/system/reload.
+	ReloadResult *api.ReloadResult
 	// CheckResult, if set, is the answer of POST /v1/policy/check.
 	CheckResult *api.PolicyCheckResult
 	// LogRecords are the network decision records.
 	LogRecords []api.NetworkRecord
+	// Connections are the open connections.
+	Connections []api.NetworkConnection
 	// SecretValues hold the secret values by "<scope>/<name>". The fake
 	// never returns them in an answer.
 	SecretValues map[string]string
@@ -134,6 +185,24 @@ type Server struct {
 	// "<scope>/<name>", in the form that the fake keeps: the guest
 	// variables and the prefix are always set.
 	CustomSecrets map[string]api.CustomSecretSpec
+	// SecretWarnings, HelperStates and Verifications give what the fake
+	// answers for a secret, by "<scope>/<name>": the warnings of a new
+	// value, the state after the first run of a credential helper, and the
+	// result of a check. With no entry, there is no warning and no state,
+	// and a check is not implemented.
+	SecretWarnings map[string][]string
+	HelperStates   map[string]api.SecretStatus
+	Verifications  map[string]api.SecretVerification
+	// SecretErrors has the message of the error 400 of PutSecret for a key
+	// "scope/name": the daemon refuses the value.
+	SecretErrors map[string]string
+	// NoDryRun makes the fake a daemon that does not know the parameter
+	// dry_run of a secret PUT.
+	NoDryRun bool
+	// OldSecrets makes the fake a daemon that is older than the accounts, the
+	// check of a secret, the change of a definition with its value kept, and
+	// custom secrets with more hosts or other places.
+	OldSecrets bool
 	// Services are the built-in services.
 	Services []api.Service
 	// CredentialSandboxes are the running sandboxes that use each secret
@@ -147,7 +216,8 @@ type Server struct {
 	// Templates on the host.
 	Templates []api.Template
 	// Pulls records the references of template pulls. A pull of an agent
-	// template adds "<agent>@<base>" (MakeAgentTemplate).
+	// template adds "<agent>@<base>" (MakeAgentTemplate). A pull shows a
+	// download of pullBytes while it runs.
 	Pulls []string
 	// PullWarnings are the warnings of the template pull and the agent
 	// update operations.
@@ -158,7 +228,8 @@ type Server struct {
 	// PullDigest is the digest of the templates that a pull adds. Empty
 	// gives a fixed digest.
 	PullDigest string
-	// Agents are the agents of GET /v1/agents (see agents.go).
+	// Agents has the versions of the built-in agents of GET /v1/agents (see
+	// agents.go).
 	Agents []api.AgentInfo
 	// AgentNewest and AgentCheckErrors are the answers of the vendors for a
 	// check, by agent name.
@@ -168,12 +239,25 @@ type Server struct {
 	// FailUpdate, if set, makes the agent update operations fail with this
 	// error at their end.
 	FailUpdate *api.Error
+	// NoDownload makes the fake a daemon of an old version: a pull does not
+	// show its download.
+	NoDownload bool
+	// NoReused makes the fake a daemon of an old version: the operation of
+	// a create does not tell if the sandbox existed before.
+	NoReused bool
 	// Saves records the template saves that the fake accepted (see
 	// templatesave.go).
 	Saves []api.TemplateSave
 	// FailSave, if set, makes the template save operations fail with this
 	// error at their end.
 	FailSave *api.Error
+	// LoseBuilder makes the next use of a kept builder sandbox fail (see
+	// builder.go).
+	LoseBuilder bool
+	// FailExport, if set, makes the export and the push of a template fail
+	// with this error.
+	FailExport *api.Error
+	builders   builderState
 	// SensitiveFolders are the host folders that a create request must
 	// accept with allow_sensitive_folders, with the text of the error.
 	SensitiveFolders map[string]string
@@ -202,11 +286,23 @@ type Server struct {
 	// daemon. For example, the daemon answers conflict when the settings
 	// file has an error.
 	FailSettings *api.Error
+	// EditSettings, if set, changes the answer of GET
+	// /v1/system/settings/keys, for example the source of a setting.
+	EditSettings func(*api.SettingsList)
+	// RemoteClient makes PATCH /v1/system/settings/keys answer as for a
+	// client on another computer (host_only).
+	RemoteClient bool
 	// CPUUsage holds the CPU time in nanoseconds of running sandboxes, by
 	// sandbox ID or name. The fake sets cpu_usage_ns from it in GET
 	// /v1/sandboxes/{id}, and in GET /v1/sandboxes with usage=true, as the
 	// daemon does. A sandbox that has cpu_usage_ns keeps its value.
 	CPUUsage map[string]int64
+	// Models are the models of each model provider that runs (see
+	// model.go).
+	Models map[string][]api.ModelInfo
+	// NoModels makes the fake an older daemon, which does not know model
+	// servers and ask (see model.go).
+	NoModels bool
 	// Requests records all requests.
 	Requests []Request
 	// reviews holds the review mode data of sandboxes by name or ID (see
@@ -230,6 +326,9 @@ type Server struct {
 	// host is the result of Host.
 	host string
 	dir  string
+	// settingsDir has the settings file of ChangeSettings when Settings.File
+	// is not a real file (settingskeys.go).
+	settingsDir string
 }
 
 // New starts a fake daemon on a Unix socket in a new temporary folder. It
@@ -262,7 +361,8 @@ func Start() (*Server, error) {
 }
 
 // StartAt starts a fake daemon on a socket path. The path must be shorter
-// than 108 bytes. Close removes the socket.
+// than 108 bytes. On Windows, it can also be a named pipe (\\.\pipe\NAME).
+// Close removes the socket.
 func StartAt(socket string) (*Server, error) {
 	s := &Server{
 		Socket:       socket,
@@ -271,6 +371,9 @@ func StartAt(socket string) (*Server, error) {
 		OpPolls:      1,
 		opSeen:       map[string]int{},
 		opDone:       map[string]func(*api.Operation){},
+		opPulls:      map[string]bool{},
+		opLayers:     map[string]string{},
+		opReuses:     map[string]bool{},
 		Execs:        map[string]*Exec{},
 		Files:        map[string][]byte{},
 		SecretValues: map[string]string{},
@@ -308,16 +411,20 @@ func StartAt(socket string) (*Server, error) {
 		CPUUsage: map[string]int64{},
 	}
 	s.CustomSecrets = map[string]api.CustomSecretSpec{}
-	ln, err := net.Listen("unix", s.Socket)
+	ln, err := Listen(s.Socket)
 	if err != nil {
 		return nil, err
 	}
-	pipe, host, err := listenPipe(s.Socket)
-	if err != nil {
-		ln.Close()
-		return nil, err
+	var pipe net.Listener
+	host := pipeHost(s.Socket)
+	s.ln, s.host = ln, host
+	if host == "" {
+		s.host = "unix://" + s.Socket
+		if pipe, host, err = listenPipe(s.Socket); err != nil {
+			ln.Close()
+			return nil, err
+		}
 	}
-	s.ln, s.host = ln, "unix://"+s.Socket
 	h := api.HandlerWithOptions(s, api.StdHTTPServerOptions{
 		ErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
@@ -350,6 +457,12 @@ func (s *Server) Close() {
 	_ = os.Remove(s.Socket)
 	if s.dir != "" {
 		_ = os.RemoveAll(s.dir)
+	}
+	s.mu.Lock()
+	dir := s.settingsDir
+	s.mu.Unlock()
+	if dir != "" {
+		_ = os.RemoveAll(dir)
 	}
 }
 
@@ -652,16 +765,39 @@ func sameFolder(a, b string) bool {
 	return err1 == nil && err2 == nil && ra == rb
 }
 
+// incompleteCreate tells if the create of the sandbox did not end.
+func incompleteCreate(sb *api.Sandbox) bool {
+	return sb.Repair != nil && *sb.Repair == api.SandboxRepairCreate
+}
+
 // CreateSandbox implements api.ServerInterface.
 func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.CreateSandboxParams) {
-	var req api.SandboxCreate
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var (
+		raw json.RawMessage
+		req api.SandboxCreate
+	)
+	err := json.NewDecoder(r.Body).Decode(&raw)
+	if err == nil {
+		err = json.Unmarshal(raw, &req)
+	}
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad body: "+err.Error(), "")
 		return
 	}
 	if f := lifecycleField(&req); s.NoUpdate && f != "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("bad JSON body: unknown field %q", f), "")
 		return
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	s.mu.Lock()
+	unknown := slices.Clone(s.UnknownFields)
+	s.mu.Unlock()
+	for _, f := range unknown {
+		if _, ok := fields[f]; ok {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("bad JSON body: unknown field %q", f), "")
+			return
+		}
 	}
 	if req.Agent == "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "agent is required", "")
@@ -691,21 +827,23 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.reuseModel(w, &req) {
+		return
+	}
 	name := req.Agent + "-sandbox"
 	if req.Name != nil {
 		name = *req.Name
 	} else if req.Workspace != nil {
 		name = req.Agent + "-" + filepath.Base(*req.Workspace)
 	}
-	if old := s.find(name); old != nil && old.Agent == req.Agent && old.Kit == nil && req.Kits == nil {
-		// As in the daemon, a create uses a sandbox that exists.
-		writeJSON(w, http.StatusAccepted, s.newOp(api.OperationKindSandboxCreate, old.Id, func(op *api.Operation) {
-			if req.Start == nil || *req.Start {
-				old.State = api.SandboxStateRunning
-			}
-			c := *old
-			op.Sandbox = &c
-		}))
+	old := s.find(name)
+	// As in the daemon, a create makes a sandbox complete whose create did
+	// not end. The sandbox keeps its ID.
+	incomplete := old != nil && incompleteCreate(old)
+	if !s.StrictCreate && old != nil && !incomplete && old.Agent == req.Agent && old.Kit == nil && req.Kits == nil {
+		// As in the daemon, a create uses a sandbox that exists. The rules
+		// of StrictCreate for this are below.
+		writeJSON(w, http.StatusAccepted, s.reuseOp(old, req.Start == nil || *req.Start))
 		return
 	}
 	sb := api.Sandbox{
@@ -747,7 +885,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	if sb.Mode == api.Review {
 		// As in the daemon, a sandbox in review mode has a review summary.
-		sb.Review = &api.ReviewInfo{}
+		sb.Review = &api.ReviewInfo{Files: ptr(0)}
 	}
 	if req.Resources != nil {
 		sb.Resources = *req.Resources
@@ -762,6 +900,13 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		sb.Backend = *req.Backend
 	}
 	s.createLifecycle(&req, &sb)
+	if d := deref(req.Workdir); d != "" {
+		// As in the daemon, a relative folder starts at the workspace.
+		if !path.IsAbs(d) && req.Workspace != nil {
+			d = path.Join(guestPath(*req.Workspace), d)
+		}
+		sb.Workdir = &d
+	}
 	if req.Workspace != nil && strings.Contains(*req.Workspace, "warn") {
 		sb.Warnings = &[]string{"the workspace has a file with more than one hard link"}
 	}
@@ -783,9 +928,16 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeAPIError(w, e)
 		return
 	}
+	if e := s.createModelOptions(&req, &sb); e != nil {
+		writeAPIError(w, e)
+		return
+	}
 	if req.AllowSensitiveFolders == nil || !*req.AllowSensitiveFolders {
 		for _, mt := range sb.Mounts {
-			if text, ok := s.SensitiveFolders[mt.Source]; ok {
+			for dir, text := range s.SensitiveFolders {
+				if !sameFolder(dir, mt.Source) {
+					continue
+				}
 				writeAPIError(w, &api.Error{Code: "forbidden", Message: text, Reason: ptr("sensitive_folder"), Hint: ptr("Use a project folder.")})
 				return
 			}
@@ -798,39 +950,106 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeError(w, http.StatusBadRequest, "invalid_argument", "unknown field", "")
 		return
 	}
-	// As in the daemon, a sandbox that exists for the workspace and the
-	// agent stays as it is.
-	created := s.reuse(&req, sb.Name)
-	if created == nil {
-		created = s.addSandbox(sb)
+	// The builder sandboxes are in builder.go.
+	if s.builderLocked(w, &req, &sb) {
+		return
 	}
 	start := req.Start == nil || *req.Start
+	var pull *api.Template
+	var build *officialtemplates.Template
+	if s.StrictCreate {
+		var e *api.Error
+		if build, e = s.strictCreate(&sb, req.Template, req.Name == nil); e != nil {
+			writeAPIError(w, e)
+			return
+		}
+		old = s.sameSandbox(&sb, req.Name)
+		incomplete = old != nil && incompleteCreate(old)
+		if old != nil && !incomplete {
+			writeJSON(w, http.StatusAccepted, s.reuseOp(old, start))
+			return
+		}
+		pull = s.missingTemplate(sb.Template.Ref)
+	}
+	if incomplete {
+		sb.Id, sb.Name = old.Id, old.Name
+	}
+	if s.OnCreate != nil {
+		s.OnCreate(req, &sb)
+	}
+	created := s.addSandbox(sb)
+	if req.Builder != nil {
+		s.builders.leases[created.Id] = req.Builder.LeaseId
+	}
+	for _, p := range deref(req.Ports) {
+		if _, err := s.publishLocked(created, p); err != nil {
+			delete(s.Sandboxes, created.Id)
+			writePortError(w, err)
+			return
+		}
+	}
+	if e := s.createRulesLocked(created, &req); e != nil {
+		delete(s.Sandboxes, created.Id)
+		writeAPIError(w, e)
+		return
+	}
 	fail := s.FailCreate
+	if e := s.kitGrantError(deref(req.Kits)); e != nil {
+		// The daemon removes the sandbox of a create that fails.
+		delete(s.Sandboxes, created.Id)
+		op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
+			op.State = api.OperationStateFailed
+			op.Error = e
+		})
+		writeJSON(w, http.StatusAccepted, op)
+		return
+	}
 	op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
 		if fail != nil {
 			op.State = api.OperationStateFailed
 			op.Error = fail
 			created.State = api.SandboxStateError
+			if s.StrictCreate {
+				delete(s.Sandboxes, created.Id)
+			}
 			return
+		}
+		if pull != nil {
+			s.Templates = append(s.Templates, *pull)
 		}
 		if start {
 			created.State = api.SandboxStateRunning
 		} else if created.State == api.SandboxStateCreating {
 			created.State = api.SandboxStateStopped
 		}
+		s.setPortStatesLocked(created)
 		op.Sandbox = opSandbox(created)
 	})
+	if pull != nil {
+		s.showPull(op, build)
+	}
+	if !s.NoReused {
+		op.Reused = ptr(false)
+	}
 	writeJSON(w, http.StatusAccepted, op)
 }
 
-// reuse returns the sandbox with the name, the workspace and the agent of a
-// create request, or nil. The caller holds s.mu.
-func (s *Server) reuse(req *api.SandboxCreate, name string) *api.Sandbox {
-	sb := s.find(name)
-	if sb == nil || sb.Agent != req.Agent || deref(sb.Workspace) != deref(req.Workspace) {
-		return nil
+// createRulesLocked adds the network rules of a create request, one rule for
+// each host. The caller holds s.mu.
+func (s *Server) createRulesLocked(sb *api.Sandbox, req *api.SandboxCreate) *api.Error {
+	for _, l := range []struct {
+		decision api.RuleDecision
+		hosts    []string
+	}{{api.RuleDecisionDeny, deref(req.DenyNetwork)}, {api.RuleDecisionAllow, deref(req.AllowNetwork)}} {
+		for _, h := range l.hosts {
+			rule := api.PolicyRule{Id: s.nextID("r-"), Decision: l.decision, Kind: api.Network, Hosts: []string{h}, Sandbox: &sb.Name, Source: api.PolicyRuleSourceUser}
+			if e := s.refuseLocked(policyChange{Add: &rule}); e != nil {
+				return e
+			}
+			s.Rules = append(s.Rules, rule)
+		}
 	}
-	return sb
+	return nil
 }
 
 // opSandbox returns a copy of sb for an operation. As in the daemon, it has
@@ -892,8 +1111,18 @@ func (s *Server) DeleteSandbox(w http.ResponseWriter, _ *http.Request, id string
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("sandbox %s is running", sb.Name), "sandpit rm -f "+sb.Name)
 		return
 	}
+	if deref(params.Worktree) {
+		if s.WorktreeRefusal != "" {
+			writeError(w, http.StatusConflict, "conflict", s.WorktreeRefusal, "")
+			return
+		}
+		s.RemovedWorktrees = append(s.RemovedWorktrees, deref(sb.Workspace))
+	}
 	sid := sb.Id
 	fail := s.FailRemove[sb.Name]
+	if force && fail == nil {
+		s.stopCreate(sid)
+	}
 	op := s.newOp(api.OperationKindSandboxRemove, sid, func(op *api.Operation) {
 		if fail != nil {
 			op.State = api.OperationStateFailed
@@ -945,10 +1174,34 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 	writeJSON(w, http.StatusAccepted, op)
 }
 
+// CheckSandboxClone implements api.ServerInterface. It calls CloneCheck, when
+// it is set, to change the sandbox.
+func (s *Server) CheckSandboxClone(w http.ResponseWriter, _ *http.Request, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sb := s.find(id)
+	switch {
+	case sb == nil:
+		notFound(w, "sandbox", id)
+		return
+	case sb.Clone == nil:
+		writeError(w, http.StatusBadRequest, "invalid_argument", "sandbox "+sb.Name+" is not in clone mode", "")
+		return
+	}
+	if s.CloneCheck != nil {
+		if msg := s.CloneCheck(sb); msg != "" {
+			writeError(w, http.StatusInternalServerError, "internal", msg, "")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, sb)
+}
+
 // GetOperation implements api.ServerInterface. An operation finishes after
 // OpPolls polls. A manual OAuth login finishes only after its code (see
-// login.go).
-func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string) {
+// login.go). It does not wait and gives no revision, as a daemon that does
+// not know the parameter wait.
+func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string, _ api.GetOperationParams) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	op, ok := s.Operations[id]
@@ -965,12 +1218,36 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string)
 			}
 			now := time.Now().UTC()
 			op.FinishedAt = &now
+			op.Download = nil
 		} else {
 			op.State = api.OperationStateRunning
-			op.Progress = ptr(fmt.Sprintf("step %d", s.opSeen[id]))
+			s.showProgress(op)
 		}
 	}
 	writeJSON(w, http.StatusOK, op)
+}
+
+// showProgress sets the progress of an operation that runs. A download comes
+// first. Its last poll has all its bytes. An operation that makes an official
+// agent template then shows the layer of the agent in at least one poll. The
+// caller holds the lock.
+func (s *Server) showProgress(op *api.Operation) {
+	seen, polls := s.opSeen[op.Id], s.OpPolls
+	op.Progress, op.Download = ptr(fmt.Sprintf("step %d", seen)), nil
+	layer := s.opLayers[op.Id]
+	pull := s.opPulls[op.Id] || op.Kind == api.OperationKindTemplatePull && layer == ""
+	if pull && layer != "" {
+		polls--
+	}
+	switch {
+	case pull && seen <= polls:
+		if !s.NoDownload {
+			op.Progress = ptr("downloading layer 2/2 (32 B)")
+			op.Download = &api.Download{DoneBytes: pullBytes * int64(seen) / int64(polls), TotalBytes: pullBytes}
+		}
+	case layer != "":
+		op.Progress = ptr("downloading " + layer + " (32 B)")
+	}
 }
 
 // ---- Files ----
@@ -1093,7 +1370,7 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
 		return
 	}
-	if len(c.Hosts) == 0 || !c.Decision.Valid() || !c.Kind.Valid() || (c.Source != nil && !c.Source.Valid()) {
+	if !c.Decision.Valid() || !c.Kind.Valid() || (c.Source != nil && !c.Source.Valid()) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad rule", "")
 		return
 	}
@@ -1108,11 +1385,17 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	hosts, e := s.checkRuleKind(c)
+	if e != nil {
+		writeAPIError(w, e)
+		return
+	}
 	rule := api.PolicyRule{
 		Id:       s.nextID("r-"),
 		Decision: c.Decision,
 		Kind:     c.Kind,
-		Hosts:    c.Hosts,
+		Hosts:    hosts,
+		Groups:   c.Groups,
 		Methods:  c.Methods,
 		Paths:    c.Paths,
 		Sandbox:  c.Sandbox,
@@ -1122,7 +1405,19 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		writeAPIError(w, e)
 		return
 	}
+	var warnings *[]string
+	if len(s.RuleWarnings) > 0 {
+		warnings = &s.RuleWarnings
+	}
+	if same := s.sameRule(rule); same != nil {
+		// As in the daemon, there is no second rule.
+		rule = *same
+		rule.Existed, rule.Warnings = ptr(true), warnings
+		writeJSON(w, http.StatusCreated, rule)
+		return
+	}
 	s.Rules = append(s.Rules, rule)
+	rule.Warnings = warnings
 	writeJSON(w, http.StatusCreated, rule)
 }
 
@@ -1187,6 +1482,9 @@ func (s *Server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	res := api.PolicyCheckResult{Decision: api.PolicyCheckResultDecisionDeny, RuleId: "preset:default-deny", Reason: "no rule allows the host", Host: host, Port: port}
 	for i, rule := range s.Rules {
+		if rule.Sandbox != nil && (req.Sandbox == nil || *req.Sandbox != *rule.Sandbox) {
+			continue
+		}
 		for _, h := range rule.Hosts {
 			if h == host {
 				res.Decision = api.PolicyCheckResultDecision(rule.Decision)
@@ -1203,10 +1501,18 @@ func (s *Server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 
 // GetPolicyLog implements api.ServerInterface.
 func (s *Server) GetPolicyLog(w http.ResponseWriter, _ *http.Request, params api.GetPolicyLogParams) {
+	match, err := logMatch(params.Host, params.Rule)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []api.NetworkRecord{}
 	for _, rec := range s.LogRecords {
+		if !match(rec) {
+			continue
+		}
 		if params.Sandbox != nil && rec.Sandbox != *params.Sandbox {
 			continue
 		}
@@ -1217,6 +1523,24 @@ func (s *Server) GetPolicyLog(w http.ResponseWriter, _ *http.Request, params api
 			continue
 		}
 		out = append(out, rec)
+	}
+	// As in the daemon, 0 is the default, and the newest records win.
+	limit := 100
+	if params.Limit != nil && *params.Limit > 0 {
+		limit = min(*params.Limit, 10000)
+	}
+	writeJSON(w, http.StatusOK, out[max(0, len(out)-limit):])
+}
+
+// ListPolicyConnections implements api.ServerInterface.
+func (s *Server) ListPolicyConnections(w http.ResponseWriter, _ *http.Request, params api.ListPolicyConnectionsParams) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.NetworkConnection{}
+	for _, c := range s.Connections {
+		if params.Sandbox == nil || c.Sandbox == *params.Sandbox {
+			out = append(out, c)
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1247,26 +1571,101 @@ const customPrefix = "sandpit-cs-"
 // daemon.
 const minCustomValue = 8
 
+// oldSecretBody writes the error of an old daemon (OldSecrets) for a secret
+// PUT that it does not know. It returns false when the old daemon knows it.
+func (s *Server) oldSecretBody(w http.ResponseWriter, scope string, v api.SecretValue) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.OldSecrets {
+		return false
+	}
+	field := ""
+	switch {
+	case v.KeepValue != nil:
+		field = "keep_value"
+	case v.Custom != nil && v.Custom.Hosts != nil:
+		field = "hosts"
+	case v.Custom != nil && v.Custom.Places != nil:
+		field = "places"
+	}
+	switch {
+	case field != "":
+		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("bad JSON body: unknown field %q", field), "")
+	case v.Value == "":
+		return false // The common check of the value.
+	default:
+		return s.oldSecretScope(w, scope)
+	}
+	return true
+}
+
+// oldSecretScope writes the error of an old daemon (OldSecrets) for the scope
+// of an account.
+func (s *Server) oldSecretScope(w http.ResponseWriter, scope string) bool {
+	if !s.OldSecrets || !strings.HasPrefix(scope, "account_") {
+		return false
+	}
+	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no sandbox %q: the scope must be global or the name of a sandbox", scope), "")
+	return true
+}
+
 // PutSecret implements api.ServerInterface. A body with a custom definition
 // makes or replaces the definition. A body with no definition sets the
 // secret of a service, or changes only the value of a custom secret whose
 // definition exists. The checks of the definition are simpler than the
 // checks of the daemon.
-func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name string) {
+func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name string, params api.PutSecretParams) {
 	var v api.SecretValue
-	if err := json.NewDecoder(r.Body).Decode(&v); err != nil || v.Value == "" {
-		writeError(w, http.StatusBadRequest, "invalid_argument", "a value is required", "")
+	err := json.NewDecoder(r.Body).Decode(&v)
+	if s.oldSecretBody(w, scope, v) {
+		return
+	}
+	dryRun := params.DryRun != nil && *params.DryRun && !s.NoDryRun && !s.OldSecrets
+	keep := v.KeepValue != nil && *v.KeepValue && v.Custom != nil
+	if err != nil || v.Value == "" && !dryRun && !keep {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "value is required and must not be empty", "")
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if keep {
+		old, ok := s.SecretValues[scope+"/"+name]
+		if !ok {
+			notFound(w, "secret", scope+"/"+name)
+			return
+		}
+		v.Value = old
+		if def, ok := s.CustomSecrets[scope+"/"+name]; ok {
+			if v.Custom.Host == nil && v.Custom.Hosts == nil {
+				v.Custom.Hosts = def.Hosts
+			}
+			if v.Custom.Places == nil {
+				v.Custom.Places = def.Places
+			}
+			if v.Custom.Env == nil {
+				v.Custom.Env = def.Env
+			}
+			if v.Custom.Prefix == nil {
+				v.Custom.Prefix = def.Prefix
+			}
+		}
+	}
+	noCheck := dryRun && v.Value == ""
+	if noCheck {
+		v.Value = "a value for the checks"
+	}
 	// A secret from a credential helper is in helpers.go.
 	if e := s.refuseHelperSecret(scope, name); e != nil {
 		writeAPIError(w, e)
 		return
 	}
+	if msg := s.SecretErrors[scope+"/"+name]; msg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", msg, "")
+		return
+	}
 	known := false
 	var hosts, env []string
+	var places *[]api.SecretPlace
 	for _, svc := range s.Services {
 		if svc.Name == name {
 			known, hosts, env = true, svc.Hosts, svc.Env
@@ -1295,8 +1694,10 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 		if s.CustomSecrets == nil {
 			s.CustomSecrets = map[string]api.CustomSecretSpec{}
 		}
-		s.CustomSecrets[k] = spec
-		hosts, env = []string{spec.Host}, slices.Clone(*spec.Env)
+		if !dryRun {
+			s.CustomSecrets[k] = spec
+		}
+		hosts, env, places = customHosts(spec), slices.Clone(*spec.Env), spec.Places
 	case known:
 	default:
 		spec, ok := s.CustomSecrets[k]
@@ -1310,20 +1711,61 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("the value of a custom secret must have at least %d bytes", minCustomValue), "")
 			return
 		}
-		hosts, env = []string{spec.Host}, customEnv(spec)
+		hosts, env, places = customHosts(spec), customEnv(spec), spec.Places
 	}
 	kind := api.SecretKindService
 	if !known {
 		kind = api.SecretKindCustom
 	}
-	sec := api.Secret{Scope: scope, Name: name, Kind: kind, Hosts: &hosts, UpdatedAt: &now, Store: ptr("file")}
+	sec := api.Secret{Scope: scope, Name: name, Kind: kind, Hosts: &hosts, Places: places, UpdatedAt: &now, Store: ptr("file")}
 	if len(env) > 0 {
 		sec.Env = &env
+	}
+	if warnings := s.SecretWarnings[k]; len(warnings) > 0 && !noCheck {
+		sec.Warnings = &warnings
+	}
+	if dryRun {
+		writeJSON(w, http.StatusOK, sec)
+		return
 	}
 	s.Secrets[k] = sec
 	s.SecretValues[k] = v.Value
 	sec.Sandboxes = s.credentialSandboxes()
 	writeJSON(w, http.StatusOK, sec)
+}
+
+// VerifySecret implements api.ServerInterface. It answers with the entry of
+// Verifications, or 501 when there is none.
+func (s *Server) VerifySecret(w http.ResponseWriter, r *http.Request, scope, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.OldSecrets {
+		writeError(w, http.StatusNotFound, "not_found", "no API endpoint "+r.Method+" "+r.URL.Path, "The API paths start with /v1. See api/openapi.yaml.")
+		return
+	}
+	k := scope + "/" + name
+	if _, ok := s.Secrets[k]; !ok {
+		notFound(w, "secret", k)
+		return
+	}
+	v, ok := s.Verifications[k]
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "not_implemented", "Sandpit cannot check the secret "+name, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// customHosts returns the hosts of a definition.
+func customHosts(spec api.CustomSecretSpec) []string {
+	var out []string
+	if spec.Host != nil {
+		out = append(out, *spec.Host)
+	}
+	if spec.Hosts != nil {
+		out = append(out, *spec.Hosts...)
+	}
+	return out
 }
 
 // credentialSandboxes returns a copy of CredentialSandboxes for an answer.
@@ -1346,15 +1788,22 @@ func customEnv(spec api.CustomSecretSpec) []string {
 // checkCustom checks a custom secret definition and its value, and fills
 // the defaults. It returns an error text, or "".
 func checkCustom(name, value string, spec api.CustomSecretSpec, service bool) (api.CustomSecretSpec, string) {
+	hosts := customHosts(spec)
+	for i, h := range hosts {
+		hosts[i] = strings.ToLower(h)
+	}
 	switch {
 	case service:
 		return spec, fmt.Sprintf("%s is a built-in credential service, so it cannot be a custom secret", name)
-	case spec.Host == "" || strings.ContainsAny(spec.Host, "*/ "):
-		return spec, "the host of a custom secret must be one host name or IP address, with an optional :port"
+	case len(hosts) == 0 || slices.ContainsFunc(hosts, func(h string) bool { return h == "" || strings.ContainsAny(h, "/ ") }):
+		return spec, "a host of a custom secret must be a host name or an IP address, with an optional :port"
 	case len(strings.TrimSpace(value)) < minCustomValue:
 		return spec, fmt.Sprintf("the value of a custom secret must have at least %d bytes", minCustomValue)
 	}
-	out := api.CustomSecretSpec{Host: strings.ToLower(spec.Host)}
+	out := api.CustomSecretSpec{Hosts: &hosts, Places: spec.Places}
+	if out.Places == nil {
+		out.Places = &[]api.SecretPlace{api.SecretPlaceHeader}
+	}
 	var env []string
 	if spec.Env != nil {
 		for _, e := range *spec.Env {
@@ -1380,6 +1829,9 @@ func checkCustom(name, value string, spec api.CustomSecretSpec, service bool) (a
 func (s *Server) DeleteSecret(w http.ResponseWriter, _ *http.Request, scope, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.oldSecretScope(w, scope) {
+		return
+	}
 	k := scope + "/" + name
 	_, def := s.CustomSecrets[k]
 	if _, ok := s.Secrets[k]; !ok && !def {
@@ -1492,7 +1944,7 @@ func (s *Server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 
 // pullOp answers with a template pull operation that adds the template tpl
 // at its end. The caller holds the lock.
-func (s *Server) pullOp(w http.ResponseWriter, target string, tpl api.Template) {
+func (s *Server) pullOp(w http.ResponseWriter, target string, tpl api.Template) *api.Operation {
 	fail, warnings := s.FailPull, s.PullWarnings
 	op := s.newOp(api.OperationKindTemplatePull, target, func(op *api.Operation) {
 		if fail != nil {
@@ -1506,7 +1958,9 @@ func (s *Server) pullOp(w http.ResponseWriter, target string, tpl api.Template) 
 			op.Warnings = &warnings
 		}
 	})
+	s.opPulls[op.Id] = true
 	writeJSON(w, http.StatusAccepted, op)
+	return op
 }
 
 // DeleteTemplate implements api.ServerInterface.
@@ -1692,7 +2146,13 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	defer s.mu.Unlock()
 	du := api.DiskUsage{TemplatesBytes: 3 << 30, Sandboxes: []api.SandboxUsage{}}
 	du.TotalBytes = du.TemplatesBytes
+	du.BuildCacheBytes = ptr(int64(0))
 	for _, sb := range s.Sandboxes {
+		if sb.Builder != nil {
+			*du.BuildCacheBytes += BuilderBytes
+			du.TotalBytes += BuilderBytes
+			continue
+		}
 		u := api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20}
 		if !s.NoUpdate {
 			u.State, u.LastUsedAt, u.LimitBytes = &sb.State, sb.LastUsedAt, sb.Resources.DiskBytes
@@ -1719,6 +2179,24 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 		du.TotalBytes += s.MirrorBytes
 	}
 	writeJSON(w, http.StatusOK, du)
+}
+
+// GetDaemonProfile implements api.ServerInterface. The answer is not a real
+// profile: "profile KIND SECONDS".
+func (s *Server) GetDaemonProfile(w http.ResponseWriter, _ *http.Request, params api.GetDaemonProfileParams) {
+	kind, seconds := api.ProfileCPU, 30
+	if params.Kind != nil {
+		kind = *params.Kind
+	}
+	if params.Seconds != nil {
+		seconds = *params.Seconds
+	}
+	if !kind.Valid() || seconds < 1 || seconds > 120 {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "the profile request is not valid", "")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = fmt.Fprintf(w, "profile %s %d", kind, seconds)
 }
 
 var _ api.ServerInterface = (*Server)(nil)

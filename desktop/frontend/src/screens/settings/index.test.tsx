@@ -1,4 +1,4 @@
-// The Settings screen against the mock services: the tabs, and each action
+// The Settings screen against the mock services: the list of the parts, and each action
 // of each part calls the right binding with the right arguments. Values
 // from the daemon, the log and the doctor show only as text.
 
@@ -6,8 +6,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it } from "vitest";
 import { startDaemonWatch } from "../../lib/daemon.ts";
 import { startEvents } from "../../lib/events.ts";
-import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
+import { setTheme } from "../../lib/theme.ts";
+import { mockCalls, mockState, resetMock, servicesPkg } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
+import { MockError, registerMethod } from "../../mock/runtime.ts";
 import { pageHas, reactStateHas } from "../secrets/testutil.ts";
 import SettingsScreen from "./index.tsx";
 import { GiB } from "./model.ts";
@@ -18,7 +20,7 @@ function renderPart(section?: string) {
 }
 
 describe("Settings screen", () => {
-  it("shows the tabs and the first part", async () => {
+  it("shows the list of the parts and the first part", async () => {
     renderPart();
     const tabs = screen.getAllByRole("link").map((a) => a.textContent);
     expect(tabs).toEqual(["Daemon", "Remote access", "Defaults", "Plug-ins", "Approvals", "App", "Updates", "Daemon log", "Event sinks", "Doctor"]);
@@ -174,11 +176,39 @@ describe("App part", () => {
     fireEvent.click(screen.getByTestId("app-channel-beta"));
     fireEvent.click(screen.getByTestId("app-notifications"));
     fireEvent.click(screen.getByTestId("app-start-at-login"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Start the daemon when the app starts" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByTestId("app-note")).toBeTruthy());
     expect(mockCalls("PrefsService.Set").map((c) => c.args)).toEqual([
-      [{ update_channel: "beta", editor: "zed", editor_remote: true, notifications: false, start_at_login: true, close_to_tray: true }],
+      [{ update_channel: "beta", editor: "zed", editor_remote: true, notifications: false, start_at_login: true, close_to_tray: true, start_daemon: false, theme: "system" }],
     ]);
+  });
+
+  it("changes the colours at once, and keeps the changes that the user did not save", async () => {
+    renderPart("app");
+    const editor = (await screen.findByTestId("app-editor")) as HTMLSelectElement;
+    fireEvent.change(editor, { target: { value: "zed" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    await waitFor(() => expect(mockState().prefs.theme).toBe("dark"));
+    expect(mockState().prefs.editor).toBe("");
+    expect(editor.value).toBe("zed");
+    await waitFor(() => expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mockState().prefs).toMatchObject({ editor: "zed", theme: "dark" }));
+  });
+
+  it("goes back to the colours before when the app cannot save them", async () => {
+    setTheme("light");
+    const restore = registerMethod(`${servicesPkg}.PrefsService.Set`, () => {
+      throw new MockError("internal", "write desktop.yaml: no space left on device");
+    });
+    renderPart("app");
+    fireEvent.click(await screen.findByRole("radio", { name: "Dark" }));
+    expect((await screen.findByTestId("error-note")).textContent).toContain("Cannot save the colours");
+    restore();
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect((screen.getByRole("radio", { name: "Same as the desktop" }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("turns off the editor over SSH", async () => {

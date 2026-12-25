@@ -10,9 +10,10 @@ import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { useDaemon } from "../../lib/daemon.ts";
 import type { AppError } from "../../lib/errors.ts";
+import { FeatureAgentConfig } from "../../lib/features.ts";
 import { type api, SystemService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
-import { AgentConfigFeature, backendOptions, type DefaultsForm, defaultsForm, defaultsUpdate, SettingsLimits } from "./model.ts";
+import { backendOptions, type DefaultsForm, defaultsForm, defaultsUpdate, SettingsLimits } from "./model.ts";
 import { registerSection } from "./sections.ts";
 
 export function DefaultsSection() {
@@ -167,7 +168,7 @@ export function DefaultsSection() {
             Leave a field empty to use the default of the host. CPUs: at most {SettingsLimits.maxCPUs}. Memory: at least 0.25 GiB. Disk: at
             least 1 GiB.
           </p>
-          {info?.features?.includes(AgentConfigFeature) ? (
+          {info?.features?.includes(FeatureAgentConfig) ? (
             <div className="field">
               <label className="row">
                 <input

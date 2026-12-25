@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
@@ -352,6 +354,56 @@ func TestEnvUpDryRun(t *testing.T) {
 	}
 }
 
+// The local file changes the plan, and a change of it asks again.
+func TestEnvUpLocalFile(t *testing.T) {
+	h, _ := envHarness(t, "version: 1\nsandboxes:\n  web: {agent: claude, name: web-dev, ports: [\"8080:3000\"]}\n")
+	local := filepath.Join(h.wd, "sandpit.local.yaml")
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(local, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.mustRun(0, "env", "up", "--yes")
+	h.mustRun(0, "env", "up", "--no-input")
+	write("sandboxes: {web: {ports: [\"18080:3000\"]}}\n")
+	if code := h.run("env", "up", "--no-input"); code != 125 || !strings.Contains(h.errs(), "sandpit.yaml with your local file "+local+" (the file changed after you accepted it)") {
+		t.Fatalf("exit %d, %q", code, h.errs())
+	}
+	h.mustRun(0, "--format", "json", "env", "up", "--dry-run")
+	if !strings.Contains(h.out(), `"local_file": "`+local+`"`) {
+		t.Errorf("JSON plan: %s", h.out())
+	}
+	h.mustRun(0, "env", "up", "--yes")
+	h.mustRun(0, "port", "ls", "web-dev")
+	if !strings.Contains(h.out(), "18080") {
+		t.Errorf("ports: %s", h.out())
+	}
+	h.mustRun(0, "env", "up", "--yes")
+	if strings.Contains(h.errs(), "Git tracks") {
+		t.Errorf("a warning with no Git: %q", h.errs())
+	}
+	write("sandboxes: {web: {agnet: x}}\n")
+	if code := h.run("env", "down"); code != 125 || !strings.Contains(h.errs(), local+":1:19: sandboxes.web: unknown key") {
+		t.Errorf("exit %d, %q", code, h.errs())
+	}
+
+	// A warning when Git tracks the file.
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	write("version: 1\n")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "sandpit.local.yaml"}} {
+		if out, err := exec.Command("git", append([]string{"-C", h.wd}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	h.mustRun(0, "env", "up", "--dry-run")
+	if !strings.Contains(h.errs(), "Warning: Git tracks "+local) || !strings.Contains(h.errs(), "git rm --cached") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
 func TestEnvUpJSON(t *testing.T) {
 	h, _ := envHarness(t, envFile)
 	h.mustRun(0, "--format", "json", "env", "up", "--yes", "web")
@@ -402,7 +454,7 @@ func TestEnvUpSecretPrompt(t *testing.T) {
 	if got != envSecretValue {
 		t.Errorf("the daemon got the value %q, want %q", got, envSecretValue)
 	}
-	if spec.Host != "api.stripe.com" || spec.Env == nil || !slices.Equal(*spec.Env, []string{"STRIPE_KEY"}) {
+	if !slices.Equal(strs(spec.Hosts), []string{"api.stripe.com"}) || spec.Env == nil || !slices.Equal(*spec.Env, []string{"STRIPE_KEY"}) {
 		t.Errorf("custom secret %+v", spec)
 	}
 	h.term.mu.Lock()
@@ -636,7 +688,7 @@ func TestEnvCommandHint(t *testing.T) {
 	if got := envCommand("down", f, false, nil, "--rm --yes", false); got != "sandpit env down --rm --yes" {
 		t.Errorf("got %s", got)
 	}
-	if got := shellWord("it's"); got != `'it'\''s'` {
+	if got := shellquote.Word("it's"); got != `'it'\''s'` {
 		t.Errorf("got %s", got)
 	}
 }

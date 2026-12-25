@@ -623,6 +623,7 @@ func TestRemovePrompt(t *testing.T) {
 	tab := newSandboxesTab(e).(*sandboxesTab)
 	sb := sandbox("evil\x1bname", "claude", api.SandboxStateRunning, "")
 	sb.Mode = api.Clone
+	sb.Clone = &api.CloneInfo{Ready: true}
 	sb.Review = &api.ReviewInfo{Pending: 1}
 	p := tab.removePrompt(sb)
 	if p.question != `Remove the sandbox evil\x1bname?` {
@@ -632,10 +633,35 @@ func TestRemovePrompt(t *testing.T) {
 	for _, want := range []string{
 		"Sandpit stops it first.",
 		"The changes that you did not apply are lost (1 change).",
-		"Commits that you did not fetch from the clone are lost.",
+		"Commits that are not on the host are lost.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lines %q do not have %q", got, want)
+		}
+	}
+	for _, tc := range []struct {
+		clone api.CloneInfo
+		want  string
+	}{
+		{api.CloneInfo{Ready: false}, ""},
+		{api.CloneInfo{Ready: true, Unchecked: new(bool), UnfetchedCommits: new(int)}, ""},
+		{api.CloneInfo{Ready: true, Unchecked: new(bool), UnfetchedCommits: ptr(1), UncommittedFiles: ptr(2)},
+			"The clone has 1 commit that is not on the host and 2 files that are not committed. This work is lost."},
+		{api.CloneInfo{Ready: true, UncommittedFiles: ptr(2)},
+			"At the last check, the clone had 2 files that are not committed. This work is lost.\nCommits that are not on the host are lost."},
+	} {
+		sb.Clone = &tc.clone
+		if got := strings.Join(cloneRemoveLines(sb), "\n"); got != tc.want {
+			t.Errorf("clone %+v: lines %q, want %q", tc.clone, got, tc.want)
+		}
+	}
+	for r, want := range map[api.ReviewInfo]string{
+		{Unchecked: ptr(true)}:             "Changes that you did not apply are lost.",
+		{Pending: 2, Unchecked: ptr(true)}: "The changes that you did not apply are lost (2 changes, or more).",
+	} {
+		sb.Review = &r
+		if got := strings.Join(tab.removePrompt(sb).lines, "\n"); !strings.Contains(got, want) {
+			t.Errorf("review %+v: lines %q, want %q", r, got, want)
 		}
 	}
 	sb.State = api.SandboxStateStopped
@@ -644,6 +670,11 @@ func TestRemovePrompt(t *testing.T) {
 	got = strings.Join(tab.removePrompt(sb).lines, "\n")
 	if strings.Contains(got, "stops it first") || strings.Contains(got, "clone") || !strings.Contains(got, "(3 changes)") {
 		t.Errorf("lines of a stopped sandbox = %q", got)
+	}
+	sb.Worktree = &api.WorktreeInfo{Repository: "/src", Branch: "x"}
+	got = strings.Join(tab.removePrompt(sb).lines, "\n")
+	if want := `The Git worktree and its branch stay on the host. To remove them too, use sandpit rm --worktree evil\x1bname.`; !strings.Contains(got, want) {
+		t.Errorf("lines of a sandbox with a worktree = %q, want %q", got, want)
 	}
 }
 

@@ -2,6 +2,7 @@ package vmm
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/opencontainers/runtime-spec/specs-go"
@@ -13,7 +14,6 @@ import (
 // Guest paths.
 const (
 	guestInitPath   = guestproto.GuestDir + "/bin/sandpit-init"
-	guestRunDir     = "/run/sandpit"
 	guestDockerDir  = "/var/lib/docker"
 	defaultPath     = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	cpuPeriod       = 100000
@@ -33,6 +33,10 @@ const (
 	// folder holds the rendered credential files and the scratch files of
 	// the kit hooks.
 	kitDirBytes = "size=64m"
+	// agentConnsFD is the file descriptor of runsc, and then of
+	// sandpit-init, that gives the connections to the guest agent (see
+	// agentConns).
+	agentConnsFD = 3
 )
 
 // allCaps is the capability set of the guest init. The guest is root in its
@@ -63,7 +67,7 @@ func buildSpec(c *vmmconf.Config, netnsPath string) *specs.Spec {
 		Process: &specs.Process{
 			Terminal: false,
 			User:     specs.User{UID: 0, GID: 0},
-			Args:     []string{guestInitPath},
+			Args:     []string{guestInitPath, "-" + guestproto.ConnsFDFlag + "=" + strconv.Itoa(agentConnsFD)},
 			Env:      env,
 			Cwd:      "/",
 			Capabilities: &specs.LinuxCapabilities{
@@ -145,16 +149,14 @@ func buildMounts(c *vmmconf.Config) []specs.Mount {
 	ms = append(ms,
 		bind(files, guestproto.GuestDir, true),
 		bind(c.InitPath, guestInitPath, true),
-		bind(c.Path(vmmconf.GuestDir), guestRunDir, false),
-		// The SSH agent socket of the guest goes on a tmpfs of gVisor.
-		// With --host-uds=create, a socket on the root file system or in
-		// /run/sandpit would be a socket file on the host. The guest
-		// agent sets the mode and the owner of the folder. The mount is
-		// there also with no SSH agent forwarding, because vmm.json does
-		// not tell the forwarding.
+		// The SSH agent socket of the guest goes on a small tmpfs, so that
+		// the folder is new at each start. The guest agent sets the mode
+		// and the owner of the folder. The mount is there also with no
+		// SSH agent forwarding, because vmm.json does not tell the
+		// forwarding.
 		specs.Mount{Destination: guestproto.SSHAgentSocketDir, Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "nodev", "noexec", "mode=700", sshAgentDirBytes}},
-		// The socket of the BROWSER shim also goes on a tmpfs of gVisor,
-		// for the same reason. The shim is a symbolic link to
+		// The socket of the BROWSER shim also goes on a small tmpfs, for
+		// the same reason. The shim is a symbolic link to
 		// sandpit-init in GuestDir, so noexec does not stop it. The
 		// folder stays empty while the BROWSER shim is off.
 		specs.Mount{Destination: guestproto.BrowserSocketDir, Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "nodev", "noexec", "mode=755", browserDirBytes}},
@@ -183,10 +185,19 @@ func buildMounts(c *vmmconf.Config) []specs.Mount {
 			merged,
 		)
 	}
-	for _, m := range c.Mounts {
-		ms = append(ms, bind(m.Source, m.Destination, m.ReadOnly))
+	for i, m := range c.Mounts {
+		src := m.Source
+		if st := c.StagePath(i); st != "" {
+			// The shadows are on the stage, and a shadow that the keeper
+			// mounts there later also comes to this mount.
+			src = st
+		}
+		ms = append(ms, bind(src, m.Destination, m.ReadOnly))
 	}
-	// The shadow folders come after the workspace, so that they cover it.
+	// The shadows come after the workspace, so that they cover it. They are
+	// also on the stage. But only a mount of runsc makes gVisor refuse to
+	// rename another file over the path, or to delete it: this would change
+	// the file of the host.
 	for _, s := range c.Shadows {
 		ms = append(ms, bind(s.HostDir, s.GuestPath, false))
 	}
@@ -206,7 +217,9 @@ func runscArgs(c *vmmconf.Config) []string {
 		"--root=" + c.Path(vmmconf.RunscDir),
 		"--platform=" + platform,
 		"--network=sandbox",
-		"--host-uds=create",
+		// The Unix sockets of the guest stay in the memory of gVisor.
+		// Package connpass tells why --host-uds=create is not good.
+		"--host-uds=none",
 		"--overlay2=none",
 		// The agent user has sudo (see the base template), so setuid
 		// programs must work in the guest. gVisor applies the setuid bit
@@ -225,5 +238,6 @@ func runscArgs(c *vmmconf.Config) []string {
 		args = append(args, "--net-raw", "--allow-packet-socket-write", "--in-sandbox-cgroup=v2")
 	}
 	args = append(args, c.Runsc.ExtraFlags...)
-	return append(args, "run", "--bundle", c.Path(vmmconf.BundleDir), c.SandboxID)
+	fd := strconv.Itoa(agentConnsFD)
+	return append(args, "run", "--pass-fd="+fd+":"+fd, "--bundle", c.Path(vmmconf.BundleDir), c.SandboxID)
 }

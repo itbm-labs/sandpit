@@ -31,8 +31,12 @@ const (
 	workflowFile = ".github/workflows/templates.yml"
 )
 
-// versionRe is the version of an agent.
-var versionRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+// versionRe is the version of an agent. The version of Cursor CLI is a date
+// and a commit.
+var (
+	versionRe       = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+	cursorVersionRe = regexp.MustCompile(`^\d{4}\.\d{2}\.\d{2}-[0-9a-f]{7,40}$`)
+)
 
 // repoRoot is the root of the repository, from the folder of this package.
 var repoRoot = filepath.Join("..", "..")
@@ -187,7 +191,11 @@ func TestTemplateLabels(t *testing.T) {
 			if !maps.Equal(l.Config.Labels, labels) {
 				t.Errorf("the layer of the daemon has the labels %q, the Dockerfile %q", l.Config.Labels, labels)
 			}
-			if v := labels["io.sandpit.agent.version"]; !versionRe.MatchString(v) {
+			version := versionRe
+			if dir == "cursor" {
+				version = cursorVersionRe
+			}
+			if v := labels["io.sandpit.agent.version"]; !version.MatchString(v) {
 				t.Errorf("label io.sandpit.agent.version %q", v)
 			}
 			name := labels["io.sandpit.agent.name"]

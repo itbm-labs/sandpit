@@ -342,7 +342,7 @@ func (m *manager) inspectKit(ctx context.Context, req KitInspectRequest) (*KitIn
 	defer src.Close()
 	rec := &recordingSource{src: src, got: map[string]*kits.Stored{}}
 
-	refs, from, xerr := planAgentBase(ctx, norm, rec, req.Agent)
+	refs, from, xerr := m.planAgentBase(ctx, norm, rec, req.Agent)
 	if xerr != nil {
 		return nil, xerr
 	}

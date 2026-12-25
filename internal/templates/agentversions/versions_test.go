@@ -140,6 +140,9 @@ func TestVersionsSameTime(t *testing.T) {
 	v, log := open(reg, path)
 	var wg sync.WaitGroup
 	for _, tp := range officialtemplates.All() {
+		if tp.Fixed {
+			continue
+		}
 		version := newVersion(t, tp)
 		reg.Add(tp, version)
 		reg.SetLatest(tp, version)
@@ -159,7 +162,11 @@ func TestVersionsSameTime(t *testing.T) {
 	wg.Wait()
 	v, _ = open(reg, path)
 	for _, tp := range officialtemplates.All() {
-		if n := len(v.All(tp)); n != 2 {
+		want := 2
+		if tp.Fixed {
+			want = 1
+		}
+		if n := len(v.All(tp)); n != want {
 			t.Errorf("%s: %d versions", tp.Name, n)
 		}
 	}

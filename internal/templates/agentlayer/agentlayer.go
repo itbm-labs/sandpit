@@ -27,6 +27,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -136,7 +137,7 @@ func (m *Maker) download(ctx context.Context, d *officialtemplates.Download, lw 
 	switch d.Format {
 	case officialtemplates.FormatFile:
 		err = m.single(d, f, lw)
-	case officialtemplates.FormatTarGzip:
+	case officialtemplates.FormatTarGzip, officialtemplates.FormatFlatTarGzip:
 		err = lw.archive(d, f)
 	default:
 		return fmt.Errorf("agentlayer: %s: unknown format %q", d.Name, d.Format)
@@ -311,6 +312,8 @@ func (w *layerWriter) archive(d *officialtemplates.Download, r io.Reader) error 
 	tr := tar.NewReader(zr)
 	top := ""
 	sizes := map[string]int64{}
+	// sums are the checksums of the files, for Download.Repeats.
+	sums := map[string][sha256.Size]byte{}
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -325,9 +328,15 @@ func (w *layerWriter) archive(d *officialtemplates.Download, r io.Reader) error 
 		if h.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
+		if d.Repeats {
+			h.Name = strings.ReplaceAll(h.Name, "/./", "/")
+		}
 		first, name, err := entryName(h)
 		if err != nil {
 			return err
+		}
+		if d.Format == officialtemplates.FormatFlatTarGzip {
+			first, name = "", path.Join(first, name)
 		}
 		if top == "" {
 			top = first
@@ -346,7 +355,17 @@ func (w *layerWriter) archive(d *officialtemplates.Download, r io.Reader) error 
 			return contentf("the file %q is not in a top folder", first)
 		}
 		if _, dup := sizes[name]; dup {
-			return contentf("%q occurs two times", name)
+			if !d.Repeats || sizes[name] != h.Size {
+				return contentf("%q occurs two times", name)
+			}
+			again := sha256.New()
+			if _, err := io.Copy(again, tr); err != nil {
+				return w.readError(err)
+			}
+			if [sha256.Size]byte(again.Sum(nil)) != sums[name] {
+				return contentf("%q occurs two times with another content", name)
+			}
+			continue
 		}
 		sizes[name] = h.Size
 		if h.Size < 0 || h.Size > w.left {
@@ -360,8 +379,16 @@ func (w *layerWriter) archive(d *officialtemplates.Download, r io.Reader) error 
 			w.left -= h.Size
 			continue
 		}
-		if err := w.file(target, mode, h.Size, tr); err != nil {
+		var data io.Reader = tr
+		sum := sha256.New()
+		if d.Repeats {
+			data = io.TeeReader(tr, sum)
+		}
+		if err := w.file(target, mode, h.Size, data); err != nil {
 			return w.readError(err)
+		}
+		if d.Repeats {
+			sums[name] = [sha256.Size]byte(sum.Sum(nil))
 		}
 	}
 	// The end of the tar stream is not the end of the gzip stream: read the

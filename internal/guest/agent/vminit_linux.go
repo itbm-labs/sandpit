@@ -57,7 +57,9 @@ package agent
 //     review/upper and review/work on the read-write disk. A new upper
 //     folder gets the owner and the mode of the root of the lower layer.
 //  3. Remove the entries of the prune list (guestproto.ReviewPruneName in
-//     the boot share) from the upper layer with overlay.Prune.
+//     the boot share) from the upper layer with overlay.Prune. Then write
+//     the list of the entries that stay (guestproto.ReviewBootName in
+//     guestproto.ReviewDir) for the daemon.
 //  4. Mount the overlay at BootReview.Path with overlay.MountOptions and
 //     the "trusted.overlay." attributes.
 //  5. Bind review/upper read-only at guestproto.ReviewUpperDir for the
@@ -96,6 +98,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -177,6 +180,8 @@ func runVM(o options, args []string) int {
 		netBridge: startNetBridge,
 		setEnv:    replaceEnv,
 		powerOff:  func() { powerOff(log) },
+
+		keepShadows: (*vmBoot).keepShadows,
 	})
 }
 
@@ -191,6 +196,8 @@ type vmHooks struct {
 	netBridge func(guestproto.NetConfig) error
 	// setEnv replaces the environment of the process.
 	setEnv func([]string)
+	// keepShadows starts the shadow keeper (shadowkeep_linux.go).
+	keepShadows func(*vmBoot)
 	// powerOff powers the VM off. In a VM, it does not return.
 	powerOff func()
 }
@@ -204,6 +211,9 @@ func bootVM(o options, s *vmBoot, h vmHooks) int {
 		return 1
 	}
 	h.setEnv(r.env)
+	if h.keepShadows != nil && r.build == nil && r.export == nil {
+		h.keepShadows(s)
+	}
 	network := h.network
 	if r.net.Transport == guestproto.NetTransportVsock {
 		network = h.netBridge
@@ -294,6 +304,8 @@ type vmSys struct {
 	// mounted tells if a folder is a mount point.
 	mounted func(path string) bool
 	chown   func(path string, uid, gid int) error
+	// ownedByRoot tells if a file belongs to the user and group root.
+	ownedByRoot func(fi fs.FileInfo) bool
 	// resize gives the mounted ext4 file system at dir the size of blocks
 	// blocks.
 	resize func(dir string, blocks uint64) error
@@ -307,7 +319,11 @@ func realVMSys() vmSys {
 		run:        runProgram,
 		mounted:    isMountPoint,
 		chown:      os.Lchown,
-		resize:     resizeExt4,
+		ownedByRoot: func(fi fs.FileInfo) bool {
+			st, ok := fi.Sys().(*syscall.Stat_t)
+			return ok && st.Uid == 0 && st.Gid == 0
+		},
+		resize: resizeExt4,
 	}
 }
 
@@ -344,8 +360,15 @@ type vmBoot struct {
 
 	cfg   *guestproto.BootConfig
 	files bootFiles
-	// uid and gid are the owner of a new shadow folder: the agent user.
+	// uid and gid are the owner of a new shadow folder and of the shares
+	// with Share.AgentOwner: the agent user, or the image user of an sbx@1
+	// kit (setImageUser).
 	uid, gid int
+	// imageUser is the user of the image config of an sbx@1 kit, or nil.
+	imageUser *string
+	// reviewOwned tells that the files of the review share belong to uid
+	// and gid (mountShare).
+	reviewOwned bool
 	// prune is the prune list of the review overlay. It is nil when the
 	// sandbox is not in review mode, or when no entry is to be pruned.
 	prune []guestproto.ReviewPrune
@@ -458,6 +481,9 @@ func (s *vmBoot) readBoot() error {
 		return fmt.Errorf("parse %s of the boot share: %w", bootConfigFile, err)
 	}
 	s.uid, s.gid = agentOwner(cfg)
+	if cfg.Kit != nil && cfg.Kit.ImageUser {
+		s.imageUser = &cfg.Kit.User
+	}
 	for _, f := range []struct {
 		name string
 		dst  *[]byte
@@ -509,6 +535,24 @@ func agentOwner(cfg guestproto.Config) (int, int) {
 		gid = uid
 	}
 	return uid, gid
+}
+
+// setImageUser finds the image user of an sbx@1 kit in the new root, and
+// gives the shares and the shadow folders to it: that user runs the
+// workload, and not the agent user of the config (agent.kitBootUser). The
+// switch of the root is done, so a link in /etc cannot leave the new root.
+// On an error the agent user stays the owner. The guest agent then reports
+// the same error for the kit.
+func (s *vmBoot) setImageUser() {
+	if s.imageUser == nil {
+		return
+	}
+	u, err := findImageUser(s.rootPath, *s.imageUser)
+	if err != nil {
+		s.log.printf("stage 0: find the owner of the shares: %v; the shares belong to the agent user", err)
+		return
+	}
+	s.uid, s.gid = u.UID, u.GID
 }
 
 // readFileMax reads a file and refuses a file larger than limit bytes.
@@ -1003,13 +1047,14 @@ func (s *vmBoot) makeDevLinks() {
 }
 
 // mountData mounts the data folders: /run, the Docker folder, the shares
-// (with the review overlay in review mode) and the shadow folders, in that
-// sequence. The Docker folder, the shadow folders and the upper layer of
+// (with the review overlay in review mode) and the shadow folders and
+// files, in that sequence. The Docker folder, the shadow folders and the upper layer of
 // the review overlay are on the read-write disk. Stage 0 mounts that disk
 // on /.sandpit for a short time to bind them, before /.sandpit gets its
 // own tmpfs. No other process runs yet.
 func (s *vmBoot) mountData(rwDisk string) error {
 	cfg := s.cfg
+	s.setImageUser()
 	run := s.rootPath("/run")
 	if err := os.MkdirAll(run, 0o755); err != nil {
 		return err
@@ -1066,25 +1111,25 @@ func (s *vmBoot) mountData(rwDisk string) error {
 		if sh.ReadOnly {
 			flags = unix.MS_RDONLY
 		}
-		if err := s.mnt(sh.Tag, dst, "virtiofs", flags, ""); err != nil {
+		owned, err := s.mountShare(sh, dst, flags)
+		if err != nil {
 			return err
+		}
+		if cfg.Review != nil && sh.Tag == cfg.Review.Share {
+			s.reviewOwned = owned
 		}
 	}
 	for _, sd := range byDepth(cfg.Shadows, func(sd guestproto.Shadow) string { return sd.GuestPath }) {
 		src := filepath.Join(tmp, "shadow", strconv.Itoa(sd.Index))
-		if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		if err := s.makeShadowData(src, sd.File); err != nil {
 			return err
 		}
-		if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
-			if err := os.Mkdir(src, 0o755); err != nil {
-				return err
-			}
-			if err := s.sys.chown(src, s.uid, s.gid); err != nil {
-				return err
-			}
-		}
 		dst := s.rootPath(sd.GuestPath)
-		if err := s.mountPoint(sd.GuestPath); err != nil {
+		mountPoint := s.mountPoint
+		if sd.File {
+			mountPoint = s.mountPointFile
+		}
+		if err := mountPoint(sd.GuestPath); err != nil {
 			return err
 		}
 		if err := s.bind(src, dst, false); err != nil {
@@ -1097,6 +1142,22 @@ func (s *vmBoot) mountData(rwDisk string) error {
 		}
 	}
 	return nil
+}
+
+// mountShare mounts the share sh on dst. With Share.AgentOwner, all files of
+// the share belong to the agent user, or to the image user of an sbx@1 kit
+// (setImageUser). A guest kernel without the options uid= and gid= (a
+// kernel of the user, see microvm.kernel_path) refuses them. Stage 0 then
+// mounts the share without them. owned tells that the options apply.
+func (s *vmBoot) mountShare(sh guestproto.Share, dst string, flags uintptr) (owned bool, err error) {
+	if sh.AgentOwner {
+		err := s.mnt(sh.Tag, dst, "virtiofs", flags, fmt.Sprintf("uid=%d,gid=%d", s.uid, s.gid))
+		if !errors.Is(err, unix.EINVAL) {
+			return err == nil, err
+		}
+		s.log.printf("stage 0: the guest kernel cannot set the owner of the share %s; files can show a wrong owner", sh.Path)
+	}
+	return false, s.mnt(sh.Tag, dst, "virtiofs", flags, "")
 }
 
 // dataMount is one mount of mountData: a share, or the review overlay.
@@ -1152,6 +1213,10 @@ func (s *vmBoot) mountReview(rw string) error {
 			s.log.printf("stage 0: pruned %d of %d entries of the review overlay", n, len(s.prune))
 		}
 	}
+	// ReviewDir is new at each boot, so there is no old list to remove.
+	if err := overlay.WriteBootList(context.Background(), upper, s.rootPath(guestproto.ReviewDir), guestproto.ReviewBootName, false); err != nil {
+		s.log.printf("stage 0: write the list of the review overlay: %v", err)
+	}
 	if err := s.mountPoint(rc.Path); err != nil {
 		return err
 	}
@@ -1172,13 +1237,19 @@ func (s *vmBoot) mountReview(rw string) error {
 // root folder of the lower layer, because the root folder of the overlay
 // shows them. An entry there that is not a folder, for example a symbolic
 // link, is an error.
+//
+// A sandbox of an earlier version can have an upper folder that belongs to
+// root, because the files of a vz share belonged to root there. The agent
+// user could then not write to the root folder of the workspace. The upper
+// folder gets the owner of the lower layer when Share.AgentOwner applies.
 func (s *vmBoot) makeReviewDirs(rw string, lower int) (string, string, error) {
 	dir := filepath.Join(rw, "review")
 	upper, work := filepath.Join(dir, "upper"), filepath.Join(dir, "work")
 	if err := rwDiskDir(dir, 0o700); err != nil {
 		return "", "", err
 	}
-	if _, err := os.Lstat(upper); errors.Is(err, fs.ErrNotExist) {
+	fi, err := os.Lstat(upper)
+	if errors.Is(err, fs.ErrNotExist) {
 		var st unix.Stat_t
 		if err := unix.Fstat(lower, &st); err != nil {
 			return "", "", fmt.Errorf("stat the lower layer of the review overlay: %w", err)
@@ -1196,6 +1267,11 @@ func (s *vmBoot) makeReviewDirs(rw string, lower int) (string, string, error) {
 	}
 	if err := rwDiskDir(upper, 0o755); err != nil {
 		return "", "", err
+	}
+	if fi != nil && s.reviewOwned && s.sys.ownedByRoot(fi) {
+		if err := s.sys.chown(upper, s.uid, s.gid); err != nil {
+			return "", "", err
+		}
 	}
 	if err := rwDiskDir(work, 0o700); err != nil {
 		return "", "", err
@@ -1227,18 +1303,7 @@ func rwDiskDir(p string, perm fs.FileMode) error {
 // The merged view of the review overlay is the workspace too, so it counts
 // as a share. The folders that are not in a share come from the template.
 func (s *vmBoot) mountPoint(p string) error {
-	share := ""
-	within := func(base string) {
-		if strings.HasPrefix(p, base+"/") && len(base) > len(share) {
-			share = base
-		}
-	}
-	for _, sh := range s.cfg.Shares {
-		within(sh.Path)
-	}
-	if s.cfg.Review != nil {
-		within(s.cfg.Review.Path)
-	}
+	share := s.shareOf(p)
 	if share == "" {
 		return os.MkdirAll(s.rootPath(p), 0o755)
 	}
@@ -1270,7 +1335,86 @@ func (s *vmBoot) mountPoint(p string) error {
 	return nil
 }
 
-// chownLike gives the folder p the owner of the folder ref.
+// mountPointFile makes the empty file of a shadow file at the guest path p,
+// when it does not exist. The rules are those of mountPoint.
+func (s *vmBoot) mountPointFile(p string) error {
+	parent := filepath.Dir(p)
+	if share := s.shareOf(p); share != parent {
+		if err := s.mountPoint(parent); err != nil {
+			return err
+		}
+	}
+	target := s.rootPath(p)
+	fi, err := os.Lstat(target)
+	if err == nil {
+		if fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("the mount point %s is a symbolic link or a folder, not a file", p)
+		}
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if s.cfg.Review != nil && s.shareOf(p) == s.cfg.Review.Path {
+		return s.chownLike(target, s.rootPath(parent))
+	}
+	return nil
+}
+
+// makeShadowData makes the folder or the empty file with the data of a
+// shadow at src on the read-write disk, when it does not exist. The agent
+// user owns it.
+func (s *vmBoot) makeShadowData(src string, file bool) error {
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(src)
+	if err == nil {
+		if fi.IsDir() == file {
+			return fmt.Errorf("%s on the read-write disk has the wrong type for its shadow", src)
+		}
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if file {
+		err = os.WriteFile(src, nil, 0o644)
+	} else {
+		err = os.Mkdir(src, 0o755)
+	}
+	if err != nil {
+		return err
+	}
+	return s.sys.chown(src, s.uid, s.gid)
+}
+
+// shareOf returns the path of the share that the guest path p is in, or "".
+// The merged view of the review overlay counts as a share.
+func (s *vmBoot) shareOf(p string) string {
+	share := ""
+	within := func(base string) {
+		if strings.HasPrefix(p, base+"/") && len(base) > len(share) {
+			share = base
+		}
+	}
+	for _, sh := range s.cfg.Shares {
+		within(sh.Path)
+	}
+	if s.cfg.Review != nil {
+		within(s.cfg.Review.Path)
+	}
+	return share
+}
+
+// chownLike gives the folder or the file p the owner of the folder ref.
 func (s *vmBoot) chownLike(p, ref string) error {
 	fi, err := os.Lstat(ref)
 	if err != nil {

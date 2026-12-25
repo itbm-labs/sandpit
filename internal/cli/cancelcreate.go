@@ -21,29 +21,42 @@ const (
 	createCancelWait = 2 * time.Minute
 )
 
-// runCreateOp sends the create request req and waits for the end of the
+// runCreateOp runs the create request req (createOnce). kits are the kits of
+// the sandbox, from its agent file and from req (requestKits). When they need
+// an approval, runCreateOp can ask and run the request one more time
+// (runKitOp).
+func (a *app) runCreateOp(ctx context.Context, c *client.Client, req api.SandboxCreate, kits []api.KitRefArgs) (*api.Operation, error) {
+	if len(kits) == 0 {
+		op, _, err := a.createOnce(ctx, c, req, false)
+		return op, err
+	}
+	return a.runKitOp(ctx, c, kitOp{name: str(req.Name), kits: kits, reject: &req.RejectCapabilities,
+		run: func() (*api.Operation, bool, error) { return a.createOnce(ctx, c, req, true) }})
+}
+
+// createOnce sends the create request req and waits for the end of the
 // operation. Ctrl-C cancels the create, and the daemon removes the new
 // sandbox. The result is then an error that tells what happened to the
-// sandbox. A second Ctrl-C stops the wait.
-func (a *app) runCreateOp(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Operation, error) {
+// sandbox. A second Ctrl-C stops the wait. hasKits tells that the sandbox has
+// kits. asked tells that a kit approval of the daemon came.
+func (a *app) createOnce(ctx context.Context, c *client.Client, req api.SandboxCreate, hasKits bool) (final *api.Operation, asked bool, err error) {
 	ctx, cancel := a.signalContext(ctx)
 	defer cancel()
 	op, err := a.startCreate(ctx, c, req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if ctx.Err() == nil {
-		var final *api.Operation
-		if req.Kits != nil && len(*req.Kits) > 0 {
-			final, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))
+		if hasKits {
+			final, asked, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))
 		} else {
 			final, err = a.waitOp(ctx, c, op.Id, "create")
 		}
 		if ctx.Err() == nil {
-			return final, err
+			return final, asked, err
 		}
 	}
-	return nil, a.cancelCreate(ctx, c, op, str(req.Name))
+	return nil, asked, a.cancelCreate(ctx, c, op, str(req.Name))
 }
 
 // startCreate sends the create request. The first Ctrl-C, which ends ctx,
@@ -79,12 +92,34 @@ func (a *app) startCreate(ctx context.Context, c *client.Client, req api.Sandbox
 // the create request, for a message to the user.
 func createOption(f string) string {
 	switch f {
+	case "accounts":
+		return "--account"
+	case "ports":
+		return "--publish"
+	case "workdir", "pull":
+		return "--" + f
+	case "allow_network":
+		return "--allow-network"
+	case "deny_network":
+		return "--deny-network"
 	case "restart_policy":
 		return "--restart"
 	case "idle_timeout_seconds":
 		return "--idle-timeout"
 	case "auto_remove":
 		return "--rm"
+	case "model":
+		return "--provider and --model"
+	case "ask":
+		return "--ask"
+	case "include":
+		return "--include"
+	case "include_uncommitted":
+		return "--include-uncommitted"
+	case "clone_origin":
+		return "--no-origin"
+	case "worktree_from":
+		return "--from"
 	}
 	return fmt.Sprintf("the setting %q", clean(f))
 }

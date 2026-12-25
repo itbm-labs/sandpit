@@ -13,12 +13,13 @@ T = TypeVar("T", bound="SandboxHelper")
 
 @_attrs_define
 class SandboxHelper:
-    """Set only for a helper sandbox that the daemon made to run a local MCP server.
+    """Set only for a helper sandbox that the daemon made.
 
     Attributes:
-        kind (SandboxHelperKind):
+        kind (SandboxHelperKind): `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of
+            an agent file, and the daemon removes it after that.
         parent (str): The name of the sandbox that uses the helper.
-        server (str): The MCP server, as `<scope>/<name>`.
+        server (str): The MCP server, as `<scope>/<name>`. Empty for the kind `build`.
     """
 
     kind: SandboxHelperKind

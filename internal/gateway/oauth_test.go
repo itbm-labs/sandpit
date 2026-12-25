@@ -290,24 +290,26 @@ func (oh *oauthHarness) checkNoSecretAnywhere(t *testing.T, evs []string, extra 
 // collect subscribes to the bus and returns a function that gives the
 // events so far as JSON.
 func collect(t *testing.T, bus *events.Bus) func() []string {
-	ch, stop := bus.Subscribe(events.Filter{})
-	var mu sync.Mutex
+	const end = "test.end"
+	sub := bus.SubscribeBuffered(events.Filter{}, 4096)
+	t.Cleanup(sub.Close)
 	var out []string
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for e := range ch {
-			b, _ := json.Marshal(e)
-			mu.Lock()
-			out = append(out, string(b))
-			mu.Unlock()
-		}
-	}()
-	t.Cleanup(func() { stop(); <-done })
 	return func() []string {
-		time.Sleep(50 * time.Millisecond)
-		mu.Lock()
-		defer mu.Unlock()
+		// The bus keeps the order, so the subscription has all the events
+		// before this one.
+		last := bus.Publish(events.Event{Type: end}).Seq
+		for e := range sub.C {
+			if e.Seq == last {
+				break
+			}
+			if e.Type != end {
+				b, _ := json.Marshal(e)
+				out = append(out, string(b))
+			}
+		}
+		if n := sub.Dropped(); n != 0 {
+			t.Errorf("the test lost %d events", n)
+		}
 		return append([]string(nil), out...)
 	}
 }
@@ -731,6 +733,12 @@ func TestOAuthSandboxServices(t *testing.T) {
 	got := f(Options{OAuth: px, Injector: inj}, creds).oauthSandbox()
 	if got == nil || got.Name != sandboxName || strings.Join(got.Services, ",") != "anthropic,openai" {
 		t.Errorf("oauthSandbox = %+v", got)
+	}
+	// The agent of the sandbox makes its own login with the provider of a
+	// binding that takes only an API key, so the endpoints do not get it.
+	creds.SetKeyOnly([]string{"openai"})
+	if got := f(Options{OAuth: px, Injector: inj}, creds).oauthSandbox(); got == nil || strings.Join(got.Services, ",") != "anthropic" {
+		t.Errorf("with an openai binding for a key only: oauthSandbox = %+v", got)
 	}
 	github, err := credentials.NewSandbox(sandboxName, []string{"github"})
 	if err != nil {

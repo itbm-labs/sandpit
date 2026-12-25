@@ -112,6 +112,9 @@ func checkRun(cmd *cobra.Command, r agentRun, agent string, kits bool) error {
 	if r.resume && ag.Resume == nil {
 		return usagef(cmd, "the agent %s has no conversation to continue", agent)
 	}
+	if r.resume && r.prompt != nil && len(ag.Resume.Prompt) == 0 {
+		return usagef(cmd, "the agent %s cannot continue a conversation with --prompt: use --continue with no --prompt", agent)
+	}
 	return nil
 }
 
@@ -146,8 +149,14 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 			return err
 		}
 	}
+	if req.Accounts, err = a.accountsRequest(cmd, c, f.accounts); err != nil {
+		return err
+	}
 	sb, err := a.findSandbox(ctx, c, req)
 	if err != nil {
+		return err
+	}
+	if err := sameAccounts(sb, req.Accounts); err != nil {
 		return err
 	}
 	if sb == nil && agent == "" {
@@ -167,7 +176,10 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 		agent, kits = sb.Agent, sb.Kit != nil
 	}
 	if err := checkRun(cmd, r, agent, kits); err != nil {
-		return err
+		// An agent file can give a built-in agent these modes.
+		if ag := a.agentInfo(ctx, c, agent); ag == nil || ag.Source != api.AgentSourceUser {
+			return err
+		}
 	}
 	oneRun, err := a.hasFeature(ctx, c, api.FeatureAgentRun)
 	if err != nil {
@@ -184,8 +196,11 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	} else {
 		req.StartAgent = ptr(false)
 	}
-	created := sb == nil
-	if created {
+	exists := sb != nil
+	if !exists {
+		if err := a.checkCopiedEnv(ctx, c, f.envSet, f.name); err != nil {
+			return err
+		}
 		if dev != nil {
 			if err := a.applyDevcontainer(ctx, cmd, c, &req, dev); err != nil {
 				return err
@@ -202,6 +217,15 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 		}
 	} else {
 		a.warnOtherOptions(sb, a.otherOptions(cmd, f, &req, sb, len(paths) > 0))
+		// Before the start, so that the first connection obeys them.
+		if err := a.addNetworkRules(ctx, c, sb, req); err != nil {
+			return err
+		}
+		a.warnAgentChanged(ctx, c, sb)
+		if sb, err = a.reuseModel(ctx, c, sb, req); err != nil {
+			return err
+		}
+		a.warnModel(ctx, c, sb)
 	}
 	start := c.StartSandbox
 	if oneRun {
@@ -211,8 +235,17 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	if sb, err = a.ensureRunningWith(ctx, c, sb, start); err != nil {
 		return err
 	}
+	switch {
+	case req.Ports == nil:
+	case exists:
+		if err := a.publishMissing(ctx, c, sb, *req.Ports); err != nil {
+			return err
+		}
+	default:
+		a.showPublished(c, sandboxPorts(sb))
+	}
 	if dev != nil {
-		if created {
+		if !exists {
 			a.devCreated(ctx, c, sb, dev)
 		}
 		if err := a.devCommands(ctx, c, sb, dev, started); err != nil {
@@ -316,6 +349,7 @@ func canResume(sb *api.Sandbox) bool {
 // detached.
 func (a *app) runSession(ctx context.Context, c *client.Client, sb *api.Sandbox, r agentRun, command string) (ended bool, err error) {
 	again := "run: " + command + " --continue"
+	blocks := a.watchBlocks(ctx, c, sb)
 	x, err := c.CreateExec(ctx, sb.Name, a.sessionRequest(r))
 	var ae *client.Error
 	if errors.As(err, &ae) && ae.Reason == client.ReasonAgentRunning {
@@ -337,11 +371,24 @@ func (a *app) runSession(ctx context.Context, c *client.Client, sb *api.Sandbox,
 	if isTerm {
 		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
 	}
+	release := func() {}
+	if a.canAsk() {
+		// portHint can ask a question after the session.
+		release = a.relayStdin()
+	}
 	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm, ended: &ended})
-	a.reviewAfter(ctx, c, sb, err)
+	release()
+	notes := a.sessionNotes(ctx, c, sb, err)
 	var ex *exitError
 	if ended || err != nil && !errors.As(err, &ex) {
 		a.tellEnd(ctx, c, sb, ended, last, command)
+	}
+	if notes && (!ended || !val(sb.AutoRemove)) {
+		// Else the daemon removes the sandbox now.
+		a.portHint(ctx, c, sb.Name)
+	}
+	if err == nil || errors.As(err, &ex) {
+		blocks.report()
 	}
 	return ended, err
 }
@@ -413,23 +460,42 @@ func (a *app) runHeadless(ctx context.Context, c *client.Client, sb *api.Sandbox
 	if stdin {
 		req.Stdin = ptr(true)
 	}
+	blocks := a.watchBlocks(ctx, c, sb)
 	x, err := c.CreateExec(ctx, sb.Name, req)
 	if err != nil {
 		return false, startErr(err)
 	}
 	a.tellRun(sb, x, r, "")
 	err = startErr(a.attachExec(ctx, c, x, attachOpts{name: sb.Name, stdin: stdin, closeStdin: stdin, ended: &ended, signalCode: true}))
-	a.reviewAfter(ctx, c, sb, err)
+	if a.sessionNotes(ctx, c, sb, err) && !val(sb.AutoRemove) {
+		a.portHint(ctx, c, sb.Name)
+	}
+	var ex *exitError
+	if err == nil || errors.As(err, &ex) {
+		blocks.report()
+	}
 	return ended, err
 }
 
-// reviewAfter tells how to see the changes of a sandbox in review mode, when
-// the attach ended: the agent exited, or the user detached.
-func (a *app) reviewAfter(ctx context.Context, c *client.Client, sb *api.Sandbox, err error) {
+// sessionNotes tells what the agent left, when the attach ended: the agent
+// exited, or the user detached. It tells how to see the changes of a sandbox
+// in review mode or in clone mode, and shows the alerts of the guards. After
+// a signal, the terminal can be gone. The alerts of the guards then stay new,
+// and the stop shows them. sessionNotes returns false when it told nothing
+// because of the end of the attach.
+func (a *app) sessionNotes(ctx context.Context, c *client.Client, sb *api.Sandbox, err error) bool {
 	var ex *exitError
-	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
-		a.reviewHint(ctx, c, sb.Name)
+	if err != nil && (!errors.As(err, &ex) || ex.signal) {
+		return false
 	}
+	switch sb.Mode {
+	case api.Review:
+		a.reviewHint(ctx, c, sb.Name)
+	case api.Clone:
+		a.cloneHint(ctx, c, sb)
+	}
+	a.guardNotes(ctx, c, sb.Name)
+	return true
 }
 
 // tellRun tells how the agent started, when that is not what the user can

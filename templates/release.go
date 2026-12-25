@@ -56,6 +56,9 @@ func (t Template) release(fl map[string][]byte) (Release, error) {
 				r.Args[pin.VersionArg] = pin.Version
 			}
 		}
+		for _, arg := range b.numberArgs {
+			r.Args[arg] = b.df.args[arg]
+		}
 	}
 	return r, nil
 }
@@ -112,10 +115,32 @@ func (t Template) With(r Release) (Template, error) {
 			return bad("the build argument %s is not a version", p.VersionArg)
 		}
 	}
-	if got, err := out.Release(); err != nil || got.Version != r.Version {
+	got, err := out.Release()
+	if err != nil || got.Version != r.Version {
 		return bad("the build arguments have another version")
 	}
+	if err := out.checkNumbers(); err != nil {
+		return bad("%w", err)
+	}
 	return out, nil
+}
+
+// checkNumbers checks the build arguments that are a number.
+func (t Template) checkNumbers() error {
+	fl, err := t.Files()
+	if err != nil {
+		return err
+	}
+	b, err := t.build(Platforms()[0], fl)
+	if err != nil {
+		return err
+	}
+	for _, arg := range b.numberArgs {
+		if !numberText.MatchString(b.df.args[arg]) {
+			return fmt.Errorf("the build argument %s is not a number", arg)
+		}
+	}
+	return nil
 }
 
 // PinsWith returns the pins of the template with args in place of the
@@ -146,6 +171,9 @@ func (t Template) withArgs(args map[string]string) Template {
 // characters.
 var versionText = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
 
+// numberText is the number of a build of a vendor.
+var numberText = regexp.MustCompile(`^[0-9]{1,32}$`)
+
 // ParseVersion checks a version of the agent, and returns it as the vendor
 // writes it: with a "v" at the start only when the version of the
 // Dockerfile has one.
@@ -160,6 +188,9 @@ func (t Template) ParseVersion(s string) (string, error) {
 	s = strings.TrimPrefix(s, "v")
 	if strings.HasPrefix(pinned.Version, "v") {
 		s = "v" + s
+	}
+	if t.Fixed && s != pinned.Version {
+		return "", fmt.Errorf("Sandpit has only the version %s of %s; a new version comes with a new version of Sandpit", pinned.Version, t.Agent)
 	}
 	return s, nil
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
 // testHome makes a home folder with an SSH key and a project, and makes it
@@ -93,9 +94,9 @@ func TestSensitiveMountWorktree(t *testing.T) {
 	home := testHome(t)
 	te := newTestEnv(t)
 	made := false
-	te.mi.createWorktree = func(context.Context, string, string) (string, error) {
+	te.mi.createWorktree = func(context.Context, string, workspace.WorktreeOptions) (*workspace.Worktree, error) {
 		made = true
-		return "", os.ErrInvalid
+		return nil, os.ErrInvalid
 	}
 	repo := filepath.Join(home, "code", "app")
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {

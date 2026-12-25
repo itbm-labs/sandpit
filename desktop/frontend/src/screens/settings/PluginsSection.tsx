@@ -105,7 +105,7 @@ export function PluginsSection() {
         <ErrorNote error={error} title="Cannot list the plug-ins" />
       ) : (
         <div className="table-wrap">
-          <table className="table" data-testid="plugins-table">
+          <table className="table" data-mid="4" data-testid="plugins-table">
             <thead>
               <tr>
                 <th scope="col">Backend</th>

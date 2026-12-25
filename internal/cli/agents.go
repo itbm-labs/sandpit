@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef/agentapi"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -17,16 +18,25 @@ import (
 )
 
 func (a *app) agentCmd() *cobra.Command {
-	cmd := groupCmd("agent", "Show the agents and update them")
+	cmd := groupCmd("agent", "Show and update the agents, and add agents of your own")
 	cmd.Aliases = []string{"agents"}
-	cmd.Long = `Each official agent template has one version of its agent. The Sandpit
+	cmd.Long = `Sandpit has built-in agents, for example claude and codex. You can add an
+agent of your own with an agent file: one YAML file that tells how to
+install and start the agent, and which credentials and hosts it needs. An
+agent file with the name of a built-in agent changes that agent.
+
+The daemon keeps the agent files. You can also edit them in the folder that
+sandpit agent show gives. A change applies to new sandboxes. An existing
+sandbox keeps the values that it was made with.
+
+Each official agent template has one version of its agent. The Sandpit
 project tests that version: it is the pinned version. You can also use the
 newest version of the agent, or a version number.
 
 The setting agents.NAME.version of the daemon selects the version for new
 sandboxes: pinned (the default), latest or a version number. An existing
 sandbox keeps the version that it has.`
-	cmd.AddCommand(a.agentLsCmd(), a.agentUpdateCmd())
+	cmd.AddCommand(a.agentLsCmd(), a.agentAddCmd(), a.agentShowCmd(), a.agentRmCmd(), a.agentUpdateCmd())
 	return cmd
 }
 
@@ -35,8 +45,10 @@ func (a *app) agentLsCmd() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List the agents and their versions",
-		Long: `Ls shows each agent with these values:
+		Long: `Ls shows the built-in agents and your own agents, with these values:
 
+  - SOURCE: "built-in", "agent file", or "changed" for a built-in agent
+    that an agent file changes
   - VERSION: the version of the agent in a new sandbox
   - SETTING: the setting agents.NAME.version, which is pinned, latest or a
     version number. "custom template" tells that the settings have a
@@ -44,8 +56,9 @@ func (a *app) agentLsCmd() *cobra.Command {
   - NEWEST: the newest version at the time of the last check
   - CHECKED: the time of the last check
   - TEMPLATE: "ready" when the template of a new sandbox is on the host. If
-    not, the next create of a sandbox makes it. "ready on full" tells that
-    the host has the template only on the base template full.
+    not, the next create of a sandbox builds it or pulls it. "ready on
+    full" tells that the host has the template only on the base template
+    full.
 
 Ls makes no request to the network. To look for newer versions, use
 sandpit agent update --check.`,
@@ -64,6 +77,11 @@ sandpit agent update --check.`,
 			}
 			if a.jsonOut() {
 				return nil
+			}
+			for _, ag := range list {
+				if ag.Error != nil {
+					a.warnf("%s", oneLine(*ag.Error))
+				}
 			}
 			if newer := newerAgents(list); len(newer) > 0 {
 				a.newerHint(newer)
@@ -105,6 +123,8 @@ VERSION is one of these values:
 
 Without --version, an agent with the setting latest keeps this setting. For
 another agent, the setting changes to the number of the newest version.
+Some agents, for example cursor, have only the version of this Sandpit
+version. To get another one, upgrade Sandpit.
 
 An existing sandbox keeps the version that it has. To use the new version,
 save your work, and make the sandbox again: sandpit rm NAME, then sandpit
@@ -120,7 +140,7 @@ Press Ctrl-C to cancel the update.`,
 		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 			var names []string
 			for _, tp := range officialtemplates.All() {
-				if !slices.Contains(args, tp.Agent) {
+				if !tp.Fixed && !slices.Contains(args, tp.Agent) {
 					names = append(names, tp.Agent)
 				}
 			}
@@ -211,9 +231,9 @@ func (a *app) printAgents(list []api.AgentInfo) error {
 		}
 		return nil
 	}
-	t := newTable(a.out, "AGENT", "VERSION", "SETTING", "NEWEST", "CHECKED", "TEMPLATE")
+	t := newTable(a.out, "AGENT", "SOURCE", "VERSION", "SETTING", "NEWEST", "CHECKED", "TEMPLATE")
 	for _, ag := range list {
-		setting, state := str(ag.VersionSetting), "ready"
+		setting, state := str(ag.VersionSetting), agentapi.TemplateText(ag)
 		if ag.CustomTemplate {
 			setting = "custom template"
 		}
@@ -223,14 +243,12 @@ func (a *app) printAgents(list []api.AgentInfo) error {
 		}
 		if bases := strs(ag.TemplateBases); !ag.TemplateReady && len(bases) > 0 {
 			state = "ready on " + strings.Join(bases, ", ")
-		} else if !ag.TemplateReady {
-			state = "not on the host"
 		}
 		checked := ""
 		if ag.CheckedAt != nil {
 			checked = ago(*ag.CheckedAt)
 		}
-		t.row(ag.Name, version, setting, str(ag.LatestVersion), checked, state)
+		t.row(ag.Name, agentapi.SourceText(ag), version, setting, str(ag.LatestVersion), checked, state)
 	}
 	return t.flush()
 }
@@ -268,6 +286,13 @@ func (a *app) newerHint(newer []api.AgentInfo) {
 	a.infof("Newer versions: %s. To use the newest version in new sandboxes, run: sandpit agent update %s", strings.Join(texts, ", "), strings.Join(names, " "))
 }
 
+// oneVersion tells if an agent has only the version of this Sandpit version,
+// so that the daemon does not look for a newer one.
+func oneVersion(name string) bool {
+	tp, ok := officialtemplates.ForAgent(name)
+	return ok && tp.Fixed
+}
+
 // inUse tells if the user has the agent: its template is on the host, also
 // on another base template than the one of the settings, or the settings
 // select its version.
@@ -300,6 +325,10 @@ func (a *app) checkAgents(cmd *cobra.Command, names []string) error {
 		case ag.CheckError != nil:
 			failed++
 			a.warnf("%s", oneLine(*ag.CheckError))
+		case oneVersion(ag.Name):
+			if len(names) > 0 {
+				a.infof("A new version of %s comes with a new version of Sandpit.", clean(ag.Name))
+			}
 		case ag.PinnedVersion != nil:
 			checked++
 		}
@@ -309,7 +338,7 @@ func (a *app) checkAgents(cmd *cobra.Command, names []string) error {
 	}
 	if newer := newerAgents(list); len(newer) > 0 {
 		a.newerHint(newer)
-	} else if failed == 0 {
+	} else if failed == 0 && checked > 0 {
 		a.infof("There are no newer versions.")
 	}
 	return nil
@@ -351,6 +380,10 @@ func (a *app) updateAgents(cmd *cobra.Command, names []string, version string) e
 			switch {
 			case ag.CustomTemplate:
 				a.infof("Skipped %s: the settings have a template for this agent.", clean(ag.Name))
+			case oneVersion(ag.Name):
+				if ag.TemplateReady {
+					a.infof("Skipped %s: a new version comes with a new version of Sandpit.", clean(ag.Name))
+				}
 			case inUse(ag):
 				names = append(names, ag.Name)
 			}

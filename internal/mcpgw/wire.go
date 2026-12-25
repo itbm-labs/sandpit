@@ -186,6 +186,9 @@ type ServiceOptions struct {
 	Changed func(scope string)
 	// Logger gets the log lines of the Service. Nil means no log.
 	Logger *slog.Logger
+	// UserAgent tells if name is an agent of the user (package agentdef),
+	// for the agent list of a server. Nil means that the user has none.
+	UserAgent func(name string) bool
 }
 
 // Service is the MCP gateway of the daemon. Its methods are safe for
@@ -280,6 +283,11 @@ func (s *Service) Close() error {
 	return s.broker.Close()
 }
 
+// FlushRecords writes the records, and sends the alerts, that the Service only
+// counted until now because of the limits of a sandbox. Call it after Close,
+// when the connections of the sandboxes ended.
+func (s *Service) FlushRecords() { s.audit.Flush() }
+
 // Handler implements gateway.MCPHandler. It returns the handler of the
 // broker for the sandbox, or nil (a deny) for a sandbox with no MCP
 // gateway or no MCP token.
@@ -349,7 +357,7 @@ func (s *Service) Put(srv mcpdef.Server) (mcpdef.Server, error) {
 	if err := mcpdef.Validate(srv); err != nil {
 		return mcpdef.Server{}, err
 	}
-	if err := checkNames(srv); err != nil {
+	if err := s.checkNames(srv); err != nil {
 		return mcpdef.Server{}, err
 	}
 	var oldImage string
@@ -382,13 +390,13 @@ func (s *Service) Serves(sandboxName, agent string) bool {
 }
 
 // checkNames checks the names that mcpdef checks only for their syntax:
-// each agent must be an agent of Sandpit, and the image must be a template
-// reference.
-func checkNames(srv mcpdef.Server) error {
+// each agent must be an agent of Sandpit or of the user, and the image must
+// be a template reference.
+func (s *Service) checkNames(srv mcpdef.Server) error {
 	for _, a := range srv.Agents {
-		if _, ok := agents.Lookup(a); !ok {
+		if _, ok := agents.Lookup(a); !ok && (s.opts.UserAgent == nil || !s.opts.UserAgent(a)) {
 			return &mcpdef.FieldError{Field: "agents",
-				Msg: fmt.Sprintf("the agent %s is not known: use the name of an agent of Sandpit, for example claude or codex", strconv.Quote(cleanText(a, 64)))}
+				Msg: fmt.Sprintf("the agent %s is not known: use the name of an agent, for example claude or codex (sandpit agent ls shows them)", strconv.Quote(cleanText(a, 64)))}
 		}
 	}
 	if srv.Image != "" {
@@ -874,6 +882,8 @@ func (s *Service) startHelperProcess(ctx context.Context, helper string, argv []
 // the error of the start. A conflict or a "not found" error when the
 // sandbox does not run or is gone gives the state stopped. A conflict when
 // the sandbox runs (the helper changes or stops) gives the state starting.
+// A sandbox that starts counts as running: the hooks of its kits can use
+// the server.
 // These are not failures of the server, so they do not count for the wait
 // before the next start. A "not found" error when the sandbox runs (for
 // example, the image of the server is not found) is a failure: the server
@@ -887,7 +897,7 @@ func (s *Service) helperError(parent string, err error) error {
 	switch se.Code {
 	case sandbox.CodeConflict, sandbox.CodeNotFound:
 		cur, lerr := s.opts.Sandboxes.Lookup(parent)
-		if lerr != nil || cur == nil || cur.State != sandbox.StateRunning {
+		if lerr != nil || cur == nil || cur.State != sandbox.StateRunning && cur.State != sandbox.StateStarting {
 			return &gatewayError{state: StateStopped, msg: msg}
 		}
 		if se.Code == sandbox.CodeConflict {

@@ -1,8 +1,36 @@
-// The rules of the credential helpers in the Secrets screen that do not
-// need React.
+// The rules of the Secrets screen that do not need React: the texts of a
+// secret, and the credential helpers.
 
 import { describe, expect, it } from "vitest";
-import { helperCache, helperKeyProblem, isHelperSecret, MaxHelperCache, MaxHelperKey, MinHelperCache } from "./model.ts";
+import {
+  helperCache,
+  helperKeyProblem,
+  isHelperSecret,
+  MaxHelperCache,
+  MaxHelperKey,
+  MinHelperCache,
+  scopeLabel,
+  secretProblem,
+} from "./model.ts";
+import { type api } from "../../lib/services.ts";
+
+describe("the texts of a secret", () => {
+  it("names the scope", () => {
+    expect(scopeLabel("global")).toBe("All sandboxes");
+    expect(scopeLabel("claude-my-app")).toBe("claude-my-app");
+    expect(scopeLabel("account_work")).toBe("Account work");
+  });
+
+  it("tells the problem of a secret", () => {
+    const status = (state: string, hint?: string) => ({ status: { state: state as api.SecretStatusState, message: "It failed.", hint } });
+    expect(secretProblem({})).toBeUndefined();
+    expect(secretProblem(status("ok"))).toBeUndefined();
+    // A state of a newer daemon has no mark.
+    expect(secretProblem(status("other"))).toBeUndefined();
+    expect(secretProblem(status("rejected", "Set it again."))).toEqual({ label: "Refused by the server", text: "It failed. Set it again." });
+    expect(secretProblem(status("helper_failed"))).toEqual({ label: "Helper failed", text: "It failed." });
+  });
+});
 
 describe("credential helpers", () => {
   it("checks the key of a helper", () => {

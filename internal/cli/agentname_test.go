@@ -14,11 +14,11 @@ import (
 // tells that it makes a sandbox.
 func TestUnknownAgent(t *testing.T) {
 	for _, tc := range []struct{ args, hint string }{
-		{"run cluade", "Did you mean claude? The agents are: claude, codex,"},
-		{"create cluade", "Did you mean claude? The agents are: claude, codex,"},
+		{"run cluade", "Did you mean claude? The agents are: antigravity, claude, codex,"},
+		{"create cluade", "Did you mean claude? The agents are: antigravity, claude, codex,"},
 		{"run open-code", "Did you mean opencode?"},
 		{"run Clau", "Did you mean claude?"},
-		{"run kubernetes", "Hint: The agents are: claude,"},
+		{"run kubernetes", "Hint: The agents are: antigravity, claude,"},
 		{"run src", "To use the folder src, name the agent first: sandpit run claude src. The agents are:"},
 	} {
 		h := newHarness(t)
@@ -65,8 +65,8 @@ func TestAgentFlagHint(t *testing.T) {
 		args []string
 		want string // "" for no hint about the agent
 	}{
-		{[]string{"run", "claude", "--model", "fast"}, "If --model is a flag of the agent, put it after --: sandpit run claude -- --model fast. Run 'sandpit run --help'."},
-		{[]string{"run", "claude", "--model=fast", "--name", "x"}, "put it after --: sandpit run claude -- --model=fast."},
+		{[]string{"run", "claude", "--effort", "high"}, "If --effort is a flag of the agent, put it after --: sandpit run claude -- --effort high. Run 'sandpit run --help'."},
+		{[]string{"run", "claude", "--effort=high", "--name", "x"}, "put it after --: sandpit run claude -- --effort=high."},
 		{[]string{"--no-input", "run", "--verbose", "--name", "x"}, "put it after --: sandpit run -- --verbose."},
 		{[]string{"create", "Codex", "-m", "o 3"}, "If -m is a flag of the agent, put it after --: sandpit create codex -- -m 'o 3'."},
 		// The other words of the command line, and a value that can be a

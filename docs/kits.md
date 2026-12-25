@@ -1,11 +1,11 @@
 # Kits
 
-This page explains kits: what a kit is, how to make a sandbox from kits,
-how to build a kit from a folder, the permissions of kits (grants and
-approvals), what occurs at each start of a kit sandbox, the capability
-types that Sandpit applies, how to make a kit sandbox again (recreate), how
-to move a kit sandbox, the organisation policy, the limits, the
-conformance suites and how to correct problems.
+This page explains kits: what a kit is, how to write your first kit, how to
+make a sandbox from kits, how to build a kit from a folder, the permissions
+of kits (grants and approvals), what occurs at each start of a kit sandbox,
+the capability types that Sandpit applies, how to make a kit sandbox again
+(recreate), how to move a kit sandbox, the organisation policy, the limits,
+the conformance suites and how to correct problems.
 
 You can use kits with the `sandpit` command, the API or the Go SDK. Each
 section gives the command first, then the API. See
@@ -43,6 +43,147 @@ types that it supports. `GET /v1/system/info` gives these types in
 A kit can declare **arguments**, for example a token. You give the values
 with the reference of the kit. The values are private: no log, event,
 error or API answer shows them.
+
+## Your first kit
+
+A kit is a folder with a **descriptor** in YAML. The descriptor gives the
+kind of the kit, its arguments and its capability requests. A recipe in
+the Dockerfile format gives the content. The files of this section are in
+the folder [`examples/kits`](../examples/kits) of the repository.
+
+### Make a workload kit
+
+1. Make the folder `hello`.
+2. Write the descriptor `hello/hello.yaml`:
+
+   ```yaml
+   # syntax=docker/sandbox-kit:3
+   schemaVersion: "3"
+   kind: workload
+   displayName: Hello
+   description: A small shell environment with Git, curl and a greeting
+   version: "1.0.0"
+   provides: ["hello@1.0.0"]
+
+   args:
+     greeting:
+       description: The name in the greeting
+       default: world
+       pattern: "^[a-z]+$"
+       buildArg: GREETING
+
+   capabilities:
+     # The host starts the agent. The image user runs it.
+     - type: com.docker.sandbox/sbx@1
+
+     # The only network access of the sandbox: read the Alpine packages.
+     - type: com.docker.sandbox/network-policy@2
+       config:
+         runtime:
+           allow:
+             - hosts: [dl-cdn.alpinelinux.org]
+               methods: [GET, HEAD]
+   ```
+
+3. Write the recipe `hello/hello.dockerfile`. The recipe has the name of
+   the descriptor:
+
+   ```dockerfile
+   FROM alpine:3.22
+   ARG GREETING=world
+   # A workload with sbx@1 needs bash and an image user. The other packages
+   # are the tools of this kit.
+   RUN apk add --no-cache bash ca-certificates curl git \
+    && adduser -D -u 1000 -s /bin/bash agent \
+    && echo "hello ${GREETING}" > /etc/motd
+   USER agent
+   WORKDIR /home/agent
+   ENTRYPOINT ["bash"]
+   CMD ["-l"]
+   ```
+
+4. Build the kit:
+
+   ```sh
+   sandpit kit build -t hello-kit:1 --arg greeting=there ./hello
+   ```
+
+5. Make a sandbox from the kit:
+
+   ```sh
+   sandpit run shell --name hello-box --kit hello-kit:1
+   ```
+
+   The command shows the permissions of the kit and asks. Type `y` to
+   store a grant and to make the sandbox.
+
+6. In the sandbox, run `cat /etc/motd`. The output is `hello there`.
+
+You can also give the folder to `--kit`: `--kit ./hello,greeting=there`
+builds the kit when it changed. The build needs `alpine:3.22` from Docker
+Hub and the packages of `dl-cdn.alpinelinux.org`.
+
+### Add a mixin kit
+
+A mixin kit adds files and permissions to a workload kit. This mixin adds
+the command `zen`, and allows the one request that the command makes:
+
+1. Make the folder `zen`.
+2. Write the descriptor `zen/zen.yaml`. A small recipe can be in the
+   descriptor, in the field `build`:
+
+   ```yaml
+   # syntax=docker/sandbox-kit:3
+   schemaVersion: "3"
+   kind: mixin
+   displayName: Zen
+   description: The command zen, which prints a line from the GitHub API
+   version: "1.0.0"
+   provides: ["zen@1.0.0"]
+
+   # The files that the mixin adds to the workload.
+   build: |
+     FROM scratch
+     COPY --chmod=755 zen /usr/local/bin/zen
+
+   capabilities:
+     # The one request that the command makes.
+     - type: com.docker.sandbox/network-policy@2
+       config:
+         runtime:
+           allow:
+             - hosts: [api.github.com]
+               methods: [GET]
+               paths: [/zen]
+   ```
+
+3. Write the file `zen/zen`:
+
+   ```sh
+   #!/bin/sh
+   # Print a line from the GitHub API. The workload must have curl.
+   exec curl -fsS https://api.github.com/zen
+   ```
+
+4. Make a sandbox from the two kits. Give the workload kit first:
+
+   ```sh
+   sandpit run shell --name zen-box --kit ./hello --kit ./zen
+   ```
+
+5. In the sandbox, run `zen`. Each other request to `api.github.com` gets
+   an error, because no kit allows it.
+
+### Learn more
+
+- [Kit Specification v3](https://github.com/docker/sandbox-kit-spec/tree/v3.0.0-m.14/docs/spec):
+  the fields of the descriptor and the configuration of each capability
+  type.
+- [Building kits](https://github.com/docker/sandbox-kit-spec/blob/v3.0.0-m.14/docs/building-kits.md):
+  recipes, arguments and sets.
+- [Capability types](#capability-types): what Sandpit does with each type.
+- `sandpit kit inspect ./hello` shows the capabilities and the permissions
+  of a kit, and makes no sandbox.
 
 ## Make a sandbox from kits
 
@@ -138,8 +279,9 @@ other `reject_capabilities` or other `kit_options` fails with the code
 
 ## Add kits to an agent
 
-You can add mixin kits to a built-in agent. Do not give a workload kit. The
-agent takes its place:
+You can add mixin kits to a built-in agent, and to an agent of an
+[agent file](agents.md) that has no kits of its own. Do not give a workload
+kit. The agent takes its place:
 
 ```sh
 sandpit run claude --kit ./lint-kit --kit ghcr.io/acme/tools-kit:2
@@ -159,6 +301,8 @@ The kits add to the agent, and take nothing away:
   for example `~/.claude/skills`.
 - The template of the agent keeps its Docker Engine. A kit with `dockerd@1`
   or `privileged@1` gives the options of the engine.
+- Your [personal setup](personal.md) and the option `--ask` work as in a
+  sandbox with no kits.
 
 The permissions work as for each other kit. Sandpit shows them one time,
 and stores the answer as a grant with the digest of each kit. When a new
@@ -169,7 +313,8 @@ The agent has a name in the set of kits: `sandpit.invalid/agent/NAME:base`.
 The lock file and the API of the kit state show it. You cannot give this
 reference to `--kit`. The composition sees the agent as a kit that provides
 `NAME` with the version of the agent. So a mixin kit that requires `claude`
-works with `sandpit run claude`.
+works with `sandpit run claude`. It also works with an agent file that has
+`extends: claude`.
 
 To see the permissions, or to store a grant before the create, give the
 agent:
@@ -190,6 +335,7 @@ Limits:
   files of a kit with the files of the agent template: the kit wins.
 - `sandpit recreate NAME --kit REF` can change the mixin kits. It cannot
   change from an agent to a workload kit, or back. Make a new sandbox.
+- `--pull` does not work with `--kit`.
 
 ## Build a kit from a folder
 
@@ -221,9 +367,18 @@ The builder sandbox:
   setting is `slim`, the builder sandbox uses `docker`.
 - uses the network policy of the host. The policy must allow Docker Hub
   for the frontend `docker/sandbox-kit:3.0.0-m.14`, and the registries of
-  the images of the kit.
-- goes at the end of the build. `--keep` keeps it, so that you can look
-  for errors.
+  the images of the kit. The `balanced` preset allows Docker Hub and the
+  common registries.
+- pulls the images through the
+  [registry mirror](templates.md#registry-mirror), which uses the registry
+  logins of the host. Some images need a login, for example the Docker
+  Hardened Images of `dhi.io`. The official example kits use these images.
+  Log in on the host before you build such a kit: `docker login dhi.io`.
+- gets none of your credentials: the registry logins stay on the host.
+- stays on the host with the build cache, and the next build of the kit uses
+  it. See [The build cache](templates.md#the-build-cache). `--no-cache` runs
+  each step again. `--keep` gives you the builder sandbox as an ordinary sandbox, so
+  that you can look for errors.
 
 The reference of the kit:
 
@@ -353,8 +508,14 @@ When the kits of a create have widenings:
   approval. The approval shows the widenings. The answer `once` applies to
   this create only. The answer `always` also stores a grant. An answer can
   turn off optional capabilities. A deny stops the create.
-- With approvals off, the create fails with the code `forbidden` and the
-  reason `kit_approval_required`. The hint gives the kits to approve.
+- With approvals off, which is the default, the daemon refuses the create
+  with the code `forbidden` and the reason `kit_approval_required`. In a
+  terminal, `sandpit create`, `sandpit run` and `sandpit recreate --kit`
+  then show the widenings and ask one time. After `y`, the command stores a
+  grant, as `sandpit kit grant` does, and makes the sandbox. Next, it asks
+  about each optional type. An optional type stays off when you do not
+  answer `y`. With no terminal, or with `--no-input`, the command fails.
+  The hint gives the kits to approve.
 
 When `sandpit create`, `sandpit run` or `sandpit recreate` waits for a
 kit approval of its sandbox:
@@ -434,7 +595,16 @@ phase `runtime`. A restart runs only the policy step of the runtime phase
 and the kit.start step. A restart keeps the lock and the selection of the
 kits.
 
-The agent session of a kit sandbox starts after the kit phases.
+The sandbox has the state `starting` until the kit phases end. Then it has
+the state `running`, and the agent session starts. While the sandbox has
+the state `starting`, you can run a command in it with `sandpit exec`, for
+example to look at a hook that hangs. The MCP servers of the sandbox also
+work in this state, so a hook can use them. `sandpit stop` ends the phases
+and stops the sandbox. The next start then runs the open phases again.
+
+When the daemon stops during a phase, the sandbox keeps running. The next
+daemon goes on with the phase. No hook runs two times in one start of the
+sandbox.
 
 Each step sends a `kit.phase` event when it starts and when it ends. The
 event has the phase (`install` or `runtime`), the step and the state
@@ -500,7 +670,10 @@ workload, the hooks and the execs:
   a direct, review or clone sandbox stays at its host path. A sandbox
   with no workspace uses the `WORKDIR` of the image, or
   `/home/agent/workspace` when the image has no absolute `WORKDIR`.
-  Sandpit does not map the UID of the image user to the host user.
+- Sandpit does not map the UID of the image user to the host user. On
+  Linux, the image user can write to the workspace only when the mode of
+  the files permits it. On macOS, all files of the workspace belong to the
+  image user in the sandbox, and to you on the host.
 
 The hooks and the files of `lifecycle@1` apply in the guest, never on the
 host:
@@ -842,7 +1015,9 @@ no profile.
 - At each start, Sandpit writes its part of the profile between the lines
   `<!-- sandpit:kit-context begin -->` and
   `<!-- sandpit:kit-context end -->`. It keeps all other text, the owner
-  and the mode of the file.
+  and the mode of the file. The part starts with the
+  [facts about the sandbox](concepts.md#the-text-for-the-agent), unless the
+  setting `agent_context` is `false`.
 - Bodies that a kit gives on demand get a link in a Kits index. Inline
   bodies and mixin bodies go into `.sandpit-kits/NN-KIT.md` beside the
   first profile.
@@ -1182,9 +1357,7 @@ to validate the test kits only. The daemon of `make kit-tck-validate` has
 another home folder, so it does not see a login in `~/.docker`. Set
 `DOCKER_CONFIG` to a folder before you log in, and keep it set for
 `make kit-tck-validate`. The network policy of the builder sandbox must
-also allow `dhi.io`. The `balanced` preset does not allow it, so the
-mirror refuses the pull with `DENIED`, and the policy log shows a deny
-record for `dhi.io`.
+also allow `dhi.io`. The `balanced` preset allows it.
 
 ### The adapter
 
@@ -1309,8 +1482,8 @@ suite also accepted the body in a file of the kit that the profile links
 to. With this one change, all cases of the check passed.
 
 The example kits `claude` and `codex` did not build. The builder sandbox
-had no login for `dhi.io`, and the `balanced` preset does not allow
-`dhi.io` (see [Run the suites](#run-the-suites)).
+had no login for `dhi.io`, and the `balanced` preset of that version did not
+allow `dhi.io` (see [Run the suites](#run-the-suites)).
 
 These checks skip on Sandpit:
 
@@ -1358,12 +1531,12 @@ default is `kvm@1`.
 
 | Problem | What to do |
 | --- | --- |
-| `kit_approval_required` | Inspect the kits with `sandpit kit inspect REF...`, and store a grant with `sandpit kit grant REF...`. Or turn approvals on, and approve the kits in a terminal. |
+| `kit_approval_required` | Run the command in a terminal, and answer the question. Or inspect the kits with `sandpit kit inspect REF...`, and store a grant with `sandpit kit grant REF...`. |
 | `kit_capability_unsupported` | The daemon does not support a required type of the kits. Use other kits. For an optional type, turn it off with `reject_capabilities`. |
 | `kit_credential_missing` | A required credential or registry login of the kits has no secret. Set the secret with `sandpit secret set NAME`, or log in to the registry, then start the sandbox again. |
 | `kit_invalid` | A kit descriptor or a kit setting is not valid. Read the error, and correct the kit or the kit options. |
 | `kit_too_large` | A kit or a composition is larger than a [limit](#limits). Use smaller kits. |
-| `sandpit kit build` cannot pull the frontend or an image. | The builder sandbox uses the network policy of the host. Allow Docker Hub and the registries of the images of the kit. |
+| `sandpit kit build` cannot pull the frontend or an image. | The builder sandbox uses the network policy of the host. Allow Docker Hub and the registries of the images of the kit. For an image that needs a login, for example of `dhi.io`, log in on the host with `docker login dhi.io`. |
 | `org_locked` | The organisation policy does not allow the kit or the type. Ask your administrator, or use other kits. |
 | The kit state of the sandbox is missing or not valid. | Recreate the sandbox and give its kits with their arguments again. |
 | The image of the kits of the sandbox is not on the host. | Recreate the sandbox. |

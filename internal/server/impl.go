@@ -32,10 +32,13 @@ type sandboxManager interface {
 	Logs(ctx context.Context, key string, req sandbox.LogRequest, emit func([]sandbox.LogEntry) error) error
 	Update(ctx context.Context, key string, req sandbox.UpdateRequest) (*sandbox.Sandbox, error)
 	Remove(ctx context.Context, key string, force bool) (*sandbox.Operation, error)
+	RemoveWithWorktree(ctx context.Context, key string, force bool) (*sandbox.Operation, error)
 	Get(ctx context.Context, key string) (*sandbox.Sandbox, error)
+	CheckClone(ctx context.Context, key string) (*sandbox.Sandbox, error)
 	Lookup(key string) (*sandbox.Sandbox, error)
 	List(ctx context.Context, f sandbox.ListFilter) []*sandbox.Sandbox
 	Operation(id string) (*sandbox.Operation, error)
+	WaitOperation(ctx context.Context, id string, revision int64, timeout time.Duration) (*sandbox.Operation, error)
 	SandboxOperation(id string) string
 	Exec(ctx context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error)
 	GetExec(ctx context.Context, id string) (*sandbox.Exec, error)
@@ -45,7 +48,7 @@ type sandboxManager interface {
 	PullTemplate(ctx context.Context, ref string) (*sandbox.Operation, error)
 	MakeAgentTemplate(ctx context.Context, agent, base string) (*sandbox.Operation, error)
 	SaveTemplate(ctx context.Context, req sandbox.SaveRequest) (*sandbox.Operation, error)
-	Agents(ctx context.Context, check bool) []sandbox.AgentInfo
+	Agents(ctx context.Context, check bool) ([]sandbox.AgentInfo, error)
 	UpdateAgent(ctx context.Context, name, version string) (*sandbox.Operation, error)
 	Templates() []sandbox.TemplateInfo
 	RemoveTemplate(key string) error
@@ -61,6 +64,12 @@ type sandboxManager interface {
 	Apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error)
 	RunHostOp(kind, target string, fn func(ctx context.Context, op *sandbox.Operation) error) (*sandbox.Operation, error)
 	CancelOperation(id string) (*sandbox.Operation, error)
+	GuardAlerts(key string, closed bool) ([]sandbox.GuardAlert, error)
+	GuardChange(id string) (*sandbox.GuardChange, error)
+	RestoreGuardAlert(ctx context.Context, id string) (*sandbox.GuardAlert, error)
+	AcceptGuardAlert(id string) (*sandbox.GuardAlert, error)
+	RemoveGuardAlert(id string) error
+	CheckGuards(ctx context.Context, key string) ([]sandbox.GuardAlert, error)
 	SetOperationLogin(id string, l *oauth.HostLogin) error
 	SetOperationSandboxes(id string, list []sandbox.CredentialSandbox) error
 	PushCredential(ctx context.Context, c sandbox.CredentialChange) []sandbox.CredentialSandbox
@@ -156,7 +165,7 @@ func build(opts Options) (*server, error) {
 		opts:      opts,
 		log:       opts.Logger,
 		idem:      newIdemCache(time.Now),
-		injector:  credentials.NewInjectorWith(opts.Secrets, custom),
+		injector:  credentials.NewInjectorOptions(credentials.InjectorOptions{Store: opts.Secrets, Custom: custom, Settings: opts.Settings.Get}),
 		keepAlive: sseKeepAlive,
 		scopes:    scopes,
 		limiter:   newAuthLimiter(time.Now),

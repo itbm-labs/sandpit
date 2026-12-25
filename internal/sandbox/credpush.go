@@ -9,7 +9,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -57,7 +56,8 @@ const (
 
 // CredentialChange is a change of a secret in the store.
 type CredentialChange struct {
-	// Scope is secrets.ScopeGlobal, or the name of a sandbox.
+	// Scope is secrets.ScopeGlobal, the scope of an account, or the name
+	// of a sandbox.
 	Scope string
 	// Name is a built-in credential service, or the name of a custom
 	// secret with Custom.
@@ -83,8 +83,13 @@ const credentialPushTimeout = 2 * time.Minute
 // credentials in running sandboxes. The sandboxes are:
 //
 //   - For the global scope: each sandbox that binds the credential, except a
-//     sandbox whose own secret scope has it, because that one wins.
+//     sandbox with an account for the service.
+//   - For the scope of an account: each sandbox with this account for the
+//     service.
 //   - For the scope of a sandbox: only the sandbox with that name.
+//
+// For the first two, a sandbox whose own secret scope has the credential does
+// not count, because that one wins.
 //
 // A helper sandbox is not in the result. A stopped sandbox gets the
 // credential at its next start, so it is also not in the result. The result
@@ -161,12 +166,16 @@ func (m *manager) credentialTargets(c CredentialChange) []*entry {
 		e    *entry
 	}
 	var targets []target
+	account, _ := secrets.ScopeAccount(c.Scope)
+	shared := c.Scope == secrets.ScopeGlobal || account != ""
 	m.mu.Lock()
 	for _, e := range m.byID {
 		switch {
 		case e.gone || e.sb.Helper != nil:
 			continue
-		case c.Scope != secrets.ScopeGlobal && e.sb.Name != c.Scope:
+		case !shared && e.sb.Name != c.Scope:
+			continue
+		case shared && !c.Custom && e.sb.Accounts[c.Name] != account:
 			continue
 		case e.sb.State != StateRunning && e.sb.State != StateStarting:
 			continue
@@ -176,7 +185,7 @@ func (m *manager) credentialTargets(c CredentialChange) []*entry {
 		targets = append(targets, target{e.sb.Name, e})
 	}
 	m.mu.Unlock()
-	if c.Scope == secrets.ScopeGlobal {
+	if shared {
 		targets = slices.DeleteFunc(targets, func(t target) bool { return m.ownCredential(t.name, c) })
 	}
 	sort.Slice(targets, func(i, j int) bool { return targets[i].name < targets[j].name })
@@ -188,7 +197,8 @@ func (m *manager) credentialTargets(c CredentialChange) []*entry {
 }
 
 // ownCredential tells if the secret scope of the sandbox name has the
-// credential, so that the sandbox does not use the one of the global scope.
+// credential, so that the sandbox does not use the one of the global scope or
+// of its account.
 func (m *manager) ownCredential(name string, c CredentialChange) bool {
 	if c.Custom {
 		if m.custom == nil {
@@ -236,7 +246,9 @@ func (m *manager) pushCredentialTo(ctx context.Context, e *entry, c CredentialCh
 		return "", guestError(sb.Name, err)
 	}
 	ag.Env = m.personalEnv(sb, ag.Env)
-	env := guestEnv(sb, ag, m.sec, m.custom, "", m.browserShim(), m.mcpGuestEnv(sb))
+	// The guest gets only the variables of the credential, so the values for
+	// the time zone and Docker Engine have no effect here.
+	env := guestEnv(sb, ag, m.sec, m.custom, "", m.browserShim(), false, m.mcpGuestEnv(sb))
 	changed := false
 	hasEnv := slices.Contains(features, guestproto.FeatureAgentEnv)
 	if hasEnv {
@@ -302,12 +314,11 @@ func (m *manager) pushCredentialEnv(ctx context.Context, rt *runtime, sb *Sandbo
 // a credential helper failed, gone is false, so that the guest keeps the
 // variables that it has.
 func (m *manager) credentialVars(sb *Sandbox, c CredentialChange) (names []string, gone bool) {
-	scopes := []string{sb.Name, secrets.ScopeGlobal}
 	if c.Custom {
 		if m.custom == nil {
 			return nil, false
 		}
-		for _, scope := range scopes {
+		for _, scope := range []string{sb.Name, secrets.ScopeGlobal} {
 			if def, ok := m.custom.Get(scope, c.Name); ok {
 				return def.Env, false
 			}
@@ -318,7 +329,7 @@ func (m *manager) credentialVars(sb *Sandbox, c CredentialChange) (names []strin
 	if !ok || m.sec == nil {
 		return nil, false
 	}
-	for _, scope := range scopes {
+	for _, scope := range secrets.LookupScopes(m.sec, sb.Name, c.Name) {
 		v, err := m.sec.Get(scope, c.Name)
 		switch {
 		case errors.Is(err, secrets.ErrNotFound):
@@ -339,7 +350,7 @@ func (m *manager) credentialVars(sb *Sandbox, c CredentialChange) (names []strin
 // placeholders of an earlier login stay the same, so an agent that has them
 // needs nothing.
 func (m *manager) pushCredentialFiles(ctx context.Context, e *entry, rt *runtime, sb *Sandbox, ag agentState, c CredentialChange, env map[string]string) (bool, error) {
-	ad, ok := agents.Lookup(sb.Agent)
+	ad, ok := sb.adapter(nil)
 	if c.Custom || !ok || ad.OAuth == nil || ad.OAuth.Service != c.Name {
 		return false, nil
 	}
@@ -355,7 +366,7 @@ func (m *manager) pushCredentialFiles(ctx context.Context, e *entry, rt *runtime
 	first := login && len(m.oauth.Placeholders(sb.Name)) > known
 	var launch []string
 	if !hasWorkloadKit(sb) {
-		launch = append(slices.Clone(ag.Command), sb.AgentArgs...)
+		launch = sb.agentCommand(ag)
 	}
 	setup, left := m.setupFiles(sb, launch, maps.Clone(env), login)
 	m.setSetupWarning(e, left)

@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -291,6 +292,37 @@ func TestPolicyCheck(t *testing.T) {
 	}
 }
 
+// TestPolicyCheckOnlyInjected checks that a check tells about
+// credentials.only_injected.
+func TestPolicyCheckOnlyInjected(t *testing.T) {
+	h := newHarness(t)
+	check := func(host string) (out api.PolicyCheckResult) {
+		t.Helper()
+		h.expect(http.StatusOK, "POST", "/v1/policy/check", map[string]any{"host": host}, &out)
+		return out
+	}
+	if res := check("api.deepseek.com"); res.Decision != "allow" || res.Intercept || strings.Contains(res.Reason, "only_injected") {
+		t.Errorf("the setting is off: %+v", res)
+	}
+	if err := os.WriteFile(h.paths.SettingsFile(), []byte("credentials:\n  only_injected: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.live.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{
+		"api.deepseek.com": "only with a credential that it writes.",
+		"github.com":       "blocks a request to this host with a credential that it does not write.",
+	} {
+		if res := check(host); res.Decision != "allow" || !res.Intercept || !strings.HasSuffix(res.Reason, want) {
+			t.Errorf("%s: %+v", host, res)
+		}
+	}
+	if res := check("registry.npmjs.org"); res.Intercept || strings.Contains(res.Reason, "only_injected") {
+		t.Errorf("another host: %+v", res)
+	}
+}
+
 func TestPolicyLog(t *testing.T) {
 	h := newHarness(t)
 	h.withFakeManager().add(&sandbox.Sandbox{ID: "0123456789ab", Name: "sb1"})
@@ -532,6 +564,30 @@ func TestSystemInfo(t *testing.T) {
 	}
 	if u := du.Sandboxes[1]; deref(u.LimitBytes) != 9000 || deref(u.State) != api.SandboxStateStopped {
 		t.Errorf("df of a sandbox %+v", u)
+	}
+}
+
+// TestSystemInfoCheckBackend checks that the default backend comes after the
+// new checks of the manager.
+func TestSystemInfoCheckBackend(t *testing.T) {
+	var checked atomic.Bool
+	h := newHarness(t, func(o *Options) {
+		o.Drivers = map[string]backend.Driver{"libkrun": fakeDriver{check: backend.Check{Name: "libkrun", Reason: "from the driver"}}}
+		o.CheckBackend = func(_ context.Context, n string) backend.Check {
+			checked.Store(true)
+			return backend.Check{Name: n, Available: true}
+		}
+		o.DefaultBackend = func() string {
+			if !checked.Load() {
+				return "gvisor"
+			}
+			return "libkrun"
+		}
+	})
+	var info api.SystemInfo
+	h.expect(http.StatusOK, "GET", "/v1/system/info", nil, &info)
+	if info.DefaultBackend != "libkrun" || len(info.Backends) != 1 || !info.Backends[0].Available {
+		t.Errorf("info %+v", info)
 	}
 }
 

@@ -785,6 +785,13 @@ func (t *templatesTab) detailLines(tp api.Template, w int) []string {
 		}
 	}
 	add("Reference", termtext.OneLine(tp.Ref, maxText))
+	if tp.Refs != nil {
+		for _, ref := range *tp.Refs {
+			if ref != tp.Ref {
+				add("Other name", termtext.OneLine(ref, maxText))
+			}
+		}
+	}
 	add("ID", termtext.OneLine(tp.Id, maxText))
 	add("Digest", termtext.OneLine(tp.Digest, maxText))
 	add("Agent", termtext.OneLine(orEmpty(tp.Agent), maxText))

@@ -8,9 +8,12 @@
 // calls and change the state. Select a scenario with "?mock=<name>" in the
 // URL: demo (the default), xss, empty, down or org.
 
+import { defaultName } from "../lib/names.ts";
 import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
-import { kitApproval, mcpServer, type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
+import { agentRef, baseImage, kitApproval, mcpServer, type MockState, officialNames, type Scenario, scenarios, stateFor } from "./data.ts";
+import { hasTemplate, jobService } from "./jobs.ts";
 import { probeText } from "./probes.ts";
+import { filesOf, isFolder, totalsOf } from "./review.ts";
 import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
@@ -46,7 +49,12 @@ export function resetMock(scenario: Scenario = "demo", opts: { opDelay?: number;
     clearTimeout(t);
   }
   timers.clear();
+  // The numbers of the IDs go on after a reset. A late call of an earlier
+  // test, such as the Close of its display, then cannot hit the new object
+  // of the next test.
+  const { nextID: last } = state;
   state = stateFor(scenario, Date.now());
+  state.nextID = Math.max(state.nextID, last);
   if (opts.opDelay !== undefined) {
     state.opDelay = opts.opDelay;
   }
@@ -162,8 +170,83 @@ function serviceStatus() {
 
 function daemonState() {
   return state.daemonUp
-    ? { connected: true, version: state.info.version, pid: state.info.pid ?? 0, socket: state.socket }
-    : { connected: false, socket: state.socket, error: unavailable().message };
+    ? { connected: true, version: state.info.version, pid: state.info.pid ?? 0, socket: state.socket, start: state.daemonStart }
+    : { connected: false, socket: state.socket, error: unavailable().message, start: state.daemonStart };
+}
+
+function setDaemonStart(st: MockState["daemonStart"]): void {
+  state.daemonStart = st;
+  emit("sandpit:daemon-start", st);
+}
+
+/** expandHome returns the absolute path of a path that can start with "~". */
+function expandHome(path: string): string {
+  const p = path.replace(/^~(?=\/|$)/, "/home/dev");
+  if (!p.startsWith("/")) {
+    throw new MockError("invalid_argument", `the path "${path}" is not an absolute path`, "Start the path with / or ~/.");
+  }
+  return p.replace(/(.)\/+$/, "$1");
+}
+
+/** addNetworkRule adds the rule for the network access of a new sandbox, as JobService does. */
+function addNetworkRule(sb: api.Sandbox, network: string): void {
+  state.rules.push({
+    id: nextID("rule"),
+    kind: "network" as api.RuleKind,
+    decision: (network === "allow-all" ? "allow" : "deny") as api.RuleDecision,
+    hosts: ["**"],
+    sandbox: sb.name,
+    source: "user" as api.PolicyRuleSource,
+  });
+}
+
+/** newSandbox checks a create request and returns the new sandbox. */
+function newSandbox(req: api.SandboxCreate): api.Sandbox {
+  if (!req.agent) {
+    throw new MockError("invalid_argument", "the agent is not set");
+  }
+  const mode = (req.mode || "direct") as api.WorkspaceMode;
+  if (mode !== "mountless" && !req.workspace) {
+    throw new MockError("invalid_argument", "the workspace is not set", "Select a folder, or use the mode mountless.");
+  }
+  const name = req.name || defaultName(req.agent, req.workspace ?? "");
+  if (state.sandboxes.some((s) => s.name === name)) {
+    throw new MockError("conflict", `a sandbox with the name "${name}" exists`);
+  }
+  const sb: api.Sandbox = {
+    id: nextID("sb"),
+    name,
+    agent: req.agent,
+    backend: req.backend && req.backend !== "auto" ? req.backend : state.info.default_backend,
+    created_at: now(),
+    mode,
+    mounts: req.mounts ?? [],
+    shadows: req.shadows ?? undefined,
+    resources: { ...state.settings.resources, ...req.resources },
+    started_at: null,
+    state: "creating" as api.SandboxState,
+    template: { ref: req.template || agentRef(req.agent) },
+    workspace: req.workspace ?? "",
+  };
+  if (req.ssh_agent) {
+    sb.ssh_agent = req.ssh_agent;
+  }
+  if (req.display) {
+    const { width, height } = req.display;
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 640 || height < 480 || width > 3840 || height > 2160) {
+      throw new MockError("invalid_argument", `the display size ${width}x${height} is not valid`, "Use a size from 640x480 to 3840x2160.");
+    }
+    sb.display = { width, height };
+  }
+  return sb;
+}
+
+/** startSandbox sets the values of a new sandbox that runs. */
+function startSandbox(sb: api.Sandbox): void {
+  sb.started_at = now();
+  state.cpu[sb.id] = 1.5;
+  sb.memory_usage_bytes = 300 << 20;
+  setSandboxState(sb, "running");
 }
 
 type Fn = (...args: never[]) => unknown;
@@ -185,6 +268,18 @@ function rows() {
   }));
 }
 
+/** removeSandbox starts the operation that removes a sandbox. */
+function removeSandbox(sb: api.Sandbox, force: boolean): api.Operation {
+  if (sb.state === "running" && !force) {
+    throw new MockError("conflict", `the sandbox "${sb.name}" is running`, "Stop it first, or remove it with force.");
+  }
+  setSandboxState(sb, "removing");
+  return runOp("sandbox.remove", sb.id, () => {
+    state.sandboxes = state.sandboxes.filter((s) => s !== sb);
+    sendEvents([{ type: "sandbox.state", sandbox: sb.id, data: { name: sb.name, state: "removed" } }]);
+  });
+}
+
 service("SandboxService", {
   List: () => {
     needDaemon();
@@ -194,50 +289,19 @@ service("SandboxService", {
     needDaemon();
     return findSandbox(id);
   },
+  Agents: () => {
+    needDaemon();
+    return state.agents;
+  },
   Create: (req: api.SandboxCreate) => {
     needDaemon();
-    if (!req.agent) {
-      throw new MockError("invalid_argument", "the agent is not set");
-    }
-    const mode = (req.mode || "direct") as api.WorkspaceMode;
-    if (mode !== "mountless" && !req.workspace) {
-      throw new MockError("invalid_argument", "the workspace is not set", "Select a folder, or use the mode mountless.");
-    }
-    const base = req.workspace ? req.workspace.split(/[\\/]/).filter(Boolean).pop() : "scratch";
-    const name = req.name || `${req.agent}-${base}`;
-    if (state.sandboxes.some((s) => s.name === name)) {
-      throw new MockError("conflict", `a sandbox with the name "${name}" exists`);
-    }
-    const sb: api.Sandbox = {
-      id: nextID("sb"),
-      name,
-      agent: req.agent,
-      backend: req.backend && req.backend !== "auto" ? req.backend : state.info.default_backend,
-      created_at: now(),
-      mode,
-      mounts: [],
-      resources: req.resources ?? { cpus: 4, memory_bytes: 8 << 30 },
-      started_at: null,
-      state: "creating" as api.SandboxState,
-      template: { ref: req.template || `ghcr.io/itbm-labs/sandpit-templates/${req.agent}:latest` },
-      workspace: req.workspace ?? "",
-    };
-    if (req.display) {
-      const { width, height } = req.display;
-      if (!Number.isInteger(width) || !Number.isInteger(height) || width < 640 || height < 480 || width > 3840 || height > 2160) {
-        throw new MockError("invalid_argument", `the display size ${width}x${height} is not valid`, "Use a size from 640x480 to 3840x2160.");
-      }
-      sb.display = { width, height };
-    }
+    const sb = newSandbox(req);
     state.sandboxes.push(sb);
     return runOp("sandbox.create", sb.id, () => {
       if (req.start === false) {
         setSandboxState(sb, "stopped");
       } else {
-        sb.started_at = now();
-        state.cpu[sb.id] = 1.5;
-        sb.memory_usage_bytes = 300 << 20;
-        setSandboxState(sb, "running");
+        startSandbox(sb);
       }
     });
   },
@@ -276,19 +340,32 @@ service("SandboxService", {
   },
   Remove: (id: string, force: boolean) => {
     needDaemon();
+    return removeSandbox(findSandbox(id), force);
+  },
+  RemoveWithWorktree: (id: string, force: boolean) => {
+    needDaemon();
     const sb = findSandbox(id);
-    if (sb.state === "running" && !force) {
-      throw new MockError("conflict", `the sandbox "${sb.name}" is running`, "Stop it first, or remove it with force.");
+    if (!sb.worktree) {
+      throw new MockError("invalid_argument", `the workspace of the sandbox "${sb.name}" is not a linked Git worktree`, "Remove it without its worktree.");
     }
-    setSandboxState(sb, "removing");
-    return runOp("sandbox.remove", sb.id, () => {
-      state.sandboxes = state.sandboxes.filter((s) => s !== sb);
-      sendEvents([{ type: "sandbox.state", sandbox: sb.id, data: { name: sb.name, state: "removed" } }]);
-    });
+    return removeSandbox(sb, force);
   },
   Wait: (opID: string) => {
     needDaemon();
     return waitOp(opID);
+  },
+  Usage: (id: string) => {
+    needDaemon();
+    return state.usage[findSandbox(id).id] ?? [];
+  },
+  OpenPort: (id: string, hostIP: string, hostPort: number) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const p = (state.ports[sb.id] ?? []).find((x) => x.host_port === hostPort && (!hostIP || x.host_ip === hostIP));
+    if (!p) {
+      throw new MockError("not_found", `the sandbox "${sb.name}" does not publish the host port ${hostPort}`);
+    }
+    state.opened.push(`${sb.id} ${p.host_ip}:${p.host_port}`);
   },
   OpenFolder: (id: string) => {
     needDaemon();
@@ -367,7 +444,7 @@ service("SandboxService", {
     if (p === undefined) {
       throw new MockError("invalid_argument", `the sandbox "${sb.name}" is not in review mode`);
     }
-    return { text: p, truncated: false };
+    return { text: Object.values(p).join(""), truncated: false };
   },
   PatchSeen: (id: string, paths: string[] | null, expect: api.ReviewExpect[] | null) => {
     needDaemon();
@@ -393,7 +470,8 @@ service("SandboxService", {
         throw new MockError("conflict", "the changes are not the changes of the diff that you saw", "Load the changes again.");
       }
     }
-    return { text: p, truncated: false };
+    const text = (d.changes ?? []).filter((c) => sel(c.path)).map((c) => p[c.path] ?? "");
+    return { text: text.join(""), truncated: false };
   },
   Apply: (id: string, req: api.ReviewApply) => {
     needDaemon();
@@ -402,17 +480,21 @@ service("SandboxService", {
     if (!d) {
       throw new MockError("invalid_argument", `the sandbox "${sb.name}" is not in review mode`);
     }
-    const chosen = (d.changes ?? []).filter((c) => !req.paths || req.paths.length === 0 || req.paths.includes(c.path));
+    const chosen = (d.changes ?? []).filter((c) => !req.paths?.length || req.paths.some((p) => c.path === p || c.path.startsWith(`${p}/`)));
     const items = chosen.map((c) => ({
       path: c.path,
       action: (req.discard ? "discard" : c.kind === "deleted" ? "delete" : "write") as api.ReviewApplyItemAction,
       status: (req.dry_run ? "planned" : "applied") as api.ReviewApplyItemStatus,
     }));
     if (!req.dry_run) {
-      d.changes = (d.changes ?? []).filter((c) => !chosen.includes(c));
-      d.totals = { ...d.totals, files: d.changes.length };
+      // The daemon makes the missing parent folders of a file, so these
+      // are not changes any more.
+      const made = (c: api.ReviewChange) => !req.discard && isFolder(c) && chosen.some((x) => x.path.startsWith(`${c.path}/`));
+      d.changes = (d.changes ?? []).filter((c) => !chosen.includes(c) && !made(c));
+      d.totals = totalsOf(d.changes);
       if (sb.review) {
         sb.review.pending = d.changes.length;
+        sb.review.files = filesOf(d.changes);
       }
       sendEvents([{ type: "review", sandbox: sb.id, data: { action: req.discard ? "discard" : "apply", applied: items.length } }]);
     }
@@ -420,6 +502,15 @@ service("SandboxService", {
   },
 });
 
+/** shellsOf returns the shells of a sandbox, in the order of their numbers. */
+function shellsOf(sandbox: string) {
+  return Object.entries(state.execs)
+    .filter(([, e]) => e.sandbox === sandbox && e.kind === "shell")
+    .map(([id, e]) => ({ exec_id: id, sandbox, kind: e.kind, stream: "sandpit.attach", number: e.number ?? 0 }))
+    .sort((a, b) => a.number - b.number);
+}
+
+/** openTerminal opens a terminal of a running sandbox. */
 function openTerminal(sandbox: string, kind: string, cols: number, rows: number, resumed: boolean) {
   needDaemon();
   const sb = findSandbox(sandbox);
@@ -433,13 +524,41 @@ function openTerminal(sandbox: string, kind: string, cols: number, rows: number,
     throw new MockError("conflict", `the sandbox "${sb.name}" is not running`, "Start the sandbox first.");
   }
   const id = nextID("exec");
-  state.execs[id] = { sandbox: sb.id, kind };
-  return { exec_id: id, sandbox, kind, stream: "sandpit.attach", started: kind === "agent", resumed };
+  // As the app: a new shell gets the first number that is free.
+  const used = shellsOf(sb.id).map((e) => e.number);
+  let number = 1;
+  while (used.includes(number)) {
+    number++;
+  }
+  state.execs[id] = { sandbox: sb.id, kind, number: kind === "shell" ? number : undefined };
+  return { exec_id: id, sandbox, kind, stream: "sandpit.attach", number: state.execs[id].number, started: kind === "agent", resumed };
 }
 
 service("TerminalService", {
   Open: (sandbox: string, kind: string, cols: number, rows: number) => openTerminal(sandbox, kind, cols, rows, false),
   Continue: (sandbox: string, cols: number, rows: number) => openTerminal(sandbox, "agent", cols, rows, state.conversation),
+  Shells: (sandbox: string) => {
+    needDaemon();
+    const sb = findSandbox(sandbox);
+    // As the app: the list forgets the shells that ended.
+    for (const [id, e] of Object.entries(state.execs)) {
+      if (e.ended && e.kind === "shell") {
+        delete state.execs[id];
+      }
+    }
+    return shellsOf(sb.id);
+  },
+  Paste: (execID: string) => {
+    if (!state.execs[execID]) {
+      throw new MockError("not_found", "the terminal session is not known");
+    }
+    return state.clipboard;
+  },
+  End: (execID: string) => {
+    if (state.execs[execID]?.kind === "shell") {
+      delete state.execs[execID];
+    }
+  },
   Close: (execID: string) => {
     delete state.execs[execID];
   },
@@ -447,7 +566,8 @@ service("TerminalService", {
 
 // The terminal stream: the first message is {"exec_id","cols","rows"};
 // then each message is a frame of the daemon (pkg/client/attach.go): one
-// type byte and the payload. The mock echoes stdin.
+// type byte and the payload. The mock echoes stdin. The line "exit" ends
+// the command, and "drop" breaks the connection to the daemon.
 registerStream("sandpit.attach", (peer) => {
   const enc = new TextEncoder();
   const frame = (type: number, data: string | Uint8Array) => {
@@ -488,7 +608,15 @@ registerStream("sandpit.attach", (peer) => {
         if (ch === "\r") {
           frame(1, "\r\n");
           if (line.trim() === "exit") {
+            if (state.execs[exec]) {
+              state.execs[exec].ended = true;
+            }
             frame(4, JSON.stringify({ exit_code: 0 }));
+            peer.close();
+            return;
+          }
+          if (line.trim() === "drop") {
+            frame(9, "the connection to the daemon ended");
             peer.close();
             return;
           }
@@ -722,7 +850,10 @@ service("NetworkService", {
   },
   Log: (p: api.GetPolicyLogParams) => {
     needDaemon();
-    return state.records.filter((r) => (!p.sandbox || r.sandbox === p.sandbox) && (!p.decision || r.decision === (p.decision as string))).slice(0, p.limit ?? 200);
+    const since = p.since ? Date.parse(p.since) : 0;
+    return state.records
+      .filter((r) => (!p.sandbox || r.sandbox === p.sandbox) && (!p.decision || r.decision === (p.decision as string)) && Date.parse(r.time) >= since)
+      .slice(0, p.limit ?? 200);
   },
   RuleForRecord: (r: { sandbox: string; host: string; ip: string; port: number; decision: string; scope: string; path_type?: string; kind?: string }) => {
     needDaemon();
@@ -737,13 +868,19 @@ service("NetworkService", {
     if (r.path_type === "host-port") {
       throw new MockError("invalid_argument", "the record is a connection to a host port of a kit; a network rule does not change it");
     }
+    if (r.path_type === "udp" || r.path_type === "icmp") {
+      throw new MockError("invalid_argument", "the record is a dropped UDP or ICMP packet; a network rule opens only TCP");
+    }
     if (r.kind === "mcp-call") {
       throw new MockError("invalid_argument", "the record is an MCP call; a network rule does not change it. Use the tool rules of the MCP server (sandpit mcp)");
     }
     if (r.kind === "credential-misuse") {
       throw new MockError("invalid_argument", "the record is a blocked secret; a network rule does not change it");
     }
-    const host = r.host || `${r.ip}:${r.port}`;
+    if (r.host === "*") {
+      throw new MockError("invalid_argument", "the record is a summary for more than one host; make the rule from the record of one connection");
+    }
+    const host = `${r.host || r.ip}:${r.port}`;
     const rule: api.PolicyRule = {
       id: nextID("rule"),
       kind: "network" as api.RuleKind,
@@ -783,7 +920,7 @@ function approvalQueue(): ApprovalQueue {
     }));
   items.push(...state.queue.items);
   items.sort((x, y) => Date.parse(x.time) - Date.parse(y.time));
-  return { items, tray: state.queue.tray, notifications: state.queue.notifications, shown: state.queue.shown };
+  return { items, tray: state.queue.tray, notifications: state.queue.notifications, shown: state.queue.shown, limit: 5 };
 }
 
 /** queueChanged sends the queue to the page, as the Go side does. */
@@ -822,6 +959,8 @@ service("ApprovalService", {
     return ap;
   },
   Queue: () => approvalQueue(),
+  // A browser cannot change the height of its page.
+  FitWindow: () => undefined,
   Dismiss: (id: string) => {
     const it = queueItem(id, "");
     state.queue.items = state.queue.items.filter((i) => i !== it);
@@ -875,6 +1014,11 @@ function secretKey(scope: string, name: string) {
   return (s: api.Secret) => s.scope === scope && s.name === name;
 }
 
+/** customHosts returns the hosts of a custom secret definition. An older client gives one host. */
+function customHosts(spec: api.CustomSecretSpec): string[] {
+  return spec.hosts ?? (spec.host ? [spec.host] : []);
+}
+
 /** refuseHelperSecret refuses a value write over a secret that a credential helper gives, as the daemon does. */
 function refuseHelperSecret(scope: string, name: string): void {
   const sec = state.secrets.find(secretKey(scope, name));
@@ -925,7 +1069,7 @@ service("SecretService", {
     }
     refuseHelperSecret(scope, name);
     state.secrets = state.secrets.filter((s) => !secretKey(scope, name)(s));
-    const sec: api.Secret = { scope, name, kind: "custom" as api.SecretKind, env: spec.env, hosts: [spec.host], store: "keychain", updated_at: now() };
+    const sec: api.Secret = { scope, name, kind: "custom" as api.SecretKind, env: spec.env, hosts: customHosts(spec), places: spec.places ?? ["header" as api.SecretPlace], store: "keychain", updated_at: now() };
     state.secrets.push(sec);
     return sec;
   },
@@ -1232,7 +1376,7 @@ service("McpService", {
         return { server: g, note: `The MCP server ${name} is ${on ? "on" : "off"} for sandbox ${sc} (the global definition).` };
       }
       if (on) {
-        throw new MockError("conflict", `the global definition of the MCP server ${name} is off`, "Turn it on for all sandboxes on the MCP servers tab of the Secrets screen.");
+        throw new MockError("conflict", `the global definition of the MCP server ${name} is off`, "Turn it on for all sandboxes on the MCP servers screen.");
       }
       const copy: McpServer = { ...g, scope: sc, enabled: false, source: "user", created_at: now() };
       addMcp(copy);
@@ -1359,10 +1503,25 @@ service("McpService", {
   },
 });
 
+service("JobService", jobService({ state: mockState, later, nextID, now, needDaemon, expandHome, newSandbox, addNetworkRule, setSandboxState, startSandbox }));
+
 service("TemplateService", {
   List: () => {
     needDaemon();
     return state.templates;
+  },
+  Agents: () => {
+    needDaemon();
+    return {
+      base_image: baseImage,
+      base_ready: hasTemplate(state, baseImage),
+      agents: [...Object.keys(officialNames), "shell"].map((agent) => {
+        const ref = agentRef(agent);
+        const official = officialNames[agent];
+        const version = official ? "2.1.0" : undefined;
+        return { agent, ref, official, version, state: hasTemplate(state, ref) ? "ready" : official ? "build" : "download" };
+      }),
+    };
   },
   Pull: (ref: string) => {
     needDaemon();
@@ -1437,7 +1596,7 @@ service("TemplateService", {
     const id = nextID("build");
     const b = { info: { id, request: req, started_at: now(), done: false, exit_code: 0, cancelled: false }, lines: [] as string[] };
     state.builds.push(b);
-    const steps = ["Step 1/3: FROM ghcr.io/itbm-labs/sandpit-templates/base:latest", "Step 2/3: RUN apt-get install -y ripgrep", "Step 3/3: COPY . /opt/tools", `Built ${req.tag || req.official}`];
+    const steps = [`Step 1/3: FROM ${baseImage}`, "Step 2/3: RUN apt-get install -y ripgrep", "Step 3/3: COPY . /opt/tools", `Built ${req.tag || req.official}`];
     steps.forEach((line, i) => {
       later(200 * (i + 1), () => {
         if (b.info.done) {
@@ -1762,7 +1921,13 @@ service("SystemService", {
     return serviceStatus();
   },
   StartDaemon: () => {
+    setDaemonStart({ running: true });
+    if (state.startError) {
+      setDaemonStart({ running: false, error: { ...state.startError } });
+      throw new MockError(state.startError.code, state.startError.message, state.startError.hint);
+    }
     state.daemonUp = true;
+    setDaemonStart({ running: false });
     const st = daemonState();
     emit("sandpit:daemon", st);
     return st;
@@ -1892,6 +2057,12 @@ service("AppService", {
   },
   PickFolder: () => "/home/dev/src/new-project",
   PickFile: () => "/home/dev/src/new-project/Dockerfile",
+  Computer: () => state.computer,
+  CheckFolder: (path: string) => {
+    const p = expandHome(path);
+    return { path: p, state: "ok", repo: p, home: false, ...state.folders[p] };
+  },
+  RecentFolders: () => [...new Set([...state.recentFolders, ...state.sandboxes.map((s) => s.workspace ?? "").filter((w) => w.startsWith("/"))])],
   OpenURL: (raw: string) => {
     let u: URL;
     try {

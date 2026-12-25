@@ -78,14 +78,23 @@ type Sandbox struct {
 	Template  TemplateRef       `json:"template"`
 	Resources Resources         `json:"resources"`
 	Labels    map[string]string `json:"labels,omitempty"`
+	// Accounts gives the account of each credential service that does not
+	// use the global secret. The secrets never move.
+	Accounts  map[string]string `json:"accounts,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
 	AgentArgs []string          `json:"agent_args,omitempty"`
 	SSHAgent  *SSHAgent         `json:"ssh_agent,omitempty"`
 	Ports     []Port            `json:"ports,omitempty"`
 	CreatedAt time.Time         `json:"created_at"`
+	// ShadowFiles are the items of Shadows that are files. The others are
+	// folders. An old daemon does not know this field.
+	ShadowFiles []string `json:"shadow_files,omitempty"`
 	// Display is the screen size of the virtual display, or nil for a
 	// sandbox with no display. The manager checks the size.
 	Display *Display `json:"display,omitempty"`
+	// StartDir is the guest folder where the agent starts, when it is not
+	// Workdir. The manager checks the path.
+	StartDir string `json:"start_dir,omitempty"`
 	// ShadowDirs are the guest paths of the folders shadow/<n> on the disk,
 	// by n, when they do not have the order of Shadows. A path that is not
 	// in Shadows is a folder that the user removed from the sandbox.
@@ -144,14 +153,17 @@ type Port struct {
 
 // Rule is a policy rule in the scope of the sandbox.
 type Rule struct {
-	ID       string   `json:"id"`
-	Decision string   `json:"decision"`
-	Kind     string   `json:"kind"`
-	Hosts    []string `json:"hosts"`
-	Methods  []string `json:"methods,omitempty"`
-	Paths    []string `json:"paths,omitempty"`
-	Sandbox  string   `json:"sandbox,omitempty"`
-	Source   string   `json:"source"`
+	ID       string `json:"id"`
+	Decision string `json:"decision"`
+	Kind     string `json:"kind"`
+	// Hosts is empty for the kind group.
+	Hosts []string `json:"hosts"`
+	// Groups are the names of the groups of hosts, for the kind group.
+	Groups  []string `json:"groups,omitempty"`
+	Methods []string `json:"methods,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Sandbox string   `json:"sandbox,omitempty"`
+	Source  string   `json:"source"`
 }
 
 // Disk describes the disk of the sandbox.
@@ -177,13 +189,27 @@ func (d Disk) Has(format string) bool { return slices.Contains(d.Formats, format
 
 // Extensions hold data of other features of the sandbox.
 type Extensions struct {
-	Kit *KitExtension `json:"kit,omitempty"`
+	Kit   *KitExtension   `json:"kit,omitempty"`
+	Agent *AgentExtension `json:"agent,omitempty"`
+	// Access is set for a sandbox that has less access than the default. It
+	// is an extension and not a field of Sandbox, because an earlier version
+	// of Sandpit ignores a field that it does not know, but refuses such an
+	// extension. So a move never gives a sandbox more access.
+	Access *AccessExtension `json:"access,omitempty"`
 	// Unknown holds the names of the extensions that this version of
 	// Sandpit does not know, in sorted order. ParseManifest fills it, so
 	// that the manager can refuse the import. Each name has 1 to 64 of
 	// the characters a to z, 0 to 9, ".", "_" and "-". EncodeManifest
 	// refuses a manifest with unknown extensions.
 	Unknown []string `json:"-"`
+}
+
+// AccessExtension holds the limits of the sandbox from its create request.
+type AccessExtension struct {
+	// NoCredentials: the sandbox gets no credentials of the host.
+	NoCredentials bool `json:"no_credentials,omitempty"`
+	// NoMCP: the sandbox has no MCP gateway.
+	NoMCP bool `json:"no_mcp,omitempty"`
 }
 
 // KitExtension holds the kits of the sandbox. The target daemon needs a
@@ -201,6 +227,33 @@ type KitExtension struct {
 	// Phase is the kit phase of the sandbox on the source: "install",
 	// "runtime", or empty before the first install.
 	Phase string `json:"phase,omitempty"`
+}
+
+// AgentExtension holds the settings of the agent that an older version of
+// Sandpit must not ignore: the agent would then send the prompts and the
+// code to another service, or work with no permission prompts.
+type AgentExtension struct {
+	// FileSHA256 is the digest of the agent file that the sandbox was made
+	// with, or empty for a built-in agent that no file changed. The bundle
+	// does not have the file: the user of the target host decides what an
+	// agent gets there.
+	FileSHA256 string `json:"file_sha256,omitempty"`
+	// Model is the model server of the agent, or nil for the model service
+	// of the agent.
+	Model *ModelServer `json:"model,omitempty"`
+	// Ask is true when the agent keeps its permission prompts.
+	Ask bool `json:"ask,omitempty"`
+}
+
+// ModelServer is the model server of an agent. The manager checks the
+// values.
+type ModelServer struct {
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+	// BaseURL is the URL of the server as a program on the source host uses
+	// it. localhost is then the target host.
+	BaseURL       string `json:"base_url"`
+	ContextWindow int    `json:"context_window,omitempty"`
 }
 
 // MaxKitRejected is the largest number of types in KitExtension.Rejected.
@@ -228,6 +281,16 @@ func (e *Extensions) UnmarshalJSON(data []byte) error {
 				return err
 			}
 			e.Kit = kit
+		case "access":
+			var access *AccessExtension
+			if err := json.Unmarshal(v, &access); err != nil {
+				return err
+			}
+			e.Access = access
+		case "agent":
+			if err := json.Unmarshal(v, &e.Agent); err != nil {
+				return err
+			}
 		default:
 			e.Unknown = append(e.Unknown, k)
 		}
@@ -375,6 +438,18 @@ func (m *Manifest) Validate() error {
 		if rl.Decision != "allow" && rl.Decision != "deny" {
 			return fmt.Errorf("%w: the rule number %d has the decision %s", ErrFormat, i+1, quote(rl.Decision))
 		}
+		if rl.Kind == "group" {
+			if len(rl.Groups) == 0 {
+				return fmt.Errorf("%w: the rule number %d has no groups", ErrFormat, i+1)
+			}
+			if len(rl.Hosts) > 0 {
+				return fmt.Errorf("%w: the rule number %d has groups and hosts", ErrFormat, i+1)
+			}
+			continue
+		}
+		if len(rl.Groups) > 0 {
+			return fmt.Errorf("%w: the rule number %d has groups and not the kind group", ErrFormat, i+1)
+		}
 		if rl.Kind != "network" && rl.Kind != "http" {
 			return fmt.Errorf("%w: the rule number %d has the kind %s", ErrFormat, i+1, quote(rl.Kind))
 		}
@@ -413,6 +488,11 @@ func (m *Manifest) Validate() error {
 			}
 			if n := len(e.Kit.Rejected); n > MaxKitRejected {
 				return fmt.Errorf("the kit extension turns off %d capability types: %w", n, ErrLimit)
+			}
+		}
+		if e.Agent != nil && e.Agent.Model != nil {
+			if ms := e.Agent.Model; ms.Provider == "" || ms.Name == "" || ms.BaseURL == "" {
+				return fmt.Errorf("%w: the model server of the manifest has no provider, no model or no URL", ErrFormat)
 			}
 		}
 	}
@@ -485,13 +565,15 @@ func (m *Manifest) checkText() error {
 	}
 	str("source", m.Source.DaemonID+m.Source.Version+m.Source.OS+m.Source.Arch+m.Source.Backend)
 	sb := &m.Sandbox
-	str("sandbox", sb.Name+sb.Agent+sb.Mode+sb.Workspace+sb.Workdir+sb.Template.Ref+sb.Template.Digest+sb.RestartPolicy)
+	str("sandbox", sb.Name+sb.Agent+sb.Mode+sb.Workspace+sb.Workdir+sb.StartDir+sb.Template.Ref+sb.Template.Digest+sb.RestartPolicy)
 	for _, mt := range sb.Mounts {
 		str("sandbox.mounts", mt.Source+mt.Destination)
 	}
 	list("sandbox.shadows", sb.Shadows)
+	list("sandbox.shadow_files", sb.ShadowFiles)
 	list("sandbox.shadow_dirs", sb.ShadowDirs)
 	dict("sandbox.labels", sb.Labels)
+	dict("sandbox.accounts", sb.Accounts)
 	dict("sandbox.env", sb.Env)
 	list("sandbox.agent_args", sb.AgentArgs)
 	if sb.SSHAgent != nil {
@@ -506,6 +588,7 @@ func (m *Manifest) checkText() error {
 	for _, rl := range m.Rules {
 		str("rules", rl.ID+rl.Decision+rl.Kind+rl.Sandbox+rl.Source)
 		list("rules", rl.Hosts)
+		list("rules", rl.Groups)
 		list("rules", rl.Methods)
 		list("rules", rl.Paths)
 	}
@@ -516,6 +599,12 @@ func (m *Manifest) checkText() error {
 		for _, k := range e.Kit.Refs {
 			str("extensions.kit", k.Ref)
 			dict("extensions.kit", k.Args)
+		}
+	}
+	if e := m.Extensions; e != nil && e.Agent != nil {
+		str("extensions.agent", e.Agent.FileSHA256)
+		if c := e.Agent.Model; c != nil {
+			str("extensions.agent", c.Provider+c.Name+c.BaseURL)
 		}
 	}
 	if bad != "" {

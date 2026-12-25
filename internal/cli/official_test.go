@@ -109,7 +109,7 @@ func builderCreates(t *testing.T, h *harness) []api.SandboxCreate {
 		if err := json.Unmarshal(r.Body, &c); err != nil {
 			t.Fatal(err)
 		}
-		if c.Name != nil && strings.HasPrefix(*c.Name, "sandpit-build-") {
+		if c.Builder != nil {
 			out = append(out, c)
 		}
 	}
@@ -143,7 +143,7 @@ func TestOfficialBuilder(t *testing.T) {
 	if len(bc) != 1 || bc[0].Agent != "shell" || bc[0].Template == nil || *bc[0].Template != "ghcr.io/itbm-labs/sandpit/base:1-docker" {
 		t.Fatalf("builder creates = %+v", bc)
 	}
-	name := *bc[0].Name
+	name := builderName(t, h)
 
 	// The commands: mkdir, then the bake target.
 	cmds := b.commands()
@@ -161,7 +161,11 @@ func TestOfficialBuilder(t *testing.T) {
 	if len(puts) != 2 || puts[0].Path != "/work" || puts[1].Path != "/work" {
 		t.Fatalf("puts = %+v", puts)
 	}
-	files, err := officialtemplates.All()[0].Files()
+	claude, ok := officialtemplates.Lookup("claude-code")
+	if !ok {
+		t.Fatal("no template claude-code")
+	}
+	files, err := claude.Files()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,6 +422,22 @@ func TestOfficialBaseSetting(t *testing.T) {
 	}
 }
 
+// template build --official also accepts the name of the agent.
+func TestTemplateBuildOfficialAgent(t *testing.T) {
+	h := newHarness(t)
+	b, _ := officialHost(t, h, officialtemplates.DefaultBaseImage(), "my-claude:1")
+	h.mustRun(0, "-q", "template", "build", "--official", "claude", "-t", "my-claude:1")
+	if h.out() != "my-claude:1\n" {
+		t.Errorf("output = %q", h.out())
+	}
+	if cmds := b.commands(); len(cmds) != 2 || cmds[1][6] != "claude-code" {
+		t.Errorf("commands = %q", cmds)
+	}
+	if code := h.run("template", "build", "--official", "nope"); code != 125 || !strings.Contains(h.errs(), `unknown official template "nope"`) {
+		t.Errorf("--official nope: exit %d, %q", code, h.errs())
+	}
+}
+
 func TestTemplateBuildOfficial(t *testing.T) {
 	base := officialtemplates.DefaultBaseImage()
 	ref := mustOfficialRef(t, "kiro", base)
@@ -489,7 +509,7 @@ func TestTemplateBuildOfficial(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--official", "nope"}, `unknown official template "nope": use claude-code, codex, copilot, docker-agent, gemini, kiro, opencode`},
+		{[]string{"--official", "nope"}, `unknown official template "nope": use antigravity, claude-code, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi`},
 		{[]string{"--official", "kiro", "-f", "Dockerfile"}, "--file does not work with --official"},
 		{[]string{"--official", "kiro", "app"}, "sandpit template build takes no arguments"},
 		{[]string{"--official", "kiro", "--build-arg", "X=1"}, "give it a name with -t"},

@@ -84,13 +84,21 @@ func TestBlockedPage(t *testing.T) {
 	if !strings.HasPrefix(s, "Blocked by Sandpit policy") {
 		t.Fatalf("body %q", s)
 	}
-	for _, want := range []string{"api.example.com", "preset:default-deny", "No rule allows it.", "sandpit policy allow network api.example.com"} {
+	for _, want := range []string{"api.example.com", "preset:default-deny", "No rule allows it."} {
 		if !strings.Contains(s, want) {
 			t.Errorf("body has no %q:\n%s", want, s)
 		}
 	}
 	if strings.Contains(s, "\r") || strings.Contains(s, "\nX-Evil") {
 		t.Fatalf("control characters in the page:\n%q", s)
+	}
+	// The host is not a host name, so it is not in the command.
+	if _, cmd, ok := strings.Cut(s, "sandpit policy allow network "); !ok || strings.Contains(cmd, "Evil") {
+		t.Fatalf("the command has the bad host:\n%s", s)
+	}
+	_, _, body = BlockedPage("api.example.com", "preset:default-deny", "No rule allows it.")
+	if !strings.Contains(string(body), "sandpit policy allow network api.example.com\n") {
+		t.Fatalf("no command in the page:\n%s", body)
 	}
 	_, _, body = BlockedPage("x.example", "deny-x", "Rule deny-x denies x.example.")
 	if !strings.Contains(string(body), "sandpit policy rm deny-x") {
@@ -938,9 +946,8 @@ func TestStreamLimit(t *testing.T) {
 	streamLimit = 1
 	defer func() { streamLimit = old }()
 	h := newHarness(t, testPolicy)
-	first := h.open(ipSSH + ":22") // waits in the sniffer
-	_ = first
-	time.Sleep(100 * time.Millisecond)
+	h.open(ipSSH + ":22") // waits in the sniffer
+	h.waitStreams(1)
 	second := h.open(ipSSH + ":22")
 	_ = second.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := second.Read(make([]byte, 1)); err == nil {

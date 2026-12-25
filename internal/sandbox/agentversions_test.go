@@ -39,7 +39,10 @@ func (oe *officialEnv) version(sb *Sandbox) string {
 
 func (oe *officialEnv) agent(name string, check bool) AgentInfo {
 	oe.t.Helper()
-	list := oe.m.Agents(bg, check)
+	list, err := oe.m.Agents(bg, check)
+	if err != nil {
+		oe.t.Fatal(err)
+	}
 	i := slices.IndexFunc(list, func(a AgentInfo) bool { return a.Name == name })
 	if i < 0 {
 		oe.t.Fatalf("no agent %s in %+v", name, list)
@@ -338,14 +341,17 @@ func TestAgentList(t *testing.T) {
 	oe := newOfficialEnv(t)
 	oe.addKiro("99.1.2")
 	oe.setAgent("codex", config.Agent{Version: config.VersionLatest})
-	list := oe.m.Agents(bg, false)
+	list, err := oe.m.Agents(bg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var names []string
 	for _, a := range list {
 		names = append(names, a.Name)
 		if a.CheckError != nil || !a.CheckedAt.IsZero() || a.LatestVersion != "" {
 			t.Errorf("%s has the check %+v", a.Name, a)
 		}
-		if a.Description == "" {
+		if a.Agent.Description == "" {
 			t.Errorf("%s has no description", a.Name)
 		}
 	}

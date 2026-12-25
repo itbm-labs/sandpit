@@ -586,15 +586,15 @@ func (s *Server) createMCPOptions(req *api.SandboxCreate, sb *api.Sandbox) {
 }
 
 // filterHelpers applies the helpers parameter of a list request: the
-// helper sandboxes that run local MCP servers are in the list only with
-// helpers=true. ListSandboxes calls it with s.mu held.
+// helper sandboxes that run local MCP servers and the builder sandboxes are
+// in the list only with helpers=true. ListSandboxes calls it with s.mu held.
 func (s *Server) filterHelpers(params api.ListSandboxesParams, list []api.Sandbox) []api.Sandbox {
 	if deref(params.Helpers) {
 		return list
 	}
 	out := make([]api.Sandbox, 0, len(list))
 	for _, sb := range list {
-		if sb.Helper == nil {
+		if sb.Helper == nil && sb.Builder == nil {
 			out = append(out, sb)
 		}
 	}

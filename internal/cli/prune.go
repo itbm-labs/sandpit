@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -23,8 +24,10 @@ func (a *app) pruneCmd() *cobra.Command {
 		Use:   "prune",
 		Short: "Remove all stopped sandboxes",
 		Long: `Prune removes all stopped sandboxes and their disks. It asks first. The
-question gives the number of changes of review mode that are not applied:
-these changes are lost with the disks.
+question gives the changes of review mode that are not applied, and the work in
+clone mode that is not on the host: commits, files that are not committed and
+Git stash entries. This work is lost with the disks. The numbers come from the
+last check of each sandbox.
 
 --filter selects the sandboxes. You can give it more than one time, and a
 sandbox must then agree with all filters:
@@ -83,9 +86,16 @@ Prune does not remove templates. See sandpit template prune.`,
 			}
 			names := sandboxNames(list)
 			a.working("Removing", names)
-			return a.eachOperation(names, func(name string) (*api.Operation, error) {
-				return a.removeSandbox(cmd.Context(), c, name, false)
-			}, nil)
+			var gone []*api.Sandbox
+			err = a.eachOperation(names, func(name string) (*api.Operation, error) {
+				return a.removeSandbox(cmd.Context(), c, name, false, c.RemoveSandbox)
+			}, func(name string, _ *api.Operation) {
+				if i := slices.IndexFunc(list, func(sb api.Sandbox) bool { return sb.Name == name }); i >= 0 {
+					gone = append(gone, &list[i])
+				}
+			})
+			a.worktreeNotes(cmd.Context(), c, gone)
+			return err
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
@@ -120,15 +130,11 @@ func (a *app) printPruned(list []api.Sandbox) error {
 		a.infof("Prune removes nothing: there is no stopped sandbox that agrees.")
 		return nil
 	}
-	t := newTable(a.out, "NAME", "AGENT", "LAST USED", "DISK", "NOT APPLIED")
+	t := newTable(a.out, "NAME", "AGENT", "LAST USED", "DISK", "CHANGES")
 	total := int64(0)
 	for _, sb := range list {
 		total += val(sb.DiskUsageBytes)
-		pending := "-"
-		if sb.Review != nil && sb.Review.Pending > 0 {
-			pending = plural(sb.Review.Pending, "change")
-		}
-		t.row(sb.Name, sb.Agent, ago(lastUse(sb)), usedOf(sb.DiskUsageBytes, nil), pending)
+		t.row(sb.Name, sb.Agent, ago(lastUse(sb)), usedOf(sb.DiskUsageBytes, nil), cmp.Or(changesCell(&sb), "-"))
 	}
 	if err := t.flush(); err != nil {
 		return err
@@ -225,6 +231,9 @@ func (a *app) templatePruneCmd() *cobra.Command {
 It asks first when it removes templates. The next sandbox that needs a removed
 template downloads it again.
 
+A template of the build cache stays, because the builder sandboxes use it.
+Remove the build cache first with sandpit template cache prune.
+
 Prune does not remove kits. See sandpit kit rm.`,
 		Example: `  sandpit template prune
   sandpit template prune --all --dry-run`,
@@ -307,7 +316,7 @@ func (a *app) dfCmd() *cobra.Command {
 	var verbose bool
 	cmd := &cobra.Command{
 		Use:   "df",
-		Short: "Show the disk usage of templates, sandboxes and the registry mirror",
+		Short: "Show the disk usage of templates, sandboxes, the registry mirror and the build cache",
 		Long: `Df shows the disk space that Sandpit uses on the host.
 
 --verbose also shows each template, the volumes of kits, and the state, the disk
@@ -315,7 +324,8 @@ limit and the last use of each sandbox. It helps to find what you can remove:
 
   sandpit prune                 the stopped sandboxes
   sandpit template prune        the files of pulls that stopped
-  sandpit template prune --all  the templates that no sandbox uses`,
+  sandpit template prune --all  the templates that no sandbox uses
+  sandpit template cache prune  the build cache`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -402,6 +412,9 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 	}
 	if du.MirrorBytes != nil {
 		row("mirror", "", *du.MirrorBytes, "the cache of the registry mirror")
+	}
+	if n := val(du.BuildCacheBytes); n > 0 {
+		row("build cache", "", n, "the builder sandboxes of template build and kit build")
 	}
 	row("total", "", du.TotalBytes, "")
 	if err := t.flush(); err != nil {

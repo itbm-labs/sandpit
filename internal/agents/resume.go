@@ -172,6 +172,43 @@ var (
 			return []ConversationFile{{Glob: ".cagent/session.db*", Contains: workdir}}
 		},
 	}
+
+	// The storage of these agents is not checked, except for Goose. So
+	// Sandpit cannot tell before the start if there is a conversation.
+
+	antigravityResume = &Resume{
+		Args:   []string{"--continue"},
+		Prompt: []string{"agy", "--dangerously-skip-permissions", "--continue", "-p", PromptPlaceholder},
+	}
+
+	cursorResume = &Resume{
+		Args:   []string{"--continue"},
+		Prompt: []string{"cursor-agent", "--force", "--trust", "--approve-mcps", "--continue", "-p", PromptPlaceholder},
+	}
+
+	// droid exec continues only a session with a given ID, so there is no
+	// Prompt.
+	droidResume = &Resume{Args: []string{"--resume", "--last"}}
+
+	// Goose keeps its sessions in an SQLite database. It opens the last one
+	// of all folders, and it stops with an error when there is none.
+	gooseResume = &Resume{
+		Args:   []string{"--resume"},
+		Prompt: []string{"goose", "run", "--resume", "-t", PromptPlaceholder},
+		Files: func(workdir string, _ bool) []ConversationFile {
+			return []ConversationFile{{Glob: ".local/share/goose/sessions/sessions.db*", Contains: workdir}}
+		},
+	}
+
+	grokResume = &Resume{
+		Args:   []string{"--continue"},
+		Prompt: []string{"grok", "--always-approve", "--continue", "-p", PromptPlaceholder},
+	}
+
+	piResume = &Resume{
+		Args:   []string{"--continue"},
+		Prompt: []string{"pi", "--approve", "--continue", "-p", PromptPlaceholder},
+	}
 )
 
 // claudeNameLen is the longest name of a project folder of Claude Code. A

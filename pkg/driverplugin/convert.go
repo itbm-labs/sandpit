@@ -43,7 +43,7 @@ func specToProto(s *Spec) (*driverpb.Spec, error) {
 		p.Mounts = append(p.Mounts, &driverpb.Mount{Source: m.Source, Destination: m.Destination, ReadOnly: m.ReadOnly, Review: m.Review})
 	}
 	for _, sh := range s.Shadows {
-		p.Shadows = append(p.Shadows, &driverpb.Shadow{GuestPath: sh.GuestPath, HostDir: sh.HostDir})
+		p.Shadows = append(p.Shadows, &driverpb.Shadow{GuestPath: sh.GuestPath, HostDir: sh.HostDir, File: sh.File})
 	}
 	for _, r := range s.ReviewPrune {
 		p.ReviewPrune = append(p.ReviewPrune, &driverpb.ReviewPrune{Path: r.Path, Type: r.Type, Sha256: r.SHA256, Link: r.Link})
@@ -87,7 +87,7 @@ func specFromProto(p *driverpb.Spec) (*Spec, error) {
 		if sh == nil {
 			return nil, invalidf("the spec has an empty shadow folder")
 		}
-		s.Shadows = append(s.Shadows, Shadow{GuestPath: sh.GetGuestPath(), HostDir: sh.GetHostDir()})
+		s.Shadows = append(s.Shadows, Shadow{GuestPath: sh.GetGuestPath(), HostDir: sh.GetHostDir(), File: sh.GetFile()})
 	}
 	if n := len(p.GetReviewPrune()); n > 0 {
 		s.ReviewPrune = make([]ReviewPrune, 0, n)

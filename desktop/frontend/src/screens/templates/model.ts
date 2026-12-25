@@ -8,7 +8,24 @@ import { cleanText, Limits } from "../../lib/text.ts";
 import type { api, BuildInfo, BuildRequest } from "../../lib/services.ts";
 
 /** OfficialTemplates are the agent templates that the CLI can build (templates/embed.go). */
-export const OfficialTemplates = ["claude-code", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode"] as const;
+export const OfficialTemplates = [
+  "antigravity",
+  "claude-code",
+  "codex",
+  "copilot",
+  "cursor",
+  "docker-agent",
+  "droid",
+  "gemini",
+  "goose",
+  "grok",
+  "kiro",
+  "opencode",
+  "pi",
+] as const;
+
+/** DefaultOfficialTemplate is the official template that the build dialog selects first. */
+export const DefaultOfficialTemplate: (typeof OfficialTemplates)[number] = "claude-code";
 
 /** BaseLabel is the label of a saved template: the reference of its base. */
 export const BaseLabel = "org.opencontainers.image.base.name";
@@ -341,14 +358,6 @@ export interface OpView {
  */
 export function saveWarnings(sb: api.Sandbox | null | undefined, known: readonly string[]): string[] {
   return warningList(sb?.warnings).filter((w) => !known.includes(w)).slice(0, 20);
-}
-
-/**
- * pullWarnings returns the warnings of a pull, for example that the registry
- * does not have the image and the daemon used another one.
- */
-export function pullWarnings(op: api.Operation | null | undefined): string[] {
-  return warningList(op?.warnings).slice(0, 20);
 }
 
 function warningList(list: unknown): string[] {

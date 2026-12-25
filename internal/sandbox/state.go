@@ -12,8 +12,10 @@ import (
 	"slices"
 
 	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 const (
@@ -67,7 +69,14 @@ var knownStates = map[State]bool{
 // folder of the file.
 func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	var f stateFile
-	if err := json.Unmarshal(data, &f); err != nil {
+	err := json.Unmarshal(data, &f)
+	if f.Version > stateVersion {
+		// This comes before err: a newer format can have a field with
+		// another type.
+		return nil, agentState{}, fmt.Errorf("a newer version of Sandpit wrote the state file (version %d of the format, and this daemon reads version %d); update Sandpit",
+			f.Version, stateVersion)
+	}
+	if err != nil {
 		return nil, agentState{}, fmt.Errorf("bad state file: %w", err)
 	}
 	if f.Version != stateVersion {
@@ -86,6 +95,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if !knownStates[sb.State] {
 		return nil, agentState{}, fmt.Errorf("unknown state %q", cleanText(string(sb.State), 40))
 	}
+	if !knownRepairs[sb.Repair] {
+		return nil, agentState{}, fmt.Errorf("unknown repair %q", cleanText(string(sb.Repair), 40))
+	}
 	switch sb.Mode {
 	case ModeDirect, ModeMountless, ModeClone, ModeReview:
 	default:
@@ -95,6 +107,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 		return nil, agentState{}, errors.New("a direct-mount sandbox needs an absolute workspace path")
 	}
 	if err := checkCloneState(sb); err != nil {
+		return nil, agentState{}, err
+	}
+	if err := sb.Worktree.check(); err != nil {
 		return nil, agentState{}, err
 	}
 	if err := checkReviewSandbox(sb); err != nil {
@@ -118,10 +133,16 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if sb.Workdir != "" && !isAbsClean(sb.Workdir) {
 		return nil, agentState{}, errors.New("the working folder is not an absolute path")
 	}
+	if sb.StartDir != "" && !isAbsClean(sb.StartDir) {
+		return nil, agentState{}, errors.New("the start folder is not an absolute path")
+	}
 	if sb.Creds != nil && sb.Creds.Name != sb.Name {
 		return nil, agentState{}, errors.New("the credential bindings are for another sandbox")
 	}
 	if err := checkHelperState(sb); err != nil {
+		return nil, agentState{}, err
+	}
+	if err := checkBuilderState(sb); err != nil {
 		return nil, agentState{}, err
 	}
 	if err := sb.Kit.check(); err != nil {
@@ -143,6 +164,11 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 		return nil, agentState{}, fmt.Errorf("the labels are not valid: %s", xerr.Message)
 	}
 	sb.Labels = labels
+	for service, account := range sb.Accounts {
+		if !secrets.ValidName(service) || !secrets.ValidAccount(account) {
+			return nil, agentState{}, errors.New("an account is not valid")
+		}
+	}
 	if sb.SSHAgent != nil {
 		c, err := sb.SSHAgent.Check()
 		if err != nil {
@@ -154,6 +180,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 		}
 	}
 	upgradeShell(sb, &f.Agent)
+	if err := sb.Model.check(); err != nil {
+		return nil, agentState{}, fmt.Errorf("the model server is not valid: %w", err)
+	}
 	return sb, f.Agent, nil
 }
 
@@ -202,43 +231,10 @@ func readState(dir, id string) (*Sandbox, agentState, error) {
 	return parseState(data, id)
 }
 
-// writeFileAtomic writes a file with mode 0600: it writes a temporary file
-// in the same folder, syncs it and renames it.
+// writeFileAtomic replaces a file in one step, with mode 0600. It does not
+// make the folder: a late write must not bring back a removed sandbox.
 func writeFileAtomic(name string, data []byte) error {
-	dir := filepath.Dir(name)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(name)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			tmp.Close()
-			os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, name); err != nil {
-		return err
-	}
-	ok = true
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		d.Close()
-	}
-	return nil
+	return atomicfile.Write(name, data, 0o600)
 }
 
 // isAbsClean tells if p is a clean absolute slash path.
@@ -257,6 +253,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		c.Mounts = []backend.Mount{}
 	}
 	c.Shadows = slices.Clone(sb.Shadows)
+	c.ShadowFiles = slices.Clone(sb.ShadowFiles)
 	c.Limited = slices.Clone(sb.Limited)
 	c.Warnings = slices.Clone(sb.Warnings)
 	c.Env = maps.Clone(sb.Env)
@@ -268,17 +265,29 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.PortStatus = slices.Clone(sb.PortStatus)
 	c.SSHAgent = cloneSSHAgent(sb.SSHAgent)
 	c.Labels = maps.Clone(sb.Labels)
+	c.Accounts = maps.Clone(sb.Accounts)
 	c.Helper = sb.Helper.clone()
+	c.Builder = sb.Builder.clone()
 	c.Kit = sb.Kit.clone()
 	c.ShadowDirs = slices.Clone(sb.ShadowDirs)
 	if sb.Pending != nil {
 		p := sb.Pending.clone()
 		c.Pending = &p
 	}
+	c.Model = sb.Model.clone()
 	if sb.Clone != nil {
 		cl := *sb.Clone
 		c.Clone = &cl
 	}
+	if sb.Worktree != nil {
+		wt := *sb.Worktree
+		c.Worktree = &wt
+	}
+	if sb.CopiedFiles != nil {
+		cf := CopiedFiles{Count: sb.CopiedFiles.Count, Names: slices.Clone(sb.CopiedFiles.Names)}
+		c.CopiedFiles = &cf
+	}
+	c.SharedWith = slices.Clone(sb.SharedWith)
 	c.Review = sb.Review.Clone()
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}
@@ -292,9 +301,9 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 }
 
 // publicSandbox returns a copy of sb for operations and events: it has no
-// user environment, no agent arguments, no placeholders and no MCP gateway
-// token, because these can hold values that the user wants to keep
-// private.
+// user environment, no agent arguments, no placeholders, no MCP gateway
+// token and no lease ID of a builder, because these can hold values that
+// the user wants to keep private.
 func publicSandbox(sb *Sandbox) *Sandbox {
 	if sb == nil {
 		return nil
@@ -307,6 +316,11 @@ func publicSandbox(sb *Sandbox) *Sandbox {
 	c.AgentArgs = nil
 	c.Creds = nil
 	c.MCPToken = ""
+	if c.Builder != nil {
+		c.Builder.Lease = ""
+	}
+	// The definition holds an environment too.
+	c.Definition = nil
 	if c.Kit != nil {
 		// The kit options hold host paths.
 		c.Kit.Options = nil

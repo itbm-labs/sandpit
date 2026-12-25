@@ -110,7 +110,7 @@ func TestSecretHelperCustom(t *testing.T) {
 	if e.Hint == "" {
 		t.Errorf("no hint: %+v", e)
 	}
-	if _, err := c.PutCustomSecret(ctx, "global", "MY_TOKEN", "temporary-value", api.CustomSecretSpec{Host: "api.example.com"}); err != nil {
+	if _, err := c.PutCustomSecret(ctx, "global", "MY_TOKEN", "temporary-value", api.CustomSecretSpec{Hosts: &[]string{"api.example.com"}}); err != nil {
 		t.Fatal(err)
 	}
 	sec, err := c.SetSecretHelper(ctx, "global", "MY_TOKEN", api.SecretHelperRef{Helper: "vault", Key: "kv/token"})
@@ -118,7 +118,7 @@ func TestSecretHelperCustom(t *testing.T) {
 		t.Fatalf("secret %+v %v", sec, err)
 	}
 	// A new definition is a value write too.
-	_, err = c.PutCustomSecret(ctx, "global", "MY_TOKEN", "other-value-123", api.CustomSecretSpec{Host: "api.example.com"})
+	_, err = c.PutCustomSecret(ctx, "global", "MY_TOKEN", "other-value-123", api.CustomSecretSpec{Hosts: &[]string{"api.example.com"}})
 	expectHelperError(t, err, http.StatusConflict, "conflict", "")
 }
 

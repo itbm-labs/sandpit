@@ -325,7 +325,7 @@ func TestOfficialTemplateErrors(t *testing.T) {
 		"content":        {err: &agentlayer.Error{Reason: agentlayer.ReasonContent, Name: pin, Host: "vendor.example.com", Err: errors.New("no LICENSE")}, code: CodeUnavailable, msg: "is not valid", hint: "Tell the Sandpit project"},
 		"disk full":      {err: fmt.Errorf("write layer: %w", syscall.ENOSPC), code: CodeUnavailable, msg: "not enough free disk space to make the official template kiro", hint: "Free some disk space"},
 		"no base image":  {down: http.StatusNotFound, code: CodeNotFound, msg: "the base image", hint: "Check the setting templates.base_image"},
-		"registry login": {down: http.StatusForbidden, code: CodeForbidden, msg: "the base image", hint: "Log in to the registry"},
+		"registry login": {down: http.StatusForbidden, code: CodeForbidden, msg: "the base image", hint: "log in to the registry on the daemon host"},
 		"registry down":  {down: http.StatusBadGateway, code: CodeUnavailable, msg: "the base image", hint: "connect to the registry of the base image " + oe.base},
 	} {
 		t.Run(name, func(t *testing.T) {

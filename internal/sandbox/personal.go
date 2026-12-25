@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/display"
@@ -51,7 +52,8 @@ import (
 //
 // The Git identity and the variables are not in the image. They apply at each
 // start. Nothing of the personal setup goes into a sandbox with a workload
-// kit, into a helper sandbox, or into a sandbox with NoPersonal.
+// kit, into a helper sandbox, into a builder sandbox, or into a sandbox with
+// NoPersonal.
 
 const (
 	// LabelPersonal is the label of a setup sandbox.
@@ -92,16 +94,20 @@ func (s *SetupInfo) check() error {
 // asked for it: the settings with the base image of the request, and its
 // template.
 type personalRequest struct {
-	agent    agents.Agent
+	agent agents.Agent
+	// def is the agent file of the agent, or nil.
+	def      *agentdef.Definition
 	settings config.Settings
 	template string
+	// pull is the pull policy of the request, for the image under the setup.
+	pull PullPolicy
 }
 
 // personalFor returns the personal setup for the sandbox sb. It is the zero
 // value when the sandbox does not get it.
 func (m *manager) personalFor(sb *Sandbox) config.Personal {
 	p := m.settings().Personal
-	if sb.NoPersonal || sb.Helper != nil || sb.Setup != nil || hasWorkloadKit(sb) || !p.Active() {
+	if sb.NoPersonal || sb.Helper != nil || sb.Builder != nil || sb.Setup != nil || hasWorkloadKit(sb) || !p.Active() {
 		return config.Personal{}
 	}
 	return p
@@ -168,7 +174,7 @@ func (m *manager) personalTemplate(ctx context.Context, e *entry, r *personalReq
 	if !alive {
 		return nil, nil, false, newError(CodeUnavailable, "", "the personal setup did not start: %v", errPullRemoved)
 	}
-	out, warnings, err = m.personalOn(cctx, sb, p, r, progress)
+	out, warnings, err = m.personalOn(cctx, e, p, r, progress)
 	removed := errors.Is(context.Cause(cctx), errPullRemoved)
 	done()
 	switch {
@@ -187,10 +193,20 @@ func (m *manager) personalTemplate(ctx context.Context, e *entry, r *personalReq
 }
 
 // personalOn is personalTemplate for the setup p.
-func (m *manager) personalOn(ctx context.Context, sb *Sandbox, p config.Personal, r *personalRequest, progress func(string)) (*personalRequest, []string, error) {
+func (m *manager) personalOn(ctx context.Context, e *entry, p config.Personal, r *personalRequest, progress func(string)) (*personalRequest, []string, error) {
+	sb, _ := m.snapshot(e)
 	base, custom, xerr := m.personalBase(r, sb.Display)
 	if xerr != nil {
 		return nil, nil, xerr
+	}
+	if custom && r.pull != "" {
+		// The pull policy is for the image of the user, and not for the
+		// image with the setup.
+		_, release, err := m.resolveTemplate(ctx, e, base, r.pull, progress)
+		if err != nil {
+			return nil, nil, err
+		}
+		release()
 	}
 	set, err := personal.Load(ctx, p, m.personalCommit)
 	if err != nil {
@@ -205,7 +221,7 @@ func (m *manager) personalOn(ctx context.Context, sb *Sandbox, p config.Personal
 		out.template = ref
 		return &out, personalNotes(set), nil
 	}
-	if out.settings, xerr = m.withBaseImage(r.settings, r.agent.Name, ref, ""); xerr != nil {
+	if out.settings, xerr = m.withBaseImage(r.settings, r.agent.Name, r.def, ref, ""); xerr != nil {
 		return nil, personalNotes(set), xerr
 	}
 	out.template = ""
@@ -227,13 +243,16 @@ func personalNotes(set *personal.Setup) []string {
 func (m *manager) personalBase(r *personalRequest, disp display.Size) (base string, custom bool, xerr *Error) {
 	want := ""
 	ref := r.template
+	owner := templateOwner(r.agent.Name, r.def, r.settings)
 	if b, ok := officialtemplates.LookupBase(ref); ok {
 		ref, want = "", b.Name
+	} else if ref == "" && r.def != nil && r.def.Image != "" {
+		ref = r.def.Image
 	} else if ref == "" {
-		ref = r.settings.AgentTemplate(r.agent.Name)
+		ref = r.settings.AgentTemplate(owner)
 	}
 	if ref == "" {
-		base, xerr = selectBase(r.settings, r.agent.Name, want, disp)
+		base, xerr = selectBase(r.settings, owner, want, disp)
 		return base, false, xerr
 	}
 	n, err := templates.NormaliseRef(ref)

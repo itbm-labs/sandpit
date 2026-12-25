@@ -1,13 +1,16 @@
 diff --git a/gone/a b/gone/a
 deleted file mode 100644
+index 78981922613b2afb6025042ff6bd878ac1994e85..0000000000000000000000000000000000000000
 --- a/gone/a
 +++ /dev/null
 @@ -1,1 +0,0 @@
 -a
 diff --git a/gone/empty b/gone/empty
 deleted file mode 100644
+index e69de29bb2d1d6434b8b29ae775ad8c2e48c5391..0000000000000000000000000000000000000000
 diff --git a/old.txt b/old.txt
 deleted file mode 100644
+index b023018cabc396e7692c70bbf5784a93d3f738ab..0000000000000000000000000000000000000000
 --- a/old.txt
 +++ /dev/null
 @@ -1,1 +0,0 @@

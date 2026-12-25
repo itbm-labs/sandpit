@@ -540,7 +540,7 @@ func TestDoctorSettings(t *testing.T) {
 	h := newHarness(t)
 	h.probes = newFakeHost(t).probes(t)
 	h.mustRun(0, "doctor")
-	if strings.Contains(h.out(), "settings ") {
+	if strings.Contains(h.out(), "  settings ") {
 		t.Errorf("doctor has a settings line with no file:\n%s", h.out())
 	}
 	file := h.paths.SettingsFile()
@@ -556,6 +556,9 @@ func TestDoctorSettings(t *testing.T) {
 		{"resources:\n  memroy: 8GiB\n  x: 1\n", 0, []string{
 			"warn  settings ", file + `: line 2 has the unknown key "resources.memroy", which has no effect. Did you mean "resources.memory"?`,
 			`line 3 has the unknown key "resources.x"`, "Hint: Correct the key, or remove it.",
+		}},
+		{"approvals:\n  timeout: 100h\n", 0, []string{
+			"warn  settings ", file + ": approvals.timeout must be from 1s to 24h, not 100h", "Hint: Correct the value: sandpit settings edit",
 		}},
 		{"backend: krun\n", 1, []string{"fail  settings ", "the settings file has an error", "a new daemon does not start"}},
 	} {

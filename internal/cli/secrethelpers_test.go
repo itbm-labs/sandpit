@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -145,10 +146,10 @@ func TestSecretSetCustomHelper(t *testing.T) {
 		t.Errorf("exists: exit %d, %q", code, h.errs())
 	}
 	h.srv.Lock()
-	host := h.srv.CustomSecrets["global/jira"].Host
+	hosts := strs(h.srv.CustomSecrets["global/jira"].Hosts)
 	h.srv.Unlock()
-	if host != "jira.example.com" {
-		t.Errorf("host %q", host)
+	if !slices.Equal(hosts, []string{"jira.example.com"}) {
+		t.Errorf("hosts %q", hosts)
 	}
 
 	// An unknown helper makes nothing.

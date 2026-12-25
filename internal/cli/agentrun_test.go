@@ -100,6 +100,7 @@ func TestRunPromptErrors(t *testing.T) {
 		{[]string{"run", "claude", "--prompt", "x", "-d"}, "--detach"},
 		{[]string{"run", "shell", "--prompt", "x"}, "the agent shell cannot run a prompt"},
 		{[]string{"run", "shell", "--continue"}, "the agent shell has no conversation"},
+		{[]string{"run", "droid", "--continue", "--prompt", "x"}, "the agent droid cannot continue a conversation with --prompt"},
 	} {
 		if code := h.run(tc.args...); code != 125 || !strings.Contains(h.errs(), tc.want) {
 			t.Errorf("%.60q: exit %d, %.300s", tc.args, code, h.errs())

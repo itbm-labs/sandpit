@@ -6,8 +6,12 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.review_apply_item import ReviewApplyItem
+    from ..models.review_git_changes import ReviewGitChanges
+    from ..models.review_ignored_changes import ReviewIgnoredChanges
 
 
 T = TypeVar("T", bound="ReviewApplyResult")
@@ -22,6 +26,11 @@ class ReviewApplyResult:
         applied (int):
         refused (int):
         conflicts (int):
+        git (ReviewGitChanges | Unset): The changes in the `.git` folders of the sandbox that are not in the
+            list. They are private to the sandbox, because the daemon never
+            applies them. The counts come from the guest, so they are untrusted.
+        ignored (ReviewIgnoredChanges | Unset): The changes of the paths that `.gitignore` ignores and that are not in
+            the list.
     """
 
     items: list[ReviewApplyItem]
@@ -29,6 +38,8 @@ class ReviewApplyResult:
     applied: int
     refused: int
     conflicts: int
+    git: ReviewGitChanges | Unset = UNSET
+    ignored: ReviewIgnoredChanges | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +56,14 @@ class ReviewApplyResult:
 
         conflicts = self.conflicts
 
+        git: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.git, Unset):
+            git = self.git.to_dict()
+
+        ignored: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.ignored, Unset):
+            ignored = self.ignored.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -56,12 +75,18 @@ class ReviewApplyResult:
                 "conflicts": conflicts,
             }
         )
+        if git is not UNSET:
+            field_dict["git"] = git
+        if ignored is not UNSET:
+            field_dict["ignored"] = ignored
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.review_apply_item import ReviewApplyItem  # noqa: PLC0415
+        from ..models.review_git_changes import ReviewGitChanges  # noqa: PLC0415
+        from ..models.review_ignored_changes import ReviewIgnoredChanges  # noqa: PLC0415
 
         d = dict(src_dict)
         items = []
@@ -79,12 +104,28 @@ class ReviewApplyResult:
 
         conflicts = d.pop("conflicts")
 
+        _git = d.pop("git", UNSET)
+        git: ReviewGitChanges | Unset
+        if isinstance(_git, Unset):
+            git = UNSET
+        else:
+            git = ReviewGitChanges.from_dict(_git)
+
+        _ignored = d.pop("ignored", UNSET)
+        ignored: ReviewIgnoredChanges | Unset
+        if isinstance(_ignored, Unset):
+            ignored = UNSET
+        else:
+            ignored = ReviewIgnoredChanges.from_dict(_ignored)
+
         review_apply_result = cls(
             items=items,
             dry_run=dry_run,
             applied=applied,
             refused=refused,
             conflicts=conflicts,
+            git=git,
+            ignored=ignored,
         )
 
         review_apply_result.additional_properties = d

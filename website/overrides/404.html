@@ -1,0 +1,16 @@
+{#- The page for an address that does not exist. -#}
+{% extends "main.html" %}
+
+{% block htmltitle %}
+<title>Page not found - {{ config.site_name }}</title>
+{% endblock %}
+
+{% block content %}
+<h1>Page not found</h1>
+<p>The site has no page at this address. The page can have a new name.</p>
+<ul>
+  <li><a href="{{ '.' | url }}">Go to the home page</a></li>
+  <li><a href="{{ 'all-pages/' | url }}">See the list of all pages</a></li>
+  <li>Press <code>/</code> to search.</li>
+</ul>
+{% endblock %}

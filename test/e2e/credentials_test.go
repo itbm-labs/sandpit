@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -292,6 +293,20 @@ func headerValues(h http.Header) string {
 	return b.String()
 }
 
+// gunzip returns the text of a gzip body.
+func gunzip(t testing.TB, body string) string {
+	t.Helper()
+	zr, err := gzip.NewReader(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("the body of %d bytes is not gzip: %v", len(body), err)
+	}
+	text, err := io.ReadAll(io.LimitReader(zr, 1<<20))
+	if err != nil {
+		t.Fatalf("read the gzip body of %d bytes: %v", len(body), err)
+	}
+	return string(text)
+}
+
 // TestCredentials checks the credential proxy against a fake
 // api.anthropic.com (see FakeNet): injection of the real value on the
 // forward and the transparent paths, removal of the real value from the
@@ -329,7 +344,8 @@ func TestCredentials(t *testing.T) {
 
 	// call sends a request with the placeholder to the fake API, and
 	// checks the request that the server got and the answer that the
-	// guest got. It returns the server request.
+	// guest got. A path with gzip=1 gives a compressed answer, and the
+	// gateway keeps the compression. It returns the server request.
 	call := func(t *testing.T, path string, direct bool, current string, headers ...string) SeenRequest {
 		t.Helper()
 		before := len(f.RequestsTo("api.anthropic.com"))
@@ -338,12 +354,19 @@ func TestCredentials(t *testing.T) {
 			Direct:  direct,
 			Headers: append([]string{"x-api-key: $ANTHROPIC_API_KEY", "anthropic-version: 2023-06-01"}, headers...),
 		}, http.StatusOK)
+		body := g.Body
+		if strings.Contains(path, "gzip=1") {
+			if !strings.Contains(g.Res.Stderr, "Content-Encoding: gzip") {
+				t.Errorf("the answer is not compressed:\n%s", g.Res.Stderr)
+			}
+			body = gunzip(t, body)
+		}
 		for _, v := range reals {
-			if strings.Contains(g.Res.Stdout+g.Res.Stderr, v) {
+			if strings.Contains(g.Res.Stdout+g.Res.Stderr+body, v) {
 				t.Errorf("the guest got a real secret in the answer (direct %v):\n%s", direct, g.Res)
 			}
 		}
-		e, err := f.ParseEcho(g.Body)
+		e, err := f.ParseEcho(body)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -53,13 +53,13 @@ func TestCustomSecretBindings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "stripe", Host: "api.stripe.com", Env: []string{"STRIPE_API_KEY"}, Prefix: "sk_test_"})
+	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "stripe", Hosts: []string{"api.stripe.com"}, Env: []string{"STRIPE_API_KEY"}, Prefix: "sk_test_"})
 	set(secrets.ScopeGlobal, "stripe", stripeValue)
 	// A definition with no value gets a binding, but no guest variable.
-	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "novalue", Host: "novalue.example.com", Prefix: credentials.DefaultCustomPrefix})
+	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "novalue", Hosts: []string{"novalue.example.com"}, Prefix: credentials.DefaultCustomPrefix})
 	// A custom variable wins over the variable of a built-in service.
 	set(secrets.ScopeGlobal, "github", ghValue)
-	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "other-git", Host: "git.example.com", Env: []string{"GH_TOKEN"}, Prefix: credentials.DefaultCustomPrefix})
+	put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "other-git", Hosts: []string{"git.example.com"}, Env: []string{"GH_TOKEN"}, Prefix: credentials.DefaultCustomPrefix})
 	set(secrets.ScopeGlobal, "other-git", otherValue)
 
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "custom")})
@@ -104,7 +104,7 @@ func TestCustomSecretBindings(t *testing.T) {
 
 	// A definition of the sandbox scope after the create: the next start
 	// adds its binding and keeps the other placeholders.
-	put(credentials.Custom{Scope: sb.Name, Name: "jira", Host: "jira.example.com:8443", Env: []string{"JIRA_TOKEN"}, Prefix: credentials.DefaultCustomPrefix})
+	put(credentials.Custom{Scope: sb.Name, Name: "jira", Hosts: []string{"jira.example.com:8443"}, Env: []string{"JIRA_TOKEN"}, Prefix: credentials.DefaultCustomPrefix})
 	set(sb.Name, "jira", jiraValue)
 	env = start()
 	now := customBindings(te.get(sb.ID))
@@ -160,5 +160,73 @@ func TestCustomSecretsNoStore(t *testing.T) {
 	if n := len(customBindings(te.get(sb.ID))); n != 0 {
 		t.Errorf("%d custom bindings with no store", n)
 	}
+	te.mustOp(te.m.Remove(context.Background(), sb.ID, true))
+}
+
+// TestReuseNoCredentials checks a create with no credentials for a workspace
+// whose sandbox has credentials: it must not give that sandbox.
+func TestReuseNoCredentials(t *testing.T) {
+	te := newTestEnv(t)
+	ws, clean := workspaceDir(t, "with"), workspaceDir(t, "without")
+	te.create(CreateRequest{Agent: "claude", Workspace: ws})
+	_, err := te.m.Create(context.Background(), CreateRequest{Agent: "claude", Workspace: ws, NoCredentials: true})
+	if e := wantCode(t, err, CodeConflict); !strings.Contains(e.Message, "exists with credentials") {
+		t.Errorf("message %q", e.Message)
+	}
+	// A sandbox with no credentials is fine for the two requests.
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: clean, NoCredentials: true})
+	for _, none := range []bool{true, false} {
+		if again := te.create(CreateRequest{Agent: "claude", Workspace: clean, NoCredentials: none}); again.ID != sb.ID || !again.NoCredentials {
+			t.Errorf("no credentials %v: got %s, NoCredentials %v", none, again.ID, again.NoCredentials)
+		}
+	}
+}
+
+// TestCreateNoCredentials checks a sandbox with no credentials, as the
+// builder sandboxes of template build: no start gives it a binding for a
+// service of its agent or for a custom secret.
+func TestCreateNoCredentials(t *testing.T) {
+	store, err := credentials.OpenCustomStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	te := newTestEnv(t, func(_ *testEnv, o *Options) { o.CustomSecrets = store })
+	put := func(name, env string) {
+		t.Helper()
+		if _, err := store.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: name, Hosts: []string{name + ".example.com"}, Env: []string{env}, Prefix: credentials.DefaultCustomPrefix}); err != nil {
+			t.Fatal(err)
+		}
+		if err := te.sec.Set(secrets.ScopeGlobal, name, []byte("REALREALREALREAL1234")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := te.sec.Set(secrets.ScopeGlobal, "github", []byte("ghp_REALREALREALREALREALREAL")); err != nil {
+		t.Fatal(err)
+	}
+	put("jira", "JIRA_TOKEN")
+
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "nocreds"), NoCredentials: true})
+	check := func(when string) {
+		t.Helper()
+		te.mustOp(te.m.Start(context.Background(), sb.ID))
+		if got := te.get(sb.ID); !got.NoCredentials || (got.Creds != nil && len(got.Creds.Bindings) != 0) {
+			t.Errorf("%s: NoCredentials %v, credentials %+v", when, got.NoCredentials, got.Creds)
+		}
+		env := te.drv.spec(sb.ID).Guest.Env
+		for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN", "JIRA_TOKEN", "STRIPE_API_KEY"} {
+			if v, ok := env[name]; ok {
+				t.Errorf("%s: the guest has %s=%s", when, name, v)
+			}
+		}
+		te.mustOp(te.m.Stop(context.Background(), sb.ID, 0))
+	}
+	check("the first start")
+	put("stripe", "STRIPE_API_KEY")
+	check("a start after a new custom secret")
+	te.m.Close()
+	o := te.options()
+	o.CustomSecrets = store
+	te.open(o)
+	check("a start after a restart of the manager")
 	te.mustOp(te.m.Remove(context.Background(), sb.ID, true))
 }

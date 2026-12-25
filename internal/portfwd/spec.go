@@ -9,32 +9,33 @@ import (
 )
 
 // MaxSpec is the longest port spec that ParseSpec and ParseHostSpec read.
-// The longest correct spec is shorter than 64 bytes.
+// The longest correct spec is shorter than 80 bytes.
 const MaxSpec = 128
 
 // The forms and the examples of a port spec, for the hints.
 const (
 	// SpecForm is the form of a publish spec (ParseSpec).
-	SpecForm = "[HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]"
+	SpecForm = "[[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp]"
 	// HostSpecForm is the form of a host spec (ParseHostSpec).
-	HostSpecForm = "[HOST_IP:]HOST_PORT"
+	HostSpecForm = "[HOST_IP:]HOST_PORT[:GUEST_PORT]"
 
 	specExample     = "8080:3000"
 	hostSpecExample = "8080"
 )
 
-// Spec is a port spec from the user, for example "127.0.0.1:8080:3000" for
-// the command "sandpit port publish" or for the ports of an environment
-// file. ParseSpec and ParseHostSpec return it in the normal form of
-// Mapping.Validate.
+// Spec is one port of a port spec from the user, for example
+// "127.0.0.1:8080:3000" for the command "sandpit port publish" or for the
+// ports of an environment file. ParseSpec and ParseHostSpec return it in
+// the normal form of Mapping.Validate.
 type Spec struct {
 	// HostIP is the host address. It is not valid when the spec has no
 	// host address. The daemon then uses DefaultHostIP.
 	HostIP netip.Addr
-	// HostPort is the host port, from 1 to 65535.
+	// HostPort is the host port. 0 means that the daemon selects a free
+	// host port (Registry.ReserveFree). It is never 0 in a host spec.
 	HostPort uint16
-	// GuestPort is the guest port, from 1 to 65535. It is 0 in a host
-	// spec.
+	// GuestPort is the guest port, from 1 to 65535. In a host spec, 0
+	// means each guest port.
 	GuestPort uint16
 }
 
@@ -48,16 +49,21 @@ func (p Spec) Host() string {
 }
 
 // String returns p in the form of ParseSpec, for example
-// 127.0.0.1:8080:3000/tcp. For a host spec, it returns the host part.
+// 127.0.0.1:8080:3000/tcp, or 3000/tcp for a free host port. For a host
+// spec with no guest port, it returns the host part.
 func (p Spec) String() string {
-	if p.GuestPort == 0 {
+	switch {
+	case p.GuestPort == 0:
 		return p.Host()
+	case p.HostPort == 0 && !p.HostIP.IsValid():
+		return fmt.Sprintf("%d/%s", p.GuestPort, ProtocolTCP)
 	}
 	return fmt.Sprintf("%s:%d/%s", p.Host(), p.GuestPort, ProtocolTCP)
 }
 
 // Mapping returns the mapping of p in its normal form. With no host
-// address, the mapping has DefaultHostIP.
+// address, the mapping has DefaultHostIP. A free host port gives the host
+// port 0, which only Registry.ReserveFree accepts.
 func (p Spec) Mapping() Mapping {
 	ip := p.HostIP
 	if !ip.IsValid() {
@@ -99,98 +105,132 @@ func (sp specParser) fail(hint, format string, args ...any) error {
 	return errInvalid(hint, "bad port %q: %s", spec, fmt.Sprintf(format, args...))
 }
 
-// ParseSpec parses a publish spec: [HOST_IP:]HOST_PORT:GUEST_PORT[/tcp].
-// An IPv6 HOST_IP is in brackets, for example [::1]:8080:3000. HOST_IP
-// must be an IP address, so localhost is not correct. The case of the
-// protocol does not matter.
+// ParseSpec parses a publish spec: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp].
+// An IPv6 HOST_IP is in brackets, for example [::1]:8080:3000. HOST_IP is
+// an IP address or localhost, which is 127.0.0.1. The case of the protocol
+// does not matter.
+//
+// With GUEST_PORT alone, or with 0 or nothing as the HOST_PORT, the daemon
+// selects a free host port: the Spec has the host port 0.
+//
+// HOST_PORT and GUEST_PORT can be ranges with the same number of ports,
+// for example 8000-8010:3000-3010. A range has at most MaxMappings ports.
+// ParseSpec returns one Spec for each port, in the order of the range.
 //
 // The error is an *Error of the kind ErrInvalid. Its message starts with
 // "bad port" and the quoted spec, and its hint tells the correct form.
-func ParseSpec(s string) (Spec, error) {
+func ParseSpec(s string) ([]Spec, error) {
 	sp := specParser{spec: s}
-	if len(s) > MaxSpec {
-		return Spec{}, sp.fail("", "the spec is longer than %d bytes", MaxSpec)
-	}
-	body, proto, hasProto := strings.Cut(s, "/")
-	switch {
-	case hasProto && proto == "":
-		return Spec{}, sp.fail("Write /tcp, or leave out the protocol.", "the protocol after / is empty")
-	case strings.ContainsRune(proto, ':'):
-		return Spec{}, sp.fail("", "the protocol must come last, after the guest port")
-	}
-	i := strings.LastIndexByte(body, ':')
-	if i < 0 {
-		return Spec{}, sp.fail("", "give a host port and a guest port")
-	}
-	p, err := sp.parseHost(body[:i])
+	ip, ports, proto, err := sp.split()
 	if err != nil {
-		return Spec{}, err
+		return nil, err
 	}
-	if p.GuestPort, err = sp.parsePort(body[i+1:], "guest port"); err != nil {
-		return Spec{}, err
+	var host portRange
+	guest := ports[0]
+	if len(ports) == 2 {
+		guest = ports[1]
+		if ports[0] != "" || !ip.IsValid() {
+			if host, err = sp.parseRange(ports[0], "host port"); err != nil {
+				return nil, err
+			}
+		}
+	} else if ip.IsValid() {
+		at := netip.AddrPortFrom(ip, 8080).String()
+		free := netip.AddrPortFrom(ip, 0).String()
+		return nil, sp.fail("Give a host port, for example "+at+":3000. For a free host port, use "+free+":3000.",
+			"the spec has a host address and only one port")
 	}
-	return sp.validate(p, proto)
+	g, err := sp.parseRange(guest, "guest port")
+	if err != nil {
+		return nil, err
+	}
+	return sp.specs(ip, host, g, proto)
 }
 
 // ParseHostSpec parses a host spec, as for "sandpit port rm":
-// [HOST_IP:]HOST_PORT. An IPv6 HOST_IP is in brackets, for example
-// [::1]:8080. The errors are as for ParseSpec.
-func ParseHostSpec(s string) (Spec, error) {
+// [HOST_IP:]HOST_PORT[:GUEST_PORT]. The rules and the errors are as for
+// ParseSpec, but the host port is not 0. With no guest port, the GuestPort
+// of each Spec is 0.
+func ParseHostSpec(s string) ([]Spec, error) {
 	sp := specParser{spec: s, hostOnly: true}
-	if len(s) > MaxSpec {
-		return Spec{}, sp.fail("", "the spec is longer than %d bytes", MaxSpec)
-	}
-	if q, err := ParseSpec(s); err == nil {
-		return Spec{}, sp.fail("Use "+HostSpecForm+", for example "+q.Host()+".", "give only the host part of the port, with no guest port")
-	}
-	if strings.Contains(s, "/") {
-		return Spec{}, sp.fail("", "give only the host part of the port, with no protocol")
-	}
-	p, err := sp.parseHost(s)
+	ip, ports, proto, err := sp.split()
 	if err != nil {
-		return Spec{}, err
+		return nil, err
 	}
-	return sp.validate(p, "")
+	host, err := sp.parseRange(ports[0], "host port")
+	if err != nil {
+		return nil, err
+	}
+	var guest portRange
+	if len(ports) == 2 {
+		if guest, err = sp.parseRange(ports[1], "guest port"); err != nil {
+			return nil, err
+		}
+	}
+	return sp.specs(ip, host, guest, proto)
 }
 
-// parseHost parses [HOST_IP:]HOST_PORT.
-func (sp specParser) parseHost(s string) (Spec, error) {
-	var (
-		p       Spec
-		ip      string
-		port    string
-		hasIP   bool
-		bracket bool
-	)
+// split splits a spec into its host address (not valid when the spec has
+// none), its one or two port fields and its protocol.
+func (sp specParser) split() (ip netip.Addr, ports []string, proto string, err error) {
+	none := netip.Addr{}
+	if len(sp.spec) > MaxSpec {
+		return none, nil, "", sp.fail("", "the spec is longer than %d bytes", MaxSpec)
+	}
+	s, proto, hasProto := strings.Cut(sp.spec, "/")
 	switch {
-	case strings.HasPrefix(s, "["):
+	case hasProto && proto == "":
+		return none, nil, "", sp.fail("Write /tcp, or leave out the protocol.", "the protocol after / is empty")
+	case strings.ContainsRune(proto, ':'):
+		return none, nil, "", sp.fail("", "the protocol must come last, after the guest port")
+	case s == "" && sp.hostOnly:
+		return none, nil, "", sp.fail("", "the host port is empty")
+	case s == "":
+		return none, nil, "", sp.fail("", "the guest port is empty")
+	}
+	if strings.HasPrefix(s, "[") {
 		end := strings.IndexByte(s, ']')
 		if end < 0 {
-			return p, sp.fail("Put an IPv6 address in brackets, for example [::1]:"+sp.example()+".", "the IPv6 address has no closing bracket")
+			return none, nil, "", sp.fail("Put an IPv6 address in brackets, for example [::1]:"+sp.example()+".", "the IPv6 address has no closing bracket")
 		}
 		rest, ok := strings.CutPrefix(s[end+1:], ":")
 		if !ok {
-			return p, sp.fail("Give the host port after the address, for example [::1]:"+sp.example()+".", "no host port after the address")
+			return none, nil, "", sp.fail("Give the host port after the address, for example [::1]:"+sp.example()+".", "no host port after the address")
 		}
-		ip, port, hasIP, bracket = s[1:end], rest, true, true
-	case strings.Count(s, ":") == 0:
-		port = s
-	case strings.Count(s, ":") == 1:
-		ip, port, _ = strings.Cut(s, ":")
-		hasIP = true
-	default:
-		return p, sp.fail("Put an IPv6 address in brackets, for example [::1]:"+sp.example()+".", "an IPv6 address must be in brackets")
-	}
-	if hasIP {
-		addr, err := sp.parseIP(ip, bracket)
-		if err != nil {
-			return p, err
+		if ip, err = sp.parseIP(s[1:end], true); err != nil {
+			return none, nil, "", err
 		}
-		p.HostIP = addr
+		if ports = strings.Split(rest, ":"); len(ports) > 2 {
+			return none, nil, "", sp.fail("", "too many ports after the host address")
+		}
+		return ip, ports, proto, nil
 	}
-	var err error
-	p.HostPort, err = sp.parsePort(port, "host port")
-	return p, err
+	ports = strings.Split(s, ":")
+	if len(ports) > 2 {
+		// An IPv6 address with no brackets: the spec, or the spec with
+		// no guest port, or the spec with no ports.
+		for v := s; strings.Contains(v, ":"); v = v[:strings.LastIndexByte(v, ':')] {
+			if a, err := netip.ParseAddr(v); err == nil && a.Is6() {
+				return none, nil, "", sp.fail("Put an IPv6 address in brackets, for example [::1]:"+sp.example()+".", "an IPv6 address must be in brackets")
+			}
+		}
+	}
+	switch {
+	case len(ports) > 3:
+		return none, nil, "", sp.fail("", "the spec has too many parts")
+	case len(ports) == 3, len(ports) == 2 && isAddr(ports[0]):
+		if ip, err = sp.parseIP(ports[0], false); err != nil {
+			return none, nil, "", err
+		}
+		ports = ports[1:]
+	}
+	return ip, ports, proto, nil
+}
+
+// isAddr tells if the first field of a spec with two fields is a host
+// address and not a port.
+func isAddr(s string) bool {
+	return strings.EqualFold(s, localhost) || strings.Contains(s, ".")
 }
 
 // parseIP parses the host address of a spec. bracket tells if the address
@@ -199,13 +239,12 @@ func (sp specParser) parseIP(s string, bracket bool) (netip.Addr, error) {
 	switch {
 	case s == "":
 		return netip.Addr{}, sp.fail("Leave out HOST_IP to use 127.0.0.1, or give an IP address.", "the host address is empty")
-	case strings.EqualFold(s, "localhost"):
-		return netip.Addr{}, sp.fail("Use 127.0.0.1 or [::1], for example 127.0.0.1:"+sp.example()+".",
-			"the host address must be an IP address, not localhost")
+	case strings.EqualFold(s, localhost) && !bracket:
+		return DefaultHostIP(), nil
 	}
 	ip, err := netip.ParseAddr(s)
 	if err != nil {
-		return netip.Addr{}, sp.fail("Use an IP address, for example 127.0.0.1 or [::1]. A host name is not correct.",
+		return netip.Addr{}, sp.fail("Use an IP address or localhost, for example 127.0.0.1 or [::1]. Another host name is not correct.",
 			"the host address %q is not an IP address", s)
 	}
 	if bracket != ip.Is6() {
@@ -218,9 +257,48 @@ func (sp specParser) parseIP(s string, bracket bool) (netip.Addr, error) {
 	return ip, nil
 }
 
+// portRange is a range of ports, with both ends. The zero value is the
+// port 0.
+type portRange struct{ first, last uint16 }
+
+// len returns the number of ports of r.
+func (r portRange) len() int { return int(r.last) - int(r.first) + 1 }
+
+// String returns r in the form of a spec.
+func (r portRange) String() string {
+	if r.first == r.last {
+		return strconv.Itoa(int(r.first))
+	}
+	return fmt.Sprintf("%d-%d", r.first, r.last)
+}
+
+// parseRange parses a port, or a range of ports such as 3000-3010. what is
+// "host port" or "guest port".
+func (sp specParser) parseRange(s, what string) (portRange, error) {
+	a, b, isRange := strings.Cut(s, "-")
+	first, err := sp.parsePort(a, what, isRange)
+	if err != nil || !isRange {
+		return portRange{first, first}, err
+	}
+	last, err := sp.parsePort(b, what, true)
+	if err != nil {
+		return portRange{}, err
+	}
+	r := portRange{first, last}
+	switch {
+	case last < first:
+		return portRange{}, sp.fail(fmt.Sprintf("Give the lower port first: %d-%d.", last, first), "the range of %ss %s ends before it starts", what, r)
+	case r.len() > MaxMappings:
+		return portRange{}, sp.fail(fmt.Sprintf("A sandbox can have at most %d published ports. Give a smaller range.", MaxMappings),
+			"the range of %ss %s has %d ports, more than %d", what, r, r.len(), MaxMappings)
+	}
+	return r, nil
+}
+
 // parsePort parses a port from 1 to 65535. what is "host port" or "guest
-// port".
-func (sp specParser) parsePort(s, what string) (uint16, error) {
+// port". The host port of a publish spec can also be 0, but not in a
+// range.
+func (sp specParser) parsePort(s, what string, inRange bool) (uint16, error) {
 	if s == "" {
 		return 0, sp.fail("", "the %s is empty", what)
 	}
@@ -228,8 +306,8 @@ func (sp specParser) parsePort(s, what string) (uint16, error) {
 		return 0, sp.fail("", "the %s %q is not a number from 1 to 65535", what, s)
 	}
 	n, _ := strconv.Atoi(s)
-	if n == 0 && what == "host port" {
-		return 0, sp.fail("Give a host port from 1 to 65535. Sandpit does not select a free host port.", "host port 0 is not correct")
+	if n == 0 && what == "host port" && !sp.hostOnly && !inRange {
+		return 0, nil
 	}
 	if n < 1 || n > 65535 {
 		return 0, sp.fail("", "the %s %s is not from 1 to 65535", what, s)
@@ -237,11 +315,38 @@ func (sp specParser) parsePort(s, what string) (uint16, error) {
 	return uint16(n), nil
 }
 
+// specs returns one Spec for each port of the ranges. A zero host range
+// means a free host port for each guest port. A zero guest range means no
+// guest port, in a host spec.
+func (sp specParser) specs(ip netip.Addr, host, guest portRange, proto string) ([]Spec, error) {
+	n := max(host.len(), guest.len())
+	if host.first != 0 && guest.first != 0 && host.len() != guest.len() {
+		return nil, sp.fail(fmt.Sprintf("Give two ranges with the same number of ports, for example 8000-%d:3000-%d.", 8000+n-1, 3000+n-1),
+			"the host range %s and the guest range %s do not have the same number of ports", host, guest)
+	}
+	out := make([]Spec, n)
+	for i := range out {
+		p := Spec{HostIP: ip}
+		if host.first != 0 {
+			p.HostPort = host.first + uint16(i)
+		}
+		if guest.first != 0 {
+			p.GuestPort = guest.first + uint16(i)
+		}
+		p, err := sp.validate(p, proto)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = p
+	}
+	return out, nil
+}
+
 // validate applies the rules of Mapping.Validate to p, and returns p in
 // their normal form. For example, an IPv4-mapped IPv6 address becomes the
 // IPv4 address.
 func (sp specParser) validate(p Spec, proto string) (Spec, error) {
-	m := Mapping{HostIP: p.HostIP, HostPort: p.HostPort, GuestPort: max(p.GuestPort, 1), Protocol: proto}
+	m := Mapping{HostIP: p.HostIP, HostPort: max(p.HostPort, 1), GuestPort: max(p.GuestPort, 1), Protocol: proto}
 	v, err := m.Validate()
 	if err != nil {
 		var pe *Error

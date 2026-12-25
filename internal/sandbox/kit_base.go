@@ -10,6 +10,7 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	"github.com/opencontainers/go-digest"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/display"
@@ -19,13 +20,15 @@ import (
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
-// Mixin kits on a built-in agent.
+// Mixin kits on an agent with no workload kit: a built-in agent, or an agent
+// file of the user with no kits of its own.
 //
 // When no kit of a request is a workload kit, the template of the agent of
 // the request takes the place of the workload kit (package kits, agent
-// bases). The manager knows the kind of a kit only after the pull, so
-// composeKits decides it (kitBaseOf). The sandbox then stays a sandbox of
-// the built-in agent: it keeps the network rules, the preset, the
+// bases). It is the template of a create with no kits (createTemplate), also
+// for an agent file with install lines. The manager knows the kind of a kit
+// only after the pull, so composeKits decides it (kitBaseOf). The sandbox
+// then stays a sandbox of the agent: it keeps the network rules, the preset, the
 // credentials, the Git identity, the agent configuration and the Docker
 // Engine that it has with no kits. The kits only add to it:
 //
@@ -80,14 +83,15 @@ func hasWorkloadKit(sb *Sandbox) bool { return sb.Kit != nil && sb.Kit.Base == n
 // when no kit is a workload kit.
 type kitBaseRequest struct {
 	agent agents.Agent
+	// def is the agent file of the agent, or nil.
+	def *agentdef.Definition
 	// template is the template that the user gave, or "", and image is the
 	// base image (CreateRequest.BaseImage).
 	template, image string
 	// settings are the settings with the base image of the request.
 	settings config.Settings
-	// ref is the template, or "" when version gives it.
-	ref     string
-	version *agentVersion
+	// templateChoice is the template, and how the daemon makes it.
+	templateChoice
 	// err tells why there is no template. It counts only when no kit is a
 	// workload kit.
 	err *Error
@@ -102,12 +106,12 @@ type kitBase struct {
 
 // newKitBaseRequest finds the template of the agent as a create with no
 // kits does. An error is in the result.
-func (m *manager) newKitBaseRequest(ag agents.Agent, s config.Settings, template string, disp display.Size) *kitBaseRequest {
-	ref, _, version, xerr := m.createTemplate(ag, s, template, disp)
-	if xerr == nil && version == nil {
-		xerr = m.checkOfficial(ref)
+func (m *manager) newKitBaseRequest(ag agents.Agent, def *agentdef.Definition, s config.Settings, template string, disp display.Size) *kitBaseRequest {
+	c, _, xerr := m.createTemplate(ag, def, s, template, disp)
+	if xerr == nil && c.version == nil {
+		xerr = m.checkOfficial(m.neededTemplate(c.ref, c.build))
 	}
-	return &kitBaseRequest{agent: ag, template: template, settings: s, ref: ref, version: version, err: xerr}
+	return &kitBaseRequest{agent: ag, def: def, template: template, settings: s, templateChoice: c, err: xerr}
 }
 
 // kitBaseOf returns the agent template for the kits of kr, or nil when a
@@ -141,16 +145,21 @@ func (m *manager) kitBaseOf(ctx context.Context, e *entry, kr *kitRequest, rec k
 		return nil, kr.base.err
 	}
 	req := kr.base
-	p, notes, ok, err := m.personalTemplate(ctx, e, &personalRequest{agent: req.agent, settings: req.settings, template: req.template}, progress)
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		if req = m.newKitBaseRequest(p.agent, p.settings, p.template, sb.Display); req.err != nil {
-			return nil, req.err
+	pr := &personalRequest{agent: req.agent, def: req.def, settings: req.settings, template: req.template}
+	b := &kitBase{}
+	if req.build == nil {
+		p, notes, ok, err := m.personalTemplate(ctx, e, pr, progress)
+		if err != nil {
+			return nil, err
 		}
+		if ok {
+			if req = m.newKitBaseRequest(p.agent, p.def, p.settings, p.template, sb.Display); req.err != nil {
+				return nil, req.err
+			}
+		}
+		b.warnings = notes
 	}
-	b := &kitBase{ref: req.ref, warnings: notes}
+	b.ref = req.ref
 	if v := req.version; v != nil {
 		var warning string
 		if b.ref, warning, err = m.resolveVersion(ctx, e, v, progress); err != nil {
@@ -159,8 +168,23 @@ func (m *manager) kitBaseOf(ctx context.Context, e *entry, kr *kitRequest, rec k
 		if warning != "" {
 			b.warnings = append(b.warnings, warning)
 		}
+		if req.build != nil {
+			if b.ref, err = req.build.setBase(b.ref); err != nil {
+				return nil, err
+			}
+		}
 	}
-	got, release, err := m.resolveTemplate(ctx, e, b.ref, progress)
+	var (
+		got     pulled
+		release func()
+	)
+	if req.build != nil {
+		var notes []string
+		got.tpl, got.ref, notes, release, err = m.buildPersonal(ctx, e, pr, req.build, b.ref, "", progress)
+		b.warnings = append(b.warnings, notes...)
+	} else {
+		got, release, err = m.resolveTemplate(ctx, e, b.ref, "", progress)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -176,9 +200,33 @@ func (m *manager) kitBaseOf(ctx context.Context, e *entry, kr *kitRequest, rec k
 	return b, nil
 }
 
-// stored returns the template as the workload of a composition.
-func (b *kitBase) stored(agent string) (*kits.Stored, error) {
-	manifest, err := kits.AgentManifest(b.Manifest, agent, templates.AgentVersion(b.Template.Config.Labels))
+// extends returns the built-in agent that the agent file def extends, for
+// kits.AgentManifest. def can be nil.
+func extends(def *agentdef.Definition) []string {
+	if def == nil || def.Extends == "" {
+		return nil
+	}
+	return []string{def.Extends}
+}
+
+// planBase returns the base of the agent with no template. def is its agent
+// file, or nil.
+func planBase(agent string, def *agentdef.Definition) (*kits.Stored, *Error) {
+	official := agent
+	if ext := extends(def); ext != nil {
+		official = ext[0]
+	}
+	st, err := kits.PlanBase(agent, pinnedAgentVersion(official), goruntime.GOARCH, extends(def)...)
+	if err != nil {
+		return nil, asError(grantKitError(err), CodeInvalid)
+	}
+	return st, nil
+}
+
+// stored returns the template as the workload of a composition. def is the
+// agent file of the agent, or nil.
+func (b *kitBase) stored(agent string, def *agentdef.Definition) (*kits.Stored, error) {
+	manifest, err := kits.AgentManifest(b.Manifest, agent, templates.AgentVersion(b.Template.Config.Labels), extends(def)...)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +247,7 @@ const planShell = "shell"
 // workload kit, for a grant or an inspection: it needs no template. The
 // agent "" is the shell. An error of a kit gives refs as they are, and the
 // composition then gives the error.
-func planAgentBase(ctx context.Context, refs []kits.RefArgs, src kits.Source, agent string) ([]kits.RefArgs, kits.Source, *Error) {
+func (m *manager) planAgentBase(ctx context.Context, refs []kits.RefArgs, src kits.Source, agent string) ([]kits.RefArgs, kits.Source, *Error) {
 	for _, r := range refs {
 		if kits.IsAgentRef(r.Ref) {
 			return nil, nil, errAgentRef(r.Ref)
@@ -212,13 +260,13 @@ func planAgentBase(ctx context.Context, refs []kits.RefArgs, src kits.Source, ag
 	if agent == "" {
 		agent = planShell
 	}
-	ag, xerr := lookupAgent(agent)
+	ag, def, xerr := m.resolveAgent(agent)
 	if xerr != nil {
 		return nil, nil, xerr
 	}
-	st, err := kits.PlanBase(ag.Name, pinnedAgentVersion(ag.Name), goruntime.GOARCH)
-	if err != nil {
-		return nil, nil, asError(grantKitError(err), CodeInvalid)
+	st, xerr := planBase(ag.Name, def)
+	if xerr != nil {
+		return nil, nil, xerr
 	}
 	refs, src = withAgentBase(refs, src, ag.Name, st)
 	return refs, src, nil
@@ -271,6 +319,11 @@ func (m *manager) useKitBase(e *entry, p *createPlan, cp *composed) error {
 		if sb.AgentConfig != nil && *sb.AgentConfig {
 			return errKitAgentConfig()
 		}
+		if p.ask != nil && *p.ask {
+			return checkAsk(p.agent, true)
+		}
+		// The setting agent_ask does not change the command of the kit.
+		m.update(e, func(s *Sandbox) { s.Ask = false })
 		return nil
 	}
 	docker := m.baseDocker()
@@ -308,19 +361,24 @@ func onAgent(st *kits.KitState) bool { return kits.AgentOf(st.Refs) != "" }
 // template that the user gave at the create, else the one of the settings
 // now.
 func (m *manager) recreateBase(sb *Sandbox) *kitBaseRequest {
-	ag, xerr := lookupAgent(sb.Agent)
-	if xerr != nil {
+	def := sb.Definition
+	if def != nil && len(def.Kits) > 0 {
+		return nil // The kits of the agent file have the workload kit.
+	}
+	ag, ok := sb.adapter(nil)
+	if !ok {
+		_, xerr := lookupAgent(sb.Agent)
 		return &kitBaseRequest{err: xerr}
 	}
 	template, image := "", ""
 	if sb.Kit.OnAgent() {
 		template, image = sb.Kit.Base.Template, sb.Kit.Base.BaseImage
 	}
-	s, xerr := m.withBaseImage(m.settings(), ag.Name, image, template)
+	s, xerr := m.withBaseImage(m.settings(), ag.Name, def, image, template)
 	if xerr != nil {
 		return &kitBaseRequest{err: xerr}
 	}
-	r := m.newKitBaseRequest(ag, s, template, sb.Display)
+	r := m.newKitBaseRequest(ag, def, s, template, sb.Display)
 	r.image = image
 	return r
 }
@@ -330,7 +388,7 @@ func (m *manager) recreateBase(sb *Sandbox) *kitBaseRequest {
 // other kit sandboxes. The mode off keeps the skill store of the host out,
 // because no kit asked for it.
 func (m *manager) agentSkillFolder(sb *Sandbox) []spec.AgentSkillsCapability {
-	ag, _ := agents.Lookup(sb.Agent)
+	ag, _ := sb.adapter(nil)
 	d, ok := agents.SkillFolder(ag)
 	_, home, _, _ := m.agentIdentity(sb)
 	if !ok || home == "" {

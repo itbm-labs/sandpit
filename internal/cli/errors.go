@@ -81,7 +81,12 @@ var errDeclined = &stopError{code: exitFailed, msg: "cancelled"}
 
 // exitError carries the exit code of an agent or a command. The CLI prints
 // nothing for it.
-type exitError struct{ code int }
+type exitError struct {
+	code int
+	// signal tells that a signal to the CLI ended the command. Then the
+	// terminal can be gone.
+	signal bool
+}
 
 func (e *exitError) Error() string { return fmt.Sprintf("exit code %d", e.code) }
 
@@ -161,6 +166,7 @@ func (a *app) report(err error) int {
 		return exitOK
 	}
 	code, msg, hint := classify(err)
+	hint = a.firstContact(err, hint)
 	if code == exitInterrupted && a.stopSignal != nil {
 		if sig := a.stopSignal.Load(); sig != nil {
 			code = signalExit(*sig)
@@ -221,6 +227,9 @@ func classify(err error) (code int, msg, hint string) {
 			return exitSandpit, err.Error(), hint
 		}
 		return exitSandpit, err.Error(), "Start the daemon with: sandpit daemon start. If it runs in another session, use the same XDG_RUNTIME_DIR (or SANDPIT_RUNTIME_DIR) here."
+	case client.IsOldDaemon(err):
+		errors.As(err, &ae)
+		return exitSandpit, "the daemon does not support this command or one of its options, because it is older than this CLI: " + ae.Message, oldDaemonHint
 	case errors.As(err, &ae):
 		if ae.Code == client.CodeNotImplemented {
 			return exitSandpit, ae.Message, ae.Hint
@@ -237,7 +246,7 @@ func classify(err error) (code int, msg, hint string) {
 		return exitFailed, err.Error(), ""
 	case errors.As(err, &ref):
 		hint := "The tar stream from the sandbox has an unsafe entry. Nothing was written out of the target folder."
-		if strings.Contains(ref.Reason, "link") {
+		if ref.Kind == client.UnsafeLink {
 			hint += " To copy the file that a link at SRC points to, use -L."
 		}
 		return exitSandpit, err.Error(), hint
@@ -246,6 +255,10 @@ func classify(err error) (code int, msg, hint string) {
 	}
 	return exitSandpit, err.Error(), ""
 }
+
+// oldDaemonHint is the hint for a daemon that is older than this CLI. The
+// new version of the daemon program starts only with a restart.
+const oldDaemonHint = "On the computer of the daemon, update Sandpit if necessary. Then restart the daemon: " + restartCommand + ". The sandboxes keep running."
 
 // apiMessage returns the message of an API error without the hint, else
 // the error text.

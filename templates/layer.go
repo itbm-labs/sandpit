@@ -46,6 +46,10 @@ const (
 	// for example the archive of an npm package. The names in the fields of
 	// Download do not have the top folder.
 	FormatTarGzip Format = "tar.gz"
+	// FormatFlatTarGzip is a gzip-compressed tar archive with no top
+	// folder. The names in the fields of Download are the names in the
+	// archive.
+	FormatFlatTarGzip Format = "flat.tar.gz"
 	// FormatFile is one file with no archive.
 	FormatFile Format = "file"
 )
@@ -93,6 +97,11 @@ type Download struct {
 	// example a licence file that the image must have.
 	Need []string `json:"need,omitempty"`
 
+	// Repeats tells that the archive can have a file two times with the
+	// same content, and names with a "." element. Some packages of the npm
+	// registry are so.
+	Repeats bool `json:"repeats,omitempty"`
+
 	// Pick selects single files of an archive, or gives the target of a
 	// FormatFile download. Each picked file must exist.
 	Pick []Pick `json:"pick,omitempty"`
@@ -135,6 +144,7 @@ const (
 	// globalDir is the folder of "npm install --global --prefix /usr/local".
 	globalDir = "/usr/local/lib/node_modules"
 	binDir    = "/usr/local/bin"
+	libDir    = "/usr/local/lib"
 
 	npmHost = "registry.npmjs.org:443"
 )
@@ -142,6 +152,14 @@ const (
 // recipes give the downloads and the links of each template. The files and
 // the config come from the Dockerfile.
 var recipes = map[string]func(b *layerBuilder){
+	"antigravity": func(b *layerBuilder) {
+		file := map[string]string{"amd64": "linux-x64/cli_linux_x64", "arm64": "linux-arm/cli_linux_arm64"}[b.p.Arch]
+		v, number := b.version("ANTIGRAVITY_CLI_VERSION"), b.number("ANTIGRAVITY_CLI_BUILD")
+		// The command agy is a script of the template folder.
+		b.file("sha512", "ANTIGRAVITY_CLI_SHA512_"+b.argArch(), Download{Name: "Antigravity CLI " + v,
+			URL:    "https://storage.googleapis.com/antigravity-public/antigravity-cli/" + v + "-" + number + "/" + file + ".tar.gz",
+			Format: FormatFlatTarGzip, Pick: []Pick{{Name: "antigravity", Target: libDir + "/antigravity/antigravity", Mode: 0o755}}})
+	},
 	"claude-code": func(b *layerBuilder) {
 		v := b.version("CLAUDE_CODE_VERSION")
 		pkg := "@anthropic-ai/claude-code"
@@ -177,11 +195,22 @@ var recipes = map[string]func(b *layerBuilder){
 		b.symlink(path.Join(globalDir, pkg, "node_modules/.bin/copilot-linux-"+b.npmArch()), "../@github/copilot-linux-"+b.npmArch()+"/copilot")
 		b.command("copilot", pkg, "npm-loader.js")
 	},
+	"cursor": func(b *layerBuilder) {
+		v := b.version("CURSOR_CLI_VERSION")
+		// The command cursor-agent is a script of the template folder. The
+		// archive has its own Node.js, so its files stay in one folder.
+		b.file("sha256", "CURSOR_CLI_SHA256_"+b.argArch(), Download{Name: "Cursor CLI " + v,
+			URL:    "https://downloads.cursor.com/lab/" + v + "/linux/" + b.npmArch() + "/agent-cli-package.tar.gz",
+			Format: FormatTarGzip, Dir: libDir + "/cursor-agent", Need: []string{"cursor-agent", "node"}})
+	},
 	"docker-agent": func(b *layerBuilder) {
 		file := "docker-agent-linux-" + b.p.Arch
 		v := b.version("DOCKER_AGENT_VERSION")
 		b.sha256("Docker Agent "+v, "https://github.com/docker/docker-agent/releases/download/"+v+"/"+file, "DOCKER_AGENT_SHA256_"+b.argArch(),
 			FormatFile, Pick{Target: binDir + "/docker-agent", Mode: 0o755})
+	},
+	"droid": func(b *layerBuilder) {
+		b.npmProgram("@factory/cli-linux-"+b.npmArch(), "DROID", "droid")
 	},
 	"gemini": func(b *layerBuilder) {
 		pkg := "@google/gemini-cli"
@@ -196,6 +225,15 @@ var recipes = map[string]func(b *layerBuilder){
 		b.npm(npmPackage{name: pty + "-linux-" + b.npmArch(), versionArg: "GEMINI_NODE_PTY", pin: "GEMINI_NODE_PTY_INTEGRITY_" + b.argArch(), parent: pkg,
 			need: []string{"pty.node"}})
 		b.command("gemini", pkg, "bundle/gemini.js")
+	},
+	"goose": func(b *layerBuilder) {
+		b.npmProgram("@aaif/goose-binary-linux-"+b.npmArch(), "GOOSE", "goose")
+	},
+	"grok": func(b *layerBuilder) {
+		arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[b.p.Arch]
+		v := b.version("GROK_VERSION")
+		b.sha256("Grok Build "+v, "https://x.ai/cli/unified/agent-host-"+v+"-linux-"+arch, "GROK_SHA256_"+b.argArch(),
+			FormatFile, Pick{Target: binDir + "/grok", Mode: 0o755})
 	},
 	"kiro": func(b *layerBuilder) {
 		arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[b.p.Arch]
@@ -220,6 +258,11 @@ var recipes = map[string]func(b *layerBuilder){
 		b.npm(npmPackage{name: native, version: v, pin: pin, parent: pkg,
 			pick: []Pick{{Name: "bin/opencode", Target: path.Join(globalDir, pkg, "bin/opencode.exe"), Mode: 0o755}}})
 		b.command("opencode", pkg, "bin/opencode.exe")
+	},
+	"pi": func(b *layerBuilder) {
+		pkg, dir := "@earendil-works/pi-coding-agent", libDir+"/pi"
+		bin := b.npmLock(pkg, "PI_VERSION", "PI_INTEGRITY", dir)
+		b.symlink(binDir+"/pi", path.Join("../lib/pi", lockModules, pkg, bin["pi"]))
 	},
 }
 
@@ -272,7 +315,12 @@ func (t Template) build(p Platform, fl map[string][]byte) (*layerBuilder, error)
 	if err != nil {
 		return nil, fmt.Errorf("read the Dockerfile: %w", err)
 	}
-	b := &layerBuilder{p: p, df: df, hosts: t.Hosts}
+	b := &layerBuilder{p: p, df: df, hosts: t.Hosts, files: map[string][]byte{}}
+	for name, data := range fl {
+		if path.Dir(name) == path.Dir(t.Dockerfile()) {
+			b.files[path.Base(name)] = data
+		}
+	}
 	recipe(b)
 	if b.versionArg == "" {
 		b.fail("the recipe has no version")
@@ -288,10 +336,15 @@ type layerBuilder struct {
 	p     Platform
 	df    *dockerfile
 	hosts []string
+	// files are the files of the template folder.
+	files map[string][]byte
 	l     Layer
 	pins  []Pin
 	// versionArg is the build argument with the version of the agent.
 	versionArg string
+	// numberArgs are other build arguments that belong to the version, and
+	// that are a number.
+	numberArgs []string
 	err        error
 }
 
@@ -314,6 +367,13 @@ func (b *layerBuilder) arg(name string) string {
 // version of the agent.
 func (b *layerBuilder) version(name string) string {
 	b.versionArg = name
+	return b.arg(name)
+}
+
+// number returns the value of the build argument name, a number that
+// belongs to the version of the agent.
+func (b *layerBuilder) number(name string) string {
+	b.numberArgs = append(b.numberArgs, name)
 	return b.arg(name)
 }
 
@@ -378,15 +438,30 @@ func (b *layerBuilder) npm(n npmPackage) {
 	})
 }
 
+// npmProgram adds the program bin/NAME of the package pkg, which has the
+// program for one architecture. The command NAME is a script of the template
+// folder. The names of the build arguments start with arg.
+func (b *layerBuilder) npmProgram(pkg, arg, name string) {
+	b.npm(npmPackage{name: pkg, version: b.version(arg + "_VERSION"), pin: arg + "_INTEGRITY_" + b.argArch(),
+		pick: []Pick{{Name: "bin/" + name, Target: path.Join(libDir, name, name), Mode: 0o755}}})
+}
+
 // sha256 adds a download with a SHA-256 value in the build argument pin.
 func (b *layerBuilder) sha256(name, url, pin string, f Format, pick ...Pick) {
-	d := b.arg(pin)
-	bp := Pin{Arg: pin, Value: d, URL: url}
-	if raw, err := hex.DecodeString(d); err != nil || len(raw) != 32 || d != strings.ToLower(d) {
-		bp.err = errors.New("not a SHA-256 value")
+	b.file("sha256", pin, Download{Name: name, URL: url, Format: f, Pick: pick})
+}
+
+// file adds a download that is not in the npm registry. The build argument
+// pin has the checksum of the file, in hex digits.
+func (b *layerBuilder) file(algorithm, pin string, d Download) {
+	d.Hosts, d.Algorithm, d.Digest = b.hosts, algorithm, b.arg(pin)
+	bp := Pin{Arg: pin, Value: d.Digest, URL: d.URL, Algorithm: algorithm}
+	size := map[string]int{"sha256": 32, "sha512": 64}[algorithm]
+	if raw, err := hex.DecodeString(d.Digest); err != nil || len(raw) != size || d.Digest != strings.ToLower(d.Digest) {
+		bp.err = fmt.Errorf("not a %s value", algorithm)
 	}
 	b.pins = append(b.pins, bp)
-	b.add(Download{Name: name, URL: url, Hosts: b.hosts, Algorithm: "sha256", Digest: d, Format: f, Pick: pick})
+	b.add(d)
 }
 
 func (b *layerBuilder) add(d Download) {

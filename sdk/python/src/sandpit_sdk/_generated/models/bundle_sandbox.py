@@ -60,6 +60,7 @@ class BundleSandbox:
         workspace (str | Unset): The workspace on the source host.
         mounts (list[Mount] | Unset):
         shadows (list[str] | Unset):
+        shadow_files (list[str] | Unset): The items of `shadows` that are files. The others are folders.
         workdir (str | Unset):
         labels (BundleSandboxLabels | Unset):
         env (BundleSandboxEnv | Unset):
@@ -69,8 +70,8 @@ class BundleSandbox:
             keys in `keys`. The private keys stay in the agent of the host.
         ports (list[Port] | Unset):
         display (DisplaySize | Unset): The screen size of a virtual display, from 640x480 to 3840x2160.
-        shadow_dirs (list[str] | Unset): The guest paths of the folders of the shadow folders on the disk image, by the
-            number of the folder. Not set means the order of `shadows`.
+        shadow_dirs (list[str] | Unset): The guest paths of the shadow folders and files on the disk image, by their
+            number. Not set means the order of `shadows`.
         restart_policy (RestartPolicy | Unset): What the daemon does when it starts and the sandbox does not run, for
             example after a restart of the computer. `no`: the sandbox stays
             stopped. `unless-stopped`: the daemon starts the sandbox when it ran
@@ -87,6 +88,7 @@ class BundleSandbox:
     workspace: str | Unset = UNSET
     mounts: list[Mount] | Unset = UNSET
     shadows: list[str] | Unset = UNSET
+    shadow_files: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
     labels: BundleSandboxLabels | Unset = UNSET
     env: BundleSandboxEnv | Unset = UNSET
@@ -124,6 +126,10 @@ class BundleSandbox:
         shadows: list[str] | Unset = UNSET
         if not isinstance(self.shadows, Unset):
             shadows = self.shadows
+
+        shadow_files: list[str] | Unset = UNSET
+        if not isinstance(self.shadow_files, Unset):
+            shadow_files = self.shadow_files
 
         workdir = self.workdir
 
@@ -182,6 +188,8 @@ class BundleSandbox:
             field_dict["mounts"] = mounts
         if shadows is not UNSET:
             field_dict["shadows"] = shadows
+        if shadow_files is not UNSET:
+            field_dict["shadow_files"] = shadow_files
         if workdir is not UNSET:
             field_dict["workdir"] = workdir
         if labels is not UNSET:
@@ -241,6 +249,8 @@ class BundleSandbox:
                 mounts.append(mounts_item)
 
         shadows = cast(list[str], d.pop("shadows", UNSET))
+
+        shadow_files = cast(list[str], d.pop("shadow_files", UNSET))
 
         workdir = d.pop("workdir", UNSET)
 
@@ -304,6 +314,7 @@ class BundleSandbox:
             workspace=workspace,
             mounts=mounts,
             shadows=shadows,
+            shadow_files=shadow_files,
             workdir=workdir,
             labels=labels,
             env=env,

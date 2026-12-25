@@ -46,9 +46,18 @@ func UnknownKeys(path string) ([]UnknownKey, error) {
 	if err != nil {
 		return nil, err
 	}
+	keys, err := unknownIn(data)
+	if err != nil {
+		return nil, &FileError{Path: path, Err: err}
+	}
+	return keys, nil
+}
+
+// unknownIn returns the unknown keys of data, the text of a settings file.
+func unknownIn(data []byte) ([]UnknownKey, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, &FileError{Path: path, Err: err}
+		return nil, err
 	}
 	if len(doc.Content) == 0 {
 		return nil, nil // an empty file

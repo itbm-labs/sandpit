@@ -1,4 +1,4 @@
-// The "New sandbox" dialog against the mock services.
+// The base template in the "New sandbox" dialog, against the mock services.
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { NewSandboxDialog } from "./NewSandboxDialog.tsx";
 describe("New sandbox dialog", () => {
   function open(): { dialog: HTMLElement; created: string[] } {
     const created: string[] = [];
-    render(<NewSandboxDialog onClose={() => undefined} onCreated={(_, name) => created.push(name)} />);
+    render(<NewSandboxDialog onClose={() => undefined} onCreated={(job) => created.push(job.id)} />);
     const dialog = screen.getByTestId("new-sandbox");
     fireEvent.change(within(dialog).getByLabelText("Mode"), { target: { value: "mountless" } });
     return { dialog, created };
@@ -17,7 +17,7 @@ describe("New sandbox dialog", () => {
   async function create({ dialog, created }: ReturnType<typeof open>): Promise<unknown[]> {
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(created.length).toBe(1));
-    return mockCalls("SandboxService.Create").map((c) => c.args[0]);
+    return mockCalls("JobService.CreateSandbox").map((c) => c.args[0]);
   }
 
   it("uses the base template of the settings when the user selects none", async () => {
@@ -37,16 +37,18 @@ describe("New sandbox dialog", () => {
     expect([...base.options].map((o) => o.value)).toEqual(["", "slim", "docker", "full"]);
     fireEvent.change(base, { target: { value: "docker" } });
     expect(within(dialog).getByText(/Docker Engine/)).toBeTruthy();
+    expect((dialog.querySelector("#ns-command") as HTMLTextAreaElement).value).toBe("sandpit create claude --mode mountless --template docker");
     expect(await create(opened)).toMatchObject([{ agent: "claude", mode: "mountless", template: "docker" }]);
   });
 
-  it("does not offer a base template with an older daemon", async () => {
+  it("offers no base template and no configuration with an older daemon", async () => {
     delete mockState().info.features;
     const opened = open();
     const { dialog } = opened;
     // The dialog has the answer of the daemon when it shows the backends.
     await waitFor(() => expect(within(dialog).getByRole("option", { name: "libkrun" })).toBeTruthy());
     expect(within(dialog).queryByLabelText("Base template")).toBeNull();
+    expect(within(dialog).queryByLabelText("Your own configuration of the agent")).toBeNull();
     expect(((await create(opened))[0] as { template?: string }).template).toBeUndefined();
   });
 
@@ -54,13 +56,15 @@ describe("New sandbox dialog", () => {
     const opened = open();
     const { dialog } = opened;
     await waitFor(() => expect(within(dialog).getByLabelText("Base template")).toBeTruthy());
-    fireEvent.change(within(dialog).getByLabelText("Base template"), { target: { value: "slim" } });
+    const base = within(dialog).getByLabelText("Base template");
+    fireEvent.change(base, { target: { value: "slim" } });
     fireEvent.change(within(dialog).getByLabelText("Display"), { target: { value: "1280x800" } });
-    const button = within(dialog).getByRole("button", { name: "Create" }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(document.activeElement).toBe(base));
     expect(within(dialog).getByText(/needs the base template Full/)).toBeTruthy();
-    fireEvent.change(within(dialog).getByLabelText("Base template"), { target: { value: "full" } });
-    expect(button.disabled).toBe(false);
+    expect(mockCalls("JobService.CreateSandbox")).toEqual([]);
+    fireEvent.change(base, { target: { value: "full" } });
+    expect(within(dialog).queryByText(/needs the base template Full/)).toBeNull();
     expect(await create(opened)).toMatchObject([{ template: "full", display: { width: 1280, height: 800 } }]);
   });
 });

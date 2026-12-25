@@ -91,6 +91,8 @@ type krunHelper struct {
 	cfg *vmmconf.Config
 	log *slog.Logger
 	out *cappedLog
+	// lock is the lock of the data folder.
+	lock *vmmconf.DataLock
 
 	startedAt time.Time
 	// root is the runtime folder (see helper.root).
@@ -131,7 +133,16 @@ func runKrun(args []string) int {
 		return 1
 	}
 	log = log.With("sandbox", cfg.SandboxID)
-	h := &krunHelper{cfg: cfg, log: log, out: out}
+	// The lock stays until the process ends. With no lock, there is no
+	// cleanup: the files in the runtime folder are of the other helper.
+	lock, err := vmmconf.LockData(cfg.DataDir)
+	if err != nil {
+		log.Error("cannot start the helper", "err", err)
+		return 1
+	}
+	defer lock.Close()
+	warnNoLock(log, lock)
+	h := &krunHelper{cfg: cfg, log: log, out: out, lock: lock}
 	err = h.run()
 	log.Error("helper stopped with an error", "err", err)
 	h.cleanup()
@@ -265,8 +276,11 @@ func (h *krunHelper) prepareDirs() error {
 	return nil
 }
 
-// cleanup removes helper.sock and helper.pid.
+// cleanup removes helper.sock and helper.pid. First it removes the PID from
+// the lock: without helper.pid, the driver reads the PID from the lock, and
+// this process still needs time to end.
 func (h *krunHelper) cleanup() {
+	h.lock.Clear()
 	if h.ln != nil {
 		h.ln.Close()
 	}

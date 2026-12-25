@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -267,6 +270,80 @@ func TestUpdateShadowFolders(t *testing.T) {
 }
 
 // TestUpdateRefused checks the sandboxes and the states that Update refuses.
+// An update whose write of the state file fails, for example because the disk
+// is full, changes nothing: the next daemon would not know the settings.
+func TestUpdateWriteFails(t *testing.T) {
+	var full atomic.Bool
+	te := newTestEnv(t, func(te *testEnv, _ *Options) {
+		te.stateWrite = func(file string, data []byte) error {
+			if full.Load() {
+				return errors.New("no space left on device")
+			}
+			return writeFileAtomic(file, data)
+		}
+	})
+	for _, runs := range []bool{false, true} {
+		sb := te.create(CreateRequest{Agent: "shell", Name: fmt.Sprintf("box-%v", runs), Env: map[string]string{"A": "1"}, Start: runs})
+		if _, err := te.m.Update(bg, sb.ID, UpdateRequest{Env: map[string]string{"B": "1"}}); err != nil {
+			t.Fatal(err)
+		}
+		old := te.get(sb.ID)
+		idle, keep, remove := time.Hour, RestartUnlessStopped, false
+		req := UpdateRequest{Resources: backend.Resources{MemoryBytes: 300 * mib, DiskBytes: 2 << 30}, Env: map[string]string{"A": "2"},
+			IdleTimeout: &idle, RestartPolicy: &keep, AutoRemove: &remove}
+		full.Store(true)
+		_, err := te.m.Update(bg, sb.ID, req)
+		full.Store(false)
+		if e := wantCode(t, err, CodeInternal); !strings.Contains(e.Message, "no space left on device") || !strings.Contains(e.Hint, "Free some disk space") {
+			t.Errorf("%s: error %+v", sb.Name, e)
+		}
+		got := te.get(sb.ID)
+		if !reflect.DeepEqual(got.currentSettings(), old.currentSettings()) || !reflect.DeepEqual(got.Pending, old.Pending) ||
+			got.IdleTimeout != 0 || got.RestartPolicy != "" {
+			t.Errorf("%s: the update that failed left %+v, pending %+v", sb.Name, got, got.Pending)
+		}
+		if _, err := te.m.Update(bg, sb.ID, req); err != nil {
+			t.Errorf("%s: with free space: %v", sb.Name, err)
+		}
+	}
+}
+
+// An update of a sandbox whose driver plug-in does not run: the guest can
+// still run with the old settings, so the new ones wait.
+func TestUpdatePluginDown(t *testing.T) {
+	te := newTestEnv(t, func(te *testEnv, o *Options) {
+		o.Drivers = map[string]backend.Driver{"gvisor": te.drv, "gvplug": te.drv}
+	})
+	sb := te.create(CreateRequest{Agent: "shell", Backend: "gvplug", Env: map[string]string{"A": "1"}, Start: true})
+	for _, d := range []backend.Driver{downDriver{te.drv}, nil} {
+		te.m.Close()
+		o := te.options()
+		o.Drivers = map[string]backend.Driver{"gvisor": te.drv}
+		if d != nil {
+			o.Drivers["gvplug"] = d
+		}
+		te.open(o)
+		got, err := te.m.Update(bg, sb.ID, UpdateRequest{Env: map[string]string{"A": "2"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != StateError || got.Env["A"] != "1" || got.Pending == nil {
+			t.Errorf("with the plug-in down: %s, environment %v, pending %+v", got.State, got.Env, got.Pending)
+		}
+	}
+	te.m.Close()
+	o := te.options()
+	o.Drivers = map[string]backend.Driver{"gvisor": te.drv, "gvplug": te.drv}
+	te.open(o)
+	if got := te.get(sb.ID); got.State != StateRunning || got.Env["A"] != "1" || got.Pending == nil {
+		t.Errorf("the sandbox runs again: %s, environment %v, pending %+v", got.State, got.Env, got.Pending)
+	}
+	te.mustOp(te.m.Restart(bg, sb.ID, 0))
+	if got := te.get(sb.ID); got.Env["A"] != "2" || got.Pending != nil || te.drv.spec(sb.ID).Guest.Env["A"] != "2" {
+		t.Errorf("after the restart: environment %v, pending %+v", got.Env, got.Pending)
+	}
+}
+
 func TestUpdateRefused(t *testing.T) {
 	te := newTestEnv(t)
 	_, err := te.m.Update(bg, "none", UpdateRequest{})

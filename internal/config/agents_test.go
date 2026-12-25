@@ -82,7 +82,7 @@ func TestAgentsErrors(t *testing.T) {
 		"claude: {version: 1.2}":                               `"1.2" is not a version`,
 		"claude: {version: 1.2.3/../x}":                        "is not a version",
 		"claude: {version: latest, template: x}":               "agents.claude: set template or version, not both",
-		"shell: {version: latest}":                             `agents.shell.version: the agent "shell" has no version in Sandpit; the agents with a version are claude, codex, copilot, docker-agent, gemini, kiro, opencode`,
+		"shell: {version: latest}":                             `agents.shell.version: the agent "shell" has no version in Sandpit; the agents with a version are antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi`,
 		"nope: {version: pinned}":                              "has no version in Sandpit",
 		"claude: [x]":                                          "cannot unmarshal",
 		"claude: {version: [x]}":                               "cannot unmarshal",

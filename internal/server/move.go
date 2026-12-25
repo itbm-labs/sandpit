@@ -191,8 +191,15 @@ func (s *server) ExportSandbox(w http.ResponseWriter, r *http.Request, id api.Sa
 		}
 		o.Disk = string(*params.Disk)
 	}
+	s.streamExport(w, r, "sandbox", s.sandboxName(r.Context(), id), func(ew io.Writer) error { return mv.Export(r.Context(), id, o, ew) })
+}
+
+// streamExport answers with the tar stream that export writes. An error
+// before the first byte gives a JSON error answer. An error after it breaks
+// the connection. what and name name the exported object for the log.
+func (s *server) streamExport(w http.ResponseWriter, r *http.Request, what, name string, export func(io.Writer) error) {
 	ew := &exportWriter{w: w, rc: http.NewResponseController(w)}
-	err := mv.Export(r.Context(), id, o, ew)
+	err := export(ew)
 	if !ew.started {
 		if err == nil {
 			err = newError(http.StatusInternalServerError, sandbox.CodeInternal, "the export wrote no data")
@@ -203,8 +210,7 @@ func (s *server) ExportSandbox(w http.ResponseWriter, r *http.Request, id api.Sa
 	if err != nil {
 		if ew.err == nil && r.Context().Err() == nil {
 			// The error comes from the export, not from the client.
-			s.log.Warn("the export of a sandbox stopped", "sandbox", s.sandboxName(r.Context(), id),
-				"error", toAPIError(err).Message)
+			s.log.Warn("the export of a "+what+" stopped", what, name, "error", toAPIError(err).Message)
 		}
 		// Break the connection, so that the client does not get the end
 		// of a complete answer.

@@ -33,6 +33,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // Test secrets. They are long enough for the injector.
@@ -47,6 +48,43 @@ type fakeResolver struct {
 	mu    sync.Mutex
 	m     map[string][]netip.Addr
 	calls []string
+	// The records other than addresses, by the name with a dot at the end.
+	srv   map[string][]*net.SRV
+	txt   map[string][]string
+	mx    map[string][]*net.MX
+	cname map[string]string
+}
+
+// record looks up a record other than an address.
+func record[T any](r *fakeResolver, m map[string]T, name string) (T, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, name)
+	v, ok := m[name]
+	if !ok {
+		return v, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+	}
+	return v, nil
+}
+
+func (r *fakeResolver) LookupSRV(_ context.Context, service, proto, name string) (string, []*net.SRV, error) {
+	if service != "" || proto != "" {
+		return "", nil, errors.New("the complete name must be in name")
+	}
+	v, err := record(r, r.srv, name)
+	return name, v, err
+}
+
+func (r *fakeResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
+	return record(r, r.txt, name)
+}
+
+func (r *fakeResolver) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
+	return record(r, r.mx, name)
+}
+
+func (r *fakeResolver) LookupCNAME(_ context.Context, name string) (string, error) {
+	return record(r, r.cname, name)
 }
 
 func (r *fakeResolver) set(name string, addrs ...string) {
@@ -94,18 +132,20 @@ type harness struct {
 	gw         *Gateway
 	engine     *policy.Engine
 	approvalOn atomic.Bool
-	appr       *approvals.Manager
-	bus        *events.Bus
-	log        *audit.Log
-	store      secrets.Store
-	gwCA       *ca.CA
-	upCA       *ca.CA
-	roots      *x509.CertPool // the guest trusts both CAs
-	gwRoots    *x509.CertPool
-	upRoots    *x509.CertPool
-	res        *fakeResolver
-	sb         *Sandbox
-	helper     *helperproto.Session
+	// approvalTimeout is the approval timeout in nanoseconds; 0 is 5 seconds.
+	approvalTimeout atomic.Int64
+	appr            *approvals.Manager
+	bus             *events.Bus
+	log             *audit.Log
+	store           secrets.Store
+	gwCA            *ca.CA
+	upCA            *ca.CA
+	roots           *x509.CertPool // the guest trusts both CAs
+	gwRoots         *x509.CertPool
+	upRoots         *x509.CertPool
+	res             *fakeResolver
+	sb              *Sandbox
+	helper          *helperproto.Session
 
 	mu        sync.Mutex
 	routes    map[string]string // "ip:port" to a local test server
@@ -143,7 +183,12 @@ func newHarness(t *testing.T, policyYAML string, opts ...harnessOpt) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.log.Close() })
-	h.appr = approvals.NewManager(approvals.Options{Rules: h.engine, Bus: h.bus, Timeout: func() time.Duration { return 5 * time.Second }})
+	h.appr = approvals.NewManager(approvals.Options{Rules: h.engine, Bus: h.bus, Timeout: func() time.Duration {
+		if d := h.approvalTimeout.Load(); d > 0 {
+			return time.Duration(d)
+		}
+		return 5 * time.Second
+	}})
 	h.store = secrets.NewMemory()
 	for name, v := range map[string]string{"anthropic": realAnthropic, "github": realGitHub} {
 		if err := h.store.Set(secrets.ScopeGlobal, name, []byte(v)); err != nil {
@@ -258,16 +303,7 @@ func (h *harness) hostDial(ctx context.Context, port uint16) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", addr)
 }
 
-func (h *harness) dialed(addr string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, d := range h.dials {
-		if d == addr {
-			return true
-		}
-	}
-	return false
-}
+func (h *harness) dialed(addr string) bool { return h.dialCount(addr) > 0 }
 
 // route sends dials to ip:port to a local address.
 func (h *harness) route(ipPort, local string) {
@@ -444,10 +480,18 @@ func (h *harness) records(match func(audit.Record) bool) []audit.Record {
 	return out
 }
 
+// waitStreams waits until n streams of the sandbox have a place.
+func (h *harness) waitStreams(n int64) {
+	h.t.Helper()
+	waittest.Until(h.t, fmt.Sprintf("%d streams have a place", n), func() bool {
+		return h.gw.impl.state(h.sb.ID).streams.Load() == n
+	})
+}
+
 // waitRecord waits for an audit record that matches.
 func (h *harness) waitRecord(desc string, match func(audit.Record) bool) audit.Record {
 	h.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waittest.Limit)
 	for {
 		if rs := h.records(match); len(rs) > 0 {
 			return rs[0]

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/config"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
@@ -22,14 +23,19 @@ const maxExtraBases = 64
 
 // withBaseImage returns the settings s for a create with the base image
 // image: the default template of the agent is then the official template on
-// that image. template is the template of the request. An empty image gives
-// s as it is.
-func (m *manager) withBaseImage(s config.Settings, agent, image, template string) (config.Settings, *Error) {
+// that image. def is the agent file of the agent, or nil. An agent file that
+// extends a built-in agent gets the official template of that agent.
+// template is the template of the request. An empty image gives s as it is.
+func (m *manager) withBaseImage(s config.Settings, agent string, def *agentdef.Definition, image, template string) (config.Settings, *Error) {
 	if strings.TrimSpace(image) == "" {
 		return s, nil
 	}
 	if template != "" {
 		return s, errInvalid("Give the template or the base image, not both.", "a create cannot have a template and a base image")
+	}
+	if def != nil && (def.Image != "" || len(def.Kits) > 0 || def.Build != nil && def.Build.Base != "") {
+		return s, errInvalid("Leave the base image out, or change the agent file.",
+			"the image of the agent %s comes from its agent file, so it cannot have a base image", agent)
 	}
 	base, err := officialtemplates.NormaliseBase(image)
 	if err != nil {
@@ -43,9 +49,15 @@ func (m *manager) withBaseImage(s config.Settings, agent, image, template string
 		return s, xerr
 	}
 	s.Agents = maps.Clone(s.Agents)
-	if a, ok := s.Agents[agent]; ok {
-		a.Template = ""
-		s.Agents[agent] = a
+	names := []string{agent}
+	if def != nil && def.Extends != "" {
+		names = append(names, def.Extends) // templateOwner
+	}
+	for _, n := range names {
+		if a, ok := s.Agents[n]; ok {
+			a.Template = ""
+			s.Agents[n] = a
+		}
 	}
 	s.Templates.BaseImage = base
 	m.noteBase(base)

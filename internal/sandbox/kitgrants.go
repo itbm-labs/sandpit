@@ -73,7 +73,7 @@ func (m *manager) putKitGrant(ctx context.Context, req KitGrantRequest) (*kits.G
 	if err != nil {
 		return nil, err
 	}
-	refs, src, xerr := planAgentBase(ctx, refs, src, req.Agent)
+	refs, src, xerr := m.planAgentBase(ctx, refs, src, req.Agent)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -340,9 +340,15 @@ func kitApprovalRequired(c *kits.Composition, widenings int) *Error {
 	return &Error{
 		Code:    CodeForbidden,
 		Reason:  ReasonKitApprovalRequired,
-		Message: fmt.Sprintf("the kits ask for %d permissions that no grant covers, and approvals are off", widenings),
+		Message: fmt.Sprintf("the kits ask for %s that no grant covers, and approvals are off", permissionCount(widenings)),
 		Hint:    kitGrantHint(c),
 	}
+}
+
+// permissionCount returns a number of permissions as text, for example
+// "1 permission".
+func permissionCount(n int) string {
+	return fmt.Sprintf("%d %s", n, plural(int64(n), "permission", "permissions"))
 }
 
 // kitGrantHint tells the command that stores a grant for the kits of c.

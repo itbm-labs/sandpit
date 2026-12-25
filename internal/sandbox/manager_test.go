@@ -203,7 +203,7 @@ func TestOperationEvents(t *testing.T) {
 	}
 	// Finished operations expire after one hour.
 	te.mi.opMu.Lock()
-	te.mi.ops[op.ID].FinishedAt = time.Now().Add(-2 * time.Hour)
+	te.mi.ops[op.ID].ended = time.Now().Add(-2 * time.Hour)
 	te.mi.opMu.Unlock()
 	if _, err := te.m.Operation(op.ID); err == nil {
 		t.Fatal("an old operation stays")
@@ -221,6 +221,9 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 	o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Start: true}))
 	if o.Sandbox.ID != a.ID || o.Sandbox.State != StateRunning || o.Target != a.ID {
 		t.Fatalf("reuse: %+v", o.Sandbox)
+	}
+	if o.Reused == nil || !*o.Reused {
+		t.Error("the operation does not tell that the sandbox existed")
 	}
 	// A symbolic link to the workspace is the same workspace.
 	link := filepath.Join(realTempDir(t), "link")
@@ -252,9 +255,16 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 		t.Fatal("no reuse with the own name")
 	}
 	// A new free name: a second sandbox for the same workspace.
-	d := te.create(CreateRequest{Agent: "claude", Workspace: ws, Name: "second"})
-	if d.ID == a.ID {
+	second := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Name: "second"}))
+	if second.Sandbox.ID == a.ID {
 		t.Fatal("no new sandbox for a new name")
+	}
+	if second.Reused == nil || *second.Reused {
+		t.Error("the operation does not tell that the sandbox is new")
+	}
+	// Only a create has the field.
+	if o := te.mustOp(te.m.Start(bg, "second")); o.Reused != nil {
+		t.Errorf("a start has reused %v", *o.Reused)
 	}
 	// With no name, the sandbox with the default name wins.
 	if o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws})); o.Sandbox.ID != a.ID {
@@ -329,13 +339,14 @@ func TestUnavailableAgent(t *testing.T) {
 	}
 }
 
-// TestAdapterAgents checks that a sandbox can use the agents copilot,
-// opencode and kiro, with the services, rules and environment of their
-// adapters.
+// TestAdapterAgents checks that a sandbox can use the agents after Claude
+// Code, Codex and Gemini CLI, with the services, rules and environment of
+// their adapters.
 func TestAdapterAgents(t *testing.T) {
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
-	for _, name := range []string{"copilot", "opencode", "kiro"} {
+	names := []string{"copilot", "opencode", "kiro", "antigravity", "cursor", "droid", "goose", "grok", "pi"}
+	for _, name := range names {
 		ag, _ := agents.Lookup(name)
 		sb := te.create(CreateRequest{Agent: name, Workspace: ws, Template: "oci-layout:" + te.layout + ":shell"})
 		te.mi.mu.Lock()
@@ -346,12 +357,13 @@ func TestAdapterAgents(t *testing.T) {
 			t.Errorf("%s: agent %q, state %+v", name, sb.Agent, got)
 		}
 	}
-	if total, _ := te.m.Counts(); total != 3 {
+	if total, _ := te.m.Counts(); total != len(names) {
 		t.Fatalf("%d sandboxes", total)
 	}
 }
 
 func TestValidationErrors(t *testing.T) {
+	setHostMemory(t, 64<<30)
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
 	file := filepath.Join(ws, "file")
@@ -363,8 +375,8 @@ func TestValidationErrors(t *testing.T) {
 		code string
 		hint string
 	}{
-		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
-		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
+		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
+		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
 		{"relative workspace", CreateRequest{Agent: "claude", Workspace: "rel/path"}, CodeInvalid, ""},
 		{"missing workspace", CreateRequest{Agent: "claude", Workspace: filepath.Join(ws, "nope")}, CodeInvalid, ""},
 		{"file workspace", CreateRequest{Agent: "claude", Workspace: file}, CodeInvalid, ""},
@@ -436,6 +448,44 @@ func TestBackendCheckCached(t *testing.T) {
 	}
 }
 
+// TestCheckBackend checks that a create uses the result of the check for the
+// system information, and not an older bad result.
+func TestCheckBackend(t *testing.T) {
+	te := newTestEnv(t)
+	set := func(c backend.Check) {
+		te.drv.mu.Lock()
+		te.drv.check = c
+		te.drv.mu.Unlock()
+	}
+	good := te.drv.check
+	set(backend.Check{Name: "gvisor", Reason: "runsc is missing"})
+	req := CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "w")}
+	if c := te.m.CheckBackend(bg, "gvisor"); c.Available {
+		t.Fatalf("check: %+v", c)
+	}
+	_, err := te.m.Create(bg, req)
+	wantCode(t, err, CodeUnavailable)
+
+	set(good)
+	if c := te.m.CheckBackend(bg, "gvisor"); !c.Available {
+		t.Fatalf("check after the correction: %+v", c)
+	}
+	n := te.drv.checks.Load()
+	te.create(req)
+	if got := te.drv.checks.Load(); got != n {
+		t.Errorf("the create ran %d more checks", got-n)
+	}
+	// A check that began before the call can have an old result, so the call
+	// starts its own.
+	te.m.CheckBackend(bg, "gvisor")
+	if got := te.drv.checks.Load(); got != n+1 {
+		t.Errorf("%d checks, want %d", got, n+1)
+	}
+	if c := te.m.CheckBackend(bg, "none"); c.Available || c.Name != "none" || c.Reason == "" {
+		t.Errorf("an unknown backend: %+v", c)
+	}
+}
+
 func TestGuestConfig(t *testing.T) {
 	te := newTestEnv(t)
 	if err := te.sec.Set(secrets.ScopeGlobal, "anthropic", []byte("sk-ant-real")); err != nil {
@@ -464,8 +514,8 @@ func TestGuestConfig(t *testing.T) {
 		"HTTPS_PROXY":         netconf.ProxyURL,
 		"http_proxy":          netconf.ProxyURL,
 		"https_proxy":         netconf.ProxyURL,
-		"NO_PROXY":            netconf.NoProxy,
-		"no_proxy":            netconf.NoProxy,
+		"NO_PROXY":            netconf.NoProxyDocker,
+		"no_proxy":            netconf.NoProxyDocker,
 		"TZ":                  "Asia/Tokyo",
 		"ANTHROPIC_API_KEY":   placeholder,
 		"DISABLE_AUTOUPDATER": "1",
@@ -1241,9 +1291,12 @@ func TestConcurrentOperations(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if o := te.wait(op); o.State == OpSucceeded {
-				got[i] = o.Sandbox.ID
+			o := te.wait(op)
+			if o.State != OpSucceeded {
+				t.Errorf("create of the same workspace: %+v", o.Err)
+				return
 			}
+			got[i] = o.Sandbox.ID
 		}()
 	}
 	wg.Wait()
@@ -1384,5 +1437,33 @@ func TestStateFileRoundTrip(t *testing.T) {
 	}
 	if _, _, err := readState(te.paths.SandboxDataDir(sb.ID), "ffffffffffff"); err == nil {
 		t.Fatal("a state file in the folder of another ID")
+	}
+}
+
+// A default limit in a hand-written settings file with which no sandbox can
+// start gives an error that names the setting, and no sandbox.
+func TestCreateBadDefaultResources(t *testing.T) {
+	te := newTestEnv(t)
+	ws := workspaceDir(t, "w")
+	for _, c := range []struct {
+		res       config.Resources
+		msg, hint string
+	}{
+		{config.Resources{Memory: 5}, "the setting resources.memory is 5 bytes, which is too small for a sandbox", "sandpit settings set resources.memory 4GiB"},
+		{config.Resources{Disk: 1}, "the setting resources.disk is 1 bytes, which is too small for a sandbox", "sandpit settings set resources.disk 64GiB"},
+	} {
+		te.setSettings(func(s *config.Settings) { s.Resources = c.res })
+		_, err := te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: ws})
+		if e := wantCode(t, err, CodeInvalid); e.Message != c.msg || !strings.Contains(e.Hint, c.hint) {
+			t.Errorf("%+v: %q, hint %q", c.res, e.Message, e.Hint)
+		}
+	}
+	if total, _ := te.m.Counts(); total != 0 {
+		t.Fatalf("%d sandboxes", total)
+	}
+	// A limit of the request replaces the setting.
+	te.setSettings(func(s *config.Settings) { s.Resources = config.Resources{Memory: 5} })
+	if sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Resources: backend.Resources{MemoryBytes: 128 << 20}}); sb.Resources.MemoryBytes != 128<<20 {
+		t.Errorf("resources %+v", sb.Resources)
 	}
 }

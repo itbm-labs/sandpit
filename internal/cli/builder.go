@@ -27,7 +27,8 @@ import (
 // the local daemon and for a remote daemon:
 //
 //  1. The CLI makes a mountless builder sandbox from a base template that
-//     has Docker.
+//     has Docker, or gets the one that the daemon keeps with the build
+//     cache (builderBox).
 //  2. Copy-in: the CLI copies the inputs from this computer into the
 //     builder sandbox (sendTar).
 //  3. The builder sandbox runs the build and writes the image archive.
@@ -39,8 +40,8 @@ import (
 //     the API (importImage). The daemon never reads a file of the CLI, so
 //     the same code works when the daemon is on another computer.
 //
-// At the end, the CLI removes the builder sandbox and the temporary folder,
-// also when a signal stops the build (see contextSignals).
+// At the end, also when a signal stops the build (see cancelSignals), the
+// CLI releases the builder sandbox and removes the temporary folder.
 
 // builderImage is the guest path of the image archive that the build
 // command of a buildJob writes: a Docker archive, or the tar file of an OCI
@@ -72,6 +73,15 @@ type buildJob struct {
 	// normalised form.
 	tag, want string
 	keep      bool
+	// cache is the key of the build cache that the build uses (projectCache),
+	// or "" for a new builder sandbox with no cache.
+	cache string
+	// localImages lets the build use the templates of the host for its FROM
+	// images, with no download.
+	localImages bool
+	// secrets are the build secrets. runBuildJob gives them to the build
+	// command after its own arguments (buildSecrets.args).
+	secrets buildSecrets
 	// prepare copies the inputs into the running builder sandbox name and
 	// returns the build command. The command must write the image with
 	// the tag to builderImage with docker save. sb is the builder
@@ -126,72 +136,50 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ 
 	defer os.RemoveAll(tmp)
 
 	// 1. The builder sandbox.
-	name := "sandpit-build-" + randomHex(3)
-	mode := api.Mountless
-	base := j.base
-	// The template must not hold the dotfiles and the packages of one user.
-	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &base, Start: ptr(true), Personal: ptr(false)}
-	if err := a.checkPersonal(ctx, c, &req); err != nil {
+	b := a.newBuilderBox(ctx, c, &j)
+	defer func() { err = b.end(err) }()
+	if err := b.open(); err != nil {
 		return nil, err
 	}
-	a.infof("Making the builder sandbox %s from %s...", name, clean(base))
-	op, err := c.CreateSandbox(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	// cleanup returns true when the builder sandbox is gone.
-	cleanup := func() bool {
-		if j.keep {
-			a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", name, name)
-			return false
-		}
-		// The removal takes some seconds, also after a signal.
-		a.infof("Removing the builder sandbox %s...", name)
-		cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer ccancel()
-		rop, err := c.RemoveSandbox(cctx, name, true)
-		if err == nil {
-			_, err = c.Wait(cctx, rop.Id)
-		}
-		if err != nil && !client.IsNotFound(err) {
-			a.warnf("cannot remove the builder sandbox %s: %s. Remove it with: sandpit rm -f %s", name, apiMessage(err), name)
-			return false
-		}
-		return true
-	}
-	defer func() {
-		if cleanup() && err != nil {
-			err = j.goneBuilderError(err, name)
-		}
-	}()
-	op, err = a.waitOp(ctx, c, op.Id, "builder")
-	if err != nil {
-		return nil, err
-	}
-	if op.Sandbox != nil && op.Sandbox.Name != "" {
-		name = op.Sandbox.Name
-	}
-	a.warnArchiveSpace(ctx, c, tmp, base)
+	ctx = b.ctx
+	name := b.name
+	a.warnArchiveSpace(ctx, c, tmp, j.base)
 
 	// 2. The inputs and the build command.
-	shArgs, err := j.prepare(ctx, c, name, op.Sandbox)
+	shArgs, err := j.prepare(ctx, c, name, b.sb)
 	if err != nil {
 		return nil, err
 	}
+	secretDir, err := a.sendSecrets(ctx, c, name, j.secrets)
+	if err != nil {
+		return nil, err
+	}
+	shArgs = append(shArgs, j.secrets.args(secretDir)...)
 
 	// 3. The build, and docker save.
 	a.infof("Building %s...", j.tag)
-	if err := a.runBuilder(ctx, c, name, shArgs, true); err != nil {
+	out := j.secrets.mask(a.errOut)
+	err = a.runBuilderTo(ctx, c, name, shArgs, out)
+	out.Close()
+	a.dropSecrets(ctx, c, name, secretDir)
+	if err != nil {
 		var ex *exitError
 		if errors.As(err, &ex) {
 			tool := j.tool
 			if tool == "" {
 				tool = "docker build"
 			}
-			return nil, &cmdError{msg: fmt.Sprintf("%s failed with exit code %d", tool, ex.code), hint: "Look at the build output above." + j.keepHint()}
+			hint := "Look at the build output above."
+			if h := b.blockedHint(); h != "" {
+				hint += " " + h
+			} else {
+				hint += j.keepHint()
+			}
+			return nil, &cmdError{msg: fmt.Sprintf("%s failed with exit code %d", tool, ex.code), hint: hint}
 		}
 		return nil, err
 	}
+	b.built = true
 
 	// 4. Copy-out: the image, to the temporary folder on this computer.
 	if c.Remote() {
@@ -199,6 +187,9 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ 
 	}
 	archive, err := a.copyOutFile(ctx, c, name, builderImage, tmp)
 	if err != nil {
+		return nil, err
+	}
+	if err := a.checkImageSecrets(ctx, archive, j.secrets); err != nil {
 		return nil, err
 	}
 	if j.finish != nil {
@@ -441,21 +432,31 @@ func (a *app) printBuilt(op *api.Operation, tag string) error {
 // runBuilder runs a command in the builder sandbox. With show, the output
 // goes to stderr.
 func (a *app) runBuilder(ctx context.Context, c *client.Client, name string, cmdline []string, show bool) error {
-	x, err := c.CreateExec(ctx, name, api.ExecCreate{Cmd: &cmdline, User: ptr("root")})
-	if err != nil {
-		return err
-	}
 	out := io.Discard
 	if show {
 		out = a.errOut
 	}
-	s, err := c.Attach(ctx, x.Id, client.AttachOptions{Stdout: out, Stderr: a.errOut})
+	return a.runInBuilder(ctx, c, name, cmdline, client.AttachOptions{Stdout: out, Stderr: a.errOut})
+}
+
+// runBuilderTo runs a command in the builder sandbox with all its output to
+// out. The calls of Write on out never overlap.
+func (a *app) runBuilderTo(ctx context.Context, c *client.Client, name string, cmdline []string, out io.Writer) error {
+	return a.runInBuilder(ctx, c, name, cmdline, client.AttachOptions{Stdout: out, Stderr: out})
+}
+
+func (a *app) runInBuilder(ctx context.Context, c *client.Client, name string, cmdline []string, o client.AttachOptions) error {
+	x, err := c.CreateExec(ctx, name, api.ExecCreate{Cmd: &cmdline, User: ptr("root")})
+	if err != nil {
+		return err
+	}
+	s, err := c.Attach(ctx, x.Id, o)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	// Ctrl-C ends ctx (see signalContext), and the build then removes the
-	// builder sandbox, which stops the command.
+	// Ctrl-C ends ctx (see signalContext), and the build then releases the
+	// builder sandbox: the daemon stops it, which stops the command.
 	code, err := s.Wait()
 	if err != nil {
 		return err

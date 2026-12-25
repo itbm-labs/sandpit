@@ -379,7 +379,7 @@ export function HelperDialog({ target, services, customs, scopes, onClose, onDon
             value={cache}
             onChange={(e) => setCache(e.target.value)}
             inputMode="numeric"
-            placeholder="Setting of the daemon"
+            placeholder="Daemon default"
             autoComplete="off"
             maxLength={6}
             data-testid="helper-cache"

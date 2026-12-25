@@ -4,12 +4,8 @@ import { describe, expect, it } from "vitest";
 import type { DaemonEvent } from "../../lib/events.ts";
 import type { api } from "../../lib/services.ts";
 import {
-  applyRequest,
-  applySummary,
   canSaveWorkspace,
   canStart,
-  classify,
-  expectFor,
   hasDisplay,
   hostIPProblem,
   isLoopback,
@@ -17,17 +13,15 @@ import {
   isMcpRecord,
   isOfSandbox,
   isTab,
-  kindLabel,
   newestFirst,
-  noteLabel,
   parsePort,
-  patchLines,
   prependRecord,
-  problemItems,
   mcpCallText,
   recordFromEvent,
   recordRule,
   RefPattern,
+  ruleNow,
+  ruleProblem,
   ruleTarget,
   sandboxRules,
   sandboxSecrets,
@@ -77,19 +71,19 @@ describe("tabs", () => {
   });
 
   it("shows the Changes tab only in review mode and while the daemon has the review API", () => {
-    expect(visibleTabs(sandbox(), true)).toEqual(["terminal", "network", "settings"]);
+    expect(visibleTabs(sandbox(), true)).toEqual(["terminal", "overview", "network", "settings"]);
     const review = sandbox({ mode: "review" as api.WorkspaceMode });
-    expect(visibleTabs(review, true)).toEqual(["terminal", "network", "diff", "settings"]);
-    expect(visibleTabs(review, false)).toEqual(["terminal", "network", "settings"]);
-    expect(visibleTabs(null, true)).toEqual(["terminal", "network", "settings"]);
+    expect(visibleTabs(review, true)).toEqual(["terminal", "overview", "network", "diff", "settings"]);
+    expect(visibleTabs(review, false)).toEqual(["terminal", "overview", "network", "settings"]);
+    expect(visibleTabs(null, true)).toEqual(["terminal", "overview", "network", "settings"]);
   });
 
   it("shows the Display tab only for a sandbox with a display", () => {
     expect(isTab("display")).toBe(true);
     const display = sandbox({ display: { width: 1280, height: 800 } });
     expect(hasDisplay(display)).toBe(true);
-    expect(visibleTabs(display, true)).toEqual(["terminal", "display", "network", "settings"]);
-    expect(visibleTabs({ ...display, mode: "review" as api.WorkspaceMode }, true)).toEqual(["terminal", "display", "network", "diff", "settings"]);
+    expect(visibleTabs(display, true)).toEqual(["terminal", "overview", "display", "network", "settings"]);
+    expect(visibleTabs({ ...display, mode: "review" as api.WorkspaceMode }, true)).toEqual(["terminal", "overview", "display", "network", "diff", "settings"]);
     expect(hasDisplay(sandbox())).toBe(false);
     expect(hasDisplay(null)).toBe(false);
     for (const d of [{ width: 0, height: 800 }, { width: 1280, height: -1 }, { width: 1280.5, height: 800 }, { width: Number.NaN, height: 800 }]) {
@@ -143,6 +137,15 @@ describe("recordFromEvent", () => {
 
   it("takes a record with only an address", () => {
     expect(recordFromEvent(event({ data: { ip: "203.0.113.7", port: 22, decision: "deny" } }))).toMatchObject({ host: "", ip: "203.0.113.7", port: 22 });
+  });
+
+  it("reads the count of a summary record", () => {
+    const data = { host: "*", port: 0, decision: "deny", reason: "4000 more records", count: 4000, since: "2026-01-02T00:00:00Z" };
+    const r = recordFromEvent(event({ data }));
+    expect(r).toMatchObject({ host: "*", count: 4000, since: "2026-01-02T00:00:00Z" });
+    expect(ruleTarget(r!)).toBe("");
+    expect(ruleTarget({ ...r!, port: 443 })).toBe("");
+    expect(recordFromEvent(event({ data: { ...data, count: "4000", since: 1 } }))).toMatchObject({ count: undefined, since: undefined });
   });
 
   it("reads the server, the method and the tool of an MCP call", () => {
@@ -249,98 +252,6 @@ describe("ruleTarget", () => {
   });
 });
 
-describe("review", () => {
-  const changes: api.ReviewChange[] = [
-    { path: "a.txt", kind: "modified" as api.ReviewChangeKind, old_digest: "sha256:1", new_digest: "sha256:2" },
-    { path: "b.txt", kind: "added" as api.ReviewChangeKind, new_digest: "sha256:3" },
-    { path: "c.txt", kind: "deleted" as api.ReviewChangeKind, old_digest: "sha256:4" },
-  ];
-
-  it("sends the digests that the tab showed", () => {
-    expect(expectFor(changes, ["a.txt", "c.txt"])).toEqual([
-      { path: "a.txt", old_digest: "sha256:1", new_digest: "sha256:2" },
-      { path: "c.txt", old_digest: "sha256:4" },
-    ]);
-  });
-
-  it("sends the digests of the changes in a selected folder", () => {
-    const tree: api.ReviewChange[] = [
-      { path: "src", kind: "added" as api.ReviewChangeKind, old_digest: "absent", new_digest: "dir" },
-      { path: "src/x.ts", kind: "added" as api.ReviewChangeKind, old_digest: "absent", new_digest: "sha256:5" },
-      { path: "srcx", kind: "added" as api.ReviewChangeKind, old_digest: "absent", new_digest: "sha256:6" },
-    ];
-    expect(expectFor(tree, ["src"])).toEqual([
-      { path: "src", old_digest: "absent", new_digest: "dir" },
-      { path: "src/x.ts", old_digest: "absent", new_digest: "sha256:5" },
-    ]);
-  });
-
-  it("makes the apply and the discard requests", () => {
-    expect(applyRequest(changes, ["b.txt"])).toEqual({ paths: ["b.txt"], expect: [{ path: "b.txt", new_digest: "sha256:3" }] });
-    expect(applyRequest(changes, ["b.txt"], { discard: true })).toMatchObject({ discard: true });
-    expect(applyRequest(changes, ["a.txt"], { overwrite: true })).toMatchObject({ overwrite: true });
-    expect(applyRequest(changes, [], {})).toEqual({ paths: [], expect: [] });
-  });
-
-  it("labels the kinds and notes, and cleans unknown ones", () => {
-    expect(kindLabel("added")).toBe("Added");
-    expect(kindLabel("type_changed")).toBe("Type changed");
-    expect(kindLabel("evil\u202Ekind")).toBe("evil\uFFFDkind");
-    expect(kindLabel(undefined)).toBe("Changed");
-    expect(noteLabel("setuid-dropped")).toBe("Set-ID bit dropped");
-    expect(noteLabel("x\u0007")).toBe("x\uFFFD");
-  });
-
-  it("tells the result", () => {
-    const res: api.ReviewApplyResult = {
-      applied: 2,
-      conflicts: 1,
-      refused: 1,
-      dry_run: false,
-      items: [
-        { path: "a", action: "write" as api.ReviewApplyItemAction, status: "applied" as api.ReviewApplyItemStatus },
-        { path: "b", action: "write" as api.ReviewApplyItemAction, status: "conflict" as api.ReviewApplyItemStatus, reason: "the host file changed" },
-        { path: "c", action: "write" as api.ReviewApplyItemAction, status: "skipped" as api.ReviewApplyItemStatus },
-      ],
-    };
-    expect(applySummary(res, false)).toBe("Applied 2 changes, 1 refused, 1 in conflict, 1 skipped.");
-    expect(applySummary({ applied: 1, conflicts: 0, refused: 0, dry_run: false, items: null }, true)).toBe("Discarded 1 change.");
-    expect(problemItems(res).map((i) => i.path)).toEqual(["b", "c"]);
-  });
-});
-
-describe("patchLines", () => {
-  it("classifies the lines", () => {
-    expect(classify("--- a/x")).toBe("meta");
-    expect(classify("+++ b/x")).toBe("meta");
-    expect(classify("@@ -1 +1 @@")).toBe("hunk");
-    expect(classify("+new")).toBe("add");
-    expect(classify("-old")).toBe("del");
-    expect(classify(" same")).toBe("ctx");
-  });
-
-  it("keeps the text as text and cleans control and bidi characters", () => {
-    const lt = "<";
-    const { lines, more } = patchLines(`+${lt}img src=x onerror=alert(1)>\r\n-a\u202Eb\n+\u001b[31mred\n+\ttab\n`);
-    expect(more).toBe(0);
-    expect(lines.map((l) => l.text)).toEqual([`+${lt}img src=x onerror=alert(1)>`, "-a\uFFFDb", "+\uFFFD[31mred", "+\ttab"]);
-    expect(lines.map((l) => l.cls)).toEqual(["add", "del", "add", "add"]);
-  });
-
-  it("cuts a long patch and a long line", () => {
-    const text = Array.from({ length: 12 }, (_, i) => `+${i}`).join("\n");
-    const { lines, more } = patchLines(text, 10);
-    expect(lines.length).toBe(10);
-    expect(more).toBe(2);
-    const long = patchLines("+" + "x".repeat(5000)).lines[0].text;
-    expect(long.length).toBeLessThanOrEqual(2001);
-  });
-
-  it("is empty for no text", () => {
-    expect(patchLines("")).toEqual({ lines: [], more: 0 });
-  });
-});
-
 describe("settings", () => {
   const sb = sandbox();
   it("selects the rules of the sandbox by ID or name", () => {
@@ -405,5 +316,64 @@ describe("settings", () => {
     expect(isLoopback("0.0.0.0")).toBe(false);
     expect(isLoopback("192.168.1.10")).toBe(false);
     expect(isLoopback("::")).toBe(false);
+  });
+});
+
+describe("ruleProblem", () => {
+  const rec = { host: "a.example.com", ip: undefined, port: 443, path_type: "transparent" as api.PathType, kind: undefined };
+
+  it("tells which records a network rule does not change", () => {
+    expect(ruleProblem(rec)).toBe("");
+    expect(ruleProblem({ ...rec, kind: "mcp-call" })).toContain("MCP call");
+    expect(ruleProblem({ ...rec, path_type: "dns" as api.PathType })).toContain("lookup of a name");
+    expect(ruleProblem({ ...rec, path_type: "host-port" as api.PathType })).toContain("host port of a kit");
+    expect(ruleProblem({ ...rec, path_type: "udp" as api.PathType })).toContain("opens only TCP");
+    expect(ruleProblem({ ...rec, path_type: "icmp" as api.PathType })).toContain("opens only TCP");
+    expect(ruleProblem({ ...rec, host: "*" })).toContain("more than one host");
+    expect(ruleProblem({ ...rec, kind: "credential-misuse" })).toContain("blocked a secret");
+    expect(ruleProblem({ ...rec, host: "" })).toContain("no host");
+  });
+});
+
+describe("ruleNow", () => {
+  const sb = { id: "sb-1", name: "web" };
+  const rec = { host: "API.example.com", ip: undefined, port: 443 };
+  const rule = (decision: string, hosts: string[] | null, over: Record<string, unknown> = {}) =>
+    ({ id: "r", kind: "network", source: "user", decision, hosts, ...over }) as unknown as api.PolicyRule;
+
+  it("finds a rule for the exact host, with the port or for all ports", () => {
+    expect(ruleNow([rule("allow", ["api.example.com:443"])], sb, rec)).toBe("allow");
+    expect(ruleNow([rule("allow", ["x", "api.example.com"])], sb, rec)).toBe("allow");
+    expect(ruleNow([rule("allow", ["api.example.com:80"])], sb, rec)).toBe("");
+    expect(ruleNow([rule("allow", ["*.example.com"]), rule("deny", null)], sb, rec)).toBe("");
+    expect(ruleNow([rule("allow", ["[2001:db8::1]:443"])], sb, { host: "", ip: "2001:db8::1", port: 443 })).toBe("allow");
+    expect(ruleNow([rule("allow", [":443"])], sb, { host: "", ip: "", port: 443 })).toBe("");
+  });
+
+  it("gives a deny rule the last word", () => {
+    expect(ruleNow([rule("allow", ["api.example.com"]), rule("deny", ["api.example.com:443"])], sb, rec)).toBe("deny");
+    expect(ruleNow([rule("deny", ["api.example.com:443"]), rule("allow", ["api.example.com"])], sb, rec)).toBe("deny");
+  });
+
+  // The choice "Block all hosts" of a new sandbox makes such a rule. An
+  // allow rule for one host then has no effect.
+  it("knows a deny rule with a pattern", () => {
+    for (const host of ["**", "**.example.com", "*.example.com:443", "10.0.0.0/8"]) {
+      expect(ruleNow([rule("allow", ["api.example.com:443"]), rule("deny", [host])], sb, { ...rec, ip: "10.1.2.3" }), host).toBe("deny");
+    }
+    for (const host of ["*.com", "**:80", "11.0.0.0/8", "example.com", "a.*"]) {
+      expect(ruleNow([rule("allow", ["api.example.com:443"]), rule("deny", [host])], sb, { ...rec, ip: "10.1.2.3" }), host).toBe("allow");
+    }
+    // The pattern "**" does not open or close a private address.
+    expect(ruleNow([rule("deny", ["**"])], sb, { host: "", ip: "10.1.2.3", port: 22 })).toBe("");
+    expect(ruleNow([rule("deny", ["**"], { sandbox: "other" })], sb, rec)).toBe("");
+  });
+
+  it("leaves out the rules of other sandboxes, and the rules for some requests", () => {
+    expect(ruleNow([rule("allow", ["api.example.com"], { sandbox: "other" })], sb, rec)).toBe("");
+    expect(ruleNow([rule("allow", ["api.example.com"], { sandbox: "web" })], sb, rec)).toBe("allow");
+    expect(ruleNow([rule("allow", ["api.example.com"], { sandbox: "sb-1" })], sb, rec)).toBe("allow");
+    expect(ruleNow([rule("allow", ["api.example.com"], { methods: ["GET"] })], sb, rec)).toBe("");
+    expect(ruleNow([rule("allow", ["api.example.com"], { kind: "http" })], sb, rec)).toBe("");
   });
 });

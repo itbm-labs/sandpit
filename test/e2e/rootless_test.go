@@ -126,6 +126,11 @@ func TestResourceLimitsReported(t *testing.T) {
 		t.Errorf("resource_limits is %q, but the doctor output does not agree:\n%s", limits, r.Stdout)
 	}
 
+	// The CLI shows the warning one time for each user. Delete its record, so
+	// that this create is the first one.
+	if err := os.Remove(d.Paths.CLIShownFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
 	name := UniqueName("limits")
 	r = d.Run(t, "create", "shell", "--mode", "mountless", "--template", Template(), "--name", name,
 		"--cpus", "1", "--memory", "256MiB")

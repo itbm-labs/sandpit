@@ -54,7 +54,7 @@ import (
 // The agent template folders and the bake file. A folder name that starts
 // with "." or "_" is not embedded, so the folders keep to plain names.
 //
-//go:embed docker-bake.hcl claude-code codex copilot docker-agent gemini kiro opencode
+//go:embed docker-bake.hcl antigravity claude-code codex copilot cursor docker-agent droid gemini goose grok kiro opencode pi
 var files embed.FS
 
 const (
@@ -91,24 +91,36 @@ type Template struct {
 	// image and Docker Hub (for the Dockerfile frontend) are not in the
 	// list: see FrontendHosts and BaseHosts.
 	Hosts []string
+	// Fixed tells that the template has only the version of the agent in
+	// its Dockerfile: the vendor gives no checksums for its versions, or the
+	// template folder has a lock file. Sandpit then does not ask the vendor
+	// for other versions.
+	Fixed bool
 
 	// args are the build arguments that With changed.
 	args map[string]string
 }
 
-// npmHosts are the hosts of an agent that the build installs with npm.
+// npmHosts are the hosts of an agent that the build gets from the npm
+// registry.
 var npmHosts = []string{"registry.npmjs.org:443"}
 
 // templates is the table of the official agent templates, sorted by name.
 var templates = []Template{
+	{Name: "antigravity", Agent: "antigravity", Hosts: []string{"storage.googleapis.com:443"}},
 	{Name: "claude-code", Agent: "claude", Hosts: npmHosts},
 	{Name: "codex", Agent: "codex", Hosts: npmHosts},
 	{Name: "copilot", Agent: "copilot", Hosts: npmHosts},
+	{Name: "cursor", Agent: "cursor", Hosts: []string{"downloads.cursor.com:443"}, Fixed: true},
 	// GitHub sends the release download to its asset host.
 	{Name: "docker-agent", Agent: "docker-agent", Hosts: []string{"github.com:443", "release-assets.githubusercontent.com:443"}},
+	{Name: "droid", Agent: "droid", Hosts: npmHosts},
 	{Name: "gemini", Agent: "gemini", Hosts: npmHosts},
+	{Name: "goose", Agent: "goose", Hosts: npmHosts},
+	{Name: "grok", Agent: "grok", Hosts: []string{"x.ai:443"}, Fixed: true},
 	{Name: "kiro", Agent: "kiro", Hosts: []string{"prod.download.cli.kiro.dev:443"}},
 	{Name: "opencode", Agent: "opencode", Hosts: npmHosts},
+	{Name: "pi", Agent: "pi", Hosts: npmHosts, Fixed: true},
 }
 
 // normaliseBaseRef is NormaliseBase for a reference.
@@ -386,6 +398,55 @@ func (t Template) HasRef(ref, base string) bool {
 	}
 	n, err := imageref.Normalise(strings.TrimSpace(ref))
 	return err == nil && n == want
+}
+
+// Choose returns the template reference of a new sandbox of agent, by the
+// rules of the daemon: the template of the request, then the template of
+// the agent in the settings, then the default template of the agent for the
+// base image of the settings (see BaseImage). request and setting can be
+// empty. The short name of a base template (LookupBase) is not a template
+// reference: it selects the base image of the default template.
+//
+// build is the official agent template with the name ref, or nil when the
+// daemon cannot make ref: ref is another image, or the official name of
+// another Sandpit version or base image. Choose knows only the pinned
+// versions of the agents. The daemon also knows the version of the settings
+// and the versions that it used before (Client.ListAgents).
+func Choose(agent, request, setting, base string) (ref string, build *Template) {
+	ref = strings.TrimSpace(request)
+	if ref == "" {
+		ref = strings.TrimSpace(setting)
+	}
+	if b, ok := LookupBase(ref); ok {
+		ref, base = "", b.Ref
+	}
+	if ref == "" {
+		t, ok := ForAgent(agent)
+		if !ok {
+			return base, nil
+		}
+		r, err := t.Ref(base)
+		if err != nil {
+			return "", nil
+		}
+		return r, &t
+	}
+	name, _, ok := ParseRef(ref)
+	if !ok {
+		return ref, nil
+	}
+	images := []string{base}
+	for _, b := range bases {
+		images = append(images, b.Ref)
+	}
+	if !slices.ContainsFunc(images, func(image string) bool { return IsCurrent(ref, image) }) {
+		return ref, nil
+	}
+	t, ok := Lookup(name)
+	if !ok {
+		return ref, nil
+	}
+	return ref, &t
 }
 
 // WriteContext writes the build context of the template into the folder

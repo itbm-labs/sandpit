@@ -12,12 +12,12 @@ import (
 )
 
 func TestClassifyUnsafeEntry(t *testing.T) {
-	link := fmt.Errorf("copy x: %w", &client.UnsafeEntryError{Name: "os-release", Reason: "link target points out of the target folder"})
+	link := fmt.Errorf("copy x: %w", &client.UnsafeEntryError{Name: "os-release", Reason: "link target points out of the target folder", Kind: client.UnsafeLink})
 	code, msg, hint := classify(link)
 	if code != exitSandpit || !strings.Contains(msg, "os-release") || !strings.Contains(hint, "-L") {
 		t.Errorf("link: %d %q %q", code, msg, hint)
 	}
-	dev := &client.UnsafeEntryError{Name: "null", Reason: "device file"}
+	dev := &client.UnsafeEntryError{Name: "null", Reason: "device file", Kind: client.UnsafeSpecial}
 	if _, _, hint := classify(dev); strings.Contains(hint, "-L") {
 		t.Errorf("device file hint %q", hint)
 	}

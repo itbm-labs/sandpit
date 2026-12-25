@@ -22,7 +22,7 @@ import (
 // Agent bases.
 //
 // Each composition needs one workload kit (Kit Specification). A built-in
-// agent of Sandpit is a template, not a kit. When a user gives only mixin
+// agent of Sandpit, or an agent file of the user, is a template, not a kit. When a user gives only mixin
 // kits, the agent takes the place of the workload kit: Sandpit writes a
 // workload descriptor for the template of the agent (AgentManifest), and
 // puts it in the composition with the reference AgentRef. The descriptor
@@ -38,14 +38,14 @@ const AgentRepository = "sandpit.invalid/agent"
 // templates apart.
 const agentTag = "base"
 
-// agentName is the form of the name of a built-in agent.
+// agentName is the form of the name of an agent.
 var agentName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 // agentVersionForm is the form of a version that a kit can provide.
 var agentVersionForm = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){0,2}$`)
 
 // AgentRef returns the normalised kit reference of the agent base of the
-// built-in agent.
+// agent.
 func AgentRef(agent string) string { return AgentRepository + "/" + agent + ":" + agentTag }
 
 // IsAgentRef tells if the normalised reference ref names an agent base. A
@@ -69,8 +69,10 @@ func UserRefs(refs []RefArgs) []RefArgs {
 
 // AgentManifest returns the image manifest raw of the template of an agent
 // with the descriptor of a workload kit. version is the version of the
-// agent, or "".
-func AgentManifest(raw []byte, agent, version string) ([]byte, error) {
+// agent, or "". also are other names that the agent provides: an agent file
+// of the user that extends a built-in agent works with the mixins for that
+// agent.
+func AgentManifest(raw []byte, agent, version string, also ...string) ([]byte, error) {
 	if !agentName.MatchString(agent) {
 		return nil, errorf(ReasonInvalid, "the agent name %q is not valid for a kit", agent)
 	}
@@ -85,11 +87,17 @@ func AgentManifest(raw []byte, agent, version string) ([]byte, error) {
 		// A published kit must give a version.
 		version = "0"
 	}
+	provides := []string{agent + "@" + version}
+	for _, n := range also {
+		if n != agent && agentName.MatchString(n) {
+			provides = append(provides, n+"@"+version)
+		}
+	}
 	d, err := json.Marshal(spec.Descriptor{
 		SchemaVersion: spec.SchemaVersion,
 		Kind:          spec.KindWorkload,
 		DisplayName:   "Sandpit agent " + agent,
-		Provides:      []string{agent + "@" + version},
+		Provides:      provides,
 	})
 	if err != nil {
 		return nil, errorf(ReasonInvalid, "cannot encode the descriptor of the agent %s", agent)
@@ -107,8 +115,8 @@ func AgentManifest(raw []byte, agent, version string) ([]byte, error) {
 // PlanBase returns an agent base with no template: an image with a PATH
 // and one layer that nobody can read. Use it to show or to grant the
 // permissions of mixin kits before the template of the agent is on the
-// host, or to check a kit state. version is the version of the agent, or "".
-func PlanBase(agent, version, arch string) (*Stored, error) {
+// host, or to check a kit state. version and also are as in AgentManifest.
+func PlanBase(agent, version, arch string, also ...string) (*Stored, error) {
 	layer := digest.FromString("sandpit agent base")
 	config, err := json.Marshal(ocispec.Image{
 		Platform: ocispec.Platform{OS: "linux", Architecture: arch},
@@ -127,7 +135,7 @@ func PlanBase(agent, version, arch string) (*Stored, error) {
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := AgentManifest(raw, agent, version)
+	manifest, err := AgentManifest(raw, agent, version, also...)
 	if err != nil {
 		return nil, err
 	}

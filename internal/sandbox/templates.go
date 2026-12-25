@@ -115,7 +115,7 @@ func (m *manager) templates() []TemplateInfo {
 		out = append(out, TemplateInfo{
 			Template: t,
 			InUse:    used[t.Digest],
-			Agent:    t.Config.Labels[templates.LabelAgentName],
+			Agent:    templateAgent(t),
 			Space:    space[t.Digest],
 		})
 	}
@@ -131,6 +131,10 @@ func (m *manager) removeTemplate(key string) error {
 	}
 	if b, ok := officialtemplates.LookupBase(key); ok {
 		key = b.Ref
+	}
+	if t, err := m.tpl.Get(key); err == nil && len(t.Refs) <= 1 {
+		// A build cache is no reason to keep a template.
+		m.dropBuildersOf(m.ctx, t.Digest)
 	}
 	err := m.tpl.Remove(key, m.digestInUse)
 	switch {
@@ -154,13 +158,17 @@ func (m *manager) pruneTemplatesNow(ctx context.Context, req TemplatePrune) (*Te
 		return nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
 	if !req.DryRun {
-		// As in pruneTemplatesAfter: a create or a recreate can use a
-		// template before its sandbox records the digest.
+		// As in pruneTemplatesAfter: a create, a recreate or an import can
+		// use a template before its sandbox records the digest.
 		if name := m.creating(); name != "" {
 			return nil, newError(CodeConflict, "Wait until the sandbox is ready, then try again.", "the sandbox %s is being made", name)
 		}
-		if m.recreating("") {
-			return nil, newError(CodeConflict, "Wait until the recreate ends, then try again.", "a recreate runs")
+		if m.makesImage("") {
+			return nil, newError(CodeConflict, "Wait until it ends, then try again.", "a recreate or an import runs")
+		}
+		if id := m.unknownTemplate(); id != "" {
+			return nil, newError(CodeConflict, "Correct the state file and restart the daemon, or remove the sandbox: sandpit rm -f "+id,
+				"the state file of sandbox %s is damaged, so the daemon does not know which template the sandbox uses", id)
 		}
 	}
 	res, err := m.tpl.Prune(ctx, templates.PruneOptions{InUse: m.digestInUse, All: req.All, DryRun: req.DryRun})
@@ -187,6 +195,20 @@ func (m *manager) creating() string {
 	for _, e := range m.byID {
 		if !e.gone && e.sb.State == StateCreating {
 			return e.sb.Name
+		}
+	}
+	return ""
+}
+
+// unknownTemplate returns the ID of a sandbox that uses a template that the
+// manager does not know, or "". The manager cannot read the state file of
+// such a sandbox (unreadable.go).
+func (m *manager) unknownTemplate() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.byID {
+		if !e.gone && e.sb.Repair == RepairStateFile && e.sb.Template.Digest == "" {
+			return e.sb.ID
 		}
 	}
 	return ""

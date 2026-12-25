@@ -90,6 +90,7 @@ type vendor interface {
 
 // vendors has the vendors of the agents that are not in the npm registry.
 var vendors = map[string]vendor{
+	"antigravity":  antigravity{},
 	"docker-agent": dockerAgent{},
 	"kiro":         kiro{},
 }
@@ -103,6 +104,9 @@ func vendorOf(tp officialtemplates.Template) vendor {
 
 // Latest asks the vendor for the newest version of the agent of tp.
 func (s *Source) Latest(ctx context.Context, tp officialtemplates.Template) (string, error) {
+	if tp.Fixed {
+		return "", named(errFixed(tp), tp, "")
+	}
 	v, err := vendorOf(tp).latest(ctx, s, tp)
 	if err != nil {
 		return "", named(err, tp, "")
@@ -126,6 +130,9 @@ func (s *Source) Release(ctx context.Context, tp officialtemplates.Template, ver
 	if err != nil {
 		return none, err
 	}
+	if tp.Fixed {
+		return none, named(errFixed(tp), tp, version)
+	}
 	args, err := vendorOf(tp).release(ctx, s, tp, version)
 	if err != nil {
 		return none, named(err, tp, version)
@@ -140,6 +147,11 @@ func (s *Source) Release(ctx context.Context, tp officialtemplates.Template, ver
 		return none, named(err, tp, version)
 	}
 	return r, nil
+}
+
+// errFixed is the error for a template with only one version.
+func errFixed(tp officialtemplates.Template) error {
+	return fail(ReasonUnsupported, "a new version of %s comes with a new version of Sandpit", tp.Agent)
 }
 
 // checkKnown checks the checksums of out against the ones of the known

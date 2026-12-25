@@ -175,6 +175,8 @@ func (m *manager) withGuestReady(e *entry, fn opFunc) opFunc {
 		out, _ := m.snapshot(e)
 		if sb != nil {
 			out.PortStatus = sb.PortStatus
+			// Some warnings are only for the answer of this operation.
+			addWarnings(out, sb.Warnings)
 		}
 		return out, tpl, err
 	}

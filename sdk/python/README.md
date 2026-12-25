@@ -129,16 +129,18 @@ certificates yourself with the `tls` argument (`sandpit_sdk.TLSOptions`).
 
 ## Streams
 
-Some helpers send or return a tar stream or a stream of lines:
+Some helpers send or return a tar stream, a file or a stream of lines:
 
 | Helper | Stream |
 | --- | --- |
+| `daemon_profile` | Returns a performance profile of the daemon (only on the local socket). |
 | `export_sandbox` | Returns the move bundle of a stopped sandbox. |
+| `export_template` | Returns a template as an image archive. |
 | `import_sandbox` | Sends a move bundle, and returns the operation. |
 | `import_template` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
 | `add_skill` | Sends the tar stream of a skill, and returns the skill. |
 | `policy_log_ocsf` | Returns the network log as OCSF records, one JSON object on each line. |
-| `sandbox_patch` | Returns the patch of a sandbox in review mode. |
+| `sandbox_patch` | Returns the patch of a sandbox in review or clone mode. |
 
 A returned stream is a `ByteStream` (`AsyncByteStream` for the async
 client). Read it with `iter_bytes` or `read`, and close it, or use it in

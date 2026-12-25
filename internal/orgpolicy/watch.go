@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 	"github.com/itbm-labs/sandpit/internal/fswatch"
 )
 
@@ -114,41 +115,19 @@ func ReadSavedState(path string) (SavedState, error) {
 	return s, nil
 }
 
-// WriteSavedState writes a state file with mode 0600. It writes a new
-// file and renames it, so that a reader never sees half a file. It makes
-// the folder of the file with mode 0700 when it is missing.
+// WriteSavedState writes a state file with mode 0600, in one step. It makes
+// the folder of the file with mode 0700 when it is missing. It flushes the
+// file and the folder: the state has the serial of the last bundle, and an
+// old serial after a power cut would let an old bundle in.
 func WriteSavedState(path string, s SavedState) error {
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".org-policy-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, werr := f.Write(append(data, '\n'))
-	if werr == nil {
-		werr = f.Chmod(0o600)
-	}
-	if werr == nil {
-		werr = f.Sync()
-	}
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(tmp, path)
-	}
-	if werr != nil {
-		os.Remove(tmp)
-		return werr
-	}
-	return nil
+	return atomicfile.Write(path, append(data, '\n'), 0o600)
 }
 
 // Watcher keeps the current organisation policy. It checks the folder

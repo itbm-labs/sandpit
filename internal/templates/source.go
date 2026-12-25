@@ -1,7 +1,6 @@
 package templates
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
@@ -181,8 +179,8 @@ func cleanAbs(p string) (string, error) {
 }
 
 // image resolves the source to one image for linux and the host
-// architecture.
-func (src source) image(ctx context.Context) (v1.Image, error) {
+// architecture. opts are the options of the registry calls.
+func (src source) image(opts ...remote.Option) (v1.Image, error) {
 	switch src.kind {
 	case kindLayout:
 		return layoutImage(src.path, src.tag)
@@ -193,16 +191,22 @@ func (src source) image(ctx context.Context) (v1.Image, error) {
 		}
 		return img, nil
 	default:
-		img, err := remote.Image(src.ref,
-			remote.WithContext(ctx),
-			remote.WithAuthFromKeychain(authn.DefaultKeychain),
-			remote.WithPlatform(platform()),
-			remote.WithUserAgent("sandpit"))
+		desc, err := remote.Get(src.ref, append(opts, remote.WithPlatform(platform()))...)
 		var te *transport.Error
 		if errors.As(err, &te) && te.StatusCode == http.StatusNotFound {
 			return nil, fmt.Errorf("%w: %w", ErrNoImage, err)
 		}
-		return img, err
+		if err != nil {
+			return nil, err
+		}
+		// The digest of a reference names an image, or an index with an
+		// image for each platform, as "docker pull" shows it. The index
+		// names each image by its digest, so the check of the index is
+		// also a check of the image.
+		if src.digest != "" && src.digest != desc.Digest.String() {
+			return nil, fmt.Errorf("the manifest has digest %s", desc.Digest)
+		}
+		return desc.Image()
 	}
 }
 

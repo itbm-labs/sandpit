@@ -9,10 +9,10 @@ For the tests that CI runs, see [Continuous integration](ci.md).
 
 | Command | What it does |
 | --- | --- |
-| `make test` | Runs all unit tests with the race detector. |
+| `make test` | Runs all unit tests with the race detector. `TEST_FLAGS` gives more flags to `go test`. `GO_TEST` is the command that runs the tests. See [The test runner of the CI](ci.md#the-test-runner-of-the-ci). |
 | `make test-short` | Runs the unit tests in short mode. Tests that need the network do not run. |
 | `make fuzz` | Runs each fuzz target (`FuzzXxx`) for 10 seconds. Set `FUZZTIME=1m` for a longer run. |
-| `make e2e` | Runs the end-to-end tests in `test/e2e` (build tag `e2e`). |
+| `make e2e` | Runs the end-to-end tests in `test/e2e` (build tag `e2e`). `E2E_FLAGS` (default `-v -count=1 -timeout 30m`) are the flags of `go test`. `GO_TEST` is the command that runs the tests. |
 | `make bench` | Runs the benchmarks in `test/e2e` (build tags `e2e` and `bench`). See [Benchmarks](#benchmarks). |
 | `make lint` | Checks the format with `gofmt`, and runs `go vet` and `make staticcheck`. It uses the `gofmt` of the Go toolchain of `go.mod`, which can be another version than the `gofmt` in `PATH`. Set `GOFMT` to use another program. |
 | `make sdk-test` | Runs the unit tests of the TypeScript and Python SDKs against `bin/sandpit-sdk-fake`. It removes `SANDPIT_HOST`, `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and `SANDPIT_SSH_COMMAND` from the environment, so that no test reaches a real daemon. |
@@ -28,6 +28,58 @@ The host can have few CPUs. To test one package, run Go directly:
 $ go test ./internal/policy/...
 $ go test -run '^$' -fuzz '^FuzzParsePattern$' -fuzztime 30s ./internal/policy
 ```
+
+### Waits in tests
+
+A busy host can stop a goroutine or a process for seconds. A test must pass
+there too. Obey these rules:
+
+- Do not sleep for a fixed time and then take for granted that another
+  goroutine is ready. Wait for a signal of the code under test: a channel, a
+  hook, a log line or an answer.
+- Use `testing/synctest` for code with timers and no network, files or other
+  processes. Its clock is a fake one, so the test is quick and each time
+  limit is exact.
+- Use `waittest.Until` of `internal/waittest` for a condition that the test
+  can read. Use `waittest.Blocked` to wait until callers wait in a function.
+- Use a long limit for a wait. The limit counts only when the test fails.
+- A fixed sleep is correct only when the test shows that nothing happens. A
+  slow host can then hide an error, but it cannot make the test fail.
+- When a test fails one time, find the cause. The cause can be an error in
+  Sandpit. Do not run the test again until it passes.
+
+To find a test that fails sometimes, run it many times with few and with
+many threads:
+
+```console
+$ go test -race -count=100 -cpu 1,4 -run 'TestTimeout' ./internal/approvals
+```
+
+### Unit tests on Windows and macOS
+
+CI runs the unit tests of all packages on Linux, macOS and Windows. A test
+that fails on one of them fails the job.
+
+To write a test that runs on each system:
+
+- Use `hosttest.Path` of `internal/hosttest` for a path that must be absolute
+  and that does not exist. `/etc/x` is not an absolute path on Windows.
+- Use `hosttest.CheckMode` to check the permission bits of a file. Windows
+  has no such bits. The function checks there only that the owner can write to
+  the file.
+- Close each file before the end of the test. Windows does not remove an open
+  file.
+- Do not start a shell script as a fake program. Use the test program, or a Go
+  program that the test builds.
+
+Some tests were written for Linux and fail on Windows.
+`test/testrun/windows-failures.txt` names these tests, with the reason. A
+failure of a test in this file does not fail the job. A test that stops its
+test program always fails the job, also when it is in the file, because the
+later tests of the package do not run. Examples are a panic, an `os.Exit` and
+a time limit. CI shows a notice for each test of the file that did not fail.
+When you correct a test, remove it from the file. Do not add a test when the
+code or the test can be corrected.
 
 ## Unit tests with the real libkrun
 
@@ -105,11 +157,13 @@ These variables change the end-to-end tests:
 | `SANDPIT_E2E_BACKEND` | The backend of the test sandboxes: `gvisor` (the default), `libkrun`, `vz` or `openvmm`. The value `microvm` selects `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows. The tests write the backend to the `backend` setting of each test daemon. The `libkrun` backend needs `/dev/kvm`, `vz` needs macOS, and `openvmm` needs Windows with the Windows Hypervisor Platform. |
 | `SANDPIT_E2E_RUNSC` | The `runsc` binary. The default is `runsc` in `PATH`. The `gvisor-bin` folder must be next to it. A path that is not an executable file counts as no `runsc`. The `gvisor` backend needs it. |
 | `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing backend a failure: no `runsc` for `gvisor`, no `/dev/kvm` for `libkrun`, or no Windows Hypervisor Platform for `openvmm`. Without it, the tests skip when the backend is missing. CI sets it. |
+| `SANDPIT_E2E_LOGS` | A folder for the logs of the failed tests. Each failed test gets a folder with the logs of its daemons and of its helpers. The folder also gets the logs of the shared daemon when that daemon does not start or stop. Without the variable, the test shows only the end of the daemon log. CI sets it. |
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file with the CA certificates of a TLS proxy between your host and the internet. The tests write it to `network.upstream_ca_file`. |
 | `SANDPIT_E2E_TEMPLATE` | The template of the test sandboxes. The default is `alpine:3.22`. The tests pull it one time for each run. |
 | `SANDPIT_E2E_BIN` | The folder with `sandpit`, `sandpitd`, `sandpit-vmm` and `sandpit-init`. The default is the `bin` folder of the repository. On Windows, the programs have the `.exe` suffix, and the daemon also finds `sandpit-init` in `lib\guest\<arch>` next to the folder. |
 | `SANDPIT_E2E_OPENVMM` | The `openvmm.exe` program of the openvmm backend. The tests write it to `microvm.openvmm_path`. Without it, the daemon finds `openvmm.exe` next to `sandpitd.exe`. |
 | `SANDPIT_E2E_<NAME>` | A built copy of a test program in `test/e2e/testdata/<name>`. The variable has the name in upper case, with `_` for `-`. See [The test programs](#the-test-programs). |
+| `SANDPIT_E2E_BASE_TEMPLATE` | The template of `BenchmarkStart/base`. The default is `ghcr.io/itbm-labs/sandpit/base:1`. |
 | `SANDPIT_E2E_DOCKER_TEMPLATE` | The template of the Docker Engine tests. The default is `docker:29.10.1-dind`, pinned by digest. |
 | `SANDPIT_E2E_GIT_TEMPLATE` | The template of the clone mode tests. It must have Git. The default is `alpine/git:v2.54.1`, pinned by digest. |
 | `SANDPIT_E2E_AGENT_TEMPLATES` | The templates of the agent smoke tests, as `AGENT=REF` items with commas between them. For example: `copilot=docker-archive:/tmp/copilot.tar,kiro=docker-archive:/tmp/kiro.tar`. The smoke test of an agent that is not in the list skips. `TestAgentSmokeTerminal` also needs a pseudo terminal, so it skips on Windows. |
@@ -139,6 +193,7 @@ each run. When there is no `go` command, the test skips.
 | `test/e2e/testdata/portsrv` | `SANDPIT_E2E_PORTSRV` | The port publishing tests |
 | `test/e2e/testdata/sshagent` | `SANDPIT_E2E_SSHAGENT` | The SSH agent tests |
 | `test/e2e/testdata/fsbench` | `SANDPIT_E2E_FSBENCH` | The benchmarks |
+| `test/e2e/testdata/netbench` | `SANDPIT_E2E_NETBENCH` | The network benchmarks |
 | `test/e2e/testdata/fakebrowser` | `SANDPIT_E2E_FAKEBROWSER` | The OAuth tests. The test daemon runs it as `oauth.open_command`, in place of the web browser of the host. |
 | `test/e2e/testdata/oauthclient` | `SANDPIT_E2E_OAUTHCLIENT` | The OAuth tests. It is a small OAuth client in the guest, in place of an agent. |
 | `test/e2e/testdata/hostport` | `SANDPIT_E2E_HOSTPORT` | `TestKitHostPort` |
@@ -224,7 +279,7 @@ the whole end-to-end suite on gVisor and on libkrun.
 | Feature | Unit tests (packages) | End-to-end tests |
 | --- | --- | --- |
 | libkrun backend | `internal/vmm`, `internal/vmm/krun`, `internal/vmm/vmspec`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/templates`, `internal/guest/agent`, `internal/gateway/netstack`, `internal/sandbox`, `internal/daemon`, `internal/server`, `internal/cli` | The whole suite with `SANDPIT_E2E_BACKEND=libkrun`, and `TestMicroVMOwnKernel`, `TestMicroVMDiskLimit`, `TestMicroVMBaseDiskShared`, `TestMicroVMNoTSI`, `TestMicroVMHelperJail`, `TestMicroVMDaemonRestart` and `TestMicroVMFreePageReporting`. They need `/dev/kvm`. See also [Unit tests with the real libkrun](#unit-tests-with-the-real-libkrun). |
-| vz backend (macOS) | `internal/vmm/vz`, `internal/backend/microvm`, `internal/backend/helperproc`, `internal/peercred`, `internal/fsevents`, `internal/daemon`. The tests of the portable code also run on Linux, with a fake VMM. | The whole suite with `SANDPIT_E2E_BACKEND=vz`, only on a Mac with Apple silicon (`e2e-vz.yml`). |
+| vz backend (macOS) | `internal/vmm/vz`, `internal/backend/microvm`, `internal/backend/helperproc`, `internal/peercred`, `internal/fsevents`, `internal/daemon`. The tests of the portable code also run on Linux, with a fake VMM. | The whole suite with `SANDPIT_E2E_BACKEND=vz`, only on a Mac that can boot a VM (`e2e-vz.yml`). |
 | openvmm backend (Windows) | `internal/vmm/openvmm`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/gateway/netstack`, `internal/winsec`, `internal/neterr`, `internal/winjail`, `internal/fswatch`, `internal/peercred`, `internal/paths`, `internal/secrets`, `internal/fsevents`, `internal/workspace`, `internal/sshagent`, `internal/daemon`, `pkg/client`. Most of these tests run only on Windows. | The suite with `SANDPIT_E2E_BACKEND=openvmm` on a Windows host with the Windows Hypervisor Platform (`e2e-openvmm.yml`); `TestOpenVMMNeedsWindows` on Linux and macOS |
 | Driver plug-ins | `pkg/driverplugin`, `pkg/driverplugin/helperkit`, `pkg/driverplugin/unpack`, `internal/backend/plugin`, `internal/daemon`, `internal/cli` | `TestDriverPlugin`, `TestDriverPluginBadHash` (only as root), `TestUnavailableBackends` |
 | Docker Engine on gVisor | `internal/guest/agent`, `internal/backend/gvisor`, `internal/vmm` | `TestDocker` (template `SANDPIT_E2E_DOCKER_TEMPLATE`) |
@@ -265,9 +320,12 @@ the whole end-to-end suite on gVisor and on libkrun.
 | Feature | Unit tests (packages) | End-to-end tests |
 | --- | --- | --- |
 | Copilot CLI, OpenCode and Kiro CLI | `internal/agents`, `internal/credentials`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Antigravity CLI, Cursor CLI, Factory Droid, Goose, Grok Build and Pi | `internal/agents`, `internal/credentials`, `internal/gateway`, `internal/sandbox`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | Docker Agent template | `internal/agents`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Agent files (`sandpit agent`) | `internal/agentdef`, `internal/agentdef/agentapi`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestUserAgent`, `TestUserAgentBuildError`, `TestUserAgentOverride`, `TestUserAgentKit` |
+| Model servers (`--provider`) and permission prompts (`--ask`) | `internal/modelserver`, `internal/agents`, `internal/agentdef`, `internal/config`, `internal/sandbox`, `internal/server`, `internal/envfile`, `internal/cli` | `TestModelServer`, `TestModelServerSettings`; `TestModelServerAgents` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | Base templates | `templates`, `internal/templates`, `internal/templates/basedigests`, `internal/sandbox`, `internal/config`, `internal/cli` | `TestBaseTemplates` with `SANDPIT_E2E_BASE_TEMPLATES` |
-| Kits | `internal/kits`, `internal/templates`, `internal/templates/layoutstage`, `internal/approvals`, `internal/credentials`, `internal/oauth`, `internal/portfwd`, `internal/sshagent`, `internal/hostopen`, `internal/guestproto`, `internal/guest/agent`, `internal/gateway`, `internal/sandbox`, `internal/server`, `internal/cli`, `test/kittck/adapter` | `TestKitPull`, `TestKitBuild`, `TestKitCreate`, `TestKitLifecycle`, `TestKitApproval`, `TestKitWidening`, `TestKitNetworkV1`, `TestKitNetworkV2`, `TestKitNetworkPhases`, `TestKitNetworkApproval`, `TestKitCredential`, `TestKitOAuth`, `TestKitDockerAuth`, `TestKitRegistry`, `TestKitClipboard`, `TestKitDockerd`, `TestKitConfine`, `TestKitHostPort`, `TestKitSSH`, `TestKitOpenURL`, `TestKitAutoRestart`, `TestKitSessions`, `TestKitSbx`, `TestKitContext`, `TestKitVolumes`; `TestKitTCK` with `SANDPIT_E2E_KIT_TCK=1` (see [The kit conformance suites](#the-kit-conformance-suites)) |
+| Kits | `internal/kits`, `internal/templates`, `internal/templates/layoutstage`, `internal/approvals`, `internal/credentials`, `internal/oauth`, `internal/portfwd`, `internal/sshagent`, `internal/hostopen`, `internal/guestproto`, `internal/guest/agent`, `internal/gateway`, `internal/sandbox`, `internal/server`, `internal/cli`, `test/kittck/adapter` | `TestKitPull`, `TestKitBuild`, `TestKitCreate`, `TestKitLifecycle`, `TestKitApproval`, `TestKitWidening`, `TestKitNetworkV1`, `TestKitNetworkV2`, `TestKitNetworkPhases`, `TestKitNetworkApproval`, `TestKitCredential`, `TestKitOAuth`, `TestKitDockerAuth`, `TestKitRegistry`, `TestKitClipboard`, `TestKitDockerd`, `TestKitDockerdNoEngine`, `TestKitConfine`, `TestKitHostPort`, `TestKitSSH`, `TestKitOpenURL`, `TestKitAutoRestart`, `TestKitSessions`, `TestKitSbx`, `TestKitContext`, `TestKitVolumes`; `TestKitTCK` with `SANDPIT_E2E_KIT_TCK=1` (see [The kit conformance suites](#the-kit-conformance-suites)) |
 | MCP gateway | `internal/mcpdef`, `internal/mcpgw`, `internal/gateway`, `internal/credentials`, `internal/agents`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestMCPGatewayRemote`, `TestMCPGatewayFilterAndAuth`, `TestMCPGatewayStateful`, `TestMCPGatewayStdio`, `TestMCPPolicyMisuse`; `scripts/mcp-config-check.sh` (see [The MCP configuration check](ci.md#the-mcp-configuration-check)) |
 | MCP server (`sandpit mcp serve`) | `internal/mcpserve`, `internal/agents`, `internal/cli` | `TestMCPServe`, `TestMCPServeHTTP` |
 
@@ -325,16 +383,44 @@ Some tests need more than a gVisor host:
   fail with `SANDPIT_E2E_REQUIRE=1`. Only CI boots a libkrun VM: the jobs
   `kvm-smoke` and `e2e-libkrun`. Both run on x86-64 only, so no job boots
   a libkrun VM on Arm64.
-- The vz backend boots only on a Mac with Apple silicon. The macOS runners
-  of GitHub have no nested virtualisation, so the `macos` job only builds,
-  signs and probes the helper and runs the unit tests. `e2e-vz.yml` runs
-  the end-to-end tests on a self-hosted runner.
+- The vz backend boots only on a Mac. The Intel macOS runners of GitHub can
+  boot a VM, and `e2e-vz.yml` runs the end-to-end tests there. The Apple
+  silicon runners of GitHub have no nested virtualisation. The `macos` job
+  runs there, so it only builds, signs and probes the helper and runs the
+  unit tests. To run the end-to-end tests on Apple silicon, use your own
+  Mac, or start `e2e-vz.yml` with a self-hosted runner.
 
 Only CI boots the export VM and the review overlay of a microVM: the
 `kvm-smoke` job of `guest.yml` runs the `TestKVM` tests of
 `internal/backend/microvm` on x86-64 with `/dev/kvm`. These tests use the
 variables of
 [Unit tests with the real libkrun](#unit-tests-with-the-real-libkrun).
+
+### The end-to-end tests on a Mac
+
+The Intel runners of GitHub are virtual machines too. Such a Mac stops after
+some VM starts: after about 17 VMs of Sandpit, and earlier when two VMs run
+at the same time. The job then waits for its time limit and ends with no log.
+A small program that uses only Virtualization.framework stops the runner in
+the same way, after 22 to 35 VM starts, so Sandpit cannot prevent this. No
+automatic test ran on a Mac that is not a virtual machine yet.
+
+For this reason, `e2e-vz.yml` runs the tests in rounds, with the program
+`test/vzshard`:
+
+- In a round, each Mac runs a few tests. Together, the tests of one Mac start
+  at most 10 VMs in the first round, and fewer in the next rounds. The file
+  `test/vzshard/vms.txt` has the number of VMs of each test. The last job
+  prints the lines that need a change. You can add a new test there, but you
+  do not have to.
+- A Mac uploads its results at the end. The tests of a Mac that stopped have
+  no result, so they run again in the next round.
+- A test that failed does not run again.
+- The last job, `End-to-end tests (vz)`, writes a summary with the failed
+  tests and the tests with no result. It fails when a test failed, or when
+  more than 10 % of the tests have no result.
+
+A self-hosted Mac runs all tests in one group.
 
 ## End-to-end tests of the desktop app
 
@@ -370,7 +456,7 @@ These variables change the tests:
 | `SANDPIT_DESKTOP_E2E_BIN` | A folder with `sandpit-desktop`, `sandpit-desktop-e2e` and `sandpit-desktop-fake`. The tests then build none of them. |
 | `SANDPIT_DESKTOP_E2E_SHOTS` | A folder for the screenshots of the tests. The screenshots of `docs/desktop.md` come from this folder (`docs/images/desktop`). |
 | `SANDPIT_DESKTOP_E2E_ROOT` | Set it to `1` to run `TestDesktopRealDaemon` and `TestDesktopRealDisplay` as root, with a daemon that runs as root. Without it, the test runs only as a user that is not root, with a rootless daemon, because the app never runs as root. |
-| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing Xvfb, `dbus-daemon` or `runsc` a failure. |
+| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing Xvfb, `dbus-daemon`, `xdotool`, `xclip` or `runsc` a failure. |
 | `SANDPIT_TEST_REQUIRE_DBUS` | Set it to `1` to make a missing `dbus-daemon` a failure in the tests of the private bus. |
 | `SANDPIT_E2E_RUNSC`, `SANDPIT_E2E_UPSTREAM_CA`, `SANDPIT_E2E_TEMPLATE`, `SANDPIT_E2E_BIN` | The same as for the end-to-end tests. `TestDesktopRealDaemon` and `TestDesktopRealDisplay` use them. Without `SANDPIT_E2E_BIN`, the test builds `sandpit`, `sandpitd`, `sandpit-init` and `sandpit-vmm`. |
 
@@ -409,6 +495,7 @@ code.
 | Package | Fuzz targets |
 | --- | --- |
 | `internal/agentconfig` | `FuzzResolve` |
+| `internal/agentdef` | `FuzzParse` |
 | `internal/agents` | `FuzzWithLabels` |
 | `internal/approvals` | `FuzzKitText`, `FuzzSignatureText` |
 | `internal/audit` | `FuzzQuery` |
@@ -417,9 +504,9 @@ code.
 | `internal/backend/plugin` | `FuzzEndpointCheck`, `FuzzStatusFromProto` |
 | `internal/backend/plugin/internal/gvisorplug` | `FuzzToBackendSpec` |
 | `internal/ca` | `FuzzLeafHost` |
-| `internal/cli` | `FuzzClean`, `FuzzEscapeTerminal`, `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzParseKitArg`, `FuzzSelectLayoutImage`, `FuzzSinkHeaderLines`, `FuzzStoreManifest`, `FuzzTokenCreateOutput` |
-| `internal/config` | `FuzzRateLimit`, `FuzzUnknownKeys` |
-| `internal/credentials` | `FuzzBindingKey`, `FuzzDockerChallenge`, `FuzzDockerConfig`, `FuzzHostPattern`, `FuzzParseAWSSecret`, `FuzzPrepare`, `FuzzPrepareAWS`, `FuzzPrepareOAuth`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzReplacer`, `FuzzServiceFromKit`, `FuzzSigV4Canonical` |
+| `internal/cli` | `FuzzClean`, `FuzzEscapeTerminal`, `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzIsolationOutput`, `FuzzMaskWriter`, `FuzzParseEnvFile`, `FuzzParseEnvLines`, `FuzzParseKitArg`, `FuzzSelectLayoutImage`, `FuzzSinkHeaderLines`, `FuzzStoreManifest`, `FuzzTokenCreateOutput`, `FuzzURLTarget` |
+| `internal/config` | `FuzzRateLimit`, `FuzzSetKey`, `FuzzUnknownKeys` |
+| `internal/credentials` | `FuzzBindingKey`, `FuzzDockerChallenge`, `FuzzDockerConfig`, `FuzzHostPattern`, `FuzzOpenSession`, `FuzzParseAWSSecret`, `FuzzPrepare`, `FuzzPrepareAWS`, `FuzzPrepareGuest`, `FuzzPrepareOAuth`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzReplacer`, `FuzzScrubHost`, `FuzzServiceFromKit`, `FuzzSigV4Canonical` |
 | `internal/credhelper` | `FuzzHelperOutput`, `FuzzParseGetOutput`, `FuzzParseListOutput`, `FuzzParseVersionOutput` |
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
 | `internal/daemon` | `FuzzParseWinProxy` |
@@ -427,14 +514,15 @@ code.
 | `internal/devcontainer` | `FuzzRead` |
 | `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
-| `internal/envfile` | `FuzzLoad` |
+| `internal/envfile` | `FuzzLoad`, `FuzzParseWithLocal` |
 | `internal/fsevents` | `FuzzParseEvents`, `FuzzParseNotify`, `FuzzStreamEvent` |
 | `internal/gateway` | `FuzzDNS`, `FuzzNarrowOnce` |
-| `internal/gateway/netstack` | `FuzzClassify`, `FuzzDgramFrame`, `FuzzReadDNSTCPMessage`, `FuzzStreamLink` |
+| `internal/gateway/netstack` | `FuzzClassify`, `FuzzDgramFrame`, `FuzzEchoRequest`, `FuzzReadDNSTCPMessage`, `FuzzStreamLink` |
 | `internal/gateway/sniff` | `FuzzParseClientHello`, `FuzzParseHTTPHead`, `FuzzSniff` |
 | `internal/gitsource` | `FuzzParse` |
-| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzBundle`, `FuzzConfineConfig`, `FuzzConversationContains`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
-| `internal/guestproto` | `FuzzAgentConfig`, `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
+| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzBundle`, `FuzzConfineConfig`, `FuzzConversationContains`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileDefaults`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzRestartInfo`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzSetTOMLKeys`, `FuzzTOMLDefaults`, `FuzzTOMLTableGuard` |
+| `internal/guest/runcwrap` | `FuzzEditSpec`, `FuzzParseArgs` |
+| `internal/guestproto` | `FuzzAgentConfig`, `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadPortList`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzRemoveKitProfile`, `FuzzReviewSync`, `FuzzSSHServe`, `FuzzSpliceKitProfile`, `FuzzValidateSeeds` |
 | `internal/helperproto` | `FuzzReadJSON` |
 | `internal/hostcreds` | `FuzzParseHostsFile` |
 | `internal/hostopen` | `FuzzParseKitURL` |
@@ -443,21 +531,24 @@ code.
 | `internal/mcpgw` | `FuzzOAuthAnswer`, `FuzzOAuthChallenge`, `FuzzOAuthMetadata`, `FuzzOAuthRecord`, `FuzzRedactResult`, `FuzzRoutePath`, `FuzzSanitizeTools`, `FuzzSessionID`, `FuzzStdioFrames` |
 | `internal/mcpserve` | `FuzzExecOutputRing`, `FuzzHTTPGuard`, `FuzzLoopbackListenAddr`, `FuzzParseTokenFile`, `FuzzReadOneFileTar` |
 | `internal/mirror` | `FuzzManifestCheck`, `FuzzParseRequest` |
+| `internal/modelserver` | `FuzzParse`, `FuzzParseModels` |
 | `internal/move` | `FuzzDiskExtent`, `FuzzManifest`, `FuzzReadBundle` |
 | `internal/oauth` | `FuzzCallbackQuery`, `FuzzCredentialFile`, `FuzzDeviceAnswer`, `FuzzKitSwap`, `FuzzKitTokenResponse`, `FuzzManualCode`, `FuzzManualCodeOnly`, `FuzzMatchAuthorize`, `FuzzParseBrowserURL`, `FuzzParseToken`, `FuzzParseTokenRequest`, `FuzzParseTokenResponse`, `FuzzPlaceholderJWT`, `FuzzProxyRoundTrip` |
 | `internal/ocsf` | `FuzzFromAudit`, `FuzzFromEvent` |
 | `internal/orgpolicy` | `FuzzParseDocument`, `FuzzParsePublicKey`, `FuzzVerifyBundle` |
 | `internal/osc52` | `FuzzFilter` |
 | `internal/overlay` | `FuzzOverlayWalk`, `FuzzWriteLayer` |
-| `internal/policy` | `FuzzDecide`, `FuzzDecideOrg`, `FuzzParseFile`, `FuzzParsePattern` |
+| `internal/policy` | `FuzzDecide`, `FuzzDecideOrg`, `FuzzDestMatcher`, `FuzzParseFile`, `FuzzParsePattern`, `FuzzPathPattern` |
 | `internal/portfwd` | `FuzzMappingJSON`, `FuzzParseHostIP`, `FuzzParseSpec`, `FuzzReverseFrame` |
 | `internal/recordrule` | `FuzzRule` |
 | `internal/remotetls` | `FuzzParseClientBundle` |
-| `internal/review` | `FuzzApplyRequest`, `FuzzCompare`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzUnified` |
-| `internal/sandbox` | `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzValidateName`, `FuzzVolumeName` |
+| `internal/review` | `FuzzApplyRequest`, `FuzzBinaryPatch`, `FuzzCommitParents`, `FuzzCompare`, `FuzzIgnore`, `FuzzIndexPaths`, `FuzzMergeText`, `FuzzParseGitDiff`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzRecord`, `FuzzUnified` |
+| `internal/sandbox` | `FuzzBuildOutput`, `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseCloneRange`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzProbeParser`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzReadLoose`, `FuzzReadScriptOutput`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzTagsParser`, `FuzzValidateName`, `FuzzVolumeName` |
+| `internal/scrub` | `FuzzSecrets`, `FuzzText` |
 | `internal/secrets` | `FuzzChunkHeader`, `FuzzHelperRefs` |
 | `internal/server` | `FuzzBearer`, `FuzzCheckClientFrame`, `FuzzDecodeJSON`, `FuzzParseCheck`, `FuzzParseExit`, `FuzzPutCustomSecret` |
 | `internal/service` | `FuzzSystemdUnit` |
+| `internal/shellquote` | `FuzzPosixWord` |
 | `internal/signing` | `FuzzVerify` |
 | `internal/sinks` | `FuzzOTLPRecord`, `FuzzSinkEndpoint`, `FuzzSyslogFrame` |
 | `internal/skills` | `FuzzParseHead`, `FuzzPut` |
@@ -466,20 +557,21 @@ code.
 | `internal/templates/agentlayer` | `FuzzArchive` |
 | `internal/templates/agentversions` | `FuzzChecksum`, `FuzzGitHubRelease`, `FuzzManifest`, `FuzzRecord` |
 | `internal/templates/layoutstage` | `FuzzStageLayout` |
-| `internal/templates/savelayer` | `FuzzFilter`, `FuzzScanner` |
+| `internal/templates/savelayer` | `FuzzFilter`, `FuzzImageScanner`, `FuzzScanner` |
 | `internal/templates/unpack` | `FuzzCleanName`, `FuzzTar` |
 | `internal/termenv` | `FuzzParse` |
 | `internal/termlog` | `FuzzRecorder` |
 | `internal/termmode` | `FuzzTracker` |
 | `internal/termtext` | `FuzzClean` |
 | `internal/tokens` | `FuzzLoadTokens`, `FuzzParseToken` |
+| `internal/update` | `FuzzParseChecksums`, `FuzzParseVersion`, `FuzzUnpack`, `FuzzVerifySignature` |
 | `internal/userns` | `FuzzFreeRange`, `FuzzParseSubIDs` |
 | `internal/vmm` | `FuzzLineLog`, `FuzzParseCPUStat`, `FuzzParseCgroupBytes`, `FuzzParseProcCgroup`, `FuzzParseProcStatTimes`, `FuzzParsePss`, `FuzzParseRunscState`, `FuzzParseStatPPID`, `FuzzReviewGetPaths` |
 | `internal/vmm/openvmm` | `FuzzParseHybridOK` |
 | `internal/vmm/vmmconf` | `FuzzParseStopInfo` |
 | `internal/vmm/vmspec` | `FuzzParse` |
 | `internal/vmm/vz` | `FuzzLineLog` |
-| `internal/workspace` | `FuzzDangerousKeys`, `FuzzParserMatchesGit` |
+| `internal/workspace` | `FuzzCompareHostFile`, `FuzzDangerousKeys`, `FuzzEditGitConfig`, `FuzzParserMatchesGit`, `FuzzPublicRemoteURL`, `FuzzReadBundle` |
 | `pkg/client` | `FuzzCheckWindowsName`, `FuzzDetacher`, `FuzzExtractTar`, `FuzzExtractTarEntries`, `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle`, `FuzzSSEReader` |
 | `pkg/driverplugin` | `FuzzReplyFromProto`, `FuzzSpecFromProto` |
 | `test/kittck/adapter` | `FuzzAdapterArgs` |
@@ -498,8 +590,9 @@ $ go test -C desktop -run '^$' -fuzz '^FuzzParseOpen$' -fuzztime 30s ./internal/
 | `desktop/internal/logs` | `FuzzParseLogLine` |
 | `desktop/internal/notify` | `FuzzNotifyText` |
 | `desktop/internal/opener` | `FuzzEditorURI` |
+| `desktop/internal/recent` | `FuzzParse` |
 | `desktop/internal/security` | `FuzzParseRuntimeCall` |
-| `desktop/internal/services` | `FuzzKitApprovalText`, `FuzzMcpText`, `FuzzOrgSinkText`, `FuzzSinkHeaders` |
+| `desktop/internal/services` | `FuzzCLIError`, `FuzzKitApprovalText`, `FuzzMcpText`, `FuzzOrgSinkText`, `FuzzSinkHeaders` |
 | `desktop/internal/update` | `FuzzCheckRelease`, `FuzzParseManifest` |
 
 ## The kit conformance suites
@@ -544,9 +637,11 @@ how to add a waiver.
 ## Benchmarks
 
 The benchmarks are in `test/e2e/bench_test.go`, with the build tags `e2e`
-and `bench`. They measure the start of a sandbox, exec, file operations,
-the time until the guest sees a change of the host, the replay of host file
-events, and memory, on one backend. They use the end-to-end harness, so
+and `bench`. They measure the start, the stop and the removal of a sandbox,
+exec and its output, file operations, the time until the guest sees a
+change of the host, the replay of host file events, new connections,
+downloads and uploads, the import of an image, and memory, on one backend.
+They use the end-to-end harness, so
 they need the same tools and variables as the end-to-end tests.
 [docs/design/benchmark.md](../design/benchmark.md) gives the method and
 the results.
@@ -573,6 +668,11 @@ The results go to `bench/<backend>-<host>.txt`. Git ignores the `bench`
 folder. The output goes to a `.part` file first. Only a run that passes and
 gives at least one benchmark result replaces the result file. A run in
 which all benchmarks skip, for example with no `runsc`, fails.
+
+To check a result file against hard limits, run `make bench-check` with the
+same variables. The limits are far above the noise. They find a change of
+the order of magnitude, for example a stop that waits for a timeout. See
+[Hard limits](../design/benchmark.md#hard-limits).
 
 The file workload is `test/e2e/testdata/fsbench`. The benchmarks also run
 it on the host, for the host baseline. On a host that is not Linux, they

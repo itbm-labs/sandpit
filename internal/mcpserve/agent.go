@@ -2,6 +2,8 @@ package mcpserve
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -10,13 +12,14 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // The tool agent_run: it runs the agent of a sandbox with one prompt.
 //
-// The command is the Prompt command of the built-in agent adapter (see
-// agents.Agent.Prompt), for example "claude --dangerously-skip-permissions
-// -p PROMPT". It runs with no shell and with no terminal, so the prompt is
+// The command is the prompt command that the daemon has for the agent (see
+// agents.Agent.Prompt and the key prompt of an agent file), for example
+// "claude --dangerously-skip-permissions -p PROMPT". It runs with no shell and with no terminal, so the prompt is
 // one argument. It runs like a command of sandbox_exec: in the sandbox,
 // as the agent user, in the working folder of the sandbox, with the same
 // limits. By default it runs in the background.
@@ -65,12 +68,11 @@ func (s *Server) agentRun(ctx context.Context, in agentRunIn) (execOut, error) {
 		return execOut{}, err
 	}
 	agent := cleanText(sb.Agent, 64)
-	a, known := agents.Lookup(sb.Agent)
-	var argv []string
-	ok := false
-	if known {
-		argv, ok = a.PromptArgv(in.Prompt)
+	a, known, err := s.agentOf(ctx, sb.Agent)
+	if err != nil {
+		return execOut{}, err
 	}
+	argv, ok := a.PromptArgv(in.Prompt)
 	switch {
 	case ok:
 	case sb.Kit != nil:
@@ -89,6 +91,25 @@ func (s *Server) agentRun(ctx context.Context, in agentRunIn) (execOut, error) {
 	}
 	spec.argv = argv
 	return s.runExec(ctx, spec)
+}
+
+// agentOf returns the agent of a sandbox, with its command for one prompt.
+// The daemon knows the agent files of the user, which can also change a
+// built-in agent. For an older daemon, and for an agent file that is gone,
+// the built-in agent gives the command. known is false when there is none.
+func (s *Server) agentOf(ctx context.Context, name string) (a agents.Agent, known bool, err error) {
+	info, err := s.c.Agent(ctx, name)
+	var e *client.Error
+	switch {
+	case err == nil && info.Error != nil:
+		return a, false, toolError("%s", cleanText(*info.Error, maxErrorText))
+	case err == nil:
+		return agents.Agent{Name: name, Prompt: deref(info.Prompt)}, true, nil
+	case errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed || e.Status == http.StatusNotImplemented):
+		a, known = agents.Lookup(name)
+		return a, known, nil
+	}
+	return a, false, err
 }
 
 // agentSpecOf checks the arguments of agent_run. The caller sets the

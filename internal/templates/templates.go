@@ -47,6 +47,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -286,6 +287,14 @@ type PullOptions struct {
 	// the reference. It is the digest of an image, not of an index. Empty
 	// means the image of the tag.
 	Digest string
+	// Bytes gets the bytes of the download of the layers: how many the
+	// pull has, and how many it needs. The layers that the store has
+	// already do not count. PullWith calls it some times each second while
+	// it downloads, and with 0, 0 when the download ends. It can be nil. It
+	// does not select an artefact: concurrent pulls share one pull, and
+	// each caller gets the bytes. Derive tells the bytes of the base
+	// image. The other functions that take PullOptions ignore it.
+	Bytes func(done, total int64)
 }
 
 // Store keeps templates in a folder. It is safe for concurrent use.
@@ -333,6 +342,11 @@ type SignatureCheck func(ctx context.Context, ref, digest string, known []string
 // before the first pull. A pull with PullOptions.Digest has its digest from
 // Sandpit and needs no signature.
 func (s *Store) SetSignatureCheck(f SignatureCheck) { s.impl.checkSig = f }
+
+// SetTransport sets the HTTP transport of the pulls of templates and kits
+// from a registry. With none, a pull uses the proxy of the environment and
+// the certificates of the system. Call it before the first pull.
+func (s *Store) SetTransport(rt http.RoundTripper) { s.impl.transport = rt }
 
 // NormaliseRef returns the normalised form of a template reference, for
 // example "docker.io/library/ubuntu:latest" for "ubuntu", and

@@ -13,6 +13,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/nearest"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -55,11 +56,21 @@ func (a *app) checkAgent(ctx context.Context, c *client.Client, cmd *cobra.Comma
 		return nil
 	}
 	names := agentNames()
+	// The agent files of the user.
+	if list, err := c.ListAgents(ctx, false); err == nil {
+		names = names[:0]
+		for _, ag := range list {
+			names = append(names, oneLine(ag.Name))
+		}
+		if slices.Contains(names, agent) {
+			return nil
+		}
+	}
 	hint := ""
 	if near := nearest.Matches(agent, names); len(near) > 0 {
 		hint = "Did you mean " + strings.Join(near, " or ") + "? "
 	} else if a.isLocalFolder(agent) {
-		hint = "To use the folder " + truncate(oneLine(agent), 80) + ", name the agent first: " + cmd.CommandPath() + " claude " + shellWord(truncate(agent, 80)) + ". "
+		hint = "To use the folder " + truncate(oneLine(agent), 80) + ", name the agent first: " + cmd.CommandPath() + " claude " + shellquote.Word(truncate(agent, 80)) + ". "
 	}
 	return &sandpitError{msg: "unknown agent " + quoted(agent), hint: hint + "The agents are: " + strings.Join(names, ", ") + "."}
 }
@@ -109,11 +120,11 @@ func (a *app) agentFlagHint(cmd *cobra.Command, err error) string {
 	case secretFlag.MatchString(flag):
 		line += flag + " ..."
 	case value != "":
-		line += shellWord(flag + value)
+		line += shellquote.Word(flag + value)
 	case i+1 < len(a.args) && !strings.HasPrefix(a.args[i+1], "-"):
-		line += shellWord(flag) + " " + shellWord(a.args[i+1])
+		line += shellquote.Word(flag) + " " + shellquote.Word(a.args[i+1])
 	default:
-		line += shellWord(flag)
+		line += shellquote.Word(flag)
 	}
 	if len(line) > maxShownArgs {
 		line = truncate(line, maxShownArgs)

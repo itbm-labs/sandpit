@@ -35,7 +35,8 @@ func (d *Daemon) setCustom(t testing.TB, name, value string, args ...string) Res
 // the placeholder in the guest, the real value in the header, the query
 // and the body of a request to the host, no real value in the answer, the
 // blocks for misuse to example.net, a new value with no restart, the
-// sandbox scope, and that no log, record or event has the value.
+// default place of the value, the sandbox scope, and that no log, record or
+// event has the value.
 func TestCustomSecrets(t *testing.T) {
 	d, f := netDaemon(t, nil)
 	events := collectEvents(t, d, "alert", "network.decision")
@@ -43,7 +44,7 @@ func TestCustomSecrets(t *testing.T) {
 	real1 := fakeSecret("e2e-custom-")
 	reals := []string{real1}
 	// The balanced preset does not allow example.com, so set-custom warns.
-	r := d.setCustom(t, "tok", real1, "--host", "example.com", "--env", "TOK")
+	r := d.setCustom(t, "tok", real1, "--host", "example.com", "--env", "TOK", "--in", "header,query,body")
 	if !strings.Contains(r.Stderr, "Warning: the network policy does not allow example.com:443") {
 		t.Errorf("set-custom does not warn about the policy:\n%s", r.Stderr)
 	}
@@ -197,17 +198,40 @@ func TestCustomSecrets(t *testing.T) {
 		// placeholder of the sandbox.
 		real3 := fakeSecret("e2e-custom-again-")
 		reals = append(reals, real3)
-		d.setCustom(t, "tok", real3, "--host", "example.com", "--env", "TOK")
+		d.setCustom(t, "tok", real3, "--host", "example.com", "--env", "TOK", "--in", "header,query,body")
 		call(t, "/get?path=redefined", false, real3)
 		if got := strings.TrimSpace(d.Sh(t, name, `printf '%s' "$TOK"`)); got != ph {
 			t.Errorf("the placeholder changed with no restart")
 		}
 	})
 
+	// By default, the gateway writes the value only into the headers.
+	t.Run("header only", func(t *testing.T) {
+		current := reals[len(reals)-1]
+		d.MustRun(t, "secret", "set-custom", "tok", "--in", "header", "--keep-value")
+		// The placeholder is also in the header, so the request goes. The
+		// placeholder in the query stays as it is.
+		d.wantStatus(t, name, fetch{URL: "https://example.com/both?q=" + ph, Headers: []string{"Authorization: Bearer $TOK"}}, http.StatusOK)
+		if req := f.LastRequestTo(t, "example.com"); req.Header.Get("Authorization") != "Bearer "+current || req.Query.Get("q") != ph {
+			t.Errorf("the server did not get the value in the header and the placeholder in the query")
+		}
+		// The placeholder is only in the query: the request cannot work.
+		before := len(f.RequestsTo("example.com"))
+		page := d.proxyGet(t, name, "https://example.com/only?q="+ph)
+		checkBlockedPage(t, "page of a placeholder in the wrong place", page, "builtin:credential-place")
+		if !strings.Contains(page, "--keep-value") || strings.Contains(page, ph) {
+			t.Errorf("the page must have the command that adds the place, and no placeholder:\n%s", page)
+		}
+		if n := len(f.RequestsTo("example.com")) - before; n != 0 {
+			t.Errorf("example.com got %d blocked requests", n)
+		}
+		d.waitRecord(t, name, recordMatch{Host: "example.com", Decision: "deny", RuleID: "builtin:credential-place", PathType: "forward", Path: "/only"})
+	})
+
 	t.Run("list", func(t *testing.T) {
 		out := d.MustRun(t, "secret", "ls").Stdout
 		row := tableRow(out, "tok")
-		if row == nil || !strings.Contains(out, "VARIABLES") || !strings.Contains(strings.Join(row, " "), "custom TOK example.com") {
+		if row == nil || !strings.Contains(out, "VARIABLES") || !strings.Contains(strings.Join(row, " "), "custom - TOK example.com") {
 			t.Errorf("secret ls does not show the custom secret with its variable and host:\n%s", out)
 		}
 		var list []api.Secret

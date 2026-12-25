@@ -3,11 +3,13 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/signing"
 	"github.com/itbm-labs/sandpit/internal/signing/imagesig"
 	"github.com/itbm-labs/sandpit/internal/templates"
@@ -54,7 +56,12 @@ func (m *manager) checkPullSignature(ctx context.Context, ref, digest string, kn
 	if r.Context().RegistryStr() == officialtemplates.Registry {
 		return nil, errUnsigned(ref) // The host made this image. No registry has it.
 	}
-	signed, err := imagesig.Check(ctx, r, digest, needs, remote.WithAuthFromKeychain(authn.DefaultKeychain), remote.WithUserAgent("sandpit"))
+	opts := []remote.Option{remote.WithAuthFromKeychain(authn.DefaultKeychain), remote.WithUserAgent("sandpit")}
+	if m.transport != nil {
+		// The same proxy and the same certificates as the pull.
+		opts = append(opts, remote.WithTransport(m.transport))
+	}
+	signed, err := imagesig.Check(ctx, r, digest, needs, opts...)
 	if errors.Is(err, imagesig.ErrUnsigned) {
 		m.log.Warn("an image has no signature of an allowed key; the pull is refused", "ref", ref, "digest", digest)
 		return nil, errUnsigned(ref)
@@ -62,14 +69,35 @@ func (m *manager) checkPullSignature(ctx context.Context, ref, digest string, kn
 	return signed, err
 }
 
+// madeHere tells if ref is a name that only the daemon gives: the template of
+// an agent file (agentbuild.go), or an image with the personal setup
+// (personal.go). No registry has it, and no rule can name it.
+func madeHere(ref string) bool {
+	_, ok := agentdef.IsBuildRef(ref)
+	return ok || strings.HasPrefix(ref, personalRepo)
+}
+
+// needsSigned tells if a rule counts for the image ref, or for the base image
+// of ref when it is an official agent template.
+func (m *manager) needsSigned(ref string) bool {
+	if _, base, ok := m.officialTemplate(ref); ok {
+		ref = base
+	}
+	return len(m.signatureNeeds(ref)) > 0
+}
+
 // checkSigned checks the stored image t of ref against the rules of now. For an
-// official agent template, it checks the base image. pullCommand is the command
-// that pulls the image again.
+// official agent template and an image that the daemon made (madeHere), it
+// checks the base image. pullCommand is the command that pulls the image again.
 func (m *manager) checkSigned(ref string, t *templates.Template, pullCommand string) *Error {
 	signed := t.SignedBy
 	if _, _, ok := officialtemplates.ParseRef(ref); ok {
 		if ref, signed, ok = m.tpl.DerivedBase(t.Digest); !ok {
 			return nil
+		}
+	} else if madeHere(ref) {
+		if b, err := m.tpl.Get(t.Config.Labels[templates.LabelBaseDigest]); err == nil && b.Ref != "" && b.Digest != t.Digest {
+			return m.checkSigned(b.Ref, b, pullCommand)
 		}
 	}
 	if signing.Met(m.signatureNeeds(ref), signed) {

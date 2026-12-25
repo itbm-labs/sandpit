@@ -28,6 +28,21 @@ func ReviewList(ctx context.Context, upper string, o ReviewOptions, fn func(gues
 	return false, errUnsupported
 }
 
+// WriteReviewList writes the entries of an upper layer as review batches.
+// It works only on Linux.
+func WriteReviewList(ctx context.Context, upper string, o ReviewOptions, w io.Writer) (bool, error) {
+	return false, errUnsupported
+}
+
+// WriteBootList writes the list of an upper layer to a file. It works only
+// on Linux.
+func WriteBootList(ctx context.Context, upper, dir, name string, userXattr bool) error {
+	return errUnsupported
+}
+
+// RemoveBootList removes the list of WriteBootList. It works only on Linux.
+func RemoveBootList(dir, name string) error { return errUnsupported }
+
 // ReviewTar writes the named entries of an upper layer as a tar stream. It
 // works only on Linux.
 func ReviewTar(ctx context.Context, upper string, paths []string, userXattr bool, w io.Writer) error {

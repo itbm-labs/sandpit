@@ -225,6 +225,50 @@ func TestNewKeys(t *testing.T) {
 	}
 }
 
+// Both keys of clone are on by default.
+func TestCloneKeys(t *testing.T) {
+	for in, want := range map[string]bool{
+		"":                       true,
+		"clone:\n":               true,
+		"clone:\n  KEY: ~\n":     true,
+		"clone:\n  KEY: true\n":  true,
+		"clone:\n  KEY: false\n": false,
+	} {
+		for key, get := range map[string]func(Settings) bool{"auto_fetch": Settings.CloneAutoFetch, "origin": Settings.CloneOrigin} {
+			in := strings.ReplaceAll(in, "KEY", key)
+			p := filepath.Join(t.TempDir(), "settings.yaml")
+			if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := Load(p); err != nil || get(s) != want {
+				t.Errorf("%q: %v %v, want %v", in, get(s), err, want)
+			}
+		}
+	}
+}
+
+// Both keys of guard are on by default.
+func TestGuardKeys(t *testing.T) {
+	for in, want := range map[string]bool{
+		"":                       true,
+		"guard:\n":               true,
+		"guard:\n  KEY: ~\n":     true,
+		"guard:\n  KEY: true\n":  true,
+		"guard:\n  KEY: false\n": false,
+	} {
+		for key, get := range map[string]func(Settings) bool{"revert_git_config": Settings.GuardRevertGitConfig, "host_files": Settings.GuardHostFiles} {
+			in := strings.ReplaceAll(in, "KEY", key)
+			p := filepath.Join(t.TempDir(), "settings.yaml")
+			if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := Load(p); err != nil || get(s) != want {
+				t.Errorf("%q: %v %v, want %v", in, get(s), err, want)
+			}
+		}
+	}
+}
+
 // A reload applies a new ssh_agent.socket at once, and keeps the old
 // settings when the new file has an error.
 func TestReloadNewKeys(t *testing.T) {
@@ -342,6 +386,35 @@ func TestTemplatesBaseImage(t *testing.T) {
 	}
 }
 
+// templates.build_cache_size: 0, or at least 1GiB. A file with no value has
+// the default.
+func TestTemplatesBuildCacheSize(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int64
+		err  string
+	}{
+		{"", 20 << 30, ""},
+		{"templates:\n  build_cache_size: ~\n", 20 << 30, ""},
+		{"templates:\n  base_image: registry.example.com/base:1\n", 20 << 30, ""},
+		{"templates:\n  build_cache_size: 0\n", 0, ""},
+		{"templates:\n  build_cache_size: 1GiB\n", 1 << 30, ""},
+		{"templates:\n  build_cache_size: 512MiB\n", 0, "templates.build_cache_size must be 0 or at least 1GiB, not 512MiB"},
+	} {
+		p := filepath.Join(t.TempDir(), "settings.yaml")
+		if err := os.WriteFile(p, []byte(tc.in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(p)
+		switch {
+		case tc.err == "" && (err != nil || s.BuildCacheMaxBytes() != tc.want):
+			t.Errorf("%q: %d, %v, want %d", tc.in, s.BuildCacheMaxBytes(), err, tc.want)
+		case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+			t.Errorf("%q: error %v, want %q", tc.in, err, tc.err)
+		}
+	}
+}
+
 // The defaults of the oauth, mirror and new microvm keys, when the file
 // does not set them.
 func TestOAuthMirrorDefaults(t *testing.T) {
@@ -380,6 +453,9 @@ func TestOAuthMirrorDefaults(t *testing.T) {
 	// A Settings value that Load did not make has the same switches. Its
 	// zero mirror.max_size means no cache.
 	var zero Settings
+	if !zero.DockerContainerCAEnabled() || !Defaults().DockerContainerCAEnabled() {
+		t.Error("docker_container_ca is not on by default")
+	}
 	if !zero.HostTimeZoneEnabled() || !zero.AgentSetupEnabled("claude") || !zero.BrowserShimEnabled() || !zero.MirrorEnabled() || !zero.MirrorHostCredentials() || zero.WindowsAppContainerEnabled() || zero.AgentConfigShared() || zero.MirrorMaxBytes() != 0 {
 		t.Errorf("zero settings: %v %v %v %v %v %d", zero.HostTimeZoneEnabled(), zero.BrowserShimEnabled(), zero.MirrorEnabled(), zero.MirrorHostCredentials(), zero.WindowsAppContainerEnabled(), zero.MirrorMaxBytes())
 	}
@@ -392,6 +468,17 @@ func TestOAuthMirrorKeys(t *testing.T) {
 		want func(Settings) bool
 		err  string
 	}{
+		{"container CA off", "docker_container_ca: false\n",
+			func(s Settings) bool { return !s.DockerContainerCAEnabled() && s.DockerEnabled() }, ""},
+		{"no auto publish", "backend: auto\n",
+			func(s Settings) bool { return s.AutoPublishPorts() == AutoPublishOff }, ""},
+		{"auto publish on", "ports:\n  auto_publish: on\n",
+			func(s Settings) bool { return s.AutoPublishPorts() == AutoPublishOn }, ""},
+		{"auto publish off", "ports:\n  auto_publish: \"off\"\n",
+			func(s Settings) bool { return s.AutoPublishPorts() == AutoPublishOff }, ""},
+		{"auto publish ask", "ports:\n  auto_publish: ask\n",
+			func(s Settings) bool { return s.AutoPublishPorts() == AutoPublishAsk }, ""},
+		{"bad auto publish", "ports:\n  auto_publish: yes please\n", nil, "ports.auto_publish must be off, ask or on"},
 		{"host time zone off", "host_time_zone: false\n",
 			func(s Settings) bool { return !s.HostTimeZoneEnabled() }, ""},
 		{"host time zone on", "host_time_zone: true\n",
@@ -400,7 +487,7 @@ func TestOAuthMirrorKeys(t *testing.T) {
 			func(s Settings) bool { return !s.AgentSetupEnabled("claude") && s.AgentSetupEnabled("codex") }, ""},
 		{"agent setup on for one agent", "agent_setup: {\"*\": false, codex: true}\n",
 			func(s Settings) bool { return !s.AgentSetupEnabled("claude") && s.AgentSetupEnabled("codex") }, ""},
-		{"agent setup of no agent", "agent_setup: {claud: false}\n", nil, `agent_setup: "claud" is not an agent; use one of claude, `},
+		{"agent setup of no agent", "agent_setup: {claud: false}\n", nil, `agent_setup: "claud" is not an agent; use one of antigravity, claude, `},
 		{"agent config", "agent_config: share\n",
 			func(s Settings) bool { return s.AgentConfigShared() }, ""},
 		{"agent config off", "agent_config: off\n",
@@ -731,7 +818,7 @@ func TestEventSinkKeys(t *testing.T) {
 	sink := func(fields string) string {
 		return "event_sinks:\n  - " + strings.ReplaceAll(fields, "\n", "\n    ") + "\n"
 	}
-	runKeyCases(t, []keyCase{
+	runSinkCases(t, []keyCase{
 		{"jsonl", sink("name: local\ntype: jsonl\npath: /var/log/sandpit.jsonl"),
 			func(s Settings) bool {
 				e := s.EventSinks[0]
@@ -810,8 +897,46 @@ func TestEventSinkKeys(t *testing.T) {
 		{"long endpoint", sink("name: a\ntype: http\nendpoint: https://h.example.com/" + strings.Repeat("a", 2048)), nil, "endpoint has more than 2048 bytes"},
 		{"relative CA", sink("name: a\ntype: http\nendpoint: https://h.example.com/\ntls_ca_file: ca.pem"), nil, `tls_ca_file must be an absolute path, not "ca.pem"`},
 		{"too many sinks", "event_sinks:\n" + strings.Repeat("  - {name: a, type: jsonl, path: /a}\n", 17), nil, "event_sinks has 17 sinks; the limit is 16"},
+		{"value of the wrong type", "event_sinks:\n  - {name: ok, type: syslog}\n  - {name: a, type: jsonl, path: /l, queue: hunter2}\n", nil, "event_sinks[1]: the entry at line 4 has a value of the wrong type"},
+		{"entry that is not a map", "event_sinks: [hunter2]\n", nil, "event_sinks[0]: the entry at line 2 has a value of the wrong type"},
+	})
+	runKeyCases(t, []keyCase{
 		{"sinks as a map", "event_sinks:\n  local: {type: jsonl}\n", nil, "cannot unmarshal"},
 	})
+}
+
+// runSinkCases loads each case. An event sink with an error does not stop
+// the load: the other settings apply, and ValidateEventSinks and SinkProblems
+// give the error.
+func runSinkCases(t *testing.T, cases []keyCase) {
+	t.Helper()
+	for _, tc := range cases {
+		if tc.err == "" {
+			runKeyCases(t, []keyCase{tc})
+			continue
+		}
+		s, err := loadText(t, "approvals: {enabled: true}\n"+tc.in)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if !s.Approvals.Enabled {
+			t.Errorf("%s: the other settings do not apply", tc.name)
+		}
+		err = ValidateEventSinks(s.EventSinks)
+		if err == nil || !strings.Contains(err.Error(), tc.err) || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: error %v, want %q", tc.name, err, tc.err)
+		}
+		n := 0
+		for _, p := range SinkProblems(s.EventSinks) {
+			if p != nil {
+				n++
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s: SinkProblems gave no error", tc.name)
+		}
+	}
 }
 
 // The error of a bad endpoint does not hold the URL: a user name, a
@@ -828,13 +953,8 @@ func TestEventSinkEndpointErrorHidesURL(t *testing.T) {
 	} {
 		s := Defaults()
 		s.EventSinks = []EventSink{{Name: "a", Type: SinkOTLP, Endpoint: ep}}
-		err := s.Validate()
-		if err == nil {
-			t.Errorf("%q: no error", ep)
-			continue
-		}
-		if strings.Contains(err.Error(), "hunter2") {
-			t.Errorf("%q: the error shows the URL: %v", ep, err)
+		if err := SinkProblems(s.EventSinks)[0]; err == nil || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%q: SinkProblems: %v", ep, err)
 		}
 		// The organisation policy checks its sinks with the same
 		// functions.
@@ -915,6 +1035,55 @@ func TestRateLimitKeys(t *testing.T) {
 	}
 }
 
+func TestOwnKeyHosts(t *testing.T) {
+	list := func(h ...string) string {
+		return "credentials:\n  only_injected: true\n  own_key_hosts: [\"" + strings.Join(h, `", "`) + "\"]\n"
+	}
+	const bad = "must be a host name such as api.example.com, or *. or **. and a domain, not "
+	runKeyCases(t, []keyCase{
+		{"default", "{}", func(s Settings) bool {
+			return !s.Credentials.OnlyInjected && len(s.Credentials.OwnKeyHosts) == 0
+		}, ""},
+		{"hosts", list("api.deepseek.com", "*.example.com", "**.openai.azure.com"), func(s Settings) bool {
+			return s.Credentials.OnlyInjected && len(s.Credentials.OwnKeyHosts) == 3
+		}, ""},
+		{"URL", list("https://api.deepseek.com"), nil, "credentials.own_key_hosts[0] " + bad + `"https://api.deepseek.com"`},
+		{"port", list("a.example", "b.example:443"), nil, "credentials.own_key_hosts[1] " + bad},
+		{"empty", list(""), nil, bad},
+		{"all hosts", list("**"), nil, bad},
+		{"all hosts of a top domain", list("*.com"), nil, bad},
+		{"wildcard in the middle", list("a.*.example.com"), nil, bad},
+		{"too many", list(strings.Split(strings.Repeat("a.example,", MaxOwnKeyHosts)+"a.example", ",")...), nil, "credentials.own_key_hosts has 65 hosts; the limit is 64"},
+	})
+}
+
+func TestOwnKeys(t *testing.T) {
+	c := Credentials{OwnKeyHosts: []string{"API.example.com", "*.one.example", "**.many.example"}}
+	if !c.OwnKeys("api.anthropic.com") {
+		t.Error("the setting is off, but a sandbox cannot use its own keys")
+	}
+	c.OnlyInjected = true
+	for host, want := range map[string]bool{
+		"api.example.com":   true,
+		"Api.Example.com.":  true,
+		"x.api.example.com": false,
+		"api.example.co":    false,
+		"a.one.example":     true,
+		"a.b.one.example":   false,
+		"one.example":       false,
+		".one.example":      false,
+		"a.many.example":    true,
+		"a.b.many.example":  true,
+		"many.example":      false,
+		"notmany.example":   false,
+		"":                  false,
+	} {
+		if got := c.OwnKeys(host); got != want {
+			t.Errorf("%q: %v, want %v", host, got, want)
+		}
+	}
+}
+
 func TestCredentialRateLimit(t *testing.T) {
 	s, err := loadText(t, "credentials:\n  rate_limits:\n    anthropic: 600/m\n    \"*\": 100/m\n")
 	if err != nil {
@@ -980,7 +1149,7 @@ func TestRateLimitJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != `{"rate_limits":{"*":"1/s","anthropic":"600/m"}}` {
+	if string(b) != `{"rate_limits":{"*":"1/s","anthropic":"600/m"},"only_injected":false}` {
 		t.Fatalf("JSON %s", b)
 	}
 	var out Credentials
@@ -1188,6 +1357,28 @@ func TestSignatures(t *testing.T) {
 	for _, bad := range []string{"[{images: [a/b]}]", "[{images: [a/b], keys: [no-key]}]"} {
 		if _, err := loadText(t, "signatures: "+bad+"\n"); err == nil || !strings.Contains(err.Error(), "signatures[0].keys") {
 			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
+func TestDefaultMemory(t *testing.T) {
+	const gib = 1 << 30
+	for _, tt := range []struct {
+		goos       string
+		host, want int64
+	}{
+		{"linux", 512 << 20, 512 << 20},
+		{"linux", 16 * gib, 8 * gib},
+		{"linux", 128 * gib, 32 * gib},
+		{"windows", 8 * gib, 4 * gib},
+		{"darwin", 4 * gib, 2 * gib},
+		{"darwin", 8 * gib, 4 * gib},
+		{"darwin", 16 * gib, 4 * gib},
+		{"darwin", 36 * gib, 9 * gib},
+		{"darwin", 192 * gib, 32 * gib},
+	} {
+		if got := defaultMemory(tt.goos, tt.host); got != tt.want {
+			t.Errorf("%s with %d MiB: %d MiB, want %d MiB", tt.goos, tt.host>>20, got>>20, tt.want>>20)
 		}
 	}
 }

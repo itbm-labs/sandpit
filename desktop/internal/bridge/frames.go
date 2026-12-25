@@ -192,10 +192,7 @@ func DecodeClientFrame(b []byte) (ClientFrame, error) {
 
 // encodeFrame returns a new frame with the type and a copy of payload.
 func encodeFrame(typ byte, payload []byte) []byte {
-	b := make([]byte, 1+len(payload))
-	b[0] = typ
-	copy(b[1:], payload)
-	return b
+	return append([]byte{typ}, payload...)
 }
 
 // exitFrame returns the FrameExit of an exit code.

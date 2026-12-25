@@ -230,7 +230,7 @@ func TestGeminiOneVariable(t *testing.T) {
 		t.Fatal(err)
 	}
 	sb.Creds = creds
-	env := guestEnv(sb, agentState{}, te.sec, nil, "", false, nil)
+	env := guestEnv(sb, agentState{}, te.sec, nil, "", false, false, nil)
 	if env["GEMINI_API_KEY"] == "" {
 		t.Error("no GEMINI_API_KEY")
 	}
@@ -238,7 +238,7 @@ func TestGeminiOneVariable(t *testing.T) {
 		t.Error("GOOGLE_API_KEY is set too")
 	}
 	sb.Agent = "opencode"
-	if env := guestEnv(sb, agentState{}, te.sec, nil, "", false, nil); env["GOOGLE_API_KEY"] == "" {
+	if env := guestEnv(sb, agentState{}, te.sec, nil, "", false, false, nil); env["GOOGLE_API_KEY"] == "" {
 		t.Error("opencode has no GOOGLE_API_KEY")
 	}
 }

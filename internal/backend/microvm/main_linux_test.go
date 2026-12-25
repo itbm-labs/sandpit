@@ -33,6 +33,9 @@ const (
 	// envFakeOffFile is the file that the fake helper writes when its VM
 	// powers off in modeSlowOff.
 	envFakeOffFile = "SANDPIT_MICROVM_TEST_OFF"
+	// envFakeNoLock makes the fake helper take no lock of the data folder,
+	// as the helper of an earlier version.
+	envFakeNoLock = "SANDPIT_MICROVM_TEST_NO_LOCK"
 	// envFakeProbe is the output of the fake probe.
 	envFakeProbe = "SANDPIT_MICROVM_TEST_PROBE"
 )
@@ -110,6 +113,15 @@ func fakeHelper(mode string, args []string) int {
 	if err := checkFakeConfig(cfg, boot, build); err != nil {
 		fmt.Fprintln(os.Stderr, "fake helper:", err)
 		return 3
+	}
+	if os.Getenv(envFakeNoLock) == "" {
+		// The lock stays until the process ends.
+		lock, err := vmmconf.LockData(cfg.DataDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "fake helper:", err)
+			return 3
+		}
+		defer lock.Close()
 	}
 	if err := vmmconf.WriteFileAtomic(cfg.Path(vmmconf.PIDFile), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
 		fmt.Fprintln(os.Stderr, "fake helper:", err)

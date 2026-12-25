@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -92,6 +93,10 @@ func setup(t *testing.T) (u *updater, out *bytes.Buffer, want map[string]string)
 				f.answers[p.URL] = []byte("file " + p.Arg)
 				sum := sha256.Sum256(f.answers[p.URL])
 				want[p.Arg] = hex.EncodeToString(sum[:])
+				if p.Algorithm == "sha512" {
+					sum := sha512.Sum512(f.answers[p.URL])
+					want[p.Arg] = hex.EncodeToString(sum[:])
+				}
 				continue
 			}
 			want[p.Arg] = integrity(p.Arg)

@@ -100,6 +100,15 @@ paths start at the home folder of the sandbox:
 | `opencode` | `.config/opencode/skills` |
 | `kiro` | `.kiro/skills` |
 | `docker-agent` | `.agents/skills` |
+| `antigravity` | `.gemini/antigravity-cli/skills` |
+| `cursor` | `.cursor/skills` |
+| `droid` | `.factory/skills` |
+| `goose` | `.config/goose/skills` |
+| `grok` | `.grok/skills` |
+| `pi` | `.pi/agent/skills` |
+
+An agent of an [agent file](agents.md) that extends a built-in agent uses the
+folder of that agent.
 
 - Each skill is a link to a read-only copy at `/run/sandpit-config`. The agent
   cannot change the skill.

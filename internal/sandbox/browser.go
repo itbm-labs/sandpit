@@ -166,6 +166,11 @@ func (m *manager) openRedirect(ctx context.Context, key string, port uint16, v6 
 	if v6 {
 		hosts = append(hosts, portfwd.Mapping{HostIP: netip.IPv6Loopback(), HostPort: port, GuestPort: port})
 	}
+	// The program of the login listens on the port already, so the daemon
+	// can have published it itself (portwatch.go).
+	if err := m.removeAutoPort(e, hosts[0]); err != nil {
+		return nil, err
+	}
 	owner := portfwd.Owner{ID: rt.id, Name: rt.name}
 	rd := &redirect{rt: rt}
 	for _, mp := range hosts {
@@ -370,15 +375,15 @@ func readBrowserOpen(r io.Reader) (string, approvals.ProcessInfo, error) {
 }
 
 // loginServices returns the credential services that the sandbox binds,
-// with no custom secret. A URL is a login URL only for a provider of one
-// of them.
+// with no custom secret and no service that takes only an API key. A URL is
+// a login URL only for a provider of one of them.
 func (rt *runtime) loginServices() []string {
 	if rt.gsb == nil || rt.gsb.CurrentCreds() == nil {
 		return nil
 	}
 	var out []string
 	for _, b := range rt.gsb.CurrentCreds().Bindings {
-		if !b.Custom && !slices.Contains(out, b.Service) {
+		if !b.Custom && !b.KeyOnly && !slices.Contains(out, b.Service) {
 			out = append(out, b.Service)
 		}
 	}

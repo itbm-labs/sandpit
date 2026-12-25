@@ -60,7 +60,7 @@ func (a *agent) writeAgentConfig() {
 		want[path.Join(home, l)] = true
 	}
 	for _, d := range c.Dirs {
-		dirfd, err := openConfigDir(root, path.Join(home, d), u.UID)
+		dirfd, err := openOldDirPath(root, path.Join(home, d), u.UID)
 		if err == nil && dirfd >= 0 {
 			_, err = removeConfigLinks(dirfd, u.UID, path.Join(home, d), want, true)
 		}
@@ -105,7 +105,7 @@ func linkConfig(root string, uid, gid int, p, target string) error {
 func setConfigSection(root string, uid, gid int, p, text string) error {
 	open := func() (int, error) { return openKitDirPath(root, path.Dir(p), uid, gid) }
 	if text == "" {
-		open = func() (int, error) { return openConfigDir(root, path.Dir(p), uid) }
+		open = func() (int, error) { return openOldDirPath(root, path.Dir(p), uid) }
 	}
 	dirfd, err := open()
 	if err != nil || dirfd < 0 {
@@ -194,34 +194,4 @@ func removeConfigLinks(dirfd, uid int, dir string, want map[string]bool, deep bo
 			return removed, fmt.Errorf("read the folder: %w", err)
 		}
 	}
-}
-
-// openConfigDir opens the guest folder dir below root as openKitDirPath
-// does, but it makes no folder. It returns -1 and no error when a folder of
-// the path does not exist.
-func openConfigDir(root, dir string, uid int) (int, error) {
-	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	dirfd, err := unix.Open(root, flags, 0)
-	if err != nil {
-		return -1, fmt.Errorf("open the root folder: %w", err)
-	}
-	for _, name := range strings.Split(strings.Trim(dir, "/"), "/") {
-		if name == "" {
-			continue
-		}
-		next, err := unix.Openat(dirfd, name, flags, 0)
-		unix.Close(dirfd)
-		switch {
-		case errors.Is(err, unix.ENOENT):
-			return -1, nil
-		case err != nil:
-			return -1, fmt.Errorf("open a folder of the path: %w", err)
-		}
-		dirfd = next
-		if err := checkAgentDirOwner(dirfd, uid); err != nil {
-			unix.Close(dirfd)
-			return -1, fmt.Errorf("a folder of the path: %w", err)
-		}
-	}
-	return dirfd, nil
 }

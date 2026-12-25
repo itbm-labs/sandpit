@@ -264,16 +264,16 @@ func TestMirror(t *testing.T) {
 	f := NewFakeNet(t)
 	reg := newFakeRegistry(t, f)
 	hub := []string{"index.docker.io", "registry-1.docker.io"}
-	for _, h := range hub {
-		f.Handle(h, reg)
-	}
 	// The daemon pulls the Docker template from Docker Hub with the same
-	// keychain, so the credentials of the fake registry come only after
-	// the pull.
+	// proxy and keychain, so the fake registry and its credentials come only
+	// after the pull.
 	cfgDir := t.TempDir()
 	d := NewDaemon(t, WithSettings(f.Settings()), WithEnv("DOCKER_CONFIG="+cfgDir))
 	tpl := DockerTemplate()
 	d.PullTemplateRef(t, tpl)
+	for _, h := range hub {
+		f.Handle(h, reg)
+	}
 	reg.writeDockerConfig(t, cfgDir, "https://index.docker.io/v1/")
 	image := mirrorRepo + ":1"
 

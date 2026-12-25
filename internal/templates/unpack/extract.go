@@ -170,8 +170,16 @@ func (x *extractor) nextLayer(ahead *ReadAhead) error {
 	return x.drain(r)
 }
 
-// decompress returns a reader of the tar stream in r. It calls bigWindow
-// before it makes a decoder that needs much memory.
+// Decompress returns a reader of the tar stream in r, which is a tar, a
+// gzip tar or a zstd tar. Call the function that it returns after the read.
+// The reader has no size limit: the caller must limit the bytes that it
+// reads.
+func Decompress(r io.Reader) (io.Reader, func(), error) {
+	return decompress(r, func() error { return nil })
+}
+
+// decompress is Decompress. It calls bigWindow before it makes a decoder
+// that needs much memory.
 func decompress(r io.Reader, bigWindow func() error) (io.Reader, func(), error) {
 	br := bufio.NewReaderSize(r, 1<<20)
 	magic, err := br.Peek(4)

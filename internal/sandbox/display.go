@@ -169,12 +169,12 @@ func (m *manager) displayStatus(ctx context.Context, key string) (DisplayStatus,
 	}
 	sb, _ := m.snapshot(e)
 	st := DisplayStatus{Sandbox: sb.Name, Size: sb.Display, State: guestproto.DisplayOff}
-	if sb.Display.IsZero() || sb.State != StateRunning {
+	if sb.Display.IsZero() {
 		return st, nil
 	}
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
-		// The sandbox stopped after the snapshot.
+		// The sandbox does not run.
 		return st, nil
 	}
 	st.Viewers = rt.displayViewers()

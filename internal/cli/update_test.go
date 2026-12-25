@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -50,6 +52,29 @@ func TestUpdate(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("body = %#v", got)
+	}
+}
+
+// TestUpdateEnvOptions checks that update reads the variables as create does,
+// and refuses a credential of this computer.
+func TestUpdateEnvOptions(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", State: api.SandboxStateStopped})
+	h.env["FROM_HOST"], h.env["ANTHROPIC_API_KEY"] = "host value", "sk-real"
+	file := filepath.Join(t.TempDir(), "app.env")
+	if err := os.WriteFile(file, []byte("MODE=dev\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.mustRun(0, "update", "box", "--env-file", file, "-e", "FROM_HOST", "-e", "A=1")
+	if got, want := h.jsonBody("PATCH", "/v1/sandboxes/box"), map[string]any{"env": map[string]any{"MODE": "dev", "FROM_HOST": "host value", "A": "1"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("body = %#v, want %#v", got, want)
+	}
+	h.mustRun(125, "update", "box", "-e", "ANTHROPIC_API_KEY")
+	if !strings.Contains(h.errs(), "is a variable of the credential service anthropic") || strings.Contains(h.errs(), "sk-real") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if n := len(h.srv.RequestsTo("PATCH", "/v1/sandboxes/box")); n != 1 {
+		t.Errorf("%d updates", n)
 	}
 }
 
@@ -122,7 +147,7 @@ func TestUpdateUsage(t *testing.T) {
 		{[]string{"--cpus", "2"}, "takes one or more sandbox NAMEs"},
 		{[]string{"box", "--cpus", "0.5"}, "whole CPUs"},
 		{[]string{"box", "--memory", "lots"}, "use a size such as 4GiB"},
-		{[]string{"box", "--env", "A"}, "use K=V"},
+		{[]string{"box", "--env", "=A"}, "use K=V"},
 		{[]string{"box", "--restart", "always"}, `unknown --restart "always": use no or unless-stopped`},
 		{[]string{"box", "--idle-timeout", "soon"}, "use a time such as 30m or 2h, or off"},
 		{[]string{"box", "--idle-timeout", "10s"}, "the shortest time is 1m"},
@@ -181,6 +206,9 @@ func TestOldDaemonCreate(t *testing.T) {
 		}
 	}
 	h.mustRun(0, "create", "claude", "--mode", "mountless")
+	if got := createOption("accounts"); got != "--account" {
+		t.Errorf("option %q", got)
+	}
 	if got := createOption("new\x1b[31m"); !strings.HasPrefix(got, `the setting "new`) || strings.Contains(got, "\x1b") {
 		t.Errorf("option %q", got)
 	}
@@ -274,8 +302,12 @@ func TestCreateLifecycleFlags(t *testing.T) {
 		t.Errorf("stop = %q, %q", h.out(), h.errs())
 	}
 	ws := h.workspace("app")
+	h.srv.OnCreate = func(_ api.SandboxCreate, sb *api.Sandbox) {
+		sb.Clone = &api.CloneInfo{Source: ws, Remote: "sandpit-app", Path: ws}
+	}
 	h.mustRun(0, "create", "claude", ws, "--mode", "clone", "--rm")
-	if !strings.Contains(h.errs(), "the commits that you did not fetch are lost") {
+	// The daemon keeps a sandbox with work that is not on the host.
+	if !strings.Contains(h.errs(), "To get the commits of the sandbox, run: git -C ") || strings.Contains(h.errs(), "lost") {
 		t.Errorf("clone: %q", h.errs())
 	}
 }
@@ -326,7 +358,7 @@ func TestCreateExisting(t *testing.T) {
 			"sandbox claude-app exists with other options: --memory 8GiB (it has 4.0 GiB)",
 			"To change the sandbox, run: sandpit update claude-app --memory 8GiB"}},
 		{[]string{"--mount", shared + ":/shared", "--shadow", "target", "--rm", "--idle-timeout", "2h"}, []string{
-			"sandpit update claude-app --mount " + shared + ":/shared --shadow target --idle-timeout 2h --rm"}},
+			"sandpit update claude-app --mount " + quoteArgs([]string{shared + ":/shared"}) + " --shadow target --idle-timeout 2h --rm"}},
 		{[]string{"--template", "debian:12", "--backend", "microvm", "--disk", "1GiB"}, []string{
 			"--template debian:12 (it has docker.io/library/alpine:3.22), --backend microvm (it has gvisor), --disk 1GiB",
 			"Only a new sandbox can have --template debian:12, --backend microvm: give it another --name"}},
@@ -361,6 +393,41 @@ func TestCreateExisting(t *testing.T) {
 	// An update that waits for a restart counts.
 	h.mustRun(0, "update", "claude-app", "--memory", "8GiB")
 	h.mustRun(0, "create", "claude", ws, "--memory", "8GiB")
+}
+
+// TestCreateExistingShadowFiles checks the shadow files and the patterns of
+// --shadow for a sandbox that exists.
+func TestCreateExistingShadowFiles(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("app")
+	for _, name := range []string{".env", ".env.local"} {
+		if err := os.WriteFile(filepath.Join(ws, name), []byte("A=1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guest, err := guestPath(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []string{guest + "/.env", guest + "/.env.local"}
+	sb := h.srv.AddSandbox(api.Sandbox{Name: "claude-app", Agent: "claude", Workspace: &ws, Workdir: &guest, State: api.SandboxStateStopped,
+		Shadows: &files, ShadowFiles: ptr([]string{files[0]})})
+	h.mustRun(0, "create", "claude", ws, "--shadow", ".env:file", "--shadow", ".env.local", "--shadow", ".env*")
+	if code := h.run("create", "claude", ws, "--shadow", ".env.local:file"); code != exitSandpit || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow .env.local:file") {
+		t.Errorf("another type: exit %d, %q", code, h.errs())
+	}
+	// A new file that the pattern matches has no shadow.
+	if err := os.WriteFile(filepath.Join(ws, ".env.test"), []byte("A=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.run("create", "claude", ws, "--shadow", ".env*"); code != exitSandpit || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow '.env*'") {
+		t.Errorf("new file: exit %d, %q", code, h.errs())
+	}
+
+	sb.Pending = &api.SandboxPending{Shadows: &files, ShadowFiles: ptr([]string{files[0]})}
+	if got := pendingText(sb); !strings.Contains(got, files[0]+" (file) "+files[1]) {
+		t.Errorf("pending = %q", got)
+	}
 }
 
 // TestRunExistingOptions checks that run warns only about the options that

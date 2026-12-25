@@ -1,0 +1,56 @@
+/* Styles of the MCP servers screen. It also uses the styles of the
+   Secrets screen. */
+
+.mcp-target {
+  max-width: clamp(140px, 26cqi, 420px);
+}
+
+.mcp-sub {
+  display: block;
+  font-size: 0.86em;
+}
+
+.mcp-states {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* The definition of a server in its dialog: the same look as the details
+   of a sandbox, because the Sandbox screen keeps its styles to itself. */
+
+.mcp-definition {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 18px;
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.mcp-definition dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.mcp-definition dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-definition .plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mcp-warning {
+  border-left: 3px solid var(--warn, #b7791f);
+  padding: 6px 10px;
+}

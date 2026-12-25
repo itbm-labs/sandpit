@@ -142,14 +142,15 @@ func (s *store) derive(ctx context.Context, o DeriveOptions, progress func(strin
 	if o.Refresh {
 		key += "\x00refresh"
 	}
-	return s.share(ctx, key, progress, func(ctx context.Context, emit func(string)) (*Template, error) {
+	return s.share(ctx, key, o.Artefacts.Bytes, progress, func(ctx context.Context, c *call) (*Template, error) {
+		o.Artefacts.Bytes = c.emitBytes
 		// One run at a time for each reference.
 		unlock, err := s.lockDigest(ctx, deriveLockPrefix+ref)
 		if err != nil {
 			return nil, err
 		}
 		defer unlock()
-		t, err := s.doDerive(ctx, ref, base, o, emit)
+		t, err := s.doDerive(ctx, ref, base, o, c.emit)
 		if err != nil {
 			return nil, fmt.Errorf("make %s: %w", ref, err)
 		}
@@ -279,7 +280,7 @@ func (s *store) deriveBase(ctx context.Context, src source, refresh bool, emit f
 		stop()
 		return nil, fmt.Errorf("the base image %s: %w", src.norm, err)
 	}
-	img, err := src.image(ctx)
+	img, err := src.image(s.remoteOptions(ctx)...)
 	if err != nil {
 		return fail(err)
 	}
@@ -362,14 +363,6 @@ func (s *store) storedBase(ctx context.Context, ref, digest string) *deriveBase 
 		release()
 	}
 	return nil
-}
-
-// stagedLayer is a layer of Derive before it has its place in the store.
-type stagedLayer struct {
-	layerBlob
-	// tmp is the temporary file of stageLayer. It is empty when the store
-	// has the layer.
-	tmp string
 }
 
 // deriveImage writes the blobs and the artefacts of the derived image and
@@ -470,7 +463,7 @@ type derivedLayer struct {
 func (s *store) deriveLayers(ctx context.Context, base *deriveBase, o DeriveOptions, hold *blobHold, emit func(string)) (*derivedLayer, error) {
 	if l := s.storedLayer(ctx, o.Key, hold); l != nil {
 		emit(fmt.Sprintf("the store has %s (%s)", o.Title, formatBytes(l.desc.Size)))
-		return l, s.writeBase(ctx, base, hold, emit)
+		return l, s.writeBase(ctx, base, hold, emit, o.Artefacts.Bytes)
 	}
 	progress := jointProgress{emit: emit}
 	const baseJob, layerJob = 0, 1
@@ -489,7 +482,7 @@ func (s *store) deriveLayers(ctx context.Context, base *deriveBase, o DeriveOpti
 		}
 		progress.done(layerJob, fmt.Sprintf("wrote %s (%s)", o.Title, formatBytes(layer.desc.Size)))
 	})
-	if err := s.writeBase(ctx, base, hold, progress.job(baseJob)); err != nil {
+	if err := s.writeBase(ctx, base, hold, progress.job(baseJob), o.Artefacts.Bytes); err != nil {
 		cancel(err)
 	}
 	progress.done(baseJob, "")
@@ -501,8 +494,9 @@ func (s *store) deriveLayers(ctx context.Context, base *deriveBase, o DeriveOpti
 	return layer, nil
 }
 
-// writeBase writes the blobs of a base image from a registry.
-func (s *store) writeBase(ctx context.Context, b *deriveBase, hold *blobHold, emit func(string)) error {
+// writeBase writes the blobs of a base image from a registry. bytes gets the
+// bytes of the download (writeLayers).
+func (s *store) writeBase(ctx context.Context, b *deriveBase, hold *blobHold, emit func(string), bytes func(done, total int64)) error {
 	if b.img == nil {
 		hold.addImage(b.digest, b.mf)
 		return nil
@@ -510,7 +504,7 @@ func (s *store) writeBase(ctx context.Context, b *deriveBase, hold *blobHold, em
 	// As in a pull, no GC may run while the blobs have no record.
 	s.blobMu.RLock()
 	defer s.blobMu.RUnlock()
-	if err := s.writeLayers(ctx, b.img, b.mf.Layers, "downloading the base image", emit); err != nil {
+	if err := s.writeLayers(ctx, b.img, b.mf.Layers, "downloading the base image", emit, bytes); err != nil {
 		return fmt.Errorf("the base image: %w", err)
 	}
 	if err := s.writeBlob(ctx, b.mf.Config.Digest, int64(len(b.rawCfg)), bytesOpener(b.rawCfg)); err != nil {

@@ -118,7 +118,8 @@ func (rt *runtime) noteDiskLevel(limit, n int64) {
 
 // diskLoop checks the disk usage of a running sandbox. It checks every
 // diskInterval, and more often when the disk nears the use at which the
-// sandbox stops (nextDiskCheck). It sends a disk-usage alert near the limit.
+// sandbox stops (nextDiskCheck). A check with no news costs almost nothing
+// (scanDisk). It sends a disk-usage alert near the limit.
 // When the disk uses more than its limit, or more than stop for a sandbox
 // that started above its limit, it sends a disk-limit alert and stops the
 // sandbox, so that the guest cannot fill the host file system. An update of
@@ -132,6 +133,7 @@ func (rt *runtime) diskLoop() {
 	prev, prevAt := rt.e.usage, rt.e.usageAt
 	m.mu.Unlock()
 	wait := m.diskInterval
+	var scan diskScan
 	if stop > limit {
 		// The margin is small, so do not wait a full interval.
 		wait = nextDiskCheck(m.diskInterval, floor, stop, prev, 0)
@@ -142,13 +144,18 @@ func (rt *runtime) diskLoop() {
 			return
 		case <-time.After(wait):
 		}
-		n := m.measure(rt.ctx, rt.e, rt.drv, rt.id)
+		_, stopNow := rt.diskLimits()
+		n, scanned := rt.scanDisk(&scan, stopNow)
 		if rt.ctx.Err() != nil {
 			return
 		}
 		now := time.Now()
+		oldLimit, oldStop := limit, stop
 		if limit, stop = rt.diskLimits(); limit <= 0 {
 			wait = m.diskInterval
+			continue
+		}
+		if !scanned && limit == oldLimit && stop == oldStop {
 			continue
 		}
 		if n > stop {

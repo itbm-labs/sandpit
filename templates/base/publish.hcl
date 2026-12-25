@@ -33,11 +33,18 @@ variable "REVISION" {
   default = ""
 }
 
+# With BY_DIGEST=true, the images get no tag, only a digest. CI builds each
+# platform on a computer of its own, and then makes one image index with the
+# tags from the digests.
+variable "BY_DIGEST" {
+  default = false
+}
+
 # tags returns the names of the base template with the tag suffix suffix, for
 # example base:1-slim and base:1-20261224-slim.
 function "tags" {
   params = [suffix]
-  result = concat(
+  result = BY_DIGEST ? ["${REGISTRY}/base"] : concat(
     ["${REGISTRY}/base:${TEMPLATE_VERSION}${suffix}"],
     DATE == "" ? [] : ["${REGISTRY}/base:${TEMPLATE_VERSION}-${DATE}${suffix}"],
   )
@@ -48,7 +55,7 @@ target "_base" {
     "org.opencontainers.image.revision" = REVISION
   }
   attest = ["type=provenance,mode=max", "type=sbom"]
-  output = ["type=image,oci-mediatypes=true,compression=zstd,compression-level=15,force-compression=true"]
+  output = ["type=image,oci-mediatypes=true,compression=zstd,compression-level=15,force-compression=true${BY_DIGEST ? ",push-by-digest=true,name-canonical=true" : ""}"]
 }
 
 target "base-slim" {

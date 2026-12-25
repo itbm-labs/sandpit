@@ -353,7 +353,11 @@ func (s *sshSession) openPipes() ([]*os.File, error) {
 func (s *sshSession) spawn(path string, argv []string, attr *syscall.ProcAttr) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pid, err := s.c.a.reaper.forkExecWorkload(path, argv, attr, s.onExit)
+	var pid int
+	err := s.c.a.gate.run(func() (err error) {
+		pid, err = s.c.a.reaper.forkExecWorkload(path, argv, attr, s.onExit)
+		return err
+	})
 	if err != nil {
 		s.closeFiles()
 		return err

@@ -128,6 +128,7 @@ func applyJail(rwDirs []string, needLandlock bool) (int, error) {
 		HandledAccessNet: landlock.V11.HandledAccessNet,
 	}.BestEffort()
 	rules := append([]landlock.Rule{landlock.PathAccess(jailRights, rwDirs...)}, psxRules()...)
+	defer holdPsxTaskDir()()
 	if err := ll.Restrict(rules...); err != nil {
 		return abi, fmt.Errorf("landlock: %w", err)
 	}

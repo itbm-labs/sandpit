@@ -28,9 +28,11 @@ from ._generated.api.sandboxes import connect_sandbox_display as _connect_displa
 from ._generated.api.sandboxes import connect_sandbox_ssh as _connect_ssh
 from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
+    AgentAdd,
     AgentInfo,
     Approval,
     ApprovalAnswer,
+    BuildCacheClear,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -40,6 +42,8 @@ from ._generated.models import (
     EventSinkCredential,
     Exec,
     ExecCreate,
+    GuardAlert,
+    GuardChange,
     Health,
     HostMount,
     Kit,
@@ -50,16 +54,21 @@ from ._generated.models import (
     McpLoginRequest,
     McpServer,
     McpServerSpec,
+    ModelCheck,
+    ModelCheckResult,
+    NetworkConnection,
     NetworkRecord,
     Operation,
     OrgPolicy,
     Policy,
     PolicyCheckRequest,
     PolicyCheckResult,
+    PolicyGroup,
     PolicyRule,
     PolicyRuleCreate,
     PolicyUpdate,
     Port,
+    ReloadResult,
     RemoteAccess,
     ReviewApply,
     ReviewApplyResult,
@@ -80,7 +89,11 @@ from ._generated.models import (
     SecretHelperKey,
     SecretHelperRef,
     SecretLoginRequest,
+    SecretVerification,
     Service,
+    SettingsChange,
+    SettingsChangeResult,
+    SettingsList,
     Skill,
     SSHEndpoint,
     SystemInfo,
@@ -313,10 +326,61 @@ def _check_segments(url: str) -> None:
             )
 
 
+# The time that one request of wait waits for a change of the operation, in
+# seconds. It is shorter than the idle time after which many proxies close a
+# connection (60 s).
+_OPERATION_WAIT = 30
+
+
+class _OperationPoll:
+    # The parameters of the requests of wait, and the pauses between them, for
+    # Client and AsyncClient.
+
+    def __init__(self, ssh: bool, read_timeout: float | None, poll_min: float, poll_max: float) -> None:
+        self.wait = _OPERATION_WAIT
+        self.revision = 0
+        self._delay = poll_min
+        self._max = poll_max
+        self._start = 0.0
+        if ssh:
+            # The client has 4 ssh connections, and a request that waits
+            # would keep one of them from the other calls.
+            self.wait = 0
+        elif read_timeout is not None:
+            self.wait = max(0, min(self.wait, int(read_timeout / 2)))
+
+    def request(self, op_id: str) -> _ops.Call[Operation]:
+        self._start = time.monotonic()
+        return _ops.get_operation(op_id, self.wait, self.revision)
+
+    def pause(self, op: Operation) -> float:
+        # Returns the time to sleep before the next request, in seconds.
+        # An answer with nothing new comes at the end of the wait. When it
+        # comes sooner, the daemon stops: do not send requests in a loop.
+        if (
+            self.wait > 0
+            and isinstance(op.revision, int)
+            and (op.revision != self.revision or time.monotonic() - self._start >= self._delay)
+        ):
+            self.revision = op.revision
+            return 0
+        # An older daemon answers at once, and its operation has no revision.
+        delay = self._delay
+        self._delay = min(delay * 1.5, self._max)
+        return delay
+
+
 def _stream_timeout(t: httpx2.Timeout) -> httpx2.Timeout:
     # An event stream has no read time limit: the daemon can send nothing
     # for a long time.
     return httpx2.Timeout(None, connect=t.connect, pool=t.pool)
+
+
+def _profile_timeout(t: httpx2.Timeout, seconds: int | None) -> httpx2.Timeout:
+    # The daemon sends nothing while it records a CPU profile, 30 seconds by
+    # default.
+    read = None if t.read is None else t.read + (30 if seconds is None else seconds)
+    return httpx2.Timeout(read, connect=t.connect, write=t.write, pool=t.pool)
 
 
 def _no_body(_: Any) -> None:
@@ -505,6 +569,7 @@ class _Common:
         self.base_url = base_url(s.daemon)
         self.socket = s.daemon.socket if s.daemon.kind == "local" else ""
         self.remote = s.daemon.kind != "local"
+        self._ssh = s.daemon.kind == "ssh"
         self._poll_min = s.poll_min
         self._poll_max = s.poll_max
         self._max = s.max_response_bytes
@@ -801,15 +866,47 @@ class Client(_Common):
             kw["timeout"] = _stream_timeout(self._http.timeout)
         return LogStream(self._open_stream(kw).response)
 
-    def remove_sandbox(self, id: str, *, force: bool = False) -> Operation:
-        """Start the operation that removes a sandbox and its disk. force also removes a sandbox that runs."""
-        return self._execute(_ops.remove_sandbox(id, force))
+    def remove_sandbox(self, id: str, *, force: bool = False, worktree: bool = False) -> Operation:
+        """Start the operation that removes a sandbox and its disk.
+
+        force also removes a sandbox that runs. worktree also removes the
+        Git worktree that is the workspace, and its branch when Sandpit
+        made it. The daemon refuses this when work is lost, also with
+        force. An older daemon ignores worktree.
+        """
+        return self._execute(_ops.remove_sandbox(id, force, worktree))
+
+    def check_sandbox_clone(self, id: str) -> Sandbox:
+        """Count the commits and the files that only the clone of a sandbox has.
+
+        The sandbox must be in clone mode. The daemon first gets the
+        commits into the host repository, unless the setting
+        clone.auto_fetch is off. The answer is the sandbox.
+        """
+        return self._execute(_ops.check_sandbox_clone(id))
 
     def recreate_sandbox(
         self, id: str, req: SandboxRecreate | Mapping[str, Any], *, idempotency_key: str | None = None
     ) -> Operation:
         """Start the operation that makes a sandbox again from its template and its kits."""
         return self._retry(lambda key: _ops.recreate_sandbox(id, req, key), idempotency_key)
+
+    def renew_lease(self, id: str, lease_id: str) -> None:
+        """Start the lease time of a builder sandbox again.
+
+        lease_id is the ID that the client gave in the create request
+        (builder.lease_id). When the lease ended, the call gives a
+        SandpitError with the code conflict.
+        """
+        self._execute(_ops.renew_lease(id, lease_id))
+
+    def release_builder(self, id: str, lease_id: str, *, keep: bool = False) -> Operation:
+        """End the lease of a builder sandbox at the end of a build.
+
+        With keep, the builder becomes an ordinary sandbox. You do not have
+        to wait for the end of the operation.
+        """
+        return self._execute(_ops.release_builder(id, lease_id, keep))
 
     def sandbox_kit(self, id: str) -> SandboxKit:
         """Get the kits of a sandbox and their state."""
@@ -1042,13 +1139,23 @@ class Client(_Common):
 
     # Review mode. The paths, link targets and patches come from the guest.
 
-    def sandbox_diff(self, sandbox: str, *, paths: Sequence[str] | None = None, stat: bool = False) -> ReviewDiff:
-        """List the changes of a sandbox in review mode.
+    def sandbox_diff(
+        self,
+        sandbox: str,
+        *,
+        paths: Sequence[str] | None = None,
+        stat: bool = False,
+        git: bool = False,
+        ignored: bool = False,
+    ) -> ReviewDiff:
+        """List the changes of a sandbox in review or clone mode.
 
         paths selects the changes at these paths, or in these folders. stat
-        counts the added and the deleted lines of each text file.
+        counts the added and the deleted lines of each text file. The list
+        does not have the changes in .git folders and the changes of the
+        paths that .gitignore ignores: git and ignored add them.
         """
-        return self._execute(_ops.sandbox_diff(sandbox, paths, stat))
+        return self._execute(_ops.sandbox_diff(sandbox, paths, stat, git, ignored))
 
     def sandbox_patch(
         self,
@@ -1057,17 +1164,21 @@ class Client(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
     ) -> ByteStream:
-        """Return the changes of a sandbox in review mode as a patch in the format of git diff.
+        """Return the changes of a sandbox in review or clone mode as a patch in the format of git diff.
 
         context is the number of context lines, from 0 to 100. expect has
         the digests of the changes that you saw, from sandbox_diff: the
         daemon then gives a conflict when the changes of the patch are not
-        exactly these changes. The patch comes from the guest: escape the
+        exactly these changes. binary puts the content of the binary files
+        in the patch, and ignored adds the paths that .gitignore ignores.
+        The patch comes from the guest: escape the
         control characters before you show it on a terminal. Do not use a
         patch whose read failed. Close the stream at the end.
         """
-        return self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect))
+        return self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect, binary, ignored))
 
     def sandbox_patch_text(
         self,
@@ -1076,12 +1187,16 @@ class Client(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
         max_bytes: int | None = None,
     ) -> str:
         """Read the whole patch of sandbox_patch as UTF-8 text, up to max_bytes (default 64 MiB)."""
         limit = max_bytes if max_bytes and max_bytes > 0 else DEFAULT_MAX_PATCH_BYTES
         data = bytearray()
-        with self.sandbox_patch(sandbox, paths=paths, context=context, expect=expect) as s:
+        with self.sandbox_patch(
+            sandbox, paths=paths, context=context, expect=expect, binary=binary, ignored=ignored
+        ) as s:
             for chunk in s.response.iter_raw():
                 data += chunk
                 if len(data) > limit:
@@ -1109,18 +1224,20 @@ class Client(_Common):
         return self._retry(lambda key: _ops.submit_operation_code(id, code, key), idempotency_key)
 
     def wait(self, op_id: str, *, on_progress: Callable[[Operation], None] | None = None) -> Operation:
-        """Poll a long operation until it succeeds or fails, and return the final operation.
+        """Wait until a long operation succeeds or fails, and return the final operation.
 
-        The interval starts at 50 ms and grows to 1 s (see poll_interval).
+        The daemon answers each request when the operation changes. With an
+        ssh:// host, and with an older daemon, wait polls the operation:
+        the interval starts at 50 ms and grows to 1 s (see poll_interval).
         on_progress gets the operation each time its state or its progress
         text changes. For a failed operation, wait raises a SandpitError
         with the code and the message of the operation error, and the
         operation in its operation attribute.
         """
-        delay = self._poll_min
+        poll = _OperationPoll(self._ssh, self._http.timeout.read, self._poll_min, self._poll_max)
         last: tuple[str, str] | None = None
         while True:
-            op = self.get_operation(op_id)
+            op = self._execute(poll.request(op_id))
             now = (str(op.state), _progress(op))
             if on_progress is not None and now != last:
                 on_progress(op)
@@ -1129,8 +1246,8 @@ class Client(_Common):
                 return op
             if op.state == "failed":
                 raise error_from_operation(op)
-            time.sleep(delay)
-            delay = min(delay * 1.5, self._poll_max)
+            if (pause := poll.pause(op)) > 0:
+                time.sleep(pause)
 
     # Network policy.
 
@@ -1152,6 +1269,13 @@ class Client(_Common):
         """Add a network rule."""
         return self._retry(lambda key: _ops.create_policy_rule(r, key), idempotency_key)
 
+    def policy_groups(self) -> list[PolicyGroup]:
+        """List the groups of hosts of common tools.
+
+        A rule with the kind "group" allows the hosts of its groups.
+        """
+        return self._execute(_ops.policy_groups())
+
     def delete_policy_rules(self, *, id: str | None = None, sandbox: str | None = None) -> None:
         """Remove network rules: one rule by ID, or the rules of a sandbox."""
         self._execute(_ops.delete_policy_rules(id, sandbox))
@@ -1167,12 +1291,23 @@ class Client(_Common):
         decision: str | None = None,
         since: datetime.datetime | None = None,
         limit: int | None = None,
+        host: str | None = None,
+        rule: str | None = None,
     ) -> list[NetworkRecord]:
         """List the network decision records, newest last.
 
-        decision is "allow" or "deny". since must have a time zone.
+        decision is "allow" or "deny". since must have a time zone. host is
+        a host pattern as in a rule, or an IP address or range. rule is the
+        ID of a rule.
         """
-        return self._execute(_ops.policy_log(sandbox, decision, since, limit))
+        return self._execute(_ops.policy_log(sandbox, decision, since, limit, host, rule))
+
+    def policy_connections(self, *, sandbox: str | None = None) -> list[NetworkConnection]:
+        """List the open connections of a sandbox, or of all sandboxes, oldest first.
+
+        The policy log has a connection only after its end.
+        """
+        return self._execute(_ops.policy_connections(sandbox))
 
     def policy_log_ocsf(
         self,
@@ -1182,14 +1317,16 @@ class Client(_Common):
         since: datetime.datetime | None = None,
         until: datetime.datetime | None = None,
         limit: int | None = None,
+        host: str | None = None,
+        rule: str | None = None,
     ) -> ByteStream:
         """Return the network decision records as OCSF records: one JSON object on each line.
 
-        since and until must have a time zone. The records have host names
-        from the guest: escape them before you show them. Close the stream
-        at the end.
+        since and until must have a time zone. host and rule filter as in
+        policy_log. The records have host names from the guest: escape them
+        before you show them. Close the stream at the end.
         """
-        return self._open_stream(_ops.policy_log_ocsf(sandbox, decision, since, until, limit))
+        return self._open_stream(_ops.policy_log_ocsf(sandbox, decision, since, until, limit, host, rule))
 
     # Secrets and credential services. No call returns a secret value, and
     # the value is never in an error.
@@ -1201,9 +1338,9 @@ class Client(_Common):
     def put_secret(self, scope: str, name: str, value: str) -> Secret:
         """Set a secret.
 
-        scope is "global" or a sandbox name. name is a built-in service, or
-        a custom secret with a definition. The daemon keeps the value in
-        the keychain.
+        scope is "global", a sandbox name, or "account_NAME" for an
+        account. name is a built-in service, or a custom secret with a
+        definition. The daemon keeps the value in the keychain.
         """
         return self._execute(_ops.put_secret(scope, name, value, None))
 
@@ -1212,10 +1349,26 @@ class Client(_Common):
     ) -> Secret:
         """Set a custom secret and its definition.
 
-        The definition names the one host that gets the value, and the
-        guest variables that get the placeholder.
+        The definition names the hosts that get the value, the places of a
+        request where it goes, and the guest variables that get the
+        placeholder.
         """
         return self._execute(_ops.put_secret(scope, name, value, spec))
+
+    def redefine_custom_secret(self, scope: str, name: str, spec: CustomSecretSpec | Mapping[str, Any]) -> Secret:
+        """Change the definition of a custom secret and keep its value.
+
+        A part that spec does not have stays as it is. A new host gets the
+        value that the secret has.
+        """
+        return self._execute(_ops.redefine_custom_secret(scope, name, spec))
+
+    def verify_secret(self, scope: str, name: str) -> SecretVerification:
+        """Ask the server of a built-in service if it accepts the secret.
+
+        The daemon sends one request that costs nothing.
+        """
+        return self._execute(_ops.verify_secret(scope, name))
 
     def delete_secret(self, scope: str, name: str) -> None:
         """Remove a secret."""
@@ -1260,24 +1413,6 @@ class Client(_Common):
         """Answer an approval."""
         return self._execute(_ops.answer_approval(id, a))
 
-    # Agents.
-
-    def list_agents(self, *, check: bool = False) -> list[AgentInfo]:
-        """List the agents, with the version that a new sandbox gets.
-
-        With check, the daemon first asks the vendors for the newest
-        versions, which can take up to one minute.
-        """
-        return self._execute(_ops.list_agents(check))
-
-    def update_agent(self, name: str, version: str | None = None, *, idempotency_key: str | None = None) -> Operation:
-        """Start the operation that gives new sandboxes another version of an agent.
-
-        version is "pinned", "latest" or a version number. With no version,
-        the agent gets the newest version.
-        """
-        return self._retry(lambda key: _ops.update_agent(name, version, key), idempotency_key)
-
     # Templates.
 
     def list_templates(self) -> list[Template]:
@@ -1303,6 +1438,26 @@ class Client(_Common):
     def save_template(self, req: TemplateSave | Mapping[str, Any], *, idempotency_key: str | None = None) -> Operation:
         """Start the operation that saves a sandbox as a template."""
         return self._retry(lambda key: _ops.save_template(req, key), idempotency_key)
+
+    def export_template(self, id: str) -> ByteStream:
+        """Return a template as a tar stream: an OCI image layout that is also a Docker archive.
+
+        id is an ID, a digest or a reference. The daemon first looks for
+        secrets in the image, and gives a SandpitError with the code conflict
+        when it finds one. An error in the middle breaks the connection, and
+        the read of the stream fails. Close the stream at the end.
+        """
+        return self._open_stream(_ops.export_template(id))
+
+    def push_template(self, template: str, destination: str, *, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that copies a template to a registry.
+
+        The daemon uses the registry logins of the host user. template is an
+        ID, a digest or a reference, and destination is the reference in the
+        registry. The daemon first looks for secrets in the image, as in
+        export_template.
+        """
+        return self._retry(lambda key: _ops.push_template(template, destination, key), idempotency_key)
 
     def delete_template(self, id: str) -> None:
         """Remove a template."""
@@ -1332,9 +1487,25 @@ class Client(_Common):
         """Get the disk use of the daemon."""
         return self._execute(_ops.disk_usage())
 
+    def daemon_profile(self, kind: str = "cpu", *, seconds: int | None = None) -> ByteStream:
+        """Record a performance profile of the daemon, in the format of the Go tool pprof.
+
+        kind is "cpu", "heap" or "goroutine". seconds is the time of a CPU
+        profile (1 to 120, the default is 30), and the call takes that time.
+        Only a client of the local socket can get a profile. The profile has
+        no secrets. Close the stream at the end.
+        """
+        kw = _ops.daemon_profile(kind, seconds)
+        kw["timeout"] = _profile_timeout(self._http.timeout, seconds)
+        return self._open_stream(kw)
+
     def clear_mirror(self) -> int:
         """Remove the cached registry data of the mirror. Return the number of freed bytes."""
         return self._execute(_ops.clear_mirror())
+
+    def clear_build_cache(self) -> BuildCacheClear:
+        """Remove the builder sandboxes that keep the build cache and that no build uses."""
+        return self._execute(_ops.clear_build_cache())
 
     def daemon_settings(self) -> DaemonSettings:
         """Get the settings of the daemon."""
@@ -1343,6 +1514,36 @@ class Client(_Common):
     def update_daemon_settings(self, u: DaemonSettingsUpdate | Mapping[str, Any]) -> DaemonSettings:
         """Change the settings of the daemon."""
         return self._execute(_ops.update_daemon_settings(u))
+
+    def settings(self) -> SettingsList:
+        """Get the keys of the settings file with their values.
+
+        It needs a token with the scope admin. No value has a password or a
+        token.
+        """
+        return self._execute(_ops.settings())
+
+    def change_settings(self, c: SettingsChange | Mapping[str, Any]) -> SettingsChangeResult:
+        """Set or remove keys of the settings file in one step.
+
+        The daemon then reads its files again: an error of that is in reload.
+        """
+        return self._execute(_ops.change_settings(c))
+
+    def set_log_level(self, level: str) -> None:
+        """Change the level of the daemon log until the daemon stops.
+
+        level is "debug", "info", "warn" or "error".
+        """
+        self._execute(_ops.set_log_level(level))
+
+    def reload_daemon(self, *, idempotency_key: str | None = None) -> ReloadResult:
+        """Make the daemon read the settings and the policy again.
+
+        A part with an error keeps its old state, and does not raise an
+        error: check ok and parts of the result.
+        """
+        return self._retry(lambda key: _ops.reload_daemon(key), idempotency_key)
 
     def shutdown_daemon(self, *, idempotency_key: str | None = None) -> None:
         """Ask the daemon to stop."""
@@ -1411,6 +1612,40 @@ class Client(_Common):
         """Remove a skill."""
         self._execute(_ops.remove_skill(name, scope, workspace))
 
+    # Agents.
+
+    def list_agents(self, *, check: bool = False) -> list[AgentInfo]:
+        """List the built-in agents and the agents of the user, with the version of a new sandbox.
+
+        With check, the daemon first asks the vendors for the newest
+        versions, which can take up to one minute.
+        """
+        return self._execute(_ops.list_agents(check))
+
+    def update_agent(self, name: str, version: str | None = None, *, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that gives new sandboxes another version of an agent.
+
+        version is "pinned", "latest" or a version number. With no version,
+        the agent gets the newest version.
+        """
+        return self._retry(lambda key: _ops.update_agent(name, version, key), idempotency_key)
+
+    def agent(self, name: str) -> AgentInfo:
+        """Get an agent. definition is the text of the agent file of the user."""
+        return self._execute(_ops.agent(name))
+
+    def add_agent(self, req: AgentAdd | Mapping[str, Any], *, idempotency_key: str | None = None) -> AgentInfo:
+        """Add an agent from the text of an agent file."""
+        return self._retry(lambda key: _ops.add_agent(req, key), idempotency_key)
+
+    def remove_agent(self, name: str) -> None:
+        """Remove the agent file of an agent."""
+        self._execute(_ops.remove_agent(name))
+
+    def check_model(self, req: ModelCheck | Mapping[str, Any]) -> ModelCheckResult:
+        """Check the model server of a new sandbox. With list, get the models of the server."""
+        return self._execute(_ops.check_model(req))
+
     # Kits.
 
     def list_kits(self) -> list[Kit]:
@@ -1460,6 +1695,42 @@ class Client(_Common):
     def remove_volume(self, name: str, *, sandbox: str | None = None) -> None:
         """Remove a volume. sandbox selects a sandbox volume."""
         self._execute(_ops.remove_volume(name, sandbox))
+
+    # The alerts of the workspace guards.
+
+    def check_sandbox_guards(self, id: str) -> list[GuardAlert]:
+        """Give the new alerts of the workspace guards for a sandbox.
+
+        The daemon compares the files of the workspace that run programs on
+        the host with the start of the session. The answer has the open
+        alerts that no earlier call returned.
+        """
+        return self._execute(_ops.check_sandbox_guards(id))
+
+    def list_guard_alerts(self, *, sandbox: str | None = None, closed: bool | None = None) -> list[GuardAlert]:
+        """List the alerts of the workspace guards, the newest first."""
+        return self._execute(_ops.list_guard_alerts(sandbox, closed))
+
+    def guard_alert(self, id: str) -> GuardChange:
+        """Get an alert with its change. The text comes from the sandbox."""
+        return self._execute(_ops.guard_alert(id))
+
+    def restore_guard_alert(self, id: str) -> GuardAlert:
+        """Put the copy of an alert back.
+
+        The copy is a Git hook or a Git config value that Sandpit removed,
+        or a file as it was at the start of the session. A hook runs on the
+        host, so look at the change first.
+        """
+        return self._execute(_ops.restore_guard_alert(id))
+
+    def accept_guard_alert(self, id: str) -> GuardAlert:
+        """Close an alert, and change no file."""
+        return self._execute(_ops.accept_guard_alert(id))
+
+    def delete_guard_alert(self, id: str) -> None:
+        """Delete an alert and its copy."""
+        self._execute(_ops.delete_guard_alert(id))
 
     # API tokens.
 
@@ -1708,15 +1979,27 @@ class AsyncClient(_Common):
             kw["timeout"] = _stream_timeout(self._http.timeout)
         return AsyncLogStream((await self._open_stream(kw)).response)
 
-    async def remove_sandbox(self, id: str, *, force: bool = False) -> Operation:
-        """Start the operation that removes a sandbox and its disk."""
-        return await self._execute(_ops.remove_sandbox(id, force))
+    async def remove_sandbox(self, id: str, *, force: bool = False, worktree: bool = False) -> Operation:
+        """Start the operation that removes a sandbox and its disk. See Client.remove_sandbox."""
+        return await self._execute(_ops.remove_sandbox(id, force, worktree))
+
+    async def check_sandbox_clone(self, id: str) -> Sandbox:
+        """Count the commits and the files that only the clone of a sandbox has. See Client.check_sandbox_clone."""
+        return await self._execute(_ops.check_sandbox_clone(id))
 
     async def recreate_sandbox(
         self, id: str, req: SandboxRecreate | Mapping[str, Any], *, idempotency_key: str | None = None
     ) -> Operation:
         """Start the operation that makes a sandbox again from its template and its kits."""
         return await self._retry(lambda key: _ops.recreate_sandbox(id, req, key), idempotency_key)
+
+    async def renew_lease(self, id: str, lease_id: str) -> None:
+        """Start the lease time of a builder sandbox again. See Client.renew_lease."""
+        await self._execute(_ops.renew_lease(id, lease_id))
+
+    async def release_builder(self, id: str, lease_id: str, *, keep: bool = False) -> Operation:
+        """End the lease of a builder sandbox. See Client.release_builder."""
+        return await self._execute(_ops.release_builder(id, lease_id, keep))
 
     async def sandbox_kit(self, id: str) -> SandboxKit:
         """Get the kits of a sandbox and their state."""
@@ -1891,9 +2174,17 @@ class AsyncClient(_Common):
         """Remove a published port. See Client.unpublish_port."""
         await self._execute(_ops.unpublish_port(sandbox, host_port, host_ip))
 
-    async def sandbox_diff(self, sandbox: str, *, paths: Sequence[str] | None = None, stat: bool = False) -> ReviewDiff:
-        """List the changes of a sandbox in review mode."""
-        return await self._execute(_ops.sandbox_diff(sandbox, paths, stat))
+    async def sandbox_diff(
+        self,
+        sandbox: str,
+        *,
+        paths: Sequence[str] | None = None,
+        stat: bool = False,
+        git: bool = False,
+        ignored: bool = False,
+    ) -> ReviewDiff:
+        """List the changes of a sandbox in review or clone mode."""
+        return await self._execute(_ops.sandbox_diff(sandbox, paths, stat, git, ignored))
 
     async def sandbox_patch(
         self,
@@ -1902,9 +2193,11 @@ class AsyncClient(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
     ) -> AsyncByteStream:
-        """Return the changes of a sandbox in review mode as a patch. See Client.sandbox_patch."""
-        return await self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect))
+        """Return the changes of a sandbox in review or clone mode as a patch. See Client.sandbox_patch."""
+        return await self._open_stream(_ops.sandbox_patch(sandbox, paths, context, expect, binary, ignored))
 
     async def sandbox_patch_text(
         self,
@@ -1913,12 +2206,16 @@ class AsyncClient(_Common):
         paths: Sequence[str] | None = None,
         context: int | None = None,
         expect: Sequence[ReviewExpect | Mapping[str, Any]] | None = None,
+        binary: bool = False,
+        ignored: bool = False,
         max_bytes: int | None = None,
     ) -> str:
         """Read the whole patch as UTF-8 text, up to max_bytes (default 64 MiB)."""
         limit = max_bytes if max_bytes and max_bytes > 0 else DEFAULT_MAX_PATCH_BYTES
         data = bytearray()
-        async with await self.sandbox_patch(sandbox, paths=paths, context=context, expect=expect) as s:
+        async with await self.sandbox_patch(
+            sandbox, paths=paths, context=context, expect=expect, binary=binary, ignored=ignored
+        ) as s:
             async for chunk in s.response.aiter_raw():
                 data += chunk
                 if len(data) > limit:
@@ -1949,14 +2246,14 @@ class AsyncClient(_Common):
         *,
         on_progress: Callable[[Operation], None] | Callable[[Operation], Awaitable[None]] | None = None,
     ) -> Operation:
-        """Poll a long operation until it succeeds or fails. See Client.wait.
+        """Wait until a long operation succeeds or fails. See Client.wait.
 
         on_progress can be a function or a coroutine function.
         """
-        delay = self._poll_min
+        poll = _OperationPoll(self._ssh, self._http.timeout.read, self._poll_min, self._poll_max)
         last: tuple[str, str] | None = None
         while True:
-            op = await self.get_operation(op_id)
+            op = await self._execute(poll.request(op_id))
             now = (str(op.state), _progress(op))
             if on_progress is not None and now != last:
                 result = on_progress(op)
@@ -1967,8 +2264,8 @@ class AsyncClient(_Common):
                 return op
             if op.state == "failed":
                 raise error_from_operation(op)
-            await anyio.sleep(delay)
-            delay = min(delay * 1.5, self._poll_max)
+            if (pause := poll.pause(op)) > 0:
+                await anyio.sleep(pause)
 
     async def get_policy(self) -> Policy:
         """Get the policy preset and the approval settings."""
@@ -1990,6 +2287,10 @@ class AsyncClient(_Common):
         """Add a network rule."""
         return await self._retry(lambda key: _ops.create_policy_rule(r, key), idempotency_key)
 
+    async def policy_groups(self) -> list[PolicyGroup]:
+        """List the groups of hosts of common tools. See Client.policy_groups."""
+        return await self._execute(_ops.policy_groups())
+
     async def delete_policy_rules(self, *, id: str | None = None, sandbox: str | None = None) -> None:
         """Remove network rules: one rule by ID, or the rules of a sandbox."""
         await self._execute(_ops.delete_policy_rules(id, sandbox))
@@ -2005,9 +2306,15 @@ class AsyncClient(_Common):
         decision: str | None = None,
         since: datetime.datetime | None = None,
         limit: int | None = None,
+        host: str | None = None,
+        rule: str | None = None,
     ) -> list[NetworkRecord]:
-        """List the network decision records, newest last."""
-        return await self._execute(_ops.policy_log(sandbox, decision, since, limit))
+        """List the network decision records, newest last. See Client.policy_log."""
+        return await self._execute(_ops.policy_log(sandbox, decision, since, limit, host, rule))
+
+    async def policy_connections(self, *, sandbox: str | None = None) -> list[NetworkConnection]:
+        """List the open connections, oldest first. See Client.policy_connections."""
+        return await self._execute(_ops.policy_connections(sandbox))
 
     async def policy_log_ocsf(
         self,
@@ -2017,9 +2324,11 @@ class AsyncClient(_Common):
         since: datetime.datetime | None = None,
         until: datetime.datetime | None = None,
         limit: int | None = None,
+        host: str | None = None,
+        rule: str | None = None,
     ) -> AsyncByteStream:
         """Return the network decision records as OCSF records. See Client.policy_log_ocsf."""
-        return await self._open_stream(_ops.policy_log_ocsf(sandbox, decision, since, until, limit))
+        return await self._open_stream(_ops.policy_log_ocsf(sandbox, decision, since, until, limit, host, rule))
 
     async def list_secrets(self) -> list[Secret]:
         """List the secrets, with no values."""
@@ -2034,6 +2343,14 @@ class AsyncClient(_Common):
     ) -> Secret:
         """Set a custom secret and its definition."""
         return await self._execute(_ops.put_secret(scope, name, value, spec))
+
+    async def redefine_custom_secret(self, scope: str, name: str, spec: CustomSecretSpec | Mapping[str, Any]) -> Secret:
+        """Change a custom secret and keep its value. See Client.redefine_custom_secret."""
+        return await self._execute(_ops.redefine_custom_secret(scope, name, spec))
+
+    async def verify_secret(self, scope: str, name: str) -> SecretVerification:
+        """Ask the server of a service if it accepts the secret. See Client.verify_secret."""
+        return await self._execute(_ops.verify_secret(scope, name))
 
     async def delete_secret(self, scope: str, name: str) -> None:
         """Remove a secret."""
@@ -2076,16 +2393,6 @@ class AsyncClient(_Common):
         """Answer an approval."""
         return await self._execute(_ops.answer_approval(id, a))
 
-    async def list_agents(self, *, check: bool = False) -> list[AgentInfo]:
-        """List the agents, with the version that a new sandbox gets. See Client.list_agents."""
-        return await self._execute(_ops.list_agents(check))
-
-    async def update_agent(
-        self, name: str, version: str | None = None, *, idempotency_key: str | None = None
-    ) -> Operation:
-        """Start the operation that gives new sandboxes another version of an agent. See Client.update_agent."""
-        return await self._retry(lambda key: _ops.update_agent(name, version, key), idempotency_key)
-
     async def list_templates(self) -> list[Template]:
         """List the templates."""
         return await self._execute(_ops.list_templates())
@@ -2105,6 +2412,14 @@ class AsyncClient(_Common):
     ) -> Operation:
         """Start the operation that saves a sandbox as a template."""
         return await self._retry(lambda key: _ops.save_template(req, key), idempotency_key)
+
+    async def export_template(self, id: str) -> AsyncByteStream:
+        """Return a template as a tar stream. See Client.export_template."""
+        return await self._open_stream(_ops.export_template(id))
+
+    async def push_template(self, template: str, destination: str, *, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that copies a template to a registry. See Client.push_template."""
+        return await self._retry(lambda key: _ops.push_template(template, destination, key), idempotency_key)
 
     async def delete_template(self, id: str) -> None:
         """Remove a template."""
@@ -2126,9 +2441,19 @@ class AsyncClient(_Common):
         """Get the disk use of the daemon."""
         return await self._execute(_ops.disk_usage())
 
+    async def daemon_profile(self, kind: str = "cpu", *, seconds: int | None = None) -> AsyncByteStream:
+        """Record a performance profile of the daemon. See Client.daemon_profile."""
+        kw = _ops.daemon_profile(kind, seconds)
+        kw["timeout"] = _profile_timeout(self._http.timeout, seconds)
+        return await self._open_stream(kw)
+
     async def clear_mirror(self) -> int:
         """Remove the cached registry data of the mirror. Return the number of freed bytes."""
         return await self._execute(_ops.clear_mirror())
+
+    async def clear_build_cache(self) -> BuildCacheClear:
+        """Remove the builder sandboxes that keep the build cache and that no build uses."""
+        return await self._execute(_ops.clear_build_cache())
 
     async def daemon_settings(self) -> DaemonSettings:
         """Get the settings of the daemon."""
@@ -2137,6 +2462,22 @@ class AsyncClient(_Common):
     async def update_daemon_settings(self, u: DaemonSettingsUpdate | Mapping[str, Any]) -> DaemonSettings:
         """Change the settings of the daemon."""
         return await self._execute(_ops.update_daemon_settings(u))
+
+    async def settings(self) -> SettingsList:
+        """Get the keys of the settings file with their values. See Client.settings."""
+        return await self._execute(_ops.settings())
+
+    async def change_settings(self, c: SettingsChange | Mapping[str, Any]) -> SettingsChangeResult:
+        """Set or remove keys of the settings file in one step. See Client.change_settings."""
+        return await self._execute(_ops.change_settings(c))
+
+    async def set_log_level(self, level: str) -> None:
+        """Change the level of the daemon log until the daemon stops. See Client.set_log_level."""
+        await self._execute(_ops.set_log_level(level))
+
+    async def reload_daemon(self, *, idempotency_key: str | None = None) -> ReloadResult:
+        """Make the daemon read the settings and the policy again. See Client.reload_daemon."""
+        return await self._retry(lambda key: _ops.reload_daemon(key), idempotency_key)
 
     async def shutdown_daemon(self, *, idempotency_key: str | None = None) -> None:
         """Ask the daemon to stop."""
@@ -2191,6 +2532,32 @@ class AsyncClient(_Common):
         """Remove a skill."""
         await self._execute(_ops.remove_skill(name, scope, workspace))
 
+    async def list_agents(self, *, check: bool = False) -> list[AgentInfo]:
+        """List the agents, with the version that a new sandbox gets. See Client.list_agents."""
+        return await self._execute(_ops.list_agents(check))
+
+    async def update_agent(
+        self, name: str, version: str | None = None, *, idempotency_key: str | None = None
+    ) -> Operation:
+        """Start the operation that gives new sandboxes another version of an agent. See Client.update_agent."""
+        return await self._retry(lambda key: _ops.update_agent(name, version, key), idempotency_key)
+
+    async def agent(self, name: str) -> AgentInfo:
+        """Get an agent. definition is the text of the agent file of the user."""
+        return await self._execute(_ops.agent(name))
+
+    async def add_agent(self, req: AgentAdd | Mapping[str, Any], *, idempotency_key: str | None = None) -> AgentInfo:
+        """Add an agent from the text of an agent file."""
+        return await self._retry(lambda key: _ops.add_agent(req, key), idempotency_key)
+
+    async def remove_agent(self, name: str) -> None:
+        """Remove the agent file of an agent."""
+        await self._execute(_ops.remove_agent(name))
+
+    async def check_model(self, req: ModelCheck | Mapping[str, Any]) -> ModelCheckResult:
+        """Check the model server of a new sandbox. With list, get the models of the server."""
+        return await self._execute(_ops.check_model(req))
+
     async def list_kits(self) -> list[Kit]:
         """List the kits in the kit store."""
         return await self._execute(_ops.list_kits())
@@ -2238,6 +2605,30 @@ class AsyncClient(_Common):
     async def remove_volume(self, name: str, *, sandbox: str | None = None) -> None:
         """Remove a volume."""
         await self._execute(_ops.remove_volume(name, sandbox))
+
+    async def check_sandbox_guards(self, id: str) -> list[GuardAlert]:
+        """Give the new alerts of the workspace guards for a sandbox. See Client.check_sandbox_guards."""
+        return await self._execute(_ops.check_sandbox_guards(id))
+
+    async def list_guard_alerts(self, *, sandbox: str | None = None, closed: bool | None = None) -> list[GuardAlert]:
+        """List the alerts of the workspace guards, the newest first."""
+        return await self._execute(_ops.list_guard_alerts(sandbox, closed))
+
+    async def guard_alert(self, id: str) -> GuardChange:
+        """Get an alert with its change. The text comes from the sandbox."""
+        return await self._execute(_ops.guard_alert(id))
+
+    async def restore_guard_alert(self, id: str) -> GuardAlert:
+        """Put the copy of an alert back. See Client.restore_guard_alert."""
+        return await self._execute(_ops.restore_guard_alert(id))
+
+    async def accept_guard_alert(self, id: str) -> GuardAlert:
+        """Close an alert, and change no file."""
+        return await self._execute(_ops.accept_guard_alert(id))
+
+    async def delete_guard_alert(self, id: str) -> None:
+        """Delete an alert and its copy."""
+        await self._execute(_ops.delete_guard_alert(id))
 
     async def list_tokens(self) -> list[Token]:
         """List the API tokens, with no values."""

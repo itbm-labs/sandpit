@@ -48,6 +48,16 @@ func TestSource(t *testing.T) {
 		t.Run(tp.Name, func(t *testing.T) {
 			reg := versionstest.New(t)
 			src := NewSource(agentlayer.New(reg))
+			if tp.Fixed {
+				_, err := src.Latest(t.Context(), tp)
+				wantReason(t, err, ReasonUnsupported, "comes with a new version of Sandpit")
+				_, err = src.Release(t.Context(), tp, "99.1.2", nil)
+				wantReason(t, err, ReasonUnsupported, "comes with a new version of Sandpit")
+				if got := reg.Requests(); len(got) != 0 {
+					t.Errorf("requests %q", got)
+				}
+				return
+			}
 			v := newVersion(t, tp)
 			want := reg.Add(tp, v)
 			reg.SetLatest(tp, v)
@@ -67,6 +77,10 @@ func TestSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			reg.Add(tp, pinned.Version)
+			if tp.Name == "antigravity" {
+				// The vendor has only the newest version.
+				reg.SetLatest(tp, pinned.Version)
+			}
 			if got, err = src.Release(t.Context(), tp, pinned.Version, nil); err != nil || !maps.Equal(got.Args, pinned.Args) {
 				t.Errorf("the pinned version: %v, %v, want %v", got, err, pinned)
 			}
@@ -78,6 +92,7 @@ func TestSource(t *testing.T) {
 			// computer used.
 			first := got
 			reg.Add(tp, v)
+			reg.SetLatest(tp, v)
 			pins, _ := tp.PinsWith(want.Args)
 			known := officialtemplates.Release{Version: v, Args: maps.Clone(want.Args)}
 			for _, p := range pins {
@@ -104,6 +119,36 @@ func TestKiroNoVersion(t *testing.T) {
 	}
 	_, err = NewSource(agentlayer.New(reg)).Release(t.Context(), tp, "9.9.9", nil)
 	wantReason(t, err, ReasonNotFound, "HTTP status 403")
+}
+
+func TestAntigravityErrors(t *testing.T) {
+	tp := template(t, "antigravity")
+	manifest := versionstest.LatestURL(t, tp)
+	const v = "99.1.2"
+	for name, tc := range map[string]struct {
+		change func(body string) string
+		reason Reason
+		want   string
+	}{
+		"no JSON":       {func(string) string { return "x" }, ReasonMetadata, "read the version list"},
+		"newer version": {func(b string) string { return strings.Replace(b, `"version":"99.1.2"`, `"version":"99.1.3"`, 1) }, ReasonNotFound, `only the newest version, "99.1.3"`},
+		"no checksum":   {func(b string) string { return strings.Replace(b, `"sha512":"`, `"sha512":"x`, 1) }, ReasonMetadata, "no SHA-512 value"},
+		"another URL":   {func(b string) string { return strings.Replace(b, "99.1.2-1234/", "99.1.2/", 1) }, ReasonUnsupported, "the archive has the URL"},
+		"another host":  {func(b string) string { return strings.Replace(b, "storage.googleapis.com", "example.com", 1) }, ReasonUnsupported, "the manifests do not have the file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg := versionstest.New(t)
+			reg.Add(tp, v)
+			reg.SetLatest(tp, v)
+			body := reg.Body(manifest)
+			if tc.change(body) == body {
+				t.Fatalf("no change of %s", body)
+			}
+			reg.Set(manifest, 200, tc.change(body))
+			_, err := NewSource(agentlayer.New(reg)).Release(t.Context(), tp, v, nil)
+			wantReason(t, err, tc.reason, tc.want)
+		})
+	}
 }
 
 func TestSourceErrors(t *testing.T) {
@@ -225,6 +270,9 @@ func TestDockerAgentErrors(t *testing.T) {
 func TestLatestBadVersion(t *testing.T) {
 	for _, v := range []string{"", "latest", "1.2", "1.2.3/../../x", "1.2.3?x", strings.Repeat("1", 300), "1.2.3\n"} {
 		for _, tp := range officialtemplates.All() {
+			if tp.Fixed {
+				continue
+			}
 			reg := versionstest.New(t)
 			m := versionstest.Manifest{Name: "x", Version: v}
 			m.Dist.Integrity = "sha512-" + strings.Repeat("A", 86) + "=="

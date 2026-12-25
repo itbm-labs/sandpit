@@ -182,7 +182,7 @@ func TestRunWaitsForCancelledCreate(t *testing.T) {
 // A daemon of an old version refuses an official template that it does not
 // have, and its hint names the command of the user again. The CLI tells the
 // user to start the new version.
-func TestCreateOldDaemon(t *testing.T) {
+func TestCreateOldDaemonTemplate(t *testing.T) {
 	missing := &api.Error{
 		Code:    "not_found",
 		Message: "the official template " + officialtemplates.Registry + "/claude-code:0123456789ab is not built on this host; the daemon does not build templates",
@@ -233,7 +233,7 @@ func TestAgentsFallbackBase(t *testing.T) {
 	if i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "claude ") }); i < 0 || !strings.HasSuffix(strings.TrimSpace(lines[i]), " ready on full") {
 		t.Errorf("stdout = %q", h.out())
 	}
-	hasTexts(t, "stdout", h.out(), "not on the host")
+	hasTexts(t, "stdout", h.out(), "build at first use")
 
 	// An update with no name includes the agent, and does not tell the user
 	// to remove its new template.

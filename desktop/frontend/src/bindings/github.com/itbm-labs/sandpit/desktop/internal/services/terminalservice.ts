@@ -35,6 +35,16 @@ export function Continue(sandbox: string, cols: number, rows: number): $Cancella
 }
 
 /**
+ * End ends a shell and forgets it. It sends SIGHUP, as a terminal does when
+ * its window closes, and SIGKILL when the shell does not end. End does not
+ * end the agent session: this session belongs to the sandbox. End of an
+ * unknown session does nothing.
+ */
+export function End(execID: string): $CancellablePromise<void> {
+    return $Call.ByID(111722521, execID);
+}
+
+/**
  * Open makes a terminal session in a running sandbox. kind is "agent" (the
  * agent session of the sandbox) or "shell" (a login shell). cols and rows
  * are the size of the terminal, from 1 to 1000; 0 gives 80 by 24. The
@@ -42,4 +52,27 @@ export function Continue(sandbox: string, cols: number, rows: number): $Cancella
  */
 export function Open(sandbox: string, kind: string, cols: number, rows: number): $CancellablePromise<$models.TerminalInfo | null> {
     return $Call.ByID(2467038116, sandbox, kind, cols, rows);
+}
+
+/**
+ * Paste returns the text of the clipboard, for the Paste entry of the
+ * terminal menu. The page cannot read the clipboard, and the text goes to a
+ * sandbox. Paste therefore takes the ID of an open terminal, shows the
+ * start of the text in a native dialog, and returns the text only when the
+ * user selects Paste. It returns "" when the user cancels. No error text
+ * holds a part of the clipboard.
+ */
+export function Paste(execID: string): $CancellablePromise<string> {
+    return $Call.ByID(1019072647, execID);
+}
+
+/**
+ * Shells returns the shells of a sandbox that Open made in this app run
+ * and that still run, in the order of their numbers. The front end attaches
+ * to them again after the user leaves the terminals of the sandbox and
+ * comes back: the output of the time between is in the buffer of the
+ * session. Shells forgets the shells that ended.
+ */
+export function Shells(sandbox: string): $CancellablePromise<$models.TerminalInfo[] | null> {
+    return $Call.ByID(1369690943, sandbox);
 }

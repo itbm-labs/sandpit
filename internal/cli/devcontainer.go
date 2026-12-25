@@ -278,9 +278,15 @@ func (a *app) buildDevImage(ctx context.Context, cmd *cobra.Command, c *client.C
 	if err := os.WriteFile(dockerfile, data, 0o600); err != nil {
 		return "", &sandpitError{msg: err.Error()}
 	}
-	_, err = a.runBuildJob(ctx, c, buildJob{base: base, tag: ref, want: ref, prepare: func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {
-		if err := a.runBuilder(ctx, c, name, []string{"mkdir", "-p", "/work", "/tmp/sandpit-build"}, false); err != nil {
-			return nil, fmt.Errorf("prepare the builder: %w", err)
+	// The same cache as template build of the folder.
+	cache := projectCache(cacheDocker, b.Context)
+	if rel, err := filepath.Rel(b.Context, b.Dockerfile); err != nil || !filepath.IsLocal(rel) {
+		cache = projectCache(cacheDocker, b.Context, b.Dockerfile)
+	}
+	job := buildJob{base: base, tag: ref, want: ref, cache: cache, localImages: !hasPlatform(dockerfile)}
+	job.prepare = func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {
+		if err := a.prepareBuilder(ctx, c, name, "mkdir", "-p", "/work", "/tmp/sandpit-build"); err != nil {
+			return nil, err
 		}
 		if b.NeedsContext {
 			a.infof("Copying the build context %s...", clean(b.Context))
@@ -306,8 +312,8 @@ func (a *app) buildDevImage(ctx context.Context, cmd *cobra.Command, c *client.C
 			args = append(args, "--build-arg", k+"="+b.Args[k])
 		}
 		return args, nil
-	}})
-	if err != nil {
+	}
+	if _, err := a.runBuildJob(ctx, c, job); err != nil {
 		return "", err
 	}
 	return ref, nil

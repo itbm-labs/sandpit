@@ -10,8 +10,8 @@ To build Sandpit and to run the unit tests, you need only the first items
 of this list: Go, GNU make, Git and a C compiler.
 
 - Linux on x86-64 or Arm64. To build and test the macOS backend (vz), use
-  a Mac with Apple silicon, macOS 13 or later and the Xcode Command Line
-  Tools. See [Develop on macOS](macos.md).
+  a Mac with macOS 13 or later and the Xcode Command Line Tools. The Mac
+  can have Apple silicon or an Intel processor. See [Develop on macOS](macos.md).
 - Go. The `go` and `toolchain` lines of `go.mod` give the version. With
   `GOTOOLCHAIN=auto` (the default), Go downloads the correct toolchain.
 - GNU make and Git.
@@ -38,14 +38,16 @@ of this list: Go, GNU make, Git and a C compiler.
 - For the SDKs in `sdk/`: Node.js 20.18.1 or later with npm, and Python
   3.11 or later with the `venv` module. See
   [docs/sdks.md](../sdks.md#test-the-sdks).
+- For the documentation site (`make docs-site`): Python 3.11 or later with the
+  `venv` module. The first run needs network access to PyPI.
 - For the desktop app (the Go module in `desktop/`): Node.js 22 (22.22.2
   or later) with npm, and the development packages of GTK 4 and WebKitGTK
   6.0. On Debian and Ubuntu 24.04 or later, install `libgtk-4-dev` and
   `libwebkitgtk-6.0-dev`. See
   [Build the desktop app](building.md#build-the-desktop-app).
-- For the end-to-end tests of the desktop app: Xvfb, `xauth` and
-  `dbus-daemon` (packages `xvfb`, `xauth` and `dbus` on Debian and
-  Ubuntu).
+- For the end-to-end tests of the desktop app: Xvfb, `xauth`,
+  `dbus-daemon`, `xdotool` and `xclip` (packages `xvfb`, `xauth`, `dbus`,
+  `xdotool` and `xclip` on Debian and Ubuntu).
 - For the Linux packages of the desktop app: GNU tar. To make the PNG icons
   again after a change of `packaging/desktop/icons/sandpit.svg`:
   `rsvg-convert` (package `librsvg2-bin`) and
@@ -104,6 +106,7 @@ Each version is pinned, so that a build gives the same result each time.
 | The agents and the tools of the templates | The `ARG` lines of the Dockerfiles in `templates/` |
 | npm packages | `package-lock.json` in `desktop/frontend` and in `sdk/typescript` |
 | The development tools of the Python SDK | `sdk/python/requirements-dev.txt` |
+| The generator of the documentation site | `website/requirements.txt` |
 | GitHub Actions, by full commit SHA | `.github/workflows` |
 
 `.github/dependabot.yml` lists the dependencies for which Dependabot opens

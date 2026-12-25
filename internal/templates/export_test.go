@@ -1,13 +1,16 @@
 package templates
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -87,6 +90,67 @@ func TestExportBlobs(t *testing.T) {
 	}
 	if v := readFile(t, filepath.Join(got.RootfsDir, "b")); v != "2" {
 		t.Errorf("b = %q", v)
+	}
+}
+
+// TestSameLayers checks an image that has the same layer some times: the
+// store downloads the layer one time, and its bytes count one time.
+func TestSameLayers(t *testing.T) {
+	s, _, _ := openStore(t)
+	same := map[string]string{"a": "1"}
+	img := testImage(t, runtime.GOARCH, nil, same, map[string]string{"b": "2"}, same, same)
+	mf, err := img.Manifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var lines []string
+	var most, total int64
+	if err := s.impl.writeLayers(context.Background(), img, mf.Layers, "Download", func(m string) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, m)
+	}, func(done, n int64) { most, total = max(most, done), max(total, n) }); err != nil {
+		t.Fatal(err)
+	}
+	// The progress has one line for all layers, with the size of the
+	// downloads.
+	want := "Download (" + formatBytes(mf.Layers[0].Size+mf.Layers[1].Size) + ")"
+	if len(lines) != 1 || lines[0] != want {
+		t.Errorf("the downloads are %q, want %q", lines, want)
+	}
+	if want := mf.Layers[0].Size + mf.Layers[1].Size; total != want || most != want {
+		t.Errorf("the download has %d of %d bytes, want %d", most, total, want)
+	}
+}
+
+// TestWriteBlobTogether checks that writers of the same blob do not disturb
+// each other. On Windows, a rename to a file fails while another rename to
+// the same file runs.
+func TestWriteBlobTogether(t *testing.T) {
+	s, _, _ := openStore(t)
+	for i := range 20 {
+		data := fmt.Appendf(nil, "blob %d", i)
+		h, size, err := v1.SHA256(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				if err := s.impl.writeBlob(context.Background(), h, size, bytesOpener(data)); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		p, err := s.impl.blobPath(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, p); got != string(data) {
+			t.Errorf("the blob has %q", got)
+		}
 	}
 }
 

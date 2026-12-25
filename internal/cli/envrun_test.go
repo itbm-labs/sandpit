@@ -57,13 +57,13 @@ func TestEnvUpArgsAndSetup(t *testing.T) {
 	}
 }
 
-func TestEnvUpLocalFile(t *testing.T) {
+func TestEnvUpNoLocal(t *testing.T) {
 	h, _ := envHarness(t, envFile)
 	if err := os.WriteFile(filepath.Join(h.wd, "sandpit.local.yaml"), []byte("sandboxes: {web: {env: {MINE: yes-mine}}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h.mustRun(0, "env", "up", "--dry-run")
-	if !strings.Contains(h.out(), "sandpit.yaml with sandpit.local.yaml") || !strings.Contains(h.out(), `sets the variable MINE to "yes-mine"`) {
+	if !strings.Contains(h.out(), "sandpit.yaml with your local file ") || !strings.Contains(h.out(), `sets the variable MINE to "yes-mine"`) {
 		t.Errorf("plan:\n%s", h.out())
 	}
 	h.mustRun(0, "env", "up", "--dry-run", "--no-local")

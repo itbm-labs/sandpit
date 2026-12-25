@@ -232,6 +232,18 @@ func TestPushCredentialLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	pushed(t, "global", "anthropic", a.Name+":none")
+	// A login of an account goes only to the sandboxes of the account, and
+	// a global login does not go to them.
+	te.mi.mu.Lock()
+	te.mi.byID[a.ID].sb.Accounts = map[string]string{"anthropic": "work"}
+	te.mi.mu.Unlock()
+	pushed(t, "global", "anthropic")
+	pushed(t, "account_work", "anthropic", a.Name+":none")
+	pushed(t, "account_home", "anthropic")
+	pushed(t, a.Name, "anthropic", a.Name+":none")
+	te.mi.mu.Lock()
+	te.mi.byID[a.ID].sb.Accounts = nil
+	te.mi.mu.Unlock()
 	// The new session of b gets the key.
 	pushed(t, b.Name, "anthropic", b.Name+":none")
 	if te.drv.guest(b.ID).sessionEnv()["ANTHROPIC_API_KEY"] == "" {
@@ -327,7 +339,7 @@ func TestPushCredentialCustom(t *testing.T) {
 	runAgent(te, sb)
 	put := func(scope string, env ...string) {
 		t.Helper()
-		if _, err := store.Put(credentials.Custom{Scope: scope, Name: "stripe", Host: "api.stripe.com", Env: env, Prefix: "sk_test_"}); err != nil {
+		if _, err := store.Put(credentials.Custom{Scope: scope, Name: "stripe", Hosts: []string{"api.stripe.com"}, Env: env, Prefix: "sk_test_"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := te.sec.Set(scope, "stripe", []byte("sk_test_REALREALREALREAL")); err != nil {

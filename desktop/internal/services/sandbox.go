@@ -50,8 +50,9 @@ type PatchText struct {
 
 // SandboxService manages the sandboxes.
 type SandboxService struct {
-	d   *Deps
-	cpu *cpuSamples
+	d     *Deps
+	cpu   *cpuSamples
+	usage *usageLog
 }
 
 // List returns all sandboxes with their CPU and memory use.
@@ -60,6 +61,7 @@ func (s *SandboxService) List(ctx context.Context) ([]SandboxRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.usage.list(list)
 	return s.cpu.rows(list), nil
 }
 
@@ -68,7 +70,12 @@ func (s *SandboxService) Get(ctx context.Context, id string) (*api.Sandbox, erro
 	if err := checkID("sandbox", id); err != nil {
 		return nil, err
 	}
-	return s.d.Client.GetSandbox(ctx, id)
+	sb, err := s.d.Client.GetSandbox(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.usage.add(sb)
+	return sb, nil
 }
 
 // Texts of the question about a folder with private data.
@@ -86,17 +93,26 @@ const (
 // in a native dialog. The front end cannot accept such a folder: Create
 // ignores its allow_sensitive_folders.
 func (s *SandboxService) Create(ctx context.Context, req api.SandboxCreate) (*api.Operation, error) {
+	return s.d.createSandbox(ctx, req, func(req api.SandboxCreate) (*api.Operation, error) {
+		return s.d.Client.CreateSandbox(ctx, req)
+	})
+}
+
+// createSandbox sends a create request with send, and asks the user about a
+// folder with private data (SandboxService.Create). It can call send two
+// times.
+func (d *Deps) createSandbox(ctx context.Context, req api.SandboxCreate, send func(api.SandboxCreate) (*api.Operation, error)) (*api.Operation, error) {
 	req.AllowSensitiveFolders = nil
-	op, err := s.d.Client.CreateSandbox(ctx, req)
+	op, err := send(req)
 	var ce *client.Error
 	if !errors.As(err, &ce) || ce.Reason != client.ReasonSensitiveFolder {
 		return op, err
 	}
 	refused := &Error{Code: CodeForbidden, Message: ce.Message, Hint: sensitiveHint}
-	if s.d.Dialogs == nil {
+	if d.Dialogs == nil {
 		return nil, refused
 	}
-	ok, err := s.d.Dialogs.Confirm(ctx, sensitiveTitle, sentence(cleanText(ce.Message, maxErrorText))+"\n\n"+sensitiveAfter, sensitiveOK)
+	ok, err := d.Dialogs.Confirm(ctx, sensitiveTitle, sentence(cleanText(ce.Message, maxErrorText))+"\n\n"+sensitiveAfter, sensitiveOK)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +120,7 @@ func (s *SandboxService) Create(ctx context.Context, req api.SandboxCreate) (*ap
 		return nil, refused
 	}
 	req.AllowSensitiveFolders = ptr(true)
-	return s.d.Client.CreateSandbox(ctx, req)
+	return send(req)
 }
 
 // sentence makes a sentence of the message of an error.
@@ -166,6 +182,16 @@ func (s *SandboxService) Remove(ctx context.Context, id string, force bool) (*ap
 		return nil, err
 	}
 	return s.d.Client.RemoveSandbox(ctx, id, force)
+}
+
+// RemoveWithWorktree removes a sandbox and the Git worktree that is its
+// workspace. The daemon refuses it when the removal of the worktree loses
+// work, also with force.
+func (s *SandboxService) RemoveWithWorktree(ctx context.Context, id string, force bool) (*api.Operation, error) {
+	if err := checkID("sandbox", id); err != nil {
+		return nil, err
+	}
+	return s.d.Client.RemoveSandboxAndWorktree(ctx, id, force)
 }
 
 // Wait waits for the end of an operation and returns it. A failed
@@ -598,10 +624,15 @@ type cpuSample struct {
 }
 
 func newCPUSamples(now func() time.Time, numCPU int) *cpuSamples {
-	if numCPU <= 0 {
-		numCPU = runtime.NumCPU()
+	return &cpuSamples{now: now, numCPU: hostCPUs(numCPU), last: map[string]cpuSample{}}
+}
+
+// hostCPUs returns n, or the number of CPUs of the host when n is not set.
+func hostCPUs(n int) int {
+	if n <= 0 {
+		return runtime.NumCPU()
 	}
-	return &cpuSamples{now: now, numCPU: numCPU, last: map[string]cpuSample{}}
+	return n
 }
 
 // rows makes the rows of a list and keeps the samples for the next call.
@@ -619,17 +650,11 @@ func (c *cpuSamples) rows(list []api.Sandbox) []SandboxRow {
 			out = append(out, row)
 			continue
 		}
-		ns := *sb.CpuUsageNs
-		if prev, ok := c.last[sb.Id]; ok && ns >= prev.ns && now.After(prev.at) {
-			cpus := c.numCPU
-			if sb.Resources.Cpus != nil && *sb.Resources.Cpus > 0 {
-				cpus = *sb.Resources.Cpus
-			}
-			pct := float64(ns-prev.ns) / float64(now.Sub(prev.at).Nanoseconds()) * 100 / float64(cpus)
-			pct = min(max(pct, 0), 100)
-			row.CPUPercent = &pct
+		cur := cpuSample{ns: *sb.CpuUsageNs, at: now}
+		if prev, ok := c.last[sb.Id]; ok {
+			row.CPUPercent = cpuPercent(prev, cur, sandboxCPUs(&sb, c.numCPU))
 		}
-		c.last[sb.Id] = cpuSample{ns: ns, at: now}
+		c.last[sb.Id] = cur
 		out = append(out, row)
 	}
 	for id := range c.last {

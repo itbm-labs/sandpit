@@ -51,6 +51,7 @@ func FuzzParseFile(f *testing.F) {
 	f.Add([]byte(specExample))
 	f.Add([]byte(decidePolicy))
 	f.Add([]byte("default: deny-all\nrules: []\n"))
+	f.Add([]byte(groupPolicy))
 	f.Add([]byte("rules:\n  - &a {allow: network, hosts: [a.example]}\n  - *a\n"))
 	f.Add([]byte("rules:\n  - {allow: http, hosts: [a.example], methods: [GET], paths: [\"/a/**\"], sandbox: box, source: approval, id: x}\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {

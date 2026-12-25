@@ -33,6 +33,10 @@ sandbox keeps the template digest that it started with. To get a new
 version for an existing sandbox, remove the sandbox and make a new one. See
 [Existing sandboxes](#existing-sandboxes).
 
+To use exactly one version of an image, add its digest to the reference, for
+example `debian:13-slim@sha256:...`. The digest can be the one of an image
+for one platform, or the one of an index with an image for each platform.
+
 ## Official templates
 
 The project publishes three base templates on `ghcr.io/itbm-labs/sandpit`. The
@@ -54,6 +58,12 @@ See [Agent templates on first use](#agent-templates-on-first-use).
 | `opencode` | A base template and OpenCode. | `opencode` | No |
 | `kiro` | A base template and Kiro CLI. | `kiro` | No |
 | `docker-agent` | A base template and Docker Agent. | `docker-agent` | No |
+| `antigravity` | A base template and the Antigravity CLI. | `antigravity` | No |
+| `cursor` | A base template and Cursor CLI. | `cursor` | No |
+| `droid` | A base template and Factory Droid. | `droid` | No |
+| `goose` | A base template and Goose. | `goose` | No |
+| `grok` | A base template and Grok Build. | `grok` | No |
+| `pi` | A base template and Pi. | `pi` | No |
 
 The agent templates:
 
@@ -66,6 +76,10 @@ The agent templates:
 - The `kiro` template downloads the Kiro CLI release archive from
   `prod.download.cli.kiro.dev` and checks its SHA-256. The Sandpit project
   does not redistribute Kiro CLI.
+- The templates `antigravity`, `cursor`, `droid`, `goose`, `grok` and `pi`
+  download the program from its vendor, or from the npm package of its
+  vendor. Each Dockerfile pins the checksum of the download. The Sandpit
+  project does not redistribute these programs.
 - The `docker-agent` template downloads the Docker Agent release binary
   from GitHub and checks its SHA-256. GitHub sends the download to
   `release-assets.githubusercontent.com`. The Sandpit project does not
@@ -177,13 +191,13 @@ versions, the build arguments and the environment variables.
 
 | Template | Group | Tools |
 | --- | --- | --- |
-| `slim` | System | Debian 13 "trixie" (slim), Git, GitHub CLI, `make`, `jq`, `ripgrep`, `curl`, the OpenSSH client. The non-root user `agent` with `sudo` |
+| `slim` | System | Debian 13 "trixie" (slim), Git, GitHub CLI, `make`, `jq`, `ripgrep`, `fdfind`, `curl`, the OpenSSH client. The non-root user `agent` with `sudo` |
 | `slim` | Languages | Node.js LTS with npm, Python 3 with pip, venv and uv |
 | `docker` | Containers | Docker Engine with Buildx and Compose |
 | `full` | Languages | Go, PHP 8.4 with Composer, Ruby 3.3 with Bundler, OpenJDK 21 with Maven, Rust (stable) with rustup, Cargo, Clippy and rustfmt. `build-essential` and `pkg-config` |
 | `full` | Databases | PostgreSQL 17, MariaDB 11.8, Valkey 8.1 (the BSD-licensed fork of Redis) and SQLite 3, with their clients |
 | `full` | Browser | Playwright 1.65 with Chromium (Chrome for Testing), and the system libraries and fonts of Chromium |
-| `full` | Display | TigerVNC `Xvnc`, `xauth`, `xdotool` and fonts |
+| `full` | Display | TigerVNC `Xvnc`, Openbox, `xauth`, `xdotool` and fonts |
 
 You can install other tools in a sandbox, for example with
 `sudo apt-get install`. To have the tools in each new sandbox, make a
@@ -280,6 +294,9 @@ for example before you go offline:
 $ sandpit template build --official claude-code
 ```
 
+NAME is the name of an official template, for example `claude-code`, or the
+name of its agent, for example `claude`.
+
 The daemon makes the template on the host. It uses no Docker, no builder
 sandbox and no program from the packages:
 
@@ -326,7 +343,10 @@ them:
 | Template | Hosts |
 | --- | --- |
 | All | The registry of the base template. For `ghcr.io/itbm-labs/sandpit/base`: `ghcr.io`, `pkg-containers.githubusercontent.com` |
-| `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
+| `claude-code`, `codex`, `gemini`, `copilot`, `droid`, `goose`, `opencode`, `pi` | `registry.npmjs.org` |
+| `antigravity` | `storage.googleapis.com`. For a version that is not the pinned version, also `antigravity-cli-auto-updater-974169037036.us-central1.run.app`. |
+| `cursor` | `downloads.cursor.com` |
+| `grok` | `x.ai` |
 | `kiro` | `prod.download.cli.kiro.dev` |
 | `docker-agent` | `github.com`, `release-assets.githubusercontent.com`. For a version that is not the pinned version, also `api.github.com`. |
 
@@ -441,12 +461,23 @@ packages in the table above, and Docker Hub for the Dockerfile frontend
 - `production.cloudfront.docker.com`
 
 The CLI checks these hosts on port 443 before the build, and names the
-hosts that the policy does not allow. The `balanced` preset allows all of
-them except `prod.download.cli.kiro.dev`. For the `kiro` template, add a
-rule:
+hosts that the policy does not allow. The `balanced` preset does not allow
+the download hosts of four templates. Add the rule of the template before
+the build:
+
+| Template | Command |
+| --- | --- |
+| `antigravity` | `sandpit policy allow network storage.googleapis.com:443` |
+| `cursor` | `sandpit policy allow network downloads.cursor.com:443` |
+| `grok` | `sandpit policy allow network x.ai:443` |
+| `kiro` | `sandpit policy allow network prod.download.cli.kiro.dev:443` |
+
+Anyone can store files on `storage.googleapis.com`, so a sandbox can send
+data out through this host. Remove this rule after the build. To see the ID
+of the rule, use `sandpit policy ls`:
 
 ```console
-$ sandpit policy allow network prod.download.cli.kiro.dev:443
+$ sandpit policy rm ID
 ```
 
 On an AWS computer, Docker Hub can also send downloads to
@@ -493,14 +524,15 @@ the newest versions. It changes nothing:
 ```console
 $ sandpit agent update --check
 Looking for the newest versions of the agents...
-AGENT          VERSION    SETTING   NEWEST    CHECKED    TEMPLATE
-claude         2.1.332    pinned    2.1.340   just now   ready
-gemini         0.71.1     pinned    0.74.1    just now   not on the host
+AGENT          SOURCE     VERSION    SETTING   NEWEST    CHECKED    TEMPLATE
+claude         built-in   2.1.332    pinned    2.1.340   just now   ready
+gemini         built-in   0.71.1     pinned    0.74.1    just now   build at first use
 ...
 Newer versions: claude 2.1.340, gemini 0.74.1. To use the newest version in new sandboxes, run: sandpit agent update claude
 ```
 
-The column `TEMPLATE` tells if the host has the template of a new sandbox.
+The column `TEMPLATE` tells if the host has the template of a new sandbox,
+or if the first sandbox builds or pulls it.
 `ready on full` tells that the host has it only on the base template `full`,
 for example because you used `--template full`.
 
@@ -557,6 +589,14 @@ not have it.
 - An agent with a template of its own in the settings has the version of
   that template, so Sandpit cannot update it. See
   [Use a custom template as the default of an agent](#use-a-custom-template-as-the-default-of-an-agent).
+- For `cursor`, `grok` and `pi`, the only setting is `pinned`: their vendors
+  give no checksums, or the program needs a list of pinned packages. A new
+  version of Sandpit has a new version of these agents.
+- For `antigravity`, the vendor offers only its newest version. A version
+  number works when it is the pinned version, the newest version or a version
+  that the daemon used before.
+- An agent of your own that extends a built-in agent has the version of the
+  built-in agent. See [Your own agents](agents.md#your-own-agents).
 - The desktop app, the API and the SDKs use the same setting. The API has
   the operation `POST /v1/agents/{name}/update`.
 
@@ -595,8 +635,9 @@ through HTTPS:
 
 | Agents | Source |
 | --- | --- |
-| `claude`, `codex`, `gemini`, `copilot`, `opencode` | The metadata of the npm registry (`registry.npmjs.org`): the field `dist.integrity`, a SHA-512 checksum |
+| `claude`, `codex`, `gemini`, `copilot`, `droid`, `goose`, `opencode` | The metadata of the npm registry (`registry.npmjs.org`): the field `dist.integrity`, a SHA-512 checksum |
 | `kiro` | The version list and the checksum files of `prod.download.cli.kiro.dev` |
+| `antigravity` | The data of the update service of the vendor, with a SHA-512 checksum |
 | `docker-agent` | The release data of GitHub (`api.github.com`) |
 
 The daemon records the version and its checksums in
@@ -621,10 +662,15 @@ the pinned version.
 | Make an official agent template | `sandpit template build --official claude-code` |
 | Select another version of an agent | `sandpit agent update claude` (see [Agent versions](#agent-versions)) |
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
+| Write a template to a file | `sandpit template export my-template:1 -o my-template.tar` |
+| Load a template from a file | `sandpit template load my-template.tar` |
+| Push a template to a registry | `sandpit template push my-template:1 ghcr.io/acme/my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
 | Remove all templates that no sandbox uses | `sandpit template prune --all` |
 | Show the disk use | `sandpit df` |
 | Show the disk use of each template | `sandpit df --verbose` |
+| Show the builder sandboxes with the build cache | `sandpit template cache ls` |
+| Remove the build cache | `sandpit template cache prune` |
 
 ### Shared layers
 
@@ -658,15 +704,50 @@ share the prepared base image with them.
 An earlier version of Sandpit cannot use the shared files. If you install an
 earlier version again, pull the templates again.
 
+`sandpit df` counts the base disks in the disk use of the templates. The
+row `build cache` is the disk use of [the build cache](#the-build-cache).
+
+A template can have more than one name, for example when two tags point to
+the same image. `sandpit template ls` then shows one row for each name, with
+the same ID. `sandpit template rm NAME` removes only that name when the
+template has another one.
+
 A pull that stops, for example because you press Ctrl+C, keeps the layers that
 it has. A new pull of the same template goes on from there. The daemon removes
 these files after one hour. `sandpit template prune` removes them at once.
+
+`sandpit template prune --all` keeps the templates of the build cache, because
+the builder sandboxes use them. To remove these templates too, run
+`sandpit template cache prune` first.
 
 When you pull a tag again and it points to a new image, the old template
 loses the tag. The daemon removes it at once if no sandbox uses it. Else it
 stays, with its digest as its reference, and the daemon removes it when the
 last sandbox that uses it is removed, or at the next daemon start. A
 template that has a tag stays until you remove it with `sandpit template rm`.
+
+### When a new sandbox pulls its template
+
+`sandpit run` and `sandpit create` pull the template of a new sandbox when
+the host does not have it. To change this, use `--pull`:
+
+| Value | What the daemon does |
+| --- | --- |
+| `missing` | It pulls the template when the host does not have it. This is the default. |
+| `always` | It pulls the template each time. So you get the new image of a tag that moved. When the pull fails, the command fails. |
+| `never` | It does not pull the template. When the host does not have it, the command fails. |
+
+```console
+$ sandpit run claude --template registry.example.com/team/claude-pg:1 --pull always
+```
+
+- The daemon never pulls an official agent template, because it makes the
+  template on your computer. With `always`, the sandbox uses the template that
+  the host has. With `never`, the daemon does not make a missing template.
+- A sandbox that exists keeps its template.
+- `--pull` does not work with `--kit`.
+
+### Local images
 
 `sandpit template pull` also accepts a local image:
 
@@ -676,6 +757,10 @@ template that has a tag stays until you remove it with `sandpit template rm`.
 | `registry.example.com/team/tools:2` | A registry. The default registry is `docker.io`, and the default tag is `latest`. |
 | `oci-layout:/path/to/layout[:tag]` | An OCI image layout folder. |
 | `docker-archive:/path/to/image.tar` | A tar file from `docker save`. |
+
+A relative path starts at the current folder, for example
+`docker-archive:./image.tar`. `--template` of `sandpit run` and
+`sandpit create` also accepts these references.
 
 The local daemon reads `oci-layout:` and `docker-archive:` files itself.
 On a remote host (`--host`), these files are on this computer: the CLI
@@ -694,6 +779,44 @@ only that image.
 $ sandpit --host build template pull --tag claude-pg:1 docker-archive:/tmp/claude-pg.tar
 $ sandpit --host build template pull oci-layout:./out:1
 ```
+
+### Give a template to another computer
+
+With a file:
+
+```console
+$ sandpit template export my-template:1 -o my-template.tar
+$ scp my-template.tar other:
+$ ssh other sandpit template load my-template.tar
+```
+
+The file is an OCI image layout and also a Docker archive, so
+`docker load -i my-template.tar` works too. `sandpit template load` also
+reads a file of `docker save`. `--tag NAME` gives the template another name.
+
+With a registry:
+
+```console
+$ sandpit template push my-template:1 ghcr.io/acme/my-template:1
+$ ssh other sandpit template pull ghcr.io/acme/my-template:1
+```
+
+The daemon pushes on its host. It uses the registry logins of the host user:
+`~/.docker/config.json` and the Docker credential helpers. Log in first, for
+example with `docker login ghcr.io`.
+
+Before the export and the push, the daemon looks in all the layers and in the
+configuration of the image for these values:
+
+- each secret in the [secret store](credentials.md), in all scopes, with 8
+  bytes or more
+- the placeholders of your sandboxes
+
+When it finds one, the command stops and names the files. Nothing leaves the
+host. The command also stops when the daemon cannot read the value of a stored
+secret, for example because the keychain or the password manager is locked. It
+names these secrets. The daemon cannot find a secret that it does not store. Examine a
+template with private data yourself before you give it to another person.
 
 ### Base disks
 
@@ -782,14 +905,18 @@ $ sandpit template build -t claude-pg:1 .
 
 - The builder sandbox starts from the base template `docker`, or from your
   setting `templates.base_image`. It uses your network policy. The policy must
-  allow the registries of the `FROM` images.
-- The command removes the builder sandbox at the end, also when you press
-  Ctrl-C or close the terminal. Use `--keep` to keep it and look for errors.
-  The output shows its name: open a shell in it with
-  `sandpit exec -it NAME -- bash`, and remove it with `sandpit rm -f NAME`.
-- When the CLI ends in another way, for example at `SIGKILL`, the builder
-  sandbox stays. `sandpit ls` shows it with a name that starts with
-  `sandpit-build-`.
+  allow the registries of the `FROM` images that are not on the host.
+- The builder sandbox gets none of your credentials. A `RUN` step cannot
+  use your GitHub token, for example to clone a private repository. Copy
+  such files into the build context.
+- The daemon keeps the builder sandbox with the build cache for the next
+  build. See [The build cache](#the-build-cache). Use `--keep` to get the
+  builder sandbox as an ordinary sandbox, and look for errors. The output
+  shows its name: open a shell in it with `sandpit exec -it NAME -- bash`,
+  and remove it with `sandpit rm -f NAME`.
+- When a build fails, the command names the hosts that the network policy
+  blocked during the build, and the command that allows them. For example:
+  `The policy blocked dhi.io. Allow it with: sandpit policy allow network dhi.io`.
 - The command copies the image archive out of the builder sandbox to the
   folder `builds` in the data folder of this computer. Then it sends the
   archive to the daemon with a template import, and removes the archive.
@@ -806,11 +933,98 @@ $ sandpit template build -t claude-pg:1 .
   command. On the microVM backends, the builder sandbox runs the full
   Docker Engine.
 
+These flags do the same as in `docker build`:
+
+| Flag | What it does |
+| --- | --- |
+| `--build-arg K=V` | It sets a build argument. Do not give a secret in this way: the image keeps the value. |
+| `--target STAGE` | It builds only the stage STAGE of the Dockerfile. |
+| `--no-cache` | It runs each step again. |
+| `--pull` | It looks for new `FROM` images in the registries, also when the host has the images. |
+| `--secret id=ID,src=FILE` | It gives a secret to a `RUN` step. See [Give a secret to a build](#give-a-secret-to-a-build). |
+
 To make a template with no Dockerfile, install your tools in a sandbox of
 the agent and use `sandpit template save`. The new template keeps the agent.
 See [Save a sandbox as a template](#save-a-sandbox-as-a-template). To change
 the Dockerfile of an official agent template, see
 [Customise an agent template](#customise-an-agent-template).
+
+### The build cache
+
+`sandpit template build` and `sandpit kit build` run each build in a builder
+sandbox. At the end of a build, the daemon stops the builder sandbox and
+keeps its disk, which has the build cache of Docker. The next build of the
+same project starts the same builder sandbox, so a step that did not change
+does not run again.
+
+- Each project has its own builder sandbox and its own build cache. The
+  project is the CONTEXT folder of `template build` or the folder of the kit.
+  A Dockerfile outside CONTEXT is also part of the project. So the
+  Dockerfile of one project cannot change the layers or the `RUN` cache
+  mounts that a build of another project uses.
+- Each base template (`--base`) of a project also has its own builder
+  sandbox.
+- A build with [`--secret`](#give-a-secret-to-a-build) does not use the build
+  cache.
+- Two builds at the same time do not share a builder sandbox. The second
+  build gets a temporary one, which starts with no cache and goes at the end.
+- A `FROM` image that is a template on the host needs no download. The
+  registry mirror gives it to the builder sandbox from the template store.
+  Use `--pull` to get a new image from the registry. A Dockerfile with
+  `FROM --platform=...` always uses the registries.
+- [`templates.build_cache_size`](configuration.md#keys) limits the size. The
+  default is `20GiB`. When the cache is too large, the daemon removes the
+  builder sandbox with the oldest use first. It keeps at most 16 builder
+  sandboxes. `0` turns the build cache off.
+- When you pull a new image for the base template, the next build starts with
+  a new builder sandbox.
+
+The builder sandboxes are not in `sandpit ls`. To see them, use
+`sandpit template cache ls` or `sandpit ls -a`. `sandpit template cache prune`
+removes them, and `sandpit reset` also does.
+
+The builds of one project share its build cache. When a Dockerfile of the
+project had a change that you do not trust, run
+`sandpit template cache prune` before the next build.
+
+The CLI tells the daemon each 15 seconds that its build still runs. When the
+CLI stops with no clean end, for example after `kill -9` or a lost
+connection, the daemon ends the build after 60 seconds. A build that you
+stop with Ctrl-Z also ends after this time.
+
+### Give a secret to a build
+
+A build can need a secret, for example the token of a private package
+registry. Do not use `--build-arg` or `COPY` for it: the image then has the
+secret. Use `--secret`, and read the secret in a `RUN` step:
+
+```dockerfile
+FROM ghcr.io/itbm-labs/sandpit/base:1
+COPY package.json package-lock.json ./
+RUN --mount=type=secret,id=npm,target=/root/.npmrc npm ci
+```
+
+```console
+$ sandpit template build -t my-tools:1 --secret id=npm,src=$HOME/.npmrc .
+```
+
+- `--secret id=ID,src=FILE` reads the value from a file on this computer.
+  `--secret id=ID,env=NAME` reads it from an environment variable. The limit
+  is 500 KiB for each secret.
+- The value goes to the memory of the builder sandbox, not to its disk. The
+  command line and the logs do not have it.
+- A build with `--secret` does not use [the build cache](#the-build-cache),
+  because a step can write the value to a layer, and the cache would keep
+  that layer for the next build. The build gets a temporary builder sandbox,
+  and each step runs. The daemon removes the builder sandbox at the end, also
+  when the build fails. With `--keep`, the builder sandbox stays and can have
+  the value on its disk.
+- The build output shows `[secret]` in place of the value.
+- Before the import, the command looks for the complete value in each file and
+  in the configuration of the image. When it finds the value, it does not
+  import the image. It does not look for a value with fewer than 8 bytes, and
+  it does not find a value that a step changed, for example with Base64.
+- `--secret` is not for `--official` and `sandpit kit build`.
 
 For a complete example, see
 [examples/custom-template](../examples/custom-template/README.md).
@@ -835,15 +1049,18 @@ For a complete example, see
 
 ### Use a custom template as the default of an agent
 
-Set the template of an agent in `~/.config/sandpit/settings.yaml`. The
-template must have the agent:
+Set the template of an agent in the settings. The template must have the
+agent:
 
-```yaml
-agents:
-  claude: registry.example.com/team/claude-pg:1
+```console
+$ sandpit settings set agents.claude registry.example.com/team/claude-pg:1
 ```
 
-The long form is the same:
+The new sandboxes of the agent then use this template. To use the template
+of Sandpit again, run `sandpit settings unset agents.claude`.
+
+In `settings.yaml`, the short form `claude: <template>` is the same as this
+long form:
 
 ```yaml
 agents:
@@ -860,12 +1077,6 @@ agents:
   claude:
     template: docker
     version: latest
-```
-
-Then tell the daemon to read the settings again:
-
-```console
-$ systemctl --user reload sandpitd
 ```
 
 ## Save a sandbox as a template
@@ -1088,10 +1299,11 @@ The policy log shows these requests with the path type `mirror`. See
 | Check the mirror | `sandpit doctor` (the `mirror` line) |
 | Empty the cache, and remove all sandboxes | `sandpit reset` |
 
-To empty only the cache, send a request to the API:
+To empty only the cache, send a request to the API. Set `SOCK` to the
+socket of the daemon, as in [Use the API with curl](api.md#use-the-api-with-curl):
 
 ```console
-$ curl --unix-socket "$XDG_RUNTIME_DIR/sandpit/sandpitd.sock" -X DELETE http://sandpitd/v1/system/mirror
+$ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
 {"freed_bytes":1073741824}
 ```
 
@@ -1134,6 +1346,8 @@ a pull of a private image needs a registry login in the guest.
 OCI labels of a template tell Sandpit how to start the agent. The labels
 of an image apply when you use it with `--template` or as the default
 template of an agent. A label with a value that is not valid has no effect.
+The labels do not change an agent whose
+[agent file](agents.md#install-the-agent) gives the image.
 
 | Label | Value | Effect |
 | --- | --- | --- |
@@ -1169,6 +1383,12 @@ The labels of the official templates:
 | `opencode` | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of the model providers on port 443 |
 | `kiro` | `kiro-cli chat --trust-all-tools` | `kiro`, `github` | The six hosts of the `kiro` service on port 443 |
 | `docker-agent` | `docker-agent run --yolo /etc/docker-agent/sandpit.yaml` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | The API hosts of the model providers and `models.dev`, on port 443 |
+| `antigravity` | `agy --dangerously-skip-permissions` | `google`, `github` | `generativelanguage.googleapis.com:443`, `oauth2.googleapis.com:443`, `cloudcode-pa.googleapis.com:443`, `daily-cloudcode-pa.googleapis.com:443` |
+| `cursor` | `cursor-agent --force --trust --approve-mcps` | `cursor`, `github` | `api2.cursor.sh:443` |
+| `droid` | `droid --auto high` | `factory`, `github` | `api.factory.ai:443` |
+| `goose` | `goose session` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | The API hosts of the model providers on port 443 |
+| `grok` | `grok --always-approve` | `xai`, `github` | `api.x.ai:443` |
+| `pi` | `pi --approve` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | `pi.dev:443`, and the API hosts of the model providers on port 443 |
 
 The `env` labels of the agent templates:
 
@@ -1179,6 +1399,11 @@ The `env` labels of the agent templates:
 | `opencode` | `OPENCODE_DISABLE_AUTOUPDATE=1` |
 | `kiro` | `KIRO_DEFAULT_SETTINGS=/etc/kiro-cli/defaults.json` |
 | `docker-agent` | `TELEMETRY_ENABLED=false`, `DOCKER_AGENT_HIDE_TELEMETRY_BANNER=1`, `DOCKER_AGENT_NO_TOUR=1` |
+| `antigravity` | `AGY_CLI_DISABLE_AUTO_UPDATE=1` |
+| `droid` | `FACTORY_DROID_AUTO_UPDATE_ENABLED=false` |
+| `goose` | `GOOSE_MODE=auto`, `GOOSE_DISABLE_KEYRING=1`, `GOOSE_TELEMETRY_OFF=1` |
+| `grok` | `GROK_DISABLE_AUTOUPDATER=1`, `GROK_TELEMETRY_ENABLED=0`, `DISABLE_TELEMETRY=1` |
+| `pi` | `PI_SKIP_VERSION_CHECK=1` |
 
 `COPILOT_ALLOW_ALL=true` trusts the working folder, so Copilot CLI does not
 show its folder-trust prompt. It then loads the skills, plugins, MCP servers
@@ -1194,12 +1419,20 @@ private address. Without this field, Docker Agent does not connect to the
 gateway. See [Agents in the sandbox](mcp.md#agents-in-the-sandbox).
 Docker Agent gets its model catalogue from `models.dev`.
 
+The commands `agy`, `cursor-agent`, `droid` and `goose` of their templates
+are short scripts that start the program of the vendor. [Agents](agents.md)
+tells what they set.
+
 ### Other agents
 
-To run an agent that has no adapter, make a template with the agent and a
-command label, and use it with the `shell` agent. This example starts from
-`base:1-slim`, because the agent needs no Docker Engine. If the agent must
-run containers, start from `base:1-docker`:
+To run an agent that has no adapter, write an agent file: one YAML file with
+the install lines and the commands of the agent. You then make no image. See
+[Your own agents](agents.md#your-own-agents).
+
+You can also make a template with the agent and a command label, and use it
+with the `shell` agent. This example starts from `base:1-slim`, because the
+agent needs no Docker Engine. If the agent must run containers, start from
+`base:1-docker`:
 
 ```dockerfile
 FROM ghcr.io/itbm-labs/sandpit/base:1-slim

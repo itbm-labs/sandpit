@@ -79,7 +79,7 @@
             }
           }
         },
-        "shadows": {"description": "Workspace paths that get a folder on the disk of the sandbox, for example node_modules.", "$ref": "#/definitions/texts"},
+        "shadows": {"description": "Workspace paths that get a folder or a file on the disk of the sandbox, for example node_modules or .env:file, or a pattern such as .env*.", "$ref": "#/definitions/texts"},
         "env": {"description": "Environment variables. Do not put a secret here: use secrets.", "$ref": "#/definitions/textMap"},
         "agent_args": {"description": "Arguments of the agent.", "$ref": "#/definitions/texts"},
         "ports": {"description": "Published ports, for example 8080:3000.", "$ref": "#/definitions/texts"},
@@ -89,6 +89,7 @@
           "additionalProperties": false,
           "properties": {
             "allow": {"description": "Hosts that the sandbox can connect to, for example registry.npmjs.org.", "$ref": "#/definitions/texts"},
+            "groups": {"description": "Groups of hosts that the sandbox can connect to, for example playwright.", "$ref": "#/definitions/texts"},
             "deny": {"description": "Hosts that the sandbox cannot connect to.", "$ref": "#/definitions/texts"},
             "http": {
               "description": "Rules for HTTP requests.",
@@ -119,9 +120,14 @@
               "additionalProperties": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["host"],
                 "properties": {
-                  "host": {"description": "The only host that gets the value.", "type": "string"},
+                  "host": {"description": "The host that gets the value.", "type": "string"},
+                  "hosts": {"description": "The hosts that get the value, in place of host.", "$ref": "#/definitions/texts"},
+                  "in": {
+                    "description": "The places of a request where the value goes. The default is header.",
+                    "type": ["array", "null"],
+                    "items": {"enum": ["header", "query", "body"]}
+                  },
                   "env": {"description": "The variables that get the placeholder.", "$ref": "#/definitions/texts"},
                   "prefix": {"description": "The start of the placeholder.", "type": "string"}
                 }
@@ -154,6 +160,19 @@
           }
         },
         "reject_capabilities": {"description": "Optional capability types of the kits to turn off.", "$ref": "#/definitions/texts"},
+        "model": {
+          "description": "The model server of the agent, for example Ollama on this computer.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["provider"],
+          "properties": {
+            "provider": {"enum": ["ollama", "lmstudio", "llamacpp", "vllm", "openai-compatible", "anthropic-compatible", "openrouter", "none"]},
+            "name": {"description": "The name of the model.", "type": "string"},
+            "base_url": {"description": "The URL of the server.", "type": "string"},
+            "context_window": {"description": "The context window of the model, in tokens.", "type": "integer"}
+          }
+        },
+        "ask": {"description": "Keep the permission prompts of the agent.", "type": ["boolean", "null"]},
         "mcp": {"description": "Names of MCP servers of the file for this sandbox. The default is all of them.", "type": "array", "items": {"type": "string"}},
         "setup": {"description": "Shell lines that run one time in the sandbox, after the create.", "$ref": "#/definitions/texts", "maxItems": 16}
       }

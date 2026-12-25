@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -38,8 +37,17 @@ func noSocket(t *testing.T, h *harness) string {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	h.paths.RuntimeDir = dir
 	sock := h.paths.Socket()
-	h.env["SANDPIT_HOST"] = "unix://" + sock
+	h.env["SANDPIT_HOST"] = socketHost(sock)
 	return sock
+}
+
+// socketHost returns the --host value of a socket of paths.Socket. On
+// Windows, the socket is a named pipe.
+func socketHost(sock string) string {
+	if name, ok := strings.CutPrefix(sock, `\\.\pipe\`); ok {
+		return "npipe:////./pipe/" + name
+	}
+	return "unix://" + sock
 }
 
 // fakeHost is a host for doctor and daemon start, with all checks good.
@@ -50,6 +58,12 @@ type fakeHost struct {
 	cmds  []string
 	run   func(name string, args ...string) (string, error)
 }
+
+// exeInfo is an executable file. The files of a Windows host have no execute
+// bits.
+type exeInfo struct{ fs.FileInfo }
+
+func (exeInfo) Mode() fs.FileMode { return 0o755 }
 
 func newFakeHost(t *testing.T) *fakeHost {
 	return &fakeHost{
@@ -70,7 +84,8 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// runsc is an executable file, the other paths are folders.
+	// runsc, sandpitd and scripts are executable files, the other paths are
+	// folders.
 	exe := filepath.Join(t.TempDir(), "runsc")
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -101,15 +116,21 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 			return nil, fs.ErrNotExist
 		},
 		stat: func(p string) (fs.FileInfo, error) {
+			p = filepath.ToSlash(p)
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.stats[p] {
-				if filepath.Base(p) == "runsc" {
-					return exeFi, nil
+				if b := filepath.Base(p); b == "runsc" || b == "sandpitd" || filepath.Ext(b) == ".sh" {
+					return exeInfo{exeFi}, nil
 				}
 				return fi, nil
 			}
 			return nil, fs.ErrNotExist
+		},
+		// The host has no links. On Windows, an absolute path has a drive and
+		// backslashes: the fake host is a Linux host there too.
+		evalSymlinks: func(p string) (string, error) {
+			return filepath.ToSlash(strings.TrimPrefix(p, filepath.VolumeName(p))), nil
 		},
 		executable: func() (string, error) { return "", errors.New("no executable") },
 		run: func(name string, args ...string) (string, error) {
@@ -284,6 +305,8 @@ func TestDoctorSubIDs(t *testing.T) {
 	h := newHarness(t)
 	noSocket(t, h)
 	host := newFakeHost(t)
+	// With no KVM, new sandboxes need gVisor.
+	delete(host.stats, "/dev/kvm")
 	for _, c := range []struct{ subuid, subgid, want string }{
 		{"user:100000:32768\nuser:200000:32768\n", "", "fail  subuid           /etc/subuid has no range of at least 65536 IDs for user"},
 		{"user:0:65536\n", "", "fail  subuid           /etc/subuid: the range 0:65536 of user contains the ID 1000 of the user itself"},
@@ -322,6 +345,8 @@ func TestDoctorRunscSearch(t *testing.T) {
 	noSocket(t, h)
 	host := newFakeHost(t)
 	host.mu.Lock()
+	// With no KVM, new sandboxes need gVisor.
+	delete(host.stats, "/dev/kvm")
 	delete(host.stats, "/usr/bin/gvisor-bin")
 	host.stats["/usr/lib/sandpit/runsc"] = true
 	host.stats["/usr/lib/sandpit/gvisor-bin"] = true
@@ -346,6 +371,29 @@ func TestDoctorRunscSearch(t *testing.T) {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
 		}
+	}
+}
+
+// TestDoctorRunscTarball checks that doctor finds the runsc of a release
+// tarball: it is in lib/sandpit next to sandpitd.
+func TestDoctorRunscTarball(t *testing.T) {
+	h := newHarness(t)
+	noSocket(t, h)
+	host := newFakeHost(t)
+	host.mu.Lock()
+	delete(host.stats, "/dev/kvm")
+	delete(host.stats, "/usr/bin/runsc")
+	delete(host.stats, "/usr/bin/gvisor-bin")
+	const dir = "/home/user/.local/lib/sandpit"
+	host.stats[dir+"/sandpitd"] = true
+	host.stats[dir+"/lib/sandpit/runsc"] = true
+	host.stats[dir+"/lib/sandpit/gvisor-bin"] = true
+	host.mu.Unlock()
+	h.probes = host.probes(t)
+	h.probes.executable = func() (string, error) { return dir + "/sandpit", nil }
+	h.mustRun(0, "doctor")
+	if want := "ok    runsc            " + dir + "/lib/sandpit/runsc (runsc version release-20261101.0)\n"; !strings.Contains(h.out(), want) {
+		t.Errorf("doctor output has no %q:\n%s", want, h.out())
 	}
 }
 
@@ -618,11 +666,18 @@ func shutdownServer(t *testing.T, sock string, code int) *atomic.Int32 {
 	return shutdownServerPID(t, sock, code, 0)
 }
 
+// unknownCall answers as a daemon that does not have the call.
+func unknownCall(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = fmt.Fprintf(w, `{"code":"not_found","message":"no API endpoint %s %s"}`, r.Method, r.URL.Path)
+}
+
 // shutdownServerPID is shutdownServer for a daemon that gives its process ID
 // pid. With 0 it does not have the call.
 func shutdownServerPID(t *testing.T, sock string, code, pid int) *atomic.Int32 {
 	t.Helper()
-	l, err := net.Listen("unix", sock)
+	l, err := clienttest.Listen(sock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,14 +694,15 @@ func shutdownServerPID(t *testing.T, sock string, code, pid int) *atomic.Int32 {
 			_, _ = fmt.Fprintf(w, `{"version":"0.1.0","pid":%d}`, pid)
 		})
 	}
-	mux.HandleFunc("POST /v1/system/shutdown", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/", unknownCall)
+	mux.HandleFunc("POST /v1/system/shutdown", func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(code)
 		if code != http.StatusAccepted {
-			_, _ = w.Write([]byte(`{"code":"not_found","message":"no such route"}`))
+			unknownCall(w, r)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
 		_, _ = w.Write([]byte(`{"status":"stopping"}`))
 		w.(http.Flusher).Flush()
 		// The daemon stops: it closes the listener and all connections.
@@ -782,6 +838,41 @@ func TestDaemonStartBinaryThatExits(t *testing.T) {
 	}
 }
 
+// startFakeDaemon starts a process with the name sandpitd that ends at
+// SIGTERM. p finds its name. The channel gets the result of its end. The
+// fake daemon is this test binary, started through a link named sandpitd
+// (see TestMain). A copy of the sleep binary does not work everywhere: a
+// multi-call coreutils binary selects the tool by its name.
+func startFakeDaemon(t *testing.T, p *probes) (int, <-chan error) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	fake := filepath.Join(t.TempDir(), "sandpitd")
+	if err := os.Symlink(self, fake); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(fake)
+	cmd.Env = append(os.Environ(), fakeDaemonEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	p.readFile = os.ReadFile
+	if _, err := os.Stat("/proc/self/comm"); err != nil {
+		p.readFile = func(name string) ([]byte, error) {
+			if strings.HasPrefix(name, "/proc/") {
+				return []byte("sandpitd\n"), nil
+			}
+			return os.ReadFile(name)
+		}
+	}
+	return cmd.Process.Pid, waited
+}
+
 func TestDaemonStopPIDFile(t *testing.T) {
 	h := newHarness(t)
 	noSocket(t, h)
@@ -824,36 +915,9 @@ func TestDaemonStopPIDFile(t *testing.T) {
 		t.Errorf("unknown process: exit %d, %q", code, h.errs())
 	}
 
-	// A process with the name sandpitd stops at SIGTERM. The fake daemon is
-	// this test binary, started through a link named sandpitd (see
-	// TestMain). A copy of the sleep binary does not work everywhere: a
-	// multi-call coreutils binary selects the tool by its name.
-	self, err := os.Executable()
-	if err != nil {
-		t.Skip(err)
-	}
-	fake := filepath.Join(t.TempDir(), "sandpitd")
-	if err := os.Symlink(self, fake); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(fake)
-	cmd.Env = append(os.Environ(), fakeDaemonEnv+"=1")
-	if err := cmd.Start(); err != nil {
-		t.Skip(err)
-	}
-	waited := make(chan error, 1)
-	go func() { waited <- cmd.Wait() }()
-	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	write(strconv.Itoa(cmd.Process.Pid))
-	p.readFile = os.ReadFile
-	if _, err := os.Stat("/proc/self/comm"); err != nil {
-		p.readFile = func(name string) ([]byte, error) {
-			if strings.HasPrefix(name, "/proc/") {
-				return []byte("sandpitd\n"), nil
-			}
-			return os.ReadFile(name)
-		}
-	}
+	// A process with the name sandpitd stops at SIGTERM.
+	pid, waited := startFakeDaemon(t, p)
+	write(strconv.Itoa(pid))
 	h.mustRun(0, "daemon", "stop")
 	select {
 	case err := <-waited:

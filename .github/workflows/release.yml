@@ -1,15 +1,18 @@
-# Release of Sandpit. A tag v* starts this workflow. It has fourteen jobs:
+# Release of Sandpit. A tag v* starts this workflow. It has seventeen jobs:
 #
 #   1. guest: .github/workflows/guest.yml builds the guest artefacts of
 #      the microVM backends for amd64 and arm64, or gets them from its
 #      cache. It also boots the amd64 guest kernel in its KVM smoke test.
-#   2. darwin: the macOS tarball. This job is off. The maintainers publish
-#      no macOS files until the end-to-end tests of the vz backend
-#      (e2e-vz.yml) pass. Then they set the repository variable
-#      SANDPIT_RELEASE_DARWIN to "true". The job signs with the Developer
-#      ID only when the Apple signing secrets exist, and it notarises only
-#      when the Apple notary secrets also exist. Without them, it signs ad
-#      hoc.
+#   2. darwin: the macOS tarballs for arm64 (Apple silicon) and amd64
+#      (Intel), with packaging/macos/build-tarball.sh. This job is off. The
+#      maintainers publish no macOS files until the end-to-end tests of the
+#      vz backend (e2e-vz.yml) pass. e2e-vz.yml runs on the Intel runners of
+#      GitHub. Then they set the repository variable SANDPIT_RELEASE_DARWIN
+#      to "true". Apple silicon is a preview until e2e-vz.yml also passes on
+#      a Mac with Apple silicon (its input runner = self-hosted). The job
+#      signs with the Developer ID only when the Apple signing secrets
+#      exist, and it notarises only when the Apple notary secrets also
+#      exist. Without them, it signs ad hoc.
 #   3. openvmm: packaging/windows/build-openvmm.ps1 builds openvmm.exe for
 #      amd64 and arm64 from the OpenVMM source that
 #      packaging/guest/VERSIONS pins.
@@ -28,8 +31,8 @@
 #      of the desktop app for amd64 and arm64 (make desktop-deb,
 #      desktop-rpm and desktop-tarball), built on Ubuntu 24.04. The app
 #      needs GTK 4 and WebKitGTK 6.0, which Ubuntu 22.04 does not have.
-#   6. desktop-macos-dmg: Sandpit.app with the CLI, the daemon and
-#      sandpit-vmm, its update archive and the disk image
+#   6. desktop-macos-dmg: for arm64 and amd64, Sandpit.app with all
+#      programs of the macOS tarball, its update archive and the disk image
 #      (packaging/macos/make-dmg.sh). It signs and notarises as the darwin
 #      job does.
 #      The desktop jobs are off. The maintainers publish no desktop files
@@ -44,9 +47,14 @@
 #      packages with the guest artefacts, writes checksums.txt and the
 #      SBOMs, signs checksums.txt with cosign (keyless, Sigstore), and
 #      publishes a GitHub release with the text of CHANGELOG.md for this
-#      version (scripts/release-notes.sh). The release also has the GPL source
+#      version (scripts/release-notes.sh). When the secret SANDPIT_RELEASE_KEY
+#      exists, it also signs checksums.txt with this OpenSSH key
+#      (scripts/release-key.sh). When the secret SANDPIT_PACKAGE_KEY exists, it
+#      signs the .rpm packages and makes the apt and the dnf repository
+#      (scripts/package-repository.sh). The release also has the installer
+#      (scripts/install.sh), the GPL source
 #      archive of the guest artefacts (packaging/guest/build-source.sh),
-#      the macOS tarball when the darwin job ran, the Windows installers
+#      the macOS tarballs when the darwin job ran, the Windows installers
 #      and winget manifests when the windows job ran, and the desktop
 #      files when the desktop jobs ran.
 #   8. desktop-update-manifest: after the release, it writes and signs
@@ -85,13 +93,31 @@
 #      stops the release when CHANGELOG.md has no section for the version,
 #      or when a page still says that there is no release. When the SDK jobs
 #      are on, it also looks for pages that say that the SDK packages are
-#      not published.
+#      not published. Then scripts/release-gate.sh stops the release when the
+#      commit of the tag is not on main. It waits for the workflows of the
+#      push to main, and stops the release when one of them is not green.
 #  14. base-digests: before the builds, it gets the digests of the published
 #      base templates (make base-digests) and checks that templates.yml
 #      signed these images on the main branch. The builds pin the base
 #      templates to these digests with -ldflags -X. When the registry does
 #      not have all the base templates, the job shows a warning, and the
 #      release has no pins.
+#  15. homebrew: after a release with the macOS tarballs, it writes the
+#      Homebrew formula sandpit.rb (scripts/homebrew-formula.sh) from
+#      checksums.txt, installs and tests it on the runner, and adds it to
+#      the release. It pushes the formula to a Homebrew tap only when the
+#      repository variable SANDPIT_HOMEBREW_TAP (OWNER/homebrew-NAME) and
+#      the secret SANDPIT_HOMEBREW_TAP_TOKEN (a token that can write to
+#      that repository) exist. A pre-release does not go to the tap.
+#  16. dnf-repository: after a release with package repositories, it uploads
+#      the signed metadata of the dnf repository to the GitHub release with
+#      the tag dnf/repodata. Without the secret SANDPIT_PACKAGE_KEY, it does
+#      not run. A pre-release does not go to the repository. The apt repository
+#      needs no job: it is in the files of the release.
+#  17. aur: after the release, it writes the files of the AUR package
+#      sandpit-bin (scripts/aur-package.sh) for the .deb packages. It pushes
+#      them to the AUR only when the secret SANDPIT_AUR_KEY (the private SSH key
+#      of the AUR account) exists. A pre-release does not go to the AUR.
 #
 # The release job runs in an Ubuntu 22.04 container, pinned by digest.
 # sandpit-vmm is a cgo build, and it needs the glibc version of the build
@@ -100,6 +126,16 @@
 # later. A GoReleaser hook ("make check-glibc") stops the release when
 # sandpit-vmm or libkrun needs a newer glibc. Change the tag and the digest
 # of the image together.
+#
+# No job uses a shared cache of Go modules or of builds (cache: false). A job
+# of another workflow can write such a cache, and a release must not depend on
+# it. The guest artefacts come from the cache of guest.yml, which only a run on
+# main writes for a tag to read.
+#
+# release-dry-run.yml builds the same files with no publish and no signature,
+# and installs the packages on each distribution. When you change the
+# container, the tools or the steps of the release job, change that workflow
+# too. A test in test/repofiles compares the versions.
 #
 # The actions are pinned to full commit SHAs. Dependabot updates them.
 # GoReleaser is pinned to the version that checked .goreleaser.yaml.
@@ -115,9 +151,14 @@ permissions:
 
 jobs:
   check:
-    name: Changelog and documentation
+    name: Changelog, documentation and tests
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The job waits for the tests of the commit on main.
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      # Read the results of the workflow runs.
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -131,6 +172,18 @@ jobs:
             set -- --sdk
           fi
           sh scripts/release-check.sh "$@" "$GITHUB_REF_NAME"
+      # The end-to-end tests of the vz backend take up to three hours. While
+      # the release has no macOS files, it does not wait for them.
+      - name: Check that the commit is on main and that its tests are green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DARWIN_JOBS: ${{ vars.SANDPIT_RELEASE_DARWIN }}
+        run: |
+          set -eu
+          if [ "$DARWIN_JOBS" != true ]; then
+            set -- -o e2e-vz.yml
+          fi
+          sh scripts/release-gate.sh "$@" "$(git rev-parse HEAD)"
 
   guest:
     name: Guest artefacts
@@ -155,6 +208,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
@@ -182,15 +236,26 @@ jobs:
           echo "digests=${digests}" >> "$GITHUB_OUTPUT"
 
   darwin:
-    name: macOS tarball
+    name: macOS tarball (${{ matrix.arch }})
     needs: [guest, base-digests]
     # Off until the vz end-to-end tests pass (see the top of this file).
     if: vars.SANDPIT_RELEASE_DARWIN == 'true'
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        # Two programs are cgo builds against the frameworks of macOS, so
+        # each architecture has its own runner.
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: amd64
+            runner: macos-15-intel
     env:
+      ARCH: ${{ matrix.arch }}
       # A step cannot use secrets in "if", so these variables tell the
       # steps which secrets exist.
       HAVE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID_P12 != '' && secrets.APPLE_DEVELOPER_ID_PASSWORD != '' && secrets.APPLE_DEVELOPER_ID_NAME != '' }}
@@ -204,83 +269,72 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # The vz backend boots the arm64 guest kernel (Image). The guest
-      # tools (mke2fs) and the guest agent are Linux arm64 programs.
+          cache: false
+      # The vz backend boots the guest kernel of the architecture of the
+      # Mac: Image on arm64 and bzImage on amd64. The guest tools (mke2fs)
+      # and the guest agent are Linux programs of the same architecture.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sandpit-guest-linux-arm64
+          name: sandpit-guest-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/guest-download
 
+      # The script checks the architecture and the oldest macOS of each
+      # program, and the list of the files.
       - name: Build the macOS files
         run: |
           set -euo pipefail
-          test -f packaging/macos/vz.entitlements ||
-            { echo "::error::packaging/macos/vz.entitlements does not exist"; exit 1; }
+          guest="$RUNNER_TEMP/guest"
+          mkdir -p "$guest"
+          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-$ARCH.tar.gz" -C "$guest"
+          (cd "$guest" && shasum -a 256 -c SHA256SUMS)
           version="${GITHUB_REF_NAME#v}"
           commit="$(git rev-parse HEAD | cut -c1-12)"
-          name="sandpit_${version}_darwin_arm64"
-          out="$RUNNER_TEMP/$name"
-          echo "DARWIN_NAME=$name" >> "$GITHUB_ENV"
+          sh packaging/macos/build-tarball.sh folder -v "$version" -c "$commit" -d "$BASE_DIGESTS" -g "$guest" "$RUNNER_TEMP/darwin"
+          out="$RUNNER_TEMP/darwin/sandpit_${version}_darwin_$ARCH"
+          test -d "$out" || { echo "::error::The runner is not an $ARCH Mac."; exit 1; }
           echo "DARWIN_OUT=$out" >> "$GITHUB_ENV"
-          ldflags="-s -w -buildid= -X github.com/itbm-labs/sandpit/internal/version.Version=$version -X github.com/itbm-labs/sandpit/internal/version.Commit=$commit -X github.com/itbm-labs/sandpit/templates.defaultBaseDigests=$BASE_DIGESTS"
-          mkdir -p "$out/lib/sandpit/guest/arm64" "$RUNNER_TEMP/guest"
-          # sandpitd needs cgo on macOS for the FSEvents source of the file
-          # events. sandpit-vmm needs cgo for Virtualization.framework.
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpit
-          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpitd ./cmd/sandpit-vmm
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpit-init
-          ln -sf sandpit "$out/git-remote-sandpit"
-          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-arm64.tar.gz" -C "$RUNNER_TEMP/guest"
-          (cd "$RUNNER_TEMP/guest" && shasum -a 256 -c SHA256SUMS)
-          install -m 0644 "$RUNNER_TEMP/guest/Image" "$out/lib/sandpit/Image"
-          install -m 0755 "$RUNNER_TEMP/guest/mke2fs" "$out/lib/sandpit/guest/arm64/mke2fs"
-          cp LICENSE NOTICE README.md "$out/"
 
-      - name: Sign with the Developer ID
+      # The certificate goes into a new keychain. The last step removes the
+      # keychain.
+      - name: Import the Developer ID
         if: env.HAVE_DEVELOPER_ID == 'true'
         env:
           P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
           P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_PASSWORD }}
-          IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_NAME }}
         run: |
           set -euo pipefail
           kc="$RUNNER_TEMP/sandpit-signing.keychain-db"
+          p12="$RUNNER_TEMP/developer-id.p12"
+          trap 'rm -f "$p12"' EXIT
+          echo "SIGN_KEYCHAIN=$kc" >> "$GITHUB_ENV"
           kc_pass="$(openssl rand -hex 24)"
           security create-keychain -p "$kc_pass" "$kc"
           security set-keychain-settings -lut 3600 "$kc"
           security unlock-keychain -p "$kc_pass" "$kc"
-          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
-          security import "$RUNNER_TEMP/developer-id.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
-          rm -f "$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$P12" | base64 --decode > "$p12"
+          security import "$p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$kc" > /dev/null
           # shellcheck disable=SC2046
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
-          codesign --force --timestamp --options runtime --keychain "$kc" --sign "$IDENTITY" \
-            "$DARWIN_OUT/sandpit" "$DARWIN_OUT/sandpitd"
-          codesign --force --timestamp --options runtime --keychain "$kc" --sign "$IDENTITY" \
-            --entitlements packaging/macos/vz.entitlements "$DARWIN_OUT/sandpit-vmm"
 
-      - name: Sign ad hoc
-        if: env.HAVE_DEVELOPER_ID != 'true'
+      # The script signs all macOS programs, also the credential helpers,
+      # and checks the signatures and the entitlement of sandpit-vmm.
+      - name: Sign the programs
+        env:
+          IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_NAME }}
         run: |
           set -euo pipefail
-          echo "::warning::No Developer ID secrets: the macOS files get an ad hoc signature and no notarisation."
-          codesign --force --sign - "$DARWIN_OUT/sandpit" "$DARWIN_OUT/sandpitd"
-          codesign --force --sign - --entitlements packaging/macos/vz.entitlements "$DARWIN_OUT/sandpit-vmm"
+          if [ "$HAVE_DEVELOPER_ID" = true ]; then
+            sh packaging/macos/build-tarball.sh sign -s "$IDENTITY" -k "$SIGN_KEYCHAIN" "$DARWIN_OUT"
+          else
+            echo "::warning::No Developer ID secrets: the macOS files get an ad hoc signature and no notarisation."
+            sh packaging/macos/build-tarball.sh sign "$DARWIN_OUT"
+          fi
 
-      - name: Check the signatures and the entitlement
-        run: |
-          set -euo pipefail
-          codesign --verify --strict --verbose=2 "$DARWIN_OUT/sandpit" "$DARWIN_OUT/sandpitd" "$DARWIN_OUT/sandpit-vmm"
-          # Keep the output in a variable. With pipefail, "grep -q" in a pipe
-          # can stop codesign with SIGPIPE, and the check then fails.
-          entitlements="$(codesign -d --entitlements - "$DARWIN_OUT/sandpit-vmm" 2>/dev/null)"
-          grep -q com.apple.security.virtualization <<< "$entitlements" ||
-            { echo "::error::sandpit-vmm does not have the virtualisation entitlement"; exit 1; }
-
-      # The notary service checks the Mach-O programs only. A command line
-      # program cannot have a stapled ticket, so macOS gets the ticket from
-      # Apple when the program starts for the first time.
+      # The notary service checks the Mach-O programs only, so the job sends
+      # it no other file. A command line program cannot have a stapled
+      # ticket, so macOS gets the ticket from Apple when the program starts
+      # for the first time.
       - name: Notarise
         if: env.HAVE_DEVELOPER_ID == 'true' && env.HAVE_NOTARY == 'true'
         env:
@@ -290,16 +344,17 @@ jobs:
         run: |
           set -euo pipefail
           key="$RUNNER_TEMP/notary-key.p8"
+          trap 'rm -f "$key"' EXIT
           printf '%s' "$NOTARY_KEY" | base64 --decode > "$key"
-          zipdir="$RUNNER_TEMP/notarise/$DARWIN_NAME"
+          zipdir="$RUNNER_TEMP/notarise/$(basename "$DARWIN_OUT")"
           mkdir -p "$zipdir"
-          cp "$DARWIN_OUT/sandpit" "$DARWIN_OUT/sandpitd" "$DARWIN_OUT/sandpit-vmm" "$zipdir/"
+          find "$DARWIN_OUT" -maxdepth 1 -type f -name 'sandpit*' ! -name sandpit-init -exec cp {} "$zipdir/" \;
+          ls -l "$zipdir"
           ditto -c -k --keepParent "$zipdir" "$RUNNER_TEMP/notarise.zip"
           status=0
           xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" \
             --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" \
             --wait --timeout 30m --output-format json > "$RUNNER_TEMP/notary.json" || status=$?
-          rm -f "$key"
           # Show only the submission ID and the status, not the full
           # answer of the notary service. "xcrun notarytool log ID" shows
           # the details.
@@ -312,16 +367,18 @@ jobs:
           fi
 
       - name: Make the tarball
+        run: sh packaging/macos/build-tarball.sh pack "$DARWIN_OUT"
+
+      - name: Remove the signing keychain
+        if: always() && env.HAVE_DEVELOPER_ID == 'true'
         run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/darwin"
-          tar -C "$RUNNER_TEMP" --uid 0 --gid 0 --uname root --gname wheel \
-            -czf "$RUNNER_TEMP/darwin/$DARWIN_NAME.tar.gz" "$DARWIN_NAME"
-          ls -l "$RUNNER_TEMP/darwin"
+          if [ -n "${SIGN_KEYCHAIN:-}" ] && [ -e "$SIGN_KEYCHAIN" ]; then
+            security delete-keychain "$SIGN_KEYCHAIN"
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sandpit-darwin-arm64
+          name: sandpit-darwin-${{ matrix.arch }}
           path: ${{ runner.temp }}/darwin/*.tar.gz
           if-no-files-found: error
           retention-days: 7
@@ -398,6 +455,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       # The lowest version that desktop/frontend/package.json permits.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -479,7 +537,7 @@ jobs:
 
             $env:GOOS = 'windows'
             $env:GOARCH = $arch
-            go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+            go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm './cmd/sandpit-credential-...'
             go -C desktop build -trimpath -tags production -ldflags "$ldflags -H windowsgui" -o (Join-Path $bin 'sandpit-desktop.exe') .
             # The Git remote helper is a copy of the CLI. Windows lets
             # only some users make symbolic links.
@@ -709,6 +767,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       # The lowest version that desktop/frontend/package.json permits.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -756,16 +815,25 @@ jobs:
           retention-days: 7
 
   desktop-macos-dmg:
-    name: Desktop app disk image (darwin/arm64)
+    name: Desktop app disk image (darwin/${{ matrix.arch }})
     needs: [guest, base-digests]
     # Off until the desktop app and the macOS files are ready (see the top
     # of this file).
     if: vars.SANDPIT_RELEASE_DESKTOP == 'true' && vars.SANDPIT_RELEASE_DARWIN == 'true'
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
       contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: amd64
+            runner: macos-15-intel
     env:
+      ARCH: ${{ matrix.arch }}
       # A step cannot use secrets in "if", so these variables tell the
       # steps which secrets exist.
       HAVE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID_P12 != '' && secrets.APPLE_DEVELOPER_ID_PASSWORD != '' && secrets.APPLE_DEVELOPER_ID_NAME != '' }}
@@ -774,8 +842,9 @@ jobs:
       BASE_DIGESTS: ${{ needs.base-digests.outputs.digests }}
       # The public release key of the updater. It is not a secret.
       DESKTOP_UPDATE_KEY: ${{ vars.SANDPIT_UPDATE_PUBLIC_KEY }}
-      # The oldest macOS for the cgo programs: LSMinimumSystemVersion of
-      # packaging/macos/Info.plist. The vz backend needs macOS 13.
+      # The oldest macOS for the desktop app: LSMinimumSystemVersion of
+      # packaging/macos/Info.plist. build-tarball.sh sets it for the other
+      # programs.
       MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -784,20 +853,20 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       # The lowest version that desktop/frontend/package.json permits.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.22.2
           package-manager-cache: false
-      # The vz backend boots the arm64 guest kernel (Image). The guest
-      # tools (mke2fs) and the guest agent are Linux arm64 programs.
+      # The guest files are as in the darwin job.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sandpit-guest-linux-arm64
+          name: sandpit-guest-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/guest-download
 
-      # The programs are the same as in the macOS tarball of the darwin
-      # job.
+      # build-tarball.sh builds the programs of the macOS tarball of the
+      # darwin job.
       - name: Build the programs
         run: |
           set -euo pipefail
@@ -805,16 +874,11 @@ jobs:
           printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' ||
             { echo "::error::The tag $GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH with an optional pre-release part."; exit 1; }
           commit="$(git rev-parse HEAD | cut -c1-12)"
-          ldflags="-s -w -buildid= -X github.com/itbm-labs/sandpit/internal/version.Version=$version -X github.com/itbm-labs/sandpit/internal/version.Commit=$commit -X github.com/itbm-labs/sandpit/templates.defaultBaseDigests=$BASE_DIGESTS"
           bin="$RUNNER_TEMP/desktop-bin"
           guest="$RUNNER_TEMP/guest"
-          mkdir -p "$bin" "$guest"
-          # sandpitd needs cgo on macOS for the FSEvents source of the file
-          # events. sandpit-vmm needs cgo for Virtualization.framework.
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$bin/" ./cmd/sandpit
-          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$bin/" ./cmd/sandpitd ./cmd/sandpit-vmm
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$bin/" ./cmd/sandpit-init
-          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-arm64.tar.gz" -C "$guest"
+          mkdir -p "$guest"
+          sh packaging/macos/build-tarball.sh programs -v "$version" -c "$commit" -d "$BASE_DIGESTS" "$bin"
+          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-$ARCH.tar.gz" -C "$guest"
           (cd "$guest" && shasum -a 256 -c SHA256SUMS)
           require=
           if [ -n "$DESKTOP_UPDATE_KEY" ]; then
@@ -866,11 +930,11 @@ jobs:
           set -euo pipefail
           if [ "$HAVE_DEVELOPER_ID" = true ]; then
             sh packaging/macos/make-dmg.sh app -v "$DESKTOP_VERSION" -b "$DESKTOP_BIN" -g "$DESKTOP_GUEST" \
-              -a arm64 -s "$IDENTITY" -k "$SIGN_KEYCHAIN" "$DESKTOP_OUT"
+              -a "$ARCH" -s "$IDENTITY" -k "$SIGN_KEYCHAIN" "$DESKTOP_OUT"
           else
             echo "::warning::No Developer ID secrets: Sandpit.app gets an ad hoc signature and no notarisation."
             sh packaging/macos/make-dmg.sh app -v "$DESKTOP_VERSION" -b "$DESKTOP_BIN" -g "$DESKTOP_GUEST" \
-              -a arm64 "$DESKTOP_OUT"
+              -a "$ARCH" "$DESKTOP_OUT"
           fi
 
       # The notary service checks Sandpit.app, then the disk image.
@@ -912,9 +976,9 @@ jobs:
           xcrun stapler staple "$app"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
-          sh packaging/macos/make-dmg.sh dmg -v "$DESKTOP_VERSION" -a arm64 \
+          sh packaging/macos/make-dmg.sh dmg -v "$DESKTOP_VERSION" -a "$ARCH" \
             -s "$IDENTITY" -k "$SIGN_KEYCHAIN" "$DESKTOP_OUT"
-          dmg="$DESKTOP_OUT/Sandpit_${DESKTOP_VERSION}_darwin_arm64.dmg"
+          dmg="$DESKTOP_OUT/Sandpit_${DESKTOP_VERSION}_darwin_$ARCH.dmg"
           notarise "$dmg"
           xcrun stapler staple "$dmg"
           xcrun stapler validate "$dmg"
@@ -927,10 +991,10 @@ jobs:
           set -euo pipefail
           if [ "$HAVE_DEVELOPER_ID" = true ]; then
             echo "::warning::No Apple notary secrets: Sandpit.app and the disk image are not notarised."
-            sh packaging/macos/make-dmg.sh dmg -v "$DESKTOP_VERSION" -a arm64 \
+            sh packaging/macos/make-dmg.sh dmg -v "$DESKTOP_VERSION" -a "$ARCH" \
               -s "$IDENTITY" -k "$SIGN_KEYCHAIN" "$DESKTOP_OUT"
           else
-            sh packaging/macos/make-dmg.sh dmg -v "$DESKTOP_VERSION" -a arm64 "$DESKTOP_OUT"
+            sh packaging/macos/make-dmg.sh dmg -v "$DESKTOP_VERSION" -a "$ARCH" "$DESKTOP_OUT"
           fi
 
       - name: Remove the signing keychain
@@ -942,7 +1006,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sandpit-desktop-darwin-arm64
+          name: sandpit-desktop-darwin-${{ matrix.arch }}
           path: |
             ${{ runner.temp }}/desktop-out/*.dmg
             ${{ runner.temp }}/desktop-out/*.app.zip
@@ -959,6 +1023,8 @@ jobs:
     if: ${{ !cancelled() && needs.guest.result == 'success' && needs.base-digests.result == 'success' && (needs.darwin.result == 'success' || needs.darwin.result == 'skipped') && (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.openvmm.result == 'skipped')) && (needs.desktop-linux-packages.result == 'success' || needs.desktop-linux-packages.result == 'skipped') && (needs.desktop-macos-dmg.result == 'success' || needs.desktop-macos-dmg.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      dnf: ${{ steps.dnf.outputs.dnf }}
     container:
       image: ubuntu:jammy-20261114.1@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
     permissions:
@@ -968,21 +1034,17 @@ jobs:
       id-token: write
     steps:
       # The image has no Git, and actions/checkout needs Git for a clone
-      # with the tags. gcc and the arm64 cross compiler build sandpit-vmm
-      # against glibc 2.35. apt installs the C library of the target
-      # (libc6-dev-arm64-cross) only as a recommended package, so the step
-      # names it. The GoReleaser hooks use make and readelf (binutils).
-      # scripts/fetch-runsc.sh uses zstd.
-      - name: Install the build tools
+      # with the tags. scripts/release-tools.sh installs the other tools.
+      - name: Install Git
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            binutils ca-certificates curl gcc gcc-aarch64-linux-gnu git gzip libc6-dev \
-            libc6-dev-arm64-cross make tar xz-utils zstd
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install the build tools
+        run: sh scripts/release-tools.sh
       # The container runs as root, but the runner user owns the checkout.
       # Git refuses a repository of another user without this setting.
       - name: Trust the checkout
@@ -990,6 +1052,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
@@ -1029,14 +1092,17 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.darwin.result == 'success'
         with:
-          name: sandpit-darwin-arm64
+          pattern: sandpit-darwin-*
           path: ~/sandpit-darwin-download
-      - name: Add the macOS tarball
+          merge-multiple: true
+      - name: Add the macOS tarballs
         if: needs.darwin.result == 'success'
         run: |
           set -eu
           mkdir -p "$SANDPIT_GUEST_DIR/darwin"
-          cp "$HOME"/sandpit-darwin-download/sandpit_*_darwin_arm64.tar.gz "$SANDPIT_GUEST_DIR/darwin/"
+          cp "$HOME"/sandpit-darwin-download/sandpit_*_darwin_arm64.tar.gz \
+            "$HOME"/sandpit-darwin-download/sandpit_*_darwin_amd64.tar.gz \
+            "$SANDPIT_GUEST_DIR/darwin/"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.windows.result == 'success'
@@ -1053,7 +1119,7 @@ jobs:
             "$HOME"/sandpit-windows-download/sandpit_*_windows_winget.zip \
             "$SANDPIT_GUEST_DIR/windows/"
 
-      # The desktop packages, tarballs, update archives and the disk image.
+      # The desktop packages, tarballs, update archives and disk images.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.desktop-linux-packages.result == 'success' || needs.desktop-macos-dmg.result == 'success'
         with:
@@ -1070,6 +1136,26 @@ jobs:
             -exec cp {} "$SANDPIT_GUEST_DIR/desktop/" \;
           ls -l "$SANDPIT_GUEST_DIR/desktop"
 
+      # The step stops the release when the key does not agree with
+      # packaging/release/allowed_signers, because users could not install
+      # or update to that release. With no key at all, it does nothing.
+      - name: Prepare the release key
+        env:
+          SANDPIT_RELEASE_KEY: ${{ secrets.SANDPIT_RELEASE_KEY }}
+        run: scripts/release-key.sh prepare "$RUNNER_TEMP/release-key" >> "$GITHUB_ENV"
+      # The key signs the .rpm packages and the package repositories. The step
+      # stops the release when the key does not agree with
+      # packaging/release/packages.asc. With no key at all, it only tells it.
+      - name: Prepare the key of the packages
+        env:
+          SANDPIT_PACKAGE_KEY: ${{ secrets.SANDPIT_PACKAGE_KEY }}
+        run: scripts/package-repository.sh key "$RUNNER_TEMP/package-key" >> "$GITHUB_ENV"
+      # GoReleaser signs its own packages. The signature comes before
+      # checksums.txt.
+      - name: Sign the packages of the desktop app
+        if: needs.desktop-linux-packages.result == 'success'
+        run: scripts/package-repository.sh sign "$SANDPIT_GUEST_DIR"/desktop/*.rpm
+
       # GoReleaser refuses a checkout with new files, but Git ignores bin/.
       - name: Write the release notes
         run: |
@@ -1080,17 +1166,45 @@ jobs:
         with:
           distribution: goreleaser
           version: v2.20.3
-          args: release --clean --release-notes=bin/release-notes.md
+          # The order of the programs in the archives is the order in which the
+          # builds end. With one task at a time, it is always the same.
+          args: release --clean --parallelism=1 --release-notes=bin/release-notes.md
         env:
           BASE_DIGESTS: ${{ needs.base-digests.outputs.digests }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # The attest job reads the names and the digests of the files.
+      # The attest job and the homebrew job read the names and the digests of
+      # the files.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sandpit-checksums
           path: dist/checksums.txt
           if-no-files-found: error
           retention-days: 7
+
+      # The job dnf-repository publishes the metadata. It does not get the key.
+      - name: Write the metadata of the dnf repository
+        id: dnf
+        run: |
+          set -eu
+          set -- dist/*.rpm
+          for f in "$SANDPIT_GUEST_DIR"/desktop/*.rpm; do
+            [ ! -f "$f" ] || set -- "$@" "$f"
+          done
+          scripts/package-repository.sh dnf -v "${GITHUB_REF_NAME#v}" dist/dnf "$@"
+          [ ! -d dist/dnf ] || echo "dnf=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.dnf.outputs.dnf == 'true'
+        with:
+          name: sandpit-dnf-repository
+          path: dist/dnf
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove the key of the packages
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/package-key"
+      - name: Remove the release key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-key"
 
   attest:
     name: Build provenance
@@ -1112,6 +1226,218 @@ jobs:
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: checksums/checksums.txt
+
+  homebrew:
+    name: Homebrew formula
+    needs: [darwin, release]
+    # The formula needs the macOS tarballs.
+    if: ${{ !cancelled() && needs.darwin.result == 'success' && needs.release.result == 'success' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      # Upload the formula to the release.
+      contents: write
+    env:
+      # A step cannot use secrets in "if", so this variable tells the steps
+      # if the tap and its token exist.
+      HAVE_TAP: ${{ vars.SANDPIT_HOMEBREW_TAP != '' && secrets.SANDPIT_HOMEBREW_TAP_TOKEN != '' }}
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-checksums
+          path: ${{ runner.temp }}/checksums
+
+      - name: Write the formula
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          formula="$RUNNER_TEMP/homebrew/sandpit.rb"
+          sh scripts/homebrew-formula.sh -v "$version" -c "$RUNNER_TEMP/checksums/checksums.txt" "$formula"
+          cat "$formula"
+          echo "FORMULA=$formula" >> "$GITHUB_ENV"
+
+      # Homebrew installs a formula only from a tap, so the step makes a
+      # local tap. The install downloads the tarball of this release.
+      - name: Install and test the formula
+        run: |
+          set -euo pipefail
+          brew tap-new --no-git local/sandpit
+          cp "$FORMULA" "$(brew --repository local/sandpit)/Formula/sandpit.rb"
+          brew install local/sandpit/sandpit
+          brew test local/sandpit/sandpit
+
+      # checksums.txt does not name the formula, because the formula has the
+      # checksums of checksums.txt in it.
+      - name: Add the formula to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$FORMULA"
+
+      - name: No Homebrew tap
+        if: env.HAVE_TAP != 'true'
+        run: |
+          echo "::notice::The repository variable SANDPIT_HOMEBREW_TAP and the secret SANDPIT_HOMEBREW_TAP_TOKEN are not both set: the job pushes the formula to no tap."
+
+      # The token stays in the environment of this step. Git gets it from a
+      # credential helper, so the clone does not have it. A pre-release and
+      # a version that is older than the version in the tap do not go to the
+      # tap.
+      - name: Push the formula to the tap
+        if: env.HAVE_TAP == 'true'
+        env:
+          TAP: ${{ vars.SANDPIT_HOMEBREW_TAP }}
+          TAP_TOKEN: ${{ secrets.SANDPIT_HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$TAP" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9-]*/homebrew-[A-Za-z0-9._-]+' ||
+            { echo "::error::SANDPIT_HOMEBREW_TAP must be OWNER/homebrew-NAME."; exit 1; }
+          version="${GITHUB_REF_NAME#v}"
+          case "${version%%+*}" in
+          *-*)
+            echo "::notice::$version is a pre-release, so it does not go to the tap."
+            exit 0
+            ;;
+          esac
+          tap="$RUNNER_TEMP/tap"
+          # shellcheck disable=SC2016 # Git runs the helper in a shell.
+          helper='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$TAP_TOKEN"; }; f'
+          git -c credential.helper= -c credential.helper="$helper" clone --depth 1 "https://github.com/$TAP.git" "$tap"
+          if [ -f "$tap/Formula/sandpit.rb" ]; then
+            old="$(sed -n 's/^  version "\([^"]*\)"$/\1/p' "$tap/Formula/sandpit.rb")"
+            if [ "$(printf '%s\n%s\n' "$old" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+              echo "::notice::The tap has the newer version $old, so $version does not go to the tap."
+              exit 0
+            fi
+          fi
+          mkdir -p "$tap/Formula"
+          cp "$FORMULA" "$tap/Formula/sandpit.rb"
+          git -C "$tap" add Formula/sandpit.rb
+          if git -C "$tap" diff --cached --quiet; then
+            echo "The tap has this formula already."
+            exit 0
+          fi
+          git -C "$tap" -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "sandpit $version"
+          git -C "$tap" -c credential.helper= -c credential.helper="$helper" push origin HEAD
+
+  dnf-repository:
+    name: dnf repository
+    needs: release
+    # The release job needs jobs that can be off, so "if" checks its result. A
+    # version with a "-" is a pre-release.
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.dnf == 'true' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: dnf-repository
+    permissions:
+      # Upload the metadata to the release dnf/repodata.
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-dnf-repository
+          path: metadata
+      # The release is a pre-release, so that it is never the latest release of
+      # the repository. The file repomd.xml and its signature come last: until
+      # then, dnf reads the old lists. The old lists stay, because a computer
+      # can read them at this moment. A fix of an older version does not replace
+      # a newer version.
+      - name: Publish the metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=dnf/repodata
+          newest="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts \
+            --limit 100 --json tagName --jq '.[].tagName' | grep '^v[0-9]' | sort -V | tail -n 1)"
+          if [ "$newest" != "$GITHUB_REF_NAME" ]; then
+            echo "::notice::The newest release is $newest, so $GITHUB_REF_NAME does not go to the dnf repository."
+            exit 0
+          fi
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "dnf repository" \
+              --notes "The metadata of the dnf repository of Sandpit. dnf reads it. To install Sandpit, use the files of the other releases."
+          fi
+          find metadata -type f ! -name 'repomd.xml*' -exec \
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber {} +
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber metadata/repomd.xml metadata/repomd.xml.asc
+
+  aur:
+    name: AUR package
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # A step cannot use secrets in "if", so this variable tells the steps
+      # if the key exists.
+      HAVE_AUR_KEY: ${{ secrets.SANDPIT_AUR_KEY != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-checksums
+          path: ${{ runner.temp }}/checksums
+      - name: Write the files of the package
+        run: |
+          set -eu
+          sh scripts/aur-package.sh -v "${GITHUB_REF_NAME#v}" -c "$RUNNER_TEMP/checksums/checksums.txt" "$RUNNER_TEMP/sandpit-bin"
+          cat "$RUNNER_TEMP/sandpit-bin/PKGBUILD"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-bin-aur
+          path: ${{ runner.temp }}/sandpit-bin
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+      - name: No AUR key
+        if: env.HAVE_AUR_KEY != 'true'
+        run: |
+          echo "::notice::The secret SANDPIT_AUR_KEY is not set: the job does not push the package to the AUR. The files are in the artefact sandpit-bin-aur."
+      # The host key is the ed25519 key that https://aur.archlinux.org shows. A
+      # version that is older than the version in the AUR does not go there.
+      - name: Push the package to the AUR
+        if: env.HAVE_AUR_KEY == 'true'
+        env:
+          AUR_KEY: ${{ secrets.SANDPIT_AUR_KEY }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/aur-key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$AUR_KEY" > "$key")
+          echo "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" > "$RUNNER_TEMP/aur-hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/aur-hosts"
+          git clone ssh://aur@aur.archlinux.org/sandpit-bin.git "$RUNNER_TEMP/aur"
+          version="${GITHUB_REF_NAME#v}"
+          if [ -f "$RUNNER_TEMP/aur/PKGBUILD" ]; then
+            old="$(sed -n 's/^pkgver=//p' "$RUNNER_TEMP/aur/PKGBUILD")"
+            if [ "$(printf '%s\n%s\n' "$old" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+              echo "::notice::The AUR has the newer version $old, so $version does not go to the AUR."
+              exit 0
+            fi
+          fi
+          cp "$RUNNER_TEMP"/sandpit-bin/* "$RUNNER_TEMP/sandpit-bin/.SRCINFO" "$RUNNER_TEMP/aur/"
+          cd "$RUNNER_TEMP/aur"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The AUR has this package already."
+            exit 0
+          fi
+          git -c user.name='The Sandpit Authors' -c user.email='itbm-labs@users.noreply.github.com' \
+            commit -m "sandpit-bin $version"
+          git push origin HEAD:master
 
   desktop-update-manifest:
     name: Desktop app update manifests
@@ -1136,6 +1462,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: sandpit-desktop-*
@@ -1182,10 +1509,12 @@ jobs:
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
           set -- "linux/amd64=$files/sandpit-desktop_${version}_linux_amd64_update.tar.gz" \
             "linux/arm64=$files/sandpit-desktop_${version}_linux_arm64_update.tar.gz"
-          mac="$files/Sandpit_${version}_darwin_arm64.app.zip"
-          if [ -f "$mac" ]; then
-            set -- "$@" "darwin/arm64=$mac"
-          fi
+          for arch in arm64 amd64; do
+            mac="$files/Sandpit_${version}_darwin_$arch.app.zip"
+            if [ -f "$mac" ]; then
+              set -- "$@" "darwin/$arch=$mac"
+            fi
+          done
           for a in "$@"; do
             name="$(basename "${a#*=}")"
             curl --fail --silent --show-error --location --head --output /dev/null "$base$name" ||
@@ -1238,6 +1567,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.22.2

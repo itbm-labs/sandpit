@@ -75,11 +75,20 @@ func Parse(path string, data []byte) (*File, error) {
 // nil.
 func parseFile(main source, local *source, o LoadOptions) (*File, error) {
 	d := &decoder{file: main.path, pos: map[string]Pos{}, lookup: o.Lookup}
-	f, err := d.parse(main.data, local, o.Args)
+	root, err := d.root(main.data)
 	if err != nil {
 		return nil, err
 	}
-	f.Path, f.Dir, f.Local, f.args = main.path, filepath.Dir(main.path), d.localFile, d.args
+	if local != nil {
+		if root, err = d.mergeLocal(root, *local); err != nil {
+			return nil, err
+		}
+	}
+	f, err := d.decode(root, o.Args)
+	if err != nil {
+		return nil, err
+	}
+	f.Path, f.Dir, f.Local, f.args = main.path, filepath.Dir(main.path), d.local, d.args
 	if d.partial {
 		// The values that are missing would give errors.
 		return f, nil
@@ -100,10 +109,11 @@ func parseFile(main source, local *source, o LoadOptions) (*File, error) {
 type decoder struct {
 	file string
 	pos  map[string]Pos
-	// localFile is the local file, and local are its nodes. override are
-	// the nodes with the tag !override (local.go).
-	localFile       string
-	local, override map[*yaml.Node]bool
+	// local is the path of the merged local file, and localNodes has the
+	// nodes of that file. override has the nodes with the tag !override
+	// (local.go).
+	local                string
+	localNodes, override map[*yaml.Node]bool
 	// args are the arguments, lookup is LoadOptions.Lookup, and expanded are
 	// the bytes that the arguments made (args.go). partial tells that values
 	// are missing, because an argument has no value.
@@ -114,23 +124,24 @@ type decoder struct {
 
 // errAt returns an error at the position of n.
 func (d *decoder) errAt(n *yaml.Node, field, format string, args ...any) error {
-	e := &Error{File: d.file, Field: field, Msg: fmt.Sprintf(format, args...)}
+	var p Pos
 	if n != nil {
-		e.Pos = d.posAt(n)
+		p = d.posOf(n)
 	}
-	return e
+	return newError(d.file, p, field, format, args...)
 }
 
 // mark records the position of a field.
 func (d *decoder) mark(field string, n *yaml.Node) {
-	d.pos[field] = d.posAt(n)
+	d.pos[field] = d.posOf(n)
 }
 
-// posAt returns the position of n.
-func (d *decoder) posAt(n *yaml.Node) Pos {
+// posOf returns the position of a node, with the file when n is a node of
+// the local file.
+func (d *decoder) posOf(n *yaml.Node) Pos {
 	p := Pos{Line: n.Line, Col: n.Column}
-	if d.local[n] {
-		p.File = d.localFile
+	if d.localNodes[n] {
+		p.File = d.local
 	}
 	return p
 }
@@ -139,8 +150,23 @@ func (d *decoder) posAt(n *yaml.Node) Pos {
 // "yaml: line 3: mapping values are not allowed in this context".
 var yamlLine = regexp.MustCompile(`^yaml: line (\d+): (.*)$`)
 
-// document parses the one YAML document of a file and checks its nodes.
-func (d *decoder) document(data []byte) (*yaml.Node, error) {
+// root returns the YAML tree of the shared file.
+func (d *decoder) root(data []byte) (*yaml.Node, error) {
+	root, err := d.tree(data)
+	switch {
+	case err != nil:
+		return nil, err
+	case root == nil:
+		return nil, &Error{File: d.file, Msg: "the file is empty; it needs version: 1 and sandboxes"}
+	case isNull(root):
+		return nil, d.errAt(root, "", "the file is empty; it needs version: 1 and sandboxes")
+	}
+	return root, nil
+}
+
+// tree parses the YAML text of one file and checks its nodes (see check).
+// It returns nil when the text has no document.
+func (d *decoder) tree(data []byte) (*yaml.Node, error) {
 	if len(data) > MaxFileSize {
 		return nil, &Error{File: d.file, Msg: fmt.Sprintf("the file is larger than %d KiB", MaxFileSize>>10)}
 	}
@@ -151,7 +177,7 @@ func (d *decoder) document(data []byte) (*yaml.Node, error) {
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
 		if errors.Is(err, io.EOF) {
-			return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}, nil
+			return nil, nil
 		}
 		return nil, d.syntaxError(err, data)
 	}
@@ -172,25 +198,9 @@ func (d *decoder) document(data []byte) (*yaml.Node, error) {
 	return root, nil
 }
 
-func (d *decoder) parse(data []byte, local *source, args map[string]string) (*File, error) {
-	root, err := d.document(data)
-	if err != nil {
-		return nil, err
-	}
-	if isNull(root) {
-		return nil, d.errAt(root, "", "the file is empty; it needs version: 1 and sandboxes")
-	}
-	if local != nil {
-		over, err := d.readLocal(*local)
-		if err != nil {
-			return nil, err
-		}
-		if over != nil {
-			if root, err = d.merge(root, over); err != nil {
-				return nil, err
-			}
-		}
-	}
+// decode decodes the YAML tree of the file. args are the values of the user
+// for the arguments of the file.
+func (d *decoder) decode(root *yaml.Node, args map[string]string) (*File, error) {
 	// The arguments come first: the other keys need their values.
 	if root.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(root.Content); i += 2 {
@@ -206,7 +216,7 @@ func (d *decoder) parse(data []byte, local *source, args map[string]string) (*Fi
 		return nil, err
 	}
 	f := &File{pos: d.pos}
-	err = d.mapping(root, "", topKeys, func(key string, v *yaml.Node, field string) error {
+	err := d.mapping(root, "", topKeys, func(key string, v *yaml.Node, field string) error {
 		switch key {
 		case "version":
 			n, err := d.int(v, field)
@@ -462,6 +472,7 @@ var specKeys = []string{
 	"agent", "name", "workspace", "mode", "template", "backend", "resources", "mounts", "shadows",
 	"env", "agent_args", "ports", "network", "secrets", "ssh_agent", "setup", "mcp", "display",
 	"kits", "reject_capabilities", "devcontainer",
+	"model", "ask",
 }
 
 func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
@@ -535,6 +546,10 @@ func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
 			s.RejectCapabilities, err = d.list(v, sub)
 		case "devcontainer":
 			s.Devcontainer, err = d.devcontainer(v, sub)
+		case "model":
+			err = d.model(v, sub, s)
+		case "ask":
+			s.Ask, err = d.ask(v, sub)
 		}
 		return err
 	})
@@ -725,11 +740,13 @@ func (d *decoder) network(n *yaml.Node, field string, nw *Network) error {
 	if isNull(n) {
 		return nil
 	}
-	return d.mapping(n, field, []string{"allow", "deny", "http"}, func(key string, v *yaml.Node, sub string) error {
+	return d.mapping(n, field, []string{"allow", "groups", "deny", "http"}, func(key string, v *yaml.Node, sub string) error {
 		var err error
 		switch key {
 		case "allow":
 			nw.Allow, err = d.list(v, sub)
+		case "groups":
+			nw.Groups, err = d.list(v, sub)
 		case "deny":
 			nw.Deny, err = d.list(v, sub)
 		case "http":
@@ -778,11 +795,15 @@ func (d *decoder) secrets(n *yaml.Node, field string, s *Secrets) error {
 			if isNull(item) {
 				return d.errAt(item, f, "must be a custom secret with a host")
 			}
-			err := d.mapping(item, f, []string{"host", "env", "prefix"}, func(key string, v *yaml.Node, sub string) error {
+			err := d.mapping(item, f, []string{"host", "hosts", "in", "env", "prefix"}, func(key string, v *yaml.Node, sub string) error {
 				var err error
 				switch key {
 				case "host":
 					c.Host, err = d.str(v, sub)
+				case "hosts":
+					c.Hosts, err = d.list(v, sub)
+				case "in":
+					c.In, err = d.list(v, sub)
 				case "env":
 					c.Env, err = d.list(v, sub)
 				case "prefix":

@@ -11,6 +11,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 )
 
 // envFileFlags are the flags that select an environment file and its values.
@@ -63,7 +64,7 @@ func (o *envFileFlags) hint(extra string) string {
 		if k, _, _ := strings.Cut(kv, "="); envfile.SecretName(k) {
 			kv = k + "=VALUE"
 		}
-		parts = append(parts, "--arg "+shellWord(kv))
+		parts = append(parts, "--arg "+shellquote.Word(kv))
 	}
 	return strings.Join(parts, " ")
 }

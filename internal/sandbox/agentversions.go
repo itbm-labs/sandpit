@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/templates"
@@ -58,41 +59,6 @@ type agentVersion struct {
 	version string
 	// base is the base image of the template.
 	base string
-}
-
-// AgentInfo is an agent and the version that a new sandbox gets.
-type AgentInfo struct {
-	Name        string
-	Description string
-	// Setting is the setting agents.<name>.version: config.VersionPinned,
-	// config.VersionLatest or a version number. It is empty for an agent
-	// with no version (shell), and when CustomTemplate is true.
-	Setting string
-	// CustomTemplate tells that the settings have a template for the agent.
-	CustomTemplate bool
-	// Version is the version of the agent in a new sandbox. It is empty
-	// when Sandpit does not know it: for the newest version before the
-	// first check, and for a template that does not tell its version.
-	Version string
-	// PinnedVersion is the version that the Sandpit project tested.
-	PinnedVersion string
-	// LatestVersion is the newest version of the vendor at the time
-	// CheckedAt. It is empty before the first check.
-	LatestVersion string
-	CheckedAt     time.Time
-	// CheckError is the error of the check of this call, or nil.
-	CheckError *Error
-	// Template is the reference of the template of a new sandbox. It is
-	// empty when Sandpit must ask the vendor first.
-	Template string
-	// TemplateID is the ID of the template in the template store, or empty
-	// when the store does not have it.
-	TemplateID string
-	// Bases are the base templates (slim, docker, full) on which the store
-	// has the template with this version. A sandbox can select another base
-	// template than the settings, and the daemon uses full when the registry
-	// does not have the other ones (baseFallback).
-	Bases []string
 }
 
 // agentTemplate returns the reference of the default template of an agent on
@@ -284,53 +250,39 @@ func versionError(tp officialtemplates.Template, version string, limit time.Dura
 	return newError(CodeInternal, "", "%s", msg)
 }
 
-func (m *manager) agentList(ctx context.Context, check bool) []AgentInfo {
-	failed := map[string]*Error{}
-	if check {
-		failed = m.checkVersions(ctx)
+// describeVersion sets the version fields of info. def is the agent file of
+// the agent, or nil. An agent file that extends a built-in agent with another
+// name has the version of that agent, but sandpit agent update changes only
+// the built-in agent.
+func (m *manager) describeVersion(info *AgentInfo, def *agentdef.Definition, s config.Settings) {
+	name := info.Name
+	if def != nil {
+		name = def.Extends
 	}
-	s := m.settings()
-	out := []AgentInfo{}
-	for _, name := range availableAgents() {
-		ag, _ := agents.Lookup(name)
-		a := AgentInfo{Name: name, Description: ag.Description, CheckError: failed[name]}
-		tp, versioned := officialtemplates.ForAgent(name)
-		if versioned {
-			a.PinnedVersion = templateVersion(tp)
-			a.LatestVersion, a.CheckedAt = m.versions.Known(tp)
-		}
-		if a.Template = s.AgentTemplate(name); a.Template != "" {
-			a.CustomTemplate = true
-			if r, err := templates.NormaliseRef(a.Template); err == nil {
-				a.Template = r
-			}
-		} else {
-			a.Template, _ = m.agentTemplate(ag, s, s.AgentBase(name))
-			if versioned {
-				switch a.Setting = s.AgentVersion(name); a.Setting {
-				case config.VersionPinned:
-					a.Version = a.PinnedVersion
-				case config.VersionLatest:
-					a.Version = a.LatestVersion
-				default:
-					a.Version = a.Setting
-				}
-			}
-		}
-		if m.tpl != nil && a.Template != "" {
-			if t, err := m.tpl.Get(a.Template); err == nil {
-				a.TemplateID = t.ID
-				if a.Version == "" {
-					a.Version = templates.AgentVersion(t.Config.Labels)
-				}
-			}
-			if !a.CustomTemplate {
-				a.Bases = m.storedBases(a.Template)
-			}
-		}
-		out = append(out, a)
+	tp, ok := officialtemplates.ForAgent(name)
+	if !ok {
+		return
 	}
-	return out
+	pinned := templateVersion(tp)
+	latest, checked := m.versions.Known(tp)
+	if name == info.Name {
+		info.PinnedVersion, info.LatestVersion, info.CheckedAt = pinned, latest, checked
+	}
+	if info.CustomTemplate {
+		return
+	}
+	setting := s.AgentVersion(name)
+	switch setting {
+	case config.VersionPinned:
+		info.Version = pinned
+	case config.VersionLatest:
+		info.Version = latest
+	default:
+		info.Version = setting
+	}
+	if name == info.Name {
+		info.Setting = setting
+	}
 }
 
 // storedBases returns the names of the base templates on which the store has
@@ -364,6 +316,9 @@ func (m *manager) checkVersions(ctx context.Context) map[string]*Error {
 	failed := map[string]*Error{}
 	var wg sync.WaitGroup
 	for _, tp := range officialtemplates.All() {
+		if tp.Fixed {
+			continue
+		}
 		wg.Go(func() {
 			if _, err := m.versions.Latest(ctx, tp); err != nil {
 				mu.Lock()
@@ -393,6 +348,10 @@ func (m *manager) updateAgent(name, version string) (*Operation, error) {
 		}
 		version = v
 	}
+	if tp.Fixed && version == "" {
+		return nil, errInvalid("Upgrade Sandpit. Until then, Sandpit uses the version "+templateVersion(tp.Pinned())+".",
+			"a new version of %s comes with a new version of Sandpit", ag.Name)
+	}
 	if m.tpl == nil {
 		return nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
@@ -406,8 +365,13 @@ func (m *manager) updateAgent(name, version string) (*Operation, error) {
 }
 
 // checkNoAgentTemplate returns an error when the settings have a template
-// for the agent: the version of the agent is then the one of the template.
+// or an agent file for the agent that gives its template: the version of the
+// agent is then the one of the template.
 func (m *manager) checkNoAgentTemplate(name string) *Error {
+	if e, err := m.agents.Get(name); err == nil && (e.Def.Image != "" || e.Def.Build != nil || len(e.Def.Kits) > 0 || e.Def.Extends != name) {
+		return newError(CodeConflict, "Change the agent file, or remove it with: sandpit agent rm "+name,
+			"the agent file of %s gives its template, so Sandpit cannot change its version", name)
+	}
 	ref := m.settings().AgentTemplate(name)
 	if ref == "" {
 		return nil

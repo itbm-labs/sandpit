@@ -21,8 +21,11 @@ the sandbox:
 - The VNC server does not take clipboard text from a viewer, and does not
   send clipboard text to a viewer. A viewer cannot change the size of the
   screen.
-- The screen has no window manager. Windows open at the top-left corner
-  and have no title bar.
+- When the template has the window manager Openbox (`/usr/bin/openbox` or
+  `/usr/local/bin/openbox`), the guest agent starts it with the X server.
+  A new window then has a title bar and uses the full screen. A dialog
+  keeps its size. In a template with no Openbox, windows open at the
+  top-left corner and have no title bar.
 - When the X server or the VNC server stops, the guest agent starts it
   again after a wait. The wait is 1 second, and it doubles after each quick
   stop, up to 30 seconds.
@@ -40,8 +43,8 @@ You need these items:
   `Xvnc` at `/usr/bin/Xvnc`, `/usr/bin/Xtigervnc` or `/usr/local/bin/Xvnc`.
   It also accepts `Xvfb` together with `x11vnc` in `/usr/bin` or
   `/usr/local/bin`. The [base template](templates.md#base-templates) `full`
-  has TigerVNC, `xauth`, `x11-xserver-utils`, `x11-apps`, `xdotool` and the
-  DejaVu fonts. With `--display` and no `--template`, the sandbox uses this
+  has TigerVNC, Openbox, `xauth`, `x11-xserver-utils`, `x11-apps`, `xdotool`
+  and the DejaVu fonts. With `--display` and no `--template`, the sandbox uses this
   base template. It is a larger download than the default one.
 - A VNC viewer on this computer, for example TigerVNC Viewer or Remmina.
   On macOS, Screen Sharing is a VNC viewer.
@@ -148,6 +151,16 @@ the window that has the focus, use `xdotool` of the template:
 $ sandpit exec claude-my-app -- xdotool type 'some text'
 ```
 
+To use another window manager, install it in the sandbox and start it with
+its option to replace the current one, for example:
+
+```console
+$ sandpit exec -d claude-my-app -- xfwm4 --replace
+```
+
+The guest agent starts Openbox again at most 3 times after it stops. It
+then leaves the screen to your window manager.
+
 ## The display API
 
 | Endpoint | Scope | What it does |
@@ -212,6 +225,7 @@ Risks that stay:
 | --- | --- |
 | `sandbox NAME has no display` (`display_off`) | The display is fixed at create. Make a new sandbox with `--display`. |
 | `sandbox NAME is not running` | Start the sandbox with `sandpit start NAME`. |
+| Windows have no title bar | The template has no Openbox. Install `openbox` in the template, or use a template that is based on the base template `full`. Then stop and start the sandbox. |
 | The state is `failed` | The template has no VNC X server, or the server does not start. Read its log in the sandbox: `sandpit exec NAME -- cat /var/log/sandpit-display.log`. Install TigerVNC in the template, or use a template that is based on the base template `full` (`ghcr.io/itbm-labs/sandpit/base:1`). |
 | `the base template slim has no display` | `--template slim` and `--template docker` have no VNC X server. Use `--template full`, or no `--template`. |
 | `the guest agent of sandbox NAME has no display` | The guest agent of the sandbox is old. Stop and start the sandbox. |

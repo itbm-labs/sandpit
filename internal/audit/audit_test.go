@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 func openTest(t *testing.T, opts Options) *Log {
@@ -40,13 +43,7 @@ func TestWriteAndQuery(t *testing.T) {
 		Path: "/repos/x?access_token=secret#frag", Status: 200, BytesSent: 10, BytesReceived: 20, DurationMS: 5})
 	l.Write(Record{Sandbox: "other", Host: "evil.example", Port: 443, PathType: PathTransparent, Decision: "deny", RuleID: "preset:default-deny"})
 
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v, want 0600", fi.Mode().Perm())
-	}
+	hosttest.CheckMode(t, path, 0o600)
 	data, _ := os.ReadFile(path)
 	if strings.Contains(string(data), "secret") || strings.Contains(string(data), "frag") {
 		t.Errorf("the log has the query string:\n%s", data)
@@ -162,9 +159,8 @@ func TestRotation(t *testing.T) {
 	if cur.Size() > 2000 || old.Size() > 2000 {
 		t.Errorf("sizes %d and %d, limit 2000", cur.Size(), old.Size())
 	}
-	if old.Mode().Perm() != 0o600 || cur.Mode().Perm() != 0o600 {
-		t.Errorf("modes %v %v", old.Mode().Perm(), cur.Mode().Perm())
-	}
+	hosttest.CheckMode(t, path+".1", 0o600)
+	hosttest.CheckMode(t, path, 0o600)
 	got, err := l.Query(Query{Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
@@ -272,9 +268,7 @@ func TestReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	l2 := openTest(t, Options{Path: path})
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v after open", fi.Mode().Perm())
-	}
+	hosttest.CheckMode(t, path, 0o600)
 	l2.Write(Record{Sandbox: "box", Host: "b.example", Decision: "deny"})
 	got, err := l2.Query(Query{})
 	if err != nil {
@@ -442,5 +436,101 @@ func TestMCPRecord(t *testing.T) {
 	}
 	if b, _ := json.Marshal(got[2]); bytes.Contains(b, []byte("mcp_")) || !bytes.Contains(b, []byte(`"path_type":"host-port"`)) {
 		t.Errorf("host port record %s", b)
+	}
+}
+
+// A crash of the computer or a full disk can cut the last line of the
+// file. The first record after the next start must not continue that line,
+// because then both are lost.
+func TestCutLastLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := Open(Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write(Record{Sandbox: "box", Host: "a.example", Decision: "allow"})
+	l.Write(Record{Sandbox: "box", Host: "cut.example", Decision: "deny"})
+	l.Close()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, fi.Size()-10); err != nil {
+		t.Fatal(err)
+	}
+
+	l = openTest(t, Options{Path: path})
+	l.Write(Record{Sandbox: "box", Host: "b.example", Decision: "deny"})
+	l.Write(Record{Sandbox: "box", Host: "c.example", Decision: "deny"})
+	got, err := l.Query(Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hosts []string
+	for _, r := range got {
+		hosts = append(hosts, r.Host)
+	}
+	if want := []string{"a.example", "b.example", "c.example"}; !slices.Equal(hosts, want) {
+		t.Errorf("hosts %q, want %q", hosts, want)
+	}
+	// A file that ends with a newline gets no empty line.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := bytes.Count(data, []byte("\n")); n != 4 {
+		t.Errorf("%d lines, want 4:\n%s", n, data)
+	}
+	if st := l.Status(); st != (Status{}) {
+		t.Errorf("status %+v, want no lost record", st)
+	}
+}
+
+// A record that the log cannot write is lost. The log counts it, tells
+// about it one time in the daemon log, and writes again when it can.
+func TestLostRecords(t *testing.T) {
+	var out bytes.Buffer
+	dir := filepath.Join(t.TempDir(), "state")
+	path := filepath.Join(dir, "audit.jsonl")
+	l := openTest(t, Options{Path: path, Logger: slog.New(slog.NewTextHandler(&out, nil))})
+	rec := Record{Sandbox: "box", Host: "a.example", Decision: "allow"}
+	l.Write(rec)
+
+	// The write to the file fails, and the file does not open again. The
+	// file is closed, because Windows does not remove an open file.
+	l.impl.f.Close()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	for range 5 {
+		l.Write(rec)
+	}
+	st := l.Status()
+	if st.Lost != 5 || !st.Failing || st.Error == "" || st.LastLost.Before(start.Add(-time.Second)) {
+		t.Errorf("status %+v, want 5 lost records and an error", st)
+	}
+	if n := strings.Count(out.String(), "cannot write the network log"); n != 1 {
+		t.Errorf("%d lines in the daemon log, want 1:\n%s", n, out.String())
+	}
+
+	// The writes work again.
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l.Write(rec)
+	st = l.Status()
+	if st.Lost != 5 || st.Failing || st.Error == "" {
+		t.Errorf("status %+v, want 5 lost records and no failure now", st)
+	}
+	l.impl.mu.Lock()
+	l.impl.warned = l.impl.warned.Add(-2 * warnEvery)
+	l.impl.mu.Unlock()
+	l.Write(rec)
+	if s := out.String(); !strings.Contains(s, "works again") || !strings.Contains(s, "lost=5") {
+		t.Errorf("the daemon log does not tell that the writes work again:\n%s", s)
+	}
+	if got, err := l.Query(Query{}); err != nil || len(got) != 2 {
+		t.Errorf("%d records, %v, want 2", len(got), err)
 	}
 }

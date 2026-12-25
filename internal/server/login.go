@@ -110,8 +110,8 @@ func (s *server) StartSecretLogin(w http.ResponseWriter, r *http.Request, scope,
 	// The ID of the sandbox of the scope: a new sandbox with the same name
 	// must not get the record of the login.
 	var sandboxID string
-	if sc != secrets.ScopeGlobal {
-		sb, err := mgr.Lookup(sc)
+	if n := secrets.ScopeSandbox(sc); n != "" {
+		sb, err := mgr.Lookup(n)
 		if err != nil {
 			s.writeError(w, r, err)
 			return
@@ -210,13 +210,9 @@ func (s *server) runLogin(ctx context.Context, mgr sandboxManager, id, scope, sa
 
 // publishLogin publishes an oauth.login event of a login on the host.
 func (s *server) publishLogin(id, scope, service, state, errText, email string) {
-	sb := ""
-	if scope != secrets.ScopeGlobal {
-		sb = scope
-	}
 	s.opts.Bus.Publish(events.Event{
 		Type:    events.TypeOAuthLogin,
-		Sandbox: sb,
+		Sandbox: secrets.ScopeSandbox(scope),
 		Data: events.OAuthLogin{
 			ID:           id,
 			Origin:       events.OAuthOriginHost,
@@ -330,10 +326,11 @@ func (s *server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 }
 
 // CancelOperation implements api.ServerInterface. Only an operation of the
-// kind secret.login, mcp.login, template.save, template.import,
-// sandbox.import, kit.pull or agent.update that has not ended can be
-// cancelled. The cancel of an OAuth login (secret.login or mcp.login) and
-// of an agent update needs the admin scope, as the start of the operation.
+// kind secret.login, mcp.login, template.pull, template.save,
+// template.import, sandbox.import, kit.pull or agent.update that has not
+// ended can be cancelled. The cancel of an OAuth login (secret.login or
+// mcp.login) and of an agent update needs the admin scope, as the start of
+// the operation.
 func (s *server) CancelOperation(w http.ResponseWriter, r *http.Request, id string) {
 	mgr, ok := s.manager(w, r)
 	if !ok {

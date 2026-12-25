@@ -684,6 +684,12 @@ func TestKitContextStart(t *testing.T) {
 			if len(kc.Profiles) != 1 || kc.Profiles[0].Path != want {
 				t.Fatalf("profiles %+v, want one at %s", kc.Profiles, want)
 			}
+			if !strings.HasPrefix(kc.Profiles[0].Section, kitContextGuidance+"\n"+agentContextFacts(sb)+"\n") {
+				t.Errorf("section %q has no facts about the sandbox", kc.Profiles[0].Section)
+			}
+			if sp.Guest.Context != nil {
+				t.Errorf("a kit sandbox has the context files %+v", sp.Guest.Context)
+			}
 			if !strings.Contains(kc.Profiles[0].Section, "\nUse the tool.\n") {
 				t.Errorf("section %q has no root guidance", kc.Profiles[0].Section)
 			}

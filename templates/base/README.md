@@ -19,7 +19,7 @@ To select one for a sandbox, use its name, for example
 All base templates have:
 
 - Debian stable (Debian 13 "trixie", slim image).
-- Git, GitHub CLI (`gh`), `make`, `jq`, `ripgrep`, `curl`, CA certificates
+- Git, GitHub CLI (`gh`), `make`, `jq`, `ripgrep`, `fdfind`, `curl`, CA certificates
   and the OpenSSH client.
 - Node.js and Python 3 (see the table of languages).
 - The non-root user `agent` with the home folder `/home/agent` and
@@ -82,7 +82,8 @@ Display, only in `full`:
   starts it only in a sandbox that has a display. See
   [the display guide](../../docs/display.md).
 - `xauth`, the DejaVu fonts, `xdotool`, `xsetroot` and `xwd`, from Debian.
-- No window manager. The apps show without window frames.
+- Openbox, a small window manager, from Debian. The guest agent starts it
+  with the display.
 
 ## Size
 

@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The agents in this file are not in the npm registry. Their vendors have
-// the SHA-256 of each file next to it.
+// the checksum of each file next to it, or in a manifest.
 
 // maxFileMetadata limits the metadata of a download host. A release of
 // GitHub with 100 files has less than 300 KiB.
@@ -70,6 +71,95 @@ func parseChecksum(b []byte) (string, error) {
 		return "", fail(ReasonMetadata, "the checksum file has no SHA-256 value")
 	}
 	return f[0], nil
+}
+
+// antigravity finds the newest version of the Antigravity CLI in the
+// manifests of its update service. The service has no list of versions, so
+// Sandpit can only use the newest version, the pinned one and the ones that
+// this computer used before.
+type antigravity struct{}
+
+const (
+	antigravityHost      = "antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+	antigravityManifests = "https://" + antigravityHost + "/manifests/"
+)
+
+// antigravityManifest is the part of a manifest that this package reads.
+type antigravityManifest struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	SHA512  string `json:"sha512"`
+}
+
+var (
+	sha512Value = regexp.MustCompile(`^[0-9a-f]{128}$`)
+	// antigravityBuild finds the version and the number of the build in the
+	// URL of a release archive.
+	antigravityBuild = regexp.MustCompile(`/([^/]+)-([0-9]{1,32})/linux-[a-z0-9]+/[a-z0-9_]+\.tar\.gz$`)
+)
+
+func (antigravity) manifest(ctx context.Context, s *Source, tp officialtemplates.Template, arch string) (*antigravityManifest, error) {
+	b, err := s.docs.Document(ctx, "the version list of "+tp.Agent, antigravityManifests+"linux_"+arch+".json", []string{antigravityHost + ":443"}, maxFileMetadata)
+	if err != nil {
+		return nil, err
+	}
+	var m antigravityManifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fail(ReasonMetadata, "read the version list: %w", err)
+	}
+	return &m, nil
+}
+
+func (a antigravity) latest(ctx context.Context, s *Source, tp officialtemplates.Template) (string, error) {
+	m, err := a.manifest(ctx, s, tp, "amd64")
+	if err != nil {
+		return "", err
+	}
+	return m.Version, nil
+}
+
+func (a antigravity) release(ctx context.Context, s *Source, tp officialtemplates.Template, version string) (map[string]string, error) {
+	arches := []string{"amd64", "arm64"}
+	ms := make([]*antigravityManifest, len(arches))
+	err := each(ctx, len(arches), func(ctx context.Context, i int) error {
+		m, err := a.manifest(ctx, s, tp, arches[i])
+		if err != nil {
+			return err
+		}
+		if m.Version != version {
+			return fail(ReasonNotFound, "it has only the newest version, %q for %s", clip(m.Version), arches[i])
+		}
+		if !sha512Value.MatchString(m.SHA512) {
+			return fail(ReasonMetadata, "the manifest for %s has no SHA-512 value", arches[i])
+		}
+		ms[i] = m
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	b := antigravityBuild.FindStringSubmatch(ms[0].URL)
+	if b == nil || b[1] != version {
+		return nil, fail(ReasonUnsupported, "the archive has the URL %q", clip(ms[0].URL))
+	}
+	const buildArg = "ANTIGRAVITY_CLI_BUILD"
+	arg, err := tp.VersionArg()
+	if err != nil {
+		return nil, err
+	}
+	pins, err := tp.PinsWith(map[string]string{arg: version, buildArg: b[2]})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{buildArg: b[2]}
+	for _, p := range pins {
+		i := slices.IndexFunc(ms, func(m *antigravityManifest) bool { return m.URL == p.URL })
+		if i < 0 {
+			return nil, fail(ReasonUnsupported, "the manifests do not have the file %s", p.URL)
+		}
+		out[p.Arg] = ms[i].SHA512
+	}
+	return out, nil
 }
 
 // dockerAgent finds the versions of Docker Agent in its GitHub releases.

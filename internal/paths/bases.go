@@ -29,19 +29,20 @@ type Base struct {
 func (p Paths) Bases() []Base {
 	return []Base{
 		{Name: "config", Dir: p.ConfigDir, Env: "SANDPIT_CONFIG_DIR", own: []string{
-			"settings.yaml", "policy.yaml", "ca.pem", "secrets.json", "secrets.json.lock", "secrets-index.json",
+			"settings.yaml", ".settings.yaml.lock", "policy.yaml", "ca.pem", "secrets.json", "secrets.json.lock", "secrets-index.json",
 			"custom-secrets.json", "secret-helpers.json", "env-trust.json", "desktop.yaml", "hooks", "tokens.json",
 			"hosts.yaml", "host-secrets.json", "host-secrets.json.lock", "host-secrets-index.json",
-			"mcp.yaml", "kit-grants.json", "helpers", "ssh",
+			"mcp.yaml", "kit-grants.json", "helpers", "ssh", "agents",
 		}},
 		{Name: "data", Dir: p.DataDir, Env: "SANDPIT_DATA_DIR", own: []string{
 			"templates", "sandboxes", "mirror", "remote-tls", "import", "daemon-id", "kit-builds.json",
-			"volumes", "host-mounts", "plugins", "skills", "agent-versions.json", "builds",
+			"volumes", "host-mounts", "plugins", "skills", "builds", "layout.json", "agent-versions.json",
 		}},
 		{Name: "state", Dir: p.StateDir, Env: "SANDPIT_STATE_DIR", own: []string{
 			"audit.jsonl", "audit.jsonl.*", "sandpitd.log", "sandpitd.log.*", "sandboxes", "plugins",
 			"version-check.json", "oauth-placeholders.json", "org-policy.json", "daemon-start.lock",
-			"desktop-update.json", "cli-shown.json",
+			"desktop-update.json", "desktop-folders.json", "update-check.json", ".update-check-*", "updates", "cli-shown.json", "setup",
+			"agent-builds", "guard",
 		}},
 		{Name: "runtime", Dir: p.RuntimeDir, Env: "SANDPIT_RUNTIME_DIR", own: []string{
 			"sandpitd.sock", "sandpitd-remote.sock", "sandpitd.pid", "sb", "build", "kit-tmpfs",

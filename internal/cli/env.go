@@ -8,13 +8,15 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
-	"github.com/itbm-labs/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -75,6 +77,10 @@ these entries.
 Up looks for sandpit.yaml in the current folder, then in each parent
 folder. The search stops after the first folder that has .git, or at your
 home folder. Give another file with -f FILE.
+
+A file sandpit.local.yaml next to sandpit.yaml holds your own values, for
+example other host ports. Up and down merge it with sandpit.yaml. Do not
+add this file to version control.
 
 An agent in a sandbox can change the file. So up shows the plan and asks
 before it applies a file that is new, or that changed after you accepted
@@ -194,6 +200,7 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 		}
 		defer unlock()
 	}
+	a.warnTrackedLocal(ctx, f)
 	plan, err := envfile.NewPlan(ctx, c, f, keys)
 	if err != nil {
 		return envError(err)
@@ -273,7 +280,8 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	out := &envOutput{a: a}
 	res, err := envfile.Apply(ctx, c, plan, envfile.ApplyOptions{
 		WaitKits: func(ctx context.Context, op *api.Operation) (*api.Operation, error) {
-			return a.waitKitOp(ctx, c, op.Id, "Creating the sandbox")
+			op, _, err := a.waitKitOp(ctx, c, op.Id, "Creating the sandbox")
+			return op, err
 		},
 		Prompter: a.envPrompter(),
 		Output:   out,
@@ -406,6 +414,19 @@ func (a *app) loadEnvFile(cmd *cobra.Command, o *envFileFlags, keys []string) (*
 		}
 	}
 	return f, nil
+}
+
+// warnTrackedLocal shows a warning when Git tracks the local file of f. The
+// values of one person are not for the other persons of the project.
+func (a *app) warnTrackedLocal(ctx context.Context, f *envfile.File) {
+	if f.Local == "" {
+		return
+	}
+	// With no git and with no work tree, there is nothing to tell.
+	if tracked, err := workspace.IsTracked(ctx, f.Local); err == nil && tracked {
+		a.warnf("Git tracks %s, a file for your own values. Run: git rm --cached %s. Then add %s to .gitignore.",
+			clean(f.Local), shellquote.Word(f.Local), clean(filepath.Base(f.Local)))
+	}
 }
 
 // envError returns an error of NewPlan. An error of the daemon keeps its
@@ -779,9 +800,11 @@ type envDriftJSON struct {
 
 // envSecretPlanJSON is a custom secret that up defines. It has no value.
 type envSecretPlanJSON struct {
-	Name   string `json:"name"`
-	Host   string `json:"host"`
-	Reason string `json:"reason"`
+	Name string `json:"name"`
+	// Host is the first of Hosts.
+	Host   string   `json:"host"`
+	Hosts  []string `json:"hosts"`
+	Reason string   `json:"reason"`
 }
 
 // envPlanJSONOf returns the JSON form of a plan.
@@ -811,7 +834,11 @@ func envPlanJSONOf(p *envfile.Plan, trust string, recreate bool) envPlanJSON {
 			j.Drift = append(j.Drift, envDriftJSON{Field: d.Field, File: d.File, Sandbox: d.Sandbox})
 		}
 		for _, sc := range it.Secrets {
-			j.Secrets = append(j.Secrets, envSecretPlanJSON{Name: sc.Name, Host: sc.Spec.Host, Reason: sc.Reason})
+			sj := envSecretPlanJSON{Name: sc.Name, Hosts: sc.Hosts(), Reason: sc.Reason}
+			if len(sj.Hosts) > 0 {
+				sj.Host = sj.Hosts[0]
+			}
+			j.Secrets = append(j.Secrets, sj)
 		}
 		for _, name := range it.RemoveMCP {
 			j.MCP = append(j.MCP, envMCPPlanJSON{Name: name, Action: "remove"})
@@ -858,9 +885,6 @@ func (a *app) printEnvResult(f *envfile.File, res *envfile.Result) error {
 	return t.flush()
 }
 
-// shellWord returns s as one word for a POSIX shell.
-func shellWord(s string) string { return termtext.ShellWord(s) }
-
 // envCommand returns the command line of env up or env down with the
 // extra flags, for a hint. It has -f FILE when the user gave a file.
 func envCommand(verb string, f *envfile.File, withFile bool, keys []string, extra string, recreate bool) string {
@@ -872,10 +896,10 @@ func envCommand(verb string, f *envfile.File, withFile bool, keys []string, extr
 		parts = append(parts, "--recreate")
 	}
 	if withFile {
-		parts = append(parts, "-f", shellWord(f.Path))
+		parts = append(parts, "-f", shellquote.Word(f.Path))
 	}
 	for _, k := range keys {
-		parts = append(parts, shellWord(k))
+		parts = append(parts, shellquote.Word(k))
 	}
 	return strings.Join(parts, " ")
 }

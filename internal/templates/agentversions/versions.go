@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -312,35 +313,11 @@ func (v *Versions) save() error {
 	return writeFileAtomic(v.path, append(b, '\n'))
 }
 
-// writeFileAtomic writes a file with mode 0600: it writes a temporary file
-// in the same folder, syncs it and renames it. It makes the folder when
-// necessary.
-func writeFileAtomic(name string, data []byte) (err error) {
-	dir := filepath.Dir(name)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+// writeFileAtomic writes a file with mode 0600 in one step. It makes the
+// folder when necessary.
+func writeFileAtomic(name string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(name)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), name)
+	return atomicfile.Write(name, data, 0o600)
 }

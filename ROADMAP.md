@@ -18,8 +18,9 @@ read [CONTRIBUTING.md](CONTRIBUTING.md), and write in the issue first.
 
 ## Next
 
-- **Package sources:** apt and dnf repositories and a Homebrew tap, so that
-  the package manager finds new versions.
+- **Package sources:** apt and dnf repositories, an AUR package and a Homebrew
+  tap, so that the package manager finds new versions. The release workflow can
+  make them. They are off until the project has the keys and the accounts.
 - **The desktop app** in the release files.
 - **The SDKs** on npm and PyPI.
 - **Arm64 tests** that boot a libkrun microVM. Today, CI only builds the

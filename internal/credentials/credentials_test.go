@@ -35,7 +35,7 @@ const (
 // aws_test.go.
 var oneKeyServices = []string{"anthropic", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"}
 
-func newTestStore(t *testing.T, values map[string]string) secrets.Store {
+func newTestStore(t testing.TB, values map[string]string) secrets.Store {
 	t.Helper()
 	s := secrets.NewMemory()
 	for name, v := range values {
@@ -110,7 +110,7 @@ func TestServices(t *testing.T) {
 	if !slices.IsSorted(names) {
 		t.Errorf("Services not sorted: %v", names)
 	}
-	want := []string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
+	want := []string{"anthropic", "aws", "copilot", "cursor", "factory", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("Services = %v, want %v", names, want)
 	}
@@ -138,6 +138,8 @@ func TestServices(t *testing.T) {
 			"runtime.us-east-1.kiro.dev", "runtime.eu-central-1.kiro.dev",
 			"management.us-east-1.kiro.dev", "management.eu-central-1.kiro.dev",
 		}},
+		"cursor":  {[]string{"CURSOR_API_KEY"}, []string{"api2.cursor.sh"}},
+		"factory": {[]string{"FACTORY_API_KEY"}, []string{"api.factory.ai"}},
 	}
 	for name, w := range spec {
 		s, ok := LookupService(name)
@@ -481,6 +483,45 @@ func TestInjectSandboxScopeAndNewValue(t *testing.T) {
 	check("sk-proj-NEWGLOBALVALUE")
 }
 
+// accountStore is a store with the account of each service of a sandbox.
+type accountStore struct {
+	secrets.Store
+	accounts *secrets.Accounts
+}
+
+func (s accountStore) Account(sandbox, service string) string {
+	return s.accounts.Get(sandbox, service)
+}
+
+// TestInjectAccount checks that a sandbox with an account gets the secret of
+// the account, and never the global secret.
+func TestInjectAccount(t *testing.T) {
+	store := accountStore{newTestStore(t, map[string]string{"openai": realOpenAI}), secrets.NewAccounts()}
+	store.accounts.Set("my-sandbox", map[string]string{"openai": "work"})
+	inj, sb := NewInjector(store), newTestSandbox(t)
+	check := func(want string) {
+		t.Helper()
+		req := newRequest(t, "GET", "https://api.openai.com/v1/models", "")
+		req.Header.Set("Authorization", "Bearer guest")
+		if m, err := inj.Prepare(req, sb, "api.openai.com", true); err != nil || m != nil {
+			t.Fatalf("Prepare = %v, %v", m, err)
+		}
+		if got := req.Header.Get("Authorization"); got != "Bearer "+want {
+			t.Errorf("Authorization = %q, want Bearer %s", got, want)
+		}
+	}
+	// The account has no secret: no injection, and not the global secret.
+	check("guest")
+	if err := store.Set(secrets.AccountScope("work"), "openai", []byte("sk-proj-WORKVALUE")); err != nil {
+		t.Fatal(err)
+	}
+	check("sk-proj-WORKVALUE")
+	if err := store.Set("my-sandbox", "openai", []byte("sk-proj-SANDBOXVALUE")); err != nil {
+		t.Fatal(err)
+	}
+	check("sk-proj-SANDBOXVALUE")
+}
+
 func TestNoSecretNoInjection(t *testing.T) {
 	inj := NewInjector(newTestStore(t, nil))
 	sb := newTestSandbox(t)
@@ -671,6 +712,29 @@ func TestMisuse(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestGoogleOtherKey checks that a request with the google secret loses each
+// other key of the sandbox: the API takes a key also in the query and an
+// OAuth token in the Authorization header.
+func TestGoogleOtherKey(t *testing.T) {
+	sb := newTestSandbox(t)
+	inj := NewInjector(newTestStore(t, allSecrets()))
+	r := newRequest(t, "POST", "https://generativelanguage.googleapis.com/upload/v1beta/files?alt=json&key=AIzaOTHER&k%65y=AIzaOTHER&x=1", "data")
+	r.Header.Set("Authorization", "Bearer ya29.OTHER")
+	r.Header.Set("X-Goog-Api-Key", "AIzaOTHER")
+	if m, err := inj.Prepare(r, sb, "generativelanguage.googleapis.com:443", true); m != nil || err != nil {
+		t.Fatal(m, err)
+	}
+	if got := r.Header.Get("X-Goog-Api-Key"); got != realGoogle {
+		t.Errorf("x-goog-api-key %q", got)
+	}
+	if got := r.Header.Get("Authorization"); got != "" {
+		t.Errorf("authorization %q", got)
+	}
+	if r.URL.RawQuery != "alt=json&x=1" {
+		t.Errorf("query %q", r.URL.RawQuery)
 	}
 }
 
@@ -969,7 +1033,7 @@ func FuzzPrepare(f *testing.F) {
 		_ = store.Set(secrets.ScopeGlobal, "tok", []byte(customReal))
 		_ = store.Set(secrets.ScopeGlobal, "copilot", []byte(copilotReal))
 		custom, _ := OpenCustomStore("")
-		if _, err := custom.Put(Custom{Scope: secrets.ScopeGlobal, Name: "tok", Host: "api.example.com", Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
+		if _, err := custom.Put(Custom{Scope: secrets.ScopeGlobal, Name: "tok", Hosts: []string{"api.example.com"}, Places: CustomPlaces(), Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
 			t.Fatal(err)
 		}
 		sb := &Sandbox{Name: "fz", Bindings: []Binding{
