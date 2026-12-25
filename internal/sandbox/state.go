@@ -240,6 +240,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.Labels = maps.Clone(sb.Labels)
 	c.Helper = sb.Helper.clone()
 	c.Kit = sb.Kit.clone()
+	c.Caches = sb.Caches.clone()
 	if sb.Clone != nil {
 		cl := *sb.Clone
 		c.Clone = &cl

@@ -193,6 +193,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		spec.Mounts = append(spec.Mounts, kitStorageMounts(kr)...)
 		spec.Mounts = append(spec.Mounts, kitSkillMounts(kr)...)
 	}
+	m.mountPackageCaches(e, spec)
 	// The agent files only at a start: GuestTokens can refresh a token,
 	// and Prepare at a create does not need the files.
 	spec.Guest.Files = m.startFiles(sb)

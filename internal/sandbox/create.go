@@ -165,6 +165,19 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
+	caches, cacheScope, xerr := checkCacheNames(req.Caches, req.CacheScope)
+	switch {
+	case xerr != nil:
+		return nil, xerr
+	case len(caches) == 0:
+	case req.helper != nil:
+		return nil, errInvalid("", "an MCP helper sandbox cannot have package caches")
+	case kitReq != nil || mv.hasKits():
+		return nil, errInvalid("A kit can ask for its own storage with the capability volume@1.", "a sandbox with kits cannot have package caches")
+	case cacheScope == CacheScopeProject && !hasWorkspace(mode):
+		return nil, errInvalid("Give a workspace. To share the caches between all projects, use --cache-scope all.",
+			"a sandbox with no workspace has no project for its package caches")
+	}
 	tplRef := ""
 	if mv != nil {
 		// The template is in the store.
@@ -332,6 +345,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		// The package caches are also fixed at create.
+		if xerr := checkReuseCaches(reuse.sb, caches, cacheScope); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
 		start := req.Start
@@ -385,6 +403,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		NoMCP:     req.NoMCP,
 	}
 	setHelperFields(sb, req.helper)
+	sb.Caches = m.newPackageCaches(sb, caches, cacheScope, ws)
+	if cacheScope == CacheScopeAll {
+		sb.Warnings = append(sb.Warnings, "The package caches of the sandbox are shared between all projects. Code in one sandbox can change a package that a sandbox of another project uses.")
+	}
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
 	}

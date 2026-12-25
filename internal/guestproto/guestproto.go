@@ -285,6 +285,10 @@ type Config struct {
 	// Display turns on the virtual display of the sandbox (see
 	// display.go). Nil means no display.
 	Display *DisplayConfig `json:"display,omitempty"`
+	// MountParents are the guest paths of mounts whose mount points the
+	// backend made as root. The folders above them in AgentHome go to the
+	// agent user, so that a program can make other files there.
+	MountParents []string `json:"mount_parents,omitempty"`
 }
 
 // Request is the first frame of a stream.

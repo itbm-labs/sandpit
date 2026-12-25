@@ -518,6 +518,9 @@ type Sandbox struct {
 	// create sets it, and a recreate changes it. KitState gives the kit
 	// state.
 	Kit *KitSummary `json:"kit,omitempty"`
+	// Caches are the package caches of the sandbox (pkgcache.go), or nil.
+	// The create sets them.
+	Caches *PackageCaches `json:"caches,omitempty"`
 	// ForkedFrom is the sandbox that a fork made this sandbox from, or nil.
 	ForkedFrom *ForkSource `json:"forked_from,omitempty"`
 	// Checkpoints is filled by Get and List: the number of checkpoints.
@@ -598,6 +601,12 @@ type CreateRequest struct {
 	KitOptions *KitOptions
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
+	// Caches are the names of the package caches (PackageCacheNames) that
+	// the new sandbox shares with other sandboxes, and CacheScope tells with
+	// which ones. Empty means CacheScopeProject, which needs a Workspace. A
+	// kit sandbox and a helper sandbox have no package caches.
+	Caches     []string
+	CacheScope CacheScope
 
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).

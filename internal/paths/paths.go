@@ -262,6 +262,10 @@ func (p Paths) KitBuildsFile() string { return filepath.Join(p.DataDir, "kit-bui
 // removed.
 func (p Paths) VolumesDir() string { return filepath.Join(p.DataDir, "volumes") }
 
+// PackageCachesDir holds the package caches that sandboxes share. A cache
+// stays when its sandboxes are removed.
+func (p Paths) PackageCachesDir() string { return filepath.Join(p.DataDir, "package-caches") }
+
 // HostMountsDir holds the host mounts of kits.
 func (p Paths) HostMountsDir() string { return filepath.Join(p.DataDir, "host-mounts") }
 

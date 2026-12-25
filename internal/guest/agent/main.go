@@ -325,6 +325,7 @@ func (a *agent) setHostname() {
 func (a *agent) boot() {
 	a.step("install the Sandpit CA", a.bootCA)
 	a.step("prepare the agent user", a.bootUser)
+	a.step("give the mount folders to the agent user", a.bootMountParents)
 	a.step("make the working folder", a.bootWorkdir)
 	a.step("write the Git identity", a.bootGit)
 	a.step("prepare the SSH agent socket", a.bootSSHAgent)

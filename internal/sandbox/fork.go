@@ -758,6 +758,9 @@ func (r *forkRun) request() (CreateRequest, []policy.Rule, error) {
 			req.Labels[k] = v
 		}
 	}
+	if sb.Caches != nil {
+		req.Caches, req.CacheScope = slices.Clone(sb.Caches.Names), sb.Caches.Scope
+	}
 	if hostWorkspace(sb) {
 		req.Shadows = workspaceExclude(sb)
 	}

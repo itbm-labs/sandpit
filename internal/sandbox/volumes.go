@@ -825,11 +825,16 @@ func (m *manager) removeStorageTree(ctx context.Context, dir string) error {
 	return os.RemoveAll(dir)
 }
 
-// storageUsage returns the bytes of the regular files in the folder dir.
-// It reads the folder through os.Root, so it never leaves dir. A folder
-// that it cannot read in full, or with more than maxUsageEntries entries,
-// gives false.
+// storageUsage is folderUsage for a folder of at most maxUsageEntries
+// entries.
 func storageUsage(dir string) (int64, bool) {
+	return folderUsage(context.Background(), dir, maxUsageEntries)
+}
+
+// folderUsage returns the bytes of the regular files in the folder dir. It
+// reads the folder through os.Root, so it never leaves dir. A folder that it
+// cannot read in full, or with more than maxEntries entries, gives false.
+func folderUsage(ctx context.Context, dir string, maxEntries int) (int64, bool) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return 0, false
@@ -844,7 +849,7 @@ func storageUsage(dir string) (int64, bool) {
 			return fs.SkipAll
 		}
 		entries++
-		if entries > maxUsageEntries {
+		if entries > maxEntries || ctx.Err() != nil {
 			complete = false
 			return fs.SkipAll
 		}
