@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 )
@@ -173,43 +174,10 @@ func readState(dir, id string) (*Sandbox, agentState, error) {
 	return parseState(data, id)
 }
 
-// writeFileAtomic writes a file with mode 0600: it writes a temporary file
-// in the same folder, syncs it and renames it.
+// writeFileAtomic replaces a file in one step, with mode 0600. It does not
+// make the folder: a late write must not bring back a removed sandbox.
 func writeFileAtomic(name string, data []byte) error {
-	dir := filepath.Dir(name)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(name)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			tmp.Close()
-			os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, name); err != nil {
-		return err
-	}
-	ok = true
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		d.Close()
-	}
-	return nil
+	return atomicfile.Write(name, data, 0o600)
 }
 
 // isAbsClean tells if p is a clean absolute slash path.

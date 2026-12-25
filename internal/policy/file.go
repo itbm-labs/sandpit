@@ -10,7 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 )
 
 // The policy file marks a rule that an approval added with the key
@@ -474,48 +474,12 @@ func readPolicyFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// writeFileAtomic writes data to a temporary file in the folder of path,
-// and renames it to path. The file has mode 0600. When path is a symbolic
+// writeFileAtomic replaces the file at path in one step, with mode 0600. It
+// makes the folder with mode 0700 if necessary. When path is a symbolic
 // link, it replaces the target of the link.
-func writeFileAtomic(path string, data []byte) (err error) {
-	target := path
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		if real, err := realpath.Eval(path); err == nil {
-			target = real
-		}
-	}
-	dir := filepath.Dir(target)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
-		}
-	}()
-	if err = tmp.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err = tmp.Write(data); err != nil {
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(tmp.Name(), target); err != nil {
-		return err
-	}
-	if d, derr := os.Open(dir); derr == nil {
-		d.Sync() //nolint:errcheck // Best effort: the rename is done.
-		d.Close()
-	}
-	return nil
+	return atomicfile.Write(path, data, 0o600)
 }

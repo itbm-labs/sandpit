@@ -429,6 +429,9 @@ The desktop app changes the default backend and the default resources in
 
 - The daemon writes the change to `settings.yaml`, and keeps the comments
   and the other keys of the file.
+- The file can be a symbolic link, for example to a folder with your
+  dotfiles. The daemon keeps the link and changes the target. The same is
+  true for `policy.yaml`, `mcp.yaml` and `hosts.yaml`.
 - The change applies at once to the sandboxes that you make after it. No
   reload is necessary.
 - A resource value of `0` removes its key from the file, so the default of
