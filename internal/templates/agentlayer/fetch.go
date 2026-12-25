@@ -25,6 +25,8 @@ const (
 	// maxAttempts is the number of requests that can fail one after the
 	// other with no new data.
 	maxAttempts = 5
+	// documentAttempts is maxAttempts for a Document.
+	documentAttempts = 3
 	// progressEvery is the time between two progress lines of a download.
 	progressEvery = 2 * time.Second
 
@@ -94,9 +96,11 @@ type file struct {
 	body io.ReadCloser
 	stop context.CancelCauseFunc
 	rctx context.Context
-	// failed counts the attempts with no new data.
-	failed int
-	err    error
+	// failed counts the attempts with no new data. The file ends with an
+	// error after attempts of them.
+	failed   int
+	attempts int
+	err      error
 
 	progress func(string)
 	last     time.Time
@@ -108,7 +112,7 @@ func (m *Maker) open(ctx context.Context, d *officialtemplates.Download, progres
 	if err != nil {
 		return nil, fmt.Errorf("agentlayer: %s: %w", d.Name, err)
 	}
-	f := &file{m: m, ctx: ctx, d: d, host: u.Hostname(), size: -1, progress: progress, last: time.Now()}
+	f := &file{m: m, ctx: ctx, d: d, host: u.Hostname(), size: -1, attempts: maxAttempts, progress: progress, last: time.Now()}
 	switch d.Algorithm {
 	case "sha256":
 		f.h = sha256.New()
@@ -128,6 +132,37 @@ func (m *Maker) open(ctx context.Context, d *officialtemplates.Download, progres
 	return f, nil
 }
 
+// Document downloads a small text of a vendor, for example the metadata of
+// an npm package. name names the text in errors. It has the rules of a
+// download: https, only the hosts ("host:port") of the list, also after a
+// redirect, and new attempts when the connection breaks. A text with more
+// than limit bytes is an error. An error of the download is an *Error.
+//
+// No checksum protects a Document, so the caller must check its content.
+func (m *Maker) Document(ctx context.Context, name, rawURL string, hosts []string, limit int64) ([]byte, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("agentlayer: %s: %w", name, err)
+	}
+	d := &officialtemplates.Download{Name: name, URL: rawURL, Hosts: hosts}
+	f := &file{
+		m: m, ctx: ctx, d: d, host: u.Hostname(), h: sha256.New(), size: -1, attempts: documentAttempts,
+		progress: func(string) {}, last: time.Now(),
+	}
+	if err := f.connect(); err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, f.fail(ReasonContent, fmt.Errorf("it has more than the limit of %s", formatBytes(limit)))
+	}
+	return b, nil
+}
+
 func (f *file) fail(r Reason, err error) *Error {
 	return &Error{Reason: r, Name: f.d.Name, Host: f.host, Err: err}
 }
@@ -142,7 +177,7 @@ func (f *file) connect() error {
 		if f.ctx.Err() != nil {
 			return f.ctx.Err()
 		}
-		if f.failed++; !again || f.failed >= maxAttempts {
+		if f.failed++; !again || f.failed >= f.attempts {
 			return err
 		}
 		if err := f.m.sleep(f.ctx, time.Second<<(f.failed-1)); err != nil {
@@ -285,7 +320,7 @@ func (f *file) read(p []byte) (int, error) {
 		}
 		cause := f.cause(f.rctx, err)
 		f.closeBody()
-		if f.failed++; f.failed >= maxAttempts {
+		if f.failed++; f.failed >= f.attempts {
 			return 0, f.fail(ReasonNetwork, fmt.Errorf("the connection stopped after %s: %w", formatBytes(f.off), cause))
 		}
 		f.progress(fmt.Sprintf("downloading %s: the connection stopped after %s; trying again", f.d.Name, formatBytes(f.off)))

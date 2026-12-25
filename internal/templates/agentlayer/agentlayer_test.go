@@ -660,3 +660,51 @@ func TestWriteLinkErrors(t *testing.T) {
 		}
 	}
 }
+
+// A document has the rules of a download, but no checksum.
+func TestDocument(t *testing.T) {
+	const limit = 16
+	get := func(m *Maker, path string) ([]byte, error) {
+		return m.Document(t.Context(), "the metadata of x", "https://files.example.com"+path, []string{testHost}, limit)
+	}
+	s, m := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			_, _ = io.WriteString(w, strings.Repeat("a", limit))
+		case "/large":
+			_, _ = io.WriteString(w, strings.Repeat("a", limit+1))
+		case "/away":
+			http.Redirect(w, r, "https://evil.example.com/ok", http.StatusFound)
+		case "/down":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	b, err := get(m, "/ok")
+	if err != nil || string(b) != strings.Repeat("a", limit) {
+		t.Fatalf("got %q, %v", b, err)
+	}
+	_, err = get(m, "/large")
+	wantReason(t, err, ReasonContent, "the download of the metadata of x from files.example.com is not valid: it has more than the limit")
+	_, err = get(m, "/away")
+	wantReason(t, err, ReasonRedirect, "evil.example.com")
+	_, err = get(m, "/none")
+	if e := wantReason(t, err, ReasonStatus, "cannot download the metadata of x"); e.Status != http.StatusNotFound {
+		t.Errorf("status %d", e.Status)
+	}
+	before := len(s.requests())
+	_, err = get(m, "/down")
+	wantReason(t, err, ReasonStatus, "502")
+	if n := len(s.requests()) - before; n != documentAttempts {
+		t.Errorf("%d requests, want %d", n, documentAttempts)
+	}
+	if _, err := m.Document(t.Context(), "x", "http://files.example.com/ok", []string{testHost}, limit); err == nil {
+		t.Error("an http URL gives no error")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := m.Document(ctx, "x", "https://files.example.com/ok", []string{testHost}, limit); !errors.Is(err, context.Canceled) {
+		t.Errorf("a cancelled request: %v", err)
+	}
+}
