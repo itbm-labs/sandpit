@@ -15,6 +15,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
@@ -238,8 +239,14 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 			return err
 		}
 	}
+	if err := a.buildEnvKits(cmd, plan, o.recreate); err != nil {
+		return err
+	}
 	out := &envOutput{a: a}
 	res, err := envfile.Apply(ctx, c, plan, envfile.ApplyOptions{
+		WaitKits: func(ctx context.Context, op *api.Operation) (*api.Operation, error) {
+			return a.waitKitOp(ctx, c, op.Id, "Creating the sandbox")
+		},
 		Prompter: a.envPrompter(),
 		Output:   out,
 		Recreate: o.recreate,
@@ -262,6 +269,30 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 		return &sandpitError{msg: err.Error(), hint: hint}
 	}
 	return err
+}
+
+// buildEnvKits builds the kit folders of the creates of the plan, and puts
+// the references of the new kits in the requests. It runs after the user
+// trusted the file, because a build runs the code of the kit in a builder
+// sandbox.
+func (a *app) buildEnvKits(cmd *cobra.Command, plan *envfile.Plan, recreate bool) error {
+	for _, it := range plan.Creates(recreate) {
+		if it.Request.Kits == nil {
+			continue
+		}
+		refs := *it.Request.Kits
+		for i, k := range refs {
+			if !isFolderKit(k.Ref) {
+				continue
+			}
+			built, err := a.folderKit(cmd, k)
+			if err != nil {
+				return err
+			}
+			refs[i] = built
+		}
+	}
+	return nil
 }
 
 // envDown runs "sandpit env down".

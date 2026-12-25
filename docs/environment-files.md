@@ -150,6 +150,8 @@ Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port .
 | `shadows` | Workspace paths that get a folder on the sandbox disk, for example `node_modules`. Not in clone mode. | None. |
 | `env` | Environment variables of the agent, as a map. | None. |
 | `agent_args` | Arguments of the agent, as a list. | None. |
+| `kits` | The [kits](kits.md) of the sandbox. See [Kits of an entry](#kits-of-an-entry). | None. |
+| `reject_capabilities` | Optional capability types of the kits to turn off, for example `[clipboard@1]`. Needs `kits`. | None. |
 | `ports` | Published ports, with the syntax of `sandpit port publish`. TCP only. See [Published ports](ports.md). | None. |
 | `network` | Network rules of the sandbox. See [Network rules](#network-rules). | None. |
 | `secrets` | Secrets of the sandbox. See [Secrets](#secrets). | None. |
@@ -166,6 +168,35 @@ Other rules:
 - Two entries cannot have the same name.
 - When two entries have the same agent, workspace and mode, each one must
   have a name.
+
+### Kits of an entry
+
+`kits` adds kits to the agent of the entry, in the order of the list. An
+item is a reference, or a mapping with `ref` and `args`:
+
+```yaml
+sandboxes:
+  web:
+    agent: claude
+    kits:
+      - ghcr.io/acme/tools-kit:2
+      - ref: ./kits/lint
+        args: {level: strict}
+```
+
+- A kit folder starts with `./`, `../`, `~/` or `/`. `env up` builds it
+  before the create, as `--kit ./kits/lint` does. A relative path starts at
+  the folder of the file.
+- `oci-layout:PATH[:TAG]` names an OCI layout.
+- To make a sandbox from a workload kit, put the workload kit first, and
+  give no `template`. See
+  [Make a sandbox from kits](kits.md#make-a-sandbox-from-kits).
+- Do not write a secret in `args`.
+
+`env up` shows each kit in the plan. The trust question covers the text of
+the file, not the content of a kit. For the content, the daemon asks a
+second question: it shows the permissions of the kits that no grant covers.
+See [Permissions](kits.md#permissions-grants-and-approvals).
 
 ### Network rules
 
@@ -479,14 +510,16 @@ Warning: web: drift: shadows is none in the sandbox, and node_modules in the fil
 ```
 
 These fields can drift: `name` (for a sandbox found by its labels),
-`agent`, `mode`, `workspace`, `template`, `backend`, `resources.cpus`,
+`agent`, `mode`, `workspace`, `template`, `kits`, `backend`, `resources.cpus`,
 `resources.memory`, `resources.disk`, `mounts`, `shadows`,
 `ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm` and `display`. The
 backend `microvm` matches each microVM backend, and `auto` matches all
 backends. Extra mounts of the sandbox are not drift.
 
 The API does not show `env` and `agent_args`, so `env up` does not find a
-change of them. The prefix of a custom secret is not compared either.
+change of them. The prefix of a custom secret is not compared either. For
+`kits`, it compares the references, not the `args` and not the content of a
+kit folder.
 Recreate the sandbox to apply such a change.
 
 With `--recreate`, `env up` asks for each sandbox with drift. Then it

@@ -55,6 +55,10 @@ type ApplyOptions struct {
 	// CreateError, when set, changes the error of a create. The caller can
 	// so tell the user what to do with an older daemon.
 	CreateError func(ctx context.Context, err error) error
+	// WaitKits, when set, waits for the create operation of a sandbox with
+	// kits, and asks the user to approve the permissions of the kits. Else
+	// the approval waits in the daemon.
+	WaitKits func(ctx context.Context, op *api.Operation) (*api.Operation, error)
 	// beforeCreate, when set, runs before each create. The tests use it to
 	// change the host between the plan and the create.
 	beforeCreate func(ctx context.Context, req api.SandboxCreate) error
@@ -379,7 +383,11 @@ func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sa
 	if err != nil {
 		return nil, createError(err)
 	}
-	done, err := a.wait(ctx, it.Key, op)
+	wait := func() (*api.Operation, error) { return a.wait(ctx, it.Key, op) }
+	if it.Request.Kits != nil && a.o.WaitKits != nil {
+		wait = func() (*api.Operation, error) { return a.o.WaitKits(ctx, op) }
+	}
+	done, err := wait()
 	if err != nil {
 		if done != nil && done.State == api.OperationStateFailed {
 			// The daemon removed the sandbox again.

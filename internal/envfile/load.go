@@ -388,6 +388,7 @@ func (d *decoder) sandboxes(n *yaml.Node, field string, f *File) error {
 var specKeys = []string{
 	"agent", "name", "workspace", "mode", "template", "backend", "resources", "mounts", "shadows",
 	"env", "agent_args", "ports", "network", "secrets", "ssh_agent", "setup", "mcp", "display",
+	"kits", "reject_capabilities",
 }
 
 func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
@@ -448,6 +449,17 @@ func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
 			s.MCP = &names
 		case "display":
 			s.Display, err = d.display(v, sub)
+		case "kits":
+			err = d.items(v, sub, func(_ int, item *yaml.Node, f string) error {
+				var k Kit
+				if err := d.kit(item, f, &k); err != nil {
+					return err
+				}
+				s.Kits = append(s.Kits, k)
+				return nil
+			})
+		case "reject_capabilities":
+			s.RejectCapabilities, err = d.list(v, sub)
 		}
 		return err
 	})

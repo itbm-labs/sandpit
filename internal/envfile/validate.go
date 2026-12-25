@@ -253,6 +253,7 @@ func (v *validator) spec(s *Spec, field string) {
 	v.secrets(s, field+".secrets")
 	v.sshAgent(s, field+".ssh_agent")
 	v.mcpSelect(s, field+".mcp")
+	v.kits(s, field)
 	if s.Display != "" {
 		if _, err := display.ParseSize(s.Display); err != nil {
 			v.add(field+".display", "%s", err.Error())

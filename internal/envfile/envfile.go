@@ -238,6 +238,12 @@ type Spec struct {
 	// WIDTHxHEIGHT. Empty means no display. "display: true" in the file
 	// gives the default size.
 	Display string `json:"display,omitempty"`
+	// Kits are the kits of the sandbox. Mixin kits add to the agent. A
+	// workload kit comes first and replaces it.
+	Kits []Kit `json:"kits,omitempty"`
+	// RejectCapabilities are the optional capability types of the kits to
+	// turn off.
+	RejectCapabilities []string `json:"reject_capabilities,omitempty"`
 }
 
 // Resources are the resource limits of an entry. Zero values mean the

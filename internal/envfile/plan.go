@@ -262,7 +262,7 @@ func (it *Item) Changes() []Change {
 		add(false, "%s", what)
 		for _, x := range it.Sensitive {
 			if strings.HasPrefix(x, "the workspace") || strings.HasPrefix(x, "the mount") ||
-				strings.HasPrefix(x, "forwards") || strings.HasPrefix(x, "uses the gvisor") {
+				strings.HasPrefix(x, "forwards") || strings.HasPrefix(x, "uses the gvisor") || strings.HasPrefix(x, "adds the kit") {
 				add(true, "%s", x)
 			}
 		}
@@ -575,6 +575,7 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 	if size, ok := s.displaySize(); ok {
 		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
 	}
+	f.kitRequest(s, &req)
 	return req, nil
 }
 
@@ -721,6 +722,16 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 			}
 			out = append(out, fmt.Sprintf("the mount %s -> %s (%s) is outside the folder of the file",
 				cleanText(m.Source, 1024), cleanText(m.Destination, 1024), access))
+		}
+	}
+	if req.Kits != nil {
+		for _, k := range *req.Kits {
+			// The daemon asks for the permissions of the kit at the create.
+			text := "adds the kit " + quote(k.Ref, 1024)
+			if IsKitFolder(k.Ref) {
+				text += ", which the create builds"
+			}
+			out = append(out, text)
 		}
 	}
 	for _, h := range s.Network.Allow {
@@ -969,9 +980,17 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 		if n, err := imageref.Normalise(want); err == nil {
 			want = n
 		}
-		if want != sb.Template.Ref && s.Template != sb.Template.Ref {
-			add("template", quote(s.Template, 256), sb.Template.Ref)
+		have := sb.Template.Ref
+		if k := sb.Kit; k != nil && boolOr(k.AgentBase) {
+			// The template under the mixin kits.
+			have = str(k.AgentTemplate)
 		}
+		if want != have && s.Template != have {
+			add("template", quote(s.Template, 256), have)
+		}
+	}
+	if file, have, ok := kitDrift(req, sb); ok {
+		add("kits", cleanText(file, 512), have)
 	}
 	switch s.Backend {
 	case "", "auto":
