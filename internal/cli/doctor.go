@@ -861,9 +861,15 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 		d.Status, d.Message = checkFail, err.Error()
 		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	info, err := cl.SystemInfo(cctx)
+	// The state comes from a health check, which a daemon that works
+	// answers at once: a daemon that hangs is not a missing daemon.
+	state, err := probeDaemon(ctx, cl, answerWait)
+	var info *api.SystemInfo
+	if err == nil {
+		cctx, cancel := context.WithTimeout(ctx, answerWait)
+		defer cancel()
+		info, err = cl.SystemInfo(cctx)
+	}
 	if err != nil {
 		var fe *client.ForeignDaemonError
 		if errors.As(err, &fe) {
@@ -873,11 +879,29 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			d.Hint = "Stop that process. Then start the daemon with: sandpit daemon start"
 			return []check{d, a.checkSSHAgent(ctx, nil)}
 		}
-		d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
+		switch state {
+		case daemonMissing:
+			d.Status, d.Message, d.Hint = checkWarn, "does not run: no process listens at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
+		case daemonHangs:
+			d.Status, d.Message, d.Hint = checkFail, "runs, but it did not answer within "+answerWait.String()+" at "+cl.Socket(), "Restart it with: sandpit daemon restart. The sandboxes keep running."
+			if pid := a.daemonPID(); pid > 0 {
+				d.Message = fmt.Sprintf("runs with PID %d, but it did not answer within %s at %s", pid, answerWait, cl.Socket())
+			}
+		default:
+			_, msg, _ := classify(err)
+			d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket()+": "+msg, "Look at the log: sandpit daemon logs --tail 20"
+		}
 		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
 	d.Status, d.Message = checkOK, fmt.Sprintf("version %s at %s", info.Version, cl.Socket())
 	out := []check{d}
+	if a.isLocal(cl) && info.Version != version.Version {
+		out = append(out, check{Name: "version", Status: checkWarn, Hint: versionHint,
+			Message: fmt.Sprintf("the CLI has version %s and the daemon has version %s", version.Version, info.Version)})
+	}
+	if a.isLocal(cl) && a.probes.uid() == 0 {
+		out = append(out, check{Name: "daemon user", Status: checkWarn, Message: "the daemon runs as root", Hint: rootDaemonHint})
+	}
 	if a.probes.goos == "windows" {
 		out = append(out, checkPipe(cl.Socket(), info))
 	}

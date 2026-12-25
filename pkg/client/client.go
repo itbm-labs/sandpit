@@ -170,6 +170,18 @@ func (e *UnreachableError) Unwrap() error { return e.Err }
 // Is matches ErrUnreachable.
 func (e *UnreachableError) Is(target error) bool { return target == ErrUnreachable }
 
+// NotRunning tells if no daemon runs at the address: the socket or the
+// named pipe does not exist, or it refuses the connection. For a remote
+// daemon that the client reaches with ssh, it is always false.
+func (e *UnreachableError) NotRunning() bool {
+	var start *sshStartError
+	var se *SSHError
+	if errors.As(e.Err, &start) || errors.As(e.Err, &se) {
+		return false
+	}
+	return errors.Is(e.Err, errNoPipe) || errors.Is(e.Err, syscall.ENOENT) || neterr.Is(e.Err, syscall.ECONNREFUSED)
+}
+
 // errNoPipe tells that the named pipe of the daemon does not exist, which
 // means that no daemon listens on it. Only the dial on Windows gives it.
 var errNoPipe = errors.New("the named pipe does not exist")

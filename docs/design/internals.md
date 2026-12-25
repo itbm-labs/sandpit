@@ -329,8 +329,10 @@ On Windows, the four base folders are in `%LOCALAPPDATA%\sandpit` (see
 [Windows](#windows)).
 
 The sandbox ID is 12 lower-case hex digits from crypto/rand. Unix socket
-paths must stay shorter than 108 bytes; this is why the runtime folder of a
-sandbox is `<runtime>/sb/<id>`.
+paths must stay shorter than 108 bytes (104 on macOS); this is why the
+runtime folder of a sandbox is `<runtime>/sb/<id>`. The daemon and `sandpit
+daemon start` refuse a runtime folder with a path that is too long for the
+sockets in it (`paths.CheckRuntimeDirLength`).
 
 One daemon owns these folders. At start, `daemon.acquireInstance` takes a
 `flock` on `<runtime>/sandpitd.pid` (it opens the path again when a stopping
@@ -342,6 +344,20 @@ symbolic link, belongs to another user or that others can write to; the
 daemon (`Ensure`) and the SDK (for the local daemon) call it. The SDK also
 reads `SO_PEERCRED` of the socket and refuses a server of another user
 (root passes).
+
+Each command of the CLI that needs the local daemon starts it when no
+process listens on the socket (`app.readyLocal`). `app.startDaemon` holds
+`<state>/daemon-start.lock` during the start, so that commands that run at
+the same time start one daemon. It uses the installed service
+(`internal/service`), or else it starts `sandpitd` as a process of its own
+session. A daemon that has the socket, but does not answer in 5 seconds,
+gives an error and not a second daemon.
+
+`internal/daemonlog` holds the log file `<state>/sandpitd.log`. The daemon
+rotates it at 10 MiB, after it has the locks above. A rotation copies the
+file to `sandpitd.log.1` and then empties it. It does not rename the file,
+because stderr of the daemon can be the same open file (a start by the CLI or
+by launchd).
 
 The daemon starts with a full disk, because the user frees space with it
 (`ls`, `df`, `rm`, `prune` and `template rm`). The rules for a file write at

@@ -108,7 +108,7 @@ func newHarness(t *testing.T) *harness {
 		stdin:  strings.NewReader(""),
 		stdout: &lockedBuffer{},
 		stderr: &lockedBuffer{},
-		env:    map[string]string{"SANDPIT_HOST": srv.Host(), "HOME": base},
+		env:    map[string]string{"SANDPIT_HOST": srv.Host(), "HOME": base, envAutostart: "off"},
 		term:   &fakeTerm{},
 		wd:     base,
 		paths: paths.Paths{

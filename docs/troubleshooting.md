@@ -12,7 +12,7 @@ $ sandpit doctor
 
 | Log | Command or path |
 | --- | --- |
-| Daemon log | `sandpit daemon logs`, or `~/.local/state/sandpit/sandpitd.log` |
+| Daemon log | `sandpit daemon logs`, or `~/.local/state/sandpit/sandpitd.log` (the older lines are in `sandpitd.log.1` and `sandpitd.log.2`) |
 | Start errors of the daemon | `journalctl --user -u sandpitd` |
 | Helper log of a sandbox | `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log` |
 | Policy log | `sandpit policy log`, or `~/.local/state/sandpit/audit.jsonl` |
@@ -40,23 +40,27 @@ For more detail, start the daemon with debug logs:
 3. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 The logs never contain secret values, header values or request bodies.
 
 ## The CLI cannot connect to the daemon
 
-1. Check that the daemon runs:
+The CLI starts the daemon when a command needs it. When the CLI still
+cannot connect:
+
+1. Start the daemon, to see the error that stops it:
 
    ```console
-   $ systemctl --user status sandpitd
+   $ sandpit daemon start
    ```
 
-2. Start it if it does not run:
+2. With systemd, check that the unit is enabled and runs:
 
    ```console
    $ systemctl --user enable --now sandpitd
+   $ systemctl --user status sandpitd
    ```
 
 3. Check that `XDG_RUNTIME_DIR` is set in your shell:
@@ -76,6 +80,25 @@ The logs never contain secret values, header values or request bodies.
 
 4. If you set `SANDPIT_RUNTIME_DIR`, set the same value for the daemon and
    for the CLI.
+
+If the CLI says that the path of the runtime folder is too long, the sockets
+in it would have a longer path than the system allows. Set
+`SANDPIT_RUNTIME_DIR` to a folder with a shorter path, for the daemon and
+for the CLI.
+
+If the CLI says that no daemon of `root` runs, you used `sudo`. Run the
+command without `sudo`: your sandboxes belong to the daemon of your user.
+
+If the CLI says that the daemon runs but did not answer, the daemon hangs.
+Restart it:
+
+```console
+$ sandpit daemon restart
+```
+
+The sandboxes keep running. A daemon that does not answer gets 5 seconds
+to stop, and then `SIGKILL`. Before the restart, save the end of the log for
+a [bug report](#information-for-a-bug-report).
 
 If Sandpit says that the runtime folder belongs to another user, is a
 symbolic link, or can be changed by other users, remove that folder or set
@@ -149,7 +172,7 @@ error message and `sandpit doctor` tell you what is wrong.
 2. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 See [Add subordinate IDs](install.md#add-subordinate-ids).
@@ -244,7 +267,7 @@ does not work. `sandpit inspect NAME` shows the backend of a sandbox.
 6. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 The daemon keeps the result of the check of a backend for 15 seconds when
@@ -318,8 +341,7 @@ The default runtime folder is `%LOCALAPPDATA%\sandpit\run`, or the shorter
 3. Open a new terminal, then restart the daemon:
 
    ```console
-   > sandpit daemon stop
-   > sandpit daemon start
+   > sandpit daemon restart
    ```
 
 The CLI must use the same runtime folder as the daemon, because the name of

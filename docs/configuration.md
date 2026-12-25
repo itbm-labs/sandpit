@@ -26,8 +26,7 @@ With no systemd user service, for example on macOS or Windows, restart the
 daemon. Windows has no signal for a reload.
 
 ```console
-$ sandpit daemon stop
-$ sandpit daemon start
+$ sandpit daemon restart
 ```
 
 The desktop app and the API can change some settings with no reload. See
@@ -56,7 +55,7 @@ reloaded, but the changes of KEY apply only after a restart of the
 daemon". To restart the daemon:
 
 ```console
-$ systemctl --user restart sandpitd
+$ sandpit daemon restart
 ```
 
 The sandboxes continue to run when the daemon restarts.
@@ -540,7 +539,7 @@ variables, for example `HTTPS_PROXY`, add a drop-in file:
 3. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 The proxy in `HTTPS_PROXY` and `HTTP_PROXY` must be an `http://` or
@@ -635,7 +634,8 @@ read the XDG variables there.
 | `<data>/host-mounts/` | The host mounts of kits. |
 | `<data>/plugins/` | The sockets and the logs of the driver plug-ins (`drivers.plugins`). |
 | `<state>/audit.jsonl` | The policy log, one JSON record on each line. |
-| `<state>/sandpitd.log` | The daemon log, one JSON record on each line. |
+| `<state>/sandpitd.log` | The daemon log, one JSON record on each line. At 10 MiB, the daemon copies it to `sandpitd.log.1` and empties it. It keeps two old files, `sandpitd.log.1` and `sandpitd.log.2`. |
+| `<state>/version-check.json` | The time of the last check of the CLI for a daemon with another version. |
 | `<state>/oauth-placeholders.json` | The OAuth placeholders that the daemon gave to the sandboxes, with no tokens. The tokens stay in the secret store. Mode 0600. |
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
@@ -670,7 +670,10 @@ socket in the runtime folder. For the systemd service, use a drop-in file
 (see [Settings in the daemon environment](#settings-in-the-daemon-environment)).
 
 Keep the runtime folder path short. Unix socket paths must be shorter than
-108 bytes, and the runtime folder holds the sockets of each sandbox.
+108 bytes on Linux and 104 bytes on macOS, and the runtime folder holds the
+sockets of each sandbox. So the path of the runtime folder can have at most
+79 bytes on Linux and 75 bytes on macOS. With a longer path, the daemon does
+not start, and the error tells the limit.
 
 ### Other variables
 
@@ -680,6 +683,7 @@ Keep the runtime folder path short. Unix socket paths must be shorter than
 | `SANDPIT_TLS_BUNDLE` | The client bundle file of a `tcp://` daemon. It replaces the saved bundle of the host. |
 | `SANDPIT_SSH_COMMAND` | The `ssh` program for an `ssh://` daemon. The default is `ssh` in `PATH`. |
 | `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. `sandpit daemon start` and `stop` manage only the local daemon, so they refuse another socket: set `SANDPIT_RUNTIME_DIR` instead. An `ssh://` or `tcp://` value, or the name of a saved host, selects a remote daemon (see [`sandpit host`](cli.md#sandpit-host)). The desktop app refuses a remote daemon (see [desktop.md](desktop.md#start-the-app-for-the-first-time)). |
+| `SANDPIT_AUTOSTART` | With the value `0`, `false`, `no` or `off`, the CLI does not start the local daemon for a command that needs it. See [Daemon](concepts.md#daemon). |
 | `SANDPIT_E2E_RUNSC` | The `runsc` binary for the end-to-end tests. The default is `runsc` in `PATH`. A path that is not an executable file counts as no `runsc` (see `SANDPIT_E2E_REQUIRE`). For contributors only. |
 | `SANDPIT_E2E_REQUIRE` | When the value is `1`, the end-to-end tests fail if they find no `runsc`. Else they skip. For contributors only. |
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file that the end-to-end tests write to `network.upstream_ca_file`, for a TLS proxy on the test host. For contributors only. |

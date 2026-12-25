@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 	"reflect"
 	"slices"
 	"strings"
@@ -615,7 +616,12 @@ func TestDoctorGit(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
-	if os.Getenv(fakeDaemonEnv) == "1" {
+	switch os.Getenv(fakeDaemonEnv) {
+	case "stubborn":
+		signal.Ignore(sigTerm)
+		fmt.Println("ready")
+		fallthrough
+	case "1":
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}

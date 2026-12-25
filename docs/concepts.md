@@ -368,6 +368,21 @@ root.
 The sandboxes keep running when the daemon stops or restarts. A new daemon
 finds the running sandboxes again and connects to them.
 
+A CLI command that needs the local daemon starts it when it does not run,
+and shows the line `Starting the Sandpit daemon...`. It uses the installed
+service, or else it runs `sandpitd` in the background.
+
+- To turn this off, set the variable `SANDPIT_AUTOSTART=0`.
+- The CLI never starts the daemon of a remote host.
+- With `sudo`, the CLI does not start a daemon, because the new daemon would
+  belong to `root` and would not have your sandboxes.
+- `sandpit daemon`, `sandpit doctor` and `sandpit version` do not start the
+  daemon.
+
+After an update, the old daemon runs until you restart it. When the CLI and
+the local daemon have different versions, the CLI shows a warning at most
+one time each day. To restart the daemon, use `sandpit daemon restart`.
+
 ## Helper
 
 `sandpit-vmm` is the helper process. Each sandbox has one helper. The daemon

@@ -98,6 +98,9 @@ type app struct {
 	hosts *hostcreds.Store
 	// tgt is the daemon of c.
 	tgt target
+	// ctx is the context of a command that uses the daemon (needsDaemon),
+	// else nil. With it, client prepares the local daemon (readyLocal).
+	ctx context.Context
 }
 
 func newApp(d Deps) *app {
@@ -178,6 +181,9 @@ the credentials on the host.`,
 			default:
 				return usagef(cmd, "unknown format %q: use table or json", a.format)
 			}
+			if needsDaemon(cmd) {
+				a.ctx = cmd.Context()
+			}
 			return nil
 		},
 	}
@@ -234,7 +240,8 @@ func groupCmd(use, short string) *cobra.Command {
 }
 
 // client returns the API client. It reads --host, then SANDPIT_HOST, then
-// the current host of "sandpit host use" (see target).
+// the current host of "sandpit host use" (see target). For the local
+// daemon, it starts a daemon that does not run (see readyLocal).
 func (a *app) client() (*client.Client, error) {
 	if a.c != nil {
 		return a.c, nil
@@ -255,6 +262,11 @@ func (a *app) client() (*client.Client, error) {
 			return nil, &sandpitError{msg: err.Error(), hint: ud.Hint()}
 		}
 		return nil, &sandpitError{msg: err.Error(), hint: remoteHostHint(t.host)}
+	}
+	if a.ctx != nil {
+		if err := a.readyLocal(a.ctx, c); err != nil {
+			return nil, err
+		}
 	}
 	a.c, a.tgt = c, t
 	return c, nil

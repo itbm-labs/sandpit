@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -207,6 +208,14 @@ func TestUnreachable(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "socket does not exist") {
 		t.Errorf("message = %q", err.Error())
+	}
+	if !u.NotRunning() {
+		t.Error("a missing socket does not tell that no daemon runs")
+	}
+	for _, e := range []error{&sshStartError{syscall.ENOENT}, &SSHError{ExitCode: 255}, syscall.EACCES, context.DeadlineExceeded} {
+		if (&UnreachableError{Err: e}).NotRunning() {
+			t.Errorf("%v tells that no daemon runs", e)
+		}
 	}
 
 	// A socket file with no process, as after a crash of the daemon.

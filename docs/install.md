@@ -290,8 +290,7 @@ reload, so restart the daemon after you change `policy.yaml` or
 `settings.yaml`:
 
 ```console
-> sandpit daemon stop
-> sandpit daemon start
+> sandpit daemon restart
 ```
 
 A stop or a restart of the daemon does not stop the sandboxes. The helper
@@ -369,8 +368,7 @@ After the update, do one of these steps:
 - Else restart the daemon:
 
   ```console
-  > sandpit daemon stop
-  > sandpit daemon start
+  > sandpit daemon restart
   ```
 
 A pre-release and its final release have the same version number in
@@ -831,16 +829,22 @@ as a limited feature. See [File ownership](workspaces.md#file-ownership).
 Without lingering, systemd stops your user services, and the sandboxes,
 when your last session ends.
 
+If the daemon does not run, the CLI starts it when a command needs it. It
+uses the systemd unit when the unit is installed. See
+[Daemon](concepts.md#daemon).
+
 The daemon writes its log to `~/.local/state/sandpit/sandpitd.log`. To read
 it, use `sandpit daemon logs`. `journalctl --user -u sandpitd` shows the
-errors that stop the daemon at start.
+errors that stop the daemon at start, and `sandpit daemon start` shows the
+last one.
 
 To read `policy.yaml` and `settings.yaml` again after you change them, run
 `systemctl --user reload sandpitd`. The reload sends `SIGHUP` to the daemon.
 
 A stop or a restart of the daemon does not stop the sandboxes. Each sandbox
 has its own helper process, and a new daemon finds the helpers again. To
-stop a sandbox, use `sandpit stop`.
+stop a sandbox, use `sandpit stop`. To restart the daemon, use
+`sandpit daemon restart`.
 
 On a host with no systemd user session, use the CLI:
 
@@ -983,8 +987,10 @@ release gets security fixes.
 2. Restart the daemon:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
+
+Until the restart, the old daemon runs, and the CLI shows a warning.
 
 The sandboxes keep running during the update. The package manager
 replaces each file by rename, so a running sandbox keeps the old files. A

@@ -3293,7 +3293,15 @@ Show the daemon log.
 sandpit daemon logs [--follow] [--tail N] [flags]
 ```
 
-Logs shows the log file of the daemon (JSON lines). With systemd, also see: journalctl --user -u sandpitd.
+Logs shows the log of the daemon. In a terminal, each line has the time, the
+level, the message and the attributes. In a pipe or a file, logs writes the
+lines of the log file, which are JSON. --format json always gives the JSON
+lines, and --format table always gives the text.
+
+The daemon starts a new log file at 10 MiB and keeps two old files. Logs
+shows the old files first.
+
+With systemd, also see: journalctl --user -u sandpitd.
 
 Options:
 
@@ -3301,6 +3309,28 @@ Options:
 | --- | --- |
 | `-f, --follow` | Wait for new lines. |
 | `-n, --tail N` | Show only the last N lines (0 shows all). |
+
+### sandpit daemon restart
+
+Restart the daemon (the sandboxes keep running).
+
+```text
+sandpit daemon restart [flags]
+```
+
+Restart stops sandpitd as "sandpit daemon stop" does, and starts it as
+"sandpit daemon start" does. With no daemon, it only starts one. Use it
+after an update, after a change of a setting that the daemon reads only at
+its start, and for a daemon that does not answer.
+
+The sandboxes and the agents in them keep running. "sandpit run" and
+"sandpit attach" connect to the new daemon again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--timeout DURATION` | How long to wait for the new daemon. The default is `30s`. |
 
 ### sandpit daemon start
 

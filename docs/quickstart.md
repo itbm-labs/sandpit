@@ -537,8 +537,7 @@ the PowerShell prompt.
   ```
 
 - Windows has no signal for a reload. After a change of `policy.yaml` or
-  `settings.yaml`, run `sandpit daemon stop`, then `sandpit daemon start`.
-  The sandboxes keep running.
+  `settings.yaml`, run `sandpit daemon restart`. The sandboxes keep running.
 - To complete the commands with the Tab key, run this command, or add it
   to your PowerShell profile:
 
