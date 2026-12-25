@@ -1586,6 +1586,13 @@ export interface HistoryEntry {
      * made with no terminal.
      */
     "can_continue": boolean;
+
+    /**
+     * CanContinuePrompt True when the agent can open this conversation as its last one
+     * in a run with a task and no terminal (`prompt` and `resume` of
+     * `ExecCreate`). An earlier daemon does not give it.
+     */
+    "can_continue_prompt"?: boolean | null;
     "id": string;
 
     /**
