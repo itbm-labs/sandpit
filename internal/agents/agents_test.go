@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -446,10 +448,10 @@ func TestStatePaths(t *testing.T) {
 	}
 }
 
-// Docker Agent has no MCP adapter. The official template makes the agent
-// file DockerAgentFile with the entry MCPEntryName, and the entry reads the
-// two MCP variables of the guest. This test checks the Dockerfile in the
-// place of a golden file.
+// Docker Agent has no MCP adapter. The official template has the agent file
+// DockerAgentFile with the toolset MCPEntryName, and the toolset reads the
+// two MCP variables of the guest. This test checks the file in the place of
+// a golden file.
 func TestDockerAgentFile(t *testing.T) {
 	a, ok := Lookup("docker-agent")
 	if !ok {
@@ -465,21 +467,54 @@ func TestDockerAgentFile(t *testing.T) {
 	if !ok {
 		t.Fatal("no official template for docker-agent")
 	}
+	l, err := tp.Layer(officialtemplates.Platform{Arch: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Files) != 1 || l.Files[0].Path != DockerAgentFile || l.Files[0].Mode != 0o644 {
+		t.Fatalf("the template has the files %+v, want only %s with mode 0644", l.Files, DockerAgentFile)
+	}
+	var file struct {
+		Agents map[string]struct {
+			Toolsets []map[string]any `yaml:"toolsets"`
+		} `yaml:"agents"`
+	}
+	if err := yaml.Unmarshal(l.Files[0].Data, &file); err != nil {
+		t.Fatal(err)
+	}
+	var mcp []map[string]any
+	for _, ts := range file.Agents["root"].Toolsets {
+		if ts["type"] == "mcp" {
+			mcp = append(mcp, ts)
+		}
+	}
+	want := []map[string]any{{
+		"type": "mcp",
+		"name": MCPEntryName,
+		// The gateway has a private address. Without this field, Docker
+		// Agent does not connect to it.
+		"allow_private_ips": true,
+		"remote": map[string]any{
+			"url":            "${env." + GuestEnvMCPURL + "}",
+			"transport_type": "streamable",
+			"headers":        map[string]any{"Authorization": "Bearer ${env." + GuestEnvMCPToken + "}"},
+		},
+	}}
+	if len(file.Agents) != 1 || !reflect.DeepEqual(mcp, want) {
+		t.Errorf("the MCP toolsets of the agent file are %+v, want %+v", mcp, want)
+	}
+
 	fl, err := tp.Files()
 	if err != nil {
 		t.Fatal(err)
 	}
 	df := string(fl[tp.Dockerfile()])
 	for _, want := range []string{
-		"'            name: " + MCPEntryName + "'",
-		// The gateway has a private address. Without this field, Docker
-		// Agent does not connect to it.
-		"'            allow_private_ips: true'",
-		"grep -qx '      allow_private_ips: true' \"${tmp}/sandpit.yaml\"",
-		"'              url: ${env." + GuestEnvMCPURL + "}'",
-		"'                Authorization: Bearer ${env." + GuestEnvMCPToken + "}'",
+		"COPY --chmod=0644 sandpit.yaml " + DockerAgentFile,
+		"file=" + DockerAgentFile + ";",
 		"RUN --network=none ",
-		"install -m 0644 \"${tmp}/sandpit.yaml\" " + DockerAgentFile,
+		"grep -qF 'name: " + MCPEntryName + "' \"${tmp}/sandpit.yaml\"",
+		"grep -qx '      allow_private_ips: true' \"${tmp}/sandpit.yaml\"",
 		"grep -qF 'url: ${env." + GuestEnvMCPURL + "}' \"${tmp}/sandpit.yaml\"",
 		"grep -qF 'Authorization: Bearer ${env." + GuestEnvMCPToken + "}' \"${tmp}/sandpit.yaml\"",
 	} {

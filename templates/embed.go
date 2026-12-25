@@ -1,5 +1,5 @@
 // Package officialtemplates holds the build files of the official agent
-// templates, so that Sandpit can build an agent template on the computer of
+// templates, so that Sandpit can make an agent template on the computer of
 // the user. The project publishes only the base image. It does not publish
 // the agent templates.
 //
@@ -7,13 +7,18 @@
 // the files that the Dockerfile uses) and docker-bake.hcl. It does not embed
 // the base Dockerfile: CI builds and publishes the base image.
 //
+// The daemon makes a template with no Docker: Template.Layer gives the
+// downloads, the files and the links that the template adds to the base
+// image, and the change of the image config. The Dockerfile has the pinned
+// versions and checksums (see layer.go).
+//
 // Each official agent template has a derived name, for example
 // "sandpit.invalid/claude-code:3f9a1c2b7d4e". The tag is a short hash of the
-// build inputs: the embedded files of the template, the bake file and the
-// base image reference. A Sandpit version that changes an input gives a new
-// name, so the next use builds the new template. The host "sandpit.invalid"
-// can never resolve (RFC 6761), so no registry can supply an image with an
-// official name: the image comes only from a local build.
+// inputs: the embedded files of the template, the bake file, the layers and
+// the base image reference. A Sandpit version that changes an input gives a
+// new name, so the next use makes the new template. The host
+// "sandpit.invalid" can never resolve (RFC 6761), so no registry can supply
+// an image with an official name: the image comes only from this computer.
 //
 // The base image reference is DefaultBaseImage, unless the settings change
 // it (templates.base_image). Packagers can change the default at link time:
@@ -26,6 +31,7 @@ import (
 	"embed"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -64,8 +70,9 @@ const (
 
 	// hashLen is the number of hex digits of the tag of a derived name.
 	hashLen = 12
-	// hashVersion changes when the way to compute the hash changes.
-	hashVersion = "sandpit official template v1"
+	// hashVersion changes when the way to compute the hash changes, and
+	// when the daemon writes the same Layer in another way.
+	hashVersion = "sandpit official template v2"
 	// docFile is the name of the documentation file of a template folder.
 	// It is not a build input.
 	docFile = "README.md"
@@ -79,10 +86,10 @@ type Template struct {
 	// Agent is the agent adapter that uses the template, for example
 	// "claude".
 	Agent string
-	// Hosts are the hosts, as host:port, that the Dockerfile downloads
-	// from during the build. The registry of the base image and Docker Hub
-	// (for the Dockerfile frontend) are not in the list: see
-	// FrontendHosts and BaseHosts.
+	// Hosts are the hosts, as host:port, that the downloads of the agent
+	// come from, in the Dockerfile and in Layer. The registry of the base
+	// image and Docker Hub (for the Dockerfile frontend) are not in the
+	// list: see FrontendHosts and BaseHosts.
 	Hosts []string
 }
 
@@ -214,7 +221,7 @@ func BaseHosts(base string) ([]string, error) {
 	return []string{reg + ":443"}, nil
 }
 
-// Files returns the build inputs of the template: the paths in a build
+// Files returns the files of the template: the paths in a build
 // context that WriteContext writes, sorted, with their content. They are
 // the bake file and each file of the template folder, but not README.md.
 func (t Template) Files() (map[string][]byte, error) {
@@ -268,16 +275,52 @@ func (t Template) Ref(base string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return derive(t.Name, nb, fl), nil
+	layers, err := layerHash(t, fl)
+	if err != nil {
+		return "", err
+	}
+	return derive(t.Name, nb, layers, fl), nil
+}
+
+// layerHash returns a hash of the layers of the template for all
+// platforms. It covers the parts of a Layer that are Go code. The name of a
+// template is the same on each platform, because a client can use the
+// daemon of another computer.
+func layerHash(t Template, fl map[string][]byte) (string, error) {
+	h := sha256.New()
+	for _, p := range Platforms() {
+		l, err := makeLayer(t, p, fl)
+		if err != nil {
+			return "", fmt.Errorf("the %s template for %s: %w", t.Name, p.Arch, err)
+		}
+		writeField(h, l.Key())
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// Key returns a hash of the layer. Two layers with the same key have the
+// same files and the same image config.
+func (l *Layer) Key() string {
+	b, err := json.Marshal(l)
+	if err != nil {
+		// A Layer has only strings, numbers, slices and maps.
+		panic(fmt.Sprintf("officialtemplates: encode a layer: %v", err))
+	}
+	h := sha256.New()
+	writeField(h, hashVersion)
+	writeField(h, string(b))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // derive returns the derived name of the template tmpl from the
-// normalised base image reference and the build inputs.
-func derive(tmpl, base string, fl map[string][]byte) string {
+// normalised base image reference, the hash of its layers and the build
+// inputs.
+func derive(tmpl, base, layers string, fl map[string][]byte) string {
 	h := sha256.New()
 	writeField(h, hashVersion)
 	writeField(h, tmpl)
 	writeField(h, base)
+	writeField(h, layers)
 	paths := make([]string, 0, len(fl))
 	for p := range fl {
 		paths = append(paths, p)

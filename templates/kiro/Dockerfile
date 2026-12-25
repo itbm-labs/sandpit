@@ -66,13 +66,7 @@ RUN set -eux; \
 # The build checks, with no network, that Kiro CLI reads the values from
 # this file, so that a change of the format in a new version stops the
 # build.
-RUN install -d -m 0755 /etc/kiro-cli \
- && printf '%s\n' \
-      '{' \
-      '  "app.disableAutoupdates": true,' \
-      '  "telemetry.enabled": false' \
-      '}' > /etc/kiro-cli/defaults.json \
- && chmod 0644 /etc/kiro-cli/defaults.json
+COPY --chmod=0644 defaults.json /etc/kiro-cli/defaults.json
 RUN --network=none set -eux; \
     tmp="$(mktemp -d)"; \
     export HOME="${tmp}" KIRO_DEFAULT_SETTINGS=/etc/kiro-cli/defaults.json; \

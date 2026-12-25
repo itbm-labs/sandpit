@@ -168,6 +168,19 @@ func TestTemplateLabels(t *testing.T) {
 				return
 			}
 			checkAgentDockerfile(t, string(data))
+			// The daemon makes the template from the Dockerfile with its own
+			// reader.
+			tp, ok := officialtemplates.Lookup(dir)
+			if !ok {
+				t.Fatalf("%s is not in the table of the official templates", dir)
+			}
+			l, err := tp.Layer(officialtemplates.Platform{Arch: "amd64"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(l.Config.Labels, labels) {
+				t.Errorf("the layer of the daemon has the labels %q, the Dockerfile %q", l.Config.Labels, labels)
+			}
 			name := labels["io.sandpit.agent.name"]
 			a, ok := agents.Lookup(name)
 			if !ok {

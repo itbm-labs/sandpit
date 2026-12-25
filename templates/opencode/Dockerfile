@@ -20,6 +20,16 @@ FROM ${BASE_IMAGE}
 # The npm version of OpenCode (the package opencode-ai). Change it only
 # when you upgrade Sandpit.
 ARG OPENCODE_VERSION=1.19.6
+# The integrity values of the npm packages (the "dist.integrity" field of the
+# registry). Sandpit makes this template from the packages with no Docker,
+# and checks each download against these values (templates/layer.go). This
+# Dockerfile does not read them: npm checks its downloads against the
+# registry. After a change of the version, run "make agent-pins".
+ARG OPENCODE_INTEGRITY=sha512-x0yTvlq3Cyhp3z1IhsNlktLa9M/FSbpMWiDlcGljKMTlBKdHM/um/03JedJa71N2yNlHkOvOPI0H4tbyXuuGwA==
+ARG OPENCODE_INTEGRITY_AMD64=sha512-SUQS023u46+2+wMUej1Cm8VSFpHUd2c6cO4m2r7suRaCgrdIjR1iXr7ebl31xb/gHzaYS65xnj1fxRqHpzhU1A==
+# The binary for an amd64 CPU with no AVX2.
+ARG OPENCODE_INTEGRITY_AMD64_BASELINE=sha512-514i1cj8ZGcgQKXg3EqAe2YVV5ID7EK3u6LuIqsSPhpVnWDwWjiJejYzhOWHbRMYpfbVbt6DHabs9BUbwHn7zg==
+ARG OPENCODE_INTEGRITY_ARM64=sha512-WnlZe6BgxKMeauniWrfiKNSq2tkz4FGwAdsBMeN5WPwsxURVu6Qm2eQuv1SvmJYGEmNKxyVfX3m1worvcP+c9Q==
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -45,14 +55,7 @@ RUN set -eux; \
 # prompts, because the sandbox is the isolation boundary. The build checks
 # the configuration that OpenCode resolves, with no network, so that a
 # change of the configuration keys in a new version stops the build.
-RUN install -d -m 0755 /etc/opencode \
- && printf '%s\n' \
-      '{' \
-      '  "autoupdate": false,' \
-      '  "share": "disabled",' \
-      '  "permission": "allow"' \
-      '}' > /etc/opencode/opencode.json \
- && chmod 0644 /etc/opencode/opencode.json
+COPY --chmod=0644 opencode.json /etc/opencode/opencode.json
 RUN --network=none set -eux; \
     tmp="$(mktemp -d)"; \
     cd "${tmp}"; \

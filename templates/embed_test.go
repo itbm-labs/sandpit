@@ -142,7 +142,11 @@ func TestRefChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "ghcr.io/itbm-labs/sandpit/base:1"
-	orig := derive(tp.Name, base, fl)
+	layers, err := layerHash(tp, fl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := derive(tp.Name, base, layers, fl)
 	if want, _ := tp.Ref(DefaultBaseImage()); orig != want {
 		t.Fatalf("derive = %q, Ref = %q", orig, want)
 	}
@@ -185,19 +189,23 @@ func TestRefChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := derive(n, nb, m); got == orig || !refPattern.MatchString(got) {
+		if got := derive(n, nb, layers, m); got == orig || !refPattern.MatchString(got) {
 			t.Errorf("%s: name %q, before %q", what, got, orig)
 		}
 	}
+	// The layers are Go code, so they are an input of their own.
+	if got := derive(tp.Name, base, layers+"x", fl); got == orig {
+		t.Errorf("other layers: the name %q did not change", got)
+	}
 	// The hash itself stays the same for the same input, across versions
 	// of the code. A change of the encoding needs a new hashVersion.
-	if got := derive("x", "docker.io/library/a:1", map[string][]byte{"a": []byte("b")}); got != "sandpit.invalid/x:"+goldenHash {
+	if got := derive("x", "docker.io/library/a:1", "layers", map[string][]byte{"a": []byte("b")}); got != "sandpit.invalid/x:"+goldenHash {
 		t.Errorf("derive of the fixed input = %q; change hashVersion when the encoding changes", got)
 	}
 }
 
 // goldenHash is the hash of the fixed input of TestRefChanges.
-const goldenHash = "5898d774b04f"
+const goldenHash = "01f6b1975885"
 
 func TestRefErrors(t *testing.T) {
 	for _, base := range []string{"", "  ", "UPPER/base:1", "oci-layout:/tmp/x", "docker-archive:/tmp/x.tar", "a b", "sandpit.invalid/codex:abc"} {

@@ -20,6 +20,14 @@ FROM ${BASE_IMAGE}
 # The npm version of the Codex CLI (the package @openai/codex). Change it
 # only when you upgrade Sandpit.
 ARG CODEX_VERSION=0.172.0
+# The integrity values of the npm packages (the "dist.integrity" field of the
+# registry). Sandpit makes this template from the packages with no Docker,
+# and checks each download against these values (templates/layer.go). This
+# Dockerfile does not read them: npm checks its downloads against the
+# registry. After a change of the version, run "make agent-pins".
+ARG CODEX_INTEGRITY=sha512-yHf/6wbw4Zvha2M2ylDhDrU9FgfKLYgV6xSzSjlz3gxQNsiVLkXo+fPGwBqvP0A5geLtZs9wAbq+1v7+ZVWJ0g==
+ARG CODEX_INTEGRITY_AMD64=sha512-YJq6Wz3PFXV5LZ0OQc3/o+gpM3pLmQ/8n8uM2zF/m0O/8zED+uSPT8Ln1KGRrqR8Q6eon9YdWlhueAunVTZ+eg==
+ARG CODEX_INTEGRITY_ARM64=sha512-qLH5VdeTkPlknWgKkU11IlGMyyxKXp9vcj65libT3Zp4P3Kt7gEbK4YDXlDBqWtA09+fGnIUpWERs6BaNo86DA==
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]

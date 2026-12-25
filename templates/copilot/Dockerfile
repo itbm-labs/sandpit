@@ -23,6 +23,17 @@ FROM ${BASE_IMAGE}
 
 # The npm version of Copilot CLI. Change it only when you upgrade Sandpit.
 ARG COPILOT_VERSION=1.0.117
+# The integrity values of the npm packages (the "dist.integrity" field of the
+# registry). Sandpit makes this template from the packages with no Docker,
+# and checks each download against these values (templates/layer.go). This
+# Dockerfile does not read them: npm checks its downloads against the
+# registry. After a change of the version, run "make agent-pins".
+ARG COPILOT_INTEGRITY=sha512-MinXoLfGW1fmLNGNWo6AgVxqmMT/FTGYrKnNBlhjOwGLh8fjYfcIGMevr5tRR35C/LQwl3BXC5uz9ib3PidAog==
+ARG COPILOT_INTEGRITY_AMD64=sha512-Q6BeoEK6HMqWjKgeA1npVrGT4CCZeECRR2e1ifbSXNu0lZK+V+vUeFYisx+hJjXzH2GtNr2dy9OsP8ktq9vBsA==
+ARG COPILOT_INTEGRITY_ARM64=sha512-LvIfnFTJFVcwN6jwxwWh7Z5rxwYBwfjamKe+q6/Ho8xQubgWLDDSXyzLWnN1n8nssUs1xfOmaTSnVZvrytsOsg==
+# The npm version of detect-libc, the one dependency of the package.
+ARG COPILOT_DETECT_LIBC=2.1.2
+ARG COPILOT_DETECT_LIBC_INTEGRITY=sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
