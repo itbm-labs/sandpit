@@ -179,3 +179,22 @@ func TestEnvUpDevcontainer(t *testing.T) {
 		t.Errorf("stderr:\n%s", h.errs())
 	}
 }
+
+// In review mode, a sandbox gets no bind mount of the file, and the next run
+// knows the sandbox again.
+func TestRunDevcontainerReview(t *testing.T) {
+	h, _ := devHarness(t, map[string]string{
+		".devcontainer.json": `{"image": "example.com/x:1", "mounts": ["source=${localWorkspaceFolder}/cache,target=/cache,type=bind"]}`,
+		"cache/x":            "",
+	})
+	h.mustRun(0, "run", "claude", "--devcontainer", "--mode", "review", "--detach")
+	var req api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.Mounts != nil || !strings.Contains(h.errs(), "Ignored: mounts") {
+		t.Errorf("mounts %+v, stderr:\n%s", req.Mounts, h.errs())
+	}
+	h.mustRun(0, "run", "claude", "--devcontainer", "--mode", "review", "--detach")
+	if strings.Contains(h.errs(), "configuration changed") {
+		t.Errorf("stderr:\n%s", h.errs())
+	}
+}

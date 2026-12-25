@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -101,10 +102,8 @@ func (f *File) readDevcontainers() error {
 func (s *Spec) mergeDevcontainer(c *devcontainer.Config) {
 	s.Dev = c
 	if len(c.Env) > 0 {
-		env := c.Env
-		for k, v := range s.Env {
-			env[k] = v
-		}
+		env := maps.Clone(c.Env)
+		maps.Copy(env, s.Env)
 		s.Env = env
 	}
 	have := desiredPorts(s)

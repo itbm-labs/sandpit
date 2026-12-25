@@ -238,6 +238,11 @@ func TestDigests(t *testing.T) {
 	if one.ImageKey() == two.ImageKey() || two.ImageKey() != three.ImageKey() || two.Digest() == three.Digest() || !one.Build.NeedsContext {
 		t.Errorf("keys %s %s %s", one.ImageKey(), two.ImageKey(), three.ImageKey())
 	}
+	before := one.Digest()
+	one.Ignored = append(one.Ignored, Note{"mounts", "a reason"})
+	if one.Digest() != before {
+		t.Error("a note changes the digest")
+	}
 }
 
 // FuzzRead checks that no file crashes the reader, that no command of the

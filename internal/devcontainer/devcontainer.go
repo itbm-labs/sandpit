@@ -136,9 +136,12 @@ type Note struct {
 	Reason string `json:"reason"`
 }
 
-// Digest returns a digest of all that the sandbox gets of the file.
+// Digest returns a digest of all that the sandbox gets of the file. A key that
+// has no effect is not in it.
 func (c *Config) Digest() string {
-	b, err := json.Marshal(c)
+	used := *c
+	used.Ignored = nil
+	b, err := json.Marshal(used)
 	if err != nil {
 		// Strings, numbers and maps with string keys do not fail.
 		panic("devcontainer: " + err.Error())
