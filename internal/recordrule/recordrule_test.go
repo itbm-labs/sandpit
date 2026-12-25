@@ -97,6 +97,10 @@ func TestRule(t *testing.T) {
 			t.Errorf("the error of Rule(%+v) has the host: %v", in, err)
 		}
 	}
+	// A summary record is for more than one host.
+	if _, err := Rule(Record{Host: "*", Decision: Allow, Scope: ScopeGlobal}); err == nil || !IsInvalid(err) || !strings.Contains(err.Error(), "summary") {
+		t.Errorf("the error of a summary record: %v", err)
+	}
 	if IsInvalid(nil) {
 		t.Error("IsInvalid(nil) is true")
 	}

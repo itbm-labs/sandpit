@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -87,6 +88,9 @@ type blockedDest struct {
 	name  string
 	count int
 	rec   api.NetworkRecord
+	// others tells that this is not one host: the log has only the number of
+	// these blocks (see audit.ManyHosts).
+	others bool
 }
 
 // blockedDests returns the destinations of the denied records that the user
@@ -102,10 +106,20 @@ func blockedDests(records []api.NetworkRecord) []blockedDest {
 			named[strings.ToLower(recordHost(r))] = true
 		}
 	}
+	var many *blockedDest
 	for _, g := range groupRecords(records) {
 		r := g.rec
 		host := strings.ToLower(recordHost(r))
 		dns := r.PathType == api.PathTypeDns
+		if host == audit.ManyHosts && tellBlock(r) {
+			// One line at the end is for all hosts that the log does not
+			// name.
+			if many == nil {
+				many = &blockedDest{name: "other hosts", others: true, rec: r}
+			}
+			many.count += g.Count
+			continue
+		}
 		if host == "" || !tellBlock(r) || dns && named[host] {
 			// The connection to the host says more than its DNS query.
 			continue
@@ -120,6 +134,9 @@ func blockedDests(records []api.NetworkRecord) []blockedDest {
 		}
 		index[name] = len(out)
 		out = append(out, blockedDest{name: name, count: g.Count, rec: r})
+	}
+	if many != nil {
+		out = append(out, *many)
 	}
 	return out
 }
@@ -150,7 +167,14 @@ func (a *app) printBlocks(sandbox string, list []blockedDest) {
 	if len(list) == 0 {
 		return
 	}
-	a.infof("Sandpit blocked %s in this session:", plural(len(list), "host"))
+	hosts := plural(len(list), "host")
+	if n := len(list) - 1; list[n].others {
+		hosts = "many hosts"
+		if n > 0 {
+			hosts = "more than " + plural(n, "host")
+		}
+	}
+	a.infof("Sandpit blocked %s in this session:", hosts)
 	for i, d := range list {
 		if i == maxBlockLines {
 			a.infof("  and %d more. See them with: %s", len(list)-i, a.sandpitCmd("policy log --summary --decision deny --sandbox "+shellWord(sandbox)))

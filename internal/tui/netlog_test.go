@@ -53,6 +53,12 @@ func eventData(r api.NetworkRecord) map[string]any {
 	if r.Kind != nil {
 		d["kind"] = *r.Kind
 	}
+	if r.Count != nil {
+		d["count"] = *r.Count
+	}
+	if r.Since != nil {
+		d["since"] = r.Since.Format(time.RFC3339Nano)
+	}
 	return d
 }
 
@@ -376,6 +382,38 @@ func TestRecordGroupHint(t *testing.T) {
 				t.Errorf("%s: the command shows: %v, want %v:\n%s", c.name, got, c.want, text)
 			}
 		})
+	}
+}
+
+// TestNetworkSummaryRecord checks that a summary record tells in the list and
+// in the details how many records it stands for, also when it comes as an
+// event.
+func TestNetworkSummaryRecord(t *testing.T) {
+	h := newHarness(t)
+	h.addThree()
+	h.start()
+	h.waitReady()
+	h.press("3")
+	h.waitFor("the log", func(m *model) bool { l := topLog(m); return l != nil && l.loaded })
+	r := netRecord("claude-app", "*", 0, api.NetworkRecordDecisionDeny, 60)
+	r.Count, r.Since = ptr(4000), ptr(r.Time.Add(-time.Minute))
+	r.Reason = ptr("4000 more records with this rule in the last 1m0s.\x1b[2J They are for more than one destination.")
+	h.logEvent(r)
+	h.waitText("4000 more records")
+	h.press("enter")
+	h.waitText("4000 records since 2026-12-14 11:59:00")
+	allowed := netRecord("claude-app", "registry-1.docker.io", 443, api.NetworkRecordDecisionAllow, 61)
+	allowed.Count, allowed.Reason = ptr(1), ptr("1 more record like this in the last 1s.")
+	h.inspect(func(m *model) {
+		if text := recordDetails(allowed); text != *allowed.Reason {
+			t.Errorf("details %q", text)
+		}
+		if text := strings.Join(topLog(m).recordLines(allowed, 200), "\n"); !strings.Contains(text, "1 record") {
+			t.Errorf("details %q", text)
+		}
+	})
+	if f := h.frame(); strings.Contains(f, "\x1b") {
+		t.Errorf("the screen has a control character: %q", f)
 	}
 }
 

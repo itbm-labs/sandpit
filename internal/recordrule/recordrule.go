@@ -18,6 +18,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/termtext"
@@ -129,6 +130,8 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 		return rule, invalid("the record is an MCP call; a network rule does not change it. Use the tool rules of the MCP server (sandpit mcp)")
 	case r.Kind == "credential-misuse":
 		return rule, invalid("the record is a blocked secret; a network rule does not change it")
+	case r.Host == audit.ManyHosts:
+		return rule, invalid("the record is a summary for more than one host; make the rule from the record of one connection")
 	}
 	if r.Port < 1 || r.Port > 65535 {
 		return rule, invalid("the port must be from 1 to 65535")

@@ -183,6 +183,9 @@ func TestPolicyLogSummary(t *testing.T) {
 			t.Errorf("commands %q have no %q", h.errs(), want)
 		}
 	}
+	if strings.Contains(h.errs(), "The host *") {
+		t.Errorf("stderr %q tells about a summary record", h.errs())
+	}
 	if strings.Contains(h.errs(), "$(id)") || strings.Contains(h.out()+h.errs(), "\x1b") || strings.Contains(h.errs(), "ok.example") {
 		t.Errorf("commands %q", h.errs())
 	}
@@ -194,6 +197,67 @@ func TestPolicyLogSummary(t *testing.T) {
 	reqs := h.srv.RequestsTo("GET", "/v1/policy/log")
 	if q, _ := url.ParseQuery(reqs[len(reqs)-1].Query); q.Get("limit") != "10000" {
 		t.Errorf("query %v", q)
+	}
+}
+
+// The daemon writes one summary record for many records of a sandbox. The
+// summary counts all of them.
+func TestPolicyLogSummaryRecords(t *testing.T) {
+	h := newHarness(t)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	counted := func(r api.NetworkRecord, n int, since time.Time, reason string) api.NetworkRecord {
+		r.Count, r.Since, r.Reason = ptr(n), ptr(since), ptr(reason)
+		return r
+	}
+	repeats := counted(deniedRecord(now, "box", "tracker.example", 443), 590, now.Add(-time.Minute), "590 more records like this in the last 1m0s. No rule allows it.")
+	hosts := counted(deniedRecord(now, "box", "*", 0), 4000, now.Add(-time.Minute), "4000 more records with this rule in the last 1m0s.\x1b[2J They are for more than one destination.")
+	allowed := counted(deniedRecord(now, "box", "registry-1.docker.io", 443), 12, now.Add(-time.Second), "12 more records like this in the last 1s. The gateway gave the layer from its cache.")
+	allowed.Decision, allowed.RuleId = api.NetworkRecordDecisionAllow, "preset:registries"
+	// A bad count or start does not break the sums.
+	bad := counted(deniedRecord(now, "box", "bad.example", 443), -5, now.Add(time.Hour), "")
+	setRecords(h, deniedRecord(now.Add(-2*time.Minute), "box", "tracker.example", 443), repeats, hosts, allowed, bad)
+
+	h.mustRun(0, "policy", "log", "--summary", "--format", "json")
+	var list []logGroup
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]logGroup{}
+	for _, g := range list {
+		got[g.Host] = g
+	}
+	for host, want := range map[string]struct {
+		count int
+		first time.Time
+	}{
+		"*":                    {4000, now.Add(-time.Minute)},
+		"tracker.example":      {591, now.Add(-2 * time.Minute)},
+		"registry-1.docker.io": {12, now.Add(-time.Second)},
+		"bad.example":          {1, now},
+	} {
+		if g := got[host]; g.Count != want.count || !g.First.Equal(want.first) || !g.Last.Equal(now) {
+			t.Errorf("%s: %+v, want %+v", host, g, want)
+		}
+	}
+
+	h.mustRun(0, "policy", "log", "--summary")
+	if lines := strings.Split(h.out(), "\n"); !strings.HasPrefix(lines[1], "4000 ") || !strings.HasPrefix(lines[2], "591 ") {
+		t.Errorf("summary %q", lines)
+	}
+	if !strings.Contains(h.errs(), "sandpit policy allow network tracker.example:443 --sandbox box\n") || strings.Contains(h.errs(), "allow network *") ||
+		!strings.Contains(h.errs(), "The host * stands for more than one host.") {
+		t.Errorf("commands %q", h.errs())
+	}
+
+	// The list tells the count, also for allowed connections.
+	h.mustRun(0, "policy", "log", "--wide")
+	for _, want := range []string{"590 more records like this", "4000 more records with this rule", "12 more records like this"} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("the list has no %q: %q", want, h.out())
+		}
+	}
+	if strings.Contains(h.out(), "\x1b") {
+		t.Errorf("the list has a control character: %q", h.out())
 	}
 }
 
@@ -229,6 +293,7 @@ func TestAllowHint(t *testing.T) {
 		{"unknown rule", rec("tpl-1", "a.example", 443, nil), "sandpit policy log", false, ""},
 		{"option as a host", rec("preset:default-deny", "-x", 443, nil), "not valid", false, ""},
 		{"shell characters", rec("preset:default-deny", "a;id", 443, nil), "not valid", false, ""},
+		{"more than one host", rec("preset:default-deny", "*", 0, nil), "only the number", false, ""},
 	} {
 		h := a.allowHint(tt.rec)
 		if h.isCommand != tt.cmd || h.group != tt.group || (tt.cmd && h.text != tt.text) || !strings.Contains(h.text, tt.text) {
@@ -296,6 +361,24 @@ func TestAttachBlockSummary(t *testing.T) {
 	h.mustRun(0, "attach", "box")
 	if !strings.Contains(h.errs(), "blocked 7 hosts") || !strings.Contains(h.errs(), "and 2 more. See them with: sandpit policy log --summary --decision deny --sandbox box") || strings.Contains(h.errs(), "\x1b") {
 		t.Errorf("stderr %q", h.errs())
+	}
+
+	// The summary records of a sandbox that made very many records.
+	repeats := deniedRecord(now.Add(time.Minute), "box", "a.example", 443)
+	repeats.Count = ptr(590)
+	others := deniedRecord(now.Add(time.Minute), "box", "*", 0)
+	others.Count = ptr(4000)
+	othersDNS := others
+	othersDNS.PathType, othersDNS.Count = api.PathTypeDns, ptr(5)
+	during = []api.NetworkRecord{deniedRecord(now.Add(time.Minute), "box", "a.example", 443), repeats, others, othersDNS}
+	setRecords(h)
+	h.mustRun(0, "attach", "box")
+	want = `Sandpit blocked more than 1 host in this session:
+  a.example:443 (591 times). To allow it, run: sandpit policy allow network a.example:443 --sandbox box
+  other hosts (4005 times). The log has only the number of these records, because the sandbox made too many.
+`
+	if !strings.HasSuffix(h.errs(), want) {
+		t.Errorf("stderr %q, want the end %q", h.errs(), want)
 	}
 
 	// An error of the log gives no message, and does not change the result.

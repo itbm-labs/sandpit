@@ -727,6 +727,13 @@ func (v *logView) recordLines(r api.NetworkRecord, w int) []string {
 		decision += " (" + k + ")"
 	}
 	add("Decision", decision, style)
+	if r.Count != nil {
+		text := count(*r.Count, "record", "records")
+		if r.Since != nil {
+			text += " since " + localTime(*r.Since).Format("2006-01-02 15:04:05")
+		}
+		add("Stands for", text, nil)
+	}
 	add("Reason", termtext.OneLine(orEmpty(r.Reason), maxErrorText), nil)
 	add("Rule", termtext.OneLine(r.RuleId, maxErrorText), nil)
 	if g := recordrule.AllowGroup(r); g != "" {
@@ -841,7 +848,8 @@ func recordDetails(r api.NetworkRecord) string {
 	if k := orEmpty(r.Kind); k != "" && k != "network" {
 		details = append(details, k)
 	}
-	if reason := orEmpty(r.Reason); reason != "" && r.Decision == api.NetworkRecordDecisionDeny {
+	// The reason of a summary record has its count.
+	if reason := orEmpty(r.Reason); reason != "" && (r.Decision == api.NetworkRecordDecisionDeny || r.Count != nil) {
 		details = append(details, reason)
 	}
 	return termtext.OneLine(strings.Join(details, "; "), maxErrorText)

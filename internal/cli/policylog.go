@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/recordrule"
@@ -162,7 +163,8 @@ func noSandbox(ctx context.Context, c *client.Client, name string) bool {
 }
 
 // logGroup is a line of policy log --summary: the records with the same
-// sandbox, decision, destination and rule.
+// sandbox, decision, destination and rule. A summary record of the daemon
+// counts for all records that it stands for.
 type logGroup struct {
 	Sandbox       string    `json:"sandbox"`
 	Decision      string    `json:"decision"`
@@ -201,15 +203,15 @@ func groupRecords(records []api.NetworkRecord) []*logGroup {
 		k := key{r.Sandbox, string(r.Decision), recordHost(r), r.Port, r.RuleId}
 		g := byKey[k]
 		if g == nil {
-			g = &logGroup{Sandbox: k.sandbox, Decision: k.decision, Host: k.host, Port: k.port, RuleID: k.rule, First: r.Time, Last: r.Time, rec: r}
+			g = &logGroup{Sandbox: k.sandbox, Decision: k.decision, Host: k.host, Port: k.port, RuleID: k.rule, First: recordStart(r), Last: r.Time, rec: r}
 			byKey[k] = g
 			out = append(out, g)
 		}
-		g.Count++
+		g.Count += recordCount(r)
 		g.BytesSent += num(r.BytesSent)
 		g.BytesReceived += num(r.BytesReceived)
-		if r.Time.Before(g.First) {
-			g.First = r.Time
+		if t := recordStart(r); t.Before(g.First) {
+			g.First = t
 		}
 		if !r.Time.Before(g.Last) {
 			g.Last, g.rec = r.Time, r
@@ -222,6 +224,24 @@ func groupRecords(records []api.NetworkRecord) []*logGroup {
 		return b.Count - a.Count
 	})
 	return out
+}
+
+// recordCount returns the number of records that a record stands for: more
+// than one for some summary records.
+func recordCount(r api.NetworkRecord) int {
+	if r.Count == nil {
+		return 1
+	}
+	return max(*r.Count, 1)
+}
+
+// recordStart returns the time of a record, or of the first record that a
+// summary record stands for.
+func recordStart(r api.NetworkRecord) time.Time {
+	if r.Since == nil || r.Since.After(r.Time) {
+		return r.Time
+	}
+	return *r.Since
 }
 
 func num(p *int64) int64 {
@@ -247,6 +267,9 @@ func (a *app) printLogSummary(records []api.NetworkRecord) error {
 	}
 	if err := t.flush(); err != nil {
 		return err
+	}
+	if slices.ContainsFunc(groups, func(g *logGroup) bool { return g.Host == audit.ManyHosts }) {
+		a.infof("\nThe host %s stands for more than one host. The sandbox made too many records, so the log has only their number.", audit.ManyHosts)
 	}
 	n := 0
 	seen := map[string]bool{}
@@ -296,6 +319,8 @@ func (a *app) allowHint(r api.NetworkRecord) allowHint {
 		return allowHint{text: "No rule can allow UDP or ping."}
 	case strings.HasPrefix(id, "org:") || strings.HasPrefix(id, "org-"):
 		return allowHint{text: "The organisation policy denies it. Ask your administrator."}
+	case host == audit.ManyHosts:
+		return allowHint{text: "The log has only the number of these records, because the sandbox made too many."}
 	case target == "":
 		return allowHint{text: "The name of the host is not valid for a rule."}
 	case id == policy.RuleHTTPNarrowed:

@@ -368,6 +368,11 @@ destination and rule, and gives the commands that allow the denied
 destinations. It reads the newest 10000 records, unless --limit gives another
 number.
 
+When a sandbox makes the same denied connection again and again, the log has
+the first 10 records of each minute, and then one summary record with the
+number of the others. A sandbox that makes very many records gets a summary
+record with the host * for more than one host. COUNT has these numbers.
+
 With --limit 0, log shows no records of the history. Use it with --follow to
 see only new records. An allowed connection gets its record after its end.
 
@@ -681,6 +686,9 @@ func (p *recordPrinter) print(r api.NetworkRecord) {
 // or "". The first sentence of the reason of a request tells only which rule
 // allows the request.
 func failureNote(r api.NetworkRecord) string {
+	if r.Count != nil {
+		return str(r.Reason) // The reason of a summary record has the count.
+	}
 	// The gateway writes this for a connection that failed before a request,
 	// for example because the host name does not resolve.
 	if note, ok := strings.CutPrefix(str(r.Reason), "The gateway allowed the connection, but "); ok {
