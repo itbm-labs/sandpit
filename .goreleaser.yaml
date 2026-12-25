@@ -225,6 +225,8 @@ archives:
         info: *file_info
       - src: docs/*.md
         info: *file_info
+      - src: docs/guides/*.md
+        info: *file_info
       - src: packaging/systemd/sandpitd.service
         info: *file_info
       - src: packaging/apparmor/sandpit
@@ -428,6 +430,11 @@ nfpms:
           mtime: "{{ .CommitDate }}"
       - src: docs/*.md
         dst: /usr/share/doc/sandpit/docs/
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: docs/guides/*.md
+        dst: /usr/share/doc/sandpit/docs/guides/
         file_info:
           mode: 0644
           mtime: "{{ .CommitDate }}"
