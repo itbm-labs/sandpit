@@ -418,12 +418,7 @@ func TestValidationErrors(t *testing.T) {
 	}
 
 	// A backend that does not work on the host.
-	te.drv.mu.Lock()
-	te.drv.check = backend.Check{Name: "gvisor", Available: false, Reason: "runsc is missing; install gVisor"}
-	te.drv.mu.Unlock()
-	te.mi.checkMu.Lock()
-	clear(te.mi.checks)
-	te.mi.checkMu.Unlock()
+	te.setCheck(te.drv, backend.Check{Name: "gvisor", Available: false, Reason: "runsc is missing; install gVisor"})
 	_, err := te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws})
 	if e := wantCode(t, err, CodeUnavailable); e.Hint != "runsc is missing; install gVisor" {
 		t.Fatalf("hint %q", e.Hint)

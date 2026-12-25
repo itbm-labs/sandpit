@@ -65,9 +65,7 @@ func TestDiskFullErrors(t *testing.T) {
 
 	// The test of a backend writes files. With a full disk, the backend is
 	// not the problem.
-	te.drv.mu.Lock()
-	te.drv.check = backend.Check{Name: "gvisor", Reason: "cannot make a test file"}
-	te.drv.mu.Unlock()
+	te.setCheck(te.drv, backend.Check{Name: "gvisor", Reason: "cannot make a test file"})
 	_, err := te.m.Create(bg, CreateRequest{Name: "f-box", Agent: "shell", Workspace: workspaceDir(t, "f")})
 	var xerr *Error
 	if !errors.As(err, &xerr) || !strings.Contains(xerr.Message, diskspace.Message) || xerr.Hint != diskspace.Hint {
