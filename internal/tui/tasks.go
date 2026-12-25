@@ -318,13 +318,16 @@ const (
 	minTaskCounts = 12
 	maxTaskCounts = 36
 	colAttempt    = 3
+	minAttAgent   = 5
+	maxAttAgent   = 12
 	minSandbox    = 12
 	maxSandbox    = 36
 	colAttState   = 9
 	colTook       = 9
 	colCommits    = 7
 	colTaskFiles  = 6
-	colLines      = 13
+	minDiff       = 5
+	maxDiff       = 17
 	colCheck      = 12
 )
 
@@ -443,31 +446,41 @@ func taskCounts(task api.Task) string {
 // attemptTable compares the attempts of a task. sel is the index of the
 // selected attempt, or -1.
 func attemptTable(e *env, task api.Task, sel, w int) []string {
-	boxW := minSandbox
+	agentW, boxW, diffW := minAttAgent, minSandbox, minDiff
 	for _, at := range task.Attempts {
+		agentW = max(agentW, width(termtext.OneLine(at.Agent, maxText)))
 		boxW = max(boxW, width(termtext.OneLine(at.Sandbox, maxText)))
+		diffW = max(diffW, width(linesText(at.Result)))
 	}
-	boxW = min(boxW, maxSandbox)
-	cells := func(marker, n, box, state, took, commits, files, diff, check, branch string) string {
-		return pad(marker, colMarker) + padLeft(n, colAttempt) + " " + pad(truncate(box, boxW), boxW) + " " +
+	agentW, boxW, diffW = min(agentW, maxAttAgent), min(boxW, maxSandbox), min(diffW, maxDiff)
+	cells := func(marker, n, agent, box, state, took, commits, files, diff, check, branch string) string {
+		return pad(marker, colMarker) + padLeft(n, colAttempt) + " " + pad(truncate(agent, agentW), agentW) + " " + pad(truncate(box, boxW), boxW) + " " +
 			pad(truncate(state, colAttState), colAttState) + " " + padLeft(took, colTook) + " " + padLeft(commits, colCommits) + " " +
-			padLeft(files, colTaskFiles) + " " + padLeft(diff, colLines) + "  " + pad(check, colCheck) + " " + branch
+			padLeft(files, colTaskFiles) + " " + padLeft(truncate(diff, diffW), diffW) + "  " + pad(check, colCheck) + " " + branch
 	}
-	lines := []string{e.st.header.Render(truncate(cells("", "#", "SANDBOX", "STATE", "TIME", "COMMITS", "FILES", "LINES", "CHECK", "BRANCH"), w))}
+	lines := []string{e.st.header.Render(truncate(cells("", "#", "AGENT", "SANDBOX", "STATE", "TIME", "COMMITS", "FILES", "LINES", "CHECK", "BRANCH"), w))}
 	for i, at := range task.Attempts {
-		marker, commits, files, diff := "", "-", "-", "-"
+		marker, commits, files := "", "-", "-"
 		if i == sel {
 			marker = ">"
 		}
 		if r := at.Result; r != nil {
 			commits, files = strconv.Itoa(r.Work.CommitCount), strconv.Itoa(r.Files)
-			diff = fmt.Sprintf("+%d -%d", r.LinesAdded, r.LinesDeleted)
 		}
-		line := cells(marker, strconv.Itoa(at.Number), termtext.OneLine(at.Sandbox, maxText), termtext.OneLine(string(at.State), maxText),
-			attemptTime(at, e.o.Now()), commits, files, diff, checkText(at.Check), termtext.OneLine(orEmpty(at.Branch), maxText))
+		line := cells(marker, strconv.Itoa(at.Number), termtext.OneLine(at.Agent, maxText), termtext.OneLine(at.Sandbox, maxText),
+			termtext.OneLine(string(at.State), maxText), attemptTime(at, e.o.Now()), commits, files, linesText(at.Result), checkText(at.Check),
+			termtext.OneLine(orEmpty(at.Branch), maxText))
 		lines = append(lines, e.tableLine(line, w, i == sel))
 	}
 	return lines
+}
+
+// linesText is the number of lines that a result adds and deletes, or "-".
+func linesText(r *api.TaskResult) string {
+	if r == nil {
+		return "-"
+	}
+	return fmt.Sprintf("+%d -%d", r.LinesAdded, r.LinesDeleted)
 }
 
 // attemptTime is the time that the agent ran, or "-".
@@ -594,6 +607,9 @@ func (v *taskView) view(w, h int) string {
 	lines := []string{
 		field("Prompt", promptText(*task)),
 		field("Repository", fmt.Sprintf("%s at %.10s", task.Repository, task.Base)),
+	}
+	if task.Folder != nil {
+		lines = append(lines, field("Folder", *task.Folder))
 	}
 	if task.Check != nil {
 		lines = append(lines, field("Check", *task.Check))

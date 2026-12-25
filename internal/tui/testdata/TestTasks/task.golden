@@ -2,18 +2,18 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   Prompt      Fix the login test
   Repository  /home/dev/app at aaaaaaaaaa
+  Folder      services/web
   Check       make test
 
-    # SANDBOX            STATE          TIME COMMITS  FILES         LINES  CHECK        BRANCH
->   1 fix-login-1-claude succeeded     4m12s       2      3        +40 -8  passed                   
-    2 fix-login-2-codex  failed        1m30s       0      0         +0 -0  failed (2)
-    3 fix-login-3-claude queued            -       -      -             -  -
+    # AGENT  SANDBOX            STATE          TIME COMMITS  FILES  LINES  CHECK        BRANCH
+>   1 claude fix-login-1-claude succeeded     4m12s       2      3 +40 -8  passed                   
+    2 codex  fix-login-2-codex  failed        1m30s       0      0  +0 -0  failed (2)
+    3 claude fix-login-3-claude queued            -       -      -      -  -
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   bbbbbbbbbb Fix the login test
   bbbbbbbbbb Fix the login test
   Log:   sandpit task logs fix-login 1
   Patch: sandpit task diff fix-login 1
-
 
 
 

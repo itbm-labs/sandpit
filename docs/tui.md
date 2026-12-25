@@ -342,9 +342,10 @@ other sections still show their data.
 ## The Tasks tab
 
 The Tasks tab lists the tasks of `sandpit task run`, the newest first. Below
-the list, it compares the attempts of the selected task: the state, the time
-of the agent, the commits, the files, the lines, the result of the check and
-the branch. See [Parallel agents](parallel-agents.md).
+the list, it compares the attempts of the selected task: the agent, the
+sandbox, the state, the time of the agent, the commits, the files, the lines,
+the result of the check and the branch. See
+[Parallel agents](parallel-agents.md).
 
 | Key | What it does |
 | --- | --- |

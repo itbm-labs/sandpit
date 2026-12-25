@@ -24,7 +24,7 @@ func (h *harness) addTasks() {
 		return &api.TaskResult{Files: files, LinesAdded: added, LinesDeleted: deleted, Work: w}
 	}
 	h.srv.SetTasks(
-		api.Task{Id: "0123456789ab", Name: "fix-login", Prompt: "Fix the login\ntest", Repository: "/home/dev/app", Base: base, Mode: api.Clone,
+		api.Task{Id: "0123456789ab", Name: "fix-login", Prompt: "Fix the login\ntest", Repository: "/home/dev/app", Folder: ptr("services/web"), Base: base, Mode: api.Clone,
 			Check: ptr("make test"), Active: true, CreatedAt: at,
 			Attempts: []api.TaskAttempt{
 				{Number: 1, Agent: "claude", Sandbox: "fix-login-1-claude", State: api.TaskStateSucceeded, StartedAt: end(0), EndedAt: end(252 * time.Second),
