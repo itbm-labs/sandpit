@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.restart_policy import RestartPolicy
 from ..models.sandbox_state import SandboxState
 from ..models.workspace_mode import WorkspaceMode
 from ..types import UNSET, Unset
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
     from ..models.clone_info import CloneInfo
     from ..models.display_size import DisplaySize
+    from ..models.memory_kill import MemoryKill
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -22,6 +24,7 @@ if TYPE_CHECKING:
     from ..models.sandbox_helper import SandboxHelper
     from ..models.sandbox_kit_summary import SandboxKitSummary
     from ..models.sandbox_labels import SandboxLabels
+    from ..models.sandbox_pending import SandboxPending
     from ..models.ssh_agent_config import SSHAgentConfig
     from ..models.template_ref import TemplateRef
 
@@ -67,6 +70,18 @@ class Sandbox:
         created_at (datetime.datetime):
         workspace (str | Unset): Empty for a mountless sandbox.
         error (str | Unset):
+        stop_reason (str | Unset): Why the sandbox stopped, when no user stopped it. It is also
+            there while the daemon stops the sandbox. `error` has the text
+            for the user. A later version can have more reasons.
+
+            - `disk-limit`: the disk used more than its limit, and the
+              daemon stopped the sandbox.
+            - `memory-limit`: the sandbox needed more than its memory limit,
+              and the kernel of the host stopped it.
+            - `host-memory`: the host had no free memory, and its kernel
+              stopped the sandbox.
+            - `idle-timeout`: nobody used the sandbox for its idle timeout,
+              and the daemon stopped it.
         shadows (list[str] | Unset):
         workdir (str | Unset): The folder where the agent starts.
         started_at (datetime.datetime | None | Unset):
@@ -81,8 +96,17 @@ class Sandbox:
               the guest.
         warnings (list[str] | Unset):
         disk_usage_bytes (int | Unset):
+        disk_stop_bytes (int | Unset): Set only for a running sandbox that started above its disk limit.
+            The daemon stops the sandbox when the disk uses more than this
+            number of bytes. Delete files in the sandbox, or copy your work
+            out of it.
         memory_usage_bytes (int | Unset): The memory that the sandbox uses on the host while it runs. Not set when the
             daemon cannot measure it.
+        memory_kill (MemoryKill | Unset): The processes in a running sandbox that the kernel of the host
+            stopped because of the memory, since the sandbox started. The sandbox
+            continues to run. Only the gVisor backend can tell it. Not set when
+            there is no such process. When the kernel stops the sandbox itself,
+            see `stop_reason`.
         agent_session (AgentSession | Unset):
         services (list[str] | Unset): Credential services with a placeholder in this sandbox.
         ports (list[Port] | Unset): The published ports of the sandbox, with their live state.
@@ -101,6 +125,23 @@ class Sandbox:
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
         helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
+        network_received_bytes (int | Unset): The bytes that the sandbox received from the network since the
+            daemon connected to this run. Not set for a sandbox that does not
+            run.
+        network_sent_bytes (int | Unset): The bytes that the sandbox sent, as `network_received_bytes`.
+        last_used_at (datetime.datetime | Unset): The last time that somebody or the agent used the sandbox. The
+            daemon measures it about each 30 seconds. Not set for a sandbox
+            that never ran.
+        restart_policy (RestartPolicy | Unset): What the daemon does when it starts and the sandbox does not run, for
+            example after a restart of the computer. `no`: the sandbox stays
+            stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+            before and nobody stopped it.
+        idle_timeout_seconds (int | Unset): The daemon stops the sandbox when nobody uses it for this time. Not set when
+            the idle timeout is off.
+        auto_remove (bool | Unset): The daemon removes the sandbox when it stops.
+        pending (SandboxPending | Unset): Settings of an update that wait for the next start of the sandbox. A
+            field that is not set does not change. `resources` has only the limits
+            that change. `mounts` and `shadows` have the full new lists.
     """
 
     id: str
@@ -115,13 +156,16 @@ class Sandbox:
     created_at: datetime.datetime
     workspace: str | Unset = UNSET
     error: str | Unset = UNSET
+    stop_reason: str | Unset = UNSET
     shadows: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     limited: list[str] | Unset = UNSET
     warnings: list[str] | Unset = UNSET
     disk_usage_bytes: int | Unset = UNSET
+    disk_stop_bytes: int | Unset = UNSET
     memory_usage_bytes: int | Unset = UNSET
+    memory_kill: MemoryKill | Unset = UNSET
     agent_session: AgentSession | Unset = UNSET
     services: list[str] | Unset = UNSET
     ports: list[Port] | Unset = UNSET
@@ -133,6 +177,13 @@ class Sandbox:
     review: ReviewInfo | Unset = UNSET
     kit: SandboxKitSummary | Unset = UNSET
     helper: SandboxHelper | Unset = UNSET
+    network_received_bytes: int | Unset = UNSET
+    network_sent_bytes: int | Unset = UNSET
+    last_used_at: datetime.datetime | Unset = UNSET
+    restart_policy: RestartPolicy | Unset = UNSET
+    idle_timeout_seconds: int | Unset = UNSET
+    auto_remove: bool | Unset = UNSET
+    pending: SandboxPending | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -163,6 +214,8 @@ class Sandbox:
 
         error = self.error
 
+        stop_reason = self.stop_reason
+
         shadows: list[str] | Unset = UNSET
         if not isinstance(self.shadows, Unset):
             shadows = self.shadows
@@ -187,7 +240,13 @@ class Sandbox:
 
         disk_usage_bytes = self.disk_usage_bytes
 
+        disk_stop_bytes = self.disk_stop_bytes
+
         memory_usage_bytes = self.memory_usage_bytes
+
+        memory_kill: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.memory_kill, Unset):
+            memory_kill = self.memory_kill.to_dict()
 
         agent_session: dict[str, Any] | Unset = UNSET
         if not isinstance(self.agent_session, Unset):
@@ -234,6 +293,26 @@ class Sandbox:
         if not isinstance(self.helper, Unset):
             helper = self.helper.to_dict()
 
+        network_received_bytes = self.network_received_bytes
+
+        network_sent_bytes = self.network_sent_bytes
+
+        last_used_at: str | Unset = UNSET
+        if not isinstance(self.last_used_at, Unset):
+            last_used_at = self.last_used_at.isoformat()
+
+        restart_policy: str | Unset = UNSET
+        if not isinstance(self.restart_policy, Unset):
+            restart_policy = self.restart_policy.value
+
+        idle_timeout_seconds = self.idle_timeout_seconds
+
+        auto_remove = self.auto_remove
+
+        pending: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.pending, Unset):
+            pending = self.pending.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -254,6 +333,8 @@ class Sandbox:
             field_dict["workspace"] = workspace
         if error is not UNSET:
             field_dict["error"] = error
+        if stop_reason is not UNSET:
+            field_dict["stop_reason"] = stop_reason
         if shadows is not UNSET:
             field_dict["shadows"] = shadows
         if workdir is not UNSET:
@@ -266,8 +347,12 @@ class Sandbox:
             field_dict["warnings"] = warnings
         if disk_usage_bytes is not UNSET:
             field_dict["disk_usage_bytes"] = disk_usage_bytes
+        if disk_stop_bytes is not UNSET:
+            field_dict["disk_stop_bytes"] = disk_stop_bytes
         if memory_usage_bytes is not UNSET:
             field_dict["memory_usage_bytes"] = memory_usage_bytes
+        if memory_kill is not UNSET:
+            field_dict["memory_kill"] = memory_kill
         if agent_session is not UNSET:
             field_dict["agent_session"] = agent_session
         if services is not UNSET:
@@ -290,6 +375,20 @@ class Sandbox:
             field_dict["kit"] = kit
         if helper is not UNSET:
             field_dict["helper"] = helper
+        if network_received_bytes is not UNSET:
+            field_dict["network_received_bytes"] = network_received_bytes
+        if network_sent_bytes is not UNSET:
+            field_dict["network_sent_bytes"] = network_sent_bytes
+        if last_used_at is not UNSET:
+            field_dict["last_used_at"] = last_used_at
+        if restart_policy is not UNSET:
+            field_dict["restart_policy"] = restart_policy
+        if idle_timeout_seconds is not UNSET:
+            field_dict["idle_timeout_seconds"] = idle_timeout_seconds
+        if auto_remove is not UNSET:
+            field_dict["auto_remove"] = auto_remove
+        if pending is not UNSET:
+            field_dict["pending"] = pending
 
         return field_dict
 
@@ -298,6 +397,7 @@ class Sandbox:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
+        from ..models.memory_kill import MemoryKill  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -305,6 +405,7 @@ class Sandbox:
         from ..models.sandbox_helper import SandboxHelper  # noqa: PLC0415
         from ..models.sandbox_kit_summary import SandboxKitSummary  # noqa: PLC0415
         from ..models.sandbox_labels import SandboxLabels  # noqa: PLC0415
+        from ..models.sandbox_pending import SandboxPending  # noqa: PLC0415
         from ..models.ssh_agent_config import SSHAgentConfig  # noqa: PLC0415
         from ..models.template_ref import TemplateRef  # noqa: PLC0415
 
@@ -338,6 +439,8 @@ class Sandbox:
 
         error = d.pop("error", UNSET)
 
+        stop_reason = d.pop("stop_reason", UNSET)
+
         shadows = cast(list[str], d.pop("shadows", UNSET))
 
         workdir = d.pop("workdir", UNSET)
@@ -365,7 +468,16 @@ class Sandbox:
 
         disk_usage_bytes = d.pop("disk_usage_bytes", UNSET)
 
+        disk_stop_bytes = d.pop("disk_stop_bytes", UNSET)
+
         memory_usage_bytes = d.pop("memory_usage_bytes", UNSET)
+
+        _memory_kill = d.pop("memory_kill", UNSET)
+        memory_kill: MemoryKill | Unset
+        if isinstance(_memory_kill, Unset):
+            memory_kill = UNSET
+        else:
+            memory_kill = MemoryKill.from_dict(_memory_kill)
 
         _agent_session = d.pop("agent_session", UNSET)
         agent_session: AgentSession | Unset
@@ -436,6 +548,35 @@ class Sandbox:
         else:
             helper = SandboxHelper.from_dict(_helper)
 
+        network_received_bytes = d.pop("network_received_bytes", UNSET)
+
+        network_sent_bytes = d.pop("network_sent_bytes", UNSET)
+
+        _last_used_at = d.pop("last_used_at", UNSET)
+        last_used_at: datetime.datetime | Unset
+        if isinstance(_last_used_at, Unset):
+            last_used_at = UNSET
+        else:
+            last_used_at = datetime.datetime.fromisoformat(_last_used_at)
+
+        _restart_policy = d.pop("restart_policy", UNSET)
+        restart_policy: RestartPolicy | Unset
+        if isinstance(_restart_policy, Unset):
+            restart_policy = UNSET
+        else:
+            restart_policy = RestartPolicy(_restart_policy)
+
+        idle_timeout_seconds = d.pop("idle_timeout_seconds", UNSET)
+
+        auto_remove = d.pop("auto_remove", UNSET)
+
+        _pending = d.pop("pending", UNSET)
+        pending: SandboxPending | Unset
+        if isinstance(_pending, Unset):
+            pending = UNSET
+        else:
+            pending = SandboxPending.from_dict(_pending)
+
         sandbox = cls(
             id=id,
             name=name,
@@ -449,13 +590,16 @@ class Sandbox:
             created_at=created_at,
             workspace=workspace,
             error=error,
+            stop_reason=stop_reason,
             shadows=shadows,
             workdir=workdir,
             started_at=started_at,
             limited=limited,
             warnings=warnings,
             disk_usage_bytes=disk_usage_bytes,
+            disk_stop_bytes=disk_stop_bytes,
             memory_usage_bytes=memory_usage_bytes,
+            memory_kill=memory_kill,
             agent_session=agent_session,
             services=services,
             ports=ports,
@@ -467,6 +611,13 @@ class Sandbox:
             review=review,
             kit=kit,
             helper=helper,
+            network_received_bytes=network_received_bytes,
+            network_sent_bytes=network_sent_bytes,
+            last_used_at=last_used_at,
+            restart_policy=restart_policy,
+            idle_timeout_seconds=idle_timeout_seconds,
+            auto_remove=auto_remove,
+            pending=pending,
         )
 
         sandbox.additional_properties = d

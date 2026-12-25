@@ -51,7 +51,7 @@ command that starts your agent.
 
 After an upgrade, restart the daemon. The sandboxes keep running:
 
-    systemctl --user restart sandpitd
+    sandpit daemon restart
 
 To do these steps yourself, see /usr/share/doc/sandpit/docs/install.md.
 

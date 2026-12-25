@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
@@ -162,6 +164,95 @@ func TestStatusAndKillOfFakeHelper(t *testing.T) {
 	}
 	if _, err := os.Lstat(run); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("Remove left the runtime folder: %v", err)
+	}
+}
+
+// shutdownAgent is a guest agent that answers a shutdown and then calls
+// off. It keeps the timeouts of the requests.
+type shutdownAgent struct {
+	timeouts chan int
+	off      func()
+}
+
+func (a *shutdownAgent) Serve(req guestproto.Request, st net.Conn) {
+	defer st.Close()
+	switch req.Op {
+	case guestproto.OpHello:
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake"})
+	case guestproto.OpShutdown:
+		a.timeouts <- req.TimeoutMS
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
+		a.off()
+	}
+}
+
+// TestStopTimeoutZero checks that a stop with a timeout of 0 asks the guest
+// agent to stop at once, and that it does not use a default timeout.
+func TestStopTimeoutZero(t *testing.T) {
+	d := testDriver(t)
+	if os.Geteuid() != 0 {
+		// With no root, the driver connects with the help of sandpit-vmm
+		// (dialAgent).
+		if _, err := userns.NewPlan(); err != nil {
+			t.Skipf("no rootless plan for this user: %v", err)
+		}
+		d.opts.VMMPath, _ = testBinaries(t)
+	}
+	run := d.opts.Paths.SandboxRuntimeDir(testID)
+	guest := filepath.Join(run, vmmconf.GuestDir)
+	if err := os.MkdirAll(guest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Args = []string{"sandpit-vmm", "gvisor", "--config", filepath.Join(run, vmmconf.ConfigFile)}
+	cmd.Env = append(os.Environ(), "GVISOR_TEST_SLEEP=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(waited) }()
+	defer func() { _ = cmd.Process.Kill(); <-waited }()
+	if err := os.WriteFile(filepath.Join(run, vmmconf.PIDFile), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(guest, vmmconf.AgentSocket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	agent := &shutdownAgent{timeouts: make(chan int, 1), off: func() { _ = cmd.Process.Kill() }}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _ = guestproto.Serve(conn, agent) }()
+		}
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if st, _ := d.Status(context.Background(), testID); st.State == backend.StateRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Status does not find the fake helper")
+		}
+	}
+	if err := d.Stop(context.Background(), testID, 0); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ms := <-agent.timeouts:
+		if ms != 1 {
+			t.Errorf("the guest agent got a timeout of %d ms, want 1", ms)
+		}
+	default:
+		t.Error("the guest agent got no shutdown request")
 	}
 }
 

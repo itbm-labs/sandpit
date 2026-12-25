@@ -9,12 +9,14 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -106,6 +108,7 @@ func TestErrorMapping(t *testing.T) {
 		{secrets.ErrNotFound, 404, "not_found"},
 		{backend.ErrNotRunning, 409, "conflict"},
 		{context.Canceled, 503, "unavailable"},
+		{fmt.Errorf("write policy file: %w", syscall.ENOSPC), 503, "unavailable"},
 		{errors.New("boom"), 500, "internal"},
 	}
 	for _, tt := range tests {
@@ -113,6 +116,9 @@ func TestErrorMapping(t *testing.T) {
 		if e.Status != tt.status || e.Code != tt.code || e.Message == "" {
 			t.Errorf("%v: got %d %s %q, want %d %s", tt.err, e.Status, e.Code, e.Message, tt.status, tt.code)
 		}
+	}
+	if e := toAPIError(fmt.Errorf("write policy file: %w", syscall.ENOSPC)); e.Hint != diskspace.Hint || !strings.HasPrefix(e.Message, diskspace.Message) {
+		t.Errorf("a full disk: %+v", e)
 	}
 	e := toAPIError(&sandbox.Error{Code: sandbox.CodeNotFound, Message: "m", Hint: "h"})
 	if e.Hint != "h" {
@@ -129,6 +135,10 @@ func TestNoManager(t *testing.T) {
 		{"DELETE", "/v1/sandboxes/x"},
 		{"POST", "/v1/sandboxes/x/start"},
 		{"POST", "/v1/sandboxes/x/stop"},
+		{"POST", "/v1/sandboxes/x/restart"},
+		{"GET", "/v1/sandboxes/x/logs"},
+		{"POST", "/v1/templates/prune"},
+		{"PATCH", "/v1/sandboxes/x"},
 		{"POST", "/v1/sandboxes/x/exec"},
 		{"GET", "/v1/execs/x.y"},
 		{"GET", "/v1/execs/x.y/attach"},
@@ -517,6 +527,12 @@ func TestSystemInfo(t *testing.T) {
 	h.expect(http.StatusOK, "GET", "/v1/system/df", nil, &du)
 	if du.TemplatesBytes != 5000 || len(du.Sandboxes) != 2 || du.TotalBytes != 7000 {
 		t.Errorf("df %+v", du)
+	}
+	if deref(du.LeftoverBytes) != 7 || du.Templates == nil || du.Volumes != nil {
+		t.Errorf("df of the templates %+v", du)
+	}
+	if u := du.Sandboxes[1]; deref(u.LimitBytes) != 9000 || deref(u.State) != api.SandboxStateStopped {
+		t.Errorf("df of a sandbox %+v", u)
 	}
 }
 

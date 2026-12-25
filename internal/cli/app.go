@@ -101,6 +101,9 @@ type app struct {
 	tgt target
 	// sysInfo is the answer of the daemon to the checks of doctor, or nil.
 	sysInfo *api.SystemInfo
+	// ctx is the context of a command that uses the daemon (needsDaemon),
+	// else nil. With it, client prepares the local daemon (readyLocal).
+	ctx context.Context
 }
 
 func newApp(d Deps) *app {
@@ -190,6 +193,9 @@ the credentials on the host.`,
 			default:
 				return usagef(cmd, "unknown format %q: use table or json", a.format)
 			}
+			if needsDaemon(cmd) {
+				a.ctx = cmd.Context()
+			}
 			return nil
 		},
 	}
@@ -221,13 +227,14 @@ the credentials on the host.`,
 			root.AddCommand(c)
 		}
 	}
-	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.startCmd(), a.stopCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
+	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.logsCmd(), a.statsCmd(), a.startCmd(), a.stopCmd(), a.restartCmd(), a.updateCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
 	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd())
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
 	add("tpl", a.templateCmd(), a.kitCmd())
 	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
-	add("sys", a.setupCmd(), a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.versionCmd(), a.upgradeCmd(), a.systemCmd(), a.hostCmd())
+	add("sys", a.setupCmd(), a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.upgradeCmd(), a.systemCmd(), a.hostCmd())
+	a.completeFlags(root)
 	root.SetCompletionCommandGroupID("sys")
 	root.SetHelpCommandGroupID("sys")
 	return root
@@ -247,7 +254,7 @@ func useJSON(cmd *cobra.Command) error {
 // arguments it shows the help; an unknown subcommand is a usage error.
 func groupRun(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
-		return &usageError{msg: fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath()), cmd: cmd.CommandPath()}
+		return &usageError{msg: fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath()), cmd: cmd.CommandPath(), hint: didYouMean(cmd, args[0])}
 	}
 	return cmd.Help()
 }
@@ -257,7 +264,8 @@ func groupCmd(use, short string) *cobra.Command {
 }
 
 // client returns the API client. It reads --host, then SANDPIT_HOST, then
-// the current host of "sandpit host use" (see target).
+// the current host of "sandpit host use" (see target). For the local
+// daemon, it starts a daemon that does not run (see readyLocal).
 func (a *app) client() (*client.Client, error) {
 	if a.c != nil {
 		return a.c, nil
@@ -278,6 +286,11 @@ func (a *app) client() (*client.Client, error) {
 			return nil, &sandpitError{msg: err.Error(), hint: ud.Hint()}
 		}
 		return nil, &sandpitError{msg: err.Error(), hint: remoteHostHint(t.host)}
+	}
+	if a.ctx != nil {
+		if err := a.readyLocal(a.ctx, c); err != nil {
+			return nil, err
+		}
 	}
 	a.c, a.tgt = c, t
 	return c, nil

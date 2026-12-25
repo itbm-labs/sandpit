@@ -341,7 +341,12 @@ func (a *app) bundleLogs(r *report, add func(name, about, text string)) {
 		}
 		file := filepath.Join(p.SandboxRuntimeDir(id), "vmm.log")
 		if _, err := os.Stat(file); err != nil {
-			continue // The sandbox did not run since the start of the computer.
+			// The sandbox did not run since the start of the computer. The
+			// daemon keeps a copy of the log.
+			file = filepath.Join(p.SandboxLogDir(id), "helper.log")
+			if _, err := os.Stat(file); err != nil {
+				continue
+			}
 		}
 		if n++; n > bundleHelperLogs {
 			break

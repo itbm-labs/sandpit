@@ -2,14 +2,10 @@ package cli
 
 import (
 	"context"
-	"errors"
-	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -157,7 +153,7 @@ func (u backendUse) grade(c *check) {
 	switch {
 	case c.down && c.Status != checkFail && len(names) > 0:
 		c.Status = checkFail
-		c.Message = strings.TrimSuffix(c.Message, ".") + ". " + someNames(names) + " cannot start."
+		c.Message = strings.TrimSuffix(c.Message, ".") + ". " + sandboxesText(names) + " cannot start."
 		c.Hint = "Correct the problems of the backend. Or move the work to a new sandbox with another backend."
 	case c.ID == "kvm" && c.Hint != "" && u.info == nil:
 		// The settings select libkrun, and no daemon can tell more.
@@ -165,8 +161,8 @@ func (u backendUse) grade(c *check) {
 	}
 }
 
-// someNames names up to three sandboxes and counts the others.
-func someNames(names []string) string {
+// sandboxesText names up to three sandboxes and counts the others.
+func sandboxesText(names []string) string {
 	names = slices.Sorted(slices.Values(names))
 	for i, n := range names {
 		names[i] = clean(n)
@@ -261,26 +257,6 @@ func readyLine(c check) string {
 		out += " " + oneLine(c.Hint)
 	}
 	return out
-}
-
-// checkSettings checks settings.yaml of this computer. With no file, it has
-// no line.
-func (a *app) checkSettings() []check {
-	p, err := a.d.Paths()
-	if err != nil {
-		// The daemon check gives this error.
-		return nil
-	}
-	file := p.SettingsFile()
-	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	c := check{Name: "settings", Status: checkOK, Message: file}
-	if _, err := config.Load(file); err != nil {
-		c.Status, c.Message = checkFail, "the settings file has an error: "+err.Error()
-		c.Hint = "Correct the file with: sandpit settings edit. A daemon that runs keeps the old settings, and a new daemon does not start."
-	}
-	return []check{c}
 }
 
 // checkDaemonSettings checks the settings that the daemon uses.

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm-labs/sandpit/internal/nearest"
 )
 
 // KeyType is the type of the value of a key.
@@ -140,15 +142,15 @@ func hostOnly(name string) bool {
 }
 
 // settingsKeys are the keys of Settings, in the order of its fields.
-var settingsKeys = structKeys(reflect.TypeFor[Settings](), nil)
+var settingsKeys = keysOf(reflect.TypeFor[Settings](), nil)
 
 // Keys returns the keys of the settings file, in the order of the example
 // in docs/configuration.md. A map is one key: its entries are not in the
 // list.
 func Keys() []Key { return slices.Clone(settingsKeys) }
 
-// structKeys returns the keys of the struct type t below parent.
-func structKeys(t reflect.Type, parent []string) []Key {
+// keysOf returns the keys of the struct type t below parent.
+func keysOf(t reflect.Type, parent []string) []Key {
 	var out []Key
 	for i := range t.NumField() {
 		f := t.Field(i)
@@ -159,7 +161,7 @@ func structKeys(t reflect.Type, parent []string) []Key {
 		path := append(slices.Clone(parent), name)
 		typ, elem := keyType(f.Type)
 		if typ == "" {
-			out = append(out, structKeys(f.Type, path)...)
+			out = append(out, keysOf(f.Type, path)...)
 			continue
 		}
 		full := strings.Join(path, ".")
@@ -274,33 +276,12 @@ func nearKeys(name string) []string {
 	}
 	if len(out) == 0 {
 		for _, k := range settingsKeys {
-			if len(name) <= 64 && EditDistance(name, k.Name) <= 3 {
+			if len(name) <= 64 && nearest.Distance(name, k.Name) <= 3 {
 				out = append(out, k.Name)
 			}
 		}
 	}
 	return out[:min(len(out), maxNear)]
-}
-
-// EditDistance is the Levenshtein distance of a and b.
-func EditDistance(a, b string) int {
-	row := make([]int, len(b)+1)
-	for j := range row {
-		row[j] = j
-	}
-	for i := range len(a) {
-		prev := row[0]
-		row[0] = i + 1
-		for j := range len(b) {
-			d := prev
-			if a[i] != b[j] {
-				d++
-			}
-			prev = row[j+1]
-			row[j+1] = min(d, row[j+1]+1, row[j]+1)
-		}
-	}
-	return row[len(b)]
 }
 
 // Resolved returns s with the default of each key that s does not set, so

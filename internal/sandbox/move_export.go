@@ -14,6 +14,7 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -36,6 +37,11 @@ func checkMovable(sb *Sandbox) *Error {
 	case sb.Helper != nil:
 		return newError(CodeConflict, "Move its parent sandbox. A helper comes back at the first use of its MCP server.",
 			"sandbox %s is an MCP helper sandbox, which cannot move", sb.Name)
+	case sb.AutoRemove:
+		// A move stops the sandbox before it reads the disk, so the source
+		// would be gone.
+		return newError(CodeConflict, "Turn the automatic removal off first: sandpit update "+sb.Name+" --rm=false",
+			"the daemon removes sandbox %s when it stops, so it cannot move", sb.Name)
 	case sb.State == StateCreating:
 		return newError(CodeConflict, "Wait for the create, then try again.", "sandbox %s is not created yet", sb.Name)
 	case sb.State == StateRemoving:
@@ -127,6 +133,10 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 			Env:       maps0(sb.Env),
 			AgentArgs: slices.Clone(sb.AgentArgs),
 			CreatedAt: sb.CreatedAt,
+
+			ShadowDirs:         slices.Clone(sb.ShadowDirs),
+			RestartPolicy:      string(sb.RestartPolicy),
+			IdleTimeoutSeconds: int64(sb.IdleTimeout / time.Second),
 		},
 		Services:       services,
 		CustomSecrets:  custom,
@@ -361,16 +371,8 @@ func (m *manager) scopeRules(name string) []move.Rule {
 // with no workspace, no clone source and no main Git directory that the
 // create added (buildMounts).
 func extraMounts(sb *Sandbox) []move.Mount {
-	mounts := sb.Mounts
-	if sb.Mode != ModeMountless && len(mounts) > 0 {
-		// The workspace, or the clone source, is the first mount.
-		mounts = mounts[1:]
-		if len(mounts) > 0 && gitDirMount(sb, mounts[0]) {
-			mounts = mounts[1:]
-		}
-	}
 	var out []move.Mount
-	for _, mt := range mounts {
+	for _, mt := range sb.Mounts[baseMounts(sb):] {
 		out = append(out, move.Mount{Source: mt.Source, Destination: mt.Destination, ReadOnly: mt.ReadOnly, Review: mt.Review})
 	}
 	return out

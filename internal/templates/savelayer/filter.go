@@ -34,6 +34,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 // Limits of Filter.
@@ -766,7 +768,7 @@ type countReader struct {
 
 func (c *countReader) Read(p []byte) (int, error) {
 	if c.n > c.max {
-		return 0, fmt.Errorf("the layer has more than %d bytes: %w", c.max, ErrLimit)
+		return 0, fmt.Errorf("the layer has more than %s: %w", termtext.Size(c.max), ErrLimit)
 	}
 	if int64(len(p)) > c.max-c.n+1 {
 		p = p[:c.max-c.n+1]
@@ -774,7 +776,7 @@ func (c *countReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(n)
 	if c.n > c.max {
-		return n, fmt.Errorf("the layer has more than %d bytes: %w", c.max, ErrLimit)
+		return n, fmt.Errorf("the layer has more than %s: %w", termtext.Size(c.max), ErrLimit)
 	}
 	return n, err
 }
@@ -790,7 +792,7 @@ type limitWriter struct {
 
 func (l *limitWriter) Write(p []byte) (int, error) {
 	if int64(len(p)) > l.max-l.n {
-		return 0, fmt.Errorf("the output has more than %d bytes: %w", l.max, ErrLimit)
+		return 0, fmt.Errorf("the output has more than %s: %w", termtext.Size(l.max), ErrLimit)
 	}
 	if l.discard {
 		l.n += int64(len(p))

@@ -4,6 +4,7 @@ package agent
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -201,6 +202,44 @@ func TestSSHExec(t *testing.T) {
 	}
 	if strings.Contains(g.log.String(), "GUEST_VAR") || strings.Contains(g.log.String(), "line 1") {
 		t.Errorf("the log has a command or its data:\n%s", g.log.String())
+	}
+}
+
+// The last output of a command waits in its pipe for a slow SSH client when
+// the command exits, and a background process keeps the pipe open. The
+// client gets the output before the end of the channel.
+func TestSSHExecSlowClientGetsAllOutput(t *testing.T) {
+	const drain = 50 * time.Millisecond
+	g := startGuest(t, guestproto.Config{}, func(o *options) { o.drainTimeout = drain })
+	c := sshDial(t, g, cmp.Or(execUser(), "agent"))
+	s, err := c.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var out countWriter
+	slow, fast := io.Pipe()
+	s.Stdout = fast
+	var errOut testWriter
+	s.Stderr = &errOut
+	cmd, record := fillPipeCommand(t)
+	if err := s.Start(cmd); err != nil {
+		t.Fatal(err)
+	}
+	want := filledBytes(t, record)
+	time.Sleep(10 * drain) // the command exits, and nobody reads
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		_, _ = io.Copy(&out, slow)
+	}()
+	if err := s.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	_ = fast.Close()
+	<-read
+	if out.n != want {
+		t.Fatalf("got %d bytes, want %d; error output %q", out.n, want, errOut.String())
 	}
 }
 

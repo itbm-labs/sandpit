@@ -90,10 +90,9 @@ The way of the update depends on the install:
     or the steps.
 
 The sandboxes keep running during an update. The daemon uses the old version
-until it starts again. Upgrade asks before it starts the daemon again,
-because this closes each terminal that is open in a sandbox. The agent keeps
-running, and "sandpit attach" opens its terminal again. When the new daemon
-does not start, upgrade puts the old version of a tarball back.
+until it starts again. Upgrade asks before it starts the daemon again. The
+terminals that are open in the sandboxes then connect again. When the new
+daemon does not start, upgrade puts the old version of a tarball back.
 
 Upgrade checks the signature with the public key of the project, which is in
 the release builds, or with the program cosign. It does not install a
@@ -435,7 +434,7 @@ func (r *upgradeRun) rollback(ctx context.Context) error {
 func (r *upgradeRun) daemon(ctx context.Context, back bool) error {
 	a, want := r.a, r.res.Version
 	if a.probes.goos != "windows" && a.probes.uid() == 0 && a.d.Getenv("SUDO_USER") != "" {
-		a.infof("The daemon belongs to your own user. When it runs, restart it with no sudo: sandpit daemon stop, then sandpit daemon start")
+		a.infof("The daemon belongs to your own user. When it runs, restart it with no sudo: sandpit daemon restart")
 		return nil
 	}
 	c, err := a.client()
@@ -448,7 +447,7 @@ func (r *upgradeRun) daemon(ctx context.Context, back bool) error {
 	}
 	yes := r.o.restart
 	if !yes && a.canAsk() {
-		q := fmt.Sprintf("The daemon that runs has version %s. Start the daemon again with version %s? The sandboxes keep running. A terminal that is open in a sandbox closes, and sandpit attach opens it again.", running, want)
+		q := fmt.Sprintf("The daemon that runs has version %s. Start the daemon again with version %s? The sandboxes keep running, and the terminals that are open in them connect again.", running, want)
 		if yes, err = a.askDefault(ctx, q, true); err != nil {
 			return err
 		}
@@ -457,12 +456,12 @@ func (r *upgradeRun) daemon(ctx context.Context, back bool) error {
 		a.infof("The daemon still has version %s. To start version %s, run: %s", clean(running), clean(want), a.restartText(c))
 		return nil
 	}
-	// The paths of the programs do not change, so the commands of this
-	// process start the new daemon.
-	if err := runSub(ctx, a.daemonStopCmd()); err != nil {
+	// The paths of the programs do not change, so this process starts the
+	// new daemon.
+	if err := a.stopDaemon(ctx, c); err != nil {
 		return err
 	}
-	err = runSub(ctx, a.daemonStartCmd())
+	err = a.startDaemon(ctx, c, startWait, false)
 	if err == nil {
 		if got := r.daemonVersion(ctx); got != want && got != "" {
 			return &cmdError{msg: fmt.Sprintf("the daemon has version %s after the start, and not %s", got, want),
@@ -482,10 +481,10 @@ func (r *upgradeRun) daemon(ctx context.Context, back bool) error {
 	}
 	r.res.Version = old
 	// The new daemon can still be on its way, for example on a slow computer.
-	if err := runSub(ctx, a.daemonStopCmd()); err != nil {
+	if err := a.stopDaemon(ctx, c); err != nil {
 		return err
 	}
-	if err := runSub(ctx, a.daemonStartCmd()); err != nil {
+	if err := a.startDaemon(ctx, c, startWait, false); err != nil {
 		return err
 	}
 	return &cmdError{msg: fmt.Sprintf("the daemon of version %s does not start, so version %s is back, and its daemon runs", want, old),

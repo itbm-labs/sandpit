@@ -1354,7 +1354,7 @@ func TestUninstallData(t *testing.T) {
 		if out, _ := h.runText("id -u\nexit\n"); out == "0\n" {
 			remove = "rm -rf "
 		}
-		const before = `first run "sandpit rm -f NAME" and "sandpit template rm REF"`
+		const before = `first run "sandpit uninstall"`
 		out, code := h.terminal([][2]string{{"Remove the programs now?", "n\n"}}, "--uninstall", "--prefix", prefix)
 		h.check(out, code, 0, []string{before, "Nothing is removed."})
 		h.version(prefix + "/bin/sandpit")
@@ -1388,8 +1388,8 @@ func TestOldDaemon(t *testing.T) {
 		}
 		h.state("status", "The daemon runs: version 0.1.0, PID 0, socket /x.\nSandboxes: 0 (0 running).\n")
 		s.release(t, "0.2.0")
-		h.mustRun(0, []string{still + " 0.1.0. To start version 0.2.0, run these commands. The sandboxes keep running.\n  " +
-			prefix + "/bin/sandpit daemon stop\n  " + prefix + "/bin/sandpit daemon start\n"}, "--prefix", prefix)
+		h.mustRun(0, []string{still + " 0.1.0. To start version 0.2.0, run this command. The sandboxes keep running.\n  " +
+			prefix + "/bin/sandpit daemon restart\n"}, "--prefix", prefix)
 		h.state("status", "The daemon runs: version 0.2.0, PID 0, socket /x.\n")
 		if out := h.mustRun(0, nil, "--prefix", prefix); strings.Contains(out, still) {
 			t.Errorf("the new daemon: %s", out)

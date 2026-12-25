@@ -191,9 +191,9 @@ func TestDoctorNoDaemon(t *testing.T) {
 	}
 }
 
-// TestDoctorSettings checks the lines of the settings and of the
+// TestDoctorDaemonSettings checks the lines of the settings and of the
 // organisation policy.
-func TestDoctorSettings(t *testing.T) {
+func TestDoctorDaemonSettings(t *testing.T) {
 	h := newHarness(t)
 	h.probes = newFakeHost(t).probes(t)
 	if c := h.doctorJSON(t, 0); c["settings"].ID != "" || c["organisation-policy"].ID != "" {
@@ -213,7 +213,7 @@ func TestDoctorSettings(t *testing.T) {
 	for _, want := range []string{
 		"ok    settings             " + h.paths.SettingsFile(),
 		"warn  settings             the daemon uses the old value of: mirror.enabled",
-		"Hint: These settings apply after a restart. Run: sandpit daemon stop, then sandpit daemon start.",
+		"Hint: These settings apply after a restart. Run: sandpit daemon restart.",
 		"ok    organisation policy  active: Acme",
 	} {
 		if !strings.Contains(h.out(), want) {

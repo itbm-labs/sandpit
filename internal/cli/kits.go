@@ -1073,8 +1073,7 @@ grant covers. A create with new permissions asks for a kit approval.`,
 }
 
 func (a *app) kitSelectionCmd() *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "selection NAME",
 		Short: "Show the kits, the capabilities and the permissions of a sandbox",
 		Long: `Selection shows the kit state of a sandbox: its kits with the names of
@@ -1092,15 +1091,13 @@ shows the reason. The argument values never show.`,
 			if err != nil {
 				return err
 			}
-			if asJSON || a.jsonOut() {
+			if a.jsonOut() {
 				return a.printJSON(sk)
 			}
 			printSandboxKit(a.out, args[0], sk)
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the kit state as JSON (the same as --format json)")
-	return cmd
 }
 
 func (a *app) kitGrantsCmd() *cobra.Command {

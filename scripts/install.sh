@@ -821,9 +821,8 @@ check_daemon() {
 	old=$(local_sandpit daemon status 2>/dev/null | sed -n 's/^The daemon runs: version \([^,]*\),.*/\1/p')
 	now=$(program_version "$program")
 	if [ -n "$old" ] && [ "$old" != "$now" ]; then
-		say "The daemon still runs version $old. To start version $now, run these commands. The sandboxes keep running."
-		say "  $command daemon stop"
-		say "  $command daemon start"
+		say "The daemon still runs version $old. To start version $now, run this command. The sandboxes keep running."
+		say "  $command daemon restart"
 	fi
 }
 
@@ -983,12 +982,12 @@ any() {
 	return 1
 }
 
-# confirm_uninstall tells what stays. Only the programs can remove the
+# confirm_uninstall tells what stays. Only "sandpit uninstall" can remove the
 # sandboxes and the templates in the right way, so this comes first.
 confirm_uninstall() {
 	say 'This removes the programs of Sandpit. Your sandboxes, templates, settings and secrets stay.'
 	any "$data"/sandboxes/* "$data"/templates/rootfs/* "$data"/templates/disks/* || return 0
-	say 'To remove your sandboxes and templates too, first run "sandpit rm -f NAME" and "sandpit template rm REF" for each one. After the removal, these commands are not there.'
+	say 'To remove them too, first run "sandpit uninstall". It shows what goes, and asks. After the removal of the programs, this command is not there.'
 	if [ -n "$terminal" ] && [ -z "$dry_run" ] && ! ask 'Remove the programs now?' y; then
 		say 'Nothing is removed.'
 		exit

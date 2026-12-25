@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
@@ -91,7 +92,11 @@ func acquireInstance(p paths.Paths, log *slog.Logger) (*instance, error) {
 		return nil, fmt.Errorf("write the PID file: %w", err)
 	}
 	if _, err := f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0); err != nil {
-		return nil, fmt.Errorf("write the PID file: %w", err)
+		if !diskspace.IsFull(err) {
+			return nil, fmt.Errorf("write the PID file: %w", err)
+		}
+		// The lock holds with no PID in the file, and a stop uses the API.
+		log.Warn("the disk is full, so the PID file has no process ID", "file", pidPath, "error", err)
 	}
 	_ = f.Sync()
 	ok = true

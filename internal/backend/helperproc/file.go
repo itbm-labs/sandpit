@@ -4,7 +4,9 @@ package helperproc
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -19,24 +21,39 @@ const maxPIDFileBytes = 32
 // helper can write to its runtime folder, so ReadPIDFile does not follow a
 // link and reads only a regular file; a FIFO does not block it.
 func ReadPIDFile(p string) (int, time.Time, error) {
-	f, err := openNoFollow(p)
-	if err != nil {
-		return 0, time.Time{}, err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return 0, time.Time{}, err
-	}
-	if !fi.Mode().IsRegular() || fi.Size() > maxPIDFileBytes {
-		return 0, time.Time{}, errors.New("bad PID file")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxPIDFileBytes+1))
+	data, mtime, err := ReadFile(p, maxPIDFileBytes)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
 	pid, err := parsePID(data)
-	return pid, fi.ModTime(), err
+	return pid, mtime, err
+}
+
+// ReadFile reads a small file that the helper wrote in its runtime folder,
+// and its time. It does not follow a link, and it refuses a file that is
+// larger than maxBytes or not a regular file; a FIFO does not block it.
+func ReadFile(p string, maxBytes int64) ([]byte, time.Time, error) {
+	f, err := openNoFollow(p)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	name := filepath.Base(p)
+	if !fi.Mode().IsRegular() {
+		return nil, time.Time{}, fmt.Errorf("%s is not a regular file", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, time.Time{}, fmt.Errorf("%s is larger than %d bytes", name, maxBytes)
+	}
+	return data, fi.ModTime(), nil
 }
 
 // parsePID reads a PID file: a decimal number and an optional new line.

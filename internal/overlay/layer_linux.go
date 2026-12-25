@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 // The names of the OCI whiteout files. A file ".wh.<name>" removes the
@@ -251,7 +253,7 @@ func (lw *layerWriter) room(size int64) error {
 		return nil
 	}
 	if size > max || lw.out.n+tarBlock+(size+tarBlock-1)/tarBlock*tarBlock > max {
-		return fmt.Errorf("the layer has more than %d bytes: %w", max, ErrLimit)
+		return fmt.Errorf("the layer has more than %s: %w", termtext.Size(max), ErrLimit)
 	}
 	return nil
 }
@@ -343,7 +345,7 @@ type limitWriter struct {
 
 func (l *limitWriter) Write(p []byte) (int, error) {
 	if l.max > 0 && int64(len(p)) > l.max-l.n {
-		return 0, fmt.Errorf("the layer has more than %d bytes: %w", l.max, ErrLimit)
+		return 0, fmt.Errorf("the layer has more than %s: %w", termtext.Size(l.max), ErrLimit)
 	}
 	n, err := l.w.Write(p)
 	l.n += int64(n)

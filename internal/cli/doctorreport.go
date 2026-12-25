@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/daemonlog"
 	"github.com/itbm-labs/sandpit/internal/scrub"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
@@ -334,7 +335,9 @@ func logTail(file string, n int) (string, error) {
 		return "", fmt.Errorf("%s is not a file", file)
 	}
 	var b strings.Builder
-	if err := writeTail(&b, f, n); err != nil {
+	// The daemon rotates its log, so the last lines can be in an old file.
+	old := slices.DeleteFunc(daemonlog.Files(file), func(name string) bool { return name == file })
+	if err := writeTail(&b, old, f, n); err != nil {
 		return "", err
 	}
 	text := b.String()

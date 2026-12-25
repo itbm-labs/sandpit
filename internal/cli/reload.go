@@ -113,7 +113,7 @@ func (a *app) restartText(c *client.Client) string {
 	if c.Remote() {
 		where = " on the host of the daemon"
 	}
-	return fmt.Sprintf("sandpit daemon stop, then sandpit daemon start%s. The sandboxes keep running.", where)
+	return fmt.Sprintf("sandpit daemon restart%s. The sandboxes keep running.", where)
 }
 
 // restartNote names the settings with a new value that applies only after a

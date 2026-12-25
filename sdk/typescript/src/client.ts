@@ -61,8 +61,10 @@ import type {
   SandboxImportCheck,
   SandboxImportPlan,
   SandboxKit,
+  SandboxLogSource,
   SandboxMcp,
   SandboxRecreate,
+  SandboxUpdate,
   Secret,
   SecretHelper,
   SecretHelperKey,
@@ -75,6 +77,7 @@ import type {
   SSHEndpoint,
   SystemInfo,
   Template,
+  TemplatePruneResult,
   TemplateSave,
   TLSClientBundle,
   TLSClientCreate,
@@ -101,6 +104,7 @@ import {
   transportError,
   withQuery,
 } from "./http.js";
+import { LogStream } from "./logs.js";
 import type { PathEnv } from "./paths.js";
 import { goQuote, trimSpace } from "./text.js";
 import { checkTLSOptions, checkToken, readTLSBundle, tlsOptionsFromBundle, type TLSOptions } from "./tls.js";
@@ -231,6 +235,27 @@ export type ListMCPServersParams = Query<"listMcpServers">;
 export interface StopSandboxOptions extends IdempotentCallOptions {
   /** The number of seconds before the daemon kills the guest. The default comes from the daemon. */
   timeout?: number;
+}
+
+/** The options of restartSandbox. */
+export type RestartSandboxOptions = StopSandboxOptions;
+
+/** The options of sandboxLogs. */
+export interface SandboxLogsOptions extends CallOptions {
+  /** Give only the entries of this source: "agent" or "helper". The default is both. */
+  source?: SandboxLogSource;
+  /** Give only the last entries, this number of each source. The default is all entries. */
+  tail?: number;
+  /** Wait for new entries until the sandbox stops. */
+  follow?: boolean;
+}
+
+/** The options of pruneTemplates. */
+export interface PruneTemplatesOptions extends CallOptions {
+  /** Also remove each template that no sandbox uses. */
+  all?: boolean;
+  /** Remove nothing, and return what the call would remove. */
+  dryRun?: boolean;
 }
 
 /** The options of removeSandbox. */
@@ -673,6 +698,68 @@ export class Sandpit {
         }),
       ),
     );
+  }
+
+  /**
+   * restartSandbox starts the operation that stops a sandbox, if it runs,
+   * and starts it again. The disk stays. The new run has the settings that
+   * wait in pending (see updateSandbox).
+   */
+  async restartSandbox(id: string, o: RestartSandboxOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/restart", {
+          params: { path: { id }, header: { "Idempotency-Key": key }, query: { timeout: o.timeout } },
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * updateSandbox changes the settings of a sandbox, and returns the
+   * sandbox. A setting that is not in req does not change. The restart
+   * policy, the idle timeout and auto_remove apply at once. The other
+   * settings apply at the next start: a sandbox that runs shows them in
+   * pending until it stops or starts again.
+   */
+  async updateSandbox(id: string, req: SandboxUpdate, o: CallOptions = {}): Promise<Sandbox> {
+    return this.#json(
+      200,
+      this.api.PATCH("/v1/sandboxes/{id}", { params: { path: { id } }, body: req, signal: o.signal }),
+    );
+  }
+
+  /**
+   * sandboxLogs returns the output of the agent session and the log of the
+   * helper process of a sandbox, sorted by time. The daemon keeps the logs
+   * after the sandbox stops. Read the entries with for await. With follow,
+   * the stream waits for new entries until the sandbox stops, you call
+   * close, or the signal aborts. Sandpit.close also ends it.
+   *
+   * The messages are untrusted data of the sandbox. The daemon removes the
+   * control characters from them.
+   */
+  async sandboxLogs(id: string, o: SandboxLogsOptions = {}): Promise<LogStream> {
+    const q = new URLSearchParams();
+    if (o.source) {
+      q.set("source", o.source);
+    }
+    if (o.tail !== undefined) {
+      q.set("tail", String(o.tail));
+    }
+    if (o.follow) {
+      q.set("follow", "true");
+    }
+    // close ends the stream with the signal.
+    const stop = this.#stopStreams.signal;
+    const signal = o.signal ? AbortSignal.any([o.signal, stop]) : stop;
+    const res = await this.fetch(withQuery(`/v1/sandboxes/${encodeURIComponent(id)}/logs`, q), {
+      headers: { accept: "application/x-ndjson" },
+      signal,
+    });
+    return new LogStream(await okStream(res, signal), signal);
   }
 
   /** removeSandbox starts the operation that removes a sandbox and its disk. */
@@ -1252,6 +1339,22 @@ export class Sandpit {
   /** deleteTemplate removes a template that no sandbox uses. id is an ID, a digest or a reference. */
   async deleteTemplate(id: string, o: CallOptions = {}): Promise<void> {
     return this.#empty(this.api.DELETE("/v1/templates/{id}", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * pruneTemplates removes the templates that have no reference any more
+   * and the files that a stopped pull left. With all, it also removes each
+   * template that no sandbox uses. While a pull or a create runs, it gives
+   * a SandpitError with the code conflict.
+   */
+  async pruneTemplates(o: PruneTemplatesOptions = {}): Promise<TemplatePruneResult> {
+    return this.#json(
+      200,
+      this.api.POST("/v1/templates/prune", {
+        body: { all: o.all ?? false, dry_run: o.dryRun ?? false },
+        signal: o.signal,
+      }),
+    );
   }
 
   // The daemon.

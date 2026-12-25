@@ -234,8 +234,9 @@ func TestGuestRootFilesOnHost(t *testing.T) {
 // files in folders that the daemon cannot read: a folder of the agent with
 // mode 0, and a folder of guest root with mode 0700. A rootless daemon
 // cannot read these folders itself. The daemon stops a running sandbox
-// whose disk uses more than its limit, a start of it fails, and sandpit rm
-// removes the disk.
+// whose disk uses more than its limit. The sandbox then starts with a
+// margin, so that the user can delete the files, and sandpit rm removes the
+// disk.
 func TestDiskLimitCountsHiddenFolders(t *testing.T) {
 	requireBackend(t, backendGVisor)
 	d := Shared(t)
@@ -263,22 +264,43 @@ func TestDiskLimitCountsHiddenFolders(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if got.State != api.SandboxStateStopped || got.Error == nil || !strings.Contains(*got.Error, "more than its limit of 67108864 bytes") {
+		if got.State != api.SandboxStateStopped || got.Error == nil || !strings.Contains(*got.Error, "more than its limit of 64 MiB") {
 			return fmt.Errorf("state %s, error %v", got.State, got.Error)
 		}
 		return nil
 	})
-	r = d.Run(t, "start", sb.Name)
-	if r.Code != 125 || !strings.Contains(r.Stderr, "more than its limit of 67108864 bytes") {
-		t.Errorf("a start above the disk limit: %s", r)
-	}
 	got := d.Inspect(t, sb.Name)
-	if got.State != api.SandboxStateStopped {
-		t.Errorf("the state after the refused start is %s, want stopped", got.State)
+	if got.StopReason == nil || *got.StopReason != "disk-limit" {
+		t.Errorf("the stop reason is %v, want disk-limit", got.StopReason)
 	}
 	if got.DiskUsageBytes == nil || *got.DiskUsageBytes <= limit {
 		t.Errorf("the disk usage is %v bytes, want more than %d", got.DiskUsageBytes, limit)
 	}
+
+	// The user can start the sandbox again and rescue the work.
+	r = d.MustRun(t, "start", sb.Name)
+	if !strings.Contains(r.Stderr, "uses more than its limit of 64 MiB") {
+		t.Errorf("a start above the disk limit has no warning: %s", r)
+	}
+	got = d.Inspect(t, sb.Name)
+	if got.State != api.SandboxStateRunning || got.DiskStopBytes == nil || *got.DiskStopBytes <= *got.DiskUsageBytes {
+		t.Errorf("after the start: state %s, disk stop %v", got.State, got.DiskStopBytes)
+	}
+	r = d.Run(t, "exec", "--user", "root", sb.Name, "--", "sh", "-c", "wc -c < /root/hidden/data && rm -r /root/hidden")
+	if r.Code != 0 {
+		t.Errorf("rescue the files of a sandbox above its limit: %s", r)
+	}
+	Poll(t, 2*time.Minute, "the disk limit applies again", func() error {
+		got, err := d.get(sb.Name)
+		if err != nil {
+			return err
+		}
+		if got.State != api.SandboxStateRunning || got.DiskStopBytes != nil {
+			return fmt.Errorf("state %s, disk stop %v", got.State, got.DiskStopBytes)
+		}
+		return nil
+	})
+	d.MustRun(t, "stop", sb.Name)
 
 	// rm removes the disk, also the folders that the host user cannot read.
 	d.MustRun(t, "rm", sb.Name)

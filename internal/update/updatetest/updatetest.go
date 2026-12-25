@@ -28,6 +28,8 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // Server is a stand-in for GitHub: the API at /api, and the files at
@@ -248,7 +250,7 @@ func Release(version, says string) []Entry {
 func Install(t testing.TB, version string) string {
 	t.Helper()
 	// On macOS, the temporary folder is a link.
-	base, err := filepath.EvalSymlinks(t.TempDir())
+	base, err := realpath.Eval(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

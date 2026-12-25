@@ -177,7 +177,7 @@ func TestUpgradeTarball(t *testing.T) {
 	u.mustRun(0, "upgrade")
 	has(t, u.errs(), "This is Sandpit 0.1.0. The latest version is 0.2.0: "+u.rel.Base()+"/tag/v0.2.0", "Downloading Sandpit 0.2.0...",
 		"Sandpit 0.2.0 is installed in "+u.dir, "To go back to it, run: sandpit upgrade --rollback",
-		"The daemon that runs has version 0.1.0. Start the daemon again with version 0.2.0? The sandboxes keep running. A terminal", "The daemon runs.")
+		"The daemon that runs has version 0.1.0. Start the daemon again with version 0.2.0? The sandboxes keep running, and the terminals that are open in them connect again.", "The daemon runs")
 	if v := u.installed(); v != "0.2.0" {
 		t.Errorf("version %s", v)
 	}
@@ -199,7 +199,7 @@ func TestUpgradeTarball(t *testing.T) {
 	// asks again.
 	u.term.isTerm, u.svc.calls = false, nil
 	u.mustRun(0, "upgrade", "--rollback")
-	has(t, u.errs(), "Sandpit 0.1.0 is back in "+u.dir, "The daemon still has version 0.2.0. To start version 0.1.0, run: sandpit daemon stop")
+	has(t, u.errs(), "Sandpit 0.1.0 is back in "+u.dir, "The daemon still has version 0.2.0. To start version 0.1.0, run: sandpit daemon restart.")
 	if v := u.installed(); v != "0.1.0" || len(u.svc.calls) != 0 {
 		t.Errorf("version %s, service calls %q", v, u.svc.calls)
 	}

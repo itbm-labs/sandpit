@@ -121,6 +121,27 @@ func (c *countConn) Write(p []byte) (int, error) {
 
 func (c *countConn) CloseWrite() error { return closeWrite(c.Conn) }
 
+// trafficConn adds the bytes of a stream of the guest to the counters of
+// its sandbox.
+type trafficConn struct {
+	net.Conn
+	t *Traffic
+}
+
+func (c *trafficConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.t.Add(0, int64(n))
+	return n, err
+}
+
+func (c *trafficConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.t.Add(int64(n), 0)
+	return n, err
+}
+
+func (c *trafficConn) CloseWrite() error { return closeWrite(c.Conn) }
+
 // trackedConn closes done when the connection closes. It also records the
 // end of the stream from the guest (see halfClosed).
 type trackedConn struct {

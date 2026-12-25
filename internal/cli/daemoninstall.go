@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/service"
-	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
@@ -126,14 +124,14 @@ func (a *app) installService(ctx context.Context, c *client.Client) (st service.
 		}
 		if !st.Running {
 			a.infof("The daemon runs in the background. Setting it up as a service...")
-			if err := runSub(ctx, a.daemonStopCmd()); err != nil {
+			if err := a.stopDaemon(ctx, c); err != nil {
 				return st, true, err
 			}
 			running = false
 		}
 	}
 	if !running {
-		if err := runSub(ctx, a.daemonStartCmd()); err != nil {
+		if err := a.startDaemon(ctx, c, startWait, false); err != nil {
 			return st, true, err
 		}
 	}
@@ -239,7 +237,7 @@ example in a container, use "sandpit daemon start".`,
 			if st.Path != "" {
 				a.infof("Service: %s", clean(st.Path))
 			}
-			a.noteOtherVersion(ctx, c)
+			a.noteDaemonVersion(ctx, c)
 			switch {
 			case linger:
 				a.infof("Lingering is on: the daemon and the sandboxes keep running after you log out.")
@@ -251,19 +249,6 @@ example in a container, use "sandpit daemon start".`,
 	}
 	cmd.Flags().BoolVar(&linger, "linger", false, "keep the daemon and the sandboxes running after you log out (Linux with systemd)")
 	return cmd
-}
-
-// noteOtherVersion tells the user to restart a daemon that has another
-// version than the CLI, for example after an update.
-func (a *app) noteOtherVersion(ctx context.Context, c *client.Client) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	info, err := c.SystemInfo(ctx)
-	if err != nil || info.Version == "" || info.Version == version.Version {
-		return
-	}
-	a.warnf("the daemon that runs has version %s, and this command has version %s. Restart the daemon with: sandpit daemon stop, then sandpit daemon start. The sandboxes keep running.",
-		clean(info.Version), version.Version)
 }
 
 func (a *app) daemonUninstallCmd() *cobra.Command {

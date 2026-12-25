@@ -32,6 +32,10 @@ type Exec struct {
 	Attaches int
 }
 
+// DropAttach is a result of ExecFunc: the fake closes the connection with no
+// exit frame, as a daemon that stops. The session keeps running.
+const DropAttach = -1
+
 // ExecIO is the input and output of one attach of a command session.
 type ExecIO struct {
 	Ctx     context.Context
@@ -273,7 +277,7 @@ func (s *Server) AttachExec(w http.ResponseWriter, r *http.Request, id string) {
 		Resizes: resizes,
 	}
 	code := fn(xio)
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || code == DropAttach {
 		// The client went away (for example a detach). The session keeps
 		// running in a real daemon.
 		conn.CloseNow()

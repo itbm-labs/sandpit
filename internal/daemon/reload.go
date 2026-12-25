@@ -11,7 +11,7 @@ import (
 )
 
 // restartHint tells how to restart the daemon, for a log message.
-const restartHint = "sandpit daemon stop, then sandpit daemon start"
+const restartHint = "sandpit daemon restart"
 
 // reload reads the settings, the policy file, the organisation policy and
 // the MCP server definitions again, and applies the event sinks. SIGHUP and
@@ -37,6 +37,7 @@ func (d *daemon) reload(cause string) server.ReloadReport {
 		part(server.ReloadSettings, err, "")
 	} else {
 		part(server.ReloadSettings, nil, "")
+		rep.Warnings = append(rep.Warnings, d.warnUnknownKeys()...)
 		s := d.live.Get()
 		rep.RestartKeys = changedRestartKeys(d.started, s)
 		if keys := rep.RestartKeys; len(keys) > 0 {

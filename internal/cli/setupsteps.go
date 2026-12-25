@@ -212,10 +212,10 @@ func (s *setupRun) restartDaemon(ctx context.Context) error {
 		return nil
 	}
 	s.restart = false
-	if err := runSub(ctx, s.a.daemonStopCmd()); err != nil {
+	if err := s.a.stopDaemon(ctx, s.c); err != nil {
 		return &setupEnd{err}
 	}
-	if err := runSub(ctx, s.a.daemonStartCmd()); err != nil {
+	if err := s.a.startDaemon(ctx, s.c, startWait, false); err != nil {
 		return &setupEnd{err}
 	}
 	return nil

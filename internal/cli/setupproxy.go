@@ -122,7 +122,7 @@ func (g proxyGap) byHand() string {
 		out = append(out, "printenv "+g.name+" | sandpit settings set "+proxyKey+" --value-stdin")
 	}
 	if g.ca != "" {
-		out = append(out, shellQuote([]string{"sandpit", "settings", "set", proxyCA, g.ca}), "sandpit daemon stop", "sandpit daemon start")
+		out = append(out, shellQuote([]string{"sandpit", "settings", "set", proxyCA, g.ca}), "sandpit daemon restart")
 	}
 	return strings.Join(out, " && ")
 }
