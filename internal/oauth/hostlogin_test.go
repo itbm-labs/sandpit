@@ -1607,6 +1607,7 @@ func FuzzCallbackQuery(f *testing.F) {
 	f.Add("code=a&code=b&state=s")
 	f.Add("code=%zz")
 	f.Add("a=1;b=2&state=%C3%A9")
+	f.Add("code=" + strings.Repeat("!", MaxCallbackQuery/2))
 	f.Add("")
 	f.Fuzz(func(t *testing.T, raw string) {
 		q, err := parseCallbackQuery(raw)
@@ -1640,7 +1641,13 @@ func FuzzCallbackQuery(f *testing.F) {
 				v.Set(k, s)
 			}
 		}
-		back, err := parseCallbackQuery(v.Encode())
+		// Encode writes some characters as three bytes, so the new query can be
+		// over the limit.
+		enc := v.Encode()
+		if len(enc) > MaxCallbackQuery {
+			return
+		}
+		back, err := parseCallbackQuery(enc)
 		if err != nil || back != q {
 			t.Fatalf("round trip: %+v, %v", back, err)
 		}
