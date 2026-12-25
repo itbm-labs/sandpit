@@ -1,0 +1,30 @@
+ [1 Sandboxes]  2 Approvals   3 Network   4 Secrets   5 Templates   6 System  > claude-app     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Restore claude-app to the checkpoint before\x1b[2J?                      │            
+            │                                                                          │            
+            │ The disk of the sandbox goes back to the checkpoint.                     │            
+            │ The sandbox is running. Sandpit stops it, and starts it again after the  │            
+            │ restore. The agent stops.                                                │            
+            │ The files of the workspace on the host go back to the checkpoint. The    │            
+            │ files that Git ignores do not change.                                    │            
+            │ Sandpit first keeps the state of now in a new checkpoint.                │            
+            │                                                                          │            
+            │ y: restore   n: cancel                                                   │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 2 checkpoints, 5.0 MiB.
+ y restore • n cancel

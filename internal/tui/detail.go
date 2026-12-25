@@ -24,10 +24,11 @@ const (
 	partInfo = iota
 	partNetwork
 	partPorts
+	partCheckpoints
 )
 
 // partNames are the names of the parts, in the order of the sub-tab line.
-var partNames = []string{"Info", "Network", "Ports"}
+var partNames = []string{"Info", "Network", "Ports", "Checkpoints"}
 
 // portsMsg is the result of a list of the published ports of a sandbox.
 type portsMsg struct {
@@ -52,14 +53,15 @@ type detailKeys struct {
 	parts key.Binding
 }
 
-// detailView shows one sandbox in three parts: Info (the fields of the
-// sandbox), Network (the network log of the sandbox) and Ports (the
-// published ports).
+// detailView shows one sandbox in four parts: Info (the fields of the
+// sandbox), Network (the network log of the sandbox), Ports (the published
+// ports) and Checkpoints (the saved states of the sandbox).
 type detailView struct {
 	e    *env
 	name string
 	part int
 	log  *logView
+	cps  *checkpointsPart
 
 	ports        []api.Port
 	portsLoaded  bool
@@ -77,7 +79,7 @@ type detailView struct {
 }
 
 func newDetailView(e *env, name string) *detailView {
-	v := &detailView{e: e, name: name, log: newLogView(e, name, 1)}
+	v := &detailView{e: e, name: name, log: newLogView(e, name, 1), cps: newCheckpointsPart(e, name)}
 	attach := attachSandbox != nil && e.o.Attach != nil
 	v.keyMap = detailKeys{
 		next:   key.NewBinding(key.WithKeys("right", "l"), key.WithHelp("→/l", "next part")),
@@ -97,7 +99,7 @@ func newDetailView(e *env, name string) *detailView {
 func (v *detailView) title() string { return v.name }
 
 func (v *detailView) init() tea.Cmd {
-	return tea.Batch(v.log.init(), v.loadPorts(), v.loadDisplay())
+	return tea.Batch(v.log.init(), v.loadPorts(), v.loadDisplay(), v.cps.load())
 }
 
 // keys returns the keys for the short help.
@@ -109,6 +111,8 @@ func (v *detailView) keys() []key.Binding {
 		out = append(out, k.attach, k.shell, k.start, k.stop)
 	case partNetwork:
 		out = append(out, v.log.keys()...)
+	case partCheckpoints:
+		out = append(out, v.cps.keys()...)
 	}
 	return out
 }
@@ -121,6 +125,8 @@ func (v *detailView) fullKeys() []key.Binding {
 		out = append(out, k.attach, k.shell, k.start, k.stop)
 	case partNetwork:
 		out = append(out, v.log.fullKeys()...)
+	case partCheckpoints:
+		out = append(out, v.cps.fullKeys()...)
 	}
 	return out
 }
@@ -199,8 +205,8 @@ func (v *detailView) update(msg tea.Msg) tea.Cmd {
 			cmds = append(cmds, v.loadDisplay())
 		}
 	}
-	// The network log gets each message that is not a key.
-	cmds = append(cmds, v.log.update(msg))
+	// The network log and the checkpoints get each message that is not a key.
+	cmds = append(cmds, v.log.update(msg), v.cps.update(msg))
 	return tea.Batch(cmds...)
 }
 
@@ -275,6 +281,8 @@ func (v *detailView) key(k tea.KeyPressMsg) tea.Cmd {
 	switch v.part {
 	case partNetwork:
 		return v.log.update(k)
+	case partCheckpoints:
+		return v.cps.key(k)
 	case partInfo:
 		return v.infoKey(k)
 	}
@@ -329,6 +337,8 @@ func (v *detailView) view(w, h int) string {
 		body = v.log.view(w, h-1)
 	case partPorts:
 		body = v.portsView(w, h-1)
+	case partCheckpoints:
+		body = v.cps.view(w, h-1)
 	}
 	return bar + "\n" + body
 }
@@ -388,6 +398,16 @@ func (v *detailView) infoView(w, h int) string {
 	}
 	if sb.Review != nil && sb.Review.Pending > 0 {
 		add("Review", count(sb.Review.Pending, "change waits", "changes wait"))
+	}
+	if sb.Checkpoints != nil && *sb.Checkpoints > 0 {
+		add("Checkpoints", strconv.Itoa(*sb.Checkpoints))
+	}
+	if f := sb.ForkedFrom; f != nil {
+		from := termtext.OneLine(f.Name, maxText)
+		if f.Checkpoint != nil {
+			from += ", checkpoint " + termtext.OneLine(*f.Checkpoint, maxText)
+		}
+		add("Forked from", from)
 	}
 	if sb.Kit != nil && len(sb.Kit.Refs) > 0 {
 		add("Kits", termtext.OneLine(strings.Join(sb.Kit.Refs, ", "), maxErrorText))
@@ -508,6 +528,8 @@ func (v *detailView) info() string {
 			return ""
 		}
 		return count(len(v.ports), "published port", "published ports") + "."
+	case partCheckpoints:
+		return v.cps.info()
 	}
 	r := v.row()
 	if r == nil {

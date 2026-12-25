@@ -211,7 +211,11 @@ func (t *systemTab) lines() []sysLine {
 				row("", fmt.Sprintf("and %d more sandboxes", len(list)-maxRows), "")
 				break
 			}
-			row("Sandbox "+termtext.OneLine(s.Name, maxName), humanSize(s.Bytes), "")
+			size := humanSize(s.Bytes)
+			if s.CheckpointBytes != nil && *s.CheckpointBytes > 0 {
+				size += " and " + humanSize(*s.CheckpointBytes) + " of checkpoints"
+			}
+			row("Sandbox "+termtext.OneLine(s.Name, maxName), size, "")
 		}
 		if df.MirrorBytes != nil {
 			row("Registry mirror", humanSize(*df.MirrorBytes), "")

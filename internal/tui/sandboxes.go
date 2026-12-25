@@ -281,6 +281,9 @@ func (t *sandboxesTab) removePrompt(sb api.Sandbox) prompt {
 	if sb.Review != nil && sb.Review.Pending > 0 {
 		lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s).", count(sb.Review.Pending, "change", "changes")))
 	}
+	if sb.Checkpoints != nil && *sb.Checkpoints > 0 {
+		lines = append(lines, "Its checkpoints are lost ("+count(*sb.Checkpoints, "checkpoint", "checkpoints")+").")
+	}
 	if sb.Mode == api.Clone {
 		lines = append(lines, "Commits that you did not fetch from the clone are lost.")
 	}

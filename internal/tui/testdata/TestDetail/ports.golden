@@ -1,6 +1,6 @@
  [1 Sandboxes]  2 Approvals   3 Network   4 Secrets   5 Templates   6 System  > claude-app     live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-   Info   Network  [Ports]
+   Info   Network  [Ports]  Checkpoints 
   HOST                   GUEST  PROTO STATE      CONNS ERROR
   127.0.0.1:8080         3000   tcp   listening      2
   [::1]:9090             9090   tcp   failed         - address in use\x1b[2J

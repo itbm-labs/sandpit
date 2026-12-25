@@ -409,6 +409,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.e.status = msg.verb.done() + " " + termtext.OneLine(msg.sandbox, maxText) + "."
 		}
 		return m, tea.Batch(m.e.list(), m.broadcast(msg))
+	case startCheckpointMsg:
+		return m, msg.start()
+	case checkpointDoneMsg:
+		if msg.err != nil {
+			m.e.status = ""
+			m.e.setError(msg.what, msg.err)
+		} else {
+			m.e.status = msg.done
+		}
+		return m, tea.Batch(m.e.list(), m.broadcast(msg))
 	case statusMsg:
 		m.e.status = msg.text
 		return m, nil
