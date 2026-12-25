@@ -11,6 +11,8 @@ import (
 	"sync"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm-labs/sandpit/internal/nearest"
 )
 
 // Groups of hosts.
@@ -374,6 +376,9 @@ func (s *groupSet) similar(name string) string {
 		if strings.HasPrefix(n, name) || strings.HasPrefix(name, n) {
 			return n
 		}
+	}
+	if m := nearest.Matches(name, s.names); len(m) > 0 {
+		return m[0] // A typing error, for example "playwrihgt".
 	}
 	return ""
 }

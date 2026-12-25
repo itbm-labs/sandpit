@@ -297,6 +297,14 @@ func TestEngineGroupRules(t *testing.T) {
 	if _, err := e.AddRule(Rule{Action: Allow, Kind: KindGroup, Groups: []string{"Playwright"}}); err == nil || !strings.Contains(err.Error(), "did you mean playwright?") {
 		t.Errorf("no hint for a name in upper case: %v", err)
 	}
+	for wrong, right := range map[string]string{"playwrihgt": "playwright", "hugingface": "huggingface", "postgres": "postgresql", "pyton": "python"} {
+		if err := CheckGroups([]string{wrong}); err == nil || !strings.Contains(err.Error(), "(did you mean "+right+"?)") {
+			t.Errorf("%s: %v, want a hint for %s", wrong, err, right)
+		}
+	}
+	if err := CheckGroups([]string{"xyzzy"}); err == nil || strings.Contains(err.Error(), "did you mean") {
+		t.Errorf("a name that is like no group: %v", err)
+	}
 	// Only user, approval and env rules can have groups.
 	if err := e.SetTemplateRules("box", []Rule{{Action: Allow, Kind: KindGroup, Groups: []string{"rust"}}}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("template rule: %v", err)
