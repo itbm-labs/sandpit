@@ -1,7 +1,9 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -204,6 +206,9 @@ func publicSSHFile(e sensitivePath, p string) bool {
 // holds tells if the folder dir is p or holds it. Both are real paths. macOS
 // and Windows compare names with no case by default.
 func holds(goos, dir, p string) bool {
+	if goos == "darwin" {
+		dir, p = noDataVolume(dir), noDataVolume(p)
+	}
 	if goos == "darwin" || goos == "windows" {
 		dir, p = strings.ToLower(dir), strings.ToLower(p)
 	}
@@ -216,6 +221,17 @@ func holds(goos, dir, p string) bool {
 	return strings.HasPrefix(p, dir)
 }
 
+// noDataVolume returns the usual path of a folder of macOS. The folders of the
+// user are on a volume of their own: /Users is also /System/Volumes/Data/Users,
+// and no symbolic link tells so.
+func noDataVolume(p string) string {
+	const volume = "/system/volumes/data"
+	if n := len(volume); len(p) >= n && strings.EqualFold(p[:n], volume) && (len(p) == n || p[n] == '/') {
+		return "/" + strings.TrimPrefix(p[n:], "/")
+	}
+	return p
+}
+
 // Holds tells if the host folder dir is p or holds it. It compares the real
 // paths.
 func Holds(dir, p string) bool { return holds(runtime.GOOS, realOr(dir), realOr(p)) }
@@ -224,12 +240,19 @@ func Holds(dir, p string) bool { return holds(runtime.GOOS, realOr(dir), realOr(
 func isRoot(p string) bool { return filepath.Dir(p) == p }
 
 // realOr returns the real path of p, or the clean form of p when it has no
-// real path.
+// real path. When p does not exist, it resolves the deepest folder that
+// exists.
 func realOr(p string) string {
-	if r, err := realpath.Eval(p); err == nil {
-		return r
+	p = filepath.Clean(p)
+	for dir, rest := p, ""; ; dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest) {
+		r, err := realpath.Eval(dir)
+		if err == nil {
+			return filepath.Join(r, rest)
+		}
+		if _, lerr := os.Lstat(dir); lerr == nil || !errors.Is(err, fs.ErrNotExist) || filepath.Dir(dir) == dir {
+			return p
+		}
 	}
-	return filepath.Clean(p)
 }
 
 // HomeFolders returns the home folders whose data a sandbox with the host
