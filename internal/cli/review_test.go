@@ -889,7 +889,7 @@ func TestApplyMerge(t *testing.T) {
 // option.
 func TestApplyOldDaemon(t *testing.T) {
 	err := oldDaemonError(&client.Error{Code: client.CodeInvalid, Message: `bad JSON body: unknown field "merge"`})
-	var ce *cmdError
+	var ce *sandpitError
 	if !errors.As(err, &ce) || !strings.Contains(ce.msg, "the daemon is older than this command") || !strings.Contains(ce.hint, "sandpit daemon stop") {
 		t.Errorf("error %#v", err)
 	}

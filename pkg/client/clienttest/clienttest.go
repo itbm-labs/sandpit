@@ -95,6 +95,9 @@ type Server struct {
 	RemovedWorktrees []string
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// RefuseField, if set, makes a create request whose body has this field
+	// fail, as in a daemon that is older than the field.
+	RefuseField string
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error
@@ -601,8 +604,23 @@ func sameFolder(a, b string) bool {
 // CreateSandbox implements api.ServerInterface.
 func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.CreateSandboxParams) {
 	var req api.SandboxCreate
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var fields map[string]json.RawMessage
+	body, err := io.ReadAll(r.Body)
+	if err == nil {
+		err = json.Unmarshal(body, &req)
+	}
+	if err == nil {
+		err = json.Unmarshal(body, &fields)
+	}
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad body: "+err.Error(), "")
+		return
+	}
+	s.mu.Lock()
+	old := s.RefuseField
+	s.mu.Unlock()
+	if _, ok := fields[old]; ok {
+		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("bad JSON body: unknown field %q", old), "")
 		return
 	}
 	if req.Agent == "" {

@@ -202,6 +202,34 @@ func TestDiffClone(t *testing.T) {
 	}
 }
 
+// TestApplyClone checks that apply asks nothing for a sandbox in clone mode,
+// because it can never work there.
+func TestApplyClone(t *testing.T) {
+	h := newHarness(t)
+	h.term.isTerm = true
+	sb := cloneSandbox("cl", nil)
+	sb.State = api.SandboxStateRunning
+	h.srv.AddSandbox(sb)
+	for _, changes := range [][]api.ReviewChange{
+		{{Path: "a.txt", Kind: api.ReviewChangeKindAdded, New: &api.ReviewSide{Type: api.ReviewSideTypeFile}}},
+		{},
+	} {
+		h.srv.SetReview("cl", api.ReviewDiff{Clone: &api.CloneDiff{Commits: 1}, Changes: changes}, "")
+		for _, args := range [][]string{{"apply", "cl"}, {"apply", "cl", "-i"}, {"apply", "cl", "--discard"}} {
+			h.stdin = strings.NewReader("y\ny\n")
+			h.mustRun(125, args...)
+			if !strings.Contains(h.errs(), "sandbox cl is not in review mode") || strings.Contains(h.errs(), "[y/N]") {
+				t.Errorf("%q: stderr %q", args, h.errs())
+			}
+		}
+	}
+	for _, r := range h.srv.RequestsTo("POST", "/v1/sandboxes/cl/apply") {
+		if !strings.Contains(string(r.Body), `"dry_run":true`) {
+			t.Errorf("an apply with the body %s", r.Body)
+		}
+	}
+}
+
 // The agent chooses the names of the branches, and Git accepts names with
 // characters of a shell. A user who copies a command must run only Git.
 func TestCloneCommandsQuoted(t *testing.T) {

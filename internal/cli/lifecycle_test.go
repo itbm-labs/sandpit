@@ -157,6 +157,32 @@ func TestRunAttachExitCode(t *testing.T) {
 	}
 }
 
+// TestCreateOldDaemon checks the error of an option of create that an older
+// daemon does not know.
+func TestCreateOldDaemon(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("app")
+	for _, tc := range []struct {
+		field string
+		args  []string
+	}{
+		{"include", []string{"--mode", "clone", "--include", ".env"}},
+		{"include_uncommitted", []string{"--mode", "clone", "--include-uncommitted"}},
+		{"clone_origin", []string{"--mode", "clone", "--no-origin"}},
+		{"worktree_from", []string{"--worktree", "x", "--from", "main"}},
+	} {
+		h.srv.Lock()
+		h.srv.RefuseField = tc.field
+		h.srv.Unlock()
+		h.mustRun(125, append([]string{"create", "shell", ws}, tc.args...)...)
+		for _, want := range []string{"the daemon is older than this command", `"` + tc.field + `"`, "Hint: Stop the daemon and start it again"} {
+			if !strings.Contains(h.errs(), want) {
+				t.Errorf("%q: stderr %q has no %q", tc.args, h.errs(), want)
+			}
+		}
+	}
+}
+
 func TestAttachDetach(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})

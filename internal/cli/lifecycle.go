@@ -682,7 +682,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	}
 	op, err := c.CreateSandbox(ctx, req)
 	if err != nil {
-		return nil, err
+		return nil, oldDaemonError(err)
 	}
 	if hasKits {
 		op, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))

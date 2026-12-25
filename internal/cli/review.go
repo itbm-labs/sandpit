@@ -892,6 +892,16 @@ func (a *app) runApply(cmd *cobra.Command, name string, args []string, o *applyF
 	if err != nil {
 		return err
 	}
+	if d.Clone != nil {
+		// Apply cannot work in clone mode, so there is nothing to ask. The
+		// daemon tells how to take the commits.
+		req.DryRun = ptr(true)
+		if _, err := a.sendApply(ctx, c, name, req); err != nil {
+			return err
+		}
+		return &cmdError{msg: fmt.Sprintf("sandbox %s is in clone mode, and apply works only in review mode", clean(name)),
+			hint: "Fetch and merge the commits of the sandbox: git fetch sandpit-" + name}
+	}
 	if d.Ignored == nil {
 		// An older daemon lists the changes of the ignored paths, and does
 		// not know the field.
@@ -1248,13 +1258,14 @@ func (a *app) sendApply(ctx context.Context, c *client.Client, name string, req 
 }
 
 // oldDaemonError gives a clear error when the daemon does not know a field of
-// the request, because it is older than this command.
+// the request, because it is older than this command. The exit code stays that
+// of an API error.
 func oldDaemonError(err error) error {
 	var ce *client.Error
 	if !errors.As(err, &ce) || ce.Code != client.CodeInvalid || !strings.Contains(ce.Message, "bad JSON body: unknown field") {
 		return err
 	}
-	return &cmdError{
+	return &sandpitError{
 		msg:  "the daemon is older than this command, and does not know an option of it (" + oneLine(ce.Message) + ")",
 		hint: "Stop the daemon and start it again, so that it has the version of this command: sandpit daemon stop, then sandpit daemon start",
 	}
