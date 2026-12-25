@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -23,6 +24,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/realpath"
@@ -775,6 +777,10 @@ func pullError(ref string, err error) *Error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return asError(err, CodeUnavailable)
 	}
+	if isDiskFull(err) || strings.Contains(err.Error(), syscall.ENOSPC.Error()) {
+		// The unpack runs in a helper process, whose error is only text.
+		return newError(CodeUnavailable, diskspace.Hint, "cannot pull the template %s: %s: %s", ref, diskspace.Message, cleanText(err.Error(), maxErrText))
+	}
 	msg := fmt.Sprintf("cannot pull the template %s: %s", ref, cleanText(err.Error(), maxErrText))
 	hint := "Check the reference and the network, then try: sandpit template pull " + ref
 	var te *transport.Error
@@ -1161,6 +1167,10 @@ func (m *manager) resolveBackend(ctx context.Context, name string, s config.Sett
 	}
 	chk := m.checkDriver(ctx, drv)
 	if !chk.Available {
+		if m.noDiskSpace() {
+			// The test of the backend writes files too.
+			return "", nil, chk, newError(CodeUnavailable, diskspace.Hint, "cannot use the %s backend: %s", name, diskspace.Message)
+		}
 		hint := cleanText(chk.Reason, maxErrText)
 		if hint == "" {
 			hint = "Run: sandpit doctor"

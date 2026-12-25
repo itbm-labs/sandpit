@@ -1,11 +1,11 @@
 //go:build windows
 
-package mirror
+package diskspace
 
 import "golang.org/x/sys/windows"
 
-// diskFree returns the free disk space for the user in the volume of dir.
-func diskFree(dir string) (int64, error) {
+// Free returns the free disk space for the user in the volume of dir.
+func Free(dir string) (int64, error) {
 	p, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		return 0, err

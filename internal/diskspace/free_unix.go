@@ -1,12 +1,12 @@
 //go:build unix
 
-package mirror
+package diskspace
 
 import "golang.org/x/sys/unix"
 
-// diskFree returns the free disk space for a normal user in the file
+// Free returns the free disk space for a normal user in the file
 // system of dir.
-func diskFree(dir string) (int64, error) {
+func Free(dir string) (int64, error) {
 	var st unix.Statfs_t
 	if err := unix.Statfs(dir, &st); err != nil {
 		return 0, err

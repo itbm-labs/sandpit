@@ -16,6 +16,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
@@ -355,6 +356,10 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 	hint := "See the helper log: " + filepath.Join(m.paths.SandboxRuntimeDir(sb.ID), "vmm.log")
 	if errors.Is(err, context.DeadlineExceeded) {
 		return newError(CodeUnavailable, hint, "sandbox %s did not start in %s", sb.Name, m.startTimeout)
+	}
+	if m.hostDiskFull(err) {
+		return newError(CodeUnavailable, diskspace.Hint, "sandbox %s did not start: %s: %s",
+			sb.Name, diskspace.Message, cleanText(err.Error(), maxErrText))
 	}
 	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, cleanText(err.Error(), maxErrText))
 }

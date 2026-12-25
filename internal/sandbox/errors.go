@@ -153,6 +153,8 @@ func asError(err error, fallback string) *Error {
 		return &Error{Code: CodeConflict, Message: msg}
 	case errors.Is(err, backend.ErrNotRunning):
 		return &Error{Code: CodeConflict, Message: msg}
+	case isDiskFull(err):
+		return errDiskFull(msg)
 	}
 	return &Error{Code: fallback, Message: msg}
 }

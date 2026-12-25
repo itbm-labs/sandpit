@@ -75,6 +75,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/go-containerregistry/pkg/authn"
+
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 )
 
 // Limits and times of the mirror.
@@ -255,7 +257,7 @@ func Open(o Options) (*Mirror, error) {
 		metaDir:   filepath.Join(dir, "meta"),
 		tmpDir:    filepath.Join(dir, "tmp"),
 		now:       time.Now,
-		freeBytes: diskFree,
+		freeBytes: diskspace.Free,
 		minFree:   MinFreeBytes,
 		idle:      bodyIdleTimeout,
 		entries:   map[string]*entry{},

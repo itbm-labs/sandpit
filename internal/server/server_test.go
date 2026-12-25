@@ -8,12 +8,14 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -105,6 +107,7 @@ func TestErrorMapping(t *testing.T) {
 		{secrets.ErrNotFound, 404, "not_found"},
 		{backend.ErrNotRunning, 409, "conflict"},
 		{context.Canceled, 503, "unavailable"},
+		{fmt.Errorf("write policy file: %w", syscall.ENOSPC), 503, "unavailable"},
 		{errors.New("boom"), 500, "internal"},
 	}
 	for _, tt := range tests {
@@ -112,6 +115,9 @@ func TestErrorMapping(t *testing.T) {
 		if e.Status != tt.status || e.Code != tt.code || e.Message == "" {
 			t.Errorf("%v: got %d %s %q, want %d %s", tt.err, e.Status, e.Code, e.Message, tt.status, tt.code)
 		}
+	}
+	if e := toAPIError(fmt.Errorf("write policy file: %w", syscall.ENOSPC)); e.Hint != diskspace.Hint || !strings.HasPrefix(e.Message, diskspace.Message) {
+		t.Errorf("a full disk: %+v", e)
 	}
 	e := toAPIError(&sandbox.Error{Code: sandbox.CodeNotFound, Message: "m", Hint: "h"})
 	if e.Hint != "h" {

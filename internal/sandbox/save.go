@@ -20,6 +20,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/oauth"
 	"github.com/itbm-labs/sandpit/internal/overlay"
@@ -818,6 +819,8 @@ func saveResultError(ctx context.Context, name string, sc *savelayer.Scanner, r 
 			return newError(CodeConflict, limitHint, "cannot save sandbox %s: %s", name, msg)
 		case errors.Is(r.filterErr, savelayer.ErrInvalid):
 			return newError(CodeConflict, "", "cannot save sandbox %s: %s", name, msg)
+		case isDiskFull(r.filterErr):
+			return newError(CodeUnavailable, diskspace.Hint, "cannot save sandbox %s: %s: %s", name, diskspace.Message, msg)
 		}
 		return newError(CodeInternal, "", "cannot save sandbox %s: %s", name, msg)
 	}
@@ -826,7 +829,11 @@ func saveResultError(ctx context.Context, name string, sc *savelayer.Scanner, r 
 		if errors.As(r.commitErr, &xerr) {
 			return xerr
 		}
-		return newError(CodeInternal, "", "cannot save sandbox %s: %s", name, saveText(sc, r.commitErr.Error()))
+		msg := saveText(sc, r.commitErr.Error())
+		if isDiskFull(r.commitErr) {
+			return newError(CodeUnavailable, diskspace.Hint, "cannot save sandbox %s: %s: %s", name, diskspace.Message, msg)
+		}
+		return newError(CodeInternal, "", "cannot save sandbox %s: %s", name, msg)
 	}
 	return nil
 }
