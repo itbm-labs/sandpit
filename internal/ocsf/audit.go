@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // FromAudit maps a record of the policy log to an OCSF record:
@@ -15,8 +16,8 @@ import (
 //   - path type mcp, or kind mcp-call: 4002 HTTP Activity, with the MCP
 //     fields under unmapped.sandpit;
 //   - a record with an HTTP method: 4002 HTTP Activity;
-//   - every other record (forward, transparent, tcp, mirror, host-port):
-//     4001 Network Activity.
+//   - every other record (forward, transparent, tcp, mirror, host-port, udp,
+//     icmp): 4001 Network Activity.
 //
 // A record with a decision other than "allow" maps as a deny.
 func FromAudit(r audit.Record, m Meta) Record {
@@ -137,7 +138,8 @@ func baseExtra(r audit.Record) networkExtra {
 }
 
 // dnsRecord maps a DNS query. A deny gets the rcode NXDomain, because the
-// gateway answers a denied name with NXDOMAIN. An allow with an address
+// gateway answers a denied name with NXDOMAIN, or Refused for a query over
+// the rate limit. An allow with an address
 // gets NoError and the address as an answer. An allow with no address
 // gets no rcode, because the record does not tell the answer.
 func dnsRecord(r audit.Record, m Meta, src source, allow bool) Record {
@@ -153,7 +155,11 @@ func dnsRecord(r audit.Record, m Meta, src source, allow bool) Record {
 	switch ip, ok := parseIP(r.IP); {
 	case !allow:
 		if rec.Query != nil {
-			rec.setRcode(rcodeNXDomain)
+			rcode := rcodeNXDomain
+			if r.RuleID == policy.RuleDNSLimit {
+				rcode = rcodeRefused
+			}
+			rec.setRcode(rcode)
 		}
 	case ok:
 		rec.setRcode(rcodeNoError)

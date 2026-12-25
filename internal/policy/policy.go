@@ -186,6 +186,9 @@ const (
 	// that the gateway blocks, for example an endpoint that makes an API
 	// key or a token exchange that the host does.
 	RuleOAuthBlocked = "builtin:oauth-blocked"
+	// RuleDNSLimit is the rule ID of a DNS query for records other than
+	// addresses that is over the rate limit of the sandbox.
+	RuleDNSLimit = "builtin:dns-limit"
 	// RuleDaemonAPI denies sandbox traffic to the TLS listener of the
 	// daemon.
 	RuleDaemonAPI = "builtin:daemon-api"

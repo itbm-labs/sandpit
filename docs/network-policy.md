@@ -384,8 +384,11 @@ The gateway answers all DNS queries of the sandbox.
   the name and the address again for each connection.
 - With `allow-all`, the gateway resolves all names, except names of deny
   rules for all ports.
-- The gateway returns only IPv4 (A) records, because the sandbox has no IPv6
-  route. An AAAA query gets an empty answer.
+- The gateway gives only IPv4 addresses (A records), because the sandbox has
+  no IPv6 route. An AAAA query gets an empty answer.
+- The gateway also answers SRV, TXT, MX and CNAME queries for a name that a
+  rule or the `allow-all` preset allows. See
+  [Other DNS records](#other-dns-records).
 - The gateway leaves out the addresses that an IP or CIDR deny rule for all
   ports matches, and the blocked addresses that no IP or CIDR rule allows.
   The guest then connects to another address of the name.
@@ -393,6 +396,35 @@ The gateway answers all DNS queries of the sandbox.
   `host.sandpit.internal` resolves to `192.168.127.254`. The Docker names
   `host.docker.internal` and `gateway.docker.internal` also resolve to
   `192.168.127.254`.
+
+### Other DNS records
+
+Some programs need DNS records other than addresses. For example, a client of
+a `mongodb+srv://` URL looks up the SRV record and the TXT record of the
+cluster. It then connects to the servers in the SRV record. For such a URL,
+allow the cluster and its servers with one rule:
+
+```console
+$ sandpit policy allow network "**.abc12.mongodb.net:27017" --sandbox NAME
+```
+
+These conditions apply to the SRV, TXT, MX and CNAME records:
+
+- The name of an SRV query starts with a service and a protocol, for example
+  `_mongodb._tcp.cluster0.abc12.mongodb.net`. A rule for
+  `cluster0.abc12.mongodb.net` also allows this query. A deny rule for the
+  complete name still wins. The names in the answer need their own rules.
+- For a name that no rule allows, the gateway does not ask the DNS servers of
+  the host. With approvals on, the answer is empty, because there is no
+  connection to approve. Add a rule for the name.
+- One answer has at most 64 records and 16 KiB of text. The gateway leaves out
+  names that are not valid host names.
+- A sandbox can send 100 of these queries at once, and 10 each second after
+  that. For more queries, the answer is `REFUSED`, and the record has the rule
+  ID `builtin:dns-limit`. The limit does not apply to addresses.
+- HTTPS and SVCB queries get an empty answer. These records can hide the host
+  name of a TLS connection, and the policy needs that name. All other types
+  also get an empty answer.
 
 ## Host services
 
@@ -912,6 +944,7 @@ Built-in rule IDs:
 | `builtin:credential-misuse` | The request sent a credential or its placeholder to a host outside its binding. |
 | `builtin:interception-required` | The host needs TLS decryption or HTTP checks that the gateway cannot do on this connection. |
 | `builtin:dns-approvals` | A DNS answer with a placeholder address, because approvals are on. |
+| `builtin:dns-limit` | The sandbox sent too many SRV, TXT, MX and CNAME queries. See [Other DNS records](#other-dns-records). |
 | `builtin:udp-blocked` | The gateway blocks UDP other than DNS. No rule can allow it. |
 | `builtin:icmp-blocked` | The gateway blocks ICMP, for example `ping`. No rule can allow it. |
 | `builtin:stream-limit` | The sandbox reached its limit of open connections or upstream connections. |
@@ -1032,7 +1065,8 @@ The network records have these fields:
 - `http_request.url` has the scheme, the host, the port and the path. It
   never has the query or the fragment.
 - A DNS deny has `rcode` `NXDomain`, because the gateway answers a denied
-  name with NXDOMAIN. A DNS allow has `rcode` `NoError` and the address in
+  name with NXDOMAIN. A query over the limit (`builtin:dns-limit`) has
+  `Refused`. A DNS allow has `rcode` `NoError` and the address in
   `answers`.
 - An MCP call has `unmapped.sandpit.mcp_server`, `mcp_tool`, `mcp_method`,
   and `mcp_status` for a JSON-RPC error.

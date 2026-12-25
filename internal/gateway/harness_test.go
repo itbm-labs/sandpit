@@ -47,6 +47,43 @@ type fakeResolver struct {
 	mu    sync.Mutex
 	m     map[string][]netip.Addr
 	calls []string
+	// The records other than addresses, by the name with a dot at the end.
+	srv   map[string][]*net.SRV
+	txt   map[string][]string
+	mx    map[string][]*net.MX
+	cname map[string]string
+}
+
+// record looks up a record other than an address.
+func record[T any](r *fakeResolver, m map[string]T, name string) (T, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, name)
+	v, ok := m[name]
+	if !ok {
+		return v, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+	}
+	return v, nil
+}
+
+func (r *fakeResolver) LookupSRV(_ context.Context, service, proto, name string) (string, []*net.SRV, error) {
+	if service != "" || proto != "" {
+		return "", nil, errors.New("the complete name must be in name")
+	}
+	v, err := record(r, r.srv, name)
+	return name, v, err
+}
+
+func (r *fakeResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
+	return record(r, r.txt, name)
+}
+
+func (r *fakeResolver) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
+	return record(r, r.mx, name)
+}
+
+func (r *fakeResolver) LookupCNAME(_ context.Context, name string) (string, error) {
+	return record(r, r.cname, name)
 }
 
 func (r *fakeResolver) set(name string, addrs ...string) {

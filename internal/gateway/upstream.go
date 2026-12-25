@@ -495,7 +495,7 @@ func (t *UpstreamTransport) auditFailure(r audit.Record) {
 		return
 	}
 	st := g.state(t.sb.ID)
-	if st.limiter.take(time.Now()) {
+	if st.limiter.bucket.take(time.Now(), auditRate, auditBurst) {
 		g.audit(r)
 		return
 	}

@@ -263,7 +263,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		qtype = fmt.Sprintf("TYPE%d", qq.Qtype)
 	}
 	// A decision hook can allow a name that no rule allows (PhaseDNS).
-	dd := g.opts.Policy.DecideDNS(ctx, sb.Name, name)
+	dd := g.decideDNS(ctx, sb.Name, name, qq.Qtype)
 	if !dd.Allowed {
 		resp.Rcode = dns.RcodeNameError
 		rec.Decision = string(policy.Deny)
@@ -293,10 +293,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		rec.RuleID = g.dnsRuleID(sb.Name, name, true)
 	}
 	if qq.Qtype != dns.TypeA {
-		// The guest has no IPv6 route, and the gateway resolves only
-		// addresses.
-		rec.Reason = fmt.Sprintf("%s query: the gateway gives only A records.", qtype)
-		g.auditLimited(st, rec)
+		g.answerRecords(ctx, st, qq, name, qtype, resp, rec)
 		return done()
 	}
 	if rec.RuleID == ruleDNSApprovals {
@@ -414,22 +411,29 @@ func isLocalhostName(name string) bool {
 	return name == "localhost" || strings.HasSuffix(name, ".localhost")
 }
 
-// lookupHost resolves name on the host, in lookupTimeout at most. When no
+// lookupHost resolves name on the host (see lookupTwice).
+func (g *gw) lookupHost(ctx context.Context, network, name string) ([]netip.Addr, error) {
+	return lookupTwice(ctx, func(ctx context.Context) ([]netip.Addr, error) {
+		return g.res.LookupNetIP(ctx, network, name)
+	})
+}
+
+// lookupTwice does a lookup on the host, in lookupTimeout at most. When no
 // answer comes in lookupRetry, it asks a second time, because a DNS packet
 // can get lost. An answer, also "no such host", ends the lookup.
-func (g *gw) lookupHost(ctx context.Context, network, name string) ([]netip.Addr, error) {
+func lookupTwice[T any](ctx context.Context, lookup func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	// The end of the first try must come before the second one starts: the
 	// Go resolver joins two lookups of a name that run at the same time.
 	first, cancelFirst := context.WithTimeout(ctx, lookupRetry)
-	addrs, err := g.res.LookupNetIP(first, network, name)
+	out, err := lookup(first)
 	retry := err != nil && first.Err() != nil && ctx.Err() == nil
 	cancelFirst()
 	if !retry {
-		return addrs, err
+		return out, err
 	}
-	return g.res.LookupNetIP(ctx, network, name)
+	return lookup(ctx)
 }
 
 // lookup resolves name to IPv4 addresses on the host.

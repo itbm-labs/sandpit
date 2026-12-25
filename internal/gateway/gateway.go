@@ -52,13 +52,16 @@
 // resolves the name only when the connection is allowed. A name that
 // resolves to a loopback address of the host, which an IP rule opens, also
 // gets a placeholder address. localhost names get
-// NXDOMAIN with policy.RulePrivateAddress. The gateway returns only A
-// records, because the guest has no IPv6 route; an AAAA query for an allowed
-// name gets an empty answer. It records each answer in the DNS map of the
-// sandbox. gateway.sandpit.internal and host.sandpit.internal resolve to
-// netconf.GatewayIP and netconf.HostServicesIP, and
-// registry.sandpit.internal and mcp.sandpit.internal resolve to
-// netconf.GatewayIP.
+// NXDOMAIN with policy.RulePrivateAddress. The gateway gives only IPv4
+// addresses, because the guest has no IPv6 route; an AAAA query for an
+// allowed name gets an empty answer. It records each address in the DNS map
+// of the sandbox. For a name that a rule or the preset allows, it also
+// answers SRV, TXT, MX and CNAME queries, with limits (see RecordResolver);
+// a rule for a host also covers its SRV names (_service._proto.HOST). All
+// other types get an empty answer. gateway.sandpit.internal and
+// host.sandpit.internal resolve to netconf.GatewayIP and
+// netconf.HostServicesIP, and registry.sandpit.internal and
+// mcp.sandpit.internal resolve to netconf.GatewayIP.
 //
 // UDP and ICMP: the network stack of the helper drops all UDP packets other
 // than DNS and all ICMP packets. It reports each destination with a "drop"
@@ -263,6 +266,7 @@ type Options struct {
 	Injector  *credentials.Injector
 	CA        *ca.CA
 	// Resolver resolves names on the host. Nil means net.DefaultResolver.
+	// It can also be a RecordResolver.
 	Resolver Resolver
 	// Dial dials an upstream address "ip:port". Nil means a net.Dialer with
 	// a 15 s timeout. Tests replace it.

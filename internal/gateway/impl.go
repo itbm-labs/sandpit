@@ -125,6 +125,8 @@ type sbState struct {
 	upstreams atomic.Int64
 	// limiter limits the rate of the audit records of the sandbox.
 	limiter auditLimiter
+	// records limits the lookups of DNS records other than addresses.
+	records tokenBucket
 
 	dropMu    sync.Mutex
 	lastDrop  time.Time

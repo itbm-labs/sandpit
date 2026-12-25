@@ -592,7 +592,7 @@ func (f *flow) auditRateLimited(r audit.Record) audit.Record {
 	if g.opts.Audit == nil {
 		return r
 	}
-	if f.st.limiter.take(time.Now()) {
+	if f.st.limiter.bucket.take(time.Now(), auditRate, auditBurst) {
 		g.audit(r)
 		return r
 	}

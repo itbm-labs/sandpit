@@ -511,6 +511,7 @@ Other reasons:
 | Problem | Reason | Solution |
 | --- | --- | --- |
 | `Could not resolve host` | The DNS filter answers `NXDOMAIN` for names that no allow rule can match. | Add an allow rule for the name. |
+| A `mongodb+srv://` URL does not work | The SRV record gives other host names, and each one needs a rule. With approvals on, a name with no rule gets no SRV record. | Allow the cluster and its servers, for example `**.abc12.mongodb.net:27017`. See [Other DNS records](network-policy.md#other-dns-records). |
 | IPv6 does not work | The sandbox has no IPv6 route. DNS gives only IPv4 addresses. | Use IPv4. |
 | `ping` does not work, and the rule ID is `builtin:icmp-blocked` | The gateway blocks ICMP. This also applies to containers in the sandbox. | Use a TCP check, for example `curl`. |
 | A UDP protocol does not work, and the rule ID is `builtin:udp-blocked` | The gateway blocks UDP other than DNS. The program gets "connection refused". QUIC clients use TCP. | Use a TCP protocol. |

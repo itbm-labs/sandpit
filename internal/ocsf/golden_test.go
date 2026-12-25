@@ -34,6 +34,8 @@ var goldenAudit = map[string]audit.Record{
 		BytesSent: 1200, BytesReceived: 5400, DurationMS: 830},
 	"audit_tcp_deny": {Time: testTime, Sandbox: "claude-app", Host: "db.example.net", IP: "198.51.100.7", Port: 5432,
 		PathType: audit.PathTCP, Decision: "deny", RuleID: "preset:default-deny", Reason: "No rule allows db.example.net:5432.", Kind: audit.KindNetwork},
+	"audit_dns_limit": {Time: testTime, Sandbox: "claude-app", Host: "db.example.com", Port: 53,
+		PathType: audit.PathDNS, Decision: "deny", RuleID: "builtin:dns-limit", Reason: "TXT query: the sandbox sent too many queries.", Kind: audit.KindNetwork},
 	"audit_udp_deny": {Time: testTime, Sandbox: "claude-app", Host: "www.example.com", IP: "203.0.113.10", Port: 443,
 		PathType: audit.PathUDP, Decision: "deny", RuleID: "builtin:udp-blocked", Reason: "The gateway sends no UDP packets.", Kind: audit.KindNetwork},
 	"audit_icmp_deny": {Time: testTime, Sandbox: "claude-app", IP: "203.0.113.10",

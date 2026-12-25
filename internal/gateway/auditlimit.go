@@ -41,13 +41,11 @@ type auditDrop struct {
 	host string
 }
 
-// auditLimiter is a token bucket for the limited audit records of one
-// sandbox.
+// auditLimiter limits the audit records of one sandbox, and counts the
+// records that the gateway did not write.
 type auditLimiter struct {
+	bucket  tokenBucket
 	mu      sync.Mutex
-	tokens  float64
-	last    time.Time
-	started bool
 	dropped map[auditKey]*auditDrop
 	since   time.Time
 	timer   *time.Timer
@@ -66,29 +64,11 @@ func (g *gw) auditLimited(st *sbState, r audit.Record) {
 	if g.opts.Audit == nil {
 		return
 	}
-	if st == nil || !limited(r) || st.limiter.take(time.Now()) {
+	if st == nil || !limited(r) || st.limiter.bucket.take(time.Now(), auditRate, auditBurst) {
 		g.audit(r)
 		return
 	}
 	st.limiter.count(r, func() { g.flushAudit(r.Sandbox, st) })
-}
-
-// take takes one token. It returns false when the bucket is empty.
-func (l *auditLimiter) take(now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !l.started {
-		l.started, l.tokens, l.last = true, auditBurst, now
-	}
-	if dt := now.Sub(l.last).Seconds(); dt > 0 {
-		l.tokens = min(auditBurst, l.tokens+dt*auditRate)
-		l.last = now
-	}
-	if l.tokens < 1 {
-		return false
-	}
-	l.tokens--
-	return true
 }
 
 // count counts a record that the limit dropped, and arms the timer that

@@ -403,7 +403,7 @@ var (
 	statusNames      = map[int]string{1: "Success", 2: "Failure"}
 	actionNames      = map[int]string{1: "Allowed", 2: "Denied"}
 	dispositionNames = map[int]string{1: "Allowed", 2: "Blocked", 8: "Approved", 25: "Rejected"}
-	rcodeNames       = map[int]string{0: "NoError", 3: "NXDomain"}
+	rcodeNames       = map[int]string{0: "NoError", 3: "NXDomain", 5: "Refused"}
 )
 
 // Enum values.
@@ -431,6 +431,7 @@ const (
 
 	rcodeNoError  = 0
 	rcodeNXDomain = 3
+	rcodeRefused  = 5
 
 	entityPolicy = 5
 )
