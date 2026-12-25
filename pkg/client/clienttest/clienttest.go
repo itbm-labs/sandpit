@@ -429,7 +429,7 @@ func StartAt(socket string) (*Server, error) {
 			SecretStore:    "file",
 			Features: &[]string{api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates,
 				api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig,
-				api.FeatureUpdateLabels, api.FeatureBaseImage, api.FeaturePersonal},
+				api.FeatureUpdateLabels, api.FeatureBaseImage, api.FeaturePersonal, api.FeaturePackageCaches},
 		},
 		Agents:   defaultAgents(),
 		Settings: defaultSettings(),
