@@ -394,6 +394,24 @@ The real OAuth tokens stay on the host. See
   Gemini CLI is the public secret of an installed application. It does not
   protect the login.
 
+### Logins that stay in the sandbox
+
+Sandpit keeps the tokens of three logins on the host: Claude Code, Codex and
+Gemini CLI. Another agent can have a login of its own, for example the
+Google login of the Antigravity CLI. The real tokens of such a login are in
+the sandbox, and each program in the sandbox can read them. When you can,
+use an API key: the sandbox then gets only a placeholder. See
+[Agents](agents.md).
+
+### Session tokens of Cursor
+
+Cursor CLI exchanges its API key for session tokens. The gateway makes the
+exchange, and the sandbox gets only encrypted copies of the tokens. The
+gateway refuses the requests that make or read other credentials of the
+account. It finds these requests by the last part of the path. A new version
+of the API of Cursor can have such a request under a name that the gateway
+does not know. See [Cursor CLI](credentials.md#cursor-cli).
+
 ### URLs from the sandbox
 
 The browser shim (`BROWSER` in the sandbox) sends each URL to the daemon.
@@ -1064,7 +1082,8 @@ Risks that stay:
   file through an apply.
 - The agent opens a URL in your host browser that the policy denies, or
   that you did not approve.
-- The agent gets a real OAuth token from a login in the sandbox.
+- The agent gets a real OAuth token from a login of a service that Sandpit
+  has a login for.
 - The agent reads the registry credentials of the host.
 - The agent leaves a known secret value or placeholder in a saved
   template.
