@@ -564,6 +564,7 @@ func TestSSHAgentConnectionLimit(t *testing.T) {
 	eventually(t, "8 active connections", func() bool { return se.ssh.active.Load() == maxSSHConns })
 	// With all slots in use, no accept call is open: the next guest
 	// connection waits in the queue of the guest agent.
+	eventually(t, "no accept call", func() bool { return se.ssh.waiting.Load() == 0 })
 	time.Sleep(100 * time.Millisecond)
 	if n := se.ssh.waiting.Load(); n != 0 {
 		t.Fatalf("%d accept calls wait with %d active connections", n, maxSSHConns)
