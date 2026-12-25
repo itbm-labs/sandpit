@@ -187,8 +187,9 @@ can be missing.
 - `sandpit task ls` lists the tasks. `sandpit task ls TASK` compares the
   attempts of one task. A `TASK` is a name or the start of an ID.
 - `sandpit task logs TASK ATTEMPT` shows the output of the agent. With `-f`,
-  it follows the output. With `--check`, it shows the output of the check. The
-  daemon keeps at most 32 MiB of each output: the start and the end.
+  it follows the output, also when the daemon restarts. With `--check`, it
+  shows the output of the check. The daemon keeps at most 32 MiB of each
+  output: the start and the end.
 - `sandpit task diff TASK ATTEMPT` shows the changes as a patch.
   `sandpit task diff TASK ATTEMPT OTHER` compares the results of two attempts.
 - The **Tasks** tab of [`sandpit tui`](tui.md#the-tasks-tab) and the

@@ -1,9 +1,17 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,4 +175,74 @@ func TestTaskResults(t *testing.T) {
 	if code := h.run("task", "rm", "--force", "fix"); code != 0 || len(h.srv.Tasks()) != 0 {
 		t.Errorf("rm: exit %d: %s", code, h.stderr)
 	}
+}
+
+// flakyDaemon puts a proxy between the CLI of h and its fake daemon. While
+// down is set, the proxy closes each connection with no answer, as a daemon
+// that restarts.
+func flakyDaemon(t *testing.T, h *harness) (down *atomic.Bool) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "flaky")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "p.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: "sandpit"})
+	rp.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", h.srv.Socket)
+	}}
+	down = &atomic.Bool{}
+	hs := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if down.Load() {
+				panic(http.ErrAbortHandler)
+			}
+			rp.ServeHTTP(w, r)
+		}),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() { _ = hs.Serve(ln) }()
+	t.Cleanup(func() { _ = hs.Close() })
+	h.env["SANDPIT_HOST"] = "unix://" + sock
+	return down
+}
+
+// A task runs on while the daemon restarts, so task logs -f connects again.
+func TestTaskFollowRestart(t *testing.T) {
+	start := func(t *testing.T, wait time.Duration) (*harness, *atomic.Bool, <-chan int) {
+		setReattachWait(t, wait)
+		h := newHarness(t)
+		down := flakyDaemon(t, h)
+		task := testTask()
+		task.Active, task.Attempts[0].State = true, api.TaskStateRunning
+		h.srv.SetTasks(task)
+		h.srv.SetTaskText(1, "log", "first\n")
+		done := make(chan int, 1)
+		go func() { done <- h.run("task", "logs", "-f", "fix", "1") }()
+		waitUntil(t, "the first output", func() bool { return strings.Contains(h.out(), "first") })
+		down.Store(true)
+		waitUntil(t, "the note", func() bool { return strings.Contains(h.errs(), "Lost the connection to the daemon.") })
+		return h, down, done
+	}
+	t.Run("back", func(t *testing.T) {
+		h, down, done := start(t, time.Minute)
+		h.srv.SetTaskText(1, "log", "first\nsecond\n")
+		h.srv.SetTasks(testTask())
+		down.Store(false)
+		if code := <-done; code != 0 || h.out() != "first\nsecond\n" {
+			t.Errorf("exit %d, output %q, stderr %q", code, h.out(), h.errs())
+		}
+	})
+	t.Run("gone", func(t *testing.T) {
+		h, _, done := start(t, 10*time.Millisecond)
+		if code := <-done; code != 125 {
+			t.Errorf("exit %d, stderr %q", code, h.errs())
+		}
+	})
 }
