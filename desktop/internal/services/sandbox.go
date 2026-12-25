@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/itbm-labs/sandpit/internal/editor"
@@ -69,17 +71,84 @@ func (s *SandboxService) Get(ctx context.Context, id string) (*api.Sandbox, erro
 	return s.d.Client.GetSandbox(ctx, id)
 }
 
+// Texts of the question about a folder with private data.
+const (
+	sensitiveTitle = "Folder with private data"
+	sensitiveAfter = "The agent can read all the files in the folder. Use the folder all the same?"
+	sensitiveOK    = "Use the folder"
+	sensitiveHint  = "Select a project folder, or the mode with no host folder."
+)
+
 // Create creates a sandbox. It returns the operation; give its ID to Wait.
+//
+// The daemon refuses a workspace or a mount that is the home folder of the
+// user, that holds it, or that has keys or logins. Create then asks the user
+// in a native dialog. The front end cannot accept such a folder: Create
+// ignores its allow_sensitive_folders.
 func (s *SandboxService) Create(ctx context.Context, req api.SandboxCreate) (*api.Operation, error) {
+	req.AllowSensitiveFolders = nil
+	op, err := s.d.Client.CreateSandbox(ctx, req)
+	var ce *client.Error
+	if !errors.As(err, &ce) || ce.Reason != client.ReasonSensitiveFolder {
+		return op, err
+	}
+	refused := &Error{Code: CodeForbidden, Message: ce.Message, Hint: sensitiveHint}
+	if s.d.Dialogs == nil {
+		return nil, refused
+	}
+	ok, err := s.d.Dialogs.Confirm(ctx, sensitiveTitle, sentence(cleanText(ce.Message, maxErrorText))+"\n\n"+sensitiveAfter, sensitiveOK)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, refused
+	}
+	req.AllowSensitiveFolders = ptr(true)
 	return s.d.Client.CreateSandbox(ctx, req)
 }
 
-// Start starts a sandbox.
+// sentence makes a sentence of the message of an error.
+func sentence(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + strings.TrimRight(s[n:], ".") + "."
+}
+
+// Start starts a sandbox and its agent.
 func (s *SandboxService) Start(ctx context.Context, id string) (*api.Operation, error) {
 	if err := checkID("sandbox", id); err != nil {
 		return nil, err
 	}
 	return s.d.Client.StartSandbox(ctx, id)
+}
+
+// StartToContinue starts a sandbox with no agent session. The front end then
+// calls TerminalService.Continue, which starts the agent with its last
+// conversation.
+func (s *SandboxService) StartToContinue(ctx context.Context, id string) (*api.Operation, error) {
+	if err := checkID("sandbox", id); err != nil {
+		return nil, err
+	}
+	if err := checkAgentRun(ctx, s.d.Client); err != nil {
+		return nil, err
+	}
+	return s.d.Client.StartSandboxNoAgent(ctx, id)
+}
+
+// checkAgentRun returns an error when the daemon is of an earlier version
+// that cannot continue a conversation.
+func checkAgentRun(ctx context.Context, c *client.Client) error {
+	info, err := c.SystemInfo(ctx)
+	if err != nil {
+		return err
+	}
+	if info.Features == nil || !slices.Contains(*info.Features, api.FeatureAgentRun) {
+		return &Error{
+			Code:    CodeNotImplemented,
+			Message: "the daemon is of an earlier version and cannot continue a conversation of the agent",
+			Hint:    "Restart the daemon in Settings. The sandboxes keep running.",
+		}
+	}
+	return nil
 }
 
 // Stop stops a sandbox.

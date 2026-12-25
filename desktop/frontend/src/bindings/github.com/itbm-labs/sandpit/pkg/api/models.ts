@@ -317,6 +317,13 @@ export interface CustomSecretSpec {
  */
 export interface DaemonSettings {
     /**
+     * AgentConfig `share` when the sandboxes get the configuration files of the
+     * user for the agent (`agent_config`), else `off`. Not set when the
+     * settings file has no value, which means `off`.
+     */
+    "agent_config"?: string | null;
+
+    /**
      * Agents The template of each agent that the settings change (`agents`): agent name to template reference.
      */
     "agents"?: { [_ in string]?: string } | null;
@@ -348,6 +355,11 @@ export interface DaemonSettings {
  */
 export interface DaemonSettingsUpdate {
     /**
+     * AgentConfig `share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not.
+     */
+    "agent_config"?: DaemonSettingsUpdateAgentConfig | null;
+
+    /**
      * Backend The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
      */
     "backend"?: string | null;
@@ -358,6 +370,22 @@ export interface DaemonSettingsUpdate {
     "mcp_gateway"?: boolean | null;
     "resources"?: Resources | null;
 }
+
+/**
+ * DaemonSettingsUpdateAgentConfig `share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not.
+ */
+export enum DaemonSettingsUpdateAgentConfig {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for DaemonSettingsUpdateAgentConfig.
+     */
+    Off = "off",
+    Share = "share",
+};
 
 /**
  * DiskUsage defines model for DiskUsage.
@@ -461,6 +489,11 @@ export interface Error {
      *   the operation needs.
      * - `display_off`: the sandbox has no display. The display is
      *   fixed at create.
+     * - `sensitive_folder`: the workspace or a mount is the home folder
+     *   of the user, holds it, or has keys or logins. The message
+     *   names what an agent can read there.
+     * - `agent_running`: the agent session runs already, so a request
+     *   cannot give it arguments.
      */
     "reason"?: string | null;
 }
@@ -1001,7 +1034,8 @@ export interface MirrorInfo {
  */
 export interface Mount {
     /**
-     * Destination Absolute guest path.
+     * Destination Absolute guest path. In a create request, a path that starts
+     * with `~/` is in the home folder of the sandbox user.
      */
     "destination": string;
     "read_only"?: boolean | null;
@@ -2196,6 +2230,16 @@ export interface SSHSignRequest {
  */
 export interface Sandbox {
     "agent": string;
+
+    /**
+     * AgentArgs The arguments that the sandbox keeps for each start of the agent.
+     */
+    "agent_args"?: string[] | null;
+
+    /**
+     * AgentConfig True when the sandbox gets the configuration files of the user for the agent at its next start.
+     */
+    "agent_config"?: boolean | null;
     "agent_session"?: AgentSession | null;
     "backend": string;
 
@@ -2335,7 +2379,29 @@ export interface SandboxCreate {
      * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
      */
     "agent": string;
+
+    /**
+     * AgentArgs Arguments for the command of the agent at each start. The sandbox
+     * keeps them. For the arguments of one run, use `agent_args` of
+     * `createExec`.
+     */
     "agent_args"?: string[] | null;
+
+    /**
+     * AgentConfig Share the configuration files of the user for the agent with the
+     * sandbox, read-only: the instructions, the skills, the commands
+     * and the subagents. Never a login, a hook, a plug-in or an MCP
+     * server. The default comes from the setting `agent_config`.
+     */
+    "agent_config"?: boolean | null;
+
+    /**
+     * AllowSensitiveFolders Accept a workspace or a mount that is the home folder of the
+     * user, that holds it, or that has keys or logins. Without it,
+     * such a create gives `forbidden` with the reason
+     * `sensitive_folder`.
+     */
+    "allow_sensitive_folders"?: boolean | null;
 
     /**
      * Backend Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
@@ -2434,6 +2500,14 @@ export interface SandboxCreate {
      */
     "ssh_agent"?: SSHAgentConfig | null;
     "start"?: boolean | null;
+
+    /**
+     * StartAgent False starts the sandbox with no agent session. `createExec`
+     * with `agent` starts the session later, for example with
+     * `agent_args` or `resume`. The next start of the sandbox starts
+     * the agent again.
+     */
+    "start_agent"?: boolean | null;
 
     /**
      * Template Template image reference. The default comes from the agent.
@@ -2863,6 +2937,17 @@ export interface SystemInfo {
      */
     "daemon_id"?: string | null;
     "default_backend": string;
+
+    /**
+     * Features The names of the functions that a client can look for before it
+     * uses them. A daemon that does not have a function leaves its
+     * name out, and an old daemon does not send the field.
+     * `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+     * and `headless`, and a create and a start have `start_agent`.
+     * `sensitive-folders`: a create has `allow_sensitive_folders`.
+     * `agent-config`: a create has `agent_config`.
+     */
+    "features"?: string[] | null;
 
     /**
      * KitCapabilities The capability types of kits that this daemon supports, for example `network-policy@2`.

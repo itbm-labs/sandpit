@@ -30,7 +30,7 @@ import {
   type StateDetail,
   StreamName,
 } from "../../lib/terminal.ts";
-import { isRunning, TerminalKinds } from "./model.ts";
+import { hasConversations, isRunning, TerminalKinds } from "./model.ts";
 
 export interface TerminalTabProps {
   sandbox: api.Sandbox;
@@ -38,6 +38,8 @@ export interface TerminalTabProps {
   busy: boolean;
   /** onStart starts the sandbox. */
   onStart: () => void;
+  /** onStartToContinue starts the sandbox with no agent session. It tells if the sandbox runs. */
+  onStartToContinue: () => PromiseLike<boolean>;
 }
 
 type Kind = "agent" | "shell";
@@ -80,7 +82,7 @@ function statusText(st: Status, kind: Kind): string {
   }
 }
 
-export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
+export function TerminalTab({ sandbox, busy, onStart, onStartToContinue }: TerminalTabProps) {
   const box = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const sessRef = useRef<AttachSession | null>(null);
@@ -88,12 +90,17 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
   const [kind, setKind] = useState<Kind>("agent");
   const [wanted, setWanted] = useState(true);
   const [generation, setGeneration] = useState(0);
+  // resume tells that the next agent session goes on with the last
+  // conversation of the agent.
+  const [resume, setResume] = useState(false);
+  const [note, setNote] = useState("");
   const [status, setStatus] = useState<Status>({ state: "idle", detail: {} });
   const [error, setError] = useState<AppError | null>(null);
   const [linkError, setLinkError] = useState<AppError | null>(null);
   const [title, setTitle] = useState("");
   const running = isRunning(sandbox);
   const sandboxID = sandbox.id;
+  const canContinue = kind === "agent" && hasConversations(sandbox);
 
   useEffect(() => {
     linkRef.current = (text: string) => {
@@ -160,6 +167,9 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
     };
   }, []);
 
+  // After a stop, the next session is a usual one again.
+  useEffect(() => (running ? () => setResume(false) : undefined), [running]);
+
   // The session: a new one for each sandbox, kind and connect.
   useEffect(() => {
     const term = termRef.current;
@@ -170,9 +180,12 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
     let execID = "";
     setError(null);
     setTitle("");
+    setNote("");
     setStatus({ state: "connecting", detail: {} });
     term.reset();
-    TerminalService.Open(sandboxID, kind, term.cols, term.rows).then(
+    const goOn = resume && kind === "agent";
+    const opened = goOn ? TerminalService.Continue(sandboxID, term.cols, term.rows) : TerminalService.Open(sandboxID, kind, term.cols, term.rows);
+    opened.then(
       (info) => {
         const id = typeof info?.exec_id === "string" ? info.exec_id : "";
         if (!live) {
@@ -186,6 +199,11 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
           return;
         }
         execID = id;
+        if (goOn && !info.started) {
+          setNote("The agent runs already, so it goes on with its current conversation.");
+        } else if (goOn && !info.resumed) {
+          setNote("The agent has no earlier conversation to continue, so it started a new one.");
+        }
         const s = new AttachSession({
           execID: id,
           cols: term.cols,
@@ -221,17 +239,26 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
         void attempt(TerminalService.Close(execID));
       }
     };
-  }, [sandboxID, running, wanted, kind, generation]);
+  }, [sandboxID, running, wanted, kind, generation, resume]);
 
   const connected = status.state === "open";
   const ended = status.state === "exited" || status.state === "closed" || status.state === "failed";
-  const connect = () => {
+  const connect = (toContinue: boolean) => {
+    setResume(toContinue);
     setWanted(true);
     setGeneration((g) => g + 1);
   };
   const disconnect = () => {
     setWanted(false);
     setStatus({ state: "closed", detail: {} });
+  };
+  const startToContinue = async () => {
+    setKind("agent");
+    setWanted(true);
+    setResume(true);
+    if (!(await onStartToContinue())) {
+      setResume(false);
+    }
   };
   const failMessage = status.state === "failed" && status.detail.message ? status.detail.message : "";
 
@@ -243,7 +270,10 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
           <select
             className="input"
             value={kind}
-            onChange={(e) => setKind(e.target.value === "shell" ? "shell" : "agent")}
+            onChange={(e) => {
+              setResume(false);
+              setKind(e.target.value === "shell" ? "shell" : "agent");
+            }}
             disabled={!running}
             data-testid="terminal-kind"
           >
@@ -265,10 +295,15 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
             Disconnect
           </button>
         ) : (
-          <button type="button" className="btn small" onClick={connect} disabled={!running}>
+          <button type="button" className="btn small" onClick={() => connect(false)} disabled={!running}>
             {ended ? "Connect again" : "Connect"}
           </button>
         )}
+        {running && canContinue && status.state === "exited" ? (
+          <button type="button" className="btn small" onClick={() => connect(true)} data-testid="terminal-continue">
+            Continue the last conversation
+          </button>
+        ) : null}
         <span className="muted terminal-status" role="status" data-testid="terminal-status" data-state={running ? status.state : "stopped"}>
           {running ? statusText(status, kind) : "The sandbox does not run."}
         </span>
@@ -284,7 +319,23 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
           <button type="button" className="btn small primary" onClick={onStart} disabled={busy}>
             Start
           </button>
+          {hasConversations(sandbox) ? (
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => void startToContinue()}
+              disabled={busy}
+              data-testid="terminal-start-continue"
+            >
+              Start and continue the last conversation
+            </button>
+          ) : null}
         </div>
+      ) : null}
+      {running && note ? (
+        <p className="muted" role="status" data-testid="terminal-note">
+          {note}
+        </p>
       ) : null}
       {error ? <ErrorNote error={error} title="Cannot open a terminal" /> : null}
       {failMessage ? <ErrorNote error={{ code: Codes.unavailable, message: failMessage, hint: "" }} title="The terminal stopped" /> : null}

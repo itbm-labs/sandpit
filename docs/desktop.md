@@ -177,6 +177,11 @@ To make a sandbox:
 
 See [workspaces.md](workspaces.md) for the workspace modes.
 
+If the folder is your home folder, holds it, or has keys or logins, a
+dialog tells you what the agent can read, and asks. If you select
+**Cancel**, the app makes no sandbox. See
+[Sensitive folders](workspaces.md#sensitive-folders).
+
 #### Open a sandbox in an editor
 
 **Open in an editor** in the **More** menu opens a sandbox in your editor.
@@ -223,7 +228,11 @@ Select the name of a sandbox to open its screen. The screen has these
 tabs:
 
 - **Terminal**: a terminal in the sandbox. Select **Agent session** or
-  **Shell**. The terminal shows the exit code when the session ends.
+  **Shell**. The terminal shows the exit code when the session ends. After
+  the agent ends, **Connect again** starts it with a new conversation, and
+  **Continue the last conversation** starts it with the last one. For a
+  stopped sandbox, select **Start and continue the last conversation** (see
+  [Continue the last conversation](agents.md#continue-the-last-conversation)).
 - **Display**: only for a sandbox with a display. The tab shows the
   screen of the sandbox, and sends your keyboard and mouse to it (see
   [The Display tab](#the-display-tab)).
@@ -378,6 +387,9 @@ also reads the policy again when the daemon sends a change event.
   sinks (see [Event sinks](#event-sinks)), the driver plug-ins (see
   [Plug-ins](#plug-ins)), the daemon log and the results of
   `sandpit doctor`.
+  In **Defaults**, **Give the sandboxes a copy of my agent configuration**
+  changes the setting `agent_config` (see
+  [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent)).
 
 ![The Secrets screen](images/desktop/secrets.png)
 

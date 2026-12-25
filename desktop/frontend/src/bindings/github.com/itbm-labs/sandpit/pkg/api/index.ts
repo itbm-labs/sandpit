@@ -7,6 +7,7 @@ export {
     BackendInfoKind,
     ClientAccessTransport,
     CredentialSandboxRestart,
+    DaemonSettingsUpdateAgentConfig,
     DriverPluginState,
     EventSinkFormat,
     EventSinkProtocol,
