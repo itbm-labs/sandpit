@@ -14,8 +14,8 @@ import (
 // The preview of a pull request: the JSON output of "sandpit pr --no-push".
 // It has what the command shows before its question, so that a program, for
 // example the desktop app, can ask the user itself. The program then runs
-// "sandpit pr --yes --expect COMMIT", which pushes only the commit that the
-// preview had.
+// "sandpit pr --yes" with --expect, --expect-remote and --expect-target, which
+// pushes only the commit that the preview had, and only to the same remote.
 
 // maxPreviewFiles is the largest number of files in a preview.
 const maxPreviewFiles = 1000

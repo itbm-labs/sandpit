@@ -1932,9 +1932,12 @@ the agent: the branch moves forward, and an open pull request gets the new
 commits.
 
 A program can ask the user itself. With --no-push --json, pr makes the branch
-and gives the preview of the pull request in the field pull_request. With --yes
-and --expect, pr pushes only the commit of this preview (the field
-work.commit).
+and gives the preview of the pull request in the field pull_request. After a
+yes of the user, run pr with --yes and with the values of this preview:
+--expect with work.commit, --expect-remote with pull_request.remote.url, and
+--expect-target with pull_request.target.url. When one of them is different
+now, pr pushes nothing. An agent in direct mode can change the remotes of the
+repository.
 
 Options:
 
@@ -1947,6 +1950,8 @@ Options:
 | `--committed` | Leave out the files that are not in a commit. |
 | `--draft` | Open the pull request as a draft. |
 | `--expect STRING` | ID of the commit that the branch must have; with another commit, pr pushes nothing. |
+| `--expect-remote STRING` | URL that the remote for the push must have; with another URL, pr pushes nothing. |
+| `--expect-target STRING` | URL that the remote for the pull request must have; with another URL, pr pushes nothing. |
 | `--from STRING` | For the sandbox of a task: result (the saved result) or sandbox (the files that the sandbox has now) (default: the result when there is one). |
 | `--message STRING` | Message for the commit with the files that are not in a commit. |
 | `--no-push` | Only make the branch. |

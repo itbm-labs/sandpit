@@ -58,8 +58,9 @@ const (
 )
 
 type prOpts struct {
-	branch, base, title, body, bodyFile, remote, message, from, expect string
-	draft, committed, yes, noPush, patch                               bool
+	branch, base, title, body, bodyFile, remote, message, from string
+	expect, expectRemote, expectTarget                         string
+	draft, committed, yes, noPush, patch                       bool
 }
 
 func (a *app) prCmd() *cobra.Command {
@@ -89,9 +90,12 @@ the agent: the branch moves forward, and an open pull request gets the new
 commits.
 
 A program can ask the user itself. With --no-push --json, pr makes the branch
-and gives the preview of the pull request in the field pull_request. With --yes
-and --expect, pr pushes only the commit of this preview (the field
-work.commit).`,
+and gives the preview of the pull request in the field pull_request. After a
+yes of the user, run pr with --yes and with the values of this preview:
+--expect with work.commit, --expect-remote with pull_request.remote.url, and
+--expect-target with pull_request.target.url. When one of them is different
+now, pr pushes nothing. An agent in direct mode can change the remotes of the
+repository.`,
 		Example: `  sandpit pr claude-my-app
   sandpit pr claude-my-app --branch fix-login --title "Fix the login" --draft
   sandpit pr claude-my-app --no-push
@@ -110,6 +114,8 @@ work.commit).`,
 	fs.StringVar(&o.message, "message", "", "message for the commit with the files that are not in a commit")
 	fs.StringVar(&o.from, "from", "", "for the sandbox of a task: result (the saved result) or sandbox (the files that the sandbox has now) (default: the result when there is one)")
 	fs.StringVar(&o.expect, "expect", "", "ID of the commit that the branch must have; with another commit, pr pushes nothing")
+	fs.StringVar(&o.expectRemote, "expect-remote", "", "URL that the remote for the push must have; with another URL, pr pushes nothing")
+	fs.StringVar(&o.expectTarget, "expect-target", "", "URL that the remote for the pull request must have; with another URL, pr pushes nothing")
 	fs.BoolVar(&o.committed, "committed", false, "leave out the files that are not in a commit")
 	fs.BoolVar(&o.draft, "draft", false, "open the pull request as a draft")
 	fs.BoolVar(&o.patch, "patch", false, "show the changes as a patch and not as a list")
@@ -133,6 +139,8 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 		return usagef(cmd, "--from must be result or sandbox, not %q", o.from)
 	case flagChanged(fs, "expect") && !workspace.ValidObjectID(o.expect):
 		return usagef(cmd, "--expect: %q is not the complete ID of a commit", o.expect)
+	case flagChanged(fs, "expect-remote") && o.expectRemote == "" || flagChanged(fs, "expect-target") && o.expectTarget == "":
+		return usagef(cmd, "--expect-remote and --expect-target need a URL")
 	}
 	for _, f := range []struct{ name, value string }{{"branch", o.branch}, {"base", o.base}} {
 		if flagChanged(fs, f.name) && !workspace.ValidBranch(f.value) {
@@ -201,6 +209,9 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 		if p.body == "" {
 			p.body = prCommitList(v)
 		}
+		if remoteErr == nil {
+			remoteErr = p.checkBase()
+		}
 		pre, err := previewPR(ctx, store, b, v, p, remoteErr, ignored)
 		if err != nil {
 			return err
@@ -217,15 +228,18 @@ func (a *app) pr(cmd *cobra.Command, key string, o prOpts) error {
 	if remoteErr != nil {
 		return remoteErr
 	}
-	remote, target := p.remote, p.target
+	remote := p.remote
+	if err := p.checkExpected(o); err != nil {
+		return err
+	}
 	if p.title, err = a.prTitle(o, b, v, named); err != nil {
 		return err
 	}
 	if body == "" && !flagChanged(fs, "body") && !flagChanged(fs, "body-file") {
 		p.body = prCommitList(v)
 	}
-	if p.base == p.branch && remote.URL == target.URL {
-		return &cmdError{msg: fmt.Sprintf("the branch %s is the base of the pull request", clean(p.branch)), hint: "Give another branch with --branch."}
+	if err := p.checkBase(); err != nil {
+		return err
 	}
 	a.infof("Title:  %s", clean(p.title))
 	a.infof("Push:   %s to %s (%s)", clean(p.branch), clean(remote.Name), clean(hideUserInfo(remote.URL)))
@@ -692,6 +706,29 @@ type prPlan struct {
 	branch, base, title, body string
 	draft                     bool
 	remote, target            workspace.Remote
+}
+
+// checkBase refuses a pull request from a branch into the same branch.
+func (p *prPlan) checkBase() error {
+	if p.base == p.branch && p.remote.URL == p.target.URL {
+		return &cmdError{msg: fmt.Sprintf("the branch %s is the base of the pull request", clean(p.branch)), hint: "Give another branch with --branch."}
+	}
+	return nil
+}
+
+// checkExpected refuses a push or a pull request to another URL than the user
+// agreed to: --expect-remote and --expect-target.
+func (p *prPlan) checkExpected(o prOpts) error {
+	for _, x := range []struct {
+		what, want string
+		remote     workspace.Remote
+	}{{"push", o.expectRemote, p.remote}, {"pull request", o.expectTarget, p.target}} {
+		if now := hideUserInfo(x.remote.URL); x.want != "" && now != hideUserInfo(x.want) {
+			return &cmdError{msg: fmt.Sprintf("the remote for the %s changed: %s has the URL %s now, and not %s", x.what, clean(x.remote.Name), clean(now), clean(hideUserInfo(x.want))),
+				hint: "Nothing was pushed. Look at the changes again. If you did not change the remote, the agent did it: see the remotes with: git remote -v"}
+		}
+	}
+	return nil
 }
 
 // prOpened is the result of openPR.

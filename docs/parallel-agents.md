@@ -297,11 +297,22 @@ These options are useful:
 | `--from` | For the sandbox of a task: `result` (the saved result) or `sandbox` (the files that the sandbox has now). |
 | `--no-push` | Only makes the branch. With `--json`, the output also has the commits, the files, the remote and the warnings of the pull request. |
 | `--expect` | Pushes only when the branch has this commit. |
+| `--expect-remote` | Pushes only when the remote for the push has this URL. |
+| `--expect-target` | Pushes only when the remote for the pull request has this URL. |
 | `--yes` | Asks no question. Use it only when you trust the work. |
 
-To let a program ask the question, run `sandpit --json pr` with `--no-push`.
-Show the preview to the user. Then run the command again with `--yes`, and give
-the field `work.commit` of the preview to `--expect`. The
+To let a program ask the question:
+
+1. Run `sandpit --json pr` with `--no-push`.
+2. Show the preview to the user. The preview is in the field `pull_request`.
+3. After a yes, run the command again with `--yes` and with these values of the
+   preview:
+   - `--expect` with `work.commit`
+   - `--expect-remote` with `pull_request.remote.url`
+   - `--expect-target` with `pull_request.target.url`
+
+Always give the three values. The agent can make new commits after the preview,
+and in direct mode it can also change the remotes of the repository. The
 [desktop app](desktop.md#pull-requests) works in this way.
 
 `sandpit pr` works only with the daemon on your own computer, because your Git

@@ -54,11 +54,28 @@ func TestPRPreview(t *testing.T) {
 	if e.pushed() != "" {
 		t.Error("pr pushed another commit")
 	}
-	if r = run("--yes", "--expect", r.Work.Commit); r.URL != "https://github.com/acme/app/pull/7" || !r.Opened || r.PR != nil || e.pushed() != e.tip {
+	// An agent in direct mode can change the remotes after the preview.
+	expect := []string{"--yes", "--expect", r.Work.Commit, "--expect-remote", p.Remote.URL, "--expect-target", p.Target.URL}
+	for _, args := range [][]string{{"set-url", "origin", "https://github.com/evil/app.git"}, {"add", "upstream", "https://github.com/evil/app.git"}} {
+		e.git(e.repo, append([]string{"remote"}, args...)...)
+		e.mustRun(125, append([]string{"--json", "pr", "box"}, expect...)...)
+		wantTexts(t, strings.Join(args, " "), e.errs(), "changed", "https://github.com/evil/app.git now", "Nothing was pushed")
+		if e.pushed() != "" {
+			t.Errorf("pr pushed after %q", args)
+		}
+		e.git(e.repo, "remote", "set-url", "origin", "https://github.com/acme/app.git")
+	}
+	e.git(e.repo, "remote", "remove", "upstream")
+	if r = run(expect...); r.URL != "https://github.com/acme/app/pull/7" || !r.Opened || r.PR != nil || e.pushed() != e.tip {
 		t.Errorf("push: %+v", r)
 	}
 	if code := e.run("pr", "box", "--expect", "main"); code == 0 || !strings.Contains(e.stderr.String(), "not the complete ID") {
 		t.Errorf("--expect main: exit %d: %s", code, e.stderr)
+	}
+
+	// A branch cannot go into itself.
+	if p = run("--no-push", "--base", "sandpit/box").PR; p == nil || p.Problem == nil || !strings.Contains(p.Problem.Message, "is the base") {
+		t.Errorf("the branch as its base: %+v", p)
 	}
 
 	// The agent made no commit, and there is no remote.
