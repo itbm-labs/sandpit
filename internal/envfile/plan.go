@@ -965,33 +965,36 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 			add("backend", s.Backend, sb.Backend)
 		}
 	}
+	// The settings of an update that wait for the next start count: up starts
+	// the sandbox with them.
+	now := client.AfterStart(*sb)
 	if res := req.Resources; res != nil {
-		if res.Cpus != nil && intOr(sb.Resources.Cpus) != *res.Cpus {
-			add("resources.cpus", strconv.Itoa(*res.Cpus), strconv.Itoa(intOr(sb.Resources.Cpus)))
+		if res.Cpus != nil && intOr(now.Resources.Cpus) != *res.Cpus {
+			add("resources.cpus", strconv.Itoa(*res.Cpus), strconv.Itoa(intOr(now.Resources.Cpus)))
 		}
-		if res.MemoryBytes != nil && int64Or(sb.Resources.MemoryBytes) != *res.MemoryBytes {
-			add("resources.memory", s.Resources.Memory, sizeText(int64Or(sb.Resources.MemoryBytes)))
+		if res.MemoryBytes != nil && int64Or(now.Resources.MemoryBytes) != *res.MemoryBytes {
+			add("resources.memory", s.Resources.Memory, sizeText(int64Or(now.Resources.MemoryBytes)))
 		}
-		if res.DiskBytes != nil && int64Or(sb.Resources.DiskBytes) != *res.DiskBytes {
-			add("resources.disk", s.Resources.Disk, sizeText(int64Or(sb.Resources.DiskBytes)))
+		if res.DiskBytes != nil && int64Or(now.Resources.DiskBytes) != *res.DiskBytes {
+			add("resources.disk", s.Resources.Disk, sizeText(int64Or(now.Resources.DiskBytes)))
 		}
 	}
 	if req.Mounts != nil {
 		for _, m := range *req.Mounts {
 			want := mountText(m)
-			i := slices.IndexFunc(sb.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination })
+			i := slices.IndexFunc(now.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination })
 			if i < 0 {
 				add("mounts", want, "no mount at "+m.Destination)
 				continue
 			}
-			h := sb.Mounts[i]
+			h := now.Mounts[i]
 			if !sameHostFolder(realPath(m.Source), h.Source) || boolOr(m.ReadOnly) != boolOr(h.ReadOnly) {
 				add("mounts", want, mountText(h))
 			}
 		}
 	}
-	if !sameShadows(s.Shadows, strs(sb.Shadows)) {
-		add("shadows", strings.Join(s.Shadows, ", "), defaultString(strings.Join(strs(sb.Shadows), ", "), "none"))
+	if !sameShadows(s.Shadows, strs(now.Shadows)) {
+		add("shadows", strings.Join(s.Shadows, ", "), defaultString(strings.Join(strs(now.Shadows), ", "), "none"))
 	}
 	haveSSH := sb.SshAgent != nil && boolOr(sb.SshAgent.Enabled)
 	switch {

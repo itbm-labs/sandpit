@@ -116,6 +116,19 @@ def test_start_and_stop(sp: Client) -> None:
     assert sp.get_sandbox("sdk-codex").state == "stopped"
 
 
+def test_update_and_restart(sp: Client) -> None:
+    got = sp.update_sandbox("sdk-claude", {"resources": {"cpus": 3}, "restart_policy": "unless-stopped"})
+    assert got.restart_policy == "unless-stopped"
+    assert got.resources.cpus == 2
+    assert got.to_dict()["pending"]["resources"]["cpus"] == 3
+    op = sp.restart_sandbox("sdk-claude", timeout=5)
+    assert op.kind == "sandbox.restart"
+    sp.wait(op.id)
+    got = sp.get_sandbox("sdk-claude")
+    assert got.resources.cpus == 3
+    assert "pending" not in got.to_dict()
+
+
 def test_command_session(sp: Client) -> None:
     ex = sp.create_exec("sdk-claude", {"cmd": ["echo", "hi"]})
     assert ex.id
@@ -198,6 +211,12 @@ def test_import_template(sp: Client) -> None:
     with pytest.raises(SandpitError) as info:
         sp.import_template(bytes(1024), format="docker-archive")
     assert info.value.code == Code.INVALID
+
+
+def test_prune_templates(sp: Client) -> None:
+    result = sp.prune_templates(dry_run=True)
+    assert result.templates == []
+    assert result.freed_bytes >= 0
 
 
 def test_policy_log_ocsf(sp: Client) -> None:

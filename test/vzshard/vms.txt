@@ -3,10 +3,12 @@
 # need a change.
 TestAgentSmoke 0
 TestAgents 7
+TestAllAndRestartPolicy 6
 TestApprovals 2
 TestAttach 2
 TestAttachStartsStoppedSandbox 2
 TestAttachTerminalCloses 2
+TestAutostart 0
 TestClone 5
 TestCopyFromSandbox 2
 TestCopyFromSandboxDestinationLinks 2
@@ -27,6 +29,7 @@ TestExecCommandNotFound 2
 TestExecDetach 2
 TestExecEnvWorkdirUser 2
 TestExecExitCodes 2
+TestExecLargeOutputToSlowReader 2
 TestExecSDK 2
 TestExecSignal 2
 TestExecSignalAfterUnreadInput 2
@@ -53,7 +56,8 @@ TestKitOpenURL 5
 TestKitSbx 5
 TestKitSessions 5
 TestKitWidening 4
-TestLifecycle 3
+TestLifecycle 4
+TestLogs 2
 TestMCPGatewayFilterAndAuth 3
 TestMCPGatewayRemote 3
 TestMCPGatewayStateful 2
@@ -61,6 +65,8 @@ TestMCPGatewayStdio 4
 TestMCPPolicyMisuse 2
 TestMCPServe 2
 TestMCPServeHTTP 1
+TestMemoryLimitStopsAProgram 0
+TestMemoryLimitTellsTheReason 0
 TestMicroVMDiskLimit 2
 TestMicroVMOwnKernel 2
 TestMirrorAllRegistries 3
@@ -88,4 +94,5 @@ TestSandboxCPUUsage 2
 TestSandboxLabels 2
 TestSandboxNames 1
 TestSetuidInGuest 2
+TestStatsCommand 2
 TestVersionWithoutDaemon 0

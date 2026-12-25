@@ -82,7 +82,7 @@ func (d *otherDaemon) startError(p paths.Paths) error {
 	if d.earlier {
 		return &sandpitError{
 			msg:  fmt.Sprintf("the sandpitd of an earlier version (PID %d) still runs, with the runtime folder %s", d.pid, clean(d.run)),
-			hint: "Stop it, and then start the daemon again: sandpit daemon stop. The sandboxes keep running.",
+			hint: "Restart the daemon with: sandpit daemon restart. The sandboxes keep running.",
 		}
 	}
 	return &sandpitError{
@@ -106,8 +106,18 @@ func (a *app) stopOther(ctx context.Context, d *otherDaemon) error {
 			return nil
 		}
 	}
-	_, err := a.endDaemon(d.pid, "")
+	_, err := a.endDaemon(ctx, d.pid, "", false)
 	return err
+}
+
+// daemonPID returns the process ID in the PID file of the local daemon, or
+// 0 when the file is missing or bad.
+func (a *app) daemonPID() int {
+	p, err := a.d.Paths()
+	if err != nil {
+		return 0
+	}
+	return a.readPID(p)
 }
 
 // readPID returns the process ID in the PID file of p, or 0 when the file
@@ -124,9 +134,9 @@ func (a *app) readPID(p paths.Paths) int {
 	return pid
 }
 
-// endPIDFile ends the daemon of the PID file of p with a signal. It returns
-// false when no daemon runs.
-func (a *app) endPIDFile(p paths.Paths) (bool, error) {
+// endPIDFile ends the daemon of the PID file of p with a signal (see
+// endDaemon). It returns false when no daemon runs.
+func (a *app) endPIDFile(ctx context.Context, p paths.Paths, hangs bool) (bool, error) {
 	b, err := a.probes.readFile(p.PIDFile())
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
@@ -138,13 +148,14 @@ func (a *app) endPIDFile(p paths.Paths) (bool, error) {
 	if err != nil || pid <= 1 {
 		return false, &sandpitError{msg: fmt.Sprintf("bad PID file %s", p.PIDFile())}
 	}
-	return a.endDaemon(pid, p.PIDFile())
+	return a.endDaemon(ctx, pid, p.PIDFile(), hangs)
 }
 
-// endDaemon ends the daemon process pid with a signal, and waits until it
-// ends. pidFile is the PID file with the PID, or "". It returns false when
-// the process does not run.
-func (a *app) endDaemon(pid int, pidFile string) (bool, error) {
+// endDaemon ends the daemon process pid with SIGTERM, and waits until it
+// ends. pidFile is the PID file with the PID, or "". hangs tells that the
+// daemon does not answer: it then gets less time, and SIGKILL after that.
+// endDaemon returns false when the process does not run.
+func (a *app) endDaemon(ctx context.Context, pid int, pidFile string, hangs bool) (bool, error) {
 	if !processAlive(pid) {
 		return false, nil
 	}
@@ -169,11 +180,26 @@ func (a *app) endDaemon(pid int, pidFile string) (bool, error) {
 	if err := terminate(pid); err != nil {
 		return false, &sandpitError{msg: fmt.Sprintf("stop process %d: %v", pid, err)}
 	}
-	for i := 0; i < 150 && processAlive(pid); i++ {
-		time.Sleep(100 * time.Millisecond)
+	grace := 15 * time.Second
+	if hangs {
+		grace = hungStopWait
 	}
-	if processAlive(pid) {
-		return false, &sandpitError{msg: fmt.Sprintf("the daemon (PID %d) did not stop within 15 seconds", pid)}
+	ended := waitExited(ctx, pid, grace)
+	if !ended && hangs && ctx.Err() == nil {
+		// A daemon that hangs does not act on SIGTERM. It keeps its state
+		// in files that it replaces as a whole, and the sandboxes do not
+		// need it, so SIGKILL is safe.
+		a.infof("The daemon (PID %d) does not answer and does not stop. Ending it with SIGKILL...", pid)
+		if err := kill(pid); err != nil {
+			return false, &sandpitError{msg: fmt.Sprintf("stop process %d: %v", pid, err)}
+		}
+		ended = waitExited(ctx, pid, 5*time.Second)
+	}
+	if !ended {
+		return false, &sandpitError{
+			msg:  fmt.Sprintf("the daemon (PID %d) did not stop within %s", pid, grace),
+			hint: fmt.Sprintf("Wait and try again, or end it with: kill -9 %d. The sandboxes keep running.", pid),
+		}
 	}
 	return true, nil
 }

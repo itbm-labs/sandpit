@@ -90,6 +90,7 @@ package guestproto
 import (
 	"io"
 	"net"
+	"time"
 )
 
 // Version is the protocol version.
@@ -306,6 +307,13 @@ type Request struct {
 	Rows   int    `json:"rows,omitempty"`
 	Cols   int    `json:"cols,omitempty"`
 	Signal string `json:"signal,omitempty"`
+	// Foreground tells an OpExecStart that the daemon attaches at once,
+	// and that this client must get all the output. The output of the
+	// command then waits for the client, as with a pipe: the command
+	// stops in its write while the client does not read. It has no effect
+	// for a TTY session and for the agent session. An older guest agent
+	// ignores it, and drops a client that is too slow.
+	Foreground bool `json:"foreground,omitempty"`
 
 	// File fields.
 	Path        string `json:"path,omitempty"`
@@ -314,7 +322,9 @@ type Request struct {
 	// Process lookup fields.
 	SrcPort uint16 `json:"src_port,omitempty"`
 
-	// Shutdown fields.
+	// Shutdown fields. TimeoutMS is the time that the processes get to
+	// stop. 0 means the default of the guest agent. Use ShutdownTimeoutMS
+	// to get it from a stop timeout, which can be 0.
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 
 	// Port forward fields. GuestPort is the TCP port in the guest.
@@ -371,6 +381,10 @@ type Response struct {
 	// health before its boot steps end, and a boot step can add a name.
 	// Thus a later answer can have more names than the first hello.
 	Limited []string `json:"limited,omitempty"`
+	// CPUNanos is the CPU time in nanoseconds that the guest used since its
+	// boot. Zero means that the guest does not know it. An older guest
+	// agent does not send it. The value is untrusted.
+	CPUNanos int64 `json:"cpu_nanos,omitempty"`
 
 	// Stats is the answer of OpStats.
 	Stats *Stats `json:"stats,omitempty"`
@@ -571,6 +585,15 @@ func WriteTyped(w io.Writer, typ byte, data []byte) error { return writeTyped(w,
 
 // ReadTyped reads an attach frame.
 func ReadTyped(r io.Reader) (byte, []byte, error) { return readTyped(r) }
+
+// ShutdownTimeoutMS returns the TimeoutMS of an OpShutdown request for a
+// stop timeout. A request with 0 milliseconds means the default of the
+// guest agent, 10 seconds. So a timeout of 0 or less, which means that the
+// processes get no time, becomes 1 millisecond. An older guest agent also
+// understands it.
+func ShutdownTimeoutMS(timeout time.Duration) int {
+	return int(max(timeout.Milliseconds(), 1))
+}
 
 // Client is the daemon side. It is safe for concurrent use.
 type Client struct{ impl *client }

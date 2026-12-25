@@ -2,11 +2,15 @@ package sandbox
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
@@ -133,4 +137,96 @@ func (m *manager) mustEntry(t *testing.T, key string) *entry {
 		t.Fatal(xerr)
 	}
 	return e
+}
+
+func TestMemoryKill(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000)
+	const limit, host = helperproto.MemoryKillLimit, helperproto.MemoryKillHost
+	at := now.Add(-time.Minute).UnixMilli()
+	for _, tc := range []struct {
+		name   string
+		n, at  int64
+		reason string
+		want   *MemoryKill
+	}{
+		{"limit", 3, at, limit, &MemoryKill{Reason: StopReasonMemoryLimit, Count: 3, At: now.Add(-time.Minute)}},
+		{"host", 1, at, host, &MemoryKill{Reason: StopReasonHostMemory, Count: 1, At: now.Add(-time.Minute)}},
+		{"time in the future", 1, now.Add(time.Hour).UnixMilli(), limit, &MemoryKill{Reason: StopReasonMemoryLimit, Count: 1, At: now}},
+		{"an older helper", 0, 0, "", nil},
+		{"no process", 0, at, limit, nil},
+		{"negative", -1, at, limit, nil},
+		{"too many", maxMemoryKills + 1, at, limit, nil},
+		{"no time", 1, 0, limit, nil},
+		{"unknown reason", 1, at, "\x1b[2J", nil},
+	} {
+		got := memoryKill(helperproto.ControlResponse{OK: true, MemoryKills: tc.n, MemoryKilledAt: tc.at, MemoryKillReason: tc.reason}, now)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestKillAlertsDue(t *testing.T) {
+	start := time.Now()
+	at := func(d time.Duration) time.Time { return start.Add(d) }
+	kill := func(n int64, d time.Duration) *MemoryKill { return &MemoryKill{Count: n, At: at(d)} }
+	var a killAlerts
+	for _, tc := range []struct {
+		name string
+		k    *MemoryKill
+		now  time.Duration
+		want bool
+	}{
+		{"nothing", nil, time.Minute, false},
+		{"older than the daemon", kill(2, -time.Hour), time.Minute, false},
+		{"a new one", kill(3, 2*time.Minute), 3 * time.Minute, true},
+		{"the same one", kill(3, 2*time.Minute), time.Hour, false},
+		{"one more", kill(4, time.Hour), time.Hour, true},
+		{"soon again", kill(9, time.Hour+time.Minute), time.Hour + 2*time.Minute, false},
+		{"later", kill(9, time.Hour+time.Minute), 2 * time.Hour, true},
+	} {
+		if got := a.due(tc.k, start, at(tc.now)); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The kernel kills a process of a program, and the sandbox continues to run:
+// the user gets one alert, and Get tells it.
+func TestMemoryKillAlert(t *testing.T) {
+	te := newTestEnv(t, withUseInterval)
+	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
+	defer cancel()
+	var kills atomic.Int64
+	te.drv.mu.Lock()
+	te.drv.control = func(_ string, req helperproto.ControlRequest) helperproto.ControlResponse {
+		resp := helperproto.ControlResponse{OK: req.Op == helperproto.OpStats}
+		if n := kills.Load(); n > 0 {
+			resp.MemoryKills, resp.MemoryKilledAt, resp.MemoryKillReason = n, time.Now().UnixMilli(), helperproto.MemoryKillLimit
+		}
+		return resp
+	}
+	te.drv.mu.Unlock()
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app"), Resources: backend.Resources{MemoryBytes: 128 * mib}, Start: true})
+	eventually(t, "helper session", func() bool { return te.gw.served(sb.ID) > 0 })
+	if k := te.get(sb.ID).MemoryKill; k != nil {
+		t.Errorf("a killed process with no report: %+v", k)
+	}
+	kills.Store(2)
+	a := nextAlert(t, ch, events.AlertMemoryLimit)
+	for _, want := range []string{"stopped 2 processes in sandbox shell-app", "its memory limit of 128 MiB", "continues to run", "sandpit update shell-app --memory SIZE"} {
+		if !strings.Contains(a.Message, want) {
+			t.Errorf("no %q in the alert %q", want, a.Message)
+		}
+	}
+	if a.Details["processes"] != "2" || a.Details["reason"] != StopReasonMemoryLimit || a.Details["limit"] != "134217728" {
+		t.Errorf("details %v", a.Details)
+	}
+	if got := te.get(sb.ID); got.State != StateRunning || got.StopReason != "" || got.MemoryKill == nil || got.MemoryKill.Count != 2 || got.MemoryKill.Reason != StopReasonMemoryLimit {
+		t.Errorf("state %s, stop reason %q, %+v", got.State, got.StopReason, got.MemoryKill)
+	}
+	// The program starts again and again.
+	kills.Store(5)
+	time.Sleep(100 * time.Millisecond)
+	noAlert(t, ch)
 }

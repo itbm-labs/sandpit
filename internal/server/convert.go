@@ -2,7 +2,9 @@ package server
 
 import (
 	"maps"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
@@ -42,6 +44,10 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Warnings:  slicePtr(sb.Warnings),
 		Services:  slicePtr(sb.Services),
 	}
+	out.StopReason = ptrIf(sb.StopReason)
+	if n := sb.DiskStop; n > 0 && sb.State == sandbox.StateRunning {
+		out.DiskStopBytes = &n
+	}
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
 	if sb.CPUUsage > 0 {
@@ -51,6 +57,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if sb.MemoryUsage > 0 {
 		mu := sb.MemoryUsage
 		out.MemoryUsageBytes = &mu
+	}
+	if k := sb.MemoryKill; k != nil {
+		out.MemoryKill = &api.MemoryKill{Reason: k.Reason, Count: k.Count, At: k.At.UTC()}
 	}
 	if a := sb.AgentSession; a != nil {
 		out.AgentSession = &api.AgentSession{ExecId: a.ID, Running: a.Running, ExitCode: copyInt(a.ExitCode)}
@@ -76,8 +85,56 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		l := maps.Clone(sb.Labels)
 		out.Labels = &l
 	}
+	fillSandboxLifecycle(&out, sb)
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
+	return out
+}
+
+// fillSandboxLifecycle sets the use of the sandbox, its lifecycle settings,
+// and the settings that wait for its next start.
+func fillSandboxLifecycle(out *api.Sandbox, sb *sandbox.Sandbox) {
+	if sb.State == sandbox.StateRunning {
+		out.NetworkReceivedBytes, out.NetworkSentBytes = ptr(sb.NetReceived), ptr(sb.NetSent)
+	}
+	out.LastUsedAt = timePtr(sb.LastUsedAt)
+	policy := api.RestartPolicy(sb.RestartPolicy)
+	if policy == "" {
+		policy = api.RestartNo
+	}
+	out.RestartPolicy = &policy
+	out.IdleTimeoutSeconds = ptrIf(int64(sb.IdleTimeout / time.Second))
+	out.AutoRemove = ptrIf(sb.AutoRemove)
+	p := sb.Pending
+	if p == nil {
+		return
+	}
+	out.Pending = &api.SandboxPending{Env: slicePtr(p.EnvNames)}
+	out.Pending.Resources = changedResources(sb.Resources, p.Resources)
+	if !slices.Equal(p.Mounts, sb.Mounts) {
+		out.Pending.Mounts = ptr(apiMounts(p.Mounts))
+	}
+	if !slices.Equal(p.Shadows, sb.Shadows) {
+		out.Pending.Shadows = ptr(append([]string{}, p.Shadows...))
+	}
+}
+
+// changedResources returns the limits of next that are not the same in now,
+// or nil when all are the same.
+func changedResources(now, next backend.Resources) *api.Resources {
+	if now == next {
+		return nil
+	}
+	out := &api.Resources{}
+	if next.CPUs != now.CPUs {
+		out.Cpus = ptr(next.CPUs)
+	}
+	if next.MemoryBytes != now.MemoryBytes {
+		out.MemoryBytes = ptr(next.MemoryBytes)
+	}
+	if next.DiskBytes != now.DiskBytes {
+		out.DiskBytes = ptr(next.DiskBytes)
+	}
 	return out
 }
 

@@ -3,11 +3,9 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"net"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -108,6 +106,21 @@ type runtime struct {
 	sessOnce sync.Once
 	stopOnce sync.Once
 
+	// started is the time at which the runtime started. output is the
+	// number of bytes that the agent session wrote in this runtime, when
+	// hasOutput is true (activity.go).
+	started   time.Time
+	output    atomic.Int64
+	hasOutput atomic.Bool
+
+	// run is the start time of the sandbox (Sandbox.StartedAt), and helper
+	// tells that the sandbox is an MCP helper, which has no agent. A value
+	// in agentStarted tells logLoop to look for the agent session
+	// (logs.go).
+	run          time.Time
+	helper       bool
+	agentStarted chan struct{}
+
 	// stopping is true from the start of a stop of the sandbox (doStop).
 	// The guest can close its streams before the sessions stop, so the
 	// SSH connections read it to report the stop (sshserver.go).
@@ -202,7 +215,8 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		}
 		return
 	}
-	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1)}
+	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1), started: time.Now(),
+		run: sb.StartedAt, helper: sb.Helper != nil, agentStarted: make(chan struct{}, 1)}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
 	rt.fwd = rt.newForwarder()
 	var creds *credentials.Sandbox
@@ -213,10 +227,10 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	// this start: not for a helper, a sandbox made with mcp false, a
 	// sandbox with no valid token, or with mcp.gateway off.
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror,
-		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb)}
+		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb), Traffic: &gateway.Traffic{}}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
-	n := 5
+	n := 6
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -237,13 +251,21 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if watchDisk {
 		n++
 	}
+	if sb.Helper == nil {
+		n++
+	}
 	m.rtWG.Add(n)
 	rt.wg.Add(n)
 	m.mu.Unlock()
 
+	m.logBook(e).begin()
 	rt.goRun(rt.helperLoop)
+	rt.goRun(rt.logLoop)
 	if watchDisk {
-		rt.goRun(func() { rt.diskLoop(sb.Resources.DiskBytes) })
+		rt.goRun(rt.diskLoop)
+	}
+	if sb.Helper == nil {
+		rt.goRun(rt.useLoop)
 	}
 	if guard != nil {
 		rt.goRun(func() {
@@ -416,15 +438,8 @@ func (rt *runtime) helperLoop() {
 		// look after the wait.
 		unreachable := err == nil && st.State == backend.StateRunning && st.Unreachable
 		if err == nil && st.State != backend.StateRunning || unreachable && lost {
-			msg := "the sandbox stopped"
-			switch {
-			case st.Unreachable:
-				// runtimeEnded stops the helper.
-				msg += ": another program removed its runtime files"
-			case st.Message != "":
-				msg += ": " + cleanText(st.Message, 256)
-			}
-			m.goBackground(func() { m.runtimeEnded(rt.e, rt, msg) })
+			// runtimeEnded stops an unreachable helper.
+			m.goBackground(func() { m.runtimeEnded(rt.e, rt, st) })
 			return
 		}
 		lost = unreachable
@@ -529,8 +544,8 @@ func (rt *runtime) helperStats(ctx context.Context) (helperproto.ControlResponse
 }
 
 // runtimeEnded marks a sandbox as stopped when its helper is gone and no
-// operation stopped it.
-func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
+// operation stopped it. ended is the status that tells this.
+func (m *manager) runtimeEnded(e *entry, rt *runtime, ended backend.Status) {
 	if err := lockEntry(m.ctx, e); err != nil {
 		return
 	}
@@ -558,10 +573,13 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
 	}
 	clear(e.execs)
 	m.mu.Unlock()
+	m.logBook(e).endRun()
+	reason, msg := endedBy(sb, ended)
 	m.log.Info("sandbox stopped", "sandbox", rt.name, "reason", msg)
 	m.update(e, func(s *Sandbox) {
-		s.State, s.Error, s.StartedAt = StateStopped, msg, time.Time{}
+		s.State, s.Error, s.StopReason, s.StartedAt = StateStopped, msg, reason, time.Time{}
 	})
+	m.alertEnded(sb, reason, msg)
 	m.consumeBaseline(rt.id, rt)
 	m.kitStopped(e)
 	m.runHooks(hookStop, e)
@@ -696,7 +714,7 @@ func (rt *runtime) stream(ctx context.Context, req guestproto.Request) (net.Conn
 func (rt *runtime) shutdownGuest(ctx context.Context, timeout time.Duration) {
 	cctx, cancel := context.WithTimeout(ctx, timeout+5*time.Second)
 	defer cancel()
-	_, err := rt.call(cctx, guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: int(timeout / time.Millisecond)})
+	_, err := rt.call(cctx, guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: guestproto.ShutdownTimeoutMS(timeout)})
 	if err != nil {
 		rt.m.log.Debug("guest shutdown call", "sandbox", rt.name, "err", err)
 	}
@@ -725,58 +743,10 @@ func (rt *runtime) processLookup(ctx context.Context, port uint16) *approvals.Pr
 	}
 }
 
-// diskLoop checks the disk usage of a running sandbox. It checks every
-// diskInterval, and more often when the disk nears its limit
-// (nextDiskCheck). When the disk uses more than its limit, it sends a
-// disk-limit alert and stops the sandbox, so that the guest cannot fill
-// the host file system. A start above the limit fails (checkDisk). A
-// sandbox of a DeviceDiskLimit driver has no diskLoop (deviceDiskLimit).
-func (rt *runtime) diskLoop(limit int64) {
-	m := rt.m
-	floor := min(m.diskInterval, diskMinInterval)
-	m.mu.Lock()
-	prev, prevAt := rt.e.usage, rt.e.usageAt
-	m.mu.Unlock()
-	wait := m.diskInterval
-	for {
-		select {
-		case <-rt.ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		n := m.measure(rt.ctx, rt.e, rt.drv, rt.id)
-		if rt.ctx.Err() != nil {
-			return
-		}
-		now := time.Now()
-		if limit <= 0 {
-			wait = m.diskInterval
-			continue
-		}
-		if n > limit {
-			use := fmt.Sprintf("uses %d bytes, more than its limit of %d bytes", n, limit)
-			m.log.Warn("sandbox disk limit: stopping the sandbox", "sandbox", rt.name, "bytes", n, "limit", limit)
-			m.alert(rt.name, events.AlertDiskLimit, "The disk of sandbox "+rt.name+" "+use+". The daemon stops the sandbox.", map[string]string{
-				"sandbox": rt.name, "bytes": strconv.FormatInt(n, 10), "limit": strconv.FormatInt(limit, 10),
-			})
-			msg := "the daemon stopped the sandbox because its disk " + use + "; remove it with sandpit rm " + rt.name + " and make a new one with a larger --disk"
-			m.goBackground(func() { m.stopForDisk(rt.e, rt, msg) })
-			return
-		}
-		var rate float64
-		if !prevAt.IsZero() && now.After(prevAt) && n > prev {
-			rate = float64(n-prev) / now.Sub(prevAt).Seconds()
-		}
-		prev, prevAt = n, now
-		wait = nextDiskCheck(m.diskInterval, floor, limit, n, rate)
-	}
-}
-
 // deviceDiskLimit tells if drv applies the disk limit itself
 // (backend.DeviceDiskLimit): the read-write disk of the sandbox is a
 // device of the size of the limit, and the guest gets ENOSPC when it is
-// full. The manager then does not stop the sandbox at the limit, and does
-// not refuse its start: DiskUsage counts the blocks of the disk file on
+// full. The manager then does not stop the sandbox at the limit: DiskUsage counts the blocks of the disk file on
 // the host, and the metadata of the file system can make the count a
 // little larger than the limit.
 func deviceDiskLimit(drv backend.Driver) bool {
@@ -819,15 +789,9 @@ func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
 		// An operation stopped or removed the sandbox first.
 		return
 	}
-	if err := m.doStop(m.ctx, e, diskStopTimeout); err != nil {
+	if err := m.doStopFor(m.ctx, e, diskStopTimeout, StopReasonDiskLimit, msg); err != nil {
 		m.log.Warn("cannot stop a sandbox above its disk limit", "sandbox", rt.name, "err", err)
-		return
 	}
-	m.update(e, func(s *Sandbox) {
-		if s.State == StateStopped {
-			s.Error = msg
-		}
-	})
 }
 
 // guestRuntime returns the runtime of a running sandbox.

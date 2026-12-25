@@ -89,7 +89,7 @@ func TestEarlierDaemon(t *testing.T) {
 
 			code := h.run("daemon", "start")
 			if code != 125 || !strings.Contains(h.errs(), fmt.Sprintf("the sandpitd of an earlier version (PID %d) still runs, with the runtime folder %s", pid, run)) ||
-				!strings.Contains(h.errs(), "start the daemon again: sandpit daemon stop") {
+				!strings.Contains(h.errs(), "Restart the daemon with: sandpit daemon restart") {
 				t.Errorf("start: exit %d, %q", code, h.errs())
 			}
 			h.mustRun(0, "daemon", "stop")

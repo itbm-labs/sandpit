@@ -148,7 +148,8 @@ func TestPrepareSparse(t *testing.T) {
 	if fi, err := os.Lstat(filepath.Join(spec.DataDir, vmmconf.GuestFilesDir)); err != nil || !fi.IsDir() {
 		t.Errorf("no guest-files folder: %v", err)
 	}
-	// Prepare again keeps the data of the disk, also with another size.
+	// Prepare again keeps the data of the disk. It makes the disk larger,
+	// and never smaller.
 	f, err := os.OpenFile(disk, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -170,8 +171,15 @@ func TestPrepareSparse(t *testing.T) {
 	if _, err := f.ReadAt(got, 1<<20); err != nil || string(got) != "data" {
 		t.Errorf("Prepare changed the disk: %q, %v", got, err)
 	}
-	if fi, _ := f.Stat(); fi.Size() != 1<<30 {
-		t.Errorf("Prepare changed the size of the disk to %d", fi.Size())
+	if fi, _ := f.Stat(); fi.Size() != 2<<30 {
+		t.Errorf("Prepare with a larger disk limit: the disk has %d bytes", fi.Size())
+	}
+	spec.Resources.DiskBytes = 1 << 30
+	if err := d.Prepare(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := f.Stat(); fi.Size() != 2<<30 {
+		t.Errorf("Prepare with a smaller disk limit: the disk has %d bytes", fi.Size())
 	}
 	if n, err := d.DiskUsage(context.Background(), testID); err != nil || n < 4096 {
 		t.Errorf("DiskUsage after a write = %d, %v", n, err)
@@ -257,6 +265,10 @@ func TestCheckSpec(t *testing.T) {
 		{"shadow docker", func(s *backend.Spec) { s.Shadows[0].GuestPath = "/var/lib" }, "Docker folder"},
 		{"shadow no docker", func(s *backend.Spec) { s.Shadows[0].GuestPath = "/var/lib"; s.Docker = false }, ""},
 		{"shadow relative", func(s *backend.Spec) { s.Shadows[0].GuestPath = "x/y" }, "bad guest path"},
+		{"shadow folder number", func(s *backend.Spec) { s.Shadows[0].Index = guestproto.MaxBootShadows }, "bad folder number"},
+		{"shadow folder twice", func(s *backend.Spec) {
+			s.Shadows = append(s.Shadows, backend.Shadow{GuestPath: "/home/me/app/web/dist"})
+		}, "bad folder number"},
 		{"many shadows", func(s *backend.Spec) {
 			s.Shadows = make([]backend.Shadow, guestproto.MaxBootShadows+1)
 		}, "shadow folders"},
@@ -977,6 +989,47 @@ func TestStopAfterShutdown(t *testing.T) {
 	}
 }
 
+// timeoutGuest is a guest agent that keeps the timeouts of the shutdown
+// requests.
+type timeoutGuest chan int
+
+func (g timeoutGuest) Serve(req guestproto.Request, st net.Conn) {
+	defer st.Close()
+	if req.Op == guestproto.OpShutdown {
+		g <- req.TimeoutMS
+	}
+	_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake"})
+}
+
+// TestShutdownTimeoutZero checks that a stop timeout of 0 reaches the guest
+// agent, and does not become a default timeout.
+func TestShutdownTimeoutZero(t *testing.T) {
+	shortTimeouts(t)
+	d := testDriver(t)
+	run := d.opts.Paths.SandboxRuntimeDir(testID)
+	sock := agentSocket(run)
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	g := make(timeoutGuest, 1)
+	go func() {
+		if conn, err := ln.Accept(); err == nil {
+			_ = guestproto.Serve(conn, g)
+		}
+	}()
+	if err := d.shutdownGuest(context.Background(), run, 0); err != nil {
+		t.Fatal(err)
+	}
+	if ms := <-g; ms != 1 {
+		t.Errorf("the guest agent got a timeout of %d ms, want 1", ms)
+	}
+}
+
 // TestConnEnded checks that connEnded knows each error of a connection that
 // the other side closes at once, and no other error.
 func TestConnEnded(t *testing.T) {
@@ -1163,6 +1216,9 @@ func TestInterfaces(t *testing.T) {
 	}
 	if di, ok := drv.(backend.DiskImager); !ok || !di.UsesBaseDisk() {
 		t.Error("the driver is not a DiskImager")
+	}
+	if g, ok := drv.(backend.DiskGrower); !ok || !g.GrowsDisk() {
+		t.Error("the driver is not a DiskGrower")
 	}
 	if dl, ok := drv.(backend.DeviceDiskLimit); !ok || !dl.DeviceDiskLimit() {
 		t.Error("the driver is not a DeviceDiskLimit")

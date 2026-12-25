@@ -170,6 +170,18 @@ func (e *UnreachableError) Unwrap() error { return e.Err }
 // Is matches ErrUnreachable.
 func (e *UnreachableError) Is(target error) bool { return target == ErrUnreachable }
 
+// NotRunning tells if no daemon runs at the address: the socket or the
+// named pipe does not exist, or it refuses the connection. For a remote
+// daemon that the client reaches with ssh, it is always false.
+func (e *UnreachableError) NotRunning() bool {
+	var start *sshStartError
+	var se *SSHError
+	if errors.As(e.Err, &start) || errors.As(e.Err, &se) {
+		return false
+	}
+	return errors.Is(e.Err, errNoPipe) || errors.Is(e.Err, syscall.ENOENT) || neterr.Is(e.Err, syscall.ECONNREFUSED)
+}
+
 // errNoPipe tells that the named pipe of the daemon does not exist, which
 // means that no daemon listens on it. Only the dial on Windows gives it.
 var errNoPipe = errors.New("the named pipe does not exist")
@@ -206,6 +218,48 @@ func causeText(err error) string {
 
 // IsNotFound tells if err is an API error with the code not_found.
 func IsNotFound(err error) bool { return hasCode(err, CodeNotFound) }
+
+// noEndpoint starts the message of a daemon that does not have a call.
+const noEndpoint = "no API endpoint "
+
+// IsUnknownCall tells if err is the answer of an older daemon that does not
+// have the call.
+func IsUnknownCall(err error) bool {
+	var e *Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Status {
+	case http.StatusMethodNotAllowed:
+		return true
+	case http.StatusNotFound:
+		return strings.HasPrefix(e.Message, noEndpoint)
+	}
+	return false
+}
+
+// unknownField comes before the name of a field that a daemon does not have,
+// in the message of its answer.
+const unknownField = `unknown field "`
+
+// UnknownField returns the name of the field of the request that an older
+// daemon does not have, for example "auto_remove", when err is the answer of
+// such a daemon. Else it returns "".
+func UnknownField(err error) string {
+	var e *Error
+	if !errors.As(err, &e) || e.Status != http.StatusBadRequest {
+		return ""
+	}
+	_, name, ok := strings.Cut(e.Message, unknownField)
+	if !ok {
+		return ""
+	}
+	name, _, ok = strings.Cut(name, `"`)
+	if !ok {
+		return ""
+	}
+	return name
+}
 
 // IsConflict tells if err is an API error with the code conflict.
 func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
@@ -1075,7 +1129,7 @@ type idempotencyKeyCtx struct{}
 // WithIdempotencyKey returns a context that sets the Idempotency-Key header
 // of each call with a key that uses this context, or a context made from
 // it. These POST calls send a key: CreateSandbox, StartSandbox,
-// StopSandbox, CreateExec, CreatePolicyRule, PullTemplate,
+// StopSandbox, RestartSandbox, CreateExec, CreatePolicyRule, PullTemplate,
 // ApplySandboxChanges, StartSecretLogin, SubmitOperationCode, SaveTemplate,
 // ShutdownDaemon, PullKit, InspectKit, RecreateSandbox, CheckImport,
 // ApproveMCPServer, StartMCPLogin and ReloadOrgPolicy. These PUT calls send

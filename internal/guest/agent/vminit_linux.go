@@ -20,7 +20,8 @@ package agent
 //     upper and work folders. With BootConfig.ResetRoot (the first boot
 //     after a recreate), stage 0 first removes upper/ and work/, so that
 //     the root file system has no changes. The other folders of the
-//     read-write disk stay.
+//     read-write disk stay. When the host made the read-write disk larger
+//     (sandpit update --disk), stage 0 makes its file system larger too.
 //  4. Make the overlay the root file system (pivot_root), and remove the
 //     boot share from the mount tree.
 //  5. Mount /proc, /sys, /dev, /dev/pts, /dev/shm, /dev/mqueue and the
@@ -86,6 +87,7 @@ package agent
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,6 +103,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -284,6 +287,9 @@ type vmSys struct {
 	chown   func(path string, uid, gid int) error
 	// ownedByRoot tells if a file belongs to the user and group root.
 	ownedByRoot func(fi fs.FileInfo) bool
+	// resize gives the mounted ext4 file system at dir the size of blocks
+	// blocks.
+	resize func(dir string, blocks uint64) error
 }
 
 func realVMSys() vmSys {
@@ -298,7 +304,24 @@ func realVMSys() vmSys {
 			st, ok := fi.Sys().(*syscall.Stat_t)
 			return ok && st.Uid == 0 && st.Gid == 0
 		},
+		resize: resizeExt4,
 	}
+}
+
+// ext4ResizeFS is EXT4_IOC_RESIZE_FS, _IOW('f', 16, __u64). The kernel
+// makes a mounted ext4 file system larger with it.
+const ext4ResizeFS = 0x40086610
+
+func resizeExt4(dir string, blocks uint64) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), ext4ResizeFS, uintptr(unsafe.Pointer(&blocks))); errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 // vmBoot is the state of stage 0.
@@ -750,6 +773,9 @@ func (s *vmBoot) stageSandbox(baseDisk, rwDisk string) error {
 	if err := s.mnt(rwDev, rw, "ext4", 0, ""); err != nil {
 		return err
 	}
+	if st == diskExt4 {
+		s.growFS(rwDev, rw)
+	}
 	upper, work := filepath.Join(rw, "upper"), filepath.Join(rw, "work")
 	if s.cfg.ResetRoot {
 		if err := s.resetRoot(upper, work); err != nil {
@@ -776,6 +802,54 @@ func (s *vmBoot) stageSandbox(baseDisk, rwDisk string) error {
 		return err
 	}
 	return s.mountGuestDir()
+}
+
+// growFS makes the ext4 file system of the read-write disk dev, mounted at
+// dir, larger when the host made the disk larger. A failure does not stop
+// the boot: the sandbox then has the free space that it had before, and the
+// next boot tries again.
+func (s *vmBoot) growFS(dev, dir string) {
+	now, max, err := ext4Blocks(dev)
+	if err == nil {
+		if max <= now {
+			return
+		}
+		s.log.printf("stage 0: the disk is larger than its file system; making the file system larger, from %d to %d blocks", now, max)
+		err = s.sys.resize(dir, max)
+	}
+	if err != nil {
+		s.log.printf("stage 0: cannot make the file system of the disk larger: %v", err)
+	}
+}
+
+// ext4Blocks returns the number of blocks of the ext4 file system on the
+// disk dev, and the number of blocks that fit the disk.
+func ext4Blocks(dev string) (now, max uint64, err error) {
+	f, err := os.Open(dev)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer f.Close()
+	// The superblock: s_blocks_count_lo, s_log_block_size,
+	// s_feature_incompat with the flag 64BIT, and s_blocks_count_hi.
+	sb := make([]byte, 1024)
+	if _, err := f.ReadAt(sb, 1024); err != nil {
+		return 0, 0, fmt.Errorf("read the superblock: %w", err)
+	}
+	now = uint64(binary.LittleEndian.Uint32(sb[0x04:]))
+	if binary.LittleEndian.Uint32(sb[0x60:])&0x80 != 0 {
+		now |= uint64(binary.LittleEndian.Uint32(sb[0x150:])) << 32
+	}
+	shift := binary.LittleEndian.Uint32(sb[0x18:])
+	if now == 0 || shift > 6 {
+		return 0, 0, errors.New("the superblock is not valid")
+	}
+	// The size of a block device: the kernel seeks to its end.
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, 0, fmt.Errorf("get the size of the disk: %w", err)
+	}
+	return now, uint64(size) >> (10 + shift), nil
 }
 
 // resetRoot removes the upper and the work folder of the root overlay, for

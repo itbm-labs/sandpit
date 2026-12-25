@@ -252,7 +252,8 @@ func (d *Daemon) writeSettings(s map[string]any) error {
 
 // env returns the environment of the daemon and of the CLI: the
 // environment of the test without the Sandpit, XDG, D-Bus and home
-// variables, plus the home folder and the folders of the daemon.
+// variables, plus the home folder and the folders of the daemon. The CLI
+// does not start a daemon: the harness starts and stops it.
 func (d *Daemon) env() []string {
 	var out []string
 	for _, kv := range os.Environ() {
@@ -270,6 +271,7 @@ func (d *Daemon) env() []string {
 		"SANDPIT_DATA_DIR="+d.Paths.DataDir,
 		"SANDPIT_STATE_DIR="+d.Paths.StateDir,
 		"SANDPIT_RUNTIME_DIR="+d.Paths.RuntimeDir,
+		"SANDPIT_AUTOSTART=0",
 	)
 }
 

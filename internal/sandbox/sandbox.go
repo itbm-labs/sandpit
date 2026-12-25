@@ -10,8 +10,7 @@
 // save) run in the background. They return an Operation at once.
 // RunHostOp runs a long operation that belongs to no sandbox, for example
 // an OAuth login on the host (OpSecretLogin). CancelOperation cancels an
-// operation of the kind OpSecretLogin or OpTemplateSave that has not
-// ended.
+// operation that has not ended, for example a create or a template save.
 //
 // # Backends
 //
@@ -298,6 +297,28 @@
 // process whose stream closed, so a process whose stream ends with no exit
 // code gets SIGKILL with a guest call.
 //
+// # Settings that change
+//
+// Update changes the resources, the environment, the extra mounts and the
+// shadow folders of a sandbox, and its restart policy, idle timeout and
+// automatic removal. The other settings are fixed at create. A running
+// sandbox keeps the settings of its start: the new ones wait in
+// Sandbox.Pending. So each part of the manager that reads Sandbox sees what
+// the guest has.
+//
+// # Use, idle timeout and automatic removal
+//
+// The manager measures the use of a running sandbox (Sandbox.LastUsedAt).
+// The use counts for the idle timeout. After the idle timeout, the manager
+// stops the sandbox. It removes a sandbox with AutoRemove after a stop, and
+// when its agent ends, but not when the user could lose changes of review
+// mode, and not after an error. activity.go has the rules.
+//
+// # Restart policy
+//
+// With RestartUnlessStopped, a daemon that starts and finds the sandbox
+// stopped starts it again, unless somebody stopped it (restart.go).
+//
 // Each sandbox that is not a helper has an MCP gateway token
 // (Sandbox.MCPToken). The create makes it, and a start makes it for a
 // sandbox of an earlier version. Operations and events do not show it.
@@ -421,6 +442,14 @@ type Sandbox struct {
 	Env       map[string]string    `json:"env,omitempty"`
 	AgentArgs []string             `json:"agent_args,omitempty"`
 	Creds     *credentials.Sandbox `json:"creds,omitempty"`
+	// StopReason tells why a sandbox stopped or stops when no user stopped
+	// it, for example StopReasonMemoryLimit. It is empty when the manager
+	// does not know. Error has the text for the user.
+	StopReason string `json:"stop_reason,omitempty"`
+	// DiskStop is the disk use, in bytes, above which the manager stops
+	// a sandbox that started above its disk limit (disklimit.go). Zero
+	// means the disk limit itself.
+	DiskStop int64 `json:"disk_stop,omitempty"`
 	// GitDirs are the Git directories that the GitGuard watches.
 	GitDirs []string `json:"git_dirs,omitempty"`
 	// Docker tells if the sandbox has the Docker Engine. The docker
@@ -469,6 +498,10 @@ type Sandbox struct {
 	// measures it on the vz and openvmm backends. Zero means that the
 	// daemon cannot measure it.
 	CPUUsage int64 `json:"-"`
+	// MemoryKill is filled by Get, and by List with Usage, when the sandbox
+	// runs and the kernel of the host killed processes in it. Nil also means
+	// that the daemon cannot tell, for example on a microVM backend.
+	MemoryKill *MemoryKill `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
@@ -501,6 +534,40 @@ type Sandbox struct {
 	// create sets it, and a recreate changes it. KitState gives the kit
 	// state.
 	Kit *KitSummary `json:"kit,omitempty"`
+	// BaseMounts is the number of mounts at the start of Mounts that come
+	// from the workspace and not from the user. Zero means that a daemon
+	// before Update made the sandbox (baseMounts).
+	BaseMounts int `json:"base_mounts,omitempty"`
+	// ShadowDirs are the guest paths of the folders shadow/<n> of the
+	// sandbox, by n. A removed shadow folder keeps its place, so that no
+	// other folder gets its data. Nil means that the folders have the order
+	// of Shadows.
+	ShadowDirs []string `json:"shadow_dirs,omitempty"`
+	// Pending are the settings of an Update that a run cannot get. The
+	// sandbox gets them when it stops, and at the next start at the latest.
+	Pending *Settings `json:"pending,omitempty"`
+	// RestartPolicy tells what the daemon does with the sandbox when it
+	// starts (restart.go). Empty means RestartNo.
+	RestartPolicy RestartPolicy `json:"restart_policy,omitempty"`
+	// KeepRunning is true from a start until somebody stops the sandbox, or
+	// the daemon stops it for a reason that a new start does not change
+	// (its disk limit, its idle timeout). With RestartUnlessStopped, the
+	// daemon then starts the sandbox again when it finds it stopped.
+	KeepRunning bool `json:"keep_running,omitempty"`
+	// IdleTimeout is the time with no use after which the daemon stops the
+	// sandbox (activity.go). Zero means never.
+	IdleTimeout time.Duration `json:"idle_timeout,omitempty"`
+	// AutoRemove makes the daemon remove the sandbox when it stops
+	// (activity.go).
+	AutoRemove bool `json:"auto_remove,omitempty"`
+	// LastUsedAt is the last time that somebody or the agent used the
+	// sandbox (activity.go). The zero time means that it never ran.
+	LastUsedAt time.Time `json:"last_used_at,omitzero"`
+	// NetReceived and NetSent are filled by Get and List when the sandbox
+	// runs: the bytes of its network connections since the daemon connected
+	// to this run.
+	NetReceived int64 `json:"-"`
+	NetSent     int64 `json:"-"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -578,6 +645,12 @@ type CreateRequest struct {
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
 
+	// RestartPolicy, IdleTimeout and AutoRemove are the settings of the new
+	// sandbox (Sandbox).
+	RestartPolicy RestartPolicy
+	IdleTimeout   time.Duration
+	AutoRemove    bool
+
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).
 	helper *helperPlan
@@ -633,6 +706,7 @@ const (
 	OpStart        = "sandbox.start"
 	OpStop         = "sandbox.stop"
 	OpRemove       = "sandbox.remove"
+	OpRestart      = "sandbox.restart"
 	OpTemplatePull = "template.pull"
 	// OpSecretLogin is an OAuth login on the host.
 	OpSecretLogin = "secret.login"
@@ -711,6 +785,27 @@ type Usage struct {
 	ID    string
 	Name  string
 	Bytes int64
+	// Limit is the disk limit.
+	Limit      int64
+	State      State
+	LastUsedAt time.Time
+}
+
+// TemplatePrune is the request of PruneTemplates.
+type TemplatePrune struct {
+	// All also selects the templates that have a reference, when no sandbox
+	// uses them.
+	All bool
+	// DryRun removes nothing.
+	DryRun bool
+}
+
+// TemplatePruneResult is the result of PruneTemplates.
+type TemplatePruneResult struct {
+	Templates []TemplateInfo
+	// LeftoverBytes is the part of FreedBytes that no template used.
+	LeftoverBytes int64
+	FreedBytes    int64
 }
 
 // Options configure a Manager.
@@ -812,11 +907,26 @@ func (m *Manager) Start(ctx context.Context, key string) (*Operation, error) {
 	return m.impl.start(ctx, key)
 }
 
-// Stop stops a sandbox. The disk stays. The guest gets timeout to stop its
-// processes; then the backend kills it. A timeout of 0 kills the guest at
-// once.
+// Stop stops a sandbox. The disk stays, unless the sandbox has AutoRemove:
+// then the operation also removes the sandbox, and has no sandbox when it
+// ends. The guest gets timeout to stop its processes; then the backend
+// kills it. A timeout of 0 kills the guest at once.
 func (m *Manager) Stop(ctx context.Context, key string, timeout time.Duration) (*Operation, error) {
 	return m.impl.stop(ctx, key, timeout)
+}
+
+// Restart stops a sandbox as Stop does, and starts it. It starts a sandbox
+// that does not run. A sandbox with AutoRemove stays.
+func (m *Manager) Restart(ctx context.Context, key string, timeout time.Duration) (*Operation, error) {
+	return m.impl.restart(ctx, key, timeout)
+}
+
+// Update changes the settings of a sandbox, and returns the sandbox with
+// the new settings. key is an ID or a name. A run cannot get most of the
+// settings: they then wait in Sandbox.Pending until the sandbox stops. See
+// UpdateRequest.
+func (m *Manager) Update(ctx context.Context, key string, req UpdateRequest) (*Sandbox, error) {
+	return m.impl.updateSettings(ctx, key, req)
 }
 
 // Remove stops (with force) and removes a sandbox, its disk, its sandbox
@@ -857,6 +967,16 @@ func (m *Manager) Exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 // GetExec returns a command session.
 func (m *Manager) GetExec(ctx context.Context, id string) (*Exec, error) {
 	return m.impl.getExec(ctx, id)
+}
+
+// Logs gives the logs of a sandbox to emit: the output of its agent, and the
+// log of its helper process. It first gives the entries of before, in one
+// call. With Follow, it then gives new entries as they come, until the
+// sandbox stops or ctx ends. While there is no new entry, emit gets an empty
+// list from time to time, so that the caller finds a client that is gone.
+// emit runs in the goroutine of the caller.
+func (m *Manager) Logs(ctx context.Context, key string, req LogRequest, emit func([]LogEntry) error) error {
+	return m.impl.logs(ctx, key, req, emit)
 }
 
 // Attach starts the session if it waits for its first attach, and returns
@@ -1017,6 +1137,22 @@ func (m *Manager) Templates() []TemplateInfo { return m.impl.templates() }
 
 // RemoveTemplate removes a template that no sandbox uses.
 func (m *Manager) RemoveTemplate(key string) error { return m.impl.removeTemplate(key) }
+
+// PruneTemplates removes the templates that no sandbox uses, and the files
+// that a pull left when it stopped. It returns a conflict while a pull, a
+// create or a recreate runs.
+func (m *Manager) PruneTemplates(ctx context.Context, req TemplatePrune) (*TemplatePruneResult, error) {
+	return m.impl.pruneTemplatesNow(ctx, req)
+}
+
+// TemplateLeftovers returns the bytes of the files in the template store that
+// no template uses. DiskUsage includes them. ok is false while a pull runs.
+func (m *Manager) TemplateLeftovers() (n int64, ok bool) {
+	if m.impl.tpl == nil {
+		return 0, true
+	}
+	return m.impl.tpl.LeftoverBytes()
+}
 
 // DiskUsage returns the bytes of the template store and of each sandbox.
 func (m *Manager) DiskUsage(ctx context.Context) (int64, []Usage) { return m.impl.diskUsage(ctx) }
