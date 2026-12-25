@@ -42,5 +42,6 @@ describe("format", () => {
   it("makes plurals", () => {
     expect(plural(1, "sandbox", "sandboxes")).toBe("1 sandbox");
     expect(plural(0, "sandbox", "sandboxes")).toBe("0 sandboxes");
+    expect(plural(1994, "request", "requests")).toBe("1,994 requests");
   });
 });

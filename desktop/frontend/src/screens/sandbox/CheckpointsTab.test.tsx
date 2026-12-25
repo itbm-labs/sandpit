@@ -34,7 +34,7 @@ describe("Checkpoints tab", () => {
     show(direct);
     await waitFor(() => expect(rows().length).toBe(3));
     expect(rows()[0].textContent).toContain("tests-green");
-    expect(rows()[1].textContent).toContain("before-refactorcp-5b1f0a72Yours50.4 MiBshared1212 files");
+    expect(rows()[1].textContent).toContain("before-refactorcp-5b1f0a72Yours50.4 MiBshared1,212 files");
     expect(rows()[2].textContent).toContain("Before a run");
     expect(screen.queryByTestId("undo-restore")).toBeNull();
   });

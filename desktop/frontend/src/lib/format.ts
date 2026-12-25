@@ -74,7 +74,7 @@ export function formatTime(iso: string | null | undefined, seconds = false): str
   });
 }
 
-/** plural returns "1 sandbox" or "2 sandboxes". */
+/** plural returns "1 sandbox", "2 sandboxes" or "1,994 requests". */
 export function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
+  return `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
 }
