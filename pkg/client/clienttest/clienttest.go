@@ -149,6 +149,12 @@ type Server struct {
 	// /v1/sandboxes/{id}, and in GET /v1/sandboxes with usage=true, as the
 	// daemon does. A sandbox that has cpu_usage_ns keeps its value.
 	CPUUsage map[string]int64
+	// Models are the models of each model provider that runs (see
+	// model.go).
+	Models map[string][]api.ModelInfo
+	// NoModels makes the fake an older daemon, which does not know model
+	// servers and ask (see model.go).
+	NoModels bool
 	// Requests records all requests.
 	Requests []Request
 	// reviews holds the review mode data of sandboxes by name or ID (see
@@ -608,6 +614,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.reuseModel(w, &req) {
+		return
+	}
 	name := req.Agent + "-sandbox"
 	if req.Name != nil {
 		name = *req.Name
@@ -673,6 +682,10 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	s.createMCPOptions(&req, &sb)
 	if e := s.createDisplayOptions(&req, &sb); e != nil {
+		writeAPIError(w, e)
+		return
+	}
+	if e := s.createModelOptions(&req, &sb); e != nil {
 		writeAPIError(w, e)
 		return
 	}

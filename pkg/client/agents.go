@@ -54,3 +54,15 @@ func (c *Client) RemoveAgent(ctx context.Context, name string) error {
 	}
 	return noContent(resp.HTTPResponse, resp.Body)
 }
+
+// CheckModel checks the model server that a new sandbox of an agent gets, and
+// makes no sandbox. The error is the error of a create: the code unavailable
+// when the server does not answer, and invalid_argument when it does not have
+// the model. An older daemon gives an *Error with the HTTP status 404.
+func (c *Client) CheckModel(ctx context.Context, check api.ModelCheck) (*api.ModelCheckResult, error) {
+	resp, err := c.api.CheckModelWithResponse(ctx, check)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	return answer(resp.JSON200, resp.HTTPResponse, resp.Body)
+}
