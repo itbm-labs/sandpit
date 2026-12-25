@@ -91,9 +91,10 @@ The way of the update depends on the install:
     or the steps.
 
 The sandboxes keep running during an update. The daemon uses the old version
-until it starts again. Upgrade asks before it starts the daemon again. When
-the new daemon does not start, upgrade puts the old version of a tarball
-back.
+until it starts again. Upgrade asks before it starts the daemon again,
+because this closes each terminal that is open in a sandbox. The agent keeps
+running, and "sandpit attach" opens its terminal again. When the new daemon
+does not start, upgrade puts the old version of a tarball back.
 
 Upgrade checks the signature with the public key of the project, which is in
 the release builds, or with the program cosign. It does not install a
@@ -448,7 +449,7 @@ func (r *upgradeRun) daemon(ctx context.Context, back bool) error {
 	}
 	yes := r.o.restart
 	if !yes && a.canAsk() {
-		q := fmt.Sprintf("The daemon that runs has version %s. Start the daemon again with version %s? The sandboxes keep running.", running, want)
+		q := fmt.Sprintf("The daemon that runs has version %s. Start the daemon again with version %s? The sandboxes keep running. A terminal that is open in a sandbox closes, and sandpit attach opens it again.", running, want)
 		if yes, err = a.askDefault(ctx, q, true); err != nil {
 			return err
 		}

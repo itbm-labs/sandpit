@@ -184,7 +184,7 @@ func TestUpgradeTarball(t *testing.T) {
 	u.mustRun(0, "upgrade")
 	has(t, u.errs(), "This is Sandpit 0.1.0. The latest version is 0.2.0: "+u.rel.Base()+"/tag/v0.2.0", "Downloading Sandpit 0.2.0...",
 		"Sandpit 0.2.0 is installed in "+u.dir, "To go back to it, run: sandpit upgrade --rollback",
-		"The daemon that runs has version 0.1.0. Start the daemon again with version 0.2.0? The sandboxes keep running. [Y/n]", "The daemon runs.")
+		"The daemon that runs has version 0.1.0. Start the daemon again with version 0.2.0? The sandboxes keep running. A terminal", "The daemon runs.")
 	if v := u.installed(); v != "0.2.0" {
 		t.Errorf("version %s", v)
 	}

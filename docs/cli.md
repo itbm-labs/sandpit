@@ -4320,9 +4320,10 @@ The way of the update depends on the install:
     or the steps.
 
 The sandboxes keep running during an update. The daemon uses the old version
-until it starts again. Upgrade asks before it starts the daemon again. When
-the new daemon does not start, upgrade puts the old version of a tarball
-back.
+until it starts again. Upgrade asks before it starts the daemon again,
+because this closes each terminal that is open in a sandbox. The agent keeps
+running, and "sandpit attach" opens its terminal again. When the new daemon
+does not start, upgrade puts the old version of a tarball back.
 
 Upgrade checks the signature with the public key of the project, which is in
 the release builds, or with the program cosign. It does not install a

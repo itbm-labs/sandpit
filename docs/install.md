@@ -1177,6 +1177,9 @@ newer, the next step depends on the way that you installed Sandpit:
   guest agent and libkrun files.
 - The daemon uses the old version until it starts again. Upgrade asks before
   it starts the daemon again. To start it with no question, use `--restart`.
+- The start of the new daemon closes each terminal that is open in a sandbox.
+  The agent keeps running. To open its terminal again, run
+  `sandpit attach NAME`.
 - When the new daemon does not start, upgrade puts the old version of a
   tarball back, and starts the old daemon.
 - Upgrade never installs a release with no good signature. To check the
