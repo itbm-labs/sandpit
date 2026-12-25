@@ -13,6 +13,11 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
 
+from ._generated.api.agents import add_agent as _add_agent
+from ._generated.api.agents import check_model as _check_model
+from ._generated.api.agents import get_agent as _get_agent
+from ._generated.api.agents import list_agents as _list_agents
+from ._generated.api.agents import remove_agent as _remove_agent
 from ._generated.api.approvals import answer_approval as _answer_approval
 from ._generated.api.approvals import list_approvals as _list_approvals
 from ._generated.api.execs import create_exec as _create_exec
@@ -76,6 +81,8 @@ from ._generated.api.sandboxes import get_sandbox_display as _get_sandbox_displa
 from ._generated.api.sandboxes import get_sandbox_logs as _get_sandbox_logs
 from ._generated.api.sandboxes import get_sandbox_ssh as _get_sandbox_ssh
 from ._generated.api.sandboxes import list_sandboxes as _list_sandboxes
+from ._generated.api.sandboxes import release_builder as _release_builder
+from ._generated.api.sandboxes import renew_lease as _renew_lease
 from ._generated.api.sandboxes import restart_sandbox as _restart_sandbox
 from ._generated.api.sandboxes import start_sandbox as _start_sandbox
 from ._generated.api.sandboxes import stop_sandbox as _stop_sandbox
@@ -89,7 +96,9 @@ from ._generated.api.secrets import put_secret as _put_secret
 from ._generated.api.secrets import put_secret_helper as _put_secret_helper
 from ._generated.api.secrets import start_secret_login as _start_secret_login
 from ._generated.api.secrets import verify_secret as _verify_secret
+from ._generated.api.system import clear_build_cache as _clear_build_cache
 from ._generated.api.system import clear_mirror as _clear_mirror
+from ._generated.api.system import get_daemon_profile as _get_daemon_profile
 from ._generated.api.system import get_daemon_settings as _get_daemon_settings
 from ._generated.api.system import get_disk_usage as _get_disk_usage
 from ._generated.api.system import get_health as _get_health
@@ -101,14 +110,21 @@ from ._generated.api.system import reload_daemon as _reload_daemon
 from ._generated.api.system import shutdown_daemon as _shutdown_daemon
 from ._generated.api.system import update_daemon_settings as _update_daemon_settings
 from ._generated.api.templates import delete_template as _delete_template
+from ._generated.api.templates import export_template as _export_template
 from ._generated.api.templates import import_template as _import_template
 from ._generated.api.templates import list_templates as _list_templates
 from ._generated.api.templates import prune_templates as _prune_templates
 from ._generated.api.templates import pull_template as _pull_template
+from ._generated.api.templates import push_template as _push_template
 from ._generated.api.templates import save_template as _save_template
 from ._generated.models import (
+    AgentAdd,
+    AgentInfo,
     Approval,
     ApprovalAnswer,
+    BuildCacheClear,
+    BuilderLease,
+    BuilderRelease,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -121,6 +137,7 @@ from ._generated.models import (
     Exec,
     ExecCreate,
     ExportSandboxDisk,
+    GetDaemonProfileKind,
     GetPolicyLogDecision,
     GetPolicyLogOcsfDecision,
     Health,
@@ -141,6 +158,8 @@ from ._generated.models import (
     McpServerList,
     McpServerSpec,
     MirrorClear,
+    ModelCheck,
+    ModelCheckResult,
     NetworkConnection,
     NetworkRecord,
     Operation,
@@ -188,6 +207,7 @@ from ._generated.models import (
     TemplatePrune,
     TemplatePruneResult,
     TemplatePull,
+    TemplatePush,
     TemplateSave,
     TLSClientBundle,
     TLSClientCreate,
@@ -329,6 +349,15 @@ def recreate_sandbox(id: str, req: SandboxRecreate | Mapping[str, Any], key: str
     return _json(kw, 202, Operation.from_dict)
 
 
+def renew_lease(id: str, lease_id: str) -> Call[None]:
+    return _empty(_renew_lease._get_kwargs(id, body=BuilderLease(lease_id=lease_id)))
+
+
+def release_builder(id: str, lease_id: str, keep: bool) -> Call[Operation]:
+    kw = _release_builder._get_kwargs(id, body=BuilderRelease(lease_id=lease_id, keep=keep))
+    return _json(kw, 202, Operation.from_dict)
+
+
 def sandbox_kit(id: str) -> Call[SandboxKit]:
     return _json(_get_sandbox_kit._get_kwargs(id), 200, SandboxKit.from_dict)
 
@@ -437,8 +466,8 @@ def apply_sandbox_changes(sandbox: str, req: ReviewApply | Mapping[str, Any], ke
 # Long operations.
 
 
-def get_operation(id: str) -> Call[Operation]:
-    return _json(_get_operation._get_kwargs(id), 200, Operation.from_dict)
+def get_operation(id: str, wait: int | None = None, revision: int | None = None) -> Call[Operation]:
+    return _json(_get_operation._get_kwargs(id, wait=_u(wait), revision=_u(revision)), 200, Operation.from_dict)
 
 
 def cancel_operation(id: str) -> Call[Operation]:
@@ -634,6 +663,16 @@ def save_template(req: TemplateSave | Mapping[str, Any], key: str) -> Call[Opera
     return _json(kw, 202, Operation.from_dict)
 
 
+def export_template(id: str) -> dict[str, Any]:
+    """Return the arguments of the stream request of export_template."""
+    return _export_template._get_kwargs(id)
+
+
+def push_template(template: str, destination: str, key: str) -> Call[Operation]:
+    kw = _push_template._get_kwargs(body=TemplatePush(template=template, destination=destination), **_key(key))
+    return _json(kw, 202, Operation.from_dict)
+
+
 def delete_template(id: str) -> Call[None]:
     return _empty(_delete_template._get_kwargs(id))
 
@@ -654,6 +693,11 @@ def health() -> Call[Health]:
     return _json(_get_health._get_kwargs(), 200, Health.from_dict)
 
 
+def daemon_profile(kind: str, seconds: int | None) -> dict[str, Any]:
+    """Return the arguments of the stream request of daemon_profile."""
+    return _get_daemon_profile._get_kwargs(kind=GetDaemonProfileKind(kind), seconds=_u(seconds))
+
+
 def disk_usage() -> Call[DiskUsage]:
     return _json(_get_disk_usage._get_kwargs(), 200, DiskUsage.from_dict)
 
@@ -663,6 +707,10 @@ def clear_mirror() -> Call[int]:
         return MirrorClear.from_dict(data).freed_bytes
 
     return _json(_clear_mirror._get_kwargs(), 200, parse)
+
+
+def clear_build_cache() -> Call[BuildCacheClear]:
+    return _json(_clear_build_cache._get_kwargs(), 200, BuildCacheClear.from_dict)
 
 
 def daemon_settings() -> Call[DaemonSettings]:
@@ -701,6 +749,30 @@ def put_event_sink_credential(name: str, cred: EventSinkCredential | Mapping[str
 
 def driver_plugins() -> Call[list[DriverPlugin]]:
     return _json(_list_driver_plugins._get_kwargs(), 200, _items(DriverPluginList.from_dict))
+
+
+# Agents.
+
+
+def list_agents() -> Call[list[AgentInfo]]:
+    return _json(_list_agents._get_kwargs(), 200, _list(AgentInfo.from_dict))
+
+
+def agent(name: str) -> Call[AgentInfo]:
+    return _json(_get_agent._get_kwargs(name), 200, AgentInfo.from_dict)
+
+
+def add_agent(req: AgentAdd | Mapping[str, Any], key: str) -> Call[AgentInfo]:
+    kw = _add_agent._get_kwargs(body=model(AgentAdd, req), **_key(key))
+    return _json(kw, 201, AgentInfo.from_dict)
+
+
+def remove_agent(name: str) -> Call[None]:
+    return _empty(_remove_agent._get_kwargs(name))
+
+
+def check_model(req: ModelCheck | Mapping[str, Any]) -> Call[ModelCheckResult]:
+    return _json(_check_model._get_kwargs(body=model(ModelCheck, req)), 200, ModelCheckResult.from_dict)
 
 
 # Kits.

@@ -70,9 +70,15 @@ body:
         - claude
         - codex
         - gemini
+        - antigravity
         - copilot
-        - opencode
+        - cursor
+        - droid
+        - goose
+        - grok
         - kiro
+        - opencode
+        - pi
         - docker-agent
         - shell
         - A kit or an agent of my own

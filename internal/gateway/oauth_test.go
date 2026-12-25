@@ -691,6 +691,12 @@ func TestOAuthSandboxServices(t *testing.T) {
 	if got == nil || got.Name != sandboxName || strings.Join(got.Services, ",") != "anthropic,openai" {
 		t.Errorf("oauthSandbox = %+v", got)
 	}
+	// The agent of the sandbox makes its own login with the provider of a
+	// binding that takes only an API key, so the endpoints do not get it.
+	creds.SetKeyOnly([]string{"openai"})
+	if got := f(Options{OAuth: px, Injector: inj}, creds).oauthSandbox(); got == nil || strings.Join(got.Services, ",") != "anthropic" {
+		t.Errorf("with an openai binding for a key only: oauthSandbox = %+v", got)
+	}
 	github, err := credentials.NewSandbox(sandboxName, []string{"github"})
 	if err != nil {
 		t.Fatal(err)

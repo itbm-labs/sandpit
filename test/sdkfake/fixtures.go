@@ -94,6 +94,7 @@ func loadFixtures(fake *clienttest.Server) {
 
 	fake.Lock()
 	defer fake.Unlock()
+	fake.Models = map[string][]api.ModelInfo{"ollama": {{Name: "coder:30b", ContextWindow: ptr(65536)}, {Name: "tiny:latest"}}}
 	fake.CPUUsage[idClaude] = int64(42 * time.Second)
 	fake.Logs = map[string][]api.SandboxLogEntry{idClaude: {
 		{Source: api.LogSourceHelper, Time: &started, Message: "level=INFO msg=\"the sandbox runs\""},

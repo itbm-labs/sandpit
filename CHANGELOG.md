@@ -17,8 +17,14 @@ Sandboxes and workspaces:
 
 - Sandboxes for coding agents on Linux: microVMs with libkrun on hosts with
   KVM, and gVisor on other hosts. The setting `auto` selects the backend.
-- The agents Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode, Kiro
-  CLI and Docker Agent, and a plain shell.
+- The agents Claude Code, Codex, Gemini CLI, Antigravity CLI, Copilot CLI,
+  Cursor CLI, Grok Build, OpenCode, Pi, Goose, Factory Droid, Kiro CLI and
+  Docker Agent, and a plain shell.
+- Agent files: one YAML file adds an agent of your own, or changes a
+  built-in agent. See `sandpit agent` and [Agents](docs/agents.md).
+- Model servers for the agents with `--provider` and `--model`, for example
+  Ollama on your computer. See [Local models](docs/local-models.md).
+- The option `--ask`, which keeps the permission prompts of the agent.
 - The workspace modes direct, mountless, clone and review. In review mode,
   `sandpit diff` shows the changes and `sandpit apply` copies them to the
   host.
@@ -26,7 +32,15 @@ Sandboxes and workspaces:
   write.
 - Docker Engine in each sandbox, with a registry mirror on the host.
 - Published ports, a virtual screen and the replay of host file events.
-- Environment files (`sandpit.yaml`), saved templates and kits.
+  `run` and `create` publish ports with `-p`, and Sandpit shows the ports
+  that a program in the sandbox opens.
+- The options `--env-file`, `--workdir`, `--pull`, `--allow-network` and
+  `--deny-network` of `run` and `create`.
+- Environment files (`sandpit.yaml`), with the values of one person in
+  `sandpit.local.yaml`, saved templates and kits.
+- A build cache for `sandpit template build` and `sandpit kit build`, and
+  the options `--target`, `--no-cache`, `--pull` and `--secret`.
+- `sandpit template export`, `load` and `push`.
 - `sandpit move`, which moves a sandbox to another daemon.
 
 Network and credentials:
@@ -46,6 +60,8 @@ Network and credentials:
 Clients and administration:
 
 - The CLI, the terminal dashboard (`sandpit tui`) and `sandpit mcp serve`.
+- `sandpit system profile`, which records a profile of the daemon for a bug
+  report.
 - The REST API, with an OpenAPI file and SDKs for Go, TypeScript and
   Python. The import name of the Python SDK is `sandpit_sdk`.
 - VS Code and Cursor in a sandbox over SSH.
@@ -56,8 +72,8 @@ Releases and security:
 
 - Signed checksums, SBOMs and an attestation of the build for the files of a
   release. See [Verify a release](docs/install.md#verify-a-release).
-- [Examples](examples/README.md): an environment file, a template, a program
-  with the Python SDK and a CI job.
+- [Examples](examples/README.md): an environment file, a template, two kits,
+  a program with the Python SDK and a CI job.
 
 In the code, but not in the release files yet:
 

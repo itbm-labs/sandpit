@@ -40,7 +40,9 @@
 // # Published ports
 //
 // PublishPort forwards a host address and port to a TCP port of the guest
-// (portfwd.Mapping). The default host address is 127.0.0.1. The manager
+// (portfwd.Mapping). The default host address is 127.0.0.1. With the host
+// port 0, the manager selects a free host port. A create request can also
+// give ports (CreateRequest.Ports). The manager
 // keeps the port in the state file. A running sandbox opens the host port
 // at once; a stopped sandbox opens it at the next start. A host address
 // belongs to one sandbox only: a clash gives a conflict with a
@@ -257,6 +259,17 @@
 // and a start turns the Docker Engine and the BROWSER shim off when the
 // policy does not allow them.
 //
+// # Agents of the user
+//
+// Options.Agents holds the agent files of the user (package agentdef). A
+// create reads the file of its agent, and a file wins over the built-in
+// agent with the same name. The sandbox keeps the definition of its create
+// (Sandbox.Definition), so a change of the file changes only new
+// sandboxes. The kits of the file are the first kits of the request. For a
+// file with install lines, the first create makes the template
+// (agentbuild.go). Agents, Agent, PutAgent and RemoveAgent are the calls of
+// the API.
+//
 // # Helper sandboxes
 //
 // A local (stdio) MCP server runs in a helper sandbox, not on the host.
@@ -291,11 +304,41 @@
 // A server definition that changed gives a new helper at the next use. A
 // helper that the user removed comes back at the next use.
 //
+// A builder is a helper of the kind HelperKindBuild: it makes the template
+// of an agent file (agentbuild.go). Its parent is the sandbox that is being
+// made, and the create removes it.
+//
 // StartHelperProcess runs the command of the server in a helper, with no
 // terminal (HelperProcess). The broker of package mcpgw speaks MCP with
 // the process over its standard input and output. The guest keeps a
 // process whose stream closed, so a process whose stream ends with no exit
 // code gets SIGKILL with a guest call.
+//
+// # Builder sandboxes
+//
+// A client that builds an image does that in a builder sandbox, because the
+// Docker Engine of the host is not part of Sandpit (CreateRequest.Builder,
+// builder.go). A builder is mountless and uses the shell agent, with no
+// agent session, no credentials, no MCP gateway and no BROWSER shim. The
+// manager gives it the name BuilderNamePrefix and 6 hex digits.
+//
+// The client has a lease on its builder, and renews it with RenewLease. A
+// client that ends in any way, for example because its terminal closes,
+// stops the renewals: the manager then ends the build. The lease goes on
+// after a restart of the daemon. The client ends the lease itself with
+// ReleaseBuilder.
+//
+// A builder with a cache key (BuilderRequest.Cache) does not go at the end
+// of the build. It stops, and its disk keeps the data of the Docker Engine
+// with the build cache. The next build with the same key, template and
+// backend gets it. While a build uses it, a second build gets a temporary
+// builder. The kept builders go when their template changes, when they do
+// not start, and the one with the oldest use goes first when all together
+// are larger than templates.build_cache_size (0 keeps no builder), or when
+// there are more than maxKeptBuilders. The CLI uses one key for each project,
+// because a build can change the cache for the next build.
+// PruneBuildCache removes them all. DiskUsage does not count the builders,
+// BuildCacheUsage does.
 //
 // # Settings that change
 //
@@ -326,12 +369,15 @@ package sandbox
 
 import (
 	"context"
+	"crypto/x509"
 	"io"
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
@@ -441,10 +487,14 @@ type Sandbox struct {
 	// clear it.
 	StartAgain bool `json:"start_again,omitempty"`
 
-	Resources backend.Resources    `json:"resources"`
-	Mounts    []backend.Mount      `json:"mounts"`
-	Shadows   []string             `json:"shadows,omitempty"`
-	Workdir   string               `json:"workdir"`
+	Resources backend.Resources `json:"resources"`
+	Mounts    []backend.Mount   `json:"mounts"`
+	Shadows   []string          `json:"shadows,omitempty"`
+	Workdir   string            `json:"workdir"`
+	// StartDir is the folder where the agent and the commands with no
+	// folder start, when the create request gave one (startdir.go). Empty
+	// means Workdir. Use WorkFolder to get the folder.
+	StartDir  string               `json:"start_dir,omitempty"`
 	CreatedAt time.Time            `json:"created_at"`
 	StartedAt time.Time            `json:"started_at,omitzero"`
 	Limited   []string             `json:"limited,omitempty"`
@@ -519,6 +569,9 @@ type Sandbox struct {
 	// PortStatus is filled by Get, List and the start and stop
 	// operations: the live state of each port of Ports, in the same order.
 	PortStatus []PortStatus `json:"-"`
+	// Listening is filled at the same time: the TCP ports that programs of
+	// the running sandbox listen on (portwatch.go), sorted by port.
+	Listening []ListeningPort `json:"-"`
 	// Labels are the labels of the sandbox (see CheckLabels). The create
 	// sets them, and they are fixed from then on. Nil means no labels.
 	Labels map[string]string `json:"labels,omitempty"`
@@ -534,6 +587,10 @@ type Sandbox struct {
 	// it serves (see the package documentation). Nil means that the
 	// sandbox is not a helper. It does not change after the create.
 	Helper *HelperInfo `json:"helper,omitempty"`
+	// Builder tells that the sandbox is a builder sandbox (see the package
+	// documentation), or is nil. ReleaseBuilder with keep makes a builder an
+	// ordinary sandbox.
+	Builder *BuilderInfo `json:"builder,omitempty"`
 	// MCPToken is the MCP gateway token of a sandbox that is not a helper:
 	// "sandpit-mcp-" and 32 hex digits. The guest sends it to the MCP
 	// gateway. Operations and events never show it, and the API must not
@@ -543,6 +600,10 @@ type Sandbox struct {
 	// guest no MCP gateway entry and no MCP gateway variables. The create
 	// sets it (CreateRequest.NoMCP), and it does not change after that.
 	NoMCP bool `json:"no_mcp,omitempty"`
+	// NoCredentials gives the sandbox no binding for the services of its
+	// agent and for the custom secrets. The create sets it
+	// (CreateRequest.NoCredentials), and it does not change after that.
+	NoCredentials bool `json:"no_credentials,omitempty"`
 	// Kit is the kit part of a sandbox with kits (kits.go), or nil. The
 	// create sets it, and a recreate changes it. KitState gives the kit
 	// state.
@@ -581,6 +642,19 @@ type Sandbox struct {
 	// to this run.
 	NetReceived int64 `json:"-"`
 	NetSent     int64 `json:"-"`
+	// Definition is the agent file of the agent at the create
+	// (useragents.go), or nil for a built-in agent. It does not change
+	// after the create, and nobody changes the value that it points to.
+	Definition *agentdef.Definition `json:"definition,omitempty"`
+	// Model is the model server of the agent (model.go). It is fixed at
+	// create. Nil means the model service of the agent.
+	Model *ModelConfig `json:"model,omitempty"`
+	// Ask keeps the permission prompts of the agent in its agent session
+	// (ask.go).
+	Ask bool `json:"ask,omitempty"`
+	// AgentChanged tells that the agent file of the agent changed after the
+	// create, so a new sandbox gets other values. Only Get sets it.
+	AgentChanged bool `json:"-"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -648,6 +722,28 @@ type CreateRequest struct {
 	// secret must exist. When the request finds a sandbox that exists,
 	// Accounts that are not empty must be the same as its accounts.
 	Accounts map[string]string
+	// Ports are the ports to publish on the host. The host port 0 means
+	// that the manager selects a free host port. The create reserves the
+	// host ports before it pulls the template. When the request finds a
+	// sandbox that exists, the manager publishes the ports that are
+	// missing.
+	Ports []portfwd.Mapping
+	// Workdir is the folder of the sandbox where the agent and the commands
+	// with no folder start (startdir.go): an absolute guest path, or a path
+	// in the workspace. Empty means the workspace. Like the mode, it is
+	// fixed at create: a request that finds a sandbox that exists does not
+	// change its folder.
+	Workdir string
+	// Pull tells when the create pulls the template. Empty means
+	// PullMissing.
+	Pull PullPolicy
+	// AllowNetwork and DenyNetwork are host patterns, as for a network rule
+	// of the policy. Each one becomes one user rule with the scope of the
+	// sandbox (createrules.go), before the first start. When the request
+	// finds a sandbox that exists, the manager adds the rules that are
+	// missing.
+	AllowNetwork []string
+	DenyNetwork  []string
 	// Kits are the kit references with their arguments, the workload kit
 	// first (kits.go). They make a kit sandbox: the composed image of the
 	// kits is its template, so Template must be empty. When a sandbox for
@@ -662,6 +758,14 @@ type CreateRequest struct {
 	KitOptions *KitOptions
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
+	// NoCredentials gives the new sandbox no credential services and no
+	// custom secrets (Sandbox.NoCredentials).
+	NoCredentials bool
+	// Builder makes the request the request for a builder sandbox (see the
+	// package documentation). Only Template, Backend, Resources and Pull
+	// can have a value then, and the agent must be shell or empty. The
+	// operation can fail with ReasonBuilderLost: then try again one time.
+	Builder *BuilderRequest
 
 	// RestartPolicy, IdleTimeout and AutoRemove are the settings of the new
 	// sandbox (Sandbox).
@@ -669,10 +773,41 @@ type CreateRequest struct {
 	IdleTimeout   time.Duration
 	AutoRemove    bool
 
+	// Model is the model server of the agent. Nil means the server of the
+	// setting agent_models, or else the model service of the agent. When a
+	// sandbox for the same workspace and agent exists, the values that are
+	// not zero must be the same as the values of that sandbox.
+	Model *ModelRequest
+	// Ask keeps the permission prompts of the agent in its agent session.
+	// Nil means the setting agent_ask for a new sandbox, and no change for a
+	// sandbox that exists.
+	Ask *bool
+
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).
 	helper *helperPlan
 }
+
+// PullPolicy tells when a create pulls the template of the sandbox.
+type PullPolicy string
+
+// Pull policies.
+const (
+	// PullMissing pulls the template when the template store does not have
+	// it.
+	PullMissing PullPolicy = "missing"
+	// PullAlways pulls the template each time, so that a tag that moved
+	// gives the new template. When the pull fails, the create fails. The
+	// daemon never pulls an official agent template (official.go), so for
+	// such a template it is the same as PullMissing. The same is true for
+	// a template that the daemon made from an agent file (agentbuild.go).
+	// When the daemon makes such a template, the policy is for its base
+	// image.
+	PullAlways PullPolicy = "always"
+	// PullNever never pulls the template. The create fails when the store
+	// does not have it.
+	PullNever PullPolicy = "never"
+)
 
 // SSHAgentConfig is the SSH agent forwarding of a sandbox. The settings
 // are fixed at create.
@@ -732,6 +867,8 @@ const (
 	OpTemplateSave = "template.save"
 	// OpSandboxImport imports a sandbox that another host exported.
 	OpSandboxImport = "sandbox.import"
+	// OpTemplatePush copies a template to a registry.
+	OpTemplatePush = "template.push"
 	// OpTemplateImport imports a template from an archive.
 	OpTemplateImport = "template.import"
 	// OpKitPull pulls a kit image into the template store.
@@ -740,6 +877,8 @@ const (
 	OpRecreate = "sandbox.recreate"
 	// OpMCPLogin is an OAuth login on the host for an MCP server.
 	OpMCPLogin = "mcp.login"
+	// OpBuilderRelease ends the use of a builder sandbox by a build.
+	OpBuilderRelease = "builder.release"
 )
 
 // Operation is a long operation.
@@ -764,6 +903,13 @@ type Operation struct {
 	// not in the JSON form of the operation, and an operation event never
 	// shows it. Only the API answers of the operation show it.
 	Login *oauth.HostLogin `json:"-"`
+	// Revision grows with each change of the state, the progress text, the
+	// login or the download (see WaitOperation). It is not in the operation
+	// events.
+	Revision int64 `json:"-"`
+	// stateRevision is the Revision of the last change that is more than a
+	// change of the progress text or the download.
+	stateRevision int64
 
 	// Download is the download of the layers of a template while the
 	// operation pulls one, or nil. It changes some times each second, so no
@@ -926,6 +1072,16 @@ type Options struct {
 	// Constraints.KitCapabilityAllowed. Nil, or a nil result, means no
 	// organisation policy.
 	Org func() *orgpolicy.Constraints
+	// Agents holds the agent files of the user (paths.AgentsDir). Nil means
+	// no such files.
+	Agents *agentdef.Store
+	// UpstreamProxy returns the proxy for a connection of the daemon to a
+	// URL, or nil for no proxy. The check of a model server uses it. Nil
+	// means no proxy.
+	UpstreamProxy func(*url.URL) (*url.URL, error)
+	// UpstreamRoots are the roots for the TLS certificate of a model server.
+	// Nil means the roots of the system.
+	UpstreamRoots *x509.CertPool
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
@@ -999,6 +1155,14 @@ func (m *Manager) List(ctx context.Context, f ListFilter) []*Sandbox { return m.
 
 // Operation returns an operation. Finished operations stay for 1 hour.
 func (m *Manager) Operation(id string) (*Operation, error) { return m.impl.operation(id) }
+
+// WaitOperation returns an operation when its Revision is not revision, and
+// when it has ended. It waits for this for at most timeout, or until ctx
+// ends, and then returns the operation as it is. After a change of only the
+// progress text, it answers not earlier than opProgressGap after the call.
+func (m *Manager) WaitOperation(ctx context.Context, id string, revision int64, timeout time.Duration) (*Operation, error) {
+	return m.impl.waitOperation(ctx, id, revision, timeout)
+}
 
 // Exec makes a command session in a running sandbox.
 func (m *Manager) Exec(ctx context.Context, key string, req ExecRequest) (*Exec, error) {
@@ -1179,6 +1343,26 @@ func (m *Manager) Templates() []TemplateInfo { return m.impl.templates() }
 // RemoveTemplate removes a template that no sandbox uses.
 func (m *Manager) RemoveTemplate(key string) error { return m.impl.removeTemplate(key) }
 
+// RenewLease starts the lease time of a builder sandbox again. It gives
+// CodeConflict when the builder does not have this lease (any more).
+func (m *Manager) RenewLease(key, lease string) error { return m.impl.renewLease(key, lease) }
+
+// ReleaseBuilder ends the lease of a builder sandbox at the end of a build
+// (operation OpBuilderRelease or OpRemove). A builder with a cache stops
+// and stays for the next build. Another builder goes. With keep, the
+// builder becomes an ordinary sandbox and runs on.
+func (m *Manager) ReleaseBuilder(key, lease string, keep bool) (*Operation, error) {
+	return m.impl.releaseBuilder(key, lease, keep)
+}
+
+// PruneBuildCache removes the kept builder sandboxes that no build uses.
+func (m *Manager) PruneBuildCache(ctx context.Context) (*BuildCachePruned, error) {
+	return m.impl.pruneBuildCache(ctx)
+}
+
+// BuildCacheUsage returns the bytes of the builder sandboxes.
+func (m *Manager) BuildCacheUsage(ctx context.Context) int64 { return m.impl.buildCacheUsage(ctx) }
+
 // PruneTemplates removes the templates that no sandbox uses, and the files
 // that a pull left when it stopped. It returns a conflict while a pull, a
 // create or a recreate runs.
@@ -1195,7 +1379,8 @@ func (m *Manager) TemplateLeftovers() (n int64, ok bool) {
 	return m.impl.tpl.LeftoverBytes()
 }
 
-// DiskUsage returns the bytes of the template store and of each sandbox.
+// DiskUsage returns the bytes of the template store and of each sandbox
+// that is not a builder.
 func (m *Manager) DiskUsage(ctx context.Context) (int64, []Usage) { return m.impl.diskUsage(ctx) }
 
 // Counts returns the number of sandboxes and of running sandboxes.
@@ -1209,6 +1394,12 @@ func (m *Manager) Ports(ctx context.Context, key string) ([]PortStatus, error) {
 
 // PublishPort publishes the guest port of p on the host address and port
 // of p. A zero p.HostIP means 127.0.0.1. The manager sets p.CreatedAt.
+//
+// With the host port 0, the manager selects a free host port: the number of
+// the guest port when it is free and not below 1024, else a port from the
+// system. The manager keeps the port that it selected. When the guest port
+// has a host port on the same host address already, PublishPort returns
+// that port.
 //
 // The manager keeps the port in the state of the sandbox. When the sandbox
 // runs, it opens the host port at once, and a bind error returns. When the
@@ -1224,7 +1415,7 @@ func (m *Manager) Ports(ctx context.Context, key string) ([]PortStatus, error) {
 // the daemon listen on the address. When the guest agent of a running
 // sandbox cannot forward ports, the port is kept with the state failed.
 func (m *Manager) PublishPort(ctx context.Context, key string, p portfwd.Mapping) (PortStatus, error) {
-	return m.impl.publishPortMapping(ctx, key, p)
+	return m.impl.publishPortMapping(ctx, key, p, publishOptions{})
 }
 
 // UnpublishPort removes the published ports of a sandbox on hostPort. When

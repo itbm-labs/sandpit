@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -50,6 +52,29 @@ func TestUpdate(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("body = %#v", got)
+	}
+}
+
+// TestUpdateEnvOptions checks that update reads the variables as create does,
+// and refuses a credential of this computer.
+func TestUpdateEnvOptions(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", State: api.SandboxStateStopped})
+	h.env["FROM_HOST"], h.env["ANTHROPIC_API_KEY"] = "host value", "sk-real"
+	file := filepath.Join(t.TempDir(), "app.env")
+	if err := os.WriteFile(file, []byte("MODE=dev\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.mustRun(0, "update", "box", "--env-file", file, "-e", "FROM_HOST", "-e", "A=1")
+	if got, want := h.jsonBody("PATCH", "/v1/sandboxes/box"), map[string]any{"env": map[string]any{"MODE": "dev", "FROM_HOST": "host value", "A": "1"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("body = %#v, want %#v", got, want)
+	}
+	h.mustRun(125, "update", "box", "-e", "ANTHROPIC_API_KEY")
+	if !strings.Contains(h.errs(), "is a variable of the credential service anthropic") || strings.Contains(h.errs(), "sk-real") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if n := len(h.srv.RequestsTo("PATCH", "/v1/sandboxes/box")); n != 1 {
+		t.Errorf("%d updates", n)
 	}
 }
 
@@ -122,7 +147,7 @@ func TestUpdateUsage(t *testing.T) {
 		{[]string{"--cpus", "2"}, "takes one or more sandbox NAMEs"},
 		{[]string{"box", "--cpus", "0.5"}, "whole CPUs"},
 		{[]string{"box", "--memory", "lots"}, "use a size such as 4GiB"},
-		{[]string{"box", "--env", "A"}, "use K=V"},
+		{[]string{"box", "--env", "=A"}, "use K=V"},
 		{[]string{"box", "--restart", "always"}, `unknown --restart "always": use no or unless-stopped`},
 		{[]string{"box", "--idle-timeout", "soon"}, "use a time such as 30m or 2h, or off"},
 		{[]string{"box", "--idle-timeout", "10s"}, "the shortest time is 1m"},

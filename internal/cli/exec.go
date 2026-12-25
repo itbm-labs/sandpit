@@ -22,11 +22,11 @@ import (
 func (a *app) execCmd() *cobra.Command {
 	var (
 		interactive, tty, detachFlag, noStart bool
-		env                                   []string
+		env                                   envOptions
 		workdir, user                         string
 	)
 	cmd := &cobra.Command{
-		Use:   "exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME [--] CMD [ARGS...]",
+		Use:   "exec [-i] [-t] [-d] [-e K[=V]] [-w DIR] [-u USER] NAME [--] CMD [ARGS...]",
 		Short: "Run a command in a sandbox",
 		Long: `Exec runs a command in a sandbox and returns its exit code. Put the options
 before NAME.
@@ -57,17 +57,11 @@ Ctrl-C) to the command.`,
 				return usagef(cmd, "the input is not a terminal: remove -t, or run the command in a terminal")
 			}
 			req := api.ExecCreate{Cmd: &command}
-			if len(env) > 0 {
-				m := map[string]string{}
-				for _, kv := range env {
-					k, v, ok := strings.Cut(kv, "=")
-					if !ok || k == "" {
-						return usagef(cmd, "bad --env %q: use K=V", kv)
-					}
-					m[k] = v
-				}
-				req.Env = &m
+			vars, err := a.readEnv(cmd, env)
+			if err != nil {
+				return err
 			}
+			req.Env = vars.request()
 			if workdir != "" {
 				req.Workdir = &workdir
 			}
@@ -91,6 +85,9 @@ Ctrl-C) to the command.`,
 				return err
 			}
 			ctx := cmd.Context()
+			if err := a.checkCopiedEnv(ctx, c, vars, name); err != nil {
+				return err
+			}
 			x, err := c.CreateExec(ctx, name, req)
 			if !noStart && client.IsConflict(err) {
 				x, err = a.startAndExec(ctx, c, name, req, err)
@@ -116,7 +113,7 @@ Ctrl-C) to the command.`,
 	cmd.Flags().BoolVarP(&interactive, "interactive", "i", false, "send stdin to the command")
 	cmd.Flags().BoolVarP(&tty, "tty", "t", false, "give the command a terminal")
 	cmd.Flags().BoolVarP(&detachFlag, "detach", "d", false, "start the command and do not attach; print the exec ID")
-	cmd.Flags().StringArrayVarP(&env, "env", "e", nil, "environment variable K=V (repeatable)")
+	env.register(cmd.Flags(), "the command")
 	cmd.Flags().StringVarP(&workdir, "workdir", "w", "", "working folder in the sandbox")
 	cmd.Flags().StringVarP(&user, "user", "u", "", "user name or UID in the sandbox (default: the agent user)")
 	cmd.Flags().BoolVar(&noStart, "no-start", false, "fail when the sandbox is not running; do not start it")

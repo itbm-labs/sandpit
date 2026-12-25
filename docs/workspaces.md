@@ -482,6 +482,27 @@ changes that the stopped sandboxes lose.
 The first workspace folder is the primary one. The agent starts there.
 `SRC` is a host path and `DST` is an absolute path in the sandbox.
 
+## Working folder
+
+The agent, `sandpit exec` and an SSH session start in the workspace. To
+start in another folder, give `-w` when you make the sandbox:
+
+```console
+$ sandpit run claude ~/src/monorepo -w packages/api
+```
+
+- A relative path starts at the workspace. In a mountless sandbox, it
+  starts at the working folder of the template.
+- An absolute path is a path in the sandbox, for example `-w /srv/tools`.
+- A folder in the workspace or in an extra folder must exist on the host.
+  Otherwise the command stops, and makes no sandbox.
+- The sandbox makes another folder that does not exist.
+- The agent still sees the full workspace.
+
+If the folder goes away later, the agent starts in the workspace. The
+working folder is fixed when `run` or `create` makes the sandbox.
+`sandpit inspect NAME` shows it. For one command, use `sandpit exec -w DIR`.
+
 ## Folders in a microVM
 
 On the microVM backends (`libkrun`, `vz` and `openvmm`), each sandbox is a

@@ -72,6 +72,48 @@ func docsKeys(t *testing.T) map[string]string {
 	return out
 }
 
+// An entry of agent_models has keys that SetKey can set one at a time.
+func TestSetEntryKeys(t *testing.T) {
+	p := settingsText(t, "")
+	set := func(name, value string) error { return SetKey(p, mustKey(t, name), []string{value}) }
+	for _, kv := range [][2]string{
+		{"agent_models.claude.provider", "ollama"}, {"agent_models.claude.name", "qwen3"}, {"agent_models.claude.context_window", "65536"},
+		{"agent_models.codex", `{"provider": "vllm", "base_url": "http://localhost:8000"}`},
+		{"agent_ask.claude", "true"},
+	} {
+		if err := set(kv[0], kv[1]); err != nil {
+			t.Fatalf("%s: %v", kv[0], err)
+		}
+	}
+	s, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := s.AgentModels["claude"], (AgentModel{Provider: "ollama", Name: "qwen3", ContextWindow: 65536}); got != want {
+		t.Errorf("claude: %+v, want %+v", got, want)
+	}
+	if got := s.AgentModels["codex"]; got.Provider != "vllm" || got.BaseURL != "http://localhost:8000" || !s.AgentAsk["claude"] {
+		t.Errorf("codex: %+v, agent_ask %v", got, s.AgentAsk)
+	}
+	k := mustKey(t, "agent_models.claude")
+	v, err := k.Value(s)
+	if err != nil || k.Short(v) != "provider: ollama, name: qwen3, context_window: 65536" {
+		t.Errorf("short value %q, %v", k.Short(v), err)
+	}
+	if ok, err := UnsetKey(p, "agent_models.claude.name"); err != nil || !ok || strings.Contains(readText(t, p), "qwen3") {
+		t.Errorf("unset: %v, %v: %s", ok, err, readText(t, p))
+	}
+	for _, name := range []string{"agent_models.claude.nam", "agent_models.claude.", "agent_models..provider"} {
+		var ke *KeyError
+		if _, err := FindKey(name); !errors.As(err, &ke) || len(ke.Near) != 4 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := set("agent_models.claude.provider", "nope"); err == nil {
+		t.Error("a provider that Sandpit does not know: no error")
+	}
+}
+
 // Each key has a type, a time and a description, and the docs have the same
 // keys.
 func TestKeys(t *testing.T) {
@@ -94,6 +136,11 @@ func TestKeys(t *testing.T) {
 	for name, row := range docs {
 		if strings.Contains(name, "[]") {
 			continue // A key of an entry.
+		}
+		if strings.Contains(name, "<agent>") {
+			// A key of an entry of a map, for example agent_models.
+			mustKey(t, strings.Replace(name, "<agent>", "claude", 1))
+			continue
 		}
 		if !names[name] {
 			t.Errorf("docs/configuration.md has %s, but Settings does not have it", name)

@@ -16,6 +16,11 @@ const ProtocolTCP = "tcp"
 // Registry and the Forwarder both apply it.
 const MaxMappings = 32
 
+// localhost is the only host name that the parsers of a host address
+// accept. It is always 127.0.0.1: the daemon does not ask the resolver of
+// the host, so a mapping never listens on another address.
+const localhost = "localhost"
+
 // DefaultHostIP returns the host address of a mapping with no address:
 // 127.0.0.1.
 func DefaultHostIP() netip.Addr { return netip.AddrFrom4([4]byte{127, 0, 0, 1}) }
@@ -38,23 +43,23 @@ type Mapping struct {
 	// CreatedAt is the time when the user published the mapping. The
 	// Registry sets it when it is zero.
 	CreatedAt time.Time `json:"created_at,omitzero"`
+	// Auto tells that the daemon published the mapping itself, because a
+	// program in the guest listens on the port (ports.auto_publish). The
+	// daemon removes such a mapping when the program or the sandbox stops.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // ParseHostIP parses the host address of a mapping from the user. It
-// accepts only an IP address, never a host name, and no IPv6 zone. An
-// empty string gives DefaultHostIP. An IPv4-mapped IPv6 address gives the
-// IPv4 address.
+// accepts an IP address with no IPv6 zone, and localhost, which is
+// 127.0.0.1. It accepts no other host name. An empty string gives
+// DefaultHostIP. An IPv4-mapped IPv6 address gives the IPv4 address.
 func ParseHostIP(s string) (netip.Addr, error) {
-	if s == "" {
+	if s == "" || strings.EqualFold(s, localhost) {
 		return DefaultHostIP(), nil
-	}
-	if strings.EqualFold(s, "localhost") {
-		return netip.Addr{}, errInvalid("Use 127.0.0.1 or ::1.",
-			"the host address must be an IP address, not localhost")
 	}
 	ip, err := netip.ParseAddr(s)
 	if err != nil {
-		return netip.Addr{}, errInvalid("Use an IP address, for example 127.0.0.1 or ::1. Do not put brackets around an IPv6 address.",
+		return netip.Addr{}, errInvalid("Use an IP address or localhost, for example 127.0.0.1 or ::1. Do not put brackets around an IPv6 address.",
 			"the host address %q is not an IP address", cleanText(s, 64))
 	}
 	m, err := Mapping{HostIP: ip, HostPort: 1, GuestPort: 1}.Validate()
@@ -70,8 +75,8 @@ func ParseHostIP(s string) (netip.Addr, error) {
 //     becomes the IPv4 address.
 //   - HostIP must have no IPv6 zone. It must not be a multicast address
 //     or an IPv6 link-local address.
-//   - HostPort and GuestPort must be from 1 to 65535. Sandpit does not
-//     select a free host port, so port 0 is not correct.
+//   - HostPort and GuestPort must be from 1 to 65535. For a free host
+//     port, select one with Registry.ReserveFree first.
 //   - An empty Protocol becomes ProtocolTCP, and the case of Protocol
 //     does not matter. UDP and all other protocols are not supported.
 //
@@ -103,8 +108,7 @@ func (m Mapping) Validate() (Mapping, error) {
 			cleanText(m.Protocol, 32))
 	}
 	if m.HostPort == 0 {
-		return Mapping{}, errInvalid("Give a host port from 1 to 65535.",
-			"host port 0 is not supported: Sandpit does not select a free host port")
+		return Mapping{}, errInvalid("Give a host port from 1 to 65535.", "host port 0 is not correct")
 	}
 	if m.GuestPort == 0 {
 		return Mapping{}, errInvalid("Give a guest port from 1 to 65535.", "guest port 0 is not correct")
@@ -127,9 +131,16 @@ func (m Mapping) String() string {
 }
 
 // SameAs reports whether m and o forward the same host address and port to
-// the same guest port with the same protocol. It ignores CreatedAt.
+// the same guest port with the same protocol. It ignores CreatedAt and
+// Auto.
 func (m Mapping) SameAs(o Mapping) bool {
 	return hostKey(m) == hostKey(o) && m.GuestPort == o.GuestPort && proto(m) == proto(o)
+}
+
+// SameGuest reports whether m and o forward the same host address to the
+// same guest port with the same protocol, on any host port.
+func (m Mapping) SameGuest(o Mapping) bool {
+	return hostIP(m) == hostIP(o) && m.GuestPort == o.GuestPort && proto(m) == proto(o)
 }
 
 // Overlaps reports whether m and o cannot listen at the same time: they

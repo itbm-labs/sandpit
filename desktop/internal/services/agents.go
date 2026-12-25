@@ -47,23 +47,39 @@ type AgentTemplates struct {
 	// BaseReady tells that the host has the base image. Without it, the
 	// first build also downloads the base image.
 	BaseReady bool `json:"base_ready"`
-	// Agents has the agents with an official template, and the shell.
+	// Agents has the agents with an official template, the shell, and the
+	// agents with an agent file of the user.
 	Agents []AgentTemplate `json:"agents"`
 }
 
 // shellAgent is the agent with no official template.
 const shellAgent = "shell"
 
-// Agents tells for each built-in agent which template a new sandbox uses,
-// and if the host has it.
+// Agents tells for each agent which template a new sandbox uses, and if the
+// host has it: the built-in agents, and the agents with an agent file of the
+// user.
 func (s *TemplateService) Agents(ctx context.Context) (*AgentTemplates, error) {
 	h, err := loadHostTemplates(ctx, s.d)
 	if err != nil {
 		return nil, err
 	}
 	out := &AgentTemplates{BaseImage: cleanText(h.base, 512), BaseReady: h.has(h.base)}
+	own := map[string]templateNeed{}
+	var names []string
+	// An older daemon has no agent files, and does not have the call.
+	list, _ := s.d.Client.ListAgents(ctx)
+	for _, ag := range list {
+		if ag.Source == api.AgentSourceUser && deref(ag.Error) == "" && agentName.MatchString(ag.Name) && len(own) < maxAgents {
+			own[ag.Name] = h.needOwn(&ag)
+			names = append(names, ag.Name)
+		}
+	}
 	add := func(agent string) {
-		n := h.need(agent, "")
+		n, ok := own[agent]
+		if !ok {
+			n = h.need(agent, "")
+		}
+		delete(own, agent)
 		at := AgentTemplate{Agent: agent, Ref: cleanText(n.ref, 512), State: n.state}
 		if n.build != nil {
 			at.Official = n.build.Name
@@ -74,6 +90,11 @@ func (s *TemplateService) Agents(ctx context.Context) (*AgentTemplates, error) {
 		add(t.Agent)
 	}
 	add(shellAgent)
+	for _, name := range names {
+		if _, ok := own[name]; ok {
+			add(name)
+		}
+	}
 	return out, nil
 }
 
@@ -128,7 +149,23 @@ type templateNeed struct {
 	build *officialtemplates.Template
 }
 
-// need returns the template of a new sandbox of agent. request is the
+// needOwn returns the template of a new sandbox of an agent with an agent
+// file. The app cannot read the file, so the daemon tells the template.
+func (h *hostTemplates) needOwn(ag *api.AgentInfo) templateNeed {
+	if name := deref(ag.OfficialTemplate); name != "" {
+		// The agent file uses an official agent template that is not there.
+		if ref, err := officialtemplates.RefFor(name, h.base); err == nil {
+			return h.need(ag.Name, ref)
+		}
+	}
+	n := templateNeed{ref: deref(ag.Template), state: TemplateReady}
+	if !ag.TemplateReady && n.ref != "" {
+		n.state = TemplateDownload
+	}
+	return n
+}
+
+// need returns the template of a new sandbox of a built-in agent. request is the
 // template of the create request, or "".
 func (h *hostTemplates) need(agent, request string) templateNeed {
 	ref, build := officialtemplates.Choose(agent, request, h.agents[agent], h.base)

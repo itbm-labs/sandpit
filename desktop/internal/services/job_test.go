@@ -660,7 +660,7 @@ func TestAgentTemplates(t *testing.T) {
 		return out
 	}
 	got := state()
-	if len(got) != 9 || got["claude"] != TemplateBuild || got["shell"] != TemplateDownload || got["base"] != TemplateDownload {
+	if len(got) != len(officialtemplates.All())+2 || got["claude"] != TemplateBuild || got["shell"] != TemplateDownload || got["base"] != TemplateDownload {
 		t.Errorf("states of a new host %v", got)
 	}
 	e.addTemplate(officialtemplates.DefaultBaseImage())
@@ -683,4 +683,52 @@ func TestAgentTemplates(t *testing.T) {
 			t.Errorf("state of %s: %s, want %s", k, got[k], v)
 		}
 	}
+}
+
+// The template of an agent file comes from the daemon: the app does not read
+// the file.
+func TestAgentFileTemplates(t *testing.T) {
+	e := newJobEnv(t)
+	e.srv.AddAgentFile("version: 1\nname: mine\nimage: registry.example.com/me/mine:1\ncommand: [mine]\n")
+	e.srv.AddAgentFile("version: 1\nname: claude\nimage: registry.example.com/me/claude:1\n")
+	e.srv.AddAgentFile("version: 1\nname: acme\nextends: codex\n")
+	bad := "broken.yaml:3:1: unknown key"
+	e.srv.SetAgentInfo(api.AgentInfo{Name: "broken", Source: api.AgentSourceUser, Error: &bad})
+	at, err := e.set.Template.Agents(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]AgentTemplate{}
+	for _, a := range at.Agents {
+		if _, ok := got[a.Agent]; ok {
+			t.Errorf("the agent %s is there two times", a.Agent)
+		}
+		got[a.Agent] = a
+	}
+	for _, want := range []AgentTemplate{
+		{Agent: "mine", Ref: "registry.example.com/me/mine:1", State: TemplateDownload},
+		{Agent: "claude", Ref: "registry.example.com/me/claude:1", State: TemplateDownload},
+		{Agent: "acme", Ref: officialRef(t, "codex"), Official: "codex", State: TemplateBuild},
+	} {
+		if got[want.Agent] != want {
+			t.Errorf("%s: %+v, want %+v", want.Agent, got[want.Agent], want)
+		}
+	}
+	if a, ok := got["broken"]; ok {
+		t.Errorf("an agent file that is not valid has the template %+v", a)
+	}
+
+	// The job builds the official template that the agent file needs.
+	j := e.create(api.SandboxCreate{Agent: "acme"})
+	if j.Official != "codex" || !slices.Contains(j.Phases, PhaseBuild) {
+		t.Errorf("job %+v, want a build of codex", j)
+	}
+	e.set.Job.Cancel(t.Context(), j.ID)
+	e.end(j.ID)
+	// It does not build one for an agent file with an image.
+	j = e.create(api.SandboxCreate{Agent: "mine"})
+	if j.Official != "" || slices.Contains(j.Phases, PhaseBuild) || j.Template != "registry.example.com/me/mine:1" {
+		t.Errorf("job %+v, want no build", j)
+	}
+	e.end(j.ID)
 }

@@ -537,11 +537,11 @@ func TestPrintSandboxKit(t *testing.T) {
 		Selection: &api.KitSelection{
 			Selected: &[]map[string]any{{
 				"kit": "docker.io/acme/kit:1", "path": "/capabilities/0", "name": "net\x1b[2J",
-				"members": []any{"com.docker.sandbox/network-policy@2"},
+				"members": []any{"capabilities[0]"}, "types": []any{"network-policy@2"},
 			}},
 			Skipped: &[]map[string]any{{
 				"kit": "docker.io/acme/kit:1", "path": "/capabilities/1", "name": "cache",
-				"members": []any{"volume@1"}, "rejected": []any{"com.docker.sandbox/volume@1"},
+				"members": []any{"capabilities[1].group.capabilities[0]"}, "rejected": []any{"com.docker.sandbox/volume@1"},
 				"decisions": []any{
 					map[string]any{"accepted": false, "message": "no handler\u202e"},
 					map[string]any{"accepted": true},
@@ -565,6 +565,8 @@ func TestPrintSandboxKit(t *testing.T) {
 		"Phase: install\n",
 		`net\x1b[2J`,
 		"network-policy@2",
+		// An older daemon sends no types: the paths show.
+		"capabilities[1].group.capabilities[0]",
 		`turned off: volume@1; no handler\u202e`,
 		"  network.runtime.allow: api.example.com\n",
 		`  env: {"A":"b"}`,

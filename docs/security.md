@@ -40,7 +40,7 @@ The table shows the controls of this version.
 | Traffic of containers in the sandbox | Containers use the gateway of the sandbox. On gVisor, a source NAT rule in the guest gives their traffic the address of the guest. | The policy log cannot tell which container made a connection. |
 | Attack on another sandbox | A separate helper, disk, network namespace and gateway for each sandbox. The gateway refuses the host address of each published port (`builtin:published-port`), also for a stopped sandbox. | None known in the design. |
 | Use of the SSH keys of the host | SSH agent forwarding is off by default. A filter agent on the host shows the guest only the keys that you select, and refuses requests to add, remove or lock keys. By default, each signature waits for your approval. | A program in the sandbox can use an allowed signature to log in to each server that the policy allows. An approval with the scope `sandbox` allows the key until the sandbox stops. With `--ssh-confirm=false`, the guest can sign at any time. The guest supplies the purpose, the user name and the server host key in the approval. |
-| Access to a published port | A published port listens on `127.0.0.1` by default. Only the API and the CLI publish ports. The guest agent connects only to the loopback address of the guest. | Other users and programs of the host can connect to a loopback port. On another host address, other computers can connect. Browsers send the cookies of other local services on the same host name to the server in the sandbox. |
+| Access to a published port | A published port listens on `127.0.0.1` by default. Only the API and the CLI publish ports, unless `ports.auto_publish` is `on`. The guest agent connects only to the loopback address of the guest. | Other users and programs of the host can connect to a loopback port. On another host address, other computers can connect. Browsers send the cookies of other local services on the same host name to the server in the sandbox. |
 | Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. On Windows, the API is a named pipe that only your user and LocalSystem can open, and the daemon refuses restricted and AppContainer clients (see [The API on Windows](#the-api-on-windows)). The gateway refuses each connection from a sandbox to the TLS listener of the daemon (`builtin:daemon-api`). The daemon also refuses a kit host port (`host-port@1`) to the TLS listener. | Other processes of the same host user can use the API, as with the Docker socket. |
 | Use of the daemon API from another computer | The remote socket and the TLS listener need a token for each request. The TLS listener also needs a client certificate of the daemon CA. A token has a scope (`read`, `run` or `admin`), and a `run` token has more limits. After 20 failed authentications from one source in a minute, the daemon blocks that source for 30 seconds. See [Remote access](#remote-access). | A token with the `admin` scope can do all that the local user can do. A stolen token, or a stolen client bundle, works until it expires or you revoke it. |
 | A malicious template or kit | A signed base template. Sandpit builds the agent templates on your computer from files in the Sandpit binaries, and the daemon never pulls an official agent template name. A kit gets only the permissions that you approve: a create with new permissions waits for a kit approval or needs a grant. The workload of a kit runs with the default capabilities of Docker and a seccomp filter. See [Kits](#kits). | Sandpit does not check template or kit signatures when it pulls. A template or a kit that you choose runs with the rights of a sandbox. The install hooks of a kit have no confinement in the guest. |
@@ -53,7 +53,7 @@ The table shows the controls of this version.
 | A URL from the sandbox in the host browser | The browser shim sends each URL to the daemon. The daemon opens only HTTPS URLs that the policy allows. It asks you about each URL that is not a login URL of a service of the sandbox, unless you allowed the host for the sandbox before. See [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim). | A page that you approve opens with the cookies and the logins of your host browser. |
 | A changed environment file | `sandpit env up` shows a plan and asks for trust when the file or its real paths change. See [Environment files](#environment-files). | A user can trust a file without a check. `--yes` trusts the file with no question. |
 | Attack on the desktop app | No network port, a strict Content-Security-Policy, plain text for all data from a sandbox, and a native question before a link opens. See [Desktop app](#desktop-app). | Other processes of your user can call some D-Bus interfaces of the app on Linux. |
-| Abuse of resources | A CPU, memory and disk limit for each sandbox. A microVM has the CPUs and the memory of the limits, and a disk of the size of the disk limit. On gVisor, a process limit also applies, and with no root a systemd user scope applies the CPU, memory and process limits. On gVisor, the daemon checks the disk use and stops a sandbox above its disk limit. When the user starts such a sandbox again, it can write a margin of at most 1 GiB. The sandbox cannot start itself. On Windows, a job object limits the helper and `openvmm.exe` to two processes and to the guest memory plus 1 GiB. | On gVisor with no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. On the gVisor backend the sandbox disk has no fixed size: a sandbox can write more than its limit between two disk checks (at most 30 seconds apart, less near the limit) before the daemon stops it. A sandbox can load the shared host network link. On Windows, the memory limit counts committed memory, and guest memory that `openvmm.exe` maps can count in a different way. |
+| Abuse of resources | A CPU, memory and disk limit for each sandbox. A microVM has the CPUs and the memory of the limits, and a disk of the size of the disk limit. On gVisor, a process limit also applies, and with no root a systemd user scope applies the CPU, memory and process limits. On gVisor, the daemon checks the disk use and stops a sandbox above its disk limit. When the user starts such a sandbox again, it can write a margin of at most 1 GiB. The sandbox cannot start itself. On Windows, a job object limits the helper and `openvmm.exe` to two processes and to the guest memory plus 1 GiB. | On gVisor with no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. On the gVisor backend the sandbox disk has no fixed size: a sandbox can write more than its limit between two disk checks (at most 30 seconds apart, less near the limit) before the daemon stops it. A check does not count the files again when the sandbox was idle, or when the count takes long, and the host did not lose more than 64 MiB of disk space. At most 5 minutes are between two counts. A sandbox can load the shared host network link. On Windows, the memory limit counts committed memory, and guest memory that `openvmm.exe` maps can count in a different way. |
 | Manipulation of the user | Approval prompts show the exact scope, default to "once" and warn when something is unusual, for example a connection with no host name. `sandpit approvals --follow` ignores the keys that you press just after a request shows. The daemon limits the number of prompts. The desktop app turns on the buttons of an approval only after a short delay, and Escape denies. | A user can approve a broad rule. |
 
 ## Rules for the code
@@ -278,7 +278,17 @@ data to a server in the sandbox. See [Security of published ports](ports.md#secu
 
 - A port listens on `127.0.0.1` by default. Other users of the host can
   connect to it.
-- The guest cannot publish a port. Only the API and the CLI can.
+- The guest cannot publish a port. Only the API and the CLI can. The
+  setting `ports.auto_publish: on` changes this: then the daemon publishes
+  each port that a program in a sandbox listens on, on `127.0.0.1` with the
+  same number, when that host port is free. So a program in a sandbox can
+  take a free port that a program on the host connects to. The default is
+  `off`. See
+  [Publish the ports automatically](ports.md#publish-the-ports-automatically).
+- The guest agent reports the ports that programs listen on. This list is
+  guest data: the daemon keeps at most 64 ports for each sandbox, reads at
+  most one list each second, and refuses a program name with a control
+  character.
 - The connections of a published port do not go through the gateway. The
   gateway refuses a connection from a sandbox to the host address of a
   published port, so no sandbox can reach another sandbox.
@@ -308,9 +318,31 @@ out. The rule is only in the guest. The gateway, the policy and the policy
 log treat this traffic as traffic of the sandbox. The policy log cannot
 tell which container made a connection.
 
-Containers do not trust the Sandpit CA. HTTPS from a container to a host
-that the gateway decrypts fails, so the container cannot use an injected
-credential.
+Each container gets the Sandpit CA in a read-only folder, and variables that
+name it. Thus a container can use an injected credential, with the same
+policy as the sandbox. It sees only the placeholder. Set
+`docker_container_ca: false` in `settings.yaml` when your containers must
+not trust the Sandpit CA.
+
+A builder sandbox of `sandpit template build` or `sandpit kit build` gets no
+credentials. The gateway can add a secret to a request with no placeholder,
+so without this rule a Dockerfile could use your GitHub token.
+
+These rules also apply to a builder sandbox:
+
+- A Dockerfile can use each template of the host as its `FROM` image, also a
+  template from a private registry. The network policy does not stop this,
+  because the image comes from the host and no request leaves it. To keep a
+  template out of a build, remove it with `sandpit template rm` first.
+- Each project has its own [build cache](templates.md#the-build-cache) in its
+  own builder sandbox, so a Dockerfile cannot change the cache of another
+  project. It can change the cache for the next build of the same project.
+  To remove the cache, use `sandpit template cache prune`.
+- The value of `--secret` stays in the memory of the builder sandbox. A step
+  can write the value to a layer, so a build with `--secret` does not use the
+  build cache, and its builder sandbox goes at the end of the build. A step
+  that uses the secret can still send it to a host that the policy allows, so
+  give a secret only to a Dockerfile that you trust.
 
 ## Review mode
 
@@ -394,6 +426,24 @@ The real OAuth tokens stay on the host. See
 - Sandpit uses the public client IDs of the agents. The client secret of
   Gemini CLI is the public secret of an installed application. It does not
   protect the login.
+
+### Logins that stay in the sandbox
+
+Sandpit keeps the tokens of three logins on the host: Claude Code, Codex and
+Gemini CLI. Another agent can have a login of its own, for example the
+Google login of the Antigravity CLI. The real tokens of such a login are in
+the sandbox, and each program in the sandbox can read them. When you can,
+use an API key: the sandbox then gets only a placeholder. See
+[Agents](agents.md).
+
+### Session tokens of Cursor
+
+Cursor CLI exchanges its API key for session tokens. The gateway makes the
+exchange, and the sandbox gets only encrypted copies of the tokens. The
+gateway refuses the requests that make or read other credentials of the
+account. It finds these requests by the last part of the path. A new version
+of the API of Cursor can have such a request under a name that the gateway
+does not know. See [Cursor CLI](credentials.md#cursor-cli).
 
 ### URLs from the sandbox
 
@@ -518,8 +568,8 @@ Risks that stay:
 
 ## Environment files
 
-An agent in direct mode can change `sandpit.yaml` in the workspace. See
-[Trust and the plan](environment-files.md#trust-and-the-plan).
+An agent in direct mode can change `sandpit.yaml` and `sandpit.local.yaml`
+in the workspace. See [Trust and the plan](environment-files.md#trust-and-the-plan).
 
 - `sandpit env up` shows a plan and asks before it applies a file that is
   new or that changed after you accepted it.
@@ -609,6 +659,76 @@ Risks that stay:
   check the wrong process.
 - Each process of your user at Medium integrity can use the API, as on
   Linux and macOS.
+
+## Agent files
+
+An [agent file](agents.md#your-own-agents) adds an agent of the user, or
+changes a built-in agent. It can come from the internet.
+
+- The file cannot run a command on the host. Its install lines, its commands
+  and its files work only in a sandbox.
+- A file can name an image or a kit in a path of the host (`oci-layout:`,
+  `docker-archive:`), and the daemon then reads this path. So
+  `sandpit agent add` refuses such a path in a file from a URL or from the
+  standard input.
+- The file gives the agent hosts and credential services. A bad file can
+  thus send the workspace to its own host. `sandpit agent add` shows the
+  commands, the install lines, the credentials and the hosts as escaped
+  text. For a file from a URL or from the standard input, it also shows the
+  content of the files and all other values, and it asks before the daemon
+  keeps the file.
+- With no terminal, `sandpit agent add` shows the SHA-256 of the file and
+  stops. `--yes --digest DIGEST` accepts only the file with this digest, so a
+  server cannot give another file to the second download.
+- The labels of an image in the file do not change the agent. A new image
+  with the same tag thus gives the agent no more hosts or credentials.
+- The CLI downloads a file only from an `https` address, and it follows
+  only redirects to an `https` address. It stops after 256 KiB.
+- The install lines run in a builder sandbox with no workspace, no
+  credentials, no MCP gateway and no Docker Engine. `build.hosts` applies
+  only to this sandbox. The daemon removes the sandbox after the build.
+- The daemon refuses a file that gives a variable of a credential service a
+  value that looks like a key. The error does not repeat the value.
+- To add or remove an agent file, a token needs the `admin` scope. The files
+  are in `<config>/agents/`, with mode 0600 for a file that the daemon
+  writes.
+- A sandbox keeps the values that it was made with. A change of the file does
+  not give a sandbox that exists more hosts or credentials.
+- The rules of an agent file have the same rank as the rules of a built-in
+  agent. A deny rule of the user and the organisation policy win over them.
+- An export of a sandbox does not have the agent file. The user of the target
+  host decides what an agent gets there. The export has the digest of the
+  file: a target with no file for the agent refuses the import, and a target
+  with another file shows a warning.
+
+## Model servers
+
+With `--provider`, or with the setting `agent_models`, a sandbox uses a
+[model server](local-models.md) that you select. These rules apply:
+
+- Only the user selects a server: with an option, in the settings, or in an
+  environment file. The plan of `sandpit env up` marks a server of the file,
+  because the server gets the prompts and the code. An agent file cannot
+  name a server. A token below the scope `admin` can select only the server
+  of the settings, OpenRouter, or none.
+- The sandbox gets rules for the host and the port of this server only. For
+  a server on the host, in the local network or at a private address, the
+  gateway reads each request and lets only the calls of an agent through. So
+  a sandbox cannot get, change or remove the models of the server.
+- A base URL cannot name a link-local address, such as the metadata service
+  of a cloud. A host name gets a rule for a private address only when it had
+  a private address at the create. So a public name cannot later open an
+  address of your network.
+- The daemon asks a server for its models before the create. It sends no
+  key, follows no redirect, and limits the size of the answer.
+- A key stays on the host. The sandbox gets the placeholder of a secret that
+  is bound to the host of the server. The gateway writes the key only into
+  an HTTPS request.
+
+A local model server has no protection between its clients: all sandboxes with
+a rule and all programs on the host share it. A hostile sandbox can send
+many requests and use the memory and the time of the server. It can also
+attack the server with a bad request. Keep the server up to date.
 
 ## Kits
 
@@ -1067,7 +1187,8 @@ Risks that stay:
   file through an apply.
 - The agent opens a URL in your host browser that the policy denies, or
   that you did not approve.
-- The agent gets a real OAuth token from a login in the sandbox.
+- The agent gets a real OAuth token from a login of a service that Sandpit
+  has a login for.
 - The agent reads the registry credentials of the host.
 - The agent leaves a known secret value or placeholder in a saved
   template.

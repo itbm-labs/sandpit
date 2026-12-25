@@ -335,7 +335,7 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 # SDK test never reaches a real daemon by mistake.
 sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
 
-.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench \
+.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench bench-check \
 	generate generate-proto docs lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
@@ -476,6 +476,10 @@ bench: build
 	@grep -Eq '^Benchmark[^[:space:]]*[[:space:]]+[0-9]+[[:space:]]' '$(BENCH_OUT).part' || { \
 		echo "error: no benchmark gave a result; the output is in $(BENCH_OUT).part" >&2; exit 1; }
 	@mv -f '$(BENCH_OUT).part' '$(BENCH_OUT)'
+
+## bench-check: check the result file of make bench against the hard limits (test/benchlimits).
+bench-check:
+	$(GO) run ./test/benchlimits '$(BENCH_OUT)'
 
 ## generate: generate the Go server stubs and client from api/openapi.yaml.
 generate:

@@ -26,6 +26,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
@@ -70,6 +71,9 @@ type fakeDriver struct {
 	stopBlock chan struct{}
 	// stopDelay makes Stop slow.
 	stopDelay time.Duration
+	// lastWork is the work of the guest just before its end in a Stop that
+	// does not fail.
+	lastWork func()
 	// stopTimeouts are the timeouts of the Stop calls.
 	stopTimeouts []time.Duration
 	// diskDelay makes DiskUsage slow. diskCalls counts the calls.
@@ -82,6 +86,12 @@ type fakeDriver struct {
 	control func(id string, req helperproto.ControlRequest) helperproto.ControlResponse
 	// newGuest, when it is not nil, makes the guest of each new sandbox.
 	newGuest func(id string) *fakeGuest
+	// onGuest, when it is not nil, changes the guest of each new sandbox
+	// before its first use. Set it before the sandbox exists.
+	onGuest func(*fakeGuest)
+	// guests are the guests that onGuest recorded, also of removed
+	// sandboxes (agentbuild_test.go).
+	guests []*fakeGuest
 }
 
 type fakeBox struct {
@@ -124,6 +134,9 @@ func (d *fakeDriver) box(id string) *fakeBox {
 			b.guest = d.newGuest(id)
 		} else {
 			b.guest = newFakeGuest()
+		}
+		if d.onGuest != nil {
+			d.onGuest(b.guest)
 		}
 		d.boxes[id] = b
 	}
@@ -196,6 +209,9 @@ func (d *fakeDriver) Stop(_ context.Context, id string, timeout time.Duration) e
 	b := d.boxes[id]
 	if b == nil || !b.running {
 		return nil
+	}
+	if d.lastWork != nil {
+		d.lastWork()
 	}
 	d.crashLocked(b)
 	return nil
@@ -459,6 +475,13 @@ type fakeGuest struct {
 	// (kit_ports_test.go). The calls need guestproto.FeaturePortReverse in
 	// features. Nil refuses the calls.
 	reverse func(req guestproto.Request, st net.Conn)
+	// portWatch, when it is not nil, serves each OpPortWatch call
+	// (portwatch_test.go). The calls need guestproto.FeaturePortWatch in
+	// features. Nil refuses the calls.
+	portWatch func(st net.Conn)
+	// busy, when it is not nil, tells if the guest refuses a request
+	// because its boot steps still run.
+	busy func(req guestproto.Request) bool
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -583,10 +606,15 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 	defer st.Close()
 	g.mu.Lock()
 	g.reqs = append(g.reqs, req)
+	busy := g.busy
 	g.mu.Unlock()
 	ok := guestproto.Response{OK: true}
 	fail := func(f string, a ...any) {
 		_ = guestproto.WriteJSON(st, guestproto.Response{Error: fmt.Sprintf(f, a...)})
+	}
+	if busy != nil && req.Op != guestproto.OpHello && req.Op != guestproto.OpHealth && req.Op != guestproto.OpShutdown && busy(req) {
+		fail("the guest is not ready")
+		return
 	}
 	switch req.Op {
 	case guestproto.OpHello, guestproto.OpHealth:
@@ -775,6 +803,18 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		reverse(req, st)
+	case guestproto.OpPortWatch:
+		g.mu.Lock()
+		watch := g.portWatch
+		if !slices.Contains(g.features, guestproto.FeaturePortWatch) {
+			watch = nil
+		}
+		g.mu.Unlock()
+		if watch == nil {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		watch(st)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
 	case guestproto.OpShutdown:
@@ -985,6 +1025,7 @@ func (te *testEnv) options() Options {
 		Secrets:   te.sec,
 		Bus:       te.bus,
 		CACertPEM: []byte("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n"),
+		Agents:    agentdef.NewStore(te.paths.AgentsDir()),
 	}
 }
 
@@ -999,6 +1040,7 @@ func (te *testEnv) open(o Options) {
 		}
 		mi.backoffMin = 10 * time.Millisecond
 		mi.backoffMax = 50 * time.Millisecond
+		mi.portPace = 10 * time.Millisecond
 		mi.startTimeout = 5 * time.Second
 		if te.stateWrite != nil {
 			mi.stateWrite = te.stateWrite

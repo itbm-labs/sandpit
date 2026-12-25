@@ -339,13 +339,14 @@ func TestUnavailableAgent(t *testing.T) {
 	}
 }
 
-// TestAdapterAgents checks that a sandbox can use the agents copilot,
-// opencode and kiro, with the services, rules and environment of their
-// adapters.
+// TestAdapterAgents checks that a sandbox can use the agents after Claude
+// Code, Codex and Gemini CLI, with the services, rules and environment of
+// their adapters.
 func TestAdapterAgents(t *testing.T) {
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
-	for _, name := range []string{"copilot", "opencode", "kiro"} {
+	names := []string{"copilot", "opencode", "kiro", "antigravity", "cursor", "droid", "goose", "grok", "pi"}
+	for _, name := range names {
 		ag, _ := agents.Lookup(name)
 		sb := te.create(CreateRequest{Agent: name, Workspace: ws, Template: "oci-layout:" + te.layout + ":shell"})
 		te.mi.mu.Lock()
@@ -356,7 +357,7 @@ func TestAdapterAgents(t *testing.T) {
 			t.Errorf("%s: agent %q, state %+v", name, sb.Agent, got)
 		}
 	}
-	if total, _ := te.m.Counts(); total != 3 {
+	if total, _ := te.m.Counts(); total != len(names) {
 		t.Fatalf("%d sandboxes", total)
 	}
 }
@@ -374,8 +375,8 @@ func TestValidationErrors(t *testing.T) {
 		code string
 		hint string
 	}{
-		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
-		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
+		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
+		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
 		{"relative workspace", CreateRequest{Agent: "claude", Workspace: "rel/path"}, CodeInvalid, ""},
 		{"missing workspace", CreateRequest{Agent: "claude", Workspace: filepath.Join(ws, "nope")}, CodeInvalid, ""},
 		{"file workspace", CreateRequest{Agent: "claude", Workspace: file}, CodeInvalid, ""},
@@ -475,8 +476,8 @@ func TestGuestConfig(t *testing.T) {
 		"HTTPS_PROXY":         netconf.ProxyURL,
 		"http_proxy":          netconf.ProxyURL,
 		"https_proxy":         netconf.ProxyURL,
-		"NO_PROXY":            netconf.NoProxy,
-		"no_proxy":            netconf.NoProxy,
+		"NO_PROXY":            netconf.NoProxyDocker,
+		"no_proxy":            netconf.NoProxyDocker,
 		"ANTHROPIC_API_KEY":   placeholder,
 		"DISABLE_AUTOUPDATER": "1",
 		// The built-in claude adapter sets this one.

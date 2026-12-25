@@ -48,7 +48,7 @@ func (m *manager) templates() []TemplateInfo {
 		out = append(out, TemplateInfo{
 			Template: t,
 			InUse:    used[t.Digest],
-			Agent:    t.Config.Labels[templates.LabelAgentName],
+			Agent:    templateAgent(t),
 		})
 	}
 	return out
@@ -60,6 +60,10 @@ func (m *manager) removeTemplate(key string) error {
 	}
 	if key == "" {
 		return errInvalid("Give a template ID, digest or reference.", "no template")
+	}
+	if t, err := m.tpl.Get(key); err == nil && len(t.Refs) <= 1 {
+		// A build cache is no reason to keep a template.
+		m.dropBuildersOf(m.ctx, t.Digest)
 	}
 	err := m.tpl.Remove(key, m.digestInUse)
 	switch {

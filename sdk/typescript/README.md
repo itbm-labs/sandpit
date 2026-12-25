@@ -229,11 +229,13 @@ before you write them to the host.
 
 ## Other streams
 
-Some helpers send or return a tar stream or a stream of lines:
+Some helpers send or return a tar stream, a file or a stream of lines:
 
 | Helper | Stream |
 | --- | --- |
+| `daemonProfile` | Returns a performance profile of the daemon (only on the local socket). |
 | `exportSandbox` | Returns the move bundle of a stopped sandbox. |
+| `exportTemplate` | Returns a template as an image archive. |
 | `importSandbox` | Sends a move bundle, and returns the operation. |
 | `importTemplate` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
 | `ocsfEvents` | Returns the event stream as OCSF records, one JSON object on each line. The stream stays open. See [Events](#events). |

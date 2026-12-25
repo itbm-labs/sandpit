@@ -7,21 +7,53 @@ package api
 
 import (
 	"bytes"
-	"compress/flate"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"strings"
 	"time"
 
-	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/oapi-codegen/runtime"
 )
+
+// Defines values for AgentInfoSource.
+const (
+	AgentSourceBuiltin AgentInfoSource = "builtin"
+	AgentSourceUser    AgentInfoSource = "user"
+)
+
+// Valid indicates whether the value is a known member of the AgentInfoSource enum.
+func (e AgentInfoSource) Valid() bool {
+	switch e {
+	case AgentSourceBuiltin:
+		return true
+	case AgentSourceUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentInstallUser.
+const (
+	AgentInstallUserAgent AgentInstallUser = "agent"
+	AgentInstallUserRoot  AgentInstallUser = "root"
+)
+
+// Valid indicates whether the value is a known member of the AgentInstallUser enum.
+func (e AgentInstallUser) Valid() bool {
+	switch e {
+	case AgentInstallUserAgent:
+		return true
+	case AgentInstallUserRoot:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for ApprovalState.
 const (
@@ -146,6 +178,27 @@ func (e ClientAccessTransport) Valid() bool {
 	case ClientAccessTransportSSH:
 		return true
 	case ClientAccessTransportTLS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DaemonSettingsPortsAutoPublish.
+const (
+	PortsAutoPublishAsk DaemonSettingsPortsAutoPublish = "ask"
+	PortsAutoPublishOff DaemonSettingsPortsAutoPublish = "off"
+	PortsAutoPublishOn  DaemonSettingsPortsAutoPublish = "on"
+)
+
+// Valid indicates whether the value is a known member of the DaemonSettingsPortsAutoPublish enum.
+func (e DaemonSettingsPortsAutoPublish) Valid() bool {
+	switch e {
+	case PortsAutoPublishAsk:
+		return true
+	case PortsAutoPublishOff:
+		return true
+	case PortsAutoPublishOn:
 		return true
 	default:
 		return false
@@ -508,6 +561,7 @@ func (e NetworkRecordDecision) Valid() bool {
 
 // Defines values for OperationKind.
 const (
+	OperationKindBuilderRelease  OperationKind = "builder.release"
 	OperationKindKitPull         OperationKind = "kit.pull"
 	OperationKindMcpLogin        OperationKind = "mcp.login"
 	OperationKindSandboxCreate   OperationKind = "sandbox.create"
@@ -520,12 +574,15 @@ const (
 	OperationKindSecretLogin     OperationKind = "secret.login"
 	OperationKindTemplateImport  OperationKind = "template.import"
 	OperationKindTemplatePull    OperationKind = "template.pull"
+	OperationKindTemplatePush    OperationKind = "template.push"
 	OperationKindTemplateSave    OperationKind = "template.save"
 )
 
 // Valid indicates whether the value is a known member of the OperationKind enum.
 func (e OperationKind) Valid() bool {
 	switch e {
+	case OperationKindBuilderRelease:
+		return true
 	case OperationKindKitPull:
 		return true
 	case OperationKindMcpLogin:
@@ -549,6 +606,8 @@ func (e OperationKind) Valid() bool {
 	case OperationKindTemplateImport:
 		return true
 	case OperationKindTemplatePull:
+		return true
+	case OperationKindTemplatePush:
 		return true
 	case OperationKindTemplateSave:
 		return true
@@ -1007,6 +1066,27 @@ func (e SandboxBundleManifestFormat) Valid() bool {
 	}
 }
 
+// Defines values for SandboxCreatePull.
+const (
+	SandboxCreatePullAlways  SandboxCreatePull = "always"
+	SandboxCreatePullMissing SandboxCreatePull = "missing"
+	SandboxCreatePullNever   SandboxCreatePull = "never"
+)
+
+// Valid indicates whether the value is a known member of the SandboxCreatePull enum.
+func (e SandboxCreatePull) Valid() bool {
+	switch e {
+	case SandboxCreatePullAlways:
+		return true
+	case SandboxCreatePullMissing:
+		return true
+	case SandboxCreatePullNever:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxDisplayState.
 const (
 	SandboxDisplayStateFailed   SandboxDisplayState = "failed"
@@ -1033,12 +1113,15 @@ func (e SandboxDisplayState) Valid() bool {
 
 // Defines values for SandboxHelperKind.
 const (
-	SandboxHelperKindMcp SandboxHelperKind = "mcp"
+	SandboxHelperKindBuild SandboxHelperKind = "build"
+	SandboxHelperKindMcp   SandboxHelperKind = "mcp"
 )
 
 // Valid indicates whether the value is a known member of the SandboxHelperKind enum.
 func (e SandboxHelperKind) Valid() bool {
 	switch e {
+	case SandboxHelperKindBuild:
+		return true
 	case SandboxHelperKindMcp:
 		return true
 	default:
@@ -1406,6 +1489,27 @@ func (e ExportSandboxParamsDisk) Valid() bool {
 	}
 }
 
+// Defines values for GetDaemonProfileParamsKind.
+const (
+	ProfileCPU       GetDaemonProfileParamsKind = "cpu"
+	ProfileGoroutine GetDaemonProfileParamsKind = "goroutine"
+	ProfileHeap      GetDaemonProfileParamsKind = "heap"
+)
+
+// Valid indicates whether the value is a known member of the GetDaemonProfileParamsKind enum.
+func (e GetDaemonProfileParamsKind) Valid() bool {
+	switch e {
+	case ProfileCPU:
+		return true
+	case ProfileGoroutine:
+		return true
+	case ProfileHeap:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImportTemplateParamsFormat.
 const (
 	ImportTemplateParamsFormatDockerArchive ImportTemplateParamsFormat = "docker-archive"
@@ -1423,6 +1527,132 @@ func (e ImportTemplateParamsFormat) Valid() bool {
 		return false
 	}
 }
+
+// AgentAdd defines model for AgentAdd.
+type AgentAdd struct {
+	// Definition The text of the agent file (YAML or JSON), at most 256 KiB.
+	Definition string `json:"definition"`
+
+	// Origin Where the file comes from, for example its URL. A comment at the start of the stored file has it.
+	Origin *string `json:"origin,omitempty"`
+
+	// Replace Replace the agent file with the same name.
+	Replace *bool `json:"replace,omitempty"`
+}
+
+// AgentBuild How the daemon makes the template of an agent file at the first use.
+type AgentBuild struct {
+	// Base The base image of the agent file. Not set when the file has none.
+	Base *string `json:"base,omitempty"`
+
+	// Hosts The host patterns that the build can reach, in addition to the network policy.
+	Hosts *[]string `json:"hosts,omitempty"`
+
+	// Install The shell lines that install the agent, in this order.
+	Install []AgentInstall `json:"install"`
+}
+
+// AgentInfo An agent that `createSandbox` accepts. The texts of an agent of the
+// user come from its agent file, so they are untrusted. Show them only
+// as escaped text.
+type AgentInfo struct {
+	// Build How the daemon makes the template of an agent file at the first use.
+	Build *AgentBuild `json:"build,omitempty"`
+
+	// CanAsk True when a sandbox can keep the permission prompts of the agent (`ask` of `createSandbox`).
+	CanAsk *bool `json:"can_ask,omitempty"`
+
+	// Command The start command, with the permission flags.
+	Command *[]string `json:"command,omitempty"`
+
+	// CustomTemplate True when the settings (`agents.<name>`) or the agent file give the template, and not Sandpit.
+	CustomTemplate bool `json:"custom_template"`
+
+	// Definition The text of the agent file. Set only in the answers of `getAgent` and `addAgent`.
+	Definition *string `json:"definition,omitempty"`
+
+	// Description One line that tells what the agent is. It can be empty.
+	Description string `json:"description"`
+
+	// Env The environment variables that the agent gives the sandbox.
+	Env *map[string]string `json:"env,omitempty"`
+
+	// Error Why the agent file is not valid, with the line and the column of
+	// the first errors. A create with the agent then fails, and the
+	// other fields have no values of the file.
+	Error *string `json:"error,omitempty"`
+
+	// Extends The built-in agent that gives the values that the agent file does not set.
+	Extends *string `json:"extends,omitempty"`
+
+	// File The path of the agent file on the daemon host.
+	File *string `json:"file,omitempty"`
+
+	// Files The paths of the files that the agent file writes into the home folder of the agent.
+	Files *[]string `json:"files,omitempty"`
+
+	// Hosts The host patterns that the network policy allows for the agent.
+	Hosts *[]string `json:"hosts,omitempty"`
+
+	// Kits The kits of an agent that kits make, with the workload kit first.
+	Kits *[]KitRefArgs `json:"kits,omitempty"`
+
+	// ModelProviders The model providers that a sandbox can give the agent (`model` of
+	// `createSandbox`). Not set when the agent cannot use another model
+	// server.
+	ModelProviders *[]string `json:"model_providers,omitempty"`
+	Name           string    `json:"name"`
+
+	// OfficialTemplate The name of the official template that must be built before a
+	// create with the agent (`sandpit template build --official`). The
+	// CLI builds it at `sandpit run`. Not set when the host has it, or
+	// when the agent does not need it.
+	OfficialTemplate *string `json:"official_template,omitempty"`
+
+	// Overrides True when the agent file changes the built-in agent with the same name.
+	Overrides *bool `json:"overrides,omitempty"`
+
+	// PermissionFlags The flags that let the agent work with no question to the user. They are a part of `command` and of `prompt`.
+	PermissionFlags *[]string `json:"permission_flags,omitempty"`
+
+	// Prompt The command that runs the agent for one task, with no terminal.
+	// The item `{prompt}` stands for the task. Not set for an agent
+	// with no such command.
+	Prompt *[]string `json:"prompt,omitempty"`
+
+	// Resume The arguments after the start command that open the last
+	// conversation. Set only when the agent file gives them.
+	Resume *[]string `json:"resume,omitempty"`
+
+	// Services The credential services of the agent.
+	Services *[]string `json:"services,omitempty"`
+
+	// Source `builtin`: an agent of this Sandpit version. `user`: the agent has an agent file of the user.
+	Source AgentInfoSource `json:"source"`
+
+	// Template The reference of the template of a new sandbox. Not set for an
+	// agent that kits make.
+	Template *string `json:"template,omitempty"`
+
+	// TemplateId The ID of the template. Set only when `template_ready` is true.
+	TemplateId *string `json:"template_id,omitempty"`
+
+	// TemplateReady True when the template is on the host. If not, the next create
+	// makes it or pulls it.
+	TemplateReady bool `json:"template_ready"`
+}
+
+// AgentInfoSource `builtin`: an agent of this Sandpit version. `user`: the agent has an agent file of the user.
+type AgentInfoSource string
+
+// AgentInstall defines model for AgentInstall.
+type AgentInstall struct {
+	Run  string           `json:"run"`
+	User AgentInstallUser `json:"user"`
+}
+
+// AgentInstallUser defines model for AgentInstall.User.
+type AgentInstallUser string
 
 // AgentSession defines model for AgentSession.
 type AgentSession struct {
@@ -1591,6 +1821,80 @@ type BrowserApproval struct {
 	Url string `json:"url"`
 }
 
+// BuildCacheClear defines model for BuildCacheClear.
+type BuildCacheClear struct {
+	// FreedBytes The bytes that the daemon removed.
+	FreedBytes int64 `json:"freed_bytes"`
+
+	// InUse The number of builder sandboxes that a build uses. They stay.
+	InUse int `json:"in_use"`
+
+	// Removed The number of builder sandboxes that the daemon removed.
+	Removed int `json:"removed"`
+}
+
+// BuilderCreate Makes the sandbox a builder sandbox for one build of an image. The
+// client has a lease on it. When the client does not renew the lease in
+// time (`renewLease`), the daemon ends the build. End the lease with
+// `releaseBuilder`.
+type BuilderCreate struct {
+	// Cache The key of the build cache. The builders with the same key,
+	// template and backend share one cache, and a build can change it
+	// for the next build. So use one key for each project. While a
+	// build uses the cache, another build gets a builder with no cache.
+	// With no key, the builder goes at the end of the build.
+	Cache *string `json:"cache,omitempty"`
+
+	// LeaseId The ID of the lease. Make it from random bytes, and keep it private.
+	LeaseId string `json:"lease_id"`
+
+	// LeaseSeconds How long the builder stays with no `renewLease`.
+	LeaseSeconds int `json:"lease_seconds"`
+
+	// LocalImages Let the registry mirror give the builder the images of the
+	// templates on the host. A build that starts from a template then
+	// downloads nothing.
+	LocalImages *bool `json:"local_images,omitempty"`
+}
+
+// BuilderLease defines model for BuilderLease.
+type BuilderLease struct {
+	// LeaseId The ID of the lease from the create request.
+	LeaseId string `json:"lease_id"`
+}
+
+// BuilderRelease defines model for BuilderRelease.
+type BuilderRelease struct {
+	// Keep Keep the builder as an ordinary sandbox.
+	Keep *bool `json:"keep,omitempty"`
+
+	// LeaseId The ID of the lease from the create request.
+	LeaseId string `json:"lease_id"`
+}
+
+// BundleAccessExtension Set for a sandbox that was created with `credentials: false` or
+// `mcp: false`. The new sandbox gets the same values. A daemon that does
+// not know this extension refuses the import.
+type BundleAccessExtension struct {
+	NoCredentials *bool `json:"no_credentials,omitempty"`
+	NoMcp         *bool `json:"no_mcp,omitempty"`
+}
+
+// BundleAgentExtension The settings of the agent of a sandbox in a move bundle.
+type BundleAgentExtension struct {
+	// Ask True when the agent keeps its permission prompts.
+	Ask *bool `json:"ask,omitempty"`
+
+	// FileSha256 The SHA-256 of the values of the agent file that the sandbox was
+	// made with. The bundle does not have the file. A target that has
+	// no file for the agent gives the problem `agent_unknown`, and a
+	// target with another file gives a warning.
+	FileSha256 *string `json:"file_sha256,omitempty"`
+
+	// Model The model server of the agent. A server on localhost is then a server on the target host.
+	Model *ModelServer `json:"model,omitempty"`
+}
+
 // BundleDisk defines model for BundleDisk.
 type BundleDisk struct {
 	// Formats The disk forms in the bundle: `rootfs-layer` or `disk-image`.
@@ -1601,6 +1905,14 @@ type BundleDisk struct {
 
 // BundleExtensions defines model for BundleExtensions.
 type BundleExtensions struct {
+	// Access Set for a sandbox that was created with `credentials: false` or
+	// `mcp: false`. The new sandbox gets the same values. A daemon that does
+	// not know this extension refuses the import.
+	Access *BundleAccessExtension `json:"access,omitempty"`
+
+	// Agent The settings of the agent of a sandbox in a move bundle.
+	Agent *BundleAgentExtension `json:"agent,omitempty"`
+
 	// Kit The kits of a sandbox in a move bundle. The target daemon needs a grant for them.
 	Kit *BundleKitExtension `json:"kit,omitempty"`
 }
@@ -1769,12 +2081,26 @@ type DaemonSettings struct {
 	File string `json:"file"`
 
 	// McpGateway True when new sandboxes get the MCP gateway (`mcp.gateway`).
-	McpGateway *bool     `json:"mcp_gateway,omitempty"`
-	Resources  Resources `json:"resources"`
+	McpGateway *bool `json:"mcp_gateway,omitempty"`
+
+	// PortsAutoPublish What happens with a port that a program in a sandbox listens on
+	// and that is not published (`ports.auto_publish`). With `off`, a
+	// client can show the port. With `ask`, a client asks the user if
+	// the daemon must publish the port. With `on`, the daemon publishes
+	// the port itself.
+	PortsAutoPublish *DaemonSettingsPortsAutoPublish `json:"ports_auto_publish,omitempty"`
+	Resources        Resources                       `json:"resources"`
 
 	// TemplatesBaseImage The reference of the base image of templates (`templates.base_image`, or the default).
 	TemplatesBaseImage *string `json:"templates_base_image,omitempty"`
 }
+
+// DaemonSettingsPortsAutoPublish What happens with a port that a program in a sandbox listens on
+// and that is not published (`ports.auto_publish`). With `off`, a
+// client can show the port. With `ask`, a client asks the user if
+// the daemon must publish the port. With `on`, the daemon publishes
+// the port itself.
+type DaemonSettingsPortsAutoPublish string
 
 // DaemonSettingsUpdate defines model for DaemonSettingsUpdate.
 type DaemonSettingsUpdate struct {
@@ -1788,6 +2114,10 @@ type DaemonSettingsUpdate struct {
 
 // DiskUsage defines model for DiskUsage.
 type DiskUsage struct {
+	// BuildCacheBytes The size of the builder sandboxes, which keep the build cache.
+	// They are not in `sandboxes`. `total_bytes` includes it.
+	BuildCacheBytes *int64 `json:"build_cache_bytes,omitempty"`
+
 	// LeftoverBytes The files in the template store that no template uses, for example
 	// from a pull that stopped. `templates_bytes` includes them.
 	// `POST /v1/templates/prune` removes them. Not set while a pull
@@ -1880,6 +2210,8 @@ type Error struct {
 	//   the operation needs.
 	// - `display_off`: the sandbox has no display. The display is
 	//   fixed at create.
+	// - `builder_lost`: the builder sandbox with the build cache did
+	//   not start, and the daemon removed it. Try again one time.
 	Reason *string `json:"reason,omitempty"`
 }
 
@@ -2236,7 +2568,10 @@ type KitRetainedVolume struct {
 	UsedBytes *int64 `json:"used_bytes,omitempty"`
 }
 
-// KitSelection The selection record of the kit library. Its text comes from the kits, so it is untrusted.
+// KitSelection The selection record of the kit library. Its text comes from the
+// kits, so it is untrusted. In each record, `members` are the paths of
+// the requests in the kit descriptor, and `types` are the capability
+// types of these requests.
 type KitSelection struct {
 	Selected *[]map[string]any `json:"selected,omitempty"`
 	Skipped  *[]map[string]any `json:"skipped,omitempty"`
@@ -2257,6 +2592,25 @@ type KitWidening struct {
 
 	// Warning A warning to show, for example for a wildcard host, `privileged@1` or a credential.
 	Warning *string `json:"warning,omitempty"`
+}
+
+// ListeningPort A TCP port that a program in a running sandbox listens on, and that a
+// published port can reach.
+type ListeningPort struct {
+	// Agent True when the coding agent itself listens on the port, for
+	// example for its login. The daemon never publishes such a port
+	// itself.
+	Agent *bool `json:"agent,omitempty"`
+
+	// GuestPort The TCP port in the guest.
+	GuestPort int `json:"guest_port"`
+
+	// Process The name of the program, for example `node`. Not set when the
+	// guest agent cannot tell it. It has no control character.
+	Process *string `json:"process,omitempty"`
+
+	// Published True when the sandbox publishes the guest port.
+	Published bool `json:"published"`
 }
 
 // LoginCode defines model for LoginCode.
@@ -2526,6 +2880,65 @@ type MirrorInfo struct {
 	Url string `json:"url"`
 }
 
+// ModelCheck defines model for ModelCheck.
+type ModelCheck struct {
+	// Agent The name of the agent, as in `createSandbox`.
+	Agent string `json:"agent"`
+
+	// List Get only the models of the server. A model name that is empty,
+	// or that the server does not have, is then no error.
+	List *bool `json:"list,omitempty"`
+
+	// Model The model server, as in `createSandbox`.
+	Model *ModelServer `json:"model,omitempty"`
+}
+
+// ModelCheckResult defines model for ModelCheckResult.
+type ModelCheckResult struct {
+	// Model The model server of a new sandbox. Not set when the agent uses
+	// its own model service.
+	Model *ModelServer `json:"model,omitempty"`
+
+	// Models The models of the server. Not set when the server does not give
+	// them, for example because the list needs a key. The names come
+	// from the server, so they are untrusted.
+	Models *[]ModelInfo `json:"models,omitempty"`
+
+	// Warnings The warnings that the new sandbox gets.
+	Warnings *[]string `json:"warnings,omitempty"`
+}
+
+// ModelInfo defines model for ModelInfo.
+type ModelInfo struct {
+	// ContextWindow The context window in tokens. Not set when the server does not tell it.
+	ContextWindow *int   `json:"context_window,omitempty"`
+	Name          string `json:"name"`
+}
+
+// ModelServer A model server for an agent: a server on the daemon host, for example
+// Ollama, a server on the network, or OpenRouter.
+type ModelServer struct {
+	// BaseUrl The URL of the server, as a program on the daemon host uses it,
+	// for example `http://localhost:11434`. In a create, an empty value
+	// selects the usual address of the provider.
+	BaseUrl *string `json:"base_url,omitempty"`
+
+	// ContextWindow The context window of the model in tokens. In a create, 0 selects
+	// the value that the server tells. Not set in a sandbox when the
+	// daemon does not know it.
+	ContextWindow *int `json:"context_window,omitempty"`
+
+	// Name The name of the model on the server. In a create, an empty value
+	// selects the only model of a local server.
+	Name *string `json:"name,omitempty"`
+
+	// Provider The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+	// `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+	// create, an empty value selects the provider of the setting
+	// `agent_models`, and `none` selects the model service of the agent.
+	Provider *string `json:"provider,omitempty"`
+}
+
 // Mount defines model for Mount.
 type Mount struct {
 	// Destination Absolute guest path.
@@ -2677,9 +3090,14 @@ type Operation struct {
 	// request, and the operation made no new one. `false`: the
 	// operation makes the sandbox. A daemon of an older version does
 	// not send it.
-	Reused  *bool          `json:"reused,omitempty"`
-	Sandbox *Sandbox       `json:"sandbox,omitempty"`
-	State   OperationState `json:"state"`
+	Reused *bool `json:"reused,omitempty"`
+
+	// Revision A number that grows with each change of the state, the progress
+	// text or the login. Give it to `getOperation` to wait for the next
+	// change. The operation events do not have it.
+	Revision *int64         `json:"revision,omitempty"`
+	Sandbox  *Sandbox       `json:"sandbox,omitempty"`
+	State    OperationState `json:"state"`
 
 	// Target Sandbox ID, template reference or kit reference. For
 	// `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
@@ -2961,6 +3379,12 @@ type PolicyUpdate struct {
 // Port A guest port that the daemon publishes on a host address. The fields
 // that are read-only come only in answers.
 type Port struct {
+	// Auto True when the daemon published the port itself, because a program
+	// in the sandbox listens on it (`ports.auto_publish`). The daemon
+	// removes the port when the program or the sandbox stops. A publish
+	// of the same port keeps it.
+	Auto *bool `json:"auto,omitempty"`
+
 	// Connections The number of open connections through the port.
 	Connections *int       `json:"connections,omitempty"`
 	CreatedAt   *time.Time `json:"created_at,omitempty"`
@@ -2972,9 +3396,13 @@ type Port struct {
 	GuestPort int `json:"guest_port"`
 
 	// HostIp The host address, an IPv4 or IPv6 address. The default is
-	// `127.0.0.1`, so only programs on the host can connect. An address
-	// that is not a loopback address lets other computers connect.
-	HostIp   *string       `json:"host_ip,omitempty"`
+	// `127.0.0.1`, so only programs on the host can connect. In a
+	// request, `localhost` is also correct: it is `127.0.0.1`. An
+	// address that is not a loopback address lets other computers
+	// connect.
+	HostIp *string `json:"host_ip,omitempty"`
+
+	// HostPort The host port. In a request, 0 means that the daemon selects a free host port. It is never 0 in an answer.
 	HostPort int           `json:"host_port"`
 	Protocol *PortProtocol `json:"protocol,omitempty"`
 
@@ -3384,13 +3812,24 @@ type SSHSignRequest struct {
 type Sandbox struct {
 	// Accounts The accounts of the sandbox: the name of the account of each
 	// credential service that does not use the global secret.
-	Accounts     *map[string]string `json:"accounts,omitempty"`
-	Agent        string             `json:"agent"`
-	AgentSession *AgentSession      `json:"agent_session,omitempty"`
+	Accounts *map[string]string `json:"accounts,omitempty"`
+	Agent    string             `json:"agent"`
+
+	// AgentChanged True when the agent file of the agent changed after this sandbox
+	// was made. The sandbox keeps the earlier values. A new sandbox
+	// gets the new values. Set only in the answer of `getSandbox`.
+	AgentChanged *bool         `json:"agent_changed,omitempty"`
+	AgentSession *AgentSession `json:"agent_session,omitempty"`
+
+	// Ask True when the agent session keeps the permission prompts of the agent.
+	Ask *bool `json:"ask,omitempty"`
 
 	// AutoRemove The daemon removes the sandbox when it stops.
 	AutoRemove *bool  `json:"auto_remove,omitempty"`
 	Backend    string `json:"backend"`
+
+	// Builder Set only for a builder sandbox, which builds images and can keep the build cache.
+	Builder *SandboxBuilder `json:"builder,omitempty"`
 
 	// Clone The clone of a sandbox in `clone` mode. Set only in `clone` mode.
 	Clone *CloneInfo `json:"clone,omitempty"`
@@ -3412,7 +3851,7 @@ type Sandbox struct {
 	Display *DisplaySize `json:"display,omitempty"`
 	Error   *string      `json:"error,omitempty"`
 
-	// Helper Set only for a helper sandbox that the daemon made to run a local MCP server.
+	// Helper Set only for a helper sandbox that the daemon made.
 	Helper *SandboxHelper `json:"helper,omitempty"`
 	Id     string         `json:"id"`
 
@@ -3444,6 +3883,13 @@ type Sandbox struct {
 	//   limit, so some changes on the host do not cause file events in
 	//   the guest.
 	Limited *[]string `json:"limited,omitempty"`
+
+	// ListeningPorts The TCP ports that programs in the running sandbox listen on,
+	// sorted by port, also the ports that are not published. Not set
+	// when no program listens, and when the guest agent of the sandbox
+	// is too old to report them. The data comes from the guest: do not
+	// trust it.
+	ListeningPorts *[]ListeningPort `json:"listening_ports,omitempty"`
 
 	// MemoryKill The processes in a running sandbox that the kernel of the host
 	// stopped because of the memory, since the sandbox started. The sandbox
@@ -3482,6 +3928,9 @@ type Sandbox struct {
 	// removes the remote. If the daemon cannot remove the remote, the remove
 	// does not fail.
 	Mode WorkspaceMode `json:"mode"`
+
+	// Model The model server of the agent. Not set when the agent uses its own model service.
+	Model *ModelServer `json:"model,omitempty"`
 
 	// Mounts The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace.
 	Mounts []Mount `json:"mounts"`
@@ -3569,6 +4018,24 @@ type Sandbox struct {
 	Workspace *string `json:"workspace,omitempty"`
 }
 
+// SandboxBuilder Set only for a builder sandbox, which builds images and can keep the build cache.
+type SandboxBuilder struct {
+	// Cache The key of the build cache. Not set for a builder with no cache.
+	Cache *string `json:"cache,omitempty"`
+
+	// CacheLimitBytes The size limit of the build cache of the host
+	// (`templates.build_cache_size`). At the end of a build, make the
+	// cache in the builder smaller than this value: the daemon can only
+	// remove a complete builder. Not set for a builder with no cache.
+	CacheLimitBytes *int64 `json:"cache_limit_bytes,omitempty"`
+
+	// InUse True while a build uses the builder.
+	InUse bool `json:"in_use"`
+
+	// UsedAt The end of the last build, or the start of the first one.
+	UsedAt *time.Time `json:"used_at,omitempty"`
+}
+
 // SandboxBundleManifest The first member of a move bundle (`sandpit-move.json`, at most
 // 1 MiB). It has the names of the secrets, never their values.
 type SandboxBundleManifest struct {
@@ -3614,9 +4081,24 @@ type SandboxCreate struct {
 	// create.
 	Accounts *map[string]string `json:"accounts,omitempty"`
 
-	// Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
+	// Agent Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`).
 	Agent     string    `json:"agent"`
 	AgentArgs *[]string `json:"agent_args,omitempty"`
+
+	// AllowNetwork Hosts that the sandbox can connect to, as in a network rule, for
+	// example `api.example.com`, `*.example.com` or
+	// `10.1.2.3:22`. The daemon adds one policy rule for each host,
+	// with the scope of the sandbox and the source `user`, before the
+	// first start. For a sandbox that exists, it adds the rules that
+	// are missing. This field needs the `admin` scope, as a policy
+	// rule does.
+	AllowNetwork *[]string `json:"allow_network,omitempty"`
+
+	// Ask Keep the permission prompts of the agent in its agent session.
+	// With no `ask`, a new sandbox gets the value of the setting
+	// `agent_ask`, and a sandbox that exists keeps its value. A create
+	// that uses a stopped sandbox changes the value.
+	Ask *bool `json:"ask,omitempty"`
 
 	// AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
 	// the idle timeout, and when the agent ends. It stays when it stopped
@@ -3631,6 +4113,24 @@ type SandboxCreate struct {
 	// `gvisor` when it is not. `microvm` is the microVM backend of the
 	// host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
 	Backend *string `json:"backend,omitempty"`
+
+	// Builder Makes the sandbox a builder sandbox for one build of an image. The
+	// client has a lease on it. When the client does not renew the lease in
+	// time (`renewLease`), the daemon ends the build. End the lease with
+	// `releaseBuilder`.
+	Builder *BuilderCreate `json:"builder,omitempty"`
+
+	// Credentials Give the sandbox the credential services of its agent and the
+	// custom secrets. With false, the sandbox gets no placeholder,
+	// and the gateway adds no secret to its requests. This value does
+	// not change after the create. It does not change the credentials
+	// of the kits.
+	Credentials *bool `json:"credentials,omitempty"`
+
+	// DenyNetwork Hosts that the sandbox cannot connect to. The daemon adds the
+	// policy rules as for `allow_network`. A deny rule needs no
+	// `admin` scope here, because it only takes access away.
+	DenyNetwork *[]string `json:"deny_network,omitempty"`
 
 	// Display Turns on the virtual display with this screen size. The display is fixed at create.
 	Display *DisplaySize       `json:"display,omitempty"`
@@ -3686,11 +4186,39 @@ type SandboxCreate struct {
 	// `sandpit::<name>`. When you remove the sandbox, the daemon also
 	// removes the remote. If the daemon cannot remove the remote, the remove
 	// does not fail.
-	Mode   *WorkspaceMode `json:"mode,omitempty"`
-	Mounts *[]Mount       `json:"mounts,omitempty"`
+	Mode *WorkspaceMode `json:"mode,omitempty"`
+
+	// Model The model server that the agent uses, in the place of its own
+	// model service. It is fixed at create. With no `model`, the
+	// setting `agent_models` applies. The provider `none` selects the
+	// model service of the agent. The daemon asks the server for its
+	// models, and the create fails when the server does not answer or
+	// does not have the model. A server that is not OpenRouter with
+	// its usual URL needs a token with the scope `admin`.
+	Model  *ModelServer `json:"model,omitempty"`
+	Mounts *[]Mount     `json:"mounts,omitempty"`
 
 	// Name Sandbox name. The default is `<agent>-<workspace folder name>`.
 	Name *string `json:"name,omitempty"`
+
+	// Ports Guest ports to publish on the host, as for `POST
+	// /v1/sandboxes/{id}/ports`. The daemon reserves the host ports
+	// before it pulls the template, so a host port that is in use
+	// fails the create at once. With `host_port` 0, the daemon selects
+	// a free host port. When the request finds a sandbox that exists,
+	// the daemon publishes the ports that are missing.
+	Ports *[]Port `json:"ports,omitempty"`
+
+	// Pull When the daemon pulls the template. `missing` pulls it when the
+	// host does not have it. `always` pulls it each time, and the
+	// create fails when the pull fails. `never` does not pull it: the
+	// create fails with `not_found` when the host does not have it.
+	// The daemon never pulls an official agent template. For an agent
+	// file with install lines, the value is for the base image, when
+	// the daemon makes the template. A sandbox with kits has no pull
+	// policy, and a request that finds a sandbox that exists pulls
+	// nothing.
+	Pull *SandboxCreatePull `json:"pull,omitempty"`
 
 	// RejectCapabilities Optional capability types of the kits to turn off, for example `ssh-agent@1`.
 	RejectCapabilities *[]string  `json:"reject_capabilities,omitempty"`
@@ -3714,12 +4242,31 @@ type SandboxCreate struct {
 	// Template Template image reference. The default comes from the agent.
 	Template *string `json:"template,omitempty"`
 
+	// Workdir The folder where the agent, and the commands with no folder,
+	// start: an absolute path in the sandbox, or a path in the
+	// workspace, for example `packages/api`. The default is the
+	// workspace. A folder of the host must exist. The sandbox makes
+	// another folder that does not exist. This value does not change
+	// after the create.
+	Workdir *string `json:"workdir,omitempty"`
+
 	// Workspace Absolute host path of the primary workspace. Empty for a mountless sandbox.
 	Workspace *string `json:"workspace,omitempty"`
 
 	// Worktree Make a Git worktree and a branch with this name on the host, and use it as the workspace.
 	Worktree *string `json:"worktree,omitempty"`
 }
+
+// SandboxCreatePull When the daemon pulls the template. `missing` pulls it when the
+// host does not have it. `always` pulls it each time, and the
+// create fails when the pull fails. `never` does not pull it: the
+// create fails with `not_found` when the host does not have it.
+// The daemon never pulls an official agent template. For an agent
+// file with install lines, the value is for the base image, when
+// the daemon makes the template. A sandbox with kits has no pull
+// policy, and a request that finds a sandbox that exists pulls
+// nothing.
+type SandboxCreatePull string
 
 // SandboxDisplay The virtual display of a sandbox.
 type SandboxDisplay struct {
@@ -3760,18 +4307,19 @@ type SandboxDisplay struct {
 // template has no X server with VNC. The guest agent tries again.
 type SandboxDisplayState string
 
-// SandboxHelper Set only for a helper sandbox that the daemon made to run a local MCP server.
+// SandboxHelper Set only for a helper sandbox that the daemon made.
 type SandboxHelper struct {
+	// Kind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
 	Kind SandboxHelperKind `json:"kind"`
 
 	// Parent The name of the sandbox that uses the helper.
 	Parent string `json:"parent"`
 
-	// Server The MCP server, as `<scope>/<name>`.
+	// Server The MCP server, as `<scope>/<name>`. Empty for the kind `build`.
 	Server string `json:"server"`
 }
 
-// SandboxHelperKind defines model for SandboxHelper.Kind.
+// SandboxHelperKind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
 type SandboxHelperKind string
 
 // SandboxImportCheck defines model for SandboxImportCheck.
@@ -3846,7 +4394,10 @@ type SandboxKit struct {
 	// name that the sandbox got again, with their data.
 	RetainedVolumes *[]KitRetainedVolume `json:"retained_volumes,omitempty"`
 
-	// Selection The selection record of the kit library. Its text comes from the kits, so it is untrusted.
+	// Selection The selection record of the kit library. Its text comes from the
+	// kits, so it is untrusted. In each record, `members` are the paths of
+	// the requests in the kit descriptor, and `types` are the capability
+	// types of these requests.
 	Selection *KitSelection `json:"selection,omitempty"`
 
 	// Surface The permission surface of the kits.
@@ -4345,9 +4896,14 @@ type Template struct {
 	InUse         bool               `json:"in_use"`
 	Labels        *map[string]string `json:"labels,omitempty"`
 	PulledAt      time.Time          `json:"pulled_at"`
-	Ref           string             `json:"ref"`
-	SizeBytes     int64              `json:"size_bytes"`
-	Workdir       *string            `json:"workdir,omitempty"`
+
+	// Ref The newest name of the template, or its digest when it has no name.
+	Ref string `json:"ref"`
+
+	// Refs All names of the template, `ref` included.
+	Refs      *[]string `json:"refs,omitempty"`
+	SizeBytes int64     `json:"size_bytes"`
+	Workdir   *string   `json:"workdir,omitempty"`
 }
 
 // TemplatePrune defines model for TemplatePrune.
@@ -4373,6 +4929,15 @@ type TemplatePruneResult struct {
 type TemplatePull struct {
 	// Ref An image reference, `oci-layout:/path[:tag]` or `docker-archive:/path.tar`.
 	Ref string `json:"ref"`
+}
+
+// TemplatePush defines model for TemplatePush.
+type TemplatePush struct {
+	// Destination The reference in the registry, for example `ghcr.io/acme/agent:1`. The tag `latest` is the default.
+	Destination string `json:"destination"`
+
+	// Template Template ID, digest or reference.
+	Template string `json:"template"`
 }
 
 // TemplateRef defines model for TemplateRef.
@@ -4535,6 +5100,14 @@ type McpScope = string
 // SandboxID defines model for SandboxID.
 type SandboxID = string
 
+// AddAgentParams defines parameters for AddAgent.
+type AddAgentParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // GetEventsParams defines parameters for GetEvents.
 type GetEventsParams struct {
 	// Types Comma-separated event types. Empty means all types.
@@ -4610,6 +5183,16 @@ type StartMcpLoginParams struct {
 	// repeated key returns the first response again (the API description
 	// gives the exceptions). The daemon ignores the key on a `PUT`.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// GetOperationParams defines parameters for GetOperation.
+type GetOperationParams struct {
+	// Wait The longest time to wait for a change, in seconds. The daemon
+	// can answer up to 0.1 s after a change of only the progress text.
+	Wait *int `form:"wait,omitempty" json:"wait,omitempty"`
+
+	// Revision The `revision` that the client has. The daemon ignores it without `wait`.
+	Revision *int64 `form:"revision,omitempty" json:"revision,omitempty"`
 }
 
 // SubmitOperationCodeParams defines parameters for SubmitOperationCode.
@@ -4720,7 +5303,8 @@ type ListSandboxesParams struct {
 	Usage *bool `form:"usage,omitempty" json:"usage,omitempty"`
 
 	// Helpers Also show the helper sandboxes that run local MCP servers (the
-	// sandboxes with `helper`). The daemon makes and removes them.
+	// sandboxes with `helper`) and the builder sandboxes (the
+	// sandboxes with `builder`). The daemon makes and removes them.
 	Helpers *bool `form:"helpers,omitempty" json:"helpers,omitempty"`
 }
 
@@ -4929,6 +5513,21 @@ type StartSecretLoginParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// GetDaemonProfileParams defines parameters for GetDaemonProfile.
+type GetDaemonProfileParams struct {
+	// Kind The data of the profile: `cpu` (the functions that use the CPU,
+	// for `seconds`), `heap` (the memory in use and the memory
+	// allocated since the start) or `goroutine` (the stacks of all
+	// goroutines).
+	Kind *GetDaemonProfileParamsKind `form:"kind,omitempty" json:"kind,omitempty"`
+
+	// Seconds The time of a CPU profile. The answer comes after this time. The other kinds ignore it.
+	Seconds *int `form:"seconds,omitempty" json:"seconds,omitempty"`
+}
+
+// GetDaemonProfileParamsKind defines parameters for GetDaemonProfile.
+type GetDaemonProfileParamsKind string
+
 // ReloadDaemonParams defines parameters for ReloadDaemon.
 type ReloadDaemonParams struct {
 	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
@@ -4986,6 +5585,14 @@ type PullTemplateParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// PushTemplateParams defines parameters for PushTemplate.
+type PushTemplateParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // SaveTemplateParams defines parameters for SaveTemplate.
 type SaveTemplateParams struct {
 	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
@@ -5017,6 +5624,9 @@ type RemoveVolumeParams struct {
 	Sandbox *string `form:"sandbox,omitempty" json:"sandbox,omitempty"`
 }
 
+// AddAgentJSONRequestBody defines body for AddAgent for application/json ContentType.
+type AddAgentJSONRequestBody = AgentAdd
+
 // AnswerApprovalJSONRequestBody defines body for AnswerApproval for application/json ContentType.
 type AnswerApprovalJSONRequestBody = ApprovalAnswer
 
@@ -5034,6 +5644,9 @@ type PutMcpServerJSONRequestBody = McpServerSpec
 
 // StartMcpLoginJSONRequestBody defines body for StartMcpLogin for application/json ContentType.
 type StartMcpLoginJSONRequestBody = McpLoginRequest
+
+// CheckModelJSONRequestBody defines body for CheckModel for application/json ContentType.
+type CheckModelJSONRequestBody = ModelCheck
 
 // SubmitOperationCodeJSONRequestBody defines body for SubmitOperationCode for application/json ContentType.
 type SubmitOperationCodeJSONRequestBody = LoginCode
@@ -5065,11 +5678,17 @@ type PostSandboxPatchJSONRequestBody = ReviewPatch
 // CreateExecJSONRequestBody defines body for CreateExec for application/json ContentType.
 type CreateExecJSONRequestBody = ExecCreate
 
+// RenewLeaseJSONRequestBody defines body for RenewLease for application/json ContentType.
+type RenewLeaseJSONRequestBody = BuilderLease
+
 // PublishPortJSONRequestBody defines body for PublishPort for application/json ContentType.
 type PublishPortJSONRequestBody = Port
 
 // RecreateSandboxJSONRequestBody defines body for RecreateSandbox for application/json ContentType.
 type RecreateSandboxJSONRequestBody = SandboxRecreate
+
+// ReleaseBuilderJSONRequestBody defines body for ReleaseBuilder for application/json ContentType.
+type ReleaseBuilderJSONRequestBody = BuilderRelease
 
 // PutSecretJSONRequestBody defines body for PutSecret for application/json ContentType.
 type PutSecretJSONRequestBody = SecretValue
@@ -5094,6 +5713,9 @@ type PruneTemplatesJSONRequestBody = TemplatePrune
 
 // PullTemplateJSONRequestBody defines body for PullTemplate for application/json ContentType.
 type PullTemplateJSONRequestBody = TemplatePull
+
+// PushTemplateJSONRequestBody defines body for PushTemplate for application/json ContentType.
+type PushTemplateJSONRequestBody = TemplatePush
 
 // SaveTemplateJSONRequestBody defines body for SaveTemplate for application/json ContentType.
 type SaveTemplateJSONRequestBody = TemplateSave
@@ -5175,6 +5797,80 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
+	// ListAgents List the agents.
+	//
+	// Lists the agents that `createSandbox` accepts, sorted by name: the
+	// built-in agents and the agents of the user. An agent of the user
+	// comes from an agent file (`addAgent`). A file with the name of a
+	// built-in agent changes that agent.
+	//
+	// The texts of an agent file can come from the internet, so they are
+	// untrusted. Show them only as escaped text.
+	//
+	// Corresponds with GET /v1/agents (the `ListAgents` operationId).
+	ListAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddAgentWithBody Add an agent of the user.
+	//
+	// Checks an agent file and keeps it on the daemon host. New sandboxes
+	// can then use the agent. The sandboxes that exist do not change.
+	//
+	// The file gives the agent network hosts, credential services and
+	// commands. Before a client sends a file that the user did not write,
+	// it must show them (`AgentInfo`) and ask the user. It must also show
+	// the content of `files` and `workspace_trust`, and refuse an image or
+	// a kit in a path of the daemon host (`oci-layout:`,
+	// `docker-archive:`).
+	//
+	// A file that is not valid gives `invalid_argument`. The message has
+	// the line and the column of the first errors. When an agent file with
+	// the same name exists, the answer is `conflict`, unless `replace` is
+	// true.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+	AddAgentWithBody(ctx context.Context, params *AddAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddAgent Add an agent of the user.
+	//
+	// Checks an agent file and keeps it on the daemon host. New sandboxes
+	// can then use the agent. The sandboxes that exist do not change.
+	//
+	// The file gives the agent network hosts, credential services and
+	// commands. Before a client sends a file that the user did not write,
+	// it must show them (`AgentInfo`) and ask the user. It must also show
+	// the content of `files` and `workspace_trust`, and refuse an image or
+	// a kit in a path of the daemon host (`oci-layout:`,
+	// `docker-archive:`).
+	//
+	// A file that is not valid gives `invalid_argument`. The message has
+	// the line and the column of the first errors. When an agent file with
+	// the same name exists, the answer is `conflict`, unless `replace` is
+	// true.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+	AddAgent(ctx context.Context, params *AddAgentParams, body AddAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveAgent Remove the agent file of an agent.
+	//
+	// Removes the file, and the templates that the daemon made from it and
+	// that no sandbox uses. The sandboxes that exist keep the agent. A
+	// built-in agent that the file changed gets its own values back. A
+	// built-in agent with no agent file gives `not_found`.
+	//
+	// Corresponds with DELETE /v1/agents/{name} (the `RemoveAgent` operationId).
+	RemoveAgent(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAgent Get one agent.
+	//
+	// Also returns the text of the agent file, in `definition`.
+	//
+	// Corresponds with GET /v1/agents/{name} (the `GetAgent` operationId).
+	GetAgent(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListApprovals List connections that wait for approval.
 	//
 	// Returns the approvals that wait for an answer. Below the scope
@@ -5204,7 +5900,8 @@ type ClientInterface interface {
 	// continue after a sequence number. The event types are
 	// `sandbox.state`, `network.decision`, `approval.requested`,
 	// `approval.resolved`, `alert`, `operation`, `port.state`,
-	// `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+	// `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+	// `oauth.login`,
 	// `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
 	// `org.policy`, `display.connected` and `display.disconnected`.
 	//
@@ -5216,6 +5913,12 @@ type ClientInterface interface {
 	// `port.state` tells that a published port changed its state. Its data
 	// has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
 	// `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+	//
+	// `port.listen` tells that a program in a sandbox started or stopped
+	// to listen on a TCP port. The port is not published because of it.
+	// Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+	// `process` and `agent`, as in `ListeningPort`. The data comes from
+	// the guest.
 	//
 	// `ssh.signature` tells the result of a signature request through the
 	// forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -5517,14 +6220,49 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/mcp/servers/{scope}/{name}/login (the `StartMcpLogin` operationId).
 	StartMcpLogin(ctx context.Context, scope McpScope, name McpName, params *StartMcpLoginParams, body StartMcpLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CheckModelWithBody Check a model server for an agent.
+	//
+	// Does the check of `createSandbox` for the model server of a new
+	// sandbox, and makes no sandbox. The answer has the server and the
+	// model that the sandbox gets, and the models of the server.
+	//
+	// The error is the error of the create: `unavailable` when the server
+	// does not answer, and `invalid_argument` when it does not have the
+	// model or when the agent cannot use it. The message names the server
+	// and the model. As for `createSandbox`, a server that is not
+	// OpenRouter with its usual URL needs a token with the scope `admin`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+	CheckModelWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckModel Check a model server for an agent.
+	//
+	// Does the check of `createSandbox` for the model server of a new
+	// sandbox, and makes no sandbox. The answer has the server and the
+	// model that the sandbox gets, and the models of the server.
+	//
+	// The error is the error of the create: `unavailable` when the server
+	// does not answer, and `invalid_argument` when it does not have the
+	// model or when the agent cannot use it. The message names the server
+	// and the model. As for `createSandbox`, a server that is not
+	// OpenRouter with its usual URL needs a token with the scope `admin`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+	CheckModel(ctx context.Context, body CheckModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CancelOperation Cancel a long operation.
 	//
 	// Cancels an operation that has not ended. These kinds can be
 	// cancelled: `sandbox.create`, `secret.login`, `template.pull`,
-	// `template.save`, `template.import`, `sandbox.import`, `kit.pull` and
-	// `mcp.login`. The operation then ends in the state `failed`, with the
-	// error code `conflict` and the message "the operation was cancelled".
-	// An operation of another kind, or an operation that has ended, gives
+	// `template.save`, `template.push`, `template.import`,
+	// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then ends
+	// in the state `failed`, with the error code `conflict` and the message
+	// "the operation was cancelled". An operation of another kind, or an
+	// operation that has ended, gives
 	// `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
 	// a token needs the scope `admin`.
 	//
@@ -5540,8 +6278,16 @@ type ClientInterface interface {
 	// Returns the operation. Below the scope `admin`, the answer has no
 	// `login`.
 	//
+	// With `wait`, the call waits for a change of the operation. It
+	// answers when `revision` of the operation is not the value of the
+	// parameter `revision`, when the operation has ended, or when the time
+	// is over. To follow an operation, send `wait` and the `revision` of
+	// the last answer. With no `revision` parameter, the first call
+	// answers at once. A daemon that does not know `wait` answers at once,
+	// and its operation has no `revision`: then wait between the calls.
+	//
 	// Corresponds with GET /v1/operations/{id} (the `GetOperation` operationId).
-	GetOperation(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetOperation(ctx context.Context, id string, params *GetOperationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SubmitOperationCodeWithBody Give the code of a manual OAuth login.
 	//
@@ -5705,6 +6451,11 @@ type ClientInterface interface {
 	// workspace, the sources of `mounts` and the base of `worktree` must
 	// be in the roots of the token.
 	//
+	// With `builder`, the answer is the operation of a builder sandbox.
+	// Only `agent` (`shell`), `template`, `backend`, `resources` and
+	// `pull` can have a value then. When the operation fails with the
+	// reason `builder_lost`, send the request again one time.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/sandboxes (the `CreateSandbox` operationId).
@@ -5726,6 +6477,11 @@ type ClientInterface interface {
 	// and the host paths of `kit_options`. With a `run` token, the
 	// workspace, the sources of `mounts` and the base of `worktree` must
 	// be in the roots of the token.
+	//
+	// With `builder`, the answer is the operation of a builder sandbox.
+	// Only `agent` (`shell`), `template`, `backend`, `resources` and
+	// `pull` can have a value then. When the operation fails with the
+	// reason `builder_lost`, send the request again one time.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -6018,6 +6774,28 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/sandboxes/{id}/kit (the `GetSandboxKit` operationId).
 	GetSandboxKit(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RenewLeaseWithBody Renew the lease of a builder sandbox.
+	//
+	// Starts the lease time of a builder sandbox again. When the lease
+	// ended, or when the lease is not the one of the builder, the answer
+	// is `conflict`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+	RenewLeaseWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RenewLease Renew the lease of a builder sandbox.
+	//
+	// Starts the lease time of a builder sandbox again. When the lease
+	// ended, or when the lease is not the one of the builder, the answer
+	// is `conflict`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+	RenewLease(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetSandboxLogs Read the logs of a sandbox.
 	//
 	// Gives the output of the agent session and the log of the helper
@@ -6077,6 +6855,13 @@ type ClientInterface interface {
 	// the host port at once. When the sandbox is stopped, the daemon opens
 	// the host port at the next start.
 	//
+	// With `host_port` 0, the daemon selects a free host port: the number
+	// of the guest port when it is free, else a port from the system. The
+	// answer has the host port. The daemon keeps it in the record, so the
+	// host port stays the same when the sandbox or the daemon starts again.
+	// When the guest port already has a record with the same host address,
+	// the answer is that record.
+	//
 	// A publish that is identical to a record gives `201` and the record
 	// again. If the port of that record has the state `failed`, the daemon
 	// tries to open it again. The daemon ignores the read-only fields in the
@@ -6099,6 +6884,13 @@ type ClientInterface interface {
 	// The daemon keeps the record. When the sandbox runs, the daemon opens
 	// the host port at once. When the sandbox is stopped, the daemon opens
 	// the host port at the next start.
+	//
+	// With `host_port` 0, the daemon selects a free host port: the number
+	// of the guest port when it is free, else a port from the system. The
+	// answer has the host port. The daemon keeps it in the record, so the
+	// host port stays the same when the sandbox or the daemon starts again.
+	// When the guest port already has a record with the same host address,
+	// the answer is that record.
 	//
 	// A publish that is identical to a record gives `201` and the record
 	// again. If the port of that record has the state `failed`, the daemon
@@ -6140,6 +6932,30 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/sandboxes/{id}/recreate (the `RecreateSandbox` operationId).
 	RecreateSandbox(ctx context.Context, id SandboxID, params *RecreateSandboxParams, body RecreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReleaseBuilderWithBody End the lease of a builder sandbox at the end of a build.
+	//
+	// A builder with a build cache stops, and the next build gets it.
+	// Another builder goes. With `keep`, the builder becomes an ordinary
+	// sandbox and runs on. You do not have to wait for the end of the
+	// operation.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+	ReleaseBuilderWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReleaseBuilder End the lease of a builder sandbox at the end of a build.
+	//
+	// A builder with a build cache stops, and the next build gets it.
+	// Another builder goes. With `keep`, the builder becomes an ordinary
+	// sandbox and runs on. You do not have to wait for the end of the
+	// operation.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+	ReleaseBuilder(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RestartSandbox Stop a sandbox and start it again.
 	//
@@ -6376,6 +7192,14 @@ type ClientInterface interface {
 	// Corresponds with GET /v1/services (the `ListServices` operationId).
 	ListServices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ClearBuildCache Remove the build cache.
+	//
+	// Removes the builder sandboxes that keep the build cache and that no
+	// build uses.
+	//
+	// Corresponds with DELETE /v1/system/build-cache (the `ClearBuildCache` operationId).
+	ClearBuildCache(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetDiskUsage Get disk usage of templates and sandboxes.
 	//
 	// Corresponds with GET /v1/system/df (the `GetDiskUsage` operationId).
@@ -6400,6 +7224,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /v1/system/plugins (the `ListDriverPlugins` operationId).
 	ListDriverPlugins(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetDaemonProfile Record a performance profile of the daemon.
+	//
+	// Records a profile of the daemon process in the format of the Go tool
+	// `pprof`. The profile has names of functions of the daemon, and
+	// counts. It has no secrets, no names of sandboxes and no data of
+	// users.
+	//
+	// Only the local socket has this operation. On the remote socket and
+	// on the TLS listener, the answer is `forbidden`. While the daemon
+	// records a CPU profile, another one gives `conflict`.
+	//
+	// Corresponds with GET /v1/system/profile (the `GetDaemonProfile` operationId).
+	GetDaemonProfile(ctx context.Context, params *GetDaemonProfileParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReloadDaemon Read the settings and the policy again.
 	//
@@ -6584,6 +7422,32 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/templates/pull (the `PullTemplate` operationId).
 	PullTemplate(ctx context.Context, params *PullTemplateParams, body PullTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PushTemplateWithBody Push a template to a registry.
+	//
+	// Copies a template to a registry, with the registry credentials of
+	// the host user (the Docker configuration and its credential
+	// helpers). The daemon first looks for secret values and placeholders
+	// in the image, and refuses the push with `conflict` when it finds
+	// one. The operation has the kind `template.push`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+	PushTemplateWithBody(ctx context.Context, params *PushTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PushTemplate Push a template to a registry.
+	//
+	// Copies a template to a registry, with the registry credentials of
+	// the host user (the Docker configuration and its credential
+	// helpers). The daemon first looks for secret values and placeholders
+	// in the image, and refuses the push with `conflict` when it finds
+	// one. The operation has the kind `template.push`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+	PushTemplate(ctx context.Context, params *PushTemplateParams, body PushTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// SaveTemplateWithBody Save a sandbox as a template.
 	//
 	// Makes a new template from a sandbox: the template of the sandbox,
@@ -6626,6 +7490,17 @@ type ClientInterface interface {
 	//
 	// Corresponds with DELETE /v1/templates/{id} (the `DeleteTemplate` operationId).
 	DeleteTemplate(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ExportTemplate Export a template as an image archive.
+	//
+	// Streams the image of a template as a tar archive. The archive is an
+	// OCI image layout and also a Docker archive, so `docker load` and
+	// `importTemplate` read it. The daemon first looks for secret values
+	// and placeholders in the image, and answers `conflict` when it finds
+	// one.
+	//
+	// Corresponds with GET /v1/templates/{id}/archive (the `ExportTemplate` operationId).
+	ExportTemplate(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTokens List the API tokens.
 	//
@@ -6680,6 +7555,130 @@ type ClientInterface interface {
 	//
 	// Corresponds with DELETE /v1/volumes/{name} (the `RemoveVolume` operationId).
 	RemoveVolume(ctx context.Context, name string, params *RemoveVolumeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// ListAgents List the agents.
+//
+// Lists the agents that `createSandbox` accepts, sorted by name: the
+// built-in agents and the agents of the user. An agent of the user
+// comes from an agent file (`addAgent`). A file with the name of a
+// built-in agent changes that agent.
+//
+// The texts of an agent file can come from the internet, so they are
+// untrusted. Show them only as escaped text.
+//
+// Corresponds with GET /v1/agents (the `ListAgents` operationId).
+func (c *Client) ListAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAgentsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddAgentWithBody Add an agent of the user.
+//
+// Checks an agent file and keeps it on the daemon host. New sandboxes
+// can then use the agent. The sandboxes that exist do not change.
+//
+// The file gives the agent network hosts, credential services and
+// commands. Before a client sends a file that the user did not write,
+// it must show them (`AgentInfo`) and ask the user. It must also show
+// the content of `files` and `workspace_trust`, and refuse an image or
+// a kit in a path of the daemon host (`oci-layout:`,
+// `docker-archive:`).
+//
+// A file that is not valid gives `invalid_argument`. The message has
+// the line and the column of the first errors. When an agent file with
+// the same name exists, the answer is `conflict`, unless `replace` is
+// true.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+func (c *Client) AddAgentWithBody(ctx context.Context, params *AddAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddAgentRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddAgent Add an agent of the user.
+//
+// Checks an agent file and keeps it on the daemon host. New sandboxes
+// can then use the agent. The sandboxes that exist do not change.
+//
+// The file gives the agent network hosts, credential services and
+// commands. Before a client sends a file that the user did not write,
+// it must show them (`AgentInfo`) and ask the user. It must also show
+// the content of `files` and `workspace_trust`, and refuse an image or
+// a kit in a path of the daemon host (`oci-layout:`,
+// `docker-archive:`).
+//
+// A file that is not valid gives `invalid_argument`. The message has
+// the line and the column of the first errors. When an agent file with
+// the same name exists, the answer is `conflict`, unless `replace` is
+// true.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+func (c *Client) AddAgent(ctx context.Context, params *AddAgentParams, body AddAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddAgentRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveAgent Remove the agent file of an agent.
+//
+// Removes the file, and the templates that the daemon made from it and
+// that no sandbox uses. The sandboxes that exist keep the agent. A
+// built-in agent that the file changed gets its own values back. A
+// built-in agent with no agent file gives `not_found`.
+//
+// Corresponds with DELETE /v1/agents/{name} (the `RemoveAgent` operationId).
+func (c *Client) RemoveAgent(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveAgentRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAgent Get one agent.
+//
+// Also returns the text of the agent file, in `definition`.
+//
+// Corresponds with GET /v1/agents/{name} (the `GetAgent` operationId).
+func (c *Client) GetAgent(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAgentRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // ListApprovals List connections that wait for approval.
@@ -6741,7 +7740,8 @@ func (c *Client) AnswerApproval(ctx context.Context, id string, body AnswerAppro
 // continue after a sequence number. The event types are
 // `sandbox.state`, `network.decision`, `approval.requested`,
 // `approval.resolved`, `alert`, `operation`, `port.state`,
-// `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+// `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+// `oauth.login`,
 // `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
 // `org.policy`, `display.connected` and `display.disconnected`.
 //
@@ -6753,6 +7753,12 @@ func (c *Client) AnswerApproval(ctx context.Context, id string, body AnswerAppro
 // `port.state` tells that a published port changed its state. Its data
 // has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
 // `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+//
+// `port.listen` tells that a program in a sandbox started or stopped
+// to listen on a TCP port. The port is not published because of it.
+// Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+// `process` and `agent`, as in `ListeningPort`. The data comes from
+// the guest.
 //
 // `ssh.signature` tells the result of a signature request through the
 // forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -7294,14 +8300,69 @@ func (c *Client) StartMcpLogin(ctx context.Context, scope McpScope, name McpName
 	return c.Client.Do(req)
 }
 
+// CheckModelWithBody Check a model server for an agent.
+//
+// Does the check of `createSandbox` for the model server of a new
+// sandbox, and makes no sandbox. The answer has the server and the
+// model that the sandbox gets, and the models of the server.
+//
+// The error is the error of the create: `unavailable` when the server
+// does not answer, and `invalid_argument` when it does not have the
+// model or when the agent cannot use it. The message names the server
+// and the model. As for `createSandbox`, a server that is not
+// OpenRouter with its usual URL needs a token with the scope `admin`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+func (c *Client) CheckModelWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckModelRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckModel Check a model server for an agent.
+//
+// Does the check of `createSandbox` for the model server of a new
+// sandbox, and makes no sandbox. The answer has the server and the
+// model that the sandbox gets, and the models of the server.
+//
+// The error is the error of the create: `unavailable` when the server
+// does not answer, and `invalid_argument` when it does not have the
+// model or when the agent cannot use it. The message names the server
+// and the model. As for `createSandbox`, a server that is not
+// OpenRouter with its usual URL needs a token with the scope `admin`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+func (c *Client) CheckModel(ctx context.Context, body CheckModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckModelRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // CancelOperation Cancel a long operation.
 //
 // Cancels an operation that has not ended. These kinds can be
 // cancelled: `sandbox.create`, `secret.login`, `template.pull`,
-// `template.save`, `template.import`, `sandbox.import`, `kit.pull` and
-// `mcp.login`. The operation then ends in the state `failed`, with the
-// error code `conflict` and the message "the operation was cancelled".
-// An operation of another kind, or an operation that has ended, gives
+// `template.save`, `template.push`, `template.import`,
+// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then ends
+// in the state `failed`, with the error code `conflict` and the message
+// "the operation was cancelled". An operation of another kind, or an
+// operation that has ended, gives
 // `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
 // a token needs the scope `admin`.
 //
@@ -7327,9 +8388,17 @@ func (c *Client) CancelOperation(ctx context.Context, id string, reqEditors ...R
 // Returns the operation. Below the scope `admin`, the answer has no
 // `login`.
 //
+// With `wait`, the call waits for a change of the operation. It
+// answers when `revision` of the operation is not the value of the
+// parameter `revision`, when the operation has ended, or when the time
+// is over. To follow an operation, send `wait` and the `revision` of
+// the last answer. With no `revision` parameter, the first call
+// answers at once. A daemon that does not know `wait` answers at once,
+// and its operation has no `revision`: then wait between the calls.
+//
 // Corresponds with GET /v1/operations/{id} (the `GetOperation` operationId).
-func (c *Client) GetOperation(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetOperationRequest(c.Server, id)
+func (c *Client) GetOperation(ctx context.Context, id string, params *GetOperationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOperationRequest(c.Server, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -7682,6 +8751,11 @@ func (c *Client) ListSandboxes(ctx context.Context, params *ListSandboxesParams,
 // workspace, the sources of `mounts` and the base of `worktree` must
 // be in the roots of the token.
 //
+// With `builder`, the answer is the operation of a builder sandbox.
+// Only `agent` (`shell`), `template`, `backend`, `resources` and
+// `pull` can have a value then. When the operation fails with the
+// reason `builder_lost`, send the request again one time.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/sandboxes (the `CreateSandbox` operationId).
@@ -7713,6 +8787,11 @@ func (c *Client) CreateSandboxWithBody(ctx context.Context, params *CreateSandbo
 // and the host paths of `kit_options`. With a `run` token, the
 // workspace, the sources of `mounts` and the base of `worktree` must
 // be in the roots of the token.
+//
+// With `builder`, the answer is the operation of a builder sandbox.
+// Only `agent` (`shell`), `template`, `backend`, `resources` and
+// `pull` can have a value then. When the operation fails with the
+// reason `builder_lost`, send the request again one time.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -8235,6 +9314,48 @@ func (c *Client) GetSandboxKit(ctx context.Context, id SandboxID, reqEditors ...
 	return c.Client.Do(req)
 }
 
+// RenewLeaseWithBody Renew the lease of a builder sandbox.
+//
+// Starts the lease time of a builder sandbox again. When the lease
+// ended, or when the lease is not the one of the builder, the answer
+// is `conflict`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+func (c *Client) RenewLeaseWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenewLeaseRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RenewLease Renew the lease of a builder sandbox.
+//
+// Starts the lease time of a builder sandbox again. When the lease
+// ended, or when the lease is not the one of the builder, the answer
+// is `conflict`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+func (c *Client) RenewLease(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRenewLeaseRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetSandboxLogs Read the logs of a sandbox.
 //
 // Gives the output of the agent session and the log of the helper
@@ -8334,6 +9455,13 @@ func (c *Client) ListPorts(ctx context.Context, id SandboxID, reqEditors ...Requ
 // the host port at once. When the sandbox is stopped, the daemon opens
 // the host port at the next start.
 //
+// With `host_port` 0, the daemon selects a free host port: the number
+// of the guest port when it is free, else a port from the system. The
+// answer has the host port. The daemon keeps it in the record, so the
+// host port stays the same when the sandbox or the daemon starts again.
+// When the guest port already has a record with the same host address,
+// the answer is that record.
+//
 // A publish that is identical to a record gives `201` and the record
 // again. If the port of that record has the state `failed`, the daemon
 // tries to open it again. The daemon ignores the read-only fields in the
@@ -8366,6 +9494,13 @@ func (c *Client) PublishPortWithBody(ctx context.Context, id SandboxID, contentT
 // The daemon keeps the record. When the sandbox runs, the daemon opens
 // the host port at once. When the sandbox is stopped, the daemon opens
 // the host port at the next start.
+//
+// With `host_port` 0, the daemon selects a free host port: the number
+// of the guest port when it is free, else a port from the system. The
+// answer has the host port. The daemon keeps it in the record, so the
+// host port stays the same when the sandbox or the daemon starts again.
+// When the guest port already has a record with the same host address,
+// the answer is that record.
 //
 // A publish that is identical to a record gives `201` and the record
 // again. If the port of that record has the state `failed`, the daemon
@@ -8428,6 +9563,50 @@ func (c *Client) RecreateSandboxWithBody(ctx context.Context, id SandboxID, para
 // Corresponds with POST /v1/sandboxes/{id}/recreate (the `RecreateSandbox` operationId).
 func (c *Client) RecreateSandbox(ctx context.Context, id SandboxID, params *RecreateSandboxParams, body RecreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRecreateSandboxRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReleaseBuilderWithBody End the lease of a builder sandbox at the end of a build.
+//
+// A builder with a build cache stops, and the next build gets it.
+// Another builder goes. With `keep`, the builder becomes an ordinary
+// sandbox and runs on. You do not have to wait for the end of the
+// operation.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+func (c *Client) ReleaseBuilderWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReleaseBuilderRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReleaseBuilder End the lease of a builder sandbox at the end of a build.
+//
+// A builder with a build cache stops, and the next build gets it.
+// Another builder goes. With `keep`, the builder becomes an ordinary
+// sandbox and runs on. You do not have to wait for the end of the
+// operation.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+func (c *Client) ReleaseBuilder(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReleaseBuilderRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -8843,6 +10022,24 @@ func (c *Client) ListServices(ctx context.Context, reqEditors ...RequestEditorFn
 	return c.Client.Do(req)
 }
 
+// ClearBuildCache Remove the build cache.
+//
+// Removes the builder sandboxes that keep the build cache and that no
+// build uses.
+//
+// Corresponds with DELETE /v1/system/build-cache (the `ClearBuildCache` operationId).
+func (c *Client) ClearBuildCache(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClearBuildCacheRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetDiskUsage Get disk usage of templates and sandboxes.
 //
 // Corresponds with GET /v1/system/df (the `GetDiskUsage` operationId).
@@ -8908,6 +10105,30 @@ func (c *Client) ClearMirror(ctx context.Context, reqEditors ...RequestEditorFn)
 // Corresponds with GET /v1/system/plugins (the `ListDriverPlugins` operationId).
 func (c *Client) ListDriverPlugins(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListDriverPluginsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetDaemonProfile Record a performance profile of the daemon.
+//
+// Records a profile of the daemon process in the format of the Go tool
+// `pprof`. The profile has names of functions of the daemon, and
+// counts. It has no secrets, no names of sandboxes and no data of
+// users.
+//
+// Only the local socket has this operation. On the remote socket and
+// on the TLS listener, the answer is `forbidden`. While the daemon
+// records a CPU profile, another one gives `conflict`.
+//
+// Corresponds with GET /v1/system/profile (the `GetDaemonProfile` operationId).
+func (c *Client) GetDaemonProfile(ctx context.Context, params *GetDaemonProfileParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetDaemonProfileRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -9271,6 +10492,52 @@ func (c *Client) PullTemplate(ctx context.Context, params *PullTemplateParams, b
 	return c.Client.Do(req)
 }
 
+// PushTemplateWithBody Push a template to a registry.
+//
+// Copies a template to a registry, with the registry credentials of
+// the host user (the Docker configuration and its credential
+// helpers). The daemon first looks for secret values and placeholders
+// in the image, and refuses the push with `conflict` when it finds
+// one. The operation has the kind `template.push`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+func (c *Client) PushTemplateWithBody(ctx context.Context, params *PushTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPushTemplateRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PushTemplate Push a template to a registry.
+//
+// Copies a template to a registry, with the registry credentials of
+// the host user (the Docker configuration and its credential
+// helpers). The daemon first looks for secret values and placeholders
+// in the image, and refuses the push with `conflict` when it finds
+// one. The operation has the kind `template.push`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+func (c *Client) PushTemplate(ctx context.Context, params *PushTemplateParams, body PushTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPushTemplateRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // SaveTemplateWithBody Save a sandbox as a template.
 //
 // Makes a new template from a sandbox: the template of the sandbox,
@@ -9334,6 +10601,27 @@ func (c *Client) SaveTemplate(ctx context.Context, params *SaveTemplateParams, b
 // Corresponds with DELETE /v1/templates/{id} (the `DeleteTemplate` operationId).
 func (c *Client) DeleteTemplate(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteTemplateRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ExportTemplate Export a template as an image archive.
+//
+// Streams the image of a template as a tar archive. The archive is an
+// OCI image layout and also a Docker archive, so `docker load` and
+// `importTemplate` read it. The daemon first looks for secret values
+// and placeholders in the image, and answers `conflict` when it finds
+// one.
+//
+// Corresponds with GET /v1/templates/{id}/archive (the `ExportTemplate` operationId).
+func (c *Client) ExportTemplate(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewExportTemplateRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -9456,6 +10744,156 @@ func (c *Client) RemoveVolume(ctx context.Context, name string, params *RemoveVo
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewListAgentsRequest constructs an http.Request for the ListAgents method
+func NewListAgentsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddAgentRequest calls the generic AddAgent builder with application/json body
+func NewAddAgentRequest(server string, params *AddAgentParams, body AddAgentJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddAgentRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewAddAgentRequestWithBody constructs an http.Request for the AddAgent method, with any body, and a specified content type
+func NewAddAgentRequestWithBody(server string, params *AddAgentParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewRemoveAgentRequest constructs an http.Request for the RemoveAgent method
+func NewRemoveAgentRequest(server string, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetAgentRequest constructs an http.Request for the GetAgent method
+func NewGetAgentRequest(server string, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
 }
 
 // NewListApprovalsRequest constructs an http.Request for the ListApprovals method
@@ -10451,6 +11889,46 @@ func NewStartMcpLoginRequestWithBody(server string, scope McpScope, name McpName
 	return req, nil
 }
 
+// NewCheckModelRequest calls the generic CheckModel builder with application/json body
+func NewCheckModelRequest(server string, body CheckModelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCheckModelRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCheckModelRequestWithBody constructs an http.Request for the CheckModel method, with any body, and a specified content type
+func NewCheckModelRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/models/check"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewCancelOperationRequest constructs an http.Request for the CancelOperation method
 func NewCancelOperationRequest(server string, id string) (*http.Request, error) {
 	var err error
@@ -10486,7 +11964,7 @@ func NewCancelOperationRequest(server string, id string) (*http.Request, error) 
 }
 
 // NewGetOperationRequest constructs an http.Request for the GetOperation method
-func NewGetOperationRequest(server string, id string) (*http.Request, error) {
+func NewGetOperationRequest(server string, id string, params *GetOperationParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -10509,6 +11987,45 @@ func NewGetOperationRequest(server string, id string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Wait != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "wait", *params.Wait, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Revision != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "revision", *params.Revision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -12392,6 +13909,53 @@ func NewGetSandboxKitRequest(server string, id SandboxID) (*http.Request, error)
 	return req, nil
 }
 
+// NewRenewLeaseRequest calls the generic RenewLease builder with application/json body
+func NewRenewLeaseRequest(server string, id SandboxID, body RenewLeaseJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRenewLeaseRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewRenewLeaseRequestWithBody constructs an http.Request for the RenewLease method, with any body, and a specified content type
+func NewRenewLeaseRequestWithBody(server string, id SandboxID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/lease"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetSandboxLogsRequest constructs an http.Request for the GetSandboxLogs method
 func NewGetSandboxLogsRequest(server string, id SandboxID, params *GetSandboxLogsParams) (*http.Request, error) {
 	var err error
@@ -12746,6 +14310,53 @@ func NewRecreateSandboxRequestWithBody(server string, id SandboxID, params *Recr
 		}
 
 	}
+
+	return req, nil
+}
+
+// NewReleaseBuilderRequest calls the generic ReleaseBuilder builder with application/json body
+func NewReleaseBuilderRequest(server string, id SandboxID, body ReleaseBuilderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReleaseBuilderRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewReleaseBuilderRequestWithBody constructs an http.Request for the ReleaseBuilder method, with any body, and a specified content type
+func NewReleaseBuilderRequestWithBody(server string, id SandboxID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/sandboxes/" + pathParam0 + "/release"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -13435,6 +15046,33 @@ func NewListServicesRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewClearBuildCacheRequest constructs an http.Request for the ClearBuildCache method
+func NewClearBuildCacheRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/system/build-cache"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetDiskUsageRequest constructs an http.Request for the GetDiskUsage method
 func NewGetDiskUsageRequest(server string) (*http.Request, error) {
 	var err error
@@ -13560,6 +15198,72 @@ func NewListDriverPluginsRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetDaemonProfileRequest constructs an http.Request for the GetDaemonProfile method
+func NewGetDaemonProfileRequest(server string, params *GetDaemonProfileParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/system/profile"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Kind != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "kind", *params.Kind, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Seconds != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "seconds", *params.Seconds, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -14093,6 +15797,61 @@ func NewPullTemplateRequestWithBody(server string, params *PullTemplateParams, c
 	return req, nil
 }
 
+// NewPushTemplateRequest calls the generic PushTemplate builder with application/json body
+func NewPushTemplateRequest(server string, params *PushTemplateParams, body PushTemplateJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPushTemplateRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPushTemplateRequestWithBody constructs an http.Request for the PushTemplate method, with any body, and a specified content type
+func NewPushTemplateRequestWithBody(server string, params *PushTemplateParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/templates/push"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewSaveTemplateRequest calls the generic SaveTemplate builder with application/json body
 func NewSaveTemplateRequest(server string, params *SaveTemplateParams, body SaveTemplateJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -14175,6 +15934,40 @@ func NewDeleteTemplateRequest(server string, id string) (*http.Request, error) {
 	}
 
 	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewExportTemplateRequest constructs an http.Request for the ExportTemplate method
+func NewExportTemplateRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/templates/" + pathParam0 + "/archive"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -14469,6 +16262,86 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// ListAgentsWithResponse List the agents.
+	//
+	// Lists the agents that `createSandbox` accepts, sorted by name: the
+	// built-in agents and the agents of the user. An agent of the user
+	// comes from an agent file (`addAgent`). A file with the name of a
+	// built-in agent changes that agent.
+	//
+	// The texts of an agent file can come from the internet, so they are
+	// untrusted. Show them only as escaped text.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/agents (the `ListAgents` operationId).
+	ListAgentsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAgentsResponse, error)
+
+	// AddAgentWithBodyWithResponse Add an agent of the user.
+	//
+	// Checks an agent file and keeps it on the daemon host. New sandboxes
+	// can then use the agent. The sandboxes that exist do not change.
+	//
+	// The file gives the agent network hosts, credential services and
+	// commands. Before a client sends a file that the user did not write,
+	// it must show them (`AgentInfo`) and ask the user. It must also show
+	// the content of `files` and `workspace_trust`, and refuse an image or
+	// a kit in a path of the daemon host (`oci-layout:`,
+	// `docker-archive:`).
+	//
+	// A file that is not valid gives `invalid_argument`. The message has
+	// the line and the column of the first errors. When an agent file with
+	// the same name exists, the answer is `conflict`, unless `replace` is
+	// true.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+	AddAgentWithBodyWithResponse(ctx context.Context, params *AddAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddAgentResponse, error)
+
+	// AddAgentWithResponse Add an agent of the user.
+	//
+	// Checks an agent file and keeps it on the daemon host. New sandboxes
+	// can then use the agent. The sandboxes that exist do not change.
+	//
+	// The file gives the agent network hosts, credential services and
+	// commands. Before a client sends a file that the user did not write,
+	// it must show them (`AgentInfo`) and ask the user. It must also show
+	// the content of `files` and `workspace_trust`, and refuse an image or
+	// a kit in a path of the daemon host (`oci-layout:`,
+	// `docker-archive:`).
+	//
+	// A file that is not valid gives `invalid_argument`. The message has
+	// the line and the column of the first errors. When an agent file with
+	// the same name exists, the answer is `conflict`, unless `replace` is
+	// true.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+	AddAgentWithResponse(ctx context.Context, params *AddAgentParams, body AddAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*AddAgentResponse, error)
+
+	// RemoveAgentWithResponse Remove the agent file of an agent.
+	//
+	// Removes the file, and the templates that the daemon made from it and
+	// that no sandbox uses. The sandboxes that exist keep the agent. A
+	// built-in agent that the file changed gets its own values back. A
+	// built-in agent with no agent file gives `not_found`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/agents/{name} (the `RemoveAgent` operationId).
+	RemoveAgentWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*RemoveAgentResponse, error)
+
+	// GetAgentWithResponse Get one agent.
+	//
+	// Also returns the text of the agent file, in `definition`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/agents/{name} (the `GetAgent` operationId).
+	GetAgentWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*GetAgentResponse, error)
+
 	// ListApprovalsWithResponse List connections that wait for approval.
 	//
 	// Returns the approvals that wait for an answer. Below the scope
@@ -14500,7 +16373,8 @@ type ClientWithResponsesInterface interface {
 	// continue after a sequence number. The event types are
 	// `sandbox.state`, `network.decision`, `approval.requested`,
 	// `approval.resolved`, `alert`, `operation`, `port.state`,
-	// `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+	// `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+	// `oauth.login`,
 	// `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
 	// `org.policy`, `display.connected` and `display.disconnected`.
 	//
@@ -14512,6 +16386,12 @@ type ClientWithResponsesInterface interface {
 	// `port.state` tells that a published port changed its state. Its data
 	// has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
 	// `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+	//
+	// `port.listen` tells that a program in a sandbox started or stopped
+	// to listen on a TCP port. The port is not published because of it.
+	// Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+	// `process` and `agent`, as in `ListeningPort`. The data comes from
+	// the guest.
 	//
 	// `ssh.signature` tells the result of a signature request through the
 	// forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -14841,14 +16721,49 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/mcp/servers/{scope}/{name}/login (the `StartMcpLogin` operationId).
 	StartMcpLoginWithResponse(ctx context.Context, scope McpScope, name McpName, params *StartMcpLoginParams, body StartMcpLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*StartMcpLoginResponse, error)
 
+	// CheckModelWithBodyWithResponse Check a model server for an agent.
+	//
+	// Does the check of `createSandbox` for the model server of a new
+	// sandbox, and makes no sandbox. The answer has the server and the
+	// model that the sandbox gets, and the models of the server.
+	//
+	// The error is the error of the create: `unavailable` when the server
+	// does not answer, and `invalid_argument` when it does not have the
+	// model or when the agent cannot use it. The message names the server
+	// and the model. As for `createSandbox`, a server that is not
+	// OpenRouter with its usual URL needs a token with the scope `admin`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+	CheckModelWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckModelResponse, error)
+
+	// CheckModelWithResponse Check a model server for an agent.
+	//
+	// Does the check of `createSandbox` for the model server of a new
+	// sandbox, and makes no sandbox. The answer has the server and the
+	// model that the sandbox gets, and the models of the server.
+	//
+	// The error is the error of the create: `unavailable` when the server
+	// does not answer, and `invalid_argument` when it does not have the
+	// model or when the agent cannot use it. The message names the server
+	// and the model. As for `createSandbox`, a server that is not
+	// OpenRouter with its usual URL needs a token with the scope `admin`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+	CheckModelWithResponse(ctx context.Context, body CheckModelJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckModelResponse, error)
+
 	// CancelOperationWithResponse Cancel a long operation.
 	//
 	// Cancels an operation that has not ended. These kinds can be
 	// cancelled: `sandbox.create`, `secret.login`, `template.pull`,
-	// `template.save`, `template.import`, `sandbox.import`, `kit.pull` and
-	// `mcp.login`. The operation then ends in the state `failed`, with the
-	// error code `conflict` and the message "the operation was cancelled".
-	// An operation of another kind, or an operation that has ended, gives
+	// `template.save`, `template.push`, `template.import`,
+	// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then ends
+	// in the state `failed`, with the error code `conflict` and the message
+	// "the operation was cancelled". An operation of another kind, or an
+	// operation that has ended, gives
 	// `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
 	// a token needs the scope `admin`.
 	//
@@ -14866,10 +16781,18 @@ type ClientWithResponsesInterface interface {
 	// Returns the operation. Below the scope `admin`, the answer has no
 	// `login`.
 	//
+	// With `wait`, the call waits for a change of the operation. It
+	// answers when `revision` of the operation is not the value of the
+	// parameter `revision`, when the operation has ended, or when the time
+	// is over. To follow an operation, send `wait` and the `revision` of
+	// the last answer. With no `revision` parameter, the first call
+	// answers at once. A daemon that does not know `wait` answers at once,
+	// and its operation has no `revision`: then wait between the calls.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/operations/{id} (the `GetOperation` operationId).
-	GetOperationWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetOperationResponse, error)
+	GetOperationWithResponse(ctx context.Context, id string, params *GetOperationParams, reqEditors ...RequestEditorFn) (*GetOperationResponse, error)
 
 	// SubmitOperationCodeWithBodyWithResponse Give the code of a manual OAuth login.
 	//
@@ -15053,6 +16976,11 @@ type ClientWithResponsesInterface interface {
 	// workspace, the sources of `mounts` and the base of `worktree` must
 	// be in the roots of the token.
 	//
+	// With `builder`, the answer is the operation of a builder sandbox.
+	// Only `agent` (`shell`), `template`, `backend`, `resources` and
+	// `pull` can have a value then. When the operation fails with the
+	// reason `builder_lost`, send the request again one time.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/sandboxes (the `CreateSandbox` operationId).
@@ -15074,6 +17002,11 @@ type ClientWithResponsesInterface interface {
 	// and the host paths of `kit_options`. With a `run` token, the
 	// workspace, the sources of `mounts` and the base of `worktree` must
 	// be in the roots of the token.
+	//
+	// With `builder`, the answer is the operation of a builder sandbox.
+	// Only `agent` (`shell`), `template`, `backend`, `resources` and
+	// `pull` can have a value then. When the operation fails with the
+	// reason `builder_lost`, send the request again one time.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -15386,6 +17319,28 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/sandboxes/{id}/kit (the `GetSandboxKit` operationId).
 	GetSandboxKitWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*GetSandboxKitResponse, error)
 
+	// RenewLeaseWithBodyWithResponse Renew the lease of a builder sandbox.
+	//
+	// Starts the lease time of a builder sandbox again. When the lease
+	// ended, or when the lease is not the one of the builder, the answer
+	// is `conflict`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+	RenewLeaseWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewLeaseResponse, error)
+
+	// RenewLeaseWithResponse Renew the lease of a builder sandbox.
+	//
+	// Starts the lease time of a builder sandbox again. When the lease
+	// ended, or when the lease is not the one of the builder, the answer
+	// is `conflict`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+	RenewLeaseWithResponse(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewLeaseResponse, error)
+
 	// GetSandboxLogsWithResponse Read the logs of a sandbox.
 	//
 	// Gives the output of the agent session and the log of the helper
@@ -15453,6 +17408,13 @@ type ClientWithResponsesInterface interface {
 	// the host port at once. When the sandbox is stopped, the daemon opens
 	// the host port at the next start.
 	//
+	// With `host_port` 0, the daemon selects a free host port: the number
+	// of the guest port when it is free, else a port from the system. The
+	// answer has the host port. The daemon keeps it in the record, so the
+	// host port stays the same when the sandbox or the daemon starts again.
+	// When the guest port already has a record with the same host address,
+	// the answer is that record.
+	//
 	// A publish that is identical to a record gives `201` and the record
 	// again. If the port of that record has the state `failed`, the daemon
 	// tries to open it again. The daemon ignores the read-only fields in the
@@ -15475,6 +17437,13 @@ type ClientWithResponsesInterface interface {
 	// The daemon keeps the record. When the sandbox runs, the daemon opens
 	// the host port at once. When the sandbox is stopped, the daemon opens
 	// the host port at the next start.
+	//
+	// With `host_port` 0, the daemon selects a free host port: the number
+	// of the guest port when it is free, else a port from the system. The
+	// answer has the host port. The daemon keeps it in the record, so the
+	// host port stays the same when the sandbox or the daemon starts again.
+	// When the guest port already has a record with the same host address,
+	// the answer is that record.
 	//
 	// A publish that is identical to a record gives `201` and the record
 	// again. If the port of that record has the state `failed`, the daemon
@@ -15516,6 +17485,30 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/sandboxes/{id}/recreate (the `RecreateSandbox` operationId).
 	RecreateSandboxWithResponse(ctx context.Context, id SandboxID, params *RecreateSandboxParams, body RecreateSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*RecreateSandboxResponse, error)
+
+	// ReleaseBuilderWithBodyWithResponse End the lease of a builder sandbox at the end of a build.
+	//
+	// A builder with a build cache stops, and the next build gets it.
+	// Another builder goes. With `keep`, the builder becomes an ordinary
+	// sandbox and runs on. You do not have to wait for the end of the
+	// operation.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+	ReleaseBuilderWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseBuilderResponse, error)
+
+	// ReleaseBuilderWithResponse End the lease of a builder sandbox at the end of a build.
+	//
+	// A builder with a build cache stops, and the next build gets it.
+	// Another builder goes. With `keep`, the builder becomes an ordinary
+	// sandbox and runs on. You do not have to wait for the end of the
+	// operation.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+	ReleaseBuilderWithResponse(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseBuilderResponse, error)
 
 	// RestartSandboxWithResponse Stop a sandbox and start it again.
 	//
@@ -15774,6 +17767,16 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /v1/services (the `ListServices` operationId).
 	ListServicesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListServicesResponse, error)
 
+	// ClearBuildCacheWithResponse Remove the build cache.
+	//
+	// Removes the builder sandboxes that keep the build cache and that no
+	// build uses.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/system/build-cache (the `ClearBuildCache` operationId).
+	ClearBuildCacheWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ClearBuildCacheResponse, error)
+
 	// GetDiskUsageWithResponse Get disk usage of templates and sandboxes.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -15808,6 +17811,22 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /v1/system/plugins (the `ListDriverPlugins` operationId).
 	ListDriverPluginsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListDriverPluginsResponse, error)
+
+	// GetDaemonProfileWithResponse Record a performance profile of the daemon.
+	//
+	// Records a profile of the daemon process in the format of the Go tool
+	// `pprof`. The profile has names of functions of the daemon, and
+	// counts. It has no secrets, no names of sandboxes and no data of
+	// users.
+	//
+	// Only the local socket has this operation. On the remote socket and
+	// on the TLS listener, the answer is `forbidden`. While the daemon
+	// records a CPU profile, another one gives `conflict`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/system/profile (the `GetDaemonProfile` operationId).
+	GetDaemonProfileWithResponse(ctx context.Context, params *GetDaemonProfileParams, reqEditors ...RequestEditorFn) (*GetDaemonProfileResponse, error)
 
 	// ReloadDaemonWithResponse Read the settings and the policy again.
 	//
@@ -16004,6 +18023,32 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/templates/pull (the `PullTemplate` operationId).
 	PullTemplateWithResponse(ctx context.Context, params *PullTemplateParams, body PullTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*PullTemplateResponse, error)
 
+	// PushTemplateWithBodyWithResponse Push a template to a registry.
+	//
+	// Copies a template to a registry, with the registry credentials of
+	// the host user (the Docker configuration and its credential
+	// helpers). The daemon first looks for secret values and placeholders
+	// in the image, and refuses the push with `conflict` when it finds
+	// one. The operation has the kind `template.push`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+	PushTemplateWithBodyWithResponse(ctx context.Context, params *PushTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PushTemplateResponse, error)
+
+	// PushTemplateWithResponse Push a template to a registry.
+	//
+	// Copies a template to a registry, with the registry credentials of
+	// the host user (the Docker configuration and its credential
+	// helpers). The daemon first looks for secret values and placeholders
+	// in the image, and refuses the push with `conflict` when it finds
+	// one. The operation has the kind `template.push`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+	PushTemplateWithResponse(ctx context.Context, params *PushTemplateParams, body PushTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*PushTemplateResponse, error)
+
 	// SaveTemplateWithBodyWithResponse Save a sandbox as a template.
 	//
 	// Makes a new template from a sandbox: the template of the sandbox,
@@ -16048,6 +18093,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with DELETE /v1/templates/{id} (the `DeleteTemplate` operationId).
 	DeleteTemplateWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*DeleteTemplateResponse, error)
+
+	// ExportTemplateWithResponse Export a template as an image archive.
+	//
+	// Streams the image of a template as a tar archive. The archive is an
+	// OCI image layout and also a Docker archive, so `docker load` and
+	// `importTemplate` read it. The daemon first looks for secret values
+	// and placeholders in the image, and answers `conflict` when it finds
+	// one.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/templates/{id}/archive (the `ExportTemplate` operationId).
+	ExportTemplateWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*ExportTemplateResponse, error)
 
 	// ListTokensWithResponse List the API tokens.
 	//
@@ -16110,6 +18168,191 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with DELETE /v1/volumes/{name} (the `RemoveVolume` operationId).
 	RemoveVolumeWithResponse(ctx context.Context, name string, params *RemoveVolumeParams, reqEditors ...RequestEditorFn) (*RemoveVolumeResponse, error)
+}
+
+type ListAgentsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]AgentInfo
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAgentsResponse) GetJSON200() *[]AgentInfo {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListAgentsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAgentsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAgentsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAgentsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAgentsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AddAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AgentInfo
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddAgentResponse) GetJSON201() *AgentInfo {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AddAgentResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RemoveAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RemoveAgentResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentInfo
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAgentResponse) GetJSON200() *AgentInfo {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetAgentResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type ListApprovalsResponse struct {
@@ -17065,6 +19308,54 @@ func (r StartMcpLoginResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r StartMcpLoginResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CheckModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelCheckResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckModelResponse) GetJSON200() *ModelCheckResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CheckModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckModelResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -18647,6 +20938,47 @@ func (r GetSandboxKitResponse) ContentType() string {
 	return ""
 }
 
+type RenewLeaseResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RenewLeaseResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RenewLeaseResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RenewLeaseResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RenewLeaseResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RenewLeaseResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSandboxLogsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -18957,6 +21289,54 @@ func (r RecreateSandboxResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RecreateSandboxResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReleaseBuilderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r ReleaseBuilderResponse) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ReleaseBuilderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReleaseBuilderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReleaseBuilderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReleaseBuilderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReleaseBuilderResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -19621,6 +22001,54 @@ func (r ListServicesResponse) ContentType() string {
 	return ""
 }
 
+type ClearBuildCacheResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BuildCacheClear
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ClearBuildCacheResponse) GetJSON200() *BuildCacheClear {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ClearBuildCacheResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ClearBuildCacheResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ClearBuildCacheResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ClearBuildCacheResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ClearBuildCacheResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetDiskUsageResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -19855,6 +22283,47 @@ func (r ListDriverPluginsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListDriverPluginsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetDaemonProfileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetDaemonProfileResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetDaemonProfileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetDaemonProfileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetDaemonProfileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetDaemonProfileResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -20430,6 +22899,54 @@ func (r PullTemplateResponse) ContentType() string {
 	return ""
 }
 
+type PushTemplateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *Operation
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r PushTemplateResponse) GetJSON202() *Operation {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PushTemplateResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PushTemplateResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PushTemplateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PushTemplateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PushTemplateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type SaveTemplateResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -20513,6 +23030,47 @@ func (r DeleteTemplateResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r DeleteTemplateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ExportTemplateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ExportTemplateResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ExportTemplateResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ExportTemplateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ExportTemplateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ExportTemplateResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -20745,6 +23303,116 @@ func (r RemoveVolumeResponse) ContentType() string {
 	return ""
 }
 
+// ListAgentsWithResponse List the agents.
+//
+// Lists the agents that `createSandbox` accepts, sorted by name: the
+// built-in agents and the agents of the user. An agent of the user
+// comes from an agent file (`addAgent`). A file with the name of a
+// built-in agent changes that agent.
+//
+// The texts of an agent file can come from the internet, so they are
+// untrusted. Show them only as escaped text.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/agents (the `ListAgents` operationId).
+func (c *ClientWithResponses) ListAgentsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAgentsResponse, error) {
+	rsp, err := c.ListAgents(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAgentsResponse(rsp)
+}
+
+// AddAgentWithBodyWithResponse Add an agent of the user.
+//
+// Checks an agent file and keeps it on the daemon host. New sandboxes
+// can then use the agent. The sandboxes that exist do not change.
+//
+// The file gives the agent network hosts, credential services and
+// commands. Before a client sends a file that the user did not write,
+// it must show them (`AgentInfo`) and ask the user. It must also show
+// the content of `files` and `workspace_trust`, and refuse an image or
+// a kit in a path of the daemon host (`oci-layout:`,
+// `docker-archive:`).
+//
+// A file that is not valid gives `invalid_argument`. The message has
+// the line and the column of the first errors. When an agent file with
+// the same name exists, the answer is `conflict`, unless `replace` is
+// true.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+func (c *ClientWithResponses) AddAgentWithBodyWithResponse(ctx context.Context, params *AddAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddAgentResponse, error) {
+	rsp, err := c.AddAgentWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddAgentResponse(rsp)
+}
+
+// AddAgentWithResponse Add an agent of the user.
+//
+// Checks an agent file and keeps it on the daemon host. New sandboxes
+// can then use the agent. The sandboxes that exist do not change.
+//
+// The file gives the agent network hosts, credential services and
+// commands. Before a client sends a file that the user did not write,
+// it must show them (`AgentInfo`) and ask the user. It must also show
+// the content of `files` and `workspace_trust`, and refuse an image or
+// a kit in a path of the daemon host (`oci-layout:`,
+// `docker-archive:`).
+//
+// A file that is not valid gives `invalid_argument`. The message has
+// the line and the column of the first errors. When an agent file with
+// the same name exists, the answer is `conflict`, unless `replace` is
+// true.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+func (c *ClientWithResponses) AddAgentWithResponse(ctx context.Context, params *AddAgentParams, body AddAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*AddAgentResponse, error) {
+	rsp, err := c.AddAgent(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddAgentResponse(rsp)
+}
+
+// RemoveAgentWithResponse Remove the agent file of an agent.
+//
+// Removes the file, and the templates that the daemon made from it and
+// that no sandbox uses. The sandboxes that exist keep the agent. A
+// built-in agent that the file changed gets its own values back. A
+// built-in agent with no agent file gives `not_found`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/agents/{name} (the `RemoveAgent` operationId).
+func (c *ClientWithResponses) RemoveAgentWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*RemoveAgentResponse, error) {
+	rsp, err := c.RemoveAgent(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveAgentResponse(rsp)
+}
+
+// GetAgentWithResponse Get one agent.
+//
+// Also returns the text of the agent file, in `definition`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/agents/{name} (the `GetAgent` operationId).
+func (c *ClientWithResponses) GetAgentWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*GetAgentResponse, error) {
+	rsp, err := c.GetAgent(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAgentResponse(rsp)
+}
+
 // ListApprovalsWithResponse List connections that wait for approval.
 //
 // Returns the approvals that wait for an answer. Below the scope
@@ -20794,7 +23462,8 @@ func (c *ClientWithResponses) AnswerApprovalWithResponse(ctx context.Context, id
 // continue after a sequence number. The event types are
 // `sandbox.state`, `network.decision`, `approval.requested`,
 // `approval.resolved`, `alert`, `operation`, `port.state`,
-// `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+// `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+// `oauth.login`,
 // `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
 // `org.policy`, `display.connected` and `display.disconnected`.
 //
@@ -20806,6 +23475,12 @@ func (c *ClientWithResponses) AnswerApprovalWithResponse(ctx context.Context, id
 // `port.state` tells that a published port changed its state. Its data
 // has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
 // `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+//
+// `port.listen` tells that a program in a sandbox started or stopped
+// to listen on a TCP port. The port is not published because of it.
+// Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+// `process` and `agent`, as in `ListeningPort`. The data comes from
+// the guest.
 //
 // `ssh.signature` tells the result of a signature request through the
 // forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -21279,14 +23954,61 @@ func (c *ClientWithResponses) StartMcpLoginWithResponse(ctx context.Context, sco
 	return ParseStartMcpLoginResponse(rsp)
 }
 
+// CheckModelWithBodyWithResponse Check a model server for an agent.
+//
+// Does the check of `createSandbox` for the model server of a new
+// sandbox, and makes no sandbox. The answer has the server and the
+// model that the sandbox gets, and the models of the server.
+//
+// The error is the error of the create: `unavailable` when the server
+// does not answer, and `invalid_argument` when it does not have the
+// model or when the agent cannot use it. The message names the server
+// and the model. As for `createSandbox`, a server that is not
+// OpenRouter with its usual URL needs a token with the scope `admin`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+func (c *ClientWithResponses) CheckModelWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckModelResponse, error) {
+	rsp, err := c.CheckModelWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckModelResponse(rsp)
+}
+
+// CheckModelWithResponse Check a model server for an agent.
+//
+// Does the check of `createSandbox` for the model server of a new
+// sandbox, and makes no sandbox. The answer has the server and the
+// model that the sandbox gets, and the models of the server.
+//
+// The error is the error of the create: `unavailable` when the server
+// does not answer, and `invalid_argument` when it does not have the
+// model or when the agent cannot use it. The message names the server
+// and the model. As for `createSandbox`, a server that is not
+// OpenRouter with its usual URL needs a token with the scope `admin`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+func (c *ClientWithResponses) CheckModelWithResponse(ctx context.Context, body CheckModelJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckModelResponse, error) {
+	rsp, err := c.CheckModel(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckModelResponse(rsp)
+}
+
 // CancelOperationWithResponse Cancel a long operation.
 //
 // Cancels an operation that has not ended. These kinds can be
 // cancelled: `sandbox.create`, `secret.login`, `template.pull`,
-// `template.save`, `template.import`, `sandbox.import`, `kit.pull` and
-// `mcp.login`. The operation then ends in the state `failed`, with the
-// error code `conflict` and the message "the operation was cancelled".
-// An operation of another kind, or an operation that has ended, gives
+// `template.save`, `template.push`, `template.import`,
+// `sandbox.import`, `kit.pull` and `mcp.login`. The operation then ends
+// in the state `failed`, with the error code `conflict` and the message
+// "the operation was cancelled". An operation of another kind, or an
+// operation that has ended, gives
 // `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
 // a token needs the scope `admin`.
 //
@@ -21310,11 +24032,19 @@ func (c *ClientWithResponses) CancelOperationWithResponse(ctx context.Context, i
 // Returns the operation. Below the scope `admin`, the answer has no
 // `login`.
 //
+// With `wait`, the call waits for a change of the operation. It
+// answers when `revision` of the operation is not the value of the
+// parameter `revision`, when the operation has ended, or when the time
+// is over. To follow an operation, send `wait` and the `revision` of
+// the last answer. With no `revision` parameter, the first call
+// answers at once. A daemon that does not know `wait` answers at once,
+// and its operation has no `revision`: then wait between the calls.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/operations/{id} (the `GetOperation` operationId).
-func (c *ClientWithResponses) GetOperationWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetOperationResponse, error) {
-	rsp, err := c.GetOperation(ctx, id, reqEditors...)
+func (c *ClientWithResponses) GetOperationWithResponse(ctx context.Context, id string, params *GetOperationParams, reqEditors ...RequestEditorFn) (*GetOperationResponse, error) {
+	rsp, err := c.GetOperation(ctx, id, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -21611,6 +24341,11 @@ func (c *ClientWithResponses) ListSandboxesWithResponse(ctx context.Context, par
 // workspace, the sources of `mounts` and the base of `worktree` must
 // be in the roots of the token.
 //
+// With `builder`, the answer is the operation of a builder sandbox.
+// Only `agent` (`shell`), `template`, `backend`, `resources` and
+// `pull` can have a value then. When the operation fails with the
+// reason `builder_lost`, send the request again one time.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/sandboxes (the `CreateSandbox` operationId).
@@ -21638,6 +24373,11 @@ func (c *ClientWithResponses) CreateSandboxWithBodyWithResponse(ctx context.Cont
 // and the host paths of `kit_options`. With a `run` token, the
 // workspace, the sources of `mounts` and the base of `worktree` must
 // be in the roots of the token.
+//
+// With `builder`, the answer is the operation of a builder sandbox.
+// Only `agent` (`shell`), `template`, `backend`, `resources` and
+// `pull` can have a value then. When the operation fails with the
+// reason `builder_lost`, send the request again one time.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -22088,6 +24828,40 @@ func (c *ClientWithResponses) GetSandboxKitWithResponse(ctx context.Context, id 
 	return ParseGetSandboxKitResponse(rsp)
 }
 
+// RenewLeaseWithBodyWithResponse Renew the lease of a builder sandbox.
+//
+// Starts the lease time of a builder sandbox again. When the lease
+// ended, or when the lease is not the one of the builder, the answer
+// is `conflict`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+func (c *ClientWithResponses) RenewLeaseWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewLeaseResponse, error) {
+	rsp, err := c.RenewLeaseWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenewLeaseResponse(rsp)
+}
+
+// RenewLeaseWithResponse Renew the lease of a builder sandbox.
+//
+// Starts the lease time of a builder sandbox again. When the lease
+// ended, or when the lease is not the one of the builder, the answer
+// is `conflict`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/lease (the `RenewLease` operationId).
+func (c *ClientWithResponses) RenewLeaseWithResponse(ctx context.Context, id SandboxID, body RenewLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewLeaseResponse, error) {
+	rsp, err := c.RenewLease(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRenewLeaseResponse(rsp)
+}
+
 // GetSandboxLogsWithResponse Read the logs of a sandbox.
 //
 // Gives the output of the agent session and the log of the helper
@@ -22179,6 +24953,13 @@ func (c *ClientWithResponses) ListPortsWithResponse(ctx context.Context, id Sand
 // the host port at once. When the sandbox is stopped, the daemon opens
 // the host port at the next start.
 //
+// With `host_port` 0, the daemon selects a free host port: the number
+// of the guest port when it is free, else a port from the system. The
+// answer has the host port. The daemon keeps it in the record, so the
+// host port stays the same when the sandbox or the daemon starts again.
+// When the guest port already has a record with the same host address,
+// the answer is that record.
+//
 // A publish that is identical to a record gives `201` and the record
 // again. If the port of that record has the state `failed`, the daemon
 // tries to open it again. The daemon ignores the read-only fields in the
@@ -22207,6 +24988,13 @@ func (c *ClientWithResponses) PublishPortWithBodyWithResponse(ctx context.Contex
 // The daemon keeps the record. When the sandbox runs, the daemon opens
 // the host port at once. When the sandbox is stopped, the daemon opens
 // the host port at the next start.
+//
+// With `host_port` 0, the daemon selects a free host port: the number
+// of the guest port when it is free, else a port from the system. The
+// answer has the host port. The daemon keeps it in the record, so the
+// host port stays the same when the sandbox or the daemon starts again.
+// When the guest port already has a record with the same host address,
+// the answer is that record.
 //
 // A publish that is identical to a record gives `201` and the record
 // again. If the port of that record has the state `failed`, the daemon
@@ -22265,6 +25053,42 @@ func (c *ClientWithResponses) RecreateSandboxWithResponse(ctx context.Context, i
 		return nil, err
 	}
 	return ParseRecreateSandboxResponse(rsp)
+}
+
+// ReleaseBuilderWithBodyWithResponse End the lease of a builder sandbox at the end of a build.
+//
+// A builder with a build cache stops, and the next build gets it.
+// Another builder goes. With `keep`, the builder becomes an ordinary
+// sandbox and runs on. You do not have to wait for the end of the
+// operation.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+func (c *ClientWithResponses) ReleaseBuilderWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReleaseBuilderResponse, error) {
+	rsp, err := c.ReleaseBuilderWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReleaseBuilderResponse(rsp)
+}
+
+// ReleaseBuilderWithResponse End the lease of a builder sandbox at the end of a build.
+//
+// A builder with a build cache stops, and the next build gets it.
+// Another builder goes. With `keep`, the builder becomes an ordinary
+// sandbox and runs on. You do not have to wait for the end of the
+// operation.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/sandboxes/{id}/release (the `ReleaseBuilder` operationId).
+func (c *ClientWithResponses) ReleaseBuilderWithResponse(ctx context.Context, id SandboxID, body ReleaseBuilderJSONRequestBody, reqEditors ...RequestEditorFn) (*ReleaseBuilderResponse, error) {
+	rsp, err := c.ReleaseBuilder(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReleaseBuilderResponse(rsp)
 }
 
 // RestartSandboxWithResponse Stop a sandbox and start it again.
@@ -22626,6 +25450,22 @@ func (c *ClientWithResponses) ListServicesWithResponse(ctx context.Context, reqE
 	return ParseListServicesResponse(rsp)
 }
 
+// ClearBuildCacheWithResponse Remove the build cache.
+//
+// Removes the builder sandboxes that keep the build cache and that no
+// build uses.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/system/build-cache (the `ClearBuildCache` operationId).
+func (c *ClientWithResponses) ClearBuildCacheWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ClearBuildCacheResponse, error) {
+	rsp, err := c.ClearBuildCache(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseClearBuildCacheResponse(rsp)
+}
+
 // GetDiskUsageWithResponse Get disk usage of templates and sandboxes.
 //
 // Returns a wrapper object for the known response body format(s).
@@ -22689,6 +25529,28 @@ func (c *ClientWithResponses) ListDriverPluginsWithResponse(ctx context.Context,
 		return nil, err
 	}
 	return ParseListDriverPluginsResponse(rsp)
+}
+
+// GetDaemonProfileWithResponse Record a performance profile of the daemon.
+//
+// Records a profile of the daemon process in the format of the Go tool
+// `pprof`. The profile has names of functions of the daemon, and
+// counts. It has no secrets, no names of sandboxes and no data of
+// users.
+//
+// Only the local socket has this operation. On the remote socket and
+// on the TLS listener, the answer is `forbidden`. While the daemon
+// records a CPU profile, another one gives `conflict`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/system/profile (the `GetDaemonProfile` operationId).
+func (c *ClientWithResponses) GetDaemonProfileWithResponse(ctx context.Context, params *GetDaemonProfileParams, reqEditors ...RequestEditorFn) (*GetDaemonProfileResponse, error) {
+	rsp, err := c.GetDaemonProfile(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetDaemonProfileResponse(rsp)
 }
 
 // ReloadDaemonWithResponse Read the settings and the policy again.
@@ -22988,6 +25850,44 @@ func (c *ClientWithResponses) PullTemplateWithResponse(ctx context.Context, para
 	return ParsePullTemplateResponse(rsp)
 }
 
+// PushTemplateWithBodyWithResponse Push a template to a registry.
+//
+// Copies a template to a registry, with the registry credentials of
+// the host user (the Docker configuration and its credential
+// helpers). The daemon first looks for secret values and placeholders
+// in the image, and refuses the push with `conflict` when it finds
+// one. The operation has the kind `template.push`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+func (c *ClientWithResponses) PushTemplateWithBodyWithResponse(ctx context.Context, params *PushTemplateParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PushTemplateResponse, error) {
+	rsp, err := c.PushTemplateWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePushTemplateResponse(rsp)
+}
+
+// PushTemplateWithResponse Push a template to a registry.
+//
+// Copies a template to a registry, with the registry credentials of
+// the host user (the Docker configuration and its credential
+// helpers). The daemon first looks for secret values and placeholders
+// in the image, and refuses the push with `conflict` when it finds
+// one. The operation has the kind `template.push`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/templates/push (the `PushTemplate` operationId).
+func (c *ClientWithResponses) PushTemplateWithResponse(ctx context.Context, params *PushTemplateParams, body PushTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*PushTemplateResponse, error) {
+	rsp, err := c.PushTemplate(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePushTemplateResponse(rsp)
+}
+
 // SaveTemplateWithBodyWithResponse Save a sandbox as a template.
 //
 // Makes a new template from a sandbox: the template of the sandbox,
@@ -23049,6 +25949,25 @@ func (c *ClientWithResponses) DeleteTemplateWithResponse(ctx context.Context, id
 		return nil, err
 	}
 	return ParseDeleteTemplateResponse(rsp)
+}
+
+// ExportTemplateWithResponse Export a template as an image archive.
+//
+// Streams the image of a template as a tar archive. The archive is an
+// OCI image layout and also a Docker archive, so `docker load` and
+// `importTemplate` read it. The daemon first looks for secret values
+// and placeholders in the image, and answers `conflict` when it finds
+// one.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/templates/{id}/archive (the `ExportTemplate` operationId).
+func (c *ClientWithResponses) ExportTemplateWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*ExportTemplateResponse, error) {
+	rsp, err := c.ExportTemplate(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseExportTemplateResponse(rsp)
 }
 
 // ListTokensWithResponse List the API tokens.
@@ -23147,6 +26066,134 @@ func (c *ClientWithResponses) RemoveVolumeWithResponse(ctx context.Context, name
 		return nil, err
 	}
 	return ParseRemoveVolumeResponse(rsp)
+}
+
+// ParseListAgentsResponse parses an HTTP response from a ListAgentsWithResponse call
+func ParseListAgentsResponse(rsp *http.Response) (*ListAgentsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAgentsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []AgentInfo
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddAgentResponse parses an HTTP response from a AddAgentWithResponse call
+func ParseAddAgentResponse(rsp *http.Response) (*AddAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddAgentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AgentInfo
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveAgentResponse parses an HTTP response from a RemoveAgentWithResponse call
+func ParseRemoveAgentResponse(rsp *http.Response) (*RemoveAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveAgentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAgentResponse parses an HTTP response from a GetAgentWithResponse call
+func ParseGetAgentResponse(rsp *http.Response) (*GetAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAgentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentInfo
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseListApprovalsResponse parses an HTTP response from a ListApprovalsWithResponse call
@@ -23798,6 +26845,39 @@ func ParseStartMcpLoginResponse(rsp *http.Response) (*StartMcpLoginResponse, err
 			return nil, err
 		}
 		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckModelResponse parses an HTTP response from a CheckModelWithResponse call
+func ParseCheckModelResponse(rsp *http.Response) (*CheckModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelCheckResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -24886,6 +27966,35 @@ func ParseGetSandboxKitResponse(rsp *http.Response) (*GetSandboxKitResponse, err
 	return response, nil
 }
 
+// ParseRenewLeaseResponse parses an HTTP response from a RenewLeaseWithResponse call
+func ParseRenewLeaseResponse(rsp *http.Response) (*RenewLeaseResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RenewLeaseResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSandboxLogsResponse parses an HTTP response from a GetSandboxLogsWithResponse call
 func ParseGetSandboxLogsResponse(rsp *http.Response) (*GetSandboxLogsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -25091,6 +28200,39 @@ func ParseRecreateSandboxResponse(rsp *http.Response) (*RecreateSandboxResponse,
 	}
 
 	response := &RecreateSandboxResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReleaseBuilderResponse parses an HTTP response from a ReleaseBuilderWithResponse call
+func ParseReleaseBuilderResponse(rsp *http.Response) (*ReleaseBuilderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReleaseBuilderResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -25569,6 +28711,39 @@ func ParseListServicesResponse(rsp *http.Response) (*ListServicesResponse, error
 	return response, nil
 }
 
+// ParseClearBuildCacheResponse parses an HTTP response from a ClearBuildCacheWithResponse call
+func ParseClearBuildCacheResponse(rsp *http.Response) (*ClearBuildCacheResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ClearBuildCacheResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BuildCacheClear
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetDiskUsageResponse parses an HTTP response from a GetDiskUsageWithResponse call
 func ParseGetDiskUsageResponse(rsp *http.Response) (*GetDiskUsageResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -25722,6 +28897,32 @@ func ParseListDriverPluginsResponse(rsp *http.Response) (*ListDriverPluginsRespo
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetDaemonProfileResponse parses an HTTP response from a GetDaemonProfileWithResponse call
+func ParseGetDaemonProfileResponse(rsp *http.Response) (*GetDaemonProfileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetDaemonProfileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -26126,6 +29327,39 @@ func ParsePullTemplateResponse(rsp *http.Response) (*PullTemplateResponse, error
 	return response, nil
 }
 
+// ParsePushTemplateResponse parses an HTTP response from a PushTemplateWithResponse call
+func ParsePushTemplateResponse(rsp *http.Response) (*PushTemplateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PushTemplateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest Operation
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseSaveTemplateResponse parses an HTTP response from a SaveTemplateWithResponse call
 func ParseSaveTemplateResponse(rsp *http.Response) (*SaveTemplateResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -26176,6 +29410,32 @@ func ParseDeleteTemplateResponse(rsp *http.Response) (*DeleteTemplateResponse, e
 	case rsp.StatusCode == 204:
 		break // No content-type
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseExportTemplateResponse parses an HTTP response from a ExportTemplateWithResponse call
+func ParseExportTemplateResponse(rsp *http.Response) (*ExportTemplateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ExportTemplateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -26347,6 +29607,18 @@ func ParseRemoveVolumeResponse(rsp *http.Response) (*RemoveVolumeResponse, error
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListAgents List the agents.
+	// (GET /v1/agents)
+	ListAgents(w http.ResponseWriter, r *http.Request)
+	// AddAgent Add an agent of the user.
+	// (POST /v1/agents)
+	AddAgent(w http.ResponseWriter, r *http.Request, params AddAgentParams)
+	// RemoveAgent Remove the agent file of an agent.
+	// (DELETE /v1/agents/{name})
+	RemoveAgent(w http.ResponseWriter, r *http.Request, name string)
+	// GetAgent Get one agent.
+	// (GET /v1/agents/{name})
+	GetAgent(w http.ResponseWriter, r *http.Request, name string)
 	// ListApprovals List connections that wait for approval.
 	// (GET /v1/approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request)
@@ -26410,12 +29682,15 @@ type ServerInterface interface {
 	// StartMcpLogin Start the OAuth login of a remote MCP server on the host.
 	// (POST /v1/mcp/servers/{scope}/{name}/login)
 	StartMcpLogin(w http.ResponseWriter, r *http.Request, scope McpScope, name McpName, params StartMcpLoginParams)
+	// CheckModel Check a model server for an agent.
+	// (POST /v1/models/check)
+	CheckModel(w http.ResponseWriter, r *http.Request)
 	// CancelOperation Cancel a long operation.
 	// (DELETE /v1/operations/{id})
 	CancelOperation(w http.ResponseWriter, r *http.Request, id string)
 	// GetOperation Get a long operation.
 	// (GET /v1/operations/{id})
-	GetOperation(w http.ResponseWriter, r *http.Request, id string)
+	GetOperation(w http.ResponseWriter, r *http.Request, id string, params GetOperationParams)
 	// SubmitOperationCode Give the code of a manual OAuth login.
 	// (POST /v1/operations/{id}/code)
 	SubmitOperationCode(w http.ResponseWriter, r *http.Request, id string, params SubmitOperationCodeParams)
@@ -26512,6 +29787,9 @@ type ServerInterface interface {
 	// GetSandboxKit Get the kits of a sandbox.
 	// (GET /v1/sandboxes/{id}/kit)
 	GetSandboxKit(w http.ResponseWriter, r *http.Request, id SandboxID)
+	// RenewLease Renew the lease of a builder sandbox.
+	// (POST /v1/sandboxes/{id}/lease)
+	RenewLease(w http.ResponseWriter, r *http.Request, id SandboxID)
 	// GetSandboxLogs Read the logs of a sandbox.
 	// (GET /v1/sandboxes/{id}/logs)
 	GetSandboxLogs(w http.ResponseWriter, r *http.Request, id SandboxID, params GetSandboxLogsParams)
@@ -26530,6 +29808,9 @@ type ServerInterface interface {
 	// RecreateSandbox Make the root disk of a kit sandbox again.
 	// (POST /v1/sandboxes/{id}/recreate)
 	RecreateSandbox(w http.ResponseWriter, r *http.Request, id SandboxID, params RecreateSandboxParams)
+	// ReleaseBuilder End the lease of a builder sandbox at the end of a build.
+	// (POST /v1/sandboxes/{id}/release)
+	ReleaseBuilder(w http.ResponseWriter, r *http.Request, id SandboxID)
 	// RestartSandbox Stop a sandbox and start it again.
 	// (POST /v1/sandboxes/{id}/restart)
 	RestartSandbox(w http.ResponseWriter, r *http.Request, id SandboxID, params RestartSandboxParams)
@@ -26572,6 +29853,9 @@ type ServerInterface interface {
 	// ListServices List the built-in credential services.
 	// (GET /v1/services)
 	ListServices(w http.ResponseWriter, r *http.Request)
+	// ClearBuildCache Remove the build cache.
+	// (DELETE /v1/system/build-cache)
+	ClearBuildCache(w http.ResponseWriter, r *http.Request)
 	// GetDiskUsage Get disk usage of templates and sandboxes.
 	// (GET /v1/system/df)
 	GetDiskUsage(w http.ResponseWriter, r *http.Request)
@@ -26587,6 +29871,9 @@ type ServerInterface interface {
 	// ListDriverPlugins List the backend driver plug-ins and their state.
 	// (GET /v1/system/plugins)
 	ListDriverPlugins(w http.ResponseWriter, r *http.Request)
+	// GetDaemonProfile Record a performance profile of the daemon.
+	// (GET /v1/system/profile)
+	GetDaemonProfile(w http.ResponseWriter, r *http.Request, params GetDaemonProfileParams)
 	// ReloadDaemon Read the settings and the policy again.
 	// (POST /v1/system/reload)
 	ReloadDaemon(w http.ResponseWriter, r *http.Request, params ReloadDaemonParams)
@@ -26623,12 +29910,18 @@ type ServerInterface interface {
 	// PullTemplate Pull a template image.
 	// (POST /v1/templates/pull)
 	PullTemplate(w http.ResponseWriter, r *http.Request, params PullTemplateParams)
+	// PushTemplate Push a template to a registry.
+	// (POST /v1/templates/push)
+	PushTemplate(w http.ResponseWriter, r *http.Request, params PushTemplateParams)
 	// SaveTemplate Save a sandbox as a template.
 	// (POST /v1/templates/save)
 	SaveTemplate(w http.ResponseWriter, r *http.Request, params SaveTemplateParams)
 	// DeleteTemplate Remove a template that no sandbox uses.
 	// (DELETE /v1/templates/{id})
 	DeleteTemplate(w http.ResponseWriter, r *http.Request, id string)
+	// ExportTemplate Export a template as an image archive.
+	// (GET /v1/templates/{id}/archive)
+	ExportTemplate(w http.ResponseWriter, r *http.Request, id string)
 	// ListTokens List the API tokens.
 	// (GET /v1/tokens)
 	ListTokens(w http.ResponseWriter, r *http.Request)
@@ -26654,6 +29947,113 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListAgents operation middleware
+func (siw *ServerInterfaceWrapper) ListAgents(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAgents(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddAgent operation middleware
+func (siw *ServerInterfaceWrapper) AddAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AddAgentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddAgent(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveAgent operation middleware
+func (siw *ServerInterfaceWrapper) RemoveAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveAgent(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAgent operation middleware
+func (siw *ServerInterfaceWrapper) GetAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAgent(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListApprovals operation middleware
 func (siw *ServerInterfaceWrapper) ListApprovals(w http.ResponseWriter, r *http.Request) {
@@ -27417,6 +30817,20 @@ func (siw *ServerInterfaceWrapper) StartMcpLogin(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// CheckModel operation middleware
+func (siw *ServerInterfaceWrapper) CheckModel(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckModel(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CancelOperation operation middleware
 func (siw *ServerInterfaceWrapper) CancelOperation(w http.ResponseWriter, r *http.Request) {
 
@@ -27458,8 +30872,37 @@ func (siw *ServerInterfaceWrapper) GetOperation(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetOperationParams
+
+	// ------------- Optional query parameter "wait" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "wait", r.URL.Query(), &params.Wait, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "wait"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "wait", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "revision" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "revision", r.URL.Query(), &params.Revision, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "revision"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "revision", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetOperation(w, r, id)
+		siw.Handler.GetOperation(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -28864,6 +32307,32 @@ func (siw *ServerInterfaceWrapper) GetSandboxKit(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// RenewLease operation middleware
+func (siw *ServerInterfaceWrapper) RenewLease(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenewLease(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSandboxLogs operation middleware
 func (siw *ServerInterfaceWrapper) GetSandboxLogs(w http.ResponseWriter, r *http.Request) {
 
@@ -29122,6 +32591,32 @@ func (siw *ServerInterfaceWrapper) RecreateSandbox(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RecreateSandbox(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReleaseBuilder operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseBuilder(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SandboxID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseBuilder(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -29666,6 +33161,20 @@ func (siw *ServerInterfaceWrapper) ListServices(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// ClearBuildCache operation middleware
+func (siw *ServerInterfaceWrapper) ClearBuildCache(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearBuildCache(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetDiskUsage operation middleware
 func (siw *ServerInterfaceWrapper) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 
@@ -29727,6 +33236,52 @@ func (siw *ServerInterfaceWrapper) ListDriverPlugins(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListDriverPlugins(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDaemonProfile operation middleware
+func (siw *ServerInterfaceWrapper) GetDaemonProfile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetDaemonProfileParams
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "seconds" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "seconds", r.URL.Query(), &params.Seconds, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "seconds"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seconds", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDaemonProfile(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -30101,6 +33656,47 @@ func (siw *ServerInterfaceWrapper) PullTemplate(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// PushTemplate operation middleware
+func (siw *ServerInterfaceWrapper) PushTemplate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PushTemplateParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PushTemplate(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SaveTemplate operation middleware
 func (siw *ServerInterfaceWrapper) SaveTemplate(w http.ResponseWriter, r *http.Request) {
 
@@ -30159,6 +33755,32 @@ func (siw *ServerInterfaceWrapper) DeleteTemplate(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteTemplate(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExportTemplate operation middleware
+func (siw *ServerInterfaceWrapper) ExportTemplate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExportTemplate(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -30466,6 +34088,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/stop", wrapper.StopSandbox)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/restart", wrapper.RestartSandbox)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/logs", wrapper.GetSandboxLogs)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/lease", wrapper.RenewLease)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/release", wrapper.ReleaseBuilder)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/{id}/exec", wrapper.CreateExec)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/execs/{id}", wrapper.GetExec)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/execs/{id}/attach", wrapper.AttachExec)
@@ -30502,12 +34126,16 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/pull", wrapper.PullTemplate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/save", wrapper.SaveTemplate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/prune", wrapper.PruneTemplates)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/templates/push", wrapper.PushTemplate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/templates/{id}/archive", wrapper.ExportTemplate)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/templates/{id}", wrapper.DeleteTemplate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/events", wrapper.GetEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/info", wrapper.GetSystemInfo)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/health", wrapper.GetHealth)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/df", wrapper.GetDiskUsage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/profile", wrapper.GetDaemonProfile)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/system/mirror", wrapper.ClearMirror)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/system/build-cache", wrapper.ClearBuildCache)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/settings", wrapper.GetDaemonSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/system/settings", wrapper.UpdateDaemonSettings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/system/reload", wrapper.ReloadDaemon)
@@ -30523,6 +34151,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/export", wrapper.ExportSandbox)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/import/check", wrapper.CheckSandboxImport)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/import", wrapper.ImportSandbox)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents", wrapper.ListAgents)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents", wrapper.AddAgent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/models/check", wrapper.CheckModel)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/agents/{name}", wrapper.RemoveAgent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents/{name}", wrapper.GetAgent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/kits", wrapper.ListKits)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/kits/pull", wrapper.PullKit)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/kits/inspect", wrapper.InspectKit)
@@ -30558,801 +34191,4 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/system/plugins", wrapper.ListDriverPlugins)
 
 	return m
-}
-
-// Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
-// Stored as a slice of fixed-width chunks rather than one concatenated
-// const string: with thousands of chunks the chained `+` fold is several
-// times slower for the Go compiler than parsing a slice literal.
-var swaggerSpec = []string{
-	"7P37d9vGli8O/iu1OP2D3UNRkuOkc3TXXdOK7SS+tmONpZzcO4f5EiWiSKIFVrFRoGSdczJ/+6z9qAeA",
-	"AglKcpKeb5+1TiwChXru2rVrPz77H6O5WW+MVrq2o7N/jDaykmtVqwp/vc3VemNqpef379Q9PMmVnVfF",
-	"pi6MHp2NzsW8LJSuxY26H4tTURvx4uuvxaYqdC2vSyXOL1+9fSvmK1nJOVQ6Ed+bSkiRXXy8vMrGQk51",
-	"pTZK1iqHOkSl6m2lrahXSiyKytaiUnZjtFVCLmWhxTN4c37xVkQdmeplcavoI/V5rvChfT4RVyslcqnW",
-	"RotiqU3FZaAho7EXP19lk6kejUcFDGelZK6q0Xik5VqNzuLhH8H4xyM7X6m1hIlYy8/vlV7Wq9HZi6+/",
-	"Ho/q+w18Yuuq0MvRb7+NRx/mm5+wnvasQbegBWEW2J8Pry6EVdWtqs5oDr96IUpzp6qjubRKlKqGqRuL",
-	"vFgWtRVS5yI7ysbC1rKqC70Ud0W9EpILCpxgLDtxA9vIehWGhf+MR5X6z21RqXx0VldbFY9tI6Ei+PD/",
-	"+ps8+vvJ0V9+5X+Pfv3Hyfir09/+ZdQz4su52SSGnC1Lcy3LbAy9q6PxS2Glzq/N556+WqxvV2e73bik",
-	"Gt++7vaDX4m3r6Ej0EZPu0V+UKO/jUeOUHHjvKkqU8Efc6NrpWv4U242ZTGX0JPj/7DQnX9ENf5LpRaj",
-	"s9H/4zjsx2N6a4+pNmyltf+0UPBuguPm4lDb+VLp+lJZW1A7m8psVFUX1Dv1Wc1nRZ4YyHikPhf1bG5y",
-	"Fd7+bVToWi1pZ2zLcvQrDHerNXwS6rg2plRSj377LZ65v/nWwje/euIx1/+h5jW0e77ZVOZWlt3eXlfm",
-	"zqpq3yR9R8V8Pb+NR/MKOctM4vwvTLWGv0a5rNVRXeAmSIx/U1TKHvTNytg6vc3hDZF5plV9Z6qbDAgv",
-	"4zFlQnJ3J+LNelPfiwW8tXZ1ZIulzmiv3xR1Nkm127OExSb5+KbQ+b5JdLP3DsriN/W+T94VdTznsI1m",
-	"1Pbu7y5kvbqCcvCRqXomEN60JzDM2cmQ+XLEC+1UZq6s3ds1KvZWLwx8xRwqOanWrvbVdnn542Wx1J/U",
-	"f26VRVq3taxxfpTermGLbJTOocLxSJbA+WGz5EoX+AdRZB7tmtD8nazcLmyfzPxK1EbYlbkb41Spz3K9",
-	"KRX+LcVdUeZzWeWTJDeP9zBuXzcPTPC8bI1t1tg/bqC7tvu5tneq6m76XM0Lx7zcLOHc0MzcJ2ejUlh9",
-	"ZzJQ5tACv2diAhrxhHSGR5LB4rIUc7mR10VZ1PcCmrBTXRsBcokwi8VE/GRqcSvLIsdZxC/rlaoE7C/L",
-	"0kSt1jZJL2v5+S29PH3xrR+CrCp5P/ptzMcdDmAht2UNc6bnajRObA0si8PhoU2meqpZvupslrHIoKaM",
-	"ioIgVFgxN1qrOdQpjC7vJ1Od8SJDOWuEzHMbpq7alsoP2p3bIpPlnby39MVU0yeCDvzow9A73dixu/oH",
-	"RWS9rVSqe1hMlmUoZUkSwk9ByNvquijjzk61rc3GRn0myTErNK7oTFbL7VrpOpuI82Y3kU55dNq0RpRg",
-	"6H48ZqM0D+fnT+9pIMKPY6pLaWvb7apI9nSqk12N28eOir5+Nug+TRO4m+GUqhT9PdXc6XihoX8w41Is",
-	"K6lrTxY3RW2j8e3oNvTqXMBmFtelmd9w+xXxSZwo5OfxUMbCGlHUloh/qtdbW4trxeP4H0Jq2ov4un9x",
-	"cZM6tsIbLHA3GmaCw7SYoudRuxjcOz51w4bmrdnZ07+sZI17jb8UhYVZnYTNfCZkvGVrIyRJGDV8qs1U",
-	"4w6l1ZxE5Asfhr3E14WFqe5klatcXF7+CPsF9pejI/gCyBVrlmJTmWUl16LQDRq9k7q20A8gcn451VyH",
-	"u95AD8e4klhZAYsJdd5oc6dFaZaFhqYaZDzVfhaYNpEcasf2rKdcOPAdsU2Ivs+oG0CJxO21uovpOff9",
-	"l/YGCXdtKgW9wwEUFZH0BMizuWGGdIY3SZPGwpq7NRmNvWBLYlaH3Majz0fw/dGtrOBWYqGimKx+8pXG",
-	"T1ncaD39zrcVP30H7UbEeqlquFDaxJVBw30+T4n74xHIxWZbz6yaG51j+XWhizWM/bQrh7XvB1x1t57U",
-	"vvpOzm+UzlE26/RS3sqihNrS/cxVLYuSSuZ5Qcf9RaOGzoHd6cCN39DtAxmKAsEV1pR4zTsT2bqYV+Z2",
-	"nYlnUtwWVb2VpVjL+arQvA+RSO+0uFGVVuXzsciWt4U1FX6xtao6shs5V+493h425XZZaCyRV8WtqgQ8",
-	"OSr0WFilRPbDmytxfHt6bO9trdbHVNxmzycRRXLHRuMRtTcaj6jcQEKM1gEo6YOvrvXiB1d76/kFN/bb",
-	"eFQW66Im2uoXnNqSkmbVSkIIlHy53s29WQsSSCZJba1LZULOfhiXFIFJTrXjkqSxggrnZq2sWFRmjYWX",
-	"cCLy2ScKlBaqra1VPhGXK3MniprOaCGtUHYuNyoXtfpcExNq7hF3We1MHHLiBGVXWyXuVoq6DZ0rrDD0",
-	"Cz8RG7lkXQ6x9I/n23oFk3Fb5KqKLhfRVkRtS6oX26pM7y4/z3XQ6pFsJRe1CgL+/ssMNBHuMKT2ocEn",
-	"SWCr81K9LuxNl9+QesCmO5wXdLqsrV9zrOpMZJUx9cIelfIeRDbY0lD4qFjLpcKr6/B9gN/Mru/ruEfE",
-	"bb95mbwEY6sHfNGaPTfmZkX9M/fmc620LYxOnCoD1AtUybui9vVgj3oaa5RLrkqQCtz2LLSQYm1u3frQ",
-	"LqxltVS1IzStVN6RddeTzuYCOTbdLrxxEtFNUQscqsUzaAzb9n9dfvyJ9mxK07NZSasGaGIusByu2MI2",
-	"GOqeDz+pxXm1tCkKo1u16jn0em/NYbPCKYb3Z5XDDdoxD2u21VxNHnVd3lYLOVczu5Ivvv4m3cHLH8+P",
-	"Xnz9jZv7jarWBepFBX+9n2HgZI5pcfsJ/TKoibq9sCxZuW70El+HpOSS9cedycE3cKuxhx2dD1GL5oXd",
-	"lPJ+HyW9pmKXxd/TOgsnAnF1rdlI7bxKLbaWDTc4T3gU4SaullIXFiUtsTFlMb8XuVF8vUC9g3QNTWAM",
-	"St8+TvQr8lLNEsLuIKZ7rR4rea5ZK79rAX4x1Q0KjB+gMH601XWTQHZ9/wGKHyRvbUx1QP0XpqrTTIbY",
-	"wd4KPvmC9FUtq3pGqz/gUyh9QYWBfaxkbu5meVH1HOEodwkQEfzGXZgyV5X/SVWEp8Ta8OjHk3ksrumm",
-	"qLfr63AnpvKkS7SqFmsl2eppqpyKZVS1PVAe4K8O4wjWrmaez+zRZaNp6ZXRi4KqUutNyersXV9ecblP",
-	"aoGKa1Pd5EWV7N2do+H0ovjXzYOEJOi9vNyJ/Tha3lPRKGJKbHDKHXwfi/fIgMTE8Chcy1ztZfbVPC0W",
-	"X9PtKfmOGukz6Jk0CdyqyglJe7RcvvbwEdY6pt6GvqWm6BX6B5zPndmlOUU/mjtcQfYiMIumCjBoqFVO",
-	"GiSv+utO3Rz+XICBVc3s9jptCcCjmF66rchtR587urp6fynKwtZKN24xYQ69tn4n4ZsbpcksDtsFfvUt",
-	"Fb3s5bR1JbVNm8qy0sxlSZovgX8La+Y3qiYtIL+o1NrUKrypS5udJYfqtARYFWmtYAJKO1A7EC/7lev2",
-	"e64s+fLy8se+V1fvL0e/tskyTIZbhzT5Ga2crqhLCnN43bkNZPg4E8AbJuJSsS66/aZDge5O220H3gR6",
-	"gzb5RogHTJK2KiXz+323ca7L4m2iVLVq+Lys5Y2yUTlZR341eBSm7+ZEJvv9VqicGwoqoiuFlxpT3Y9J",
-	"Lbsp6qPp9uTkqzl8iX+ptDHb7mCjrbpplHQ4L1VtRQFvZX5EOpBaZMfVVh/zkh5Tzdn+s4G74GfAawdo",
-	"MZIEtrW1WV+CZrm+3Kh5zzGgFoVGqY+IbY5fCYufNdasUptSznnZ8M8VigpTzaYtBbbHrfIkybwS9UsZ",
-	"zJPNiFV6mqUKM2xmqqM66fLBFcD3znqC011Y6GilcqXrArSWhd1ahXWTxop77G03ylU1EW9rshHxu2Yj",
-	"zimCaqE5EH507f5xl/Axmox+KG5VGKmp6O8ML+VA5fArpfdi6b9PyLuVVQFqQL63wg2k1Z2mBT27vPr0",
-	"9uLN7Pzi7ezdm//TlNJiB6rzo//P7Ff478nRX2a//uu/pGi/LY+lHUo+8uh8D22gB9QhSC2gCyg90gRN",
-	"+txVbP9Ga80AV98Yu9wUE6hvoyZzs84m4merwJcPe0csAhVyby/Aelcpa8dsddJBYZCdAfsGQ0n2rxOu",
-	"Gqtjw5f3E2OzLiwuGmrwLoU9mupGl+JKJiL713S1YDLGaqf6WsEtMWt+d+79IpytCr7KmlXVVpWLM7QH",
-	"03TRwhhDuzmuIfBc7DhuTGcPU1Odm7UEQkclZlELNmmWhnw38IC606o6E9m/UuO4A7N/nSyLerW9nhQm",
-	"E7JS2FM0dA73QfjqRZf2iF30nGP4jniY29J3K4XGs70sbDLVzAvBEEpLgaa5iDsWVmTkhZmxpfycXSPF",
-	"XOqpBk8WrPc/t6q6d5Mork1+j5NFvEKZTdkiWWR1pVlOtWG+d6euUXONanVaRrUmrunPV2i6mCtW/0GB",
-	"1tzuvCshZ7uACUjt8U2lFkWftggOZ6+xarOg2piSN+l8peY3fKMEHQSr4RUfkW6uYVrdaTy3R8gWIgdW",
-	"IIMWyyJ3z8ns/3uUZFkp9cRrXP7YhLhbDQZLz0e0sj16r8M0Jt323L0O2lNyvhJYa1BN+v7MV1IvlXiW",
-	"UbPZ8zMuitysNqGmSi1UpTTpDUEw+KjLe+ch2pmU6N6WFAtwebjQmcjktjZZsAGORVYW1zfVVsOft3+H",
-	"/5qN0rfrNZkNnHkxyecXRan2y6N+CqB4sp71fDNbylrdyZ0CaWM9/fEBzs38sXiWreebCf/KnkeNNaTP",
-	"h2iC3PLY2bW0aoa6l/TY/fq5CYAPSFmDT1xF4lnm/56ESoMLM6/e8x100CNnOqJoKhtwuX7du7F+3uSs",
-	"bmm5yf6BlLabQraV7pBCe/8Lo6EZMA98MSpJMq3C3vxs5TIxoaVa1OY2NpV15xXWzJv3PItA1yjnlBMe",
-	"b62yjVNpqtHCK8VmW5ZU3tZmswG7bhZRNLSfiULPy22u/DmEMRRo5/dFjzfVFu6ncH+5dSW9kvFuVZSK",
-	"WwNXIW3H4lrN5dYqUfvBzKUW17w5ZI2F6dAboOVeF1Vldk6YLf7uN95czlcqXCaXha2re0F1wASYWpad",
-	"wVNUw4C+eNIarJtmAw6RQ+LE9tOcHpp/jbJ4oYMfhn+TpdaV3Cbj1RW5udOlkbnKBRpZrZd00L1uuAzi",
-	"tK47h3OQ9ThalYFf3Jpyu+6bNH4JVMCeg+lld+bWQaP+K1bas45tPVJrFmLCaY721zT78PauNL3PK6W0",
-	"J3vZtoCNycnjm5cnn19+e4LBP9++PPn84vSbk65ItFLFclVz9BG5V0HBcfC2evntSWoJ7oq8XjW+g1ai",
-	"7755ebLX8E+VjF0vktPBdNtzCPFbt+WZtHFaPJPEQxa9b2HkZNxbSRtcXIiLFbWvznJFJPJypV7Cw3sZ",
-	"VCBL1OLAhQuvSnOz1ax7yXxTmVC3QEpCK7hzrOQtNHUG5sWSrmu+aErHkBu9yxfDT/fJQ3bWAS51UT8G",
-	"0DC6kLE/VucU9Gb9Qh1oVFIuBqo3EmWAC11YSHZxQzVgVduWRmKneKJ7w/BYHmqoNbmhZE29bkuHeCDw",
-	"QJy3WPcyAn7LyeY7gSMuomo8WsiCnCjzwpI/5TBNfbz6l1D9J19l59X3ro3Om9e+0R57GytSeZp2RYbE",
-	"db8vbN0lSU+Cgw6DuL69pwHVmOqWj+hrbQ+2ybe9Ai3Fv8Lrs4QHunj28uQEnD23Wm7rldI1Wp7ybKqf",
-	"vTw5hTcLU10Xea40Fv4KHmlTzxZmq3N89BIezY1elMWcavzL8/FUZ7Uxs7XU9zOnGoZ3L/7iKihgw0An",
-	"FFTzNTQ21dAP5wiJT78iT9NC16rSssRnJ8+J53UVioWuk8HBZr1GVXQl5DzsZpAw56aq1JzonkMYU/cK",
-	"ZZ1svsPPs2fuydsXlwB5hTVrbsuCWsnZ/aQGwRzPl9osFWqQUN+YwZekNiclqBWyUmeggz5Cv/AZLys6",
-	"y98U3rXdKeG4FKxHCT4tcTl8UJHPuRToARu+CK5Us6222w0wPBWacc5oLY+rqRaOlxTWKeO8QwxXQ8Ph",
-	"eWXtKp5rAusIfXAu7zO3PdhSiP5zPX7zUAt6yHn1puvGXGrohPsuinKIRu1tDTP00NLL7oh9EVa6Sgtt",
-	"auNMKViZqZYzMDz4Pg/wFOI5IDVQqIYKRwvdV1289MLgTIDQwbF7qGNsqEiDU5MzmmCbhbbbxaKYA2nO",
-	"0KzJbaJpOHQaBRMfgICTQcuvIrEJZ43qZWlzZhYLrtDZO6GX2ng/KcGeq/BDFDi7i+KzygXsW/SGSPKA",
-	"Fhudk1eF275JfnrL7iYtCUrWsl/n16Nk2xmgqf5z6M2mWKtG0Z0OcfRgn/MEtM418ydjGmLvlFwWOuFB",
-	"CoHe8FbYQt90NHfG+xUlSBPu/2JRqDInMTjaRN0bRq5KOC1V3piIYfJrXqHqotv5NyRSBzkHxlAaW3vt",
-	"Q1Fb0OiDJlFasQCVw2h8aPssAR3ecVe841TBKnPeMXwzMItwsadHcKs3cws76+Ory+/F6eT0ZHIiKjU3",
-	"VW5jdwqucDQeQfmBEponi++xn5e+jtaLj1gl+hraetYvfeNru/UuOcPonRhqj/6XbDkxbaYIManI6/cr",
-	"rExt5qYnGsC95fjXzNTlJsMexPO9quvNMRa93i5GY/qN2Avj0bLazA9dgQtu9cerq4uLUG3yPTh0p979",
-	"8OniFS4TEnzeCJZKkmdH6Dc3LO9Thw8U+H2HUHD/eDMatx5972tuPo9k/MD+WjsG5rbEYxuGL8pCKzYs",
-	"iMze29LAmf7p+1fi65cvXgp6MuHVOxMfN0pfKZBOQRFYmiXog2DNsjOqD30UBMyuUDrfmELX8XJj66Px",
-	"iOodjUdQLy/7obMD0AT/i+trPLx0lTeefqSWGs+gn36yevRfxNVbDvO4kZaqtg4VgtxDwXCNJQ/xCE1f",
-	"x/go4q3vaMzv8p2n0yt/fnSPb7LdPsZq9yPWwJIpS5FF5dxESA5v3f0h3MhUxd9Jg9Nwp7lRakPKQ6ek",
-	"v1H385Wk6/1afo77dvpNZ9it2XPD2zk/T3Fp9ZU95sb6Wc27/Ziv8y8fLTAURKbHD3IHtowX9np9KOv7",
-	"AZg0MZ4FubbCvNDX40irsscBGKb4FRbpTrT3p/aR3wtZWtWm95/Z+ILFhSXInmRcRAvJKpuv8yx9ph6+",
-	"xqa0+w8iuFDPV/uHdIneC2jhYQWANncT8XFbb7a1WBplyQ/sertYqIqhD6S7kMsaWiEm1x3ao2M4KnM3",
-	"YKi2zgudGmm3R0xw+wtuGcSos/6Vd5n6+e3rpmdo24sjUArUltSZ9HvWp6bjRyXLetWlXjgQtrYldexF",
-	"ROCvUlvlR2NrCi5JaGwoHML5XQcft7rNyUnQBJXAM/RwO8Lwln8/zZ6DSuemqFlxz8cHVQW6x0kyDnbW",
-	"77Lb7dJBEEx4Qtb36brd2zgeEMdr7hz2HbaeblHPtlbtcsSQghmYv+R7ZUOn3kRI7q4wmGSPwLj18HhS",
-	"5L5+vrymOCzPTmp6isPWV/aIw/btemOq+qIy16VaD1UTZ0Cms1reKPS68IEtXv/VeEgLn4G2Fqk+LkWh",
-	"gFuNAdjwgA0bs1ivC19W6rZQdzPSc9mM9Mxr2fhWmxm2iB/cFKEhVAmnlYN7NMMHaHYPVyW9K5JMBTWt",
-	"5NYTbeKGggvmf4zvoo/HpAyUKFWO4wgjCEF3is2ymCs9V+h6r0Kk/k1RO2Xf/VTLSnVi9YOb4YBgfepE",
-	"cgbbhrlEdENvRC5MjbQ3yE9bwjQjlRzRnf3fXxwYftboRaJ8XixVD/6A01H2agT6eO0AhthhhDdFT/DD",
-	"EJS8d0XtAPKQDOyhplFwqjlQpMbu7PZnaywvKNKoGbRm9MSYLBKkc16WoVIbn1Hd3XQQbRx4TriQkBlD",
-	"Qjw8hI3BPBcjT3+8zq1d1OhivEo9XKcfFqSJNNAEEeqyIM9U7uAcLPTSTjWylY2s6vK+wV2sZy9iH3eZ",
-	"6n3sZcCW2yXHIE1wiSSBOV//odABRcykGMkMDHQOfI8Nc4RIkA32B3pX1K88L0xHHy9s/xC7myHGrB1M",
-	"/pWqZaFVPtvpEHWjNjXFzcS+UVGjRDF+ljyyHcaDIEjyOETTgK2BbxRrkJCpSpxT8Cin9xCKI7VQsioL",
-	"Vfl2fCUWGoRWD3A8Q0gJGi95Y6VmxJP7IUgVv/BH+4W1IFOGhnp2ckQeybCb+CglrJ/4CKUd3djJURU7",
-	"JITWFu7GtJayWKt819kWG3vZxssxf83TP33axTCbg3fQa/fRgPN+WZntZs/2xzLBKdQ1k+QoN0U90K3b",
-	"X6rcKg2pvpcR7uBkjYhMPHpBZMftY7Z1f6vRMqS16QkZriWs0Xb+99MBsY34duwpau8+eB1RRsqfnN66",
-	"yWYCdDF4zfG2RNr5XG3qPii56F7QRke8j1vKi5ys91jb/qVtzYbvRM88/FBJ3UNoXQCZFtKNqztSVsSH",
-	"ZGs2UCg4UBZ8kNIh7sc4sKMQVRt4F8pIPmQGPnSbM4AW9QiUTwsVdKB8Scuxz32g2zG/YjvBgXpsAm39",
-	"hevFuLG2u+jsKXQYrq5HqDBcFQ6outMjmqZD75q4pFbeIXm5mZ6IX9zhNdVlQeHGVtWeBonSVO73mHMB",
-	"gtpjIFHwnBdwpEbMgaFptWG8LlcpS5SFjfzmHgnYDBJ5P0wJejvD/sH4T+wjHRPr4nOhyeN9NH4ISFcz",
-	"hnNdaNfJPvyu2W59wcf+vRlhXz98plpUiNPWQ4Rvtd2oeT8Z/veUf6kpTyaL6HUAf9SNyy3i0NqelN97",
-	"5pI4y4P0aMfOFgOnsnvxrqgFAD0QVkzzIAxzGrltdhf+VZJXNjwdHVjyblfOcwfW7a5qljouwDnEHnZ4",
-	"crqAAxVZjRtcYkPKe4yEulsVc75L8jQXFpUdlfceJaadM/Qy+z14sRqfijmE49m4nkO28uCLI9JmVzXk",
-	"z/W9t8l3yfiGzLGn4EkrQuKitYxCAtrm3wyZV/QdYqI31SYGYtq5hdgpxj1DN7jPg/F9eRi/hK/5yQeq",
-	"hEb6RKLL46QWYqRJeCnrXEaCBzhMXzxzE/EGpFxvKQzB/lNN3rWZzNc4+5nHSZsRhlI2pmdoOpkxJslU",
-	"Z0twDmeRcDZHrDQomsNH1QyU+u4pgznYm6IsLdYww42QpdR187LYXBtZ5TOKj1FNZPkUuyO0FP/hv59m",
-	"ZGmnn23VEkFTaFM7ZKxmsZYVNNYjdEa2A8jnNRYWVG7LzsrgJEZ8zEeCBkdVWj6evyNoJX3nHY8SM7+j",
-	"Jz8ALXS7gY0ti/rI1fTvpww1A/7TPZpOpUFRPbve5kvVIySj07+tIyzAnz+9Z/aP0dZH26qEJZpLwjZu",
-	"Wq5OIphAXvTJXudW37EmycRde6fUxoE7k39r3JcmmDV59nMIHXaRNc57CCQm8HXSGOqw4BwtWsWcEVcK",
-	"v+fAalwe3IZHVO2/n8LmrJTMgYCzxkr5SCl+OxqPzGIxnAkyc7nEhshSnKtPobK+Ih8X5Izb2dk7yNH5",
-	"HPCmDENOm91bzGhHxZDgAYsy9ltIm4RPYTM1PE0i+PHA8ybM83o7E3HBlD0We5LFrDLabY2+DMMb8XDH",
-	"3ZO20LaWpcPD419iZcxNbM+yotrqiciqra6LtWqVjlHVIjri1+QlBp8NJyXs7Vv/vXvyydXDYwLnuM6R",
-	"mjT/nQde6dWfzKfmBaCLm219dnF+9ePfzq7Of/g1c9uUBEqCawIpkoJLgr6fTj3AgkBOhOgEZFPyDU61",
-	"b3FIQAh0v+f0djesHgu+byaA/WyLMhculC5e0BSe5nKnM2oEgvPy5C/fjIdgyqRaxpD/4LNKMkfKxfTF",
-	"t4lZOGBxG+pfOg8nhTmW87U6vinqs9NsOAEMREzduXYNE09qCdvmrPiy41h9x3QFexNMUwwZhWIZRQ3u",
-	"MopaSoXQdq6Y6j7zZ39cMPfVJYjsjQPe5SvlyIPqSlaztSrfhZaBOMKEdRv5w9WS/BgawsFbQuy7tkrX",
-	"DiPbRaUhzx0Em7EjeLeHBC5VGTQH3RFY95rDYWLrTFlcVxLQHN/WFk3U7bQXfmXbWS86K0nNtHKIHBRD",
-	"1lEu3BSbzdNV2HOA+Ttp0uoIQDn+9rwr8NJFXcbcQU61VneRcmnMcGt4DnvwtXWAQYiWgPbYVMdLkVyJ",
-	"lFMBxt2mLDistFV3Paa9PlQAeAOE4y7erYGK5jgF5zYEUQoZ8WRX/N5eVXby66fJu8ipsbJNVdwWpVoq",
-	"vJ9hkWaQ3m4Gza4sWCi1S9+bZaFfsdA9xC8RZ8HkEdNxyVxwSCpntEJ4Y4ulPvLhFM3DdF1o9+B0UMho",
-	"qvcf5hsI8Oi/MDhIqTiQnvUhjFAbEizHyLHkKexhNDmCOHXpBhm76KFNSnZDhcTb1+MmeKCqgtqOjnNV",
-	"cWGbxuakFNRpUT6ExkTp9nTuIRNb4sH/PjrfFJC4Ojtgv7lZxZ3jnfXDeM5Edq1kpSBBVTPy5kx8Ry+e",
-	"j32PKF83/UBIJH5O6ALX0hbzo4209s5UeeO6Rm2MxiEnd7PwQKmbiQczoLkao2c/usrjctDOhW8GrtAy",
-	"SX+IeeqyHVEmpNiB/VmGKI4f5hvcf31AZpRB7kC4fiTV3QDNjWB5h2Npqjb4sAMvLfMITHbgBezDfPM9",
-	"5RBM8UEil6PaHPHm8BjAjqm4jQtrGsgMNyfo2oCK0ev4WbSbolwguSqdNIE3R6IpVRbzomYwn/hLdAMJ",
-	"RnqBnSmMft4M0KVG4VGoaDix8XxchmrCwzdxhTR9SBm9hq61qlcmpUgOSRqbmcQC8eG+BR9w4oOlMRv8",
-	"xWi8TbcN0C9LvUX8+HuzFXOzgaseAWc4AYBbaexRn1OQPh8+TfG4P+AoQ37C5OsP3ED71OAp6jk3LnHl",
-	"UXIry4+L0dnf9iQ/cZ8gkvdv43/0OGvQhTyJ+BjtbFSG+uDd1hJqo0HhoE18bBW4FrQxeXHph1CfC4vo",
-	"aAEZI3rrjxgsBvG0UCmXIf6EV3yLBoKJyJBbzbRSOWJkwBmOgiZ6VzbZli/NUBYxHoV1ikCoVkh9j3Jp",
-	"TCIwzJFnWOMRd3/kmOp4FHfF/4xSXu9G1uwjMFpGGDmGLv9E3ei+uHQd67764LvaffeRO999g5P2kxtN",
-	"z/s3bnjDwit3T0Hktba3YJReukGNlKw5QJuGQyTydN1fu0fwH7bJAtp+XHHPHZS67hsJ3jWjxk7rcoJf",
-	"x10sjSAQxuDTTsGEYBm2E4FmFchsMWd5CuuXr+wRNrD2lCauXqpCYSU98HDtnohsSyeLZ/yv3r/liJjz",
-	"i7cB+9be1GYj5GYzEZnSt+4LqYXSt0Vl9FrpmhS8zxyQxlQrfSu2G4rW22wZ9l8bF2ATzKH8gHozEedT",
-	"HfU3aCq5FHSAgNMRGEcGIwLmiiHlyJQgiJhshKyFQZUa5ZXhAEO8ZLtsvwEMXGJvgc9SLQwXXdTNNL9b",
-	"OsKUvh1+FsYr97M/AuOnb6C6xjInE0300TXMtcv8Qu9W0opsW5UwsZQtZqrjVxy2m/m5qbbaEmr6SpWb",
-	"4CM+5ksUKJO9KioVxuSxvBPq1GVAh3Gg0e6y1kY/oLKHOTY44X3PJsQ7JoZC49h7UUfQPu9SEQVVMF3s",
-	"M1vnhckal02fQdKLr1LYlSrLw4YRJWBuGXwfHyTdguuJ9m/IimEWifH9JDk+IbprhE9kpRjpKk86ySz6",
-	"Lg9XK9V7fbCD7g9N0tFGD/cUiW41iWV4MoALdkvAwbjsDS4fTAvRgvKKvzLmplDZ3lndAX0eo+HTvTze",
-	"zN2UAUn887TfPEUNzhBMbW9qkW7bKfJijT/m/xK1OTTY5iEo8rQA9vfYPIHhSV53tCG5b3zeAXrXtkSE",
-	"5X6Y0JVO2p6gmGKtCJ2QxlAbA/6KZdn0RmAkMoHI7fDaZcl0mSYYdPibk5P9KLimnPXlxjgX9KbLA9Ah",
-	"qjbksY697LXdwFvbR6k/lOZacC4Mf02OEm7wacWokZ0tA4cUlj6MWqlLudL3j+mRNjV16lxAVeKugA9u",
-	"W7mxD+hVnG9uD3X5ZG17c3hz8phIHjkjkCefzqmuNxlDPYUEQi0F84uTl9/uDXnxfdotNHuoi1bCqF4E",
-	"NeJd+xOk7edxSQJFgDbcRYcEhfSGLvlL3wA4Ycxzhi+qmoRWTkgQIwyjg5zHAPAP8Oo+Aoaoi4cgEbcW",
-	"hMCIuUOpd5ehk+nXruOptx7KOPUS7u/2PIyvt8x7HnKqwGs3DcmXDSw1w/A7CWoKWWN7edB+YPGH7ePd",
-	"9/BG/kVGD6OB9Gy2K5PC8jsnZk0ofm07zcCISvpkcFAlcsKUH9z3srQcypdFhwT5kwUWncUp7+BxX2jl",
-	"7sjIfucDf3xFsdCMDqVsFNzLZ6FZRLOQds7yetA+ORtlj4wSNeIK45/qeFjqxu3G1pWS69mQMe3rbgdB",
-	"Ffs+dvTnVq+PynbkSGUkwUvsKwpZgNCHGVKd85cpc3xIk8x3EHSpIKjPiePfZ0JynlV3J0xcj9tQlKPx",
-	"yFrcRFDHcLboBwVdGzXHeXn5pv2EKof5UGtT3b8ryn4QzbnCu1ORQg0KeBKq0sHYAoL8VPO54CFc+eUa",
-	"mxwLWxAiReTPCewaIr+u4qj1udF1obd0fUN3PNAE4ofLvxbWVB6iH9hdrcAxr45T2ihSPVSKnF2E3c5X",
-	"bmA+yswPAXptG92iTH5jUIAoWFyzmRGyeNIDW9Y75GSf1sLWgm+cw47ueRoXq3kA+MXaDY17mjoB+rDS",
-	"XVBtNDuwpnVMG6gjkjVcWQlvA1cC9GxTjW4oVLmdMDA6UcARXhpaWNOk5Y+cV4raMsXEEOgE7IWPuQJO",
-	"4pHDAi8q5cis3/OwqaluerNJwn+lSR+PeoIzP2AaolelkgnUf+jDTsctfNXRIFNapvwhnlhxi/3d7c90",
-	"DD6cR/WqMtvlqp1rqWUN7BD9IemcBiZnamizhqSTczmquMfPMvpjwhX1WdfR7TqKI9gXvs/VR+DsiViE",
-	"2NCKxmTfm3Zzfd1ay897k2T5W7ef29AOfA+FsucD57v3RtYyCPP4YwzCMd3Izo6P3WRMWJ0/cdkhzr4+",
-	"OTkZgEHgVp36Mx45oJ0wHYkVS1K7Y5htzzNbF1qmvRHPr60pt/VeNDtgHjN07h+E6kiAanvpCjrsABxD",
-	"qmoQZSpKWRTyoEF9eG0HPP5+u1vUh77U2X7IDRjEgTmw48lMrcFPpPJ7RQq69JRzFMvcl2kYFcecJRgF",
-	"roZ3CNgbOF+1Tyk8ZvkCDP7+UkCewc3bAMteidMbaWxWqbkqbvtACphzm7guhijV5m7gdqOGrOo71amR",
-	"dpcPbibnqKXZepf6LhLFXM73AXWnU1D7iBJaEbYGOiYSwjVZK+cdE8AD2VuWk9uu2AxiUO56+NY7Nzsx",
-	"cEfDRd2TXSbtXwPNIk1SgYm4VOxUTlYel7HjMMdwrBH34KH1zejp7rv7haxXADqOH/H9JyEIbkvV68oI",
-	"L1nDQJcsOnr85qX9ivEX9VGhxdvXyS7vzMZBl4ADFFtdhFlXQWiJqZUHHk9aGHFjU47brKC5l3awu/dm",
-	"2S9koR7EUSqbRAQi3IOHO9rCwawC3bMTuc2LGpRmWVfi8qrHVAyhrcVdVdQub1LjLiS0cY72hcUcG+nM",
-	"wAzxv+fUcsl7zLYktB1q119yqKW0iINKTOjAbPCdqTSNOofmpbB7r05UZ1ce7wzM+DyozDWL2t9bD01I",
-	"0iLckijUzfwOEvuEvU2pyjzqkrw221rIxt70fIR26eufLilJ+kR8jw/8lRtnYS1vnKcFKGVIZxvVR+E4",
-	"hNmyxMAcXCazRA8BdAehnPZubh1a0LrQ21r5BFBaGK2E3a7XsrrnwqhcmeoMb2Dog9B6D01kxQZCpokF",
-	"Z2PaNWwKJZjpzCeEVDoo/vyQCk3WmJXiann9aUl1Tshtg6SEg0/8AR8MuvO3CLew7ZmKRiLO+eFUO68a",
-	"nmFRWFwFRz6Na3MD3z1Afjm1FZnJ4J2+T+B/d2SQp5EsJiL7V4w8lu0BN4NfjKaPdkgUA93eHe4t26DC",
-	"BeRoXViAXeaz+poyZETRAslk2LtEC9By03uXvGY932Q8wJYLP2qdj8EW1J94e5d2N3IISrX1GKUvNF2b",
-	"vvw8XqvfGENgUZ3O7JHQhmfifGqJyavOEmkqvDB1mBAER8v+MzHmry5qsn/7Dz4wA7L/41KgtY2tVGiI",
-	"SOb5TJjC1HH40SWyS4QtPSAnSR7lJt6ZL9SVi1PY7szVgoVAqip0YVdDuvW3oPHflwvFsas4hRhcb2kK",
-	"woxPUE5p/Dab6CfpHkch7fcEVILeN3virLf+tZW3cfXFmlfSF/BPIPLaVeZb8/0DlxBXeXhNvf01KdBx",
-	"HuKdqdqx02R+pVxhy4rTmXW3qdra1G3/o7uBZc05xSTt1Va1lNfoW48GjwWdP2qqmZ2FdJch+eJa5kpo",
-	"g2pMMAaIDFVI2VkrjXRDEqNuiHMnoBKbJFQIp30PTqhWoRti4zjvJsoZmPW+4Q+wq7zflmjIhs9qWSUh",
-	"T7hmjIpzVBPjtFbNAH8UVAELJyLIbBzHOQw9rqAi8kXiSsg7NToMh9aUzmrgBjM8+34KM5LDNp3xfE+q",
-	"oda0Rxxho3ROvCTkLcL0fhyEwH4bqb32sVq+MtrWlSx6/XNRDx3dnVLZTzfb2oejh6yUCx9uhfncFXpk",
-	"Itijc8tkq09XBCebn92ZtJv7FGwEkUPEcCcnDmKa2VWx3kv61fLyrqjnK5KWdaHyWSNfbxLn711Rt2OK",
-	"U1133lsH9Z4B3A/rOKJGHPQJmbV7liPy/eVyPDrctA9cFjpcZuzJPLijN0XNXhspjn/R8qJrgbs/BTmR",
-	"AWWWsjsNHsQGc5Uf9o0t9I3t90jzQw5ZZO3OnLFXvHMdZZL4QDjyB02Ihw86aDhRKhyTqx1wn1gIg0Gf",
-	"Yv1SUa4fq+UFTkoCEJddxA5bqnmT4+75LubP0R19hmBG+/QHrnQT+qgnN+ue5G9FtTtR1oLBeXRepjX8",
-	"PUpN54NAXzZzqCerweC5AzLXFtZuVT68/I2671WRv30dLKW6wLjJG8U5AeCXyvfNAtg6N5Wyau+GuKBS",
-	"8E06e9S8NJbTwpPmhLFDOaU5qvN37XGEeWMpFwo3jmwhS2uE3GzK+9iNCT5BGHljUzJF0oPJ7yDERaMK",
-	"Gs9ecW270wEfNmc4oB6JhlQ4jSH37IlBESM0kE/bUqWD9StOlTok480gCdzNHUvgiSR8eM0uqrQk2fy8",
-	"NzY5crxBWS1NQ3JeF7euuN/DU0qYPxFZM3V+apOLrBlaHFWykbZGJyGlMVeJmohfMEbZ1Ur6YPf9OJFj",
-	"n1BwwqngbmrOPOPM7k3fN2WbgX0cx0yDHY1H3P7IsaODt0Icltx8eO7aaD5+61tsPo9jicMx011UFoqy",
-	"s7DD+YDEBwsl622lJgSceNYr6dfbStv4CwdS3VAYq/wgmEXf73P/sX/kcBS9tq4XsSQyXlRgilB5bBLG",
-	"2Hk4gVAdLmNNJF7IySuELUBtB6ln2R7fl+eTqSZtJlceY13BvZN7cdYw2rSyZ9RmqhOYNR7rpeE20cHT",
-	"QhzZ9XxzRJpWUlf7eJ2xkGJTmfWmdl9z7GylZA4aBxy/12jAROAFujPcb789Pc3Ya5LAc7zJEcN0OTSN",
-	"VPNkKiIvDaADkdUwR3A75+A/ULagvx+I+zR7Ux3NEAUVO58dU9UEaLEy7ifqmG8gtvhZqIgSgmbbnBYk",
-	"r8iv8efXYIEHEEsrTL1y6NOvf7ocMw5vMV83P3n76sOFUPOVCfGHz7INIDA8b3IIHg/yhlpVnF7E+cnL",
-	"iszO9XwzGo9yjV5PSFukIWN96RFr1LY5PIHOJK/tj5ZHXWzDJd/VSbJkV6ehJyyYSZN3LI98xzwDCqad",
-	"G7Cu2eA8bq6LnS/H0dBTRx5N2KuVmt/0oq2kzVI/OpMUEG0zGulprBVsePAxct98/fVXX+8TxndZF5Ku",
-	"fucQetWyLWHM1dnxsdwUk2VRr7bXk7lZH3PE/SVsEsIngz6OY8+rfk+y3TNvt2Vi4veaHccjaW+SG8Gt",
-	"WeeF34P7XBw2lfl8D/ek6n5TW3H1/pLZbWF3oBmbarkvAe9O2Zu0w3WUSCndzoPNUoeJrP2GrM4G7Fhu",
-	"xsGjumnxCUvQvyN/SGcHO8cdl5OuMPK25UBaCNE32ofetKlpTwJSM+9TJyiIs1yyCxRpTXzLk10mJbsr",
-	"4tksGMCR8hiY7YbuZ5ZcwBCT3ld04J0D5y82WHXC1dNgzK53nbhS7B+D5MVdRU+KSi4WxZxlpAPVQL33",
-	"Om1qtQtG0Qk/wJaaDIxNojiOGo0o242fxN10zLFEcZtMGW7K9tDs68iY2O65XclK5QjcDdQUsg53Fz/7",
-	"4c0V32F+fHP+OvPyV0hYR85iCTeVXt6HXxwCKNeaHLeNsZr+efjEbKafme8Mu9+WKs4jyNa1Hq5a6Dh/",
-	"EyDUX3y8vBLHt6fHxFCP8TKfRXwdH0PMyFR7lyAoJGSJUa4NcA50VMIQco0R90aTeoDmfb8DNq7sEPUr",
-	"FWx5gAYcR3x9YMbloVucrGLttsacNkZWShBGOvEsmjXX3XP6C2+MpFxK8C4nq0MVZxxP5V9muGo/vGks",
-	"GlW/NwVXe8R7LOX7yM6lbgbLzSYNIO/y5eFrf8VAkjgTHl1ePGP/s6JUMXT8VDfUrQ5pnvAJHdi8eBYw",
-	"VPm750gXU90gDAdxBCmEmzeOJBL9A+DSwnbuYtR338Vo9aRI69mz7Nu8Twl5HqvjnLXhWrlYKZgzAlvK",
-	"h8VCkJh6aD7uQ1lmQwRvIYCgmZNGT7hqxEpGOxHTUnhdTi/bxOdCrCvSMvDcJjC34DbMV3cRMLfe1kKW",
-	"mJMJbuYyyi9kqmWz0qnuXTEkxVYPoiSRU92IwGhBY7EaN7Khh7vbiARrwi/C/ZkU+uNMVak8sBiNKO7Y",
-	"rIBdZA2mWizUvIYAC9ShuDw39JgdY712TH3eqHlto4BUf/xMdd/5wxqP9T6W1kPHfYmMm05T7DhAjN8T",
-	"0e6T+hW54zzZeT3oxKNC49/1kHN44VZ4l04SsAhWRCuCfiuVtMhqVd+5iN41MnZbOPScOvRA+gNY106O",
-	"xPogt3VbCmV4ygi7XPQ5+c4ig2py/wSHmkz1Ob0fjOb3SKy99mZoQO6lXxLyXv8luLET+zfgz5s8ufl+",
-	"T31dWjmTwkk4b2hbWyETm+11WdgVZZ/gy5fTiYkrD57JzFRWcbQjxunhX4VmZpq82QT1714Ddyu80AoX",
-	"4kx3gKqTIKuH8caO+U8AyLrH1N0JP3GJtIJeO3FFoOiijNy5skGIrLiQszQcBkzk1asLWuY44DfGyCfc",
-	"EZ5gDIssaufo1QcqvXTBbL06zdO+sICZiwJ0rOf0xb9NTiYnk9PRuI/1c+tjgou6fUmK2ttvmmQZMLqm",
-	"OvO1Zggag7PMMB6NrCoxAh26sHGVTN1sxUzAa5fBwgBbcluryvqK0j6FOPy92uDkzG0qU5u588R3U0em",
-	"Bsct4devu4P1dmNZHQQEPMSKfYFQJSQB7kYADlPToOhfezhaj1mbfBlvoyg96blZznsug2MeU4zE9m/a",
-	"IRaddhGgm2AyWv7BIc/DVjssosb3gpwmwFLIe/hsKDf4HyJTZLusVVmicNs8DH2/U4hdQ49Hnrr3UV3+",
-	"YUDT8o8YQguNs945o6HAP6JL5LUspZ6rnPX5+DRp1iLIERdf2T4UPC5r58NNQyMQwx5YVaW12h3K+aRA",
-	"T3Eh+1hlhdYLPHM05aBySHYu4eqwLDi4r8AjIY4Vherays1GHBjcLh7iVEW9i5sRRBTEFU2ZdzsCT+7T",
-	"rfXjO8GHZyJzzr8YsIeyD/xlquUs/EIXxBm6IJIpGOzmaZQZmedYc7o35iZaW68CSKt6zc3o195VD5ap",
-	"XesuW7PZB5dibhI1BVgTQ5OMN3DNMbxp4w8MfDCOeES/aTjUWlb17Ebd92GO8MqRxJcXi4WqSKOXcurG",
-	"2vyFn2ZiHNJWo9sY52FDLRfMXfyNm7wDb1T9V/+LylyXau27T5wUWGG0Dw50BY3JyNyM3Iq0ZjPqVZrC",
-	"1gaceuYcntKkFWtX+xcWKri8/JHrgJ6WdthXV+8v3Vet8UDDVFF/p0ObnX4PwO+haYd6XNJRSmKBzjTw",
-	"eGLtqjcrzo6MpnFuvUYDnfQFRW3FptgoYbT4pdC5ubPDQWr65yXMaveUkjO7ki++/ibd9csfz49efP2N",
-	"WBR6qapNVeiA8EMo16/OxRyqw+zyaaUh5e/ZN/V+xwKmvrg320qYOx1XjtdwEo+b4f6kg4W4JNer6Cub",
-	"XrCBBAH2dZJVVEWo8p4a6tJO6FUfUdDbQTAhrg32F0QJ7EQUzakZi6L2PkqVkqW/MSYPvh7GCYH2IfNn",
-	"cBFRLcyS9roeku4Jvp9FRHMwdXW7MIbZQPyho7m0ALSjPktQbaxlSYHBnpaziXhl1hu4zBd1UNdElUW6",
-	"U7+6kCmO07ARFfVcfHh02tQzPCt2BMa2U6vFxAys3g6Ngu3FpeK9ld77EaJ4a9dvtgni+MmLb68ufrYP",
-	"TN+dF/YmQIUdBEAxHhFK3gM/TwvJePAF/7NEhseIk+CVyOUixS+D/2362rSACECf2DEtOrgb9URk2rQu",
-	"YSi6enBKcAHUpbL2qHll4+5xj+LvXWcrqaeaIz2hx9pcm/zeAyS2835oMxqPmk0NvHXxjP4EFfDfP2M9",
-	"7sL1K047YIKdg1CV0OAXdu6zKDTRypqr85oK8gaifKlsW7ONtO4kvaEZAw6He1CW3yqyCIFg6FKn4Fuh",
-	"1ee6IQ/6ySQTHhlExsKaqY7fNvO741lEUCN98ax5dT+rtnr/QNHbjEiFRkdEp8pS3LUo9A4v3bmZiF8Q",
-	"AUabelXoZc8ZhxahniA4bgn54L3ZCivvAlRvUYm8WCpbO0jSjOpCg9FUIxKmWrPSPATUEFJQNqYzPC6F",
-	"UCvUpig4+Qp9hx7G9MLBgOBXhD2nRYEarUVZzGvn9ApYcwiAk4XdSDRQtG0eu0VOoNI3NEkU6fKWvjs9",
-	"gf91Dzbf8P41ReKnmJS6Pd14MIVhhROq34HPW012rCRHv+BhiOWFqXiSLVwoJPjpO49xH4vWTVrDFe4+",
-	"8/dNVpobe7YA3ybsCx6XzzEqmm2Y3FLhH+ubvKhG45G9X5eFhkvOfLU2jN6OfGUoH2v05Rxb/oVbS758",
-	"7bqQfPuB+5V8eek7m3z9ikeQbtYNa5dX7j68XLfzrMvEMm4QoKkEp4+e7EbgaJnUNqXUWuVoXCdekFf3",
-	"hIqccYXNE+yuMoFpjT0Ws9Sse/bdjHrXCNbYbEoCqeemRyHx9XjEYxuNR+7bhxED4d6f+7aSry98B5Kv",
-	"L32vkq8/+a4mX7/y/W+LfkgCY7dT/Nr8unu79bkyu/k8+8dO0SpMqN1fNDr2unzssFxzbYaRVBQtHFrG",
-	"AeBm1Hro6ziirC4V7ZreV0iy6XToTM4xhCgQNiOmrk3OEgmsqZczM63uMmGLXLVwQhncdmDSgOtCy+p+",
-	"IGAeXX0Q3kCzyOSMeCDnhI1K2dSpblReGCNKWS1V+tTy23AAY+o9EJt65umoIYJxBY0E316ak7ko6unI",
-	"nXBu1B56PeYwD/POi0jAOUXAFNqZzPM+wNagJcdCOOexh6VPasrJiHZuNmqNTsd8f3Q1Fntci1rdDZuW",
-	"yyJX/MGMhMl0/+hdWxZXuq7ux14DwinE13jRN2XONfYk9zI9SNWkLzZijgI3X5dA+PU3CKanM5HB9mR3",
-	"EfhzqulNDsnC1Wc139ZwB+cS9I6TOq2UoAJKXBf18zFCxNTbIj/iIC3wpcQG3YVDCqvqIzD+HEHAdoU/",
-	"0a/n6O3rqcZaOOxsTt2SRP2cDNvWnG4FbBDuXuq2zFRnH+SNgvJkvpgofVvNs+fkZoTb92CXVlPmh1FB",
-	"WLMhVIBDYhKAFSe9zhnh3azUZ/wD5oHLE6IPyyD2fn0NF36g8xv28ZHXViF24w8gAxc15ZoutMiiM2bC",
-	"l5wDgXLhzQ75Oo3ZvUhjPLU8LigJI51NNqLPJk9sDZmoYmMKXVthtn5SOyK/PwaYfIF6rhU3l+/XPLMs",
-	"gpxy3wn5Lo1iiCwwEbuNay/47ksgxLAji0Xhi8+NrpUGn7jKJ1h3Lg6OZ0xExkyvpXdx3rpoDsLGAETr",
-	"fqNmvM2zs9YU436Dc3CtojtvBeGfjdlvKlpwfKPxyPXdX2Vynl3X3kGSapjSc66//fxDaK/96rVvv/0G",
-	"wpVfue749XtdLBa7b567BJyusxR9dKAMSN1KeloWea70vqMvPlaK+B7uTxdpu5xH58Ian+0yuhcPjnYc",
-	"7KPS5bimluXA2bmisvBVtdVzWe83bLgJgf2G+KSRhqJtXSFnUmKdpFiojbCKJi++ufXYWmIr6AG2U8eu",
-	"drjR7uKybQOiB3oMFY89Nfr57udjb3Zo01hZxuF+WGfwRGSblJV3Ib/Pvaequvl5xI7R7bspJMuGzNrc",
-	"WE05qzO9zQN4aMBviuP3T9EApPH+m5AXR+FUpjdZDw/hE2o4Ujfb90GridqUA1Idgah4SFP4QXMl7fDm",
-	"UK28j5lFNeNkMaBehoI8HPhBu0qcjkN0VuA+09yv4hyde6iwU8CidgZqLmqBiMzg9XrucB1jW0kH1XE3",
-	"Y+SO7htfR1nqFLyFysdOKAiTTZdo9xGUR2B2ZHUg3AcosJjh7tUW9KdkcsPo3wgXkkFNOo7CtfpcN7TH",
-	"X413zwV9Qnc2ISuz1XmsTW/4rZ7uT1erhnGxjs66w8iAVJCZj+PuBL+ser4in/hrhR5o9GIdpQMkIHc2",
-	"M3w5pX2P6vxy5aIC47HSSC2fc3h3oCuo9Ttq3C/rQ3HpctgUuvnyd1e049UrqZhC7VJ0Vp21RB/xDO7Y",
-	"2XPRBHKhlxCqBTqq57TvWvoqm1JYkdooaKsSPvSoH09zWLrb0dnRkLSTmBZJ6DGoZ6OqdWHRVe+6qG3z",
-	"CvXyxYl4Zua1LMXJNy9fPm9sq5cnf9mPcDHAi8Ys4osLjYj0a9KKlfrcuZc5VsveYajRckq55Oghx9bu",
-	"xGfUIhAnWtkPzhLhngQTDdTH6F2xWQbPmYNuNUCvcAX5nipsPnxdVJ1nbbOKe/6Rmu4gfkNH+nn2lRe4",
-	"W8KGU+U9nYY8qOt2FxwkDQy+lrQ0kwcqFncX9/fbvSUHKuxbt+PD1Ps0b+MDbt/x+sUmgHjO2pOSJKU4",
-	"7PCQtBQ+rq4/04NHYqgo/YltBhIZBv7wkYOyAqhgAZ4hLj8SqwopEJ7D9zxCDnxKwYSupRjHZKrxnRXP",
-	"MFA+HRnfwpjino/GLpssFkuOH3w3l0rXYPkqEhLi5eWPHNzDwFUOayOKCm64BcsK+ORnlXt26gN9MbaB",
-	"oqbi2CEEB8suL3+cnf989ePs8uOrdxkrAZSyXlaYanCjRcEb/sioik1V3MpaCXxna3nvMSCWSjf0mj0R",
-	"ZIuiWjcEQ5I7W14F9oYGrUVm7erIFkudCReW5zTaKI/BK4bI+4X9KjgeOADC4+3FbOsUDiE+CpXsd6Lc",
-	"5Q3xPa0Z1hlWMp4U6mTGNYLbPU5uHFbJQbAoTd6o+3SX+h3G4U2QZWnJGVHwTEiRXf54DjrmrOmOWLE+",
-	"X85rxPHxBzf34DFIvY7m+6/NybnqxDjyjiC1jMeD7N6ab2VRwvQOtAou8K4hddQLdozGDmwkZWKuLV3D",
-	"iJG4MMk0vewO/qA2XJSa6+2kB/PW9iWOvQYBEVfbLEK9g28Yl5c/vlP3Sb/WgU7e8VwdBKPgkCEbC1Cv",
-	"gr94LLKinJ15uOoJlcnaTsPoBARFi9oyQ3QwVfTFABfzQDm/psn4jc7R3tBPxewBG8dtBsqW8cW8ixoE",
-	"cQs7FxsKwYq3AOOAQ6r8xddfn/5FnJ+fn08mk7RtxzWy32U54aocGpfWc5HeplzKg6R3xE7FMb/sz0jp",
-	"gse6n7pgUliILeJSBTKF373V9ewxeOUBx5gXRYss53O1ad+wmi2S7bEyps6GXn9fplXEvTjfRGNOs+UB",
-	"Snhz1j1RWr1aYw7fp1kJJDPqoZ6w0j1b5l2Kps8j9uX2Ss95+ZOh0HXU6lkvf+SylgmjC51cyRl+iJt+",
-	"a6PtI/o6iYPLhzICrfbv3GwgcOPl5Y+XxVJHcJntqfXCTJS7NwTf8yGq8jDhDcgtuHxDLPZmW22MVSCh",
-	"IKLEWGS4E0DF49L9UYSAo4ssqERgdRA2F/oC1cuanvWqTlj1BCttWz4/CTkSqDBa64TJLogw9UrFZEax",
-	"6e6kTILMPyago8ud9xENtPjUhDMe+bXaAQVDqrwFiz6Xb38IpNNqbln0eQsQlewIOQjUSM6TZ547C7mt",
-	"V0rXECdCmTK7/RDPmtbpHwoSTwsGNdlqSCSsJzsCWHafrP0xOY3zLhzmldqYqrZ9uYv7Dyd/mIQpT03D",
-	"UDYQjtC2bzGZMlilU0CdsrxolGFUntHZ6P/6mzz6+8nRX37lf49+/cfJ+KvT3/4lNbbumFxjLUPvWSPa",
-	"rw4FXTbSqY6S08B8F3M2JHpziwNAZ6guTj5Fxhf5OR7PVy8S8+NTm3RGgW9mVtkh8Ep4b7nksvDxtjYz",
-	"TtmWFkEcF/UhFp0YFh8R1RWMOINSst/z0ui94A2voBDes+CLzXa2tXKpZn2ALa8ufibLnhdvXGcRK7yd",
-	"a3eMMQ1aakNYjAjCJW7/jseB2Sh9u16PE3vFXcHZSFfUFlq2qPAF2aaVKzkR86ikRRbCFNBR5T4JfEyX",
-	"4CHIC5YrhGq1tDWthOHNZAU0qzx3kBsYXbJg2PaGM2xN9VUc92Q2CZIhy7m9EaiuCElW6xVgXwQFKSm6",
-	"Bfm9cOBOoTsI9XOzuae4U5j6qWbPqd6p7Yl9I8LqD2FLfjYkJ9ZrKnYJKv4Uz7HzSintFf0wvNuiqrey",
-	"FNxCIKeG4szH3bhijat697KEObMGZun7kQr3g2AWealmrIaa8e7ZyUF6iIED3rakkgiY2FB1YhtBs077",
-	"hemGKSnEgNW6KeqBY39X1JeU/pTyi1+rcufps5af3yu9rFejs69PX+w9Z95jha0ThrHr0BnUbucr8p5s",
-	"Aiti2oPY/0fWYg2H+lcvBPUS3AJAwIKXp6I24vTFt2BnqOS8VpU9m+oQiCtKVddoFs2LJdrVsgkIxTP4",
-	"zzFLxEesSPVhlRBDlgulc0vUJ7kaSvaANUEnbmW5VY0+fn36gjb0VJuFQPkEFBOiVp/7T0GWBO5/kuve",
-	"g/4Z/zGZHeNhf/rim9/cu+f/r38ZpYQNzBm/tZ579mS/DyeJNWuFdMp6RX8hzpsJNa8CSoXj8UjWlEcd",
-	"9btfnQh/2CS3Ncc4kwtpJXWLjR2ED4ZMOeVU9j0lVWE9ACWoQXQqWdUl3y0K6+WfqZ7qI5FRRj92yXyN",
-	"P8QbvSy0ohh7JAn1ua5kG8hjqoVY/rWwpnJZFSdRjUfOVHKGRlZZaFUx8Bu3cl0V+TIk00HFsjZQq3sk",
-	"ESkBIsh9BeQff+Rq/58gAWd0QGPjcKQcIUqMbbmZeu+6yBuH3QLAQQLaxanFqx4aZbxPZXQr4zBXCsGA",
-	"xigrnkWpQ0QYZgc6cXO49U1RlvtY2gcs+g5Khg9bR12X+qlcUoiyDEOMKMXajoNFWnzUU81rDEyiLK5v",
-	"0KcdKYnCQl3N0SxFItdU75G54n4h5obDUttaxUGmWKyYV+avH3zeIVzJVMvt42WqDxTTkgbVvULtL861",
-	"BHKS0UdbvRN21JFhU/yZiDdoMSI4S04IJEvUaY+9dNDwvbDBlbFB7DL4u4yjpODYMbd2DafNQSr5D/D5",
-	"YSj9tFVnlZqr4lblu6gUX3WJ1H0atDJcKYv/jXUmQ6zKySWosBQEmRa3Gve5qYaSDxXe3TAtXN0OHyJ8",
-	"Rmrr9Hxlk4d1K/LzGyAnXXBpzh+yy67joe+6ck8Uuh5Q8w5IT9GHQ7WRxVBh9xMVxs8i7I3d7myuYAR6",
-	"tfFwFXs+jbAt8HNwYxnmQOeuwqxjSMz5q44iwotqm1LO1YoU660T/kCgmJUEjKMD0YCHJmhtuRRQIHNV",
-	"PzTf/SCQSKYEn2ocL8n7orP9diQIjbEHXkM1WIThAYDowJ5LxqaoVATm33c/mngsRgcdBLLyVMeJStJo",
-	"digd4aFHIwA3YJK2CntzhIJLdta4hufRNRwOVhZuOLYVhJWol5uW1ItV0/HaqNxNj1Yq77RA5bkhaIDb",
-	"Ejeq0qpsGOkaaChHHFBHFTRDkHKY/EWl3GnvLi+Wa4V2ekcAV8sjvlpmZ9HFtFEWzwSoMb6JNgbQmqmi",
-	"fqLk7p/U4nFBGfsy6w62te2M8YjTEqD4UCprd0TMpDDoGUsRuzFimSooExuY/tYjuzqG7MWpvanuedN/",
-	"h3lAP0hdLHrDHFkcUj4EWKBvOqcQ9TkQjuDp5D+s0dnYXX2n+lR8KL6jtAhuKzeStXAC8zHf+egwxCt0",
-	"GrYasaNm/NWQZDCkcqbvXGtp6f7grPA3+8iXZvc1lPQ54WdgO9vrzQK8CeaLr4DwTX8AVgM+p1baOlTv",
-	"/X17E8r/FsSm4AMYr+3x6UDX2CRtfY91//V09Ks/9mdRXN2Q2IodoTjJuIv97qU7EhhzciMs4e8ec7NJ",
-	"BcI9RQbjYAPav2o8wdF3B+wILjl4TIOg89LyWKfteUJAe1TT3ilpwKRR2ej0OUDj3XbWpfK+A+PI6QIZ",
-	"ww6W25cl5M9j7EMLOwbudZYr0jSQnrOwDfug1K5qdm3190elhXPRnGqiQd84kmDGH84oYh5qdCHzHp0/",
-	"6gQdGFMdMXm2K4pzkaq/OVJh6wKySLETAxxx3GP6FH04EUyVHvsJCz66YP6iU/YBpsyWowc8xklsGevn",
-	"pdzm6LgxN7n6DH8sFfA0erQpSlPDn2ajNJSAv2+KysC/rF/EJglFwa5UWaaN/2RJldWhwlXHiLrLpfZT",
-	"J6rNC6l44jWsqmcemxB+jukXrXdD/sQq/MmJ40AlPcociFXYqHejckAdJMUkUSxeNaJ6GLE0OnbaJ81U",
-	"t48a8TboR0in7GPGHLQinShT3cZL7MPiiwzIzWn8jl4gvZyJDJYACeMW9I/wF6sf4c/bvzvyuF2vgQog",
-	"gTXoCG/XWTNrQ8udxymxJ9wAwxnappqR+9i4srg5BBbinDAdDB73MS6jTT0Rvk9eWZpsALK+2fosjFAY",
-	"Ld4XevuZhgo/13L+8ZJMOGHYAZs4fSF5CnsmZm03OmXFdMRQ2NjkyfPPRQrr+Qp7+pNRU9/uOhH6Nmhg",
-	"OcOslZcOxfsAC+XJmBWKREFjTlyPWcoWzE3XsiyVsycVVnwTTEBpBeJugQ3yCZpNPUTAfVfUH7kkfWh7",
-	"cxCmj0HYxYhFD3nX8IQY0zlG9PkZLBnwMauiK7VQldJBG83p7cNz3HxmXhyV8t5s67OL86sf/3Z2df7D",
-	"r5mjG75Ak4r+u21R5pz3je6pU439cOhHbCOF99dQNjsASfJdUX9Si/NqaZsuq1+96DL5/7YD//+fHXg9",
-	"3+wN3UH0jLopxokPry7EUtbqTkLM7YdXF7Mfzq/e/HL+f2Y/f3qfPY9Dl+gIweQTE/4EGbzRE/E9CAjM",
-	"MVCG4yoNAblNNXHLOCtZIhHl4yxOT2PIaTHS2OW9lRZJZCTbopCCf6ojehLCsVkhFYm/PWhMsJCzudzI",
-	"66Iskpm5R8T/QP3hipEDajNtam1wGWDmE56p2Nd/Px3s8n764ttkaozf37YQaepbOmw32Uc+Kp4hYlYS",
-	"Q+qCmuGoNHNZ8qK0ZkebXM3WJseslAfeWx9pD0js3O7miJWsrWOP34hiLZcqnFA7BcJ+P+sdGtFzhyzg",
-	"Mkj6gKNNVYCbURdrYLj6lFquK5VoGODj2MfYFaJYL3FdST1fRRIZ3V11BN4IBRk6Utq90GjtwCNc1x0K",
-	"gNdB1uxKI23BcXek0cCMEE1rt3eZe0C4219/euXDoqwP8L9PLs5KFctVj06ZpWAqkvB1i3sce/mlo7Pp",
-	"XO7NLYRvHd1FI/A28SS0+iMxs/aGPlEn0h+HRHkLpw+G8bcY0P++1fOsF/04sSkys1jszKhmqvaMI8Zm",
-	"VWO2tqluTyBZSUSGRMA1R+85qErA5ZnyUDazskVF2esEa2wO093VUaRwPM1183+773E7//WnV93EigSe",
-	"FqHeO922WSxGzE9JlY2jODSlW3NToxH1I1aceHEZ2kq8/cTNJ15FaeB4Lgcl7aSycch9EyNkH4HfFXm9",
-	"2rmBscSj9m9v8FpIGOLsXG7oO3jrj97Rd6dzN/kDN71bouvXWuZK1Ab2BGaeBBEAxF6itS4bdri7jrLW",
-	"881h1EPdRhBE+JQSk/UGRCXg+GgIPgaexncw2wljJA8bkk1RfYp/quOObrbvPOxHouJ8vjxA36Edi/p2",
-	"vTFVjRknumrzXWEWeWU2s9jBrKmcTNwnIkPoAJeJlvV0Z/K+eNEwN+EesWZHwJeHa4rlKf8NiTKFbWdm",
-	"6BFX/JD3LgCgxx84/xBcEIyKKfQuAodYhy1YYFtCK5XbMwq3XVjQmKiKlNjoyIGCa7YTTemgO+EOpzyV",
-	"29kOUToStHjOw5mKzijkvULf+5ylbDwPSBFFTxKN3YkOowljGOV0LRvO3Df40ssrTp8dliXQQVaTxyDO",
-	"A2j9m4f6rSm3a2XHNGFrNq2wF0lgQ4+xDqaSC7JzRfCmYPcKPz87NsG7IpGMoDTzHggweBNdszGjkrEF",
-	"R0da8b8uP/5Emh9xLipFGl9xo9QGNah+eW/IOpJHcK7p6M2VtGqA0u8Cy+HkLIbTQ1Nb2L3eo9t5PuNl",
-	"7Qt/3dTiGueFyzn7i6zKIjqOG2h7EKOWCmpbmpqEumYGIAglP1AJSn3/K3Ypbd8ulU/ysqe2S18WPtxW",
-	"C2biab1pSufWgn3jOmKFzWTUIdIWrePSjok4d1O0C/bZqRkPF1DRkqMaK+b61twhD6bLZH+CrsKOe5T0",
-	"B/OIflEFu7JjAt+b5RtdV4mEYWtlrezLsYEZK2BB1efau6rPja4rU0aq6j0wLAPkk/dmGXk9FCnRpCO5",
-	"Y+dYbIdPHpjuzztGuJnYPY2XPegyGVmv6bpotvUmQMPjG8Gxv4AghjIvFy3NMpgM8QXcqefKWvBULeYr",
-	"CtqJGUocHdHEQ2dXPKpnoGDvx3TOX/sHfEX5NYz/w3zTpaAHqHZa2vm0KMAvZ9uqHJTlk8s3UHDGhNd2",
-	"dnwMmn020UwKXatKy/Ls229PT48x4XT/BeQA/ft8c4mfUJqhFIdGm1F6NPiqiQbQTSOChbLhoR3zzZUx",
-	"5V6RI57qxn2WZ2DHlrjoQx2+jGLLpBbbDWxJjmST3kS7I2MgWtAIhQW/KhwiciS3spgBeh1Wx5Mjtoee",
-	"Rddly9F6vjSJcQ5QhLTvWRCCF9uyxKtPWdg66d3Jtu49TmRK3xaV0YgJciurAqbVikZXrpx/kmW/UsgW",
-	"dJiK/qmsRA8zfTwgymAHssQnFi+7XOaJ7ek/qbvWKd0xgdVpk/vkS9ite4xkDzRj7ZxgF3KTQE6RjWgA",
-	"67AMC7qz0R4l9aQ490UR2LGopxo5vdQCVg1BReCggo0ui9KKlSwX4g40w6bqAC6YKvjMcIxFvoWhYiFf",
-	"oYuQIBpp6YeZPcBClKpWE0Hui6LgPnvhG+ML5Jr26phPZ3SpcnftRlY9dKRwtdpQQfAKc1chK96+noiP",
-	"lcNEd5EQlWp0GFUJZrG7824jtNrD2etUDz+zMyExMDjk1K9lopml0Vi982+LKqfqUId5hAmNzhKgGB4m",
-	"GctRwKxZtGoiw5SLjLHk2XZPO4wg8hlzqdW/ucSY22slFFjYIE64qtS89rjMWK9zUwudi6eltUB0bi5M",
-	"NXd5mJy0xJwGNl/0J9ThNLk4C4fpR2l/vXL1NZ5+UvOe59xo4ymp07EDYfteps0l582Ux5EpRGx1XZR8",
-	"FC7U/H5eEk6V1DT9GHdTOF8RAqJnRHl4FZR1SoPvoI7Wntd37P5AHNt4Od3CMzlQuJ+nh9Y1GVkOec04",
-	"YaDhQ09eFtiwu4n4GnstJzjhtGYuE3PTkMIwcvyaH8J60J84sDSkLvXs502eXJEGWm5t/Hl/LoZJNF18",
-	"0Tyf9UUg45GOzcg8hzawYNBOkJHJ6WCl5uh/KlUpjDhkuQSfPT50GHr75F4Nh4lFO0GTLhVgpMVu7lkf",
-	"CO9hTo2tMKu0AGhgycfi+r5tcz3YFzIxDHES+So1kFj6YFj2QYrDFM6SEu9PTtpVfQOlrw9bOW6xj9p/",
-	"8NQcBO1Az49ttZdqL/FFwJpwraCO9K5L0qaK9p1l1BF6giKFz3geMnwHzIOr9gGOjUNYKZZFLk9clXxf",
-	"MOGez8ki8zyuOeKLh0xHdBuQZflxMTr72+B7wa/jhLxNd7HgcWgW4qTN+MKlbfJox6odYvDPTufVMhEd",
-	"ACzVA7nURq0ZhvmFI96FMRDQuxLXkQG97TUbPSDwekcwKI0gqS7AaJWU9uh2F8Js69qMSZZg9HGUfCNc",
-	"7LBNv+qxwrftoFF8EX3CZ1Xh4PaQojtaZy4bepYERz4wkKVtw+dYo9GYY06T4krv+hu5rVd71x8H8PEc",
-	"iv6G6cF7o+joHUlvDgk2xCz7jS+bga5iaZTtTF+jyHCIcSx+Af1ITR86CST0txSa5S6V1CuXeb0sI+h3",
-	"EROHjNCXmh/6cSClBLiA3uCxuOWpbtagQvvegaIBcQl5I6a6KQtM+KXPHLEj9/z+CQ1KTVubKjWDN+p+",
-	"vpIFRvPg/ZH//X/ae1urdX4Eu8hmlDMWX+QbuSkaQS9OO36Wjq2TboJr0ld09yVuyTRIKorqh/HlfuMx",
-	"W5xt7CmB1N3OHosPqb+lMTdWlMWN8tGLKI/TlZj3MUAtsfKSU0qAXO+OR9aerx9hX6YN4Fl2b4JZWvbg",
-	"p9Tk270MZU8qXyfmeFMHuA8m14vBMtJ1NS0st6q6Fhl/kO13JeGh9yZcjIfOUOLN0Tc69I8kvPL+fI9Q",
-	"aEDr7wubODcPy/XfHtA+GqFK93XuqXv2RN0CDI5Or+ZyvlL9NylIDlEavYyUSqzXiyKINSOWwB2LEs1F",
-	"8YeolmRmNCPythNqta7LAbnfHyyLnLGbOm4lH4h0FModudTeUJrZactD9xa03r1Q4f0o4WbRnKCmT18U",
-	"bPXy5C/f7NuW9OFovGdnvDfLIsEWzrVACQVMqoVuY8g5PH90LK/NjdIJHQsfzWotix6bI75qWx59IPll",
-	"wz6N3Shs0OqmZhfEL1MVf1f9ds6fP72HMwAdZQuNgQHmzqpKPMv4L7ZkraXeyjJ7nmxIfd4UlbK7c622",
-	"Ok+q+GIRAmAbgxl2hlImrGF8AJf2A32AxJEXFRhGtlWx2wbsVEc2Pjh9AIe5LfI+L9Pd4uDYgYl2BL5e",
-	"k3ExTx+MW6uq2bw3g+LckCsvfOeDc1VVLBiiXWzkEkBscgUt9Cxy/EH/pGFNJJSDugBbzHz3st2NtL0y",
-	"abHGXqxwU7Bn/37wVNFlxLK5k/ctq/Db4Iy0//yzEeu9NE5NguJUacwGf7W2MrF+8P/nzXSGU4Tw1ZLW",
-	"yMcZcTOYBh+n6yxMp5wiygHBo+J8t3vd0FNzVcgyodnReJSr1jTutD60J/Y7X2Hn1QfXQufNa26yuVJR",
-	"0o+269ADN3aahPoJhi6eSVLGV6JSc1PlvD0ZW+MKfSpulOaMcZ24Kf2wM+GRjJUQcKk1wZ+2UqEsKmVX",
-	"FMceH2KDGS55ApfpU7LplMMTxN6vBNGr7xEFbiIg4wseOKg/TDv9VkWyFUR/Q5MkbeFmGDjf4fBVNqHn",
-	"1+ZzVL7hOdXCU422DbQSQdocsleQcD5i93+kWjrPHXjRr+SXjNt2FxW6Mi3RSup6VZlNMXf4FrIg//Cl",
-	"McuyN2qWqOCQ62prW/ku+2Vqkkb/fiPdSSp/UumStyR0O55+vT2po6ZrqXTOguzoGXC2UjIHiYYsxOQ7",
-	"mf3nVlX3mSvz86f3/lzOAPchaxAFVjAaj/AjUEqa/P4g2sDx/+iqiZ79v7nG6NF3WLmfukuvUenJTOPu",
-	"Fhqzh167hPKRYswxsLcNAyFs2anu1MD55BscxLtm+wsLqpJSfkyrZLYh31mEyJxLLXLTq73cAYiMQhmn",
-	"e421pP5GA1XPzZrP1N2i1aquN7OgsEqAOgdP1s7HgwIgsbtW6ZrBcKjfTOiHRS/esDYvoZ9yTmasLGKl",
-	"VhSFqPKppsWTLgV/Rv5BGI7oS3cmtsF3php57o9XVxfi5cmpV6zNGnGN3f45B37Qo0XwWRgPwlNhXWp2",
-	"l702VplC9a3oxZuRc3BC83ujHwftS4pZvBnFm019CjVHT0kTEEUjOqfih3gIc1TfTgdhbPqvMFUJ3QPp",
-	"5fdl0cFSPIaNmtPdW21mt67WFoZwMJjlalFoNFCndOvORwkdOryhAlGOqCBdH6UmrxtQBpRblTFaTOSv",
-	"4IsHfG30mQwOUKzsNIYRzP0XJGOBkpQEMEc+U+2l+0hRGtHTSto+TI2eebkKjOYtw6MBQTunorFQn2Gb",
-	"sUySV/czwmeqRBame4ASkZrfQQzRXaxLE47zPoinRseAtDeEH/m0DLNSdlsm+pE5HuXNFQ3OFXP5jBlU",
-	"o+RU81NEXM44k1qzMseC6LqHLLKoLf+cam8xrlXZYjWuG40s49zGQZwmXrvzUGn35SffTPfdz67hbtQL",
-	"Tu4+juJVCQ/KNFxYDzfduNsKu92EZA3e6EAoN91v2e3P2Ztc+V3OMgeYXw+3fhb6P0KMU6c0SrYzzr2+",
-	"S1bHgj5Ju1k0Bsf4HiF0gZ67YJOohgONki311sCEC2njBUy2m8Ek/ay2dW7u9Ce/k5tkFDiDNyQ7F7iB",
-	"O6XRAAm+l76K1CG67ekpmgddnu4WsW+KGatoBgWBnF+8PQO2Unw+Oz4+BgPPcW2O+eKZYxpnNkDqTbFR",
-	"UOh4cgx/Hv90/uFNwxaZVNdyNvi9C37OBV0YBH5czVdJsuUwz+FWEwZWdIkG2oQ0L4sBkD2vsNQ5KiTw",
-	"K0xxmewgsY5ZkaduhZXUuVmLt69pEQrrtGgNqEk2YLZdvx3qySQNB4ve+LNdods3RddvPqFdTeBKEaYU",
-	"naeFbbPHNoYS5fA4Ik+kf39xII4S9NJu1Hy206rZYtjvilqAJBh0wO3Tf2tVu6NfTU4mJ0fryenLnqjz",
-	"+WYfYdCG/DDfOPpaFw5sZ6c3KJZy37ikJ6XZm6rkJyr63izdx6ZaDvT5or5+rJbk9eUrsL3Gafs4lMpN",
-	"kafFqU2lrNq76S6oVLiTKjvrpi3vYvcoO6tNLcueQni8zLxnRmcYB+N4uYnc9g0X7QW2yNOUbNV8W8Fu",
-	"K/B+uSjAXHX59vXzljBC+TG830/gvmPWLGXbIs8iRcg+V4E9MjsXRAJhhhyx3y7HcSTjlzc+Alrz3l2r",
-	"1CL3n4Buw3UOQQ7P2yXvRUAdyqIPdRcBMQY3fJ6W4KKQx12YPQH3ILp62n0m7nTQ4b4ww8T+Hu6MMsi7",
-	"0Vee9m+kOlJ9u3p/SWcowask0mzcquoeFXTeYQnLc3yV8+26en+JoYZKq8onoJBT7dLOg6GdIOHIbMAX",
-	"rHd0pydN0YIy1UjeSGi0khquWzJvaAf9gYwqAYmmrWQCCznbqHVPBt9zMYeSeC6pVgrr6E1ys8L7/qp5",
-	"gvZV0p8Aoi7tEVUyOA1Eax0bCSD6r+Pe9GwcbpWoDcER1XMIOf7x4+XV2cXHT1f9Kdh7pyFeep7egTPT",
-	"uxe0qWcITT7c/Q3JbW/qGyhEHod5f/4BvrWwxYaJKyKGMB9xT10Xdu6+vjwFzjDnDFSMqfRv//Zv35yc",
-	"nIw7sRToGhQFTNFm82FREcHb2mw68aJ/ORG5vLcPCLEYhsUUumMW7R5N6KBqwe1OZke//uN0/M3LdLKF",
-	"yph6eJjpNztcafeSxyWW7LnJUjXJJY7QjFr3wt5M69fSqhniOe1wp4/zOMMH5F/vpWuH6R5OVLcG3CFh",
-	"V7JKpT5uw/75yidDs1wv2daeSOacfqwh3CB6FR3n++GwB8i727I80Gu2Ige8znOY9YOSd0cJsQYkpIJm",
-	"/Qw2WotH4WdsF8FdVFudorqyHJw7AvMIe3JA0tKmkcZpjLnmGpkcZARxmxTQWF29vxdXqixDkCWf/Xdm",
-	"W+Yhbkm7v70ZMdHmb/umqU/BtKjU7tSguOcouNTvvA3UiNnh7MAdU6pFbW5VtaslFxedRX3K/Jr4Rdpa",
-	"lTdv0y7umAMagIroM44mHdhH18JwBY/nfPtcYkPVnakYN5ZgJ7lvy7K7gLyNO16WLSzmsYhTBaDO7W9n",
-	"tVz+yih4nNylmq+KW0XvJ7WsBlhYoAO7up109N3BQdN86cBGL+VtUtaYl9tc7Y5WrI0olbxF7/X2iTIU",
-	"tfyblymdODY+a6Ex7mIP58B5rLNFR9DWH7uYWYUWmUe5pkXFGPEM08yk+VSSdq5WEdnEgRMBdbChylrf",
-	"H7k3Z6c9GD19hn2Hbg9ayWoHtnFtNvtnC3OOSMFX+JBlklJtAB+lmHWPNUEJgchr6Vb1sNU0mmwv/TlZ",
-	"vLMfzy/esvda0885CI10Yexe8ULmxcFn+77IB7VZqbWqZNmjrSDSom61tZlsR256rVByJLOxHdUxPu3L",
-	"Lhj75A0b2cCAzh4HP6ZmKE2Jziuz1bnKBZhInMNEA+ZoXejtIX7UvRc7L8fvyUvOKogMzd20Ai75ejO5",
-	"uAjA9hCtG3/goBewTbGWN4rj1IKo7IqkM5HvzzjwyEtFHI7qfJL3pBiNbrB7Q32ikIYXJyfjvRtgF1tB",
-	"BU7YpU9J+I+781IDUZQLpvJ3CFX08gvffjEjzjcv44Q4Ykg+HJcK53E34l25IfZvp+gUjbIGQrnBuUn+",
-	"kNt2rMjp7IPhuqA9vjnRkTT2PsEcDlvk+K/inxwMywDesRaTIq8L1nY6eBhyEdkvWNJYxjtceHAgTxHf",
-	"5mfkgYFt0YL2wNtzykg+VM8ox0EmaAaZPN0Pma/R5Rrpk3+RFyZZZzmXrHEx6zZ2rIV6CTNnNB7ht0P1",
-	"q34Mn6iK6MFWN36fU7W/jUcMc9uZ/ocILUFH0mc/6Qp3HqKeIIDT7LY/rP5O9zmLk0Wsvo8xl4mX2BuV",
-	"e67RaXZIiG0T6WdPNTudYlPQ/c0qG2lTgYauFasT0v5oTe1Pj07Oi4Q3mNLmBo0kE3HJkQPeeKE0Qnox",
-	"GvmAK7itTcXObru2K1HdJRcmM+dBSgzZAI4mKuqL4hiYw9cxbn9FwPUPQ9qp0aIBPQUn68OdHszKmnPb",
-	"dS3EicvOGPgmzBnOsUPDjfKktpDtHO2JrF5vFtZV5KUqV0Nh2c+VLmmop0OFfhyPBV2BlYGaBnK5xvC+",
-	"4woaD6+oNj8VT4BC02/5DJt7kDtZoK5+dVEzGUF3ASlYE+SwoC4Ye2UBY8BBbpRMyEqFnKuI6/hWh7dr",
-	"k6txlKfVtetgOeEkOsKTH0VCgUkXEH5OagEaMExB5Cw3d1VRd9J3i6XBSEAttptNqMIlBORCqLkX/ibl",
-	"fZV9xl2E5vW4S5sNITesIYDwhzdX4vj29NjfjI7/UeS/HefFYpEhzGujKpd39uLjZfIzrDsTc7Mp+Fzy",
-	"PreuM7UJKJoT8SbGxEIv6Oto4vyUR5qccSs9h/uI7gWbCKgK05WBbRkTBWBEfDh9/CSFmsJ6yXqqs+Nq",
-	"q934jgkzKgvLxS/4cim9KZRxCbVAtELku9IhQ1aWMYSjxQq9C10CHlGrqfZB8h2YEU58IWtnQhcLVc9X",
-	"fkBt+CWYx3NOg4uasmhCGfqUHM0LfSvLIofM1ds1JroO+ScbBI6uzekpj8bUwFGdag7NQL1PQDQGVZ1L",
-	"KpfhhTLu0dzoRVnMGz1pz5wzSsC0if5ZoxolhqoTmkm9kjrM81kXz4UjBGCWq0627XHDxb20ZqqpULyM",
-	"E/F2kUQo9bVRubH/G0JavAjRjVQh/jUajzz7At0BrCfq5YA3JcCVyP0KvZ0u4ahsXZf61XUPuP0QHCJ4",
-	"saraJy2TYfmd7oXVgVd+Dvw3Ou+4nAitVD7VTitnNJ2JXCdNEQoBKPwqWZFhnmZhVdeb0W+/oZC9MN0B",
-	"OyFxU9Q5Dp1ZOHIDl0oABdbatEGW3PRk4tX7t2OOflP2BrWxm40fzOXrdxbVWAz7XVhoCbfmVSW13Ziq",
-	"PqNQKJwgyGjSuE2yttQqUbvy9ozAhtuzfgZUrovP/LOZx5sTfEv01QFaz8Wm2CAebYxxFKtOuJrCQqHs",
-	"X/736x9mn37+6erthzez128/Oc/llgdzs4rQkKtmOp1OJ9Mptj11n/KuxZi+y7evG1ldvxUr9dlRmht2",
-	"k3LgXnJ5+SMgTTHeCe9Ca1fZ87Nh3T9y33g/bIetEGaqp/f05a5BrKRdOX4UT/e5c50xiC7s8JZAxN3W",
-	"quLTwQi8h1Vmu1xhQtmMTmQRxS2jL5rIAVLF1nlhaK4+bDERJmwpDPe/enXhnYM6s1WXdkIbL3se0yD2",
-	"jDc0kjFUdzr5iqgJN2TDd0w2HFIcJgHUwsVendMGgJPkzvAqWm4jzrRHzbkaCBr74yV7ZiJqpeOvEIzI",
-	"cb1KVVHwIApX1EdfL7VO8eUwBFRU2LPgA2eVzn3gfcCOkZg9PDtnXBT0ez4T3yHbEQ/UFpHislIyR25J",
-	"LXLMKUYJc6wbvaAEAqxacfqUMWtS4EhlLcpU0yM2v1lfEiVdKhS/3GrulfpcK20LWPTs85E7VLG5zM9k",
-	"gFEPKINYJNyRfZGpZvTk4Xodce4YvBd6G4dL4yTx5iRWZfIEuHTyzWq6Bw696Z45AXYBMIsLa2GjmEpc",
-	"y9wtEo09e3lymgU8Y0TWyLZabusVECBsgRwyrscTBOeMMZhEPdTyVaeWhamuizxXOvPHSaWkxbUptN0u",
-	"FsUcyHVGy4NU/VfyIgZiLku27ZJphwSr49tT7M11peQNjIlXgcacHd++oHreG70Mi2hFpTC9dfbi5IVw",
-	"UWc+NjP76Apmgq5kE3FhyjK6aYSq8M6QMSy6zEXmX2VC3Spdc7pk/yk9pG7hHYTvaxc/X2Uh7peZB/Tm",
-	"ba7WG1MrPb8/eqfuM965E/G9qYR0lYyboR4BmJhE9krZjdFWsdWUbIOV2qCGD3wfAfG2Ei9eipXZVnhy",
-	"FhZWFh1n6mBP5C7frYyNtkUUpwp0R5xLVnKtakRP2hhbuzQmsp6vYJNvttdlYVcXpsKLLPI88g7OCCI9",
-	"IyWzi+9pcvEIM8yPzSn05rIsVTXVIcy8qMUzymuO0iCX69+G1JRVU00hrEg0eDFkYeW8MXn0sTvukM/h",
-	"7jL5fdgRf8kmqS9XRakaC0V7HHMRQfoWcl4uOAMu3OqEWBtbixds1wQOw0ZwWY9hqO0mO7OmTZg06rrI",
-	"vv78ORMUO+ZRW1whaBMHU8pqSS1p8eLrb8S74rtJe0TAKUIqJTceB418JDLKTui8PJj86SHTSIZHlpCi",
-	"lpWwdaXkun2CdwfCq7/Ge2WTuDvdgRqiHtGlEo9Q7g4/cY6vmeMYHhbThNzoA/rUmSTSiEmRvYBpj+c5",
-	"Wrw2B/XXyHB1hnHW1X1Q18JdHkcnCIHPXTUqzi/Z1xMtEIG/0ZXeRZzqMHBRLLWpfJJZmZNyRxJHg+Yc",
-	"a2O0EgbqHE91c52omD//5Bp39rbke1FZzJUm00KIdIF73kbOV+roxeTEWaMbzzDnHie0G73iWxDcjszC",
-	"35aId3rNN4XUwcWrqEvFHi7hDXw9iiJhRqeTE2rIbJSWm2J0Nvpqcor98VFQwPkbEY1LlfBx+BTxbV+6",
-	"lclJamd8E98pOHK9tDDVLC6MHXYLqTMi7Dqu0/nMkkSG0+tZ+dt8dDYCLfZ5FH3jqAK7/uLkBP6ZG12z",
-	"azBwRg6cO/4PS+Z7UmYP1nm71hJa799S+RAT0zOJAhn7mvMDOX4D5D76rUEfMOyGwN6aem4TaUMuURcd",
-	"FvVX0FU3RMzRGVnyoJEGAaDQAF30Z6RFzPcCRsc2ByZl9rd1WmRKSBjmtq0h+XU82nAcRXNFzxtnKdep",
-	"bI2oOoes5pBFpMZo6Zp9/+2RtDSMhHpIBnul8mgdH0swNFDck4fTBhl2HXGQXNjLGvACcHn5RjCSAekf",
-	"IWLvGTIAWE09d6Fjz8ciwwr5Nf491UAtz+mAy2UtM/EMBMw3VJBEXZeH9jkhl4jsvbT1ERY5evs6E7WZ",
-	"alitQm+VP8VarfPdC77hGGBZOVUwaHJtDef+2If6TnI1LxBQeCwyP5FMoCrPxlMdP7amvFV4T5SlIuEx",
-	"CN0gWJqqdm1Aq3Y1scVSy3pbYats+4DP4F4zcezRPyC4NPiWfjNEGBTA0xT+uCnqCeYxhR/YBGWdhJ+Y",
-	"ARFDtKiSajmhayG8dHnvmc24e4d/nhc2vMKz9heXWGkt6/9p5nbBDJ7o2SmyLy/fnBF6KM2W30Sfj3QO",
-	"GynjrLhGK/Hx1eX34nRyejI58ZB+rIwsCw1mIlhBkrzYEOhAUf3hDOkk20eQ8CeQ1H76/PFDFEECjs8b",
-	"yMk1pzpeN0Qc8Y4/fFNQudhgWmu84+UIVYLFQd9u0QY51aSWZzESklIaW8+Kjf9zw9cNtKD4X5vK1GZu",
-	"SiIY6sKzjK7QkNwJ1pj80OFPBnZCDQXbQrPncSIuGk+T8PyQnFhDh7Mv4IUspxnDK/7CVHeyylWOGkFC",
-	"6Wum33VDF82RT3W2KPRSVZuq0HTBMmu0huDVq9oYIl2/9aj/fPcGAwaqcmhCfZaz2mCHaXzOhhitVWxL",
-	"ABJUOUwSkDQNwlvzFnBzjdyeqS5yc+4bksjknC7WzzI20hlQYHH12XPiHtAqbzRqlfY8IeSwdM+CtLuG",
-	"t+iUBtQO6ciLPDa+ONokMOipxthQnwtN6lrlMZZwBGPaTEATDzbwyObSPAMGp2kk2tRH4VeudOFIEb1a",
-	"sudjXBpJO57gIWHJZY0MjHibeBZd6fFREBcRSmeqHajhc5w9RgfG/UJzuK3KbEL/AAuyPn0qwudFnS9s",
-	"o9P0NXejsKhbCPeZyPAw1XKzQdUaziGLtPGCcSVhY+HO5cxbMXZMi6KKnPlyQXNBk4Rz6Kb/+djtBfiD",
-	"UGnwT+QNU/0sQzUULYLdzudK5V3mMJd6riAcCusj3sDW5wbaaYMM3WnTwzDoPseFmtjbb9FcGzZOov/m",
-	"JusyKjrUGjw3Mp6JO2nFWuZqDLvU3NCe5g3VaTRsUXYf4xPX3LhJcVvx+divhJZr6ij2mDro7UMRN0o6",
-	"2+MQwnEcTRvuzQiyJpG8vP/g4NqegW6ylmXJnd/qulgroo9abXppIkfbtKk8QfQdECw2tGYfuH24iBCS",
-	"sncOw42EvG9eGrcIaY4ZSSX+WHMbEZkn1YDjQXeUGWUVob/NFnlHviXhara2TeoRb+upDisDneZs+1Md",
-	"S0E9WzQCN2jEwXQpOR4QyVV+PJ1ZjcSt9tFkqqXUhWWUbyzjpIkuKXgh1RGnqgpZJho8SKLDLrnDA848",
-	"OGP9axe+wJ82iJXVljyUQBxTrXSuCHqgqNJkQA2Ri1ARrgW4jaaa0rN2Qq+3dCFgZanfjxEAFBuY8Mih",
-	"JizXjCybH0UxOjTZTWKb6qHUdrVS954R3Crx6fvvAr2do0we6Ti8Wymr4VM3C8eMO5eLoHqDrC1UNTWj",
-	"3bWjXQS59xFaHo5aJ5OsYwxo9p6KDqhBsNCkkRbY+FRDm5acu0prxMZYW1yX6kwA/R85+n/WR/VwS4AW",
-	"0VNmjPRCAQ05khn9jRFCJYP+a/FvGHeAi41TemQLfUN3SPwt4Lcgdocb+munocZvoiwZnJdfPEvlFeIK",
-	"TBueEEUsYL5APnlV3KrqaFNu6QiXgp4IeHLECRU2VA1XiM5MKyXLekUGVqgH1wx9EGHRn704caUjixdq",
-	"gjDPhZpqGhHZdNB0iU5VUFU0voo4bWN01wWmb5/qZrpVi1500DkBX1HmuXZ1DpNWPAOpuQlKK2GolcpZ",
-	"Md0M7Gsg0+IqmDsd5SvBTkZ+2Hkz01OcOzUYvhlOZuw15VzcTkAAnBXa9RYGp/nck9vaHHEC5al+1pKr",
-	"I28i2UooHGUXzZiT4ErCAj/HLfmTYfqL4OXHqJMhyzZTPmUJqBz3rN1VClLflyqlBf1B1W9IKzNua+pa",
-	"ALFmvZZHVkGhWuWx6sNBHFJ8D1gx6TH6Eo/OPHQ2q/vw5WiXhm/8j+SHwat0/6cet5u/bah49tXQHHlw",
-	"HHpWB0eZ52d8rh+h9Y0Y8ERkqLw4I+0DqR2s0zeh3qF3Wjy4Seia19s5PJrIvSw8gRYHehX71b6ApbaE",
-	"TXPpa0q+/ojVo9r1ALWm08g0VZuduR7V6nN9zKwWVTG7P+goPc89Y8avH6/uvMR63IEqbWqVI/0nPRmg",
-	"GFef1TwoxVn/2d2Ln9V89AX1x1h/j+6YE3kLlqcfP5U/KASpalcbTR7Mya65G38B60FnPY5lXcv5KlqW",
-	"5tz8vFlWMle2JZPSheUXdX2JxnX2X7kutKzuvQYbjwfQccEoSGdMNnAQB533Ir5Enhn8lsnMDqVIAsJT",
-	"aSPvSyNztM//U1zdb5T4p4C0yeKf4nVRcb/+KS6onPgnFDs6OhKJ/8KrE/FPYeu8gG/Yj6o27sz6p/gk",
-	"77gHWPqUSpttLf7pCtXGfdgp/oKKq6oaVPwr8U9RKQzbSXYGGWj2j+lobko7HZ2Jb0/GYjoCdRP8evHy",
-	"t4wqein+KdTnoqeTvhooghmK4OuT35ouXmjfx2sjrVC0ytjG19hHY9XRjunDQ3EiXlE1VNCBLdGe4Nq+",
-	"Ef8kHWm5Z+hUCDo8HV2+/eHtT1fTEQ17qtFTRlxd/R+30cZ4EnNqw8Ly0qVkgHOk/xTrOT057csv5bcB",
-	"yk53ja3weJsT9oh2WIt/OP1k1NowhrLVX5SfgOKll4W4GDg7FtELcmWknQ7nIOsmizpKY8E6nal235mK",
-	"NYnqHhnDVtfV1tZwOb5ckZ1iTVpKaYWyc7lROdbeZwN/V9T2Sx4574oamuk7dWDensiqHfRfzRA5Rx3w",
-	"bsBJDcWOl5VsmiqTE/cDlfqys4eN7JpC6usTTiLftoASXd3DZxHgsRJb4BX0wvHTG4Lgz6klKyS143yJ",
-	"ikpsVIU+nIihXC3kHJxppEVvQVneyXub8Z2ZuERLMZJjBuhzUcqafItlTTdFTqyM8agV+tVXFUZ9cSvs",
-	"VqlNsHaL82bvwKizxjGE6NtGniJT5vRFastdbD3hdK9cqTULRY4jN0nMu/rrl3FxcP1zudp+Zx8HPz09",
-	"5M7USTP8BPK+qVSDAG+KoQTf9G6I+IaX83NVqroPjhFYfkSaHDRCe4ODlWO3i5A6rUlRr7GNiKhaK/My",
-	"3TwNOAp1ffRUfnLaDc84DprGPQqI0Oe3r/0d+smO7mM4LI4owHEn14f8bh+o2J4O43HsfQAc0IdDtb8p",
-	"6gBf1acTIBDCna5QX2wb+oHuOnrCrLkBPuEx1K3cAe0/9FSPFnnvFj3nRp0howHlwB6s3lu1uytpM/hJ",
-	"HLwtudEvsi87E4pnMPAbppiB87odtltdDofESn6BDVxou1FznKKNscMkECuk58CAZkn3b5hY6dx9gyAy",
-	"1U5G8FaRxlGECaIwzDhAc455hqkkGiRw57PzOX/4i68vgPtEsUFx3ANhcFtmsrHyOsY4wKsDjLBSy8LW",
-	"FSuyc6PYJsIZvBJNc9DRruqnmslfm3q2MFuN4TK6gdyYBebGIlXXhzclHr2lVXxX/JmlI+7kHycfcQeA",
-	"rnsYc+FLPIGIxPdKEWdG8ZqqrqT+WC69cQCiyW0M8KKO/l0yOpegsomqXKOF8SqObSMPpIbNcwLNZX6j",
-	"MvaMd2vhLdJAGfSVRPt1zJduv+WiDVBYj6+QvhKU5Z+b4KGHw8j8xZM16yPU+kg8LCouymbr/C9unsJP",
-	"HobMVIYQtQccjTEt75cyPKN9oIhBlDNMuLgpvqDEn0KlfjqBAtIXvX2NEH3K1uye1ZKen0SYWM83x1Hm",
-	"kt6LwIf55pKLHXQR4Lr9RQAnAbx1S3MtyQUrUIKDmk2aQ12O/OGmTM/JXSdCwqoYe2trlXhG/SEtDb/j",
-	"r5739miAgfZLXln8kuy6svAgnvCe0p/AxpH+er4ZcPhFlHf8Dyzx2/E/YGp3cxAEX0Zoz4DB7kLV0Nuk",
-	"k3iAGhk3yhe1ZXcdcuHp0zP4OR7MdHhqvgTf0em5HzT1XuvQZ4vdMdIvQLK7yfVpjLFGq0dMWI9Jdo+Q",
-	"AgPECn4bDykL1kyUZJJK5A94vWomKea4dNa/FggyHN5GdzX0YprqbIsO8IVlxZrKhXSxrru+FJnSt5l4",
-	"BnergEUklL4V2032PApkZl+7sFWysdhqdDIr6tBVqaeaS+bpduVaCRDjG7bJIOdkKJhkzt2qzgvjNxt7",
-	"48v5zRKxo2FsDByAqQso5iJzyAlTrdVdUHmn9dbxhvhTSqq+g5Tx+ve9lv1uOxk2QUTzT8IF955AHNip",
-	"EhGdX4oB9ObKcknoGEEa+mtDJvtYaeG2V/cwO29t0ach6f/qpMWz8juRFPoFN0WbHokDUx0PFjjYB1lW",
-	"6skljtrnfPaOzgHRLkzZYQLIH7mfLmvpsnfHztp0otDyex/V1QT9v9lVhiZgqm0t72Pt4NgdPjfqfr5y",
-	"Xt1NFYx3KecYCo5G9epoFztF6SfiWDUjckqLt8DQDnII5u8TKE2bbR1QofBmhS6yGMhWmuUYvdTJgdAE",
-	"hIjU+YcTFZHin/UAxP4dpJn8Q1Q2LsMF5T1/vBFXVnWaiDt7s887ZCA/a8Ei7bqZvUIdIvostHRVhE1R",
-	"ixDVYmk/WNY/TrVXQJ75KJcJmSooUCeie4jZdol/SJk51eGJlbeqUYRgaLJxqDc88fpQIVubs72L0UUO",
-	"Qdd4u1PUkwsFG3sxdqpxT7XxXbz+2LlKTkcNFDIMyfOTMB1NMC6lQUAOjAgmbsz7NzHROMlj0qdNdejB",
-	"RFwZbkHI1pRybdH4Q83jgG7ZsmxEYG4UXc61E0RJaxUbN/Uo4y5DmeLMUVGBNpZIK4RDU58LW9txA+UW",
-	"w9jHDJNW3rsoAtgclGgjwdiISsPW/VPwBzSmIXVZY+IMSC4pw2M5xiu37mUDNi1mCP7hbq3lXpSbaFC9",
-	"UAJhaMwbpprPwJ6gjR3rdfJHrNcTOYs/YjW+tMN4i/Efzxm2/Evi27Syv3noxkTUT20STCwwU8+M16pe",
-	"mVxka6m3oG728D8OhI0YvQuNj7HFWXLCalycf9iZ4Jx8BNLeObPlNuZkg/NGSKCRpBY3QwKaGCyfba/X",
-	"RdgWr2B1/qRSGopo2MHfWUXxu+7n4laF9cQTkEiugVpwwAZvimEU47krlIZwFr8ke+QWeuaSeigYstc+",
-	"DYesQ8WbStkIg9t7CYYGw9zybA3x2m3O48+bHDJ6hql8+t1AlVNDv/eG2L2CIJQ9+Sq+IiVsdyFN9bh1",
-	"TO2PYwwCjn0pWrJfACT9oquL7fxB7jKNHmBy4Z7ldnAuT7dTXY0M/ZArWxea7hB+31bbkjGG1zJ3KYiG",
-	"79vWcgdcv52xKFQceDAFFGuIFTJ3Ko8De8ifxUUjC6Vzgsxl/Funxona9IPCcGwP9OvBAVhxO9WuNSov",
-	"ax8grXQu7lXNwL8I8hz1yFXk47Nhhqv7DVyDilSPAtx5QJ6SBDw7meq3UQqolbxVrY9RuYe4OUcbU9X/",
-	"fpq5fPkerGuq4Y2l7mI73u+P+wPramwtTk9OTuK6xy5SAJFajVa2Lz6H6Td8OkoLuX+ALX4Q6uVPBIAX",
-	"BjAU/hLxNaIpe0KLfbvqVh4WZce8NBSt+ZgtCea3Tf9uPCcG0MLZwI8y2pTWa6uwm7AVqU6WoukHars3",
-	"UUJYEq4ZKBhOMgZzjYHcfcVsQsSqdtPhDzSc34NwogaHkgzNhddAmyr3UGQF5W1+SirimTeLsDoQrIgR",
-	"p6a0j6Ga0iz3y7bvzfLpeEEP5oI7whrfOgwCpM8RTKe+T+ay6elOoedNx6UhiRd7vJm8X5UDW3B+VYQX",
-	"BlSBGFpo8MeHgjO5YjxZQdkay3a28H+d8J+TuVmTM3b04Ozly69Ay0p30rchQ4epRAVbK244+9cszrpA",
-	"dDTVrr/Q7NpgiLfU6KLBcJE9Tlbw9gFeX+l5Ug32U1h0sWtMBEmnZ7xjjmCps95wlW15oEPaFWa5rtCl",
-	"j4BVoV/cxXgSQ/Zgj8AxEedTTW/lNRjnTk/okN0ycgP+7p9IhKFJ422cnpzsTjT8ux6dn3A6hvJAN3lP",
-	"IsUyem2QZLn2MRwpsGilfNzxWJrlMQKYDMELj0jX55oI9WRNnJWxR4Gd6n4Y2NZBn1a2enYLtf2ZWW4f",
-	"6EtjAATu8ppbOecKd5d6jc19AY6eqg0TiP/3+fDf58Pe8+FcdPh/5wA4mTyI/z/tATAMDmkXP2+DSH1J",
-	"7g5txQBWj2HwploO4u0eNNPZElSeRPWjFB9jMm0SqB3SqI1jGW1dyQLxuK6CZVpTKk0WI5wmAXc854pI",
-	"tNdnfquWX16/HBrpuyEn+vtkyqtk5YEOYF0PIYLjSpVG5v1xXZ8orlHncWo4Wm2hzV3DuQfxICkQskBU",
-	"rupefHUy1ZQPxro8Ydnl2x9+/PmC0mdRTbF3IAJDxqwX6AQzdeGb7EzULjM0t0uAhDY210eRcG47Afgl",
-	"sc5GEvi0iucTTktMT39eP8SHEGRkISQKeApfPJn3kahbZ4+VsJdek3pz5Ci7fHsoYQFgO3s/DqMxQ3sl",
-	"ojQqyJqA/FjJDz/xPUgXiHT/zPnlPKeXnHc2pL8XzxxBhmy/z89AohByquG8pQ9rw8nigQeiQoJCF822",
-	"bnVUliV1lPhmoaNgRspCx7E/+N6nEqPSIHs71N0UPZPPJpHJJ5zFQfIy2si/CCLkr0PdRvkU+QJeo0ya",
-	"2MCB5pxxfwDazjnuifuiMVK4IeUXN83wr1TYF370qKCvjlz3lhJZNumqXineJ31tcf7LGZVKy24LWVrl",
-	"BbZrY0ol9e91Yw9rMvi6TkTxJErJh9CZN/+mDYTogBaN6k/qUhF6SD0eZmQ8/QLt7zIm42HweCd94Pzx",
-	"Wj/MQuylkp1Rrpe+1OAgV18xA2YVVshra8ptHWfx38h61bfNfamH3mNTXVgyvkmqQXz5+MbCNbmU16pE",
-	"P/XsRt3/T7ylZhPxCRMBOjBPns1ww8ev8FrLdYr11rJtEo5l4pHrHSpNqGA0TnGt1oDGo7X8/JZefvWi",
-	"w6o6w/2gpN0SDql4dfEzng9rtTbVPeVK5zzDLZEXEkbMN9vZ1sqlmmkHdk8f8lPEAKXEp4VlAJXgDjnV",
-	"FkzFVf+YsZbDjoJxOobWHZKdsFlnNOZsqsGX3IpnDAjXIIGMamhlc6WhtWJ0dywmVWL/hKccM4WhR1y4",
-	"/zzNMRfVFxiffzjsmGt56uOhYSMXa6nzMeb5EZTxxOfxaYKAjylVM8adNjKGhihNj0dCwL/FQhT+BhqH",
-	"IoQ0aACU0Ex23MC2sGMxj6CM1khSuKqKYEmKqoHUEhzKPbZcS6lI3xCYERiUpa4bzSMaXRtjkaslyBQY",
-	"jLQ346bbuixKtyN2Zca+KeqZq3Xmzmxyor9EIFSIArLobJ9Mwwab16X4RegkdM4/o+wzM2L8SstrikuQ",
-	"IRQiawYLJqBbxpSm2S0Sp+eGOxB02iD92MxjxETN81T4o2wchRJTDYRDFubjWhIjzeCbulKgrNraeqqv",
-	"ndutqIypvaiMzSQ9+nH6L71c/qeU2Lh7h4hrfxy2zJz5Q+Qj8gSegLRLQkqgA7jZNiHHHVMYz14Nm8A7",
-	"KetJnrlA9iN4enzKOZz4rPLskAHFmMfxt4UN6MOYpOYsZhqsxUOxYK1QdY9JeKYaQb6hFcJy2RUfmIhR",
-	"wsCkJFDTJTq/W5dpBgZ0JiypM9ecFR5XFHzYghGlBUAWJ+l+9OYZ9yFBu03cCPy5CieLw4bHsrz711IX",
-	"C2V7pVj852DzipfNgbe5bgU5nScsMpe1eoifDezhAwX79wokYLPFlRTqc11JQdyz5bjV125emc1s7VA7",
-	"HyMpXjGqgtK5a3vfErriA+eIix94G/EBkF6A8WpX2jl9zaH88gAZc8iJ8PmollWTK3tLLiVKSJhx/9QH",
-	"Ac3lEx8ExHLa3LbBp+OzgSJaD7ri89HQdQdvicHEsrllR6jEOS3jRDmRUDfisqXmqQGJZ1vmIjcYwueS",
-	"oWpTrwq95CQZm8pcl2rtNhAHvhGGEUpNTLIp2Qa6yNyZ5u1PLuBQJ7Hbv7fne6MHF6XsJXKabrEppX6K",
-	"AAcFRohFg1zmnkDS8s5DaLobfp2yRPSe5G3ZyOM7eA6K9wq+46DLeH/mprl67DX9j+NpcRzyk/G0y9ps",
-	"Il1H82aNJqq8sDeHirz9YF1hmb/0dtqj5Xg6pK4HXAsehNDl2MRrggmRNeVCah8NxMiRSDgyie1IlRdQ",
-	"r01+z9I8RoD6graW9y6hNgocs5AsvshLNauLtTLbesYG/Cwk1At58dBeJTFaYq6SzbgiLJZ9rkk7cyak",
-	"z5XoFZN8y1g78C+KyGnF2MOuDxGwaxhntlGY5DCbavRTY3DnDfp2sTKIk1l+1EJ66Q/rW5MW1boEqDeg",
-	"IF3eFtZUkJ6WHPXhOeVIJBbEqh3XUQ8uEJWj8MpiXpm/fmggOaKCelmB+8Q5iczQTTnVdiVzc+dgwBv5",
-	"GlGVgpoiVuzQId5Uckx10HI0tBoyz2dOs4Ha67T2gr9PHfEUChhv6C92OP8xUYfDGEmICcELxpcIQPQb",
-	"p5Ew+rFqCMqpBlvxcLCwFi/qwXHfFJ4TlZRT2MmZPmeS38YmKO+CLg49Mzl5Pm/tZyHHfkNrT1rbWJnB",
-	"2wHjxyh23e9Qn7GUyjRdJaWw9+tr4HuihCyywBEggKzAe+y27ty9CdPEX7CzyRIy9JLaVXITmOW20MLF",
-	"1geqISymSCFzVxV1EMUdJCHkS71VFb70Sm7PY1g0L6x4cXISSURuvslbgsZsKhF1hKOTbC3rrfX2ITAv",
-	"dJK+T0Ts5snbHQ8THN234kPxXTJvGdCY0yNSh/6sl4FPChJFY4d/b24TNb07/jVk4I/J/PH8xmzuo8TY",
-	"TWYDFFNhB8WaUSxS2EyQvfZwHpQXi/64gldxkoftZqMqUcp7Hy7megV7A7KUN7ZVpNYn18RgsFUa7AfO",
-	"rOBRPGWI4hMwGJ+cWvrT9Yp1aXbM7AH2A6fJKgutnF9zIzfcVC+BVntSwlHm8P154WivN2zOdGpnNAsZ",
-	"Lc4zVVolEt5ogM3kJazlXwtrqnCKwUxNRHjfFlM6uExnJEaJYndQBm/817DIBwFwe95Vc8YlnnXjYFOt",
-	"z9YD/Ya3U43oxaWsEdXCpPi0U6MWuvnWWf3JyS5h9cfmWbrSBn9S7kbuaL+FmGFmhlj799n3X6FsCD2U",
-	"ec6R2XSxJuoLLBxoBml4h0bxd3bN2s/+kEr68t7yND9dYOgATjeUuz36RtfPGo/9VS/JICkRsm1uGUvy",
-	"yNxr/Emfi5L/sqgF1JtN8G8ENy7vM7yHwDg8tpCXrHTeqh71BZKf4uaf6pdw/Hv3QGz7Wi1g4xS1sMrV",
-	"QYIGxTszTBD1EYUsWVFSTR6Chl6XXIohxZxchXJIxS2RCRt16WB0stQpgX1qCFfXlZI3bfiBiXhNpqit",
-	"VXDpojrxcLg3W2DopcsLL3PHVpTOPUtGGYj67SXbwPDJj6DN7eHWOdW1qtaFluWY3FpgK1UGWUol50Ak",
-	"DBCn/VkAK7mb1V4gvfw3r30sr4WVDcFMyOU+18xlJaJ1NyWwdIf4uzSn/Qr9uyh66SmCWaGl489HsL3/",
-	"BxKRVfX/3NaLo28fENGE2wCd436++v7oW5JCnixuZYiYGfjYIVLm+AtcZq8iCRFiWiPgTMHuJU3tGrkI",
-	"qc8bNa8hxLDuuap60JX4qqY+y3nd3JoI/eDrC42TbZ7r8dG2iWMkAzSWWzURb0A6rBuXxiDUecCbCv0G",
-	"aO/NVw7DYks3v8D6S8VqNJd11VMNVdP0Mpjq1lfW8RsexkRc8s0VGK9VXAnM/FS70ePt1IraiOzi42Vy",
-	"wHSkjR1SU3k/1XytDiyPdk1YAOL6wIYZ69Vddae6ddcVvVfdC2PbXPjLXVOphQddU/8L8QlaFrOIN0O0",
-	"aygNu5V3T3EPtZtS3g8Lg5xXSmmBLjLct9uiqreyFFxNg7Gxl5kPnixqK/760ysHdew2SzhtEPkGFplP",
-	"XK8Px5F7OKRqqznux6MVu/bH3kGHWs0MiHwkr9A+psCmVlwdghZDp1i3j7JXtu9uRxP35XWxrqUeSuSh",
-	"Px3xpdbydzX07KRUhyPWS7E/b5aVzFUHbqs2jcz8ZO0nTw+P8zyXVYWequj4jTSplfj0/Xfi2V9/evU8",
-	"qg5xfFASyovKSdTnyAam2ldX+pyevuE4QSeqH09PTr4i1hs2B6pNvUBNOdfwEzXfVkV9L4BHiZ+MVuTW",
-	"dn7xFrP4WUuHDqpwHBir0jXTX+OKE/aTC1mEcaKcDiL+eVPXH/ZYBzE1jMh7zXLRGW6/sJNFZyMn4FfP",
-	"vcs6VfyywRfcB7Uxs7XU9zM+asDR9VxPdSrsstkqolQ0CN1peSI/4NaQRGaq5YwiunFAER+L3HQpAeq9",
-	"x/uGXOuB64xd37da3sqiBKffJJNhOLLdjOb05LRL+1dNksde3TXI/tFc4uMGb6IwAc3N1cc6nPtz1IdD",
-	"DetPzUrUZzX/QvYf76wPaFsYqKgw/yhf4TOkBG/LGDcDuP1R6wJw+eOWJyEFQIbkGFSWnPfjzUWqT66C",
-	"XN1zVcv56kygtitzldw5H3yW0km+kDWUTUeG0zjfwDz+Sa0a0Lc/Jt4OZ6VPn9eiiqdz1G7VTOAwidMb",
-	"aP9wMVF9du7be/VxnkhhF9SyEhZftpRybdduFtKIANklu7DNYhNYB77geE9VONI0jF7RiedDWq5Lc23F",
-	"M6J795RdyJ2LQ/tsQv0O7B5vMEihg3vkBzSwrqQVBG3OiF/JDfPm807X7XYa4boZntPa/+7S7d0vUzoY",
-	"93FaCYPcZ6BPMSyZ6wLM2pnIKmPqhT1Cq1QmnjWuKcZfk6fa3ttarYkWsPBzhCOCWo4oQ5x4JoXdyMpS",
-	"3ZTQdkwpdJw5hv1U7POmD3NL+cil+tVkUH8SuCoezWg8Cr0biGLVWFwGpyrszSes9j3X2lMI/v+W2joc",
-	"uOdhLszdFW548z6WJdFAu35NRAUPdxz+EnIA9PTY8ZJBl2BXmJVPKl7VjDIFcDBdY5PCUezu7ZSZpkZl",
-	"zrzjM5y5yDsysvrc+sGw0HWJFFdxzwJHIljRMXGqqeaH/VwqXG9pET+4mfnyt9zvcJ58g32E6gMUnuq2",
-	"23Qn77vz/iHkSRqdXVjZ0fF6oCXGUeNUo0md/GTInaeuJIQPM9AG2PtZ94TuQLE3EFMoGUl66On7YjDO",
-	"ysLA1WyGLX5JI+3T8M3zaPZd1rkN+1g4LRSGTbqQqgxmN3sipxXSJ5ttk2TbQtfvZEHoxqw34raYE+6J",
-	"g2Ij1mG5aLZ9aTi3ylO1xUUpnAZ1aWISJtplDsluaCBIVma7XLXd4sYir8zGCqvqo61V1dHb13QXU/UR",
-	"Ai7Dg2uMgsZIQHtTbKzI1W0xZwvy92+//2gx+uRGqY1tVm/ZFQc9ZSh2eKrpRXr/uc7DZ7LCu19Pely3",
-	"C//Y2KiXuxYLQ+fQYZKUY3xpgEPyKTdO606CWkGax94r08M06zfFMIHipqhDTHc7aJAuO6B4GkdOpQXI",
-	"AwwY664zGzCq09XPbquFpJTRsQ4GCAddp52+S5t6hunb+FrjKxeturnCpnsX1DXVblymss7Rq6jIDyc+",
-	"ddjRq6jbbl5TzX5eO2SRd8XvIYBAKz1SB85aO5rzqQQQV3mS9ODl76tmL82yX+YIWb7Mtt4ERtTUVjmy",
-	"gRQeXIDwQqZ6UxnUUrep3JoKdv71vaiLtWLlPHoWNuPwCiuMBrMoD+S9Wb6BE7eZX5V4K3fBxnnAfC5C",
-	"s7GMnxADnsT5zVmy9qzaG1FLaWse/1hsN1NdG3H6Aj2BnD2Y5gNq/6rxnKYheDBjMZ5KJzPg3uFRB08Z",
-	"p4RnZ5mpjrxloB1tfGGnCkIbGs6htxxSg2wVRmM0zQH+2fYI31RmWcFiXctqzB6jlYL550W64smYanfA",
-	"SkbhIX8RH4LjLjSug+CXmpyDjqDa3nWwHHOpCXbozgOlwmGMNhHiWXfN8ZJ527EnURmQTFrpMSH8Z6v3",
-	"2Pzew97Yo7uBLRJoxU2MA3amaJRe70R82xB9BzCu92Z5SR8m9DfN7iDpcp/G1KNgfqUcMdTBdqw4uCHx",
-	"d32dr2ULGHunW0+no++U2rRNdmj4IQELSFzd+fl0ghKcSOynwRwCL9deod3Y8GAhYgHdbUjcbESnU73Y",
-	"luURG7mR+OWaA6zocuVrxa/svDIQK2AWHDREX6Lxx5d01UCv+hVTdPH5sleeB2M8Axf3JGO0Eh3eS7cO",
-	"BIA21/+h5nUDxf4JMVWRmz8mHujpj8v1fDNIyotxuTw7jqPhtlYFDydEPJI1qI3IpwqTtjRxlzDgpSws",
-	"G4GwRNjGwTbJPovShT/CJ1COPoCma3mjxHYjaiO+OhEc5ggZiE1JCiQ6JKLBtTz949H1uPtPpnqvq/8O",
-	"zvthvtnHeM/dfPRORy/ngrJ/Hq/waMg9WxKnu+4aBp5OKIUWXB4z31Jy2/WmJv9SAiqCXOyCP/4UxYxD",
-	"YY8cHyAQCS/LVPU49tHwT+n2zm9QPG+n+2JXR/hiVmx4Y87hlAyIy3Tm+osaty5raoezLkQ4yDsqk2U5",
-	"1a1hyDp0OBmqqjkV3EUSiKIvPcOMcSv69TDeefebr7/+6uvIffd0yDl/tVKNCQgxTTC6VgKH0xf/NjmZ",
-	"nExOKYvF2dlpb/4Gnr2ngVtGIigszz+BLb98wi3utl5nd3cDmM4CYXgwuDhtB/ft5e/Qt6AvOGt4y7aC",
-	"gjETB6wXrAyKQ9rw8oq1rNGl4KnQq2XIdygcklCAm63qR6ZHb7CP9p01RJw2bLOY1R4NX3TeAh88Qm7A",
-	"WIFLl324hD88d8WDqm8zE6Z2Vf9e2e2qeiiAZnP+nwwtul3rsGV9CoyJpF/PBffHCimuXl0QYTBBkPrS",
-	"aJeix3P2+A5FoZn8Cj0bAm9r6C7YBZGjLKK7EMlz3iGdrrbzldRalf5ui/2iq602PukDAjF7aIa2joTo",
-	"O0LiDNjqLhcof2M2SrNjYXRWMvRD9/vCOhPwoFqawBjshMiE4L3sipzcGUvy52S2wm4aL05OYwhPeDXV",
-	"DHjxdhEmyCwYQoO+bvkMQ1wVonGGPk+dAcFg70VROxyNaEaLpTYuaLez6V1uelbAB0RVSViZwZs5QhEF",
-	"jcSYpWVRGrMBF4fGeTDVcj5XGxKwE4r/WAD4MtjmVf3745lX9TBuhBf+QDH8khg3kcyLk9M/9nCXXtZg",
-	"u05F4AysPKjN3JTeuzSr5048bIhQKbnAp8aIkghNtd3OV55BTTUN/avfYejBt7YBxImKO4ZywZ3V4Ars",
-	"BhSpJGGurhU48J6evHjpR/BnlX6Ytv7yO3QvClGXmrGHuGem8o+cPmob33n8uTRu5ttYxcgAXEQsotro",
-	"JMKVQtSShjNr10uFVutRwsGF28JR2w2k6gPkv/T1slIEqPtl/IM/KWtKNy8Js5LTxJuqU4LZt7dabEo5",
-	"d6eNMTX7M8ZgCXTEFzVlxoN/b0259focePAaPLIr7xMCtkjShtqbdnY/Su4sNcsXU90G3QZM8mK+otdC",
-	"amezCTaVGBubtbb7oHXdclD5JtA1w3M7pOseEO50Yqv5fyEcatfbPzsAaciP0KDmx18JPoCCskHopI4C",
-	"cm01Nch0umv3E+bsF9n8lw5ENEjIC4ffOI6d+j0YAYzU1vKeLxNa3U11tQ17pYl2dyeLugED1/YAmOom",
-	"bB1WLWpj0nsEe/PF0KYvOR9ebajj7N8YnSE3hcNiYm82yccPXivaGTa//eblyYl49uKlWJltZZ9HuTbx",
-	"Va/2l+D9+pJtHhye/keCZUZBIU+MltmNPQmXoCcBZbN2NciQAhJjSGuIIv2cjoUbde/OysvLH50JxF28",
-	"4ltz26j8Ji9qU1lB0rEVf70UrzAUX+fi1baypoJmEdkd6I+cQZ27gxXOWyybNwK3Li9/3GNPvrz88Ys6",
-	"tlz++Ebn6DXWR0EwUYrLPJ31IK71zxZGau3qDwghhRkZFDzq6vHmh6HBo6moTlKyQNuUAYFcgZWeV/eb",
-	"WuVkv0O8AYP/XKv6TvEl7PLyx6kmH2G/26I91IoRHRTY2Y2IpCzUzSvUVy/oJticMpuOnhTfwwUxFWtp",
-	"Hciv7cDP10ZsEVyTskbsib9MbNI/NvayPTVEln/eaMsnlaiaK3X5lBLKn+ko/zIHuUyF5TzR8V2bze8k",
-	"NSc0zStp24jMOme5um5eMzk9M2knitqDtmgHJeEzyApZ46UXYsqwyQagDftvo8QQ2YTEnawwyxzLGKE2",
-	"s2h3xeUouN8dIk8XgASfgpn584jnE3FeloIdPIMjM74TS1WLy7c/XL359MGp+okvcylo4r8F+i4XMJsn",
-	"ZwKxNN+5Zj6QF2Bc2ZFLCrgzZycW/dGnD/xywm/UEDTcN+XzSqGBQJbsnfukYIudyoPzV4w02Jh37Lgd",
-	"kMC+Oe3H/wD6/+34Rt33O3B/2vI1ij4K8uStqq5FVhYWJLV36p4cv8g9TJVl5GvL/aMYFcspmlvetA0l",
-	"n9MD+nBpUB3iRu+zdMdr907d/2508k7d7yIVmNknJA6ojrWtXULBmQeJdzBp9IUh9uf4SjTb8r+5hWEG",
-	"lxsO0Wqm9DogYKtBt0P4xO/j7kBtDc4YSj17IkKI43TpugLLaSfiJxOu0A4ZRIo4gvcxTMMe/wPf/sZc",
-	"Y0CuGpqkoR5U3NGWD9XTuPxQ3U+8MTJKLs/m1bBFvGgHDmhyjjLIbLo9OflqDoXwL5WxWUxwAfHMKnCU",
-	"po5iR7LnPduIunnIPhrv3tTX26KsjwqNGrBi3kL6zyRGN26KeWeo862tzZqn19ugwntUt/u5fxKO0BPC",
-	"+b2pkgPBOAD0h8g4bTWoIah0q/dYNKOHEZ4T7ZzwwqqaEXdWxkNKLlUdCrMtnqxtOA8OGfEOrcC+4FQv",
-	"jbLjlrbkVlYF6Cqsc9ks81DhiiKnxbm4+PnKqehd14I5JVeLQhfkBlQF058zE2Dr8RL6SP8oRXctSiVt",
-	"Lb4VqJhi/Q00Wxv/IS22Cxb0PfGwpS6OxLeIMxd1D8eoPhcIa/l20TCUh2INdyBbmwpNkhF9kVsdPYnO",
-	"KG+1hm6e+bhilDhg+FMdXcRa3zqfHy7xP9zXtO2pkjFU0f1OxpZ0vxNiq7M4jzpP+Xu0wVcuOKtJDGOf",
-	"aYpmsrtOU+0WSnx0s97qWXA4wFULcNNOtkqBnnZcUMLWWBUafEyYfbqVsKo+Yjpou5B5NNcYaptFO7FI",
-	"buH4Ik3l/FW3NAZSBt0oX4VT07vdHw0FpciM79q26UFHBBXRaZyEmT/pCZP2h9zOo4KyyHnSi9iojHgO",
-	"rTFtnZBjEI3ezLxcmli13tT3AZKByDxcuQs2xzvrx1S76CVmZr80mFvfIRDnrccZcUbEMI2iVTFpbFXl",
-	"ZpY93GD5ChtBWJOatTnriGqLTNgvJ9Axw5VLkeXV/QxTUtPKaJoGLguovbBtEIlzB6IP1fGFUoQ+5CLx",
-	"V+j+7560iQXYXQJrCCFl4fHRmgRVB1lMNNLL1/HuYz57o+7nq7a1cIDYtlNsPaZbS0Lx+N/CXVd+a0hI",
-	"X1qE+xCcQbA9Id3Nln433AArp5YIx9tUc3EPARfeHdESUQG3SAT0dqPuM58Y02slGJmNWHLwfPYEulZr",
-	"w1Gh2VzOV8on+8MYaok8KwNhqZ8WHSNzHKxt/5rqOI8nzYnLIdM4VquWjsYFXMfnAfJxGzThfrYwKcQ4",
-	"boOcPFqzTzORkRUx6Kap3kYSLGmN3nlakurkT+tCFfXxk1r834Iz/xBfX5jRMb1R8uaO2udpmXJploX+",
-	"vzFP9hLNx/NtvRI4Hb18+in5cI/9zJsSo/44sqAON+4yBGV1ozTlRhVGh2CNcec4F1exkYfviNHl1nr2",
-	"1uvqSYuG3coA4cGKjH5Q8ASxo6kmFbQRuTmDKo9Edl2ZO6uq7Iw8BuiridzWK1MVf1ezbVVmhOrDJRsD",
-	"nWqBnQfv1SJXVXSDcsUx3qI2ruZKkb/GbFsVGV4WRQjLaMUzEjOfYD/XUm9lub+b+t61PCaTpAsVg4bm",
-	"mIPOJ27wnUaAAlIdiCg5hJ9tNtDC5xl1hwCpWt25VVWxYCaH4+v0CPUa9xvsDH8E15GZq7m9yk0kBvxA",
-	"FBg5vilVrcburFKfN0WlMEctBLTMpZ6rsoTwuXPEfKAv3dUEE5LQlR865CiYvuLDHnQsRhMAUrwltWls",
-	"AT6iO1fitK0VPA2QUt/Dx3/u8w67+Imq/xN7DfNWIVp6Kv8G3WRzOkpuaKrm4eeUEk96+uFGuv/vK8kf",
-	"cNTFSiDkPkaroK0NrnOmUjlLR4xWzM6iEFMQqZxcAO9/RimAEJUI2fAcFcY+ZW00aKrEA20gymiuStsw",
-	"h7KSkLrBWsII8miqqU/IWC/N2nfKkqJQG3I+4d6dOQa5HjdVfozzVkC/gLtxAgPaHc8yA8cQo2K3bogh",
-	"Ti5VR4JH/hUpv89Q9NRC9V+jAyvFan5xR6XPNwMz8hSGqHN70ySaSJIij34Kyoyvvw/mMbTme2ylXOj3",
-	"MZZiY8OtpdS3J7Sbe37T5eQPdaRAlPLjfNE7zT+oGoC6f7Zyqb4kaYdG+rP93IgtlHiae2KoD/kOY8az",
-	"Kdp5ADVmFedq+KSulCzr1a6J/ZFKfMFZ5Rb6ppRTkGMy4CdIYU/GgaaXD1f+8Gks9MLsmsRLLPYWSn1J",
-	"zhta6ZlM6CeYgp4kucUPHv4c6RGFuEYDD5/PdYHt7XB7eFUqWX2gYl9wSqkFbKxvTlEjiZ77aCh6MkeK",
-	"siSBw8N4UUM+3nRZ2BoiG7CHQye7dX7RbG/K7bLQu0+x11Vxq6oLLvkleWzU0C53rxzLCej7UaGf9ASj",
-	"TBXtFpzngEd/ewR9V6o0MsdbSE8gssxbMYQAc8zODpQ3KzxIZdVCjKwm+Ftk4rcukhnGhGvF1gB1q3Qt",
-	"LKBaszXUFkstS5Fdvv3hx58vMrIIu6s+Zd6t6mAlhImNQptNmXOOQWrL25MxAAQ7T5HvsqrtWcscjkoW",
-	"wtl+cXLCSnFzg0hLaD5MB0bC1L5GvvQFgg6eMr04dPSTstuyl8grfBvwh2RVPyFgo6ctH6/HtNOJGzyU",
-	"o3BChh0n4icscY5Z8UZfdJajdnpnGcq4FH28uZ9Kzd9AAuSWLIWLuWm/en+J11Glm7r+XWkt0lwFyh/X",
-	"pT0iXwXbz2HIAMjwNmN3wcSvxFxVNV3eIpXmJXVAvDoXwBIsp4SKrsuk+Cxu4bMo2jOuzY0YW2WzXzpA",
-	"7oYBZ9dNtuEee18J0hpVaqNkrXKRRTv46J26z4IRLpA76m3vzbYS5k77MLpX5w3HJ4Y9gbEGp7FUfuL+",
-	"BGxX7y9fYd1/VnWk7+Afk4rNN0/ZZXoFLFqfp0qABJSfpnXaBEibXqH9kL2ZZImO+nZeYpH0Ll3JLyll",
-	"NVvqVQ/Q+yfMXkuVeBmLwFII1hqNM2BSeODNtsfV4RfCU08kQWvJVsH7oKjRELKGgWHKU/owSEomDvtx",
-	"zqOQH3zOCf8Q056CptBKxlmSI6SYwNNQYeh/UVPkAKrFVt9oc6fdfI0jxJcXX38jXl38bMdCOg8JzP1M",
-	"AEzw9kPxHYfwUgxReHsqfii+67ewRH6rJ1O9VlLbePVSPBWmEE8BJwQ2Adpaw4tD+wYz1Z8xKjixR56e",
-	"MTYboYZ/b+eEYVsU98uTbdNXtDpfbqemWeNqW+fmTvdLKyHK1CkcrA9YxLw6omNciCjL+fFcNfYsihLV",
-	"Vvc5nF5yr77YVeLpjHquq7svE8EBd2OfKFQxMqU/igAwp9iuVGrtILW2m4zMVRXibrrqizdwr73k1GVf",
-	"bMv6VnYpLuIr9tMpLaJan1JRgRU622mY8b3204YNUke9C27jjmd9WUfHC+fuGtOITfvJYP8891iz2wbe",
-	"vB0wKOaoQE/ojCq0mcuqEGPqhZmCULGp7sSKeQewvpRgnpRehUn/s+ZyTnT1MQnHoo1dWGFV/TTe0J2I",
-	"X1y+DoE+jJF508xOJeqVL/V72AJda0ONgX4MT8iWfJ19MJBh4vbzJF/2uFi7hNe79KdSU77iTrLrWNLn",
-	"l1y1U3pSuU7Co4ZbNAfYMFLQUnE4EYjZk90+db41GkfmAo445CT2skpwB0pEexUSSD8xtsRVI2IopPs7",
-	"E1mOgJRHspqvilvFqaVDsjF+L6y8hVze4CNj5gVkbjbbGnJJa/Hx1VteFHpKDoBhbZ5PerPwQI92ngku",
-	"YXSzlzB/vhMDU0Y3p5jSQX+PHSBIznNfdX/Jj/PiPbfZ46Tj8wq6eQaR2tFGy09nfX/k3uxIs1DL5f4U",
-	"C39kjsk/Dq2DtpptcKXHMzpa/oiBMHGzK3c61+s+nrdNnCvHm2qr1S6OF6QP/5GDLSeHpEBuUt+TIsFd",
-	"wTGHJusopNhsy1KUalH7UA2fMoESq8gSPOOKugnXA4xwqv1EYGURAvPWwj3tXVGT4zIoEYpSueac85+s",
-	"FYJo2nFbN/Dy5C+ilem/YSoi39M7H3LR1ONW3uiB+ngYcMuj71rN5dZiAIfTVkxR+5JI9h8iVZPiGyxV",
-	"86z/Arpbx3KQLn5n3USj8f5b5y8tPwsGGxgLU3mq8eHMLuLwySzoTXcZJPE0UT56a27Lsn9nXmwhXKfN",
-	"IXgrDcsvMNUyGPzDNi6s8PkF4GISHbZnmTAQFNU8Cs8ySvlsdLwq6LjRBxGTvJ2U5ZNJH79+4d0BS/Mn",
-	"P5k2WxfP9XTnEoy7S3OPJXSQ6/abFGMpxh2EvN/OErw05OyZ6k25JbfgUt7H+Ece4mDRhoqE4wSZOd3V",
-	"WPCmz5sadn/OQS1szRxHeUjD3dB6uHx0DNvIuRLPtrpUFrXl83Kbq5l/he4IQFPPYy3kVLv05tThWxUF",
-	"W2DvIACnDRqDx+BURwE6jATBeko/8nb84li4/sFR7btEXGaq6Wkb2KEFd41q0ibQNbkCuLBwN5KJaFJx",
-	"z+UGbwEeS2Gq/RsXOeS+axCMEzlCTs6WWlbeqv8q3Af6+mfnPrBKT819YNwxKHXjhv1YJgTxUvsBkSIS",
-	"GaZ1CqzyS4Ai7ZaKD5ySfSBiri3IK8GKCVMFuaFH5VrkD4ILo1jEQ5X3+NUuhf0VVfslZVhoYZeinkb2",
-	"hMqw84u3vtKDPAnGQ5x42EJH+mUPXgO8urDuikQQQcU6+PX4e9LSJ4/H7xCOOkqtLmHhVklfnalueeWI",
-	"vU45/S4zMJI/LVuHzv1BrjKh6XwnvTahi57KW0YH2n2YEwx+muLdfcMg8YSz13E2R0L3x3Xlmxzf1yFj",
-	"/WicPgeYoAYeAtg2ngC35uZpToBb87gZ3MftsctxUqun5O6ckqiXvZ+L69LMbzh1EaNZoAgH3jB0jiI5",
-	"NiFtI5Bmn7chFkU9XFNAaoPhuJjjVlIvNdWo+8Gvlsrh21CXSILFLhmNVw7oDqZu8mmU5FS70nVQJcXt",
-	"knnw72rs4wV99+r1ZmGnmg2aBBZ2rXw1HumFXYMwrJp6vtvdBY6Nv/L076EBzN0d4N/oI7osRQnDGtTR",
-	"UhxbD1R9QKBputkm8Flfg/jPYdmAn+7op2nddfbzYJ7w8I9WBYhvYC6k2PzFNSQxQdu7kso6/Nr27RHv",
-	"pR0InIQrPWxfmqzRAOTaxu7lqzp1ZCJ+UipXOe3D4MNmdPiKBEPu+DAiGkK1g7NKc8tfRPznut3ZjAnd",
-	"hifDGjD13MCOA+ABeMAwFjXfVkV9D80CA8ADbHT2t19hXimsJNWl92YuS8fmMTeuFD/r4rPzfDdarOX8",
-	"4yXOyPtCbymi3mXRxXHkYlOAInI6nU4n0yn8mE55fnLGmMIElZdvX+MvxQ+/FSv12UXiGy1+KXRu7myU",
-	"og4JtLCMmJfDjG2rcnQ2WtX15uz42LVyfHuKwiSv0z9adKcsWk/5ofqs5o0HqGyKH1DKw+iB326tYhCF",
-	"ET9xsbLRI5fWr/EwXB7jft0CpTaqI7eG6AkSYPSbxZLoyXq+iX+aajn67dff/n8DAA==",
-}
-
-// decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,
-// after base64-decoding and flate-decompressing the embedded blob.
-func decodeSpec() ([]byte, error) {
-	encoded := strings.Join(swaggerSpec, "")
-	compressed, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, fmt.Errorf("error base64 decoding spec: %w", err)
-	}
-	zr := flate.NewReader(bytes.NewReader(compressed))
-	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(zr); err != nil {
-		return nil, fmt.Errorf("read flate: %w", err)
-	}
-	if err := zr.Close(); err != nil {
-		return nil, fmt.Errorf("close flate reader: %w", err)
-	}
-
-	return buf.Bytes(), nil
-}
-
-var rawSpec = decodeSpecCached()
-
-// a naive cache of the decoded OpenAPI spec
-func decodeSpecCached() func() ([]byte, error) {
-	data, err := decodeSpec()
-	return func() ([]byte, error) {
-		return data, err
-	}
-}
-
-// Constructs a synthetic filesystem for resolving external references when loading openapi specifications.
-func PathToRawSpec(pathToFile string) map[string]func() ([]byte, error) {
-	res := make(map[string]func() ([]byte, error))
-	if len(pathToFile) > 0 {
-		res[pathToFile] = rawSpec
-	}
-
-	return res
-}
-
-// GetSpec returns the OpenAPI specification corresponding to the generated
-// code in this file. External references in the spec are resolved through
-// PathToRawSpec; externally-referenced files must be embedded in their
-// corresponding Go packages (via the import-mapping feature). URL-based
-// external refs are not supported.
-func GetSpec() (swagger *openapi3.T, err error) {
-	resolvePath := PathToRawSpec("")
-
-	loader := openapi3.NewLoader()
-	loader.IsExternalRefsAllowed = true
-	loader.ReadFromURIFunc = func(loader *openapi3.Loader, url *url.URL) ([]byte, error) {
-		pathToFile := url.String()
-		pathToFile = path.Clean(pathToFile)
-		getSpec, ok := resolvePath[pathToFile]
-		if !ok {
-			err1 := fmt.Errorf("path not found: %s", pathToFile)
-			return nil, err1
-		}
-		return getSpec()
-	}
-	var specData []byte
-	specData, err = rawSpec()
-	if err != nil {
-		return
-	}
-	swagger, err = loader.LoadFromData(specData)
-	if err != nil {
-		return
-	}
-	return
-}
-
-// GetSpecJSON returns the raw JSON bytes of the embedded OpenAPI
-// specification: decompressed but not unmarshaled. External references
-// are not resolved here; the bytes are the spec exactly as embedded by
-// codegen. The result is cached at package init time, so repeated calls
-// are cheap.
-func GetSpecJSON() ([]byte, error) {
-	return rawSpec()
-}
-
-// GetSwagger returns the OpenAPI specification corresponding to the
-// generated code in this file.
-//
-// Deprecated: GetSwagger predates kin-openapi renaming openapi3.Swagger
-// to openapi3.T. Use [GetSpec] instead. This wrapper is retained for
-// backwards compatibility.
-func GetSwagger() (*openapi3.T, error) {
-	return GetSpec()
 }

@@ -1,6 +1,7 @@
 package portfwd
 
 import (
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -35,6 +36,10 @@ type record struct {
 
 // transientToken names one transient record of a Registry.
 type transientToken struct{ _ byte }
+
+// errFull is the cause of the error of Reserve for a sandbox that already
+// has MaxMappings mappings.
+var errFull = errors.New("the sandbox has the maximum number of ports")
 
 // MaxTransient is the largest number of transient mappings
 // (ReserveTransient) of one sandbox. They do not count in MaxMappings.
@@ -106,7 +111,7 @@ func (r *Registry) Reserve(owner Owner, m Mapping) (Mapping, bool, error) {
 		}
 	}
 	if r.countLocked(owner.ID, false) >= MaxMappings {
-		return Mapping{}, false, errConflict("Remove a port first: sandpit port rm "+owner.name()+" PORT",
+		return Mapping{}, false, newError(ErrConflict, errFull, "Remove a port first: sandpit port rm "+owner.name()+" PORT",
 			"sandbox %s already has %d published ports, the maximum", owner.name(), MaxMappings)
 	}
 	if m.CreatedAt.IsZero() {

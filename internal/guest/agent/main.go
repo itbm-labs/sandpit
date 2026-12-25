@@ -14,11 +14,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/itbm-labs/sandpit/internal/connpass"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/version"
 )
@@ -57,7 +59,8 @@ type options struct {
 	// vminit_linux.go). Stage 0 then made the root file system.
 	vm bool
 	// listener is the listener of the agent. Nil means a Unix socket at
-	// listenPath. In a microVM, it is the vsock listener.
+	// listenPath. In a microVM, it is the vsock listener. On the gVisor
+	// backend, it gets the connections from the helper (package connpass).
 	listener net.Listener
 	// build is the disk of a builder VM. With it, sandpit-init reads no
 	// config, runs no boot steps and serves only the disk build.
@@ -92,6 +95,7 @@ func main(args []string) int {
 	fset.SetOutput(os.Stderr)
 	configPath := fset.String("config", o.configPath, "the path of the guest configuration `file`")
 	listenPath := fset.String("listen", o.listenPath, "the `path` of the agent socket")
+	connsFD := fset.Int(guestproto.ConnsFDFlag, -1, "the `file descriptor` that gives the connections of the daemon, in place of the agent socket")
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
@@ -100,6 +104,16 @@ func main(args []string) int {
 		return 2
 	}
 	o.configPath, o.listenPath = *configPath, *listenPath
+	if *connsFD >= 0 {
+		// The listener comes first, because it stops the programs of the
+		// guest from inheriting the file descriptor.
+		ln, err := connpass.NewListener(*connsFD)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sandpit-init: get the connections of the daemon: %v\n", err)
+			return 1
+		}
+		o.listener = ln
+	}
 	return run(o)
 }
 
@@ -114,6 +128,9 @@ type agent struct {
 	imageEnv []string
 	caEnv    map[string]string
 	execs    *execManager
+	// docker is the supervisor of dockerd, or nil. dockerMu guards it: the
+	// user can install dockerd in a sandbox that runs (dockerwatch.go).
+	dockerMu sync.Mutex
 	docker   *dockerd
 	// kit is the kit state of this boot (kit.go).
 	kit kitRuntime
@@ -123,6 +140,9 @@ type agent struct {
 	// guards it.
 	displayMu sync.Mutex
 	display   *displaySup
+	// activity counts the requests of the daemon and the output of the
+	// execs. The port watch reads it (portwatch.go).
+	activity atomic.Uint64
 
 	ready    chan struct{}
 	quit     chan struct{}
@@ -326,6 +346,8 @@ func (a *agent) boot() {
 	a.step("make the xdg-open helper of open-url", a.bootKitOpenURL)
 	a.step("make the clipboard helpers of clipboard", a.bootKitClipboard)
 	a.step("make the kit folder", a.bootKitDir)
+	a.step("write the seed files", a.writeSeeds)
+	a.step("write the TOML keys", a.writeTOMLKeys)
 	a.step("write the agent files", a.writeAgentFiles)
 	a.step("write the agent context", a.writeContext)
 	a.step("start the display", a.bootDisplay)
@@ -398,19 +420,26 @@ func (a *agent) bootUser() {
 
 // bootWorkdir makes the working folder of the agent if it does not exist,
 // for example /home/agent/workspace in a mountless sandbox of a template
-// with no such folder. The new folders belong to the agent user.
+// with no such folder. It also makes the start folder when the daemon asks
+// for it. The new folders belong to the agent user.
 func (a *agent) bootWorkdir() {
 	u, err := a.sys.lookupUser(a.cfg.AgentUser)
 	if err != nil {
 		a.log.printf("make the working folder %s: %v", a.cfg.Workdir, err)
 		return
 	}
-	n, err := a.sys.ensureDir(a.cfg.Workdir, u.UID, u.GID)
-	switch {
-	case err != nil:
-		a.log.printf("make the working folder %s: %v", a.cfg.Workdir, err)
-	case n > 0:
-		a.log.printf("made the working folder %s", a.cfg.Workdir)
+	dirs := []string{a.cfg.Workdir}
+	if a.cfg.StartDir != "" && a.cfg.MakeStartDir {
+		dirs = append(dirs, a.cfg.StartDir)
+	}
+	for _, dir := range dirs {
+		n, err := a.sys.ensureDir(dir, u.UID, u.GID)
+		switch {
+		case err != nil:
+			a.log.printf("make the working folder %s: %v", dir, err)
+		case n > 0:
+			a.log.printf("made the working folder %s", dir)
+		}
 	}
 }
 
@@ -487,6 +516,7 @@ func (a *agent) requestQuit() {
 func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 	defer st.Close()
 	defer recoverLog(a.log, "request "+req.Op)
+	a.activity.Add(1)
 	switch req.Op {
 	case guestproto.OpHello, guestproto.OpHealth:
 		_ = guestproto.WriteJSON(st, guestproto.Response{
@@ -543,6 +573,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		_ = guestproto.WriteJSON(st, a.processLookup(req.SrcPort))
 	case guestproto.OpPortForward:
 		a.portForward(req, st)
+	case guestproto.OpPortWatch:
+		a.portWatch(st)
 	case guestproto.OpSSHAgentAccept:
 		a.sshAgentAccept(req, st)
 	case guestproto.OpClock:
@@ -625,8 +657,9 @@ func (a *agent) shutdown(timeout time.Duration) {
 		deadline := time.Now().Add(timeout)
 		waits, groups := a.execs.terminate()
 		var dockerExited <-chan struct{}
-		if a.docker != nil {
-			if ch := a.docker.terminate(); ch != nil {
+		docker := a.dockerSup()
+		if docker != nil {
+			if ch := docker.terminate(); ch != nil {
 				waits = append(waits, ch)
 				dockerExited = ch
 			}
@@ -645,8 +678,8 @@ func (a *agent) shutdown(timeout time.Duration) {
 			a.log.printf("shutdown: %d processes did not stop in time; sending SIGKILL", left)
 		}
 		a.execs.kill()
-		if a.docker != nil {
-			a.docker.kill()
+		if docker != nil {
+			docker.kill()
 		}
 		if disp != nil {
 			disp.kill()

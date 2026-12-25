@@ -254,6 +254,12 @@ func TestAuthorizeCreate(t *testing.T) {
 	}{
 		{"admin any path", admin, api.SandboxCreate{Workspace: str(other), SshAgent: &api.SSHAgentConfig{Enabled: &yes}}, 0, "", ""},
 		{"run in root", run, api.SandboxCreate{Workspace: str(ws), Mounts: &[]api.Mount{{Source: root, Destination: "/data"}}}, 0, "", ""},
+		{"run loopback port", noRoots, api.SandboxCreate{Ports: &[]api.Port{{GuestPort: 80}, {HostIp: str("::1"), GuestPort: 80}}}, 0, "", ""},
+		{"run open port", noRoots, api.SandboxCreate{Ports: &[]api.Port{{GuestPort: 80}, {HostIp: str("0.0.0.0"), GuestPort: 80}}}, 403, reasonInsufficientScope, ""},
+		{"admin open port", admin, api.SandboxCreate{Ports: &[]api.Port{{HostIp: str("0.0.0.0"), GuestPort: 80}}}, 0, "", ""},
+		{"run deny rule", noRoots, api.SandboxCreate{DenyNetwork: &[]string{"a.example"}}, 0, "", ""},
+		{"run allow rule", noRoots, api.SandboxCreate{AllowNetwork: &[]string{"a.example"}}, 403, reasonInsufficientScope, ""},
+		{"admin allow rule", admin, api.SandboxCreate{AllowNetwork: &[]string{"a.example"}}, 0, "", ""},
 		{"run mountless", noRoots, api.SandboxCreate{Template: str("ubuntu:24.04")}, 0, "", ""},
 		{"run outside", run, api.SandboxCreate{Workspace: str(other)}, 403, "", "the workspace is not in the roots of the token"},
 		{"run mount outside", run, api.SandboxCreate{Workspace: str(ws), Mounts: &[]api.Mount{{Source: root, Destination: "/a"}, {Source: other, Destination: "/b"}}}, 403, "", "mounts[1].source is not in the roots of the token"},
@@ -267,6 +273,13 @@ func TestAuthorizeCreate(t *testing.T) {
 		{"kit host path", run, api.SandboxCreate{KitOptions: &api.KitOptions{SshKnownHosts: str("/home/u/.ssh/known_hosts")}}, 403, reasonInsufficientScope, ""},
 		{"kit skills store", run, api.SandboxCreate{KitOptions: &api.KitOptions{SkillsHostStore: str("/srv/skills")}}, 403, reasonInsufficientScope, ""},
 		{"kit git off", run, api.SandboxCreate{KitOptions: &api.KitOptions{GitIdentityConfig: str("off"), ClipboardIsolated: &yes}}, 0, "", ""},
+		{"model of the settings", run, api.SandboxCreate{Model: &api.ModelServer{Name: str("a")}}, 0, "", ""},
+		{"no model server", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("none")}}, 0, "", ""},
+		{"OpenRouter", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("openrouter"), Name: str("a")}}, 0, "", ""},
+		{"OpenRouter at another URL", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("openrouter"), BaseUrl: str("http://10.0.0.1")}}, 403, reasonInsufficientScope, ""},
+		{"model server on the host", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("ollama")}}, 403, reasonInsufficientScope, ""},
+		{"base URL", run, api.SandboxCreate{Model: &api.ModelServer{BaseUrl: str("http://localhost:1")}}, 403, reasonInsufficientScope, ""},
+		{"model server for an admin", admin, api.SandboxCreate{Model: &api.ModelServer{Provider: str("ollama")}}, 0, "", ""},
 		{"kit git file", run, api.SandboxCreate{KitOptions: &api.KitOptions{GitIdentityConfig: str("/home/u/.gitconfig")}}, 403, reasonInsufficientScope, ""},
 	} {
 		e := s.authorizeCreate(tc.r, &tc.body)

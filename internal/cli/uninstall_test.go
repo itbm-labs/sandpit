@@ -97,6 +97,7 @@ func startInstalled(t *testing.T, h *harness, f *fakeService) *clienttest.Server
 	f.srv.Templates = builtOfficialTemplates(t)[:1]
 	f.srv.Unlock()
 	f.srv.AddSandbox(api.Sandbox{Name: "api", Agent: "claude", Mode: api.Clone, State: api.SandboxStateStopped})
+	f.srv.AddSandbox(api.Sandbox{Name: "sandpit-build-0a0b0c", Agent: "shell", State: api.SandboxStateRunning, Builder: &api.SandboxBuilder{Cache: ptr("docker"), InUse: true}})
 	return f.srv
 }
 
@@ -124,6 +125,7 @@ func TestUninstall(t *testing.T) {
 				"3 changes of review mode that you did not apply are lost (web: 3).",
 				"The commits of clone mode that you did not fetch are lost (api).",
 				"  - 1 template\n",
+				"  - the build cache\n",
 				"  - 1 secret: global/anthropic\n",
 				"the network policy",
 				"  - the user service of the daemon",
@@ -145,7 +147,7 @@ func TestUninstall(t *testing.T) {
 			if code := run(); code != 0 {
 				t.Fatalf("exit %d, %q", code, h.errs())
 			}
-			for _, name := range []string{"web", "api"} {
+			for _, name := range []string{"web", "api", "sandpit-build-0a0b0c"} {
 				if len(srv.RequestsTo("DELETE", "/v1/sandboxes/"+name)) != 1 {
 					t.Errorf("the daemon did not remove %s", name)
 				}

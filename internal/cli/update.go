@@ -133,27 +133,13 @@ func resourceFlags(cmd *cobra.Command, cpus cpuCount, memory, disk string) (*api
 	return &res, nil
 }
 
-// envFlags returns the variables of the --env flags, or nil for none.
-func envFlags(cmd *cobra.Command, list []string) (*map[string]string, error) {
-	if len(list) == 0 {
-		return nil, nil
-	}
-	env := map[string]string{}
-	for _, kv := range list {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "" {
-			return nil, usagef(cmd, "bad --env %q: use K=V", kv)
-		}
-		env[k] = v
-	}
-	return &env, nil
-}
-
 // updateFlags are the flags of update.
 type updateFlags struct {
 	cpus               cpuCount
 	memory, disk       string
-	env, rmEnv         []string
+	env                envOptions
+	envSet             envSet // the result of env, from updateRequest
+	rmEnv              []string
 	mounts, rmMounts   []string
 	shadows, rmShadows []string
 	life               lifecycleFlags
@@ -163,7 +149,7 @@ func (f *updateFlags) register(fs *pflag.FlagSet) {
 	fs.Var(&f.cpus, "cpus", "number of CPUs")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB; the disk of a microVM can only grow")
-	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V to set for the agent (repeatable)")
+	f.env.register(fs, "the agent")
 	fs.StringArrayVar(&f.rmEnv, "rm-env", nil, "name of an environment variable to remove (repeatable)")
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] to add, or to put in place of the mount at DST (repeatable)")
 	fs.StringArrayVar(&f.rmMounts, "rm-mount", nil, "path in the sandbox of an extra mount to remove (repeatable)")
@@ -181,9 +167,10 @@ func (a *app) updateRequest(cmd *cobra.Command, f *updateFlags) (api.SandboxUpda
 	if req.Resources, err = resourceFlags(cmd, f.cpus, f.memory, f.disk); err != nil {
 		return req, err
 	}
-	if req.Env, err = envFlags(cmd, f.env); err != nil {
+	if f.envSet, err = a.readEnv(cmd, f.env); err != nil {
 		return req, err
 	}
+	req.Env = f.envSet.request()
 	if req.RestartPolicy, req.IdleTimeoutSeconds, req.AutoRemove, err = f.life.values(cmd); err != nil {
 		return req, err
 	}
@@ -242,11 +229,15 @@ func (a *app) mountDestination(cmd *cobra.Command, s string, remote bool) (strin
 }
 
 // oldDaemon returns the error for a call that the daemon does not have. what
-// is the work of the call, for example "change a sandbox".
-func (a *app) oldDaemon(what string) error {
+// is the work of the call, for example "change a sandbox". instead can tell
+// other things that the user can do.
+func (a *app) oldDaemon(what string, instead ...string) error {
 	hint := "Restart the daemon, so that it runs the installed version: sandpit daemon restart"
 	if a.remote() {
 		hint = "Update Sandpit on the server, then restart its daemon: sandpit daemon restart"
+	}
+	for _, s := range instead {
+		hint += ". Or " + s
 	}
 	return &sandpitError{msg: "the daemon is older than this CLI and cannot " + what, hint: hint}
 }
@@ -295,6 +286,9 @@ On a remote host (--host), the source of --mount is a folder on the server.`,
 			}
 			list := []api.Sandbox{}
 			err = a.each(uniqueNames(args), func(name string) error {
+				if err := a.checkCopiedEnv(cmd.Context(), c, f.envSet, name); err != nil {
+					return err
+				}
 				sb, err := c.UpdateSandbox(cmd.Context(), name, req)
 				if client.IsUnknownCall(err) {
 					return a.oldDaemon("change the settings of a sandbox")
@@ -416,6 +410,7 @@ the sandboxes that run. It works on up to 8 sandboxes at the same time.`,
 			}, func(_ string, op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
+				a.warnModel(cmd.Context(), c, op.Sandbox)
 			})
 		},
 	}

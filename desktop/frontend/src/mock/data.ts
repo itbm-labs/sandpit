@@ -3,7 +3,7 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest. The scenario "org" adds an organisation policy that is in use.
 
-import type { Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update, UsagePoint } from "../lib/services.ts";
+import type { AgentChoice, Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update, UsagePoint } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
 import { demoReview } from "./review.ts";
 import type { RFBInput } from "./rfb.ts";
@@ -19,6 +19,8 @@ export interface MockState {
   daemonUp: boolean;
   socket: string;
   sandboxes: api.Sandbox[];
+  /** agents are the agents of the daemon (SandboxService.Agents). */
+  agents: AgentChoice[];
   /** cpu is the CPU use in percent of each running sandbox. */
   cpu: Record<string, number>;
   operations: api.Operation[];
@@ -437,6 +439,10 @@ export function demoState(now: number): MockState {
     daemonUp: true,
     socket: "unix:///run/user/1000/sandpit/sandpitd.sock",
     sandboxes,
+    agents: [
+      { name: "claude", description: "Claude Code", own: false, changed: false, error: "" },
+      { name: "acme", description: "The agent of the Acme team", own: true, changed: false, error: "" },
+    ],
     cpu: { "sb-7f3a9c": 23.4, "sb-2b81d0": 61.0 },
     operations: [],
     policy: {
@@ -920,6 +926,7 @@ export function emptyState(now: number): MockState {
   s.sandboxes = [];
   s.templates = [];
   s.secrets = [];
+  s.agents = [];
   s.cpu = {};
   s.approvals = [];
   s.queue.items = [];
@@ -963,6 +970,10 @@ export function downState(now: number): MockState {
 export function xssState(now: number): MockState {
   const s = demoState(now);
   s.scenario = "xss";
+  s.agents = [
+    { name: "acme", description: probeText, own: true, changed: false, error: "" },
+    { name: "broken", description: "", own: true, changed: false, error: probeText },
+  ];
   const [a, b, c, d] = s.sandboxes;
   Object.assign(a, { name: probes.img, agent: probes.iframe, workspace: "/home/dev/" + probes.bidi, backend: probes.script });
   Object.assign(b, { name: probes.bidi, agent: probes.svg, workspace: "/home/dev/" + probes.iframe, warnings: [probes.script] });

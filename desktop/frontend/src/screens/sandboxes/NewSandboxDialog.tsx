@@ -18,7 +18,8 @@ import { type JobItem, putJob } from "../../lib/jobs.ts";
 import { type api, JobService, type NetworkAccess, SandboxService, SystemService } from "../../lib/services.ts";
 import { cleanText } from "../../lib/text.ts";
 import { Advanced } from "./Advanced.tsx";
-import { AgentPicker, useAgentTemplates } from "./AgentPicker.tsx";
+import { AgentPicker, useAgentOptions, useAgentTemplates } from "./AgentPicker.tsx";
+import { findAgent } from "./agents.ts";
 import { commandsOf } from "./command.ts";
 import { CommandFold } from "./CommandFold.tsx";
 import { appliesTo, checkForm, type Field as FieldName, fieldOrder, type Form, isAdvanced, newForm, type Problems } from "./create.ts";
@@ -113,6 +114,7 @@ function useLeft(): [ReadonlySet<string>, (id: string) => void] {
 
 export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) {
   const templates = useAgentTemplates();
+  const agents = useAgentOptions();
   const facts = useComputer();
   const { data: info } = useCall(() => SystemService.Info(), []);
   const { data: rows } = useCall(() => SandboxService.List(), []);
@@ -128,6 +130,8 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
   const errorBox = useRef<HTMLDivElement>(null);
 
   const change = (c: Partial<Form>) => setForm((f) => ({ ...f, ...c }));
+  // The daemon refuses an agent file that is not valid. The picker tells why.
+  const badAgent = !!findAgent(agents, form.agent)?.problem;
   const checked = checkForm(form, facts);
   const visible: Problems = {};
   for (const f of fieldOrder) {
@@ -162,7 +166,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
       return;
     }
     e.preventDefault();
-    if (saving) {
+    if (saving || badAgent) {
       return;
     }
     const bad = fieldOrder.find((f) => checked.problems[f] ?? checked.missing[f]);
@@ -202,7 +206,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" form="new-sandbox-form" className="btn primary" disabled={saving}>
+          <button type="submit" form="new-sandbox-form" className="btn primary" disabled={saving || badAgent}>
             {saving ? "Checking…" : "Create"}
           </button>
         </>
@@ -221,7 +225,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
         }}
       >
         <div>
-          <AgentPicker value={form.agent} onChange={(agent) => change({ agent })} templates={templates} autoFocus />
+          <AgentPicker value={form.agent} onChange={(agent) => change({ agent })} options={agents} templates={templates} autoFocus />
           <SignIn key={form.agent} agent={form.agent} compact testId="ns" />
         </div>
         <Field id="ns-mode" label="Mode" help={Modes.find((m) => m.mode === form.mode)?.help}>

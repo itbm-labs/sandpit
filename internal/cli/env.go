@@ -15,6 +15,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
 	"github.com/itbm-labs/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -67,6 +68,10 @@ these entries.
 Up looks for sandpit.yaml in the current folder, then in each parent
 folder. The search stops after the first folder that has .git, or at your
 home folder. Give another file with -f FILE.
+
+A file sandpit.local.yaml next to sandpit.yaml holds your own values, for
+example other host ports. Up and down merge it with sandpit.yaml. Do not
+add this file to version control.
 
 An agent in a sandbox can change the file. So up shows the plan and asks
 before it applies a file that is new, or that changed after you accepted
@@ -169,6 +174,7 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	}
 	ctx, cancel := a.signalContext(cmd.Context())
 	defer cancel()
+	a.warnTrackedLocal(ctx, f)
 	plan, err := envfile.NewPlan(ctx, c, f, keys)
 	if err != nil {
 		return envError(err)
@@ -322,6 +328,19 @@ func (a *app) loadEnvFile(cmd *cobra.Command, file string, keys []string) (*envf
 		}
 	}
 	return f, nil
+}
+
+// warnTrackedLocal shows a warning when Git tracks the local file of f. The
+// values of one person are not for the other persons of the project.
+func (a *app) warnTrackedLocal(ctx context.Context, f *envfile.File) {
+	if f.Local == "" {
+		return
+	}
+	// With no git and with no work tree, there is nothing to tell.
+	if tracked, err := workspace.IsTracked(ctx, f.Local); err == nil && tracked {
+		a.warnf("Git tracks %s, a file for your own values. Run: git rm --cached %s. Then add %s to .gitignore.",
+			clean(f.Local), shellWord(f.Local), envfile.LocalFileName)
+	}
 }
 
 // envError returns an error of NewPlan. An error of the daemon keeps its
@@ -566,7 +585,11 @@ func planAction(it *envfile.Item, recreate bool) string {
 // printEnvPlan writes the plan of a file for the user.
 func (a *app) printEnvPlan(w io.Writer, p *envfile.Plan, trust string, recreate bool) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Plan for %s (%s):\n", clean(p.File.Path), trustText(trust))
+	file := clean(p.File.Path)
+	if p.File.Local != "" {
+		file += " with your local file " + clean(p.File.Local)
+	}
+	fmt.Fprintf(&b, "Plan for %s (%s):\n", file, trustText(trust))
 	marked := false
 	for _, it := range p.Items {
 		b.WriteString("\n")
@@ -624,6 +647,8 @@ func (a *app) printEnvPlan(w io.Writer, p *envfile.Plan, trust string, recreate 
 type envPlanJSON struct {
 	// File is the absolute path of the environment file.
 	File string `json:"file"`
+	// LocalFile is the absolute path of the local file that the CLI merged.
+	LocalFile string `json:"local_file,omitempty"`
 	// Trust is new, changed, trusted or unknown.
 	Trust string `json:"trust"`
 	// Digest is the digest that the trust store keeps for the file.
@@ -683,7 +708,7 @@ type envSecretPlanJSON struct {
 
 // envPlanJSONOf returns the JSON form of a plan.
 func envPlanJSONOf(p *envfile.Plan, trust string, recreate bool) envPlanJSON {
-	out := envPlanJSON{File: p.File.Path, Trust: trust, Digest: p.Digest, Items: []envPlanItemJSON{}}
+	out := envPlanJSON{File: p.File.Path, LocalFile: p.File.Local, Trust: trust, Digest: p.Digest, Items: []envPlanItemJSON{}}
 	for _, it := range p.Items {
 		j := envPlanItemJSON{
 			Key:            it.Key,

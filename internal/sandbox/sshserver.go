@@ -141,7 +141,7 @@ func (m *manager) sshEndpoint(ctx context.Context, key string) (SSHEndpoint, *Er
 		Sandbox:     sb.Name,
 		User:        users[0],
 		Users:       users,
-		Workdir:     sb.Workdir,
+		Workdir:     sb.WorkFolder(),
 		HostKey:     string(bytes.TrimSpace(ssh.MarshalAuthorizedKey(pub))),
 		Fingerprint: ssh.FingerprintSHA256(pub),
 		Running:     sb.State == StateRunning,

@@ -13,6 +13,7 @@ import (
 // The rules of StrictCreate.
 //
 // With StrictCreate, a create selects its template as the daemon does: the
+// template of the agent file (AddAgentFile), or else the
 // template of the request, the template of the agent in the settings, or the
 // default template of the agent for the base image. Then:
 //
@@ -43,6 +44,16 @@ func (s *Server) strictCreate(sb *api.Sandbox, unnamed bool) *api.Error {
 		base = officialtemplates.BaseImage(*b)
 	}
 	ref, _ := officialtemplates.Choose(sb.Agent, sb.Template.Ref, setting, base)
+	need := ref
+	if sb.Template.Ref == "" {
+		// An agent file can give another template.
+		if info, ok := s.agentInfo(sb.Agent); ok && info.Source == api.AgentSourceUser {
+			ref, need = deref(info.Template), ""
+			if info.OfficialTemplate != nil {
+				need, _ = officialtemplates.RefFor(*info.OfficialTemplate, base)
+			}
+		}
+	}
 	sb.Template.Ref = ref
 	var name *string
 	if !unnamed {
@@ -52,13 +63,13 @@ func (s *Server) strictCreate(sb *api.Sandbox, unnamed bool) *api.Error {
 				Hint: ptr("Use another name, or remove the sandbox: sandpit rm " + sb.Name)}
 		}
 	}
-	tmpl, _, official := officialtemplates.ParseRef(ref)
+	tmpl, _, official := officialtemplates.ParseRef(need)
 	same := s.sameSandbox(sb, name)
-	if !official || s.hasTemplate(ref) || same != nil && !incompleteCreate(same) {
+	if !official || s.hasTemplate(need) || same != nil && !incompleteCreate(same) {
 		return nil
 	}
 	return &api.Error{Code: "not_found",
-		Message: fmt.Sprintf("the official template %s is not built on this host; the daemon does not build templates", ref),
+		Message: fmt.Sprintf("the official template %s is not built on this host; the daemon does not build templates", need),
 		Hint:    ptr("Build it once with the CLI: sandpit template build --official " + tmpl)}
 }
 

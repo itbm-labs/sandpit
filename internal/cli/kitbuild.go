@@ -64,11 +64,14 @@ const (
 // script writes a Docker configuration file with that storage driver
 // first (kitSetStorage). When the engine uses the classic image store,
 // the docker driver of buildx cannot write an OCI layout, so the script
-// makes a builder with the docker-container driver.
+// makes a builder with the docker-container driver, or uses the one of an
+// earlier build in the same builder sandbox.
 const kitBuildScript = `set -e
 file="$1"; syntax="$2"; storage="$3"; shift 3
 if [ -n "$storage" ] && [ ! -e /var/run/docker.pid ]; then
-  if [ -e /etc/docker/daemon.json ]; then
+  if grep -qs '^{"storage-driver": "'"$storage"'"}$' /etc/docker/daemon.json; then
+    : # An earlier build in this builder wrote it.
+  elif [ -e /etc/docker/daemon.json ]; then
     echo "The builder template has /etc/docker/daemon.json, so Docker keeps its storage driver." >&2
   else
     mkdir -p /etc/docker
@@ -76,8 +79,11 @@ if [ -n "$storage" ] && [ ! -e /var/run/docker.pid ]; then
   fi
 fi
 if ! docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter; then
-  echo "The Docker Engine of the builder uses the classic image store. Making a BuildKit container builder..." >&2
-  docker buildx create --name sandpit-kit --driver docker-container --bootstrap --use >/dev/null
+  if ! docker buildx use sandpit-kit 2>/dev/null; then
+    echo "The Docker Engine of the builder uses the classic image store. Making a BuildKit container builder..." >&2
+    docker buildx create --name sandpit-kit --driver docker-container --use >/dev/null
+  fi
+  docker buildx inspect --bootstrap sandpit-kit >/dev/null
 fi
 docker buildx build --progress=plain -f "/work/$file" --build-arg "BUILDKIT_SYNTAX=$syntax" \
   --provenance=false --sbom=false --output type=oci,dest=` + builderImage + `,tar=true "$@" /work`
@@ -138,9 +144,10 @@ and runs docker buildx build with the kit frontend of the Kit
 Specification. The frontend builds the content recipe, checks the kit and
 adds the descriptor to the image. A set (kind: set) gets the kits that it
 names and becomes one workload or mixin kit. Then build copies the kit out
-to this computer and sends it to the kit store of the daemon. At the end it
-removes the builder sandbox. The builder sandbox uses the network policy of
-the host, so the policy must allow Docker Hub (for the frontend) and the
+to this computer and sends it to the kit store of the daemon. The daemon
+keeps the builder sandbox with the build cache for the next build of DIR
+(see sandpit template cache). The builder sandbox uses the network policy
+of the host, so the policy must allow Docker Hub (for the frontend) and the
 registries of the images that the kit uses.
 
 Without -t, the kit gets the reference sandpit.invalid/kit/NAME:HASH. HASH
@@ -188,7 +195,7 @@ to kit inspect and kit grant. The command then builds the folder first.`,
 	fs.StringVar(&o.layout, "layout", "", "also write the kit as an OCI layout to the folder OUT on this computer")
 	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default")
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
-	fs.BoolVar(&o.noCache, "no-cache", false, "build again, also when the kit store has the kit of an earlier build")
+	fs.BoolVar(&o.noCache, "no-cache", false, "build again with no build cache, also when the kit store has the kit of an earlier build")
 	return cmd
 }
 
@@ -324,23 +331,24 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 		}
 	}
 
+	storage, cache := "", projectCache(cacheDocker, src.Dir)
+	if src.Kind() == spec.KindSet {
+		storage, cache = kitSetStorage, projectCache(cacheDockerNative, src.Dir)
+	}
 	job := buildJob{
-		base: o.base,
-		tag:  ref,
-		want: ref,
-		keep: o.keep,
-		tool: "docker buildx build",
+		base:  o.base,
+		tag:   ref,
+		want:  ref,
+		keep:  o.keep,
+		cache: cache,
+		tool:  "docker buildx build",
 		prepare: func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {
-			if err := a.runBuilder(ctx, c, name, []string{"mkdir", "-p", "/work"}, false); err != nil {
-				return nil, fmt.Errorf("prepare the builder: %w", err)
+			if err := a.prepareBuilder(ctx, c, name, "mkdir", "-p", "/work"); err != nil {
+				return nil, err
 			}
 			a.infof("Copying the kit folder %s...", clean(src.Dir))
 			if err := a.sendTar(ctx, c, name, src.Dir, ".", "/work"); err != nil {
 				return nil, fmt.Errorf("copy the kit folder: %w", err)
-			}
-			storage := ""
-			if src.Kind() == spec.KindSet {
-				storage = kitSetStorage
 			}
 			shArgs := []string{"sh", "-c", kitBuildScript, "sh", src.File, kits.Frontend, storage}
 			names := make([]string, 0, len(o.args))
@@ -350,6 +358,9 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 			slices.Sort(names)
 			for _, k := range names {
 				shArgs = append(shArgs, "--build-arg", k+"="+o.args[k])
+			}
+			if o.noCache {
+				shArgs = append(shArgs, "--no-cache")
 			}
 			return shArgs, nil
 		},

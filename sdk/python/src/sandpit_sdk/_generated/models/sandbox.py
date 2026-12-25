@@ -17,12 +17,15 @@ if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
     from ..models.clone_info import CloneInfo
     from ..models.display_size import DisplaySize
+    from ..models.listening_port import ListeningPort
     from ..models.memory_kill import MemoryKill
+    from ..models.model_server import ModelServer
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
     from ..models.review_info import ReviewInfo
     from ..models.sandbox_accounts import SandboxAccounts
+    from ..models.sandbox_builder import SandboxBuilder
     from ..models.sandbox_helper import SandboxHelper
     from ..models.sandbox_kit_summary import SandboxKitSummary
     from ..models.sandbox_labels import SandboxLabels
@@ -73,6 +76,9 @@ class Sandbox:
         mounts (list[Mount]): The host folders in the sandbox. Each source is a real path, with no symbolic links. When
             the sandbox has a workspace, the first mount is the workspace.
         created_at (datetime.datetime):
+        agent_changed (bool | Unset): True when the agent file of the agent changed after this sandbox
+            was made. The sandbox keeps the earlier values. A new sandbox
+            gets the new values. Set only in the answer of `getSandbox`.
         workspace (str | Unset): Empty for a mountless sandbox.
         error (str | Unset):
         repair (SandboxRepair | Unset): What a sandbox needs before it can start again. A sandbox gets it
@@ -135,6 +141,11 @@ class Sandbox:
         ports (list[Port] | Unset): The published ports of the sandbox, with their live state.
         accounts (SandboxAccounts | Unset): The accounts of the sandbox: the name of the account of each
             credential service that does not use the global secret.
+        listening_ports (list[ListeningPort] | Unset): The TCP ports that programs in the running sandbox listen on,
+            sorted by port, also the ports that are not published. Not set
+            when no program listens, and when the guest agent of the sandbox
+            is too old to report them. The data comes from the guest: do not
+            trust it.
         clone (CloneInfo | Unset): The clone of a sandbox in `clone` mode. Set only in `clone` mode.
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
@@ -150,7 +161,9 @@ class Sandbox:
             its CPUs did work. Not set when the daemon cannot measure it.
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
-        helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
+        helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made.
+        builder (SandboxBuilder | Unset): Set only for a builder sandbox, which builds images and can keep the build
+            cache.
         network_received_bytes (int | Unset): The bytes that the sandbox received from the network since the
             daemon connected to this run. Not set for a sandbox that does not
             run.
@@ -168,6 +181,9 @@ class Sandbox:
         pending (SandboxPending | Unset): Settings of an update that wait for the next start of the sandbox. A
             field that is not set does not change. `resources` has only the limits
             that change. `mounts` and `shadows` have the full new lists.
+        model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
+            Ollama, a server on the network, or OpenRouter.
+        ask (bool | Unset): True when the agent session keeps the permission prompts of the agent.
     """
 
     id: str
@@ -180,6 +196,7 @@ class Sandbox:
     resources: Resources
     mounts: list[Mount]
     created_at: datetime.datetime
+    agent_changed: bool | Unset = UNSET
     workspace: str | Unset = UNSET
     error: str | Unset = UNSET
     repair: SandboxRepair | Unset = UNSET
@@ -197,6 +214,7 @@ class Sandbox:
     services: list[str] | Unset = UNSET
     ports: list[Port] | Unset = UNSET
     accounts: SandboxAccounts | Unset = UNSET
+    listening_ports: list[ListeningPort] | Unset = UNSET
     clone: CloneInfo | Unset = UNSET
     ssh_agent: SSHAgentConfig | Unset = UNSET
     display: DisplaySize | Unset = UNSET
@@ -205,6 +223,7 @@ class Sandbox:
     review: ReviewInfo | Unset = UNSET
     kit: SandboxKitSummary | Unset = UNSET
     helper: SandboxHelper | Unset = UNSET
+    builder: SandboxBuilder | Unset = UNSET
     network_received_bytes: int | Unset = UNSET
     network_sent_bytes: int | Unset = UNSET
     last_used_at: datetime.datetime | Unset = UNSET
@@ -212,6 +231,8 @@ class Sandbox:
     idle_timeout_seconds: int | Unset = UNSET
     auto_remove: bool | Unset = UNSET
     pending: SandboxPending | Unset = UNSET
+    model: ModelServer | Unset = UNSET
+    ask: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -237,6 +258,8 @@ class Sandbox:
             mounts.append(mounts_item)
 
         created_at = self.created_at.isoformat()
+
+        agent_changed = self.agent_changed
 
         workspace = self.workspace
 
@@ -299,6 +322,13 @@ class Sandbox:
         if not isinstance(self.accounts, Unset):
             accounts = self.accounts.to_dict()
 
+        listening_ports: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.listening_ports, Unset):
+            listening_ports = []
+            for listening_ports_item_data in self.listening_ports:
+                listening_ports_item = listening_ports_item_data.to_dict()
+                listening_ports.append(listening_ports_item)
+
         clone: dict[str, Any] | Unset = UNSET
         if not isinstance(self.clone, Unset):
             clone = self.clone.to_dict()
@@ -329,6 +359,10 @@ class Sandbox:
         if not isinstance(self.helper, Unset):
             helper = self.helper.to_dict()
 
+        builder: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.builder, Unset):
+            builder = self.builder.to_dict()
+
         network_received_bytes = self.network_received_bytes
 
         network_sent_bytes = self.network_sent_bytes
@@ -349,6 +383,12 @@ class Sandbox:
         if not isinstance(self.pending, Unset):
             pending = self.pending.to_dict()
 
+        model: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.model, Unset):
+            model = self.model.to_dict()
+
+        ask = self.ask
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -365,6 +405,8 @@ class Sandbox:
                 "created_at": created_at,
             }
         )
+        if agent_changed is not UNSET:
+            field_dict["agent_changed"] = agent_changed
         if workspace is not UNSET:
             field_dict["workspace"] = workspace
         if error is not UNSET:
@@ -399,6 +441,8 @@ class Sandbox:
             field_dict["ports"] = ports
         if accounts is not UNSET:
             field_dict["accounts"] = accounts
+        if listening_ports is not UNSET:
+            field_dict["listening_ports"] = listening_ports
         if clone is not UNSET:
             field_dict["clone"] = clone
         if ssh_agent is not UNSET:
@@ -415,6 +459,8 @@ class Sandbox:
             field_dict["kit"] = kit
         if helper is not UNSET:
             field_dict["helper"] = helper
+        if builder is not UNSET:
+            field_dict["builder"] = builder
         if network_received_bytes is not UNSET:
             field_dict["network_received_bytes"] = network_received_bytes
         if network_sent_bytes is not UNSET:
@@ -429,6 +475,10 @@ class Sandbox:
             field_dict["auto_remove"] = auto_remove
         if pending is not UNSET:
             field_dict["pending"] = pending
+        if model is not UNSET:
+            field_dict["model"] = model
+        if ask is not UNSET:
+            field_dict["ask"] = ask
 
         return field_dict
 
@@ -437,12 +487,15 @@ class Sandbox:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
+        from ..models.listening_port import ListeningPort  # noqa: PLC0415
         from ..models.memory_kill import MemoryKill  # noqa: PLC0415
+        from ..models.model_server import ModelServer  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
         from ..models.review_info import ReviewInfo  # noqa: PLC0415
         from ..models.sandbox_accounts import SandboxAccounts  # noqa: PLC0415
+        from ..models.sandbox_builder import SandboxBuilder  # noqa: PLC0415
         from ..models.sandbox_helper import SandboxHelper  # noqa: PLC0415
         from ..models.sandbox_kit_summary import SandboxKitSummary  # noqa: PLC0415
         from ..models.sandbox_labels import SandboxLabels  # noqa: PLC0415
@@ -475,6 +528,8 @@ class Sandbox:
             mounts.append(mounts_item)
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        agent_changed = d.pop("agent_changed", UNSET)
 
         workspace = d.pop("workspace", UNSET)
 
@@ -552,6 +607,15 @@ class Sandbox:
         else:
             accounts = SandboxAccounts.from_dict(_accounts)
 
+        _listening_ports = d.pop("listening_ports", UNSET)
+        listening_ports: list[ListeningPort] | Unset = UNSET
+        if _listening_ports is not UNSET:
+            listening_ports = []
+            for listening_ports_item_data in _listening_ports:
+                listening_ports_item = ListeningPort.from_dict(listening_ports_item_data)
+
+                listening_ports.append(listening_ports_item)
+
         _clone = d.pop("clone", UNSET)
         clone: CloneInfo | Unset
         if isinstance(_clone, Unset):
@@ -603,6 +667,13 @@ class Sandbox:
         else:
             helper = SandboxHelper.from_dict(_helper)
 
+        _builder = d.pop("builder", UNSET)
+        builder: SandboxBuilder | Unset
+        if isinstance(_builder, Unset):
+            builder = UNSET
+        else:
+            builder = SandboxBuilder.from_dict(_builder)
+
         network_received_bytes = d.pop("network_received_bytes", UNSET)
 
         network_sent_bytes = d.pop("network_sent_bytes", UNSET)
@@ -632,6 +703,15 @@ class Sandbox:
         else:
             pending = SandboxPending.from_dict(_pending)
 
+        _model = d.pop("model", UNSET)
+        model: ModelServer | Unset
+        if isinstance(_model, Unset):
+            model = UNSET
+        else:
+            model = ModelServer.from_dict(_model)
+
+        ask = d.pop("ask", UNSET)
+
         sandbox = cls(
             id=id,
             name=name,
@@ -643,6 +723,7 @@ class Sandbox:
             resources=resources,
             mounts=mounts,
             created_at=created_at,
+            agent_changed=agent_changed,
             workspace=workspace,
             error=error,
             repair=repair,
@@ -660,6 +741,7 @@ class Sandbox:
             services=services,
             ports=ports,
             accounts=accounts,
+            listening_ports=listening_ports,
             clone=clone,
             ssh_agent=ssh_agent,
             display=display,
@@ -668,6 +750,7 @@ class Sandbox:
             review=review,
             kit=kit,
             helper=helper,
+            builder=builder,
             network_received_bytes=network_received_bytes,
             network_sent_bytes=network_sent_bytes,
             last_used_at=last_used_at,
@@ -675,6 +758,8 @@ class Sandbox:
             idle_timeout_seconds=idle_timeout_seconds,
             auto_remove=auto_remove,
             pending=pending,
+            model=model,
+            ask=ask,
         )
 
         sandbox.additional_properties = d

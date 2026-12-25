@@ -44,6 +44,7 @@ func (m *manager) startOp(op *Operation, sandbox string, fn opFunc) (*Operation,
 
 	now := time.Now()
 	op.ID, op.State, op.CreatedAt = "op-"+randHex(8), OpPending, now.UTC()
+	op.Revision, op.stateRevision = 1, 1
 	ctx, cancel := context.WithCancelCause(m.ctx)
 	m.opMu.Lock()
 	m.pruneOpsLocked(now)
@@ -179,10 +180,28 @@ func (m *manager) setOp(id, sandbox string, f func(*Operation)) {
 		m.opMu.Unlock()
 		return
 	}
+	state, progress := op.State, op.Progress
 	f(op)
+	if op.State != state {
+		m.opChangedLocked(op, true)
+	} else if op.Progress != progress {
+		m.opChangedLocked(op, false)
+	}
 	snap := copyOp(op)
 	m.opMu.Unlock()
 	m.publishOp(sandbox, snap)
+}
+
+// opChangedLocked gives op a new revision, and wakes the calls that wait for
+// an operation. state tells that more than the progress text changed. The
+// caller holds m.opMu.
+func (m *manager) opChangedLocked(op *Operation, state bool) {
+	op.Revision++
+	if state {
+		op.stateRevision = op.Revision
+	}
+	close(m.opChange)
+	m.opChange = make(chan struct{})
 }
 
 // progress returns a function that sets the progress text of an operation.
@@ -202,7 +221,8 @@ func withOpID(ctx context.Context, id string) context.Context {
 
 // downloadBytes returns the function that sets the download of the
 // operation that ctx belongs to (templates.PullOptions.Bytes), or nil when
-// ctx is not of an operation. It sends no operation event.
+// ctx is not of an operation. It sends no operation event, but a client that
+// waits for the operation (waitOperation) gets the change.
 func (m *manager) downloadBytes(ctx context.Context) func(done, total int64) {
 	id, _ := ctx.Value(opIDKey{}).(string)
 	if id == "" {
@@ -215,9 +235,13 @@ func (m *manager) downloadBytes(ctx context.Context) func(done, total int64) {
 		switch {
 		case op == nil || !op.FinishedAt.IsZero():
 		case total <= 0:
-			op.Download = nil
+			if op.Download != nil {
+				op.Download = nil
+				m.opChangedLocked(op, false)
+			}
 		default:
 			op.Download = &Download{DoneBytes: done, TotalBytes: total}
+			m.opChangedLocked(op, false)
 		}
 	}
 }
@@ -258,14 +282,53 @@ func (m *manager) pruneOpsLocked(now time.Time) {
 }
 
 func (m *manager) operation(id string) (*Operation, error) {
+	op, _, err := m.watchOperation(id)
+	return op, err
+}
+
+// watchOperation returns an operation, and a channel that closes at the next
+// change of an operation.
+func (m *manager) watchOperation(id string) (*Operation, <-chan struct{}, error) {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	m.pruneOpsLocked(time.Now())
 	op := m.ops[id]
 	if op == nil {
-		return nil, newError(CodeNotFound, "A finished operation stays for 1 hour.", "no operation %s", quoteKey(id))
+		return nil, nil, newError(CodeNotFound, "A finished operation stays for 1 hour.", "no operation %s", quoteKey(id))
 	}
-	return copyOp(op), nil
+	return copyOp(op), m.opChange, nil
+}
+
+func (m *manager) waitOperation(ctx context.Context, id string, revision int64, timeout time.Duration) (*Operation, error) {
+	end := time.NewTimer(timeout)
+	defer end.Stop()
+	// A download changes its progress text many times in a second. The gap
+	// joins these changes, so that a client that follows the operation does
+	// not send a request for each one.
+	gap := time.NewTimer(opProgressGap)
+	defer gap.Stop()
+	gapOver := false
+	for {
+		op, changed, err := m.watchOperation(id)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case !op.FinishedAt.IsZero(), op.stateRevision > revision, op.Revision < revision:
+			return op, nil
+		case op.Revision != revision && gapOver:
+			return op, nil
+		}
+		select {
+		case <-changed:
+		case <-gap.C:
+			gapOver = true
+		case <-end.C:
+			return op, nil
+		case <-ctx.Done():
+			return op, nil
+		}
+	}
 }
 
 // copyOp returns a deep copy of an operation.

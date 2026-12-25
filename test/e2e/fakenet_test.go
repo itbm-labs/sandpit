@@ -47,10 +47,11 @@ import (
 var fakeNames = []string{
 	"example.com", "www.example.com", "example.net", "example.org",
 	"api.anthropic.com", "api.openai.com", "api.github.com", "github.com",
-	// The API hosts of the AWS service and of the Copilot, Kiro and
-	// OpenCode agents.
+	// The API hosts of the AWS service and of the Copilot, Kiro, OpenCode,
+	// Cursor, Factory Droid and Grok Build agents.
 	"bedrock-runtime.us-east-1.amazonaws.com", "api.individual.githubcopilot.com",
 	"q.us-east-1.amazonaws.com", "models.opencode.ai", "opencode.ai",
+	"api2.cursor.sh", "api.factory.ai", "api.x.ai",
 	// The login, token and API hosts of the OAuth providers: Anthropic,
 	// OpenAI and Google. A test serves them with Handle.
 	"platform.claude.com", "claude.com", "console.anthropic.com", "claude.ai",

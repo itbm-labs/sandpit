@@ -233,6 +233,7 @@ type fakeManager struct {
 	creates   int
 	lastReq   sandbox.CreateRequest
 	lastExec  sandbox.ExecRequest
+	lastWait  operationWait
 	stopT     time.Duration
 	force     bool
 	// createGate, when set, holds Create until it is closed.
@@ -468,6 +469,20 @@ func (m *fakeManager) Operation(id string) (*sandbox.Operation, error) {
 	}
 	c := *op
 	return &c, nil
+}
+
+// WaitOperation records its parameters in lastWait, and does not wait.
+func (m *fakeManager) WaitOperation(_ context.Context, id string, revision int64, timeout time.Duration) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.lastWait = operationWait{revision, timeout}
+	m.mu.Unlock()
+	return m.Operation(id)
+}
+
+// operationWait are the parameters of WaitOperation.
+type operationWait struct {
+	revision int64
+	timeout  time.Duration
 }
 
 func (m *fakeManager) Exec(_ context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error) {

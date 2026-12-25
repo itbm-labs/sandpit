@@ -190,6 +190,12 @@ type Sandbox struct {
 	// manager sets it when mirror.enabled was off at the start of the
 	// sandbox.
 	NoMirror bool
+	// LocalImages tells if the registry mirror answers from the template
+	// store of the host first (mirror.Mirror.BuilderHandler). The sandbox
+	// manager gives true for a builder sandbox. The gateway calls it for
+	// each request, because a builder can become an ordinary sandbox. Nil
+	// means false.
+	LocalImages func() bool
 	// NoMCP turns the MCP gateway off for this sandbox, also when
 	// Gateway.SetMCP gave a handler. The gateway then denies connections
 	// to mcp.sandpit.internal:8811 with policy.RuleGateway. The sandbox

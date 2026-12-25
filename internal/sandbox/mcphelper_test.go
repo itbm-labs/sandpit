@@ -560,6 +560,14 @@ func TestCheckHelperState(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
+	builder := &Sandbox{Mode: ModeMountless, Helper: &HelperInfo{Kind: HelperKindBuild, Parent: "mine-app", ParentID: "0123456789ab"}}
+	if err := checkHelperState(builder); err != nil {
+		t.Errorf("a builder: %v", err)
+	}
+	builder.Helper.Server = "global/fs"
+	if err := checkHelperState(builder); err == nil {
+		t.Error("a builder with an MCP server: no error")
+	}
 	// A bad token goes, and a helper has no token.
 	sb := &Sandbox{MCPToken: "sandpit-mcp-short"}
 	if err := checkHelperState(sb); err != nil || sb.MCPToken != "" {

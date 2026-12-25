@@ -19,7 +19,9 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/modelserver/modeltest"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
@@ -151,6 +153,52 @@ func TestCreateRepair(t *testing.T) {
 				t.Errorf("the next create made the sandbox %s", again.ID)
 			}
 		})
+	}
+}
+
+// The create that completes a sandbox adds the ports and the network rules of
+// its request, and checks its model server.
+func TestCreateRepairRequestParts(t *testing.T) {
+	te := newTestEnv(t)
+	srv := modeltest.New([]string{"coder:30b"})
+	t.Cleanup(srv.Close)
+	req := CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "app")}
+	sb := te.halfCreate(req)
+	req.Start = true
+	req.Ports = []portfwd.Mapping{{GuestPort: 80}}
+	req.AllowNetwork = []string{"registry.example.com:443"}
+	req.Model = &ModelRequest{Provider: "ollama", BaseURL: srv.URL}
+	got := te.create(req)
+	if got.ID != sb.ID || got.State != StateRunning || got.Repair != "" {
+		t.Fatalf("sandbox %s %s %q, want %s running", got.ID, got.State, got.Repair, sb.ID)
+	}
+	if len(got.Ports) != 1 || got.Ports[0].GuestPort != 80 || got.Ports[0].HostPort == 0 {
+		t.Errorf("ports %+v", got.Ports)
+	}
+	if got.Model == nil || got.Model.Name != "coder:30b" {
+		t.Errorf("model %+v", got.Model)
+	}
+	if n := len(te.pol.Rules(got.Name, false)); n == 0 {
+		t.Error("the sandbox has no network rule")
+	}
+
+	// A request whose port is in use keeps the sandbox, with no new rule.
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	req = CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "two")}
+	sb = te.halfCreate(req)
+	before := len(te.pol.Rules(sb.Name, false))
+	req.Start, req.AllowNetwork = true, []string{"other.example.com:443"}
+	req.Ports = []portfwd.Mapping{{GuestPort: 80, HostPort: uint16(busy.Addr().(*net.TCPAddr).Port)}}
+	te.failOp(te.m.Create(bg, req))
+	if left := te.get(sb.ID); left.Repair != RepairCreate || left.State != StateError {
+		t.Errorf("sandbox %s %q after a busy port", left.State, left.Repair)
+	}
+	if n := len(te.pol.Rules(sb.Name, false)); n != before {
+		t.Errorf("%d rules after a busy port, want %d", n, before)
 	}
 }
 

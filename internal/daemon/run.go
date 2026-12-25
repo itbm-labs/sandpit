@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/net/http/httpproxy"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/backend"
@@ -435,7 +436,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The mirror reads mirror.max_size and mirror.host_credentials each
 	// time it uses them. It uses the Docker configuration and the
 	// credential helpers of the host user, as the template pulls do.
-	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, log.With("part", "mirror"))
+	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, tmpl, log.With("part", "mirror"))
 
 	// One injector for the gateway and the MCP gateway, so that both
 	// see the same credential bindings and placeholders. They also share
@@ -502,6 +503,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	go rateLimits.Watch(mctx, d.bus)
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
+	userAgents := agentdef.NewStore(p.AgentsDir())
 	d.manager, err = newManager(mctx, sandbox.Options{
 		Paths:     p,
 		Settings:  d.live.Get,
@@ -542,6 +544,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		AskKit:    d.appr.AskKit,
 		// The limits of the organisation policy for each create and start.
 		Org: d.org.Constraints,
+		// The agent files of the user.
+		Agents: userAgents,
+		// The check of a model server connects as the gateway does.
+		UpstreamProxy: proxy,
+		UpstreamRoots: roots,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
@@ -566,6 +573,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Bus:      d.bus,
 		OAuth:    mcpgw.NewOAuth(mcpgw.OAuthOptions{Secrets: d.store, Proxy: proxy, RootCAs: roots, Logger: log.With("part", "mcp-oauth")}),
 		Logger:   log.With("part", "mcp"),
+		// A server can name the agents of the user.
+		UserAgent: userAgents.Has,
 	}, log); svc != nil {
 		d.mcp = svc
 		gw.SetMCP(svc)
@@ -834,14 +843,15 @@ func openMCP(p paths.Paths, opts mcpgw.ServiceOptions, log *slog.Logger) *mcpgw.
 // mirror, and Docker Engine in the sandboxes pulls from the registries
 // itself, through the policy. The mirror uses the registry credentials of
 // the host only when the settings and the organisation policy (org) let
-// it.
-func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, log *slog.Logger) *mirror.Mirror {
+// it. A builder sandbox gets the images of local first.
+func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, local mirror.LocalImages, log *slog.Logger) *mirror.Mirror {
 	m, err := mirror.Open(mirror.Options{
 		Dir:      p.MirrorDir(),
 		MaxBytes: func() int64 { return settings().MirrorMaxBytes() },
 		HostCredentials: func() bool {
 			return settings().MirrorHostCredentials() && org().MirrorHostCredentialsAllowed()
 		},
+		Local:  local,
 		Logger: log,
 	})
 	if err != nil {

@@ -192,6 +192,9 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 			if err := checkPaths(it); err != nil {
 				return ri, err
 			}
+			if err := a.checkModel(ctx, it.Request); err != nil {
+				return ri, err
+			}
 			a.out.Progress(it.Key, "Removing sandbox "+cleanText(sb.Name, 128))
 			if err := a.remove(ctx, sb.Name); err != nil {
 				return ri, err
@@ -356,7 +359,7 @@ func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sa
 	a.out.Progress(it.Key, "Creating the sandbox")
 	op, err := a.c.CreateSandbox(ctx, it.Request)
 	if err != nil {
-		return nil, err
+		return nil, oldModelErr(err)
 	}
 	done, err := a.c.Wait(ctx, op.Id)
 	if err != nil {
@@ -538,6 +541,9 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		}
 		if got != nil && got.State != nil && *got.State == api.PortStateFailed {
 			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(*got)+portError(*got))
+		} else if got != nil && p.HostPort == 0 {
+			// The daemon selected the host port.
+			a.out.Progress(s.Key, "Published "+portText(*got))
 		}
 		changed = true
 	}

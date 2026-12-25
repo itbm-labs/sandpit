@@ -187,6 +187,40 @@ export interface BrowserApproval {
 }
 
 /**
+ * BuilderCreate Makes the sandbox a builder sandbox for one build of an image. The
+ * client has a lease on it. When the client does not renew the lease in
+ * time (`renewLease`), the daemon ends the build. End the lease with
+ * `releaseBuilder`.
+ */
+export interface BuilderCreate {
+    /**
+     * Cache The key of the build cache. The builders with the same key,
+     * template and backend share one cache, and a build can change it
+     * for the next build. So use one key for each project. While a
+     * build uses the cache, another build gets a builder with no cache.
+     * With no key, the builder goes at the end of the build.
+     */
+    "cache"?: string | null;
+
+    /**
+     * LeaseId The ID of the lease. Make it from random bytes, and keep it private.
+     */
+    "lease_id": string;
+
+    /**
+     * LeaseSeconds How long the builder stays with no `renewLease`.
+     */
+    "lease_seconds": number;
+
+    /**
+     * LocalImages Let the registry mirror give the builder the images of the
+     * templates on the host. A build that starts from a template then
+     * downloads nothing.
+     */
+    "local_images"?: boolean | null;
+}
+
+/**
  * ClientAccess How the client of this request is connected, and its scope.
  */
 export interface ClientAccess {
@@ -319,6 +353,15 @@ export interface DaemonSettings {
      * McpGateway True when new sandboxes get the MCP gateway (`mcp.gateway`).
      */
     "mcp_gateway"?: boolean | null;
+
+    /**
+     * PortsAutoPublish What happens with a port that a program in a sandbox listens on
+     * and that is not published (`ports.auto_publish`). With `off`, a
+     * client can show the port. With `ask`, a client asks the user if
+     * the daemon must publish the port. With `on`, the daemon publishes
+     * the port itself.
+     */
+    "ports_auto_publish"?: DaemonSettingsPortsAutoPublish | null;
     "resources": Resources;
 
     /**
@@ -326,6 +369,27 @@ export interface DaemonSettings {
      */
     "templates_base_image"?: string | null;
 }
+
+/**
+ * DaemonSettingsPortsAutoPublish What happens with a port that a program in a sandbox listens on
+ * and that is not published (`ports.auto_publish`). With `off`, a
+ * client can show the port. With `ask`, a client asks the user if
+ * the daemon must publish the port. With `on`, the daemon publishes
+ * the port itself.
+ */
+export enum DaemonSettingsPortsAutoPublish {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for DaemonSettingsPortsAutoPublish.
+     */
+    PortsAutoPublishAsk = "ask",
+    PortsAutoPublishOff = "off",
+    PortsAutoPublishOn = "on",
+};
 
 /**
  * DaemonSettingsUpdate defines model for DaemonSettingsUpdate.
@@ -347,6 +411,12 @@ export interface DaemonSettingsUpdate {
  * DiskUsage defines model for DiskUsage.
  */
 export interface DiskUsage {
+    /**
+     * BuildCacheBytes The size of the builder sandboxes, which keep the build cache.
+     * They are not in `sandboxes`. `total_bytes` includes it.
+     */
+    "build_cache_bytes"?: number | null;
+
     /**
      * LeftoverBytes The files in the template store that no template uses, for example
      * from a pull that stopped. `templates_bytes` includes them.
@@ -475,6 +545,8 @@ export interface Error {
      *   the operation needs.
      * - `display_off`: the sandbox has no display. The display is
      *   fixed at create.
+     * - `builder_lost`: the builder sandbox with the build cache did
+     *   not start, and the daemon removed it. Try again one time.
      */
     "reason"?: string | null;
 }
@@ -999,6 +1071,35 @@ export interface KitWidening {
 }
 
 /**
+ * ListeningPort A TCP port that a program in a running sandbox listens on, and that a
+ * published port can reach.
+ */
+export interface ListeningPort {
+    /**
+     * Agent True when the coding agent itself listens on the port, for
+     * example for its login. The daemon never publishes such a port
+     * itself.
+     */
+    "agent"?: boolean | null;
+
+    /**
+     * GuestPort The TCP port in the guest.
+     */
+    "guest_port": number;
+
+    /**
+     * Process The name of the program, for example `node`. Not set when the
+     * guest agent cannot tell it. It has no control character.
+     */
+    "process"?: string | null;
+
+    /**
+     * Published True when the sandbox publishes the guest port.
+     */
+    "published": boolean;
+}
+
+/**
  * MemoryKill The processes in a running sandbox that the kernel of the host
  * stopped because of the memory, since the sandbox started. The sandbox
  * continues to run. Only the gVisor backend can tell it. Not set when
@@ -1054,6 +1155,40 @@ export interface MirrorInfo {
      * Url The address of the mirror in the guest, `http://registry.sandpit.internal:5000`.
      */
     "url": string;
+}
+
+/**
+ * ModelServer A model server for an agent: a server on the daemon host, for example
+ * Ollama, a server on the network, or OpenRouter.
+ */
+export interface ModelServer {
+    /**
+     * BaseUrl The URL of the server, as a program on the daemon host uses it,
+     * for example `http://localhost:11434`. In a create, an empty value
+     * selects the usual address of the provider.
+     */
+    "base_url"?: string | null;
+
+    /**
+     * ContextWindow The context window of the model in tokens. In a create, 0 selects
+     * the value that the server tells. Not set in a sandbox when the
+     * daemon does not know it.
+     */
+    "context_window"?: number | null;
+
+    /**
+     * Name The name of the model on the server. In a create, an empty value
+     * selects the only model of a local server.
+     */
+    "name"?: string | null;
+
+    /**
+     * Provider The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+     * `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+     * create, an empty value selects the provider of the setting
+     * `agent_models`, and `none` selects the model service of the agent.
+     */
+    "provider"?: string | null;
 }
 
 /**
@@ -1222,6 +1357,13 @@ export interface Operation {
      * not send it.
      */
     "reused"?: boolean | null;
+
+    /**
+     * Revision A number that grows with each change of the state, the progress
+     * text or the login. Give it to `getOperation` to wait for the next
+     * change. The operation events do not have it.
+     */
+    "revision"?: number | null;
     "sandbox"?: Sandbox | null;
     "state": OperationState;
 
@@ -1246,6 +1388,7 @@ export enum OperationKind {
     /**
      * Defines values for OperationKind.
      */
+    OperationKindBuilderRelease = "builder.release",
     OperationKindKitPull = "kit.pull",
     OperationKindMcpLogin = "mcp.login",
     OperationKindSandboxCreate = "sandbox.create",
@@ -1258,6 +1401,7 @@ export enum OperationKind {
     OperationKindSecretLogin = "secret.login",
     OperationKindTemplateImport = "template.import",
     OperationKindTemplatePull = "template.pull",
+    OperationKindTemplatePush = "template.push",
     OperationKindTemplateSave = "template.save",
 };
 
@@ -1732,6 +1876,14 @@ export enum PolicyRuleSource {
  */
 export interface Port {
     /**
+     * Auto True when the daemon published the port itself, because a program
+     * in the sandbox listens on it (`ports.auto_publish`). The daemon
+     * removes the port when the program or the sandbox stops. A publish
+     * of the same port keeps it.
+     */
+    "auto"?: boolean | null;
+
+    /**
      * Connections The number of open connections through the port.
      */
     "connections"?: number | null;
@@ -1749,10 +1901,16 @@ export interface Port {
 
     /**
      * HostIp The host address, an IPv4 or IPv6 address. The default is
-     * `127.0.0.1`, so only programs on the host can connect. An address
-     * that is not a loopback address lets other computers connect.
+     * `127.0.0.1`, so only programs on the host can connect. In a
+     * request, `localhost` is also correct: it is `127.0.0.1`. An
+     * address that is not a loopback address lets other computers
+     * connect.
      */
     "host_ip"?: string | null;
+
+    /**
+     * HostPort The host port. In a request, 0 means that the daemon selects a free host port. It is never 0 in an answer.
+     */
     "host_port": number;
     "protocol"?: PortProtocol | null;
 
@@ -2408,13 +2566,30 @@ export interface Sandbox {
      */
     "accounts"?: { [_ in string]?: string } | null;
     "agent": string;
+
+    /**
+     * AgentChanged True when the agent file of the agent changed after this sandbox
+     * was made. The sandbox keeps the earlier values. A new sandbox
+     * gets the new values. Set only in the answer of `getSandbox`.
+     */
+    "agent_changed"?: boolean | null;
     "agent_session"?: AgentSession | null;
+
+    /**
+     * Ask True when the agent session keeps the permission prompts of the agent.
+     */
+    "ask"?: boolean | null;
 
     /**
      * AutoRemove The daemon removes the sandbox when it stops.
      */
     "auto_remove"?: boolean | null;
     "backend": string;
+
+    /**
+     * Builder Set only for a builder sandbox, which builds images and can keep the build cache.
+     */
+    "builder"?: SandboxBuilder | null;
 
     /**
      * Clone The clone of a sandbox in `clone` mode. Set only in `clone` mode.
@@ -2445,7 +2620,7 @@ export interface Sandbox {
     "error"?: string | null;
 
     /**
-     * Helper Set only for a helper sandbox that the daemon made to run a local MCP server.
+     * Helper Set only for a helper sandbox that the daemon made.
      */
     "helper"?: SandboxHelper | null;
     "id": string;
@@ -2490,6 +2665,15 @@ export interface Sandbox {
     "limited"?: string[] | null;
 
     /**
+     * ListeningPorts The TCP ports that programs in the running sandbox listen on,
+     * sorted by port, also the ports that are not published. Not set
+     * when no program listens, and when the guest agent of the sandbox
+     * is too old to report them. The data comes from the guest: do not
+     * trust it.
+     */
+    "listening_ports"?: ListeningPort[] | null;
+
+    /**
      * MemoryKill The processes in a running sandbox that the kernel of the host
      * stopped because of the memory, since the sandbox started. The sandbox
      * continues to run. Only the gVisor backend can tell it. Not set when
@@ -2532,6 +2716,11 @@ export interface Sandbox {
      * does not fail.
      */
     "mode": WorkspaceMode;
+
+    /**
+     * Model The model server of the agent. Not set when the agent uses its own model service.
+     */
+    "model"?: ModelServer | null;
 
     /**
      * Mounts The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace.
@@ -2648,6 +2837,34 @@ export interface Sandbox {
 }
 
 /**
+ * SandboxBuilder Set only for a builder sandbox, which builds images and can keep the build cache.
+ */
+export interface SandboxBuilder {
+    /**
+     * Cache The key of the build cache. Not set for a builder with no cache.
+     */
+    "cache"?: string | null;
+
+    /**
+     * CacheLimitBytes The size limit of the build cache of the host
+     * (`templates.build_cache_size`). At the end of a build, make the
+     * cache in the builder smaller than this value: the daemon can only
+     * remove a complete builder. Not set for a builder with no cache.
+     */
+    "cache_limit_bytes"?: number | null;
+
+    /**
+     * InUse True while a build uses the builder.
+     */
+    "in_use": boolean;
+
+    /**
+     * UsedAt The end of the last build, or the start of the first one.
+     */
+    "used_at"?: string | null;
+}
+
+/**
  * SandboxCreate defines model for SandboxCreate.
  */
 export interface SandboxCreate {
@@ -2662,10 +2879,29 @@ export interface SandboxCreate {
     "accounts"?: { [_ in string]?: string } | null;
 
     /**
-     * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
+     * Agent Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`).
      */
     "agent": string;
     "agent_args"?: string[] | null;
+
+    /**
+     * AllowNetwork Hosts that the sandbox can connect to, as in a network rule, for
+     * example `api.example.com`, `*.example.com` or
+     * `10.1.2.3:22`. The daemon adds one policy rule for each host,
+     * with the scope of the sandbox and the source `user`, before the
+     * first start. For a sandbox that exists, it adds the rules that
+     * are missing. This field needs the `admin` scope, as a policy
+     * rule does.
+     */
+    "allow_network"?: string[] | null;
+
+    /**
+     * Ask Keep the permission prompts of the agent in its agent session.
+     * With no `ask`, a new sandbox gets the value of the setting
+     * `agent_ask`, and a sandbox that exists keeps its value. A create
+     * that uses a stopped sandbox changes the value.
+     */
+    "ask"?: boolean | null;
 
     /**
      * AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
@@ -2684,6 +2920,30 @@ export interface SandboxCreate {
      * host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
      */
     "backend"?: string | null;
+
+    /**
+     * Builder Makes the sandbox a builder sandbox for one build of an image. The
+     * client has a lease on it. When the client does not renew the lease in
+     * time (`renewLease`), the daemon ends the build. End the lease with
+     * `releaseBuilder`.
+     */
+    "builder"?: BuilderCreate | null;
+
+    /**
+     * Credentials Give the sandbox the credential services of its agent and the
+     * custom secrets. With false, the sandbox gets no placeholder,
+     * and the gateway adds no secret to its requests. This value does
+     * not change after the create. It does not change the credentials
+     * of the kits.
+     */
+    "credentials"?: boolean | null;
+
+    /**
+     * DenyNetwork Hosts that the sandbox cannot connect to. The daemon adds the
+     * policy rules as for `allow_network`. A deny rule needs no
+     * `admin` scope here, because it only takes access away.
+     */
+    "deny_network"?: string[] | null;
 
     /**
      * Display Turns on the virtual display with this screen size. The display is fixed at create.
@@ -2754,12 +3014,46 @@ export interface SandboxCreate {
      * does not fail.
      */
     "mode"?: WorkspaceMode | null;
+
+    /**
+     * Model The model server that the agent uses, in the place of its own
+     * model service. It is fixed at create. With no `model`, the
+     * setting `agent_models` applies. The provider `none` selects the
+     * model service of the agent. The daemon asks the server for its
+     * models, and the create fails when the server does not answer or
+     * does not have the model. A server that is not OpenRouter with
+     * its usual URL needs a token with the scope `admin`.
+     */
+    "model"?: ModelServer | null;
     "mounts"?: Mount[] | null;
 
     /**
      * Name Sandbox name. The default is `<agent>-<workspace folder name>`.
      */
     "name"?: string | null;
+
+    /**
+     * Ports Guest ports to publish on the host, as for `POST
+     * /v1/sandboxes/{id}/ports`. The daemon reserves the host ports
+     * before it pulls the template, so a host port that is in use
+     * fails the create at once. With `host_port` 0, the daemon selects
+     * a free host port. When the request finds a sandbox that exists,
+     * the daemon publishes the ports that are missing.
+     */
+    "ports"?: Port[] | null;
+
+    /**
+     * Pull When the daemon pulls the template. `missing` pulls it when the
+     * host does not have it. `always` pulls it each time, and the
+     * create fails when the pull fails. `never` does not pull it: the
+     * create fails with `not_found` when the host does not have it.
+     * The daemon never pulls an official agent template. For an agent
+     * file with install lines, the value is for the base image, when
+     * the daemon makes the template. A sandbox with kits has no pull
+     * policy, and a request that finds a sandbox that exists pulls
+     * nothing.
+     */
+    "pull"?: SandboxCreatePull | null;
 
     /**
      * RejectCapabilities Optional capability types of the kits to turn off, for example `ssh-agent@1`.
@@ -2794,6 +3088,16 @@ export interface SandboxCreate {
     "template"?: string | null;
 
     /**
+     * Workdir The folder where the agent, and the commands with no folder,
+     * start: an absolute path in the sandbox, or a path in the
+     * workspace, for example `packages/api`. The default is the
+     * workspace. A folder of the host must exist. The sandbox makes
+     * another folder that does not exist. This value does not change
+     * after the create.
+     */
+    "workdir"?: string | null;
+
+    /**
      * Workspace Absolute host path of the primary workspace. Empty for a mountless sandbox.
      */
     "workspace"?: string | null;
@@ -2803,6 +3107,31 @@ export interface SandboxCreate {
      */
     "worktree"?: string | null;
 }
+
+/**
+ * SandboxCreatePull When the daemon pulls the template. `missing` pulls it when the
+ * host does not have it. `always` pulls it each time, and the
+ * create fails when the pull fails. `never` does not pull it: the
+ * create fails with `not_found` when the host does not have it.
+ * The daemon never pulls an official agent template. For an agent
+ * file with install lines, the value is for the base image, when
+ * the daemon makes the template. A sandbox with kits has no pull
+ * policy, and a request that finds a sandbox that exists pulls
+ * nothing.
+ */
+export enum SandboxCreatePull {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SandboxCreatePull.
+     */
+    SandboxCreatePullAlways = "always",
+    SandboxCreatePullMissing = "missing",
+    SandboxCreatePullNever = "never",
+};
 
 /**
  * SandboxDisplay The virtual display of a sandbox.
@@ -2879,9 +3208,12 @@ export enum SandboxDisplayState {
 };
 
 /**
- * SandboxHelper Set only for a helper sandbox that the daemon made to run a local MCP server.
+ * SandboxHelper Set only for a helper sandbox that the daemon made.
  */
 export interface SandboxHelper {
+    /**
+     * Kind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
+     */
     "kind": SandboxHelperKind;
 
     /**
@@ -2890,13 +3222,13 @@ export interface SandboxHelper {
     "parent": string;
 
     /**
-     * Server The MCP server, as `<scope>/<name>`.
+     * Server The MCP server, as `<scope>/<name>`. Empty for the kind `build`.
      */
     "server": string;
 }
 
 /**
- * SandboxHelperKind defines model for SandboxHelper.Kind.
+ * SandboxHelperKind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
  */
 export enum SandboxHelperKind {
     /**
@@ -2907,6 +3239,7 @@ export enum SandboxHelperKind {
     /**
      * Defines values for SandboxHelperKind.
      */
+    SandboxHelperKindBuild = "build",
     SandboxHelperKindMcp = "mcp",
 };
 
@@ -3445,7 +3778,16 @@ export interface Template {
     "in_use": boolean;
     "labels"?: { [_ in string]?: string } | null;
     "pulled_at": string;
+
+    /**
+     * Ref The newest name of the template, or its digest when it has no name.
+     */
     "ref": string;
+
+    /**
+     * Refs All names of the template, `ref` included.
+     */
+    "refs"?: string[] | null;
     "size_bytes": number;
     "workdir"?: string | null;
 }

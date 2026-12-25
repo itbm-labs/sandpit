@@ -129,10 +129,16 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if sb.Workdir != "" && !isAbsClean(sb.Workdir) {
 		return nil, agentState{}, errors.New("the working folder is not an absolute path")
 	}
+	if sb.StartDir != "" && !isAbsClean(sb.StartDir) {
+		return nil, agentState{}, errors.New("the start folder is not an absolute path")
+	}
 	if sb.Creds != nil && sb.Creds.Name != sb.Name {
 		return nil, agentState{}, errors.New("the credential bindings are for another sandbox")
 	}
 	if err := checkHelperState(sb); err != nil {
+		return nil, agentState{}, err
+	}
+	if err := checkBuilderState(sb); err != nil {
 		return nil, agentState{}, err
 	}
 	if err := sb.Kit.check(); err != nil {
@@ -165,6 +171,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 		if c.Enabled {
 			sb.SSHAgent = &c
 		}
+	}
+	if err := sb.Model.check(); err != nil {
+		return nil, agentState{}, fmt.Errorf("the model server is not valid: %w", err)
 	}
 	return sb, f.Agent, nil
 }
@@ -221,12 +230,14 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.Labels = maps.Clone(sb.Labels)
 	c.Accounts = maps.Clone(sb.Accounts)
 	c.Helper = sb.Helper.clone()
+	c.Builder = sb.Builder.clone()
 	c.Kit = sb.Kit.clone()
 	c.ShadowDirs = slices.Clone(sb.ShadowDirs)
 	if sb.Pending != nil {
 		p := sb.Pending.clone()
 		c.Pending = &p
 	}
+	c.Model = sb.Model.clone()
 	if sb.Clone != nil {
 		cl := *sb.Clone
 		c.Clone = &cl
@@ -244,9 +255,9 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 }
 
 // publicSandbox returns a copy of sb for operations and events: it has no
-// user environment, no agent arguments, no placeholders and no MCP gateway
-// token, because these can hold values that the user wants to keep
-// private.
+// user environment, no agent arguments, no placeholders, no MCP gateway
+// token and no lease ID of a builder, because these can hold values that
+// the user wants to keep private.
 func publicSandbox(sb *Sandbox) *Sandbox {
 	if sb == nil {
 		return nil
@@ -259,6 +270,11 @@ func publicSandbox(sb *Sandbox) *Sandbox {
 	c.AgentArgs = nil
 	c.Creds = nil
 	c.MCPToken = ""
+	if c.Builder != nil {
+		c.Builder.Lease = ""
+	}
+	// The definition holds an environment too.
+	c.Definition = nil
 	if c.Kit != nil {
 		// The kit options hold host paths.
 		c.Kit.Options = nil

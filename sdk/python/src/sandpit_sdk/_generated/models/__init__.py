@@ -1,5 +1,12 @@
 """Contains all the data models used in inputs/outputs"""
 
+from .agent_add import AgentAdd
+from .agent_build import AgentBuild
+from .agent_info import AgentInfo
+from .agent_info_env import AgentInfoEnv
+from .agent_info_source import AgentInfoSource
+from .agent_install import AgentInstall
+from .agent_install_user import AgentInstallUser
 from .agent_session import AgentSession
 from .approval import Approval
 from .approval_answer import ApprovalAnswer
@@ -12,6 +19,12 @@ from .backend_info import BackendInfo
 from .backend_info_details import BackendInfoDetails
 from .backend_info_kind import BackendInfoKind
 from .browser_approval import BrowserApproval
+from .build_cache_clear import BuildCacheClear
+from .builder_create import BuilderCreate
+from .builder_lease import BuilderLease
+from .builder_release import BuilderRelease
+from .bundle_access_extension import BundleAccessExtension
+from .bundle_agent_extension import BundleAgentExtension
 from .bundle_disk import BundleDisk
 from .bundle_extensions import BundleExtensions
 from .bundle_kit_extension import BundleKitExtension
@@ -25,6 +38,7 @@ from .clone_info import CloneInfo
 from .custom_secret_spec import CustomSecretSpec
 from .daemon_settings import DaemonSettings
 from .daemon_settings_agents import DaemonSettingsAgents
+from .daemon_settings_ports_auto_publish import DaemonSettingsPortsAutoPublish
 from .daemon_settings_update import DaemonSettingsUpdate
 from .disk_usage import DiskUsage
 from .display_size import DisplaySize
@@ -47,6 +61,7 @@ from .exec_ import Exec
 from .exec_create import ExecCreate
 from .exec_create_env import ExecCreateEnv
 from .export_sandbox_disk import ExportSandboxDisk
+from .get_daemon_profile_kind import GetDaemonProfileKind
 from .get_events_format import GetEventsFormat
 from .get_policy_log_decision import GetPolicyLogDecision
 from .get_policy_log_ocsf_decision import GetPolicyLogOcsfDecision
@@ -80,6 +95,7 @@ from .kit_selection import KitSelection
 from .kit_selection_selected_item import KitSelectionSelectedItem
 from .kit_selection_skipped_item import KitSelectionSkippedItem
 from .kit_widening import KitWidening
+from .listening_port import ListeningPort
 from .login_code import LoginCode
 from .mcp_auth import McpAuth
 from .mcp_auth_kind import McpAuthKind
@@ -101,6 +117,10 @@ from .mcp_transport import McpTransport
 from .memory_kill import MemoryKill
 from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
+from .model_check import ModelCheck
+from .model_check_result import ModelCheckResult
+from .model_info import ModelInfo
+from .model_server import ModelServer
 from .mount import Mount
 from .network_connection import NetworkConnection
 from .network_log_info import NetworkLogInfo
@@ -157,12 +177,14 @@ from .rule_decision import RuleDecision
 from .rule_kind import RuleKind
 from .sandbox import Sandbox
 from .sandbox_accounts import SandboxAccounts
+from .sandbox_builder import SandboxBuilder
 from .sandbox_bundle_manifest import SandboxBundleManifest
 from .sandbox_bundle_manifest_format import SandboxBundleManifestFormat
 from .sandbox_create import SandboxCreate
 from .sandbox_create_accounts import SandboxCreateAccounts
 from .sandbox_create_env import SandboxCreateEnv
 from .sandbox_create_labels import SandboxCreateLabels
+from .sandbox_create_pull import SandboxCreatePull
 from .sandbox_display import SandboxDisplay
 from .sandbox_display_state import SandboxDisplayState
 from .sandbox_helper import SandboxHelper
@@ -218,6 +240,7 @@ from .template_labels import TemplateLabels
 from .template_prune import TemplatePrune
 from .template_prune_result import TemplatePruneResult
 from .template_pull import TemplatePull
+from .template_push import TemplatePush
 from .template_ref import TemplateRef
 from .template_save import TemplateSave
 from .tls_client_bundle import TLSClientBundle
@@ -235,6 +258,13 @@ from .volume_usage import VolumeUsage
 from .workspace_mode import WorkspaceMode
 
 __all__ = (
+    "AgentAdd",
+    "AgentBuild",
+    "AgentInfo",
+    "AgentInfoEnv",
+    "AgentInfoSource",
+    "AgentInstall",
+    "AgentInstallUser",
     "AgentSession",
     "Approval",
     "ApprovalAnswer",
@@ -247,6 +277,12 @@ __all__ = (
     "BackendInfoDetails",
     "BackendInfoKind",
     "BrowserApproval",
+    "BuildCacheClear",
+    "BuilderCreate",
+    "BuilderLease",
+    "BuilderRelease",
+    "BundleAccessExtension",
+    "BundleAgentExtension",
     "BundleDisk",
     "BundleExtensions",
     "BundleKitExtension",
@@ -260,6 +296,7 @@ __all__ = (
     "CustomSecretSpec",
     "DaemonSettings",
     "DaemonSettingsAgents",
+    "DaemonSettingsPortsAutoPublish",
     "DaemonSettingsUpdate",
     "DiskUsage",
     "DisplaySize",
@@ -282,6 +319,7 @@ __all__ = (
     "ExecCreate",
     "ExecCreateEnv",
     "ExportSandboxDisk",
+    "GetDaemonProfileKind",
     "GetEventsFormat",
     "GetPolicyLogDecision",
     "GetPolicyLogOcsfDecision",
@@ -315,6 +353,7 @@ __all__ = (
     "KitSelectionSelectedItem",
     "KitSelectionSkippedItem",
     "KitWidening",
+    "ListeningPort",
     "LoginCode",
     "McpAuth",
     "McpAuthKind",
@@ -336,6 +375,10 @@ __all__ = (
     "MemoryKill",
     "MirrorClear",
     "MirrorInfo",
+    "ModelCheck",
+    "ModelCheckResult",
+    "ModelInfo",
+    "ModelServer",
     "Mount",
     "NetworkConnection",
     "NetworkLogInfo",
@@ -392,12 +435,14 @@ __all__ = (
     "RuleKind",
     "Sandbox",
     "SandboxAccounts",
+    "SandboxBuilder",
     "SandboxBundleManifest",
     "SandboxBundleManifestFormat",
     "SandboxCreate",
     "SandboxCreateAccounts",
     "SandboxCreateEnv",
     "SandboxCreateLabels",
+    "SandboxCreatePull",
     "SandboxDisplay",
     "SandboxDisplayState",
     "SandboxHelper",
@@ -453,6 +498,7 @@ __all__ = (
     "TemplatePrune",
     "TemplatePruneResult",
     "TemplatePull",
+    "TemplatePush",
     "TemplateRef",
     "TemplateSave",
     "TLSClientBundle",

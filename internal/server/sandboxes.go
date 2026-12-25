@@ -107,6 +107,7 @@ func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		return
 	}
 	s.createMCPOptions(&body, &req)
+	createBuilderOptions(&body, &req)
 	if req.Worktree != "" {
 		req.WorktreeAllowed = worktreeCheck(r)
 	}
@@ -167,7 +168,14 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		AgentArgs: deref(b.AgentArgs),
 		Labels:    deref(b.Labels),
 		Accounts:  deref(b.Accounts),
+		Workdir:   deref(b.Workdir),
+		Pull:      sandbox.PullPolicy(deref(b.Pull)),
 		Start:     true,
+		Ask:       b.Ask,
+		Model:     modelRequest(b.Model),
+
+		AllowNetwork: deref(b.AllowNetwork),
+		DenyNetwork:  deref(b.DenyNetwork),
 	}
 	if b.Start != nil {
 		req.Start = *b.Start
@@ -204,6 +212,16 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 	req.RestartPolicy, req.AutoRemove = sandbox.RestartPolicy(deref(b.RestartPolicy)), deref(b.AutoRemove)
 	if req.IdleTimeout, err = idleTimeout(deref(b.IdleTimeoutSeconds)); err != nil {
 		return req, err
+	}
+	if n := len(deref(b.Ports)); n > portfwd.MaxMappings {
+		return req, invalid("too many ports: %d (the limit is %d)", n, portfwd.MaxMappings)
+	}
+	for i, p := range deref(b.Ports) {
+		mp, err := portMapping(p)
+		if err != nil {
+			return req, atField(portAPIError(err), fmt.Sprintf("ports[%d]", i))
+		}
+		req.Ports = append(req.Ports, mp)
 	}
 	if a := b.SshAgent; a != nil {
 		cfg := sandbox.SSHAgentConfig{Enabled: deref(a.Enabled), Keys: deref(a.Keys)}
@@ -438,12 +456,26 @@ func stopTimeout(seconds *int) (time.Duration, error) {
 	return time.Duration(*seconds) * time.Second, nil
 }
 
-func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string) {
+// maxOperationWait is the longest wait of GetOperation, in seconds.
+const maxOperationWait = 60
+
+func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string, params api.GetOperationParams) {
+	wait, revision := deref(params.Wait), deref(params.Revision)
+	if wait < 0 || wait > maxOperationWait {
+		s.writeError(w, r, invalid("wait must be 0 to %d seconds", maxOperationWait))
+		return
+	}
+	if revision < 0 {
+		s.writeError(w, r, invalid("revision must not be negative"))
+		return
+	}
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
 	}
-	op, err := m.Operation(id)
+	// The wait ends early when the client goes away, when the daemon stops
+	// and when the token of the client is revoked.
+	op, err := m.WaitOperation(r.Context(), id, revision, time.Duration(wait)*time.Second)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -677,11 +709,12 @@ func (s *server) UnpublishPort(w http.ResponseWriter, r *http.Request, id api.Sa
 }
 
 // portMapping checks the body of a publish and converts it. It ignores the
-// read-only fields. A missing or empty host_ip gives 127.0.0.1. The
-// manager checks the rest, for example the conflicts.
+// read-only fields. A missing or empty host_ip gives 127.0.0.1. The host
+// port 0 stays 0: the manager then selects a free host port. The manager
+// checks the rest, for example the conflicts.
 func portMapping(b api.Port) (portfwd.Mapping, error) {
-	if b.HostPort < 1 || b.HostPort > maxPort {
-		return portfwd.Mapping{}, invalid("host_port must be from 1 to %d, not %d", maxPort, b.HostPort).withHint(portExample)
+	if b.HostPort < 0 || b.HostPort > maxPort {
+		return portfwd.Mapping{}, invalid("host_port must be from 0 to %d, not %d", maxPort, b.HostPort).withHint(portExample)
 	}
 	if b.GuestPort < 1 || b.GuestPort > maxPort {
 		return portfwd.Mapping{}, invalid("guest_port must be from 1 to %d, not %d", maxPort, b.GuestPort).withHint(portExample)
@@ -697,7 +730,27 @@ func portMapping(b api.Port) (portfwd.Mapping, error) {
 		}
 		m.HostIP = ip
 	}
-	return m.Validate()
+	free := m.HostPort == 0
+	if free {
+		m.HostPort = 1 // for the check of the other fields
+	}
+	m, err := m.Validate()
+	if free {
+		m.HostPort = 0
+	}
+	return m, err
+}
+
+// atField adds the name of the request field to the message of an API
+// error. Other errors stay as they are.
+func atField(err error, field string) error {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		return err
+	}
+	e := *ae
+	e.Message = field + ": " + e.Message
+	return &e
 }
 
 // portAPIError maps an error of package portfwd to an API error:

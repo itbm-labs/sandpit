@@ -165,12 +165,13 @@ target. Commit the source and the generated files together.
 
 ### The daemon API
 
-`api/openapi.yaml` defines the daemon API. `pkg/api/api.gen.go` is generated
-from it.
+`api/openapi.yaml` defines the daemon API. `pkg/api/api.gen.go` (the types,
+the client and the server) and `pkg/api/spec/spec.gen.go` (the document
+itself) are generated from it.
 
 1. Change `api/openapi.yaml`.
 2. Run `make generate`.
-3. Commit both files.
+3. Commit the three files.
 
 CI runs `make generate` and fails if the result is not the same as the
 committed files.

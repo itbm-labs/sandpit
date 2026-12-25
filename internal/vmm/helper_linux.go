@@ -93,6 +93,9 @@ type helper struct {
 
 	stack *netstack.Stack
 
+	// agent gives the connections of the daemon to the guest agent.
+	agent *agentConns
+
 	// refresher refreshes the review overlay (see refresh_linux.go). It is
 	// nil with no review overlay, and when it did not start.
 	refresher *reviewRefresher
@@ -206,6 +209,10 @@ func (h *helper) run() error {
 		return err
 	}
 	defer ln.Close()
+	if h.agent, err = listenAgent(c.AgentSocketPath(), h.log); err != nil {
+		return err
+	}
+	defer h.agent.close()
 	stack, err := netstack.New(netstack.Options{TapFD: tapFD, MTU: c.MTU, Session: h.session, Logger: h.log})
 	if err != nil {
 		return err
@@ -260,6 +267,7 @@ func (h *helper) run() error {
 		}
 	}()
 	go h.acceptLoop(ln)
+	go h.agent.serve()
 
 	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
@@ -319,19 +327,15 @@ func (h *helper) prepareDirs() error {
 	if err := vmmconf.ClearDir(h.root, vmmconf.RunscDir); err != nil {
 		return fmt.Errorf("remove old runsc state: %w", err)
 	}
-	// The guest folder is /run/sandpit in the guest. The guest files of an
-	// earlier run go, and the folder belongs to guest root, so that only
-	// guest root can use it. The host user is the agent user in the guest
-	// (keep-id), so a folder of the host user would be open to the agent.
+	// The guest folder has the socket of the guest agent (see
+	// agentconns_linux.go). The guest does not see the folder. An older
+	// helper gave the folder to guest root, so it gets the owner of the
+	// helper again: the host user, or root.
 	guest := c.Path(vmmconf.GuestDir)
 	if err := vmmconf.ClearDir(h.root, vmmconf.GuestDir); err != nil {
 		return fmt.Errorf("clear %s: %w", guest, err)
 	}
-	uid, gid, ok := c.Plan.GuestToHost(0, 0)
-	if !ok {
-		return errors.New("guest root cannot be mapped")
-	}
-	return ensureOwnedDir(guest, uid, gid, 0o700)
+	return ensureOwnedDir(guest, os.Geteuid(), os.Getegid(), 0o700)
 }
 
 // mountRootfs prepares the sandbox disk and mounts the overlay root file
@@ -502,6 +506,8 @@ func (h *helper) startRunsc() error {
 	cmd.Dir = c.Path(vmmconf.BundleDir)
 	cmd.Stdout = w
 	cmd.Stderr = w
+	// The first extra file is the file descriptor 3 (agentConnsFD).
+	cmd.ExtraFiles = []*os.File{h.agent.guest}
 	// The guest stops when the helper dies: the guest has no network then.
 	// The pidfd of runsc lets the jailed helper kill it.
 	pidfd := -1
@@ -513,6 +519,7 @@ func (h *helper) startRunsc() error {
 		return fmt.Errorf("start runsc: %w", err)
 	}
 	w.Close()
+	h.agent.guest.Close()
 	h.runsc = cmd
 	h.runscFD = pidfd
 	copied := make(chan struct{})
@@ -554,7 +561,7 @@ func (h *helper) waitRunsc(d time.Duration) {
 func (h *helper) waitSandbox() error {
 	c := h.cfg
 	deadline := time.Now().Add(sandboxStartTimeout)
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		pids, err := readRunscState(c.Path(vmmconf.RunscDir), c.SandboxID)

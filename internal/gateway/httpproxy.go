@@ -310,7 +310,13 @@ func (p *httpProxy) proxy(req *http.Request) (*url.URL, error) {
 	if ri == nil || ri.tls || ri.h2c {
 		return nil, nil
 	}
-	proxy, err := p.f.g.plainProxy(req.Context(), p.f.sb, ri.u)
+	u := *ri.u
+	ri.mu.Lock()
+	if ri.pin != nil {
+		u.addrs, u.proxyCheck = ri.pin.addrs, ri.pin.proxyCheck
+	}
+	ri.mu.Unlock()
+	proxy, err := p.f.g.plainProxy(req.Context(), p.f.sb, &u)
 	if err != nil || proxy == nil {
 		return nil, err
 	}
@@ -352,7 +358,7 @@ func (p *httpProxy) dial(ctx context.Context, network, addr string) (net.Conn, e
 	if pin == nil {
 		return nil, errors.New("the request ended before the gateway connected")
 	}
-	u.addrs = pin.addrs
+	u.addrs, u.proxyCheck = pin.addrs, pin.proxyCheck
 	c, err := p.f.g.dialUpstream(ctx, p.f.sb, &u)
 	if err != nil {
 		p.pins.release(pin)
@@ -1418,7 +1424,7 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	p := newHTTPProxy(f, nil, u)
 	defer p.close()
 	if u.byName() {
-		p.pins.seed(u.hostPort(), u.addrs)
+		p.pins.seed(u)
 	}
 	var protos http.Protocols
 	protos.SetHTTP1(true)

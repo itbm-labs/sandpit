@@ -37,7 +37,15 @@ type createFlags struct {
 	worktree string
 	mounts   []string
 	shadows  []string
-	env      []string
+	env      envOptions
+	// envSet is the result of env, from buildCreate (checkCopiedEnv).
+	envSet  envSet
+	publish []string
+	workdir string
+	pull    string
+	// The network rules of the sandbox (createrules.go).
+	allowNet []string
+	denyNet  []string
 	detach   bool
 	noStart  bool
 	// The SSH agent forwarding (see sshAgentRequest).
@@ -55,10 +63,12 @@ type createFlags struct {
 	life lifecycleFlags
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
+	// The model server and the permission prompts (see modelFlags).
+	model modelFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "env-file", "workdir", "pull", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -70,7 +80,11 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.Var(&f.cpus, "cpus", "number of CPUs (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
-	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
+	f.env.register(fs, "the agent")
+	fs.StringVarP(&f.workdir, "workdir", "w", "", "folder where the agent and the commands start: a path in the workspace, or an absolute path in the sandbox (default: the workspace)")
+	fs.StringVar(&f.pull, "pull", "", "when to pull the template: always, missing or never (default missing)")
+	registerPublish(fs, &f.publish)
+	registerNetworkRules(fs, &f.allowNet, &f.denyNet)
 	fs.StringVar(&f.worktree, "worktree", "", "make a Git worktree and a branch with this name on the host, and use it as the workspace")
 	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
@@ -81,6 +95,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
 	fs.StringArrayVar(&f.accounts, "account", nil, "use the secrets of an account, not the global secrets: ACCOUNT for each service that the account has, or SERVICE=ACCOUNT for one service (repeatable; see sandpit secret set --account)")
 	f.life.register(fs)
+	f.model.register(fs)
 	f.kit.register(fs, false)
 }
 
@@ -403,6 +418,14 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	}
 	if f.template != "" {
 		req.Template = &f.template
+		if !remote {
+			// On a remote host, the path is a path on the server.
+			ref, err := a.absImageRef(f.template)
+			if err != nil {
+				return req, err
+			}
+			req.Template = &ref
+		}
 	}
 	if f.backend != "" {
 		req.Backend = &f.backend
@@ -414,11 +437,29 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		sh := append([]string(nil), f.shadows...)
 		req.Shadows = &sh
 	}
-	env, err := envFlags(cmd, f.env)
+	env, err := a.readEnv(cmd, f.env)
 	if err != nil {
 		return req, err
 	}
-	req.Env = env
+	f.envSet, req.Env = env, env.request()
+	if f.workdir != "" {
+		req.Workdir = &f.workdir
+	}
+	switch p := api.SandboxCreatePull(f.pull); {
+	case f.pull == "":
+	case !p.Valid():
+		return req, usagef(cmd, "unknown --pull %q: use always, missing or never", f.pull)
+	case len(f.kit.kits) > 0:
+		return req, usagef(cmd, "--pull does not work with --kit: the image of the sandbox comes from its workload kit")
+	default:
+		req.Pull = &p
+	}
+	req.AllowNetwork, req.DenyNetwork = listPtr(splitList(f.allowNet)), listPtr(splitList(f.denyNet))
+	ports, err := createPorts(f.publish)
+	if err != nil {
+		return req, err
+	}
+	req.Ports = ports
 	if len(agentArgs) > 0 {
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
@@ -449,6 +490,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	}
 	if f.noMCP {
 		req.Mcp = ptr(false)
+	}
+	if err := modelRequest(cmd, &f.model, &req); err != nil {
+		return req, err
 	}
 	if flagChanged(cmd.Flags(), "display") {
 		size, err := display.ParseSize(f.display)
@@ -568,6 +612,10 @@ func runIncomplete(sb *api.Sandbox, agent string) error {
 // the sandbox for the workspace and the agent. It returns no sandbox for one
 // that is not complete (see runIncomplete).
 func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	var kits []api.KitRefArgs
+	if req.Kits != nil {
+		kits = a.requestKits(ctx, c, req)
+	}
 	if req.Name != nil {
 		sb, err := c.GetSandbox(ctx, *req.Name)
 		if client.IsNotFound(err) {
@@ -589,7 +637,7 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 			switch {
 			case sb.Kit == nil:
 				return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists and has no kits", sb.Name), hint: "Use another --name."}
-			case !sameKits(sb, *req.Kits):
+			case !sameKits(sb, kits):
 				return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists with other kits", sb.Name),
 					hint: "To change the kits, run: sandpit recreate " + sb.Name + " --kit REF"}
 			}
@@ -617,7 +665,7 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 		if req.Mode != nil && sb.Mode != *req.Mode {
 			continue
 		}
-		if req.Kits != nil && !incomplete(&sb) && !sameKits(&sb, *req.Kits) {
+		if req.Kits != nil && !incomplete(&sb) && !sameKits(&sb, kits) {
 			// The daemon finds a sandbox with the same kits and
 			// arguments itself.
 			continue
@@ -663,12 +711,12 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // the host does not have it (see ensureOfficial).
 //
 // The image of a sandbox with kits comes from its workload kit, so it
-// needs no official template. When its kits need a kit approval, the wait
-// shows the new permissions and asks (see waitKitOp). Ctrl-C cancels the
+// needs no official template. When its kits need a kit approval, the CLI
+// shows the new permissions and asks (see runKitOp). Ctrl-C cancels the
 // create (see runCreateOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
-	hasKits := req.Kits != nil && len(*req.Kits) > 0
-	if !hasKits {
+	kits := a.requestKits(ctx, c, req)
+	if len(kits) == 0 {
 		if err := a.ensureOfficial(ctx, c, req); err != nil {
 			return nil, err
 		}
@@ -677,8 +725,8 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	if req.Name != nil {
 		what = "Creating sandbox " + *req.Name
 	}
-	if hasKits {
-		a.infof("%s for the agent %s with %s...", what, req.Agent, plural(len(*req.Kits), "kit"))
+	if len(kits) > 0 {
+		a.infof("%s for the agent %s with %s...", what, req.Agent, plural(len(kits), "kit"))
 	} else {
 		a.infof("%s for the agent %s...", what, req.Agent)
 	}
@@ -686,20 +734,33 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	if val(req.AutoRemove) && req.Mode != nil && *req.Mode == api.Clone {
 		a.warnf("with --rm, the commits that you did not fetch are lost when the sandbox stops. Fetch them before that.")
 	}
-	return a.sendCreate(ctx, c, req)
+	return a.sendCreate(ctx, c, req, kits)
+}
+
+// requestKits returns the kits of the sandbox of a create request: the kits
+// of the agent file of its agent, then the kits of the request.
+func (a *app) requestKits(ctx context.Context, c *client.Client, req api.SandboxCreate) []api.KitRefArgs {
+	kits := deref(req.Kits)
+	if req.Template != nil || req.Agent == "" {
+		return kits
+	}
+	if ag := a.agentInfo(ctx, c, req.Agent); ag != nil {
+		kits = slices.Concat(deref(ag.Kits), kits)
+	}
+	return kits
 }
 
 // useSandbox is createSandbox for a sandbox sb that exists: the daemon
 // starts it when req asks for it.
 func (a *app) useSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate, sb *api.Sandbox) (*api.Sandbox, error) {
 	a.infof("Sandbox %s exists already, so create uses it.", clean(sb.Name))
-	return a.sendCreate(ctx, c, req)
+	return a.sendCreate(ctx, c, req, a.requestKits(ctx, c, req))
 }
 
 // sendCreate sends the create request, waits for the sandbox and shows its
-// warnings.
-func (a *app) sendCreate(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
-	op, err := a.runCreateOp(ctx, c, req)
+// warnings. kits are the kits of the sandbox (requestKits).
+func (a *app) sendCreate(ctx context.Context, c *client.Client, req api.SandboxCreate, kits []api.KitRefArgs) (*api.Sandbox, error) {
+	op, err := a.runCreateOp(ctx, c, req, kits)
 	if err != nil {
 		return nil, err
 	}
@@ -863,11 +924,23 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	if isTerm {
 		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
 	}
+	release := func() {}
+	if a.canAsk() {
+		// portHint can ask a question after the session.
+		release = a.relayStdin()
+	}
 	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm, ended: &ended})
+	release()
 	var ex *exitError
-	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
+	if err == nil || errors.As(err, &ex) && !ex.signal {
 		// The attach ended: the agent exited, or the user detached.
-		a.reviewHint(ctx, c, sb.Name)
+		if sb.Mode == api.Review {
+			a.reviewHint(ctx, c, sb.Name)
+		}
+		if !ended || !val(sb.AutoRemove) {
+			// Else the daemon removes the sandbox now.
+			a.portHint(ctx, c, sb.Name)
+		}
 	}
 	if err == nil || errors.As(err, &ex) {
 		blocks.report()
@@ -942,6 +1015,16 @@ on macOS and openvmm on Windows. auto selects the microVM backend when it
 works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
+With --provider and --model, the agent of a new sandbox uses another model
+server, for example Ollama on this computer. The daemon checks that the
+server runs and has the model. The sandbox can reach only that server and
+that port. The model server is fixed when run makes the sandbox. To give an
+option to the agent itself, put it after --.
+
+An agent works with no question in a sandbox. With --ask, its session keeps
+its own permission prompts. A sandbox keeps the value. To change it, stop the
+sandbox first.
+
 With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
@@ -950,6 +1033,10 @@ With --account, the sandbox uses the secrets of an account, for example the
 keys for your work, and never the global secrets of these services. Make the
 account with "sandpit secret set SERVICE --account NAME". The accounts are
 fixed when run makes the sandbox.
+
+With --publish, a program on the host can connect to a port of the sandbox.
+Give only the guest port to get a free host port. For a sandbox that exists,
+run publishes the ports that it does not have. See sandpit port.
 
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
@@ -965,7 +1052,10 @@ sandbox.`,
   sandpit run claude --mode mountless --name scratch
   sandpit run claude --mode clone
   sandpit run claude --mode review
+  sandpit run claude -p 3000 -p 8080:80
   sandpit run claude --worktree feature-x -- --model opus
+  sandpit run claude --provider ollama --model MODEL
+  sandpit run claude --ask
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
   sandpit run claude --account work
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
@@ -995,6 +1085,7 @@ sandbox.`,
 			if err := sameAccounts(sb, req.Accounts); err != nil {
 				return err
 			}
+			exists := false
 			if sb == nil {
 				if agent == "" {
 					where := "this folder"
@@ -1007,14 +1098,38 @@ sandbox.`,
 					}
 					return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
 				}
+				if err := a.checkCopiedEnv(ctx, c, f.envSet, f.name); err != nil {
+					return err
+				}
 				if sb, err = a.createSandbox(ctx, c, req); err != nil {
 					return err
 				}
 			} else {
+				exists = true
 				a.warnOtherOptions(sb, a.otherOptions(cmd, &f, &req, sb, len(paths) > 0))
+			}
+			if exists {
+				// Before the start, so that the first connection obeys them.
+				if err := a.addNetworkRules(ctx, c, sb, req); err != nil {
+					return err
+				}
+				a.warnAgentChanged(ctx, c, sb)
+				if sb, err = a.reuseModel(ctx, c, sb, req); err != nil {
+					return err
+				}
+				a.warnModel(ctx, c, sb)
 			}
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
+			}
+			switch {
+			case req.Ports == nil:
+			case exists:
+				if err := a.publishMissing(ctx, c, sb, *req.Ports); err != nil {
+					return err
+				}
+			default:
+				a.showPublished(c, sandboxPorts(sb))
 			}
 			if f.detach {
 				if sb, err = a.startAgent(ctx, c, sb); err != nil {
@@ -1032,6 +1147,7 @@ sandbox.`,
 		},
 	}
 	f.register(cmd.Flags())
+	a.completeModelFlags(cmd, &f)
 	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
 	return cmd
 }
@@ -1055,6 +1171,10 @@ them to the host with sandpit apply NAME. Extra mounts must be read-only.
 With --account, the sandbox uses the secrets of an account and never the
 global secrets of these services. Make the account with "sandpit secret set
 SERVICE --account NAME".
+
+With --publish, a program on the host can connect to a port of the sandbox.
+Give only the guest port to get a free host port. When another program uses
+a host port, create stops before it makes the sandbox. See sandpit port.
 
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
@@ -1097,6 +1217,9 @@ A sandbox that existed before stays.`,
 			if req.Accounts, err = a.accountsRequest(cmd, c, f.accounts); err != nil {
 				return err
 			}
+			if err := a.checkCopiedEnv(cmd.Context(), c, f.envSet, f.name); err != nil {
+				return err
+			}
 			sb, err := a.existingSandbox(cmd.Context(), c, req)
 			if err != nil {
 				return err
@@ -1112,10 +1235,15 @@ A sandbox that existed before stays.`,
 			if err != nil {
 				return err
 			}
+			if req.Ports != nil {
+				a.warnFailedPorts(sb)
+				a.showPublished(c, sandboxPorts(sb))
+			}
 			return a.printSandbox(sb, "is ready")
 		},
 	}
 	f.register(cmd.Flags())
+	a.completeModelFlags(cmd, &f)
 	cmd.Flags().BoolVar(&f.noStart, "no-start", false, "create the sandbox but do not start it")
 	return cmd
 }
@@ -1141,6 +1269,7 @@ When the daemon restarts, attach connects again for up to 30 seconds.`,
 			if err != nil {
 				return err
 			}
+			a.warnModel(ctx, c, sb)
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
 			}
@@ -1157,9 +1286,10 @@ func (a *app) lsCmd() *cobra.Command {
 		Aliases: []string{"list", "ps"},
 		Short:   "List sandboxes",
 		Long: `List shows the sandboxes that are not stopped. Use -a to show all
-sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
-servers (AGENT "MCP helper"). When stopped sandboxes are not in the list, a
-line on stderr tells how many.
+sandboxes: also the stopped sandboxes, the helper sandboxes of local MCP
+servers (AGENT "MCP helper"), the sandboxes that make the template of an
+agent file (AGENT "agent build") and the builder sandboxes (AGENT "builder").
+When stopped sandboxes are not in the list, a line on stderr tells how many.
 
 PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
 the state of each port. LAST USED is the last time that somebody, or the
@@ -1200,8 +1330,13 @@ agent, used the sandbox.`,
 			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "PORTS", "LAST USED", "CREATED")
 			for _, sb := range out {
 				agent := sb.Agent
-				if sb.Helper != nil {
-					agent = "MCP helper"
+				if h := sb.Helper; h != nil {
+					if agent = "MCP helper"; h.Kind == api.SandboxHelperKindBuild {
+						agent = "agent build"
+					}
+				}
+				if sb.Builder != nil {
+					agent = "builder"
 				}
 				t.row(sb.Name, agent, stateText(&sb), string(sb.Mode), str(sb.Workspace), sb.Backend, portList(&sb), lastUsed(&sb), ago(sb.CreatedAt))
 			}
@@ -1221,7 +1356,7 @@ agent, used the sandbox.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones, the helper sandboxes and the builder sandboxes")
 	return cmd
 }
 
@@ -1298,6 +1433,12 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	t.row("Name:", sb.Name)
 	t.row("ID:", sb.Id)
 	t.row("Agent:", sb.Agent)
+	if sb.Model != nil {
+		t.row("Model:", oneLine(modelText(sb.Model)))
+	}
+	if sb.Ask != nil && *sb.Ask {
+		t.row("Permission prompts:", "on")
+	}
 	t.row("State:", stateText(sb))
 	if e := str(sb.Error); e != "" {
 		t.row("Error:", oneLine(e))
@@ -1475,6 +1616,7 @@ starts too. Use sandpit attach NAME to connect to it.`,
 			}, func(_ string, op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
+				a.warnModel(cmd.Context(), c, op.Sandbox)
 			})
 		},
 	}

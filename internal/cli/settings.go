@@ -370,15 +370,26 @@ func (a *app) unknownEntry(ctx context.Context, f *settingsFile, k config.Key) s
 		}
 		return clean(" Did you mean " + key + strings.Join(near, " or "+key) + "?")
 	}
-	if name, ok := strings.CutPrefix(k.Name, "agents."); ok {
-		if _, known := agents.Lookup(name); known {
+	for _, key := range []string{"agents.", "agent_models.", "agent_ask."} {
+		name, ok := strings.CutPrefix(k.Name, key)
+		if !ok {
+			continue
+		}
+		if key == "agent_models." {
+			name, _, _ = strings.Cut(name, ".")
+		}
+		if _, known := agents.Lookup(name); known || name == config.AnyAgent && key != "agents." {
+			return ""
+		}
+		// The daemon also knows the agent files of the user.
+		if f.running && a.agentInfo(ctx, f.c, name) != nil {
 			return ""
 		}
 		var names []string
 		for _, ag := range agents.Builtin() {
 			names = append(names, ag.Name)
 		}
-		hint := mean("agents.", nearest.Matches(name, names))
+		hint := mean(key, nearest.Matches(name, names))
 		if hint == "" {
 			hint = " The agents are " + strings.Join(names, ", ") + "."
 		}

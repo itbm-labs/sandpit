@@ -100,6 +100,12 @@ func CreateWorktree(ctx context.Context, repo, branch string) (string, error) {
 // characters.
 func GitIdentity(ctx context.Context) (name, email string) { return gitIdentity(ctx) }
 
+// IsTracked tells if Git tracks the file: the file is in the index of its
+// work tree. The command runs with hooks and core.fsmonitor off. An error
+// means that Git cannot tell, for example because the file is not in a Git
+// work tree.
+func IsTracked(ctx context.Context, file string) (bool, error) { return isTracked(ctx, file) }
+
 // Alert is sent by a GitGuard.
 type Alert struct {
 	// Kind is events.AlertGitHookRestored or events.AlertGitConfig.

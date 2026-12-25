@@ -92,6 +92,23 @@ type Selection struct {
 	Selected []spec.SelectionRecord `json:"selected,omitempty"`
 	// Skipped are the optional entries and groups that Sandpit skips.
 	Skipped []spec.SelectionRecord `json:"skipped,omitempty"`
+	// Types are the capability types of the members of the records, in
+	// short form, by the path of the member. A state of an older daemon
+	// has no types.
+	Types map[string]string `json:"types,omitempty"`
+}
+
+// MemberTypes returns the capability types of the members of the record
+// rec, in the order of the members and each type one time. It returns
+// none for a state of an older daemon.
+func (s Selection) MemberTypes(rec spec.SelectionRecord) []string {
+	var out []string
+	for _, m := range rec.Members {
+		if t := s.Types[m]; t != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Tag returns the local tag of the composed image. It comes from the lock,
@@ -153,7 +170,7 @@ func Compose(ctx context.Context, refs []RefArgs, o ComposeOptions) (*Compositio
 		}
 		return nil, composeError(err, &refused, private)
 	}
-	c, err := newComposition(norm, result, sel)
+	c, err := newComposition(norm, result, sel, refused.memberTypes())
 	if err != nil {
 		return nil, wrapError(ReasonInvalid, err, private)
 	}
@@ -245,7 +262,9 @@ func composeError(err error, refused *refusals, private []string) error {
 }
 
 // newComposition makes a Composition from the result of fetch.Assemble.
-func newComposition(refs []RefArgs, result *fetch.Result, sel *Selector) (*Composition, error) {
+// types are the capability types of the requests of each kit, by the
+// reference and the path (refusals.memberTypes).
+func newComposition(refs []RefArgs, result *fetch.Result, sel *Selector, types map[string]map[string]string) (*Composition, error) {
 	res := result.Resolved
 	if res == nil || res.Descriptor == nil {
 		return nil, errors.New("the library gave no composed descriptor")
@@ -273,7 +292,7 @@ func newComposition(refs []RefArgs, result *fetch.Result, sel *Selector) (*Compo
 		Rejected:     sel.Rejected(),
 	}
 	for _, s := range res.Selections {
-		c.Selections = append(c.Selections, Selection{Reference: s.Reference, Selected: s.Selection.Selected, Skipped: s.Selection.Skipped})
+		c.Selections = append(c.Selections, Selection{Reference: s.Reference, Selected: s.Selection.Selected, Skipped: s.Selection.Skipped, Types: types[s.Reference]})
 		if n := len(s.PublishedBytes); n > WarnDescriptorBytes {
 			c.Warnings = append(c.Warnings, cleanText(fmt.Sprintf("the descriptor of kit %q is %d bytes; the advisory limit is %d", s.Reference, n, WarnDescriptorBytes), maxErrText))
 		}

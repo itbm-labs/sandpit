@@ -210,7 +210,16 @@ them to the policy file.
 | `opencode` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of its model providers |
 | `kiro` | The hosts of the `kiro` service. See [Kiro CLI](credentials.md#kiro-cli). |
 | `docker-agent` | `api.anthropic.com:443`, `api.openai.com:443`, `generativelanguage.googleapis.com:443`, `openrouter.ai:443`, `api.groq.com:443`, `api.mistral.ai:443`, `api.x.ai:443`, `models.dev:443` |
+| `antigravity` | `generativelanguage.googleapis.com:443`, `oauth2.googleapis.com:443`, `cloudcode-pa.googleapis.com:443`, `daily-cloudcode-pa.googleapis.com:443` |
+| `cursor` | `api2.cursor.sh:443` |
+| `droid` | `api.factory.ai:443` |
+| `goose` | The API hosts of its model providers, as for `docker-agent` |
+| `grok` | `api.x.ai:443` |
+| `pi` | `pi.dev:443`, and the API hosts of its model providers |
 | `shell` | None |
+
+A sandbox with a [model server](local-models.md) has the rules of this
+server in the place of the rules of the model providers.
 
 The rules of `claude`, `codex` and `gemini` include the login and token
 hosts of their OAuth provider, so that an
@@ -218,10 +227,12 @@ hosts of their OAuth provider, so that an
 to `chatgpt.com` with a ChatGPT login. Gemini CLI sends its requests to
 `cloudcode-pa.googleapis.com` with a Google login. The rules of `gemini`
 do not include other Google hosts. Docker Agent gets its model catalogue
-from `models.dev`. A sandbox keeps the agent rules of
-its create. A sandbox that you made with an earlier version of Sandpit has
-only the API host, for example `api.anthropic.com:443`. To get the new
-rules, make the sandbox again, or add the rules for the sandbox.
+from `models.dev`, and Pi gets its model catalogue from `pi.dev`. The rules
+of `antigravity` include the token host and the API hosts of a login with a
+Google account. See [Antigravity](agents.md#antigravity). A sandbox keeps the
+agent rules of its create. A sandbox that you made with an earlier version
+of Sandpit has only the API host, for example `api.anthropic.com:443`. To get
+the new rules, make the sandbox again, or add the rules for the sandbox.
 
 `sandpit policy rm` cannot remove an agent rule, because the daemon sets the
 agent rules again at each start. To block a host of an agent rule, add a
@@ -341,6 +352,23 @@ Some rules cannot work. The command tells you about them:
   for example a deny rule for the same host, or when no network rule allows
   the host of an HTTP rule. The warning has the command that corrects the
   problem.
+
+To add rules when you make a sandbox, use `--allow-network` and
+`--deny-network` of `sandpit run` and `sandpit create`:
+
+```console
+$ sandpit run claude --allow-network api.stripe.com:443 --deny-network telemetry.example.com
+```
+
+- Each host becomes one network rule of that sandbox, as with `--sandbox`.
+  Repeat the option, or separate the hosts with commas.
+- The rules are in place before the sandbox starts, so its first connection
+  obeys them.
+- When a rule is not correct, or when the
+  [organisation policy](#organisation-policy) does not allow it, the command
+  makes no sandbox.
+- For a sandbox that exists, `run` adds the rules that the sandbox does not
+  have.
 
 `sandpit policy rm --sandbox NAME` removes all your rules of one sandbox.
 `sandpit policy reset` removes all your rules, the approval rules and the env
@@ -1513,3 +1541,4 @@ gateway refuses the connection. See
 | Block a telemetry host | `sandpit policy deny network telemetry.example.com` |
 | A database on the host | `sandpit policy allow network host.sandpit.internal:5432 --sandbox NAME` |
 | Only the model API, nothing else | `default: deny-all` in the policy file |
+| A model server on the host | No rule. Use `sandpit run AGENT --provider NAME --model MODEL`, which adds the rules for this server (see [Local models](local-models.md#network-access)) |

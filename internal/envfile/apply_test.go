@@ -298,6 +298,24 @@ func TestApplyStopped(t *testing.T) {
 	}
 }
 
+// TestApplyFreePort checks that env up tells the host port that the daemon
+// selected, and that the next env up keeps it.
+func TestApplyFreePort(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	out := &fakeOutput{}
+	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, ports: [3000]}\n")
+	if _, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Output: out}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Published 127.0.0.1:3000 -> 3000/tcp"; !strings.Contains(out.text(), want) {
+		t.Fatalf("output %q has no %q", out.text(), want)
+	}
+	if it := e.plan(t, f).Item("web"); it.Action() != ActionNone {
+		t.Fatalf("second plan: %+v, action %s", it, it.Action())
+	}
+}
+
 func TestApplyNeedInput(t *testing.T) {
 	e := newTestEnv(t)
 	e.recorder(t)

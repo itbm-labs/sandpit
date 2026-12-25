@@ -36,7 +36,10 @@ func TestBuiltin(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Errorf("not sorted: %v", names)
 	}
-	want := []string{"claude", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode", "shell"}
+	want := []string{
+		"antigravity", "claude", "codex", "copilot", "cursor", "docker-agent", "droid",
+		"gemini", "goose", "grok", "kiro", "opencode", "pi", "shell",
+	}
 	if !slices.Equal(names, want) {
 		t.Errorf("got %v, want %v", names, want)
 	}
@@ -54,17 +57,19 @@ func TestBuiltin(t *testing.T) {
 		t.Fatal("no claude")
 	}
 	wantClaude := Agent{
-		Name:        "claude",
-		ContextFile: ".claude/CLAUDE.md",
-		Description: claude.Description,
-		Template:    mustRef(t, "claude-code"),
-		Command:     []string{"claude", "--dangerously-skip-permissions"},
-		Prompt:      []string{"claude", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
-		Services:    []string{"anthropic", "aws", "github"},
-		Rules:       []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
-		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
-		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
-		MCP:         claudeMCP,
+		Name:            "claude",
+		ContextFile:     ".claude/CLAUDE.md",
+		Description:     claude.Description,
+		Template:        mustRef(t, "claude-code"),
+		Command:         []string{"claude", "--dangerously-skip-permissions"},
+		Prompt:          []string{"claude", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
+		Services:        []string{"anthropic", "aws", "github"},
+		Rules:           []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
+		Env:             map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
+		OAuth:           &OAuth{Service: "anthropic", Files: claudeFiles},
+		PermissionFlags: []string{"--dangerously-skip-permissions"},
+		MCP:             claudeMCP,
+		Model:           claudeModel,
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
@@ -98,17 +103,20 @@ func TestBuiltin(t *testing.T) {
 	}
 	copilot, _ := Lookup("copilot")
 	wantCopilot := Agent{
-		Name:        "copilot",
-		ContextFile: ".copilot/copilot-instructions.md",
-		Description: copilot.Description,
-		Template:    mustRef(t, "copilot"),
-		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
-		Prompt:      []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "-p", PromptPlaceholder},
-		Services:    []string{"github", "copilot"},
-		Rules:       []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
-		Env:         map[string]string{"COPILOT_ALLOW_ALL": "true", "COPILOT_AUTO_UPDATE": "false", "COPILOT_TELEMETRY_DISABLED": "true"},
-		MCP:         copilotMCP,
-		available:   true,
+		Name:            "copilot",
+		ContextFile:     ".copilot/copilot-instructions.md",
+		Description:     copilot.Description,
+		Template:        mustRef(t, "copilot"),
+		Command:         []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
+		Prompt:          []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "-p", PromptPlaceholder},
+		Services:        []string{"github", "copilot"},
+		Rules:           []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
+		Env:             map[string]string{"COPILOT_ALLOW_ALL": "true", "COPILOT_AUTO_UPDATE": "false", "COPILOT_TELEMETRY_DISABLED": "true"},
+		PermissionFlags: []string{"--yolo"},
+		MCP:             copilotMCP,
+		Model:           copilotModel,
+		Ask:             &AskAdapter{Unset: []string{"COPILOT_ALLOW_ALL"}},
+		available:       true,
 	}
 	if !sameAgent(copilot, wantCopilot) {
 		t.Errorf("copilot = %+v", copilot)
@@ -129,6 +137,8 @@ func TestBuiltin(t *testing.T) {
 		},
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 		MCP:       opencodeMCP,
+		Model:     opencodeModel,
+		Ask:       &AskAdapter{Env: []string{"OPENCODE_PERMISSION=" + opencodeAsk}},
 		available: true,
 	}
 	if !sameAgent(opencode, wantOpencode) {
@@ -148,9 +158,10 @@ func TestBuiltin(t *testing.T) {
 			"runtime.us-east-1.kiro.dev:443", "runtime.eu-central-1.kiro.dev:443",
 			"management.us-east-1.kiro.dev:443", "management.eu-central-1.kiro.dev:443",
 		},
-		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
-		MCP:       kiroMCP,
-		available: true,
+		Env:             map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		PermissionFlags: []string{"--trust-all-tools"},
+		MCP:             kiroMCP,
+		available:       true,
 	}
 	if !sameAgent(kiro, wantKiro) {
 		t.Errorf("kiro = %+v", kiro)
@@ -174,11 +185,103 @@ func TestBuiltin(t *testing.T) {
 			"DOCKER_AGENT_HIDE_TELEMETRY_BANNER": "1",
 			"DOCKER_AGENT_NO_TOUR":               "1",
 		},
-		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
-		available:  true,
+		StatePaths:      []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
+		PermissionFlags: []string{"--yolo"},
+		available:       true,
 	}
 	if !sameAgent(dockerAgent, wantDockerAgent) {
 		t.Errorf("docker-agent = %+v", dockerAgent)
+	}
+	providers := []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"}
+	providerRules := []string{
+		"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+		"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+	}
+	for _, w := range []Agent{
+		{
+			Name:        "antigravity",
+			ContextFile: ".gemini/GEMINI.md",
+			Command:     []string{"agy", "--dangerously-skip-permissions"},
+			Prompt:      []string{"agy", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
+			Services:    []string{"google", "github"},
+			KeyOnly:     []string{"google"},
+			Rules: []string{
+				"generativelanguage.googleapis.com:443", "oauth2.googleapis.com:443",
+				"cloudcode-pa.googleapis.com:443", "daily-cloudcode-pa.googleapis.com:443",
+			},
+			Env:             map[string]string{"AGY_CLI_DISABLE_AUTO_UPDATE": "1"},
+			PermissionFlags: []string{"--dangerously-skip-permissions"},
+			MCP:             antigravityMCP,
+		},
+		{
+			Name:            "cursor",
+			Command:         []string{"cursor-agent", "--force", "--trust", "--approve-mcps"},
+			Prompt:          []string{"cursor-agent", "--force", "--trust", "--approve-mcps", "-p", PromptPlaceholder},
+			Services:        []string{"cursor", "github"},
+			Rules:           []string{"api2.cursor.sh:443"},
+			PermissionFlags: []string{"--force", "--trust", "--approve-mcps"},
+			MCP:             cursorMCP,
+		},
+		{
+			Name:                  "droid",
+			ContextFile:           ".factory/AGENTS.md",
+			Command:               []string{"droid", "--auto", "high"},
+			Prompt:                []string{"droid", "exec", "--skip-permissions-unsafe", PromptPlaceholder},
+			Services:              []string{"factory", "github"},
+			Rules:                 []string{"api.factory.ai:443"},
+			Env:                   map[string]string{"FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"},
+			PermissionFlags:       []string{"--auto", "high"},
+			PromptPermissionFlags: []string{"--skip-permissions-unsafe"},
+			MCP:                   droidMCP,
+		},
+		{
+			Name:        "goose",
+			ContextFile: ".config/goose/.goosehints",
+			Command:     []string{"goose", "session"},
+			Prompt:      []string{"goose", "run", "-t", PromptPlaceholder},
+			Services:    providers,
+			Rules:       providerRules,
+			Env:         map[string]string{"GOOSE_MODE": "auto", "GOOSE_DISABLE_KEYRING": "1", "GOOSE_TELEMETRY_OFF": "1"},
+			MCP:         gooseMCP,
+			Model:       gooseModel,
+			Ask:         &AskAdapter{Env: []string{"GOOSE_MODE=approve"}},
+		},
+		{
+			Name:            "grok",
+			ContextFile:     ".grok/AGENTS.md",
+			Command:         []string{"grok", "--always-approve"},
+			Prompt:          []string{"grok", "--always-approve", "-p", PromptPlaceholder},
+			Services:        []string{"xai", "github"},
+			Rules:           []string{"api.x.ai:443"},
+			Env:             map[string]string{"GROK_DISABLE_AUTOUPDATER": "1", "GROK_TELEMETRY_ENABLED": "0", "DISABLE_TELEMETRY": "1"},
+			PermissionFlags: []string{"--always-approve"},
+			MCP:             grokMCP,
+		},
+		{
+			Name:            "pi",
+			ContextFile:     ".pi/agent/AGENTS.md",
+			Command:         []string{"pi", "--approve"},
+			Prompt:          []string{"pi", "--approve", "-p", PromptPlaceholder},
+			Services:        providers,
+			Rules:           append([]string{"pi.dev:443"}, providerRules...),
+			Env:             map[string]string{"PI_SKIP_VERSION_CHECK": "1"},
+			PermissionFlags: []string{"--approve"},
+			MCP:             piMCP,
+			Model:           piModel,
+			Ask:             &AskAdapter{None: true},
+		},
+	} {
+		got, _ := Lookup(w.Name)
+		// Each of these agents keeps a login or secrets in its own files, so
+		// it has state paths. TestStatePaths checks their form.
+		if len(got.StatePaths) == 0 {
+			t.Errorf("%s: no state paths", w.Name)
+		}
+		w.Description, w.Template, w.StatePaths = got.Description, mustRef(t, w.Name), got.StatePaths
+		w.available = true
+		if !sameAgent(got, w) {
+			t.Errorf("%s = %+v", w.Name, got)
+		}
 	}
 	if b, _ := json.Marshal(shell); !strings.Contains(string(b), `"rules":[]`) {
 		t.Errorf("shell JSON = %s", b)
@@ -198,6 +301,11 @@ func TestBuiltin(t *testing.T) {
 	if Builtin()[0].Rules[0] == "x" {
 		t.Error("Builtin returns shared slices")
 	}
+	keyOnly, _ := Lookup("antigravity")
+	keyOnly.KeyOnly[0] = "x"
+	if again, _ := Lookup("antigravity"); again.KeyOnly[0] != "google" {
+		t.Error("Lookup returns a shared KeyOnly")
+	}
 	claude.OAuth.Service = "evil"
 	if again, _ := Lookup("claude"); again.OAuth.Service != "anthropic" {
 		t.Error("Lookup returns a shared OAuth adapter")
@@ -211,16 +319,26 @@ func TestBuiltin(t *testing.T) {
 
 // sameAgent tells if two adapters are equal. reflect.DeepEqual is false
 // for two func values that are not nil, so the OAuth adapters compare by
-// their service and by the address of their Files function, and the MCP
-// adapters by their files.
+// their service and by the address of their Files function, the MCP
+// adapters by their files, and the model adapters by their settings.
 func sameAgent(a, b Agent) bool {
 	oa, ob := a.OAuth, b.OAuth
 	ma, mb := a.MCPFiles("http://mcp.test:1/mcp", "t"), b.MCPFiles("http://mcp.test:1/mcp", "t")
 	if (a.MCP == nil) != (b.MCP == nil) || !reflect.DeepEqual(ma, mb) {
 		return false
 	}
+	server := ModelServer{Name: "m", URL: "http://model.test/v1", Key: "k", Context: 65536}
+	sa, _ := a.ModelSettings(server)
+	sb, _ := b.ModelSettings(server)
+	if (a.Model == nil) != (b.Model == nil) || !reflect.DeepEqual(sa, sb) {
+		return false
+	}
+	if a.Model != nil && (a.Model.API != b.Model.API || !reflect.DeepEqual(a.Model.StatePaths, b.Model.StatePaths)) {
+		return false
+	}
 	a.OAuth, b.OAuth = nil, nil
 	a.MCP, b.MCP = nil, nil
+	a.Model, b.Model = nil, nil
 	if !reflect.DeepEqual(a, b) || (oa == nil) != (ob == nil) {
 		return false
 	}
@@ -367,7 +485,10 @@ func FuzzWithLabels(f *testing.F) {
 // of the settings, and keeps any other template.
 func TestTemplateFor(t *testing.T) {
 	base := "registry.example.com/sandpit/base:7"
-	for _, name := range []string{"claude", "codex", "gemini", "copilot", "opencode", "kiro", "docker-agent"} {
+	for _, name := range []string{
+		"claude", "codex", "gemini", "copilot", "opencode", "kiro", "docker-agent",
+		"antigravity", "cursor", "droid", "goose", "grok", "pi",
+	} {
 		a, _ := Lookup(name)
 		tmpl, _, ok := officialtemplates.ParseRef(a.Template)
 		if !ok {

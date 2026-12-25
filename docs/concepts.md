@@ -268,7 +268,8 @@ of each sandbox.
 | `sandpit prune --filter label=KEY=VALUE` | The stopped sandboxes with a label. |
 | `sandpit template prune` | The files of pulls that stopped, and the old templates that have no reference. |
 | `sandpit template prune --all` | Also each template that no sandbox uses. |
-| `sandpit reset` | All sandboxes, the rules of the network policy and the cache of the registry mirror. |
+| `sandpit template cache prune` | The build cache of `template build` and `kit build`. |
+| `sandpit reset` | All sandboxes, the build cache, the rules of the network policy and the cache of the registry mirror. |
 | `sandpit uninstall` | All data of Sandpit: also the templates, the secrets and the settings. See [Remove Sandpit](install.md#remove-sandpit). |
 
 With `prune`, `template prune` and `uninstall`, `--dry-run` shows what goes,
@@ -347,6 +348,14 @@ for each agent. The adapter gives:
 | `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/itbm-labs/sandpit/base:1` |
 | `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` |
 | `docker-agent` | Docker Agent | The official template `docker-agent` |
+| `antigravity`, `cursor`, `droid`, `goose`, `grok`, `pi` | Antigravity CLI, Cursor CLI, Factory Droid, Goose, Grok Build, Pi | The official template with the name of the agent |
+
+[Agents](agents.md) tells how to log in to each agent, and what is special
+for it.
+
+An **agent file** adds an agent of your own, or changes a built-in agent. It
+is one YAML file with the values of the adapter, and the install lines that
+make the template. See [Your own agents](agents.md#your-own-agents).
 
 Claude Code, Codex and Gemini CLI can use an account in place of an API
 key. With an OAuth login, the real tokens stay on the host, and the
@@ -375,7 +384,16 @@ the agent:
 | `copilot` | `~/.copilot/copilot-instructions.md` |
 | `opencode` | `~/.config/opencode/AGENTS.md` |
 | `kiro` | `~/.kiro/steering/sandpit.md` |
+| `antigravity` | `~/.gemini/GEMINI.md` |
+| `pi` | `~/.pi/agent/AGENTS.md` |
+| `goose` | `~/.config/goose/.goosehints` |
+| `grok` | `~/.grok/AGENTS.md` |
+| `droid` | `~/.factory/AGENTS.md` |
 | `docker-agent` | `~/AGENTS.md` |
+
+Cursor CLI reads no instruction file in the home folder, so the `cursor`
+agent does not get the text. An [agent file](agents.md) with `extends` uses
+the file of its built-in agent.
 
 The text tells the agent:
 
@@ -527,6 +545,8 @@ it in the folder of the project, and add it to version control.
   rules, published ports, secret names and setup commands.
 - The file holds no secret values, and it cannot run a command on the
   host.
+- `sandpit.local.yaml` in the same folder has your own values. Do not add
+  it to version control.
 - `env up` shows a plan and asks before it applies a file that is new or
   that changed. An agent in direct mode can change the file, so examine
   the plan.
@@ -748,7 +768,10 @@ $ sandpit port publish claude-my-app 8080:3000
 127.0.0.1:8080 -> 3000/tcp
 ```
 
-- The daemon listens on the host port, by default on `127.0.0.1`.
+- The daemon listens on the host port, by default on `127.0.0.1`. With a
+  guest port alone (`3000`), the daemon selects a free host port.
+- `sandpit port ls` also shows the ports that programs in the sandbox listen
+  on and that are not published.
 - For each connection, the daemon opens a stream to the guest agent. The
   guest agent connects to the guest port on `127.0.0.1`, or on `::1`.
 - The connections do not go through the gateway, so they need no network
@@ -763,6 +786,17 @@ See [Published ports](ports.md).
 Each sandbox can run its own Docker Engine. `sandpit-init` starts `dockerd`
 on the first use of `/var/run/docker.sock`. Docker data stays on the sandbox
 disk, and sandboxes do not share images.
+
+A container with a restart policy (`always`, `unless-stopped` or
+`on-failure`) comes back after `sandpit start`, by the rules of Docker
+Engine. `sandpit-init` then starts `dockerd` in the background when the
+sandbox starts. A connection to a [published port](ports.md) of such a
+container waits for the container for up to 25 seconds. Other containers do
+not start again.
+
+You can also install Docker Engine in a sandbox that runs, for example with
+the package manager of the template. You do not have to restart the sandbox.
+See [Install Docker in a sandbox](troubleshooting.md#install-docker-in-a-sandbox).
 
 In a microVM, the guest runs the full Docker Engine with its own network
 rules.
@@ -779,13 +813,36 @@ sandbox, and Compose service names resolve. `sandpit-init` uses the
 them. With a template that does not have them, the sandbox gets the limited
 feature `docker-network`: containers on a bridge network cannot connect
 out, and containers with `--network=host` still work. See
-[Docker in the sandbox fails](troubleshooting.md#docker-in-the-sandbox-fails).
+[Containers on a bridge network cannot connect out](troubleshooting.md#containers-on-a-bridge-network-cannot-connect-out).
+
+A program in the sandbox reaches a container at a published port on
+`localhost`, or directly at the address of the container. For this, the
+variable `NO_PROXY` of the sandbox has the range `172.16.0.0/12` of the
+Docker networks. The other connections of the sandbox to this range still
+go through the policy.
 
 The containers use the same network path as the sandbox. The policy log
-shows their connections as connections of the sandbox. The containers do
-not trust the Sandpit CA, so HTTPS from a container to a host that the
-gateway decrypts fails. See
-[TLS errors on intercepted hosts](troubleshooting.md#tls-errors-on-intercepted-hosts).
+shows their connections as connections of the sandbox.
+
+The gateway decrypts HTTPS to some hosts, for example to a host with a
+credential. Thus each container needs the Sandpit CA. When a container or a
+`RUN` step of an image build starts, Sandpit adds these items to it:
+
+- the read-only folder `/dev/.sandpit`, with a CA bundle
+  (`ca-certificates.crt`) and the Sandpit CA (`sandpit-ca.crt`). The bundle
+  has the CA certificates of the image and the Sandpit CA. For an image
+  with no CA certificates, the bundle has the ones of the sandbox.
+- the variables `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and
+  `REQUESTS_CA_BUNDLE` with the path of the bundle, and
+  `NODE_EXTRA_CA_CERTS` with the path of the Sandpit CA. A variable that
+  the container sets itself keeps its value. The only exception is the path
+  of a system CA bundle, which some images set.
+
+Sandpit does not change the images: an image that you build in the sandbox
+has none of these items. `docker inspect` does not show them. To turn this
+function off, set `docker_container_ca: false`. When a container still
+gives a certificate error, see
+[HTTPS fails in a container](troubleshooting.md#https-fails-in-a-container).
 
 ## Desktop app
 

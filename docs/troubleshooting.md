@@ -673,8 +673,8 @@ CLI does not change the policy.
 
 2. Run the command again.
 
-The `kiro` template needs `prod.download.cli.kiro.dev:443`, which the
-`balanced` preset does not allow. See
+The `balanced` preset does not allow the download hosts of the templates
+`antigravity`, `cursor`, `grok` and `kiro`. See
 [Network hosts of the build](templates.md#network-hosts-of-the-build).
 
 To build a template again, for example after an update of the base
@@ -695,6 +695,24 @@ template:
 A client of the API gets `not_found` for an official agent template that
 the host does not have. The hint tells you to build it once with the CLI.
 The daemon does not build templates.
+
+## A template build fails
+
+- **The build cannot get an image or a package.** Read the hint after the
+  build output. It names the hosts that the network policy blocked, and the
+  command that allows them. A host with `(rule ...)` has a rule that denies
+  it. To see the rule, run `sandpit policy ls`.
+- **A step uses old data.** Run the build again with `--no-cache`. For a new
+  `FROM` image, use `--pull`.
+- **The builder sandbox does not work any more.** Remove the build cache with
+  `sandpit template cache prune`, then build again.
+- **`the daemon ended the build, because the CLI did not renew its lease`.**
+  The CLI did not run for 60 seconds, for example after Ctrl-Z or when the
+  computer was asleep. Run the build again. The steps that worked are in the
+  build cache.
+- **`the image has the value of a build secret`.** A step wrote the value of
+  `--secret` to the image. See
+  [Give a secret to a build](templates.md#give-a-secret-to-a-build).
 
 ## A connection is blocked in the sandbox
 
@@ -734,6 +752,7 @@ Other reasons:
 | A UDP protocol does not work, and the rule ID is `builtin:udp-blocked` | The gateway blocks UDP other than DNS. The program gets "connection refused". QUIC clients use TCP. | Use a TCP protocol. |
 | `host.docker.internal` does not work | It is another name of `host.sandpit.internal`, and each port needs a rule. | Run `sandpit policy allow network host.docker.internal:PORT --sandbox NAME`. |
 | `localhost` of the host does not work | The sandbox has its own loopback interface. | Use `host.sandpit.internal:PORT` and a rule. See [Host services](network-policy.md#host-services). |
+| The agent cannot use Ollama or another model server of the host | The agent uses `localhost`, or the sandbox has no rule for the server. | Make the sandbox with `--provider` and `--model`. See [Local models](local-models.md). |
 | A private address does not work | The gateway blocks private ranges. A host name rule cannot open them. | Add an IP or CIDR rule. |
 | The rule ID is `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can open it, because there is no route between sandboxes. | In the sandbox that publishes the port, connect to the guest port on `127.0.0.1`. See [Published ports of other sandboxes](network-policy.md#published-ports-of-other-sandboxes). |
 
@@ -762,10 +781,8 @@ Some programs use their own trust store or pin their certificates:
   host. A host with a credential binding is always intercepted.
 - A program that replaces `SSL_CERT_FILE` or the other variables does not
   see the Sandpit CA. Do not change these variables in your scripts.
-- Containers that the agent starts in the sandbox do not trust the Sandpit
-  CA. HTTPS from a container to an intercepted host fails. To use such a
-  host from a container, add the Sandpit CA (`/.sandpit/ca.pem` in the
-  sandbox) to the trust store of the container image.
+- For containers and image builds in the sandbox, see
+  [HTTPS fails in a container](#https-fails-in-a-container).
 
 If the upstream server uses a company CA, for example behind a TLS proxy,
 set `network.upstream_ca_file` with `sandpit settings set`. Then restart the
@@ -1003,41 +1020,114 @@ sandbox, and Compose service names do not resolve. Containers with
 `iptables-legacy` programs of the template for the bridge networks. The
 base template has them.
 
-1. Install `iptables-legacy` in the sandbox. The package stays on the
-   sandbox disk. On Debian and Ubuntu, install the `iptables` package. Most
-   images have no package lists, so get them first:
+Install `iptables-legacy` in the sandbox. The package stays on the sandbox
+disk. On Debian and Ubuntu, install the `iptables` package. Most images have
+no package lists, so get them first:
 
-   ```console
-   $ sandpit exec -u root NAME -- apt-get update
-   $ sandpit exec -u root NAME -- apt-get install -y iptables
-   ```
+```console
+$ sandpit exec -u root NAME -- apt-get update
+$ sandpit exec -u root NAME -- apt-get install -y iptables
+```
 
-   On Alpine, install the `iptables-legacy` package:
+On Alpine, install the `iptables-legacy` package:
 
-   ```console
-   $ sandpit exec -u root NAME -- apk add iptables-legacy
-   ```
+```console
+$ sandpit exec -u root NAME -- apk add iptables-legacy
+```
 
-2. Restart the sandbox:
+Some seconds later, the containers can connect out. You do not have to
+restart the sandbox. `sandpit inspect` shows `docker-network` until the next
+start of the sandbox.
 
-   ```console
-   $ sandpit stop NAME
-   $ sandpit start NAME
-   ```
+If containers run during the installation, Compose service names still do not
+resolve. Restart `dockerd` for this. This stops the containers that run:
+
+```console
+$ sandpit exec -u root NAME -- pkill dockerd
+```
+
+`dockerd` starts again at the next Docker command.
 
 For new sandboxes, add the package to your template.
+
+### Install Docker in a sandbox
+
+When the template has no Docker Engine, install it in the sandbox:
+
+- On Alpine, install `docker` and `iptables-legacy`:
+
+  ```console
+  $ sandpit exec -u root NAME -- apk add docker iptables-legacy
+  ```
+
+- On Debian and Ubuntu, install `docker.io` and `iptables`:
+
+  ```console
+  $ sandpit exec -u root NAME -- apt-get update
+  $ sandpit exec -u root NAME -- apt-get install -y docker.io iptables
+  ```
+
+  On Debian 13 and later, also install `docker-cli` for the `docker`
+  command.
+
+Do not start `dockerd` yourself. Some seconds after the installation,
+`sandpit-init` makes `/var/run/docker.sock`, and `dockerd` starts at the
+first Docker command. The packages stay on the sandbox disk. For new
+sandboxes, add the packages to your template.
+
+A sandbox that you made with `docker: false` in `settings.yaml` does not
+start `dockerd`. Set `docker: true`, then make a new sandbox.
+
+### HTTPS fails in a container
+
+Each container, and each `RUN` step of an image build, gets the Sandpit CA
+and the same CA variables as the sandbox. See
+[Docker in the sandbox](concepts.md#docker-in-the-sandbox). A program in a
+container can still give a certificate error on an
+[intercepted host](#tls-errors-on-intercepted-hosts):
+
+- The program does not read the CA variables, or it has its own trust
+  store. For Java, import the certificate when the container starts:
+
+  ```console
+  $ keytool -importcert -noprompt -cacerts -alias sandpit -file /dev/.sandpit/sandpit-ca.crt
+  ```
+
+- The container or the image sets one of the CA variables to its own file.
+  Sandpit does not change this value. Remove the variable in the sandbox,
+  or add `/dev/.sandpit/sandpit-ca.crt` to your file when the container
+  starts.
+- The container started before the sandbox had this function. Stop and start
+  the sandbox, then start the container again.
+- The build runs in a BuildKit container, for example of
+  `docker buildx create`. That container has its own runtime, so its `RUN`
+  steps do not get the Sandpit CA. Use the default builder:
+  `docker buildx use default`.
+- The container uses another runtime than `runc`, or it has its own `/dev`
+  folder.
+- The setting `docker_container_ca` is `false`. Set it to `true` in
+  `settings.yaml`, then stop and start the sandbox.
+
+Look for the reason in `/var/log/sandpit-dockerd.log` in the sandbox.
+
+An image with no CA certificates gets the public CA certificates of the
+sandbox. Outside of the sandbox, HTTPS fails in a container of such an
+image. Install the CA certificates in your image, for example with the
+package `ca-certificates`.
 
 ### Other Docker problems
 
 - `ping` from a container does not work. The gateway blocks ICMP, and the
   source NAT rule of the guest changes only TCP and UDP.
-- HTTPS from a container to an intercepted host fails, because the
-  container does not trust the Sandpit CA. See
-  [TLS errors on intercepted hosts](#tls-errors-on-intercepted-hosts).
 - On gVisor, a container start can fail, rarely, with the error
   "bind-mount /proc/PID/ns/net -> /var/run/docker/netns/ID: no such file or
   directory". Start the container again. `docker compose up` starts only
   the services that do not run.
+- On gVisor, `docker build` can stay at "exporting layers" for some time.
+  gVisor does not have the file attributes that BuildKit needs for its fast
+  method. BuildKit then compares all the files of the image for each new
+  layer. Use a small base image and few `RUN` and `COPY` steps, or use a
+  microVM backend.
 
 ## A sandbox stops when I do not use it
 
@@ -1101,6 +1191,8 @@ sandboxes and templates. `sandpit doctor` shows the free space in the line
    - `sandpit template prune` removes the files that a pull left when it
      stopped. With `--all`, it also removes each template that no sandbox uses.
      The next sandbox that needs such a template pulls or builds it again.
+   - `sandpit template cache prune` removes the build cache. The next build
+     takes longer.
    - `sandpit template rm REF` removes one template that no sandbox uses.
 
    These commands remove data that you cannot get back:
@@ -1739,7 +1831,21 @@ $ sandpit daemon logs --tail 200
 $ journalctl --user -u sandpitd --since "1 hour ago"
 ```
 
+When the daemon is slow, uses much CPU time or memory, or does not answer
+some requests, also record a profile while that occurs:
+
+```console
+$ sandpit system profile
+$ sandpit system profile heap
+$ sandpit system profile goroutine
+```
+
+Each command writes a file in the current folder. The first command takes
+30 seconds. Attach the files to the report. They have names of functions of
+the daemon, and counts. They have no secrets, no names of sandboxes and no
+data of yours. See [`sandpit system profile`](cli.md#sandpit-system-profile).
+
 Remove private data, such as host names, paths and the names of your SSH
-keys, before you share it. [Get help](../SUPPORT.md) tells where to send the
-report. Report security problems privately. See
+keys, from the texts before you share them. [Get help](../SUPPORT.md) tells
+where to send the report. Report security problems privately. See
 [SECURITY.md](../SECURITY.md).

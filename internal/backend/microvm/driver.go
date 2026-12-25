@@ -144,12 +144,12 @@ var (
 
 // Timeouts of the driver. Variables, so that tests can change them.
 var (
-	startTimeout      = 60 * time.Second
-	readyPollInterval = 100 * time.Millisecond
-	powerOffTimeout   = 10 * time.Second
-	killTimeout       = 10 * time.Second
-	unlockTimeout     = 10 * time.Second
-	logTailBytes      = 4 << 10
+	startTimeout     = 60 * time.Second
+	exitPollInterval = 10 * time.Millisecond
+	powerOffTimeout  = 10 * time.Second
+	killTimeout      = 10 * time.Second
+	unlockTimeout    = 10 * time.Second
+	logTailBytes     = 4 << 10
 )
 
 // helperEnv is the environment of sandpit-vmm. The helper must have no
@@ -588,6 +588,7 @@ func guestConfig(spec *backend.Spec) guestproto.Config {
 	g.DockerArgs = slices.Clone(g.DockerArgs)
 	g.DockerSNAT = false
 	g.DockerLegacyIPTables = false
+	g.DockerAnnounce = false
 	g.Review = nil
 	if m, ok := reviewMount(spec); ok {
 		g.Review = &guestproto.ReviewConfig{Path: m.Destination, Upper: guestproto.ReviewUpperDir}
@@ -1069,9 +1070,11 @@ func (d *driver) waitReady(ctx context.Context, run, id string, c *child) (guest
 	defer cancel()
 	helperOK := false
 	var lastErr error
-	tick := time.NewTicker(readyPollInterval)
-	defer tick.Stop()
+	start := time.Now()
+	next := time.NewTimer(0)
+	defer next.Stop()
 	for {
+		next.Reset(helperproc.ReadyDelay(time.Since(start)))
 		if !helperOK {
 			lastErr = d.pingHelper(ctx, run, id)
 			if errors.Is(lastErr, errWrongHelper) {
@@ -1101,7 +1104,7 @@ func (d *driver) waitReady(ctx context.Context, run, id string, c *child) (guest
 				return guestproto.Response{}, fmt.Errorf("%s did not answer in time (%s)", what, cleanText(lastErr.Error(), maxGuestText))
 			}
 			return guestproto.Response{}, fmt.Errorf("%s did not answer in time", what)
-		case <-tick.C:
+		case <-next.C:
 		}
 	}
 }
@@ -1266,7 +1269,7 @@ func connEnded(err error) bool {
 func (d *driver) waitExit(ctx context.Context, id string, pid int, timeout time.Duration) bool {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(exitPollInterval)
 	defer tick.Stop()
 	for {
 		if !d.alive(id, pid) {

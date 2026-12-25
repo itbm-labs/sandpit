@@ -16,18 +16,24 @@
 //  2. Prepare Docker when Config.Docker is set. Remove the state of a
 //     dockerd of an earlier boot. Prepare the network of the Docker
 //     containers when Config.DockerSNAT and Config.DockerLegacyIPTables
-//     ask for it. Make /var/run/docker.sock, so that dockerd starts at its
-//     first use. This step runs before the agent listens, so that the
-//     first hello answer has its result in Response.Limited.
-//  3. Listen on guestproto.ListenPath, or on the vsock listener of a
-//     microVM.
+//     ask for it. Make the runc wrapper when Config.DockerContainerCA or
+//     Config.DockerAnnounce asks for it. Make /var/run/docker.sock, so that
+//     dockerd starts at its first use, or after the boot steps when a
+//     container has a restart policy. This step runs before the agent
+//     listens, so that the first hello answer has its result in
+//     Response.Limited.
+//  3. Listen for the connections of the daemon: they come from the helper
+//     on the gVisor backend (guestproto.ConnsFDFlag), and from a vsock
+//     listener in a microVM.
 //  4. Run the boot steps: install the Sandpit CA certificate, make or
 //     change the agent user so that it has the host UID, make the working
 //     folder, write the Git identity, make the SSH agent socket
 //     (guestproto.SSHAgentSocket) when Config.SSHAgent is set, start the
 //     BROWSER shim (guestproto.BrowserShim) when Config.Browser is set,
-//     write the agent files of Config.Files (agentfiles.go), and start
-//     the display supervisor when Config.Display is set (display.go).
+//     write the seed files of Config.Seeds (seed.go), then the keys of
+//     Config.TOMLKeys (tomlkeys.go) and then the agent files of
+//     Config.Files (agentfiles.go), and start the display supervisor when
+//     Config.Display is set (display.go).
 //  5. Start the agent in a PTY when Config.AgentAutostart is set.
 //
 // An error in a boot step goes to the log, and the other steps still run.

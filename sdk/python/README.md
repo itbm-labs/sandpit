@@ -129,11 +129,13 @@ certificates yourself with the `tls` argument (`sandpit_sdk.TLSOptions`).
 
 ## Streams
 
-Some helpers send or return a tar stream or a stream of lines:
+Some helpers send or return a tar stream, a file or a stream of lines:
 
 | Helper | Stream |
 | --- | --- |
+| `daemon_profile` | Returns a performance profile of the daemon (only on the local socket). |
 | `export_sandbox` | Returns the move bundle of a stopped sandbox. |
+| `export_template` | Returns a template as an image archive. |
 | `import_sandbox` | Sends a move bundle, and returns the operation. |
 | `import_template` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
 | `policy_log_ocsf` | Returns the network log as OCSF records, one JSON object on each line. |

@@ -1,0 +1,48 @@
+#!/bin/sh
+# agy starts the Antigravity CLI in a Sandpit sandbox.
+#
+# The CLI keeps two settings in ~/.gemini/antigravity-cli/settings.json that
+# Sandpit knows for each start, so this script gives them with --settings:
+#
+#   - trustedWorkspaces: the current folder. The sandbox is the isolation
+#     boundary, so the CLI does not ask if it can trust the workspace.
+#   - modelProvider: "gemini" when the sandbox has GEMINI_API_KEY. The CLI
+#     does not read the variable without this setting. A modelProvider in the
+#     settings file of the user wins.
+#
+# The script changes nothing when the arguments start with a command (for
+# example "agy mcp list") or have --settings.
+
+set -eu
+
+cli=/usr/local/lib/antigravity/antigravity
+
+case "${1-}" in
+"" | -*) ;;
+*) exec "$cli" "$@" ;;
+esac
+for arg in "$@"; do
+	case "$arg" in
+	--settings | --settings=* | -settings | -settings=*) exec "$cli" "$@" ;;
+	esac
+done
+
+# json_string prints a JSON string. The caller refuses control characters.
+json_string() {
+	printf '"%s"' "$(printf '%s' "$1" | sed 's/[\\"]/\\&/g')"
+}
+
+settings=""
+dir=$(pwd)
+case "$dir" in
+*[[:cntrl:]]*) ;;
+*) settings="\"trustedWorkspaces\":[$(json_string "$dir")]" ;;
+esac
+if [ -n "${GEMINI_API_KEY-}" ] &&
+	! grep -qs '"modelProvider"' "${HOME-}/.gemini/antigravity-cli/settings.json"; then
+	settings="${settings:+$settings,}\"modelProvider\":\"gemini\""
+fi
+if [ -n "$settings" ]; then
+	set -- --settings "{$settings}" "$@"
+fi
+exec "$cli" "$@"

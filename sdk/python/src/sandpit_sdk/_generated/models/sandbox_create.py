@@ -7,14 +7,18 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.restart_policy import RestartPolicy
+from ..models.sandbox_create_pull import SandboxCreatePull
 from ..models.workspace_mode import WorkspaceMode
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.builder_create import BuilderCreate
     from ..models.display_size import DisplaySize
     from ..models.kit_options import KitOptions
     from ..models.kit_ref_args import KitRefArgs
+    from ..models.model_server import ModelServer
     from ..models.mount import Mount
+    from ..models.port import Port
     from ..models.resources import Resources
     from ..models.sandbox_create_accounts import SandboxCreateAccounts
     from ..models.sandbox_create_env import SandboxCreateEnv
@@ -29,8 +33,9 @@ T = TypeVar("T", bound="SandboxCreate")
 class SandboxCreate:
     """
     Attributes:
-        agent (str): Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent`
-            or `shell`.
+        agent (str): Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`,
+            `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user
+            (`listAgents`).
         name (str | Unset): Sandbox name. The default is `<agent>-<workspace folder name>`.
         workspace (str | Unset): Absolute host path of the primary workspace. Empty for a mountless sandbox.
         mode (WorkspaceMode | Unset): `direct`, `mountless`, `clone` and `review` are available.
@@ -73,6 +78,38 @@ class SandboxCreate:
             workspace.
         env (SandboxCreateEnv | Unset):
         agent_args (list[str] | Unset):
+        ports (list[Port] | Unset): Guest ports to publish on the host, as for `POST
+            /v1/sandboxes/{id}/ports`. The daemon reserves the host ports
+            before it pulls the template, so a host port that is in use
+            fails the create at once. With `host_port` 0, the daemon selects
+            a free host port. When the request finds a sandbox that exists,
+            the daemon publishes the ports that are missing.
+        workdir (str | Unset): The folder where the agent, and the commands with no folder,
+            start: an absolute path in the sandbox, or a path in the
+            workspace, for example `packages/api`. The default is the
+            workspace. A folder of the host must exist. The sandbox makes
+            another folder that does not exist. This value does not change
+            after the create.
+        pull (SandboxCreatePull | Unset): When the daemon pulls the template. `missing` pulls it when the
+            host does not have it. `always` pulls it each time, and the
+            create fails when the pull fails. `never` does not pull it: the
+            create fails with `not_found` when the host does not have it.
+            The daemon never pulls an official agent template. For an agent
+            file with install lines, the value is for the base image, when
+            the daemon makes the template. A sandbox with kits has no pull
+            policy, and a request that finds a sandbox that exists pulls
+            nothing.
+             Default: SandboxCreatePull.MISSING.
+        allow_network (list[str] | Unset): Hosts that the sandbox can connect to, as in a network rule, for
+            example `api.example.com`, `*.example.com` or
+            `10.1.2.3:22`. The daemon adds one policy rule for each host,
+            with the scope of the sandbox and the source `user`, before the
+            first start. For a sandbox that exists, it adds the rules that
+            are missing. This field needs the `admin` scope, as a policy
+            rule does.
+        deny_network (list[str] | Unset): Hosts that the sandbox cannot connect to. The daemon adds the
+            policy rules as for `allow_network`. A deny rule needs no
+            `admin` scope here, because it only takes access away.
         labels (SandboxCreateLabels | Unset): Labels of the sandbox, for tools such as `sandpit env up`. A
             sandbox has at most 32 labels. A key has 1 to 128 characters:
             lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
@@ -99,6 +136,16 @@ class SandboxCreate:
             the global secret. A secret of the scope of the sandbox still
             comes first. The secret must exist. The accounts are fixed at
             create.
+        credentials (bool | Unset): Give the sandbox the credential services of its agent and the
+            custom secrets. With false, the sandbox gets no placeholder,
+            and the gateway adds no secret to its requests. This value does
+            not change after the create. It does not change the credentials
+            of the kits.
+             Default: True.
+        builder (BuilderCreate | Unset): Makes the sandbox a builder sandbox for one build of an image. The
+            client has a lease on it. When the client does not renew the lease in
+            time (`renewLease`), the daemon ends the build. End the lease with
+            `releaseBuilder`.
         restart_policy (RestartPolicy | Unset): What the daemon does when it starts and the sandbox does not run, for
             example after a restart of the computer. `no`: the sandbox stays
             stopped. `unless-stopped`: the daemon starts the sandbox when it ran
@@ -111,6 +158,12 @@ class SandboxCreate:
             are not applied. It does not work with the restart policy
             `unless-stopped`.
              Default: False.
+        model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
+            Ollama, a server on the network, or OpenRouter.
+        ask (bool | Unset): Keep the permission prompts of the agent in its agent session.
+            With no `ask`, a new sandbox gets the value of the setting
+            `agent_ask`, and a sandbox that exists keeps its value. A create
+            that uses a stopped sandbox changes the value.
     """
 
     agent: str
@@ -127,6 +180,11 @@ class SandboxCreate:
     worktree: str | Unset = UNSET
     env: SandboxCreateEnv | Unset = UNSET
     agent_args: list[str] | Unset = UNSET
+    ports: list[Port] | Unset = UNSET
+    workdir: str | Unset = UNSET
+    pull: SandboxCreatePull | Unset = SandboxCreatePull.MISSING
+    allow_network: list[str] | Unset = UNSET
+    deny_network: list[str] | Unset = UNSET
     labels: SandboxCreateLabels | Unset = UNSET
     start: bool | Unset = True
     kits: list[KitRefArgs] | Unset = UNSET
@@ -134,9 +192,13 @@ class SandboxCreate:
     kit_options: KitOptions | Unset = UNSET
     mcp: bool | Unset = True
     accounts: SandboxCreateAccounts | Unset = UNSET
+    credentials: bool | Unset = True
+    builder: BuilderCreate | Unset = UNSET
     restart_policy: RestartPolicy | Unset = UNSET
     idle_timeout_seconds: int | Unset = UNSET
     auto_remove: bool | Unset = False
+    model: ModelServer | Unset = UNSET
+    ask: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -187,6 +249,27 @@ class SandboxCreate:
         if not isinstance(self.agent_args, Unset):
             agent_args = self.agent_args
 
+        ports: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.ports, Unset):
+            ports = []
+            for ports_item_data in self.ports:
+                ports_item = ports_item_data.to_dict()
+                ports.append(ports_item)
+
+        workdir = self.workdir
+
+        pull: str | Unset = UNSET
+        if not isinstance(self.pull, Unset):
+            pull = self.pull.value
+
+        allow_network: list[str] | Unset = UNSET
+        if not isinstance(self.allow_network, Unset):
+            allow_network = self.allow_network
+
+        deny_network: list[str] | Unset = UNSET
+        if not isinstance(self.deny_network, Unset):
+            deny_network = self.deny_network
+
         labels: dict[str, Any] | Unset = UNSET
         if not isinstance(self.labels, Unset):
             labels = self.labels.to_dict()
@@ -214,6 +297,12 @@ class SandboxCreate:
         if not isinstance(self.accounts, Unset):
             accounts = self.accounts.to_dict()
 
+        credentials = self.credentials
+
+        builder: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.builder, Unset):
+            builder = self.builder.to_dict()
+
         restart_policy: str | Unset = UNSET
         if not isinstance(self.restart_policy, Unset):
             restart_policy = self.restart_policy.value
@@ -221,6 +310,12 @@ class SandboxCreate:
         idle_timeout_seconds = self.idle_timeout_seconds
 
         auto_remove = self.auto_remove
+
+        model: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.model, Unset):
+            model = self.model.to_dict()
+
+        ask = self.ask
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -255,6 +350,16 @@ class SandboxCreate:
             field_dict["env"] = env
         if agent_args is not UNSET:
             field_dict["agent_args"] = agent_args
+        if ports is not UNSET:
+            field_dict["ports"] = ports
+        if workdir is not UNSET:
+            field_dict["workdir"] = workdir
+        if pull is not UNSET:
+            field_dict["pull"] = pull
+        if allow_network is not UNSET:
+            field_dict["allow_network"] = allow_network
+        if deny_network is not UNSET:
+            field_dict["deny_network"] = deny_network
         if labels is not UNSET:
             field_dict["labels"] = labels
         if start is not UNSET:
@@ -269,21 +374,32 @@ class SandboxCreate:
             field_dict["mcp"] = mcp
         if accounts is not UNSET:
             field_dict["accounts"] = accounts
+        if credentials is not UNSET:
+            field_dict["credentials"] = credentials
+        if builder is not UNSET:
+            field_dict["builder"] = builder
         if restart_policy is not UNSET:
             field_dict["restart_policy"] = restart_policy
         if idle_timeout_seconds is not UNSET:
             field_dict["idle_timeout_seconds"] = idle_timeout_seconds
         if auto_remove is not UNSET:
             field_dict["auto_remove"] = auto_remove
+        if model is not UNSET:
+            field_dict["model"] = model
+        if ask is not UNSET:
+            field_dict["ask"] = ask
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.builder_create import BuilderCreate  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.kit_options import KitOptions  # noqa: PLC0415
         from ..models.kit_ref_args import KitRefArgs  # noqa: PLC0415
+        from ..models.model_server import ModelServer  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
+        from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
         from ..models.sandbox_create_accounts import SandboxCreateAccounts  # noqa: PLC0415
         from ..models.sandbox_create_env import SandboxCreateEnv  # noqa: PLC0415
@@ -351,6 +467,28 @@ class SandboxCreate:
 
         agent_args = cast(list[str], d.pop("agent_args", UNSET))
 
+        _ports = d.pop("ports", UNSET)
+        ports: list[Port] | Unset = UNSET
+        if _ports is not UNSET:
+            ports = []
+            for ports_item_data in _ports:
+                ports_item = Port.from_dict(ports_item_data)
+
+                ports.append(ports_item)
+
+        workdir = d.pop("workdir", UNSET)
+
+        _pull = d.pop("pull", UNSET)
+        pull: SandboxCreatePull | Unset
+        if isinstance(_pull, Unset):
+            pull = UNSET
+        else:
+            pull = SandboxCreatePull(_pull)
+
+        allow_network = cast(list[str], d.pop("allow_network", UNSET))
+
+        deny_network = cast(list[str], d.pop("deny_network", UNSET))
+
         _labels = d.pop("labels", UNSET)
         labels: SandboxCreateLabels | Unset
         if isinstance(_labels, Unset):
@@ -387,6 +525,15 @@ class SandboxCreate:
         else:
             accounts = SandboxCreateAccounts.from_dict(_accounts)
 
+        credentials = d.pop("credentials", UNSET)
+
+        _builder = d.pop("builder", UNSET)
+        builder: BuilderCreate | Unset
+        if isinstance(_builder, Unset):
+            builder = UNSET
+        else:
+            builder = BuilderCreate.from_dict(_builder)
+
         _restart_policy = d.pop("restart_policy", UNSET)
         restart_policy: RestartPolicy | Unset
         if isinstance(_restart_policy, Unset):
@@ -397,6 +544,15 @@ class SandboxCreate:
         idle_timeout_seconds = d.pop("idle_timeout_seconds", UNSET)
 
         auto_remove = d.pop("auto_remove", UNSET)
+
+        _model = d.pop("model", UNSET)
+        model: ModelServer | Unset
+        if isinstance(_model, Unset):
+            model = UNSET
+        else:
+            model = ModelServer.from_dict(_model)
+
+        ask = d.pop("ask", UNSET)
 
         sandbox_create = cls(
             agent=agent,
@@ -413,6 +569,11 @@ class SandboxCreate:
             worktree=worktree,
             env=env,
             agent_args=agent_args,
+            ports=ports,
+            workdir=workdir,
+            pull=pull,
+            allow_network=allow_network,
+            deny_network=deny_network,
             labels=labels,
             start=start,
             kits=kits,
@@ -420,9 +581,13 @@ class SandboxCreate:
             kit_options=kit_options,
             mcp=mcp,
             accounts=accounts,
+            credentials=credentials,
+            builder=builder,
             restart_policy=restart_policy,
             idle_timeout_seconds=idle_timeout_seconds,
             auto_remove=auto_remove,
+            model=model,
+            ask=ask,
         )
 
         sandbox_create.additional_properties = d

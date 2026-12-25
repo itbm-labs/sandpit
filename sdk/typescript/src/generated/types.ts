@@ -2,6 +2,18 @@
 
 import type { components } from "./schema.js";
 
+/** The schema AgentAdd of the API. */
+export type AgentAdd = components["schemas"]["AgentAdd"];
+
+/** The schema AgentBuild of the API. */
+export type AgentBuild = components["schemas"]["AgentBuild"];
+
+/** The schema AgentInfo of the API. */
+export type AgentInfo = components["schemas"]["AgentInfo"];
+
+/** The schema AgentInstall of the API. */
+export type AgentInstall = components["schemas"]["AgentInstall"];
+
 /** The schema AgentSession of the API. */
 export type AgentSession = components["schemas"]["AgentSession"];
 
@@ -22,6 +34,24 @@ export type BackendInfo = components["schemas"]["BackendInfo"];
 
 /** The schema BrowserApproval of the API. */
 export type BrowserApproval = components["schemas"]["BrowserApproval"];
+
+/** The schema BuildCacheClear of the API. */
+export type BuildCacheClear = components["schemas"]["BuildCacheClear"];
+
+/** The schema BuilderCreate of the API. */
+export type BuilderCreate = components["schemas"]["BuilderCreate"];
+
+/** The schema BuilderLease of the API. */
+export type BuilderLease = components["schemas"]["BuilderLease"];
+
+/** The schema BuilderRelease of the API. */
+export type BuilderRelease = components["schemas"]["BuilderRelease"];
+
+/** The schema BundleAccessExtension of the API. */
+export type BundleAccessExtension = components["schemas"]["BundleAccessExtension"];
+
+/** The schema BundleAgentExtension of the API. */
+export type BundleAgentExtension = components["schemas"]["BundleAgentExtension"];
 
 /** The schema BundleDisk of the API. */
 export type BundleDisk = components["schemas"]["BundleDisk"];
@@ -155,6 +185,9 @@ export type KitSelection = components["schemas"]["KitSelection"];
 /** The schema KitWidening of the API. */
 export type KitWidening = components["schemas"]["KitWidening"];
 
+/** The schema ListeningPort of the API. */
+export type ListeningPort = components["schemas"]["ListeningPort"];
+
 /** The schema LoginCode of the API. */
 export type LoginCode = components["schemas"]["LoginCode"];
 
@@ -196,6 +229,18 @@ export type MirrorClear = components["schemas"]["MirrorClear"];
 
 /** The schema MirrorInfo of the API. */
 export type MirrorInfo = components["schemas"]["MirrorInfo"];
+
+/** The schema ModelCheck of the API. */
+export type ModelCheck = components["schemas"]["ModelCheck"];
+
+/** The schema ModelCheckResult of the API. */
+export type ModelCheckResult = components["schemas"]["ModelCheckResult"];
+
+/** The schema ModelInfo of the API. */
+export type ModelInfo = components["schemas"]["ModelInfo"];
+
+/** The schema ModelServer of the API. */
+export type ModelServer = components["schemas"]["ModelServer"];
 
 /** The schema Mount of the API. */
 export type Mount = components["schemas"]["Mount"];
@@ -344,6 +389,9 @@ export type SSHSignRequest = components["schemas"]["SSHSignRequest"];
 /** The schema Sandbox of the API. */
 export type Sandbox = components["schemas"]["Sandbox"];
 
+/** The schema SandboxBuilder of the API. */
+export type SandboxBuilder = components["schemas"]["SandboxBuilder"];
+
 /** The schema SandboxBundleManifest of the API. */
 export type SandboxBundleManifest = components["schemas"]["SandboxBundleManifest"];
 
@@ -469,6 +517,9 @@ export type TemplatePruneResult = components["schemas"]["TemplatePruneResult"];
 
 /** The schema TemplatePull of the API. */
 export type TemplatePull = components["schemas"]["TemplatePull"];
+
+/** The schema TemplatePush of the API. */
+export type TemplatePush = components["schemas"]["TemplatePush"];
 
 /** The schema TemplateRef of the API. */
 export type TemplateRef = components["schemas"]["TemplateRef"];

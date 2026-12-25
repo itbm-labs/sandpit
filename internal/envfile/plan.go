@@ -252,7 +252,8 @@ func (it *Item) Changes() []Change {
 		add(false, "%s", what)
 		for _, x := range it.Sensitive {
 			if strings.HasPrefix(x, "the workspace") || strings.HasPrefix(x, "the mount") ||
-				strings.HasPrefix(x, "forwards") || strings.HasPrefix(x, "uses the gvisor") {
+				strings.HasPrefix(x, "forwards") || strings.HasPrefix(x, "uses the gvisor") ||
+				strings.HasPrefix(x, sensitiveModel) || strings.HasPrefix(x, sensitiveAsk) {
 				add(true, "%s", x)
 			}
 		}
@@ -467,7 +468,7 @@ func (it *Item) diffScopeMCP(ctx context.Context, c *client.Client, name string)
 
 // errAt returns an error of the file at the position of field.
 func (f *File) errAt(field, format string, args ...any) error {
-	return &Error{File: f.Path, Pos: f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)}
+	return newError(f.Path, f.posOf(field), field, format, args...)
 }
 
 // resolvePath returns the host path of a path in the file: "~" and "~/"
@@ -572,6 +573,8 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 	if size, ok := s.displaySize(); ok {
 		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
 	}
+	req.Model = s.Model.request()
+	req.Ask = s.Ask
 	return req, nil
 }
 
@@ -761,12 +764,13 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 	}
 	for _, p := range desiredPorts(s) {
 		if ip := p.Mapping().HostIP; !ip.IsLoopback() {
-			out = append(out, fmt.Sprintf("publishes the port %s on an address that other computers can connect to", p.Mapping().HostAddr()))
+			out = append(out, fmt.Sprintf("publishes the port %s on an address that other computers can connect to", portText(portRequest(p))))
 		}
 	}
 	if s.Backend == "gvisor" {
 		out = append(out, "uses the gvisor backend, which isolates the sandbox less strongly than a microVM")
 	}
+	out = append(out, s.modelSensitive()...)
 	for _, d := range f.mcpDefs(s) {
 		out = append(out, mcpSensitive(d))
 	}
@@ -1035,6 +1039,7 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	if want != have {
 		add("display", want, have)
 	}
+	s.modelDrift(sb, add)
 	return out
 }
 
@@ -1249,19 +1254,31 @@ func ruleText(decision, kind string, hosts, methods, paths []string) string {
 	return s
 }
 
-// desiredPorts returns the port specs of an entry. Validate checked them.
+// desiredPorts returns the ports of an entry, with one spec for each port
+// of a range. Validate checked them. The ports with a host port come
+// first, so that a free host port never takes the host port of another
+// port of the entry.
 func desiredPorts(s *Spec) []portfwd.Spec {
-	var out []portfwd.Spec
+	var fixed, free []portfwd.Spec
 	for _, p := range s.Ports {
-		if spec, err := portfwd.ParseSpec(p); err == nil {
-			out = append(out, spec)
+		specs, err := portfwd.ParseSpec(p)
+		if err != nil {
+			continue
+		}
+		for _, spec := range specs {
+			if spec.HostPort == 0 {
+				free = append(free, spec)
+			} else {
+				fixed = append(fixed, spec)
+			}
 		}
 	}
-	return out
+	return append(fixed, free...)
 }
 
 // portRequest returns the publish request of a port spec. With no host
-// address, the daemon uses 127.0.0.1.
+// address, the daemon uses 127.0.0.1. With the host port 0, it selects a
+// free host port.
 func portRequest(p portfwd.Spec) api.Port {
 	out := api.Port{HostPort: int(p.HostPort), GuestPort: int(p.GuestPort), Protocol: ptr(api.PortProtocolTcp)}
 	if p.HostIP.IsValid() {
@@ -1287,12 +1304,26 @@ func apiMapping(p api.Port) portfwd.Mapping {
 }
 
 // diffPorts returns the ports of want that are not published, and the
-// published ports that overlap a port of want with another mapping.
+// published ports that overlap a port of want with another mapping. A port
+// of want with a free host port is published when its guest port has a host
+// port on the same host address. A port that the daemon published itself
+// (ports.auto_publish) goes away with its program, so it is in add: the
+// publish of the same port keeps it.
 func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove []api.Port) {
 	removed := make([]bool, len(have))
 	for _, w := range want {
 		m := w.Mapping()
-		if slices.ContainsFunc(have, func(h api.Port) bool { return apiMapping(h).SameAs(m) }) {
+		i := slices.IndexFunc(have, func(h api.Port) bool {
+			hm := apiMapping(h)
+			if w.HostPort == 0 {
+				return hm.SameGuest(m)
+			}
+			return hm.SameAs(m)
+		})
+		if i >= 0 {
+			if have[i].Auto != nil && *have[i].Auto {
+				add = append(add, portRequest(w))
+			}
 			continue
 		}
 		add = append(add, portRequest(w))
@@ -1306,8 +1337,20 @@ func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove []api.Port) {
 	return add, remove
 }
 
-// portText returns a port as text, for example 127.0.0.1:8080 -> 3000/tcp.
-func portText(p api.Port) string { return apiMapping(p).String() }
+// portText returns a port as text, for example 127.0.0.1:8080 -> 3000/tcp,
+// or 127.0.0.1:(free port) -> 3000/tcp when the daemon selects the host
+// port.
+func portText(p api.Port) string {
+	m := apiMapping(p)
+	if m.HostPort != 0 {
+		return m.String()
+	}
+	host := m.HostIP.String()
+	if m.HostIP.Is6() {
+		host = "[" + host + "]"
+	}
+	return fmt.Sprintf("%s:(free port) -> %d/%s", host, m.GuestPort, portfwd.ProtocolTCP)
+}
 
 // portLoopback tells if a port listens on a loopback address only.
 func portLoopback(p api.Port) bool { return apiMapping(p).HostIP.IsLoopback() }

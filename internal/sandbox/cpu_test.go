@@ -16,6 +16,8 @@ import (
 // and only a value that can be real.
 func TestGetCPUUsage(t *testing.T) {
 	te := newTestEnv(t)
+	// The disk check also reads the counters.
+	te.mi.diskInterval = time.Hour
 	var calls atomic.Int32
 	var answer atomic.Pointer[helperproto.ControlResponse]
 	te.drv.mu.Lock()
@@ -87,6 +89,8 @@ func TestGetCPUUsage(t *testing.T) {
 // does not call the helpers.
 func TestListUsage(t *testing.T) {
 	te := newTestEnv(t)
+	// The disk check also reads the counters.
+	te.mi.diskInterval = time.Hour
 	const running = maxUsageCalls + 3
 	var mu sync.Mutex
 	var active, most, calls int

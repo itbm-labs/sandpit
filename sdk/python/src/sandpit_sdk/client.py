@@ -28,8 +28,11 @@ from ._generated.api.sandboxes import connect_sandbox_display as _connect_displa
 from ._generated.api.sandboxes import connect_sandbox_ssh as _connect_ssh
 from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
+    AgentAdd,
+    AgentInfo,
     Approval,
     ApprovalAnswer,
+    BuildCacheClear,
     CustomSecretSpec,
     DaemonSettings,
     DaemonSettingsUpdate,
@@ -49,6 +52,8 @@ from ._generated.models import (
     McpLoginRequest,
     McpServer,
     McpServerSpec,
+    ModelCheck,
+    ModelCheckResult,
     NetworkConnection,
     NetworkRecord,
     Operation,
@@ -315,10 +320,61 @@ def _check_segments(url: str) -> None:
             )
 
 
+# The time that one request of wait waits for a change of the operation, in
+# seconds. It is shorter than the idle time after which many proxies close a
+# connection (60 s).
+_OPERATION_WAIT = 30
+
+
+class _OperationPoll:
+    # The parameters of the requests of wait, and the pauses between them, for
+    # Client and AsyncClient.
+
+    def __init__(self, ssh: bool, read_timeout: float | None, poll_min: float, poll_max: float) -> None:
+        self.wait = _OPERATION_WAIT
+        self.revision = 0
+        self._delay = poll_min
+        self._max = poll_max
+        self._start = 0.0
+        if ssh:
+            # The client has 4 ssh connections, and a request that waits
+            # would keep one of them from the other calls.
+            self.wait = 0
+        elif read_timeout is not None:
+            self.wait = max(0, min(self.wait, int(read_timeout / 2)))
+
+    def request(self, op_id: str) -> _ops.Call[Operation]:
+        self._start = time.monotonic()
+        return _ops.get_operation(op_id, self.wait, self.revision)
+
+    def pause(self, op: Operation) -> float:
+        # Returns the time to sleep before the next request, in seconds.
+        # An answer with nothing new comes at the end of the wait. When it
+        # comes sooner, the daemon stops: do not send requests in a loop.
+        if (
+            self.wait > 0
+            and isinstance(op.revision, int)
+            and (op.revision != self.revision or time.monotonic() - self._start >= self._delay)
+        ):
+            self.revision = op.revision
+            return 0
+        # An older daemon answers at once, and its operation has no revision.
+        delay = self._delay
+        self._delay = min(delay * 1.5, self._max)
+        return delay
+
+
 def _stream_timeout(t: httpx2.Timeout) -> httpx2.Timeout:
     # An event stream has no read time limit: the daemon can send nothing
     # for a long time.
     return httpx2.Timeout(None, connect=t.connect, pool=t.pool)
+
+
+def _profile_timeout(t: httpx2.Timeout, seconds: int | None) -> httpx2.Timeout:
+    # The daemon sends nothing while it records a CPU profile, 30 seconds by
+    # default.
+    read = None if t.read is None else t.read + (30 if seconds is None else seconds)
+    return httpx2.Timeout(read, connect=t.connect, write=t.write, pool=t.pool)
 
 
 def _no_body(_: Any) -> None:
@@ -507,6 +563,7 @@ class _Common:
         self.base_url = base_url(s.daemon)
         self.socket = s.daemon.socket if s.daemon.kind == "local" else ""
         self.remote = s.daemon.kind != "local"
+        self._ssh = s.daemon.kind == "ssh"
         self._poll_min = s.poll_min
         self._poll_max = s.poll_max
         self._max = s.max_response_bytes
@@ -805,6 +862,23 @@ class Client(_Common):
         """Start the operation that makes a sandbox again from its template and its kits."""
         return self._retry(lambda key: _ops.recreate_sandbox(id, req, key), idempotency_key)
 
+    def renew_lease(self, id: str, lease_id: str) -> None:
+        """Start the lease time of a builder sandbox again.
+
+        lease_id is the ID that the client gave in the create request
+        (builder.lease_id). When the lease ended, the call gives a
+        SandpitError with the code conflict.
+        """
+        self._execute(_ops.renew_lease(id, lease_id))
+
+    def release_builder(self, id: str, lease_id: str, *, keep: bool = False) -> Operation:
+        """End the lease of a builder sandbox at the end of a build.
+
+        With keep, the builder becomes an ordinary sandbox. You do not have
+        to wait for the end of the operation.
+        """
+        return self._execute(_ops.release_builder(id, lease_id, keep))
+
     def sandbox_kit(self, id: str) -> SandboxKit:
         """Get the kits of a sandbox and their state."""
         return self._execute(_ops.sandbox_kit(id))
@@ -1095,18 +1169,20 @@ class Client(_Common):
         return self._retry(lambda key: _ops.submit_operation_code(id, code, key), idempotency_key)
 
     def wait(self, op_id: str, *, on_progress: Callable[[Operation], None] | None = None) -> Operation:
-        """Poll a long operation until it succeeds or fails, and return the final operation.
+        """Wait until a long operation succeeds or fails, and return the final operation.
 
-        The interval starts at 50 ms and grows to 1 s (see poll_interval).
+        The daemon answers each request when the operation changes. With an
+        ssh:// host, and with an older daemon, wait polls the operation:
+        the interval starts at 50 ms and grows to 1 s (see poll_interval).
         on_progress gets the operation each time its state or its progress
         text changes. For a failed operation, wait raises a SandpitError
         with the code and the message of the operation error, and the
         operation in its operation attribute.
         """
-        delay = self._poll_min
+        poll = _OperationPoll(self._ssh, self._http.timeout.read, self._poll_min, self._poll_max)
         last: tuple[str, str] | None = None
         while True:
-            op = self.get_operation(op_id)
+            op = self._execute(poll.request(op_id))
             now = (str(op.state), _progress(op))
             if on_progress is not None and now != last:
                 on_progress(op)
@@ -1115,8 +1191,8 @@ class Client(_Common):
                 return op
             if op.state == "failed":
                 raise error_from_operation(op)
-            time.sleep(delay)
-            delay = min(delay * 1.5, self._poll_max)
+            if (pause := poll.pause(op)) > 0:
+                time.sleep(pause)
 
     # Network policy.
 
@@ -1308,6 +1384,26 @@ class Client(_Common):
         """Start the operation that saves a sandbox as a template."""
         return self._retry(lambda key: _ops.save_template(req, key), idempotency_key)
 
+    def export_template(self, id: str) -> ByteStream:
+        """Return a template as a tar stream: an OCI image layout that is also a Docker archive.
+
+        id is an ID, a digest or a reference. The daemon first looks for
+        secrets in the image, and gives a SandpitError with the code conflict
+        when it finds one. An error in the middle breaks the connection, and
+        the read of the stream fails. Close the stream at the end.
+        """
+        return self._open_stream(_ops.export_template(id))
+
+    def push_template(self, template: str, destination: str, *, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that copies a template to a registry.
+
+        The daemon uses the registry logins of the host user. template is an
+        ID, a digest or a reference, and destination is the reference in the
+        registry. The daemon first looks for secrets in the image, as in
+        export_template.
+        """
+        return self._retry(lambda key: _ops.push_template(template, destination, key), idempotency_key)
+
     def delete_template(self, id: str) -> None:
         """Remove a template."""
         self._execute(_ops.delete_template(id))
@@ -1336,9 +1432,25 @@ class Client(_Common):
         """Get the disk use of the daemon."""
         return self._execute(_ops.disk_usage())
 
+    def daemon_profile(self, kind: str = "cpu", *, seconds: int | None = None) -> ByteStream:
+        """Record a performance profile of the daemon, in the format of the Go tool pprof.
+
+        kind is "cpu", "heap" or "goroutine". seconds is the time of a CPU
+        profile (1 to 120, the default is 30), and the call takes that time.
+        Only a client of the local socket can get a profile. The profile has
+        no secrets. Close the stream at the end.
+        """
+        kw = _ops.daemon_profile(kind, seconds)
+        kw["timeout"] = _profile_timeout(self._http.timeout, seconds)
+        return self._open_stream(kw)
+
     def clear_mirror(self) -> int:
         """Remove the cached registry data of the mirror. Return the number of freed bytes."""
         return self._execute(_ops.clear_mirror())
+
+    def clear_build_cache(self) -> BuildCacheClear:
+        """Remove the builder sandboxes that keep the build cache and that no build uses."""
+        return self._execute(_ops.clear_build_cache())
 
     def daemon_settings(self) -> DaemonSettings:
         """Get the settings of the daemon."""
@@ -1386,6 +1498,28 @@ class Client(_Common):
     def driver_plugins(self) -> list[DriverPlugin]:
         """List the driver plugins."""
         return self._execute(_ops.driver_plugins())
+
+    # Agents.
+
+    def list_agents(self) -> list[AgentInfo]:
+        """List the built-in agents and the agents of the user."""
+        return self._execute(_ops.list_agents())
+
+    def agent(self, name: str) -> AgentInfo:
+        """Get an agent. definition is the text of the agent file of the user."""
+        return self._execute(_ops.agent(name))
+
+    def add_agent(self, req: AgentAdd | Mapping[str, Any], *, idempotency_key: str | None = None) -> AgentInfo:
+        """Add an agent from the text of an agent file."""
+        return self._retry(lambda key: _ops.add_agent(req, key), idempotency_key)
+
+    def remove_agent(self, name: str) -> None:
+        """Remove the agent file of an agent."""
+        self._execute(_ops.remove_agent(name))
+
+    def check_model(self, req: ModelCheck | Mapping[str, Any]) -> ModelCheckResult:
+        """Check the model server of a new sandbox. With list, get the models of the server."""
+        return self._execute(_ops.check_model(req))
 
     # Kits.
 
@@ -1686,6 +1820,14 @@ class AsyncClient(_Common):
         """Start the operation that makes a sandbox again from its template and its kits."""
         return await self._retry(lambda key: _ops.recreate_sandbox(id, req, key), idempotency_key)
 
+    async def renew_lease(self, id: str, lease_id: str) -> None:
+        """Start the lease time of a builder sandbox again. See Client.renew_lease."""
+        await self._execute(_ops.renew_lease(id, lease_id))
+
+    async def release_builder(self, id: str, lease_id: str, *, keep: bool = False) -> Operation:
+        """End the lease of a builder sandbox. See Client.release_builder."""
+        return await self._execute(_ops.release_builder(id, lease_id, keep))
+
     async def sandbox_kit(self, id: str) -> SandboxKit:
         """Get the kits of a sandbox and their state."""
         return await self._execute(_ops.sandbox_kit(id))
@@ -1911,14 +2053,14 @@ class AsyncClient(_Common):
         *,
         on_progress: Callable[[Operation], None] | Callable[[Operation], Awaitable[None]] | None = None,
     ) -> Operation:
-        """Poll a long operation until it succeeds or fails. See Client.wait.
+        """Wait until a long operation succeeds or fails. See Client.wait.
 
         on_progress can be a function or a coroutine function.
         """
-        delay = self._poll_min
+        poll = _OperationPoll(self._ssh, self._http.timeout.read, self._poll_min, self._poll_max)
         last: tuple[str, str] | None = None
         while True:
-            op = await self.get_operation(op_id)
+            op = await self._execute(poll.request(op_id))
             now = (str(op.state), _progress(op))
             if on_progress is not None and now != last:
                 result = on_progress(op)
@@ -1929,8 +2071,8 @@ class AsyncClient(_Common):
                 return op
             if op.state == "failed":
                 raise error_from_operation(op)
-            await anyio.sleep(delay)
-            delay = min(delay * 1.5, self._poll_max)
+            if (pause := poll.pause(op)) > 0:
+                await anyio.sleep(pause)
 
     async def get_policy(self) -> Policy:
         """Get the policy preset and the approval settings."""
@@ -2078,6 +2220,14 @@ class AsyncClient(_Common):
         """Start the operation that saves a sandbox as a template."""
         return await self._retry(lambda key: _ops.save_template(req, key), idempotency_key)
 
+    async def export_template(self, id: str) -> AsyncByteStream:
+        """Return a template as a tar stream. See Client.export_template."""
+        return await self._open_stream(_ops.export_template(id))
+
+    async def push_template(self, template: str, destination: str, *, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that copies a template to a registry. See Client.push_template."""
+        return await self._retry(lambda key: _ops.push_template(template, destination, key), idempotency_key)
+
     async def delete_template(self, id: str) -> None:
         """Remove a template."""
         await self._execute(_ops.delete_template(id))
@@ -2098,9 +2248,19 @@ class AsyncClient(_Common):
         """Get the disk use of the daemon."""
         return await self._execute(_ops.disk_usage())
 
+    async def daemon_profile(self, kind: str = "cpu", *, seconds: int | None = None) -> AsyncByteStream:
+        """Record a performance profile of the daemon. See Client.daemon_profile."""
+        kw = _ops.daemon_profile(kind, seconds)
+        kw["timeout"] = _profile_timeout(self._http.timeout, seconds)
+        return await self._open_stream(kw)
+
     async def clear_mirror(self) -> int:
         """Remove the cached registry data of the mirror. Return the number of freed bytes."""
         return await self._execute(_ops.clear_mirror())
+
+    async def clear_build_cache(self) -> BuildCacheClear:
+        """Remove the builder sandboxes that keep the build cache and that no build uses."""
+        return await self._execute(_ops.clear_build_cache())
 
     async def daemon_settings(self) -> DaemonSettings:
         """Get the settings of the daemon."""
@@ -2139,6 +2299,26 @@ class AsyncClient(_Common):
     async def driver_plugins(self) -> list[DriverPlugin]:
         """List the driver plugins."""
         return await self._execute(_ops.driver_plugins())
+
+    async def list_agents(self) -> list[AgentInfo]:
+        """List the built-in agents and the agents of the user."""
+        return await self._execute(_ops.list_agents())
+
+    async def agent(self, name: str) -> AgentInfo:
+        """Get an agent. definition is the text of the agent file of the user."""
+        return await self._execute(_ops.agent(name))
+
+    async def add_agent(self, req: AgentAdd | Mapping[str, Any], *, idempotency_key: str | None = None) -> AgentInfo:
+        """Add an agent from the text of an agent file."""
+        return await self._retry(lambda key: _ops.add_agent(req, key), idempotency_key)
+
+    async def remove_agent(self, name: str) -> None:
+        """Remove the agent file of an agent."""
+        await self._execute(_ops.remove_agent(name))
+
+    async def check_model(self, req: ModelCheck | Mapping[str, Any]) -> ModelCheckResult:
+        """Check the model server of a new sandbox. With list, get the models of the server."""
+        return await self._execute(_ops.check_model(req))
 
     async def list_kits(self) -> list[Kit]:
         """List the kits in the kit store."""

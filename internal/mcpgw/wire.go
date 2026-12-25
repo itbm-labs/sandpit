@@ -183,6 +183,9 @@ type ServiceOptions struct {
 	Bus *events.Bus
 	// Logger gets the log lines of the Service. Nil means no log.
 	Logger *slog.Logger
+	// UserAgent tells if name is an agent of the user (package agentdef),
+	// for the agent list of a server. Nil means that the user has none.
+	UserAgent func(name string) bool
 }
 
 // Service is the MCP gateway of the daemon. Its methods are safe for
@@ -351,7 +354,7 @@ func (s *Service) Put(srv mcpdef.Server) (mcpdef.Server, error) {
 	if err := mcpdef.Validate(srv); err != nil {
 		return mcpdef.Server{}, err
 	}
-	if err := checkNames(srv); err != nil {
+	if err := s.checkNames(srv); err != nil {
 		return mcpdef.Server{}, err
 	}
 	var oldImage string
@@ -370,13 +373,13 @@ func (s *Service) Put(srv mcpdef.Server) (mcpdef.Server, error) {
 }
 
 // checkNames checks the names that mcpdef checks only for their syntax:
-// each agent must be an agent of Sandpit, and the image must be a template
-// reference.
-func checkNames(srv mcpdef.Server) error {
+// each agent must be an agent of Sandpit or of the user, and the image must
+// be a template reference.
+func (s *Service) checkNames(srv mcpdef.Server) error {
 	for _, a := range srv.Agents {
-		if _, ok := agents.Lookup(a); !ok {
+		if _, ok := agents.Lookup(a); !ok && (s.opts.UserAgent == nil || !s.opts.UserAgent(a)) {
 			return &mcpdef.FieldError{Field: "agents",
-				Msg: fmt.Sprintf("the agent %s is not known: use the name of an agent of Sandpit, for example claude or codex", strconv.Quote(cleanText(a, 64)))}
+				Msg: fmt.Sprintf("the agent %s is not known: use the name of an agent, for example claude or codex (sandpit agent ls shows them)", strconv.Quote(cleanText(a, 64)))}
 		}
 	}
 	if srv.Image != "" {

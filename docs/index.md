@@ -41,6 +41,13 @@ Control the network and the credentials:
 - [MCP servers](mcp.md): give an agent MCP servers, and keep their
   credentials on the host.
 
+Select and change the agent:
+
+- [Agents](agents.md): the built-in agents, their logins, and an agent of
+  your own with one YAML file.
+- [Local models](local-models.md): use an agent with a model on your
+  computer, for example with Ollama.
+
 Change what is in a sandbox:
 
 - [Templates](templates.md): the images of the sandboxes, your own images

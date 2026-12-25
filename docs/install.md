@@ -1022,8 +1022,9 @@ happens once for each Sandpit version.
 - A build takes some minutes. The builder sandbox needs about 9 GB of free
   disk until the build ends.
 - The network policy must allow the hosts of the build: Docker Hub, and
-  `registry.npmjs.org` or `prod.download.cli.kiro.dev`. The `balanced`
-  preset does not allow `prod.download.cli.kiro.dev`. See
+  `registry.npmjs.org` or the download host of the vendor. The `balanced`
+  preset does not allow the download hosts of `antigravity`, `cursor`,
+  `grok` and `kiro`. See
   [Network hosts of the build](templates.md#network-hosts-of-the-build).
 
 To change an agent template, see
@@ -1198,7 +1199,8 @@ To remove only the package and keep your data, stop the daemon with
   mirror
 - the secrets of the daemon and the credentials of the saved hosts, also the
   ones in the keychain
-- the settings, the network policy, your hooks, the API tokens and the logs
+- the settings, your [agent files](agents.md#your-own-agents), the network
+  policy, your hooks, the API tokens and the logs
 - the user service of the daemon
 - the `Include` line of `sandpit editor` in `~/.ssh/config`
 - the [folders of Sandpit](configuration.md#files-and-folders)

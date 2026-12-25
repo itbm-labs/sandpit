@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
@@ -42,6 +41,10 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 	if sb.State == StateRemoving {
 		return nil, newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
 	}
+	if sb.Builder != nil && !sb.Builder.InUse {
+		// Nothing would stop it again.
+		return nil, newError(CodeConflict, "Start a build: sandpit template build", "sandbox %s keeps the build cache; only a build starts it", sb.Name)
+	}
 	return m.runOp(OpStart, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		if err := lockEntry(ctx, e); err != nil {
 			return nil, nil, err
@@ -51,9 +54,10 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 			return nil, nil, xerr
 		}
 		err := m.doStart(ctx, e, opID)
-		sb, _ := m.snapshot(e)
-		// The answer shows the ports that failed to open.
-		sb.PortStatus = m.portStatus(e)
+		sb := m.answer(e)
+		if err == nil {
+			m.warnModel(ctx, sb)
+		}
 		return sb, nil, err
 	})
 }
@@ -164,6 +168,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if tpl, err = m.templateArtefact(ctx, e, drv, tpl, progress); err != nil {
 		return fail(err)
 	}
+	if m.refreshModel(ctx, e) {
+		sb, ag = m.snapshot(e)
+	}
 	if m.ensureServices(e, tpl) {
 		sb, ag = m.snapshot(e)
 	}
@@ -204,6 +211,8 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// and Prepare at a create does not need the files.
 	spec.Guest.Files = m.startFiles(sb)
 	spec.Guest.Context = m.contextFiles(sb, spec.Guest.AgentHome)
+	spec.Guest.Seeds = m.seedFiles(sb)
+	m.modelFiles(sb, spec)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		m.kitStopped(e)
@@ -261,16 +270,22 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 // the sandbox got a binding. The caller holds the operation lock.
 func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	m.mu.Lock()
-	agentName, helper, kit := e.sb.Agent, e.sb.Helper, e.sb.Kit != nil
+	// The definition and the model server do not change after the create.
+	who := &Sandbox{Agent: e.sb.Agent, Definition: e.sb.Definition, Model: e.sb.Model.clone()}
+	helper, kit, none := e.sb.Helper, e.sb.Kit != nil, e.sb.NoCredentials
 	m.mu.Unlock()
-	ag, ok := agents.Lookup(agentName)
-	if !ok || tpl == nil {
+	if tpl == nil || none {
 		return false
 	}
-	if !kit {
+	labels := tpl.Config.Labels
+	if kit {
 		// A kit sandbox does not use the agent labels of its kit image,
 		// as at create.
-		ag = ag.WithLabels(tpl.Config.Labels)
+		labels = nil
+	}
+	ag, ok := who.adapter(labels)
+	if !ok {
+		return false
 	}
 	services, _ := availableServices(ag.Services)
 	if helper != nil {
@@ -280,6 +295,7 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 		return false
 	}
 	var added []string
+	changed := false
 	m.mu.Lock()
 	if !e.gone {
 		creds := &credentials.Sandbox{Name: e.sb.Name, Bindings: []credentials.Binding{}}
@@ -287,7 +303,8 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 			creds.Bindings = slices.Clone(e.sb.Creds.Bindings)
 		}
 		before := len(creds.Bindings)
-		if creds.EnsureServices(services) {
+		ensured := creds.EnsureServices(services)
+		if changed = creds.SetKeyOnly(ag.KeyOnly) || ensured; changed {
 			for _, b := range creds.Bindings[before:] {
 				added = append(added, b.Service)
 			}
@@ -304,11 +321,14 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	}
 	name := e.sb.Name
 	m.mu.Unlock()
-	if len(added) == 0 {
+	if !changed {
 		return false
 	}
 	if err := m.save(e); err != nil {
 		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
+	}
+	if len(added) == 0 {
+		return false
 	}
 	m.log.Info("the sandbox got new credential services", "sandbox", name, "services", added)
 	return true
@@ -333,7 +353,7 @@ func (m *manager) ensureCustom(e *entry) bool {
 	}
 	changed := false
 	m.mu.Lock()
-	if !e.gone {
+	if !e.gone && !e.sb.NoCredentials {
 		// A copy, so that a snapshot of before does not change.
 		creds := &credentials.Sandbox{Name: e.sb.Name, Bindings: []credentials.Binding{}}
 		if e.sb.Creds != nil {
@@ -468,13 +488,13 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	if m.gitIdentity != nil {
 		gitName, gitEmail = m.gitIdentity(ctx)
 	}
-	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
+	cmd := sb.agentCommand(ag)
 	user, home, uid, gid := m.agentIdentity(sb)
-	browser := m.browserShim() && oc.BrowserShimAllowed() && sb.Helper == nil
+	browser := m.browserShim() && oc.BrowserShimAllowed() && sb.Helper == nil && sb.Builder == nil
 	// In clone mode, the agent starts after the clone (finishClone). A
-	// helper sandbox has no agent session. In a kit sandbox, the agent
-	// starts after the kits (runKitPhases).
-	autostart := !needsClone(sb) && sb.Helper == nil && sb.Kit == nil
+	// helper sandbox and a builder sandbox have no agent session. In a kit
+	// sandbox, the agent starts after the kits (runKitPhases).
+	autostart := !needsClone(sb) && sb.Helper == nil && sb.Builder == nil && sb.Kit == nil
 	registryMirror := m.registryMirror()
 	if sb.Helper != nil {
 		// A helper sandbox has no Docker Engine, so it needs no mirror.
@@ -501,9 +521,11 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			AgentGID:       gid,
 			AgentHome:      home,
 			Workdir:        sb.Workdir,
+			StartDir:       sb.StartDir,
+			MakeStartDir:   makeStartDir(sb),
 			AgentCommand:   cmd,
 			AgentAutostart: autostart,
-			Env:            guestEnv(sb, ag, m.sec, m.custom, browser, m.mcpGuestEnv(sb)),
+			Env:            guestEnv(sb, ag, m.sec, m.custom, browser, docker, m.mcpGuestEnv(sb)),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
 			Docker:         docker,
@@ -513,6 +535,8 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Review:         reviewConfig(sb),
 			RegistryMirror: registryMirror,
 			Display:        displayConfig(sb),
+
+			DockerContainerCA: docker && m.settings().DockerContainerCAEnabled(),
 		},
 		ReviewPrune: m.reviewPrune(sb),
 		CACertPEM:   slices.Clone(m.caPEM),
@@ -568,16 +592,21 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 // environment cannot change the MCP variables. BROWSER is
 // guestproto.BrowserShim when browser is true (the BROWSER shim of the
 // guest is on), so the adapter or the user can give another value. With
-// SSH agent forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and
-// the user environment cannot change it. With a display, DISPLAY is
-// guestproto.DisplayName, and the user environment cannot change it.
-func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool, mcp map[string]string) map[string]string {
+// docker, NO_PROXY is netconf.NoProxyDocker. With SSH agent forwarding,
+// SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and the user environment
+// cannot change it. With a display, DISPLAY is guestproto.DisplayName, and
+// the user environment cannot change it.
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser, docker bool, mcp map[string]string) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env[k] = netconf.ProxyURL
 	}
-	env["NO_PROXY"] = netconf.NoProxy
-	env["no_proxy"] = netconf.NoProxy
+	noProxy := netconf.NoProxy
+	if docker {
+		noProxy = netconf.NoProxyDocker
+	}
+	env["NO_PROXY"] = noProxy
+	env["no_proxy"] = noProxy
 	if sb.Creds != nil {
 		maps.Copy(env, sb.Creds.EnvWith(store, custom))
 	}
@@ -585,6 +614,7 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 		env["BROWSER"] = guestproto.BrowserShim
 	}
 	maps.Copy(env, ag.Env)
+	maps.Copy(env, modelEnv(sb, env, custom))
 	maps.Copy(env, sb.Env)
 	maps.Copy(env, helperSecretEnv(sb))
 	maps.Copy(env, mcp)
@@ -667,8 +697,7 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		case sb.AutoRemove:
 			keep = fmt.Sprintf("The daemon did not remove sandbox %[1]s, because it did not run. To remove it, run: sandpit rm %[1]s", sb.Name)
 		}
-		sb, _ = m.snapshot(e)
-		sb.PortStatus = m.portStatus(e)
+		sb = m.answer(e)
 		if keep != "" {
 			sb.Warnings = append(sb.Warnings, keep)
 		}
@@ -753,7 +782,7 @@ func (m *manager) doStopFor(ctx context.Context, e *entry, timeout time.Duration
 	}
 	err := drv.Stop(ctx, sb.ID, timeout)
 	if rt != nil {
-		rt.stop(guardGrace)
+		rt.stop()
 	}
 	m.mu.Lock()
 	if e.rt == rt {
@@ -929,7 +958,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 			serr = drv.Stop(ctx, sb.ID, removeStopTimeout)
 		}
 		if rt != nil {
-			rt.stop(guardGrace)
+			rt.stop()
 		}
 		m.mu.Lock()
 		if e.rt == rt {
@@ -959,7 +988,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		if err := m.pol.ForgetSandbox(sb.Name); err != nil {
 			return nil, policyFail(err)
 		}
-		_ = m.setTemplateRules(sb.Name, nil)
+		_ = m.setTemplateRules(sb.Name, nil, nil)
 	}
 	broken = RepairRemove
 	// The OAuth placeholders go with the secrets, so that a new sandbox
@@ -999,6 +1028,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	m.gw.Forget(sb.ID)
 	m.mu.Lock()
 	e.gone = true
+	m.stopLeaseLocked(e)
 	delete(m.byID, sb.ID)
 	if m.byName[sb.Name] == e {
 		delete(m.byName, sb.Name)
@@ -1012,8 +1042,12 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	// The template that the import of a moved sandbox made goes with it
 	// (move_import.go).
 	m.removeMovedTemplate(sb)
-	// The sandbox can be the last user of a template that lost its tag.
+	// The sandbox can be the last user of a template that lost its tag, or
+	// of the template of an agent file that changed.
 	m.goBackground(m.pruneTemplates)
+	if sb.Definition != nil && sb.Definition.Build != nil {
+		m.goBackground(func() { m.pruneAgentTemplates(sb.Agent) })
+	}
 	return warnings, nil
 }
 

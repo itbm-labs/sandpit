@@ -14,9 +14,9 @@ that you change:
 | Backends | [gVisor](#oci-spec), [microVMs](#microvm-backend), [Windows](#windows), [driver plug-ins](#driver-plug-ins) |
 | Docker Engine in a sandbox | [Docker Engine on gVisor](#docker-engine-on-gvisor), [registry mirror](#registry-mirror) |
 | Workspaces | [File event replay](#file-event-replay), [clone mode](#clone-mode), [review mode](#review-mode) |
-| Templates and kits | [Official agent templates](#official-agent-templates), [template save](#template-save), [kits](#kits) |
+| Agents, templates and kits | [Agent files](#agent-files), [official agent templates](#official-agent-templates), [template save](#template-save), [kits](#kits) |
 | Network | [Published ports](#published-ports), [organisation policy and hooks](#organisation-policy-and-hooks) |
-| Credentials | [Credential services](#credential-services), [rate limits](#rate-limits-of-bindings), [OAuth logins](#oauth-logins), [credential helpers](#credential-helpers), [SSH agent forwarding](#ssh-agent-forwarding) |
+| Credentials | [Credential services](#credential-services), [session tokens](#session-tokens), [rate limits](#rate-limits-of-bindings), [OAuth logins](#oauth-logins), [credential helpers](#credential-helpers), [SSH agent forwarding](#ssh-agent-forwarding) |
 | MCP | [MCP gateway](#mcp-gateway), [MCP server](#mcp-server) |
 | Other computers | [API tokens and scopes](#api-tokens-and-scopes), [remote daemons](#remote-daemons), [move](#move) |
 | Clients | [Desktop app](#desktop-app), [terminal dashboard and SDKs](#terminal-dashboard-and-sdks), [SSH endpoint and editors](#ssh-endpoint-and-editors), [display](#display) |
@@ -112,7 +112,7 @@ self-hosted runner or a person on a real host tests these parts:
 | Driver plug-in | the program of `drivers.plugins` | the user of the daemon | a backend over gRPC; it starts a helper for each sandbox (see [Driver plug-ins](#driver-plug-ins)) |
 | Credential helper | `sandpit-credential-<name>` | the user of the daemon | one short process for each `get`, `list` or `version` call (see [Credential helpers](#credential-helpers)) |
 | MCP helper sandbox | a sandbox: a helper and a guest, as above | as a sandbox | runs a local MCP server for its parent sandbox (see [Helper sandboxes](#helper-sandboxes)) |
-| Kit builder sandbox | a sandbox from `--base` | as a sandbox | builds a kit folder with Docker buildx for `sandpit kit build`; it goes at the end of the build |
+| Builder sandbox | a sandbox from `--base` | as a sandbox | builds an image with Docker for `sandpit template build` and `sandpit kit build`; the daemon stops it at the end of the build and keeps its disk (see [Builder sandboxes](#builder-sandboxes)) |
 | SFTP server | `sandpit-init` with the program name `sandpit-sftp-server` | the guest, as the SSH user | the SFTP subsystem of one SSH session (see [SSH endpoint and editors](#ssh-endpoint-and-editors)) |
 | Remote bridge | `sandpit system dial-stdio` | the user of the daemon; `sshd` starts it | connects an SSH session to the remote socket (see [Remote daemons](#remote-daemons)) |
 | MCP server | `sandpit mcp serve` | the user | an MCP server for an MCP client on the host; an API client of the daemon (see [MCP server](#mcp-server)) |
@@ -136,6 +136,7 @@ their job object, and Windows ends the job when the daemon ends.
   env-trust.json        accepted environment files and plan digests, mode 0600
   desktop.yaml          desktop app settings; the daemon does not read them
   tokens.json           API tokens: ID, name, scope and SHA-256 hash, no value, mode 0600
+  agents/<name>.yaml    agent files of the user (package agentdef), mode 0600
   mcp.yaml              MCP server definitions with no secret values, mode 0600
   kit-grants.json       kit grants (trust data), mode 0600
   secret-helpers.json   helper and key of each helper secret, no values, mode 0600
@@ -146,6 +147,8 @@ their job object, and Windows ends the job when the daemon ends.
   oauth-placeholders.json
                         placeholders of OAuth logins (no tokens), mode 0600
   org-policy.json       digest and serial of the last valid organisation bundle
+  agent-builds/<name>.log
+                        output of the last build of an agent file (at most 8 MiB)
 <data>/mirror/          cache of the registry mirror, by digest
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
@@ -181,8 +184,8 @@ their job object, and Windows ends the job when the daemon ends.
   helper.pid            helper process ID
   guest.pid             runsc sandbox process ID
   helper.sock           helper socket (helperproto)
-  guest/                /run/sandpit in the guest; guest/agent.sock is the guest agent.
-                        The helper empties it at start and gives it to guest root, mode 0700.
+  guest/                guest/agent.sock is the guest agent. The helper empties the folder
+                        at start, and listens there. The guest does not see it, mode 0700.
   runsc/                runsc --root
   bundle/config.json    OCI spec (helper writes)
   rootfs/               overlay mount point, in the mount namespace of the helper
@@ -351,12 +354,13 @@ the command line of the process. There are two special cases:
       `internal/vmm/vmmconf` (the `vmm.json` format) and
       `internal/vmm/diskusage`, so the daemon does not link the network
       stack.
-4. Rootless, the guest agent socket belongs to guest root (a subordinate
-   ID). `Driver.DialGuest` runs `sandpit-vmm connect` in a new user namespace
-   with the outer maps. That process connects to the socket and sends the
-   connected socket back over a socket pair. With root, the driver dials the
-   socket directly. Each dial costs one short process, so the manager keeps
-   one guest session open.
+4. `Driver.DialGuest` connects to `guest/agent.sock`, the socket of the
+   helper. The helper sends each connection to the guest agent as a file
+   descriptor (package `connpass`). In a sandbox of an older helper, the
+   guest agent made this socket, so with no root it belongs to a
+   subordinate ID. Then the driver runs `sandpit-vmm connect` in a new user
+   namespace with the outer maps. That process connects to the socket and
+   sends the connected socket back over a socket pair.
    In the same way, `Driver.DiskUsage` runs `sandpit-vmm du` and removals
    run `sandpit-vmm rm`: the guest can make folders that the host user
    cannot read or remove (a folder of guest root with mode 0700, or a
@@ -373,9 +377,11 @@ the command line of the process. There are two special cases:
    3. Writes `bundle/config.json` (see "OCI spec") with the network namespace
       path `/proc/<helper pid>/ns/net`. runsc makes a new network namespace if
       the spec has none, so the path is necessary.
-   4. Starts `runsc run`, listens on `helper.sock`, jails itself
-      (`applyJail`), and runs the network stack on the TAP device. The jail,
-      on all threads:
+   4. Listens on `helper.sock` and on `guest/agent.sock`, starts `runsc run`,
+      jails itself (`applyJail`), and runs the network stack on the TAP
+      device. runsc gives one end of a socket pair to the guest agent
+      (`--pass-fd=3:3`). The helper sends the connections of
+      `guest/agent.sock` over the other end. The jail, on all threads:
       - Landlock: read and write, and make folders and regular files, in the
         runtime folder of the sandbox only. No devices, FIFOs, sockets or
         links, and no execution. With no Landlock (Linux before 5.13), a
@@ -570,7 +576,7 @@ from the network after the daemon starts. The rules are:
 
 ## OCI spec
 
-- Process: `/.sandpit/bin/sandpit-init` as UID 0, cwd `/`, the image
+- Process: `/.sandpit/bin/sandpit-init -conns-fd=3` as UID 0, cwd `/`, the image
   environment plus `PATH` if the image has none. No terminal.
 - Hostname: the sandbox name.
 - Root: `rootfs/`, read-write. runsc flag `--overlay2=none`, so that writes go
@@ -581,12 +587,9 @@ from the network after the daemon starts. The rules are:
   - `/sys/fs/cgroup`, read-only, or read-write when Docker is on.
   - `/.sandpit` from `guest-files/`, read-only.
   - `/.sandpit/bin/sandpit-init` from the host `sandpit-init` binary, read-only.
-  - `/run/sandpit` from `<runtime>/sb/<id>/guest/`, read-write. runsc flag
-    `--host-uds=create` lets the guest agent make its socket there.
   - `/run/sandpit-ssh`: a tmpfs of 64 KiB (`nosuid`, `nodev`, `noexec`, mode
-    700), also with no SSH agent forwarding. With `--host-uds=create`, a
-    socket on the root file system or in `/run/sandpit` would be a socket
-    file on the host. A mount of the user cannot cover this path.
+    700), also with no SSH agent forwarding. A mount of the user cannot
+    cover this path.
   - `/run/sandpit-browser`: a tmpfs of 64 KiB (`nosuid`, `nodev`,
     `noexec`, mode 755) for the socket and the link of the BROWSER shim,
     for the same reason (see [OAuth logins](#oauth-logins)). It stays
@@ -604,7 +607,14 @@ from the network after the daemon starts. The rules are:
     [Clone mode](#clone-mode)).
   - The shadow folders, after the workspace.
   - `/var/lib/docker` from `docker/`, when Docker is on.
-- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=create --overlay2=none --allow-suid`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write --in-sandbox-cgroup=v2` when Docker is on, and the settings `extra_flags`. runsc has no flag for the total memory of the guest.
+- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=none --overlay2=none --allow-suid`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write --in-sandbox-cgroup=v2` when Docker is on, and the settings `extra_flags`. runsc has no flag for the total memory of the guest.
+- `--host-uds=none` keeps the Unix sockets of the guest in the memory of
+  gVisor. With `--host-uds=create`, each Unix socket of the guest is a
+  socket file on the host. runsc then binds it with its full host path, and
+  a path of 108 bytes or more gives `EINVAL` (gVisor issue 1003). A path in
+  a container below `/var/lib/docker` is about 90 bytes longer on the host,
+  so PostgreSQL and MariaDB did not start. The sockets were also visible to
+  host programs in the workspace.
 - Resources: `linux.resources` has the memory limit, the CPU quota
   (`cpus * 100000` over a period of 100000) and a PID limit of 4096
   (`vmmconf.PidsLimit`). With root, runsc applies them in the cgroup
@@ -635,6 +645,15 @@ from the network after the daemon starts. The rules are:
   with a stop timeout of 1 second. The overlay upper folder has no size of
   its own, so the guest can go above the limit by what it writes before the
   stop.
+  A scan visits each file on the disk (`DiskUsage`): 150,000 files take
+  about 0.25 seconds of a CPU. So `scanDisk` leaves out a scan when the
+  sandbox used less than 1 percent of a CPU since the last one, or when the
+  last one took more than 2 percent of the time since then. It never leaves
+  out a scan when the host lost more than 64 MiB of free disk space (or a
+  quarter of the space up to the limit), when the last scan is more than
+  5 minutes old, or for a busy sandbox in the last tenth of its limit. For
+  a sandbox that started above its limit, the limit here is the use at
+  which the run stops.
 - Start above the disk limit: the start works, so that the user can rescue
   the data (`admitDisk`). The run stops when the disk uses more than the
   use at the start plus a margin: 5 percent of the limit, at least 64 MiB
@@ -705,14 +724,20 @@ The manager builds `guestproto.Config.Env`:
 - `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy`: `netconf.ProxyURL`.
 - `NO_PROXY`, `no_proxy`: `netconf.NoProxy`. It has the loopback names and
   `registry.sandpit.internal`, so that Docker Engine reaches the registry
-  mirror directly.
+  mirror directly. With Docker on, it is `netconf.NoProxyDocker`, which also
+  has `172.16.0.0/12`. A client in the sandbox then connects directly to the
+  address of a container, because the gateway cannot reach the container.
 - `BROWSER=/run/sandpit-browser/sandpit-browser`, only when the setting
   `oauth.browser_shim` is on. It comes before the adapter and the user
   environment, so the user environment can change it.
 - The credential placeholders: `credentials.Sandbox.EnvWith`. It gives the
   variables of the built-in services and of the custom secrets. A custom
   secret variable wins over a variable of a built-in service.
-- The adapter environment, then the user environment (`--env`).
+- The adapter environment, then the user environment (`--env` and
+  `--env-file`). The user environment wins over a placeholder. So the CLI
+  refuses a credential variable that it would copy from the shell or from a
+  file (`checkCopiedEnv`): only a value that the user types can replace a
+  placeholder.
 - `SANDPIT=1`, `SANDPIT_SANDBOX=<name>`.
 - `SSH_AUTH_SOCK=/run/sandpit-ssh/agent.sock`, only when the sandbox
   forwards the SSH agent. The user environment cannot change it.
@@ -742,6 +767,25 @@ replace a value that the Config already has.
 - The text has no value from the guest or from a repository. The workspace
   path goes in the text only when it has no control character and no
   backquote.
+
+## Start folder and network rules of a create
+
+`SandboxCreate.workdir` gives the start folder of the agent, of an exec with
+no folder and of an SSH session. The state file has it as `start_dir`, and
+the API gives it as `workdir`. `Sandbox.Workdir` stays the workspace or the
+clone, because the shadow folders, the clone and a move start from it.
+
+- The manager checks a folder in a mount through an `os.Root` of the mount
+  source, so a link in the workspace cannot lead the check out of it.
+- `guestproto.Config.MakeStartDir` tells the guest to make the folder. It is
+  false for a folder in a mount or in the clone: the guest must not make a
+  folder on the host, and `git clone` needs an empty target.
+- When the folder does not exist, the guest agent uses `Workdir`.
+
+`allow_network` and `deny_network` become user rules with the scope of the
+sandbox. The manager adds them before the create operation starts, so a bad
+rule fails the request, and the first connection of the sandbox obeys them.
+When the create fails, the manager removes only the rules that it added.
 
 ## Sessions with the helper and the guest
 
@@ -795,8 +839,9 @@ replace a value that the Config already has.
    [Docker Engine on gVisor](#docker-engine-on-gvisor)). This step runs
    before the agent listens, so that the first hello answer has its limited
    features.
-4. Listen on `/run/sandpit/agent.sock` (gVisor) or on vsock port 1024
-   (microVM).
+4. Listen for the connections of the daemon: on the file descriptor of
+   `-conns-fd` (gVisor, see [Startup of a gVisor
+   sandbox](#startup-of-a-gvisor-sandbox)) or on vsock port 1024 (microVM).
 5. Run the boot steps: the Sandpit CA, the agent user, the working folder,
    the Git identity, the SSH agent socket, the BROWSER shim and the agent
    files (for example the OAuth credential file of the agent). An error in
@@ -839,6 +884,12 @@ Kits, the SSH endpoint and the display add six more optional calls:
 | `ssh-server.serve` | `ssh-server` | One SSH connection. The guest agent is the SSH server. |
 | `display.status` | `display` | The state of the virtual display (`DisplayStatus`). |
 | `display.connect` | `display` | One RFB connection to the VNC server of the guest. |
+
+The listening ports add one more optional call:
+
+| Call | Feature | Use |
+| --- | --- | --- |
+| `port.watch` | `port-watch` | A stream of the TCP ports that programs of the guest listen on (`PortList`). |
 
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
@@ -910,12 +961,15 @@ The netstack of gVisor has no full netfilter. Thus the gVisor driver sets
 the Docker flags, and `sandpit-init` sets none of its own. The guest config
 of a Docker sandbox has:
 
-- `docker_args`: `--iptables=false`, `--ip6tables=false` and `--mtu=1500`;
+- `docker_args`: `--iptables=false`, `--ip6tables=false` and `--mtu=1500`
+  (the guest link has a larger MTU);
 - `docker_snat`: true;
-- `docker_legacy_iptables`: true.
+- `docker_legacy_iptables`: true;
+- `docker_announce`: true.
 
 A microVM driver sets none of them, so the guest runs the full `dockerd`
-with its own netfilter rules.
+with its own netfilter rules. The daemon sets `docker_container_ca` for all
+backends, from the setting with the same name.
 
 Before it listens, `sandpit-init`:
 
@@ -933,17 +987,65 @@ Before it listens, `sandpit-init`:
    `/var/lib/sandpit/docker-bin`. That folder comes first in the `PATH` of
    `dockerd`. The DNS server of `dockerd` for user-defined networks
    (Compose service names) needs these programs on gVisor. The folder is on
-   the sandbox disk. It is never in `/run/sandpit`, because that folder is
-   a host folder that the guest can write.
-4. Makes `/var/run/docker.sock`. `dockerd` starts at the first connection.
+   the sandbox disk.
+4. With `docker_announce` or `docker_container_ca`: makes the link `runc` to
+   `sandpit-init` in the same folder (see [The runc wrapper](#the-runc-wrapper)),
+   and empties `/var/lib/sandpit/container-ca`.
+5. Makes `/var/run/docker.sock`. `dockerd` starts at the first connection.
+   `sandpit-init` also reads `hostconfig.json` and `config.v2.json` of each
+   container in the data folder of `dockerd`. When `dockerd` would start one
+   of them again by its restart policy, `dockerd` starts after the boot
+   steps with no connection, and again when it stops. After 5 short runs in
+   sequence, only a connection starts it.
 
 When the template has no `iptables-legacy`, or a step fails, the guest
 reports `docker-network` in `limited`. Containers with `--network=host`
 still work.
 
+When the template has no `dockerd` or no `iptables-legacy`, `sandpit-init`
+watches the program folders with inotify. After an installation, it does the
+missing steps. The Docker socket then belongs to the group of the agent
+user, because the processes of the sandbox are not in the new group
+`docker`. `dockerd` looks for the iptables programs only at its start. Thus,
+when `iptables-legacy` comes later and no container runs, `sandpit-init`
+stops `dockerd`, which starts again at its next use.
+
+A port forward to a port with no listener waits when `dockerd` is about to
+start a container that publishes this port. The wait ends when the port
+opens, when `dockerd` sends `READY=1` to `NOTIFY_SOCKET` (it then has
+started all the containers), or after 25 seconds.
+
 The source NAT makes the traffic of the containers leave the guest with the
 guest address. The gateway, the policy and the policy log treat it as
 traffic of the sandbox. The rules are only in the guest kernel.
+
+### The runc wrapper
+
+`dockerd`, the containerd shim and BuildKit run `runc` from the `PATH` of
+`dockerd`. There they find `sandpit-init` with the name `runc` (package
+`internal/guest/runcwrap`). The wrapper does its work for the command, then
+it executes the `runc` of the template with the same arguments. It changes
+only the OCI bundle, which the Docker Engine makes again at each start of a
+container. An error in the wrapper gives a line in the log of `dockerd`, and
+`runc` runs as without the wrapper.
+
+- `create` and `run`, with `docker_container_ca`: the wrapper reads the CA
+  bundles in the root file system of the container and in the volumes over
+  it. It follows symbolic links as the container does, and never out of the
+  root file system. It writes the CA files to
+  `/var/lib/sandpit/container-ca/<hash>/`, and adds a read-only bind mount
+  at `/dev/.sandpit` and the CA variables to `config.json`. `/dev` is a
+  tmpfs, so the mount point does not go into a layer of an image.
+- `exec`, with `docker_container_ca`: adds the variables to the process
+  file, when the state of the container has the mount.
+- `start`, with `docker_announce`: in the network namespace of the
+  container, sends an empty UDP datagram to each neighbour: the addresses
+  of the sandbox and of the other containers on its networks. The neighbour
+  table of the container is empty, so the kernel first sends an ARP request
+  to the neighbour. From this request, the netstack of gVisor learns the
+  new link address of the container. It ignores the gratuitous ARP requests
+  of Docker Engine. Without the datagrams, a connection to a container that
+  started again waited for 20 to 30 seconds.
 
 ## Guest clock
 
@@ -966,6 +1068,15 @@ Package `portfwd` has no code of a backend:
   `tcp`. `Mapping.Validate` gives the normal form: an IP literal (default
   `127.0.0.1`), no zone, an IPv4-mapped address changed to IPv4, ports from
   1 to 65535.
+- `ParseSpec` is the only parser of a port spec. The CLI (`port publish`
+  and `-p`) and the environment file use it. It gives one `Spec` for each
+  port of a range. `Spec.HostPort` 0 means a free host port. `localhost` is
+  `127.0.0.1`: the parser never asks a resolver.
+- `Registry.ReserveFree` selects and reserves a free host port in one step.
+  It tries the number of the guest port first, when that number is 1024 or
+  higher. Then it asks the system for a port, at most 32 times. A mapping of
+  the same guest port on the same host address wins: the answer is that
+  mapping, so a publish that is sent again gives the same port.
 - `Mapping.Overlaps`: an unspecified address overlaps its family, and `::`
   also overlaps IPv4 (dual stack).
 - The daemon has one `Registry` for the mappings of all sandboxes, running
@@ -973,13 +1084,20 @@ Package `portfwd` has no code of a backend:
 - Each running sandbox has one `Forwarder`. `Open` binds the listener at
   once, so that the caller gets the bind error. Each accepted connection
   gets one guest stream through a `Dialer`.
-- Limits: 32 mappings and 256 open connections for each sandbox, and 10 s
+- Limits: 32 mappings and 256 open connections for each sandbox, and 30 s
   to open a guest stream. There is no idle time limit.
 - Errors: `EADDRINUSE` gives a conflict (409). `EACCES` and `EPERM` give
   forbidden (403). `EADDRNOTAVAIL` and `EAFNOSUPPORT` give invalid (400).
 
-The sandbox manager keeps `Sandbox.Ports` in `sandbox.json`. A publish to a
-running sandbox binds at once. A publish to a stopped sandbox stores the
+A create request can have ports (`CreateRequest.Ports`). The manager checks
+them and reserves them before the operation starts, so that a host port in
+use fails the create before the pull of the template. The reservation goes
+when the create fails. For a sandbox that exists, the create publishes the
+ports that are missing.
+
+The sandbox manager keeps `Sandbox.Ports` in `sandbox.json`. A free host
+port is in the record as its number, so it stays the same over a restart. A
+publish to a running sandbox binds at once. A publish to a stopped sandbox stores the
 port, and the next start binds it. A bind failure at a start gives the port
 the state `failed`, and the start continues. Stop closes the listeners, a
 daemon restart opens them again, and remove releases the addresses. Each
@@ -1015,6 +1133,46 @@ sandboxes, also of stopped ones. The daemon gives one `portfwd.Registry`
 to the manager (`sandbox.Options.PortRegistry`) and to the gateway, through
 the small interface `gateway.PortLookup`. This interface avoids an import
 cycle.
+
+### Listening ports
+
+The runtime of each sandbox keeps one `port.watch` stream open
+(`internal/sandbox/portwatch.go`). The guest agent reads the listening
+sockets from `/proc/net/tcp` and `/proc/net/tcp6` and sends the full list
+again when it changes, with at most 64 ports. It looks each 2 seconds after
+an exec, an attach or data of a session, and each 10 seconds when nothing
+occurred for one minute. New activity ends the long wait. When a read of the
+tables is slow, it waits at least 100 times the time of the read. It looks
+for the program of a socket in `/proc/*/fd` only when a new socket is in the
+list, and then waits at least 10 times the time of this lookup. So a sandbox
+in which nothing changes has almost no cost. With no open stream, the guest
+agent looks at nothing.
+
+In Linux, `/proc/net/tcp` has only the sockets of one network namespace. In
+gVisor, it has the sockets of all namespaces, also of the containers. So the
+guest agent compares `/proc/PID/ns/net` of the programs of a socket with its
+own, and leaves out a port that is only in a container.
+
+The daemon trusts nothing in a list. `guestproto.ReadPortList` limits the
+frame to 32 KiB, the list to 64 sorted ports and a program name to 32 bytes
+with no control character. The runtime reads at most one list each second.
+A bad list ends the stream, and the daemon opens a new one with a backoff of
+at most one minute. The runtime keeps the last list for the API
+(`Sandbox.Listening`), and sends a `port.listen` event for each port that
+opens or closes.
+
+`ListenPort.Agent` marks a port of the process group of the agent session.
+The CLI does not show such a port, because it is, for example, the redirect
+port of a login, which has its own forward.
+
+With `ports.auto_publish: on`, the runtime publishes each port of a list on
+`127.0.0.1` with the same number. The mapping has `Mapping.Auto`. The
+runtime removes it when the port leaves the list, and when the sandbox
+stops. A daemon that starts drops the auto ports of `sandbox.json`, because
+the guest reports the ports again. A publish of the user clears `Auto`. The
+runtime has at most 16 auto ports, so that a guest cannot use the 32
+mappings of the user. The value `ask` has no effect in the daemon: the CLI
+asks at the end of an attach.
 
 A transient mapping is a mapping that the daemon does not save: the
 redirect forward of an OAuth login in the guest (see
@@ -1148,6 +1306,49 @@ one owner:
 A binding that its placeholder selects never gets the secret of the other
 binding, also when it has no secret of its own. Custom secret owners always
 stay, because each one replaces only its own placeholder.
+
+### Session tokens
+
+Cursor CLI sends its API key only one time, to an exchange endpoint that
+gives session tokens. A service with such an endpoint has a `Session`
+(`SessionExchange`), and its rule has the kind `InjectSession`. The code is
+in `internal/credentials/session.go`.
+
+1. Only a `POST` to exactly the exchange path gets the API key. The proxy
+   compares the path with no cleaning, so another endpoint never gets the
+   key.
+2. `sealResponse` makes a new answer. It has only the fields of
+   `SessionExchange.Tokens`, with a placeholder in each one. An answer that
+   the proxy cannot read, or that has more than 64 KiB, becomes the status
+   502, because it can hold a token.
+3. `openSession` reads the placeholder in the `Authorization` header of
+   another request, and the proxy writes the real token. Another
+   `Authorization` header stays as it is.
+4. A request whose last path segment has a text of
+   `SessionExchange.Blocked` gets the status 403. Its answer would give a
+   real credential to the guest.
+
+The placeholder holds the token, sealed with AES-256-GCM. The key comes from
+the API key (HKDF-SHA-256), and the guest does not have the API key. So the
+daemon keeps no state: a placeholder works after a restart, and it stops
+to work when the API key changes. For a JSON Web Token, only the signature is
+sealed. The header and the claims stay readable, because the agent reads the
+expiry time. The proxy also looks for the real token and its signature in
+the answers, as it does for an API key.
+
+### Services with only the API key
+
+`agents.Agent.KeyOnly` lists the services whose OAuth login the agent cannot
+use. The Antigravity CLI is the only one: it has its own Google login, with
+another OAuth client than Gemini CLI. `credentials.Sandbox.SetKeyOnly` sets
+`Binding.KeyOnly` at create and at start. For such a binding:
+
+- The sandbox gets no value of an OAuth login, and `POST /v1/sandboxes` adds
+  a warning.
+- The gateway does not change a request to the login and token hosts of the
+  OAuth provider. A login that the agent makes itself then works, and it
+  never gets the token of the host.
+- The `BROWSER` shim does not start a login on the host for the service.
 
 ## SSH agent forwarding
 
@@ -1407,6 +1608,37 @@ and `sandpit template build --official`.
   reads `MCP_GATEWAY_URL` and `MCP_SENTINEL_TOKEN_NAME` when the agent
   runs. The file holds no token.
 
+## Agent files
+
+Package `agentdef` reads the agent files of the user, and its package
+documentation gives the format. `Definition.Adapter` makes an
+`agents.Agent`, so the rest of the daemon does not know where an agent comes
+from.
+
+- `Manager.resolveAgent` finds the agent of a create: the agent file wins
+  over the built-in agent. It reads the file for each create. The state of
+  the sandbox has a copy (`Sandbox.Definition`), and each start uses the
+  copy (`Sandbox.adapter`).
+- The files of the definition go to the guest in `guestproto.Config.Seeds`,
+  at each start. The guest writes a file that does not exist, as the user of
+  the agent, and it follows no symbolic link. An older guest ignores the
+  field.
+- With `build`, the template has the name
+  `sandpit.invalid/agent/<name>:<12 hex digits>`. The tag is the start of a
+  SHA-256 over the base image reference and the install lines. The create
+  that does not find the name in the store makes the template: a helper
+  sandbox of the kind `build` starts from the base image, runs each line with
+  `sh -ec`, and stops. A template save of its disk gives the template.
+- Two creates that need the same template make it one time
+  (`lockHelperKey`). The builder has a time limit of one hour, with the pull
+  of the base image. A cancel or a forced remove of the sandbox stops the
+  build.
+- The daemon removes the old templates of an agent file after a build, a
+  change and a removal. A template that a sandbox uses stays.
+- The daemon cannot build an official agent template. When the base of an
+  agent file is one, `AgentInfo.official_template` names it, and the CLI
+  builds it before the create.
+
 ## Review mode
 
 A sandbox in the mode `review` cannot write to the host workspace. The
@@ -1657,6 +1889,46 @@ its root file system. The user guide is
   wrote. A free space of less than the disk usage of the sandbox plus
   1 GiB in the templates folder gives `unavailable`.
 
+## Builder sandboxes
+
+`sandpit template build` and `sandpit kit build` run Docker in a builder
+sandbox (package `sandbox`, `builder.go`). It is a mountless sandbox of the
+agent `shell` with no agent session, no credentials and no MCP gateway.
+
+- **Lease.** The create request has a random lease ID and a lease time of 60
+  seconds. The CLI renews the lease each 15 seconds (`builderBox` in package
+  `cli`). When the lease ends, the daemon ends the build. A connection of the
+  CLI would not be enough: a build has many requests, and a remote CLI can
+  lose one connection. The state file has the lease, so the lease goes on when
+  the daemon starts again.
+- **Cache key.** A builder with a cache key stops at the release, and its disk
+  stays. The next create with the same key, template digest and backend gets
+  it. The CLI uses `docker`, and `docker-native` for kit sets, because a
+  Docker data folder belongs to one storage driver. This works in the same
+  way on gVisor and on the microVM backends, so there is no shared volume that
+  two Docker Engines could open.
+- **Parallel builds.** A build that finds the builder in use gets a temporary
+  builder with no cache key.
+- **Size.** Before the release, the CLI prunes the BuildKit cache to 60% of
+  `templates.build_cache_size`, because the content store of Docker needs
+  space too. After each release, the daemon removes complete builders, the one
+  with the oldest use first, until all together are not larger than the limit.
+- **FROM images of the host.** With `local_images`, the registry mirror looks
+  in the template store before it asks a registry. An image from the store has
+  no policy decision, because no request leaves the host. The policy log has a
+  record for each request, and the reason says that the image came from the
+  template store. The Docker Engine in the builder checks each digest. The
+  store has one platform, so the CLI does not ask for `local_images` when a
+  `FROM` names a platform.
+- **Archive.** With the containerd image store, BuildKit writes the image
+  archive itself. This needs no `docker save` and no second copy of the
+  layers in the engine.
+- **Secrets.** The CLI puts the values of `--secret` in `/dev/shm` of the
+  builder, hides them in the output, and scans the image archive before the
+  import.
+- **Old daemon.** A daemon that does not know the field `builder` gets the
+  request of an earlier CLI: an ordinary sandbox that the CLI removes.
+
 ## Registry mirror
 
 The daemon has one pull-through registry mirror for Docker Engine in the
@@ -1701,6 +1973,12 @@ is [Templates](../templates.md).
   daemon. The file cannot run a command on the host or hold a secret
   value. The user guide is
   [Environment files](../environment-files.md).
+- `sandpit.local.yaml` next to the file has the values of one person.
+  `envfile.ParseWithLocal` merges the YAML trees of the two files before
+  the strict decode. So each check, the plan and the digest are of the
+  merged file, and each error has the position in the file with the bad
+  value. The CLI asks Git if it tracks the local file, with the hooks, the
+  file system monitor and each transport off.
 - An agent can change the file in a direct-mode sandbox. So the CLI shows
   the plan and asks the user before the first apply of a file, and each
   time the file changes. `env-trust.json` in the config folder keeps the
@@ -1749,6 +2027,11 @@ is [Templates](../templates.md).
   running. Windows has no `SIGTERM`, so `sandpit daemon stop` uses this
   call there. On Linux and macOS, it uses this call when no systemd or
   launchd service runs the daemon.
+- `GET /v1/system/profile` gives a CPU, heap or goroutine profile of the
+  daemon (`runtime/pprof`). It is not `net/http/pprof`: that handler also
+  gives the command line, and stacks with arguments. Only `TransportLocal`
+  has it. The daemon keeps the profile in memory until its end, and stops a
+  CPU profile when the client goes away.
 - The helper reports the CPU time of a sandbox in its stats
   (`helperproto.ControlResponse.CPUNanos`), and the API gives it as
   `cpu_usage_ns`. The source (`CPUSource`) is `cgroup` (`usage_usec` of
@@ -1973,6 +2256,43 @@ that are too short or too long, and counts them in `Stats.LinkDropped`. The
 filter, the DNS and the TCP paths do not change. `LinkStream` reads and
 writes frames with a length of 2 bytes on a stream, for the network over
 vsock of OpenVMM.
+
+All links share the TCP settings of `stack.build`. A closed connection has
+no `TIME_WAIT` time, because gVisor drops a new SYN on such a port when the
+stack has a forwarder and no listener. With the 60 s of gVisor, a guest that
+used a source port again waited for up to 63 s. The guest link is IPv4 only,
+so there is no second path to set.
+
+The TAP device does not wait for the guest. It drops the frames that do not
+fit in the receive buffer of the packet socket of runsc. In rootless mode,
+`net.core.rmem_max` of the host limits that buffer. Three settings make such
+a loss cheap:
+
+- The send buffer of a connection has at most 256 KiB. One download thus fits
+  in the buffer, and loses nothing.
+- RACK is off, so gVisor uses the recovery of RFC 6675. The RACK recovery of
+  gVisor sent about two segments for each retransmission timeout after the
+  loss of a burst. A download of 64 MiB then stood still for 5 s to 33 s.
+- The shortest retransmission timeout is 50 ms, not 200 ms. The guest is on
+  the same host.
+
+`TestTCPBusyGuest` simulates a guest that reads its frames too slowly.
+
+The MTU of the guest link depends on the backend:
+
+| Backend | MTU | Reason |
+| --- | --- | --- |
+| gVisor | 65520 (`netconf.TAPMTU`) | The TAP device joins only the guest and the helper. A TAP device takes at most 65521. |
+| libkrun | 1500 (`netconf.MTU`) | The network card has no `VIRTIO_NET_F_MTU` and no mergeable receive buffers. The Linux driver then has receive buffers for 1500 bytes, and drops a larger frame. |
+| vz | 1500 | Not tested with more. Virtualization.framework can give a card up to 65535. |
+| OpenVMM | 1500 | A frame on the vsock link has at most `guestproto.MaxNetFrame` bytes. |
+
+A path MTU to the internet does not matter: the helper ends each connection
+of the guest, and the gateway makes a new one. A Docker network in the guest
+keeps an MTU of 1500 on all backends. A container tells the size of its
+segments when it connects, so it gets no larger packet. The helper sends DNS
+answers over UDP without the "don't fragment" flag, so the guest can split a
+large answer for a container.
 
 ### Stage 0 in the guest
 
@@ -2574,6 +2894,9 @@ The rules of a move:
 - The mode clone becomes the mode mountless, and the clone stays on the
   disk. A sandbox in the mode direct or review gets the workspace of the
   import, or the same path. The workspace must exist on the target.
+- A start folder in the workspace becomes the same folder in the workspace
+  of the target. When the target does not have it, the plan has a warning,
+  and the agent starts in the workspace.
 - Secret values, OAuth records, MCP definitions of the sandbox scope and
   the MCP gateway token never move. The sandbox gets new placeholders. A
   locked rule does not move, and a rule of an environment file becomes a
@@ -2988,6 +3311,10 @@ the guest agent and the CLI use it. The display is not a kit type.
   X display `:99`. The VNC server listens on `127.0.0.1:5999` in the guest
   and asks for no password. The guest agent starts the server again when
   it stops, with a back-off.
+- After the server, the guest agent starts the window manager Openbox when
+  the image has it, with its own configuration file
+  (`/run/sandpit-openbox.xml`). A window manager that fails does not
+  change the state of the display.
 - An API client asks for a connection (`GET
   /v1/sandboxes/{id}/display/connect`, a WebSocket, scope `run`). The
   daemon opens a guest stream (`display.connect`) and copies the RFB bytes
@@ -3037,6 +3364,10 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
   It keeps running when no client is attached. Output goes to a 256 KiB ring
   buffer, and a new attach gets the buffer first.
 - An exec with `detach: false` starts at its first attach.
+- In a TTY session, the guest agent joins the small pieces of continuous
+  output (`joinReader`), because each piece costs a frame through the daemon.
+  The first output after a pause goes out at once. Output that comes directly
+  after other output waits for at most 2 ms.
 - The attach bridge of the daemon writes to the WebSocket with no time
   limit: a slow client slows the guest stream down (flow control). The
   guest agent has three modes for a slow client:

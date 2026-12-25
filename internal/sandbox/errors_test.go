@@ -91,6 +91,9 @@ func TestErrorReason(t *testing.T) {
 		{OpKitPull, "kit.pull"},
 		{OpRecreate, "sandbox.recreate"},
 		{OpMCPLogin, "mcp.login"},
+		{ReasonBuilderLost, "builder_lost"},
+		{OpBuilderRelease, "builder.release"},
+		{OpTemplatePush, "template.push"},
 	} {
 		if c.got != c.want {
 			t.Errorf("got %q, want %q", c.got, c.want)

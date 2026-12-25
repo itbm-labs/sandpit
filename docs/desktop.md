@@ -220,8 +220,11 @@ To start, stop or remove more than one sandbox:
 To make a sandbox:
 
 1. Select **New sandbox**.
-2. Select the agent. The line below the agents shows if you are signed in.
-   If you are not, select **Sign in to** or **Set an API key**.
+2. Select the agent. The list has the built-in agents and
+   [your own agents](agents.md#your-own-agents). When an agent file is not
+   valid, the dialog shows its errors. The line below the agents shows if
+   you are signed in. If you are not, select **Sign in to** or
+   **Set an API key**.
 3. Select the workspace mode.
 4. Type the workspace folder, or select it with **Select…**. A path can
    start with `~/`. **Recent** has the last 10 folders that you used.

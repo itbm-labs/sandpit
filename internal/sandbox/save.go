@@ -17,7 +17,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
@@ -487,7 +486,7 @@ func (m *manager) saveExcludes(sb *Sandbox, base *templates.Template, req SaveRe
 			add(sb.Clone.Path)
 		}
 	}
-	if ag, ok := agents.Lookup(sb.Agent); ok {
+	if ag, ok := sb.adapter(nil); ok {
 		for _, p := range ag.StatePaths {
 			add(p)
 		}
@@ -551,15 +550,8 @@ func (m *manager) saveScrubbers(ctx context.Context, sb *Sandbox) []savelayer.Sc
 // in memory only: the bytes that the store gave are cleared after the
 // scanner copied them.
 func (m *manager) saveScanner(sb *Sandbox) *savelayer.Scanner {
-	var pats []savelayer.Pattern
-	seen := map[string]bool{}
-	add := func(name, v string, alnum int) {
-		if v == "" || seen[v] {
-			return
-		}
-		seen[v] = true
-		pats = append(pats, savelayer.Pattern{Name: name, Value: []byte(v), Alnum: alnum})
-	}
+	var ps scanPatterns
+	add := ps.add
 	addPlaceholder := func(what, p string) {
 		add("placeholder of "+what, p, 0)
 		if len(p) > placeholderTail {
@@ -584,7 +576,6 @@ func (m *manager) saveScanner(sb *Sandbox) *savelayer.Scanner {
 		}
 	}
 	// 2. The secret values that the sandbox binds.
-	var raw [][]byte
 	if m.sec != nil {
 		scopes := []string{secrets.ScopeGlobal}
 		if secrets.ScopeSandbox(sb.Name) != "" {
@@ -608,41 +599,77 @@ func (m *manager) saveScanner(sb *Sandbox) *savelayer.Scanner {
 				if err != nil || len(v) == 0 {
 					continue
 				}
-				raw = append(raw, v)
-				for _, s := range secretParts(v) {
-					if len(s) >= minSecretLen {
-						add("secret value of "+what, s, 0)
-					}
-				}
+				ps.addSecret(what, v)
 			}
 		}
 	}
 	// 3. The placeholders of all sandboxes.
-	for _, p := range placeholderPrefixes(m.custom) {
-		add("placeholder of a sandbox", p, placeholderAlnum)
-	}
 	// 4. The OAuth placeholders.
+	m.addPlaceholders(&ps, sb.Name)
+	return ps.scanner()
+}
+
+// scanPatterns collects the patterns of a scanner. It keeps each value one
+// time.
+type scanPatterns struct {
+	pats []savelayer.Pattern
+	seen map[string]bool
+	raw  [][]byte
+}
+
+func (ps *scanPatterns) add(name, v string, alnum int) {
+	if v == "" || ps.seen[v] {
+		return
+	}
+	if ps.seen == nil {
+		ps.seen = map[string]bool{}
+	}
+	ps.seen[v] = true
+	ps.pats = append(ps.pats, savelayer.Pattern{Name: name, Value: []byte(v), Alnum: alnum})
+}
+
+// addSecret adds the parts of a stored secret. what names the secret.
+// scanner clears v.
+func (ps *scanPatterns) addSecret(what string, v []byte) {
+	ps.raw = append(ps.raw, v)
+	for _, s := range secretParts(v) {
+		if len(s) >= minSecretLen {
+			ps.add("secret value of "+what, s, 0)
+		}
+	}
+}
+
+// scanner makes the scanner, and clears the values.
+func (ps *scanPatterns) scanner() *savelayer.Scanner {
+	s := savelayer.NewScanner(ps.pats)
+	for i := range ps.pats {
+		clear(ps.pats[i].Value)
+	}
+	for _, v := range ps.raw {
+		clear(v)
+	}
+	return s
+}
+
+// addPlaceholders adds the forms of the placeholders of all sandboxes, and
+// the OAuth placeholders. sandbox is the sandbox of a save, or "".
+func (m *manager) addPlaceholders(ps *scanPatterns, sandbox string) {
+	for _, p := range placeholderPrefixes(m.custom) {
+		ps.add("placeholder of a sandbox", p, placeholderAlnum)
+	}
 	var known []string
 	if m.oauthAll != nil {
 		known = append(known, m.oauthAll()...)
 	}
-	if m.oauth != nil {
-		known = append(known, m.oauth.Placeholders(sb.Name)...)
+	if m.oauth != nil && sandbox != "" {
+		known = append(known, m.oauth.Placeholders(sandbox)...)
 	}
 	for _, p := range known {
-		add("OAuth placeholder", p, 0)
+		ps.add("OAuth placeholder", p, 0)
 		if len(p) > placeholderTail {
-			add("end of an OAuth placeholder", p[len(p)-placeholderTail:], 0)
+			ps.add("end of an OAuth placeholder", p[len(p)-placeholderTail:], 0)
 		}
 	}
-	s := savelayer.NewScanner(pats)
-	for i := range pats {
-		clear(pats[i].Value)
-	}
-	for _, v := range raw {
-		clear(v)
-	}
-	return s
 }
 
 // bindingName names the service or the custom secret of a binding for a
@@ -879,22 +906,25 @@ func saveText(sc *savelayer.Scanner, s string) string {
 // before the cut to maxShownSavePath, so that a cut never shows a part of
 // a value.
 func savePath(sc *savelayer.Scanner, p string) string {
-	if sc == nil || len(sc.Find([]byte(p))) == 0 {
+	dir, hidden := savelayer.HidePath(sc, p)
+	if !hidden {
 		return cleanText(p, maxShownSavePath)
 	}
-	parts := strings.Split(p, "/")
-	// The first k names hold a pattern for each k from some point on, so
-	// a binary search finds the first name with the pattern.
-	k := sort.Search(len(parts), func(i int) bool {
-		return len(sc.Find([]byte(strings.Join(parts[:i+1], "/")))) > 0
-	})
-	return cleanText(strings.Join(parts[:k], "/"), maxShownSavePath) + "/(a name with secret material)"
+	return cleanText(dir, maxShownSavePath) + "/" + savelayer.HiddenName
 }
 
 // findingsError returns the error of a save whose layer has secret
-// material. It names at most maxShownFindings paths, each with the names
-// of its patterns, and never a value.
+// material.
 func findingsError(name string, sc *savelayer.Scanner, res savelayer.Result) *Error {
+	return newError(CodeConflict, "Remove these files in the sandbox, or exclude them with --exclude PATH.",
+		"%s", findingsText("the disk of sandbox "+name, sc, res))
+}
+
+// findingsText tells which files of an image or a disk have secret
+// material. what names the image or the disk. It names at most
+// maxShownFindings paths, each with the names of its patterns, and never a
+// value.
+func findingsText(what string, sc *savelayer.Scanner, res savelayer.Result) string {
 	type item struct {
 		path   string
 		kinds  []string // in the order of the findings
@@ -919,7 +949,7 @@ func findingsError(name string, sc *savelayer.Scanner, res savelayer.Result) *Er
 	}
 	n := max(res.FindingFiles, int64(len(items)))
 	var b strings.Builder
-	fmt.Fprintf(&b, "the disk of sandbox %s has secret material in %d %s: ", name, n, plural(n, "file", "files"))
+	fmt.Fprintf(&b, "%s has secret material in %d %s: ", what, n, plural(n, "file", "files"))
 	shown := min(len(items), maxShownFindings)
 	for i, it := range items[:shown] {
 		if i > 0 {
@@ -936,8 +966,7 @@ func findingsError(name string, sc *savelayer.Scanner, res savelayer.Result) *Er
 	if rest := n - int64(shown); rest > 0 {
 		fmt.Fprintf(&b, ", and %d more", rest)
 	}
-	return newError(CodeConflict, "Remove these files in the sandbox, or exclude them with --exclude PATH.",
-		"%s", cleanText(b.String(), maxFindingsText))
+	return cleanText(b.String(), maxFindingsText)
 }
 
 // simplifyFindings removes the pattern names that a more exact name of the

@@ -1,0 +1,7 @@
+# Code generation for pkg/api/spec. Run `go generate ./api/...`.
+package: spec
+generate:
+  embedded-spec: true
+output: ../pkg/api/spec/spec.gen.go
+output-options:
+  skip-prune: true

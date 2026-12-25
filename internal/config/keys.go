@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -34,6 +35,9 @@ const (
 	// TypeMap is a map with names that the user selects, for example
 	// agents. Key.Elem is the type of its values.
 	TypeMap KeyType = "map"
+	// TypeEntry is an entry of a map with keys that Sandpit knows, for
+	// example agent_models.claude, which has the key provider.
+	TypeEntry KeyType = "entry"
 )
 
 // Applies tells when a change of a key has an effect.
@@ -63,6 +67,9 @@ type Key struct {
 	// path has the names of Name. The last name of an entry of a map can
 	// have a dot.
 	path []string
+	// fields are the keys of each entry of a TypeMap with entries of the
+	// type TypeEntry.
+	fields []Key
 }
 
 // keyInfo has the text of each key. TestKeys makes sure that it has each
@@ -79,6 +86,7 @@ var keyInfo = map[string]struct {
 	"approvals.timeout":               {AppliesNow, "The time to wait for an answer. With no answer, the decision is deny."},
 	"docker":                          {AppliesNew, "Turn on Docker Engine in the sandbox."},
 	"agent_context":                   {AppliesStart, "Tell the agent about its sandbox in its instruction file."},
+	"docker_container_ca":             {AppliesStart, "Give the CA certificate of Sandpit to the containers and the image builds in the sandbox."},
 	"runsc.path":                      {AppliesStart, "The runsc binary of gVisor. Empty means the binary of the package."},
 	"runsc.platform":                  {AppliesStart, "The gVisor platform."},
 	"runsc.extra_flags":               {AppliesStart, "Extra flags of each runsc command."},
@@ -90,6 +98,8 @@ var keyInfo = map[string]struct {
 	"network.upstream_proxy":          {AppliesNow, "The HTTP or HTTPS proxy for outbound connections. Empty means the proxy variables of the daemon."},
 	"network.upstream_proxy_resolves": {AppliesNow, "Let the upstream proxy resolve the names that the host cannot resolve."},
 	"agents":                          {AppliesNew, "The template of each agent, in place of its default template."},
+	"agent_models":                    {AppliesNew, "The model server of each agent, in place of its model service."},
+	"agent_ask":                       {AppliesNew, "Keep the permission prompts of an agent."},
 	"microvm.libkrun_path":            {AppliesStart, "The libkrun library, for development builds."},
 	"microvm.kernel_path":             {AppliesStart, "The guest kernel, for development builds."},
 	"microvm.openvmm_path":            {AppliesStart, "The openvmm.exe program on Windows."},
@@ -97,7 +107,9 @@ var keyInfo = map[string]struct {
 	"ssh_agent.socket":                {AppliesNow, "The socket of the SSH agent of the host. Empty means the first good socket of a fixed list."},
 	"file_events.enabled":             {AppliesStart, "Send the file events of the host to the sandbox."},
 	"file_events.max_watches":         {AppliesStart, "The maximum number of folders to watch for each sandbox."},
+	"ports.auto_publish":              {AppliesNow, "What to do with a port that a program in a sandbox listens on: off, ask or on."},
 	"templates.base_image":            {AppliesNew, "The base image of the official templates."},
+	"templates.build_cache_size":      {AppliesNow, "The maximum size of the build cache. 0 turns the build cache off."},
 	"oauth.browser_shim":              {AppliesStart, "Open the URLs of a sandbox in the browser of the host."},
 	"oauth.open_command":              {AppliesNow, "The host command that opens a URL."},
 	"mirror.enabled":                  {AppliesStart, "Turn on the registry mirror for Docker Engine in the sandbox."},
@@ -152,9 +164,18 @@ func keysOf(t reflect.Type, parent []string) []Key {
 		}
 		full := strings.Join(path, ".")
 		info := keyInfo[full]
-		out = append(out, Key{Name: full, Type: typ, Elem: elem, Applies: info.applies, Doc: info.doc, path: path})
+		out = append(out, Key{Name: full, Type: typ, Elem: elem, Applies: info.applies, Doc: info.doc, path: path, fields: entryKeys(f.Type)})
 	}
 	return out
+}
+
+// entryKeys returns the keys of an entry of the map type t, or nil when the
+// values of the map are not of the type TypeEntry.
+func entryKeys(t reflect.Type) []Key {
+	if _, elem := keyType(t); elem != TypeEntry {
+		return nil
+	}
+	return keysOf(t.Elem(), nil)
 }
 
 // keyType returns the KeyType of a Go type, and the type of the values of a
@@ -179,7 +200,9 @@ func keyType(t reflect.Type) (typ, elem KeyType) {
 	case reflect.String:
 		return TypeText, ""
 	case reflect.Map:
-		elem, _ = keyType(t.Elem())
+		if elem, _ = keyType(t.Elem()); elem == "" && t.Elem().Kind() == reflect.Struct {
+			elem = TypeEntry
+		}
 		return TypeMap, elem
 	case reflect.Slice:
 		if t.Elem().Kind() == reflect.String {
@@ -204,14 +227,18 @@ func KeysBelow(name string) []Key {
 
 // FindKey returns the key with the name, for example approvals.timeout. For
 // an entry of a map, for example agents.claude, it returns a key with the
-// type of the values of the map. The error of an unknown name gives the
-// keys with a like name.
+// type of the values of the map. A key of such an entry also has a name, for
+// example agent_models.claude.provider. The error of an unknown name gives
+// the keys with a like name.
 func FindKey(name string) (Key, error) {
 	for _, k := range settingsKeys {
 		if k.Name == name {
 			return k, nil
 		}
 		if entry, ok := strings.CutPrefix(name, k.Name+"."); ok && k.Type == TypeMap && entry != "" {
+			if k.Elem == TypeEntry {
+				return k.entryKey(name, entry)
+			}
 			return Key{Name: name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, path: append(slices.Clone(k.path), entry)}, nil
 		}
 	}
@@ -219,6 +246,26 @@ func FindKey(name string) (Key, error) {
 		return Key{}, &KeyError{Name: name, Group: true, Near: keyNames(sub)}
 	}
 	return Key{}, &KeyError{Name: name, Near: nearKeys(name)}
+}
+
+// entryKey returns the key name of the map k with entries of the type
+// TypeEntry. entry is name with no k.Name: the name of an entry, and perhaps
+// one of its keys.
+func (k Key) entryKey(name, entry string) (Key, error) {
+	entry, field, deep := strings.Cut(entry, ".")
+	out := Key{Name: name, Type: k.Elem, Applies: k.Applies, Doc: k.Doc, path: append(slices.Clone(k.path), entry)}
+	if !deep && entry != "" {
+		return out, nil
+	}
+	var near []string
+	for _, f := range k.fields {
+		if f.Name == field && entry != "" {
+			out.Type, out.path = f.Type, append(out.path, f.path...)
+			return out, nil
+		}
+		near = append(near, k.Name+"."+cmp.Or(entry, "NAME")+"."+f.Name)
+	}
+	return Key{}, &KeyError{Name: name, Near: near}
 }
 
 // KeyError is the error for a name that is not a key.
@@ -274,6 +321,7 @@ func nearKeys(name string) []string {
 // that no pointer of the result is nil.
 func (s Settings) Resolved() Settings {
 	s.Docker = ptrTo(s.DockerEnabled())
+	s.DockerContainerCA = ptrTo(s.DockerContainerCAEnabled())
 	s.AgentContext = ptrTo(s.AgentContextEnabled())
 	s.FileEvents.Enabled = ptrTo(s.FileEventsEnabled())
 	s.FileEvents.MaxWatches = s.FileEventsMaxWatches()
@@ -288,6 +336,7 @@ func (s Settings) Resolved() Settings {
 	s.MCP.Helper.IdleTimeout = ptrTo(Duration(s.MCPHelperIdleTimeout()))
 	s.CredentialHelpers.Timeout = Duration(s.CredentialHelperTimeout())
 	s.CredentialHelpers.CacheTTL = ptrTo(Duration(s.CredentialHelperCacheTTL()))
+	s.Ports.AutoPublish = s.AutoPublishPorts()
 	s.Templates.BaseImage = s.BaseImage()
 	if s.Backend == "" {
 		s.Backend = "auto"
@@ -372,7 +421,7 @@ func (k Key) nodeValue(n *yaml.Node) (Value, error) {
 		}
 		out.Any = out.Items
 		out.Text = strings.Join(out.Items, "\n")
-	case TypeEntries, TypeMap:
+	case TypeEntries, TypeMap, TypeEntry:
 		if err := n.Decode(&out.Any); err != nil {
 			return Value{}, err
 		}
@@ -406,6 +455,8 @@ func (k Key) Short(v Value) string {
 		return strings.Join(v.Items, ", ")
 	case TypeMap:
 		return strings.Join(v.Entries, ", ")
+	case TypeEntry:
+		return strings.ReplaceAll(v.Text, "\n", ", ")
 	case TypeEntries:
 		list, _ := v.Any.([]any)
 		if len(list) == 0 {
@@ -666,6 +717,10 @@ func (k Key) parse(values []string) (*yaml.Node, error) {
 	switch {
 	case k.Type == TypeTexts:
 		example = `'["one", "two"]'`
+	case k.Type == TypeEntry:
+		want, example = yaml.MappingNode, `'{"provider": "ollama"}'`
+	case k.Type == TypeMap && k.Elem == TypeEntry:
+		want, example = yaml.MappingNode, `'{"NAME": {"provider": "ollama"}}'`
 	case k.Type == TypeMap:
 		want, example = yaml.MappingNode, `'{"NAME": "VALUE"}'`
 	case k.Name != "event_sinks":

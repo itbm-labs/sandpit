@@ -35,6 +35,12 @@ export const Agents: readonly AgentInfo[] = [
   { name: "copilot", label: "GitHub Copilot CLI", about: "GitHub", services: ["copilot"] },
   { name: "opencode", label: "OpenCode", about: "Any provider", services: providers },
   { name: "kiro", label: "Kiro CLI", about: "AWS", services: ["kiro"] },
+  { name: "antigravity", label: "Antigravity CLI", about: "Google", services: ["google"] },
+  { name: "cursor", label: "Cursor CLI", about: "Cursor", services: ["cursor"] },
+  { name: "pi", label: "Pi", about: "Any provider", services: providers },
+  { name: "goose", label: "Goose", about: "Any provider", services: providers },
+  { name: "grok", label: "Grok Build", about: "xAI", services: ["xai"] },
+  { name: "droid", label: "Factory Droid", about: "Factory", services: ["factory"] },
   { name: "docker-agent", label: "Docker Agent", about: "Any provider", services: providers },
   { name: "shell", label: "Shell", about: "No agent", services: [] },
 ];

@@ -42,6 +42,7 @@ export {
 } from "./models.js";
 
 export type {
+    AgentChoice,
     AgentTemplate,
     AgentTemplates,
     AppInfo,

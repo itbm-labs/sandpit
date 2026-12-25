@@ -75,6 +75,11 @@ def sync_detailed(
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 
+    With `builder`, the answer is the operation of a builder sandbox.
+    Only `agent` (`shell`), `template`, `backend`, `resources` and
+    `pull` can have a value then. When the operation fails with the
+    reason `builder_lost`, send the request again one time.
+
     Args:
         idempotency_key (str | Unset):
         body (SandboxCreate):
@@ -122,6 +127,11 @@ def sync(
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
 
+    With `builder`, the answer is the operation of a builder sandbox.
+    Only `agent` (`shell`), `template`, `backend`, `resources` and
+    `pull` can have a value then. When the operation fails with the
+    reason `builder_lost`, send the request again one time.
+
     Args:
         idempotency_key (str | Unset):
         body (SandboxCreate):
@@ -163,6 +173,11 @@ async def asyncio_detailed(
     and the host paths of `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
+
+    With `builder`, the answer is the operation of a builder sandbox.
+    Only `agent` (`shell`), `template`, `backend`, `resources` and
+    `pull` can have a value then. When the operation fails with the
+    reason `builder_lost`, send the request again one time.
 
     Args:
         idempotency_key (str | Unset):
@@ -208,6 +223,11 @@ async def asyncio(
     and the host paths of `kit_options`. With a `run` token, the
     workspace, the sources of `mounts` and the base of `worktree` must
     be in the roots of the token.
+
+    With `builder`, the answer is the operation of a builder sandbox.
+    Only `agent` (`shell`), `template`, `backend`, `resources` and
+    `pull` can have a value then. When the operation fails with the
+    reason `builder_lost`, send the request again one time.
 
     Args:
         idempotency_key (str | Unset):

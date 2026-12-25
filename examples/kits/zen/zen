@@ -1,0 +1,3 @@
+#!/bin/sh
+# Print a line from the GitHub API. The workload must have curl.
+exec curl -fsS https://api.github.com/zen

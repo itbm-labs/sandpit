@@ -34,6 +34,7 @@ var optionalOps = []optionalOp{
 	{guestproto.OpKitStart, guestproto.FeatureKit, guestproto.Request{}},
 	{guestproto.OpPortReverse, guestproto.FeaturePortReverse, guestproto.Request{Reverse: &guestproto.PortReverse{Proto: guestproto.ReverseTCP, GuestPort: 3000}}},
 	{guestproto.OpSSHServe, guestproto.FeatureSSHServer, guestproto.Request{SSH: &guestproto.SSHServe{Users: []string{"agent"}}}},
+	{guestproto.OpPortWatch, guestproto.FeaturePortWatch, guestproto.Request{}},
 	{guestproto.OpDisplayStatus, guestproto.FeatureDisplay, guestproto.Request{}},
 	{guestproto.OpDisplayConnect, guestproto.FeatureDisplay, guestproto.Request{}},
 }

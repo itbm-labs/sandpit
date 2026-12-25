@@ -28,6 +28,8 @@ const serviceLabels: Readonly<Record<string, string>> = {
   groq: "Groq",
   mistral: "Mistral",
   xai: "xAI",
+  cursor: "Cursor",
+  factory: "Factory",
 };
 
 function labelOf(service: string): string {
@@ -59,7 +61,15 @@ export function SignIn({ agent, compact, testId }: SignInProps) {
     [data, info],
   );
   const text = compact ? "signin" : undefined;
-  if (!info || info.services.length === 0) {
+  if (!info) {
+    // An agent file of the user, or a built-in agent of a newer daemon.
+    return (
+      <p className={text}>
+        If this agent needs an account or an API key, set it in <a href={href("/secrets")}>Secrets</a>, or sign in in the terminal of the sandbox.
+      </p>
+    );
+  }
+  if (info.services.length === 0) {
     return <p className={text}>The shell needs no sign-in.</p>;
   }
   if (error) {

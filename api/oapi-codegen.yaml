@@ -1,10 +1,10 @@
-# Code generation for pkg/api. Run `go generate ./api/...`.
+# Code generation for pkg/api. Run `go generate ./api/...`. The document itself
+# is in pkg/api/spec (oapi-codegen-spec.yaml).
 package: api
 generate:
   models: true
   client: true
   std-http-server: true
-  embedded-spec: true
 output: ../pkg/api/api.gen.go
 output-options:
   skip-prune: true

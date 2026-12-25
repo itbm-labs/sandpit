@@ -265,6 +265,7 @@ var cancelKinds = map[api.OperationKind]bool{
 	api.OperationKindSecretLogin:    true,
 	api.OperationKindTemplatePull:   true,
 	api.OperationKindTemplateSave:   true,
+	api.OperationKindTemplatePush:   true,
 	api.OperationKindSandboxImport:  true,
 	api.OperationKindTemplateImport: true,
 	api.OperationKindKitPull:        true,
@@ -274,8 +275,8 @@ var cancelKinds = map[api.OperationKind]bool{
 // CancelOperation implements api.ServerInterface. As in the daemon, only
 // an operation of a kind of cancelKinds that has not ended can be
 // cancelled: a create, an OAuth login, a template pull, a template save
-// (templatesave.go), an import or a kit pull. The cancel of a create removes
-// its sandbox, unless the sandbox existed before the create.
+// (templatesave.go), a push, an import or a kit pull. The cancel of a create
+// removes its sandbox, unless the sandbox existed before the create.
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -290,7 +291,8 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	case !cancelKinds[op.Kind], op.Kind == api.OperationKindSandboxCreate && s.NoCreateCancel:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
 			"Only a create (sandbox.create), an OAuth login (secret.login or mcp.login), a template pull (template.pull), "+
-				"a template save (template.save), an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled.")
+				"a template save (template.save), a template push (template.push), "+
+				"an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled.")
 		return
 	}
 	answer := *op

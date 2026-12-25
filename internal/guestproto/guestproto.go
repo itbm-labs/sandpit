@@ -1,11 +1,11 @@
 // Package guestproto is the protocol between the daemon and sandpit-init,
 // the guest agent.
 //
-// The gVisor backend uses a Unix socket: sandpit-init listens on
-// /run/sandpit/agent.sock in the guest, and the host sees this socket in the
-// runtime folder of the sandbox. The microVM backends use vsock port
-// VsockPort with the same protocol. In a microVM, sandpit-init first reads
-// a BootConfig from BootConfigPath.
+// On the gVisor backend, the helper listens on a Unix socket in the runtime
+// folder of the sandbox, and gives each connection to sandpit-init over the
+// file descriptor of ConnsFDFlag (package connpass). The microVM backends
+// use vsock port VsockPort with the same protocol. In a microVM, sandpit-init
+// first reads a BootConfig from BootConfigPath.
 //
 // The daemon runs a yamux client on the connection, and opens one stream for
 // each call. The guest never opens a stream: the daemon ends the session
@@ -64,6 +64,9 @@
 //     bytes of one SSH connection, with the guest agent as the SSH server
 //     (see ssh.go). Request.SSH holds a private key: it never goes in a
 //     log.
+//   - OpPortWatch: after an OK Response frame, the guest writes a PortList
+//     frame, and a new one each time the listening ports of the guest
+//     change (see portwatch.go).
 //   - OpDisplayStatus: the guest answers with one Response frame with
 //     Response.Display (see display.go).
 //   - OpDisplayConnect: after an OK Response frame, the stream carries the
@@ -73,7 +76,7 @@
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpClock,
 // OpStats, OpReviewList, OpReviewGet, OpBrowserAccept, OpAgentFiles,
 // OpLayerExport, OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe,
-// OpDisplayStatus and OpDisplayConnect are optional.
+// OpPortWatch, OpDisplayStatus and OpDisplayConnect are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest
@@ -99,8 +102,15 @@ const Version = 1
 // MaxFrame is the largest frame.
 const MaxFrame = 1 << 20
 
-// ListenPath is the guest path of the agent socket.
+// ListenPath is the guest path of the agent socket when sandpit-init starts
+// with no ConnsFDFlag and not in a microVM. No backend starts it like this
+// now. Guest agents before ConnsFDFlag used it on the gVisor backend.
 const ListenPath = "/run/sandpit/agent.sock"
+
+// ConnsFDFlag is the flag of sandpit-init with the number of the file
+// descriptor that gives the connections of the daemon (package connpass).
+// The gVisor backend uses it.
+const ConnsFDFlag = "conns-fd"
 
 // GuestDir is the read-only folder in the guest with the config and the CA
 // certificate.
@@ -245,6 +255,14 @@ type Config struct {
 	AgentHome string `json:"agent_home"`
 	// Workdir is where the agent starts.
 	Workdir string `json:"workdir"`
+	// StartDir is the folder where the agent and the commands with no
+	// folder start, in place of Workdir. When it does not exist, they start
+	// in Workdir. Empty means Workdir.
+	StartDir string `json:"start_dir,omitempty"`
+	// MakeStartDir makes StartDir at the boot when it does not exist. The
+	// daemon does not set it for a folder in the workspace: the guest must
+	// not make a folder on the host, or in a clone that does not exist yet.
+	MakeStartDir bool `json:"make_start_dir,omitempty"`
 	// AgentCommand is the agent start command and its arguments.
 	AgentCommand []string `json:"agent_command"`
 	// AgentAutostart starts the agent session at boot.
@@ -269,6 +287,14 @@ type Config struct {
 	DockerSNAT bool `json:"docker_snat"`
 	// DockerLegacyIPTables makes dockerd use the legacy iptables programs.
 	DockerLegacyIPTables bool `json:"docker_legacy_iptables"`
+	// DockerAnnounce makes each container announce its network address to
+	// its neighbours when it starts. The netstack of gVisor needs it (see
+	// package runcwrap).
+	DockerAnnounce bool `json:"docker_announce,omitempty"`
+	// DockerContainerCA gives each container and each RUN step of a build
+	// the Sandpit CA, with a read-only mount and variables (see package
+	// runcwrap).
+	DockerContainerCA bool `json:"docker_container_ca,omitempty"`
 	// Review turns on review mode: the workspace is an overlay, and the
 	// guest agent serves OpReviewList and OpReviewGet. Nil is direct
 	// mode.
@@ -283,6 +309,15 @@ type Config struct {
 	// the section of Sandpit before the agent starts (see
 	// agentcontext.go). They have at most MaxContextFiles items.
 	Context []ContextFile `json:"context,omitempty"`
+	// Seeds are the text files that the guest agent writes into the home
+	// folder of the agent user before Files (see seed.go). A guest agent
+	// that does not know the field writes none; at a start, the guest agent
+	// is always the one of the daemon.
+	Seeds []SeedFile `json:"seeds,omitempty"`
+	// TOMLKeys are the keys that the guest agent sets in TOML files after
+	// Seeds and before Files (see tomlkeys.go). As for Seeds, the guest
+	// agent of a start always knows the field.
+	TOMLKeys []TOMLKeys `json:"toml_keys,omitempty"`
 	// RegistryMirror is the URL of the registry mirror of the gateway, for
 	// example "http://registry.sandpit.internal:5000". Empty means no
 	// mirror.

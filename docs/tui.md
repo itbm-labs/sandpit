@@ -317,6 +317,11 @@ The tab has these sections:
   the secret store, the registry mirror, the MCP gateway, the SSH agent
   and the kit spec.
 - Paths: the paths that the daemon uses, for example its socket.
+- Agents: each agent that a new sandbox can use, its source, and what the
+  first sandbox does for its template. The source is `built-in`,
+  `agent file` for an [agent of your own](agents.md#your-own-agents), or
+  `changed` for a built-in agent that an agent file changes. If an agent
+  file is not valid, the line tells the first errors.
 - Disk use: the disk space of the templates, of each sandbox and of the
   registry mirror, and the total.
 - Settings: the settings file, the default backend, CPUs, memory and disk,

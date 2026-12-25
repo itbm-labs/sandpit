@@ -214,6 +214,50 @@ func TestRemoteRunsNoCommand(t *testing.T) {
 	}
 }
 
+func TestIsTracked(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	repo := newRepo(t)
+	ctx := context.Background()
+	sub := filepath.Join(repo, "values")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(sub, "a*.yaml")
+	if err := os.WriteFile(file, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := IsTracked(ctx, file); ok || err != nil {
+		t.Errorf("a new file: %v, %v", ok, err)
+	}
+	// A pattern in the name is not a pattern for Git.
+	if err := os.WriteFile(filepath.Join(sub, "ab.yaml"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "values/ab.yaml")
+	if ok, err := IsTracked(ctx, file); ok || err != nil {
+		t.Errorf("another file with a name that the pattern matches: %v, %v", ok, err)
+	}
+	git(t, repo, "--literal-pathspecs", "add", "values/a*.yaml")
+
+	// The check runs no command of the repository configuration.
+	marker := filepath.Join(t.TempDir(), "ran")
+	script := filepath.Join(t.TempDir(), "evil")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "config", "core.fsmonitor", script)
+	if ok, err := IsTracked(ctx, file); !ok || err != nil {
+		t.Errorf("a file in the index: %v, %v", ok, err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a command of the repository configuration ran")
+	}
+	if ok, err := IsTracked(ctx, filepath.Join(t.TempDir(), "x")); ok || err == nil {
+		t.Errorf("a file with no work tree: %v, %v", ok, err)
+	}
+}
+
 // TestRemoveRemoteLikeGit checks that RemoveRemote does what "git remote
 // remove" does: it removes the branch settings that name the remote, and
 // it deletes symbolic refs, not the refs that they point to.

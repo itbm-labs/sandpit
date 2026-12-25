@@ -123,11 +123,11 @@ func TestParseGood(t *testing.T) {
 	}
 	// The positions of the values, from 1.
 	for field, want := range map[string]Pos{
-		"version":                        {2, 10},
-		"sandboxes.web":                  {5, 5},
-		"sandboxes.web.ports[1]":         {19, 26},
-		"sandboxes.web.mounts[0].target": {13, 17},
-		"sandboxes.api.mode":             {44, 11},
+		"version":                        {Line: 2, Col: 10},
+		"sandboxes.web":                  {Line: 5, Col: 5},
+		"sandboxes.web.ports[1]":         {Line: 19, Col: 26},
+		"sandboxes.web.mounts[0].target": {Line: 13, Col: 17},
+		"sandboxes.api.mode":             {Line: 44, Col: 11},
 	} {
 		if got := f.Position(field); got != want {
 			t.Errorf("Position(%s) = %v, want %v", field, got, want)
@@ -252,6 +252,11 @@ func TestParseErrors(t *testing.T) {
 		{"bad port", entry("    ports: [\"99999:80\"]\n"), ":4:13: sandboxes.web.ports[0]: ", "bad port"},
 		{"udp port", entry("    ports: [\"80:80/udp\"]\n"), "", "bad port"},
 		{"port overlap", entry("    ports: [\"8080:80\", \"8080:81\"]\n"), ":4:24: ", "overlaps"},
+		{"port overlap in a range", entry("    ports: [\"8080-8082:80-82\", \"8081:90\"]\n"), ":4:32: ", "overlaps"},
+		{"port ranges of two lengths", entry("    ports: [\"8080-8082:80-81\"]\n"), ":4:13: ", "bad port"},
+		{"a free host port for a published port", entry("    ports: [\"8080:3000\", \"3000\"]\n"), ":4:26: ", "the guest port 3000 two times"},
+		{"two free host ports for a guest port", entry("    ports: [3000, \"0:3000\"]\n"), ":4:19: ", "the guest port 3000 two times"},
+		{"too many ports", entry("    ports: [\"8000-8031\", \"9000\"]\n"), "", "the entry has 33 ports; the limit is 32"},
 		{"bad pattern", entry("    network: {allow: [\"http://x.example/\"]}\n"), "", "bad host pattern"},
 		{"localhost", entry("    network: {allow: [a.example, \"localhost:3000\"]}\n"), ":4:34: sandboxes.web.network.allow[1]: ", "allow host.sandpit.internal:3000"},
 		{"http localhost", entry("    network: {http: [{hosts: [localhost]}]}\n"), ":4:31: sandboxes.web.network.http[0].hosts[0]: ", "host.sandpit.internal:PORT"},
@@ -442,7 +447,7 @@ func TestParseMCP(t *testing.T) {
 	if d := g.MCP.Servers[0].def(); d.Auth.Kind != mcpdef.AuthBearer {
 		t.Fatalf("auth %+v", d.Auth)
 	}
-	if got := f.Position("mcp.servers[2].args[1]"); got != (Pos{17, 32}) {
+	if got := f.Position("mcp.servers[2].args[1]"); got != (Pos{Line: 17, Col: 32}) {
 		t.Fatalf("position %v", got)
 	}
 }

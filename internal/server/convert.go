@@ -37,12 +37,16 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Resources: apiResources(sb.Resources),
 		Mounts:    apiMounts(sb.Mounts),
 		Shadows:   slicePtr(sb.Shadows),
-		Workdir:   ptrIf(sb.Workdir),
+		Workdir:   ptrIf(sb.WorkFolder()),
 		CreatedAt: sb.CreatedAt,
 		StartedAt: timePtr(sb.StartedAt),
 		Limited:   slicePtr(sb.Limited),
 		Warnings:  slicePtr(sb.Warnings),
 		Services:  slicePtr(sb.Services),
+
+		AgentChanged: ptrIf(sb.AgentChanged),
+		Ask:          ptrIf(sb.Ask),
+		Model:        apiModel(sb.Model),
 	}
 	if sb.State == sandbox.StateError && sb.Repair != "" {
 		// In another state, an operation runs that completes the sandbox.
@@ -75,6 +79,13 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		}
 		out.Ports = &ports
 	}
+	if len(sb.Listening) > 0 {
+		ls := make([]api.ListeningPort, 0, len(sb.Listening))
+		for _, l := range sb.Listening {
+			ls = append(ls, api.ListeningPort{GuestPort: int(l.GuestPort), Process: ptrIf(l.Process), Agent: ptrIf(l.Agent), Published: l.Published})
+		}
+		out.ListeningPorts = &ls
+	}
 	out.SshAgent = apiSSHAgent(sb.SSHAgent)
 	if !sb.Display.IsZero() {
 		out.Display = &api.DisplaySize{Width: sb.Display.Width, Height: sb.Display.Height}
@@ -95,6 +106,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	fillSandboxLifecycle(&out, sb)
 	fillSandboxKit(&out, sb)
 	fillSandboxHelper(&out, sb)
+	fillSandboxBuilder(&out, sb)
 	return out
 }
 
@@ -323,6 +335,7 @@ func apiPort(p sandbox.PortStatus) api.Port {
 		Error:       ptrIf(msg),
 		CreatedAt:   timePtr(p.CreatedAt),
 		Connections: ptr(max(p.Connections, 0)),
+		Auto:        ptrIf(p.Auto),
 	}
 }
 
@@ -374,6 +387,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		Target:     ptrIf(op.Target),
 		State:      api.OperationState(op.State),
 		Progress:   ptrIf(op.Progress),
+		Revision:   ptrIf(op.Revision),
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
 		Reused:     op.Reused,
@@ -483,6 +497,7 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 	out := api.Template{
 		Id:        t.ID,
 		Ref:       t.Ref,
+		Refs:      slicePtr(t.Refs),
 		Digest:    t.Digest,
 		SizeBytes: t.SizeBytes,
 		PulledAt:  t.PulledAt,

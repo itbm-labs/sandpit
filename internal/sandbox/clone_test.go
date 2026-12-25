@@ -194,8 +194,9 @@ func (g *cloneGuest) Serve(req guestproto.Request, st net.Conn) {
 		d.cmu.Lock()
 		d.signals = append(d.signals, req.Signal)
 		d.cmu.Unlock()
-		if req.Signal == "SIGTERM" {
-			// git removes the clone and exits.
+		if req.Signal == "SIGTERM" && req.ExecID == cloneExecID {
+			// git removes the clone and exits. A signal to the check
+			// does not change the exit code of a later clone.
 			d.release(128 + 15)
 		}
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
@@ -287,6 +288,30 @@ func TestCloneModeChecks(t *testing.T) {
 	if out, _ := runGitOut(repo, "remote"); strings.TrimSpace(out) != "" {
 		t.Errorf("remotes after the refused creates: %q", out)
 	}
+}
+
+// TestCloneStartDir checks a start folder in a clone: the guest must not
+// make it, because git clones only into an empty folder.
+func TestCloneStartDir(t *testing.T) {
+	te, _ := newCloneEnv(t)
+	repo := gitRepo(t, "repo")
+	if err := os.Mkdir(filepath.Join(repo, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: repo, Mode: ModeClone, Name: "cl", Workdir: "sub", Start: true})
+	if sb.Workdir != repo || sb.WorkFolder() != repo+"/sub" {
+		t.Fatalf("the workdir %q, the start folder %q", sb.Workdir, sb.WorkFolder())
+	}
+	if g := te.drv.spec(sb.ID).Guest; g.Workdir != repo || g.StartDir != repo+"/sub" || g.MakeStartDir {
+		t.Fatalf("the guest gets the workdir %q and the start folder %q (make %v)", g.Workdir, g.StartDir, g.MakeStartDir)
+	}
+	te.mustOp(te.m.Stop(context.Background(), "cl", 0))
+	te.reopen()
+	if got := te.get("cl"); got.WorkFolder() != repo+"/sub" {
+		t.Fatalf("the start folder after a restart %q", got.WorkFolder())
+	}
+	_, err := te.m.Create(context.Background(), CreateRequest{Agent: "claude", Workspace: repo, Mode: ModeClone, Name: "c2", Workdir: "nope"})
+	wantCode(t, err, CodeInvalid)
 }
 
 func TestCloneCreateStartRemove(t *testing.T) {

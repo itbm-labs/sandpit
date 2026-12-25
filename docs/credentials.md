@@ -50,6 +50,8 @@ requests over TLS get real values.
 | `openrouter` | `OPENROUTER_API_KEY` | `openrouter.ai` | `Authorization: Bearer` |
 | `aws` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `bedrock-runtime.<region>.amazonaws.com`, `bedrock-runtime-fips.<region>.amazonaws.com` | The gateway signs the request again with AWS Signature Version 4 (SigV4). See [Amazon Bedrock](#amazon-bedrock). |
 | `kiro` | `KIRO_API_KEY` | `q.us-east-1.amazonaws.com`, `q.eu-central-1.amazonaws.com`, `runtime.us-east-1.kiro.dev`, `runtime.eu-central-1.kiro.dev`, `management.us-east-1.kiro.dev`, `management.eu-central-1.kiro.dev` | `Authorization: Bearer`. See [Kiro CLI](#kiro-cli). |
+| `cursor` | `CURSOR_API_KEY` | `api2.cursor.sh` | `Authorization: Bearer` for the exchange of the key, and sealed session tokens for the other requests. See [Cursor CLI](#cursor-cli). |
+| `factory` | `FACTORY_API_KEY` | `api.factory.ai` | `Authorization: Bearer` |
 
 You can use all the services in this table now. `sandpit services` lists
 the services, and the `SET` column shows the services that have a secret.
@@ -71,6 +73,12 @@ store.
 | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
 | `kiro` | `kiro`, `github` |
 | `docker-agent` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
+| `antigravity` | `google`, `github` |
+| `cursor` | `cursor`, `github` |
+| `droid` | `factory`, `github` |
+| `goose` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
+| `grok` | `xai`, `github` |
+| `pi` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
 | `shell` | `github` |
 
 A sandbox from an earlier version of Sandpit gets the new services of its
@@ -225,6 +233,39 @@ writes the real key and does not change `TokenType`.
 A Kiro sign-in in the sandbox wins over the API key, and it keeps the real
 tokens in the sandbox. Do not sign in to Kiro in the sandbox. The sign-in
 hosts are not bound to the `kiro` service.
+
+### Cursor CLI
+
+The `cursor` service gives Cursor CLI a user API key. A Cursor API key
+starts with `crsr_`. Make it in the Cursor dashboard, under
+**Integrations**.
+
+To set the key:
+
+```console
+$ sandpit secret set cursor
+```
+
+The sandbox gets the placeholder
+`CURSOR_API_KEY=crsr_sandpit<32 random characters>`. At each start, Cursor
+CLI exchanges the key for session tokens, and it sends a session token with
+each other request:
+
+1. Cursor CLI sends the placeholder to
+   `https://api2.cursor.sh/auth/exchange_user_api_key`. The gateway writes
+   the real key into this request only.
+2. The gateway encrypts the two tokens of the answer, and gives the sandbox
+   only the encrypted copies. It removes all other fields of the answer.
+3. When the sandbox sends an encrypted copy to `api2.cursor.sh`, the gateway
+   writes the real token into the request.
+
+- The encrypted copies work only through the gateway, and only while the
+  `cursor` secret has the same key. The daemon does not store the tokens.
+- The sandbox can see the claims of a session token, for example its end
+  time and the ID of your account. Cursor CLI reads them.
+- The gateway refuses the requests that make or read other credentials of
+  your account, for example a new API key. The error is "Sandpit does not
+  let a sandbox make or read other credentials of the account".
 
 ### Two services for one host
 
@@ -468,6 +509,55 @@ After that, you can remove the variable from your shell.
 
 For the `aws` service, `import-env` reads the three variables of an AWS key
 together. See [Amazon Bedrock](#amazon-bedrock).
+
+## Give a sandbox environment variables
+
+`sandpit run`, `sandpit create` and `sandpit exec` have options for
+variables that are not secret:
+
+| Option | What the sandbox gets |
+| --- | --- |
+| `-e NAME=VALUE` | The variable with this value. |
+| `-e NAME` | The variable with the value that it has in your shell. |
+| `--env-file FILE` | The variables of a file. |
+
+```console
+$ sandpit run claude -e LOG_LEVEL=debug -e CI --env-file dev.env
+```
+
+An env file has the format of `docker run --env-file`:
+
+```text
+# A comment.
+LOG_LEVEL=debug
+REGION
+```
+
+- Each line has `NAME=VALUE`, or only `NAME` to take the value of your shell.
+- The value is the rest of the line as it is. Quotes are a part of the value.
+  The CLI shows a warning for a value with quotes.
+- A value of `-e` wins over a value of a file. A later file wins over an
+  earlier file.
+- When a variable is not set in your shell, the sandbox does not get it, and
+  the CLI shows a warning.
+- The CLI reads the file on your computer, also for a remote host.
+- An env file has at most 1 MiB, and a sandbox has at most 256 variables.
+
+`-e NAME` and `--env-file` never copy a credential. When a name is a variable
+of a [built-in service](#built-in-services) or of a
+[custom secret](#custom-secrets), the command stops:
+
+```text
+Error: ANTHROPIC_API_KEY (from line 2 of dev.env) is a variable of the credential service anthropic, so the sandbox must not get its value
+```
+
+Remove the line, and store the value on the host with `sandpit secret set`.
+Other values of the file go into the sandbox, and each program in the
+sandbox can read them. So do not use a file with the passwords of your
+project.
+
+The variables of `run` and `create` are fixed when the command makes the
+sandbox.
 
 ## OAuth logins
 
@@ -754,6 +844,13 @@ the logins in the scope of the sandbox.
   and the public client secret of Gemini CLI. When a provider changes its
   login, a new version of Sandpit can be necessary. Until then, use an API
   key.
+- Since 18 June 2026, the Google login of Gemini CLI works only with a
+  Gemini Code Assist Standard or Enterprise licence. For a personal Google
+  account, use the `antigravity` agent or a paid API key. See
+  [Gemini CLI and personal Google accounts](agents.md#gemini-cli-and-personal-google-accounts).
+- The `antigravity` agent cannot use the Google login of Sandpit. It logs in
+  by itself, and its tokens stay in the sandbox. See
+  [Antigravity](agents.md#antigravity).
 - Only the `claude`, `codex` and `gemini` agents get agent files. Other
   agents, for example `opencode`, get no variable for a service with a
   login. Give such a sandbox an API key in its own scope.

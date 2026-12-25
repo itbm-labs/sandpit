@@ -132,6 +132,25 @@ func oneLine(s string) string {
 // repository configuration.
 var safeGitArgs = []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull}
 
+func isTracked(ctx context.Context, file string) (bool, error) {
+	file, err := filepath.Abs(file)
+	if err != nil {
+		return false, err
+	}
+	// The command only reads the index. An agent can change the index and
+	// the configuration, so Git must also not fetch a missing object with a
+	// command or a protocol of the configuration.
+	env := append(gitEnv(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_OPTIONAL_LOCKS=0")
+	args := append([]string{"--literal-pathspecs"}, safeGitArgs...)
+	args = append(args, "ls-files", "--error-unmatch", "--", filepath.Base(file))
+	_, err = runGitEnv(ctx, 10*time.Second, filepath.Dir(file), env, args...)
+	var ge *gitError
+	if errors.As(err, &ge) && ge.code == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func createWorktree(ctx context.Context, repo, branch string) (string, error) {
 	if err := checkBranchName(branch); err != nil {
 		return "", err

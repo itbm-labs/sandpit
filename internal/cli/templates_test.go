@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +47,18 @@ func (b *builder) commands() [][]string {
 	return append([][]string(nil), b.cmds...)
 }
 
+// builds returns the arguments of the build commands, with no sandbox and
+// user.
+func (b *builder) builds() [][]string {
+	var out [][]string
+	for _, c := range b.commands() {
+		if len(c) > 4 && c[2] == "sh" && c[4] != builderTidyScript {
+			out = append(out, c[2:])
+		}
+	}
+	return out
+}
+
 func buildSetup(t *testing.T, h *harness) (*builder, string) {
 	t.Helper()
 	b := &builder{}
@@ -81,20 +94,34 @@ func TestTemplateBuild(t *testing.T) {
 
 	var create api.SandboxCreate
 	h.body("POST", "/v1/sandboxes", &create)
-	if create.Agent != "shell" || create.Mode == nil || *create.Mode != api.Mountless || create.Template == nil || *create.Template != defaultBaseTemplate ||
-		create.Name == nil || !strings.HasPrefix(*create.Name, "sandpit-build-") || create.Workspace != nil {
+	// The daemon gives a builder sandbox its name and its mode, and no
+	// credentials.
+	bc := create.Builder
+	if create.Agent != "shell" || create.Template == nil || *create.Template != defaultBaseTemplate ||
+		create.Name != nil || create.Workspace != nil || bc == nil {
 		t.Fatalf("builder body = %+v", create)
 	}
-	name := *create.Name
+	if !strings.HasPrefix(*bc.Cache, "docker-") || !*bc.LocalImages || bc.LeaseSeconds != 60 || len(bc.LeaseId) != 32 {
+		t.Errorf("builder = %+v", bc)
+	}
+	name := builderName(t, h)
 
+	// The inputs of an earlier build go first. After the build, the inputs
+	// and the oldest part of the build cache go.
 	cmds := b.commands()
-	if len(cmds) != 2 {
+	if len(cmds) != 4 {
 		t.Fatalf("commands = %q", cmds)
 	}
-	if strings.Join(cmds[0], " ") != name+" root mkdir -p /work /tmp/sandpit-build" {
-		t.Errorf("first command = %q", cmds[0])
+	if got := strings.Join(cmds[0], " "); got != name+" root rm -rf /work /tmp/sandpit-build /tmp/image.tar" {
+		t.Errorf("first command = %q", got)
 	}
-	sh := cmds[1]
+	if strings.Join(cmds[1], " ") != name+" root mkdir -p /work /tmp/sandpit-build" {
+		t.Errorf("second command = %q", cmds[1])
+	}
+	if got := cmds[3]; got[4] != builderTidyScript || got[6] != strconv.Itoa(12<<30) {
+		t.Errorf("last command = %q", got)
+	}
+	sh := cmds[2]
 	if sh[0] != name || sh[1] != "root" || sh[2] != "sh" || sh[3] != "-c" || strings.Join(sh[5:], " ") != "sh my-tools:1 /work/Dockerfile --build-arg GO=1.27" {
 		t.Errorf("build command = %q", sh)
 	}
@@ -116,11 +143,11 @@ func TestTemplateBuild(t *testing.T) {
 	if pulls != 0 || len(imports) != 1 || imports[0].Format != api.ImportTemplateParamsFormatDockerArchive || imports[0].Tag != "my-tools:1" || imports[0].Bytes == 0 {
 		t.Fatalf("pulls %d, imports %+v", pulls, imports)
 	}
-	if left != 0 {
-		t.Errorf("the builder sandbox stays")
+	// The daemon keeps the builder sandbox with the build cache.
+	if left != 1 {
+		t.Errorf("%d sandboxes stay, want the builder", left)
 	}
-	dels := h.srv.RequestsTo("DELETE", "/v1/sandboxes/"+name)
-	if len(dels) != 1 || !strings.Contains(dels[0].Query, "force=true") {
+	if dels := h.srv.RequestsTo("DELETE", "/v1/sandboxes/"+name); len(dels) != 0 {
 		t.Errorf("delete requests = %+v", dels)
 	}
 	if !strings.HasPrefix(h.out(), "Built my-tools:1 (template 000000000001, sha256:") {
@@ -128,6 +155,67 @@ func TestTemplateBuild(t *testing.T) {
 	}
 	if !strings.Contains(h.errs(), "Step 1/2 : FROM ghcr.io/itbm-labs/sandpit/base:1") {
 		t.Errorf("the build output is not on stderr: %q", h.errs())
+	}
+}
+
+// A daemon of an earlier version has no builder sandboxes. The CLI then
+// makes an ordinary sandbox with no credentials, and removes it.
+func TestTemplateBuildNoLease(t *testing.T) {
+	h := newHarness(t)
+	b, _ := buildSetup(t, h)
+	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]}]`)
+	h.srv.Lock()
+	h.srv.UnknownFields = []string{"builder"}
+	h.srv.Unlock()
+	h.mustRun(0, "template", "build", "-t", "my-tools:1", "app")
+
+	reqs := h.srv.RequestsTo("POST", "/v1/sandboxes")
+	if len(reqs) != 2 {
+		t.Fatalf("%d create requests, want 2", len(reqs))
+	}
+	var create api.SandboxCreate
+	if err := json.Unmarshal(reqs[1].Body, &create); err != nil {
+		t.Fatal(err)
+	}
+	if create.Agent != "shell" || create.Mode == nil || *create.Mode != api.Mountless || create.Template == nil || *create.Template != defaultBaseTemplate ||
+		create.Name == nil || !strings.HasPrefix(*create.Name, "sandpit-build-") || create.Workspace != nil || create.Builder != nil {
+		t.Fatalf("builder body = %+v", create)
+	}
+	if create.Credentials == nil || *create.Credentials {
+		t.Error("the builder sandbox gets the credentials of the user")
+	}
+	name := *create.Name
+	if cmds := b.commands(); len(cmds) != 2 || strings.Join(cmds[0], " ") != name+" root mkdir -p /work /tmp/sandpit-build" {
+		t.Errorf("commands = %q", cmds)
+	}
+	dels := h.srv.RequestsTo("DELETE", "/v1/sandboxes/"+name)
+	if len(dels) != 1 || !strings.Contains(dels[0].Query, "force=true") {
+		t.Errorf("delete requests = %+v", dels)
+	}
+	h.srv.Lock()
+	left := len(h.srv.Sandboxes)
+	h.srv.Unlock()
+	if left != 0 {
+		t.Error("the builder sandbox stays")
+	}
+}
+
+// A daemon of a still earlier version does not know the field credentials of
+// a create. The build works, as with a CLI of that version.
+func TestTemplateBuildOldDaemon(t *testing.T) {
+	h := newHarness(t)
+	buildSetup(t, h)
+	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]}]`)
+	h.srv.Lock()
+	h.srv.UnknownFields = []string{"builder", "credentials"}
+	h.srv.Unlock()
+	h.mustRun(0, "template", "build", "-t", "my-tools:1", "app")
+	reqs := h.srv.RequestsTo("POST", "/v1/sandboxes")
+	if len(reqs) != 3 {
+		t.Fatalf("%d create requests, want 3", len(reqs))
+	}
+	if strings.Contains(string(reqs[2].Body), "credentials") {
+		t.Errorf("last create request: %s", reqs[2].Body)
 	}
 }
 
@@ -143,7 +231,7 @@ func TestTemplateBuildDockerfileOutsideContext(t *testing.T) {
 		t.Errorf("-q output = %q", h.out())
 	}
 	cmds := b.commands()
-	if len(cmds) != 2 || cmds[1][6] != "sandpit-build:latest" || cmds[1][7] != "/tmp/sandpit-build/Dockerfile" {
+	if len(cmds) != 4 || cmds[2][6] != "sandpit-build:latest" || cmds[2][7] != "/tmp/sandpit-build/Dockerfile" {
 		t.Errorf("commands = %q", cmds)
 	}
 	h.srv.Lock()
@@ -194,19 +282,26 @@ func TestTemplateBuildFails(t *testing.T) {
 	if code != 1 || !strings.Contains(h.errs(), "Error: docker build failed with exit code 2") || !strings.Contains(h.errs(), "--keep") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
-	h.srv.Lock()
-	n := len(h.srv.Sandboxes)
-	h.srv.Unlock()
-	if imports := len(h.srv.Imports()); n != 0 || imports != 0 {
-		t.Errorf("after a failed build: %d sandboxes, %d imports", n, imports)
+	// The builder stays with the steps that worked, for the next build.
+	rel := h.srv.BuilderReleases()
+	if imports := len(h.srv.Imports()); len(rel) != 1 || rel[0].Keep || imports != 0 {
+		t.Errorf("after a failed build: releases %+v, %d imports", rel, imports)
 	}
 
 	code = h.run("template", "build", "--keep", "app")
 	if code != 1 || !strings.Contains(h.errs(), "The builder sandbox sandpit-build-") {
 		t.Errorf("--keep: exit %d, stderr %q", code, h.errs())
 	}
+	if rel = h.srv.BuilderReleases(); len(rel) != 2 || !rel[1].Keep {
+		t.Errorf("--keep: releases %+v", rel)
+	}
 	h.srv.Lock()
-	n = len(h.srv.Sandboxes)
+	for _, sb := range h.srv.Sandboxes {
+		if sb.Builder != nil || sb.State != api.SandboxStateRunning {
+			t.Errorf("--keep left %+v", sb)
+		}
+	}
+	n := len(h.srv.Sandboxes)
 	h.srv.Unlock()
 	if n != 1 {
 		t.Errorf("--keep left %d sandboxes", n)
@@ -279,6 +374,68 @@ func TestTemplatePullLsRm(t *testing.T) {
 	}
 	if _, err := url.ParseQuery(reqs[0].Query); err != nil {
 		t.Error(err)
+	}
+}
+
+// A template with more than one name has one row for each name.
+func TestTemplateLsNames(t *testing.T) {
+	h := newHarness(t)
+	h.srv.Lock()
+	h.srv.Templates = []api.Template{
+		{Id: "000000000001", Ref: "docker.io/library/app:2", Refs: &[]string{"docker.io/library/app:2", "docker.io/library/app:1\x1b[2J"}},
+		// An earlier daemon gives no refs.
+		{Id: "000000000002", Ref: "docker.io/library/tools:1"},
+	}
+	h.srv.Unlock()
+	h.mustRun(0, "template", "ls")
+	lines := strings.Split(strings.TrimSpace(h.out()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("ls = %q", h.out())
+	}
+	for i, want := range [][2]string{{"000000000001", "docker.io/library/app:2"}, {"000000000001", "docker.io/library/app:1"}, {"000000000002", "docker.io/library/tools:1"}} {
+		if f := strings.Fields(lines[i+1]); len(f) < 2 || f[0] != want[0] || !strings.HasPrefix(f[1], want[1]) {
+			t.Errorf("row %d = %q", i+1, lines[i+1])
+		}
+	}
+	if strings.Contains(h.out(), "\x1b") {
+		t.Errorf("ls shows a control character: %q", h.out())
+	}
+	h.mustRun(0, "template", "ls", "-q")
+	if n := strings.Count(h.out(), "\n"); n != 3 || !strings.HasPrefix(h.out(), "docker.io/library/app:2\ndocker.io/library/app:1") {
+		t.Errorf("ls -q = %q", h.out())
+	}
+}
+
+// The local daemon does not know the current folder of the CLI, so the CLI
+// sends an absolute path.
+func TestTemplateRelativePath(t *testing.T) {
+	h := newHarness(t)
+	dir := h.workspace("out")
+	tar := filepath.Join(h.wd, "image.tar")
+	if err := os.WriteFile(tar, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"docker-archive:image.tar", "docker-archive:" + tar},
+		{"docker-archive:./image.tar", "docker-archive:" + tar},
+		{"docker-archive:" + tar, "docker-archive:" + tar},
+		{"oci-layout:out", "oci-layout:" + dir},
+		{"oci-layout:./out:1", "oci-layout:" + dir + ":1"},
+		{"ubuntu:24.04", "ubuntu:24.04"},
+	} {
+		h.mustRun(0, "template", "pull", tc.in)
+		h.srv.Lock()
+		got := h.srv.Pulls[len(h.srv.Pulls)-1]
+		h.srv.Unlock()
+		if got != tc.want {
+			t.Errorf("pull %s sends %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	h.mustRun(0, "create", "shell", "--mode", "mountless", "--name", "s1", "--no-start", "--template", "oci-layout:./out:1")
+	var req api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.Template == nil || *req.Template != "oci-layout:"+dir+":1" {
+		t.Errorf("create template = %v", str(req.Template))
 	}
 }
 

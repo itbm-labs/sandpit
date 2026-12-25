@@ -20,6 +20,15 @@
 //	  kernel_path: ""         # libkrunfw.so.5 on Linux, kernel Image on macOS
 //	  openvmm_path: ""        # openvmm.exe on Windows
 //	  windows_appcontainer: false
+//	agent_models:             # model servers for new sandboxes
+//	  claude:
+//	    provider: ollama      # "none": the model service of the agent
+//	    name: coder:30b       # empty: the only model of the server
+//	    base_url: ""          # empty: the usual address of the provider
+//	    context_window: 65536 # 0: the value that the server tells
+//	agent_ask:                # the permission prompts of the agent
+//	  claude: true
+//	  "*": false              # each other agent
 //	hooks:
 //	  start: ["/home/me/bin/notify-start"]
 //	decision_hooks:
@@ -33,8 +42,11 @@
 //	file_events:
 //	  enabled: true
 //	  max_watches: 65536
+//	ports:
+//	  auto_publish: "off"     # off | ask | on
 //	templates:
 //	  base_image: ghcr.io/itbm-labs/sandpit/base:1
+//	  build_cache_size: 20GiB # 0 or at least 1GiB; 0 keeps no builder
 //	oauth:
 //	  browser_shim: true
 //	  open_command: []        # empty: $BROWSER, xdg-open, open or rundll32
@@ -122,6 +134,11 @@ type Settings struct {
 	// file of the agent, in the home folder of the guest. Nil means on.
 	// Use AgentContextEnabled to read it.
 	AgentContext *bool `yaml:"agent_context,omitempty" json:"agent_context,omitempty"`
+	// DockerContainerCA gives the CA certificate of Sandpit to each
+	// container and to each RUN step of a build that the Docker Engine of
+	// a sandbox runs. Nil means on. Use DockerContainerCAEnabled to read
+	// it.
+	DockerContainerCA *bool `yaml:"docker_container_ca,omitempty" json:"docker_container_ca,omitempty"`
 	// Runsc configures the gVisor backend.
 	Runsc Runsc `yaml:"runsc" json:"runsc"`
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
@@ -135,6 +152,13 @@ type Settings struct {
 	// Agents maps an agent name to a template reference, to override the
 	// default template of an agent.
 	Agents map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// AgentModels maps an agent name, or AnyAgent, to the model server of
+	// the new sandboxes of the agent. Use ModelFor to read it.
+	AgentModels map[string]AgentModel `yaml:"agent_models,omitempty" json:"agent_models,omitempty"`
+	// AgentAsk maps an agent name, or AnyAgent, to true when the agent
+	// asks for its own permissions in its new sandboxes. Use AskFor to read
+	// it.
+	AgentAsk map[string]bool `yaml:"agent_ask,omitempty" json:"agent_ask,omitempty"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -142,6 +166,8 @@ type Settings struct {
 	SSHAgent SSHAgent `yaml:"ssh_agent" json:"ssh_agent"`
 	// FileEvents configures the replay of host file events in the guest.
 	FileEvents FileEvents `yaml:"file_events" json:"file_events"`
+	// Ports configures the ports that programs in a sandbox listen on.
+	Ports Ports `yaml:"ports" json:"ports"`
 	// Templates configures the official templates.
 	Templates Templates `yaml:"templates" json:"templates"`
 	// OAuth configures the OAuth logins of agents.
@@ -655,7 +681,21 @@ type Templates struct {
 	// official agent template, so a new value gives new names, and the
 	// next use of an agent builds its template again.
 	BaseImage string `yaml:"base_image,omitempty" json:"base_image,omitempty"`
+	// BuildCacheSize is the maximum size of the build cache: the disks of
+	// the builder sandboxes that the daemon keeps for the next build. It is
+	// at least MinBuildCacheSize. Zero turns the build cache off: each
+	// build then starts with an empty builder. Use BuildCacheMaxBytes to
+	// read it.
+	BuildCacheSize ByteSize `yaml:"build_cache_size" json:"build_cache_size"`
 }
+
+const (
+	// DefaultBuildCacheSize is the default of templates.build_cache_size.
+	DefaultBuildCacheSize = 20 << 30
+	// MinBuildCacheSize is the lowest value of templates.build_cache_size
+	// that is not 0.
+	MinBuildCacheSize = 1 << 30
+)
 
 // Resources are sandbox limits.
 type Resources struct {
@@ -752,6 +792,31 @@ type SSHAgent struct {
 	Socket string `yaml:"socket,omitempty" json:"socket,omitempty"`
 }
 
+// Values of ports.auto_publish.
+const (
+	// AutoPublishOff publishes no port. The clients only show the ports.
+	AutoPublishOff = "off"
+	// AutoPublishAsk makes the CLI ask the user at the end of an attach or
+	// a run. The daemon publishes nothing itself.
+	AutoPublishAsk = "ask"
+	// AutoPublishOn makes the daemon publish each new port on 127.0.0.1
+	// with the same number, when that host port is free.
+	AutoPublishOn = "on"
+)
+
+// Ports configures the ports that programs in a sandbox listen on.
+type Ports struct {
+	// AutoPublish is AutoPublishOff, AutoPublishAsk or AutoPublishOn. Empty
+	// means AutoPublishOff. Use AutoPublishPorts to read it.
+	AutoPublish string `yaml:"auto_publish,omitempty" json:"auto_publish,omitempty"`
+}
+
+// AutoPublishPorts returns ports.auto_publish. An empty value gives
+// AutoPublishOff.
+func (s Settings) AutoPublishPorts() string {
+	return cmp.Or(s.Ports.AutoPublish, AutoPublishOff)
+}
+
 // FileEvents configures the replay of host file events in the guest. When
 // a host program changes a file in the workspace, a guest program that
 // watches the file gets no event. With file events on, the daemon watches
@@ -777,6 +842,12 @@ const (
 
 // DockerEnabled tells if the Docker Engine is on in new sandboxes.
 func (s Settings) DockerEnabled() bool { return s.Docker == nil || *s.Docker }
+
+// DockerContainerCAEnabled tells if the containers in the sandboxes that
+// start get the CA certificate of Sandpit.
+func (s Settings) DockerContainerCAEnabled() bool {
+	return s.DockerContainerCA == nil || *s.DockerContainerCA
+}
 
 // FileEventsEnabled tells if the replay of host file events is on for the
 // sandboxes that start.
@@ -810,6 +881,11 @@ func (s Settings) MirrorEnabled() bool {
 // mirror keeps no cache. Load and Defaults give DefaultMirrorSize when the
 // file does not set the key.
 func (s Settings) MirrorMaxBytes() int64 { return int64(s.Mirror.MaxSize) }
+
+// BuildCacheMaxBytes returns templates.build_cache_size in bytes. Zero means
+// that the daemon keeps no builder sandbox. Load and Defaults give
+// DefaultBuildCacheSize when the file does not set the key.
+func (s Settings) BuildCacheMaxBytes() int64 { return int64(s.Templates.BuildCacheSize) }
 
 // MirrorHostCredentials tells if the registry mirror can use the registry
 // credentials of the host user.
@@ -921,6 +997,7 @@ func Defaults() Settings {
 		Runsc:      Runsc{Platform: "systrap"},
 		FileEvents: FileEvents{MaxWatches: DefaultMaxWatches},
 		Mirror:     Mirror{MaxSize: DefaultMirrorSize},
+		Templates:  Templates{BuildCacheSize: DefaultBuildCacheSize},
 		MCP: MCP{
 			CallTimeout: Duration(DefaultMCPCallTimeout),
 			MaxResult:   DefaultMCPMaxResult,
@@ -1021,6 +1098,9 @@ func (s Settings) Validate() error {
 	if s.Approvals.Timeout < 0 {
 		return errors.New("approvals.timeout must not be negative")
 	}
+	if err := s.validateAgents(); err != nil {
+		return err
+	}
 	if err := s.validateHooks(); err != nil {
 		return err
 	}
@@ -1045,8 +1125,16 @@ func (s Settings) Validate() error {
 	if m := s.Mirror.MaxSize; m < 0 || (m > 0 && m < MinMirrorSize) {
 		return fmt.Errorf("mirror.max_size must be 0 or at least 1GiB, not %s", formatSize(int64(m)))
 	}
+	if b := s.Templates.BuildCacheSize; b < 0 || (b > 0 && b < MinBuildCacheSize) {
+		return fmt.Errorf("templates.build_cache_size must be 0 or at least 1GiB, not %s", formatSize(int64(b)))
+	}
 	if w := s.FileEvents.MaxWatches; w < 1 || w > MaxWatchesLimit {
 		return fmt.Errorf("file_events.max_watches must be from 1 to %d, not %d", MaxWatchesLimit, w)
+	}
+	switch s.Ports.AutoPublish {
+	case "", AutoPublishOff, AutoPublishAsk, AutoPublishOn:
+	default:
+		return fmt.Errorf("ports.auto_publish must be off, ask or on, not %q", s.Ports.AutoPublish)
 	}
 	if b := s.Templates.BaseImage; b != "" {
 		if _, err := officialtemplates.NormaliseBase(b); err != nil {

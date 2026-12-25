@@ -4,7 +4,7 @@
 // operation.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Sandpit, SandpitError, VERSION, operations, type OperationId } from "../src/index.js";
+import { Sandpit, SandpitError, VERSION, operations, type Operation, type OperationId } from "../src/index.js";
 import { json, startServer, type TestServer } from "./server.js";
 
 interface Case {
@@ -68,6 +68,8 @@ const cases: Case[] = [
   { op: "getSandboxPatch", status: 200, call: (s) => s.sandboxPatchText("sb1", { paths: ["a"], context: 5 }), path: "/v1/sandboxes/sb1/diff/patch", query: "path=a&context=5" },
   { op: "postSandboxPatch", status: 200, call: (s) => s.sandboxPatchText("sb1", { expect: [{ path: "a", sha256: "x" } as never], context: 1 }), path: "/v1/sandboxes/sb1/diff/patch", body: { expect: [{ path: "a", sha256: "x" }], context: 1 } },
   { op: "applySandboxChanges", status: 200, call: (s) => s.applySandboxChanges("sb1", { all: true } as never), path: "/v1/sandboxes/sb1/apply", body: { all: true } },
+  { op: "renewLease", status: 204, call: (s) => s.renewLease("sb1", "abc"), path: "/v1/sandboxes/sb1/lease", body: { lease_id: "abc" } },
+  { op: "releaseBuilder", status: 202, call: (s) => s.releaseBuilder("sb1", "abc", { keep: true }), path: "/v1/sandboxes/sb1/release", body: { lease_id: "abc", keep: true } },
   { op: "getOperation", status: 200, call: (s) => s.getOperation("op1"), path: "/v1/operations/op1" },
   { op: "cancelOperation", status: 202, call: (s) => s.cancelOperation("op1"), path: "/v1/operations/op1" },
   { op: "submitOperationCode", status: 200, call: (s) => s.submitOperationCode("op1", "c0de"), path: "/v1/operations/op1/code", body: { code: "c0de" } },
@@ -96,11 +98,15 @@ const cases: Case[] = [
   { op: "pullTemplate", status: 202, call: (s) => s.pullTemplate("ghcr.io/x/y:1"), path: "/v1/templates/pull", body: { ref: "ghcr.io/x/y:1" } },
   { op: "importTemplate", status: 202, call: (s) => s.importTemplate(tar, { format: "oci-layout", tag: "t:1" }), path: "/v1/templates/import", query: "format=oci-layout&tag=t%3A1" },
   { op: "saveTemplate", status: 202, call: (s) => s.saveTemplate({ sandbox: "sb1", tag: "t:1" } as never), path: "/v1/templates/save" },
+  { op: "exportTemplate", status: 200, call: (s) => s.exportTemplate("ghcr.io/x/y:1").then(readAll), path: "/v1/templates/ghcr.io%2Fx%2Fy%3A1/archive" },
+  { op: "pushTemplate", status: 202, call: (s) => s.pushTemplate("t:1", "ghcr.io/x/y:1"), path: "/v1/templates/push", body: { template: "t:1", destination: "ghcr.io/x/y:1" } },
   { op: "deleteTemplate", status: 204, call: (s) => s.deleteTemplate("t1"), path: "/v1/templates/t1" },
   { op: "pruneTemplates", status: 200, call: (s) => s.pruneTemplates({ all: true, dryRun: true }), path: "/v1/templates/prune", body: { all: true, dry_run: true } },
   { op: "getSystemInfo", status: 200, call: (s) => s.systemInfo(), path: "/v1/system/info" },
   { op: "getHealth", status: 200, call: (s) => s.health(), path: "/v1/system/health" },
   { op: "getDiskUsage", status: 200, call: (s) => s.diskUsage(), path: "/v1/system/df" },
+  { op: "getDaemonProfile", status: 200, call: (s) => s.daemonProfile({ kind: "cpu", seconds: 5 }).then(readAll), path: "/v1/system/profile", query: "kind=cpu&seconds=5" },
+  { op: "clearBuildCache", status: 200, call: (s) => s.clearBuildCache(), path: "/v1/system/build-cache" },
   { op: "clearMirror", status: 200, call: (s) => s.clearMirror(), path: "/v1/system/mirror" },
   { op: "getDaemonSettings", status: 200, call: (s) => s.daemonSettings(), path: "/v1/system/settings" },
   { op: "updateDaemonSettings", status: 200, call: (s) => s.updateDaemonSettings({ backend: "gvisor" } as never), path: "/v1/system/settings" },
@@ -111,6 +117,11 @@ const cases: Case[] = [
   { op: "listEventSinks", status: 200, call: (s) => s.eventSinks(), path: "/v1/system/sinks" },
   { op: "putEventSinkCredential", status: 204, call: (s) => s.putEventSinkCredential("otlp", { value: "v" } as never), path: "/v1/system/sinks/otlp/credential" },
   { op: "listDriverPlugins", status: 200, call: (s) => s.driverPlugins(), path: "/v1/system/plugins" },
+  { op: "listAgents", status: 200, call: (s) => s.listAgents(), path: "/v1/agents" },
+  { op: "getAgent", status: 200, call: (s) => s.agent("claude"), path: "/v1/agents/claude" },
+  { op: "addAgent", status: 201, call: (s) => s.addAgent({ definition: "version: 1", replace: true }), path: "/v1/agents", body: { definition: "version: 1", replace: true } },
+  { op: "removeAgent", status: 204, call: (s) => s.removeAgent("mine"), path: "/v1/agents/mine" },
+  { op: "checkModel", status: 200, call: (s) => s.checkModel({ agent: "claude", model: { provider: "ollama" }, list: true }), path: "/v1/models/check", body: { agent: "claude", model: { provider: "ollama" }, list: true } },
   { op: "listKits", status: 200, call: (s) => s.listKits(), path: "/v1/kits" },
   { op: "pullKit", status: 202, call: (s) => s.pullKit("ghcr.io/x/kit:1"), path: "/v1/kits/pull", body: { ref: "ghcr.io/x/kit:1" } },
   { op: "inspectKit", status: 200, call: (s) => s.inspectKit({ ref: "k" } as never), path: "/v1/kits/inspect" },
@@ -279,5 +290,60 @@ describe("helpers", () => {
     const before = srv.requests.length;
     await sp.startSandbox("sb1", { idempotencyKey: "my-key-1" });
     expect(srv.requests[before].headers["idempotency-key"]).toBe("my-key-1");
+  });
+});
+
+describe("wait", () => {
+  let srv: TestServer;
+
+  beforeAll(async () => {
+    srv = await startServer();
+  });
+
+  afterAll(async () => {
+    await srv?.close();
+  });
+
+  // answers makes the server give one answer after the other.
+  const answers = (list: Partial<Operation>[]) => {
+    srv.requests.length = 0;
+    srv.handler = (_req, res) => {
+      const next = list[Math.min(srv.requests.length, list.length) - 1];
+      json(res, 200, { id: "op-1", kind: "sandbox.start", state: "running", created_at: "2026-01-01T00:00:00Z", ...next });
+    };
+  };
+
+  it("follows the revision of the operation", async () => {
+    answers([{ revision: 2 }, { revision: 4, progress: "unpack" }, { revision: 5, state: "succeeded" }]);
+    // The poll interval of an hour would stop the test.
+    const sp = Sandpit.connect({ host: srv.host, pollInterval: { first: 3_600_000, longest: 3_600_000 } });
+    try {
+      const seen: string[] = [];
+      const op = await sp.wait("op-1", { onProgress: (o) => seen.push(`${o.state} ${o.progress ?? ""}`) });
+      expect(op.state).toBe("succeeded");
+      expect(seen).toEqual(["running ", "running unpack", "succeeded "]);
+      expect(srv.requests.map((r) => r.url.split("?")[1])).toEqual([
+        "wait=30&revision=0",
+        "wait=30&revision=2",
+        "wait=30&revision=4",
+      ]);
+    } finally {
+      await sp.close();
+    }
+  });
+
+  // An older daemon gives no revision. A daemon that stops answers at once
+  // with the same revision.
+  it.each([{}, { revision: 1 }])("polls a daemon that does not wait: %o", async (a) => {
+    answers([a, a, a, { ...a, state: "succeeded" }]);
+    const sp = Sandpit.connect({ host: srv.host, pollInterval: { first: 50, longest: 50 } });
+    try {
+      const start = performance.now();
+      expect((await sp.wait("op-1")).state).toBe("succeeded");
+      expect(performance.now() - start).toBeGreaterThanOrEqual(90);
+      expect(srv.requests.length).toBe(4);
+    } finally {
+      await sp.close();
+    }
   });
 });

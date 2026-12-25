@@ -31,8 +31,8 @@ import (
 
 // Timeouts of the driver. Variables, so that tests can change them.
 var (
-	startTimeout      = 60 * time.Second
-	readyPollInterval = 100 * time.Millisecond
+	startTimeout     = 60 * time.Second
+	exitPollInterval = 10 * time.Millisecond
 	// guestStopExtra is the shortest wait for the answer and the exit of
 	// the guest agent, also when the stop timeout is 0.
 	guestStopExtra  = 2 * time.Second
@@ -233,8 +233,10 @@ func prepareData(data string, spec *backend.Spec) error {
 // dockerArgs returns the dockerd arguments of this backend. The netstack of
 // gVisor has no full netfilter, so dockerd must not change the iptables
 // rules. The guest agent adds one source NAT rule for the Docker networks
-// instead (Config.DockerSNAT). The MTU of the Docker networks is the MTU of
-// the guest link.
+// instead (Config.DockerSNAT). The Docker networks keep an MTU of 1500, as
+// on any other host: programs in containers know it, and user networks have
+// it in any case. The guest link has a larger MTU (netconf.TAPMTU), so it
+// takes each packet of a container.
 func dockerArgs() []string {
 	return []string{"--iptables=false", "--ip6tables=false", "--mtu=" + strconv.Itoa(netconf.MTU)}
 }
@@ -248,12 +250,13 @@ type guestFile struct {
 // writeGuestFiles writes the guest-files folder: the guest config, the CA
 // certificate, resolv.conf, hosts and the mount point of sandpit-init.
 // With Docker, the config also has the dockerd arguments of this backend,
-// the source NAT rule and the legacy iptables programs. The guest agent
-// adds only the flags of the registry mirror (Config.RegistryMirror). In
-// review mode, the config has Config.Review with the "user.overlay."
-// attributes, and the folder has the prune list
-// (guestproto.ReviewPruneName), an empty JSON array when the spec has no
-// items. The helper reads the prune list before it mounts the overlay.
+// the source NAT rule, the legacy iptables programs and the announcement of
+// the containers. The guest agent adds only the flags of the registry
+// mirror (Config.RegistryMirror). In review mode, the config has
+// Config.Review with the "user.overlay." attributes, and the folder has the
+// prune list (guestproto.ReviewPruneName), an empty JSON array when the
+// spec has no items. The helper reads the prune list before it mounts the
+// overlay.
 func writeGuestFiles(dir string, spec *backend.Spec) error {
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 		return err
@@ -275,6 +278,7 @@ func writeGuestFiles(dir string, spec *backend.Spec) error {
 		g.DockerArgs = append(dockerArgs(), g.DockerArgs...)
 		g.DockerSNAT = true
 		g.DockerLegacyIPTables = true
+		g.DockerAnnounce = true
 	}
 	g.Review = nil
 	m, review := reviewMount(spec)
@@ -488,6 +492,7 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		LowerDir:   filepath.Clean(spec.Image.RootfsDir),
 		InitPath:   initPath,
 		Runsc:      vmmconf.Runsc{Path: runsc, Platform: platform(settings), ExtraFlags: settings.Runsc.ExtraFlags},
+		MTU:        netconf.TAPMTU,
 		Plan:       plan,
 		Mounts:     mounts,
 		Review:     review,
@@ -585,9 +590,11 @@ func (d *driver) waitReady(ctx context.Context, id string, c *child) error {
 	defer cancel()
 	helperOK := false
 	var lastErr error
-	tick := time.NewTicker(readyPollInterval)
-	defer tick.Stop()
+	start := time.Now()
+	next := time.NewTimer(0)
+	defer next.Stop()
 	for {
+		next.Reset(helperproc.ReadyDelay(time.Since(start)))
 		if !helperOK {
 			if lastErr = d.pingHelper(ctx, id); lastErr == nil {
 				helperOK = true
@@ -610,7 +617,7 @@ func (d *driver) waitReady(ctx context.Context, id string, c *child) error {
 				return fmt.Errorf("%s did not answer in time (%v)", what, lastErr)
 			}
 			return fmt.Errorf("%s did not answer in time", what)
-		case <-tick.C:
+		case <-next.C:
 		}
 	}
 }
@@ -752,7 +759,7 @@ func (d *driver) shutdownHelper(ctx context.Context, id string, timeout time.Dur
 func (d *driver) waitExit(ctx context.Context, id string, pid int, timeout time.Duration) bool {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(50 * time.Millisecond)
+	tick := time.NewTicker(exitPollInterval)
 	defer tick.Stop()
 	for {
 		if !d.alive(id, pid) {
@@ -935,8 +942,9 @@ func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {
 
 func (d *driver) DialGuest(ctx context.Context, id string) (net.Conn, error) {
 	return d.dial(id, func(run string) (net.Conn, error) {
-		// The guest controls this folder (it is /run/sandpit in the
-		// guest), so the dial must not follow a link that the guest made.
+		// In a sandbox of an older helper, the guest controls this folder
+		// (it is /run/sandpit in the guest), so the dial must not follow a
+		// link that the guest made.
 		return d.dialAgent(ctx, filepath.Join(run, vmmconf.GuestDir, vmmconf.AgentSocket))
 	})
 }

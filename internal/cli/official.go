@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -122,8 +123,10 @@ func (a *app) settingsFor(ctx context.Context, c *client.Client) config.Settings
 
 // ensureOfficial builds the official agent template that a create request
 // needs, when the template store does not have it. It finds the template
-// as the daemon does: the template of the request, the agents setting, or
-// the official agent template of the agent for templates.base_image. Only
+// as the daemon does: the template of the request, or the template that the
+// daemon gives for the agent (AgentInfo.OfficialTemplate). For an older
+// daemon, it is the agents setting, or the official agent template of the
+// agent for templates.base_image. Only
 // the official template of this Sandpit version and base image can be
 // built; for any other reference, and for an existing sandbox, it does
 // nothing, and the daemon reports what is wrong.
@@ -138,16 +141,44 @@ func (a *app) ensureOfficial(ctx context.Context, c *client.Client, req api.Sand
 			return nil
 		}
 	}
+	if req.Pull != nil && *req.Pull == api.SandboxCreatePullNever {
+		// The daemon tells that the template is not there, and how to
+		// build it.
+		return nil
+	}
 	if sb, err := a.findSandbox(ctx, c, req); err != nil || sb != nil {
 		return nil
 	}
+	official := ""
+	if req.Template == nil || strings.TrimSpace(*req.Template) == "" {
+		// The daemon knows which template the agent needs, also for an
+		// agent file. An older daemon does not have the call.
+		if ag := a.agentInfo(ctx, c, req.Agent); ag != nil {
+			if official = str(ag.OfficialTemplate); official == "" {
+				return nil
+			}
+		}
+	}
 	v := a.daemonView(ctx, c)
 	base := v.settings.BaseImage()
-	ref, tp := officialtemplates.Choose(req.Agent, str(req.Template), v.settings.Agents[req.Agent], base)
+	request := str(req.Template)
+	if official != "" {
+		var err error
+		if request, err = officialtemplates.RefFor(official, base); err != nil {
+			return nil
+		}
+	}
+	ref, tp := officialtemplates.Choose(req.Agent, request, v.settings.Agents[req.Agent], base)
 	if tp == nil {
 		return nil
 	}
 	if have, err := a.hasTemplate(ctx, c, ref); err != nil || have {
+		return err
+	}
+
+	// Before the build, because a model server that does not run stops the
+	// create.
+	if err := a.checkModel(ctx, c, req); err != nil {
 		return err
 	}
 
@@ -185,11 +216,19 @@ func (a *app) hasTemplate(ctx context.Context, c *client.Client, ref string) (bo
 		return false, err
 	}
 	for _, t := range list {
-		if n, err := imageref.Normalise(t.Ref); err == nil && n == want {
+		if hasRef(t, want) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// hasRef tells if want, in its normal form, is a name of the template t.
+func hasRef(t api.Template, want string) bool {
+	return slices.ContainsFunc(templateNames(t), func(ref string) bool {
+		n, err := imageref.Normalise(ref)
+		return err == nil && n == want
+	})
 }
 
 // templateDigest returns the digest of the template with the reference
@@ -204,7 +243,7 @@ func (a *app) templateDigest(ctx context.Context, c *client.Client, ref string) 
 		return ""
 	}
 	for _, t := range list {
-		if n, err := imageref.Normalise(t.Ref); err == nil && n == want {
+		if hasRef(t, want) {
 			return t.Digest
 		}
 	}
@@ -241,10 +280,17 @@ func (a *app) lockBuild(ctx context.Context, ref, name string) (func(), error) {
 func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	tp, ok := officialtemplates.Lookup(o.official)
 	if !ok {
+		// The name of the agent, for example claude for claude-code.
+		tp, ok = officialtemplates.ForAgent(o.official)
+	}
+	if !ok {
 		return usagef(cmd, "unknown official template %q: use %s", o.official, officialNames())
 	}
 	if o.dockerfile != "" {
 		return usagef(cmd, "--file does not work with --official: the official template has its own Dockerfile")
+	}
+	if o.target != "" || o.pull || len(o.secrets) > 0 {
+		return usagef(cmd, "--target, --pull and --secret do not work with --official: use them with a Dockerfile of your own")
 	}
 	for _, kv := range o.buildArgs {
 		k, _, ok := strings.Cut(kv, "=")

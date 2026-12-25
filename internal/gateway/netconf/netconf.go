@@ -27,8 +27,19 @@ const (
 	GatewayMAC = "5a:94:ef:e4:0c:dd"
 	// GuestInterface is the name of the TAP device in the network namespace.
 	GuestInterface = "eth0"
-	// MTU is the MTU of the guest link.
+	// MTU is the MTU of the guest link of a microVM, and of the Docker
+	// networks in all guests. The virtio network card of libkrun gives the
+	// guest no larger MTU: it offers neither VIRTIO_NET_F_MTU nor mergeable
+	// receive buffers, so the Linux driver has buffers for 1500 bytes only,
+	// and drops a larger frame. A frame on the vsock link of OpenVMM has at
+	// most guestproto.MaxNetFrame bytes.
 	MTU = 1500
+	// TAPMTU is the MTU of the TAP device of the gVisor backend. The device
+	// only joins the guest and the helper, and the helper ends each
+	// connection, so no path outside the host has to take the frames. With
+	// about 44 times fewer frames than with 1500, a download needs about
+	// half of the CPU time. A TAP device takes at most 65521.
+	TAPMTU = 65520
 	// ProxyPort is the port of the forward proxy on the gateway.
 	ProxyPort = 3128
 	// DNSPort is the DNS port. The gateway answers all DNS queries.
@@ -58,6 +69,13 @@ const (
 	// MCPName, so that clients connect to the mirror and to the MCP
 	// gateway directly and not through the forward proxy.
 	NoProxy = "localhost,127.0.0.1,::1,registry.sandpit.internal,mcp.sandpit.internal"
+	// NoProxyDocker is the value of NO_PROXY in a guest with Docker. It
+	// also has the private range of the first Docker networks, so that a
+	// client in the sandbox connects directly to the address of a
+	// container. The gateway cannot reach a container. A connection to
+	// another address of the range takes the transparent path, with the
+	// same policy.
+	NoProxyDocker = NoProxy + ",172.16.0.0/12"
 )
 
 // HostAliases are other names of HostName in the guest. Docker has these

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -144,8 +145,17 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 			add(otherOption{flag: "--ssh-key and --ssh-confirm", unknown: true, daemon: true})
 		}
 	}
-	if len(f.env) > 0 {
+	if d := str(req.Workdir); d != "" && !sameStartDir(sb, d) {
+		add(otherOption{flag: "--workdir " + d, now: orNone(str(sb.Workdir))})
+	}
+	if req.Pull != nil && *req.Pull == api.SandboxCreatePullAlways {
+		add(otherOption{flag: "--pull always", unknown: true})
+	}
+	if len(f.env.vars) > 0 {
 		add(otherOption{flag: "--env", update: "--env NAME=VALUE", unknown: true})
+	}
+	if len(f.env.files) > 0 {
+		add(otherOption{flag: "--env-file", update: "--env-file FILE", unknown: true})
 	}
 	if f.noMCP {
 		add(otherOption{flag: "--no-mcp", unknown: true})
@@ -177,8 +187,35 @@ func sameFolder(a, b string, remote bool) bool {
 // workspace path want of --shadow. The daemon shows the path in the sandbox.
 func sameShadow(sb *api.Sandbox, has, want string) bool {
 	want = strings.Trim(strings.TrimPrefix(strings.ReplaceAll(want, `\`, "/"), "./"), "/")
-	has = strings.TrimPrefix(has, str(sb.Workdir)+"/")
+	has = strings.TrimPrefix(has, workspaceDir(sb)+"/")
 	return strings.Trim(has, "/") == want
+}
+
+// workspaceDir returns the folder in the sandbox sb that the relative paths of
+// the options start at: the workspace. A sandbox with another start folder
+// (--workdir) has that folder in Workdir.
+func workspaceDir(sb *api.Sandbox) string {
+	dir := str(sb.Workdir)
+	if ws := str(sb.Workspace); ws != "" {
+		if p, err := guestPath(ws); err == nil && strings.HasPrefix(dir+"/", p+"/") {
+			return p
+		}
+	}
+	return dir
+}
+
+// sameStartDir tells if the agent of the sandbox sb starts in the folder dir
+// of --workdir.
+func sameStartDir(sb *api.Sandbox, dir string) bool {
+	has, want := str(sb.Workdir), path.Clean(dir)
+	switch {
+	case path.IsAbs(want):
+		return has == want
+	case str(sb.Workspace) != "":
+		return has == path.Join(workspaceDir(sb), want)
+	}
+	// The user does not know the home folder of a mountless sandbox.
+	return want == "." || strings.HasSuffix(has, "/"+want)
 }
 
 func restartPolicy(sb *api.Sandbox) api.RestartPolicy {
@@ -294,7 +331,8 @@ func (a *app) existingSandbox(ctx context.Context, c *client.Client, req api.San
 	if req.Name != nil {
 		return a.findSandbox(ctx, c, req)
 	}
-	if req.Kits != nil && kitArgsGiven(*req.Kits) {
+	kits := a.requestKits(ctx, c, req)
+	if kitArgsGiven(kits) {
 		// The daemon uses only a sandbox with the same arguments, and it
 		// does not show them.
 		return nil, nil
@@ -307,7 +345,7 @@ func (a *app) existingSandbox(ctx context.Context, c *client.Client, req api.San
 	for i, sb := range list {
 		switch {
 		case sb.Agent != req.Agent, sb.Mode != *req.Mode, sb.Helper != nil, sb.State == api.SandboxStateRemoving, incomplete(&sb),
-			(req.Kits == nil) != (sb.Kit == nil), req.Kits != nil && !sameKits(&sb, *req.Kits),
+			(len(kits) == 0) != (sb.Kit == nil), len(kits) > 0 && !sameKits(&sb, kits),
 			req.Workspace == nil && str(sb.Workspace) != "",
 			req.Workspace != nil && !c.Remote() && !sameHostFolder(str(sb.Workspace), *req.Workspace):
 			continue

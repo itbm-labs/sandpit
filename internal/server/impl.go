@@ -36,6 +36,7 @@ type sandboxManager interface {
 	Lookup(key string) (*sandbox.Sandbox, error)
 	List(ctx context.Context, f sandbox.ListFilter) []*sandbox.Sandbox
 	Operation(id string) (*sandbox.Operation, error)
+	WaitOperation(ctx context.Context, id string, revision int64, timeout time.Duration) (*sandbox.Operation, error)
 	Exec(ctx context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error)
 	GetExec(ctx context.Context, id string) (*sandbox.Exec, error)
 	Attach(ctx context.Context, execID string) (net.Conn, error)

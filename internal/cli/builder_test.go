@@ -43,6 +43,33 @@ func wantEmpty(t *testing.T, d string) {
 	}
 }
 
+// builderName returns the name of the one builder sandbox that the CLI
+// released.
+func builderName(t *testing.T, h *harness) string {
+	t.Helper()
+	rel := h.srv.BuilderReleases()
+	if len(rel) != 1 {
+		t.Fatalf("releases %+v, want one", rel)
+	}
+	return rel[0].Sandbox
+}
+
+// wantReleased checks that the CLI released one builder sandbox, and that no
+// other sandbox stays than kept builders that no build uses.
+func wantReleased(t *testing.T, h *harness) {
+	t.Helper()
+	if rel := h.srv.BuilderReleases(); len(rel) != 1 || rel[0].Keep {
+		t.Errorf("releases %+v, want one", rel)
+	}
+	h.srv.Lock()
+	defer h.srv.Unlock()
+	for _, sb := range h.srv.Sandboxes {
+		if sb.Builder == nil || sb.Builder.InUse {
+			t.Errorf("sandbox %s stays (builder %+v)", sb.Name, sb.Builder)
+		}
+	}
+}
+
 // builtArchive returns the image archive that the fake builder makes.
 func builtArchive(t *testing.T, h *harness) []byte {
 	t.Helper()
@@ -61,9 +88,7 @@ func TestBuilderLocalCopyOut(t *testing.T) {
 	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]}]`)
 	h.mustRun(0, "template", "build", "-t", "my-tools:1", "app")
 
-	var create api.SandboxCreate
-	h.body("POST", "/v1/sandboxes", &create)
-	name := *create.Name
+	name := builderName(t, h)
 	gets := h.srv.RequestsTo("GET", "/v1/sandboxes/"+name+"/files")
 	if len(gets) != 1 || !strings.Contains(gets[0].Query, "path=%2Ftmp%2Fimage.tar") {
 		t.Errorf("copy-out requests %+v", gets)
@@ -110,11 +135,12 @@ func TestBuilderRemoteImport(t *testing.T) {
 	}
 	imports := mh.srv.Imports()
 	mh.srv.Lock()
-	pulls, left := len(mh.srv.Pulls), len(mh.srv.Sandboxes)
+	pulls := len(mh.srv.Pulls)
 	mh.srv.Unlock()
-	if len(imports) != 1 || imports[0].Tag != "my-tools:1" || pulls != 0 || left != 0 {
-		t.Fatalf("imports %+v, %d pulls, %d sandboxes", imports, pulls, left)
+	if len(imports) != 1 || imports[0].Tag != "my-tools:1" || pulls != 0 {
+		t.Fatalf("imports %+v, %d pulls", imports, pulls)
 	}
+	wantReleased(t, mh.harness)
 	// The build files went from this computer to the builder.
 	mh.srv.Lock()
 	puts := append([]clienttest.PutFiles(nil), mh.srv.Puts...)
@@ -175,19 +201,14 @@ func TestBuilderCopyOutNotFile(t *testing.T) {
 			if n := len(h.srv.Imports()); n != 0 {
 				t.Errorf("%d imports", n)
 			}
-			h.srv.Lock()
-			left := len(h.srv.Sandboxes)
-			h.srv.Unlock()
-			if left != 0 {
-				t.Errorf("the builder sandbox stays")
-			}
+			wantReleased(t, h)
 			wantEmpty(t, tmp)
 		})
 	}
 }
 
-// A failed import fails the build, and the CLI still removes the builder
-// sandbox and the temporary folder.
+// A failed import fails the build, and the CLI still releases the builder
+// sandbox and removes the temporary folder.
 func TestBuilderImportFails(t *testing.T) {
 	tmp := tempDir(t)
 	mh := newMappedHarness(t)
@@ -197,12 +218,7 @@ func TestBuilderImportFails(t *testing.T) {
 	if code := mh.run("template", "build", "-t", "my-tools:1", "app"); code == 0 || !strings.Contains(mh.errs(), "the template store is full") {
 		t.Errorf("exit %d, stderr %q", code, mh.errs())
 	}
-	mh.srv.Lock()
-	left := len(mh.srv.Sandboxes)
-	mh.srv.Unlock()
-	if left != 0 {
-		t.Errorf("the builder sandbox stays")
-	}
+	wantReleased(t, mh.harness)
 	wantEmpty(t, tmp)
 }
 

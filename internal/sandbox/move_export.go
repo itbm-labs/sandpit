@@ -128,6 +128,7 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 			Mounts:    extraMounts(sb),
 			Shadows:   slices.Clone(sb.Shadows),
 			Workdir:   sb.Workdir,
+			StartDir:  sb.StartDir,
 			Template:  move.TemplateRef{Ref: sb.Template.Ref, Digest: sb.Template.Digest},
 			Resources: move.Resources{CPUs: sb.Resources.CPUs, MemoryBytes: sb.Resources.MemoryBytes, DiskBytes: sb.Resources.DiskBytes},
 			Labels:    maps0(sb.Labels),
@@ -165,6 +166,10 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 		man.Sandbox.Display = &move.Display{Width: sb.Display.Width, Height: sb.Display.Height}
 	}
 	for _, p := range sb.Ports {
+		if p.Auto {
+			// The target daemon applies its own ports.auto_publish.
+			continue
+		}
 		mp := move.Port{HostPort: int(p.HostPort), GuestPort: int(p.GuestPort), Protocol: p.Protocol}
 		if p.HostIP.IsValid() {
 			mp.HostIP = p.HostIP.String()
@@ -180,6 +185,18 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 			return nil, xerr
 		}
 		man.Extensions = &move.Extensions{Kit: ext}
+	}
+	if sb.NoCredentials || sb.NoMCP {
+		if man.Extensions == nil {
+			man.Extensions = &move.Extensions{}
+		}
+		man.Extensions.Access = &move.AccessExtension{NoCredentials: sb.NoCredentials, NoMCP: sb.NoMCP}
+	}
+	if ext := agentExtension(sb); ext != nil {
+		if man.Extensions == nil {
+			man.Extensions = &move.Extensions{}
+		}
+		man.Extensions.Agent = ext
 	}
 	if err := man.Validate(); err != nil {
 		return nil, newError(CodeInternal, "", "cannot make the manifest of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))

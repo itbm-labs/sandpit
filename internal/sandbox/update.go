@@ -185,6 +185,8 @@ func (m *manager) updateSettings(ctx context.Context, key string, req UpdateRequ
 	switch {
 	case sb.Helper != nil:
 		return nil, newError(CodeConflict, "Change the MCP server in place of its sandbox. Run: sandpit mcp --help", "sandbox %s runs an MCP server, and the daemon manages it", sb.Name)
+	case sb.Builder != nil:
+		return nil, newError(CodeConflict, "", "sandbox %s builds images, and the daemon manages its settings", sb.Name)
 	case sb.State == StateRemoving:
 		return nil, newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
 	case sb.State == StateCreating:

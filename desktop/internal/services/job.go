@@ -650,6 +650,13 @@ func (s *jobs) prepareCreate(ctx context.Context, req api.SandboxCreate, network
 			return Job{}, nil, err
 		}
 		host, need = h, h.need(req.Agent, str(req.Template))
+		if strings.TrimSpace(str(req.Template)) == "" {
+			// An older daemon has no agent files, and does not have the
+			// call.
+			if ag, err := s.d.Client.Agent(ctx, req.Agent); err == nil && ag.Source == api.AgentSourceUser {
+				need = h.needOwn(ag)
+			}
+		}
 	}
 	info := Job{
 		Agent: cleanText(req.Agent, 128), Folder: cleanText(str(req.Workspace), 4096), Name: cleanText(str(req.Name), 256),

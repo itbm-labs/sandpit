@@ -278,8 +278,10 @@ func (e *entry) incompleteLocked() bool {
 // runRepair completes the sandbox of e, whose create did not end: it
 // removes what the first create made, and runs the create p again with the
 // ID and the name of the sandbox. sb is the sandbox of the new request.
-// When the create fails, the sandbox goes, as for a new sandbox.
-func (m *manager) runRepair(ctx context.Context, e *entry, sb *Sandbox, p *createPlan, opID string) (*Sandbox, *templates.Template, error) {
+// add are the parts of the request that runReuse also uses: runRepair adds the
+// ports and the network rules that the sandbox does not have. When the create fails, the
+// sandbox goes, as for a new sandbox.
+func (m *manager) runRepair(ctx context.Context, e *entry, sb *Sandbox, p *createPlan, add reuseAdds, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
 	}
@@ -303,16 +305,26 @@ func (m *manager) runRepair(ctx context.Context, e *entry, sb *Sandbox, p *creat
 		unlockEntry(e)
 		reused := true
 		m.setOp(opID, old.Name, func(o *Operation) { o.Reused = &reused })
-		return m.runReuse(ctx, e, p.start, opID)
+		return m.runReuse(ctx, e, add, opID)
 	}
 	m.log.Info("making a sandbox complete whose create did not end", "sandbox", old.Name, "id", old.ID)
+	undoRules, xerr := m.addCreateRules(old.Name, add.rules)
+	if xerr != nil {
+		return nil, nil, xerr
+	}
+	if err := m.publishMissing(ctx, e, add.ports, add.start); err != nil {
+		undoRules()
+		return nil, nil, err
+	}
 	if err := m.dropFirstCreate(ctx, e, old, p.drv); err != nil {
+		undoRules()
 		return nil, nil, newError(CodeInternal, "Remove the sandbox, then make it again: sandpit rm -f "+old.Name,
 			"cannot remove what the first create of sandbox %s made: %s", old.Name, cleanText(err.Error(), maxErrText))
 	}
 	m.mu.Lock()
 	sb.CreatedAt = e.sb.CreatedAt
-	// A client can publish a port of a sandbox that is not complete.
+	// The ports of the request, and of a client that published a port of the
+	// sandbox that was not complete.
 	sb.Ports = e.sb.Ports
 	e.sb, e.ag = sb, agentState{}
 	m.accounts.Set(sb.Name, sb.Accounts)

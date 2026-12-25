@@ -379,14 +379,16 @@ func cleanText(s string, max int) string {
 	return strings.TrimSpace(b.String())
 }
 
-// dialAgent connects to the guest agent socket at p. With root, it
-// connects directly. With no root, the socket and its folder belong to
-// guest root, a subordinate ID, so "sandpit-vmm connect" connects in a new
-// user namespace with the outer maps, where it has the rights of root over
-// these files, and sends the connection back on a socket pair.
+// dialAgent connects to the guest agent socket at p. The helper makes the
+// socket, so the daemon connects directly. An older helper that still runs
+// gave the socket and its folder to guest root. With no root, that is a
+// subordinate ID, so "sandpit-vmm connect" connects in a new user namespace
+// with the outer maps, where it has the rights of root over these files,
+// and sends the connection back on a socket pair.
 func (d *driver) dialAgent(ctx context.Context, p string) (net.Conn, error) {
-	if os.Geteuid() == 0 {
-		return helperproc.DialUnixNoFollow(ctx, p)
+	conn, err := helperproc.DialUnixNoFollow(ctx, p)
+	if err == nil || os.Geteuid() == 0 || !errors.Is(err, fs.ErrPermission) {
+		return conn, err
 	}
 	plan, err := userns.NewPlan()
 	if err != nil {

@@ -518,7 +518,8 @@ func (a *app) resetCmd() *cobra.Command {
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.
+empties the cache of the registry mirror and removes the build cache.
+Secrets and templates stay.
 
 With --all, it removes everything: also the templates, the secrets, the
 settings, the user service of the daemon and the folders of Sandpit, as
@@ -566,6 +567,10 @@ sandpit uninstall does.`,
 			}
 			freed, mirrored, err := clearMirror(ctx, c)
 			if err != nil {
+				return err
+			}
+			// A daemon of an earlier version has no build cache.
+			if _, err := c.ClearBuildCache(ctx); err != nil && !client.IsUnknownCall(err) {
 				return err
 			}
 			if rmErr != nil {
@@ -675,7 +680,7 @@ func (a *app) systemCmd() *cobra.Command {
 			a.printInfo(info)
 			return nil
 		},
-	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd(), a.systemSinksCmd())
+	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd(), a.systemSinksCmd(), a.systemProfileCmd())
 	return cmd
 }
 

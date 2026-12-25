@@ -120,8 +120,10 @@ func (m *manager) restart(_ context.Context, key string, timeout time.Duration) 
 			// The user wants the sandbox to run, also when this start fails.
 			m.update(e, func(s *Sandbox) { s.KeepRunning = true })
 		}
-		sb, _ := m.snapshot(e)
-		sb.PortStatus = m.portStatus(e)
+		sb := m.answer(e)
+		if err == nil {
+			m.warnModel(ctx, sb)
+		}
 		return sb, nil, err
 	})
 }

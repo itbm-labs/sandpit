@@ -133,6 +133,9 @@ type Options struct {
 	// authn.DefaultKeychain (the Docker configuration and the credential
 	// helpers of the host user).
 	Keychain authn.Keychain
+	// Local gives the images of the host to the builder sandboxes
+	// (BuilderHandler). Nil means no images.
+	Local LocalImages
 	// Logger receives the log records of the mirror. Nil means no log.
 	Logger *slog.Logger
 
@@ -206,6 +209,8 @@ type Access struct {
 	// Cached tells that the answer came from the cache or from the tag
 	// cache in memory.
 	Cached bool
+	// Local tells that the answer came from Options.Local.
+	Local bool
 	// Status is the HTTP status of the answer.
 	Status int
 	// Bytes is the number of body bytes that the guest got.

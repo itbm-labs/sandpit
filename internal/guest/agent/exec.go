@@ -131,6 +131,7 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	m.seq++
 	s := newSession(req.ExecID, spec.tty, m.seq, m.a.log, m.a.reaper)
 	s.procRoot = m.a.opts.procRoot
+	s.activity = &m.a.activity
 	s.foreground = spec.foreground
 	s.drainTimeout = m.a.drainTimeout()
 	s.attachWait = cmp.Or(m.a.opts.attachWait, attachWait)
@@ -387,8 +388,8 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 	}, nil
 }
 
-// workdir returns the working folder: the request folder, else the agent
-// workdir, else the home of the user, else "/".
+// workdir returns the working folder: the request folder, else the start
+// folder, else the agent workdir, else the home of the user, else "/".
 func (a *agent) workdir(cwd string, u userInfo) (string, error) {
 	if cwd != "" {
 		if !filepath.IsAbs(cwd) {
@@ -399,7 +400,7 @@ func (a *agent) workdir(cwd string, u userInfo) (string, error) {
 		}
 		return cwd, nil
 	}
-	for _, d := range []string{a.cfg.Workdir, u.Home} {
+	for _, d := range []string{a.cfg.StartDir, a.cfg.Workdir, u.Home} {
 		if d == "" || !filepath.IsAbs(d) {
 			continue
 		}
@@ -450,6 +451,8 @@ type session struct {
 	reaper *reaper
 	// procRoot is the proc file system.
 	procRoot string
+	// activity counts the output, or is nil.
+	activity *atomic.Uint64
 	// foreground tells that the output waits for one client (owner), as
 	// with a pipe. It does not change after the start.
 	foreground bool
@@ -611,6 +614,9 @@ func (s *session) spawn(spec execSpec) (err error) {
 	}
 	for _, p := range pumps {
 		o := newOutPipe(p.f)
+		if s.tty {
+			o.r = newJoinReader(p.f)
+		}
 		s.pipes = append(s.pipes, o)
 		go s.pump(o, p.typ)
 	}
@@ -665,6 +671,9 @@ func (s *session) pump(p *outPipe, typ byte) {
 	defer recoverLog(s.log, "exec output")
 	defer p.f.Close()
 	_ = p.copyTo(func(b []byte) error {
+		if s.activity != nil {
+			s.activity.Add(1)
+		}
 		s.emit(typ, b)
 		return nil
 	})

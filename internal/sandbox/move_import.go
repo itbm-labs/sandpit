@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -254,8 +255,13 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		return nil, nil, errInvalid("", "the manifest of the bundle is not valid: %s", cleanText(err.Error(), maxErrText))
 	}
 	var kitExt *move.KitExtension
+	var agentExt *move.AgentExtension
+	var access move.AccessExtension
 	if ext := man.Extensions; ext != nil {
-		kitExt = ext.Kit
+		kitExt, agentExt = ext.Kit, ext.Agent
+		if ext.Access != nil {
+			access = *ext.Access
+		}
 		if len(ext.Unknown) > 0 {
 			pl.problem(ProblemFormatUnknown, "Use the same version of Sandpit on the two hosts.",
 				"the bundle has data that this version of Sandpit cannot read: %s", listNames(ext.Unknown))
@@ -291,9 +297,16 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	}
 
 	// The agent and the mode.
-	ag, agErr := lookupAgent(man.Sandbox.Agent)
+	ag, agDef, agErr := m.resolveAgent(man.Sandbox.Agent)
 	if agErr != nil {
+		if a := man.Sandbox.Agent; agentdef.ValidName(a) && !m.agents.Has(a) {
+			// The user of this host decides what an agent gets, so a
+			// bundle does not carry the agent file.
+			agErr.Hint = "If " + a + " is an agent of your own: " + addAgentHint(a)
+		}
 		pl.problem(ProblemAgentUnknown, agErr.Hint, "%s", agErr.Message)
+	} else {
+		checkMovedFile(pl, ag.Name, agentExt, agDef)
 	}
 	mode := Mode(man.Sandbox.Mode)
 	workdir := ""
@@ -421,6 +434,25 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		}
 	}
 
+	// The start folder: a folder in the workspace of the source becomes the
+	// same folder in the workspace of this host.
+	startDir := movedStartDir(man.Sandbox)
+	if man.Sandbox.StartDir != "" {
+		var guestShadows []string
+		for _, sh := range shadows {
+			guestShadows = append(guestShadows, path.Join(guestPath(ws.Path), sh))
+		}
+		xerr := checkStartDir(startDir)
+		if xerr == nil && startDir != "" && (mode == ModeMountless || ws.Path != "") {
+			_, xerr = resolveStartDir(startDir, mode, ws, extra, guestShadows)
+		}
+		if xerr != nil || startDir == "" {
+			startDir = ""
+			pl.warn("The agent started in the folder %s. This host does not have that folder, so the agent starts in the default folder.",
+				cleanText(man.Sandbox.StartDir, 256))
+		}
+	}
+
 	// The labels, the environment, the arguments and the SSH agent.
 	labels := map[string]string{}
 	envLabels := false
@@ -476,6 +508,14 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if xerr := checkOrgDisplay(oc, !disp.IsZero()); xerr != nil {
 		xerr.Hint = "Ask your administrator to allow the display on this host. A display is fixed at create, so the sandbox cannot move without it. Run: sandpit policy org show"
 		return nil, nil, xerr
+	}
+
+	// The model server and the permission prompts.
+	model, ask := movedAgent(agentExt)
+	if agErr == nil {
+		if xerr := checkMovedAgent(pl, ag, model, ask, kitExt != nil, s); xerr != nil {
+			return nil, nil, xerr
+		}
 	}
 
 	// The resources.
@@ -619,7 +659,12 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			Display:   disp,
 			Labels:    labels,
 			Accounts:  accounts,
+			Workdir:   startDir,
+			NoMCP:     access.NoMCP,
+			Model:     model,
+			Ask:       ask,
 
+			NoCredentials: access.NoCredentials,
 			RestartPolicy: policy,
 			IdleTimeout:   idle,
 		},
@@ -636,6 +681,21 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		kit:           kit,
 	}
 	return p, spec, nil
+}
+
+// movedStartDir returns the start folder of a moved sandbox in the form of a
+// create request: relative for a folder in the working folder of the
+// source, else absolute. It is empty when the manifest has no valid path.
+func movedStartDir(sb move.Sandbox) string {
+	switch {
+	case !isAbsClean(sb.StartDir):
+		return ""
+	case sb.Workdir == "" || !guestWithin(sb.StartDir, sb.Workdir):
+		return sb.StartDir
+	case sb.StartDir == sb.Workdir:
+		return "."
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(sb.StartDir, sb.Workdir), "/")
 }
 
 // secretWarnings returns the warnings about the secrets of the manifest:
@@ -1281,7 +1341,7 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	warnings = append(warnings, w...)
 	for _, p := range spec.ports {
-		if _, err := m.publishPortMapping(ctx, id, p); err != nil {
+		if _, err := m.publishPortMapping(ctx, id, p, publishOptions{}); err != nil {
 			warnings = append(warnings, fmt.Sprintf("The port %s is not published: %s", p.HostAddr(), asError(err, CodeInternal).Message))
 		}
 	}

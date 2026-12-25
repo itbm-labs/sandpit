@@ -27,6 +27,7 @@ var eventTypes = []string{
 	events.TypeAlert,
 	events.TypeOperation,
 	events.TypePortState,
+	events.TypePortListen,
 	events.TypeSSHSignature,
 	events.TypeReview,
 	events.TypeOAuthBrowser,

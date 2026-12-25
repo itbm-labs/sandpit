@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
@@ -58,7 +59,8 @@ func TestContextFiles(t *testing.T) {
 		if want := ag.ContextFile; want == "" && len(got) != 0 || want != "" && (len(got) != 1 || got[want] == "") {
 			t.Errorf("%s: sections %q, want one for %q", ag.Name, got, want)
 		}
-		if ag.ContextFile == "" && ag.Name != "shell" {
+		// The rules of a Cursor user are in the settings of the account.
+		if ag.ContextFile == "" && ag.Name != "shell" && ag.Name != "cursor" {
 			t.Errorf("the agent %s has no context file", ag.Name)
 		}
 	}
@@ -74,6 +76,8 @@ func TestContextFiles(t *testing.T) {
 		{"mount of the home folder", &Sandbox{Agent: "claude", Mounts: mount("/home/agent")}, false},
 		{"home folder in the workspace", &Sandbox{Agent: "claude", Mode: ModeClone, Workdir: "/home"}, false},
 		{"helper", &Sandbox{Agent: "claude", Helper: &HelperInfo{Kind: HelperKindMCP}}, false},
+		{"agent file of claude", &Sandbox{Agent: "mine", Definition: &agentdef.Definition{Name: "mine", Extends: "claude"}}, true},
+		{"agent file with no base", &Sandbox{Agent: "mine", Definition: &agentdef.Definition{Name: "mine"}}, false},
 	} {
 		tt.sb.Name = "s"
 		got, _ := contextSections(t, te.mi.contextFiles(tt.sb, "/home/agent"))

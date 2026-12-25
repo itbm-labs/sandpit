@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"os/signal"
 	"strings"
 	"time"
 
@@ -30,6 +32,9 @@ type Deps struct {
 	Stderr io.Writer
 	// Getenv reads an environment variable of the CLI process.
 	Getenv func(string) string
+	// LookupEnv is Getenv that also tells if the variable is set. Nil uses
+	// Getenv, or os.LookupEnv when that is nil too.
+	LookupEnv func(string) (string, bool)
 	// Getwd returns the current folder.
 	Getwd func() (string, error)
 	// NewClient makes an API client for a host value ("" is the local
@@ -40,6 +45,8 @@ type Deps struct {
 	// Notify and StopNotify subscribe to OS signals, as in os/signal.
 	Notify     func(c chan<- os.Signal, sig ...os.Signal)
 	StopNotify func(c chan<- os.Signal)
+	// Ignored tells if the process ignores an OS signal, as in os/signal.
+	Ignored func(sig os.Signal) bool
 	// Paths returns the host folders of Sandpit.
 	Paths func() (paths.Paths, error)
 	// NewClientOptions makes an API client for a host value with options:
@@ -65,6 +72,9 @@ type Deps struct {
 	// EditorRunner runs the editors of sandpit editor. Nil:
 	// editor.ExecRunner, which runs the programs of this computer.
 	EditorRunner editor.Runner
+	// HTTPTransport is the transport of the downloads of the CLI. Nil:
+	// http.DefaultTransport.
+	HTTPTransport http.RoundTripper
 }
 
 // Terminal controls the terminal.
@@ -106,6 +116,9 @@ type app struct {
 	// on the clock of the daemon. It is zero when the sandbox ran before
 	// (see blockWatch).
 	started time.Time
+	// renewEvery is the time between two renewals of the lease on a builder
+	// sandbox.
+	renewEvery time.Duration
 	// ctx is the context of a command that uses the daemon (needsDaemon),
 	// else nil. With it, client prepares the local daemon (readyLocal).
 	ctx context.Context
@@ -120,6 +133,13 @@ func newApp(d Deps) *app {
 	}
 	if d.Stderr == nil {
 		d.Stderr = os.Stderr
+	}
+	switch getenv := d.Getenv; {
+	case d.LookupEnv != nil:
+	case getenv == nil:
+		d.LookupEnv = os.LookupEnv
+	default:
+		d.LookupEnv = func(k string) (string, bool) { v := getenv(k); return v, v != "" }
 	}
 	if d.Getenv == nil {
 		d.Getenv = os.Getenv
@@ -147,10 +167,13 @@ func newApp(d Deps) *app {
 	if d.StopNotify == nil {
 		d.StopNotify = stopSignals
 	}
+	if d.Ignored == nil {
+		d.Ignored = signal.Ignored
+	}
 	if d.Paths == nil {
 		d.Paths = paths.Default
 	}
-	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes()}
+	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes(), renewEvery: builderRenew}
 }
 
 // NewRootCommand returns the sandpit command tree.
@@ -218,7 +241,7 @@ the credentials on the host.`,
 		&cobra.Group{ID: "files", Title: "Commands and files:"},
 		&cobra.Group{ID: "net", Title: "Network:"},
 		&cobra.Group{ID: "creds", Title: "Credentials:"},
-		&cobra.Group{ID: "tpl", Title: "Templates and kits:"},
+		&cobra.Group{ID: "tpl", Title: "Agents, templates and kits:"},
 		&cobra.Group{ID: "more", Title: "Projects and integrations:"},
 		&cobra.Group{ID: "sys", Title: "System:"},
 	)
@@ -232,7 +255,7 @@ the credentials on the host.`,
 	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd())
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
-	add("tpl", a.templateCmd(), a.kitCmd())
+	add("tpl", a.userAgentCmd(), a.templateCmd(), a.kitCmd())
 	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
 	add("sys", a.daemonCmd(), a.settingsCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.uninstallCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
 	a.completeFlags(root)
@@ -297,11 +320,12 @@ func (a *app) client() (*client.Client, error) {
 	return c, nil
 }
 
-// signalContext returns a context that ends at SIGINT or SIGTERM.
+// signalContext returns a context that ends at SIGINT, SIGTERM or SIGHUP
+// (see cancelSignals).
 func (a *app) signalContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
 	ch := make(chan os.Signal, 2)
-	a.d.Notify(ch, os.Interrupt, sigTerm)
+	a.d.Notify(ch, a.cancelSignals()...)
 	go func() {
 		select {
 		case <-ch:

@@ -25,25 +25,30 @@ import (
 //   - At once. The daemon reads backend each time it makes a sandbox, and
 //     ssh_agent.socket each time it connects to the host SSH agent. It
 //     reads templates.base_image each time it makes a sandbox with the
-//     default template of an agent. It reads oauth.open_command each time
-//     it opens a login URL on the host. The registry mirror reads
-//     mirror.max_size and mirror.host_credentials each time it uses them.
-//     The MCP gateway reads mcp.call_timeout and mcp.max_result for each
-//     MCP request, and mcp.helper.idle_timeout each time it examines the
-//     helper sandboxes. The daemon reads mcp.helper.resources each time it
-//     makes a helper sandbox. The event sinks apply a change of
-//     event_sinks at the reload. The gateway reads credentials.rate_limits
-//     for each request into which it writes a credential,
-//     credentials.only_injected and credentials.own_key_hosts for each
-//     request to a host that they name, and
-//     network.upstream_proxy_resolves for each connection. The daemon reads
-//     the credential_helpers keys each time it calls a credential helper.
+//     default template of an agent. It reads agent_models and agent_ask
+//     each time it makes a sandbox, and the sandbox keeps the values. It
+//     reads templates.build_cache_size each time a build ends. It reads
+//     ports.auto_publish each time the listening ports of a sandbox change.
+//     It reads oauth.open_command each time it opens a login URL on the
+//     host. The registry mirror reads mirror.max_size and
+//     mirror.host_credentials each time it uses them. The MCP gateway reads
+//     mcp.call_timeout and mcp.max_result for each MCP request, and
+//     mcp.helper.idle_timeout each time it examines the helper sandboxes.
+//     The daemon reads mcp.helper.resources each time it makes a helper
+//     sandbox. The event sinks apply a change of event_sinks at the reload.
+//     The gateway reads credentials.rate_limits for each request into which
+//     it writes a credential, credentials.only_injected and
+//     credentials.own_key_hosts for each request to a host that they name,
+//     and network.upstream_proxy_resolves for each connection. The daemon
+//     reads the credential_helpers keys each time it calls a credential
+//     helper.
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and
 //     microvm.windows_appcontainer when it starts a sandbox. The daemon
-//     reads file_events.enabled, file_events.max_watches,
-//     oauth.browser_shim, mirror.enabled and mcp.gateway when a sandbox
-//     starts. A running sandbox keeps the values of its start.
+//     reads docker_container_ca, file_events.enabled,
+//     file_events.max_watches, oauth.browser_shim, mirror.enabled and
+//     mcp.gateway when a sandbox starts. A running sandbox keeps the
+//     values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
 //     (decision_hooks, network.upstream_ca_file, remote.ssh, the
 //     remote.tls keys and drivers.plugins) only when it starts. The

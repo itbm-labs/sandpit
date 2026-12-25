@@ -204,6 +204,7 @@ func TestSettingsSetProblems(t *testing.T) {
 	h.srv.Lock()
 	h.srv.Secrets["global/internal-api"] = api.Secret{Name: "internal-api", Kind: api.SecretKindCustom, Scope: "global"}
 	h.srv.Unlock()
+	h.srv.AddAgentFile("version: 1\nname: mine\nimage: alpine:3.22\ncommand: [mine]\n")
 	h.writeSettingsFile("backend: gvisor\n")
 	h.mustRun(125, "settings", "set", "resources.memory", "8")
 	has(t, h.errs(), "resources.memory must be 0, or from 256MiB", "write for example 8GiB")
@@ -214,8 +215,13 @@ func TestSettingsSetProblems(t *testing.T) {
 	}
 	for _, c := range []struct{ key, val, want string }{
 		{"agents.claud", "foo:1", `Warning: No agent has the name "claud", so agents.claud has no effect. Did you mean agents.claude?`},
-		{"agents.zzzzzz", "foo:1", "The agents are claude, codex,"},
+		{"agents.zzzzzz", "foo:1", "The agents are antigravity, claude, codex,"},
 		{"agents.claude", "foo:1", ""},
+		{"agents.mine", "foo:1", ""},
+		{"agent_ask.claud", "true", "Did you mean agent_ask.claude?"},
+		{"agent_ask.*", "true", ""},
+		{"agent_models.claud.provider", "ollama", `Warning: No agent has the name "claud", so agent_models.claud.provider has no effect. Did you mean agent_models.claude?`},
+		{"agent_models.mine.provider", "ollama", ""},
 		{"credentials.rate_limits.antropic", "60/m", "has no effect now. Did you mean credentials.rate_limits.anthropic?"},
 		{"credentials.rate_limits.zzzzzz", "60/m", `No service and no custom secret has the name "zzzzzz"`},
 		{"credentials.rate_limits.internal-api", "60/m", ""},

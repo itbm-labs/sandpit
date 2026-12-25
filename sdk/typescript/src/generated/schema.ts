@@ -27,6 +27,11 @@ export interface paths {
          *     and the host paths of `kit_options`. With a `run` token, the
          *     workspace, the sources of `mounts` and the base of `worktree` must
          *     be in the roots of the token.
+         *
+         *     With `builder`, the answer is the operation of a builder sandbox.
+         *     Only `agent` (`shell`), `template`, `backend`, `resources` and
+         *     `pull` can have a value then. When the operation fails with the
+         *     reason `builder_lost`, send the request again one time.
          */
         post: operations["createSandbox"];
         delete?: never;
@@ -172,6 +177,57 @@ export interface paths {
         get: operations["getSandboxLogs"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew the lease of a builder sandbox.
+         * @description Starts the lease time of a builder sandbox again. When the lease
+         *     ended, or when the lease is not the one of the builder, the answer
+         *     is `conflict`.
+         */
+        post: operations["renewLease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sandboxes/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the lease of a builder sandbox at the end of a build.
+         * @description A builder with a build cache stops, and the next build gets it.
+         *     Another builder goes. With `keep`, the builder becomes an ordinary
+         *     sandbox and runs on. You do not have to wait for the end of the
+         *     operation.
+         */
+        post: operations["releaseBuilder"];
         delete?: never;
         options?: never;
         head?: never;
@@ -424,6 +480,13 @@ export interface paths {
          *     the host port at once. When the sandbox is stopped, the daemon opens
          *     the host port at the next start.
          *
+         *     With `host_port` 0, the daemon selects a free host port: the number
+         *     of the guest port when it is free, else a port from the system. The
+         *     answer has the host port. The daemon keeps it in the record, so the
+         *     host port stays the same when the sandbox or the daemon starts again.
+         *     When the guest port already has a record with the same host address,
+         *     the answer is that record.
+         *
          *     A publish that is identical to a record gives `201` and the record
          *     again. If the port of that record has the state `failed`, the daemon
          *     tries to open it again. The daemon ignores the read-only fields in the
@@ -459,6 +522,14 @@ export interface paths {
          * Get a long operation.
          * @description Returns the operation. Below the scope `admin`, the answer has no
          *     `login`.
+         *
+         *     With `wait`, the call waits for a change of the operation. It
+         *     answers when `revision` of the operation is not the value of the
+         *     parameter `revision`, when the operation has ended, or when the time
+         *     is over. To follow an operation, send `wait` and the `revision` of
+         *     the last answer. With no `revision` parameter, the first call
+         *     answers at once. A daemon that does not know `wait` answers at once,
+         *     and its operation has no `revision`: then wait between the calls.
          */
         get: operations["getOperation"];
         put?: never;
@@ -467,10 +538,11 @@ export interface paths {
          * Cancel a long operation.
          * @description Cancels an operation that has not ended. These kinds can be
          *     cancelled: `sandbox.create`, `secret.login`, `template.pull`,
-         *     `template.save`, `template.import`, `sandbox.import`, `kit.pull` and
-         *     `mcp.login`. The operation then ends in the state `failed`, with the
-         *     error code `conflict` and the message "the operation was cancelled".
-         *     An operation of another kind, or an operation that has ended, gives
+         *     `template.save`, `template.push`, `template.import`,
+         *     `sandbox.import`, `kit.pull` and `mcp.login`. The operation then ends
+         *     in the state `failed`, with the error code `conflict` and the message
+         *     "the operation was cancelled". An operation of another kind, or an
+         *     operation that has ended, gives
          *     `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
          *     a token needs the scope `admin`.
          *
@@ -922,6 +994,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/templates/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Push a template to a registry.
+         * @description Copies a template to a registry, with the registry credentials of
+         *     the host user (the Docker configuration and its credential
+         *     helpers). The daemon first looks for secret values and placeholders
+         *     in the image, and refuses the push with `conflict` when it finds
+         *     one. The operation has the kind `template.push`.
+         */
+        post: operations["pushTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Template ID, digest or reference. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Export a template as an image archive.
+         * @description Streams the image of a template as a tar archive. The archive is an
+         *     OCI image layout and also a Docker archive, so `docker load` and
+         *     `importTemplate` read it. The daemon first looks for secret values
+         *     and placeholders in the image, and answers `conflict` when it finds
+         *     one.
+         */
+        get: operations["exportTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/templates/{id}": {
         parameters: {
             query?: never;
@@ -956,7 +1079,8 @@ export interface paths {
          *     continue after a sequence number. The event types are
          *     `sandbox.state`, `network.decision`, `approval.requested`,
          *     `approval.resolved`, `alert`, `operation`, `port.state`,
-         *     `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+         *     `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+         *     `oauth.login`,
          *     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
          *     `org.policy`, `display.connected` and `display.disconnected`.
          *
@@ -968,6 +1092,12 @@ export interface paths {
          *     `port.state` tells that a published port changed its state. Its data
          *     has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
          *     `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+         *
+         *     `port.listen` tells that a program in a sandbox started or stopped
+         *     to listen on a TCP port. The port is not published because of it.
+         *     Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+         *     `process` and `agent`, as in `ListeningPort`. The data comes from
+         *     the guest.
          *
          *     `ssh.signature` tells the result of a signature request through the
          *     forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -1102,6 +1232,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/system/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Record a performance profile of the daemon.
+         * @description Records a profile of the daemon process in the format of the Go tool
+         *     `pprof`. The profile has names of functions of the daemon, and
+         *     counts. It has no secrets, no names of sandboxes and no data of
+         *     users.
+         *
+         *     Only the local socket has this operation. On the remote socket and
+         *     on the TLS listener, the answer is `forbidden`. While the daemon
+         *     records a CPU profile, another one gives `conflict`.
+         */
+        get: operations["getDaemonProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/system/mirror": {
         parameters: {
             query?: never;
@@ -1114,6 +1271,27 @@ export interface paths {
         post?: never;
         /** Remove all data from the cache of the registry mirror. */
         delete: operations["clearMirror"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/system/build-cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove the build cache.
+         * @description Removes the builder sandboxes that keep the build cache and that no
+         *     build uses.
+         */
+        delete: operations["clearBuildCache"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1484,6 +1662,107 @@ export interface paths {
          */
         post: operations["importSandbox"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the agents.
+         * @description Lists the agents that `createSandbox` accepts, sorted by name: the
+         *     built-in agents and the agents of the user. An agent of the user
+         *     comes from an agent file (`addAgent`). A file with the name of a
+         *     built-in agent changes that agent.
+         *
+         *     The texts of an agent file can come from the internet, so they are
+         *     untrusted. Show them only as escaped text.
+         */
+        get: operations["listAgents"];
+        put?: never;
+        /**
+         * Add an agent of the user.
+         * @description Checks an agent file and keeps it on the daemon host. New sandboxes
+         *     can then use the agent. The sandboxes that exist do not change.
+         *
+         *     The file gives the agent network hosts, credential services and
+         *     commands. Before a client sends a file that the user did not write,
+         *     it must show them (`AgentInfo`) and ask the user. It must also show
+         *     the content of `files` and `workspace_trust`, and refuse an image or
+         *     a kit in a path of the daemon host (`oci-layout:`,
+         *     `docker-archive:`).
+         *
+         *     A file that is not valid gives `invalid_argument`. The message has
+         *     the line and the column of the first errors. When an agent file with
+         *     the same name exists, the answer is `conflict`, unless `replace` is
+         *     true.
+         */
+        post: operations["addAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a model server for an agent.
+         * @description Does the check of `createSandbox` for the model server of a new
+         *     sandbox, and makes no sandbox. The answer has the server and the
+         *     model that the sandbox gets, and the models of the server.
+         *
+         *     The error is the error of the create: `unavailable` when the server
+         *     does not answer, and `invalid_argument` when it does not have the
+         *     model or when the agent cannot use it. The message names the server
+         *     and the model. As for `createSandbox`, a server that is not
+         *     OpenRouter with its usual URL needs a token with the scope `admin`.
+         */
+        post: operations["checkModel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the agent, for example `claude`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one agent.
+         * @description Also returns the text of the agent file, in `definition`.
+         */
+        get: operations["getAgent"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove the agent file of an agent.
+         * @description Removes the file, and the templates that the daemon made from it and
+         *     that no sandbox uses. The sandboxes that exist keep the agent. A
+         *     built-in agent that the file changed gets its own values back. A
+         *     built-in agent with no agent file gives `not_found`.
+         */
+        delete: operations["removeAgent"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2174,6 +2453,8 @@ export interface components {
              *       the operation needs.
              *     - `display_off`: the sandbox has no display. The display is
              *       fixed at create.
+             *     - `builder_lost`: the builder sandbox with the build cache did
+             *       not start, and the daemon removed it. Try again one time.
              */
             reason?: string;
         };
@@ -2249,7 +2530,7 @@ export interface components {
             disk_bytes?: number;
         };
         SandboxCreate: {
-            /** @description Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`. */
+            /** @description Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`). */
             agent: string;
             /** @description Sandbox name. The default is `<agent>-<workspace folder name>`. */
             name?: string;
@@ -2279,6 +2560,54 @@ export interface components {
                 [key: string]: string;
             };
             agent_args?: string[];
+            /**
+             * @description Guest ports to publish on the host, as for `POST
+             *     /v1/sandboxes/{id}/ports`. The daemon reserves the host ports
+             *     before it pulls the template, so a host port that is in use
+             *     fails the create at once. With `host_port` 0, the daemon selects
+             *     a free host port. When the request finds a sandbox that exists,
+             *     the daemon publishes the ports that are missing.
+             */
+            ports?: components["schemas"]["Port"][];
+            /**
+             * @description The folder where the agent, and the commands with no folder,
+             *     start: an absolute path in the sandbox, or a path in the
+             *     workspace, for example `packages/api`. The default is the
+             *     workspace. A folder of the host must exist. The sandbox makes
+             *     another folder that does not exist. This value does not change
+             *     after the create.
+             */
+            workdir?: string;
+            /**
+             * @description When the daemon pulls the template. `missing` pulls it when the
+             *     host does not have it. `always` pulls it each time, and the
+             *     create fails when the pull fails. `never` does not pull it: the
+             *     create fails with `not_found` when the host does not have it.
+             *     The daemon never pulls an official agent template. For an agent
+             *     file with install lines, the value is for the base image, when
+             *     the daemon makes the template. A sandbox with kits has no pull
+             *     policy, and a request that finds a sandbox that exists pulls
+             *     nothing.
+             * @default missing
+             * @enum {string}
+             */
+            pull?: "missing" | "always" | "never";
+            /**
+             * @description Hosts that the sandbox can connect to, as in a network rule, for
+             *     example `api.example.com`, `*.example.com` or
+             *     `10.1.2.3:22`. The daemon adds one policy rule for each host,
+             *     with the scope of the sandbox and the source `user`, before the
+             *     first start. For a sandbox that exists, it adds the rules that
+             *     are missing. This field needs the `admin` scope, as a policy
+             *     rule does.
+             */
+            allow_network?: string[];
+            /**
+             * @description Hosts that the sandbox cannot connect to. The daemon adds the
+             *     policy rules as for `allow_network`. A deny rule needs no
+             *     `admin` scope here, because it only takes access away.
+             */
+            deny_network?: string[];
             /**
              * @description Labels of the sandbox, for tools such as `sandpit env up`. A
              *     sandbox has at most 32 labels. A key has 1 to 128 characters:
@@ -2319,6 +2648,16 @@ export interface components {
             accounts?: {
                 [key: string]: string;
             };
+            /**
+             * @description Give the sandbox the credential services of its agent and the
+             *     custom secrets. With false, the sandbox gets no placeholder,
+             *     and the gateway adds no secret to its requests. This value does
+             *     not change after the create. It does not change the credentials
+             *     of the kits.
+             * @default true
+             */
+            credentials?: boolean;
+            builder?: components["schemas"]["BuilderCreate"];
             restart_policy?: components["schemas"]["RestartPolicy"];
             /**
              * Format: int64
@@ -2335,6 +2674,83 @@ export interface components {
              * @default false
              */
             auto_remove?: boolean;
+            /**
+             * @description The model server that the agent uses, in the place of its own
+             *     model service. It is fixed at create. With no `model`, the
+             *     setting `agent_models` applies. The provider `none` selects the
+             *     model service of the agent. The daemon asks the server for its
+             *     models, and the create fails when the server does not answer or
+             *     does not have the model. A server that is not OpenRouter with
+             *     its usual URL needs a token with the scope `admin`.
+             */
+            model?: components["schemas"]["ModelServer"];
+            /**
+             * @description Keep the permission prompts of the agent in its agent session.
+             *     With no `ask`, a new sandbox gets the value of the setting
+             *     `agent_ask`, and a sandbox that exists keeps its value. A create
+             *     that uses a stopped sandbox changes the value.
+             */
+            ask?: boolean;
+        };
+        /**
+         * @description Makes the sandbox a builder sandbox for one build of an image. The
+         *     client has a lease on it. When the client does not renew the lease in
+         *     time (`renewLease`), the daemon ends the build. End the lease with
+         *     `releaseBuilder`.
+         */
+        BuilderCreate: {
+            /**
+             * @description The key of the build cache. The builders with the same key,
+             *     template and backend share one cache, and a build can change it
+             *     for the next build. So use one key for each project. While a
+             *     build uses the cache, another build gets a builder with no cache.
+             *     With no key, the builder goes at the end of the build.
+             */
+            cache?: string;
+            /** @description The ID of the lease. Make it from random bytes, and keep it private. */
+            lease_id: string;
+            /** @description How long the builder stays with no `renewLease`. */
+            lease_seconds: number;
+            /**
+             * @description Let the registry mirror give the builder the images of the
+             *     templates on the host. A build that starts from a template then
+             *     downloads nothing.
+             * @default false
+             */
+            local_images?: boolean;
+        };
+        BuilderLease: {
+            /** @description The ID of the lease from the create request. */
+            lease_id: string;
+        };
+        BuilderRelease: {
+            /** @description The ID of the lease from the create request. */
+            lease_id: string;
+            /**
+             * @description Keep the builder as an ordinary sandbox.
+             * @default false
+             */
+            keep?: boolean;
+        };
+        /** @description Set only for a builder sandbox, which builds images and can keep the build cache. */
+        SandboxBuilder: {
+            /** @description The key of the build cache. Not set for a builder with no cache. */
+            cache?: string;
+            /**
+             * Format: int64
+             * @description The size limit of the build cache of the host
+             *     (`templates.build_cache_size`). At the end of a build, make the
+             *     cache in the builder smaller than this value: the daemon can only
+             *     remove a complete builder. Not set for a builder with no cache.
+             */
+            cache_limit_bytes?: number;
+            /** @description True while a build uses the builder. */
+            in_use: boolean;
+            /**
+             * Format: date-time
+             * @description The end of the last build, or the start of the first one.
+             */
+            used_at?: string;
         };
         /**
          * @description What the daemon does when it starts and the sandbox does not run, for
@@ -2404,6 +2820,68 @@ export interface components {
             message: string;
         };
         /**
+         * @description A model server for an agent: a server on the daemon host, for example
+         *     Ollama, a server on the network, or OpenRouter.
+         */
+        ModelServer: {
+            /**
+             * @description The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+             *     `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+             *     create, an empty value selects the provider of the setting
+             *     `agent_models`, and `none` selects the model service of the agent.
+             */
+            provider?: string;
+            /**
+             * @description The name of the model on the server. In a create, an empty value
+             *     selects the only model of a local server.
+             */
+            name?: string;
+            /**
+             * @description The URL of the server, as a program on the daemon host uses it,
+             *     for example `http://localhost:11434`. In a create, an empty value
+             *     selects the usual address of the provider.
+             */
+            base_url?: string;
+            /**
+             * @description The context window of the model in tokens. In a create, 0 selects
+             *     the value that the server tells. Not set in a sandbox when the
+             *     daemon does not know it.
+             */
+            context_window?: number;
+        };
+        ModelCheck: {
+            /** @description The name of the agent, as in `createSandbox`. */
+            agent: string;
+            /** @description The model server, as in `createSandbox`. */
+            model?: components["schemas"]["ModelServer"];
+            /**
+             * @description Get only the models of the server. A model name that is empty,
+             *     or that the server does not have, is then no error.
+             * @default false
+             */
+            list?: boolean;
+        };
+        ModelCheckResult: {
+            /**
+             * @description The model server of a new sandbox. Not set when the agent uses
+             *     its own model service.
+             */
+            model?: components["schemas"]["ModelServer"];
+            /**
+             * @description The models of the server. Not set when the server does not give
+             *     them, for example because the list needs a key. The names come
+             *     from the server, so they are untrusted.
+             */
+            models?: components["schemas"]["ModelInfo"][];
+            /** @description The warnings that the new sandbox gets. */
+            warnings?: string[];
+        };
+        ModelInfo: {
+            name: string;
+            /** @description The context window in tokens. Not set when the server does not tell it. */
+            context_window?: number;
+        };
+        /**
          * @description SSH agent forwarding for a sandbox. The settings are fixed when the
          *     sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
          *     keys in `keys`. The private keys stay in the agent of the host.
@@ -2442,6 +2920,12 @@ export interface components {
             id: string;
             name: string;
             agent: string;
+            /**
+             * @description True when the agent file of the agent changed after this sandbox
+             *     was made. The sandbox keeps the earlier values. A new sandbox
+             *     gets the new values. Set only in the answer of `getSandbox`.
+             */
+            agent_changed?: boolean;
             /** @description Empty for a mountless sandbox. */
             workspace?: string;
             mode: components["schemas"]["WorkspaceMode"];
@@ -2520,6 +3004,14 @@ export interface components {
             accounts?: {
                 [key: string]: string;
             };
+            /**
+             * @description The TCP ports that programs in the running sandbox listen on,
+             *     sorted by port, also the ports that are not published. Not set
+             *     when no program listens, and when the guest agent of the sandbox
+             *     is too old to report them. The data comes from the guest: do not
+             *     trust it.
+             */
+            listening_ports?: components["schemas"]["ListeningPort"][];
             clone?: components["schemas"]["CloneInfo"];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description The screen size of the virtual display. Not set for a sandbox with no display. */
@@ -2544,6 +3036,7 @@ export interface components {
             review?: components["schemas"]["ReviewInfo"];
             kit?: components["schemas"]["SandboxKitSummary"];
             helper?: components["schemas"]["SandboxHelper"];
+            builder?: components["schemas"]["SandboxBuilder"];
             /**
              * Format: int64
              * @description The bytes that the sandbox received from the network since the
@@ -2572,6 +3065,10 @@ export interface components {
             /** @description The daemon removes the sandbox when it stops. */
             auto_remove?: boolean;
             pending?: components["schemas"]["SandboxPending"];
+            /** @description The model server of the agent. Not set when the agent uses its own model service. */
+            model?: components["schemas"]["ModelServer"];
+            /** @description True when the agent session keeps the permission prompts of the agent. */
+            ask?: boolean;
         };
         TemplateRef: {
             ref: string;
@@ -2582,7 +3079,7 @@ export interface components {
         Operation: {
             id: string;
             /** @enum {string} */
-            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "sandbox.restart";
+            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "builder.release" | "template.push" | "sandbox.restart";
             /**
              * @description Sandbox ID, template reference or kit reference. For
              *     `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
@@ -2591,6 +3088,13 @@ export interface components {
             target?: string;
             state: components["schemas"]["OperationState"];
             progress?: string;
+            /**
+             * Format: int64
+             * @description A number that grows with each change of the state, the progress
+             *     text or the login. Give it to `getOperation` to wait for the next
+             *     change. The operation events do not have it.
+             */
+            revision?: number;
             error?: components["schemas"]["Error"];
             sandbox?: components["schemas"]["Sandbox"];
             template?: components["schemas"]["Template"];
@@ -2669,11 +3173,14 @@ export interface components {
         Port: {
             /**
              * @description The host address, an IPv4 or IPv6 address. The default is
-             *     `127.0.0.1`, so only programs on the host can connect. An address
-             *     that is not a loopback address lets other computers connect.
+             *     `127.0.0.1`, so only programs on the host can connect. In a
+             *     request, `localhost` is also correct: it is `127.0.0.1`. An
+             *     address that is not a loopback address lets other computers
+             *     connect.
              * @default 127.0.0.1
              */
             host_ip?: string;
+            /** @description The host port. In a request, 0 means that the daemon selects a free host port. It is never 0 in an answer. */
             host_port: number;
             /** @description The TCP port in the guest. The guest agent connects to it on the loopback address of the guest. */
             guest_port: number;
@@ -2691,6 +3198,34 @@ export interface components {
             readonly created_at?: string;
             /** @description The number of open connections through the port. */
             readonly connections?: number;
+            /**
+             * @description True when the daemon published the port itself, because a program
+             *     in the sandbox listens on it (`ports.auto_publish`). The daemon
+             *     removes the port when the program or the sandbox stops. A publish
+             *     of the same port keeps it.
+             */
+            readonly auto?: boolean;
+        };
+        /**
+         * @description A TCP port that a program in a running sandbox listens on, and that a
+         *     published port can reach.
+         */
+        ListeningPort: {
+            /** @description The TCP port in the guest. */
+            guest_port: number;
+            /**
+             * @description The name of the program, for example `node`. Not set when the
+             *     guest agent cannot tell it. It has no control character.
+             */
+            process?: string;
+            /**
+             * @description True when the coding agent itself listens on the port, for
+             *     example for its login. The daemon never publishes such a port
+             *     itself.
+             */
+            agent?: boolean;
+            /** @description True when the sandbox publishes the guest port. */
+            published: boolean;
         };
         /** @enum {string} */
         Preset: "allow-all" | "balanced" | "deny-all";
@@ -3151,7 +3686,10 @@ export interface components {
         };
         Template: {
             id: string;
+            /** @description The newest name of the template, or its digest when it has no name. */
             ref: string;
+            /** @description All names of the template, `ref` included. */
+            refs?: string[];
             digest: string;
             /** Format: int64 */
             size_bytes: number;
@@ -3328,6 +3866,12 @@ export interface components {
              * @description The size of the cache of the registry mirror. `total_bytes` includes it.
              */
             mirror_bytes?: number;
+            /**
+             * Format: int64
+             * @description The size of the builder sandboxes, which keep the build cache.
+             *     They are not in `sandboxes`. `total_bytes` includes it.
+             */
+            build_cache_bytes?: number;
             /**
              * @description The templates, as in `GET /v1/templates`. `templates_bytes` also
              *     includes the downloaded layers and the kits.
@@ -3655,6 +4199,23 @@ export interface components {
              */
             freed_bytes: number;
         };
+        BuildCacheClear: {
+            /** @description The number of builder sandboxes that the daemon removed. */
+            removed: number;
+            /**
+             * Format: int64
+             * @description The bytes that the daemon removed.
+             */
+            freed_bytes: number;
+            /** @description The number of builder sandboxes that a build uses. They stay. */
+            in_use: number;
+        };
+        TemplatePush: {
+            /** @description Template ID, digest or reference. */
+            template: string;
+            /** @description The reference in the registry, for example `ghcr.io/acme/agent:1`. The tag `latest` is the default. */
+            destination: string;
+        };
         /** @description The settings of new sandboxes. */
         DaemonSettings: {
             /** @description The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`. */
@@ -3670,6 +4231,15 @@ export interface components {
             };
             /** @description True when new sandboxes get the MCP gateway (`mcp.gateway`). */
             mcp_gateway?: boolean;
+            /**
+             * @description What happens with a port that a program in a sandbox listens on
+             *     and that is not published (`ports.auto_publish`). With `off`, a
+             *     client can show the port. With `ask`, a client asks the user if
+             *     the daemon must publish the port. With `on`, the daemon publishes
+             *     the port itself.
+             * @enum {string}
+             */
+            readonly ports_auto_publish?: "off" | "ask" | "on";
         };
         DaemonSettingsUpdate: {
             /** @description The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`. */
@@ -3704,6 +4274,117 @@ export interface components {
         ShutdownResult: {
             /** @enum {string} */
             status: "stopping";
+        };
+        /**
+         * @description An agent that `createSandbox` accepts. The texts of an agent of the
+         *     user come from its agent file, so they are untrusted. Show them only
+         *     as escaped text.
+         */
+        AgentInfo: {
+            name: string;
+            /** @description One line that tells what the agent is. It can be empty. */
+            description: string;
+            /**
+             * @description `builtin`: an agent of this Sandpit version. `user`: the agent has an agent file of the user.
+             * @enum {string}
+             */
+            source: "builtin" | "user";
+            /** @description True when the agent file changes the built-in agent with the same name. */
+            overrides?: boolean;
+            /** @description The built-in agent that gives the values that the agent file does not set. */
+            extends?: string;
+            /** @description The path of the agent file on the daemon host. */
+            file?: string;
+            /**
+             * @description Why the agent file is not valid, with the line and the column of
+             *     the first errors. A create with the agent then fails, and the
+             *     other fields have no values of the file.
+             */
+            error?: string;
+            /**
+             * @description The reference of the template of a new sandbox. Not set for an
+             *     agent that kits make.
+             */
+            template?: string;
+            /** @description True when the settings (`agents.<name>`) or the agent file give the template, and not Sandpit. */
+            custom_template: boolean;
+            /**
+             * @description True when the template is on the host. If not, the next create
+             *     makes it or pulls it.
+             */
+            template_ready: boolean;
+            /** @description The ID of the template. Set only when `template_ready` is true. */
+            template_id?: string;
+            /**
+             * @description The name of the official template that must be built before a
+             *     create with the agent (`sandpit template build --official`). The
+             *     CLI builds it at `sandpit run`. Not set when the host has it, or
+             *     when the agent does not need it.
+             */
+            official_template?: string;
+            /** @description The start command, with the permission flags. */
+            command?: string[];
+            /**
+             * @description The command that runs the agent for one task, with no terminal.
+             *     The item `{prompt}` stands for the task. Not set for an agent
+             *     with no such command.
+             */
+            prompt?: string[];
+            /**
+             * @description The arguments after the start command that open the last
+             *     conversation. Set only when the agent file gives them.
+             */
+            resume?: string[];
+            /** @description The flags that let the agent work with no question to the user. They are a part of `command` and of `prompt`. */
+            permission_flags?: string[];
+            /** @description True when a sandbox can keep the permission prompts of the agent (`ask` of `createSandbox`). */
+            can_ask?: boolean;
+            /**
+             * @description The model providers that a sandbox can give the agent (`model` of
+             *     `createSandbox`). Not set when the agent cannot use another model
+             *     server.
+             */
+            model_providers?: string[];
+            /** @description The credential services of the agent. */
+            services?: string[];
+            /** @description The host patterns that the network policy allows for the agent. */
+            hosts?: string[];
+            /** @description The environment variables that the agent gives the sandbox. */
+            env?: {
+                [key: string]: string;
+            };
+            /** @description The kits of an agent that kits make, with the workload kit first. */
+            kits?: components["schemas"]["KitRefArgs"][];
+            build?: components["schemas"]["AgentBuild"];
+            /** @description The paths of the files that the agent file writes into the home folder of the agent. */
+            files?: string[];
+            /** @description The text of the agent file. Set only in the answers of `getAgent` and `addAgent`. */
+            definition?: string;
+        };
+        /** @description How the daemon makes the template of an agent file at the first use. */
+        AgentBuild: {
+            /** @description The base image of the agent file. Not set when the file has none. */
+            base?: string;
+            /** @description The shell lines that install the agent, in this order. */
+            install: components["schemas"]["AgentInstall"][];
+            /** @description The host patterns that the build can reach, in addition to the network policy. */
+            hosts?: string[];
+        };
+        AgentInstall: {
+            run: string;
+            /** @enum {string} */
+            user: "root" | "agent";
+        };
+        AgentAdd: {
+            /** @description The text of the agent file (YAML or JSON), at most 256 KiB. */
+            definition: string;
+            /** @description Where the file comes from, for example its URL. A comment at the start of the stored file has it. */
+            origin?: string;
+            /**
+             * @description Replace the agent file with the same name.
+             * @default false
+             */
+            replace?: boolean;
         };
         /** @description A kit reference and the build arguments of the kit. */
         KitRefArgs: {
@@ -3912,7 +4593,12 @@ export interface components {
              */
             clipboard_isolated?: boolean;
         };
-        /** @description The selection record of the kit library. Its text comes from the kits, so it is untrusted. */
+        /**
+         * @description The selection record of the kit library. Its text comes from the
+         *     kits, so it is untrusted. In each record, `members` are the paths of
+         *     the requests in the kit descriptor, and `types` are the capability
+         *     types of these requests.
+         */
         KitSelection: {
             selected?: {
                 [key: string]: unknown;
@@ -4003,13 +4689,16 @@ export interface components {
         HostMountList: {
             items: components["schemas"]["HostMount"][];
         };
-        /** @description Set only for a helper sandbox that the daemon made to run a local MCP server. */
+        /** @description Set only for a helper sandbox that the daemon made. */
         SandboxHelper: {
-            /** @enum {string} */
-            kind: "mcp";
+            /**
+             * @description `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
+             * @enum {string}
+             */
+            kind: "mcp" | "build";
             /** @description The name of the sandbox that uses the helper. */
             parent: string;
-            /** @description The MCP server, as `<scope>/<name>`. */
+            /** @description The MCP server, as `<scope>/<name>`. Empty for the kind `build`. */
             server: string;
         };
         /**
@@ -4203,6 +4892,33 @@ export interface components {
         };
         BundleExtensions: {
             kit?: components["schemas"]["BundleKitExtension"];
+            access?: components["schemas"]["BundleAccessExtension"];
+            agent?: components["schemas"]["BundleAgentExtension"];
+        };
+        /**
+         * @description Set for a sandbox that was created with `credentials: false` or
+         *     `mcp: false`. The new sandbox gets the same values. A daemon that does
+         *     not know this extension refuses the import.
+         */
+        BundleAccessExtension: {
+            /** @default false */
+            no_credentials?: boolean;
+            /** @default false */
+            no_mcp?: boolean;
+        };
+        /** @description The settings of the agent of a sandbox in a move bundle. */
+        BundleAgentExtension: {
+            /**
+             * @description The SHA-256 of the values of the agent file that the sandbox was
+             *     made with. The bundle does not have the file. A target that has
+             *     no file for the agent gives the problem `agent_unknown`, and a
+             *     target with another file gives a warning.
+             */
+            file_sha256?: string;
+            /** @description The model server of the agent. A server on localhost is then a server on the target host. */
+            model?: components["schemas"]["ModelServer"];
+            /** @description True when the agent keeps its permission prompts. */
+            ask?: boolean;
         };
         /**
          * @description The first member of a move bundle (`sandpit-move.json`, at most
@@ -4669,7 +5385,8 @@ export interface operations {
                 usage?: boolean;
                 /**
                  * @description Also show the helper sandboxes that run local MCP servers (the
-                 *     sandboxes with `helper`). The daemon makes and removes them.
+                 *     sandboxes with `helper`) and the builder sandboxes (the
+                 *     sandboxes with `builder`). The daemon makes and removes them.
                  */
                 helpers?: boolean;
             };
@@ -4932,6 +5649,60 @@ export interface operations {
                 };
                 content: {
                     "application/x-ndjson": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    renewLease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuilderLease"];
+            };
+        };
+        responses: {
+            /** @description The lease time starts again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    releaseBuilder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuilderRelease"];
+            };
+        };
+        responses: {
+            /** @description The operation that ends the use of the builder. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
                 };
             };
             default: components["responses"]["Error"];
@@ -5253,8 +6024,8 @@ export interface operations {
             };
             /**
              * @description `invalid_argument`: a port is out of range, the protocol is not
-             *     `tcp`, the host address is not an IP address, or the host has no
-             *     such address.
+             *     `tcp`, the host address is not an IP address or `localhost`, or
+             *     the host has no such address.
              */
             400: {
                 headers: {
@@ -5347,7 +6118,15 @@ export interface operations {
     };
     getOperation: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The longest time to wait for a change, in seconds. The daemon
+                 *     can answer up to 0.1 s after a change of only the progress text.
+                 */
+                wait?: number;
+                /** @description The `revision` that the client has. The daemon ignores it without `wait`. */
+                revision?: number;
+            };
             header?: never;
             path: {
                 id: string;
@@ -5986,6 +6765,62 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    pushTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplatePush"];
+            };
+        };
+        responses: {
+            /** @description The operation that pushes the template. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exportTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Template ID, digest or reference. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-tar": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     deleteTemplate: {
         parameters: {
             query?: never;
@@ -6101,6 +6936,37 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getDaemonProfile: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The data of the profile: `cpu` (the functions that use the CPU,
+                 *     for `seconds`), `heap` (the memory in use and the memory
+                 *     allocated since the start) or `goroutine` (the stacks of all
+                 *     goroutines).
+                 */
+                kind?: "cpu" | "heap" | "goroutine";
+                /** @description The time of a CPU profile. The answer comes after this time. The other kinds ignore it. */
+                seconds?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile, compressed with gzip. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     clearMirror: {
         parameters: {
             query?: never;
@@ -6117,6 +6983,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MirrorClear"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearBuildCache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The builder sandboxes are gone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuildCacheClear"];
                 };
             };
             default: components["responses"]["Error"];
@@ -6530,6 +7417,130 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Operation"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfo"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentAdd"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelCheck"];
+            };
+        };
+        responses: {
+            /** @description The model server. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCheckResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the agent, for example `claude`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the agent, for example `claude`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent file is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

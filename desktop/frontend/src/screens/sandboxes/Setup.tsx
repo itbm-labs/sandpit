@@ -14,7 +14,8 @@ import { href } from "../../lib/router.ts";
 import { type doctor, SystemService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
 import { doctorBadge, DoctorStatusText } from "../settings/model.ts";
-import { AgentPicker, useAgentTemplates } from "./AgentPicker.tsx";
+import { AgentPicker, useAgentOptions, useAgentTemplates } from "./AgentPicker.tsx";
+import { findAgent } from "./agents.ts";
 import { appliesTo, checkForm, newForm } from "./create.ts";
 import { useComputer, useFolder } from "./folder.ts";
 import { FolderField } from "./FolderField.tsx";
@@ -119,6 +120,7 @@ export interface SetupProps {
 
 export function Setup({ onCreated }: SetupProps) {
   const templates = useAgentTemplates();
+  const agents = useAgentOptions();
   const [agent, setAgent] = useState("claude");
   const [folder, setFolder] = useState("");
   const [mode, setMode] = useState("direct");
@@ -128,7 +130,7 @@ export function Setup({ onCreated }: SetupProps) {
   const facts = useComputer();
   const found = useFolder(folder, facts);
   const { problems, missing, request } = checkForm({ ...newForm(), agent, mode, workspace: folder }, facts);
-  const ready = !problems.workspace && !missing.workspace;
+  const ready = !problems.workspace && !missing.workspace && !findAgent(agents, agent)?.problem;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -153,7 +155,7 @@ export function Setup({ onCreated }: SetupProps) {
         <HostCheck />
       </Step>
       <Step n={2} title="Select an agent" testId="setup-step-agent">
-        <AgentPicker value={agent} onChange={setAgent} templates={templates} />
+        <AgentPicker value={agent} onChange={setAgent} options={agents} templates={templates} />
       </Step>
       <Step n={3} title="Sign in" testId="setup-step-secret">
         <SignIn key={agent} agent={agent} testId="setup" />

@@ -15,6 +15,8 @@ func TestAvailable(t *testing.T) {
 		"anthropic":  true,
 		"aws":        true,
 		"copilot":    true,
+		"cursor":     true,
+		"factory":    true,
 		"github":     true,
 		"google":     true,
 		"groq":       true,
@@ -45,7 +47,7 @@ func TestAvailable(t *testing.T) {
 			avail = append(avail, s.Name)
 		}
 	}
-	allAvailable := []string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
+	allAvailable := []string{"anthropic", "aws", "copilot", "cursor", "factory", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
 	if !slices.Equal(avail, allAvailable) {
 		t.Errorf("available services %v, want %v", avail, allAvailable)
 	}

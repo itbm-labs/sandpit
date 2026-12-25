@@ -9,6 +9,37 @@ import * as prefs$0 from "../prefs/models.js";
 import * as api$0 from "../../../pkg/api/models.js";
 
 /**
+ * AgentChoice is an agent for "New sandbox". The texts are cleaned.
+ */
+export interface AgentChoice {
+    /**
+     * Name is the name of the agent, for the create.
+     */
+    "name": string;
+
+    /**
+     * Description is one line that tells what the agent is, or "".
+     */
+    "description": string;
+
+    /**
+     * Own tells that the agent has an agent file of the user.
+     */
+    "own": boolean;
+
+    /**
+     * Changed tells that the agent file changes a built-in agent.
+     */
+    "changed": boolean;
+
+    /**
+     * Error tells why the agent file is not valid, or "". A create with the
+     * agent then fails.
+     */
+    "error": string;
+}
+
+/**
  * AgentTemplate is the template that a new sandbox of an agent uses.
  */
 export interface AgentTemplate {
@@ -51,7 +82,8 @@ export interface AgentTemplates {
     "base_ready": boolean;
 
     /**
-     * Agents has the agents with an official template, and the shell.
+     * Agents has the agents with an official template, the shell, and the
+     * agents with an agent file of the user.
      */
     "agents": AgentTemplate[] | null;
 }

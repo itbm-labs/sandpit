@@ -226,6 +226,9 @@ It asks first when it removes templates. The next sandbox that needs a removed
 template pulls it again. An official agent template that you remove is built
 again, and this can take some minutes.
 
+A template of the build cache stays, because the builder sandboxes use it.
+Remove the build cache first with sandpit template cache prune.
+
 Prune does not remove kits. See sandpit kit rm.`,
 		Example: `  sandpit template prune
   sandpit template prune --all --dry-run`,
@@ -308,7 +311,7 @@ func (a *app) dfCmd() *cobra.Command {
 	var verbose bool
 	cmd := &cobra.Command{
 		Use:   "df",
-		Short: "Show the disk usage of templates, sandboxes and the registry mirror",
+		Short: "Show the disk usage of templates, sandboxes, the registry mirror and the build cache",
 		Long: `Df shows the disk space that Sandpit uses on the host.
 
 --verbose also shows each template, the volumes of kits, and the state, the disk
@@ -316,7 +319,8 @@ limit and the last use of each sandbox. It helps to find what you can remove:
 
   sandpit prune                 the stopped sandboxes
   sandpit template prune        the files of pulls that stopped
-  sandpit template prune --all  the templates that no sandbox uses`,
+  sandpit template prune --all  the templates that no sandbox uses
+  sandpit template cache prune  the build cache`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -401,6 +405,9 @@ func (a *app) printDiskUsage(du *api.DiskUsage, verbose bool) error {
 	}
 	if du.MirrorBytes != nil {
 		row("mirror", "", *du.MirrorBytes, "the cache of the registry mirror")
+	}
+	if n := val(du.BuildCacheBytes); n > 0 {
+		row("build cache", "", n, "the builder sandboxes of template build and kit build")
 	}
 	row("total", "", du.TotalBytes, "")
 	if err := t.flush(); err != nil {

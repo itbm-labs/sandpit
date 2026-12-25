@@ -45,7 +45,8 @@ const uninstallHelp = `removes all that Sandpit keeps for your user:
   - the sandboxes and their disks
   - the templates, the kits and their volumes, and the registry mirror
   - the secrets, also the ones in the keychain
-  - the settings, the policy, the API tokens and the saved hosts
+  - the settings, the agent files, the policy, the API tokens and the
+    saved hosts
   - the user service of the daemon, and the Include line of sandpit editor
     in ~/.ssh/config
   - the logs, and the folders of Sandpit
@@ -87,6 +88,9 @@ type uninstallPlan struct {
 	// offline has the names from the state files.
 	daemon    bool
 	sandboxes []api.Sandbox
+	// builders are the builder sandboxes: the build cache, and the builds
+	// that run now.
+	builders  []api.Sandbox
 	offline   []string
 	templates int
 	volumes   int
@@ -182,6 +186,9 @@ func (a *app) planUninstall(ctx context.Context, c *client.Client, dryRun bool) 
 		if plan.sandboxes, err = c.ListSandboxes(ctx, nil); err != nil {
 			return nil, err
 		}
+		if plan.builders, err = listBuilders(ctx, c); err != nil {
+			return nil, err
+		}
 		if u, err := c.DiskUsage(ctx); err == nil {
 			plan.bytes = u.TotalBytes
 			if u.Volumes != nil {
@@ -271,11 +278,14 @@ func (p *uninstallPlan) lines() []string {
 	case p.volumes > 0:
 		add("%s of kits", plural(p.volumes, "volume"))
 	}
+	if len(p.builders) > 0 {
+		add("the build cache")
+	}
 	if len(p.secrets) > 0 {
 		add("%s: %s", plural(len(p.secrets), "secret"), someNames(p.secrets))
 	}
 	if len(p.folders) > 0 {
-		add("the settings, the network policy, the hooks, the API tokens, the saved hosts and the logs")
+		add("the settings, the agent files, the network policy, the hooks, the API tokens, the saved hosts and the logs")
 	}
 	if p.service != nil && !p.custom {
 		add("%s", p.serviceText())
@@ -305,6 +315,9 @@ func (p *uninstallPlan) lines() []string {
 func (a *app) runUninstall(ctx context.Context, c *client.Client, plan *uninstallPlan) error {
 	if plan.daemon {
 		if err := a.removeEach(ctx, c, plan.sandboxes); err != nil {
+			return err
+		}
+		if err := a.removeBuilders(ctx, c, plan.builders); err != nil {
 			return err
 		}
 		if err := a.stopDaemonOf(ctx, c, !plan.custom); err != nil {
@@ -431,6 +444,22 @@ func (a *app) removeEach(ctx context.Context, c *client.Client, list []api.Sandb
 		}
 	}
 	return nil
+}
+
+// removeBuilders removes the builder sandboxes, also the ones that a build
+// uses now: the daemon must have no sandbox that runs when it stops.
+func (a *app) removeBuilders(ctx context.Context, c *client.Client, list []api.Sandbox) error {
+	if len(list) == 0 {
+		return nil
+	}
+	a.infof("Removing the build cache...")
+	return eachParallel(a, sandboxNames(list), func(name string) (struct{}, error) {
+		_, err := a.removeSandbox(ctx, c, name, true)
+		if client.IsNotFound(err) {
+			err = nil
+		}
+		return struct{}{}, err
+	}, func(string, struct{}) {})
 }
 
 // removeBase removes the base folder dir when it is empty. Else it tells what
