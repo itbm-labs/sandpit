@@ -838,6 +838,15 @@ func (st *confineState) stop() {
 	}
 }
 
+// confineHolder returns the PID of the holder of the workload, or 0.
+func (r *reaper) confineHolder() int {
+	st := confineCur.Load()
+	if st == nil || st.owner.r != r || st.dead.Load() {
+		return 0
+	}
+	return st.holder
+}
+
 var errConfineStopped = errors.New("the confinement of the workload stopped; restart the sandbox")
 
 // forkExecWorkload starts a process of the workload: an exec session or
@@ -854,8 +863,12 @@ func (r *reaper) forkExecWorkload(path string, argv []string, attr *syscall.Proc
 // forkExecKit starts the process of a kit hook. After applyConfine (the
 // startup and the background hooks), the process starts in the
 // confinement.
-func (a *agent) forkExecKit(path string, argv []string, attr *syscall.ProcAttr, onExit func(syscall.WaitStatus)) (int, error) {
-	return a.reaper.forkExecWorkload(path, argv, attr, onExit)
+func (a *agent) forkExecKit(path string, argv []string, attr *syscall.ProcAttr, onExit func(syscall.WaitStatus)) (pid int, err error) {
+	err = a.gate.run(func() (err error) {
+		pid, err = a.reaper.forkExecWorkload(path, argv, attr, onExit)
+		return err
+	})
+	return pid, err
 }
 
 // forkExec starts the shim for one command and waits for its report. The

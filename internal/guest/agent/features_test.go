@@ -38,6 +38,7 @@ var optionalOps = []optionalOp{
 	{guestproto.OpSSHServe, guestproto.FeatureSSHServer, guestproto.Request{SSH: &guestproto.SSHServe{Users: []string{"agent"}}}},
 	{guestproto.OpDisplayStatus, guestproto.FeatureDisplay, guestproto.Request{}},
 	{guestproto.OpDisplayConnect, guestproto.FeatureDisplay, guestproto.Request{}},
+	{guestproto.OpQuiesce, guestproto.FeatureQuiesce, guestproto.Request{}},
 }
 
 // flagFeatures are the features of guestproto that have no operation of

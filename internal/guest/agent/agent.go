@@ -54,6 +54,8 @@
 //     (sftp.go), and forwards to the loopback addresses of the guest.
 //   - OpDisplayStatus and OpDisplayConnect (display.go) give the state of
 //     the virtual display, and connect a stream to its VNC server.
+//   - OpQuiesce (quiesce.go) ends all processes before a stop, while the
+//     daemon counts the work that is only on the sandbox disk.
 //   - OpDiskBuild (diskbuild.go) unpacks the image layers into the new
 //     base disk of a template. Only a builder VM serves it, and a builder
 //     VM serves no other call but hello, health and shutdown.
