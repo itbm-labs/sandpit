@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/editor"
 	"github.com/itbm-labs/sandpit/internal/hostcreds"
 	"github.com/itbm-labs/sandpit/internal/paths"
@@ -62,6 +63,9 @@ type Deps struct {
 	// EditorRunner runs the editors of sandpit editor. Nil:
 	// editor.ExecRunner, which runs the programs of this computer.
 	EditorRunner editor.Runner
+	// DiskFree returns the free disk space of the file system of a folder,
+	// for the image archive of a build. Nil: diskspace.Free.
+	DiskFree func(dir string) (int64, error)
 }
 
 // Terminal controls the terminal.
@@ -138,6 +142,9 @@ func newApp(d Deps) *app {
 	}
 	if d.Paths == nil {
 		d.Paths = paths.Default
+	}
+	if d.DiskFree == nil {
+		d.DiskFree = diskspace.Free
 	}
 	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes()}
 }

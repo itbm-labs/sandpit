@@ -133,23 +133,23 @@ func (a *app) settingsFor(ctx context.Context, c *client.Client) config.Settings
 	return a.daemonView(ctx, c).settings
 }
 
-// templateDigest returns the digest of the template with the reference
-// ref, or "".
-func (a *app) templateDigest(ctx context.Context, c *client.Client, ref string) string {
+// findTemplate returns the template of the daemon with the reference ref,
+// or nil.
+func (a *app) findTemplate(ctx context.Context, c *client.Client, ref string) *api.Template {
 	want, err := imageref.Normalise(strings.TrimSpace(ref))
 	if err != nil {
-		return ""
+		return nil
 	}
 	list, err := c.ListTemplates(ctx)
 	if err != nil {
-		return ""
+		return nil
 	}
-	for _, t := range list {
+	for i, t := range list {
 		if n, err := imageref.Normalise(t.Ref); err == nil && n == want {
-			return t.Digest
+			return &list[i]
 		}
 	}
-	return ""
+	return nil
 }
 
 // lockBuild takes the lock of the build of ref, so that two sandpit
@@ -393,7 +393,9 @@ func (a *app) sendBase(ctx context.Context, c *client.Client, v daemonView, name
 			digest = *sb.Template.Digest
 		}
 		if digest == "" {
-			digest = a.templateDigest(ctx, c, base)
+			if t := a.findTemplate(ctx, c, base); t != nil {
+				digest = t.Digest
+			}
 		}
 	}
 	if digest != "" {

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,8 +12,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/diskspace"
+	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -26,8 +32,10 @@ import (
 //  2. Copy-in: the CLI copies the inputs from this computer into the
 //     builder sandbox (sendTar).
 //  3. The builder sandbox runs the build and writes the image archive.
-//  4. Copy-out: the CLI copies the image archive to a temporary folder on
-//     this computer (copyOutFile), and checks it.
+//  4. Copy-out: the CLI copies the image archive to a temporary folder in
+//     the data folder of the user on this computer (archiveDir and
+//     copyOutFile), and checks it. The archive can have some gigabytes, and
+//     /tmp is in memory on many Linux systems.
 //  5. The CLI sends the archive to the daemon with the template import of
 //     the API (importImage). The daemon never reads a file of the CLI, so
 //     the same code works when the daemon is on another computer.
@@ -38,6 +46,19 @@ import (
 // command of a buildJob writes: a Docker archive, or the tar file of an OCI
 // layout for kit build.
 const builderImage = "/tmp/image.tar"
+
+const (
+	// archiveDirPrefix starts the name of the folder of each image archive
+	// in paths.BuildsDir.
+	archiveDirPrefix = "build-"
+	// archiveMargin is the free disk space that the copy of an image
+	// archive leaves.
+	archiveMargin = 256 << 20
+	// staleArchive is the age of a folder in paths.BuildsDir that a stopped
+	// CLI left behind. The copy and the import of an archive take much less
+	// time.
+	staleArchive = 24 * time.Hour
+)
 
 // importCancelTimeout limits the call that cancels a template import after
 // Ctrl-C.
@@ -76,6 +97,14 @@ func randomHex(n int) string {
 // runBuildJob composes API calls: a builder sandbox, copy-in, exec,
 // copy-out and a template import. It returns the operation of the import.
 func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*api.Operation, error) {
+	// The folder of the archive first: a folder that the CLI cannot use
+	// must not cost the user a build.
+	tmp, err := a.archiveDir()
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+
 	// 1. The builder sandbox.
 	name := "sandpit-build-" + randomHex(3)
 	mode := api.Mountless
@@ -109,6 +138,7 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*a
 	if op.Sandbox != nil && op.Sandbox.Name != "" {
 		name = op.Sandbox.Name
 	}
+	a.warnArchiveSpace(ctx, c, tmp, base)
 
 	// 2. The inputs and the build command.
 	shArgs, err := j.prepare(ctx, c, name, op.Sandbox)
@@ -130,12 +160,7 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*a
 		return nil, err
 	}
 
-	// 4. Copy-out: the image, to a temporary folder on this computer.
-	tmp, err := os.MkdirTemp("", "sandpit-build-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
+	// 4. Copy-out: the image, to the temporary folder on this computer.
 	if c.Remote() {
 		a.infof("Copying the image from the server to this computer...")
 	}
@@ -154,19 +179,106 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*a
 	return a.importImage(ctx, c, archive, j.tag)
 }
 
+// archiveDir makes a new folder for the image archive of a build in
+// paths.BuildsDir, and returns it. It removes the folders that a stopped CLI
+// left there. The caller removes the new folder.
+func (a *app) archiveDir() (string, error) {
+	p, err := a.d.Paths()
+	if err != nil {
+		return "", &sandpitError{msg: "cannot find the data folder for the image archive: " + err.Error()}
+	}
+	dir := p.BuildsDir()
+	for _, d := range []string{p.DataDir, dir} {
+		if err := paths.MakeDir(d); err != nil {
+			return "", &sandpitError{msg: "cannot make the folder for the image archive: " + err.Error()}
+		}
+	}
+	removeStaleArchives(dir, time.Now())
+	if err := a.checkArchiveSpace(dir, 0); err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp(dir, archiveDirPrefix)
+	if err != nil {
+		return "", &sandpitError{msg: "cannot make the folder for the image archive: " + err.Error()}
+	}
+	return tmp, nil
+}
+
+// removeStaleArchives removes the folders of archiveDir in dir that are
+// older than staleArchive. An error stays for the next build.
+func removeStaleArchives(dir string, now time.Time) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), archiveDirPrefix) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && now.Sub(fi.ModTime()) > staleArchive {
+			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// checkArchiveSpace checks that dir has room for an image archive with size
+// bytes, and archiveMargin more. When the free space is not known, the
+// build goes on.
+func (a *app) checkArchiveSpace(dir string, size int64) error {
+	free, err := a.d.DiskFree(dir)
+	if err != nil || free-archiveMargin >= size {
+		return nil
+	}
+	return archiveSpaceError(dir, fmt.Sprintf("%s free, %s needed", humanSize(max(free, 0)), humanSize(min(size, 1<<62)+archiveMargin)))
+}
+
+func archiveSpaceError(dir, detail string) error {
+	return &cmdError{
+		msg:  fmt.Sprintf("not enough free disk space for the image archive of the build in %s: %s", dir, detail),
+		hint: "Free some disk space, then run the command again. To see what Sandpit uses: sandpit df",
+	}
+}
+
+// warnArchiveSpace warns before the build when dir can be too small for the
+// image archive. The size of the archive is not known then: an image that
+// starts from the base template base has at most about the size of the base
+// template and the new files, but a Dockerfile can start from another image.
+// So the build goes on.
+func (a *app) warnArchiveSpace(ctx context.Context, c *client.Client, dir, base string) {
+	t := a.findTemplate(ctx, c, base)
+	if t == nil {
+		return
+	}
+	if free, err := a.d.DiskFree(dir); err == nil && free-archiveMargin < t.SizeBytes {
+		a.warnf("%s has %s of free disk space. The archive of an image that starts from %s can need %s there.",
+			filepath.Dir(dir), humanSize(free), clean(base), humanSize(t.SizeBytes))
+	}
+}
+
 // copyOutFile copies the regular file guestPath of the sandbox into the
 // folder dir on this computer, and returns the path of the copy. The
 // sandbox is not trusted: the copy must be one regular file, not a link or
-// a folder.
+// a folder. It checks the free disk space first.
 func (a *app) copyOutFile(ctx context.Context, c *client.Client, sandbox, guestPath, dir string) (string, error) {
 	base := path.Base(guestPath)
 	rc, err := c.CopyFrom(ctx, sandbox, guestPath, false)
 	if err != nil {
 		return "", fmt.Errorf("copy the image out: %w", err)
 	}
-	err = client.ExtractTar(rc, dir, client.ExtractOptions{Rename: base})
-	rc.Close()
-	if err != nil {
+	defer rc.Close()
+	// The header of the first entry tells the size. ExtractTar reads the
+	// header again, and gives the error of a bad one.
+	var head bytes.Buffer
+	if h, err := tar.NewReader(io.TeeReader(rc, &head)).Next(); err == nil {
+		if err := a.checkArchiveSpace(dir, h.Size); err != nil {
+			return "", err
+		}
+	}
+	err = client.ExtractTar(io.MultiReader(&head, rc), dir, client.ExtractOptions{Rename: base})
+	switch {
+	case diskspace.IsFull(runtime.GOOS, err):
+		return "", archiveSpaceError(dir, "the disk is full")
+	case err != nil:
 		return "", fmt.Errorf("copy the image out: %w", err)
 	}
 	file := filepath.Join(dir, base)

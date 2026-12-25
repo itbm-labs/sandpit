@@ -86,6 +86,8 @@ type harness struct {
 	wd     string
 	paths  paths.Paths
 	probes *probes
+	// diskFree is Deps.DiskFree.
+	diskFree func(string) (int64, error)
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
@@ -136,7 +138,8 @@ func (h *harness) deps() Deps {
 			defer h.mu.Unlock()
 			delete(h.notif, c)
 		},
-		Paths: func() (paths.Paths, error) { return h.paths, nil },
+		Paths:    func() (paths.Paths, error) { return h.paths, nil },
+		DiskFree: h.diskFree,
 	}
 }
 
