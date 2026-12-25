@@ -13,6 +13,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 const (
@@ -114,6 +115,18 @@ func TestSilentGuestPolicy(t *testing.T) {
 	// The guest is silent for longer than speakWait, but not for the sniff
 	// time.
 	const pause = 600 * time.Millisecond
+	// silent opens a connection, and waits for the early dial. On a busy
+	// computer, the dial can come after the pause.
+	silent := func(t *testing.T, addr string) net.Conn {
+		n := h.dialCount(addr)
+		conn := h.open(addr)
+		time.Sleep(pause)
+		waittest.Until(t, "the early dial", func() bool { return h.dialCount(addr) > n })
+		if got := h.dialCount(addr); got != n+1 {
+			t.Fatalf("%d upstream connections before the first bytes", got-n)
+		}
+		return conn
+	}
 
 	t.Run("denied and rules", func(t *testing.T) {
 		h.open(ipDB + ":3306")
@@ -136,11 +149,7 @@ func TestSilentGuestPolicy(t *testing.T) {
 		}
 	})
 	t.Run("late TLS", func(t *testing.T) {
-		conn := h.open(ipAllowed + ":443")
-		time.Sleep(pause)
-		if n := h.dialCount(ipAllowed + ":443"); n != 1 {
-			t.Fatalf("%d upstream connections before the ClientHello", n)
-		}
+		conn := silent(t, ipAllowed+":443")
 		tc := tls.Client(conn, &tls.Config{ServerName: "allowed.example", RootCAs: h.upRoots})
 		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
 		if err := tc.Handshake(); err != nil {
@@ -155,8 +164,7 @@ func TestSilentGuestPolicy(t *testing.T) {
 		})
 	})
 	t.Run("late TLS for a denied name", func(t *testing.T) {
-		conn := h.open(ipAllowed + ":443")
-		time.Sleep(pause)
+		conn := silent(t, ipAllowed+":443")
 		tc := tls.Client(conn, &tls.Config{ServerName: "denied.example", RootCAs: h.upRoots})
 		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
 		if err := tc.Handshake(); err == nil {
@@ -170,8 +178,7 @@ func TestSilentGuestPolicy(t *testing.T) {
 		})
 	})
 	t.Run("late HTTP for a denied name", func(t *testing.T) {
-		conn := h.open(ipPlain + ":80")
-		time.Sleep(pause)
+		conn := silent(t, ipPlain+":80")
 		resp, _ := rawRequest(t, conn, bufio.NewReader(conn), "GET / HTTP/1.1\r\nHost: denied.example\r\n\r\n")
 		if resp.StatusCode != http.StatusForbidden {
 			t.Fatalf("status %d", resp.StatusCode)
@@ -181,8 +188,7 @@ func TestSilentGuestPolicy(t *testing.T) {
 		})
 	})
 	t.Run("late HTTP", func(t *testing.T) {
-		conn := h.open(ipPlain + ":80")
-		time.Sleep(pause)
+		conn := silent(t, ipPlain+":80")
 		resp, _ := rawRequest(t, conn, bufio.NewReader(conn), "GET / HTTP/1.1\r\nHost: plain.example\r\n\r\n")
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status %d", resp.StatusCode)
