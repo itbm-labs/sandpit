@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"io"
+	"log/slog"
 	"net"
 	"slices"
 	"strings"
@@ -152,6 +153,28 @@ func TestAgentStateFlood(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if n, most := len(sub.C), int(time.Since(start)/agentStatePause)+2; n > most {
 		t.Errorf("%d events, want at most %d", n, most)
+	}
+}
+
+// TestAgentStateWarning: a guest agent that ends each call gives a warning
+// in the log. While the sandbox stops, that is normal.
+func TestAgentStateWarning(t *testing.T) {
+	var logs syncBuffer
+	te := newTestEnv(t, func(_ *testEnv, o *Options) {
+		o.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	})
+	_, good := startStateBox(te, "good", guestproto.FeatureAgentState)
+	_, bad := startStateBox(te, "bad", guestproto.FeatureAgentState)
+	te.mi.mustRuntime(t, "claude-good").stopping.Store(true)
+	for range agentStateWarnFailures {
+		good <- nil
+		bad <- nil
+	}
+	eventually(t, "the last call", func() bool { return len(good) == 0 && len(bad) == 0 })
+	eventually(t, "the warning", func() bool { return strings.Contains(logs.String(), "sandbox=claude-bad") })
+	time.Sleep(50 * time.Millisecond)
+	if strings.Contains(logs.String(), "sandbox=claude-good") {
+		t.Errorf("a warning for a sandbox that stops:\n%s", logs.String())
 	}
 }
 

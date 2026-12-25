@@ -72,7 +72,8 @@ func (rt *runtime) agentStateLoop() {
 		}
 		failures++
 		text := cleanText(err.Error(), maxErrText)
-		if failures == agentStateWarnFailures {
+		// A guest agent that stops ends its calls before the sandbox ends.
+		if failures == agentStateWarnFailures && !rt.stopping.Load() {
 			m.log.Warn("the guest agent does not tell the state of the agent", "sandbox", rt.name, "err", text)
 		} else {
 			m.log.Debug("the agent state call ended", "sandbox", rt.name, "err", text)
