@@ -281,6 +281,9 @@ type Diff struct {
 	// Ignored counts the changes of the paths that .gitignore ignores and
 	// that are not in Changes.
 	Ignored IgnoredChanges
+	// Clone is set for a sandbox in clone mode (ParseGitDiff), and nil for a
+	// sandbox in review mode. Git and Ignored are then not used.
+	Clone *CloneRange
 	// Warnings holds messages for the user. They quote paths in an
 	// escaped form.
 	Warnings []string

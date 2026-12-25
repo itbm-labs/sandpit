@@ -200,6 +200,13 @@
 // that no other ref has, and gives a warning with their names. The next
 // create with the same name moves such branches to sandpit-<name>_<N>.
 //
+// Diff and Patch show the difference between the newest commit that the host
+// repository also has and the files of the clone, with the files that are not
+// committed (clonediff.go). In a running sandbox, git in the guest makes it. For
+// a stopped sandbox, git on the host compares the commits that the last check
+// fetched. The branches of sandpit-<name> do not count as commits of the host.
+// Apply is only for review mode.
+//
 // Remove removes the remote, but only when its URL is still
 // sandpit::<name>. A remote that the user changed stays. A remote that the
 // manager cannot remove gives a warning, not an error: the remove

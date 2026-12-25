@@ -167,6 +167,11 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		AgentArgs: deref(b.AgentArgs),
 		Labels:    deref(b.Labels),
 		Start:     true,
+
+		WorktreeFrom:       deref(b.WorktreeFrom),
+		Include:            deref(b.Include),
+		IncludeUncommitted: deref(b.IncludeUncommitted),
+		CloneOrigin:        b.CloneOrigin,
 	}
 	if b.Start != nil {
 		req.Start = *b.Start
@@ -267,7 +272,15 @@ func (s *server) DeleteSandbox(w http.ResponseWriter, r *http.Request, id api.Sa
 	if !ok {
 		return
 	}
-	op, err := m.Remove(background(r), id, deref(params.Force))
+	remove := m.Remove
+	if deref(params.Worktree) {
+		if e := s.authorizeWorktreeRemove(r, m, id); e != nil {
+			s.writeError(w, r, e)
+			return
+		}
+		remove = m.RemoveWithWorktree
+	}
+	op, err := remove(background(r), id, deref(params.Force))
 	if err != nil {
 		s.writeError(w, r, err)
 		return

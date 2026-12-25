@@ -248,6 +248,8 @@ type fakeManager struct {
 	seq    int
 	// gets and lookups count the calls of Get and Lookup.
 	gets, lookups int
+	// withTree tells that the last removal was RemoveWithWorktree.
+	withTree bool
 	// review holds the data of review mode (diff_test.go).
 	review fakeReview
 	// host holds the host operations (login_test.go).
@@ -364,9 +366,16 @@ func (m *fakeManager) Stop(_ context.Context, key string, timeout time.Duration)
 
 func (m *fakeManager) Remove(_ context.Context, key string, force bool) (*sandbox.Operation, error) {
 	m.mu.Lock()
-	m.force = force
+	m.force, m.withTree = force, false
 	m.mu.Unlock()
 	return m.lifecycle("Remove", sandbox.OpRemove, key)
+}
+
+func (m *fakeManager) RemoveWithWorktree(_ context.Context, key string, force bool) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.force, m.withTree = force, true
+	m.mu.Unlock()
+	return m.lifecycle("RemoveWithWorktree", sandbox.OpRemove, key)
 }
 
 // CheckClone gives the sandbox, as the manager does after a check.

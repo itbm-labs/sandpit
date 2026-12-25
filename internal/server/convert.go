@@ -69,6 +69,13 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if sb.Clone != nil {
 		out.Clone = apiCloneInfo(sb.Clone)
 	}
+	if wt := sb.Worktree; wt != nil {
+		out.Worktree = &api.WorktreeInfo{Repository: wt.Repo, Branch: wt.Branch, NewBranch: wt.NewBranch}
+	}
+	if c := sb.CopiedFiles; c != nil {
+		out.CopiedFiles = &api.CopiedFiles{Count: c.Count, Names: append([]string{}, c.Names...)}
+	}
+	out.SharedWith = slicePtr(sb.SharedWith)
 	if sb.Mode == sandbox.ModeReview {
 		out.Review = apiReviewInfo(sb.Review)
 	}
@@ -85,7 +92,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 // are set only after a check, so that a client can tell "no commits" from
 // "not known". The names of the branches and the note come from the guest.
 func apiCloneInfo(c *sandbox.CloneState) *api.CloneInfo {
-	out := &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready, Note: ptrIf(c.Note)}
+	out := &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready, Origin: ptrIf(c.Origin), Note: ptrIf(c.Note)}
 	if !c.Ready {
 		return out
 	}
@@ -120,8 +127,8 @@ func apiReviewInfo(st *review.State) *api.ReviewInfo {
 	return out
 }
 
-// apiReviewDiff converts the changes of a sandbox in review mode. name and
-// workspace are the sandbox name and the host workspace. With stat, each
+// apiReviewDiff converts the changes of a sandbox in review or clone mode.
+// name and workspace are the sandbox name and the host workspace. With stat, each
 // change that is not binary has line counts. The paths and the link
 // targets come from the guest: the API sends them as data.
 func apiReviewDiff(name, workspace string, d *review.Diff, stat bool) api.ReviewDiff {
@@ -129,11 +136,25 @@ func apiReviewDiff(name, workspace string, d *review.Diff, stat bool) api.Review
 	if d == nil {
 		return out
 	}
-	// These fields are always set, so that a client can tell this daemon
-	// from an older one, which has all the changes in the list.
-	out.Git, out.Ignored = apiGitChanges(d.Git), apiIgnoredChanges(d.Ignored)
+	if c := d.Clone; c != nil {
+		out.Clone = &api.CloneDiff{Base: c.Base, Head: c.Head, Branch: ptrIf(c.Branch), Commits: c.Commits, Uncommitted: c.Uncommitted}
+	} else {
+		// These fields are always set in review mode, so that a client can
+		// tell this daemon from an older one, which has all the changes in the
+		// list.
+		out.Git, out.Ignored = apiGitChanges(d.Git), apiIgnoredChanges(d.Ignored)
+	}
 	for i := range d.Changes {
-		out.Changes = append(out.Changes, apiReviewChange(&d.Changes[i], stat))
+		c := apiReviewChange(&d.Changes[i], stat)
+		if d.Clone != nil {
+			// Git does not give the sizes, and 0 would say "empty".
+			for _, side := range []*api.ReviewSide{c.Old, c.New} {
+				if side != nil {
+					side.Size = nil
+				}
+			}
+		}
+		out.Changes = append(out.Changes, c)
 	}
 	t := d.Totals()
 	out.Totals = api.ReviewTotals{

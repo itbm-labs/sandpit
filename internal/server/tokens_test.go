@@ -310,6 +310,14 @@ func TestWorktreeInRoots(t *testing.T) {
 	linked := filepath.Join(repo+".worktrees", "feat")
 	writeTestFile(t, filepath.Join(linked, ".git"), "gitdir: "+filepath.Join(common, "worktrees", "feat")+"\n")
 	writeTestFile(t, filepath.Join(common, "worktrees", "feat", "commondir"), "../..\n")
+	// A linked worktree in another folder: a new worktree goes next to the
+	// main work tree, not next to the linked one.
+	other := t.TempDir()
+	away := filepath.Join(other, "away")
+	writeTestFile(t, filepath.Join(common, "worktrees", "away", "HEAD"), "ref: refs/heads/away\n")
+	writeTestFile(t, filepath.Join(common, "worktrees", "away", "gitdir"), filepath.Join(away, ".git")+"\n")
+	writeTestFile(t, filepath.Join(common, "worktrees", "away", "commondir"), "../..\n")
+	writeTestFile(t, filepath.Join(away, ".git"), "gitdir: "+filepath.Join(common, "worktrees", "away")+"\n")
 	sub := filepath.Join(repo, "src")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
@@ -333,6 +341,8 @@ func TestWorktreeInRoots(t *testing.T) {
 		{"existing worktree outside", []string{base}, repo, "far", false},
 		{"existing worktree in a second root", []string{base, far}, repo, "far", true},
 		{"linked worktree as workspace", []string{base}, linked, "new", true},
+		{"main work tree outside", []string{other, common}, away, "new", false},
+		{"main work tree in a second root", []string{other, base}, away, "new", true},
 		{"not a repository", []string{base}, plain, "new", false},
 	} {
 		if got := worktreeInRoots(tc.roots, tc.ws, tc.branch); got != tc.want {

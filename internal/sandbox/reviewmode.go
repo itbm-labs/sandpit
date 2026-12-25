@@ -154,8 +154,7 @@ func reviewMount(sb *Sandbox) (backend.Mount, bool) {
 // sandbox that is not in review mode.
 func checkReviewMode(sb *Sandbox) (backend.Mount, *Error) {
 	if sb.Mode != ModeReview {
-		return backend.Mount{}, errInvalid("Make a sandbox with --mode review to see and apply its changes.",
-			"sandbox %s is not in review mode", sb.Name)
+		return backend.Mount{}, changesElsewhere(sb)
 	}
 	mt, ok := reviewMount(sb)
 	if !ok {
@@ -1081,6 +1080,9 @@ func (m *manager) diff(ctx context.Context, key string, o DiffOptions) (*review.
 		return nil, xerr
 	}
 	sb, _ := m.snapshot(e)
+	if sb.Mode == ModeClone {
+		return m.cloneDiff(ctx, e, sb, o)
+	}
 	mt, xerr := checkReviewMode(sb)
 	if xerr != nil {
 		return nil, xerr
@@ -1119,6 +1121,9 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 		return nil, errInvalid("", "the number of context lines must be from 0 to %d", review.MaxContext)
 	}
 	sb, _ := m.snapshot(e)
+	if sb.Mode == ModeClone {
+		return m.clonePatch(ctx, e, sb, o)
+	}
 	mt, xerr := checkReviewMode(sb)
 	if xerr != nil {
 		return nil, xerr
