@@ -320,6 +320,9 @@ func TestBuildCacheLimit(t *testing.T) {
 		req := te.builderReq(i + 1)
 		req.Builder.Cache = key
 		sb := te.create(req)
+		if sb.Builder.CacheLimit != te.mi.settings().BuildCacheMaxBytes() || sb.Builder.CacheLimit <= 0 {
+			t.Errorf("cache limit %d", sb.Builder.CacheLimit)
+		}
 		te.drv.setUsage(sb.ID, 400<<20)
 		te.endBuild(sb, i+1)
 		ids = append(ids, sb.ID)

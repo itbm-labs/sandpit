@@ -95,7 +95,7 @@ func TestBuilderAPI(t *testing.T) {
 	}
 
 	f.add(&sandbox.Sandbox{ID: "0123456789ab", Name: "sandpit-build-aabbcc", Agent: "shell", State: sandbox.StateRunning, Mode: sandbox.ModeMountless,
-		Builder: &sandbox.BuilderInfo{Cache: "docker", InUse: true, Lease: testLease, LeaseSeconds: 60, UsedAt: time.Now()}})
+		Builder: &sandbox.BuilderInfo{Cache: "docker", CacheLimit: 20 << 30, InUse: true, Lease: testLease, LeaseSeconds: 60, UsedAt: time.Now()}})
 	var list []api.Sandbox
 	h.expect(http.StatusOK, "GET", "/v1/sandboxes", nil, &list)
 	for _, sb := range list {
@@ -103,12 +103,12 @@ func TestBuilderAPI(t *testing.T) {
 			t.Error("the list shows a builder with no helpers=true")
 		}
 	}
-	body := h.expect(http.StatusOK, "GET", "/v1/sandboxes?helpers=true", nil, &list)
-	_ = body
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes?helpers=true", nil, &list)
 	found := false
 	for _, sb := range list {
 		if sb.Builder != nil {
-			found = sb.Builder.InUse && *sb.Builder.Cache == "docker" && sb.Builder.UsedAt != nil
+			b := sb.Builder
+			found = b.InUse && *b.Cache == "docker" && b.UsedAt != nil && b.CacheLimitBytes != nil && *b.CacheLimitBytes == 20<<30
 		}
 	}
 	if !found {

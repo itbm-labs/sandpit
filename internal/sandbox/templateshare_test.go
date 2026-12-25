@@ -64,7 +64,7 @@ func TestExportTemplate(t *testing.T) {
 		if b.Len() != 0 {
 			t.Errorf("scope %s: %d bytes before the error", scope, b.Len())
 		}
-		if !strings.Contains(e.Message, "the image config") || !strings.Contains(e.Message, "secret value of the secret github") ||
+		if !strings.Contains(e.Message, "the image config") || !strings.Contains(e.Message, "secret value of github") ||
 			strings.Contains(e.Message, sharedSecret) || !strings.Contains(e.Hint, "--secret") {
 			t.Errorf("scope %s: %q (%q)", scope, e.Message, e.Hint)
 		}

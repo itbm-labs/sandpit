@@ -80,7 +80,7 @@ func (m *manager) shareScanner() (*savelayer.Scanner, error) {
 				m.log.Warn("a secret has no value for the check of a template", "scope", en.Scope, "name", en.Name, "err", err)
 				continue
 			}
-			ps.addSecret("the secret "+cleanText(en.Name, 64), v)
+			ps.addSecret(cleanText(en.Name, 64), v)
 		}
 	}
 	m.addPlaceholders(&ps, "")
