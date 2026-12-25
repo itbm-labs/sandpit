@@ -18,7 +18,7 @@ class ReviewInfo:
 
     Attributes:
         pending (int): The number of changes that are not applied, at the last check. The changes are lost when you
-            remove the sandbox.
+            remove the sandbox. The changes in `.git` folders and of ignored paths do not count.
         checked_at (datetime.datetime | Unset): The time of the last check of the changes.
         applied_at (datetime.datetime | Unset): The time of the last apply or discard.
     """

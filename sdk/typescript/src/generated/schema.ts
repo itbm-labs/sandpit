@@ -227,6 +227,12 @@ export interface paths {
          *     not a change. The paths, link targets and line counts come from the
          *     guest, so they are untrusted data. Show them only as escaped text.
          *
+         *     Two kinds of changes are not in `changes`. `git` counts the changes
+         *     in the `.git` folders, which are private to the sandbox. `ignored`
+         *     counts the changes of the paths that `.gitignore` ignores. To get
+         *     them in `changes`, use the parameters `git` and `ignored`, or give
+         *     a `path` that is in a `.git` folder or that is ignored.
+         *
          *     The sandbox must be in `review` mode (else `invalid_argument`).
          *     A stopped gVisor sandbox works. A stopped microVM sandbox gives
          *     `conflict`: start it first.
@@ -300,9 +306,11 @@ export interface paths {
          * @description Copies the selected changes from the sandbox to the host workspace,
          *     or discards them (`discard`). The daemon first checks each change.
          *     It never applies a refused change, for example a symbolic link that
-         *     points out of the workspace, or a path in `.git`. When a change is
+         *     points out of the workspace, or a path in `.git`. It leaves out the
+         *     changes in `.git` folders and of ignored paths, as `GET
+         *     /v1/sandboxes/{id}/diff` does. When a change is
          *     in conflict with the host, the daemon writes nothing, unless
-         *     `overwrite` is true.
+         *     `overwrite`, `merge` or `skip_conflicts` is true.
          *
          *     The answer is 200 also when changes are refused or in conflict. The
          *     status of each item tells the result. The largest request body is
@@ -2740,7 +2748,39 @@ export interface components {
             truncated?: boolean;
             /** @description The number of sandbox entries that are the same as the host entry, and so are not changes. */
             hidden?: number;
+            git?: components["schemas"]["ReviewGitChanges"];
+            ignored?: components["schemas"]["ReviewIgnoredChanges"];
             warnings?: string[];
+        };
+        /**
+         * @description The changes in the `.git` folders of the sandbox that are not in the
+         *     list. They are private to the sandbox, because the daemon never
+         *     applies them. The counts come from the guest, so they are untrusted.
+         */
+        ReviewGitChanges: {
+            /** @description The number of changes in `.git` folders. */
+            changes: number;
+            /** @description The number of commits of the branches and of `HEAD` of the sandbox that the host does not have. */
+            commits: number;
+            /** @description True when the sandbox can have more commits than `commits`, for example in a pack file. */
+            commits_unknown: boolean;
+            /** @description True when the sandbox has a new Git stash. */
+            stash: boolean;
+        };
+        /** @description The changes of the paths that `.gitignore` ignores and that are not in the list. */
+        ReviewIgnoredChanges: {
+            /** @description The number of changes. */
+            changes: number;
+            /** @description The ignored paths with the most changes, for example `node_modules`. They come from the guest, so they are untrusted. */
+            paths: components["schemas"]["ReviewIgnoredPath"][];
+            /** @description The number of ignored paths that are not in `paths`. */
+            more_paths: number;
+        };
+        ReviewIgnoredPath: {
+            /** @description The path of an ignored folder or file. */
+            path: string;
+            /** @description The number of changes at the path. */
+            changes: number;
         };
         /** @description The digests of a change that the client saw. When they are not the digests of the change now, the change is a conflict. */
         ReviewExpect: {
@@ -2756,6 +2796,21 @@ export interface components {
              * @default 3
              */
             context?: number;
+            /**
+             * @description Put the content of the binary files in the patch, as `git diff --binary` does.
+             * @default false
+             */
+            binary?: boolean;
+            /**
+             * @description Also show the changes in the `.git` folders. The patch then has no part for them, because the daemon never applies them.
+             * @default false
+             */
+            git?: boolean;
+            /**
+             * @description Also show the changes of the paths that `.gitignore` ignores.
+             * @default false
+             */
+            ignored?: boolean;
             /** @description The digests of the changes that the client saw. With items, each change of the patch must be one of them, with the same digests. */
             expect?: components["schemas"]["ReviewExpect"][];
         };
@@ -2775,23 +2830,54 @@ export interface components {
              */
             dry_run?: boolean;
             /**
-             * @description Apply also the changes that are in conflict with the host.
+             * @description Apply also the changes that are in conflict with the host. It does not work with `merge` and `skip_conflicts`.
              * @default false
              */
             overwrite?: boolean;
+            /**
+             * @description Merge the text files that the host and the sandbox changed, as
+             *     `git merge-file` does. The merge starts from the version of the
+             *     file that the sandbox started from. When both sides changed the
+             *     same lines, or the daemon does not have that version, the change
+             *     stays in conflict.
+             * @default false
+             */
+            merge?: boolean;
+            /**
+             * @description Write also the merged files that have changes to the same lines.
+             *     Such a file has both versions between conflict markers. It needs
+             *     `merge`.
+             * @default false
+             */
+            conflict_markers?: boolean;
+            /**
+             * @description Leave out the changes that are in conflict, and the changes that need them, and apply the others.
+             * @default false
+             */
+            skip_conflicts?: boolean;
+            /**
+             * @description Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon leaves them out, unless an item of `paths` is such a path.
+             * @default false
+             */
+            ignored?: boolean;
             expect?: components["schemas"]["ReviewExpect"][];
         };
         ReviewApplyItem: {
             path: string;
-            /** @enum {string} */
-            action: "write" | "delete" | "mkdir" | "symlink" | "chmod" | "discard";
             /**
-             * @description `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict.
+             * @description `merge` writes a file with the changes of the host and of the sandbox. Only a request with `merge` gives it.
+             * @enum {string}
+             */
+            action: "write" | "merge" | "delete" | "mkdir" | "symlink" | "chmod" | "discard";
+            /**
+             * @description `planned` is for a dry run. `skipped`: the daemon did not do the change, because another change is in conflict.
              * @enum {string}
              */
             status: "applied" | "planned" | "skipped" | "refused" | "conflict";
-            /** @description Why the change is refused, in conflict or skipped. */
+            /** @description Why the change is refused, in conflict or skipped. For an applied change, it can hold a note. */
             reason?: string;
+            /** @description The number of conflicts with markers in the merged file. Set only when the file has conflict markers. */
+            merge_conflicts?: number;
         };
         ReviewApplyResult: {
             items: components["schemas"]["ReviewApplyItem"][];
@@ -2799,10 +2885,12 @@ export interface components {
             applied: number;
             refused: number;
             conflicts: number;
+            git?: components["schemas"]["ReviewGitChanges"];
+            ignored?: components["schemas"]["ReviewIgnoredChanges"];
         };
         /** @description The state of a sandbox in review mode. Set only in `review` mode. */
         ReviewInfo: {
-            /** @description The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. */
+            /** @description The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. The changes in `.git` folders and of ignored paths do not count. */
             pending: number;
             /**
              * Format: date-time
@@ -3879,6 +3967,13 @@ export interface components {
         /** @description Sandbox ID or name. */
         SandboxID: string;
         /**
+         * @description Also show the changes in the `.git` folders. The daemon never applies
+         *     them, so each of them is refused, and a patch does not have them.
+         */
+        ReviewGit: boolean;
+        /** @description Also show the changes of the paths that `.gitignore` ignores. */
+        ReviewIgnored: boolean;
+        /**
          * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
          *     repeated key returns the first response again (the API description
          *     gives the exceptions). The daemon ignores the key on a `PUT`.
@@ -4232,6 +4327,13 @@ export interface operations {
                 path?: string[];
                 /** @description Count the added and deleted lines of each text file. */
                 stat?: boolean;
+                /**
+                 * @description Also show the changes in the `.git` folders. The daemon never applies
+                 *     them, so each of them is refused, and a patch does not have them.
+                 */
+                git?: components["parameters"]["ReviewGit"];
+                /** @description Also show the changes of the paths that `.gitignore` ignores. */
+                ignored?: components["parameters"]["ReviewIgnored"];
             };
             header?: never;
             path: {
@@ -4265,6 +4367,20 @@ export interface operations {
                 path?: string[];
                 /** @description The number of context lines around each change. */
                 context?: number;
+                /**
+                 * @description Put the content of the binary files in the patch, as `git diff
+                 *     --binary` does. Without it, the patch has only a `Binary files
+                 *     ... differ` line for a binary file, and `git apply` refuses the
+                 *     patch. A file that is larger than 64 MiB always gets this line.
+                 */
+                binary?: boolean;
+                /**
+                 * @description Also show the changes in the `.git` folders. The daemon never applies
+                 *     them, so each of them is refused, and a patch does not have them.
+                 */
+                git?: components["parameters"]["ReviewGit"];
+                /** @description Also show the changes of the paths that `.gitignore` ignores. */
+                ignored?: components["parameters"]["ReviewIgnored"];
             };
             header?: never;
             path: {

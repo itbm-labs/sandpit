@@ -18,16 +18,21 @@ class ReviewApplyItem:
     """
     Attributes:
         path (str):
-        action (ReviewApplyItemAction):
-        status (ReviewApplyItemStatus): `planned` is for a dry run. `skipped`: the daemon wrote nothing, because another
-            change is in conflict.
-        reason (str | Unset): Why the change is refused, in conflict or skipped.
+        action (ReviewApplyItemAction): `merge` writes a file with the changes of the host and of the sandbox. Only a
+            request with `merge` gives it.
+        status (ReviewApplyItemStatus): `planned` is for a dry run. `skipped`: the daemon did not do the change, because
+            another change is in conflict.
+        reason (str | Unset): Why the change is refused, in conflict or skipped. For an applied change, it can hold a
+            note.
+        merge_conflicts (int | Unset): The number of conflicts with markers in the merged file. Set only when the file
+            has conflict markers.
     """
 
     path: str
     action: ReviewApplyItemAction
     status: ReviewApplyItemStatus
     reason: str | Unset = UNSET
+    merge_conflicts: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +43,8 @@ class ReviewApplyItem:
         status = self.status.value
 
         reason = self.reason
+
+        merge_conflicts = self.merge_conflicts
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -50,6 +57,8 @@ class ReviewApplyItem:
         )
         if reason is not UNSET:
             field_dict["reason"] = reason
+        if merge_conflicts is not UNSET:
+            field_dict["merge_conflicts"] = merge_conflicts
 
         return field_dict
 
@@ -64,11 +73,14 @@ class ReviewApplyItem:
 
         reason = d.pop("reason", UNSET)
 
+        merge_conflicts = d.pop("merge_conflicts", UNSET)
+
         review_apply_item = cls(
             path=path,
             action=action,
             status=status,
             reason=reason,
+            merge_conflicts=merge_conflicts,
         )
 
         review_apply_item.additional_properties = d

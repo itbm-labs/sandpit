@@ -281,6 +281,15 @@ export type ReviewDiff = components["schemas"]["ReviewDiff"];
 /** The schema ReviewExpect of the API. */
 export type ReviewExpect = components["schemas"]["ReviewExpect"];
 
+/** The schema ReviewGitChanges of the API. */
+export type ReviewGitChanges = components["schemas"]["ReviewGitChanges"];
+
+/** The schema ReviewIgnoredChanges of the API. */
+export type ReviewIgnoredChanges = components["schemas"]["ReviewIgnoredChanges"];
+
+/** The schema ReviewIgnoredPath of the API. */
+export type ReviewIgnoredPath = components["schemas"]["ReviewIgnoredPath"];
+
 /** The schema ReviewInfo of the API. */
 export type ReviewInfo = components["schemas"]["ReviewInfo"];
 

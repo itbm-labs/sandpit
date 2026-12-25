@@ -26,7 +26,22 @@ class ReviewApply:
             the sandbox sees the host files again.
              Default: False.
         dry_run (bool | Unset): Check the changes and tell what the daemon would do. Write nothing. Default: False.
-        overwrite (bool | Unset): Apply also the changes that are in conflict with the host. Default: False.
+        overwrite (bool | Unset): Apply also the changes that are in conflict with the host. It does not work with
+            `merge` and `skip_conflicts`. Default: False.
+        merge (bool | Unset): Merge the text files that the host and the sandbox changed, as
+            `git merge-file` does. The merge starts from the version of the
+            file that the sandbox started from. When both sides changed the
+            same lines, or the daemon does not have that version, the change
+            stays in conflict.
+             Default: False.
+        conflict_markers (bool | Unset): Write also the merged files that have changes to the same lines.
+            Such a file has both versions between conflict markers. It needs
+            `merge`.
+             Default: False.
+        skip_conflicts (bool | Unset): Leave out the changes that are in conflict, and the changes that need them, and
+            apply the others. Default: False.
+        ignored (bool | Unset): Select also the changes of the paths that `.gitignore` ignores. Without it, the daemon
+            leaves them out, unless an item of `paths` is such a path. Default: False.
         expect (list[ReviewExpect] | Unset):
     """
 
@@ -34,6 +49,10 @@ class ReviewApply:
     discard: bool | Unset = False
     dry_run: bool | Unset = False
     overwrite: bool | Unset = False
+    merge: bool | Unset = False
+    conflict_markers: bool | Unset = False
+    skip_conflicts: bool | Unset = False
+    ignored: bool | Unset = False
     expect: list[ReviewExpect] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -47,6 +66,14 @@ class ReviewApply:
         dry_run = self.dry_run
 
         overwrite = self.overwrite
+
+        merge = self.merge
+
+        conflict_markers = self.conflict_markers
+
+        skip_conflicts = self.skip_conflicts
+
+        ignored = self.ignored
 
         expect: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.expect, Unset):
@@ -66,6 +93,14 @@ class ReviewApply:
             field_dict["dry_run"] = dry_run
         if overwrite is not UNSET:
             field_dict["overwrite"] = overwrite
+        if merge is not UNSET:
+            field_dict["merge"] = merge
+        if conflict_markers is not UNSET:
+            field_dict["conflict_markers"] = conflict_markers
+        if skip_conflicts is not UNSET:
+            field_dict["skip_conflicts"] = skip_conflicts
+        if ignored is not UNSET:
+            field_dict["ignored"] = ignored
         if expect is not UNSET:
             field_dict["expect"] = expect
 
@@ -84,6 +119,14 @@ class ReviewApply:
 
         overwrite = d.pop("overwrite", UNSET)
 
+        merge = d.pop("merge", UNSET)
+
+        conflict_markers = d.pop("conflict_markers", UNSET)
+
+        skip_conflicts = d.pop("skip_conflicts", UNSET)
+
+        ignored = d.pop("ignored", UNSET)
+
         _expect = d.pop("expect", UNSET)
         expect: list[ReviewExpect] | Unset = UNSET
         if _expect is not UNSET:
@@ -98,6 +141,10 @@ class ReviewApply:
             discard=discard,
             dry_run=dry_run,
             overwrite=overwrite,
+            merge=merge,
+            conflict_markers=conflict_markers,
+            skip_conflicts=skip_conflicts,
+            ignored=ignored,
             expect=expect,
         )
 

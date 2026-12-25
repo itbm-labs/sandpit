@@ -139,6 +139,9 @@ from .review_change import ReviewChange
 from .review_change_kind import ReviewChangeKind
 from .review_diff import ReviewDiff
 from .review_expect import ReviewExpect
+from .review_git_changes import ReviewGitChanges
+from .review_ignored_changes import ReviewIgnoredChanges
+from .review_ignored_path import ReviewIgnoredPath
 from .review_info import ReviewInfo
 from .review_patch import ReviewPatch
 from .review_side import ReviewSide
@@ -349,6 +352,9 @@ __all__ = (
     "ReviewChangeKind",
     "ReviewDiff",
     "ReviewExpect",
+    "ReviewGitChanges",
+    "ReviewIgnoredChanges",
+    "ReviewIgnoredPath",
     "ReviewInfo",
     "ReviewPatch",
     "ReviewSide",

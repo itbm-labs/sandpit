@@ -22,12 +22,20 @@ class ReviewPatch:
         paths (list[str] | Unset): Show only the changes at these paths, or in these folders, relative to the workspace
             or absolute in the workspace. Empty means all changes.
         context (int | Unset): The number of context lines around each change. Default: 3.
+        binary (bool | Unset): Put the content of the binary files in the patch, as `git diff --binary` does. Default:
+            False.
+        git (bool | Unset): Also show the changes in the `.git` folders. The patch then has no part for them, because
+            the daemon never applies them. Default: False.
+        ignored (bool | Unset): Also show the changes of the paths that `.gitignore` ignores. Default: False.
         expect (list[ReviewExpect] | Unset): The digests of the changes that the client saw. With items, each change of
             the patch must be one of them, with the same digests.
     """
 
     paths: list[str] | Unset = UNSET
     context: int | Unset = 3
+    binary: bool | Unset = False
+    git: bool | Unset = False
+    ignored: bool | Unset = False
     expect: list[ReviewExpect] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -37,6 +45,12 @@ class ReviewPatch:
             paths = self.paths
 
         context = self.context
+
+        binary = self.binary
+
+        git = self.git
+
+        ignored = self.ignored
 
         expect: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.expect, Unset):
@@ -52,6 +66,12 @@ class ReviewPatch:
             field_dict["paths"] = paths
         if context is not UNSET:
             field_dict["context"] = context
+        if binary is not UNSET:
+            field_dict["binary"] = binary
+        if git is not UNSET:
+            field_dict["git"] = git
+        if ignored is not UNSET:
+            field_dict["ignored"] = ignored
         if expect is not UNSET:
             field_dict["expect"] = expect
 
@@ -66,6 +86,12 @@ class ReviewPatch:
 
         context = d.pop("context", UNSET)
 
+        binary = d.pop("binary", UNSET)
+
+        git = d.pop("git", UNSET)
+
+        ignored = d.pop("ignored", UNSET)
+
         _expect = d.pop("expect", UNSET)
         expect: list[ReviewExpect] | Unset = UNSET
         if _expect is not UNSET:
@@ -78,6 +104,9 @@ class ReviewPatch:
         review_patch = cls(
             paths=paths,
             context=context,
+            binary=binary,
+            git=git,
+            ignored=ignored,
             expect=expect,
         )
 
