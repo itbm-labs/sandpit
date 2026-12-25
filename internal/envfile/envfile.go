@@ -49,13 +49,13 @@
 //     and start the agent with no terminal attached. When a step before
 //     the setup fails, Apply removes the new sandbox again, so that the
 //     next Apply runs the setup. When a setup line fails, the sandbox
-//     stays and the setup does not run again.
+//     stays, and the next Apply continues with that line (setup.go).
 //   - A sandbox that exists: the create-time fields that differ from the
 //     file are drift (Item.Drift). Apply warns, or with
 //     ApplyOptions.Recreate removes the sandbox and makes it again. Apply
 //     reconciles the env rules, the published ports and the custom
-//     secrets, starts a stopped sandbox and starts the agent. The setup
-//     lines do not run again.
+//     secrets, starts a stopped sandbox and starts the agent. Setup
+//     lines that ran do not run again, except after Plan.RerunSetup.
 //
 // The env rules of a sandbox are the policy rules with the source env and
 // the sandbox scope. Apply removes the env rules that the file does not
@@ -67,7 +67,8 @@
 // can do: a workspace or a mount outside the folder of the file, network
 // rules, secrets, SSH agent forwarding, a published port on an address
 // that is not a loopback address, the gvisor backend and each MCP server.
-// The caller shows them before it asks the user.
+// Item.Settings lists the other parts. The caller shows all of them before it
+// asks the user (Item.Changes, Item.Details).
 //
 // Down stops the sandboxes of a file, or removes them with
 // DownOptions.Remove. A missing sandbox is not an error.

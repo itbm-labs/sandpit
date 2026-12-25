@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -469,9 +470,25 @@ func (v *validator) hosts(field string, hosts []string) {
 			continue
 		}
 		if _, err := policy.ParsePattern(h); err != nil {
+			if host := urlHost(h); host != "" {
+				v.add(sub, "bad host pattern %s: it is a URL; give only the host: %s", quote(h, 128), host)
+				continue
+			}
 			v.add(sub, "bad host pattern %s: %s", quote(h, 128), cleanText(err.Error(), 256))
 		}
 	}
+}
+
+// urlHost returns the host pattern of a URL, or "".
+func urlHost(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	if _, err := policy.ParsePattern(u.Host); err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // hostsKey returns the canonical hosts of a rule, as the daemon compares

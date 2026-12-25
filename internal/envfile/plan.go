@@ -121,9 +121,18 @@ type Item struct {
 	// RemoveMCP are the names of the MCP server definitions with the
 	// source env in the scope of the sandbox that the file does not have.
 	RemoveMCP []string
+	// RunSetup tells that Apply runs setup lines in the sandbox that
+	// exists: the setup did not complete (LabelSetup), or RerunSetup. It
+	// starts with the line at the index SetupFrom. A new sandbox always
+	// runs all setup lines.
+	RunSetup  bool
+	SetupFrom int
 	// Sensitive lists the parts of the entry that widen what the sandbox
 	// can do. A caller shows them before it asks the user.
 	Sensitive []string
+	// Settings lists the other parts of the entry, for example the
+	// template and the env variables.
+	Settings []Change
 	// Warnings are notes for the user, for example a sandbox with no
 	// labels.
 	Warnings []string
@@ -231,7 +240,7 @@ func (it *Item) Action() Action {
 	switch {
 	case it.Sandbox == nil:
 		return ActionCreate
-	case len(it.AddRules)+len(it.RemoveRules)+len(it.AddPorts)+len(it.RemovePorts)+len(it.Secrets)+len(it.AddMCP)+len(it.RemoveMCP) > 0:
+	case it.RunSetup, len(it.AddRules)+len(it.RemoveRules)+len(it.AddPorts)+len(it.RemovePorts)+len(it.Secrets)+len(it.AddMCP)+len(it.RemoveMCP) > 0:
 		return ActionUpdate
 	case it.Sandbox.State != api.SandboxStateRunning:
 		return ActionStart
@@ -267,6 +276,7 @@ func (it *Item) Changes() []Change {
 				add(true, "%s", x)
 			}
 		}
+		out = append(out, it.Settings...)
 	} else if it.Sandbox.State != api.SandboxStateRunning {
 		add(false, "start the sandbox %s", cleanText(it.Sandbox.Name, 128))
 	}
@@ -299,7 +309,11 @@ func (it *Item) Changes() []Change {
 	}
 	if it.Sandbox == nil {
 		for _, line := range s.Setup {
-			add(false, "run once in the guest: %s", quote(line, 256))
+			add(false, "run once in the guest: %s", planQuote(line, maxPlanLine))
+		}
+	} else if it.RunSetup {
+		for i, line := range s.Setup[it.SetupFrom:] {
+			add(false, "run the setup line %d in the guest: %s", it.SetupFrom+i+1, planQuote(line, maxPlanLine))
 		}
 	}
 	return out
@@ -346,9 +360,20 @@ func NewPlan(ctx context.Context, c *client.Client, f *File, keys []string) (*Pl
 	// paths that Apply uses.
 	paths := f.allHostPaths()
 	p := &Plan{File: f, Digest: f.digestOf(paths)}
+	info, err := c.SystemInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A daemon that can change labels also keeps the state of the setup, and
+	// shows all that drift compares.
+	updates := slices.Contains(strs(info.Features), api.FeatureUpdateLabels)
 	var errs []error
 	for _, s := range specs {
-		it, err := planItem(ctx, c, f, s, paths[s.Key], services, secrets)
+		if err := f.checkAgent(ctx, c, s); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		it, err := planItem(ctx, c, f, s, paths[s.Key], services, secrets, updates)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -358,17 +383,23 @@ func NewPlan(ctx context.Context, c *client.Client, f *File, keys []string) (*Pl
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
+	p.warnSamePorts()
 	return p, nil
 }
 
 // planItem plans the entry s. real are the real host paths of its
-// workspace and mount sources (hostPaths).
-func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []string, services []api.Service, secrets []api.Secret) (*Item, error) {
+// workspace and mount sources (hostPaths). updates tells that the daemon has
+// api.FeatureUpdateLabels.
+func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []string, services []api.Service, secrets []api.Secret, updates bool) (*Item, error) {
 	req, err := f.request(s)
 	if err != nil {
 		return nil, err
 	}
+	if updates && len(s.Setup) > 0 {
+		(*req.Labels)[LabelSetup] = newSetupState(s.Setup, 0).String()
+	}
 	it := &Item{Key: s.Key, Spec: s, Request: req, Sensitive: f.sensitive(s, req, real), realPaths: real, mcp: f.mcpDefs(s)}
+	it.Settings = settings(s, req, it.Sensitive)
 	if s.Mode == "mountless" && s.Workspace != "" {
 		it.Warnings = append(it.Warnings, "a mountless sandbox has no workspace, so env up ignores the workspace of the entry")
 	}
@@ -400,6 +431,12 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 		return it, nil
 	}
 	it.Drift = drift(req, s, sb)
+	if updates && !slices.Equal(s.AgentArgs, strs(sb.AgentArgs)) {
+		it.Drift = append(it.Drift, Drift{Field: "agent_args", File: argsText(s.AgentArgs), Sandbox: argsText(strs(sb.AgentArgs))})
+	}
+	if updates {
+		it.planSetup()
+	}
 	if err := it.diffLive(ctx, c, secrets); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.Key, err)
 	}
@@ -472,6 +509,18 @@ func (it *Item) diffScopeMCP(ctx context.Context, c *client.Client, name string)
 // errAt returns an error of the file at the position of field.
 func (f *File) errAt(field, format string, args ...any) error {
 	return &Error{File: f.Path, Pos: f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)}
+}
+
+// argsText returns agent arguments as text for a drift.
+func argsText(args []string) string {
+	if len(args) == 0 {
+		return "none"
+	}
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		out = append(out, quote(a, 64))
+	}
+	return cleanText(strings.Join(out, " "), 256)
 }
 
 // resolvePath returns the host path of a path in the file: "~" and "~/"
@@ -951,7 +1000,8 @@ func sameHostFolder(a, b string) bool {
 
 // drift returns the create-time fields of sb that differ from the entry.
 // It compares only the fields that the file sets and that the API shows:
-// the env variables and the agent arguments are not in the API.
+// the env variables are not in the API, and an older daemon does not show the
+// agent arguments, so planItem compares them.
 func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	var out []Drift
 	add := func(field, file, have string) {
