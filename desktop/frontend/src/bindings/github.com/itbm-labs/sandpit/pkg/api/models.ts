@@ -326,12 +326,31 @@ export interface DaemonSettingsUpdate {
  */
 export interface DiskUsage {
     /**
+     * LeftoverBytes The files in the template store that no template uses, for example
+     * from a pull that stopped. `templates_bytes` includes them.
+     * `POST /v1/templates/prune` removes them. Not set while a pull
+     * runs, because the files can be of that pull.
+     */
+    "leftover_bytes"?: number | null;
+
+    /**
      * MirrorBytes The size of the cache of the registry mirror. `total_bytes` includes it.
      */
     "mirror_bytes"?: number | null;
     "sandboxes": SandboxUsage[] | null;
+
+    /**
+     * Templates The templates, as in `GET /v1/templates`. `templates_bytes` also
+     * includes the downloaded layers and the kits.
+     */
+    "templates"?: Template[] | null;
     "templates_bytes": number;
     "total_bytes": number;
+
+    /**
+     * Volumes The volumes of kits. `total_bytes` includes them.
+     */
+    "volumes"?: VolumeUsage[] | null;
 }
 
 /**
@@ -1093,6 +1112,7 @@ export enum OperationKind {
     OperationKindSandboxImport = "sandbox.import",
     OperationKindSandboxRecreate = "sandbox.recreate",
     OperationKindSandboxRemove = "sandbox.remove",
+    OperationKindSandboxRestart = "sandbox.restart",
     OperationKindSandboxStart = "sandbox.start",
     OperationKindSandboxStop = "sandbox.stop",
     OperationKindSecretLogin = "secret.login",
@@ -1698,6 +1718,25 @@ export interface Resources {
 }
 
 /**
+ * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+ * example after a restart of the computer. `no`: the sandbox stays
+ * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+ * before and nobody stopped it.
+ */
+export enum RestartPolicy {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for RestartPolicy.
+     */
+    RestartNo = "no",
+    RestartUnlessStopped = "unless-stopped",
+};
+
+/**
  * ReviewApply defines model for ReviewApply.
  */
 export interface ReviewApply {
@@ -2159,6 +2198,11 @@ export interface SSHSignRequest {
 export interface Sandbox {
     "agent": string;
     "agent_session"?: AgentSession | null;
+
+    /**
+     * AutoRemove The daemon removes the sandbox when it stops.
+     */
+    "auto_remove"?: boolean | null;
     "backend": string;
 
     /**
@@ -2195,6 +2239,11 @@ export interface Sandbox {
     "id": string;
 
     /**
+     * IdleTimeoutSeconds The daemon stops the sandbox when nobody uses it for this time. Not set when the idle timeout is off.
+     */
+    "idle_timeout_seconds"?: number | null;
+
+    /**
      * Kit The kits of a sandbox. Set only for a sandbox with kits.
      */
     "kit"?: SandboxKitSummary | null;
@@ -2207,6 +2256,13 @@ export interface Sandbox {
      * of printable text.
      */
     "labels"?: { [_ in string]?: string } | null;
+
+    /**
+     * LastUsedAt The last time that somebody or the agent used the sandbox. The
+     * daemon measures it about each 30 seconds. Not set for a sandbox
+     * that never ran.
+     */
+    "last_used_at"?: string | null;
 
     /**
      * Limited Features that work only partly in this sandbox:
@@ -2259,10 +2315,36 @@ export interface Sandbox {
     "name": string;
 
     /**
+     * NetworkReceivedBytes The bytes that the sandbox received from the network since the
+     * daemon connected to this run. Not set for a sandbox that does not
+     * run.
+     */
+    "network_received_bytes"?: number | null;
+
+    /**
+     * NetworkSentBytes The bytes that the sandbox sent, as `network_received_bytes`.
+     */
+    "network_sent_bytes"?: number | null;
+
+    /**
+     * Pending Settings of an update that wait for the next start of the sandbox. A
+     * field that is not set does not change.
+     */
+    "pending"?: SandboxPending | null;
+
+    /**
      * Ports The published ports of the sandbox, with their live state.
      */
     "ports"?: Port[] | null;
     "resources": Resources;
+
+    /**
+     * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+     * example after a restart of the computer. `no`: the sandbox stays
+     * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+     * before and nobody stopped it.
+     */
+    "restart_policy"?: RestartPolicy | null;
 
     /**
      * Review The state of a sandbox in review mode. Set only in `review` mode.
@@ -2295,6 +2377,8 @@ export interface Sandbox {
      *   and the kernel of the host stopped it.
      * - `host-memory`: the host had no free memory, and its kernel
      *   stopped the sandbox.
+     * - `idle-timeout`: nobody used the sandbox for its idle timeout,
+     *   and the daemon stopped it.
      */
     "stop_reason"?: string | null;
     "template": TemplateRef;
@@ -2322,6 +2406,15 @@ export interface SandboxCreate {
     "agent_args"?: string[] | null;
 
     /**
+     * AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
+     * the idle timeout, and when the agent ends. It stays when it stopped
+     * because of an error, and when it has changes of review mode that
+     * are not applied. It does not work with the restart policy
+     * `unless-stopped`.
+     */
+    "auto_remove"?: boolean | null;
+
+    /**
      * Backend Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
      * `microvm`. The default comes from the settings. `auto` selects
      * the microVM backend of the host when it is available, and
@@ -2335,6 +2428,12 @@ export interface SandboxCreate {
      */
     "display"?: DisplaySize | null;
     "env"?: { [_ in string]?: string } | null;
+
+    /**
+     * IdleTimeoutSeconds Stop the sandbox when nobody uses it for this time. 0, the
+     * default, turns it off. The smallest time is 60 seconds.
+     */
+    "idle_timeout_seconds"?: number | null;
 
     /**
      * KitOptions Host values for some kit capabilities. Each host path needs the
@@ -2405,6 +2504,14 @@ export interface SandboxCreate {
      */
     "reject_capabilities"?: string[] | null;
     "resources"?: Resources | null;
+
+    /**
+     * RestartPolicy What the daemon does when it starts and the sandbox does not run, for
+     * example after a restart of the computer. `no`: the sandbox stays
+     * stopped. `unless-stopped`: the daemon starts the sandbox when it ran
+     * before and nobody stopped it.
+     */
+    "restart_policy"?: RestartPolicy | null;
 
     /**
      * Shadows Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
@@ -2557,6 +2664,20 @@ export interface SandboxKitSummary {
 }
 
 /**
+ * SandboxPending Settings of an update that wait for the next start of the sandbox. A
+ * field that is not set does not change.
+ */
+export interface SandboxPending {
+    /**
+     * Env The names of the environment variables that change. The values never show.
+     */
+    "env"?: string[] | null;
+    "mounts"?: Mount[] | null;
+    "resources"?: Resources | null;
+    "shadows"?: string[] | null;
+}
+
+/**
  * SandboxState defines model for SandboxState.
  */
 export enum SandboxState {
@@ -2583,7 +2704,14 @@ export enum SandboxState {
 export interface SandboxUsage {
     "bytes": number;
     "id": string;
+    "last_used_at"?: string | null;
+
+    /**
+     * LimitBytes The disk limit of the sandbox.
+     */
+    "limit_bytes"?: number | null;
     "name": string;
+    "state"?: SandboxState | null;
 }
 
 /**
@@ -3069,6 +3197,15 @@ export enum VolumeStorage {
     VolumeStorageBlock = "block",
     VolumeStorageTmpfs = "tmpfs",
 };
+
+/**
+ * VolumeUsage defines model for VolumeUsage.
+ */
+export interface VolumeUsage {
+    "bytes": number;
+    "name": string;
+    "sandbox": string;
+}
 
 /**
  * WorkspaceMode `direct`, `mountless`, `clone` and `review` are available.
