@@ -290,6 +290,9 @@ disk.
 
 - The guest cannot write the files or the Git directory of the host
   repository.
+- The guest can read all files of the repository folder. This includes the
+  files that `.gitignore` ignores and `.git/config`. Do not keep a password or a
+  token in the URL of a Git remote.
 - You get the work of the agent with `git fetch sandpit-<name>` on the
   host. The Git remote helper `git-remote-sandpit` runs on the host and
   connects only to `git upload-pack` in the sandbox. A push to the sandbox

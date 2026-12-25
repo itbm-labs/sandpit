@@ -70,9 +70,9 @@ $ sandpit run claude --mode clone
 - `--shadow` and `--worktree` do not work in clone mode. For another
   branch, make a worktree with `git worktree add`, then give its folder as
   the workspace.
-- The sandbox sees the repository read-only at `/run/sandbox/source`. For
-  a linked worktree, it also sees the main Git directory read-only at its
-  own path.
+- The sandbox sees the repository read-only at `/run/sandbox/source`, with the
+  files that `.gitignore` ignores. For a linked worktree, it also sees the main
+  Git directory read-only at its own path.
 - The template must have `git`. The default templates have it.
 
 When Sandpit makes the sandbox, it adds a remote to the host repository:
