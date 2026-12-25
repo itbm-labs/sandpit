@@ -164,13 +164,11 @@ func waitSocket(t *testing.T, p string) {
 	t.Fatalf("the helper does not listen on %s", p)
 }
 
-// connect connects to the helper as the daemon does.
+// connect connects to the helper as the daemon does. The socket file comes
+// with bind, before listen, so the first dials can be refused.
 func connect(t *testing.T, sock string) (*helperproto.Session, helperproto.Hello) {
 	t.Helper()
-	conn, err := net.Dial("unix", sock)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
+	conn := dialRetry(t, sock)
 	sess, hello, err := helperproto.Client(conn)
 	if err != nil {
 		conn.Close()
