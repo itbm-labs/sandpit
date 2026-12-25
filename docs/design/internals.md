@@ -1196,8 +1196,10 @@ compression of the published images.
   (`PullOptions.Digest`, `DeriveOptions.BaseDigest`). A refresh or an explicit
   pull uses the tag.
 - With no pin, `baseFallback` uses `full` in the place of an image that the
-  registry does not have. A pinned build has no fallback, so that a registry
-  cannot select another image.
+  registry does not have. A create uses the image or the agent template that
+  the store has. When the store has none, the daemon downloads or makes it,
+  and the sandbox has a warning with the reason. A pinned build has no
+  fallback, so that a registry cannot select another image.
 - `docker` in the image `slim` is a script that tells how to get Docker.
   `sandpit-add-docker` installs the packages. The build of the stage `docker`
   runs the same script.

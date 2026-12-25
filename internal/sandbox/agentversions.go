@@ -400,10 +400,11 @@ func (m *manager) runAgentUpdate(ctx context.Context, tp officialtemplates.Templ
 		return nil, newError(CodeInternal, "", "cannot name the template of %s: %s", tp.Agent, cleanText(err.Error(), maxErrText))
 	}
 	progress(fetchText(ref))
-	made, _, err := m.pull(ctx, nil, ref, false, progress)
+	got, err := m.pull(ctx, nil, ref, false, progress)
 	if err != nil {
 		return nil, err
 	}
+	made := got.tpl
 	if m.settings().AgentVersion(tp.Agent) == setting && m.settings().AgentTemplate(tp.Agent) == "" {
 		return made, nil
 	}

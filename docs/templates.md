@@ -131,7 +131,9 @@ moved. See
 
 A build of Sandpit with no pins uses the tags. When the registry has only
 `base:1`, for example an older mirror, such a build uses `base:1` in the
-place of `1-slim` and `1-docker`. The daemon writes this to its log.
+place of `1-slim` and `1-docker`. When the daemon must download or make a
+template for that, the new sandbox has a warning. The daemon also writes it
+to its log.
 
 ### Docker in a sandbox of the slim template
 

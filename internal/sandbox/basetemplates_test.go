@@ -220,6 +220,40 @@ func TestBaseTemplateFallback(t *testing.T) {
 	be.wantTemplate(be.create(CreateRequest{Agent: "shell", Mode: ModeMountless, Name: "seven"}), be.ref("slim"), "slim")
 }
 
+// The registry has only the full base image, and its tag moved. A create uses
+// the image that the store has: it downloads the large image again only when
+// the user asks for it.
+func TestBaseTemplateFallbackStored(t *testing.T) {
+	be := newBaseEnv(t)
+	old := be.pushBase("full", "old")
+	be.mustOp(be.m.PullTemplate(bg, "full"))
+	newest := be.pushBase("full", "new")
+	sb := be.create(CreateRequest{Agent: "shell", Mode: ModeMountless, Name: "one"})
+	be.wantTemplate(sb, be.ref("full"), "full")
+	if sb.Template.Digest != old || len(sb.Warnings) != 0 {
+		t.Errorf("template %+v, want the digest %s; warnings %q", sb.Template, old, sb.Warnings)
+	}
+	// The template of an agent starts from it too. It is new, so the user
+	// gets the reason for the other base.
+	sb = be.create(CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "two"})
+	be.wantTemplate(sb, be.official("kiro", "full"), "full")
+	tm, err := be.tpl.Get(sb.Template.Digest)
+	if err != nil || tm.Config.Labels["version"] != "old" {
+		t.Errorf("template %+v, %v", tm, err)
+	}
+	if want := "the registry does not have the image " + be.ref("slim"); len(sb.Warnings) != 1 || !strings.Contains(sb.Warnings[0], want) {
+		t.Errorf("warnings %q", sb.Warnings)
+	}
+	// The next sandbox uses the same template, with no warning.
+	if sb = be.create(CreateRequest{Agent: "kiro", Mode: ModeMountless, Name: "three"}); len(sb.Warnings) != 0 {
+		t.Errorf("warnings %q", sb.Warnings)
+	}
+	// A pull asks for the image that the tag names now.
+	if o := be.mustOp(be.m.PullTemplate(bg, "slim")); o.Template.Digest != newest {
+		t.Errorf("the pull gave %s, want %s", o.Template.Digest, newest)
+	}
+}
+
 // Only a missing base image selects the full one: not a base image of the
 // user, and not an error of the vendor of the agent.
 func TestBaseTemplateNoFallback(t *testing.T) {

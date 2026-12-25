@@ -131,9 +131,10 @@ type fallback struct {
 // ok is false when the error stays.
 //
 // When the registry does not have the image, that is the same template on the
-// full base image. For another error, for example with no network, it is that
-// template only when the store has it: an earlier sandbox used it then. With
-// refresh, the caller asked for a new image, so such an error stays.
+// full base image: the one of the store, or with refresh a new one. For
+// another error, for example with no network, it is that template only when
+// the store has it: an earlier sandbox used it then. With refresh, the caller
+// asked for a new image, so such an error stays.
 func (m *manager) baseFallback(tp *officialtemplates.Template, base string, refresh bool, err error) (_ fallback, ok bool) {
 	b, ok := officialtemplates.BaseByRef(base)
 	if !ok {
@@ -151,19 +152,19 @@ func (m *manager) baseFallback(tp *officialtemplates.Template, base string, refr
 		}
 		f.ref = r
 	}
+	if !refresh {
+		if t, gerr := m.tpl.Get(f.ref); gerr == nil {
+			f.stored = t
+		}
+	}
 	if errors.Is(err, templates.ErrNoImage) {
 		f.warn = fmt.Sprintf("the registry does not have the image %s, so Sandpit uses %s, which has all that the other one has but is larger", base, full.Ref)
 		return f, true
 	}
 	var le *agentlayer.Error
-	if refresh || errors.As(err, &le) || isDiskFull(err) {
+	if f.stored == nil || errors.As(err, &le) || isDiskFull(err) {
 		return fallback{}, false
 	}
-	t, gerr := m.tpl.Get(f.ref)
-	if gerr != nil {
-		return fallback{}, false
-	}
-	f.stored = t
 	f.warn = fmt.Sprintf("the registry did not give the image %s, so Sandpit uses the template %s, which this computer has; the error: %s", base, f.ref, cleanText(err.Error(), maxErrText))
 	return f, true
 }

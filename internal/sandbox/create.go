@@ -521,8 +521,15 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		tpl, release = cp.tpl, cp.release
 		p.tplRef = composedRef(cp)
-	} else if tpl, p.tplRef, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
-		return fail(err)
+	} else {
+		var got pulled
+		if got, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
+			return fail(err)
+		}
+		tpl, p.tplRef = got.tpl, got.ref
+		if got.warning != "" {
+			warnings = append(warnings, got.warning)
+		}
 	}
 	// The lease keeps the template until the sandbox records its digest:
 	// from then on, digestInUse reports it.
@@ -735,29 +742,37 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 // stopped.
 var errPullRemoved = errors.New("the sandbox is being removed")
 
+// pulled is the result of a pull.
+type pulled struct {
+	tpl *templates.Template
+	// ref is the reference of the template. It is not the one of the
+	// request when the registry does not have the base image (baseFallback).
+	ref string
+	// warning tells the user why the pull made another template than the
+	// one of the request. Empty means that there is nothing to tell.
+	warning string
+}
+
 // resolveTemplate finds a template in the store, or pulls it for the
-// sandbox e. used is the reference of the template, which can be another one
-// than ref (pull). resolveTemplate holds the template
-// (templates.Store.Acquire) until release runs, so that no removal deletes
-// it before the sandbox records its digest.
-func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, progress func(string)) (t *templates.Template, used string, release func(), err error) {
+// sandbox e. It holds the template (templates.Store.Acquire) until release
+// runs, so that no removal deletes it before the sandbox records its digest.
+func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, progress func(string)) (got pulled, release func(), err error) {
 	if m.tpl == nil {
-		return nil, "", nil, newError(CodeUnavailable, "", "the template store is not available")
+		return pulled{}, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
 	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
-		return t, ref, release, nil
+		return pulled{tpl: t, ref: ref}, release, nil
 	}
 	progress(fetchText(ref))
-	pulled, used, err := m.pull(ctx, e, ref, false, progress)
-	if err != nil {
-		return nil, "", nil, err
+	if got, err = m.pull(ctx, e, ref, false, progress); err != nil {
+		return pulled{}, nil, err
 	}
 	// A removal can delete the template between the pull and Acquire.
-	t, release, err = m.tpl.Acquire(ctx, pulled.Digest)
+	got.tpl, release, err = m.tpl.Acquire(ctx, got.tpl.Digest)
 	if err != nil {
-		return nil, "", nil, newError(CodeConflict, "Make the sandbox again.", "the template %s was removed while the sandbox was being made", cleanText(used, 256))
+		return pulled{}, nil, newError(CodeConflict, "Make the sandbox again.", "the template %s was removed while the sandbox was being made", cleanText(got.ref, 256))
 	}
-	return t, used, release, nil
+	return got, release, nil
 }
 
 // pull pulls a template, or makes it when ref is the name of an official
@@ -769,24 +784,23 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 //
 // The base image is the one that this Sandpit version pins, or with refresh
 // the one that its tag names. When the registry does not have it, pull can
-// use the full base template (baseFallback). used is the reference of the
-// template that pull returns.
+// use the full base template (baseFallback).
 //
 // The pull makes the artefact that the backend of e starts a sandbox from
 // (pullOptions).
-func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, progress func(string)) (t *templates.Template, used string, err error) {
+func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, progress func(string)) (pulled, error) {
 	base := ref
 	var tp *officialtemplates.Template
 	if _, _, ok := officialtemplates.ParseRef(ref); ok {
 		o, b, ok := m.officialTemplate(ref)
 		if !ok {
-			return nil, "", officialStale(ref)
+			return pulled{}, officialStale(ref)
 		}
 		tp, base = &o, b
 	}
 	cctx, done, ok := m.stopOnRemove(ctx, e)
 	if !ok {
-		return nil, "", newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
+		return pulled{}, newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
 	}
 	defer done()
 	pctx, cancel := context.WithTimeout(cctx, m.pullTimeout)
@@ -801,37 +815,38 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, 
 		}
 		return m.tpl.PullWith(pctx, ref, opts, progress)
 	}
-	t, err = get(ref, base)
+	t, err := get(ref, base)
+	warning := ""
 	if err != nil && pctx.Err() == nil {
 		if f, ok := m.baseFallback(tp, base, refresh, err); ok {
 			m.log.Warn(f.warn)
 			progress(f.warn)
 			if f.stored != nil {
-				return f.stored, f.ref, nil
+				return pulled{tpl: f.stored, ref: f.ref}, nil
 			}
-			ref, base = f.ref, f.base
+			ref, base, warning = f.ref, f.base, f.warn
 			t, err = get(ref, base)
 		}
 	}
 	if err == nil {
-		return t, ref, nil
+		return pulled{tpl: t, ref: ref, warning: warning}, nil
 	}
 	switch {
 	case ctx.Err() != nil:
 	case errors.Is(context.Cause(cctx), errPullRemoved):
-		return nil, "", newError(CodeUnavailable, "", "the pull of the template %s stopped: %v", ref, errPullRemoved)
+		return pulled{}, newError(CodeUnavailable, "", "the pull of the template %s stopped: %v", ref, errPullRemoved)
 	case errors.Is(pctx.Err(), context.DeadlineExceeded):
-		return nil, "", newError(CodeUnavailable, "Check the network and the registry, then try again: sandpit template pull "+ref,
+		return pulled{}, newError(CodeUnavailable, "Check the network and the registry, then try again: sandpit template pull "+ref,
 			"the pull of the template %s did not finish in %s", ref, m.pullTimeout)
 	}
 	if tp != nil {
-		return nil, "", asError(officialError(*tp, base, err), CodeUnavailable)
+		return pulled{}, asError(officialError(*tp, base, err), CodeUnavailable)
 	}
 	xerr := pullError(ref, err)
 	if xerr.Code == CodeNotFound && !refresh && basePin(ref) != "" {
 		xerr.Hint = goneHint(ref)
 	}
-	return nil, "", xerr
+	return pulled{}, xerr
 }
 
 // pullError maps an error of a template pull.
