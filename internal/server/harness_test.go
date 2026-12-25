@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -596,6 +598,8 @@ func (m *fakeManager) DiskUsage(context.Context) (int64, []sandbox.Usage) {
 	for _, sb := range m.sandboxes {
 		u = append(u, sandbox.Usage{ID: sb.ID, Name: sb.Name, Bytes: 1000, Limit: 9000, State: sb.State, LastUsedAt: sb.LastUsedAt})
 	}
+	// The real manager sorts by the name too.
+	slices.SortFunc(u, func(a, b sandbox.Usage) int { return cmp.Compare(a.Name, b.Name) })
 	return 5000, u
 }
 
