@@ -60,7 +60,7 @@ describe("Usage screen", () => {
     show();
     const row = () => screen.getAllByTestId("budget-row").find((r) => r.dataset.name === "gemini-docs") as HTMLElement;
     await waitFor(() => expect(row().textContent).toContain("No budget"));
-    fireEvent.click(within(row()).getByRole("button", { name: "Set the budget of gemini-docs" }));
+    fireEvent.click(within(row()).getByRole("button", { name: "Set a budget for gemini-docs" }));
     const dialog = screen.getByTestId("budget-dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(dialog.textContent).toContain("Give a number of tokens or a cost.");

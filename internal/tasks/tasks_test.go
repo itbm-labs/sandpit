@@ -443,15 +443,14 @@ func TestTaskStop(t *testing.T) {
 	f := newBoxes()
 	f.code = func([]string, string) (int, bool) { return 0, false }
 	s := newService(t, f, t.TempDir(), 4)
-	task, err := s.Create(bg, Spec{Name: "long", Prompt: "x", Agents: []string{"claude"}, Count: 3, Parallel: 1, Sandbox: SandboxSpec{Workspace: testRepo(t)}})
-	if err != nil {
+	if _, err := s.Create(bg, Spec{Name: "long", Prompt: "x", Agents: []string{"claude"}, Count: 3, Parallel: 1, Sandbox: SandboxSpec{Workspace: testRepo(t)}}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, s, "long", func(t *Task) bool { return t.Attempts[0].State == StateRunning })
 	if err := s.Remove(bg, "long", false); !hasCode(err, sandbox.CodeConflict) {
 		t.Errorf("remove of a running task: %v", err)
 	}
-	task, err = s.Stop(bg, "long", 0)
+	task, err := s.Stop(bg, "long", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
