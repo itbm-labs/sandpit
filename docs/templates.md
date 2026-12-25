@@ -633,8 +633,8 @@ The microVM backends keep one base disk for each template image, in
 `<data>/templates/disks/` (see
 [Configuration](configuration.md#files)).
 
-- A builder VM makes the base disk. It has 1 CPU, 512 MiB of memory and no
-  network card. The daemon sends the layers of the image into the builder
+- A builder VM makes the base disk. It has up to 4 CPUs, 1 GiB of memory and
+  no network card. The daemon sends the layers of the image into the builder
   VM, and the guest unpacks them there. The host does not unpack them.
 - The base disk is an ext4 disk file of 2 GiB plus 4 times the compressed
   size of the layers. It is a sparse file, so it uses host disk space only

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"time"
 
@@ -25,8 +26,8 @@ import (
 // The builder VM.
 //
 // BuildDisk makes the base disk of a template in a small VM with the guest
-// kernel of the sandboxes. The VM has 1 vCPU, 512 MiB of memory, no network
-// card and one disk: the target file of the template store. The TSI
+// kernel of the sandboxes. The VM has up to 4 vCPUs, 1 GiB of memory, no
+// network card and one disk: the target file of the template store. The TSI
 // network of libkrun is off, as in each VM. On macOS, the builder VM is a
 // vz helper too, and on Windows an openvmm helper in a job object that
 // ends with the daemon. The guest agent makes the file system on the disk,
@@ -39,11 +40,17 @@ import (
 
 // Settings of the builder VM.
 const (
-	builderCPUs      = 1
-	builderMemoryMiB = 512
+	// maxBuilderCPUs is the largest number of vCPUs. The guest agent
+	// decompresses up to 4 layers at the same time (unpack.ReadAhead).
+	maxBuilderCPUs   = 4
+	builderMemoryMiB = 1024
 	// buildDirName is the folder of the builder VMs in the runtime folder.
 	buildDirName = "build"
 )
+
+// builderCPUs returns the number of vCPUs of a builder VM: maxBuilderCPUs,
+// but not more than the host has.
+func builderCPUs() int { return max(1, min(runtime.NumCPU(), maxBuilderCPUs)) }
 
 // Timeouts of a disk build. Variables, so that tests can change them.
 var (
@@ -80,7 +87,7 @@ func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst st
 		return err
 	}
 	vm := &vmmconf.VM{
-		CPUs:      builderCPUs,
+		CPUs:      builderCPUs(),
 		MemoryMiB: builderMemoryMiB,
 		Disks:     []vmspec.Disk{{ID: guestproto.DiskSerialRW, Path: dst}},
 	}

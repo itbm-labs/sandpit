@@ -156,7 +156,7 @@ func checkFakeConfig(cfg *vmmconf.Config, boot *guestproto.BootConfig, build boo
 	}
 	if build {
 		switch {
-		case vm.CPUs != builderCPUs || vm.MemoryMiB != builderMemoryMiB:
+		case vm.CPUs != builderCPUs() || vm.MemoryMiB != builderMemoryMiB:
 			return fmt.Errorf("the builder VM has %d CPUs and %d MiB", vm.CPUs, vm.MemoryMiB)
 		case vm.MAC != "" || len(vm.Shares) != 0:
 			return errors.New("the builder VM has a network card or shares")

@@ -1858,7 +1858,10 @@ layer keeps its entries.
 
 A builder VM makes an ext4 file system on its one disk and serves only
 `disk.build`. The guest unpacks the layers, so the host never parses the
-tar streams of an image. An export VM (boot mode `export`) mounts the disk
+tar streams of an image. The layers come in one stream. The guest gives the
+bytes of each layer to a queue of its own (`layersplit.go`), so that it
+decompresses the next layers while one goes to the disk. The queues have at
+most 64 MiB, and the decompressed data that waits at most 128 MiB. An export VM (boot mode `export`) mounts the disk
 of a sandbox read-only and serves only `layer.export`. The VM powers off
 after the shutdown call, and after an error of stage 0.
 
@@ -1911,9 +1914,9 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
   driver.
 - `Stop` sends `shutdown` to the guest agent and waits for the VM to power
   off. When the VM does not power off, it kills the helper process.
-- `BuildDisk` runs a builder VM: 1 vCPU, 512 MiB, no network card, TSI off,
-  one disk with the serial `sandpit-rw`, and a work folder
-  `<runtime>/build/<id>`. It needs the guest feature `disk-build`. The
+- `BuildDisk` runs a builder VM: up to 4 vCPUs (not more than the host has),
+  1 GiB, no network card, TSI off, one disk with the serial `sandpit-rw`, and
+  a work folder `<runtime>/build/<id>`. It needs the guest feature `disk-build`. The
   builder VM stops with the daemon (see [Processes](#processes)).
 - `ExportChanges` runs an export VM for a template save: a builder VM
   with the disk of the sandbox and the boot mode `export`. The driver
