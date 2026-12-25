@@ -47,6 +47,8 @@ var limits = []limit{
 	opTime("Start/create", 5*time.Second),
 	opTime("Start/cold", 5*time.Second),
 	opTime("Start/warm", 5*time.Second),
+	// The largest sample: the first start of the base template counts.
+	{name: "Start/base", unit: "ns/op", max: float64(15 * time.Second), largest: true},
 	opTime("Stop/stop", 3*time.Second),
 	opTime("Stop/rm", 3*time.Second),
 	opTime("Stop/rmStopped", 3*time.Second),

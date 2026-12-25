@@ -288,6 +288,10 @@ func fsbenchArgs(op, dir string) []string {
 //   - create: sandpit create (which starts the sandbox) of a new sandbox.
 //   - cold: sandpit start of a sandbox that never ran.
 //   - warm: sandpit start of a stopped sandbox that ran before.
+//   - base: the same as create, with the base template that users get. The
+//     other ones use a small template, which hides work of the start that
+//     grows with the image. It has no warm-up, because a user also waits for
+//     the first start. The pull is not in ns/op.
 //
 // The removal and the stop between two iterations are not in ns/op.
 func BenchmarkStart(b *testing.B) {
@@ -309,6 +313,22 @@ func BenchmarkStart(b *testing.B) {
 		for b.Loop() {
 			total += once()
 			n++
+		}
+		b.ReportMetric(float64(total.Nanoseconds())/float64(n), "ns/op")
+	})
+	b.Run("base", func(b *testing.B) {
+		tpl := BaseTemplate()
+		d.PullTemplateRef(b, tpl)
+		ws := NewWorkspace(b)
+		var total time.Duration
+		n := 0
+		for b.Loop() {
+			start := time.Now()
+			sb := benchSandbox(b, d, ws, "--template", tpl)
+			d.MustRun(b, "exec", sb.Name, "--", "true")
+			total += time.Since(start)
+			n++
+			removeBench(b, d, sb)
 		}
 		b.ReportMetric(float64(total.Nanoseconds())/float64(n), "ns/op")
 	})

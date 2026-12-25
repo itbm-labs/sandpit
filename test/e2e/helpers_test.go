@@ -412,6 +412,13 @@ const (
 	defaultGitTemplate = "alpine/git:v2.54.1@sha256:d2f64ba8dff777a6b8fcc313c3efa06e7a06dfe8a161c7032f93af1de3dc3124"
 )
 
+// defaultBaseTemplate is the base template that a new installation uses.
+const defaultBaseTemplate = "ghcr.io/itbm-labs/sandpit/base:1"
+
+// BaseTemplate returns the template of BenchmarkStart/base: the value of
+// SANDPIT_E2E_BASE_TEMPLATE, else defaultBaseTemplate.
+func BaseTemplate() string { return envOr("SANDPIT_E2E_BASE_TEMPLATE", defaultBaseTemplate) }
+
 // DockerTemplate returns the template of the Docker Engine tests:
 // SANDPIT_E2E_DOCKER_TEMPLATE, else defaultDockerTemplate.
 func DockerTemplate() string { return envOr("SANDPIT_E2E_DOCKER_TEMPLATE", defaultDockerTemplate) }

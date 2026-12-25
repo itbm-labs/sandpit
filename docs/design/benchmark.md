@@ -17,6 +17,7 @@ measures one backend: the backend of `SANDPIT_E2E_BACKEND`.
 | `BenchmarkStart/create` | `sandpit create` of a new sandbox (which also starts it), until the end of the first `sandpit exec` of `true` | ns/op |
 | `BenchmarkStart/cold` | `sandpit start` of a sandbox that never ran, until the end of the first exec of `true` | ns/op |
 | `BenchmarkStart/warm` | `sandpit start` of a stopped sandbox that ran before, until the end of the first exec of `true` | ns/op |
+| `BenchmarkStart/base` | The same as `BenchmarkStart/create`, with the base template that users get (`ghcr.io/itbm-labs/sandpit/base:1`). The pull of the template is not in the time. | ns/op |
 | `BenchmarkStop/stop` | `sandpit stop` of a running sandbox. The workspace is a Git repository, so the Git guard has work. | ns/op |
 | `BenchmarkStop/rm` | `sandpit rm -f` of a running sandbox | ns/op |
 | `BenchmarkStop/rmStopped` | `sandpit rm -f` of a stopped sandbox | ns/op |
@@ -214,7 +215,8 @@ $ benchstat -table "" -col sandpit-backend gvisor-github.txt libkrun-github.txt
 A small change of the speed does not show in one run on a shared runner. A
 change of the order of magnitude does. `test/benchlimits` compares the
 results with hard limits, which are far above the results of a normal run.
-It uses the median of the samples, and the largest sample for `max-ms`. A
+It uses the median of the samples, and the largest sample for `max-ms` and
+`Start/base`. A
 benchmark with a limit and no result fails too.
 
 ```console
@@ -225,6 +227,7 @@ $ make bench-check BENCH_BACKEND=gvisor
 | Benchmark | Limit |
 | --- | --- |
 | `Start/create`, `Start/cold`, `Start/warm` | 5 s |
+| `Start/base` | 15 s for the largest sample |
 | `Stop/stop`, `Stop/rm`, `Stop/rmStopped` | 3 s |
 | `Exec` | 0.5 s |
 | `Output/pipe`, `Output/tty` | 30 s |
@@ -398,7 +401,8 @@ transfer is that of the daemon, the helper and gVisor. The date is
 | One new connection: median, 99th percentile, longest | 212 ms, 660 ms, 63.0 s | 113 ms, 352 ms, 425 ms |
 | Download of 64 MiB: time, CPU time | 12.3 s, 3.07 s | 7.2 s, 1.85 s |
 | Upload of 64 MiB: time, CPU time | 5.2 s, 1.43 s | 5.3 s, 0.96 s |
-| Echo of a key in a terminal: median, 99th percentile | 8.7 ms, 31.2 ms | 8.0 ms, 24.9 ms |
+| Echo of a key in a terminal, quiet sandbox: median, 99th percentile | 8.7 ms, 31.2 ms | 8.0 ms, 24.9 ms |
+| Echo of a key in a terminal, busy sandbox: median, 99th percentile | 21.2 ms, 53.7 ms | 20.1 ms, 62.0 ms |
 | `seq 1 20000` in a terminal | 51.3 s | 34.4 s |
 | `sandpit stop`, when the session of the agent ended before | 1.16 s | 0.31 s |
 | `sandpit rm -f`, when the session of the agent ended before | 1.14 s | 0.37 s |
@@ -415,6 +419,9 @@ Notes on the numbers:
 - **Terminal output.** The guest agent joins small pieces of output that
   come one after the other. Most of the time that stays is the terminal of
   gVisor.
+- **Echo of a key.** Each run has 100 samples, so the 99th percentile is one
+  of the largest samples. The differences are noise: the echo did not
+  become faster or slower.
 - **Stop.** The daemon waited 500 ms for the Git guard at each stop, and
   looked for the end of the guest and of the helper only each 50 ms to
   100 ms.
