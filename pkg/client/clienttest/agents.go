@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Agents.
@@ -24,6 +25,11 @@ import (
 // has its template. With no version, the agent gets the version of
 // AgentNewest. With FailUpdate, the operation fails with that error
 // instead. AgentUpdates records each accepted request.
+//
+// POST /v1/templates/pull with an agent refuses an agent with no official
+// template (400). The operation adds the official template on the base image
+// of the request, or of the settings. With no base image in both, an agent
+// of Agents gets its Template. Pulls records "<agent>@<base>".
 
 // AgentUpdate is a request to update an agent.
 type AgentUpdate struct {
@@ -35,7 +41,10 @@ type AgentUpdate struct {
 // defaultAgents returns the first value of Agents.
 func defaultAgents() []api.AgentInfo {
 	agent := func(name, description, version string) api.AgentInfo {
-		ref := officialRegistry + "/" + name + ":" + "0123456789ab"
+		ref := ""
+		if tp, ok := officialtemplates.ForAgent(name); ok {
+			ref, _ = tp.Ref(officialtemplates.DefaultBaseImage())
+		}
 		return api.AgentInfo{Name: name, Description: description, VersionSetting: ptr("pinned"), Version: &version, PinnedVersion: &version, Template: &ref}
 	}
 	return []api.AgentInfo{
@@ -108,7 +117,7 @@ func (s *Server) UpdateAgent(w http.ResponseWriter, r *http.Request, name string
 		version = *req.Version
 	}
 	s.AgentUpdates = append(s.AgentUpdates, AgentUpdate{name, version})
-	fail := s.FailUpdate
+	fail, warnings := s.FailUpdate, s.PullWarnings
 	op := s.newOp(api.OperationKindAgentUpdate, name, func(op *api.Operation) {
 		if fail != nil {
 			op.State, op.Error = api.OperationStateFailed, fail
@@ -145,6 +154,46 @@ func (s *Server) UpdateAgent(w http.ResponseWriter, r *http.Request, name string
 		}
 		a.VersionSetting, a.Version, a.Template, a.TemplateReady, a.TemplateId = &setting, &v, &ref, true, &t.Id
 		op.Template = &t
+		if len(warnings) > 0 {
+			op.Warnings = &warnings
+		}
 	})
 	writeJSON(w, http.StatusAccepted, op)
+}
+
+// pullAgent answers POST /v1/templates/pull for the agent name on the base
+// image base.
+func (s *Server) pullAgent(w http.ResponseWriter, name, base string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tp, ok := officialtemplates.ForAgent(name)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("the agent %q has no template of its own", name), "")
+		return
+	}
+	image := base
+	if image == "" && s.Settings.TemplatesBaseImage != nil {
+		image = *s.Settings.TemplatesBaseImage
+	}
+	ref, err := tp.Ref(officialtemplates.BaseImage(image))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
+	t := api.Template{
+		Id: fmt.Sprintf("%012d", len(s.Templates)+1), Ref: ref, Digest: "sha256:" + strings.Repeat("ab", 32),
+		SizeBytes: 1 << 20, PulledAt: time.Now().UTC(), Agent: &name,
+	}
+	if i := slices.IndexFunc(s.Agents, func(a api.AgentInfo) bool { return a.Name == name }); i >= 0 {
+		a := s.Agents[i]
+		t.AgentVersion = a.Version
+		if image == "" && !a.CustomTemplate && a.Template != nil {
+			t.Ref = *a.Template
+		}
+	}
+	if s.PullDigest != "" {
+		t.Digest = s.PullDigest
+	}
+	s.Pulls = append(s.Pulls, name+"@"+base)
+	s.pullOp(w, name, t)
 }

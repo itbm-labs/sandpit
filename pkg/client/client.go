@@ -1076,13 +1076,13 @@ type idempotencyKeyCtx struct{}
 // of each call with a key that uses this context, or a context made from
 // it. These POST calls send a key: CreateSandbox, StartSandbox,
 // StopSandbox, CreateExec, CreatePolicyRule, PullTemplate,
-// ApplySandboxChanges, StartSecretLogin, SubmitOperationCode, SaveTemplate,
-// ShutdownDaemon, PullKit, InspectKit, RecreateSandbox, CheckImport,
-// ApproveMCPServer, StartMCPLogin, ReloadOrgPolicy and UpdateAgent. These
-// PUT calls send a key too: PutKitGrant, PutMCPServer,
-// PutEventSinkCredential and SetSecretHelper. ImportTemplate,
-// ImportSandbox, CreateToken and CreateTLSClient send no key. For 24 hours,
-// the daemon answers the same key, method and path again with the first
+// MakeAgentTemplate, ApplySandboxChanges, StartSecretLogin,
+// SubmitOperationCode, SaveTemplate, ShutdownDaemon, PullKit, InspectKit,
+// RecreateSandbox, CheckImport, ApproveMCPServer, StartMCPLogin,
+// ReloadOrgPolicy and UpdateAgent. These PUT calls send a key too:
+// PutKitGrant, PutMCPServer, PutEventSinkCredential and SetSecretHelper.
+// ImportTemplate, ImportSandbox, CreateToken and CreateTLSClient send no
+// key. For 24 hours, the daemon answers the same key, method and path again with the first
 // response, and it refuses the key for another request. So make a new
 // context with a new key for each operation, and use the same key only to
 // send the operation again after a network error. With no key in the

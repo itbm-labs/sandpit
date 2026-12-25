@@ -178,6 +178,15 @@ func TestMakeAgentTemplate(t *testing.T) {
 		t.Errorf("template %s with the digest %s", got.Ref, got.Digest)
 	}
 
+	// A base image of the settings can have a short form.
+	s := config.Defaults()
+	s.Templates.BaseImage = "debian:13"
+	for base, want := range map[string]string{"": "debian:13", "debian:13": "debian:13", "docker.io/library/debian:13": "debian:13", "full": be.ref("full")} {
+		if got, xerr := agentBaseImage(s, "claude", base); xerr != nil || got != want {
+			t.Errorf("agentBaseImage(%q) = %q, %v; want %q", base, got, xerr, want)
+		}
+	}
+
 	for _, c := range []struct{ agent, base, msg, hint string }{
 		{"nosuch", "", "nosuch", ""},
 		{"shell", "", "the agent shell has no template of its own", "give the reference and no agent"},

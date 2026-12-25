@@ -78,6 +78,9 @@ type Server struct {
 	opDone  map[string]func(*api.Operation)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// RefuseCreate, if set, is the answer to each create request. The HTTP
+	// status comes from the code, as in the daemon.
+	RefuseCreate *api.Error
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error
@@ -119,11 +122,18 @@ type Server struct {
 	Answers map[string]api.ApprovalAnswer
 	// Templates on the host.
 	Templates []api.Template
-	// Pulls records the references of template pulls.
+	// Pulls records the references of template pulls. A pull of an agent
+	// template adds "<agent>@<base>" (MakeAgentTemplate).
 	Pulls []string
+	// PullWarnings are the warnings of the template pull and the agent
+	// update operations.
+	PullWarnings []string
 	// FailPull, if set, makes the template pull operations fail with this
 	// error at their end.
 	FailPull *api.Error
+	// NoCancelCreate makes the fake an older daemon, which cannot cancel a
+	// create.
+	NoCancelCreate bool
 	// PullDigest is the digest of the templates that a pull adds. Empty
 	// gives a fixed digest.
 	PullDigest string
@@ -610,6 +620,13 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeError(w, http.StatusBadRequest, "invalid_argument", "agent is required", "")
 		return
 	}
+	s.mu.Lock()
+	refuse := s.RefuseCreate
+	s.mu.Unlock()
+	if refuse != nil {
+		writeAPIError(w, refuse)
+		return
+	}
 	var labels *map[string]string
 	if req.Labels != nil && len(*req.Labels) > 0 {
 		if len(*req.Labels) > maxLabels {
@@ -719,7 +736,8 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	writeJSON(w, http.StatusAccepted, op)
 }
 
-// GetSandbox implements api.ServerInterface.
+// GetSandbox implements api.ServerInterface. As in the daemon, a sandbox
+// that an operation changes has its ID.
 func (s *Server) GetSandbox(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -728,7 +746,15 @@ func (s *Server) GetSandbox(w http.ResponseWriter, _ *http.Request, id string) {
 		notFound(w, "sandbox", id)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.withCPUUsage(sb))
+	c := s.withCPUUsage(sb)
+	if c.State == api.SandboxStateCreating || c.State == api.SandboxStateStarting || c.State == api.SandboxStateStopping {
+		for _, op := range s.Operations {
+			if op.FinishedAt == nil && op.Target != nil && *op.Target == c.Id {
+				c.Operation = &op.Id
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, c)
 }
 
 // withCPUUsage returns a copy of a sandbox. When the sandbox runs and has
@@ -1292,11 +1318,15 @@ func (s *Server) ListTemplates(w http.ResponseWriter, _ *http.Request) {
 // PullTemplate implements api.ServerInterface. A docker-archive reference
 // must name a file that exists when the request comes. As for the daemon,
 // the template of an archive with one tagged image gets the first tag as
-// its reference.
+// its reference. A pull with an agent makes its template (pullAgent).
 func (s *Server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.PullTemplateParams) {
 	var p api.TemplatePull
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil || p.Ref == "" {
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil || (p.Ref == "" && p.Agent == nil) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "ref is required", "")
+		return
+	}
+	if p.Agent != nil {
+		s.pullAgent(w, *p.Agent, p.Ref)
 		return
 	}
 	ref := p.Ref
@@ -1321,8 +1351,14 @@ func (s *Server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 	if s.PullDigest != "" {
 		tpl.Digest = s.PullDigest
 	}
-	fail := s.FailPull
-	op := s.newOp(api.OperationKindTemplatePull, p.Ref, func(op *api.Operation) {
+	s.pullOp(w, p.Ref, tpl)
+}
+
+// pullOp answers with a template pull operation that adds the template tpl
+// at its end. The caller holds the lock.
+func (s *Server) pullOp(w http.ResponseWriter, target string, tpl api.Template) {
+	fail, warnings := s.FailPull, s.PullWarnings
+	op := s.newOp(api.OperationKindTemplatePull, target, func(op *api.Operation) {
 		if fail != nil {
 			op.State = api.OperationStateFailed
 			op.Error = fail
@@ -1330,6 +1366,9 @@ func (s *Server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 		}
 		s.Templates = append(s.Templates, tpl)
 		op.Template = &tpl
+		if len(warnings) > 0 {
+			op.Warnings = &warnings
+		}
 	})
 	writeJSON(w, http.StatusAccepted, op)
 }

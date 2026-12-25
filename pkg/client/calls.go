@@ -378,8 +378,22 @@ func (c *Client) ListTemplates(ctx context.Context) ([]api.Template, error) {
 // PullTemplate starts the operation that pulls a template. ref is an image
 // reference, "oci-layout:/path[:tag]" or "docker-archive:/path.tar".
 func (c *Client) PullTemplate(ctx context.Context, ref string) (*api.Operation, error) {
+	return c.pullTemplate(ctx, api.TemplatePull{Ref: ref})
+}
+
+// MakeAgentTemplate starts the operation that makes the official template of
+// an agent again, on the newest base image. The template has the version of
+// the agent that the settings of the daemon select. base is slim, docker,
+// full or the base image of the settings. When it is empty, the template has
+// the base image of a new sandbox. A daemon without the feature
+// api.FeatureOfficialTemplates refuses the request.
+func (c *Client) MakeAgentTemplate(ctx context.Context, agent, base string) (*api.Operation, error) {
+	return c.pullTemplate(ctx, api.TemplatePull{Ref: base, Agent: &agent})
+}
+
+func (c *Client) pullTemplate(ctx context.Context, body api.TemplatePull) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.PullTemplateWithResponse(ctx, &api.PullTemplateParams{IdempotencyKey: &key}, api.TemplatePull{Ref: ref})
+		resp, err := c.api.PullTemplateWithResponse(ctx, &api.PullTemplateParams{IdempotencyKey: &key}, body)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}

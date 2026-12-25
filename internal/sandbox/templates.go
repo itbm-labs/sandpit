@@ -3,10 +3,10 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"slices"
 	"sort"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
@@ -36,6 +36,23 @@ func (m *manager) pullTemplate(ctx context.Context, ref string) (*Operation, err
 	})
 }
 
+// agentBaseImage returns the base image of the template of an agent. base is
+// the one of the request, or empty for the one of the settings.
+func agentBaseImage(s config.Settings, agent, base string) (string, *Error) {
+	if base = strings.TrimSpace(base); base == "" {
+		return s.AgentBase(agent), nil
+	}
+	if want, err := officialtemplates.NormaliseBase(base); err == nil {
+		for _, image := range baseImages(s) {
+			if have, err := officialtemplates.NormaliseBase(image); err == nil && have == want {
+				return image, nil
+			}
+		}
+	}
+	return "", errInvalid("Give "+strings.Join(officialtemplates.BaseNames(), ", ")+" or the base image of the settings ("+s.BaseImage()+").",
+		"the daemon makes no agent template on the base image %q", cleanText(base, 256))
+}
+
 // makeAgentTemplate is MakeAgentTemplate. A new sandbox of the agent finds
 // the same template (agentTemplate).
 func (m *manager) makeAgentTemplate(name, base string) (*Operation, error) {
@@ -51,14 +68,9 @@ func (m *manager) makeAgentTemplate(name, base string) (*Operation, error) {
 			"the agent %s has no template of its own", ag.Name)
 	}
 	s := m.settings()
-	image := s.AgentBase(ag.Name)
-	if base = strings.TrimSpace(base); base != "" {
-		b, err := officialtemplates.NormaliseBase(base)
-		if err != nil || !slices.Contains(baseImages(s), b) {
-			return nil, errInvalid("Give "+strings.Join(officialtemplates.BaseNames(), ", ")+" or the base image of the settings ("+s.BaseImage()+").",
-				"the daemon makes no agent template on the base image %q", cleanText(base, 256))
-		}
-		image = b
+	image, xerr := agentBaseImage(s, ag.Name, base)
+	if xerr != nil {
+		return nil, xerr
 	}
 	ref, ask := m.agentTemplate(ag, s, image)
 	target := ref

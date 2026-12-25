@@ -72,6 +72,24 @@ func TestAgents(t *testing.T) {
 		t.Errorf("updates = %+v", srv.AgentUpdates)
 	}
 
+	// A pull of an agent template, with the base image of the settings and
+	// with another one.
+	for _, base := range []string{"", "docker"} {
+		op, err := c.MakeAgentTemplate(ctx, "claude", base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if op, err = c.Wait(ctx, op.Id); err != nil || op.Kind != api.OperationKindTemplatePull || op.Template == nil || *op.Template.Agent != "claude" {
+			t.Fatalf("pull = %+v, %v", op, err)
+		}
+	}
+	if want := []string{"claude@", "claude@docker"}; !slices.Equal(srv.Pulls, want) {
+		t.Errorf("pulls = %q", srv.Pulls)
+	}
+	if _, err := c.MakeAgentTemplate(ctx, "shell", ""); err == nil {
+		t.Error("an agent with no template of its own has a pull")
+	}
+
 	if _, err := c.UpdateAgent(ctx, "shell", ""); err == nil {
 		t.Error("an agent with no version has an update")
 	}
