@@ -46,10 +46,10 @@ change first, use [review mode](workspaces.md#review-mode).
    $ sandpit run claude
    ```
 
-3. Give the options of the agent after `--`:
+3. Give a prompt or the options of the agent after `--`:
 
    ```console
-   $ sandpit run claude -- --model sonnet
+   $ sandpit run claude -- "explain this project"
    ```
 
 4. Press Ctrl-P Ctrl-Q to leave the agent. It keeps running. To go back, use
