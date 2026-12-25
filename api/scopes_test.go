@@ -13,7 +13,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
-	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api/spec"
 )
 
 // scopeExtension is the OpenAPI extension that gives the token scope of
@@ -66,12 +66,12 @@ type scopedOp struct {
 // no state.
 var readOnlyBodies = []string{"checkPolicy", "inspectKit"}
 
-// scopedOps reads the operations from the spec that pkg/api embeds, the
+// scopedOps reads the operations from the spec of package spec, the
 // same spec that the server uses. The list is sorted by path, then by
 // method.
 func scopedOps(t *testing.T) []scopedOp {
 	t.Helper()
-	doc, err := api.GetSwagger()
+	doc, err := spec.GetSpec()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,9 +153,9 @@ func TestEveryOperationHasScope(t *testing.T) {
 	}
 }
 
-// TestEmbeddedScopes checks that the spec that pkg/api embeds has the
+// TestEmbeddedScopes checks that the spec of package spec has the
 // operations and the scopes of api/openapi.yaml. A difference means that
-// pkg/api/api.gen.go is out of date: run make generate.
+// pkg/api/spec/spec.gen.go is out of date: run make generate.
 func TestEmbeddedScopes(t *testing.T) {
 	doc, err := openapi3.NewLoader().LoadFromData(OpenAPI)
 	if err != nil {
@@ -163,7 +163,7 @@ func TestEmbeddedScopes(t *testing.T) {
 	}
 	file, embedded := opsOf(t, doc), scopedOps(t)
 	if !slices.Equal(file, embedded) {
-		t.Errorf("the spec in pkg/api differs from api/openapi.yaml: run make generate\nfile:     %v\nembedded: %v", file, embedded)
+		t.Errorf("the spec in pkg/api/spec differs from api/openapi.yaml: run make generate\nfile:     %v\nembedded: %v", file, embedded)
 	}
 }
 
