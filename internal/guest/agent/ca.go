@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,6 +42,10 @@ const (
 	// Alpine. update-ca-certificates reads it.
 	caLocalDir  = "/usr/local/share/ca-certificates"
 	caLocalFile = caLocalDir + "/sandpit.crt"
+	// caDistroDir is the folder of the CAs of the distribution, and
+	// caDistroConf is the list of them. update-ca-certificates reads both.
+	caDistroDir  = "/usr/share/ca-certificates"
+	caDistroConf = "/etc/ca-certificates.conf"
 	// caCertsDir is the folder of CA files that OpenSSL reads (CApath).
 	// Fedora links it to /etc/pki/tls/certs.
 	caCertsDir = "/etc/ssl/certs"
@@ -102,11 +107,12 @@ func bundleHas(data []byte, certs [][]byte) bool {
 	return len(certs) > 0
 }
 
-// addToBundle adds the CA PEM to the bundle file, between marker lines. If
-// the bundle already has the certificates, it does nothing. If the markers
-// exist with another CA (the CA changed), it replaces that part. It writes
-// through a symbolic link, because some systems link the bundle names.
-func addToBundle(path string, caPEM []byte, certs [][]byte, create bool) (bool, error) {
+// addToBundle adds the CA PEM to the bundle file, between marker lines. The
+// markers go away when the rest of the bundle has the certificates, for
+// example after a run of update-ca-certificates. old are certificates of an
+// earlier CA that the rest of the bundle must not have any more (oldCAs). It
+// writes through a symbolic link, because some systems link the bundle names.
+func addToBundle(path string, caPEM []byte, certs [][]byte, old certSet, create bool) (bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) && create {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -116,27 +122,156 @@ func addToBundle(path string, caPEM []byte, certs [][]byte, create bool) (bool, 
 	} else if err != nil {
 		return false, err
 	}
-	if bundleHas(data, certs) {
+	before, after := cutSection(data)
+	before, after = dropCerts(before, old), dropCerts(after, old)
+	out := slices.Concat(before, after)
+	if !bundleHas(out, certs) {
+		if len(before) > 0 && before[len(before)-1] != '\n' {
+			before = append(slices.Clip(before), '\n')
+		}
+		out = slices.Concat(before, []byte(caMarkBegin), caPEM, []byte(caMarkEnd), after)
+	}
+	if bytes.Equal(out, data) {
 		return false, nil
 	}
-	section := caMarkBegin + string(caPEM) + caMarkEnd
-	var out []byte
-	if i := bytes.Index(data, []byte(caMarkBegin)); i >= 0 {
-		rest := data[i:]
-		j := bytes.Index(rest, []byte(caMarkEnd))
-		if j < 0 {
-			out = append(append([]byte{}, data[:i]...), section...)
-		} else {
-			out = append(append(append([]byte{}, data[:i]...), section...), rest[j+len(caMarkEnd):]...)
-		}
-	} else {
-		out = append([]byte{}, data...)
-		if len(out) > 0 && out[len(out)-1] != '\n' {
-			out = append(out, '\n')
-		}
-		out = append(out, section...)
-	}
 	return true, writeFileKeep(path, out, 0o644)
+}
+
+// cutSection returns the text before and after the section of the Sandpit CA.
+// With no section, all text is before it. A section with no end marker goes
+// to the end of the data.
+func cutSection(data []byte) (before, after []byte) {
+	before, rest, ok := bytes.Cut(data, []byte(caMarkBegin))
+	if !ok {
+		return data, nil
+	}
+	_, after, _ = bytes.Cut(rest, []byte(caMarkEnd))
+	// An earlier version can have made more than one section.
+	more, last := cutSection(after)
+	return before, slices.Concat(more, last)
+}
+
+// certSet is a set of certificates: the keys are the DER bytes.
+type certSet map[string]bool
+
+// dropCerts returns the bundle data with no certificate of old. The other
+// text stays.
+func dropCerts(data []byte, old certSet) []byte {
+	if len(old) == 0 {
+		return data
+	}
+	var out []byte
+	for rest := data; ; {
+		b, next := pem.Decode(rest)
+		if b == nil {
+			return append(out, rest...)
+		}
+		text := rest[:len(rest)-len(next)]
+		if b.Type == "CERTIFICATE" && old[string(b.Bytes)] {
+			text = text[:bytes.LastIndex(text, []byte("-----BEGIN "))]
+		}
+		out, rest = append(out, text...), next
+	}
+}
+
+// Limits for the search in the folders of the distribution (oldCAs).
+const (
+	maxDistroCAs    = 5000
+	maxDistroCAFile = 4 << 20
+)
+
+// oldCAs returns the certificates that the sandbox must not trust any more:
+// those that sandpit.crt of the last start has and certs do not have.
+//
+// When a program in the sandbox runs update-ca-certificates, for example at a
+// package update, that tool writes sandpit.crt into the bundle with no marker
+// lines. An earlier version of the guest agent ran the tool too. So a CA that
+// the user removed from network.upstream_ca_file, or a replaced Sandpit CA,
+// would stay in the bundle.
+//
+// That setting can also name a file with public CAs. A certificate that
+// update-ca-certificates finds in its other folders belongs to the
+// distribution, so it stays. With no folder of the distribution, nobody can
+// tell them apart, and all stay.
+func (a *agent) oldCAs(certs [][]byte) certSet {
+	data, err := a.sys.readFile(caLocalFile)
+	if err != nil {
+		return nil // no earlier start
+	}
+	old := certSet{}
+	for _, c := range caCertBlocks(data) {
+		old[string(c)] = true
+	}
+	for _, c := range certs {
+		delete(old, string(c))
+	}
+	if len(old) == 0 {
+		return nil
+	}
+	if !a.sys.isDir(caDistroDir) {
+		a.log.printf("the CA changed, but there is no %s: an earlier CA can stay in the bundle of the distribution", caDistroDir)
+		return nil
+	}
+	off := a.distroCAsOff()
+	n := 0
+	for _, dir := range []string{caDistroDir, caLocalDir} {
+		root := a.sys.path(dir)
+		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".crt") {
+				return nil // a folder that nobody can read has no CA
+			}
+			rel, err := filepath.Rel(root, p)
+			if err != nil || dir == caDistroDir && off[filepath.ToSlash(rel)] || filepath.Join(dir, rel) == caLocalFile {
+				return nil
+			}
+			if n++; n > maxDistroCAs {
+				return fs.SkipAll
+			}
+			for _, c := range readCAFile(p) {
+				delete(old, string(c))
+			}
+			return nil
+		})
+		if err != nil {
+			a.log.printf("read the CAs in %s: %v", dir, err)
+		}
+	}
+	return old
+}
+
+// distroCAsOff returns the CAs that the user of the sandbox turned off: the
+// lines with "!" in the configuration of update-ca-certificates.
+func (a *agent) distroCAsOff() map[string]bool {
+	off := map[string]bool{}
+	data, err := a.sys.readFile(caDistroConf)
+	if err != nil {
+		return off
+	}
+	for line := range strings.Lines(string(data)) {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "!"); ok {
+			off[name] = true
+		}
+	}
+	return off
+}
+
+// readCAFile returns the certificates of a CA file in the PEM form, or in the
+// DER form.
+func readCAFile(p string) [][]byte {
+	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() || fi.Size() > maxDistroCAFile {
+		return nil
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	if certs := caCertBlocks(data); len(certs) > 0 {
+		return certs
+	}
+	if c, err := x509.ParseCertificate(data); err == nil {
+		return [][]byte{c.Raw}
+	}
+	return nil
 }
 
 // installCA adds the Sandpit CA to the system trust store, and returns the
@@ -157,6 +292,14 @@ func (a *agent) installCA() (string, *trustJob, error) {
 	}
 	if !bytes.HasSuffix(caPEM, []byte("\n")) {
 		caPEM = append(caPEM, '\n')
+	}
+
+	// Before the write of the new file. A start that ends here does this
+	// again at the next start.
+	old := a.oldCAs(certs)
+	bundle, err := a.writeCABundles(caPEM, certs, old)
+	if err != nil {
+		return "", nil, err
 	}
 
 	// The local CA of the distribution, so that a later run of its tool
@@ -190,10 +333,6 @@ func (a *agent) installCA() (string, *trustJob, error) {
 		write(anchors, caCertsPEM)
 	}
 
-	bundle, err := a.writeCABundles(caPEM, certs)
-	if err != nil {
-		return "", nil, err
-	}
 	if err := a.linkCA(caPEM, certs, source); err != nil {
 		a.log.printf("add the CA to %s: %v", caCertsDir, err)
 	}
@@ -201,8 +340,9 @@ func (a *agent) installCA() (string, *trustJob, error) {
 }
 
 // writeCABundles adds the CA to each bundle that exists and does not have
-// it yet, and returns the first bundle that has it.
-func (a *agent) writeCABundles(caPEM []byte, certs [][]byte) (string, error) {
+// it yet, and returns the first bundle that has it. It removes the
+// certificates old of an earlier CA.
+func (a *agent) writeCABundles(caPEM []byte, certs [][]byte, old certSet) (string, error) {
 	s := a.sys
 	found := false
 	for _, b := range caBundles {
@@ -211,10 +351,10 @@ func (a *agent) writeCABundles(caPEM []byte, certs [][]byte) (string, error) {
 			continue
 		}
 		found = true
-		if changed, err := addToBundle(p, caPEM, certs, false); err != nil {
+		if changed, err := addToBundle(p, caPEM, certs, old, false); err != nil {
 			a.log.printf("add the CA to %s: %v", b, err)
 		} else if changed {
-			a.log.printf("added the Sandpit CA to %s", b)
+			a.log.printf("wrote the Sandpit CA to %s", b)
 		}
 	}
 	if !found {
@@ -222,7 +362,7 @@ func (a *agent) writeCABundles(caPEM []byte, certs [][]byte) (string, error) {
 		// TLS that the proxy does not intercept is end to end, so this is the
 		// choice of the template.
 		b := caBundles[0]
-		if _, err := addToBundle(s.path(b), caPEM, certs, true); err != nil {
+		if _, err := addToBundle(s.path(b), caPEM, certs, old, true); err != nil {
 			return "", fmt.Errorf("make %s: %w", b, err)
 		}
 		a.log.printf("the template has no CA bundle; made %s with only the Sandpit CA", b)
@@ -444,7 +584,7 @@ func (a *agent) runTrustJob(j *trustJob) {
 		// The tool writes the bundles and the folder of CA files again. It
 		// ended, so there is only one writer: make sure that the CA is
 		// still there.
-		if _, err := a.writeCABundles(j.caPEM, j.certs); err != nil {
+		if _, err := a.writeCABundles(j.caPEM, j.certs, nil); err != nil {
 			a.log.printf("add the CA after %s: %v", j.trustTool, err)
 			ok = false
 		}

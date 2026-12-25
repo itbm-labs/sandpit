@@ -408,3 +408,120 @@ func TestReadyBeforeTrustHooks(t *testing.T) {
 		t.Errorf("no %s\n%s", caHooksDone, g.log)
 	}
 }
+
+// TestInstallCARemoved checks a CA that the user removed from
+// network.upstream_ca_file: the sandbox must not trust it at its next start,
+// also when update-ca-certificates wrote it into the bundle with no marker
+// lines. The CAs of the distribution stay, also when the setting named them.
+func TestInstallCARemoved(t *testing.T) {
+	const bundlePath = "/etc/ssl/certs/ca-certificates.crt"
+	old, oldUp := testCAPEM(t, "Sandpit old CA"), testCAPEM(t, "Upstream CA")
+	public, off, local := testCAPEM(t, "Public CA"), testCAPEM(t, "Public CA that is off"), testCAPEM(t, "Local CA of the template")
+	der := func(p []byte) []byte { return caCertBlocks(p)[0] }
+	first := slices.Concat(old, oldUp, public, off, local)
+	distro := map[string]string{
+		"/usr/share/ca-certificates/mozilla/Public.crt": string(public),
+		"/usr/share/ca-certificates/mozilla/Off.crt":    string(off),
+		"/etc/ca-certificates.conf":                     "# list\nmozilla/Public.crt\n!mozilla/Off.crt\n",
+		caLocalDir + "/template/local.crt":              string(der(local)), // the DER form
+		"/usr/sbin/update-ca-certificates":              refuseTool,
+	}
+	for _, tt := range []struct {
+		name string
+		// tool is the bundle after a run of update-ca-certificates, or "".
+		tool string
+		// sameCA keeps the Sandpit CA.
+		sameCA bool
+		// noDistro is a template with no folder of the distribution.
+		noDistro bool
+		// stay tells that the old CAs stay.
+		stay bool
+	}{
+		{name: "marker lines"},
+		{name: "marker lines, same Sandpit CA", sameCA: true},
+		{name: "after the tool", tool: string(public) + "\n# text\n" + string(local) + string(first)},
+		{name: "after the tool, same Sandpit CA", tool: string(first) + string(public) + string(local), sameCA: true},
+		{name: "after the tool, no folder of the distribution", tool: string(first), noDistro: true, stay: true},
+		{name: "marker lines, no folder of the distribution", noDistro: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, _ := newTrustAgent(t, t.TempDir())
+			makeRoot(t, a, distro)
+			if tt.noDistro {
+				if err := os.RemoveAll(a.sys.path("/usr/share/ca-certificates")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			makeRoot(t, a, map[string]string{guestproto.CACertPath: string(first), bundlePath: string(public) + string(local)})
+			if _, _, err := a.installCA(); err != nil {
+				t.Fatal(err)
+			}
+			if tt.tool != "" {
+				writeTestFile(t, a.sys.path(bundlePath), tt.tool, 0o644)
+			}
+			ca := testCAPEM(t, "Sandpit new CA")
+			if tt.sameCA {
+				ca = old
+			}
+			writeTestFile(t, a.sys.path(guestproto.CACertPath), string(ca), 0o644)
+			if _, _, err := a.installCA(); err != nil {
+				t.Fatal(err)
+			}
+			data := []byte(readTestFile(t, a.sys.path(bundlePath)))
+			for _, c := range []struct {
+				name string
+				pem  []byte
+				want bool
+			}{
+				{"the CA of the start", ca, true},
+				{"the public CA", public, true},
+				{"the local CA of the template", local, true},
+				{"the old upstream CA", oldUp, tt.stay},
+				{"the old Sandpit CA", old, tt.sameCA || tt.stay},
+				{"the CA that is off", off, tt.stay},
+			} {
+				if got := bundleHas(data, [][]byte{der(c.pem)}); got != c.want {
+					t.Errorf("%s in the bundle: %v, want %v", c.name, got, c.want)
+				}
+			}
+			if strings.Contains(tt.tool, "# text\n") && !strings.Contains(string(data), "# text\n") {
+				t.Error("the bundle lost the text between the certificates")
+			}
+			if _, _, err := a.installCA(); err != nil {
+				t.Fatal(err)
+			}
+			if again := readTestFile(t, a.sys.path(bundlePath)); again != string(data) {
+				t.Error("the next start changed the bundle again")
+			}
+			if _, err := os.Lstat(a.sys.path("/tool-ran")); err == nil {
+				t.Error("the guest agent ran the tool")
+			}
+		})
+	}
+}
+
+// FuzzBundle checks that no bundle of the guest stops the write of the CA, and
+// that a second write changes nothing.
+func FuzzBundle(f *testing.F) {
+	const pemCert = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+	const newCert = "-----BEGIN CERTIFICATE-----\nAAAB\n-----END CERTIFICATE-----\n"
+	for _, s := range []string{"", "x", pemCert, caMarkBegin + pemCert + caMarkEnd, caMarkBegin + pemCert, pemCert + caMarkEnd + caMarkBegin,
+		caMarkBegin + pemCert + caMarkEnd + "x" + caMarkBegin + newCert + caMarkEnd, "-----BEGIN CERTIFICATE-----\n" + pemCert, newCert + "text"} {
+		f.Add(s)
+	}
+	old, certs := certSet{string(caCertBlocks([]byte(pemCert))[0]): true}, caCertBlocks([]byte(newCert))
+	f.Fuzz(func(t *testing.T, data string) {
+		p := filepath.Join(t.TempDir(), "bundle")
+		writeTestFile(t, p, data, 0o644)
+		if _, err := addToBundle(p, []byte(newCert), certs, old, false); err != nil {
+			t.Fatal(err)
+		}
+		out := []byte(readTestFile(t, p))
+		if !bundleHas(out, certs) || bundleHas(out, caCertBlocks([]byte(pemCert))) {
+			t.Fatalf("the bundle is %q", out)
+		}
+		if changed, err := addToBundle(p, []byte(newCert), certs, old, false); err != nil || changed {
+			t.Fatalf("a second write: %v, %v", changed, err)
+		}
+	})
+}
